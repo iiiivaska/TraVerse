@@ -24,6 +24,37 @@
 
 ---
 
+## [2026-12-07] · rev-004 — Дизайн-токены (`01`), Библиотека компонентов (`02`) и Кликабельный прототип v1.0 (`20`)
+- **Автор / Агент**: Design-агент (Antigravity)
+- **Тикет / PR**: #29 (Этап A — сборка и ревью; `03 · Готово к разработке` не затрагивалась до апрува основателя)
+- **Страница(ы) Figma**: `01 · Дизайн-токены` (`12:2`), `02 · Библиотека компонентов` (`12:3`), `20 · Прототипы (интерактивные)` (`14:4`)
+- **Ссылки на узлы**:
+  - **`[SYSTEM]` Дизайн-токены (`01`)**: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=12-2
+    - Цвета (`AtlasLight` / `AtlasDark` / `SunlightHUD`, 147 Variables): https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=18-109
+    - Типографика и RU/DE стресс-тест: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=18-110
+    - Отступы, радиусы, таргеты `44/52/64pt` и iOS/Android Safe Areas: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=18-111
+  - **`[SYSTEM]` Библиотека компонентов (`02`, 25 `COMPONENT_SET`)**: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=12-3
+    - Кнопки, поля и контролы: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=18-117
+    - Навигация, карточки, шторки и системный хром: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=18-118
+    - Карта, Туман войны и HUD заезда: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=18-119
+    - Состояния (Офлайн, GPS, Пустой туман, Тосты, Скелетоны): https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=18-120
+  - **`[IN REVIEW]` Кликабельный прототип v1.0 (`20`, 5 флоу · 19 экранов · 51 переход · 5 `flowStartingPoints`)**: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=18-132
+    - Флоу 1 старт (`Onboarding/Welcome/ZeroLogin`): https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=64-5
+    - Флоу 2 старт (`Map/Home/Default`): https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=64-223
+    - Флоу 3 старт (`RideHUD/Active/SunlightHighContrast`): https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=66-396
+    - Флоу 4 старт (`Import/Local/BulkZip`): https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=66-667
+    - Флоу 5 старт (`Paywall/Pro/Offer`): https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=66-941
+- **Смена статуса**: `WIP → IN REVIEW` *(ждёт ревью основателя, полевой тест Sunlight HUD и интервью 5–10 райдеров перед переносом в `[READY FOR DEV]` на `03 · Готово к разработке`)*
+- **Ломающие изменения токенов / компонентов**: `Нет` *(первичная публикация системы переменных `01` и библиотеки `02`)*
+- **Что изменилось**:
+  - На `01 · Дизайн-токены` созданы **147 системных Figma Variables** (`Color/Primitives`, `Theme/AtlasLight`, `Theme/AtlasDark`, `Theme/SunlightHUD` — разделены по коллекциям из-за лимита 1 mode на плане Figma Starter, `Metrics`, `Typography`) с явными `scopes` и `codeSyntax` (`WEB`/`iOS`/`ANDROID`), 11 Text Styles (`Oswald Bold`, `JetBrains Mono`, `Inter`) и 3 Effect Styles. Уточнена приборная палитра по заметке основателя `D-49 A` (благородный янтарь `#F5A600`, контраст >12:1 в `Sunlight HUD`, тёмно-сланцевые вторичные чернила AA/AAA).
+  - На `02 · Библиотека компонентов` собраны **25 переиспользуемых `COMPONENT_SET`** со всеми вариантами тем/состояний (`Default|Pressed|Disabled|Loading|OfflineError`), переиспользованы 3D-подложки карты и гаража (`imageHash`) с мудборда Раунда 2.
+  - На `20 · Прототипы` собраны **5 сквозных кликабельных флоу (19 экранов `390×844`, 177 живых инстансов, 0 `Frame 412`, 51 переход `ON_CLICK → NAVIGATE`, 5 `flowStartingPoints`)**, включая все вело-edge-кейсы (`docs/design/README.md` §6), ручной `.zip` бэкап без HealthKit PHI (`D-47 A`) и этический Paywall `TraVerse Pro` (`App Review 3.1.2`).
+  - Полная спецификация и отчёт самопроверки зафиксированы в [`docs/design/design-system-and-prototype.md`](./design-system-and-prototype.md).
+  - **Примечание по лимиту Figma Starter MCP**: в самом конце 2-го прохода косметической полировки сработал месячный лимит вызовов Figma MCP плана Starter (`tier: starter`). Вся сборка `01`/`02`/`20`, переходы, аудит, правка `01` и 22 PNG-скриншота завершены; добавление зеркальной строки `rev-004` в узел `18:77` на странице `00` и 6 точечных микроправок переноса текста на `02`/`20` (подробно описаны в §5 спецификации) поставлены в очередь на первое окно после сброса квоты или апгрейда плана (вместе с фидбеком основателя до переноса в `03`).
+
+---
+
 ## [2026-12-07] · rev-003 — Финальный визуальный мудборд Раунда 2 (2 ветки: 3D Map/Garage + Not Boring / Any Distance Tactile Precision UI)
 - **Автор / Агент**: Design-агент (Antigravity) + отбор Фаундера (19 картографических/3D-лайков + 8 UI-референсов Not Boring / Any Distance)
 - **Тикет / PR**: #26
