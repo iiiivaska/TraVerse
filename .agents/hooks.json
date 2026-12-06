@@ -13,5 +13,15 @@
         ]
       }
     ]
+  },
+  "session-main-sync": {
+    "enabled": true,
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python3 ./hooks/session-sync.py --protocol antigravity",
+        "timeout": 10
+      }
+    ]
   }
 }

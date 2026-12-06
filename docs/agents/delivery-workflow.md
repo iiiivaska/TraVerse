@@ -24,7 +24,8 @@ Every implementation, architecture, prototype, or product-behavior ticket in Git
 
 Before opening a Pull Request or claiming a task is complete, execute every step in order:
 
-### Step 1: Claim, Isolate, Verify Design Gate & Link Worktree
+### Step 1: Sync Latest `origin/main`, Claim, Isolate, Verify Design Gate & Link Worktree
+- **Sync latest repo & harness first**: run `./scripts/sync-main.sh --apply` (or let the coordinator run `./scripts/sync-main.sh --force-fetch` before spawning a new child worktree) so you start on the latest `origin/main` with current `AGENTS.md`, hooks, scripts, and CI workflows. On long multi-step tasks, re-run `./scripts/sync-main.sh --apply` between phases and before opening/updating the PR, re-reading any changed harness files it lists.
 - Claim the GitHub issue first (`gh issue edit <n> --add-assignee @me`).
 - Run in a dedicated Orca Git worktree (`--worktree new-child --name issue-<n>-<slug>`) linked to the issue via `orca worktree set --worktree current --issue <n> --workspace-status in-progress --json` (see `docs/agents/orchestration.md`).
 - Read `CONTEXT.md`, relevant `docs/adr/` entries, and every section of the ticket.

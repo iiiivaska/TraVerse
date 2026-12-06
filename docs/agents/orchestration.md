@@ -32,8 +32,12 @@ The orchestrator selects the exact model variant and `--effort` per task complex
 | Design-First Figma authoring (tokens, component library, full user flows) | `antigravity` | Latest **Neon** (`gemini-4-neon`) | `high`–`xhigh` |
 | Deep geo/API/ToS/unit-cost spike, architecture, Figma → Code feature, code review | `antigravity` | Latest **Neon** (`gemini-4-neon`) | `high`–`xhigh` |
 
-## 4. Orca Dispatch & Worktree-Per-Task Hygiene
+## 4. Orca Dispatch, `origin/main` Freshness & Worktree-Per-Task Hygiene
 
+- **Keep `main` and harness fresh automatically**:
+  - Every agent session starts with the cross-agent `SessionStart` hook (`.agents/hooks/session-sync.py` → `./scripts/sync-main.sh --check`): clean `main` fast-forwards automatically, and behind worker branches get a clear notice listing any updated harness files (`AGENTS.md`, `.agents/`, `.githooks/`, `.github/`, `scripts/`).
+  - **Coordinator pre-dispatch gate**: BEFORE dispatching any new worker or creating any `--worktree new-child`, ALWAYS run `./scripts/sync-main.sh --force-fetch` on `main` so every new worktree branches off the absolute latest `origin/main` (inheriting all recent harness, hook, CI, and spec updates from sibling agents).
+  - **Worker periodic sync**: workers run `./scripts/sync-main.sh --apply` at task start, between major phases on long multi-step tasks, and right before opening/updating a PR — and re-read any modified harness files reported by `sync-main.sh`.
 - Load the version-matched guide first (`orca skills get orchestration` and `references/parallel-start.md` for parallel fan-out).
 - **One task = one isolated Git worktree**: every task that modifies files in the repo (code, architecture, prototypes, specs, or research deliverables) MUST run in its own child worktree (`--worktree new-child --name issue-<N>-<short-slug>`) on a dedicated branch (`feat/issue-<N>-<slug>`, `research/issue-<N>-<slug>`, `product/issue-<N>-<slug>`, `design/issue-<N>-<slug>`). Never commit task changes directly in the coordinator's `main` worktree.
 - **Link every worktree to its GitHub Issue immediately after start** using Orca's native metadata (so the sidebar, board, and `--worktree issue:<N>` selector track it):
