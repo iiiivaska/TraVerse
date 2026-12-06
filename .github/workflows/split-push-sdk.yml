@@ -88,7 +88,7 @@ jobs:
 
           sdk = os.environ["SDK_NAME"]
           manifest = json.loads(Path(f"/tmp/staged-sdk/{sdk}/publish-manifest.json").read_text(encoding="utf-8"))
-          target_repo = manifest["target_repo"]
+          target_repo = manifest.get("target_repo") or manifest.get("targetRepo") or ""
           if not target_repo.startswith("iiiivaska/traverse-"):
               raise SystemExit(f"Unexpected target_repo outside iiiivaska/traverse-*: {target_repo}")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:

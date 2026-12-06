@@ -13,6 +13,7 @@ blocking pre-publish security & boundary gates on the staged tree:
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import hashlib
 import json
 import shutil
@@ -20,7 +21,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 LAYER0_SDKS = (
     "ride-recording-core",
@@ -51,49 +52,105 @@ def _discover_sdks(root: Path, requested: List[str], all_sdks: bool) -> List[str
     return found
 
 
-def _copy_allowlisted(sdk_dir: Path, stage_dir: Path, includes: List[str]) -> int:
+def _is_excluded(rel: Path, excludes: Sequence[str]) -> bool:
+    if any(part in IGNORED_DIRS for part in rel.parts):
+        return True
+    rel_posix = rel.as_posix()
+    for pat in excludes:
+        if fnmatch.fnmatch(rel_posix, pat):
+            return True
+        if pat.startswith("**/"):
+            trimmed = pat[3:]
+            if fnmatch.fnmatch(rel_posix, trimmed) or fnmatch.fnmatch(rel.name, trimmed):
+                return True
+            if trimmed.endswith("/**"):
+                seg = trimmed[:-3].strip("/")
+                if seg in rel.parts:
+                    return True
+    return False
+
+
+def _copy_allowlisted(
+    sdk_dir: Path,
+    stage_dir: Path,
+    includes: List[str],
+    excludes: Sequence[str] = (),
+) -> int:
     if stage_dir.exists():
         shutil.rmtree(stage_dir)
     stage_dir.mkdir(parents=True, exist_ok=True)
 
-    copied_files = 0
+    copied_rels: Set[str] = set()
     sdk_resolved = sdk_dir.resolve()
+
+    def _copy_one_file(src_file: Path) -> None:
+        if src_file.is_symlink():
+            raise ValueError(
+                f"Symlink prohibited inside allowlisted path: {src_file.relative_to(sdk_dir)}"
+            )
+        rel = src_file.relative_to(sdk_dir)
+        if _is_excluded(rel, excludes):
+            return
+        if sdk_resolved not in src_file.resolve().parents:
+            raise ValueError(f"Path escaped SDK root: {rel}")
+        rel_posix = rel.as_posix()
+        if rel_posix in copied_rels:
+            return
+        dst = stage_dir / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src_file, dst)
+        copied_rels.add(rel_posix)
 
     for entry in includes:
         norm = entry.strip()
         if not norm or norm.startswith("/") or ".." in Path(norm).parts:
             raise ValueError(f"Unsafe include entry in publish-manifest.json: {entry!r}")
 
-        src = sdk_dir / norm.rstrip("/")
-        if not src.exists():
-            raise FileNotFoundError(f"Allowlisted path does not exist in {sdk_dir}: {entry}")
-        if src.is_symlink():
-            raise ValueError(f"Symlinks are prohibited in published SDK trees: {entry}")
-
-        if src.is_file():
-            dst = stage_dir / norm.rstrip("/")
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dst)
-            copied_files += 1
-        elif src.is_dir():
+        if norm.endswith("/**"):
+            src = sdk_dir / norm[:-3].rstrip("/")
+            if not src.is_dir():
+                raise FileNotFoundError(f"Allowlisted path does not exist in {sdk_dir}: {entry}")
+            if src.is_symlink():
+                raise ValueError(f"Symlinks are prohibited in published SDK trees: {entry}")
             for child in sorted(src.rglob("*")):
                 if child.is_symlink():
                     raise ValueError(
                         f"Symlink prohibited inside allowlisted directory: {child.relative_to(sdk_dir)}"
                     )
-                if not child.is_file():
-                    continue
-                rel = child.relative_to(sdk_dir)
-                if any(part in IGNORED_DIRS for part in rel.parts):
-                    continue
-                if sdk_resolved not in child.resolve().parents:
-                    raise ValueError(f"Path escaped SDK root: {rel}")
-                dst = stage_dir / rel
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(child, dst)
-                copied_files += 1
+                if child.is_file():
+                    _copy_one_file(child)
+        elif any(ch in norm for ch in ("*", "?")):
+            matches = sorted(sdk_dir.glob(norm))
+            if not matches:
+                raise FileNotFoundError(f"Allowlisted glob matched no files in {sdk_dir}: {entry}")
+            for match in matches:
+                if match.is_symlink():
+                    raise ValueError(f"Symlinks are prohibited in published SDK trees: {entry}")
+                if match.is_file():
+                    _copy_one_file(match)
+                elif match.is_dir():
+                    for child in sorted(match.rglob("*")):
+                        if child.is_file():
+                            _copy_one_file(child)
+        else:
+            src = sdk_dir / norm.rstrip("/")
+            if not src.exists():
+                raise FileNotFoundError(f"Allowlisted path does not exist in {sdk_dir}: {entry}")
+            if src.is_symlink():
+                raise ValueError(f"Symlinks are prohibited in published SDK trees: {entry}")
 
-    return copied_files
+            if src.is_file():
+                _copy_one_file(src)
+            elif src.is_dir():
+                for child in sorted(src.rglob("*")):
+                    if child.is_symlink():
+                        raise ValueError(
+                            f"Symlink prohibited inside allowlisted directory: {child.relative_to(sdk_dir)}"
+                        )
+                    if child.is_file():
+                        _copy_one_file(child)
+
+    return len(copied_rels)
 
 
 def _compute_tree_digest(stage_dir: Path) -> str:
@@ -136,8 +193,12 @@ def stage_and_verify_sdk(
     if not isinstance(includes, list) or not includes:
         return None, [f"[{sdk_name}] publish-manifest.json missing non-empty 'include' array"]
 
+    excludes = manifest.get("exclude", [])
+    if not isinstance(excludes, list):
+        return None, [f"[{sdk_name}] publish-manifest.json 'exclude' must be an array"]
+
     try:
-        file_count = _copy_allowlisted(sdk_dir, stage_dir, includes)
+        file_count = _copy_allowlisted(sdk_dir, stage_dir, includes, excludes=excludes)
     except (OSError, ValueError) as exc:
         return None, [f"[{sdk_name}] Staging copy failed: {exc}"]
 
@@ -173,9 +234,10 @@ def stage_and_verify_sdk(
         return None, errors
 
     digest = _compute_tree_digest(stage_dir)
+    target_repo = manifest.get("target_repo") or manifest.get("targetRepo") or ""
     summary: Dict[str, object] = {
         "sdk": sdk_name,
-        "target_repo": manifest.get("target_repo", ""),
+        "target_repo": target_repo,
         "files": file_count,
         "sha256": digest,
         "stage_dir": str(stage_dir),

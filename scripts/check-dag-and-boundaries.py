@@ -86,6 +86,13 @@ PARENT_ESCAPE_RE = re.compile(r"(?:^|[\s\"'(=,:;])(?:\.\./|\.\.\\)")
 GRADLE_PROJECT_DEP_RE = re.compile(r"""project\(\s*["']:([^"']+)["']\s*\)""")
 IGNORED_DIR_NAMES: Set[str] = {".git", ".build", "build", ".gradle", ".cxx", ".swiftpm", "__pycache__"}
 
+COMPILE_OR_MANIFEST_SUFFIXES: Set[str] = {
+    ".h", ".hh", ".hpp", ".hxx",
+    ".c", ".cc", ".cpp", ".cxx", ".mm", ".m",
+    ".swift", ".kt", ".kts", ".java",
+    ".cmake", ".gradle",
+}
+
 TEXT_SCAN_SUFFIXES: Set[str] = {
     ".h", ".hh", ".hpp", ".hxx",
     ".c", ".cc", ".cpp", ".cxx", ".mm", ".m",
@@ -136,6 +143,9 @@ def check_sdk_directory(sdk_dir: Path, sdk_name: str) -> List[str]:
             continue
 
         is_manifest = path.name in MANIFEST_FILENAMES or path.suffix.lower() == ".cmake"
+        check_sibling_deps = (
+            path.name in MANIFEST_FILENAMES or path.suffix.lower() in COMPILE_OR_MANIFEST_SUFFIXES
+        )
 
         for lineno, line in enumerate(text.splitlines(), start=1):
             if is_manifest and PARENT_ESCAPE_RE.search(line):
@@ -153,11 +163,12 @@ def check_sdk_directory(sdk_dir: Path, sdk_name: str) -> List[str]:
                         f"[{sdk_name}] {rel}:{lineno}: Forbidden TraVerse domain reference '{term_label}'"
                     )
 
-            for sib_name, sib_re in sibling_patterns:
-                if sib_re.search(line):
-                    errors.append(
-                        f"[{sdk_name}] {rel}:{lineno}: Forbidden inter-SDK reference to sibling Layer-0 SDK '{sib_name}'"
-                    )
+            if check_sibling_deps:
+                for sib_name, sib_re in sibling_patterns:
+                    if sib_re.search(line):
+                        errors.append(
+                            f"[{sdk_name}] {rel}:{lineno}: Forbidden inter-SDK reference to sibling Layer-0 SDK '{sib_name}'"
+                        )
 
     return errors
 

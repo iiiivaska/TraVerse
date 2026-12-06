@@ -284,6 +284,44 @@ class TestStageSdkPublish(unittest.TestCase):
             self.assertNotEqual(res.returncode, 0)
             self.assertIn("check-sdk-fixtures", res.stderr + res.stdout)
 
+    def test_supports_glob_includes_excludes_and_camel_case_target_repo(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "repo"
+            out_dir = Path(td) / "staged"
+            sdk = root / "packages" / "design-system"
+            manifest = {
+                "schemaVersion": "1.0.0",
+                "sdk": "design-system",
+                "targetRepo": "iiiivaska/traverse-design-system",
+                "include": ["README.md", "publish-manifest.json", "tokens/**"],
+                "exclude": ["**/*.pyc", "**/.DS_Store"],
+            }
+            _write(sdk, "publish-manifest.json", json.dumps(manifest, indent=2))
+            _write(sdk, "README.md", "# Design System\n")
+            _write(sdk, "tokens/metrics.json", '{"spacing": 8}\n')
+            _write(sdk, "tokens/.DS_Store", "junk")
+
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT),
+                    "--root",
+                    str(root),
+                    "--sdk",
+                    "design-system",
+                    "--output-dir",
+                    str(out_dir),
+                    "--dry-run",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+            self.assertIn("iiiivaska/traverse-design-system", res.stdout)
+            self.assertTrue((out_dir / "design-system" / "tokens" / "metrics.json").is_file())
+            self.assertFalse((out_dir / "design-system" / "tokens" / ".DS_Store").exists())
+
     def test_real_repo_all_dry_run_passes(self) -> None:
         res = subprocess.run(
             [sys.executable, str(SCRIPT), "--root", str(REPO_ROOT), "--all", "--dry-run"],
