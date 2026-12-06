@@ -40,7 +40,8 @@ Invoke this council **selectively** — protect the founder's weekly Antigravity
      --out /tmp/arch-council-report.md
    ```
    - Defaults automatically resolve the latest **Claude Opus** (`--claude-effort medium`) in Antigravity and latest **Astra** (`--astra-effort high`) in Codex.
-   - Preview without spending any tokens first if unsure: add `--dry-run`.
+   - **Headless safety & inlining**: `--context-files` are validated (repo-internal text files only; outside paths, escaping symlinks, `.env`/secret files, `.git/`, and binaries are blocked), safely inlined into the prompt within configurable budgets (`--max-context-file-chars`, default `24000`; `--max-context-total-chars`, default `90000`, with explicit `[truncated ...]` markers), and delivered via `stdin` to both advisors (`agy --mode plan --sandbox --disable-slash-commands --input-format stream-json --output-format stream-json` and `codex exec ... -`) with an explicit no-tool-call instruction. This eliminates both headless tool-call denials and `ARG_MAX` limits.
+   - Preview without spending any tokens first if unsure: add `--dry-run` (prints the full inlined prompt, context file char stats, and exact `agy` / `codex exec` commands).
    - If the weekly Antigravity Claude quota is temporarily exhausted, the script automatically preserves Astra's full review with a warning (or run `--reviewers astra` directly).
 
 ## 3. Deep-Codebase Alternative (Parallel Orca Read-Only Workers)

@@ -33,6 +33,30 @@ DEFAULT_CLAUDE_EFFORT = "medium"
 DEFAULT_ASTRA_MODEL = "gpt-6.2-astra"
 DEFAULT_ASTRA_EFFORT = "high"
 
+DEFAULT_MAX_CONTEXT_FILE_CHARS = 24_000
+DEFAULT_MAX_CONTEXT_TOTAL_CHARS = 90_000
+
+_ALLOWED_ENV_TEMPLATES = frozenset({".env.example", ".env.sample", ".env.template"})
+_BLOCKED_DIR_PARTS = frozenset({".git", ".ssh"})
+_BLOCKED_SECRET_EXTENSIONS = frozenset({
+    ".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".kdbx",
+    ".p8", ".mobileprovision", ".crt", ".cer", ".der",
+})
+_BLOCKED_SECRET_NAMES = frozenset({
+    "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
+    ".netrc", ".npmrc", ".pypirc", ".htpasswd",
+    "credentials.json", "service-account.json",
+    "google-services.json", "googleservice-info.plist",
+    "secrets.yaml", "secrets.yml", "secrets.json", "secrets.toml",
+})
+_BLOCKED_BINARY_EXTENSIONS = frozenset({
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".pdf",
+    ".zip", ".tar", ".gz", ".bz2", ".xz", ".7z",
+    ".sqlite", ".sqlite3", ".db", ".pbf", ".pmtiles", ".mbtiles",
+    ".so", ".dylib", ".dll", ".exe", ".bin",
+    ".woff", ".woff2", ".ttf", ".otf", ".mp4", ".mov", ".mp3", ".wav",
+})
+
 CLAUDE_OPUS_RE = re.compile(r"^claude-opus-(\d+)(?:[.-](\d+))?(?:[.-](\d+))?(?:-(?:low|medium|high|xhigh|max))?$")
 GPT_ASTRA_RE = re.compile(r"^gpt-(\d+)(?:[.-](\d+))?(?:[.-](\d+))?-astra$")
 EFFORT_SUFFIX_RE = re.compile(r"-(low|medium|high|xhigh|max)$")
@@ -117,6 +141,114 @@ def discover_catalog_models(
     return []
 
 
+def _is_sensitive_context_path(rel_path: Path) -> bool:
+    parts_lower = [p.lower() for p in rel_path.parts]
+    if any(part in _BLOCKED_DIR_PARTS for part in parts_lower):
+        return True
+    name_lower = rel_path.name.lower()
+    if name_lower == ".env" or (name_lower.startswith(".env.") and name_lower not in _ALLOWED_ENV_TEMPLATES):
+        return True
+    if name_lower in _BLOCKED_SECRET_NAMES:
+        return True
+    if rel_path.suffix.lower() in _BLOCKED_SECRET_EXTENSIONS:
+        return True
+    return False
+
+
+def load_context_files(
+    context_files: list[str],
+    *,
+    repo_root: Path = REPO_ROOT,
+    max_file_chars: int = DEFAULT_MAX_CONTEXT_FILE_CHARS,
+    max_total_chars: int = DEFAULT_MAX_CONTEXT_TOTAL_CHARS,
+) -> list[dict[str, Any]]:
+    """Validate and safely read repo-internal text context files within char budgets."""
+    if max_file_chars <= 0:
+        raise ValueError("max_context_file_chars must be > 0")
+    if max_total_chars <= 0:
+        raise ValueError("max_context_total_chars must be > 0")
+
+    root_resolved = repo_root.resolve()
+    seen_resolved: set[Path] = set()
+    entries: list[dict[str, Any]] = []
+    total_used = 0
+
+    for raw in context_files:
+        raw_clean = raw.strip()
+        if not raw_clean:
+            raise ValueError("Empty path in --context-files")
+
+        candidate = Path(raw_clean).expanduser()
+        if not candidate.is_absolute():
+            candidate = root_resolved / candidate
+
+        resolved = candidate.resolve(strict=False)
+        if not resolved.is_relative_to(root_resolved):
+            raise ValueError(f"Context file must reside inside repository root: {raw}")
+
+        rel_path = resolved.relative_to(root_resolved)
+        if _is_sensitive_context_path(rel_path):
+            raise ValueError(f"Sensitive/secret context file blocked: {raw}")
+
+        if not resolved.is_file():
+            raise ValueError(f"Context file not found or not a regular file: {raw}")
+
+        if resolved in seen_resolved:
+            continue
+        seen_resolved.add(resolved)
+
+        if resolved.suffix.lower() in _BLOCKED_BINARY_EXTENSIONS:
+            raise ValueError(f"Binary context file blocked: {raw}")
+
+        raw_bytes = resolved.read_bytes()
+        if b"\x00" in raw_bytes[:8192]:
+            raise ValueError(f"Binary context file blocked (NUL bytes detected): {raw}")
+        try:
+            text = raw_bytes.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"Non-UTF-8 / binary context file blocked: {raw}") from exc
+
+        original_chars = len(text)
+        remaining = max_total_chars - total_used
+        if remaining <= 0:
+            entries.append({
+                "path": rel_path.as_posix(),
+                "originalChars": original_chars,
+                "includedChars": 0,
+                "truncated": True,
+                "content": (
+                    f"[truncated: omitted all {original_chars} chars — "
+                    f"total context budget ({max_total_chars} chars) exhausted]"
+                ),
+            })
+            continue
+
+        allowed = min(max_file_chars, remaining)
+        if original_chars > allowed:
+            included_text = (
+                text[:allowed]
+                + f"\n... [truncated: showing first {allowed} of {original_chars} chars "
+                f"(file limit={max_file_chars}, total budget={max_total_chars})] ..."
+            )
+            included_chars = allowed
+            truncated = True
+        else:
+            included_text = text
+            included_chars = original_chars
+            truncated = False
+
+        total_used += included_chars
+        entries.append({
+            "path": rel_path.as_posix(),
+            "originalChars": original_chars,
+            "includedChars": included_chars,
+            "truncated": truncated,
+            "content": included_text,
+        })
+
+    return entries
+
+
 def build_council_prompt(
     *,
     topic: str,
@@ -124,7 +256,11 @@ def build_council_prompt(
     proposal_text: str,
     context_files: list[str],
     question: str | None,
-) -> str:
+    repo_root: Path = REPO_ROOT,
+    max_context_file_chars: int = DEFAULT_MAX_CONTEXT_FILE_CHARS,
+    max_context_total_chars: int = DEFAULT_MAX_CONTEXT_TOTAL_CHARS,
+    return_metadata: bool = False,
+) -> str | tuple[str, list[dict[str, Any]]]:
     kind_focus = {
         "architecture": "архитектурный план нового модуля / изменения архитектуры",
         "adr": "черновик ADR (труднообратимое архитектурное решение)",
@@ -133,32 +269,50 @@ def build_council_prompt(
         "tradeoff": "спорный технический компромисс между вариантами",
     }.get(kind, "техническое предложение")
 
-    files_block = (
-        "\n".join(f"- `{p}`" for p in context_files)
-        if context_files
-        else "- `PRODUCT.md`, `CONTEXT.md` (читай только если нужно уточнить ограничения домена)"
+    inlined_entries = load_context_files(
+        context_files,
+        repo_root=repo_root,
+        max_file_chars=max_context_file_chars,
+        max_total_chars=max_context_total_chars,
     )
+    if inlined_entries:
+        rendered_files = []
+        for entry in inlined_entries:
+            trunc_note = " (truncated)" if entry["truncated"] else ""
+            rendered_files.append(
+                f"### Файл: `{entry['path']}` ({entry['includedChars']}/{entry['originalChars']} chars{trunc_note})\n"
+                f"<context_file path=\"{entry['path']}\">\n"
+                f"{entry['content']}\n"
+                f"</context_file>"
+            )
+        files_block = "\n\n".join(rendered_files)
+    else:
+        files_block = (
+            "Дополнительные файлы контекста не прикреплены — опирайся исключительно на текст предложения ниже."
+        )
+
     question_block = (
         f"\n## Конкретный спорный вопрос\n{question.strip()}\n"
         if question and question.strip()
         else ""
     )
 
-    return f"""Ты — независимый главный архитектор-советник проекта TraVerse (офлайн-first велоприложение iOS + Android с Fog of War / H3-гексами, офлайн-маршрутизацией, записью GPS, сравнением с друзьями, велогаражом и импортом треков).
+    prompt = f"""Ты — независимый главный архитектор-советник проекта TraVerse (офлайн-first велоприложение iOS + Android с Fog of War / H3-гексами, офлайн-маршрутизацией, записью GPS, сравнением с друзьями, велогаражом и импортом треков).
 
 ## Режим работы (строго)
-- **ТОЛЬКО ЧТЕНИЕ**: не изменяй файлы, не запускай коммиты, не устанавливай пакеты.
+- **ТОЛЬКО ЧТЕНИЕ И ЧИСТЫЙ АНАЛИЗ**: не изменяй файлы, не запускай коммиты, не устанавливай пакеты.
+- **БЕЗ ВЫЗОВА ИНСТРУМЕНТОВ**: всё релевантное содержимое `--context-files` уже встроено прямо в этот промпт ниже. **НЕ вызывай никаких инструментов** (`read_file`, `run_command`, поиск по файлам, веб-поиск, MCP и т.д.) — отвечай строго на основе текста предложения и встроенных файлов ниже.
 - Отвечай **на русском языке** (кодовые идентификаторы, пути и термины из `CONTEXT.md` оставляй на английском).
 - Будь максимально конкретным, критичным и лаконичным (без воды, общих фраз и вкусовщины).
 
 ## Объект ревью ({kind_focus})
 **Тема:** {topic}
-
-## Релевантные файлы в репозитории (обращайся точечно при необходимости)
-{files_block}
 {question_block}
 ## Предложение архитектора на ревью
 {proposal_text.strip()}
+
+## Встроенный контекст из репозитория (`--context-files`)
+{files_block}
 
 ## Формат твоего ответа (строго по секциям)
 ### 1. Критичные риски и блокеры (`[P0]`)
@@ -176,6 +330,101 @@ def build_council_prompt(
 ### 5. Вердикт
 Одно из: `APPROVE` / `APPROVE WITH CHANGES` / `RETHINK` + 1–2 предложения резюме.
 """
+    if return_metadata:
+        meta = [
+            {
+                "path": e["path"],
+                "originalChars": e["originalChars"],
+                "includedChars": e["includedChars"],
+                "truncated": e["truncated"],
+            }
+            for e in inlined_entries
+        ]
+        return prompt, meta
+    return prompt
+
+
+def _build_claude_cmd(*, model: str, effort: str, timeout: int) -> list[str]:
+    return [
+        "agy",
+        "--model",
+        model,
+        "--effort",
+        effort,
+        "--mode",
+        "plan",
+        "--sandbox",
+        "--disable-slash-commands",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--print-timeout",
+        f"{timeout}s",
+    ]
+
+
+def _build_astra_cmd(*, model: str, effort: str, out_file: str) -> list[str]:
+    return [
+        "codex",
+        "exec",
+        "-m",
+        model,
+        "-c",
+        f'model_reasoning_effort="{effort}"',
+        "-c",
+        'approval_policy="never"',
+        "-s",
+        "read-only",
+        "--ephemeral",
+        "-o",
+        out_file,
+        "-",
+    ]
+
+
+def _parse_agy_stream_output(stdout: str) -> tuple[str, str | None]:
+    """Parse NDJSON output from `agy --input-format stream-json --output-format stream-json`."""
+    parsed_any_json = False
+    result_event: dict[str, Any] | None = None
+    delta_chunks: list[str] = []
+
+    for line in stdout.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        try:
+            obj = json.loads(stripped)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        parsed_any_json = True
+        event = obj.get("event")
+        if event == "result" and isinstance(obj.get("result"), dict):
+            result_event = obj["result"]
+        elif event == "step_update" and isinstance(obj.get("step_update"), dict):
+            su = obj["step_update"]
+            if su.get("step_type") == "agent_response" and isinstance(su.get("text_delta"), str):
+                delta_chunks.append(su["text_delta"])
+
+    if result_event is not None:
+        status = str(result_event.get("status") or "").upper()
+        response = str(result_event.get("response") or "").strip()
+        if not response and delta_chunks:
+            response = "".join(delta_chunks).strip()
+        err_msg = str(result_event.get("error") or "").strip()
+        if status == "SUCCESS" and response:
+            return response, None
+        return "", (err_msg or f"agy stream-json returned status={status or 'UNKNOWN'}")
+
+    if parsed_any_json:
+        combined = "".join(delta_chunks).strip()
+        if combined:
+            return combined, None
+        return "", "agy stream-json exited without a result event"
+
+    return stdout.strip(), None
 
 
 def _run_claude_advisor(
@@ -189,27 +438,13 @@ def _run_claude_advisor(
     started = time.monotonic()
     env = dict(os.environ)
     env.pop("ANTHROPIC_API_KEY", None)
-    cmd = [
-        "agy",
-        "--model",
-        model,
-        "--effort",
-        effort,
-        "--mode",
-        "plan",
-        "--sandbox",
-        "--output-format",
-        "text",
-        "--print-timeout",
-        f"{timeout}s",
-        "-p",
-        prompt,
-    ]
+    cmd = _build_claude_cmd(model=model, effort=effort, timeout=timeout)
+    stdin_payload = json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False) + "\n"
     try:
-        rc, out, err = runner(cmd, cwd=REPO_ROOT, env=env, timeout=timeout + 20)
+        rc, out, err = runner(cmd, cwd=REPO_ROOT, env=env, stdin_text=stdin_payload, timeout=timeout + 20)
         elapsed = round(time.monotonic() - started, 1)
-        text = out.strip()
-        ok = rc == 0 and bool(text)
+        text, parse_error = _parse_agy_stream_output(out)
+        ok = rc == 0 and parse_error is None and bool(text)
         return {
             "advisor": "claude",
             "label": f"Claude Opus ({model}, Antigravity subscription, effort={effort})",
@@ -219,7 +454,7 @@ def _run_claude_advisor(
             "exit_code": rc,
             "elapsed_sec": elapsed,
             "response": text,
-            "error": None if ok else (err.strip() or text or f"agy exited with {rc}")[:500],
+            "error": None if ok else (parse_error or err.strip() or text or f"agy exited with {rc}")[:500],
         }
     except subprocess.TimeoutExpired:
         return {
@@ -261,22 +496,7 @@ def _run_astra_advisor(
     with tempfile.NamedTemporaryFile(prefix="arch-council-astra-", suffix=".md", delete=False) as tf:
         out_file = Path(tf.name)
 
-    cmd = [
-        "codex",
-        "exec",
-        "-m",
-        model,
-        "-c",
-        f'model_reasoning_effort="{effort}"',
-        "-c",
-        'approval_policy="never"',
-        "-s",
-        "read-only",
-        "--ephemeral",
-        "-o",
-        str(out_file),
-        "-",
-    ]
+    cmd = _build_astra_cmd(model=model, effort=effort, out_file=str(out_file))
     try:
         rc, stdout, err = runner(cmd, cwd=REPO_ROOT, env=env, stdin_text=prompt, timeout=timeout + 20)
         elapsed = round(time.monotonic() - started, 1)
@@ -376,6 +596,9 @@ def convene_council(
     astra_model: str | None = None,
     astra_effort: str = DEFAULT_ASTRA_EFFORT,
     timeout: int = 300,
+    max_context_file_chars: int = DEFAULT_MAX_CONTEXT_FILE_CHARS,
+    max_context_total_chars: int = DEFAULT_MAX_CONTEXT_TOTAL_CHARS,
+    repo_root: Path = REPO_ROOT,
     dry_run: bool = False,
     runner: Callable[..., tuple[int, str, str]] = _default_exec,
 ) -> dict[str, Any]:
@@ -389,13 +612,19 @@ def convene_council(
     if "astra" in selected and not resolved_astra:
         resolved_astra = pick_latest_astra(discover_catalog_models("codex", runner=runner))
 
-    prompt = build_council_prompt(
+    prompt_result = build_council_prompt(
         topic=topic,
         kind=kind,
         proposal_text=proposal_text,
         context_files=context_files,
         question=question,
+        repo_root=repo_root,
+        max_context_file_chars=max_context_file_chars,
+        max_context_total_chars=max_context_total_chars,
+        return_metadata=True,
     )
+    assert isinstance(prompt_result, tuple)
+    prompt, context_meta = prompt_result
 
     if dry_run:
         plan: list[dict[str, Any]] = []
@@ -405,11 +634,12 @@ def convene_council(
                 "model": resolved_claude,
                 "effort": claude_effort,
                 "quota": "Antigravity subscription (ANTHROPIC_API_KEY stripped)",
-                "command": [
-                    "agy", "--model", resolved_claude, "--effort", claude_effort,
-                    "--mode", "plan", "--sandbox", "--output-format", "text",
-                    "--print-timeout", f"{timeout}s", "-p", "<prompt>",
-                ],
+                "transport": "stdin (stream-json NDJSON)",
+                "command": _build_claude_cmd(
+                    model=resolved_claude or DEFAULT_CLAUDE_MODEL,
+                    effort=claude_effort,
+                    timeout=timeout,
+                ),
             })
         if "astra" in selected:
             plan.append({
@@ -417,12 +647,12 @@ def convene_council(
                 "model": resolved_astra,
                 "effort": astra_effort,
                 "quota": "ChatGPT/Codex subscription (OPENAI_API_KEY stripped)",
-                "command": [
-                    "codex", "exec", "-m", resolved_astra,
-                    "-c", f'model_reasoning_effort="{astra_effort}"',
-                    "-c", 'approval_policy="never"',
-                    "-s", "read-only", "--ephemeral", "-o", "<tmpfile>", "-",
-                ],
+                "transport": "stdin",
+                "command": _build_astra_cmd(
+                    model=resolved_astra or DEFAULT_ASTRA_MODEL,
+                    effort=astra_effort,
+                    out_file="<tmpfile>",
+                ),
             })
         return {
             "ok": True,
@@ -430,7 +660,11 @@ def convene_council(
             "topic": topic,
             "kind": kind,
             "promptChars": len(prompt),
+            "maxContextFileChars": max_context_file_chars,
+            "maxContextTotalChars": max_context_total_chars,
+            "contextFiles": context_meta,
             "advisors": plan,
+            "prompt": prompt,
         }
 
     results_by_name: dict[str, dict[str, Any]] = {}
@@ -501,8 +735,23 @@ def run_self_test() -> int:
             assert "--model" in cmd and "claude-opus-5-5" in cmd
             assert "--effort" in cmd and "medium" in cmd
             assert "--mode" in cmd and "plan" in cmd
+            assert "--disable-slash-commands" in cmd
+            assert "--input-format" in cmd and "stream-json" in cmd
+            assert "-p" not in cmd
+            assert stdin_text is not None
+            user_msg = json.loads(stdin_text.strip())
+            assert user_msg["event"] == "user"
+            assert "H3 storage" in user_msg["message"]["content"]
+            assert "НЕ вызывай никаких инструментов" in user_msg["message"]["content"]
             seen["claude"] = True
-            return 0, "### 5. Вердикт\nAPPROVE WITH CHANGES — уточнить SQLite WAL.", ""
+            ndjson = json.dumps({
+                "event": "result",
+                "result": {
+                    "status": "SUCCESS",
+                    "response": "### 5. Вердикт\nAPPROVE WITH CHANGES — уточнить SQLite WAL.",
+                },
+            })
+            return 0, ndjson, ""
         if cmd[0] == "codex":
             assert env is not None and "OPENAI_API_KEY" not in env
             assert "-m" in cmd and "gpt-6.2-astra" in cmd
@@ -579,7 +828,19 @@ def main() -> int:
         default="architecture",
     )
     parser.add_argument("--proposal-file", help="Path to Markdown file with the proposal or bug analysis")
-    parser.add_argument("--context-files", nargs="*", default=[], help="Optional repo file paths to reference")
+    parser.add_argument("--context-files", nargs="*", default=[], help="Optional repo file paths to inline into prompt")
+    parser.add_argument(
+        "--max-context-file-chars",
+        type=int,
+        default=DEFAULT_MAX_CONTEXT_FILE_CHARS,
+        help=f"Max characters inlined per context file (default: {DEFAULT_MAX_CONTEXT_FILE_CHARS})",
+    )
+    parser.add_argument(
+        "--max-context-total-chars",
+        type=int,
+        default=DEFAULT_MAX_CONTEXT_TOTAL_CHARS,
+        help=f"Max total characters inlined across all context files (default: {DEFAULT_MAX_CONTEXT_TOTAL_CHARS})",
+    )
     parser.add_argument("--question", help="Optional focused contested question")
     parser.add_argument("--reviewers", choices=["both", "claude", "astra"], default="both")
     parser.add_argument("--claude-model", help="Override Antigravity Claude Opus model ID (default: latest Opus)")
@@ -599,6 +860,11 @@ def main() -> int:
     if not args.topic or not args.proposal_file:
         parser.error("--topic and --proposal-file are required (unless using --self-test)")
 
+    if args.max_context_file_chars <= 0:
+        parser.error("--max-context-file-chars must be > 0")
+    if args.max_context_total_chars <= 0:
+        parser.error("--max-context-total-chars must be > 0")
+
     proposal_path = Path(args.proposal_file).expanduser()
     if not proposal_path.is_file():
         sys.stderr.write(f"ERROR: proposal file not found: {proposal_path}\n")
@@ -608,20 +874,26 @@ def main() -> int:
         sys.stderr.write(f"ERROR: proposal file is empty: {proposal_path}\n")
         return 2
 
-    result = convene_council(
-        topic=args.topic,
-        kind=args.kind,
-        proposal_text=proposal_text,
-        context_files=args.context_files,
-        question=args.question,
-        reviewers=args.reviewers,
-        claude_model=args.claude_model,
-        claude_effort=args.claude_effort,
-        astra_model=args.astra_model,
-        astra_effort=args.astra_effort,
-        timeout=args.timeout,
-        dry_run=args.dry_run,
-    )
+    try:
+        result = convene_council(
+            topic=args.topic,
+            kind=args.kind,
+            proposal_text=proposal_text,
+            context_files=args.context_files,
+            question=args.question,
+            reviewers=args.reviewers,
+            claude_model=args.claude_model,
+            claude_effort=args.claude_effort,
+            astra_model=args.astra_model,
+            astra_effort=args.astra_effort,
+            timeout=args.timeout,
+            max_context_file_chars=args.max_context_file_chars,
+            max_context_total_chars=args.max_context_total_chars,
+            dry_run=args.dry_run,
+        )
+    except ValueError as exc:
+        sys.stderr.write(f"ERROR: {exc}\n")
+        return 2
 
     if args.out and not args.dry_run and result.get("markdown"):
         out_path = Path(args.out).expanduser()
