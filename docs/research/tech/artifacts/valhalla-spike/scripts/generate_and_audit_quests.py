@@ -261,13 +261,17 @@ def snap_safe_frontier_point(
 
 
 def compute_backtrack_segments(
-    coords: List[Tuple[float, float]], seg_step_m: float = 25.0
+    coords: List[Tuple[float, float]],
+    seg_step_m: float = 25.0,
+    seg_way_ids: Optional[List[Optional[int]]] = None,
 ) -> Tuple[float, float, List[Tuple[float, float]]]:
     """
-    Measures dead-end / out-and-back bidirectional backtracking distance (km) along a route.
+    Measures true dead-end / out-and-back bidirectional backtracking distance (km) along a route.
     Subdivides each polyline segment `coords[i] -> coords[i+1]` into ~25 m micro-segments and
-    marks any micro-segment whose midpoint falls within ~22 m of another micro-segment traversed
-    in the opposite direction (heading difference >= 145 deg).
+    marks any micro-segment whose opposite-heading twin (>= 145 deg) lies on the SAME graph
+    way (`way_id` match within 22 m), preventing false positives on parallel divided cycleways
+    or opposite canal banks. When `seg_way_ids` is absent (geometry-only calls), uses a tight
+    5 m overlap tolerance so distinct 15 m parallel paths are not misclassified.
     Returns `(backtrack_km, total_geom_km, per_segment_stats)` where `per_segment_stats[i]` is
     `(seg_len_km, seg_backtrack_km)` for segment `i` (`0 <= i < len(coords) - 1`).
     """
@@ -310,15 +314,25 @@ def compute_backtrack_segments(
     backtrack_m = 0.0
     for idx, (mlat, mlon, hdg, step_len, seg_idx) in enumerate(micro):
         gx, gy = int(math.floor(mlat / lat_cell)), int(math.floor(mlon / lon_cell))
+        w1 = seg_way_ids[seg_idx] if (seg_way_ids and seg_idx < len(seg_way_ids)) else None
         is_reversed = False
         for dx in (-1, 0, 1):
             for dy in (-1, 0, 1):
                 for j in grid.get((gx + dx, gy + dy), ()):
                     if abs(j - idx) <= 2:
                         continue
-                    lat2, lon2, hdg2, _, _ = micro[j]
+                    lat2, lon2, hdg2, _, seg_idx2 = micro[j]
+                    w2 = seg_way_ids[seg_idx2] if (seg_way_ids and seg_idx2 < len(seg_way_ids)) else None
+                    # If both segments carry graph way_ids, require matching way_id so distinct
+                    # parallel cycleways or opposite canal paths are never flagged as backtracking.
+                    if w1 is not None and w2 is not None:
+                        if w1 != w2:
+                            continue
+                        dist_tol = 22.0
+                    else:
+                        dist_tol = 5.0
                     ang_diff = abs((hdg - hdg2 + 180.0) % 360.0 - 180.0)
-                    if ang_diff >= 145.0 and haversine_m(mlat, mlon, lat2, lon2) <= 22.0:
+                    if ang_diff >= 145.0 and haversine_m(mlat, mlon, lat2, lon2) <= dist_tol:
                         is_reversed = True
                         break
                 if is_reversed:
@@ -425,9 +439,23 @@ def evaluate_audit_edges(
         "deadend_backtrack_km": 0.0,
     }
 
+    # Map polyline segment indices to OSM `way_id` when edges carry `begin_shape_index`/`end_shape_index`,
+    # so `compute_backtrack_segments` distinguishes true same-way dead-end backtracking from distinct
+    # parallel cycleways or opposite sides of a boulevard/canal.
+    n_segs = max(0, len(coords) - 1)
+    seg_way_ids: List[Optional[int]] = [None] * n_segs
+    for e in edges:
+        wid = e.get("way_id")
+        b_idx = e.get("begin_shape_index")
+        e_idx = e.get("end_shape_index")
+        if wid is not None and isinstance(b_idx, int) and isinstance(e_idx, int):
+            if 0 <= b_idx < e_idx <= n_segs:
+                for si in range(b_idx, e_idx):
+                    seg_way_ids[si] = int(wid)
+
     # Measure per-segment bidirectional backtracking once so we can compute the exact
     # union (road_hazard U backtrack) without double-counting hazardous dead-end spurs.
-    backtrack_km, geom_km, per_seg = compute_backtrack_segments(coords)
+    backtrack_km, geom_km, per_seg = compute_backtrack_segments(coords, seg_way_ids=seg_way_ids)
     hazard_breakdown["deadend_backtrack_km"] = backtrack_km
 
     # Precompute cumulative distance prefix sums over polyline segments for fallback

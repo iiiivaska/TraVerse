@@ -6,16 +6,16 @@ Reproducible scripts, 9 validated `.gpx` cycling `Quest` routes across two contr
 
 ## Contents
 
-- `routes/` — 9 validated GPX 1.1 files (audited for road hazards via vehicular `edge.speed_limit` + bidirectional dead-end backtracking):
+- `routes/` — 9 validated GPX 1.1 files (audited for road hazards via vehicular `edge.speed_limit` ∪ same-`way_id` dead-end backtracking):
   - `01_berlin_city_donut_loop.gpx` — Berlin `City` Smart Frontier Donut Loop (`7.13 km`, `+36` H3 Res 10 `Hex`es, `0.00%` problematic)
-  - `02_berlin_road_explorer_loop.gpx` — Berlin `Road` Paved Explorer Loop (`14.30 km`, `+112` `Hex`es, `6.47%` backtrack, `0.00%` road hazard)
-  - `03_berlin_gravel_forest_loop.gpx` — Berlin `Gravel` Grunewald Forest Loop (`14.78 km`, `+99` `Hex`es, `13.38%` backtrack, `0.00%` road hazard)
+  - `02_berlin_road_explorer_loop.gpx` — Berlin `Road` Paved Explorer Loop (`8.19 km`, `+49` `Hex`es, `0.00%` problematic)
+  - `03_berlin_gravel_forest_loop.gpx` — Berlin `Gravel` Grunewald Forest Loop (`14.78 km`, `+99` `Hex`es, `10.82%` backtrack, `0.00%` road hazard)
   - `04_berlin_city_a_to_b.gpx` — Berlin `City` `A→B` Quest (`6.68 km`, `+68` `Hex`es, `0.00%` problematic)
   - `05_berlin_city_offroute_recalc.gpx` — Berlin `City` Off-Route Recalculation (`7.30 km`, `+54` `Hex`es, `0.00%` problematic)
-  - `06_tbilisi_city_donut_loop.gpx` — Tbilisi `City` Urban Frontier Donut Loop (`14.77 km`, `+67` `Hex`es, `12.41%` union — `1.39%` road ∪ `12.31%` backtrack)
-  - `07_tbilisi_road_valley_loop.gpx` — Tbilisi `Road` Valley Loop (`14.85 km`, `+97` `Hex`es, `10.93%` union — `1.19%` E117 trunk + `7.86%` 70 km/h primary ∪ `1.88%` backtrack)
-  - `08_tbilisi_gravel_hills_loop.gpx` — Tbilisi `Gravel` Lisi Lake & Foothills Loop (`9.53 km`, `+57` `Hex`es, `20.22%` union — `0.00%` hard hazard, `4.38%` approach ∪ `15.84%` hill valley stem; FAIL vs `≤ 20%` gate)
-  - `09_tbilisi_city_a_to_b_recalc.gpx` — Tbilisi `City` `A→B` + Off-Route Recalc (`13.24 km`, `+88` `Hex`es, `11.00%` union)
+  - `06_tbilisi_city_donut_loop.gpx` — Tbilisi `City` Urban Frontier Donut Loop (`9.07 km`, `+44` `Hex`es, `8.95%` union — `2.49%` road ∪ `6.46%` backtrack)
+  - `07_tbilisi_road_valley_loop.gpx` — Tbilisi `Road` Valley Loop (`14.85 km`, `+97` `Hex`es, `10.31%` union — `1.18%` E117 trunk + `7.92%` 70 km/h primary ∪ `1.21%` backtrack)
+  - `08_tbilisi_gravel_hills_loop.gpx` — Tbilisi `Gravel` Lisi Lake & Foothills Loop (`8.65 km`, `+46` `Hex`es, `15.17%` union — `0.72%` `sac_scale=2` ∪ `14.45%` valley stem)
+  - `09_tbilisi_city_a_to_b_recalc.gpx` — Tbilisi `City` `A→B` + Off-Route Recalc (`13.24 km`, `+88` `Hex`es, `5.60%` union)
 - `audit_report.json` — Edge-by-edge `trace_attributes` safety + backtracking breakdown, naive-default control metrics, and adversarial Hypothesis 2 / Hypothesis 3 probe outputs.
 - `scripts/`:
   - `build_graphs.sh` — Downloads Berlin & Georgia `.osm.pbf` into `/tmp/valhalla-spike/graphs` and builds both multimodal and bicycle-only Valhalla graphs + `.tar` / `.gz` measurements via Docker.

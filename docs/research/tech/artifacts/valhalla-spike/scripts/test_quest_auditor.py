@@ -302,6 +302,52 @@ class QuestSafetyAuditorRegressionTests(unittest.TestCase):
         # Spur (2 km of 4 km = 50%) is BOTH hazardous and backtracked; union must stay ~50%, not 100%
         self.assertAlmostEqual(res["total_problematic_pct"], 50.0, delta=3.0)
 
+    def test_parallel_distinct_cycleways_15m_apart_not_flagged_as_backtrack(self):
+        # 2.03 km rectangular loop along two separate parallel cycleways 15 m apart (distinct way_ids)
+        # Must NOT be flagged as dead-end backtracking (0.0% backtrack, PASS).
+        # At lat 52.5, 15 m east-west ~= 0.00022 deg lon
+        dlon_15m = 15.0 / (111320.0 * 0.6088)
+        north = [(52.5000 + i * 0.00045, 13.4000) for i in range(21)]  # ~1.0 km north (way 101)
+        south = [(52.5000 + (20 - i) * 0.00045, 13.4000 + dlon_15m) for i in range(21)]  # ~1.0 km south (way 102)
+        coords = north + south + [north[0]]
+        n_end = len(north) - 1
+        s_start = len(north)
+        s_end = len(north) + len(south) - 1
+        edges = [
+            {
+                "way_id": 101,
+                "begin_shape_index": 0,
+                "end_shape_index": n_end,
+                "length": 1.0,
+                "road_class": "service_other",
+                "use": "cycleway",
+                "surface": "paved_smooth",
+                "cycle_lane": "separated",
+                "speed": 20.0,
+                "speed_limit": 0,
+                "lane_count": 1,
+                "sac_scale": 0,
+            },
+            {
+                "way_id": 102,
+                "begin_shape_index": s_start,
+                "end_shape_index": s_end,
+                "length": 1.0,
+                "road_class": "service_other",
+                "use": "cycleway",
+                "surface": "paved_smooth",
+                "cycle_lane": "separated",
+                "speed": 20.0,
+                "speed_limit": 0,
+                "lane_count": 1,
+                "sac_scale": 0,
+            },
+        ]
+        res = gq.evaluate_audit_edges(edges, coords, [], "city")
+        self.assertEqual(res["backtrack_pct"], 0.0)
+        self.assertEqual(res["total_problematic_pct"], 0.0)
+        self.assertTrue(res["passes_20pct_kill_criterion"])
+
 
 if __name__ == "__main__":
     unittest.main()
