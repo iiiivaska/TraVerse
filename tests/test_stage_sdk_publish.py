@@ -1,0 +1,162 @@
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = REPO_ROOT / "scripts" / "stage-sdk-publish.py"
+
+
+def _write(base: Path, rel: str, content: str) -> None:
+    p = base / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(content, encoding="utf-8")
+
+
+def _make_mini_monorepo(root: Path) -> None:
+    # Copy real scripts so stage-sdk-publish can invoke them inside the isolated root,
+    # or stage-sdk-publish resolves scripts relative to its own __file__.
+    sdk = root / "packages" / "ride-recording-core"
+    manifest = {
+        "schema_version": 1,
+        "sdk": "ride-recording-core",
+        "target_repo": "iiiivaska/traverse-ride-recording-core",
+        "visibility": "private",
+        "license": "Proprietary-Internal-OpenSourceReady",
+        "include": [
+            "README.md",
+            "API.md",
+            "CHANGELOG.md",
+            "LICENSE",
+            "THIRD_PARTY_NOTICES.md",
+            "publish-manifest.json",
+            "include/",
+            "fixtures/",
+        ],
+        "required_files": [
+            "README.md",
+            "API.md",
+            "CHANGELOG.md",
+            "LICENSE",
+            "THIRD_PARTY_NOTICES.md",
+            "fixtures/PROVENANCE.md",
+            "include/tv_rec_core.h",
+        ],
+        "synthetic_bboxes": [
+            {
+                "name": "berlin-tiergarten-synthetic",
+                "min_lat": 52.500,
+                "max_lat": 52.530,
+                "min_lon": 13.330,
+                "max_lon": 13.390,
+            }
+        ],
+    }
+    _write(sdk, "publish-manifest.json", json.dumps(manifest, indent=2))
+    for name in ("README.md", "API.md", "CHANGELOG.md", "LICENSE", "THIRD_PARTY_NOTICES.md"):
+        _write(sdk, name, f"# {name}\n")
+    _write(sdk, "include/tv_rec_core.h", "#pragma once\n")
+    _write(sdk, "fixtures/PROVENANCE.md", "| `ok.gpx` | synthetic |\n")
+    _write(
+        sdk,
+        "fixtures/ok.gpx",
+        '<?xml version="1.0"?><gpx><trk><trkseg><trkpt lat="52.5150" lon="13.3550"/></trkseg></trk></gpx>\n',
+    )
+    # Internal file NOT in allowlist — must NOT be copied into staged tree
+    _write(sdk, "INTERNAL_DRAFT.md", "Not for publication\n")
+
+
+class TestStageSdkPublish(unittest.TestCase):
+    def test_stages_only_allowlisted_files_and_passes_checks(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "repo"
+            out_dir = Path(td) / "staged"
+            _make_mini_monorepo(root)
+
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT),
+                    "--root",
+                    str(root),
+                    "--sdk",
+                    "ride-recording-core",
+                    "--output-dir",
+                    str(out_dir),
+                    "--dry-run",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+            staged_sdk = out_dir / "ride-recording-core"
+            self.assertTrue((staged_sdk / "include" / "tv_rec_core.h").is_file())
+            self.assertFalse((staged_sdk / "INTERNAL_DRAFT.md").exists())
+
+    def test_blocks_publish_when_secret_in_included_file(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "repo"
+            _make_mini_monorepo(root)
+            fake_aws = "AKIA" + "9X7M2K4P8Q3R5T6W"
+            _write(root / "packages" / "ride-recording-core", "README.md", f"Leak: {fake_aws}\n")
+
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT),
+                    "--root",
+                    str(root),
+                    "--sdk",
+                    "ride-recording-core",
+                    "--dry-run",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("check-secrets", res.stderr + res.stdout)
+
+    def test_blocks_publish_when_bad_coordinate_or_fuzz_crash_staged(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "repo"
+            _make_mini_monorepo(root)
+            _write(root / "packages" / "ride-recording-core", "fixtures/crash-deadbeef", "boom")
+
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT),
+                    "--root",
+                    str(root),
+                    "--sdk",
+                    "ride-recording-core",
+                    "--dry-run",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("check-sdk-fixtures", res.stderr + res.stdout)
+
+    def test_real_repo_all_dry_run_passes(self) -> None:
+        res = subprocess.run(
+            [sys.executable, str(SCRIPT), "--root", str(REPO_ROOT), "--all", "--dry-run"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+        self.assertIn("ride-recording-core", res.stdout)
+        self.assertIn("offline-routing-core", res.stdout)
+        self.assertIn("map-fog-engine", res.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

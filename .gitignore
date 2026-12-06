@@ -32,3 +32,17 @@ id_ed25519.*
 .scratch/
 .orca/
 *.log
+
+# Build outputs (Gradle, CMake, SwiftPM, Xcode, Android, Python)
+build/
+.gradle/
+.build/
+.swiftpm/
+.cxx/
+cmake-build-*/
+local.properties
+*.xcworkspace/
+xcuserdata/
+DerivedData/
+__pycache__/
+*.py[cod]

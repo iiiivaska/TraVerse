@@ -4,6 +4,7 @@
 Modes:
   --staged          Scan staged files & staged diff (default for pre-commit)
   --all             Scan all tracked files in the repository (for CI / audits)
+  --dir PATH        Scan all files recursively under an arbitrary directory (e.g. staged SDK tree)
   --text-stdin      Scan plain text passed on stdin (for commit messages / CLI args)
   --check-path PATH Check whether a file path is a forbidden secret artifact
   --self-test       Run built-in true-positive and false-positive verification tests
@@ -198,6 +199,30 @@ def scan_all_tracked() -> list[str]:
     return findings
 
 
+def scan_directory(root_dir: Path) -> list[str]:
+    findings: list[str] = []
+    if not root_dir.exists():
+        return [f"Directory does not exist: {root_dir}"]
+    for path in sorted(root_dir.rglob("*")):
+        if not path.is_file() or path.is_symlink():
+            continue
+        rel = normalize_rel_path(path.relative_to(root_dir).as_posix())
+        if rel.startswith(".git/"):
+            continue
+        path_err = is_forbidden_path(rel)
+        if path_err:
+            findings.append(path_err)
+            continue
+        try:
+            raw = path.read_bytes()
+        except OSError:
+            continue
+        if b"\x00" in raw[:8192]:
+            continue
+        findings.extend(scan_text(raw.decode("utf-8", errors="ignore"), source_label=rel))
+    return findings
+
+
 def run_self_test() -> int:
     # Construct synthetic test tokens via concatenation so static scanners don't flag literals.
     fake_aws = "AKIA" + "9X7M2K4P8Q3R5T6W"
@@ -246,6 +271,7 @@ def main() -> int:
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--staged", action="store_true", help="Scan staged git files and diff")
     group.add_argument("--all", action="store_true", help="Scan all git-tracked files")
+    group.add_argument("--dir", metavar="PATH", help="Scan all files recursively under PATH")
     group.add_argument("--text-stdin", action="store_true", help="Scan text from stdin")
     group.add_argument("--check-path", metavar="PATH", help="Check if PATH is a forbidden secret path")
     group.add_argument("--self-test", action="store_true", help="Run internal scanner self-tests")
@@ -261,6 +287,8 @@ def main() -> int:
         return 0
     if args.text_stdin:
         hits = scan_text(sys.stdin.read(), "<input>")
+    elif args.dir:
+        hits = scan_directory(Path(args.dir))
     elif args.all:
         hits = scan_all_tracked()
     else:

@@ -1,0 +1,122 @@
+name: CI Enforcement Gates (ADR-001 / ADR-005)
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-gates-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  python-gates-and-tests:
+    name: Gates 1 & 7 — Python Unit Tests, DAG, Fixtures & Split-Push Dry-Run
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Run Python TDD unit tests (Gates 1, 2, 3, 7 & harness)
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Gate 1 — Static DAG, SDK isolation & zero-domain check
+        run: python3 scripts/check-dag-and-boundaries.py
+
+      - name: Gate 7 — SDK manifests, provenance, synthetic bboxes & fuzz-artifact scan
+        run: python3 scripts/check-sdk-fixtures.py
+
+      - name: Split-Push — Deterministic allowlist staging dry-run (all present SDKs)
+        run: python3 scripts/stage-sdk-publish.py --all --dry-run
+
+      - name: Security — Tracked file secret scan
+        run: python3 scripts/check-secrets.py --all
+
+  native-linux-gates:
+    name: Gates 2, 3 & 5 — Linux Standalone SDKs + Unified Native Core (ELF 16 KB & Symbols)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Stage SDKs into isolated directory outside monorepo (Gate 5)
+        run: |
+          rm -rf /tmp/isolated-sdk-check
+          python3 scripts/stage-sdk-publish.py --all --output-dir /tmp/isolated-sdk-check --dry-run
+
+      - name: Gate 5, 2 & 3 — Build & test standalone ride-recording-core (isolated)
+        run: |
+          cmake -S /tmp/isolated-sdk-check/ride-recording-core -B /tmp/build-rec -DTRAVERSE_UNIFIED_BUILD=OFF
+          cmake --build /tmp/build-rec
+          ctest --test-dir /tmp/build-rec --output-on-failure
+          python3 scripts/check-symbol-hygiene.py /tmp/build-rec/libtraverse_ride_recording_core.so \
+            --require-symbol tv_rec_abi_version \
+            --require-symbol tv_rec_h3_pin_major \
+            --require-symbol tv_rec_buffer_free
+          python3 scripts/check-elf-16kb.py /tmp/build-rec/libtraverse_ride_recording_core.so
+
+      - name: Gate 5, 2 & 3 — Build & test standalone offline-routing-core (isolated)
+        run: |
+          cmake -S /tmp/isolated-sdk-check/offline-routing-core -B /tmp/build-route -DTRAVERSE_UNIFIED_BUILD=OFF
+          cmake --build /tmp/build-route
+          ctest --test-dir /tmp/build-route --output-on-failure
+          python3 scripts/check-symbol-hygiene.py /tmp/build-route/libtraverse_offline_routing_core.so \
+            --require-symbol tv_route_abi_version \
+            --require-symbol tv_route_buffer_free
+          python3 scripts/check-elf-16kb.py /tmp/build-route/libtraverse_offline_routing_core.so
+
+      - name: Gate 5, 2 & 3 — Build & test standalone map-fog-engine (isolated)
+        run: |
+          cmake -S /tmp/isolated-sdk-check/map-fog-engine -B /tmp/build-fog -DTRAVERSE_UNIFIED_BUILD=OFF
+          cmake --build /tmp/build-fog
+          ctest --test-dir /tmp/build-fog --output-on-failure
+          python3 scripts/check-symbol-hygiene.py /tmp/build-fog/fog-prep/libtraverse_fog_prep.so \
+            --require-symbol tv_fog_abi_version \
+            --require-symbol tv_fog_h3_pin_major \
+            --require-symbol tv_fog_buffer_free
+          python3 scripts/check-elf-16kb.py /tmp/build-fog/fog-prep/libtraverse_fog_prep.so
+
+      - name: Gate 2 & 3 — Build & audit unified libtraverse_native_core.so (OBJECT linking)
+        run: |
+          cmake -S . -B /tmp/build-unified -DTRAVERSE_UNIFIED_BUILD=ON
+          cmake --build /tmp/build-unified
+          ctest --test-dir /tmp/build-unified --output-on-failure
+          python3 scripts/check-symbol-hygiene.py \
+            /tmp/build-unified/apps/native-core/libtraverse_native_core.so \
+            --link-map /tmp/build-unified/apps/native-core/libtraverse_native_core.map \
+            --require-symbol tv_rec_abi_version \
+            --require-symbol tv_route_abi_version \
+            --require-symbol tv_fog_abi_version
+          python3 scripts/check-elf-16kb.py \
+            /tmp/build-unified/apps/native-core/libtraverse_native_core.so
+
+  native-macos-swiftpm-gates:
+    name: Gates 2 & 5 — macOS Unified Native Core (Mach-O) & Isolated SwiftPM Tests
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Gate 2 — Build & audit unified libtraverse_native_core.dylib (Mach-O)
+        run: |
+          cmake -S . -B /tmp/build-unified-macos -DTRAVERSE_UNIFIED_BUILD=ON
+          cmake --build /tmp/build-unified-macos
+          ctest --test-dir /tmp/build-unified-macos --output-on-failure
+          python3 scripts/check-symbol-hygiene.py \
+            /tmp/build-unified-macos/apps/native-core/libtraverse_native_core.dylib \
+            --link-map /tmp/build-unified-macos/apps/native-core/libtraverse_native_core.map \
+            --require-symbol tv_rec_abi_version \
+            --require-symbol tv_route_abi_version \
+            --require-symbol tv_fog_abi_version
+
+      - name: Gate 5 — Stage SDKs into isolated /tmp and run autonomous swift test
+        run: |
+          rm -rf /tmp/isolated-sdk-check
+          python3 scripts/stage-sdk-publish.py --all --output-dir /tmp/isolated-sdk-check --dry-run
+          swift test --package-path /tmp/isolated-sdk-check/ride-recording-core
+          swift test --package-path /tmp/isolated-sdk-check/offline-routing-core
+          swift test --package-path /tmp/isolated-sdk-check/map-fog-engine

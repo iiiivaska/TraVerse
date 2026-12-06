@@ -1,0 +1,166 @@
+name: Split-Push Layer-0 SDK Snapshot Publish (ADR-005)
+
+on:
+  workflow_dispatch:
+    inputs:
+      sdk:
+        description: "Layer-0 SDK to stage and optionally publish"
+        required: true
+        type: choice
+        options:
+          - ride-recording-core
+          - offline-routing-core
+          - map-fog-engine
+          - design-system
+      dry_run:
+        description: "Run verify-stage only without pushing to downstream repository"
+        required: true
+        default: true
+        type: boolean
+      release_tag:
+        description: "Optional immutable SemVer tag to create downstream (e.g. v0.1.0)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: split-push-${{ inputs.sdk }}
+  cancel-in-progress: false
+
+jobs:
+  # Job 1: ZERO write credentials. Builds allowlisted snapshot and runs all blocking
+  # security, synthetic-fixture, boundary, and standalone build gates before artifact upload.
+  verify-stage:
+    name: "Job 1: Verify & Stage (Zero Write Credentials)"
+    runs-on: ubuntu-latest
+    outputs:
+      target_repo: ${{ steps.meta.outputs.target_repo }}
+      source_sha: ${{ steps.meta.outputs.source_sha }}
+      artifact_name: ${{ steps.meta.outputs.artifact_name }}
+    steps:
+      - name: Checkout monorepo (read-only)
+        uses: actions/checkout@v7
+
+      - name: Validate release tag format (if supplied)
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+          tag = os.environ.get("RELEASE_TAG", "").strip()
+          if tag and not re.match(r"^v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$", tag):
+              print(f"Invalid SemVer release_tag: {tag!r}", file=sys.stderr)
+              sys.exit(1)
+          print(f"release_tag validation OK: {tag or '(none)'}")
+          PY
+
+      - name: Stage allowlisted SDK tree & run Gates 1, 7 + secret scan
+        env:
+          SDK_NAME: ${{ inputs.sdk }}
+        run: |
+          rm -rf /tmp/staged-sdk
+          python3 scripts/stage-sdk-publish.py \
+            --sdk "$SDK_NAME" \
+            --output-dir /tmp/staged-sdk \
+            --dry-run
+
+      - name: Run standalone CMake smoke verification on staged C++ SDK
+        if: ${{ inputs.sdk != 'design-system' }}
+        env:
+          SDK_NAME: ${{ inputs.sdk }}
+        run: |
+          cmake -S "/tmp/staged-sdk/${SDK_NAME}" -B "/tmp/staged-build-${SDK_NAME}" -DTRAVERSE_UNIFIED_BUILD=OFF
+          cmake --build "/tmp/staged-build-${SDK_NAME}"
+          ctest --test-dir "/tmp/staged-build-${SDK_NAME}" --output-on-failure
+
+      - name: Resolve target repository metadata from manifest
+        id: meta
+        env:
+          SDK_NAME: ${{ inputs.sdk }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+
+          sdk = os.environ["SDK_NAME"]
+          manifest = json.loads(Path(f"/tmp/staged-sdk/{sdk}/publish-manifest.json").read_text(encoding="utf-8"))
+          target_repo = manifest["target_repo"]
+          if not target_repo.startswith("iiiivaska/traverse-"):
+              raise SystemExit(f"Unexpected target_repo outside iiiivaska/traverse-*: {target_repo}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"target_repo={target_repo}\n")
+              fh.write(f"source_sha={os.environ['SOURCE_SHA'][:12]}\n")
+              fh.write(f"artifact_name=staged-{sdk}-{os.environ['SOURCE_SHA'][:12]}\n")
+          PY
+
+      - name: Upload verified staged snapshot artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.meta.outputs.artifact_name }}
+          path: /tmp/staged-sdk/${{ inputs.sdk }}
+          retention-days: 1
+          include-hidden-files: true
+
+  # Job 2: Scoped GitHub App write token, ZERO untrusted code execution from monorepo.
+  # Mirrors the verified artifact cleanly via rsync --delete into iiiivaska/traverse-<sdk>.
+  publish:
+    name: "Job 2: Publish Verified Snapshot (Scoped GitHub App Token)"
+    needs: verify-stage
+    if: ${{ inputs.dry_run == false }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download verified staged snapshot artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.verify-stage.outputs.artifact_name }}
+          path: /tmp/verified-snapshot
+
+      - name: Mint short-lived GitHub App token scoped strictly to target SDK repo
+        id: app-token
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ vars.SPLIT_PUSH_APP_ID }}
+          private-key: ${{ secrets.SPLIT_PUSH_APP_PRIVATE_KEY }}
+          owner: iiiivaska
+          repositories: ${{ format('traverse-{0}', inputs.sdk) }}
+
+      - name: Checkout downstream SDK repository
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ needs.verify-stage.outputs.target_repo }}
+          token: ${{ steps.app-token.outputs.token }}
+          path: downstream
+          fetch-depth: 0
+
+      - name: Mirror verified snapshot & push sanitized commit
+        env:
+          SDK_NAME: ${{ inputs.sdk }}
+          SOURCE_SHA: ${{ needs.verify-stage.outputs.source_sha }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          rsync -a --delete --exclude='.git' /tmp/verified-snapshot/ downstream/
+          cd downstream
+          git config user.name "traverse-split-push[bot]"
+          git config user.email "traverse-split-push[bot]@users.noreply.github.com"
+
+          if [ -n "$(git status --porcelain)" ]; then
+            git add -A
+            git commit -m "chore(sync): publish ${SDK_NAME} from TraVerse@${SOURCE_SHA}"
+            git push origin HEAD:main
+          else
+            echo "Downstream repository already matches verified snapshot."
+          fi
+
+          if [ -n "${RELEASE_TAG}" ]; then
+            if git rev-parse "refs/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
+              echo "ERROR: Tag ${RELEASE_TAG} already exists (immutable tag invariant, ADR-005 §4.3)." >&2
+              exit 1
+            fi
+            git tag -a "${RELEASE_TAG}" -m "Release ${SDK_NAME} ${RELEASE_TAG} (TraVerse@${SOURCE_SHA})"
+            git push origin "refs/tags/${RELEASE_TAG}"
+          fi
