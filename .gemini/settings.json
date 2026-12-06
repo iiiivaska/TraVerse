@@ -12,6 +12,18 @@
         ]
       }
     ],
+    "BeforeAgent": [
+      {
+        "hooks": [
+          {
+            "name": "orchestrator-context-watch",
+            "type": "command",
+            "command": "python3 \"${GEMINI_PROJECT_DIR:-$(git rev-parse --show-toplevel)}/.agents/hooks/context-watch.py\" --protocol gemini",
+            "timeout": 5000
+          }
+        ]
+      }
+    ],
     "BeforeTool": [
       {
         "matcher": "write_file|replace|run_shell_command",

@@ -25,6 +25,7 @@
 - **Релизы и хотфиксы для сторов**: `release/vX.Y` — короткая ветка стабилизации на время ревью в App Store / Google Play (только фиксы, без новых фич); `hotfix/vX.Y.Z-<slug>` — срочный патч от релизного тега с обратным переносом в `main`.
 - **Версионирование**: **SemVer** (`v0.Y.Z` до публичного запуска, далее `vMAJOR.MINOR.PATCH` + монотонный номер сборки iOS/Android) и фиксация заметных изменений в корневом [`CHANGELOG.md`](CHANGELOG.md).
 - Перед стартом обязательно заклеймить тикет (`gh issue edit <N> --add-assignee @me`) и привязать worktree в Orca к Issue/PR ([`docs/agents/orchestration.md`](docs/agents/orchestration.md)).
+- **Гигиена контекста оркестраторов**: оркестраторы отслеживают заполненность контекста через кросс-агентный хук `.agents/hooks/context-watch.py` и `python3 scripts/context-budget.py`. После завершения логического блока или перед сменой фазы оркестратор предлагает фаундеру переключение (в панели **Decisions** или в чате), и **только после явного ОКа** запускает нового оркестратора с той же моделью, тем же уровнем рассуждений и автоматически включённой панелью **Decisions** через `scripts/orchestrator-handoff.py --approved-by-owner`.
 
 ## 4. Conventional Commits и заголовки PR
 

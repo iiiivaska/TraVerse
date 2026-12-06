@@ -57,3 +57,25 @@ The orchestrator selects the exact model variant and `--effort` per task complex
 - Start independent workers in parallel (up to ~4 at once) with `--environment local` and `--spec-file <path>` (write multiline specs to files rather than shell heredocs).
 - Instruct every worker to claim its GitHub issue (`gh issue edit <n> --add-assignee @me`), rebase onto `origin/main` before opening its PR, follow `docs/agents/branching-and-versioning.md`, `docs/agents/review-guidelines.md`, and the 7-step loop in `docs/agents/delivery-workflow.md`, push its branch, open/link the PR, **actively watch `gh pr checks <PR> --watch`**, inspect/fix any red CI checks and valid `[P0]`/`[P1]` AI PR reviewer comments (`chatgpt-codex-connector[bot]` or local `./scripts/codex-pr-review.sh --pr <PR> --post` on `gpt-6.2-sol`) on the same PR branch (max 2 review rounds), and either complete Squash & Merge (`gh pr merge <PR> --squash --delete-branch`, if authorized to merge) or mark `in-review --unread` only once CI and review threads are green before calling `worker_done`. After merge, clean up the finished local branch and Orca worktree.
 - Never poll workers in a loop; end the coordinator turn after dispatching and let Orca wake the coordinator as workers finish.
+
+## 5. Context Budget, Owner-Approved Orchestrator Handoff & Decisions Auto-Connect
+
+Long-running orchestrator sessions lose sharpness once context balloons or hits automatic compaction. Every orchestrator MUST actively guard its own context window using the `orchestrator-handoff` skill (`.agents/skills/orchestrator-handoff/SKILL.md`):
+
+- **Automatic watch + manual checkpoints**:
+  - Cross-agent context-watch hook (`.agents/hooks/context-watch.py`, wired into Antigravity `PreInvocation`, Claude Code `UserPromptSubmit`, Codex `UserPromptSubmit`, and Gemini CLI `BeforeAgent`) silently monitors `main`-branch orchestrators at most once every 2 minutes and emits a concise reminder only on escalation (`warn` at >= 55% fill / 1 compaction / >= 20 turns; `rotate_recommended` at >= 70% fill / 2+ compactions / >= 30 turns).
+  - Run `python3 scripts/context-budget.py` explicitly after completing any logical block of tasks (or merging a batch of PRs) and before starting a new phase with substantially different context.
+- **Strict human-in-the-loop approval gate (ask first, never spawn silently)**:
+  - At a clean logical boundary when context is large (`warn`/`rotate_recommended`) **or** when transitioning to a distinct new phase/epic, propose a handoff to the founder in Russian summarizing: completed block, context metrics, exact inherited parameters (`agent`, `model`, `effort`, Decisions = **ON**), and the next block of tasks.
+  - Ask via the **Decisions** panel (`orca-decisions ask` with options `["ОК, запускай нового оркестратора", "Нет, продолжаем в этой сессии"]`) when connected, or directly in chat otherwise.
+- **Automated successor launch after founder OK**:
+  - Only after explicit approval, write a concise Russian handoff brief to a temp file (never committed to git) and run:
+    ```bash
+    python3 scripts/orchestrator-handoff.py \
+      --approved-by-owner \
+      --title "Оркестратор: <следующий блок>" \
+      --handoff-file /tmp/traverse-handoff.md \
+      --json
+    ```
+  - The launcher enforces `--approved-by-owner`, auto-inherits the current session's exact `agent`, `model`, and `effort` (validated against `orca agent models`), runs `./scripts/sync-main.sh --force-fetch`, spawns the new Orca chat session on `main`, renames its tab cleanly, **automatically enables the Decisions panel (`orca-decisions connect` + `orca plugin open local.decisions`)**, and sends a single clean initial turn embedding both the `[Decisions]` `replyTo` banner and the handoff brief so the successor starts the next block immediately.
+  - Every newly created orchestrator MUST have the **Decisions** panel connected by default so all founder questions and approvals flow into Decisions.

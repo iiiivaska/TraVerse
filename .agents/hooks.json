@@ -23,5 +23,15 @@
         "timeout": 10
       }
     ]
+  },
+  "orchestrator-context-watch": {
+    "enabled": true,
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python3 ./hooks/context-watch.py --protocol antigravity",
+        "timeout": 5
+      }
+    ]
   }
 }

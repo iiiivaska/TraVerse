@@ -23,10 +23,13 @@ jobs:
       - name: Run built-in secret scanner self-test
         run: python3 scripts/check-secrets.py --self-test
 
-      - name: Run cross-agent PreToolUse guard, SessionStart sync & PR merge gate self-tests
+      - name: Run cross-agent hooks, context handoff & PR merge gate self-tests
         run: |
           python3 .agents/hooks/secret-guard.py --self-test
           python3 .agents/hooks/session-sync.py --self-test
+          python3 .agents/hooks/context-watch.py --self-test
+          python3 scripts/context-budget.py --self-test
+          python3 scripts/orchestrator-handoff.py --self-test
           python3 scripts/check-pr-merge-gate.py --self-test
 
       - name: Scan all tracked files with built-in scanner
