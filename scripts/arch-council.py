@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import importlib.util
 import json
 import os
 import re
@@ -27,6 +28,21 @@ from pathlib import Path
 from typing import Any, Callable
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _load_check_secrets_module():
+    scanner_path = REPO_ROOT / "scripts" / "check-secrets.py"
+    if not scanner_path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("traverse_check_secrets", scanner_path)
+    if spec is None or spec.loader is None:
+        return None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_CHECK_SECRETS = _load_check_secrets_module()
 
 DEFAULT_CLAUDE_MODEL = "claude-opus-5-5"
 DEFAULT_CLAUDE_EFFORT = "medium"
@@ -141,18 +157,23 @@ def discover_catalog_models(
     return []
 
 
-def _is_sensitive_context_path(rel_path: Path) -> bool:
+def _is_sensitive_context_path(rel_path: Path) -> str | None:
+    rel_posix = rel_path.as_posix()
     parts_lower = [p.lower() for p in rel_path.parts]
     if any(part in _BLOCKED_DIR_PARTS for part in parts_lower):
-        return True
+        return f"Forbidden directory in path: {rel_posix}"
+    if _CHECK_SECRETS is not None:
+        canonical_reason = _CHECK_SECRETS.is_forbidden_path(rel_posix)
+        if canonical_reason:
+            return canonical_reason
     name_lower = rel_path.name.lower()
     if name_lower == ".env" or (name_lower.startswith(".env.") and name_lower not in _ALLOWED_ENV_TEMPLATES):
-        return True
+        return f"Forbidden .env file: {rel_posix}"
     if name_lower in _BLOCKED_SECRET_NAMES:
-        return True
+        return f"Forbidden secret filename: {rel_posix}"
     if rel_path.suffix.lower() in _BLOCKED_SECRET_EXTENSIONS:
-        return True
-    return False
+        return f"Forbidden secret extension: {rel_posix}"
+    return None
 
 
 def load_context_files(
@@ -187,8 +208,9 @@ def load_context_files(
             raise ValueError(f"Context file must reside inside repository root: {raw}")
 
         rel_path = resolved.relative_to(root_resolved)
-        if _is_sensitive_context_path(rel_path):
-            raise ValueError(f"Sensitive/secret context file blocked: {raw}")
+        sensitive_reason = _is_sensitive_context_path(rel_path)
+        if sensitive_reason:
+            raise ValueError(f"Sensitive/secret context file blocked ({sensitive_reason}): {raw}")
 
         if not resolved.is_file():
             raise ValueError(f"Context file not found or not a regular file: {raw}")
@@ -207,6 +229,11 @@ def load_context_files(
             text = raw_bytes.decode("utf-8")
         except UnicodeDecodeError as exc:
             raise ValueError(f"Non-UTF-8 / binary context file blocked: {raw}") from exc
+
+        if _CHECK_SECRETS is not None and rel_path.as_posix() not in _CHECK_SECRETS.CONTENT_SCAN_ALLOWLIST:
+            secret_findings = _CHECK_SECRETS.scan_text(text, source_label=rel_path.as_posix())
+            if secret_findings:
+                raise ValueError(f"Secret literal detected in context file ({secret_findings[0]}): {raw}")
 
         original_chars = len(text)
         remaining = max_total_chars - total_used

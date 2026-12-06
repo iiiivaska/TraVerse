@@ -131,8 +131,25 @@ class ContextFileInliningTests(unittest.TestCase):
         (self.root / "tls.key").write_text("dummy-key-fixture\n", encoding="utf-8")
         (self.root / ".git").mkdir()
         (self.root / ".git" / "config").write_text("[core]\n", encoding="utf-8")
+        (self.root / ".secrets").mkdir()
+        (self.root / ".secrets" / "config.json").write_text('{"k":"v"}\n', encoding="utf-8")
+        (self.root / "prod-service-account.json").write_text('{"type":"sa"}\n', encoding="utf-8")
+        (self.root / "gcp_service_account_prod.json").write_text('{"type":"sa"}\n', encoding="utf-8")
+        (self.root / "cloud_credentials.json").write_text('{"client":"x"}\n', encoding="utf-8")
+        (self.root / "vault.secret").write_text("secret-fixture\n", encoding="utf-8")
 
-        for blocked in (".env", ".env.local", "private.pem", "tls.key", ".git/config"):
+        for blocked in (
+            ".env",
+            ".env.local",
+            "private.pem",
+            "tls.key",
+            ".git/config",
+            ".secrets/config.json",
+            "prod-service-account.json",
+            "gcp_service_account_prod.json",
+            "cloud_credentials.json",
+            "vault.secret",
+        ):
             with self.subTest(blocked=blocked):
                 with self.assertRaises(ValueError):
                     arch_council.load_context_files([blocked], repo_root=self.root)
