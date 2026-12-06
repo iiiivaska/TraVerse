@@ -1,0 +1,20 @@
+# Automated dependency & GitHub Actions security/version updates.
+# Expand with mobile (swift/gradle/npm/pub) and backend ecosystems once Stage 2 stack ADR lands.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Europe/Moscow"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci"
+      prefix-development: "ci"
+      include: "scope"
+    labels:
+      - "track:infra"
+    reviewers:
+      - "iiiivaska"

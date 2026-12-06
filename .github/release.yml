@@ -1,0 +1,34 @@
+# Automatic GitHub Release Notes grouping for SemVer tags (vX.Y.Z).
+changelog:
+  exclude:
+    labels:
+      - ignore-for-release
+      - duplicate
+      - invalid
+      - wontfix
+  categories:
+    - title: "Новые возможности"
+      labels:
+        - enhancement
+    - title: "Исправления"
+      labels:
+        - bug
+    - title: "Дизайн и UX"
+      labels:
+        - "track:design"
+        - "track:ux"
+        - accessibility
+    - title: "Продукт, рынок и исследования"
+      labels:
+        - "track:product"
+        - "track:market"
+        - "track:tech"
+        - "wayfinder:research"
+        - "wayfinder:grilling"
+    - title: "Инфраструктура, CI и документация"
+      labels:
+        - "track:infra"
+        - documentation
+    - title: "Прочие изменения"
+      labels:
+        - "*"
