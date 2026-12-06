@@ -1,6 +1,6 @@
 # TraVerse (working name; candidate: RideVerse)
 
-Global, offline-first cycling exploration app (iOS + Android) centered on Fog of War, hex discovery, gamification, friend fog comparison, group rides, bike garage, and activity imports. Tech stack and backend architecture are **TBD** until product grilling and technical spikes settle constraints.
+Global, offline-first cycling exploration app (iOS + Android) centered on Fog of War, hex discovery, gamification, friend fog comparison, group rides, bike garage, and activity imports. Locked `v1.0` stack (`docs/adr/001`–`004`): **Kotlin Multiplatform** (`domain-core`, `presentation-core`, `storage`) + **Native UI** (`SwiftUI` iOS 16.4+ / `Jetpack Compose` Android API 28+) + **Pure `C++20 / C11 ABI`** `geo-routing-core` (`Valhalla` + `H3` + WAL + clean-room FIT/GPX/TCX) + **Native GPU `map-fog-engine`** (`MapLibre Native` + `PMTiles`) + **`RevenueCat`**.
 
 Treat this repository as a **clean slate** during product discovery: avoid importing assumptions from legacy iOS-only prototypes (`TraVerse-ios-v1`) unless a technical spike explicitly asks to cross-reference prior lessons.
 
@@ -20,8 +20,8 @@ Read the relevant pointer before acting in that area:
 - `docs/research/market/` — primary-source competitor, pricing, and review intel (cycling benchmark list in `README.md`).
 - `docs/research/tech/` — technical and MAU unit-cost feasibility spikes (maps, tiles, H3, routing, GPS, APIs/ToS, mobile stack, backend).
 - `docs/design/` — **Design-First in Figma** architecture, canonical Figma file pointer, multi-page system, `[READY FOR DEV]` vs `[EXPERIMENTAL]` status rules, cycling edge-state checklist (`README.md`), and mirrored Figma change log (`CHANGELOG.md`).
-- `docs/adr/` — Architecture Decision Records (created lazily for hard-to-reverse trade-offs only).
-- `docs/agents/toolbox.md` — full MCP inventory and Stage 2 skill/MCP install catalog (activate after stack ADR).
+- `docs/adr/` — Architecture Decision Records (`ADR-001`–`ADR-004` accepted + index in `docs/adr/README.md`).
+- `docs/agents/toolbox.md` — active Stage 1 + Stage 2 skills, MCP inventory, and verified `context7` library IDs for the locked stack.
 - `docs/agents/orchestration.md` — Orca multi-agent coordinator/worker split, dynamic latest-model selection, and effort routing rules.
 - `docs/agents/delivery-workflow.md` — canonical ticket schema, mandatory Verification Flow, visual screenshot inspection, adversarial bug-hunting, and PR gate.
 - `docs/agents/review-guidelines.md` — AI PR reviewer constitution (`[P0]`/`[P1]`/`[P2]` rubric, anti-nitpick rules, OpenAI Codex GitHub App + local `scripts/codex-pr-review.sh` on `gpt-6.2-sol`, and 2-round closed-loop fix protocol).
@@ -39,8 +39,8 @@ Repo-local skills live in `.agents/skills/` (symlinked at `.claude/skills/` and 
 | **Monetization, paywall & growth** | `monetization-strategy`, `pricing`, `paywalls`, `onboarding`, `marketing-loops`, `aso`, `product-name`, `apple-appstore-reviewer` | `exa`, `firecrawl` |
 | **Geo, API/ToS & MAU cost spikes** | `geo-tech-spike`, `research` | `context7` (SDK/API docs), `exa`, `firecrawl` |
 | **Design-First in Figma (DS, components & flows)** | `figma-use`, `figma-generate-design`, `figma-generate-library`, `frontend-design`, `mobile-ios-design`, `mobile-android-design` | `figma` MCP (`create_session`, `search_design_system`, `use_figma`, `get_screenshot`) |
-| **UI implementation (Figma → Code) & geo spikes** | `figma-design-to-code`, `figma-swiftui`, `figma-implement-motion`, `figma-code-connect`, `prototype` *(geo/map physics only)*, `webapp-testing` | `figma` MCP (`get_design_context`, `get_variable_defs`, `get_screenshot`), `playwright` / Stage 2 simulator MCPs |
-| **Engineering, verification & QA** | `wayfinder`, `codebase-design`, `implement`, `tdd`, `verification-before-completion`, `code-review`, `diagnosing-bugs` | `context7` (up-to-date docs), `playwright` / Stage 2 simulator MCPs, `gh` CLI |
+| **UI implementation (Figma → Code) & geo spikes** | `figma-design-to-code`, `figma-swiftui`, `figma-implement-motion`, `figma-code-connect`, `jetpack-compose-performance`, `swiftui-expert-skill` *(global)*, `prototype` *(geo/map physics only)*, `webapp-testing` | `figma` MCP (`get_design_context`, `get_variable_defs`, `get_screenshot`), `playwright` / Stage 2 simulator MCPs |
+| **Engineering, verification & QA** | `wayfinder`, `codebase-design`, `kotlin-api-design`, `kotlin-concurrency-and-flow`, `android-jni-security`, `swift-concurrency` *(global)*, `implement`, `tdd`, `verification-before-completion`, `code-review`, `diagnosing-bugs` | `context7` (verified IDs in `docs/agents/toolbox.md`), `playwright` / Stage 2 simulator MCPs, `gh` CLI |
 | **High-stakes architecture / ADR / deep-bug council** | `architecture-council` *(selective — saves weekly Claude quota)* | `scripts/arch-council.py` (`agy` Claude Opus `medium` + `codex` Astra `high`, read-only) |
 | **Orchestrator context hygiene & handoff** | `orchestrator-handoff`, `decisions-inbox` | `scripts/context-budget.py`, `scripts/orchestrator-handoff.py`, `orca`, `orca-decisions` |
 | **Store release, TestFlight & Play tracks** | `apple-appstore-reviewer`, `aso` + Stage 2 `asc-*` & `gplay-*` skills (`docs/agents/toolbox.md`) | Stage 2 `asc` CLI (App Store Connect/TestFlight) & `gplay` CLI (Google Play tracks) |

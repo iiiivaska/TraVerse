@@ -1,5 +1,12 @@
 {
   "skills": {
+    "android-jni-security": {
+      "commit": "34c494c3338b336e14c8b7af7f64da7c119a7884",
+      "computedHash": "1672df7760ad046f3e8e1ef54bb4ec7975ab47d1fc5a55830644dc73fe0e5f9b",
+      "skillPath": "security/android-jni-security/SKILL.md",
+      "source": "android/skills",
+      "sourceType": "github"
+    },
     "apple-appstore-reviewer": {
       "commit": "43a11657b19afaa96568f4736a14f80583b8f583",
       "computedHash": "be0e13fc7d40536a1fb6f3e9af524aa60c45a39a403e142d19a55243e95af18e",
@@ -40,6 +47,27 @@
       "computedHash": "ac1d36b9e672b10f82df63c05f5eb030fb672d559e1286b80d24ad5e4d141083",
       "skillPath": "pm-product-discovery/skills/identify-assumptions-new/SKILL.md",
       "source": "phuryn/pm-skills",
+      "sourceType": "github"
+    },
+    "jetpack-compose-performance": {
+      "commit": "34c494c3338b336e14c8b7af7f64da7c119a7884",
+      "computedHash": "22e1854b3bd77e3619c1ccc72137bc13b338b474839e8e81409707933411b61a",
+      "skillPath": "jetpack-compose/jetpack-compose-performance/SKILL.md",
+      "source": "android/skills",
+      "sourceType": "github"
+    },
+    "kotlin-api-design": {
+      "commit": "f46bcfa47e41d64deccb3ab6636d6ffbb7e69c05",
+      "computedHash": "06b6e79a06851f2e7c20ac2a35b67cbc31759e3b1816fc4d477f8276feeef3bb",
+      "skillPath": "skills/kotlin-api-design/SKILL.md",
+      "source": "chrisbanes/skills",
+      "sourceType": "github"
+    },
+    "kotlin-concurrency-and-flow": {
+      "commit": "f46bcfa47e41d64deccb3ab6636d6ffbb7e69c05",
+      "computedHash": "ed845c840aea54ba426ba324b168cb1e4b21d25fc3a8775b0eca202a7c8cccb8",
+      "skillPath": "skills/kotlin-concurrency-and-flow/SKILL.md",
+      "source": "chrisbanes/skills",
       "sourceType": "github"
     },
     "marketing-loops": {
