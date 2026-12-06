@@ -1,7 +1,7 @@
-# TraVerse — Продуктовый гайдлайн (Draft v1.1)
+# TraVerse — Продуктовый гайдлайн (v1.0 · Этап 1 завершён)
 
 > **Бренд и домен**: **TraVerse** · **`traverse.bike`** *(осознанно утверждено основателем после аудитов [#5](docs/product/gtm/naming-audit.md), [#12](docs/product/gtm/naming-round-2.md) и [#14](docs/product/gtm/naming-round-3.md); витринное имя в сторах — с велодескриптором `TraVerse: Cycling Atlas`, под иконкой — `TraVerse`; риски и резервный шорт-лист зафиксированы в [`docs/product/04-constraints-and-risks.md`](docs/product/04-constraints-and-risks.md))*.
-> **Статус**: Этап 1 («Полная продуктовая прожарка») почти завершён — закрыты исследования `#2`–`#5`, `#12`, `#14` и прожарки `#6` ([`01-audience-and-jtbd.md`](docs/product/01-audience-and-jtbd.md)), `#7`–`#8` ([`02-features-and-mvp-scope.md`](docs/product/02-features-and-mvp-scope.md), [`04-constraints-and-risks.md`](docs/product/04-constraints-and-risks.md)) и `#9` ([`03-monetization-and-unit-economics.md`](docs/product/03-monetization-and-unit-economics.md)); впереди финальный синтез `#10`.
+> **Статус**: **Этап 1 («Полная продуктовая прожарка») завершён** — утверждён финальный PRD [`docs/product/00-product-spec.md`](docs/product/00-product-spec.md) (`#10`), а также [`01-audience-and-jtbd.md`](docs/product/01-audience-and-jtbd.md) (`#6`), [`02-features-and-mvp-scope.md`](docs/product/02-features-and-mvp-scope.md) (`#7`, `#8`, `#10`), [`03-monetization-and-unit-economics.md`](docs/product/03-monetization-and-unit-economics.md) (`#9`) и [`04-constraints-and-risks.md`](docs/product/04-constraints-and-risks.md) (`#7`–`#10`). Следующий шаг — **Этап 2** (параллельные тех-спайк `Valhalla`/ADRs + Design-First в Figma).
 
 ## 1. Суть продукта
 
@@ -17,7 +17,7 @@
 
 1. **Туман войны, гексы и квесты (`Fog of War`, `Hex`, `Quest`)**
    - Гибридная геометрия: на близком зуме туман рассеивается плавным коридором вдоль записанного/импортированного `Track`, а прогресс, `Quest`-ы, `Achievement`-ы и дальний обзор Атласа считаются по уличной сетке **H3 Res 10** (`~152 м`).
-   - Система `Quest`-ов решает задачу «куда поехать сегодня, чтобы не катать одни и те же 3 маршрута»: от «Первого квеста» на 15–30 минут рядом с домом до умных маршрутов к кромке тумана и микро-целей внутри открытой зоны + простой ручной конструктор A→B / тап по закрытым гексам.
+   - Система `Quest`-ов решает задачу «куда поехать сегодня, чтобы не катать одни и те же 3 маршрута»: от «Первого квеста» на 15–30 минут рядом с домом до умных маршрутов к кромке тумана и микро-целей внутри открытой зоны + простой A→B в `v1.0` (и ручной конструктор тапом по закрытым гексам в быстром `v1.1`).
    - Умный знаменатель проезжаемых велогексов (ступени 25/50/75/90%+ «Освоено») и 4 спокойных столпа `Achievement` (вехи гексов, связный кластер, освоение парков/районов и глав Атласа, завершённые квесты) — без токсичных стриков и инфантильных RPG-механик.
 2. **Надёжная запись GPS и 100% On-Device open-source велороутинг (Offline-first, Phone-first)**
    - Бескомпромиссная фоновая запись GPS (`Track`, 1Hz WAL-журнал) и мягкая сегментная защита Атласа от случайной поездки на авто/поезде и GPS-телепортаций (с честным зачётом e-bike).
@@ -25,10 +25,10 @@
    - Dual-Mode UX (предварительно, до гейта прототипов): атмосферный Атлас в покое + высококонтрастный дневной HUD навигации на руле и голосовые подсказки для телефона в кармане (+ лёгкий экспорт `.gpx` для велокомпьютеров).
 3. **Легальный 100% локальный импорт истории, приватность и сохранность данных (без Strava API v3)**
    - От **Strava API v3 OAuth** осознанно отказываемся из-за блокирующих ограничений политики от 1 июня 2026 (`docs/research/tech/activity-imports-api-tos.md`).
-   - В **MVP (v1.0)** всё работает локально на устройстве без бэкенда: нативная запись + 1-тап **Apple HealthKit** на iOS (чтение с `isExcludedFromBackup = true` по Apple 5.1.3 + опциональный write-back нативных поездок) + импорт `.fit`/`.gpx`/`.tcx` через системный Share Sheet/Intent + **локальный потоковый Guided Bulk ZIP** (Strava/Garmin/Wahoo, без сервера и скрейпинга) + **ручной локальный экспорт/восстановление резервного снимка Атласа**. Сырые архивы не храним — только компактный 1Hz `Track` + `Hex.provenance_bitmask` + локальные `UUIDv7`.
-   - Защита адреса уже в соло-MVP через **`Privacy Zone`** (1–3 зоны со случайным смещением центра, авто-активна на локальных шаринг-открытках Атласа и `.gpx`-экспорте). Прямые облачные API велокомпьютеров (Garmin, Wahoo, Hammerhead, COROS) и Android Health Connect вынесены строго в **Post-MVP**.
+   - В **жёстком MVP (`v1.0`)** всё работает локально на устройстве без бэкенда: нативная запись + 1-тап **Apple HealthKit** чтение на iOS (`isExcludedFromBackup = true` по Apple 5.1.3) + импорт `.fit`/`.gpx`/`.tcx` через системный Share Sheet/Intent + **локальный потоковый Guided Bulk ZIP** (Strava/Garmin/Wahoo, без сервера и скрейпинга) + экспорт `.gpx`. В быстром **`v1.1` (+4–6 нед)** добавляются опциональный Apple HealthKit write-back и ручной локальный бэкап/восстановление Атласа. Сырые архивы не храним — только компактный 1Hz `Track` + `Hex.provenance_bitmask` + локальные `UUIDv7`.
+   - Защита адреса уже в соло-`v1.0` через **`Privacy Zone`** (1–3 зоны со случайным смещением центра, авто-активна на открытке финиша и экспорте завершённой `Ride` `.gpx`). Прямые облачные API велокомпьютеров (Garmin, Wahoo, Hammerhead, COROS) и Android Health Connect вынесены строго в **Post-MVP**.
 4. **Гараж велосипедов (`Bike Garage`) — ультра-лёгкий вторичный бонус**
-   - Вне онбординга; выбор `Bike` (тип велосипеда автоматически задаёт дефолтный велопрофиль `Valhalla`), счётчик пробега (с авто-подтягиванием из `activities.csv` при ZIP-импорте) и простые bike-level напоминания `Maintenance Schedule` (пресеты 300 / 1 500 км + свой интервал). Детальный покомпонентный учёт — в **Post-MVP / v1.1+**.
+   - Вне онбординга; в **`v1.0`** — карточка `Bike` (тип велосипеда автоматически задаёт дефолтный велопрофиль `Valhalla` + счётчик пробега с авто-подтягиванием из `activities.csv` при ZIP-импорте); в быстром **`v1.1`** — простые bike-level напоминания `Maintenance Schedule` (пресеты 300 / 1 500 км + свой интервал); покомпонентный учёт — в **Post-MVP**.
 
 ### Post-MVP расширение (с чистыми швами с первого дня)
 
@@ -50,12 +50,15 @@
 - **Global-first**: международная аудитория с первого дня (английский как базовый язык продукта + локализация).
 - **Ultra-lean Offline-first / Local-first**: запись трека, просмотр открытой территории, построение и перерасчёт маршрутов работают без сети и без дорогого серверного бэкенда.
 - **Adventure UX + безопасность на руле**: визуальное преимущество не должно ломать читаемость велонавигации на ярком солнце (обязательная проверка через мудборд, кликабельный прототип и полевой тест до продакшн-кода).
+- **Enterprise-модульность и переиспользуемые движки**: с первого дня строим чистую модульную архитектуру без дублирования логики (Single Source of Truth, документированные и контрактно-тестируемые Public API, контроль ацикличного графа зависимостей в CI), выделяя **`Map & Fog Engine`** и **`Geo / Routing / Recording Core`** как автономные пакеты, пригодные для переиспользования в других продуктах; до продакшн-кода подключаем лучшие доступные скиллы и официальную документацию (`context7`) для всех выбранных платформ и фреймворков.
 - **Финансовая и юридическая трезвость**: каждое решение сверяется с реальной unit-экономикой (модель Freemium + `TraVerse Pro` `$29.99/год` / `$4.99/мес` + лимитированный `Founding Lifetime` `$79.99`, маржа >98% на статике R2 — [`03-monetization-and-unit-economics.md`](docs/product/03-monetization-and-unit-economics.md)) и юридическими лимитами платформ (Apple 5.1.3 HealthKit, OSM/ODbL, Strava ToS §19 — запрет скрейпинга).
 
-## 5. План этапа 1 («Полная продуктовая прожарка»)
+## 5. Итоги этапа 1 («Полная продуктовая прожарка») и переход в этап 2
 
 1. **Аудитория, JTBD, позиционирование и первые 5 минут (`#6`)** — **Завершено** → [`docs/product/01-audience-and-jtbd.md`](docs/product/01-audience-and-jtbd.md).
 2. **Точная механика тумана, гексов, квестов, ачивок, роутинга, оффлайна и античита (`#7`)** — **Завершено** → [`docs/product/02-features-and-mvp-scope.md`](docs/product/02-features-and-mvp-scope.md) и [`docs/product/04-constraints-and-risks.md`](docs/product/04-constraints-and-risks.md).
 3. **Локальные швы на Post-MVP, приватность, вторичный Bike Garage и импорты (`#8`)** — **Завершено** → [`docs/product/02-features-and-mvp-scope.md`](docs/product/02-features-and-mvp-scope.md) (разд. 6), [`docs/product/04-constraints-and-risks.md`](docs/product/04-constraints-and-risks.md) (разд. 5) и [`CONTEXT.md`](CONTEXT.md).
 4. **Монетизация и unit-экономика соло local-first MVP (`#9`)** — **Завершено** → [`docs/product/03-monetization-and-unit-economics.md`](docs/product/03-monetization-and-unit-economics.md) и [`docs/product/04-constraints-and-risks.md`](docs/product/04-constraints-and-risks.md) (разд. 6).
-5. **Жёсткий срез MVP и финальная продуктовая спецификация (`#10`)** — финальный раунд: срез v1.0 vs v1.1 vs Post-MVP (`00-product-spec.md`) и входные требования для выбора стека, тех-спайка `Valhalla` и UX-прототипов.
+5. **Жёсткий срез MVP и финальный PRD (`#10`)** — **Завершено** → [`docs/product/00-product-spec.md`](docs/product/00-product-spec.md), [`docs/product/02-features-and-mvp-scope.md`](docs/product/02-features-and-mvp-scope.md) (разд. 7) и [`docs/product/04-constraints-and-risks.md`](docs/product/04-constraints-and-risks.md) (разд. 7).
+
+**Следующий шаг (Этап 2 — параллельно до продакшн-кода)**: (1) Тех-спайк On-Device C++ `Valhalla` + полевой тест 5–10 маршрутов → ADRs (`Stack`, `Map & Fog Engine`, `Local/Imports`, `Billing`) + подключение Stage 2 скиллов и документации; (2) Design-First в Figma (мудборд 2–3 стилей → кликабельный прототип → тест на 5–10 райдерах и Van Westendorp цены); (3) регистрация `traverse.bike` и ASO/GTM-стратегия.
