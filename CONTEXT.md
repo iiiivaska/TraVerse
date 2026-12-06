@@ -1,6 +1,6 @@
 # TraVerse
 
-Cycling exploration domain covering Fog of War map discovery, hexagonal territories, route planning, ride recording, social comparison, group rides, bike maintenance, and external activity imports.
+Cycling exploration domain covering Fog of War map discovery, hexagonal territories, exploration quests, route planning, ride recording, bike maintenance, external activity imports, and future social exploration.
 
 ## Exploration & Map
 
@@ -16,14 +16,18 @@ _Avoid_: Tile, square, cell, polygon, cluster
 The aggregate set of map area and Hexes revealed by a Rider (or shared across a Group Ride).
 _Avoid_: Footprint, heatmap, coverage map
 
+**Quest**:
+An exploration objective generated for or chosen by a Rider—combining target unexplored Hexes or a thematic local exploration goal with a suggested Route and completion state.
+_Avoid_: Mission, challenge, task, errand
+
 **Achievement**:
-A milestone or badge earned by unlocking specific Hex counts, geographic areas, streaks, or exploration challenges.
-_Avoid_: Trophy, medal, quest reward
+A long-term milestone or badge earned by unlocking Hex counts, completing geographic areas, or reaching exploration milestones across Rides.
+_Avoid_: Trophy, medal, quest
 
 ## Riding & Navigation
 
 **Ride**:
-A completed or in-progress cycling session belonging to a Rider, optionally linked to a Bike and an Activity Import source.
+A completed or in-progress cycling session belonging to a Rider, optionally linked to a Bike, a Quest, and an Activity Import source.
 _Avoid_: Workout, session, activity, trip
 
 **Track**:
@@ -33,10 +37,6 @@ _Avoid_: Path, breadcrumb, trace, log
 **Route**:
 A planned cycling course created before or during a Ride for navigation or targeting unexplored areas.
 _Avoid_: Itinerary, trip plan, track (when referring to a planned line)
-
-**Group Ride**:
-A coordinated Ride undertaken together by multiple Riders, enabling shared participation and combined or compared exploration outcomes.
-_Avoid_: Club event, convoy, party, meetup
 
 ## Garage
 
@@ -51,15 +51,19 @@ _Avoid_: Service log, repair alert, reminder
 ## External Data
 
 **Activity Import**:
-An external cycling record ingested from a third-party service or file (such as Strava, Apple Health, Android Health Connect, or GPX/FIT) and converted into a Ride and Track.
+An external cycling record ingested from a third-party service or file (such as Apple Health, GPX/FIT/TCX files, bulk archives, or future hardware APIs) and converted into a Ride and Track with recorded source provenance.
 _Avoid_: Sync job, upload, dump
 
-## Social
+## Social (Post-MVP)
 
 **Rider**:
-A user of the application who records Rides, maintains a garage of Bikes, and explores Territory.
+A user of the application who records Rides, completes Quests, maintains a garage of Bikes, and explores Territory.
 _Avoid_: User, athlete, cyclist, account
 
 **Friend**:
 A mutually connected Rider permitted to compare Fog of War / Hex progress and join Group Rides, subject to privacy settings.
 _Avoid_: Follower, contact, buddy
+
+**Group Ride**:
+A coordinated Ride undertaken together by multiple Riders, enabling shared participation and combined or compared exploration outcomes.
+_Avoid_: Club event, convoy, party, meetup
