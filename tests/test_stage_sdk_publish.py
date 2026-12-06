@@ -209,6 +209,53 @@ class TestStageSdkPublish(unittest.TestCase):
             self.assertNotEqual(res.returncode, 0)
             self.assertIn("check-sdk-fixtures", res.stderr + res.stdout)
 
+    def test_blocks_publish_when_zip_contains_secret_or_env(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "repo"
+            _make_mini_monorepo(root)
+            sdk = root / "packages" / "ride-recording-core"
+            fake_aws = "AKIA" + "9X7M2K4P8Q3R5T6W"
+            with zipfile.ZipFile(sdk / "fixtures" / "import.zip", "w") as zf:
+                zf.writestr(".env", f"AWS_ACCESS_KEY_ID={fake_aws}\n")
+            _write(sdk, "fixtures/PROVENANCE.md", "| `ok.gpx` | synthetic |\n| `import.zip` | synthetic |\n")
+
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT),
+                    "--root",
+                    str(root),
+                    "--sdk",
+                    "ride-recording-core",
+                    "--dry-run",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("check-secrets", res.stderr + res.stdout)
+
+            # Also verify secret inside an innocent filename within the ZIP is caught
+            with zipfile.ZipFile(sdk / "fixtures" / "import.zip", "w") as zf:
+                zf.writestr("notes.txt", f"token={fake_aws}\n")
+            res2 = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT),
+                    "--root",
+                    str(root),
+                    "--sdk",
+                    "ride-recording-core",
+                    "--dry-run",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(res2.returncode, 0)
+            self.assertIn("check-secrets", res2.stderr + res2.stdout)
+
     def test_blocks_publish_when_webp_has_gps_exif(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td) / "repo"
