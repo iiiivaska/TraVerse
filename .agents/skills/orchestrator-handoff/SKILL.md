@@ -38,10 +38,11 @@ Propose a handoff to the founder when **either** condition holds:
      --dry-run --json
    ```
 2. Ask the founder for approval in **Russian**:
-   - **If this session is connected to the Decisions panel (`local.decisions`)**: post a decision via `orca-decisions ask` (using `--args-file` for clean multiline JSON) with explicit options:
+   - **If this session is connected to the Decisions panel (`local.decisions`)**: post a decision via `orca-decisions ask` (using `--args-file` for clean multiline JSON) **and mirror a compact 3–6 line card in chat** (so the founder can also read and approve straight from Orca Mobile):
      - `title`: `"Передать эстафету новому оркестратору (<следующий блок>)"`
      - `question`: concise summary of what was completed, current context metrics (fill %, compactions, turns), exact inherited parameters (`agent`, `model`, `effort`, Decisions = **ON**), and the exact next block of tasks to launch.
      - `options`: `["ОК, запускай нового оркестратора", "Нет, продолжаем в этой сессии"]`
+     - If the founder approves directly in chat (e.g., from Orca Mobile), immediately close the open Decisions card via `orca-decisions withdraw --args '{"id":"D-n","reason":"Отвечено в чате: ОК"}' --json` before running the handoff.
    - **If this session is NOT connected to Decisions**: ask directly in chat with the same summary and wait for an explicit OK ("ОК", "Да", "запускай", etc.).
 3. Wait for the founder's reply. If the founder declines, continue in the current session without launching anything.
 
