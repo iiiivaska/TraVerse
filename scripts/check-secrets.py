@@ -4,6 +4,7 @@
 Modes:
   --staged          Scan staged files & staged diff (default for pre-commit)
   --all             Scan all tracked files in the repository (for CI / audits)
+  --dir PATH        Scan all files recursively under an arbitrary directory (e.g. staged SDK tree)
   --text-stdin      Scan plain text passed on stdin (for commit messages / CLI args)
   --check-path PATH Check whether a file path is a forbidden secret artifact
   --self-test       Run built-in true-positive and false-positive verification tests
@@ -13,10 +14,12 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import io
 import os
 import re
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 FORBIDDEN_FILENAME_PATTERNS = [
@@ -54,6 +57,10 @@ FORBIDDEN_DIR_SEGMENTS = {
 }
 
 MAX_STAGED_FILE_BYTES = 5 * 1024 * 1024  # 5 MiB guard against accidental binaries
+MAX_ZIP_ENTRIES = 256
+MAX_ZIP_ENTRY_BYTES = 10 * 1024 * 1024  # 10 MiB per member
+MAX_ZIP_TOTAL_BYTES = 32 * 1024 * 1024  # 32 MiB total decompressed per archive
+MAX_ZIP_DEPTH = 3
 
 # Paths that may legitimately discuss secret patterns (e.g., this scanner itself).
 CONTENT_SCAN_ALLOWLIST = {
@@ -134,6 +141,71 @@ def scan_text(text: str, source_label: str = "<stdin>") -> list[str]:
     return findings
 
 
+def scan_zip_bytes(raw: bytes, source_label: str, depth: int = 0) -> list[str]:
+    findings: list[str] = []
+    if depth > MAX_ZIP_DEPTH:
+        return [f"{source_label}: ZIP nesting exceeds maximum depth {MAX_ZIP_DEPTH}"]
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(raw), "r")
+    except zipfile.BadZipFile as exc:
+        return [f"{source_label}: Invalid ZIP archive ({exc})"]
+
+    with zf:
+        infos = zf.infolist()
+        if len(infos) > MAX_ZIP_ENTRIES:
+            return [f"{source_label}: ZIP contains {len(infos)} entries (limit {MAX_ZIP_ENTRIES})"]
+
+        total_read = 0
+        for info in infos:
+            if info.is_dir():
+                continue
+            member_label = f"{source_label}!{info.filename}"
+            path_err = is_forbidden_path(info.filename)
+            if path_err:
+                findings.append(f"{member_label}: {path_err}")
+                continue
+            if info.flag_bits & 0x1:
+                findings.append(f"{member_label}: Encrypted ZIP entry cannot be secret-scanned")
+                continue
+            if info.file_size > MAX_ZIP_ENTRY_BYTES:
+                findings.append(f"{member_label}: ZIP entry exceeds size limit ({info.file_size} B)")
+                continue
+
+            try:
+                with zf.open(info, "r") as member:
+                    member_bytes = member.read(MAX_ZIP_ENTRY_BYTES + 1)
+            except (RuntimeError, zipfile.BadZipFile, OSError) as exc:
+                findings.append(f"{member_label}: Failed reading ZIP entry ({exc})")
+                continue
+
+            if len(member_bytes) > MAX_ZIP_ENTRY_BYTES:
+                findings.append(f"{member_label}: Decompressed ZIP entry exceeds {MAX_ZIP_ENTRY_BYTES} B limit")
+                continue
+
+            total_read += len(member_bytes)
+            if total_read > MAX_ZIP_TOTAL_BYTES:
+                findings.append(f"{source_label}: Total decompressed ZIP size exceeds {MAX_ZIP_TOTAL_BYTES} B limit")
+                break
+
+            if info.filename.lower().endswith(".zip") or member_bytes.startswith(b"PK\x03\x04"):
+                findings.extend(scan_zip_bytes(member_bytes, member_label, depth=depth + 1))
+                continue
+
+            if b"\x00" in member_bytes[:8192]:
+                continue
+            findings.extend(scan_text(member_bytes.decode("utf-8", errors="ignore"), source_label=member_label))
+
+    return findings
+
+
+def scan_file_bytes(raw: bytes, source_label: str) -> list[str]:
+    if source_label.lower().endswith(".zip") or raw.startswith(b"PK\x03\x04"):
+        return scan_zip_bytes(raw, source_label)
+    if b"\x00" in raw[:8192]:
+        return []
+    return scan_text(raw.decode("utf-8", errors="ignore"), source_label=source_label)
+
+
 def git_cmd(args: list[str]) -> str:
     res = subprocess.run(["git", *args], capture_output=True, text=True, check=False)
     if res.returncode != 0:
@@ -161,6 +233,13 @@ def scan_staged() -> list[str]:
     for rel in staged_files:
         norm = normalize_rel_path(rel)
         if norm in CONTENT_SCAN_ALLOWLIST:
+            continue
+        p = Path(rel)
+        if p.is_file() and not p.is_symlink() and norm.lower().endswith(".zip"):
+            try:
+                findings.extend(scan_file_bytes(p.read_bytes(), norm))
+            except OSError:
+                pass
             continue
         diff = git_cmd(["diff", "--cached", "-U0", "--", rel])
         added_lines: list[str] = []
@@ -192,9 +271,29 @@ def scan_all_tracked() -> list[str]:
             raw = p.read_bytes()
         except OSError:
             continue
-        if b"\x00" in raw[:8192]:
-            continue  # skip binary files
-        findings.extend(scan_text(raw.decode("utf-8", errors="ignore"), source_label=norm))
+        findings.extend(scan_file_bytes(raw, norm))
+    return findings
+
+
+def scan_directory(root_dir: Path) -> list[str]:
+    findings: list[str] = []
+    if not root_dir.exists():
+        return [f"Directory does not exist: {root_dir}"]
+    for path in sorted(root_dir.rglob("*")):
+        if not path.is_file() or path.is_symlink():
+            continue
+        rel = normalize_rel_path(path.relative_to(root_dir).as_posix())
+        if rel.startswith(".git/"):
+            continue
+        path_err = is_forbidden_path(rel)
+        if path_err:
+            findings.append(path_err)
+            continue
+        try:
+            raw = path.read_bytes()
+        except OSError:
+            continue
+        findings.extend(scan_file_bytes(raw, rel))
     return findings
 
 
@@ -246,6 +345,7 @@ def main() -> int:
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--staged", action="store_true", help="Scan staged git files and diff")
     group.add_argument("--all", action="store_true", help="Scan all git-tracked files")
+    group.add_argument("--dir", metavar="PATH", help="Scan all files recursively under PATH")
     group.add_argument("--text-stdin", action="store_true", help="Scan text from stdin")
     group.add_argument("--check-path", metavar="PATH", help="Check if PATH is a forbidden secret path")
     group.add_argument("--self-test", action="store_true", help="Run internal scanner self-tests")
@@ -261,6 +361,8 @@ def main() -> int:
         return 0
     if args.text_stdin:
         hits = scan_text(sys.stdin.read(), "<input>")
+    elif args.dir:
+        hits = scan_directory(Path(args.dir))
     elif args.all:
         hits = scan_all_tracked()
     else:

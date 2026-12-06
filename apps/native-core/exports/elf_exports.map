@@ -1,0 +1,11 @@
+# Strict ELF symbol export allowlist for libtraverse_native_core.so (ADR-005 §3.1)
+TRAVERSE_NATIVE_CORE_1 {
+  global:
+    tv_rec_*;
+    tv_route_*;
+    tv_fog_*;
+    JNI_OnLoad;
+    Java_com_traverse_*;
+  local:
+    *;
+};

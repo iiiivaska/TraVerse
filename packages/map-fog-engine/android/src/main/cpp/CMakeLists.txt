@@ -1,0 +1,50 @@
+cmake_minimum_required(VERSION 3.22)
+
+project(TraVerseMapFogGLAdapter
+    VERSION 0.1.0
+    DESCRIPTION "Isolated Android OpenGL ES CustomLayerHost adapter (NDK r28, c++_static, 16 KB)"
+    LANGUAGES CXX
+)
+
+# Isolated libtraverse_mapfog_gl.so (ADR-005 §3.1 B1-split):
+# - Compiled with NDK r28 + c++_static matching org.maplibre.gl:android-sdk-opengl:13.8.0
+# - Accepts only flat C11 POD geometry handles (zero C++ STL objects cross .so boundaries)
+# - Strictly 16 KB PT_LOAD aligned (-Wl,-z,max-page-size=16384)
+add_library(traverse_mapfog_gl SHARED
+    mapfog_gl_adapter.cpp
+)
+
+target_compile_features(traverse_mapfog_gl PRIVATE cxx_std_20)
+set_target_properties(traverse_mapfog_gl PROPERTIES
+    CXX_STANDARD 20
+    CXX_STANDARD_REQUIRED ON
+    CXX_EXTENSIONS OFF
+    POSITION_INDEPENDENT_CODE ON
+    CXX_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON
+)
+
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(traverse_mapfog_gl PRIVATE
+        -fvisibility=hidden
+        -fvisibility-inlines-hidden
+        -Wall
+        -Wextra
+        -Wpedantic
+        -ffunction-sections
+        -fdata-sections
+    )
+endif()
+
+if(UNIX AND NOT APPLE)
+    target_link_options(traverse_mapfog_gl PRIVATE
+        "-Wl,--gc-sections"
+        "-Wl,-z,max-page-size=16384"
+    )
+endif()
+
+if(ANDROID)
+    find_library(GLES3_LIB GLESv3)
+    find_library(LOG_LIB log)
+    target_link_libraries(traverse_mapfog_gl PRIVATE ${GLES3_LIB} ${LOG_LIB})
+endif()

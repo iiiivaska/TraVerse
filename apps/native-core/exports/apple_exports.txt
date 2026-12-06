@@ -1,0 +1,4 @@
+# Strict Mach-O symbol export allowlist for TraVerseNativeCore (ADR-005 §3.1)
+_tv_rec_*
+_tv_route_*
+_tv_fog_*
