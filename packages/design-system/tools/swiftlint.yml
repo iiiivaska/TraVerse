@@ -1,0 +1,42 @@
+# Synchronized SwiftLint rules mirroring packages/design-system/tools/check_zero_hardcode.py
+# Enforces ADR-005 §5.2 Zero-Hardcode Gate across SwiftUI layers outside Generated/.
+
+excluded:
+  - ios/Sources/TraVerseDesignSystem/Generated
+  - .build
+  - DerivedData
+
+custom_rules:
+  tv_no_raw_color_init:
+    name: "Zero-Hardcode: No Raw Color Initializer"
+    regex: '\b(?:Color\s*\(\s*(?:red|hue|white|hex|cgColor|uiColor|nsColor)\s*:|(?:UI|NS)Color\s*\(|#colorLiteral\s*\()'
+    match_kinds:
+      - identifier
+      - keyword
+    message: "Hardcoded Color/UIColor initializer is forbidden outside Generated/; use theme.colors.*"
+    severity: error
+
+  tv_no_raw_system_color:
+    name: "Zero-Hardcode: No Raw System Color"
+    regex: '\bColor\.(?:black|white|gray|blue|red|orange|green|yellow|pink|purple|cyan|mint|teal|indigo|brown|primary|secondary)\b'
+    match_kinds:
+      - identifier
+    message: "Hardcoded Color.<system> is forbidden (Color.clear allowed); use theme.colors.*"
+    severity: error
+
+  tv_no_raw_font:
+    name: "Zero-Hardcode: No Raw Font Constructor"
+    regex: '(?:\bFont\.(?:system|custom)\s*\(|\.font\s*\(\s*\.(?:system|custom)\s*\(|\bUIFont(?:\.systemFont|\s*\())'
+    match_kinds:
+      - identifier
+    message: "Hardcoded Font.system/custom is forbidden outside Generated/; use theme.typography.*.font"
+    severity: error
+
+  tv_no_raw_layout_literal:
+    name: "Zero-Hardcode: No Raw SwiftUI Layout Literal"
+    regex: '(?:\.padding\s*\(\s*(?:[1-9]\d*(?:\.\d+)?|\.\w+\s*,\s*[1-9]\d*(?:\.\d+)?)|\.cornerRadius\s*\(\s*[1-9]\d*(?:\.\d+)?|RoundedRectangle\s*\(\s*cornerRadius\s*:\s*[1-9]\d*(?:\.\d+)?)'
+    match_kinds:
+      - identifier
+      - number
+    message: "Hardcoded non-zero padding/cornerRadius is forbidden (0 allowed); use theme.metrics.*"
+    severity: error

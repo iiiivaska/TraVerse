@@ -1,0 +1,37 @@
+{
+  "schemaVersion": "1.0.0",
+  "sdk": "design-system",
+  "targetRepo": "iiiivaska/traverse-design-system",
+  "visibility": "private",
+  "openSourceReady": true,
+  "include": [
+    "README.md",
+    "API.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "Package.swift",
+    "settings.gradle.kts",
+    "build.gradle.kts",
+    "gradle.properties",
+    "consumer-rules.pro",
+    "publish-manifest.json",
+    ".gitignore",
+    ".github/workflows/ci.yml",
+    "tokens/**",
+    "generated/**",
+    "tools/**",
+    "ios/**",
+    "android/**",
+    "examples/catalog-app/**",
+    "fixtures/PROVENANCE.md"
+  ],
+  "exclude": [
+    "**/.build/**",
+    "**/build/**",
+    "**/.gradle/**",
+    "**/__pycache__/**",
+    "**/*.pyc",
+    "**/.DS_Store"
+  ]
+}

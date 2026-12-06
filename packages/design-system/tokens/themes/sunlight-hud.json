@@ -1,0 +1,155 @@
+{
+  "$schema": "https://tr.designtokens.org/format/",
+  "$extensions": {
+    "com.traverse.theme": {
+      "id": "sunlight-hud",
+      "figmaCollection": "Theme/SunlightHUD",
+      "opaqueSurfacesRequired": true
+    }
+  },
+  "surface": {
+    "base": {
+      "$value": "{color.primitives.porcelain.0}",
+      "$type": "color",
+      "$description": "Strictly opaque pure white screen background for direct sunlight"
+    },
+    "dock": {
+      "$value": "{color.primitives.porcelain.0}",
+      "$type": "color",
+      "$description": "Strictly opaque matte dock surface for handlebar readability"
+    },
+    "card": {
+      "$value": "{color.primitives.porcelain.100}",
+      "$type": "color",
+      "$description": "Strictly opaque nested telemetry card surface"
+    },
+    "elevated": {
+      "$value": "{color.primitives.porcelain.200}",
+      "$type": "color",
+      "$description": "Strictly opaque raised HUD control surface"
+    },
+    "inverse-pill": {
+      "$value": "{color.primitives.slate.950}",
+      "$type": "color",
+      "$description": "Strictly opaque maximum-contrast inverted capsule header"
+    }
+  },
+  "border": {
+    "subtle": {
+      "$value": "{color.primitives.porcelain.400}",
+      "$type": "color",
+      "$description": "Strengthened hairline divider readable under direct sun"
+    },
+    "strong": {
+      "$value": "{color.primitives.slate.950}",
+      "$type": "color",
+      "$description": "Maximum-contrast bezel outline for handlebar HUD controls"
+    },
+    "focus": {
+      "$value": "{color.primitives.cobalt.600}",
+      "$type": "color",
+      "$description": "High-contrast control focus ring"
+    }
+  },
+  "ink": {
+    "primary": {
+      "$value": "{color.primitives.slate.950}",
+      "$type": "color",
+      "$description": "Maximum-contrast primary ink (>= 17:1 on white/card surfaces)"
+    },
+    "secondary": {
+      "$value": "{color.primitives.slate.700}",
+      "$type": "color",
+      "$description": "High-contrast sunlight secondary ink (>= 12:1 on base/card)"
+    },
+    "muted": {
+      "$value": "{color.primitives.slate.600}",
+      "$type": "color",
+      "$description": "High-contrast sunlight label ink (>= 7:1 AAA on base/card)"
+    },
+    "inverse": {
+      "$value": "{color.primitives.porcelain.0}",
+      "$type": "color",
+      "$description": "Pure white ink on maximum-contrast inverse capsule (>= 19:1)"
+    },
+    "on-accent": {
+      "$value": "{color.primitives.porcelain.0}",
+      "$type": "color",
+      "$description": "Foreground ink on cobalt, emerald, and vermilion accent fills"
+    }
+  },
+  "accent": {
+    "amber": {
+      "$value": "{color.primitives.amber.500}",
+      "$type": "color",
+      "$description": "Strictly opaque instrument amber HUD maneuver banner and pause fill"
+    },
+    "amber-ink": {
+      "$value": "{color.primitives.slate.950}",
+      "$type": "color",
+      "$description": "Deep graphite ink on instrument amber banner (WCAG AAA 9.64:1)"
+    },
+    "amber-tint": {
+      "$value": "{color.primitives.amber.50}",
+      "$type": "color",
+      "$description": "Strictly opaque amber callout surface tint"
+    },
+    "amber-border": {
+      "$value": "{color.primitives.slate.950}",
+      "$type": "color",
+      "$description": "High-contrast bezel border around sunlight amber callouts"
+    },
+    "corridor": {
+      "$value": "{color.primitives.cobalt.600}",
+      "$type": "color",
+      "$description": "Explored corridor and hex discovery primary accent"
+    },
+    "cobalt-tint": {
+      "$value": "{color.primitives.cobalt.50}",
+      "$type": "color",
+      "$description": "Strictly opaque cobalt callout surface tint"
+    },
+    "record-green": {
+      "$value": "{color.primitives.emerald.600}",
+      "$type": "color",
+      "$description": "Active 1Hz WAL recording and offline-ready status indicator"
+    },
+    "record-green-tint": {
+      "$value": "{color.primitives.emerald.50}",
+      "$type": "color",
+      "$description": "Strictly opaque emerald status surface tint"
+    },
+    "timer-red": {
+      "$value": "{color.primitives.vermilion.600}",
+      "$type": "color",
+      "$description": "Timer, anomaly warning, and GPS-loss alert accent"
+    },
+    "timer-red-tint": {
+      "$value": "{color.primitives.vermilion.50}",
+      "$type": "color",
+      "$description": "Strictly opaque vermilion alert surface tint"
+    }
+  },
+  "map": {
+    "fog": {
+      "$value": "{color.primitives.fog.sunlight}",
+      "$type": "color",
+      "$description": "Unified GPU fog overlay tint at 72% opacity for sunlight legibility"
+    },
+    "route-highlight": {
+      "$value": "{color.primitives.amber.500}",
+      "$type": "color",
+      "$description": "High-visibility dashed route highlight stroke on sunlight map"
+    },
+    "privacy-zone": {
+      "$value": "{color.primitives.privacy.light}",
+      "$type": "color",
+      "$description": "Privacy mask overlay tint at 22% opacity for map canvas"
+    },
+    "corridor-stroke": {
+      "$value": "{color.primitives.cobalt.600}",
+      "$type": "color",
+      "$description": "Explored corridor outline stroke on map canvas"
+    }
+  }
+}

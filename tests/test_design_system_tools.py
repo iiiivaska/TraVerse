@@ -1,0 +1,341 @@
+#!/usr/bin/env python3
+"""TDD tests for packages/design-system Token SSOT codegen and AST Zero-Hardcode Gate."""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DS_ROOT = REPO_ROOT / "packages/design-system"
+TOOLS_DIR = DS_ROOT / "tools"
+
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+
+import check_zero_hardcode as zero_hardcode  # noqa: E402
+import generate_tokens as token_gen  # noqa: E402
+
+FORBIDDEN_DOMAIN_TERMS_RE = re.compile(
+    r"\b(?:quest|quests|bike|bikes|achievement|achievements|traversepro|rider|riders|friend|friends|group\s+ride|group\s+rides)\b",
+    re.IGNORECASE,
+)
+
+
+def _copy_design_system(dst: Path) -> Path:
+    def _ignore(_dir: str, names: list[str]) -> set[str]:
+        return {n for n in names if n in {".build", "build", ".gradle", "__pycache__", ".swiftpm"}}
+
+    target = dst / "design-system"
+    shutil.copytree(DS_ROOT, target, ignore=_ignore)
+    return target
+
+
+class TestDesignSystemTokenSSOT(unittest.TestCase):
+    def test_live_tokens_valid_and_zero_drift(self) -> None:
+        vt = token_gen.validate_tokens(DS_ROOT)
+        self.assertEqual(vt.variable_count, 147)
+        self.assertEqual(len(vt.primitives), 37)
+        self.assertEqual(len(vt.themes), 3)
+        for theme in vt.themes.values():
+            self.assertEqual(len(theme.tokens), 27)
+        self.assertEqual(len(vt.metrics), 18)
+        self.assertEqual(len(vt.font_families) + len(vt.font_sizes), 11)
+        self.assertEqual(len(vt.text_styles), 11)
+        self.assertEqual(len(vt.elevation), 3)
+        self.assertEqual(token_gen.run_generator(DS_ROOT, check=True), 0)
+
+    def test_android_kotlin_generates_real_font_families_and_host_injection(self) -> None:
+        kotlin_out = (
+            DS_ROOT / "android/src/main/kotlin/com/traverse/designsystem/generated/DesignTokens.kt"
+        ).read_text(encoding="utf-8")
+        # Must not unconditionally substitute Oswald/Inter/JetBrains Mono with generic system families
+        self.assertNotIn("FontFamily.SansSerif", kotlin_out)
+        self.assertNotIn("FontFamily.Monospace", kotlin_out)
+        self.assertIn('DeviceFontFamilyName("Oswald")', kotlin_out)
+        self.assertIn('DeviceFontFamilyName("JetBrains Mono")', kotlin_out)
+        self.assertIn('DeviceFontFamilyName("Inter")', kotlin_out)
+        self.assertIn("data class TvFontFamilies(", kotlin_out)
+        self.assertIn("fun create(fontFamilies: TvFontFamilies = TvFontFamilies.DeviceDefaults)", kotlin_out)
+        self.assertIn("fun resolvedForFontScale(currentFontScale: Float): TextStyle", kotlin_out)
+
+    def test_zero_domain_leakage_and_zero_parent_path_escapes(self) -> None:
+        excluded_dirs = {".build", "build", ".gradle", "__pycache__", ".swiftpm"}
+        for path in sorted(DS_ROOT.rglob("*")):
+            if not path.is_file():
+                continue
+            rel = path.relative_to(DS_ROOT)
+            if any(part in excluded_dirs for part in rel.parts):
+                continue
+            # Skip token generator's own regex definition of forbidden terms
+            if rel.as_posix() == "tools/generate_tokens.py":
+                continue
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            match = FORBIDDEN_DOMAIN_TERMS_RE.search(text)
+            self.assertIsNone(
+                match,
+                f"Forbidden domain term '{match.group(0) if match else ''}' found in packages/design-system/{rel}",
+            )
+
+        for manifest_rel in (
+            "Package.swift",
+            "settings.gradle.kts",
+            "build.gradle.kts",
+            "publish-manifest.json",
+            ".github/workflows/ci.yml",
+        ):
+            content = (DS_ROOT / manifest_rel).read_text(encoding="utf-8")
+            self.assertNotIn("../", content, f"Parent path escape '../' found in {manifest_rel}")
+
+    def test_single_primitive_edit_breaks_check_and_propagates_to_all_targets(self) -> None:
+        """User flow 1: editing 1 primitive breaks --check until regenerated across Swift, Kotlin, and JSON."""
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_root = _copy_design_system(Path(tmp))
+            prim_path = copy_root / "tokens/primitives.json"
+            manifest_path = copy_root / "tokens/figma-sync-manifest.json"
+
+            prim_data = json.loads(prim_path.read_text(encoding="utf-8"))
+            prim_data["color"]["primitives"]["porcelain"]["50"]["$value"] = "#F5F7FB"
+            prim_path.write_text(json.dumps(prim_data, indent=2) + "\n", encoding="utf-8")
+
+            manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+            for item in manifest_data["variables"]:
+                if item["tokenPath"] == "color.primitives.porcelain.50":
+                    item["value"] = "#F5F7FB"
+            manifest_path.write_text(json.dumps(manifest_data, indent=2) + "\n", encoding="utf-8")
+
+            # Before regeneration, --check must fail with drift
+            self.assertEqual(token_gen.run_generator(copy_root, check=True), 1)
+
+            # Regenerate and verify propagation
+            self.assertEqual(token_gen.run_generator(copy_root, check=False), 0)
+            self.assertEqual(token_gen.run_generator(copy_root, check=True), 0)
+
+            swift_out = (
+                copy_root / "ios/Sources/TraVerseDesignSystem/Generated/DesignTokens.swift"
+            ).read_text(encoding="utf-8")
+            kotlin_out = (
+                copy_root / "android/src/main/kotlin/com/traverse/designsystem/generated/DesignTokens.kt"
+            ).read_text(encoding="utf-8")
+            bundle_out = (copy_root / "tokens/tokens.json").read_text(encoding="utf-8")
+
+            self.assertIn("#F5F7FB", swift_out)
+            self.assertIn("0xFFF5F7FBL", kotlin_out)
+            self.assertIn("#F5F7FB", bundle_out)
+
+    def test_hypothesis_1a_translucent_sunlight_hud_surface_rejected(self) -> None:
+        """Bug Hypothesis 1 (opacity): translucent surface on SunlightHUD must fail opacity validation."""
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_root = _copy_design_system(Path(tmp))
+            sunlight_path = copy_root / "tokens/themes/sunlight-hud.json"
+            manifest_path = copy_root / "tokens/figma-sync-manifest.json"
+
+            # Point SunlightHUD surface.elevated to translucent fog.sunlight (alpha = 0.72)
+            sunlight_data = json.loads(sunlight_path.read_text(encoding="utf-8"))
+            sunlight_data["surface"]["elevated"]["$value"] = "{color.primitives.fog.sunlight}"
+            sunlight_path.write_text(json.dumps(sunlight_data, indent=2) + "\n", encoding="utf-8")
+
+            manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+            for item in manifest_data["variables"]:
+                if item["tokenPath"] == "themes.sunlight-hud.surface.elevated":
+                    item["aliasOf"] = "color.primitives.fog.sunlight"
+            manifest_path.write_text(json.dumps(manifest_data, indent=2) + "\n", encoding="utf-8")
+
+            with self.assertRaises(token_gen.TokenValidationError) as ctx:
+                token_gen.validate_tokens(copy_root)
+            msg = str(ctx.exception)
+            self.assertIn("SunlightHUD opacity violation", msg)
+            self.assertIn("surface.elevated", msg)
+
+    def test_hypothesis_1b_low_contrast_sunlight_hud_rejected(self) -> None:
+        """Bug Hypothesis 1 (WCAG): degraded contrast in SunlightHUD must fail WCAG validation."""
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_root = _copy_design_system(Path(tmp))
+            prim_path = copy_root / "tokens/primitives.json"
+            manifest_path = copy_root / "tokens/figma-sync-manifest.json"
+
+            # Lower slate.700 (SunlightHUD ink/secondary) to light gray #B8C0CC (< 2:1 on #FFFFFF)
+            prim_data = json.loads(prim_path.read_text(encoding="utf-8"))
+            prim_data["color"]["primitives"]["slate"]["700"]["$value"] = "#B8C0CC"
+            prim_path.write_text(json.dumps(prim_data, indent=2) + "\n", encoding="utf-8")
+
+            manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+            for item in manifest_data["variables"]:
+                if item["tokenPath"] == "color.primitives.slate.700":
+                    item["value"] = "#B8C0CC"
+            manifest_path.write_text(json.dumps(manifest_data, indent=2) + "\n", encoding="utf-8")
+
+            with self.assertRaises(token_gen.TokenValidationError) as ctx:
+                token_gen.validate_tokens(copy_root)
+            self.assertIn("WCAG contrast failure", str(ctx.exception))
+            self.assertIn("sunlight-hud", str(ctx.exception))
+
+    def test_hypothesis_2_missing_theme_key_in_atlas_dark_rejected(self) -> None:
+        """Bug Hypothesis 2: deleting 1 key from atlas-dark.json must fail naming the missing key."""
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_root = _copy_design_system(Path(tmp))
+            dark_path = copy_root / "tokens/themes/atlas-dark.json"
+            dark_data = json.loads(dark_path.read_text(encoding="utf-8"))
+            del dark_data["surface"]["elevated"]
+            dark_path.write_text(json.dumps(dark_data, indent=2) + "\n", encoding="utf-8")
+
+            with self.assertRaises(token_gen.TokenValidationError) as ctx:
+                token_gen.validate_tokens(copy_root)
+            msg = str(ctx.exception)
+            self.assertIn("atlas-dark", msg)
+            self.assertIn("surface.elevated", msg)
+
+
+class TestZeroHardcodeAstGate(unittest.TestCase):
+    def test_live_design_system_has_zero_violations(self) -> None:
+        scanned, violations = zero_hardcode.scan_paths([DS_ROOT])
+        self.assertGreaterEqual(scanned, 5)
+        self.assertEqual(
+            violations,
+            [],
+            "Unexpected violations in packages/design-system:\n"
+            + "\n".join(v.format() for v in violations),
+        )
+
+    def test_hypothesis_3_swift_true_positives_including_multiline_and_indirection(self) -> None:
+        swift_bad = """
+import SwiftUI
+
+struct BadView: View {
+    let indirectHex = Color(hex: "#111317")
+    let multilineRgb = Color(
+        red: 0.1,
+        green: 0.2,
+        blue: 0.3
+    )
+    let rawUi = UIColor(red: 0.2, green: 0.2, blue: 0.2, alpha: 1.0)
+    let literal = #colorLiteral(red: 1, green: 0, blue: 0, alpha: 1)
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Text("Hello")
+                .font(.system(size: 14))
+                .foregroundColor(.black)
+                .padding(16)
+                .cornerRadius(8)
+            Text("Custom")
+                .font(Font.custom("Inter", size: 16))
+                .foregroundStyle(Color.white)
+                .frame(width: 44)
+            RoundedRectangle(cornerRadius: 12)
+                .fill(.red)
+        }
+    }
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_file = Path(tmp) / "BadView.swift"
+            bad_file.write_text(swift_bad, encoding="utf-8")
+            violations = zero_hardcode.scan_file(bad_file)
+
+        rules = [v.rule for v in violations]
+        self.assertGreaterEqual(rules.count("swift-raw-color-init"), 4)
+        self.assertGreaterEqual(rules.count("swift-raw-system-color"), 3)
+        self.assertGreaterEqual(rules.count("swift-raw-font"), 2)
+        self.assertGreaterEqual(rules.count("swift-raw-layout-literal"), 5)
+
+    def test_hypothesis_3_swift_false_positive_immunity(self) -> None:
+        swift_clean = '''
+import SwiftUI
+
+// Color(hex: "#111317") .padding(16) .font(.system(size: 14))
+/* Outer comment
+   /* Nested comment: Color(red: 0.1, green: 0.2, blue: 0.3) Color.black */
+   Still comment: .padding(24)
+*/
+struct CleanView: View {
+    let theme: TvTheme
+    let docs = "Color(hex: \\"#111317\\") .padding(16)"
+    let rawDocs = #"Color.white .font(.system(size: 18))"#
+
+    var body: some View {
+        VStack(spacing: theme.metrics.spacingMd) {
+            Text("Tokenized")
+                .font(theme.typography.bodyRegular.font)
+                .foregroundStyle(theme.colors.inkPrimary)
+                .padding(0)
+                .padding(.horizontal, theme.metrics.spacingLg)
+                .background(Color.clear)
+                .overlay(Color.clear.opacity(0.75))
+                .frame(minHeight: theme.metrics.touchMin)
+        }
+    }
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            clean_file = Path(tmp) / "CleanView.swift"
+            clean_file.write_text(swift_clean, encoding="utf-8")
+            violations = zero_hardcode.scan_file(clean_file)
+        self.assertEqual(violations, [], [v.format() for v in violations])
+
+    def test_hypothesis_3_kotlin_true_positives_and_false_positive_immunity(self) -> None:
+        kotlin_bad = """
+package demo
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+val accent = Color(0xFFF5A600)
+val qualifiedAccent = androidx.compose.ui.graphics.Color(0xFFF5A600L)
+val multilineColor = Color(
+    0xFF111317
+)
+val badSys = Color.Black
+val badStyle = TextStyle(fontSize = 14.sp)
+val badPad = 16.dp
+"""
+        kotlin_clean = '''
+package demo
+
+// val accent = Color(0xFFF5A600) 16.dp
+/* Outer comment
+   /* Nested comment: Color.Black TextStyle(fontSize = 14.sp) */
+   Still comment: 24.dp
+*/
+val docString = """Color(0xFFF5A600) 16.dp Color.White"""
+val okTransparent = Color.Transparent
+val okZero = 0.dp
+val okZeroFloat = 0.0.dp
+val okOpacity = 0.75f
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bad_kt = root / "Bad.kt"
+            clean_kt = root / "Clean.kt"
+            gen_kt = root / "generated/Ignored.kt"
+            gen_kt.parent.mkdir(parents=True)
+
+            bad_kt.write_text(kotlin_bad, encoding="utf-8")
+            clean_kt.write_text(kotlin_clean, encoding="utf-8")
+            gen_kt.write_text(kotlin_bad, encoding="utf-8")
+
+            bad_violations = zero_hardcode.scan_file(bad_kt)
+            bad_rules = [v.rule for v in bad_violations]
+            self.assertGreaterEqual(bad_rules.count("kotlin-raw-color-init"), 3)
+            self.assertIn("kotlin-raw-system-color", bad_rules)
+            self.assertIn("kotlin-raw-font", bad_rules)
+            self.assertGreaterEqual(bad_rules.count("kotlin-raw-dimension-literal"), 2)
+
+            clean_violations = zero_hardcode.scan_file(clean_kt)
+            self.assertEqual(clean_violations, [], [v.format() for v in clean_violations])
+
+            # generated/ directory must be excluded automatically by scan_paths
+            scanned, dir_violations = zero_hardcode.scan_paths([gen_kt.parent])
+            self.assertEqual(scanned, 0)
+            self.assertEqual(dir_violations, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

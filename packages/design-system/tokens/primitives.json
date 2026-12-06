@@ -1,0 +1,208 @@
+{
+  "$schema": "https://tr.designtokens.org/format/",
+  "color": {
+    "primitives": {
+      "porcelain": {
+        "0": {
+          "$value": "#FFFFFF",
+          "$type": "color",
+          "$description": "Pure porcelain white base surface"
+        },
+        "50": {
+          "$value": "#F7F8FA",
+          "$type": "color",
+          "$description": "Porcelain light screen background and dark primary ink"
+        },
+        "100": {
+          "$value": "#F1F3F6",
+          "$type": "color",
+          "$description": "Porcelain card surface"
+        },
+        "200": {
+          "$value": "#E6E9EF",
+          "$type": "color",
+          "$description": "Porcelain elevated control surface"
+        },
+        "300": {
+          "$value": "#D5DAE3",
+          "$type": "color",
+          "$description": "Porcelain subtle hairline border"
+        },
+        "400": {
+          "$value": "#B9C1CE",
+          "$type": "color",
+          "$description": "Porcelain high-contrast sunlight subtle border"
+        }
+      },
+      "slate": {
+        "300": {
+          "$value": "#A5AEBD",
+          "$type": "color",
+          "$description": "Dark mode secondary ink (WCAG AAA >= 7:1)"
+        },
+        "400": {
+          "$value": "#828C9D",
+          "$type": "color",
+          "$description": "Dark mode muted leader-row ink (WCAG AA >= 4.5:1)"
+        },
+        "500": {
+          "$value": "#5D6675",
+          "$type": "color",
+          "$description": "Light mode muted leader-row ink (WCAG AA >= 5:1)"
+        },
+        "600": {
+          "$value": "#434B59",
+          "$type": "color",
+          "$description": "Light mode secondary ink and sunlight muted ink"
+        },
+        "700": {
+          "$value": "#2A2F3A",
+          "$type": "color",
+          "$description": "Dark subtle border, dark elevated surface, and sunlight secondary ink"
+        },
+        "800": {
+          "$value": "#1E222A",
+          "$type": "color",
+          "$description": "Graphite dark nested card surface"
+        },
+        "850": {
+          "$value": "#16191F",
+          "$type": "color",
+          "$description": "Graphite dark matte dock surface"
+        },
+        "900": {
+          "$value": "#111317",
+          "$type": "color",
+          "$description": "Light primary ink, inverse capsule pill, and strong border"
+        },
+        "950": {
+          "$value": "#0A0C0F",
+          "$type": "color",
+          "$description": "Deep graphite dark base, sunlight primary ink, and amber contrast ink"
+        }
+      },
+      "amber": {
+        "50": {
+          "$value": "#FFF4D6",
+          "$type": "color",
+          "$description": "Light instrument amber soft tint"
+        },
+        "400": {
+          "$value": "#FFB81C",
+          "$type": "color",
+          "$description": "Dark mode instrument amber accent and route highlight"
+        },
+        "500": {
+          "$value": "#F5A600",
+          "$type": "color",
+          "$description": "Light and sunlight instrument amber (pause control and maneuver banner)"
+        },
+        "600": {
+          "$value": "#C88200",
+          "$type": "color",
+          "$description": "Light mode high-legibility dashed route highlight"
+        },
+        "950": {
+          "$value": "#332507",
+          "$type": "color",
+          "$description": "Dark mode instrument amber subtle tint"
+        }
+      },
+      "cobalt": {
+        "50": {
+          "$value": "#E8F0FE",
+          "$type": "color",
+          "$description": "Light cobalt accent soft tint"
+        },
+        "400": {
+          "$value": "#528BFF",
+          "$type": "color",
+          "$description": "Dark mode corridor and hex discovery accent"
+        },
+        "600": {
+          "$value": "#1D4ED8",
+          "$type": "color",
+          "$description": "Light and sunlight corridor and hex discovery accent"
+        },
+        "950": {
+          "$value": "#122347",
+          "$type": "color",
+          "$description": "Dark mode cobalt soft tint"
+        }
+      },
+      "emerald": {
+        "50": {
+          "$value": "#E6F7ED",
+          "$type": "color",
+          "$description": "Light recording-active emerald soft tint"
+        },
+        "400": {
+          "$value": "#22C55E",
+          "$type": "color",
+          "$description": "Dark mode active recording and offline-ready accent"
+        },
+        "600": {
+          "$value": "#15803D",
+          "$type": "color",
+          "$description": "Light and sunlight active recording and offline-ready accent"
+        },
+        "950": {
+          "$value": "#0F291A",
+          "$type": "color",
+          "$description": "Dark mode recording-active emerald soft tint"
+        }
+      },
+      "vermilion": {
+        "50": {
+          "$value": "#FEECEB",
+          "$type": "color",
+          "$description": "Light alert vermilion soft tint"
+        },
+        "400": {
+          "$value": "#FF5A4E",
+          "$type": "color",
+          "$description": "Dark mode timer, anomaly, and GPS-loss alert accent"
+        },
+        "600": {
+          "$value": "#D92D20",
+          "$type": "color",
+          "$description": "Light and sunlight timer, anomaly, and GPS-loss alert accent"
+        },
+        "950": {
+          "$value": "#331412",
+          "$type": "color",
+          "$description": "Dark mode alert vermilion soft tint"
+        }
+      },
+      "fog": {
+        "light": {
+          "$value": "#D6DCE6C7",
+          "$type": "color",
+          "$description": "AtlasLight GPU fog overlay tint at 78% opacity"
+        },
+        "dark": {
+          "$value": "#0B0E14CC",
+          "$type": "color",
+          "$description": "AtlasDark GPU fog overlay tint at 80% opacity"
+        },
+        "sunlight": {
+          "$value": "#C8D0DCB8",
+          "$type": "color",
+          "$description": "SunlightHUD GPU fog overlay tint at 72% opacity"
+        }
+      },
+      "privacy": {
+        "light": {
+          "$value": "#7C3AED38",
+          "$type": "color",
+          "$description": "Light and sunlight map privacy mask overlay at 22% opacity"
+        },
+        "dark": {
+          "$value": "#A78BFA47",
+          "$type": "color",
+          "$description": "Dark mode map privacy mask overlay at 28% opacity"
+        }
+      }
+    }
+  }
+}
