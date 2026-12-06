@@ -15,23 +15,26 @@ Read the relevant pointer before acting in that area:
 
 - `PRODUCT.md` — product vision, pillars, non-goals, and open questions; read before any product, market, UX, or scoping task.
 - `CONTEXT.md` — canonical domain glossary; read before naming concepts, writing specs, or modeling data.
-- `docs/product/` — product specs, audience/JTBD, monetization, constraints, and GTM/ASO (`docs/product/gtm/`).
-- `docs/research/market/` — primary-source competitor, pricing, store-review, and market intel reports.
-- `docs/research/tech/` — technical and unit-cost feasibility spikes (maps, tiles, H3, routing, GPS, APIs/ToS, mobile stack, backend).
-- `docs/design/` — user flows, cycling edge states, and throwaway interactive prototypes.
+- `docs/product/` — product specs, 6-pillar grilling checklist (`README.md`), monetization, constraints, and GTM/ASO (`docs/product/gtm/`).
+- `docs/research/market/` — primary-source competitor, pricing, and review intel (cycling benchmark list in `README.md`).
+- `docs/research/tech/` — technical and MAU unit-cost feasibility spikes (maps, tiles, H3, routing, GPS, APIs/ToS, mobile stack, backend).
+- `docs/design/` — user flows, cycling edge-state checklist (`README.md`), and interactive prototypes.
 - `docs/adr/` — Architecture Decision Records (created lazily for hard-to-reverse trade-offs only).
+- `docs/agents/toolbox.md` — full MCP inventory and Stage 2 skill/MCP install catalog (activate after stack ADR).
 
-## Project Skills
+## Skill & MCP Routing Map
 
-Repo-local skills live in `.agents/skills/` (symlinked at `.claude/skills/` so Gemini/Antigravity, Claude Code, Codex, and Orca share one source):
+Repo-local skills live in `.agents/skills/` (symlinked at `.claude/skills/`) alongside global workflow skills. Reach for the matching skill and MCP server automatically for each phase:
 
-- `product-grilling` — structured product stress-test (audience, features, monetization, unit economics, constraints) writing specs to `docs/product/`.
-- `market-intel` — primary-source competitor, pricing, and store-review analysis writing to `docs/research/market/`.
-- `geo-tech-spike` — geospatial, mapping, routing, API/ToS, and MAU cost-model feasibility spikes writing to `docs/research/tech/`.
-- `gtm-aso` — naming checks, distribution channels, paywall hypotheses, and App Store / Google Play ASO writing to `docs/product/gtm/`.
-- `ux-flow-prototype` — cycling user flows, edge-state checklists, and throwaway interactive prototypes in `docs/design/`.
-
-Combine these with the global workflow skills (`wayfinder`, `grilling`, `domain-modeling`, `research`, `prototype`, `to-spec`, `to-tickets`, `triage`, `implement`, `tdd`, `code-review`, `diagnosing-bugs`).
+| Phase / Trigger | Skills to invoke | MCP / Tools to use |
+| --- | --- | --- |
+| **Product grilling & decisions** | `grill-with-docs` (`grilling` + `domain-modeling`), `identify-assumptions-new`, `strategy-red-team`, `pre-mortem` | `gh` CLI (Wayfinder tickets) |
+| **PRD & spec synthesis** | `create-prd` (product specs), `to-spec` / `to-tickets` (engineering specs) | `gh` CLI |
+| **Market & competitor intel** | `competitor-profiling`, `research` | `exa` (deep search), `firecrawl` (scrape pricing/pages) |
+| **Monetization, paywall & growth** | `monetization-strategy`, `pricing`, `paywalls`, `onboarding`, `marketing-loops`, `aso`, `product-name` | `exa`, `firecrawl` |
+| **Geo, API/ToS & MAU cost spikes** | `geo-tech-spike`, `research` | `context7` (SDK/API docs), `exa`, `firecrawl` |
+| **UX flows & interactive prototypes** | `prototype`, `frontend-design`, `mobile-ios-design`, `mobile-android-design` | `figma` (design files), `playwright` / browser (verify HTML prototypes) |
+| **Engineering & QA** | `wayfinder`, `codebase-design`, `implement`, `tdd`, `code-review`, `diagnosing-bugs` | `context7` (up-to-date docs), `gh` CLI |
 
 ## Multi-Agent & Orca Conventions
 
