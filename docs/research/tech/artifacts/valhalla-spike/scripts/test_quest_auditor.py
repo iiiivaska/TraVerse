@@ -181,6 +181,58 @@ class QuestSafetyAuditorRegressionTests(unittest.TestCase):
         self.assertGreater(res["total_problematic_pct"], 40.0)
         self.assertFalse(res["passes_20pct_kill_criterion"])
 
+    def test_audit_does_not_double_count_hazardous_backtrack_spur(self):
+        # 16.9 km clean loop with a single 2.0 km out-and-back spur on a 70 km/h primary road
+        # Union problematic should be ~11.8% (PASS), NOT ~23.7% (double-counted FAIL).
+        spur_out = [(52.5000 + i * 0.00045, 13.4000) for i in range(21)]  # ~1.0 km north
+        spur_in = list(reversed(spur_out))[1:]  # ~1.0 km south along identical spur
+        # 14.9 km clean non-backtracking square loop attached to origin
+        east = [(52.5000, 13.4000 + i * 0.0025) for i in range(1, 23)]   # ~3.7 km east
+        south = [(52.5000 - i * 0.0015, east[-1][1]) for i in range(1, 23)]  # ~3.7 km south
+        west = [(south[-1][0], east[-1][1] - i * 0.0025) for i in range(1, 23)]  # ~3.7 km west
+        north = [(south[-1][0] + i * 0.0015, 13.4000) for i in range(1, 23)]  # ~3.7 km north
+        coords = spur_out + spur_in + east + south + west + north
+
+        spur_end_idx = len(spur_out) + len(spur_in) - 1
+        edges = [
+            {
+                "way_id": 1001,
+                "begin_shape_index": 0,
+                "end_shape_index": spur_end_idx,
+                "names": ["Fast Primary Spur"],
+                "length": 2.0,
+                "road_class": "primary",
+                "use": "road",
+                "surface": "paved_smooth",
+                "cycle_lane": "none",
+                "speed": 20.0,
+                "speed_limit": 70.0,
+                "lane_count": 2,
+                "sac_scale": 0,
+            },
+            {
+                "way_id": 1002,
+                "begin_shape_index": spur_end_idx,
+                "end_shape_index": len(coords) - 1,
+                "names": ["Clean Residential Loop"],
+                "length": 14.9,
+                "road_class": "residential",
+                "use": "road",
+                "surface": "paved_smooth",
+                "cycle_lane": "dedicated",
+                "speed": 20.0,
+                "speed_limit": 30.0,
+                "lane_count": 1,
+                "sac_scale": 0,
+            },
+        ]
+        res = gq.evaluate_audit_edges(edges, coords, [{"type": 12}], "city")
+        # Both road-attr (~11.8%) and backtrack (~11.8%) are present, but their UNION must stay ~11.8% (< 15%), not 23.7%
+        self.assertGreater(res["road_attr_problematic_pct"], 10.0)
+        self.assertGreater(res["backtrack_pct"], 10.0)
+        self.assertLess(res["total_problematic_pct"], 15.0)
+        self.assertTrue(res["passes_20pct_kill_criterion"])
+
 
 if __name__ == "__main__":
     unittest.main()

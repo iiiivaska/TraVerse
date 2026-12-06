@@ -260,22 +260,29 @@ def snap_safe_frontier_point(
     return (clat, clon)
 
 
-def compute_backtrack_km(coords: List[Tuple[float, float]], seg_step_m: float = 25.0) -> Tuple[float, float]:
+def compute_backtrack_segments(
+    coords: List[Tuple[float, float]], seg_step_m: float = 25.0
+) -> Tuple[float, float, List[Tuple[float, float]]]:
     """
     Measures dead-end / out-and-back bidirectional backtracking distance (km) along a route.
-    Subdivides polyline segments into ~25 m micro-segments and marks any micro-segment whose
-    midpoint falls within ~22 m of another micro-segment traversed in the opposite direction
-    (heading difference >= 145 deg). Returns `(backtrack_km, total_geom_km)`.
+    Subdivides each polyline segment `coords[i] -> coords[i+1]` into ~25 m micro-segments and
+    marks any micro-segment whose midpoint falls within ~22 m of another micro-segment traversed
+    in the opposite direction (heading difference >= 145 deg).
+    Returns `(backtrack_km, total_geom_km, per_segment_stats)` where `per_segment_stats[i]` is
+    `(seg_len_km, seg_backtrack_km)` for segment `i` (`0 <= i < len(coords) - 1`).
     """
     if len(coords) < 2:
-        return (0.0, 0.0)
+        return (0.0, 0.0, [])
 
-    micro: List[Tuple[float, float, float, float]] = []  # (mid_lat, mid_lon, heading_deg, len_m)
+    # (mid_lat, mid_lon, heading_deg, len_m, seg_idx)
+    micro: List[Tuple[float, float, float, float, int]] = []
+    seg_lens_m: List[float] = [0.0] * (len(coords) - 1)
     total_m = 0.0
-    for i in range(1, len(coords)):
-        lat1, lon1 = coords[i - 1]
-        lat2, lon2 = coords[i]
+    for i in range(len(coords) - 1):
+        lat1, lon1 = coords[i]
+        lat2, lon2 = coords[i + 1]
         d = haversine_m(lat1, lon1, lat2, lon2)
+        seg_lens_m[i] = d
         if d < 0.5:
             continue
         total_m += d
@@ -286,22 +293,22 @@ def compute_backtrack_km(coords: List[Tuple[float, float]], seg_step_m: float = 
             t = (s + 0.5) / steps
             mlat = lat1 + (lat2 - lat1) * t
             mlon = lon1 + (lon2 - lon1) * t
-            micro.append((mlat, mlon, hdg, step_len))
+            micro.append((mlat, mlon, hdg, step_len, i))
 
     if not micro:
-        return (0.0, 0.0)
+        return (0.0, 0.0, [(0.0, 0.0)] * (len(coords) - 1))
 
-    # Spatial grid index (~30 m buckets) for fast O(N) reverse-segment detection
     lat_cell = 30.0 / 111320.0
     cos_lat = max(0.2, math.cos(math.radians(micro[0][0])))
     lon_cell = 30.0 / (111320.0 * cos_lat)
     grid: Dict[Tuple[int, int], List[int]] = {}
-    for idx, (mlat, mlon, _, _) in enumerate(micro):
+    for idx, (mlat, mlon, _, _, _) in enumerate(micro):
         gx, gy = int(math.floor(mlat / lat_cell)), int(math.floor(mlon / lon_cell))
         grid.setdefault((gx, gy), []).append(idx)
 
+    seg_backtrack_m: List[float] = [0.0] * (len(coords) - 1)
     backtrack_m = 0.0
-    for idx, (mlat, mlon, hdg, step_len) in enumerate(micro):
+    for idx, (mlat, mlon, hdg, step_len, seg_idx) in enumerate(micro):
         gx, gy = int(math.floor(mlat / lat_cell)), int(math.floor(mlon / lon_cell))
         is_reversed = False
         for dx in (-1, 0, 1):
@@ -309,7 +316,7 @@ def compute_backtrack_km(coords: List[Tuple[float, float]], seg_step_m: float = 
                 for j in grid.get((gx + dx, gy + dy), ()):
                     if abs(j - idx) <= 2:
                         continue
-                    lat2, lon2, hdg2, _ = micro[j]
+                    lat2, lon2, hdg2, _, _ = micro[j]
                     ang_diff = abs((hdg - hdg2 + 180.0) % 360.0 - 180.0)
                     if ang_diff >= 145.0 and haversine_m(mlat, mlon, lat2, lon2) <= 22.0:
                         is_reversed = True
@@ -320,8 +327,18 @@ def compute_backtrack_km(coords: List[Tuple[float, float]], seg_step_m: float = 
                 break
         if is_reversed:
             backtrack_m += step_len
+            seg_backtrack_m[seg_idx] += step_len
 
-    return (backtrack_m / 1000.0, total_m / 1000.0)
+    per_seg = [
+        (seg_lens_m[i] / 1000.0, seg_backtrack_m[i] / 1000.0)
+        for i in range(len(coords) - 1)
+    ]
+    return (backtrack_m / 1000.0, total_m / 1000.0, per_seg)
+
+
+def compute_backtrack_km(coords: List[Tuple[float, float]], seg_step_m: float = 25.0) -> Tuple[float, float]:
+    b_km, tot_km, _ = compute_backtrack_segments(coords, seg_step_m=seg_step_m)
+    return (b_km, tot_km)
 
 
 def find_smart_frontier_waypoints(
@@ -408,8 +425,32 @@ def evaluate_audit_edges(
         "deadend_backtrack_km": 0.0,
     }
 
+    # Measure per-segment bidirectional backtracking once so we can compute the exact
+    # union (road_hazard U backtrack) without double-counting hazardous dead-end spurs.
+    backtrack_km, geom_km, per_seg = compute_backtrack_segments(coords)
+    hazard_breakdown["deadend_backtrack_km"] = backtrack_km
+
+    # Precompute cumulative distance prefix sums over polyline segments for fallback
+    # alignment when synthetic test edges omit `begin_shape_index`/`end_shape_index`.
+    n_segs = len(per_seg)
+    seg_cum_start: List[float] = []
+    seg_cum_end: List[float] = []
+    acc = 0.0
+    for slen, _ in per_seg:
+        seg_cum_start.append(acc)
+        acc += slen
+        seg_cum_end.append(acc)
+
+    seg_flagged_road: List[bool] = [False] * n_segs
+    cum_edge_km = 0.0
+    total_edge_km_hint = sum(float(e.get("length", 0.0) or 0.0) for e in edges)
+    scale_edge_to_geom = (geom_km / total_edge_km_hint) if (total_edge_km_hint > 0 and geom_km > 0) else 1.0
+
     for e in edges:
         km = float(e.get("length", 0.0) or 0.0)
+        e_start_km = cum_edge_km * scale_edge_to_geom
+        cum_edge_km += km
+        e_end_km = cum_edge_km * scale_edge_to_geom
         total_km += km
         rcls = str(e.get("road_class", "unknown")).lower()
         use = str(e.get("use", "road")).lower()
@@ -473,6 +514,17 @@ def evaluate_audit_edges(
         elif is_undesirable:
             undesirable_km += km
 
+        if (is_hard or is_undesirable) and n_segs > 0:
+            b_idx = e.get("begin_shape_index")
+            e_idx = e.get("end_shape_index")
+            if isinstance(b_idx, int) and isinstance(e_idx, int) and 0 <= b_idx < e_idx <= n_segs:
+                for si in range(b_idx, e_idx):
+                    seg_flagged_road[si] = True
+            else:
+                for si in range(n_segs):
+                    if seg_cum_end[si] > e_start_km and seg_cum_start[si] < e_end_km:
+                        seg_flagged_road[si] = True
+
         if reasons:
             flagged_segments.append({
                 "way_id": e.get("way_id"),
@@ -488,19 +540,21 @@ def evaluate_audit_edges(
                 "reasons": reasons,
             })
 
-    # Measure dead-end / out-and-back bidirectional backtracking distance (T-3 criterion!)
-    backtrack_km, geom_km = compute_backtrack_km(coords)
-    hazard_breakdown["deadend_backtrack_km"] = backtrack_km
-
     # Count sharp U-turn maneuvers (Valhalla maneuver types 12=UturnRight, 13=UturnLeft)
     uturn_count = sum(1 for m in maneuvers if int(m.get("type", 0)) in (12, 13))
+
+    # Exact union (road_hazard U backtrack): only add backtracking distance from segments
+    # NOT already counted as road-attribute hazards, preventing double-counting.
+    non_hazard_backtrack_km = sum(
+        per_seg[i][1] for i in range(n_segs) if not seg_flagged_road[i]
+    )
+    union_problematic_km = hard_hazard_km + undesirable_km + non_hazard_backtrack_km
 
     denom = max(total_km, geom_km, 1e-6)
     hard_pct = (hard_hazard_km / denom) * 100.0
     road_attr_prob_pct = ((hard_hazard_km + undesirable_km) / denom) * 100.0
     backtrack_pct = (backtrack_km / max(geom_km, denom)) * 100.0
-    # Combine road-attribute hazards + dead-end backtracking (capped at 100% if overlapping)
-    total_prob_pct = min(100.0, road_attr_prob_pct + backtrack_pct)
+    total_prob_pct = min(100.0, (union_problematic_km / denom) * 100.0)
     cycle_infra_pct = (cycle_infra_km / denom) * 100.0
 
     return {
@@ -548,6 +602,8 @@ def audit_route_edges(
         "filters": {
             "attributes": [
                 "edge.way_id",
+                "edge.begin_shape_index",
+                "edge.end_shape_index",
                 "edge.names",
                 "edge.length",
                 "edge.speed",
@@ -572,7 +628,8 @@ def audit_route_edges(
         payload["shape_match"] = "map_snap"
         ta = post_valhalla(base_url, "trace_attributes", payload)
 
-    return evaluate_audit_edges(ta.get("edges", []), coords, maneuvers, profile_name)
+    used_coords = [(p["lat"], p["lon"]) for p in shape]
+    return evaluate_audit_edges(ta.get("edges", []), used_coords, maneuvers, profile_name)
 
 
 def write_and_validate_gpx(path: Path, name: str, description: str, coords: List[Tuple[float, float]]) -> Dict[str, Any]:
