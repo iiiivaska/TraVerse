@@ -1,6 +1,6 @@
 # Valhalla On-Device Spike Artifacts (Issue #25)
 
-Reproducible scripts, 9 validated `.gpx` cycling `Quest` routes across two contrasting OSM geographies (**Berlin, Germany** and **Tbilisi, Georgia**), and the full edge-by-edge OSM safety audit backing [`docs/research/tech/valhalla-on-device-spike.md`](../valhalla-on-device-spike.md).
+Reproducible scripts, 9 validated `.gpx` cycling `Quest` routes across two contrasting OSM geographies (**Berlin, Germany** and **Tbilisi, Georgia**), and the full edge-by-edge OSM safety audit backing [`docs/research/tech/valhalla-on-device-spike.md`](../../valhalla-on-device-spike.md).
 
 > **Zero Binaries in Git**: Heavy OSM `.pbf` files, Valhalla `.tar` graphs, `.xcframework`, and `.so` binaries are generated strictly in `/tmp/valhalla-spike/` and never committed.
 
