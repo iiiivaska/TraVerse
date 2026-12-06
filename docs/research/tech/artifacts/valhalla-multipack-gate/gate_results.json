@@ -1,0 +1,1117 @@
+{
+  "gate": "ADR-002 Pre-Code Gate 2: Valhalla Multi-Pack Tile-Grid Concatenation (#35)",
+  "valhalla_docker_version": "3.5.1 (ghcr.io/gis-ops/docker-valhalla/valhalla:latest)",
+  "search_cutoff_m": 500,
+  "steps_factor": 50.0,
+  "experiment_a": {
+    "berlin_lat52_50_l2_seam": {
+      "pack_a_south": {
+        "tar_path": "/data/gate_work/berlin_packs/pack_a_south.tar",
+        "tile_count": 6,
+        "tar_bytes": 37816320,
+        "include_index": false,
+        "tiles_by_level": {
+          "0": 1,
+          "1": 1,
+          "2": 4
+        }
+      },
+      "pack_b_north": {
+        "tar_path": "/data/gate_work/berlin_packs/pack_b_north.tar",
+        "tile_count": 5,
+        "tar_bytes": 38686720,
+        "include_index": false,
+        "tiles_by_level": {
+          "0": 1,
+          "1": 1,
+          "2": 3
+        }
+      },
+      "shared_ancestor_tiles": [
+        "0/003/198.gph",
+        "1/051/313.gph"
+      ],
+      "combined_indexed": {
+        "combined_tar": "/data/gate_work/berlin_mounted_idx/active_tiles_fc3d8fa8cf8d.tar",
+        "version_tag": "fc3d8fa8cf8d",
+        "tile_count": 9,
+        "dedup_shared_tiles": 2,
+        "tar_bytes": 66811904,
+        "aligned_512": true,
+        "include_index": true,
+        "tiles_by_level": {
+          "0": 1,
+          "1": 1,
+          "2": 7
+        },
+        "assembly_ms": 73.25
+      },
+      "combined_noindex": {
+        "combined_tar": "/data/gate_work/berlin_mounted_noidx/active_tiles_fc3d8fa8cf8d.tar",
+        "version_tag": "fc3d8fa8cf8d",
+        "tile_count": 9,
+        "dedup_shared_tiles": 2,
+        "tar_bytes": 66810880,
+        "aligned_512": true,
+        "include_index": false,
+        "tiles_by_level": {
+          "0": 1,
+          "1": 1,
+          "2": 7
+        },
+        "assembly_ms": 52.2
+      },
+      "symlink_tile_dir": {
+        "assembly_ms": 2.18,
+        "tile_count": 9
+      },
+      "mount_benchmarks": [
+        {
+          "mode": "combined_mmap_indexed",
+          "init_ms": 1.17,
+          "cold_first_route_ms": 33.5,
+          "warm_p50_ms": 5.82,
+          "warm_p95_ms": 13.24,
+          "delta_rss_mib": 57.98,
+          "delta_anon_mib": 27.82,
+          "delta_file_mib": 30.15,
+          "delta_init_anon_mib": 12.66,
+          "peak_pss_mib": 97.79,
+          "vm_hwm_mib": 117.1
+        },
+        {
+          "mode": "combined_mmap_noindex",
+          "init_ms": 1.21,
+          "cold_first_route_ms": 35.34,
+          "warm_p50_ms": 5.81,
+          "warm_p95_ms": 12.8,
+          "delta_rss_mib": 58.09,
+          "delta_anon_mib": 27.77,
+          "delta_file_mib": 30.32,
+          "delta_init_anon_mib": 12.66,
+          "peak_pss_mib": 97.9,
+          "vm_hwm_mib": 117.21
+        },
+        {
+          "mode": "symlinked_tile_dir_lru64",
+          "init_ms": 0.94,
+          "cold_first_route_ms": 40.9,
+          "warm_p50_ms": 5.6,
+          "warm_p95_ms": 12.43,
+          "delta_rss_mib": 78.84,
+          "delta_anon_mib": 76.36,
+          "delta_file_mib": 2.48,
+          "delta_init_anon_mib": 4.48,
+          "peak_pss_mib": 118.65,
+          "vm_hwm_mib": 137.96
+        }
+      ],
+      "l0_l1_hierarchy_necessity_check": [
+        {
+          "name": "north_01_spandau_to_pankow",
+          "with_l0_l1_km": 16.648,
+          "l2_only_km": 16.984,
+          "l2_only_status": "routed_detour",
+          "l2_only_error": null
+        },
+        {
+          "name": "north_02_charlottenburg_to_lichtenberg",
+          "with_l0_l1_km": 14.654,
+          "l2_only_km": 22.169,
+          "l2_only_status": "routed_detour",
+          "l2_only_error": null
+        },
+        {
+          "name": "north_03_tiergarten_to_prenzlauerberg",
+          "with_l0_l1_km": 6.931,
+          "l2_only_km": 9.322,
+          "l2_only_status": "routed_detour",
+          "l2_only_error": null
+        }
+      ]
+    },
+    "georgia_lon45_00_l1_seam": {
+      "pack_a_west45": {
+        "tar_path": "/data/gate_work/georgia45_packs/pack_a_west45.tar",
+        "tile_count": 321,
+        "tar_bytes": 93900800,
+        "include_index": true,
+        "tiles_by_level": {
+          "0": 8,
+          "1": 12,
+          "2": 301
+        }
+      },
+      "pack_b_east45": {
+        "tar_path": "/data/gate_work/georgia45_packs/pack_b_east45.tar",
+        "tile_count": 40,
+        "tar_bytes": 17899520,
+        "include_index": true,
+        "tiles_by_level": {
+          "0": 2,
+          "1": 3,
+          "2": 35
+        }
+      },
+      "shared_ancestor_tiles": [
+        "0/002/936.gph",
+        "0/003/026.gph"
+      ],
+      "combined_indexed": {
+        "combined_tar": "/data/gate_work/georgia45_mounted/active_tiles_325122ade2d3.tar",
+        "version_tag": "325122ade2d3",
+        "tile_count": 359,
+        "dedup_shared_tiles": 2,
+        "tar_bytes": 110305792,
+        "aligned_512": true,
+        "include_index": true,
+        "tiles_by_level": {
+          "0": 8,
+          "1": 15,
+          "2": 336
+        },
+        "assembly_ms": 123.88
+      }
+    },
+    "georgia_lon44_00_full_l0_l1_l2_seam": {
+      "pack_a_west44": {
+        "tar_path": "/data/gate_work/georgia44_packs/pack_a_west44.tar",
+        "tile_count": 287,
+        "tar_bytes": 57466880,
+        "include_index": false,
+        "tiles_by_level": {
+          "0": 6,
+          "1": 10,
+          "2": 271
+        }
+      },
+      "pack_b_east44": {
+        "tar_path": "/data/gate_work/georgia44_packs/pack_b_east44.tar",
+        "tile_count": 72,
+        "tar_bytes": 52848640,
+        "include_index": false,
+        "tiles_by_level": {
+          "0": 2,
+          "1": 5,
+          "2": 65
+        }
+      },
+      "shared_ancestor_tiles": [],
+      "combined_indexed": {
+        "combined_tar": "/data/gate_work/georgia44_mounted_idx/active_tiles_325122ade2d3.tar",
+        "version_tag": "325122ade2d3",
+        "tile_count": 359,
+        "dedup_shared_tiles": 0,
+        "tar_bytes": 110305792,
+        "aligned_512": true,
+        "include_index": true,
+        "tiles_by_level": {
+          "0": 8,
+          "1": 15,
+          "2": 336
+        },
+        "assembly_ms": 112.68
+      },
+      "combined_noindex": {
+        "combined_tar": "/data/gate_work/georgia44_mounted_noidx/active_tiles_325122ade2d3.tar",
+        "version_tag": "325122ade2d3",
+        "tile_count": 359,
+        "dedup_shared_tiles": 0,
+        "tar_bytes": 110299136,
+        "aligned_512": true,
+        "include_index": false,
+        "tiles_by_level": {
+          "0": 8,
+          "1": 15,
+          "2": 336
+        },
+        "assembly_ms": 84.79
+      },
+      "symlink_tile_dir": {
+        "assembly_ms": 29.9,
+        "tile_count": 359
+      },
+      "mount_benchmarks": [
+        {
+          "mode": "combined_mmap_indexed",
+          "init_ms": 1.92,
+          "cold_first_route_ms": 28.02,
+          "warm_p50_ms": 3.81,
+          "warm_p95_ms": 9.24,
+          "delta_rss_mib": 35.16,
+          "delta_anon_mib": 22.79,
+          "delta_file_mib": 12.38,
+          "delta_init_anon_mib": 12.66,
+          "peak_pss_mib": 73.72,
+          "vm_hwm_mib": 94.27
+        },
+        {
+          "mode": "combined_mmap_noindex",
+          "init_ms": 5.35,
+          "cold_first_route_ms": 28.05,
+          "warm_p50_ms": 3.64,
+          "warm_p95_ms": 8.83,
+          "delta_rss_mib": 43.91,
+          "delta_anon_mib": 22.8,
+          "delta_file_mib": 21.11,
+          "delta_init_anon_mib": 12.66,
+          "peak_pss_mib": 82.47,
+          "vm_hwm_mib": 103.02
+        },
+        {
+          "mode": "symlinked_tile_dir_lru64",
+          "init_ms": 2.17,
+          "cold_first_route_ms": 31.94,
+          "warm_p50_ms": 4.18,
+          "warm_p95_ms": 10.35,
+          "delta_rss_mib": 32.3,
+          "delta_anon_mib": 29.82,
+          "delta_file_mib": 2.48,
+          "delta_init_anon_mib": 4.48,
+          "peak_pss_mib": 70.86,
+          "vm_hwm_mib": 91.41
+        }
+      ]
+    }
+  },
+  "experiment_b": {
+    "berlin_lat52_50": {
+      "cross_border": {
+        "count": 6,
+        "passed": 6,
+        "crashes": 0,
+        "silent_snaps": 0,
+        "seam_cross_failures": 0,
+        "equiv_mismatches": 0,
+        "p50_ms": 5.54,
+        "p95_ms": 12.14,
+        "max_ms": 12.55,
+        "routes": [
+          {
+            "name": "berlin_01_kreuzberg_to_mitte",
+            "length_km": 4.327,
+            "unified_length_km": 4.327,
+            "delta_vs_unified_km": 0.0,
+            "crossed_seam": true,
+            "start_snap_m": 30.0,
+            "end_snap_m": 1.7,
+            "p50_ms": 5.31,
+            "p95_ms": 5.44
+          },
+          {
+            "name": "berlin_02_mitte_to_kreuzberg",
+            "length_km": 4.607,
+            "unified_length_km": 4.607,
+            "delta_vs_unified_km": 0.0,
+            "crossed_seam": true,
+            "start_snap_m": 1.7,
+            "end_snap_m": 30.0,
+            "p50_ms": 5.84,
+            "p95_ms": 6.01
+          },
+          {
+            "name": "berlin_03_schoeneberg_to_tiergarten",
+            "length_km": 4.737,
+            "unified_length_km": 4.737,
+            "delta_vs_unified_km": 0.0,
+            "crossed_seam": true,
+            "start_snap_m": 22.5,
+            "end_snap_m": 4.1,
+            "p50_ms": 4.69,
+            "p95_ms": 4.84
+          },
+          {
+            "name": "berlin_04_neukoelln_to_friedrichshain",
+            "length_km": 5.27,
+            "unified_length_km": 5.27,
+            "delta_vs_unified_km": 0.0,
+            "crossed_seam": true,
+            "start_snap_m": 26.4,
+            "end_snap_m": 26.0,
+            "p50_ms": 11.58,
+            "p95_ms": 12.37
+          },
+          {
+            "name": "berlin_05_wilmersdorf_to_charlottenburg",
+            "length_km": 4.317,
+            "unified_length_km": 4.317,
+            "delta_vs_unified_km": 0.0,
+            "crossed_seam": true,
+            "start_snap_m": 23.9,
+            "end_snap_m": 14.3,
+            "p50_ms": 4.35,
+            "p95_ms": 4.45
+          },
+          {
+            "name": "berlin_06_quest_loop_crossing_seam_twice",
+            "length_km": 13.293,
+            "unified_length_km": 13.293,
+            "delta_vs_unified_km": 0.0,
+            "crossed_seam": true,
+            "start_snap_m": 26.2,
+            "end_snap_m": 26.2,
+            "p50_ms": 12.01,
+            "p95_ms": 12.37
+          }
+        ]
+      },
+      "off_route_recalc": {
+        "count": 6,
+        "passed": 6,
+        "crashes": 0,
+        "silent_snaps": 0,
+        "seam_cross_failures": 0,
+        "equiv_mismatches": 0,
+        "p50_ms": 4.24,
+        "p95_ms": 5.56,
+        "max_ms": 5.7,
+        "routes": [
+          {
+            "name": "berlin_off_01_south_shift_east_to_mitte",
+            "length_km": 3.456,
+            "unified_length_km": 3.456,
+            "delta_vs_unified_km": 0.0,
+            "crossed_seam": true,
+            "start_snap_m": 11.4,
+            "end_snap_m": 1.7,
+            "p50_ms": 4.71,
+            "p95_ms": 5.21
+          },
+          {
+            "name": "berlin_off_02_south_shift_west_to_tiergarten",
+            "length_km": 3.219,
+            "unified_length_km": 3.219,
+            "delta_vs_unified_km": 0.0,
+            "crossed_seam": true,
+            "start_snap_m": 43.3,
+            "end_snap_m": 4.1,
+            "p50_ms": 4.64,
+            "p95_ms": 4.76
+          },
+          {
+            "name": "berlin_off_03_south_shift_to_friedrichshain",
+            "length_km": 2.633,
+            "unified_length_km": 2.633,
+            "delta_vs_unified_km": 0.0,
+            "crossed_seam": true,
+            "start_snap_m": 8.8,
+            "end_snap_m": 26.0,
+            "p50_ms": 5.54,
+            "p95_ms": 5.65
+          },
+          {
+            "name": "berlin_off_04_north_shift_west_to_kreuzberg",
+            "length_km": 2.52,
+            "unified_length_km": 2.52,
+            "delta_vs_unified_km": 0.0,
+            "crossed_seam": true,
+            "start_snap_m": 28.9,
+            "end_snap_m": 30.0,
+            "p50_ms": 3.75,
+            "p95_ms": 3.88
+          },
+          {
+            "name": "berlin_off_05_north_shift_east_to_schoeneberg",
+            "length_km": 2.73,
+            "unified_length_km": 2.73,
+            "delta_vs_unified_km": 0.0,
+            "crossed_seam": true,
+            "start_snap_m": 11.9,
+            "end_snap_m": 22.5,
+            "p50_ms": 3.03,
+            "p95_ms": 3.31
+          },
+          {
+            "name": "berlin_off_06_north_shift_to_wilmersdorf",
+            "length_km": 2.618,
+            "unified_length_km": 2.618,
+            "delta_vs_unified_km": 0.0,
+            "crossed_seam": true,
+            "start_snap_m": 21.5,
+            "end_snap_m": 23.9,
+            "p50_ms": 3.11,
+            "p95_ms": 3.17
+          }
+        ]
+      }
+    },
+    "georgia_lon44_00": {
+      "cross_border": {
+        "count": 6,
+        "passed": 6,
+        "crashes": 0,
+        "silent_snaps": 0,
+        "seam_cross_failures": 0,
+        "equiv_mismatches": 0,
+        "p50_ms": 3.56,
+        "p95_ms": 8.79,
+        "max_ms": 8.88,
+        "routes": [
+          {
+            "name": "georgia44_01_kareli_to_gori",
+            "length_km": 26.034,
+            "unified_length_km": 26.034,
+            "delta_vs_unified_km": 0.0,
+            "crossed_seam": true,
+            "start_snap_m": 46.6,
+            "end_snap_m": 5.3,
+            "p50_ms": 3.45,
+            "p95_ms": 3.57
+          },
+          {
+            "name": "georgia44_02_gori_to_kareli",
+            "length_km": 25.606,
+            "unified_length_km": 25.606,
+            "delta_vs_unified_km": 0.0,
+            "crossed_seam": true,
+            "start_snap_m": 5.3,
+            "end_snap_m": 46.6,
+            "p50_ms": 3.37,
+            "p95_ms": 3.46
+          },
+          {
+            "name": "georgia44_03_khashuri_to_gori",
+            "length_km": 51.77,
+            "unified_length_km": 51.77,
+            "delta_vs_unified_km": 0.0,
+            "crossed_seam": true,
+            "start_snap_m": 16.8,
+            "end_snap_m": 5.3,
+            "p50_ms": 8.78,
+            "p95_ms": 8.85
+          },
+          {
+            "name": "georgia44_04_ruisi_to_shavshvebi",
+            "length_km": 26.722,
+            "unified_length_km": 26.722,
+            "delta_vs_unified_km": 0.0,
+            "crossed_seam": true,
+            "start_snap_m": 22.4,
+            "end_snap_m": 32.0,
+            "p50_ms": 3.61,
+            "p95_ms": 3.69
+          },
+          {
+            "name": "georgia44_05_urbnisi_to_variani",
+            "length_km": 10.691,
+            "unified_length_km": 10.691,
+            "delta_vs_unified_km": 0.0,
+            "crossed_seam": true,
+            "start_snap_m": 80.7,
+            "end_snap_m": 47.0,
+            "p50_ms": 1.29,
+            "p95_ms": 1.36
+          },
+          {
+            "name": "georgia44_06_quest_loop_crossing_l0_seam_twice",
+            "length_km": 38.556,
+            "unified_length_km": 38.556,
+            "delta_vs_unified_km": 0.0,
+            "crossed_seam": true,
+            "start_snap_m": 22.4,
+            "end_snap_m": 22.4,
+            "p50_ms": 4.95,
+            "p95_ms": 4.98
+          }
+        ]
+      },
+      "off_route_recalc": {
+        "count": 6,
+        "passed": 6,
+        "crashes": 0,
+        "silent_snaps": 0,
+        "seam_cross_failures": 0,
+        "equiv_mismatches": 0,
+        "p50_ms": 2.5,
+        "p95_ms": 4.68,
+        "max_ms": 4.74,
+        "routes": [
+          {
+            "name": "georgia44_off_01_west_urbnisi_shift_to_gori",
+            "length_km": 13.951,
+            "unified_length_km": 13.951,
+            "delta_vs_unified_km": 0.0,
+            "crossed_seam": true,
+            "start_snap_m": 17.6,
+            "end_snap_m": 5.3,
+            "p50_ms": 2.27,
+            "p95_ms": 2.32
+          },
+          {
+            "name": "georgia44_off_02_west_ruisi_shift_to_variani",
+            "length_km": 11.166,
+            "unified_length_km": 11.166,
+            "delta_vs_unified_km": 0.0,
+            "crossed_seam": true,
+            "start_snap_m": 16.8,
+            "end_snap_m": 47.0,
+            "p50_ms": 1.39,
+            "p95_ms": 1.44
+          },
+          {
+            "name": "georgia44_off_03_west_kareli_shift_to_shavshvebi",
+            "length_km": 36.155,
+            "unified_length_km": 36.155,
+            "delta_vs_unified_km": 0.0,
+            "crossed_seam": true,
+            "start_snap_m": 24.5,
+            "end_snap_m": 32.0,
+            "p50_ms": 4.68,
+            "p95_ms": 4.74
+          },
+          {
+            "name": "georgia44_off_04_east_variani_shift_to_urbnisi",
+            "length_km": 9.153,
+            "unified_length_km": 9.153,
+            "delta_vs_unified_km": 0.0,
+            "crossed_seam": true,
+            "start_snap_m": 10.1,
+            "end_snap_m": 80.7,
+            "p50_ms": 0.75,
+            "p95_ms": 0.8
+          },
+          {
+            "name": "georgia44_off_05_east_gori_west_edge_to_kareli",
+            "length_km": 22.023,
+            "unified_length_km": 22.023,
+            "delta_vs_unified_km": 0.0,
+            "crossed_seam": true,
+            "start_snap_m": 13.6,
+            "end_snap_m": 46.6,
+            "p50_ms": 3.07,
+            "p95_ms": 3.22
+          },
+          {
+            "name": "georgia44_off_06_east_shavshvebi_shift_to_ruisi",
+            "length_km": 25.625,
+            "unified_length_km": 25.625,
+            "delta_vs_unified_km": 0.0,
+            "crossed_seam": true,
+            "start_snap_m": 282.9,
+            "end_snap_m": 22.4,
+            "p50_ms": 2.79,
+            "p95_ms": 2.95
+          }
+        ]
+      }
+    },
+    "georgia_lon45_00": {
+      "cross_border": {
+        "count": 3,
+        "passed": 3,
+        "crashes": 0,
+        "silent_snaps": 0,
+        "seam_cross_failures": 0,
+        "equiv_mismatches": 0,
+        "p50_ms": 19.08,
+        "p95_ms": 20.97,
+        "max_ms": 21.59,
+        "routes": [
+          {
+            "name": "georgia45_01_tbilisi_to_rustavi",
+            "length_km": 29.932,
+            "unified_length_km": 29.932,
+            "delta_vs_unified_km": 0.0,
+            "crossed_seam": true,
+            "start_snap_m": 2.4,
+            "end_snap_m": 3.2,
+            "p50_ms": 19.08,
+            "p95_ms": 19.37
+          },
+          {
+            "name": "georgia45_02_tbilisi_to_sartichala",
+            "length_km": 40.919,
+            "unified_length_km": 40.919,
+            "delta_vs_unified_km": 0.0,
+            "crossed_seam": true,
+            "start_snap_m": 16.4,
+            "end_snap_m": 26.4,
+            "p50_ms": 20.7,
+            "p95_ms": 21.32
+          },
+          {
+            "name": "georgia45_03_lilo_to_martkopi",
+            "length_km": 15.773,
+            "unified_length_km": 15.773,
+            "delta_vs_unified_km": 0.0,
+            "crossed_seam": true,
+            "start_snap_m": 6.7,
+            "end_snap_m": 21.8,
+            "p50_ms": 3.46,
+            "p95_ms": 3.58
+          }
+        ]
+      },
+      "off_route_recalc": {
+        "count": 0,
+        "passed": 0,
+        "crashes": 0,
+        "silent_snaps": 0,
+        "seam_cross_failures": 0,
+        "equiv_mismatches": 0,
+        "p50_ms": 0.0,
+        "p95_ms": 0.0,
+        "max_ms": 0.0,
+        "routes": []
+      }
+    }
+  },
+  "experiment_c1": {
+    "georgia_lon44_disjoint_all_levels_pack_a_only": [
+      {
+        "name": "west_to_east_with_cutoff500",
+        "status": "error",
+        "error_code": 171,
+        "message": "No suitable edges near location",
+        "elapsed_ms": 0.7
+      },
+      {
+        "name": "offroute_past_seam_2_5km_with_cutoff500",
+        "status": "error",
+        "error_code": 171,
+        "message": "No suitable edges near location",
+        "elapsed_ms": 0.21
+      },
+      {
+        "name": "both_in_pack_b_with_cutoff500",
+        "status": "error",
+        "error_code": 171,
+        "message": "No suitable edges near location",
+        "elapsed_ms": 0.03
+      },
+      {
+        "name": "west_to_east_NO_cutoff_control",
+        "status": "routed",
+        "length_km": 11.936,
+        "end_snap_m": 9754.0,
+        "elapsed_ms": 1.14
+      },
+      {
+        "name": "strictly_inside_pack_a_near_seam",
+        "status": "routed",
+        "length_km": 10.852,
+        "end_snap_m": 80.7,
+        "elapsed_ms": 1.26
+      }
+    ],
+    "berlin_lat52_50_shared_l0_l1_pack_a_only_leakage_audit": [
+      {
+        "name": "south_to_north_primary_arterial_mitte",
+        "status": "error",
+        "error_code": 171,
+        "message": "No suitable edges near location",
+        "elapsed_ms": 2.79
+      },
+      {
+        "name": "south_to_north_deep_residential_pankow",
+        "status": "error",
+        "error_code": 171,
+        "message": "No suitable edges near location",
+        "elapsed_ms": 0.98
+      },
+      {
+        "name": "south_to_north_grunewald_forest_pack_b",
+        "status": "error",
+        "error_code": 171,
+        "message": "No suitable edges near location",
+        "elapsed_ms": 0.93
+      }
+    ],
+    "georgia_lon45_shared_l0_only_pack_a_only_leakage_audit": [
+      {
+        "name": "tbilisi_to_rustavi_primary_near_l0",
+        "status": "error",
+        "error_code": 171,
+        "message": "No suitable edges near location",
+        "elapsed_ms": 1.03
+      },
+      {
+        "name": "tbilisi_to_sartichala_east_village",
+        "status": "error",
+        "error_code": 171,
+        "message": "No suitable edges near location",
+        "elapsed_ms": 0.84
+      },
+      {
+        "name": "lilo_to_martkopi_local_road_east",
+        "status": "error",
+        "error_code": 171,
+        "message": "No suitable edges near location",
+        "elapsed_ms": 0.5
+      }
+    ]
+  },
+  "experiment_c2_independent_builds": {
+    "georgia_lon44_zero_shared_tiles_buffered_pbf": {
+      "pbf_overlap_buffer_deg": 0.05,
+      "combined_tile_count": 359,
+      "border_tile_header_diffs": [
+        {
+          "tile": "0/002/935.gph",
+          "unified": {
+            "bytes": 605024,
+            "sha256_prefix": "46c14a9df619",
+            "nodecount": 3174,
+            "directededgecount": 6554
+          },
+          "independent": {
+            "bytes": 605024,
+            "sha256_prefix": "f691a55d15ac",
+            "nodecount": 3174,
+            "directededgecount": 6554
+          },
+          "identical_bytes": false,
+          "nodecount_delta": 0,
+          "edgecount_delta": 0
+        },
+        {
+          "tile": "0/002/936.gph",
+          "unified": {
+            "bytes": 1291120,
+            "sha256_prefix": "536fc7c281f9",
+            "nodecount": 7057,
+            "directededgecount": 14855
+          },
+          "independent": {
+            "bytes": 1291120,
+            "sha256_prefix": "9983a73bcf5d",
+            "nodecount": 7057,
+            "directededgecount": 14855
+          },
+          "identical_bytes": false,
+          "nodecount_delta": 0,
+          "edgecount_delta": 0
+        },
+        {
+          "tile": "1/047/383.gph",
+          "unified": {
+            "bytes": 688984,
+            "sha256_prefix": "e7d8b55abdcc",
+            "nodecount": 3782,
+            "directededgecount": 7597
+          },
+          "independent": {
+            "bytes": 688984,
+            "sha256_prefix": "7ddfec5ccdd5",
+            "nodecount": 3782,
+            "directededgecount": 7597
+          },
+          "identical_bytes": false,
+          "nodecount_delta": 0,
+          "edgecount_delta": 0
+        },
+        {
+          "tile": "1/047/384.gph",
+          "unified": {
+            "bytes": 3085760,
+            "sha256_prefix": "0a940b3facb3",
+            "nodecount": 17245,
+            "directededgecount": 35936
+          },
+          "independent": {
+            "bytes": 3085760,
+            "sha256_prefix": "cc8cb1c33990",
+            "nodecount": 17245,
+            "directededgecount": 35936
+          },
+          "identical_bytes": false,
+          "nodecount_delta": 0,
+          "edgecount_delta": 0
+        },
+        {
+          "tile": "1/047/743.gph",
+          "unified": {
+            "bytes": 1307224,
+            "sha256_prefix": "a9a618889eb6",
+            "nodecount": 7025,
+            "directededgecount": 14375
+          },
+          "independent": {
+            "bytes": 1307224,
+            "sha256_prefix": "aa4159ce33bf",
+            "nodecount": 7025,
+            "directededgecount": 14375
+          },
+          "identical_bytes": false,
+          "nodecount_delta": 0,
+          "edgecount_delta": 0
+        },
+        {
+          "tile": "1/047/744.gph",
+          "unified": {
+            "bytes": 659360,
+            "sha256_prefix": "5266e54cc1a1",
+            "nodecount": 3573,
+            "directededgecount": 7225
+          },
+          "independent": {
+            "bytes": 659360,
+            "sha256_prefix": "6c657f926e18",
+            "nodecount": 3573,
+            "directededgecount": 7225
+          },
+          "identical_bytes": false,
+          "nodecount_delta": 0,
+          "edgecount_delta": 0
+        }
+      ],
+      "cross_border_corrupted_or_failed": 6,
+      "cross_border_total": 6,
+      "max_teleport_jump_m": 19416.4,
+      "cross_border_routes": [
+        {
+          "name": "georgia44_01_kareli_to_gori",
+          "status": "silent_teleport_corruption",
+          "length_km": 16.176,
+          "unified_length_km": 26.034,
+          "polyline_km": 24.174,
+          "max_segment_jump_m": 8115.6,
+          "teleport_jumps_gt_1km_m": [
+            8115.6
+          ],
+          "corrupted": true
+        },
+        {
+          "name": "georgia44_02_gori_to_kareli",
+          "status": "silent_teleport_corruption",
+          "length_km": 15.399,
+          "unified_length_km": 25.606,
+          "polyline_km": 23.563,
+          "max_segment_jump_m": 8234.8,
+          "teleport_jumps_gt_1km_m": [
+            8234.8
+          ],
+          "corrupted": true
+        },
+        {
+          "name": "georgia44_03_khashuri_to_gori",
+          "status": "silent_teleport_corruption",
+          "length_km": 30.893,
+          "unified_length_km": 51.77,
+          "polyline_km": 50.218,
+          "max_segment_jump_m": 19416.4,
+          "teleport_jumps_gt_1km_m": [
+            19416.4
+          ],
+          "corrupted": true
+        },
+        {
+          "name": "georgia44_04_ruisi_to_shavshvebi",
+          "status": "silent_teleport_corruption",
+          "length_km": 16.223,
+          "unified_length_km": 26.722,
+          "polyline_km": 24.892,
+          "max_segment_jump_m": 8720.0,
+          "teleport_jumps_gt_1km_m": [
+            8720.0
+          ],
+          "corrupted": true
+        },
+        {
+          "name": "georgia44_05_urbnisi_to_variani",
+          "status": "silent_teleport_corruption",
+          "length_km": 7.799,
+          "unified_length_km": 10.691,
+          "polyline_km": 15.6,
+          "max_segment_jump_m": 7833.2,
+          "teleport_jumps_gt_1km_m": [
+            7833.2
+          ],
+          "corrupted": true
+        },
+        {
+          "name": "georgia44_06_quest_loop_crossing_l0_seam_twice",
+          "status": "silent_teleport_corruption",
+          "length_km": 32.442,
+          "unified_length_km": 38.556,
+          "polyline_km": 48.071,
+          "max_segment_jump_m": 8040.7,
+          "teleport_jumps_gt_1km_m": [
+            8040.7,
+            7759.3
+          ],
+          "corrupted": true
+        }
+      ],
+      "intra_pack_controls": [
+        {
+          "name": "control_inside_west_kareli_to_ruisi",
+          "status": "routed",
+          "length_km": 7.89,
+          "max_segment_jump_m": 294.0
+        },
+        {
+          "name": "control_inside_east_gori_to_shavshvebi",
+          "status": "routed",
+          "length_km": 10.721,
+          "max_segment_jump_m": 194.0
+        }
+      ]
+    },
+    "berlin_lat52_50_shared_ancestors_buffered_pbf": {
+      "pbf_overlap_buffer_deg": 0.03,
+      "sha256_epoch_guard_blocked_merge": true,
+      "sha256_epoch_guard_error": "Shared tile 0/003/198.gph SHA-256 mismatch across packs (d50c4fe94a48 vs db3fa9c8ae0e)",
+      "forced_merge_diverged_or_failed": 3,
+      "forced_merge_total": 13,
+      "forced_merge_routes": [
+        {
+          "name": "berlin_01_kreuzberg_to_mitte",
+          "status": "routed",
+          "length_km": 4.327,
+          "unified_length_km": 4.327,
+          "delta_vs_unified_km": 0.0
+        },
+        {
+          "name": "berlin_02_mitte_to_kreuzberg",
+          "status": "routed",
+          "length_km": 4.607,
+          "unified_length_km": 4.607,
+          "delta_vs_unified_km": 0.0
+        },
+        {
+          "name": "berlin_03_schoeneberg_to_tiergarten",
+          "status": "routed",
+          "length_km": 4.737,
+          "unified_length_km": 4.737,
+          "delta_vs_unified_km": 0.0
+        },
+        {
+          "name": "berlin_04_neukoelln_to_friedrichshain",
+          "status": "routed",
+          "length_km": 5.27,
+          "unified_length_km": 5.27,
+          "delta_vs_unified_km": 0.0
+        },
+        {
+          "name": "berlin_05_wilmersdorf_to_charlottenburg",
+          "status": "routed",
+          "length_km": 4.317,
+          "unified_length_km": 4.317,
+          "delta_vs_unified_km": 0.0
+        },
+        {
+          "name": "berlin_06_quest_loop_crossing_seam_twice",
+          "status": "routed",
+          "length_km": 13.293,
+          "unified_length_km": 13.293,
+          "delta_vs_unified_km": 0.0
+        },
+        {
+          "name": "berlin_off_01_south_shift_east_to_mitte",
+          "status": "routed",
+          "length_km": 3.456,
+          "unified_length_km": 3.456,
+          "delta_vs_unified_km": 0.0
+        },
+        {
+          "name": "berlin_off_02_south_shift_west_to_tiergarten",
+          "status": "routed",
+          "length_km": 3.219,
+          "unified_length_km": 3.219,
+          "delta_vs_unified_km": 0.0
+        },
+        {
+          "name": "berlin_off_03_south_shift_to_friedrichshain",
+          "status": "routed",
+          "length_km": 2.633,
+          "unified_length_km": 2.633,
+          "delta_vs_unified_km": 0.0
+        },
+        {
+          "name": "berlin_off_04_north_shift_west_to_kreuzberg",
+          "status": "diverged_route",
+          "length_km": 2.684,
+          "unified_length_km": 2.52,
+          "delta_vs_unified_km": 0.164
+        },
+        {
+          "name": "berlin_off_05_north_shift_east_to_schoeneberg",
+          "status": "routed",
+          "length_km": 2.73,
+          "unified_length_km": 2.73,
+          "delta_vs_unified_km": 0.0
+        },
+        {
+          "name": "berlin_off_06_north_shift_to_wilmersdorf",
+          "status": "diverged_route",
+          "length_km": 2.754,
+          "unified_length_km": 2.618,
+          "delta_vs_unified_km": 0.136
+        },
+        {
+          "name": "berlin_north_above_buffer_spandau_to_pankow",
+          "status": "diverged_route",
+          "length_km": 2.083,
+          "unified_length_km": 16.648,
+          "delta_vs_unified_km": 14.565
+        }
+      ]
+    }
+  },
+  "experiment_c3_mmap_sigbus_safety": {
+    "in_place_truncate_negative": {
+      "exit_code": -7,
+      "signal_name": "SIGBUS",
+      "sigbus_reproduced": true
+    },
+    "versioned_atomic_swap_positive": {
+      "v1_filename": "active_tiles_ec05e7087a5e.tar",
+      "v2_filename": "active_tiles_325122ade2d3.tar",
+      "active_version_pointer": "active_tiles_325122ade2d3.tar",
+      "v1_unlinked_while_pinned": true,
+      "same_process_dual_actor_isolated": true,
+      "pinned_v1_routes_ok": "10/10",
+      "new_v2_cross_border_routes_ok": "10/10",
+      "v1_cross_border_still_rejected_code": 171,
+      "sigbus_count": 0
+    }
+  },
+  "experiment_c4_tar_hazards": {
+    "naive_cat_with_index_bin": {
+      "pack_a_tiles": 287,
+      "pack_b_tiles": 72,
+      "status": "error",
+      "message": "No suitable edges near location",
+      "valhalla_logs": [
+        "2026/12/06 21:36:28.525628 \u001b[32;1m[INFO]\u001b[0m Tile extract successfully loaded with tile count: 287"
+      ]
+    },
+    "unaligned_512b_tar": {
+      "status": "error",
+      "message": "No suitable edges near location",
+      "valhalla_logs": [
+        "2026/12/06 21:36:28.577238 \u001b[31;1m[ERROR]\u001b[0m /data/gate_work/c4_negative_tars/unaligned_tail.tar(stat): invalid archive size 57467017 with header size 512",
+        "2026/12/06 21:36:28.577250 \u001b[33;1m[WARN]\u001b[0m Tile extract could not be loaded"
+      ]
+    },
+    "corrupt_header_checksum": {
+      "corrupted_tile": "2/000/772/677.gph",
+      "status": "routed",
+      "length_km": 26.034,
+      "valhalla_logs": [
+        "2026/12/06 21:36:28.636001 \u001b[32;1m[INFO]\u001b[0m Tile extract successfully loaded with tile count: 358",
+        "2026/12/06 21:36:28.636021 \u001b[33;1m[WARN]\u001b[0m Tile extract had 2 corrupt blocks"
+      ]
+    },
+    "deterministic_assembled_combined_tar": {
+      "status": "routed",
+      "length_km": 26.034,
+      "valhalla_logs": [
+        "2026/12/06 21:36:28.716344 \u001b[32;1m[INFO]\u001b[0m Tile extract successfully loaded with tile count: 359"
+      ]
+    }
+  },
+  "gate_assertions": {
+    "exp_b_berlin_cross_border_all_pass": true,
+    "exp_b_berlin_offroute_all_pass": true,
+    "exp_b_georgia44_cross_border_all_pass": true,
+    "exp_b_georgia44_offroute_all_pass": true,
+    "exp_b_georgia45_l1_seam_all_pass": true,
+    "exp_c1_disjoint_pack_a_only_clean_171": true,
+    "exp_c2_independent_builds_broken_on_seam": true,
+    "exp_c3_sigbus_reproduced_and_versioned_pinning_safe": true,
+    "exp_c4_tar_hazards_reproduced_and_clean_tar_passes": true
+  },
+  "all_gates_passed": true
+}
