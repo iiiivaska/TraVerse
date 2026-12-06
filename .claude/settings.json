@@ -1,0 +1,50 @@
+{
+  "permissions": {
+    "deny": [
+      "Write(.secrets/**)",
+      "Edit(.secrets/**)",
+      "Write(**/*.p8)",
+      "Edit(**/*.p8)",
+      "Write(**/*.p12)",
+      "Edit(**/*.p12)",
+      "Write(**/*.pem)",
+      "Edit(**/*.pem)",
+      "Write(**/*.key)",
+      "Edit(**/*.key)",
+      "Write(**/*.keystore)",
+      "Edit(**/*.keystore)",
+      "Write(**/*.jks)",
+      "Edit(**/*.jks)",
+      "Write(**/*.mobileprovision)",
+      "Edit(**/*.mobileprovision)",
+      "Write(**/GoogleService-Info.plist)",
+      "Edit(**/GoogleService-Info.plist)",
+      "Write(**/google-services.json)",
+      "Edit(**/google-services.json)",
+      "Write(**/*service-account*.json)",
+      "Edit(**/*service-account*.json)",
+      "Write(**/*credentials*.json)",
+      "Edit(**/*credentials*.json)"
+    ],
+    "ask": [
+      "Write(.env)",
+      "Edit(.env)",
+      "Write(.env.local)",
+      "Edit(.env.local)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel)}/.agents/hooks/secret-guard.py\" --protocol claude",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

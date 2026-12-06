@@ -27,7 +27,7 @@ Read the relevant pointer before acting in that area:
 
 ## Skill & MCP Routing Map
 
-Repo-local skills live in `.agents/skills/` (symlinked at `.claude/skills/`) alongside global workflow skills. Reach for the matching skill and MCP server automatically for each phase:
+Repo-local skills live in `.agents/skills/` (symlinked at `.claude/skills/` and `.gemini/skills/`, read natively by Antigravity, Codex, and Cursor) alongside global workflow skills. Reach for the matching skill and MCP server automatically for each phase:
 
 | Phase / Trigger | Skills to invoke | MCP / Tools to use |
 | --- | --- | --- |
@@ -51,13 +51,14 @@ Full workflow in `docs/agents/delivery-workflow.md`; templates in `.github/ISSUE
 
 ## Security & Secrets Hygiene
 
-Full policy in `SECURITY.md`, enforced by `.githooks/`, `.agents/hooks.json`, and `.github/workflows/security.yml`:
+Full policy in `SECURITY.md`, enforced across **all** agents by `.githooks/`, `.github/workflows/security.yml`, and the unified cross-agent pre-tool guard `.agents/hooks/secret-guard.py` (wired into `.agents/hooks.json`, `.claude/settings.json`, `.codex/hooks.json`, `.gemini/settings.json`, and `.cursor/hooks.json`):
 
 - Store credentials only in gitignored local `.env` or secret managers (document placeholders in `.env.example`); keep `.mcp.json`, commits, GitHub Issues, PR bodies, comments, and screenshots strictly secret-free and PII-free.
 - Follow Conventional Commits (`feat|fix|docs|chore|refactor|test|ci|build|perf|style|revert|research(scope): summary`) and run `./scripts/setup-hooks.sh` in fresh clones.
 
 ## Multi-Agent & Orca Conventions
 
+- **Cross-agent parity rule**: every harness customization (instructions, skills, pre-tool hooks, MCP manifests, Git hooks) must work uniformly across **all** supported agents (Antigravity, Claude Code, Codex, Gemini CLI, Cursor, and any agent via Git/CI) using one canonical implementation — never wire a guard or convention for only one runtime.
 - `AGENTS.md` is the single source of truth; `CLAUDE.md` and `GEMINI.md` are symlinks to it. Edit `AGENTS.md` directly.
 - **Orchestration & model routing** (full policy in `docs/agents/orchestration.md`):
   - **Coordinator**: `antigravity` on the latest **Gemini Neon** (baseline `gemini-4-neon`).

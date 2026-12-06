@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "hooks": {
+    "beforeShellExecution": [
+      {
+        "command": "python3 \"$(git rev-parse --show-toplevel)/.agents/hooks/secret-guard.py\" --protocol cursor"
+      }
+    ],
+    "preToolUse": [
+      {
+        "matcher": "Write|Edit|StrReplace|MultiEdit|NotebookEdit|Shell",
+        "command": "python3 \"$(git rev-parse --show-toplevel)/.agents/hooks/secret-guard.py\" --protocol cursor"
+      }
+    ]
+  }
+}

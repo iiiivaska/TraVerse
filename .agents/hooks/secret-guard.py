@@ -1,17 +1,54 @@
 #!/usr/bin/env python3
-"""Antigravity PreToolUse guard blocking secret writes, secret leaks into git/gh, and hook bypasses."""
+"""Universal cross-agent PreToolUse / BeforeTool security & git-safety guard.
+
+Single source of truth invoked by:
+  - Antigravity (.agents/hooks.json)        --protocol antigravity
+  - Claude Code (.claude/settings.json)     --protocol claude
+  - OpenAI Codex (.codex/hooks.json)        --protocol codex
+  - Gemini CLI (.gemini/settings.json)      --protocol gemini
+  - Cursor (.cursor/hooks.json)             --protocol cursor
+
+Always exits 0 with the exact structured JSON contract expected by the calling
+agent. Pass-through decisions abstain cleanly (never force-approving unrelated
+commands that an agent's own permission system should prompt for).
+"""
 
 from __future__ import annotations
 
+import argparse
 import importlib.util
 import json
 import os
 import re
 import sys
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCANNER_PATH = REPO_ROOT / "scripts" / "check-secrets.py"
+
+SHELL_TOOLS = {
+    "run_command",
+    "bash",
+    "shell",
+    "exec_command",
+    "run_shell_command",
+}
+
+PATCH_TOOLS = {
+    "apply_patch",
+}
+
+WRITE_TOOLS = {
+    "write_file",
+    "edit_file",
+    "write",
+    "edit",
+    "multiedit",
+    "notebookedit",
+    "replace",
+    "strreplace",
+}
 
 
 def load_scanner():
@@ -22,90 +59,327 @@ def load_scanner():
     return module
 
 
-def respond(decision: str, reason: str | None = None) -> int:
-    payload: dict[str, str] = {"decision": decision}
-    if reason:
-        payload["reason"] = reason
-    sys.stdout.write(json.dumps(payload) + "\n")
+def detect_protocol(payload: dict[str, Any], explicit: str | None) -> str:
+    if explicit and explicit != "auto":
+        return explicit
+    if "toolCall" in payload:
+        return "antigravity"
+    event = str(payload.get("hook_event_name") or payload.get("hookEventName") or "")
+    if event == "BeforeTool":
+        return "gemini"
+    if "command" in payload and "tool_name" not in payload and "tool_input" not in payload:
+        return "cursor"
+    if "tool_name" in payload:
+        return "claude"
+    return "antigravity"
+
+
+def emit_decision(protocol: str, decision: str, reason: str | None = None) -> int:
+    """Serialize decision ('pass' | 'deny' | 'ask') for the target agent protocol."""
+    if protocol == "antigravity":
+        if decision == "pass":
+            out: dict[str, Any] = {"decision": "allow"}
+        else:
+            out = {"decision": decision}
+            if reason:
+                out["reason"] = reason
+    elif protocol in ("claude", "codex"):
+        if decision == "pass":
+            out = {}
+        else:
+            out = {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": decision,
+                    "permissionDecisionReason": reason or f"Blocked by TraVerse secret guard ({decision}).",
+                }
+            }
+    elif protocol == "gemini":
+        if decision == "pass":
+            out = {"decision": "allow"}
+        else:
+            out = {"decision": decision}
+            if reason:
+                out["reason"] = reason
+    elif protocol == "cursor":
+        if decision == "pass":
+            out = {"permission": "allow"}
+        else:
+            out = {"permission": decision}
+            if reason:
+                out["user_message"] = reason
+                out["agent_message"] = reason
+    else:
+        out = {} if decision == "pass" else {"decision": decision, "reason": reason or ""}
+
+    sys.stdout.write(json.dumps(out) + "\n")
     return 0
 
 
-def rel_if_in_repo(path_str: str) -> str | None:
+def rel_if_in_repo(path_str: str, base_cwd: Path) -> str | None:
+    if not path_str:
+        return None
     try:
-        resolved = Path(path_str).expanduser().resolve()
+        raw = Path(path_str).expanduser()
+        resolved = raw.resolve() if raw.is_absolute() else (base_cwd / raw).resolve()
         rel = resolved.relative_to(REPO_ROOT.resolve())
         return rel.as_posix()
     except Exception:
         return None
 
 
-def main() -> int:
-    try:
-        payload = json.load(sys.stdin)
-    except Exception:
-        return respond("allow")
+def extract_tool_call(payload: dict[str, Any]) -> tuple[str, dict[str, Any], Path]:
+    cwd_raw = payload.get("cwd")
+    base_cwd = Path(cwd_raw).expanduser().resolve() if isinstance(cwd_raw, str) and cwd_raw else REPO_ROOT
 
-    tool = payload.get("toolCall") or {}
-    name = tool.get("name", "")
-    args = tool.get("args") or {}
+    # Antigravity camelCase format
+    if isinstance(payload.get("toolCall"), dict):
+        tc = payload["toolCall"]
+        name = str(tc.get("name") or "")
+        args = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+        return name, args, base_cwd
 
-    try:
-        scanner = load_scanner()
-    except Exception:
-        return respond("allow")
+    # Claude Code / Codex / Gemini CLI / Cursor preToolUse snake_case format
+    if "tool_name" in payload or "tool_input" in payload:
+        name = str(payload.get("tool_name") or "")
+        raw_input = payload.get("tool_input")
+        if isinstance(raw_input, dict):
+            args = raw_input
+        elif isinstance(raw_input, str):
+            args = {"raw_input": raw_input}
+        else:
+            args = {}
+        return name, args, base_cwd
 
-    if name in ("write_file", "edit_file"):
-        path_str = args.get("Path") or ""
-        rel = rel_if_in_repo(path_str)
-        if rel is None:
-            return respond("allow")
+    # Cursor beforeShellExecution flat format: {"command": "...", "cwd": "..."}
+    if isinstance(payload.get("command"), str):
+        return "bash", {"command": payload["command"]}, base_cwd
 
-        # Require explicit user confirmation for local .env edits; deny other forbidden secret artifacts.
-        base = Path(rel).name
-        forbidden = scanner.is_forbidden_path(rel)
-        if forbidden:
-            if base == ".env" or base.startswith(".env."):
-                return respond("ask", f"Writing local environment file '{rel}' requires explicit confirmation.")
-            return respond("deny", f"Blocked by secret guard: {forbidden}. See SECURITY.md.")
+    return "", {}, base_cwd
 
-        if rel not in scanner.CONTENT_SCAN_ALLOWLIST:
-            texts: list[str] = []
-            if isinstance(args.get("Content"), str):
-                texts.append(args["Content"])
-            if isinstance(args.get("Replacement"), str):
-                texts.append(args["Replacement"])
-            for edit in args.get("Edits") or []:
-                if isinstance(edit, dict) and isinstance(edit.get("Replacement"), str):
-                    texts.append(edit["Replacement"])
-            hits = scanner.scan_text("\n".join(texts), source_label=rel)
+
+def inspect_file_write(
+    scanner: Any, path_str: str, texts: list[str], base_cwd: Path
+) -> tuple[str, str | None]:
+    rel = rel_if_in_repo(path_str, base_cwd)
+    if rel is None:
+        return "pass", None
+
+    base = Path(rel).name
+    forbidden = scanner.is_forbidden_path(rel)
+    if forbidden:
+        if base == ".env" or base.startswith(".env."):
+            return "ask", f"Writing local environment file '{rel}' requires explicit confirmation."
+        return "deny", f"Blocked by secret guard: {forbidden}. See SECURITY.md."
+
+    if rel not in scanner.CONTENT_SCAN_ALLOWLIST:
+        combined = "\n".join(t for t in texts if t)
+        if combined:
+            hits = scanner.scan_text(combined, source_label=rel)
             if hits:
-                return respond(
+                return (
                     "deny",
                     "Blocked by secret guard — potential secret literal detected:\n" + "\n".join(hits),
                 )
-        return respond("allow")
+    return "pass", None
 
-    if name == "run_command":
-        cmd = args.get("CommandLine") or ""
-        if not isinstance(cmd, str):
-            return respond("allow")
 
-        # Ask before bypassing git hooks or force-pushing.
-        if re.search(r"\bgit\b.*\s--no-verify\b", cmd):
-            return respond("ask", "Bypassing git hooks (--no-verify) requires explicit user confirmation.")
-        if re.search(r"\bgit\s+push\b.*(?:\s--force(?:-with-lease)?\b|\s-f\b)", cmd):
-            return respond("ask", "Force-pushing requires explicit user confirmation.")
+def inspect_apply_patch(scanner: Any, patch_text: str, base_cwd: Path) -> tuple[str, str | None]:
+    current_rel: str | None = None
+    added_by_file: dict[str, list[str]] = {}
+    ask_reason: str | None = None
 
-        # Block accidental secret literals passed into git or GitHub CLI commands.
-        if re.search(r"\b(?:git|gh)\b", cmd):
-            hits = scanner.scan_text(cmd, source_label="run_command")
-            if hits:
-                return respond(
-                    "deny",
-                    "Blocked by secret guard — potential secret detected in git/gh command:\n" + "\n".join(hits),
-                )
+    for line in patch_text.splitlines():
+        m = re.match(r"^\*\*\*\s+(?:Add File|Update File|Move to):\s*(.+?)\s*$", line)
+        if m:
+            target = m.group(1).strip()
+            rel = rel_if_in_repo(target, base_cwd)
+            current_rel = rel
+            if rel is not None:
+                base = Path(rel).name
+                forbidden = scanner.is_forbidden_path(rel)
+                if forbidden:
+                    if base == ".env" or base.startswith(".env."):
+                        ask_reason = f"Writing local environment file '{rel}' requires explicit confirmation."
+                    else:
+                        return "deny", f"Blocked by secret guard: {forbidden}. See SECURITY.md."
+                added_by_file.setdefault(rel, [])
+            continue
 
-    return respond("allow")
+        if current_rel and line.startswith("+") and not line.startswith("+++"):
+            added_by_file.setdefault(current_rel, []).append(line[1:])
+
+    for rel, lines in added_by_file.items():
+        if rel in scanner.CONTENT_SCAN_ALLOWLIST or not lines:
+            continue
+        hits = scanner.scan_text("\n".join(lines), source_label=rel)
+        if hits:
+            return (
+                "deny",
+                "Blocked by secret guard — potential secret literal detected in patch:\n" + "\n".join(hits),
+            )
+
+    if ask_reason:
+        return "ask", ask_reason
+    return "pass", None
+
+
+def inspect_shell_command(scanner: Any, cmd: str, base_cwd: Path) -> tuple[str, str | None]:
+    if not cmd.strip():
+        return "pass", None
+
+    # 1. Hard-block obvious secret literals anywhere in shell commands (git/gh/echo/curl/etc.)
+    hits = scanner.scan_text(cmd, source_label="shell_command")
+    if hits:
+        return (
+            "deny",
+            "Blocked by secret guard — potential secret literal detected in shell command:\n" + "\n".join(hits),
+        )
+
+    # 2. Block shell redirection / tee directly into hard-forbidden secret files inside the repo
+    for m in re.finditer(r"(?:>>?|\btee\s+(?:-a\s+)?)\s*[\"']?([^\s\"'|;&]+)[\"']?", cmd):
+        target = m.group(1)
+        rel = rel_if_in_repo(target, base_cwd)
+        if rel is None:
+            continue
+        forbidden = scanner.is_forbidden_path(rel)
+        if forbidden:
+            base = Path(rel).name
+            if base == ".env" or base.startswith(".env."):
+                return "ask", f"Writing local environment file '{rel}' via shell requires explicit confirmation."
+            return "deny", f"Blocked by secret guard: {forbidden}. See SECURITY.md."
+
+    # 3. Ask confirmation before bypassing git hooks or force-pushing
+    if re.search(r"\bgit\b.*\s--no-verify\b", cmd):
+        return "ask", "Bypassing git hooks (--no-verify) requires explicit user confirmation."
+    if re.search(r"\bgit\s+push\b.*(?:\s--force(?:-with-lease)?\b|\s-f\b)", cmd):
+        return "ask", "Force-pushing requires explicit user confirmation."
+
+    return "pass", None
+
+
+def evaluate(scanner: Any, payload: dict[str, Any]) -> tuple[str, str | None]:
+    tool_name, args, base_cwd = extract_tool_call(payload)
+    norm_name = tool_name.strip().lower()
+
+    if norm_name in WRITE_TOOLS:
+        path_str = str(
+            args.get("Path")
+            or args.get("file_path")
+            or args.get("path")
+            or args.get("notebook_path")
+            or ""
+        )
+        texts: list[str] = []
+        for key in ("Content", "content", "contents", "Replacement", "new_string", "new_source"):
+            val = args.get(key)
+            if isinstance(val, str):
+                texts.append(val)
+        for edit_key in ("Edits", "edits"):
+            edits = args.get(edit_key)
+            if isinstance(edits, list):
+                for item in edits:
+                    if isinstance(item, dict):
+                        for k in ("Replacement", "new_string", "content"):
+                            if isinstance(item.get(k), str):
+                                texts.append(item[k])
+        return inspect_file_write(scanner, path_str, texts, base_cwd)
+
+    if norm_name in PATCH_TOOLS:
+        patch_text = ""
+        for key in ("command", "input", "patch", "raw_input"):
+            val = args.get(key)
+            if isinstance(val, str) and val.strip():
+                patch_text = val
+                break
+        if patch_text:
+            return inspect_apply_patch(scanner, patch_text, base_cwd)
+        return "pass", None
+
+    if norm_name in SHELL_TOOLS:
+        raw_cmd = args.get("CommandLine") or args.get("command") or args.get("cmd") or ""
+        if isinstance(raw_cmd, list):
+            cmd = " ".join(str(x) for x in raw_cmd)
+        elif isinstance(raw_cmd, str):
+            cmd = raw_cmd
+        else:
+            cmd = ""
+        return inspect_shell_command(scanner, cmd, base_cwd)
+
+    return "pass", None
+
+
+def run_self_test() -> int:
+    scanner = load_scanner()
+    repo = str(REPO_ROOT)
+    gh_tok = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+
+    cases = [
+        # Antigravity
+        ("antigravity: deny .p8", {"toolCall": {"name": "write_file", "args": {"Path": f"{repo}/ios/AuthKey_ABC123.p8", "Content": "x"}}}, "deny"),
+        ("antigravity: ask .env", {"toolCall": {"name": "write_file", "args": {"Path": f"{repo}/.env", "Content": "FOO=bar"}}}, "ask"),
+        ("antigravity: deny token in code", {"toolCall": {"name": "write_file", "args": {"Path": f"{repo}/src/app.ts", "Content": f"const k='{gh_tok}'"}}}, "deny"),
+        ("antigravity: ask --no-verify", {"toolCall": {"name": "run_command", "args": {"CommandLine": "git commit --no-verify -m 'docs: x'"}}}, "ask"),
+        ("antigravity: allow normal", {"toolCall": {"name": "run_command", "args": {"CommandLine": "git status"}}}, "pass"),
+        # Claude Code
+        ("claude: deny Write .p8", {"hook_event_name": "PreToolUse", "tool_name": "Write", "tool_input": {"file_path": f"{repo}/ios/AuthKey_123.p8", "content": "x"}, "cwd": repo}, "deny"),
+        ("claude: ask Edit .env", {"hook_event_name": "PreToolUse", "tool_name": "Edit", "tool_input": {"file_path": f"{repo}/.env", "new_string": "A=1"}, "cwd": repo}, "ask"),
+        ("claude: deny Edit secret", {"hook_event_name": "PreToolUse", "tool_name": "Edit", "tool_input": {"file_path": f"{repo}/src/cfg.ts", "new_string": f"key='{gh_tok}'"}, "cwd": repo}, "deny"),
+        ("claude: deny Bash gh token", {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": f"gh pr comment 1 --body '{gh_tok}'"}, "cwd": repo}, "deny"),
+        ("claude: ask Bash force push", {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "git push --force origin feat"}, "cwd": repo}, "ask"),
+        ("claude: allow .env.example", {"hook_event_name": "PreToolUse", "tool_name": "Write", "tool_input": {"file_path": f"{repo}/.env.example", "content": "API_KEY=YOUR_API_KEY"}, "cwd": repo}, "pass"),
+        # Codex
+        ("codex: deny apply_patch .p8", {"hook_event_name": "PreToolUse", "tool_name": "apply_patch", "tool_input": {"command": "*** Begin Patch\n*** Add File: ios/AuthKey_99.p8\n+secret\n*** End Patch"}, "cwd": repo}, "deny"),
+        ("codex: deny apply_patch token", {"hook_event_name": "PreToolUse", "tool_name": "apply_patch", "tool_input": {"command": f"*** Begin Patch\n*** Update File: src/a.ts\n+const t = '{gh_tok}';\n*** End Patch"}, "cwd": repo}, "deny"),
+        ("codex: ask apply_patch .env", {"hook_event_name": "PreToolUse", "tool_name": "apply_patch", "tool_input": {"command": "*** Begin Patch\n*** Add File: .env\n+FOO=bar\n*** End Patch"}, "cwd": repo}, "ask"),
+        ("codex: deny Bash redirect .p8", {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "echo hi > ios/AuthKey_1.p8"}, "cwd": repo}, "deny"),
+        ("codex: allow normal patch", {"hook_event_name": "PreToolUse", "tool_name": "apply_patch", "tool_input": {"command": "*** Begin Patch\n*** Update File: README.md\n+# Hello\n*** End Patch"}, "cwd": repo}, "pass"),
+        # Gemini CLI
+        ("gemini: deny write_file token", {"hook_event_name": "BeforeTool", "tool_name": "write_file", "tool_input": {"file_path": "src/x.dart", "content": f"final t = '{gh_tok}';"}, "cwd": repo}, "deny"),
+        ("gemini: ask run_shell_command --no-verify", {"hook_event_name": "BeforeTool", "tool_name": "run_shell_command", "tool_input": {"command": "git commit --no-verify -m 'chore: x'"}, "cwd": repo}, "ask"),
+        # Cursor
+        ("cursor: deny beforeShellExecution token", {"command": f"curl -H 'Authorization: Bearer {gh_tok}' https://api.example.com", "cwd": repo}, "deny"),
+        ("cursor: allow beforeShellExecution safe", {"command": "git diff --stat", "cwd": repo}, "pass"),
+    ]
+
+    for label, payload, expected in cases:
+        decision, reason = evaluate(scanner, payload)
+        assert decision == expected, f"{label}: expected {expected!r}, got {decision!r} ({reason})"
+
+    print(f"secret-guard self-test: PASS ({len(cases)} cross-agent cases)")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Universal cross-agent secret & git-safety guard")
+    parser.add_argument(
+        "--protocol",
+        choices=["auto", "antigravity", "claude", "codex", "gemini", "cursor"],
+        default="auto",
+        help="Calling agent hook protocol",
+    )
+    parser.add_argument("--self-test", action="store_true", help="Run built-in cross-agent self-tests")
+    cli_args = parser.parse_args()
+
+    if cli_args.self_test:
+        return run_self_test()
+
+    try:
+        payload = json.load(sys.stdin)
+        if not isinstance(payload, dict):
+            payload = {}
+    except Exception:
+        payload = {}
+
+    protocol = detect_protocol(payload, cli_args.protocol)
+
+    try:
+        scanner = load_scanner()
+        decision, reason = evaluate(scanner, payload)
+    except Exception:
+        decision, reason = "pass", None
+
+    return emit_decision(protocol, decision, reason)
 
 
 if __name__ == "__main__":

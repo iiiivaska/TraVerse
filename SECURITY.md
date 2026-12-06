@@ -22,9 +22,9 @@ TraVerse handles sensitive location data (GPS Tracks, home/work privacy zones) a
 | Layer | Mechanism | What it blocks |
 | --- | --- | --- |
 | **1. Ignore rules** | [`.gitignore`](.gitignore) | Prevents accidental `git add` of `.env*`, signing keys, service accounts, and `.secrets/` |
-| **2. Agent pre-tool guard** | [`.agents/hooks.json`](.agents/hooks.json) + [`.agents/hooks/secret-guard.py`](.agents/hooks/secret-guard.py) | Intercepts Antigravity `write_file`, `edit_file`, and `git`/`gh` commands *before* execution |
-| **3. Local Git hooks** | [`.githooks/pre-commit`](.githooks/pre-commit), [`commit-msg`](.githooks/commit-msg), [`pre-push`](.githooks/pre-push) | Blocks forbidden files, secret literals, large binaries (>5 MiB), non-Conventional commits, and force-pushes to `main` across all Orca worktrees (chains `gitleaks` when installed) |
-| **4. Server-side CI** | [`.github/workflows/security.yml`](.github/workflows/security.yml) + [`pr-checks.yml`](.github/workflows/pr-checks.yml) | Runs `scripts/check-secrets.py` + `gitleaks` across full history and scans PR titles/bodies on every push and PR |
+| **2. Cross-agent pre-tool guards** | [`.agents/hooks/secret-guard.py`](.agents/hooks/secret-guard.py) wired into [`.agents/hooks.json`](.agents/hooks.json) *(Antigravity)*, [`.claude/settings.json`](.claude/settings.json) *(Claude Code + native `permissions.deny`)*, [`.codex/hooks.json`](.codex/hooks.json) *(Codex `Bash` & `apply_patch`)*, [`.gemini/settings.json`](.gemini/settings.json) *(Gemini CLI)*, and [`.cursor/hooks.json`](.cursor/hooks.json) *(Cursor)* | Intercepts file writes, patches, and shell commands (`git`, `gh`, redirects, secret literals) *before* execution across every supported AI runtime |
+| **3. Local Git hooks** | [`.githooks/pre-commit`](.githooks/pre-commit), [`commit-msg`](.githooks/commit-msg), [`pre-push`](.githooks/pre-push) | Blocks forbidden files, secret literals, large binaries (>5 MiB), non-Conventional commits, and force-pushes to `main` across all Orca worktrees and **any** agent or human (chains local `gitleaks` automatically) |
+| **4. Server-side CI** | [`.github/workflows/security.yml`](.github/workflows/security.yml) + [`pr-checks.yml`](.github/workflows/pr-checks.yml) | Runs `scripts/check-secrets.py`, cross-agent `secret-guard.py --self-test`, and `gitleaks` across full history, and scans PR titles/bodies on every push and PR |
 
 ## 4. Planned Secret Management Architecture (Stage 2)
 

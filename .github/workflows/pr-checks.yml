@@ -59,13 +59,22 @@ jobs:
           print("PR template sections OK")
           PY
 
-      - name: Validate JSON configs and shell scripts
+      - name: Validate JSON configs, cross-agent hooks, and shell scripts
         run: |
           python3 -c '
           import json
-          for p in (".mcp.json", "skills-lock.json", ".agents/hooks.json"):
+          for p in (
+              ".mcp.json",
+              "skills-lock.json",
+              ".agents/hooks.json",
+              ".claude/settings.json",
+              ".codex/hooks.json",
+              ".gemini/settings.json",
+              ".cursor/hooks.json",
+          ):
               json.load(open(p, encoding="utf-8"))
               print(f"JSON OK: {p}")
           '
+          python3 .agents/hooks/secret-guard.py --self-test
           bash -n scripts/pr-screenshot.sh scripts/setup-hooks.sh .githooks/pre-commit .githooks/commit-msg .githooks/pre-push
           echo "Shell syntax OK"

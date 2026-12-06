@@ -47,9 +47,14 @@ This repository is currently in **Stage 1: Product Discovery, Technical Feasibil
 ├── CONTRIBUTING.md                  # Branching, Conventional Commits, TDD, Verification Flow & PR gate
 ├── SECURITY.md                      # Secret protection policy, forbidden files & incident checklist
 ├── .agents/
-│   ├── skills/                      # 19 curated project skills (symlinked at .claude/skills/)
-│   └── hooks.json                   # Antigravity PreToolUse secret & git-safety guard
-├── .githooks/                       # Local pre-commit, commit-msg & pre-push enforcement hooks
+│   ├── skills/                      # 19 curated project skills (symlinked at .claude/skills/ & .gemini/skills/)
+│   ├── hooks/secret-guard.py        # Single canonical cross-agent PreToolUse / BeforeTool guard
+│   └── hooks.json                   # Antigravity PreToolUse hook wiring
+├── .claude/                         # Claude Code settings.json (hooks + permissions.deny) & skills symlink
+├── .codex/                          # OpenAI Codex hooks.json (PreToolUse for Bash & apply_patch)
+├── .gemini/                         # Gemini CLI settings.json (BeforeTool) & skills symlink
+├── .cursor/                         # Cursor hooks.json (beforeShellExecution & preToolUse)
+├── .githooks/                       # Local pre-commit (+ gitleaks), commit-msg & pre-push hooks
 ├── .github/
 │   ├── ISSUE_TEMPLATE/              # Structured task & bug templates (with Verification Flow)
 │   ├── PULL_REQUEST_TEMPLATE.md     # PR verification gate (AC table, screenshots, bug hypotheses)
@@ -107,9 +112,18 @@ Never commit `.env` or real credentials. See [`SECURITY.md`](SECURITY.md) for th
 
 ## Multi-Agent Engineering Harness
 
-This repository is engineered for coordinated work across **Antigravity (Gemini)**, **Claude Code**, **Codex**, and **Orca**:
+This repository is engineered with **strict cross-agent parity** across **Antigravity (Gemini)**, **Claude Code**, **OpenAI Codex**, **Gemini CLI**, **Cursor**, **Orca**, and any future CLI/IDE agent:
 
-- **Single source of truth**: [`AGENTS.md`](AGENTS.md) (`CLAUDE.md` and `GEMINI.md` are relative symlinks; `.claude/skills` symlinks to `.agents/skills`).
+| Runtime | Instructions | Skills | Pre-Tool Security Hook | Git & CI Gates |
+| --- | --- | --- | --- | --- |
+| **Antigravity** | `AGENTS.md` / `GEMINI.md` | `.agents/skills/` | [`.agents/hooks.json`](.agents/hooks.json) | `.githooks/` + GitHub Actions |
+| **Claude Code** | `CLAUDE.md` → `AGENTS.md` | `.claude/skills/` → `.agents/skills/` | [`.claude/settings.json`](.claude/settings.json) *(hooks + `permissions.deny`)* | `.githooks/` + GitHub Actions |
+| **OpenAI Codex** | `AGENTS.md` | `.agents/skills/` | [`.codex/hooks.json`](.codex/hooks.json) *(trust repo once via `/hooks`)* | `.githooks/` + GitHub Actions |
+| **Gemini CLI** | `GEMINI.md` → `AGENTS.md` | `.gemini/skills/` → `.agents/skills/` | [`.gemini/settings.json`](.gemini/settings.json) | `.githooks/` + GitHub Actions |
+| **Cursor** | `AGENTS.md` | `.agents/skills/` | [`.cursor/hooks.json`](.cursor/hooks.json) | `.githooks/` + GitHub Actions |
+| **Any other agent** | `AGENTS.md` | `.agents/skills/` | — | `.githooks/` + GitHub Actions |
+
+- **Single source of truth**: [`AGENTS.md`](AGENTS.md) for rules, `.agents/skills/` for skills, and [`.agents/hooks/secret-guard.py`](.agents/hooks/secret-guard.py) for pre-tool security enforcement.
 - **Role & model routing**: [`docs/agents/orchestration.md`](docs/agents/orchestration.md) — Antigravity (`Gemini Neon`) coordinates and handles technical spikes, architecture, prototypes, and code; Codex (`Sol`/`Astra`) handles market/web research, naming, and GTM/ASO. Every repo-changing task runs in an isolated Orca worktree natively linked to its GitHub Issue and PR.
 - **Delivery & verification gate**: [`docs/agents/delivery-workflow.md`](docs/agents/delivery-workflow.md) — structured tickets with `Verification Flow`, TDD at public seams, `verification-before-completion`, visual screenshot self-inspection via `./scripts/pr-screenshot.sh`, 3–5 adversarial bug hypotheses, and two-axis `code-review`.
 - **Toolbox & Stage 2 catalog**: [`docs/agents/toolbox.md`](docs/agents/toolbox.md) — active Stage 1 skills/MCPs plus vetted Stage 2 mobile (`expo/skills`, `SwiftUI`, `android/skills`, `mobile-mcp`, `XcodeBuildMCP`, `Sosumi`) and store release tooling (`asc` for App Store Connect/TestFlight, `gplay` for Google Play tracks).
@@ -118,6 +132,6 @@ This repository is engineered for coordinated work across **Antigravity (Gemini)
 
 ## Security & Governance
 
-- **Four-layer secret protection**: `.gitignore` + local `.githooks/` (`pre-commit`, `commit-msg`, `pre-push`) + Antigravity `PreToolUse` guard (`.agents/hooks.json`) + GitHub Actions CI (`security.yml` with Gitleaks + `scripts/check-secrets.py`).
+- **Four-layer secret protection**: `.gitignore` + unified cross-agent pre-tool guard ([`.agents/hooks/secret-guard.py`](.agents/hooks/secret-guard.py) wired into Antigravity, Claude Code, Codex, Gemini CLI, and Cursor) + local `.githooks/` (`pre-commit` with `gitleaks`, `commit-msg`, `pre-push`) + GitHub Actions CI (`security.yml` with Gitleaks + `scripts/check-secrets.py`).
 - **Contribution rules**: [`CONTRIBUTING.md`](CONTRIBUTING.md)
 - **Security policy & incident playbook**: [`SECURITY.md`](SECURITY.md)

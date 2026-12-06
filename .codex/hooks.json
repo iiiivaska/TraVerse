@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|apply_patch|Edit|Write|shell|exec_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$(git rev-parse --show-toplevel)/.agents/hooks/secret-guard.py\" --protocol codex",
+            "timeout": 10,
+            "statusMessage": "Checking TraVerse secret & git-safety policy..."
+          }
+        ]
+      }
+    ]
+  }
+}

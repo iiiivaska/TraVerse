@@ -7,7 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 ./hooks/secret-guard.py",
+            "command": "python3 ./hooks/secret-guard.py --protocol antigravity",
             "timeout": 10
           }
         ]
