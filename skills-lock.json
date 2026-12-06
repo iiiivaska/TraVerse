@@ -104,6 +104,20 @@
       "skillPath": "pm-execution/skills/strategy-red-team/SKILL.md",
       "source": "phuryn/pm-skills",
       "sourceType": "github"
+    },
+    "verification-before-completion": {
+      "commit": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "computedHash": "09b0e3a4689c1c38a3b8fc6ef57a1d4165aa33c0013d546dbde9dd348941a319",
+      "skillPath": "skills/verification-before-completion/SKILL.md",
+      "source": "obra/superpowers",
+      "sourceType": "github"
+    },
+    "webapp-testing": {
+      "commit": "c82f95bc9d46711013adb11f692bcd915f559ce0",
+      "computedHash": "48cd9a742a59250edec6db89cf081ef5465f365e2133f6d6c5e29c380b754b7d",
+      "skillPath": "skills/webapp-testing/SKILL.md",
+      "source": "anthropics/skills",
+      "sourceType": "github"
     }
   },
   "version": 2

@@ -8,7 +8,8 @@ Reference inventory of active Stage 1 skills/MCPs and vetted Stage 2 additions t
 
 - **Product & Strategy** (`phuryn/pm-skills`): `identify-assumptions-new`, `strategy-red-team`, `pre-mortem`, `monetization-strategy`, `create-prd`, `product-name`
 - **Market, Pricing & Growth** (`coreyhaines31/marketingskills`): `competitor-profiling`, `pricing`, `paywalls`, `onboarding`, `aso`, `marketing-loops`
-- **UX & Mobile UI** (`anthropics/skills`, `wshobson/agents`): `frontend-design`, `mobile-ios-design`, `mobile-android-design`
+- **UX & Mobile UI** (`anthropics/skills`, `wshobson/agents`): `frontend-design`, `webapp-testing`, `mobile-ios-design`, `mobile-android-design`
+- **Verification & Quality** (`obra/superpowers`): `verification-before-completion` *(pairs with global `tdd`, `implement`, `code-review`, `diagnosing-bugs`)*
 - **TraVerse Domain Custom**: `geo-tech-spike`
 
 Update installed public skills later with `npx skills update -p`.

@@ -22,6 +22,7 @@ Read the relevant pointer before acting in that area:
 - `docs/adr/` — Architecture Decision Records (created lazily for hard-to-reverse trade-offs only).
 - `docs/agents/toolbox.md` — full MCP inventory and Stage 2 skill/MCP install catalog (activate after stack ADR).
 - `docs/agents/orchestration.md` — Orca multi-agent coordinator/worker split, dynamic latest-model selection, and effort routing rules.
+- `docs/agents/delivery-workflow.md` — canonical ticket schema, mandatory Verification Flow, visual screenshot inspection, adversarial bug-hunting, and PR gate.
 
 ## Skill & MCP Routing Map
 
@@ -34,8 +35,17 @@ Repo-local skills live in `.agents/skills/` (symlinked at `.claude/skills/`) alo
 | **Market & competitor intel** | `competitor-profiling`, `research` | `exa` (deep search), `firecrawl` (scrape pricing/pages) |
 | **Monetization, paywall & growth** | `monetization-strategy`, `pricing`, `paywalls`, `onboarding`, `marketing-loops`, `aso`, `product-name` | `exa`, `firecrawl` |
 | **Geo, API/ToS & MAU cost spikes** | `geo-tech-spike`, `research` | `context7` (SDK/API docs), `exa`, `firecrawl` |
-| **UX flows & interactive prototypes** | `prototype`, `frontend-design`, `mobile-ios-design`, `mobile-android-design` | `figma` (design files), `playwright` / browser (verify HTML prototypes) |
-| **Engineering & QA** | `wayfinder`, `codebase-design`, `implement`, `tdd`, `code-review`, `diagnosing-bugs` | `context7` (up-to-date docs), `gh` CLI |
+| **UX flows & interactive prototypes** | `prototype`, `frontend-design`, `webapp-testing`, `mobile-ios-design`, `mobile-android-design` | `figma` (design files), `playwright` / browser (verify & screenshot HTML prototypes) |
+| **Engineering, verification & QA** | `wayfinder`, `codebase-design`, `implement`, `tdd`, `verification-before-completion`, `code-review`, `diagnosing-bugs` | `context7` (up-to-date docs), `playwright` / Stage 2 simulator MCPs, `gh` CLI |
+
+## Delivery, Verification & PR Gate
+
+Full workflow in `docs/agents/delivery-workflow.md`; templates in `.github/ISSUE_TEMPLATE/task.md` and `.github/PULL_REQUEST_TEMPLATE.md`:
+
+- **Structured tickets**: every code, architecture, prototype, or behavioral product ticket must define **Context**, **Goal**, **Action Points**, **Acceptance Criteria**, **Verification Flow** (automated checks, user flow, required screenshots, bug hypotheses), **Links**, and **Blocked by**.
+- **Test-first & fresh evidence**: build with `tdd` at public seams and apply `verification-before-completion` — no completion or PR claim without fresh test/build/flow output after the final edit.
+- **Visual proof & self-inspection**: capture screenshots for every UI/map/prototype state, visually inspect each PNG before attaching, and upload to the private `pr-assets` branch via `./scripts/pr-screenshot.sh` so images render inline in the PR.
+- **Adversarial bug hunt & PR gate**: test 3–5 concrete bug hypotheses, run `code-review` (Standards + Spec) against `main`, and verify every Acceptance Criterion checkbox in the PR template before marking Ready for Review.
 
 ## Multi-Agent & Orca Conventions
 
