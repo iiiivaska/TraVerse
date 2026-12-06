@@ -543,3 +543,42 @@ def build_negative_tar_cases(pack_a_indexed: Path, pack_b_indexed: Path, out_dir
         "corrupt_header_checksum": corrupt_tar,
         "corrupted_tile_name": last_name,
     }
+
+
+def evaluate_c1_pack_a_only_gate(c1_results: dict) -> bool:
+    """
+    Evaluates the Experiment C1 gate across ALL three Pack-A-only seam topologies:
+      1. Georgia lon=44.0 (disjoint L0/L1/L2): all negative cutoff-500 probes must return error 171
+         and the positive intra-Pack-A control must route cleanly.
+      2. Berlin lat=52.50 (shared L0+L1): every probe into un-installed Pack B must return error 171
+         with zero L0/L1 snap leakage.
+      3. Georgia lon=45.0 (shared L0): every probe into un-installed Pack B must return error 171
+         with zero L0 snap leakage.
+    """
+    g44_list = c1_results.get("georgia_lon44_disjoint_all_levels_pack_a_only") or []
+    g44_by_name = {entry.get("name"): entry for entry in g44_list}
+    required_g44_negatives = (
+        "west_to_east_with_cutoff500",
+        "offroute_past_seam_2_5km_with_cutoff500",
+        "both_in_pack_b_with_cutoff500",
+    )
+    for name in required_g44_negatives:
+        entry = g44_by_name.get(name)
+        if not entry or entry.get("status") != "error" or entry.get("error_code") != 171:
+            return False
+
+    intra_ctrl = g44_by_name.get("strictly_inside_pack_a_near_seam")
+    if not intra_ctrl or intra_ctrl.get("status") != "routed":
+        return False
+
+    for audit_key in (
+        "berlin_lat52_50_shared_l0_l1_pack_a_only_leakage_audit",
+        "georgia_lon45_shared_l0_only_pack_a_only_leakage_audit",
+    ):
+        probes = c1_results.get(audit_key) or []
+        if not probes:
+            return False
+        if not all(p.get("status") == "error" and p.get("error_code") == 171 for p in probes):
+            return False
+
+    return True

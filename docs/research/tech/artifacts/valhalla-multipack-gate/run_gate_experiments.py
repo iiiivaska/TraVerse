@@ -50,6 +50,7 @@ from multipack_assembler import (
     assemble_combined_tar,
     build_negative_tar_cases,
     decode_index_bin,
+    evaluate_c1_pack_a_only_gate,
     list_all_tiles_in_dir,
     slice_tiles_by_seam,
     write_pack_tar_from_dir,
@@ -1274,11 +1275,7 @@ finally:
             and exp_b_georgia45["cross_border"]["silent_snaps"] == 0
             and exp_b_georgia45["cross_border"]["p95_ms"] < 500.0
         ),
-        "exp_c1_disjoint_pack_a_only_clean_171": (
-            c1_results["georgia_lon44_disjoint_all_levels_pack_a_only"][0]["error_code"] == 171
-            and c1_results["georgia_lon44_disjoint_all_levels_pack_a_only"][1]["error_code"] == 171
-            and c1_results["georgia_lon44_disjoint_all_levels_pack_a_only"][4]["status"] == "routed"
-        ),
+        "exp_c1_pack_a_only_all_topologies_clean_171": evaluate_c1_pack_a_only_gate(c1_results),
         "exp_c2_independent_builds_broken_on_seam": (
             results["experiment_c2_independent_builds"]["georgia_lon44_zero_shared_tiles_buffered_pbf"]["cross_border_corrupted_or_failed"] == len(GEORGIA_L0_CROSS_BORDER_ROUTES)
             and results["experiment_c2_independent_builds"]["georgia_lon44_zero_shared_tiles_buffered_pbf"]["max_teleport_jump_m"] > 5000.0

@@ -20,7 +20,7 @@
 1. **Selected Multi-Pack Mount Mechanism (`packages/geo-routing-core`)**:
    - Upstream `Valhalla` (`3.5.1` and `3.9.3`) has **no native multi-extract config**: `GraphReader` accepts exactly one `mjolnir.tile_extract` path and forces `tile_dir_ = ""` whenever `tile_extract` is populated ([`src/baldr/graphreader.cc:500-501`](https://github.com/valhalla/valhalla/blob/3.9.3/src/baldr/graphreader.cc)).
    - We therefore lock **deterministic on-device tar assembly (`assemble_combined_tar`)**: when installed `Region Pack`s change, `packages/geo-routing-core` streams all installed packs' `.gph` tiles into **one immutable, 512-byte-aligned POSIX `ustar` archive** (`active_tiles_<sha256[:12]>.tar`) with **one unified `index.bin` (`<QII`, 16 B/tile) as member #0**, deduplicating shared Level 0/1 ancestor tiles by canonical `GraphId` with mandatory **SHA-256 byte-equality verification**, then swaps an atomic `active_version` pointer while keeping any active `Ride`'s `mmap` FD pinned to its previous version.
-   - **Why NOT `symlinked_tile_dir` + LRU**: In Berlin (`63.7 MiB`), `symlinked_tile_dir_lru64` consumed **`+76.36 MiB` dirty anonymous heap (`ΔRssAnon`) vs `+27.82 MiB` for `combined_mmap_indexed` (2.74× worse)** because loose files charge `AVERAGE_TILE_SIZE = 2 MiB` heap buffers instead of `AVERAGE_MM_TILE_SIZE = 1024 B` page-cache pointers. In Georgia (`359` tiles), `combined_mmap_indexed` also cut `Actor` init latency **2.8×** (`1.92 ms` vs `5.35 ms`) and avoided `+8.73 MiB` of upfront `RssFile` header-scan paging vs index-less tar (`combined_mmap_noindex`).
+   - **Why NOT `symlinked_tile_dir` + LRU**: In Berlin (`63.7 MiB`), `symlinked_tile_dir_lru64` consumed **`+76.61 MiB` dirty anonymous heap (`ΔRssAnon`) vs `+27.79 MiB` for `combined_mmap_indexed` (2.76× worse)** because loose files charge `AVERAGE_TILE_SIZE = 2 MiB` heap buffers instead of `AVERAGE_MM_TILE_SIZE = 1024 B` page-cache pointers. In Georgia (`359` tiles), `combined_mmap_indexed` also cut `Actor` init latency **2.7×** (`2.04 ms` vs `5.50 ms`) and avoided `+8.73 MiB` of upfront `RssFile` header-scan paging vs index-less tar (`combined_mmap_noindex`).
 2. **Three Critical Hidden Traps Caught & Retired Empirically**:
    - **Trap 1 — `index.bin` Short-Circuit (`C4` / Hypothesis 3)**: Raw `cat pack_a.tar pack_b.tar` on `valhalla_build_extract` archives **silently drops 100% of Pack B** (`tile count: 287` instead of `359`!) because `midgard::tar` / `load_tiles` bails immediately upon reading Pack A's member #0 `index.bin`. Individual R2 packs MUST ship index-less POSIX `ustar` archives (or have `index.bin` stripped) and the device assembler MUST generate ONE fresh unified `index.bin`.
    - **Trap 2 — Silent 7.8–19.4 km Route Teleportation Across Independent Builds (`C2` / Hypothesis 1)**: Even with a **`4.1 km` OSM PBF overlap buffer** across a zero-shared-tile Level 0/1/2 seam (`lon = 44.0°`), stitching two independently built `valhalla_build_tiles` graphs returned **HTTP 200 OK with `7.83–19.42 km` straight-line teleport jumps on `6/6` cross-border routes** (and `14.57 km` teleportation on a forced Berlin merge) due to divergent local `GraphId` node indices on cross-tile `DirectedEdge::endnode()` pointers. This proves ironclad that `pipelines/region-pack-builder/` **MUST slice all packs from a single unified continental/global `valhalla_build_tiles` build sharing a `graph_epoch_id`**.
@@ -30,10 +30,10 @@
 
 | Gate Check (`ADR-002` §2.3 & §4 / Issue #35) | Acceptance Threshold | Empirical Result (`2026-12-06`) | Verdict |
 | --- | --- | --- | --- |
-| **Exp A: Multi-Pack `mmap` Assembly & RSS** | Preserves `mmap` (`1024 B`/tile), fast assembly | Berlin: `73.3 ms` assembly, `1.17 ms` init, `+27.82 MiB` `ΔAnon` (`2.74×` less than `tile_dir`). Georgia (359 tiles): `112.7 ms` assembly, `1.92 ms` init, `+22.79 MiB` `ΔAnon` | **PASS** |
-| **Exp B: Berlin Cross-Border (`lat = 52.50°`, L2 seam)** | `≥ 5` routes + `≥ 5` off-route, `0` crashes, `0` silent snaps, `< 500 ms` | **6/6** cross-border (`p50 5.54 / p95 12.14 ms`), **6/6** off-route (`p50 4.24 / p95 5.56 ms`), `0.000 km` delta vs monolith, `0` crashes, `0` silent snaps | **PASS** |
-| **Exp B: Georgia Cross-Border (`lon = 44.0°`, L0/L1/L2 seam)** | `≥ 5` routes + `≥ 5` off-route, `0` crashes, `0` silent snaps, `< 500 ms` | **6/6** cross-border (`p50 3.56 / p95 8.79 ms`), **6/6** off-route (`p50 2.50 / p95 4.68 ms`), `0.000 km` delta vs monolith, `0` crashes, `0` silent snaps | **PASS** |
-| **Exp B: Georgia L1 Seam (`lon = 45.0°`, shared L0 only)** | Valid cross-border routing | **3/3** routes (`p50 19.08 / p95 20.97 ms`), `0.000 km` delta vs monolith | **PASS** |
+| **Exp A: Multi-Pack `mmap` Assembly & RSS** | Preserves `mmap` (`1024 B`/tile), fast assembly | Berlin: `74.7 ms` assembly, `2.86 ms` init, `+27.79 MiB` `ΔAnon` (`2.76×` less than `tile_dir`). Georgia (359 tiles): `112.4 ms` assembly, `2.04 ms` init, `+22.80 MiB` `ΔAnon` | **PASS** |
+| **Exp B: Berlin Cross-Border (`lat = 52.50°`, L2 seam)** | `≥ 5` routes + `≥ 5` off-route, `0` crashes, `0` silent snaps, `< 500 ms` | **6/6** cross-border (`p50 5.93 / p95 13.72 ms`), **6/6** off-route (`p50 4.64 / p95 6.36 ms`), `0.000 km` delta vs monolith, `0` crashes, `0` silent snaps | **PASS** |
+| **Exp B: Georgia Cross-Border (`lon = 44.0°`, L0/L1/L2 seam)** | `≥ 5` routes + `≥ 5` off-route, `0` crashes, `0` silent snaps, `< 500 ms` | **6/6** cross-border (`p50 3.59 / p95 9.27 ms`), **6/6** off-route (`p50 2.46 / p95 4.63 ms`), `0.000 km` delta vs monolith, `0` crashes, `0` silent snaps | **PASS** |
+| **Exp B: Georgia L1 Seam (`lon = 45.0°`, shared L0 only)** | Valid cross-border routing | **3/3** routes (`p50 21.98 / p95 26.28 ms`), `0.000 km` delta vs monolith | **PASS** |
 | **Exp C1: Only Pack A Installed (`search_cutoff: 500`)** | Predictable error, `0` crashes, `0` silent snaps | Clean Valhalla error **`171`** in `0.03–2.96 ms` across **all 3 seam topologies** (`0` L0/L1 snap leakage); control without cutoff silently snapped **`9.75 km`** back to border | **PASS** |
 | **Exp C2 (H1): Independent Builds vs Unified Graph** | Prove cross-tile `GraphId` contract | **6/6** Georgia routes hit silent **`7.83–19.42 km` teleport jumps**; Berlin SHA-256 epoch guard blocked merge (`EpochMismatchError`), forced merge diverged up to **`14.57 km`** | **PASS** *(Contract Proven)* |
 | **Exp C3 (H2): `mmap` / `SIGBUS` & Active `Ride` Pinning** | Prove `SIGBUS` hazard & atomic swap safety | In-place truncate killed child with **`SIGBUS` (`-7`)**; versioned `active_tiles_<ver>.tar` + unlink while pinned passed **`10/10` v1 + `10/10` v2** same-process interleaved routes with **`0` `SIGBUS`** | **PASS** |
@@ -78,9 +78,9 @@ We tested all three possible canonical tile-grid seam topologies:
 
 | Topology / Dataset | Seam Boundary | Pack A Tiles (`L0 / L1 / L2`) | Pack B Tiles (`L0 / L1 / L2`) | Shared Ancestors (Deduplicated) | Combined Tar Size (`512 B` aligned) | Assembly Time (`indexed` / `noindex`) | `.tar.zst (-15)` Pack A+B Download / Stream Decompress *(host `zstd`)* |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| **1. Berlin (`lat = 52.50°`)** *(L2 `0.25°` seam, shared L0+L1)* | Cuts central Berlin (Kreuzberg ↔ Mitte) | `6` (`1 / 1 / 4`, `36.06 MiB`) | `5` (`1 / 1 / 3`, `36.89 MiB`) | **`2`** (`0/003/198.gph`, `1/051/313.gph`) | `63.72 MiB` (`9` tiles) | **`73.3 ms`** / `52.2 ms` | `23.78 MiB` / **`59.4 ms`** |
-| **2. Georgia (`lon = 45.0°`)** *(L1 `1°` seam, shared L0 only)* | Tbilisi (`44–45°`) ↔ Kakheti (`45–46°`) | `321` (`8 / 12 / 301`, `89.55 MiB`) | `40` (`2 / 3 / 35`, `17.07 MiB`) | **`2`** (`0/002/936.gph`, `0/003/026.gph`) | `105.20 MiB` (`359` tiles) | **`123.9 ms`** / — | — |
-| **3. Georgia (`lon = 44.0°`)** *(Full L0+L1+L2 disjoint seam)* | West Georgia/Kareli ↔ East Georgia/Gori | `287` (`6 / 10 / 271`, `54.80 MiB`) | `72` (`2 / 5 / 65`, `50.40 MiB`) | **`0`** *(100% strictly disjoint)* | `105.20 MiB` (`359` tiles) | **`112.7 ms`** / `84.8 ms` | `39.93 MiB` / **`88.8 ms`** |
+| **1. Berlin (`lat = 52.50°`)** *(L2 `0.25°` seam, shared L0+L1)* | Cuts central Berlin (Kreuzberg ↔ Mitte) | `6` (`1 / 1 / 4`, `36.06 MiB`) | `5` (`1 / 1 / 3`, `36.89 MiB`) | **`2`** (`0/003/198.gph`, `1/051/313.gph`) | `63.72 MiB` (`9` tiles) | **`74.7 ms`** / `49.9 ms` | `23.78 MiB` / **`59.4 ms`** |
+| **2. Georgia (`lon = 45.0°`)** *(L1 `1°` seam, shared L0 only)* | Tbilisi (`44–45°`) ↔ Kakheti (`45–46°`) | `321` (`8 / 12 / 301`, `89.55 MiB`) | `40` (`2 / 3 / 35`, `17.07 MiB`) | **`2`** (`0/002/936.gph`, `0/003/026.gph`) | `105.20 MiB` (`359` tiles) | **`118.6 ms`** / — | — |
+| **3. Georgia (`lon = 44.0°`)** *(Full L0+L1+L2 disjoint seam)* | West Georgia/Kareli ↔ East Georgia/Gori | `287` (`6 / 10 / 271`, `54.80 MiB`) | `72` (`2 / 5 / 65`, `50.40 MiB`) | **`0`** *(100% strictly disjoint)* | `105.20 MiB` (`359` tiles) | **`112.4 ms`** / `83.4 ms` | `39.93 MiB` / **`88.8 ms`** |
 
 #### Isolated Subprocess Mount-Mode Benchmark (`combined_mmap_indexed` vs. `combined_mmap_noindex` vs. `symlinked_tile_dir_lru64`)
 
@@ -88,12 +88,12 @@ Measured in fresh spawned subprocesses via `/proc/self/status` and `/proc/self/s
 
 | Dataset & Mount Mode | Assembly / Setup | Actor Init | Cold 1st Route | Warm `p50` / `p95` | **Dirty Heap `ΔRssAnon`** | Reclaimable `ΔRssFile` | Total `ΔVmRSS` | Peak `PSS` |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **Berlin — `combined_mmap_indexed` *(Selected)*** | `73.3 ms` | **`1.17 ms`** | **`33.50 ms`** | **`5.82` / `13.24 ms`** | **`+27.82 MiB`** | `+30.15 MiB` | `+57.98 MiB` | `97.79 MiB` |
-| **Berlin — `combined_mmap_noindex`** | `52.2 ms` | `1.21 ms` | `35.34 ms` | `5.81` / `12.80 ms` | `+27.77 MiB` | `+30.32 MiB` | `+58.09 MiB` | `97.90 MiB` |
-| **Berlin — `symlinked_tile_dir_lru64`** | `2.35 ms` | `0.94 ms` | `40.90 ms` | `5.60` / `12.43 ms` | **`+76.36 MiB`** *(**2.74× worse!**)* | `+2.48 MiB` | `+78.84 MiB` | `118.65 MiB` |
-| **Georgia 44° — `combined_mmap_indexed` *(Selected)*** | `112.7 ms` | **`1.92 ms`** | `28.02 ms` | **`3.81` / `9.24 ms`** | **`+22.79 MiB`** | **`+12.38 MiB`** | `+35.16 MiB` | `73.72 MiB` |
-| **Georgia 44° — `combined_mmap_noindex`** | `84.8 ms` | `5.35 ms` *(**2.8× slower**)* | `28.05 ms` | `3.64` / `8.83 ms` | `+22.80 MiB` | `+21.11 MiB` *(+8.7 MiB header scan)* | `+43.91 MiB` | `82.47 MiB` |
-| **Georgia 44° — `symlinked_tile_dir_lru64`** | `29.9 ms` | `2.17 ms` | `31.94 ms` | `4.18` / `10.35 ms` | `+29.82 MiB` *(+31% worse)* | `+2.48 MiB` | `+32.30 MiB` | `70.86 MiB` |
+| **Berlin — `combined_mmap_indexed` *(Selected)*** | `74.7 ms` | **`2.86 ms`** | `45.45 ms` | **`6.80` / `14.64 ms`** | **`+27.79 MiB`** | `+30.15 MiB` | `+57.94 MiB` | `97.72 MiB` |
+| **Berlin — `combined_mmap_noindex`** | `49.9 ms` | `2.13 ms` | `34.80 ms` | `6.04` / `13.26 ms` | `+27.64 MiB` | `+30.32 MiB` | `+57.96 MiB` | `97.76 MiB` |
+| **Berlin — `symlinked_tile_dir_lru64`** | `2.35 ms` | `1.00 ms` | `41.99 ms` | `5.80` / `12.85 ms` | **`+76.61 MiB`** *(**2.76× worse!**)* | `+2.48 MiB` | `+79.09 MiB` | `118.88 MiB` |
+| **Georgia 44° — `combined_mmap_indexed` *(Selected)*** | `112.4 ms` | **`2.04 ms`** | `30.52 ms` | **`3.94` / `9.86 ms`** | **`+22.80 MiB`** | **`+12.38 MiB`** | `+35.18 MiB` | `73.73 MiB` |
+| **Georgia 44° — `combined_mmap_noindex`** | `83.4 ms` | `5.50 ms` *(**2.7× slower**)* | `28.61 ms` | `3.84` / `9.45 ms` | `+22.80 MiB` | `+21.11 MiB` *(+8.7 MiB header scan)* | `+43.91 MiB` | `82.46 MiB` |
+| **Georgia 44° — `symlinked_tile_dir_lru64`** | `34.9 ms` | `2.05 ms` | `33.27 ms` | `4.33` / `10.90 ms` | `+29.85 MiB` *(+31% worse)* | `+2.48 MiB` | `+32.33 MiB` | `70.88 MiB` |
 
 > **Level 0/1 Hierarchy Necessity Proof (Berlin Pack B Standalone)**: Removing covering L0 (`0/003/198.gph`) and L1 (`1/051/313.gph`) from Pack B (leaving only Level 2 tiles) broke arterial connectivity and caused massive cycling detours on intra-Pack-B routes: `north_02_charlottenburg_to_lichtenberg` jumped from **`14.654 km` → `22.169 km` (`+51.3%`)** and `north_03_tiergarten_to_prenzlauerberg` jumped from **`6.931 km` → `9.322 km` (`+34.5%`)**. Every `Region Pack` MUST include its covering L0/L1 ancestor tiles.
 
@@ -103,11 +103,11 @@ Every route was verified against the monolithic unified `tiles.tar` (`delta_vs_u
 
 | Seam & Workload | Passed / Total | Crashes | Silent Snaps (`> 500 m`) | Max Delta vs. Monolith | Warm `p50` | **Warm `p95` (`< 500 ms` Gate)** | Est. Budget Android `p95` (`4×` `[estimate]`) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| **Berlin `lat = 52.50°` — Cross-Border (A→B, B→A, 2×-crossing Loop)** | **`6 / 6`** | **`0`** | **`0`** *(max snap `30.0 m`)* | **`0.000 km`** | `5.54 ms` | **`12.14 ms`** | `~49 ms` (**10.3× margin**) |
-| **Berlin `lat = 52.50°` — Off-Route Recalc (3 South + 3 North near seam)** | **`6 / 6`** | **`0`** | **`0`** *(max snap `43.3 m`)* | **`0.000 km`** | `4.24 ms` | **`5.56 ms`** | `~22 ms` (**22.5× margin**) |
-| **Georgia `lon = 44.0°` — Cross-Border (A→B, B→A, 2×-crossing Loop)** | **`6 / 6`** | **`0`** | **`0`** *(max snap `80.7 m`)* | **`0.000 km`** | `3.56 ms` | **`8.79 ms`** | `~35 ms` (**14.2× margin**) |
-| **Georgia `lon = 44.0°` — Off-Route Recalc (3 West + 3 East near seam)** | **`6 / 6`** | **`0`** | **`0`** *(max snap `282.9 m`)* | **`0.000 km`** | `2.50 ms` | **`4.68 ms`** | `~19 ms` (**26.7× margin**) |
-| **Georgia `lon = 45.0°` — Cross-Border (`L1` seam, shared `L0`)** | **`3 / 3`** | **`0`** | **`0`** *(max snap `26.4 m`)* | **`0.000 km`** | `19.08 ms` | **`20.97 ms`** | `~84 ms` (**6.0× margin**) |
+| **Berlin `lat = 52.50°` — Cross-Border (A→B, B→A, 2×-crossing Loop)** | **`6 / 6`** | **`0`** | **`0`** *(max snap `30.0 m`)* | **`0.000 km`** | `5.93 ms` | **`13.72 ms`** | `~55 ms` (**9.1× margin**) |
+| **Berlin `lat = 52.50°` — Off-Route Recalc (3 South + 3 North near seam)** | **`6 / 6`** | **`0`** | **`0`** *(max snap `43.3 m`)* | **`0.000 km`** | `4.64 ms` | **`6.36 ms`** | `~25 ms` (**19.7× margin**) |
+| **Georgia `lon = 44.0°` — Cross-Border (A→B, B→A, 2×-crossing Loop)** | **`6 / 6`** | **`0`** | **`0`** *(max snap `80.7 m`)* | **`0.000 km`** | `3.59 ms` | **`9.27 ms`** | `~37 ms` (**13.5× margin**) |
+| **Georgia `lon = 44.0°` — Off-Route Recalc (3 West + 3 East near seam)** | **`6 / 6`** | **`0`** | **`0`** *(max snap `282.9 m`)* | **`0.000 km`** | `2.46 ms` | **`4.63 ms`** | `~19 ms` (**27.0× margin**) |
+| **Georgia `lon = 45.0°` — Cross-Border (`L1` seam, shared `L0`)** | **`3 / 3`** | **`0`** | **`0`** *(max snap `26.4 m`)* | **`0.000 km`** | `21.98 ms` | **`26.28 ms`** | `~105 ms` (**4.8× margin**) |
 
 All **27 / 27** cross-border & off-route trajectories produced **bit-for-bit identical route distances (`0.000 km` delta)** compared to the single monolithic graph!
 
@@ -260,9 +260,9 @@ Building on [`valhalla-on-device-spike.md`](./valhalla-on-device-spike.md) §5 a
 
 | Mechanism | `ΔRssAnon` Dirty Heap (Berlin / Georgia) | Actor Init (359 tiles) | Cross-Border Latency (`p95`) | Atomic Mid-`Ride` Swap (`0` `SIGBUS`) | Upstream Fork Burden | Steady-State Disk | Verdict |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| **1. Deterministic Tar Concat + Unified `index.bin` *(Selected)*** | **`+27.8` / `+22.8 MiB`** (`mmap` `1024 B`/tile) | **`1.92 ms`** (O(1) page fault) | **`4.7–12.1 ms`** (`0.000 km` delta) | **Native** (`active_tiles_<ver>.tar` + FD pinning) | **Zero** (100% vanilla Valhalla) | **`1.0×`** *(incremental copy-from-active)* | **RECOMMENDED (`v1.0`)** |
-| **2. Deterministic Tar Concat without `index.bin`** | `+27.8` / `+22.8 MiB` | `5.35 ms` (`2.8×` slower, `+8.7 MiB` `RssFile`) | `8.8–12.8 ms` | Native | Zero | `1.0×` | Inferior startup & page-fault overhead |
-| **3. `symlinked_tile_dir` + LRU (`64 MiB` cap)** | **`+76.4` / `+29.8 MiB`** (**2.74× worse** in metros) | `2.17 ms` | `10.4–12.4 ms` | Hard (hundreds of symlinks, no single atomic file swap) | Zero | `1.0×` | **REJECTED** (OOM risk on 4 GB Android) |
+| **1. Deterministic Tar Concat + Unified `index.bin` *(Selected)*** | **`+27.8` / `+22.8 MiB`** (`mmap` `1024 B`/tile) | **`2.04 ms`** (O(1) page fault) | **`4.6–13.7 ms`** (`0.000 km` delta) | **Native** (`active_tiles_<ver>.tar` + FD pinning) | **Zero** (100% vanilla Valhalla) | **`1.0×`** *(incremental copy-from-active)* | **RECOMMENDED (`v1.0`)** |
+| **2. Deterministic Tar Concat without `index.bin`** | `+27.6` / `+22.8 MiB` | `5.50 ms` (`2.7×` slower, `+8.7 MiB` `RssFile`) | `9.5–13.3 ms` | Native | Zero | `1.0×` | Inferior startup & page-fault overhead |
+| **3. `symlinked_tile_dir` + LRU (`64 MiB` cap)** | **`+76.6` / `+29.9 MiB`** (**2.76× worse** in metros) | `2.05 ms` | `10.9–12.9 ms` | Hard (hundreds of symlinks, no single atomic file swap) | Zero | `1.0×` | **REJECTED** (OOM risk on 4 GB Android) |
 | **4. Fork Valhalla `GraphReader` for Native Multi-`mmap`** | `~+27.8` / `+22.8 MiB` | `~1.5 ms` | `~10–15 ms` | Complex (multi-FD lifecycle inside fork) | **High** (permanent C++ fork maintenance across Valhalla upgrades) | `1.0×` | **REJECTED** (`~100 ms` concat eliminates fork permanently) |
 
 ---

@@ -17,6 +17,7 @@ from multipack_assembler import (
     assemble_combined_tar,
     build_negative_tar_cases,
     decode_index_bin,
+    evaluate_c1_pack_a_only_gate,
     slice_tiles_by_seam,
     tile_for_lat_lon,
     write_pack_tar_from_dir,
@@ -141,6 +142,69 @@ class TestMultipackAssembler(unittest.TestCase):
             self.assertNotEqual(neg["unaligned_tail"].stat().st_size % TAR_BLOCK_SIZE, 0)
             self.assertEqual(len(decode_index_bin(neg["naive_cat_with_index"])), 1)
             self.assertTrue(neg["corrupt_header_checksum"].is_file())
+
+    def test_c1_gate_rejects_shared_l0_l1_leakage_and_bad_controls(self):
+        base = {
+            "georgia_lon44_disjoint_all_levels_pack_a_only": [
+                {"name": "west_to_east_with_cutoff500", "status": "error", "error_code": 171},
+                {"name": "offroute_past_seam_2_5km_with_cutoff500", "status": "error", "error_code": 171},
+                {"name": "both_in_pack_b_with_cutoff500", "status": "error", "error_code": 171},
+                {"name": "west_to_east_NO_cutoff_control", "status": "routed", "end_snap_m": 9754.0},
+                {"name": "strictly_inside_pack_a_near_seam", "status": "routed"},
+            ],
+            "berlin_lat52_50_shared_l0_l1_pack_a_only_leakage_audit": [
+                {"name": "mitte", "status": "error", "error_code": 171},
+                {"name": "pankow", "status": "error", "error_code": 171},
+            ],
+            "georgia_lon45_shared_l0_only_pack_a_only_leakage_audit": [
+                {"name": "rustavi", "status": "error", "error_code": 171},
+                {"name": "sartichala", "status": "error", "error_code": 171},
+            ],
+        }
+        self.assertTrue(evaluate_c1_pack_a_only_gate(base))
+
+        # Regression: Berlin L0/L1 snap leak MUST fail the gate
+        leaked_berlin = {
+            **base,
+            "berlin_lat52_50_shared_l0_l1_pack_a_only_leakage_audit": [
+                {"name": "mitte", "status": "leaked_via_shared_l0_l1", "length_km": 4.3},
+                {"name": "pankow", "status": "error", "error_code": 171},
+            ],
+        }
+        self.assertFalse(evaluate_c1_pack_a_only_gate(leaked_berlin))
+
+        # Regression: Georgia lon=45 L0 snap leak MUST fail the gate
+        leaked_g45 = {
+            **base,
+            "georgia_lon45_shared_l0_only_pack_a_only_leakage_audit": [
+                {"name": "rustavi", "status": "leaked_via_shared_l0", "length_km": 29.9},
+            ],
+        }
+        self.assertFalse(evaluate_c1_pack_a_only_gate(leaked_g45))
+
+        # Regression: both_in_pack_b routing unexpectedly MUST fail the gate
+        bad_g44 = {
+            **base,
+            "georgia_lon44_disjoint_all_levels_pack_a_only": [
+                {"name": "west_to_east_with_cutoff500", "status": "error", "error_code": 171},
+                {"name": "offroute_past_seam_2_5km_with_cutoff500", "status": "error", "error_code": 171},
+                {"name": "both_in_pack_b_with_cutoff500", "status": "routed"},
+                {"name": "strictly_inside_pack_a_near_seam", "status": "routed"},
+            ],
+        }
+        self.assertFalse(evaluate_c1_pack_a_only_gate(bad_g44))
+
+        # Regression: broken positive intra-pack control MUST fail the gate
+        broken_ctrl = {
+            **base,
+            "georgia_lon44_disjoint_all_levels_pack_a_only": [
+                {"name": "west_to_east_with_cutoff500", "status": "error", "error_code": 171},
+                {"name": "offroute_past_seam_2_5km_with_cutoff500", "status": "error", "error_code": 171},
+                {"name": "both_in_pack_b_with_cutoff500", "status": "error", "error_code": 171},
+                {"name": "strictly_inside_pack_a_near_seam", "status": "error", "error_code": 171},
+            ],
+        }
+        self.assertFalse(evaluate_c1_pack_a_only_gate(broken_ctrl))
 
 
 if __name__ == "__main__":
