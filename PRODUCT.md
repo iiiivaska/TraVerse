@@ -1,7 +1,7 @@
 # TraVerse — Продуктовый гайдлайн (Draft v1.1)
 
 > **Бренд и домен**: **TraVerse** · **`traverse.bike`** *(осознанно утверждено основателем после аудитов [#5](docs/product/gtm/naming-audit.md), [#12](docs/product/gtm/naming-round-2.md) и [#14](docs/product/gtm/naming-round-3.md); витринное имя в сторах — с велодескриптором `TraVerse: Cycling Atlas`, под иконкой — `TraVerse`; риски и резервный шорт-лист зафиксированы в [`docs/product/04-constraints-and-risks.md`](docs/product/04-constraints-and-risks.md))*.
-> **Статус**: Этап 1 («Полная продуктовая прожарка») в процессе — завершены исследования `#2`–`#5`, `#12`, `#14` и прожарки `#6` ([`01-audience-and-jtbd.md`](docs/product/01-audience-and-jtbd.md)), `#7` и `#8` ([`02-features-and-mvp-scope.md`](docs/product/02-features-and-mvp-scope.md), [`04-constraints-and-risks.md`](docs/product/04-constraints-and-risks.md)); впереди раунды `#9`–`#10`.
+> **Статус**: Этап 1 («Полная продуктовая прожарка») почти завершён — закрыты исследования `#2`–`#5`, `#12`, `#14` и прожарки `#6` ([`01-audience-and-jtbd.md`](docs/product/01-audience-and-jtbd.md)), `#7`–`#8` ([`02-features-and-mvp-scope.md`](docs/product/02-features-and-mvp-scope.md), [`04-constraints-and-risks.md`](docs/product/04-constraints-and-risks.md)) и `#9` ([`03-monetization-and-unit-economics.md`](docs/product/03-monetization-and-unit-economics.md)); впереди финальный синтез `#10`.
 
 ## 1. Суть продукта
 
@@ -50,12 +50,12 @@
 - **Global-first**: международная аудитория с первого дня (английский как базовый язык продукта + локализация).
 - **Ultra-lean Offline-first / Local-first**: запись трека, просмотр открытой территории, построение и перерасчёт маршрутов работают без сети и без дорогого серверного бэкенда.
 - **Adventure UX + безопасность на руле**: визуальное преимущество не должно ломать читаемость велонавигации на ярком солнце (обязательная проверка через мудборд, кликабельный прототип и полевой тест до продакшн-кода).
-- **Финансовая и юридическая трезвость**: каждое решение сверяется с реальной unit-экономикой (R2/тайлы/роутинг на MAU) и юридическими лимитами платформ (Apple 5.1.3 HealthKit, OSM/ODbL, Strava ToS §19 — запрет скрейпинга).
+- **Финансовая и юридическая трезвость**: каждое решение сверяется с реальной unit-экономикой (модель Freemium + `TraVerse Pro` `$29.99/год` / `$4.99/мес` + лимитированный `Founding Lifetime` `$79.99`, маржа >98% на статике R2 — [`03-monetization-and-unit-economics.md`](docs/product/03-monetization-and-unit-economics.md)) и юридическими лимитами платформ (Apple 5.1.3 HealthKit, OSM/ODbL, Strava ToS §19 — запрет скрейпинга).
 
 ## 5. План этапа 1 («Полная продуктовая прожарка»)
 
 1. **Аудитория, JTBD, позиционирование и первые 5 минут (`#6`)** — **Завершено** → [`docs/product/01-audience-and-jtbd.md`](docs/product/01-audience-and-jtbd.md).
 2. **Точная механика тумана, гексов, квестов, ачивок, роутинга, оффлайна и античита (`#7`)** — **Завершено** → [`docs/product/02-features-and-mvp-scope.md`](docs/product/02-features-and-mvp-scope.md) и [`docs/product/04-constraints-and-risks.md`](docs/product/04-constraints-and-risks.md).
 3. **Локальные швы на Post-MVP, приватность, вторичный Bike Garage и импорты (`#8`)** — **Завершено** → [`docs/product/02-features-and-mvp-scope.md`](docs/product/02-features-and-mvp-scope.md) (разд. 6), [`docs/product/04-constraints-and-risks.md`](docs/product/04-constraints-and-risks.md) (разд. 5) и [`CONTEXT.md`](CONTEXT.md).
-4. **Монетизация и unit-экономика соло local-first MVP (`#9`)** — что бесплатно, за что платят, подписка vs разовая покупка vs гибрид, маржа при `~$5–$25/мес` статической инфры.
-5. **Жёсткий срез MVP и финальная продуктовая спецификация (`#10`)** — срез v1.0 vs v1.1 vs Later и входные требования для выбора стека, тех-спайка `Valhalla` и UX-прототипов.
+4. **Монетизация и unit-экономика соло local-first MVP (`#9`)** — **Завершено** → [`docs/product/03-monetization-and-unit-economics.md`](docs/product/03-monetization-and-unit-economics.md) и [`docs/product/04-constraints-and-risks.md`](docs/product/04-constraints-and-risks.md) (разд. 6).
+5. **Жёсткий срез MVP и финальная продуктовая спецификация (`#10`)** — финальный раунд: срез v1.0 vs v1.1 vs Post-MVP (`00-product-spec.md`) и входные требования для выбора стека, тех-спайка `Valhalla` и UX-прототипов.
