@@ -8,9 +8,10 @@ Canonical role, model, and effort routing rules for multi-agent runs in Orca (`o
 - **Creative, Market & Web Research Workers**: **Codex (`--agent codex`)** running the latest **Sol** or **Astra** model (baseline: `gpt-6.2-sol`, `gpt-6.2-astra`). Owns:
   - Market & competitor research (`docs/research/market/`), App Store / Google Play review mining, web searches
   - Product positioning, naming & collision audits (`docs/product/gtm/`), copywriting, ASO, marketing loops, monetization/pricing research
-- **Technical Research & Engineering Workers**: **Antigravity (`--agent antigravity`)** running the latest **Gemini Neon** model (baseline: `gemini-4-neon`) in isolated worker sessions. Owns:
+- **Design-First & Engineering Workers**: **Antigravity (`--agent antigravity`)** running the latest **Gemini Neon** model (baseline: `gemini-4-neon`) in isolated worker sessions. Owns:
   - Technical, geospatial, mapping, routing, API/ToS, and MAU unit-cost spikes (`docs/research/tech/`)
-  - Architecture, ADRs, interactive prototypes (`docs/design/`), feature implementation, TDD/tests, debugging, and code reviews
+  - **Design-First Figma authoring** (`docs/design/README.md`): Design System tokens/variables, Figma component library, and complete user flows — **separate worker/ticket** from code implementation, gated on founder approval in Figma
+  - **Figma → Code UI implementation**, architecture, ADRs, feature implementation, TDD/tests, debugging, and code reviews (only after approved Figma frames exist for UI tasks)
 
 ## 2. Dynamic Latest-Version Selection
 
@@ -28,7 +29,8 @@ The orchestrator selects the exact model variant and `--effort` per task complex
 | Simple web lookup, naming/domain/store check, short copy draft | `codex` | Latest **Sol** (`gpt-6.2-sol`) | `medium` (or `low` for trivial checks) |
 | Deep multi-source market/competitor teardown, pricing/review synthesis, GTM/ASO strategy | `codex` | Latest **Astra** (`gpt-6.2-astra`) or **Sol** (`gpt-6.2-sol`) | `high`–`xhigh` (`max` only for exhaustive multi-source synthesis) |
 | Scoped technical lookup, small fix, focused unit test | `antigravity` | Latest **Neon** (`gemini-4-neon`) | `medium` |
-| Deep geo/API/ToS/unit-cost spike, architecture, prototype, multi-file feature, code review | `antigravity` | Latest **Neon** (`gemini-4-neon`) | `high`–`xhigh` |
+| Design-First Figma authoring (tokens, component library, full user flows) | `antigravity` | Latest **Neon** (`gemini-4-neon`) | `high`–`xhigh` |
+| Deep geo/API/ToS/unit-cost spike, architecture, Figma → Code feature, code review | `antigravity` | Latest **Neon** (`gemini-4-neon`) | `high`–`xhigh` |
 
 ## 4. Orca Dispatch & Worktree-Per-Task Hygiene
 

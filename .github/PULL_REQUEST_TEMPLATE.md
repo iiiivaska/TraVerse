@@ -21,9 +21,12 @@ Closes #<!-- issue number -->
 
 ## Visual Proof (Screenshots)
 
-<!-- Capture screenshots, visually inspect every image yourself first, then attach via:
+<!-- For UI changes: link the approved Figma frame(s), verify visual parity against Figma `get_screenshot` & design tokens, visually inspect every captured PNG yourself first, then attach via:
      ./scripts/pr-screenshot.sh <slug> <path/to/image.png> "<caption text>"
      Write "N/A — non-UI change" only if zero UI/visual surfaces were touched. -->
+
+- Approved Figma Frame(s): <!-- URL or N/A -->
+- Visual parity & Design System tokens verified: [ ] Yes / N/A
 
 ## Automated Checks (Fresh Run)
 

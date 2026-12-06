@@ -65,7 +65,7 @@ This repository is currently in **Stage 1: Product Discovery, Technical Feasibil
 │   ├── product/                     # Product specs, monetization, constraints & GTM/ASO (RU)
 │   ├── research/market/             # Primary-source competitor & review teardowns (RU)
 │   ├── research/tech/               # Geo, API/ToS, architecture & MAU cost spikes (EN)
-│   ├── design/                      # User flows, cycling edge states & interactive prototypes
+│   ├── design/                      # Design-First Figma workflow, Design System guide & cycling edge states
 │   └── adr/                         # Architecture Decision Records (created lazily)
 └── scripts/
     ├── setup-hooks.sh               # Enable .githooks across repo and all linked Orca worktrees
@@ -125,6 +125,7 @@ This repository is engineered with **strict cross-agent parity** across **Antigr
 
 - **Single source of truth**: [`AGENTS.md`](AGENTS.md) for rules, `.agents/skills/` for skills, and [`.agents/hooks/secret-guard.py`](.agents/hooks/secret-guard.py) for pre-tool security enforcement.
 - **Role & model routing**: [`docs/agents/orchestration.md`](docs/agents/orchestration.md) — Antigravity (`Gemini Neon`) coordinates and handles technical spikes, architecture, prototypes, and code; Codex (`Sol`/`Astra`) handles market/web research, naming, and GTM/ASO. Every repo-changing task runs in an isolated Orca worktree natively linked to its GitHub Issue and PR.
+- **Design-First in Figma**: [`docs/design/README.md`](docs/design/README.md) — Design System tokens, component library, and full user flows are designed and approved in Figma first; a separate implementation agent translates approved Figma nodes into code and verifies visual parity.
 - **Delivery & verification gate**: [`docs/agents/delivery-workflow.md`](docs/agents/delivery-workflow.md) — structured tickets with `Verification Flow`, TDD at public seams, `verification-before-completion`, visual screenshot self-inspection via `./scripts/pr-screenshot.sh`, 3–5 adversarial bug hypotheses, and two-axis `code-review`.
 - **Toolbox & Stage 2 catalog**: [`docs/agents/toolbox.md`](docs/agents/toolbox.md) — active Stage 1 skills/MCPs plus vetted Stage 2 mobile (`expo/skills`, `SwiftUI`, `android/skills`, `mobile-mcp`, `XcodeBuildMCP`, `Sosumi`) and store release tooling (`asc` for App Store Connect/TestFlight, `gplay` for Google Play tracks).
 

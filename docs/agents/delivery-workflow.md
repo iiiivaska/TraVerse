@@ -24,10 +24,11 @@ Every implementation, architecture, prototype, or product-behavior ticket in Git
 
 Before opening a Pull Request or claiming a task is complete, execute every step in order:
 
-### Step 1: Claim, Isolate & Link Worktree
+### Step 1: Claim, Isolate, Verify Design Gate & Link Worktree
 - Claim the GitHub issue first (`gh issue edit <n> --add-assignee @me`).
 - Run in a dedicated Orca Git worktree (`--worktree new-child --name issue-<n>-<slug>`) linked to the issue via `orca worktree set --worktree current --issue <n> --workspace-status in-progress --json` (see `docs/agents/orchestration.md`).
 - Read `CONTEXT.md`, relevant `docs/adr/` entries, and every section of the ticket.
+- **Design-First Gate (for all UI tasks)**: verify the ticket links to founder-approved Figma frame(s) and Design System components in the canonical Figma file (`docs/design/README.md`). Never improvise unapproved UI layout directly in code — if design is missing, stop and create/complete the Figma design ticket first. When implementing from Figma, load `figma-design-to-code` before calling `get_design_context`, fetch variables via `get_variable_defs`, and fetch the reference visual via `get_screenshot`.
 
 ### Step 2: Build with TDD (`tdd`)
 - Build in vertical tracer-bullet slices at public seams (red → green).
@@ -42,7 +43,7 @@ Before opening a Pull Request or claiming a task is complete, execute every step
 
 ### Step 4: Capture, Visually Inspect & Attach Screenshots
 - For any UI, map, Fog of War, HUD, or prototype change, capture screenshots of all key states (happy path, dark/light if applicable, empty/loading/error/offline states, and narrow mobile viewport).
-- **Mandatory multimodal inspection**: open and visually inspect every captured PNG yourself (`read_file` / image viewer) to catch clipping, contrast failures, overlap, broken layout, or visual regressions before attaching.
+- **Mandatory multimodal inspection & Figma parity check**: open and visually inspect every captured PNG yourself (`read_file` / image viewer) and compare UI screens against the approved Figma `get_screenshot` reference to catch spacing/typography/token drift, clipping, contrast failures, overlap, or broken layout before attaching.
 - **Upload to the PR cleanly** using `./scripts/pr-screenshot.sh <issue-or-branch-slug> <local-png-path> "<caption text>"`. This pushes the PNG to the orphan `pr-assets` branch (keeping `main` binary-free and screenshots private inside `iiiivaska/TraVerse`) and outputs the exact Markdown image line to paste into the PR body.
 
 ### Step 5: Adversarial Bug-Hunting Pass ("Break Your Own Work")

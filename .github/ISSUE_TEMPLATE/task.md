@@ -35,7 +35,7 @@ labels: ["needs-triage"]
 2. <!-- Expected observable state -->
 
 ### Visual proof required (screenshots inspected & attached to PR)
-- [ ] <!-- Key screen / state 1 (e.g., happy path) -->
+- [ ] <!-- Key screen / state 1 (e.g., happy path) — verify visual parity vs approved Figma frame -->
 - [ ] <!-- Edge / error / offline / empty state -->
 
 ### Initial bug hypotheses to test
@@ -46,7 +46,7 @@ labels: ["needs-triage"]
 
 - Parent / Map: #
 - Spec / Research / ADR:
-- Design / Figma / Prototype:
+- Approved Figma Frame(s) *(required before UI code — see `docs/design/README.md`)*:
 
 ## Blocked by
 
