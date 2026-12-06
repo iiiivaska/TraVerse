@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_ROOT=$(git rev-parse --show-toplevel)
+HOOK_DIR=$(cd "$(dirname "$0")" && pwd)
+SCANNER="$REPO_ROOT/scripts/check-secrets.py"
+[[ -f "$SCANNER" ]] || SCANNER="$(dirname "$HOOK_DIR")/scripts/check-secrets.py"
+
+# 1. Prevent non-fast-forward (force) pushes to main
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [[ "$remote_ref" == "refs/heads/main" && "$remote_sha" != "0000000000000000000000000000000000000000" ]]; then
+    if [[ "$local_sha" == "0000000000000000000000000000000000000000" ]]; then
+      echo "PUSH BLOCKED: deleting remote 'main' is forbidden." >&2
+      exit 1
+    fi
+    if ! git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then
+      echo "PUSH BLOCKED: force-pushing to 'main' is forbidden." >&2
+      exit 1
+    fi
+  fi
+done
+
+# 2. Final full-tree secret audit before code leaves the machine
+if [[ -f "$SCANNER" ]]; then
+  python3 "$SCANNER" --all
+fi

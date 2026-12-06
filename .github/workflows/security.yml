@@ -1,0 +1,32 @@
+name: Security & Secret Scan
+
+on:
+  push:
+    branches-ignore:
+      - pr-assets
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  secret-scan:
+    name: Secret & Forbidden File Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run built-in secret scanner self-test
+        run: python3 scripts/check-secrets.py --self-test
+
+      - name: Scan all tracked files with built-in scanner
+        run: python3 scripts/check-secrets.py --all
+
+      - name: Scan git history with Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml

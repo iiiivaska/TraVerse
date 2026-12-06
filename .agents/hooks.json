@@ -1,0 +1,17 @@
+{
+  "secret-and-git-guard": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "write_file|edit_file|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./hooks/secret-guard.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

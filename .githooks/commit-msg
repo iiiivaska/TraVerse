@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+MSG_FILE="$1"
+REPO_ROOT=$(git rev-parse --show-toplevel)
+HOOK_DIR=$(cd "$(dirname "$0")" && pwd)
+SCANNER="$REPO_ROOT/scripts/check-secrets.py"
+[[ -f "$SCANNER" ]] || SCANNER="$(dirname "$HOOK_DIR")/scripts/check-secrets.py"
+
+# 1. Refuse secrets accidentally pasted into commit messages
+if [[ -f "$SCANNER" ]]; then
+  python3 "$SCANNER" --text-stdin < "$MSG_FILE"
+fi
+
+# 2. Enforce Conventional Commits (allow Merge / Revert / fixup! commits)
+SUBJECT=$(grep -v '^#' "$MSG_FILE" | head -n 1 | tr -d '\r')
+
+if [[ -z "$SUBJECT" ]]; then
+  echo "Commit message cannot be empty." >&2
+  exit 1
+fi
+
+if [[ "$SUBJECT" =~ ^(Merge|Revert|fixup!|squash!)\  ]]; then
+  exit 0
+fi
+
+CONVENTIONAL_RE='^(feat|fix|docs|chore|refactor|test|ci|build|perf|style|revert|research|assets)(\([a-zA-Z0-9._/-]+\))?!?: .+'
+if [[ ! "$SUBJECT" =~ $CONVENTIONAL_RE ]]; then
+  cat >&2 <<EOF
+COMMIT MESSAGE REJECTED — must follow Conventional Commits:
+  <type>(<optional-scope>): <imperative summary>
+
+Allowed types: feat, fix, docs, chore, refactor, test, ci, build, perf, style, revert, research, assets
+Examples:
+  feat(fog): render hex reveal overlay
+  docs(product): add MVP scope and monetization spec
+  chore(security): tighten pre-commit secret guard
+
+Got: $SUBJECT
+EOF
+  exit 1
+fi

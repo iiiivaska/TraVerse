@@ -3,15 +3,30 @@
 ._*
 Thumbs.db
 
-# Secrets & credentials
+# Secrets, keys & signing artifacts (NEVER commit; see SECURITY.md)
 .env
 .env.*
 !.env.example
+.secrets/
 *.pem
 *.p12
-*.mobileprovision
+*.p8
+*.key
 *.keystore
 *.jks
+*.mobileprovision
+AuthKey_*.p8
+GoogleService-Info.plist
+google-services.json
+*service-account*.json
+*service_account*.json
+*credentials*.json
+id_rsa
+id_rsa.*
+id_ed25519
+id_ed25519.*
+*.secret
+*.secrets
 
 # Local agent & tool scratch
 .scratch/

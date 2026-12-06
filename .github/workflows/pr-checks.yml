@@ -1,0 +1,71 @@
+name: PR Hygiene & Harness Checks
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  pr-hygiene:
+    name: PR Title, Body & Repo Hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Conventional PR title
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+          title = os.environ["PR_TITLE"].strip()
+          pattern = r"^(feat|fix|docs|chore|refactor|test|ci|build|perf|style|revert|research)(\([a-zA-Z0-9._/-]+\))?!?: .+"
+          if not re.match(pattern, title):
+              print(f"PR title does not follow Conventional Commits: {title!r}", file=sys.stderr)
+              print("Example: feat(fog): render revealed hex overlay (#12)", file=sys.stderr)
+              sys.exit(1)
+          print(f"Conventional PR title OK: {title}")
+          PY
+
+      - name: Scan PR title and body for accidental secrets
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          printf '%s\n%s\n' "$PR_TITLE" "$PR_BODY" | python3 scripts/check-secrets.py --text-stdin
+
+      - name: Verify PR template sections (on non-draft PRs)
+        if: ${{ !github.event.pull_request.draft }}
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          python3 - <<'PY'
+          import os, sys
+          body = os.environ.get("PR_BODY") or ""
+          required = [
+              "## Summary",
+              "## Acceptance Criteria Verification",
+              "## Automated Checks",
+          ]
+          missing = [h for h in required if h not in body]
+          if missing:
+              print("PR description is missing required template sections:", ", ".join(missing), file=sys.stderr)
+              print("Use .github/PULL_REQUEST_TEMPLATE.md before marking Ready for Review.", file=sys.stderr)
+              sys.exit(1)
+          print("PR template sections OK")
+          PY
+
+      - name: Validate JSON configs and shell scripts
+        run: |
+          python3 -c '
+          import json
+          for p in (".mcp.json", "skills-lock.json", ".agents/hooks.json"):
+              json.load(open(p, encoding="utf-8"))
+              print(f"JSON OK: {p}")
+          '
+          bash -n scripts/pr-screenshot.sh scripts/setup-hooks.sh .githooks/pre-commit .githooks/commit-msg .githooks/pre-push
+          echo "Shell syntax OK"

@@ -1,0 +1,18 @@
+title = "TraVerse Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allowlist scanner self-definitions and example templates"
+paths = [
+  '''^scripts/check-secrets\.py$''',
+  '''^\.agents/hooks/secret-guard\.py$''',
+  '''^\.env\.example$''',
+]
+stopwords = [
+  "YOUR_API_KEY",
+  "YOUR-API-KEY",
+  "PLACEHOLDER",
+  "REPLACE_ME",
+]

@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_ROOT=$(git rev-parse --show-toplevel)
+chmod +x "$REPO_ROOT/.githooks/pre-commit" \
+         "$REPO_ROOT/.githooks/commit-msg" \
+         "$REPO_ROOT/.githooks/pre-push" \
+         "$REPO_ROOT/scripts/check-secrets.py" \
+         "$REPO_ROOT/scripts/pr-screenshot.sh" \
+         "$REPO_ROOT/.agents/hooks/secret-guard.py"
+
+git -C "$REPO_ROOT" config core.hooksPath .githooks
+echo "Git hooks enabled (core.hooksPath = .githooks) across this repository and all linked worktrees."

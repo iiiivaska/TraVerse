@@ -13,6 +13,7 @@ Treat this repository as a **clean slate** during product discovery: avoid impor
 
 Read the relevant pointer before acting in that area:
 
+- `README.md`, `CONTRIBUTING.md`, `SECURITY.md` — repository overview, contribution contract, and secret-protection policy.
 - `PRODUCT.md` — product vision, pillars, non-goals, and open questions; read before any product, market, UX, or scoping task.
 - `CONTEXT.md` — canonical domain glossary; read before naming concepts, writing specs, or modeling data.
 - `docs/product/` — product specs, 6-pillar grilling checklist (`README.md`), monetization, constraints, and GTM/ASO (`docs/product/gtm/`).
@@ -47,6 +48,13 @@ Full workflow in `docs/agents/delivery-workflow.md`; templates in `.github/ISSUE
 - **Test-first & fresh evidence**: build with `tdd` at public seams and apply `verification-before-completion` — no completion or PR claim without fresh test/build/flow output after the final edit.
 - **Visual proof & self-inspection**: capture screenshots for every UI/map/prototype state, visually inspect each PNG before attaching, and upload to the private `pr-assets` branch via `./scripts/pr-screenshot.sh` so images render inline in the PR.
 - **Adversarial bug hunt & PR gate**: test 3–5 concrete bug hypotheses, run `code-review` (Standards + Spec) against `main`, and verify every Acceptance Criterion checkbox in the PR template before marking Ready for Review.
+
+## Security & Secrets Hygiene
+
+Full policy in `SECURITY.md`, enforced by `.githooks/`, `.agents/hooks.json`, and `.github/workflows/security.yml`:
+
+- Store credentials only in gitignored local `.env` or secret managers (document placeholders in `.env.example`); keep `.mcp.json`, commits, GitHub Issues, PR bodies, comments, and screenshots strictly secret-free and PII-free.
+- Follow Conventional Commits (`feat|fix|docs|chore|refactor|test|ci|build|perf|style|revert|research(scope): summary`) and run `./scripts/setup-hooks.sh` in fresh clones.
 
 ## Multi-Agent & Orca Conventions
 
