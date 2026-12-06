@@ -21,6 +21,7 @@ Read the relevant pointer before acting in that area:
 - `docs/design/` — user flows, cycling edge-state checklist (`README.md`), and interactive prototypes.
 - `docs/adr/` — Architecture Decision Records (created lazily for hard-to-reverse trade-offs only).
 - `docs/agents/toolbox.md` — full MCP inventory and Stage 2 skill/MCP install catalog (activate after stack ADR).
+- `docs/agents/orchestration.md` — Orca multi-agent coordinator/worker split, dynamic latest-model selection, and effort routing rules.
 
 ## Skill & MCP Routing Map
 
@@ -39,7 +40,11 @@ Repo-local skills live in `.agents/skills/` (symlinked at `.claude/skills/`) alo
 ## Multi-Agent & Orca Conventions
 
 - `AGENTS.md` is the single source of truth; `CLAUDE.md` and `GEMINI.md` are symlinks to it. Edit `AGENTS.md` directly.
-- Isolate parallel agent work in separate Orca worktrees and branches (`research/<slug>`, `product/<slug>`, `design/<slug>`, `feat/<slug>`).
+- **Orchestration & model routing** (full policy in `docs/agents/orchestration.md`):
+  - **Coordinator**: `antigravity` on the latest **Gemini Neon** (baseline `gemini-4-neon`).
+  - **Creative, market, web research, naming, GTM/ASO workers**: `codex` on the latest **Sol** or **Astra** (baseline `gpt-6.2-sol` / `gpt-6.2-astra`), upgrading automatically whenever newer versions appear; coordinator picks Sol vs Astra and `--effort` by task complexity.
+  - **Technical research (geo/maps/API/ToS/costs), architecture, prototyping, coding, testing, and code-review workers**: separate `antigravity` workers on the latest **Gemini Neon** (baseline `gemini-4-neon`), with `--effort` chosen by complexity.
+- Isolate parallel agent work in separate Orca worktrees (`--worktree new-child`) and branches (`research/<slug>`, `product/<slug>`, `design/<slug>`, `feat/<slug>`).
 - Claim a GitHub issue (`gh issue edit <n> --add-assignee @me`) before starting work so concurrent Gemini, Claude, and Codex sessions never collide.
 - Resolve at most one Wayfinder decision ticket per HITL session; AFK `wayfinder:research` tickets may fan out in parallel.
 
