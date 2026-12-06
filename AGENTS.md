@@ -50,7 +50,7 @@ Full workflow in `docs/agents/delivery-workflow.md`; templates in `.github/ISSUE
 - **Structured tickets**: every code, architecture, prototype, or behavioral product ticket must define **Context**, **Goal**, **Action Points**, **Acceptance Criteria**, **Verification Flow** (automated checks, user flow, required screenshots, bug hypotheses), **Links**, and **Blocked by**.
 - **Test-first & fresh evidence**: build with `tdd` at public seams and apply `verification-before-completion` — no completion or PR claim without fresh test/build/flow output after the final edit.
 - **Visual proof & self-inspection**: capture screenshots for every UI/map/prototype state, visually inspect each PNG before attaching, and upload to the private `pr-assets` branch via `./scripts/pr-screenshot.sh` so images render inline in the PR.
-- **Adversarial bug hunt & PR gate**: test 3–5 concrete bug hypotheses, run `code-review` (Standards + Spec) against `main`, and verify every Acceptance Criterion checkbox in the PR template before marking Ready for Review.
+- **Adversarial bug hunt, PR CI watch & merge-to-green**: test 3–5 concrete bug hypotheses, run `code-review` (Standards + Spec) against `main`, verify every Acceptance Criterion checkbox in the PR template, and **actively watch `gh pr checks <PR> --watch`** — diagnose and fix any failing CI checks on the same PR branch until all checks are green (never hand off or merge red CI; if authorized to merge, finish with `gh pr merge <PR> --squash --delete-branch` and verify `MERGED`).
 
 ## Security & Secrets Hygiene
 
