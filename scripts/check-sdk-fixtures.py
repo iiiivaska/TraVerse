@@ -6,21 +6,24 @@ Enforces ADR-005 §4.2 & §6 (Gate 7):
 - Verifies all `required_files` (README, API, CHANGELOG, LICENSE, THIRD_PARTY_NOTICES, etc.) exist.
 - Verifies every file inside `fixtures/` is registered in `fixtures/PROVENANCE.md`.
 - Hard-bans libFuzzer crash/leak/oom/timeout/slow-unit artifacts anywhere in the SDK tree.
-- Parses geographic coordinates in `.gpx`, `.tcx`, `.json`, `.geojson`, and `.fit` files and
-  asserts every `(lat, lon)` pair lies strictly within the SDK's allowlisted `synthetic_bboxes`.
+- Parses geographic coordinates in `.gpx`, `.tcx`, `.json`, `.geojson`, `.fit`, and bounded
+  `.zip` archives (fail-closed on unsupported/opaque archive formats) and asserts every
+  `(lat, lon)` pair lies strictly within the SDK's allowlisted `synthetic_bboxes`.
 - Inspects JPEG/PNG/TIFF/WebP images for GPS EXIF / XMP tags (`0x8825` GPSInfoIFDPointer,
-  `GPSLatitude`/`GPSLongitude`).
+  `GPSLatitude`/`GPSLongitude`) and fails closed on unaudited camera container formats (HEIC/HEIF/AVIF).
 """
 
 from __future__ import annotations
 
 import argparse
 import fnmatch
+import io
 import json
 import re
 import struct
 import sys
 import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -43,8 +46,17 @@ FORBIDDEN_FUZZ_PATTERNS = (
 )
 
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp"}
+UNAUDITED_IMAGE_SUFFIXES = {".heic", ".heif", ".avif"}
+UNAUDITED_ARCHIVE_SUFFIXES = {".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar"}
+
 TIFF_GPS_IFD_TAG = 0x8825
 XMP_GPS_RE = re.compile(rb"exif:GPS(?:Latitude|Longitude|Position|Altitude)", re.IGNORECASE)
+
+# Zip bomb / recursion limits for scanning .zip fixtures
+MAX_ZIP_ENTRIES = 256
+MAX_ZIP_ENTRY_BYTES = 10 * 1024 * 1024  # 10 MiB per entry
+MAX_ZIP_TOTAL_BYTES = 32 * 1024 * 1024  # 32 MiB total decompressed per archive
+MAX_ZIP_DEPTH = 3
 
 # Clean-room FIT global message coordinate field pairs (field_def_num_lat, field_def_num_lon)
 # carrying sint32 (base_type 0x85) values in semicircles (degrees = value * 180 / 2^31).
@@ -82,13 +94,12 @@ def _point_in_bboxes(lat: float, lon: float, bboxes: Sequence[Dict[str, Any]]) -
     return False
 
 
-def _extract_gpx_coords(path: Path) -> Tuple[List[Tuple[float, float]], Optional[str]]:
+def _extract_gpx_coords_bytes(raw: bytes) -> Tuple[List[Tuple[float, float]], Optional[str]]:
     coords: List[Tuple[float, float]] = []
     try:
-        tree = ET.parse(path)
+        root = ET.fromstring(raw)
     except ET.ParseError as exc:
         return [], f"Invalid GPX XML: {exc}"
-    root = tree.getroot()
     for elem in root.iter():
         lat_raw = elem.attrib.get("lat")
         lon_raw = elem.attrib.get("lon")
@@ -100,13 +111,12 @@ def _extract_gpx_coords(path: Path) -> Tuple[List[Tuple[float, float]], Optional
     return coords, None
 
 
-def _extract_tcx_coords(path: Path) -> Tuple[List[Tuple[float, float]], Optional[str]]:
+def _extract_tcx_coords_bytes(raw: bytes) -> Tuple[List[Tuple[float, float]], Optional[str]]:
     coords: List[Tuple[float, float]] = []
     try:
-        tree = ET.parse(path)
+        root = ET.fromstring(raw)
     except ET.ParseError as exc:
         return [], f"Invalid TCX XML: {exc}"
-    root = tree.getroot()
     for elem in root.iter():
         lat_text: Optional[str] = None
         lon_text: Optional[str] = None
@@ -163,23 +173,18 @@ def _walk_geojson_coordinates(node: Any, out: List[Tuple[float, float]]) -> None
             _walk_geojson_coordinates(item, out)
 
 
-def _extract_json_coords(path: Path) -> Tuple[List[Tuple[float, float]], Optional[str]]:
+def _extract_json_coords_bytes(raw: bytes) -> Tuple[List[Tuple[float, float]], Optional[str]]:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         return [], f"Invalid JSON: {exc}"
     coords: List[Tuple[float, float]] = []
     _walk_json_coords(data, coords)
     return coords, None
 
 
-def _extract_fit_coords(path: Path) -> Tuple[List[Tuple[float, float]], Optional[str]]:
+def _extract_fit_coords_bytes(data: bytes) -> Tuple[List[Tuple[float, float]], Optional[str]]:
     """Clean-room binary FIT coordinate extractor (fail-closed on malformed/opaque FIT)."""
-    try:
-        data = path.read_bytes()
-    except OSError as exc:
-        return [], f"Failed reading FIT file: {exc}"
-
     if len(data) < 12:
         return [], f"Invalid FIT file: too short ({len(data)} bytes)"
 
@@ -202,7 +207,6 @@ def _extract_fit_coords(path: Path) -> Tuple[List[Tuple[float, float]], Optional
         if data_end > total_len:
             return [], f"Truncated FIT data section (need {data_end} bytes, have {total_len})"
 
-        # local_msg_type -> (endian, global_msg_num, [(field_num, size, base_type), ...], dev_bytes)
         defs: Dict[int, Tuple[str, int, List[Tuple[int, int, int]], int]] = {}
         cur = data_start
 
@@ -218,7 +222,6 @@ def _extract_fit_coords(path: Path) -> Tuple[List[Tuple[float, float]], Optional
                 local_type = record_header & 0x0F
                 if cur + 5 > data_end:
                     return [], f"Truncated FIT definition message at offset {cur}"
-                _reserved = data[cur]
                 arch = data[cur + 1]
                 endian = ">" if arch == 1 else "<"
                 (global_msg_num,) = struct.unpack_from(f"{endian}H", data, cur + 2)
@@ -289,7 +292,6 @@ def _extract_fit_coords(path: Path) -> Tuple[List[Tuple[float, float]], Optional
                                 return [], f"FIT coordinate out of WGS84 range: ({lat_deg}, {lon_deg})"
                             coords.append((lat_deg, lon_deg))
 
-        # Advance past trailing 2-byte FIT file CRC if present
         pos = data_end + 2 if (data_end + 2 <= total_len) else data_end
 
     return coords, None
@@ -357,11 +359,151 @@ def _image_has_gps_metadata(data: bytes) -> bool:
                 return True
             pos += 12 + chunk_len
 
+    # WebP RIFF container EXIF chunk parsing
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        pos = 12
+        n = len(data)
+        while pos + 8 <= n:
+            fourcc = data[pos : pos + 4]
+            (chunk_size,) = struct.unpack_from("<I", data, pos + 4)
+            chunk_start = pos + 8
+            chunk_end = chunk_start + chunk_size
+            if chunk_end > n:
+                break
+            if fourcc == b"EXIF":
+                exif_payload = data[chunk_start:chunk_end]
+                if exif_payload.startswith(b"Exif\x00\x00"):
+                    exif_payload = exif_payload[6:]
+                if _tiff_has_gps_ifd(exif_payload):
+                    return True
+            # RIFF chunks are padded to an even byte boundary
+            pos = chunk_end + (chunk_size & 1)
+
     # Raw TIFF
     if data[:2] in (b"II", b"MM") and _tiff_has_gps_ifd(data):
         return True
 
     return False
+
+
+def _inspect_payload(
+    sdk_label: str,
+    rel: str,
+    raw: bytes,
+    bboxes: Sequence[Dict[str, Any]],
+    depth: int = 0,
+) -> List[str]:
+    """Audit raw bytes of a file or archive entry for coordinates, EXIF GPS, and nested zips."""
+    errors: List[str] = []
+    name = Path(rel).name
+    suffix = Path(rel).suffix.lower()
+
+    for pat in FORBIDDEN_FUZZ_PATTERNS:
+        if fnmatch.fnmatch(name, pat):
+            errors.append(
+                f"[{sdk_label}] {rel}: Forbidden libFuzzer crash/artifact file matching '{pat}'"
+            )
+
+    coords: List[Tuple[float, float]] = []
+    parse_err: Optional[str] = None
+
+    if suffix == ".gpx":
+        coords, parse_err = _extract_gpx_coords_bytes(raw)
+    elif suffix == ".tcx":
+        coords, parse_err = _extract_tcx_coords_bytes(raw)
+    elif suffix in {".json", ".geojson"}:
+        coords, parse_err = _extract_json_coords_bytes(raw)
+    elif suffix == ".fit":
+        coords, parse_err = _extract_fit_coords_bytes(raw)
+    elif suffix in IMAGE_SUFFIXES:
+        if _image_has_gps_metadata(raw):
+            errors.append(f"[{sdk_label}] {rel}: Image contains forbidden GPS EXIF/XMP metadata")
+    elif suffix in UNAUDITED_IMAGE_SUFFIXES:
+        errors.append(
+            f"[{sdk_label}] {rel}: Unsupported camera image format '{suffix}' cannot be audited for GPS EXIF"
+        )
+    elif suffix == ".zip":
+        errors.extend(_inspect_zip_bytes(sdk_label, rel, raw, bboxes, depth=depth + 1))
+    elif suffix in UNAUDITED_ARCHIVE_SUFFIXES:
+        errors.append(
+            f"[{sdk_label}] {rel}: Unsupported compressed archive format '{suffix}' is prohibited in published SDKs"
+        )
+
+    if parse_err:
+        errors.append(f"[{sdk_label}] {rel}: {parse_err}")
+
+    for lat, lon in coords:
+        if not bboxes or not _point_in_bboxes(lat, lon, bboxes):
+            errors.append(
+                f"[{sdk_label}] {rel}: Coordinate ({lat}, {lon}) falls outside allowlisted synthetic_bboxes"
+            )
+
+    return errors
+
+
+def _inspect_zip_bytes(
+    sdk_label: str,
+    rel: str,
+    raw: bytes,
+    bboxes: Sequence[Dict[str, Any]],
+    depth: int,
+) -> List[str]:
+    if depth > MAX_ZIP_DEPTH:
+        return [f"[{sdk_label}] {rel}: ZIP nesting exceeds maximum depth {MAX_ZIP_DEPTH}"]
+
+    errors: List[str] = []
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(raw), "r")
+    except zipfile.BadZipFile as exc:
+        return [f"[{sdk_label}] {rel}: Invalid ZIP archive ({exc})"]
+
+    with zf:
+        infos = zf.infolist()
+        if len(infos) > MAX_ZIP_ENTRIES:
+            return [f"[{sdk_label}] {rel}: ZIP contains {len(infos)} entries (limit {MAX_ZIP_ENTRIES})"]
+
+        total_read = 0
+        for info in infos:
+            if info.is_dir():
+                continue
+            entry_name = info.filename
+            if entry_name.startswith("/") or ".." in Path(entry_name).parts:
+                errors.append(f"[{sdk_label}] {rel}!{entry_name}: Unsafe path traversal inside ZIP archive")
+                continue
+            if info.flag_bits & 0x1:
+                errors.append(f"[{sdk_label}] {rel}!{entry_name}: Encrypted ZIP entry cannot be audited")
+                continue
+            if info.file_size > MAX_ZIP_ENTRY_BYTES:
+                errors.append(
+                    f"[{sdk_label}] {rel}!{entry_name}: ZIP entry exceeds size limit ({info.file_size} B)"
+                )
+                continue
+
+            try:
+                with zf.open(info, "r") as member:
+                    entry_bytes = member.read(MAX_ZIP_ENTRY_BYTES + 1)
+            except (RuntimeError, zipfile.BadZipFile, OSError) as exc:
+                errors.append(f"[{sdk_label}] {rel}!{entry_name}: Failed reading ZIP entry ({exc})")
+                continue
+
+            if len(entry_bytes) > MAX_ZIP_ENTRY_BYTES:
+                errors.append(
+                    f"[{sdk_label}] {rel}!{entry_name}: Decompressed ZIP entry exceeds {MAX_ZIP_ENTRY_BYTES} B limit"
+                )
+                continue
+
+            total_read += len(entry_bytes)
+            if total_read > MAX_ZIP_TOTAL_BYTES:
+                errors.append(
+                    f"[{sdk_label}] {rel}: Total decompressed ZIP size exceeds {MAX_ZIP_TOTAL_BYTES} B limit"
+                )
+                break
+
+            errors.extend(
+                _inspect_payload(sdk_label, f"{rel}!{entry_name}", entry_bytes, bboxes, depth=depth)
+            )
+
+    return errors
 
 
 def check_sdk_dir(sdk_dir: Path) -> List[str]:
@@ -430,57 +572,23 @@ def check_sdk_dir(sdk_dir: Path) -> List[str]:
                     f"[{sdk_label}] Unregistered fixture '{rel_fixture}' is not documented in fixtures/PROVENANCE.md"
                 )
 
-    # 4. Walk all SDK files for fuzz artifacts, coordinate leaks, and GPS EXIF
+    # 4. Walk all SDK files for fuzz artifacts, coordinate leaks, archives, and GPS EXIF
     for path in _iter_sdk_files(sdk_dir):
         rel = path.relative_to(sdk_dir).as_posix()
-        name = path.name
-
-        for pat in FORBIDDEN_FUZZ_PATTERNS:
-            if fnmatch.fnmatch(name, pat):
-                errors.append(
-                    f"[{sdk_label}] {rel}: Forbidden libFuzzer crash/artifact file matching '{pat}'"
-                )
-
         if rel == "publish-manifest.json":
             continue
 
         suffix = path.suffix.lower()
-        coords: List[Tuple[float, float]] = []
-        parse_err: Optional[str] = None
+        if suffix == ".fit" and not rel.startswith("fixtures/"):
+            errors.append(f"[{sdk_label}] {rel}: Binary .fit file outside fixtures/ is prohibited")
 
-        if suffix == ".gpx":
-            coords, parse_err = _extract_gpx_coords(path)
-        elif suffix == ".tcx":
-            coords, parse_err = _extract_tcx_coords(path)
-        elif suffix in {".json", ".geojson"}:
-            coords, parse_err = _extract_json_coords(path)
-        elif suffix == ".fit":
-            # Binary FIT fixtures MUST live inside fixtures/, parse cleanly, and have all
-            # coordinates strictly within allowlisted synthetic_bboxes (ADR-005 §4.2).
-            if not rel.startswith("fixtures/"):
-                errors.append(
-                    f"[{sdk_label}] {rel}: Binary .fit file outside fixtures/ is prohibited"
-                )
-            coords, parse_err = _extract_fit_coords(path)
-        elif suffix in IMAGE_SUFFIXES:
-            try:
-                raw_img = path.read_bytes()
-            except OSError as exc:
-                errors.append(f"[{sdk_label}] {rel}: Failed reading image ({exc})")
-            else:
-                if _image_has_gps_metadata(raw_img):
-                    errors.append(
-                        f"[{sdk_label}] {rel}: Image contains forbidden GPS EXIF/XMP metadata"
-                    )
+        try:
+            raw = path.read_bytes()
+        except OSError as exc:
+            errors.append(f"[{sdk_label}] {rel}: Failed reading file ({exc})")
+            continue
 
-        if parse_err:
-            errors.append(f"[{sdk_label}] {rel}: {parse_err}")
-
-        for lat, lon in coords:
-            if not bboxes or not _point_in_bboxes(lat, lon, bboxes):
-                errors.append(
-                    f"[{sdk_label}] {rel}: Coordinate ({lat}, {lon}) falls outside allowlisted synthetic_bboxes"
-                )
+        errors.extend(_inspect_payload(sdk_label, rel, raw, bboxes, depth=0))
 
     return errors
 

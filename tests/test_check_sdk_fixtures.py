@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -87,19 +88,31 @@ def _make_synthetic_fit(points: list[tuple[float, float]]) -> bytes:
     return header + bytes(records) + crc
 
 
-def _make_jpeg_with_gps_exif() -> bytes:
-    """Create a minimal JPEG containing an Exif APP1 TIFF IFD with GPSInfo tag 0x8825."""
-    # Little-endian TIFF header + IFD0 with 1 entry: tag 0x8825 (GPSInfoIFDPointer)
+def _make_tiff_with_gps_ifd() -> bytes:
     tiff = bytearray()
     tiff.extend(b"II")
     tiff.extend(struct.pack("<HI", 42, 8))  # magic 42, offset to IFD0 = 8
     tiff.extend(struct.pack("<H", 1))       # 1 directory entry
     tiff.extend(struct.pack("<HHII", 0x8825, 4, 1, 26))  # GPSInfo tag
     tiff.extend(struct.pack("<I", 0))       # next IFD offset = 0
+    return bytes(tiff)
 
-    payload = b"Exif\x00\x00" + bytes(tiff)
+
+def _make_jpeg_with_gps_exif() -> bytes:
+    """Create a minimal JPEG containing an Exif APP1 TIFF IFD with GPSInfo tag 0x8825."""
+    payload = b"Exif\x00\x00" + _make_tiff_with_gps_ifd()
     app1 = b"\xff\xe1" + struct.pack(">H", len(payload) + 2) + payload
     return b"\xff\xd8" + app1 + b"\xff\xd9"
+
+
+def _make_webp_with_gps_exif() -> bytes:
+    """Create a minimal RIFF/WEBP container carrying an EXIF chunk with GPSInfo tag 0x8825."""
+    exif_chunk_data = _make_tiff_with_gps_ifd()
+    exif_chunk = b"EXIF" + struct.pack("<I", len(exif_chunk_data)) + exif_chunk_data
+    if len(exif_chunk_data) % 2 == 1:
+        exif_chunk += b"\x00"
+    riff_body = b"WEBP" + exif_chunk
+    return b"RIFF" + struct.pack("<I", len(riff_body)) + riff_body
 
 
 class TestCheckSdkFixtures(unittest.TestCase):
@@ -167,6 +180,53 @@ class TestCheckSdkFixtures(unittest.TestCase):
             res = self._run_sdk(sdk_dir)
             self.assertNotEqual(res.returncode, 0)
             self.assertIn("GPS EXIF", res.stderr + res.stdout)
+
+    def test_webp_gps_exif_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            sdk_dir = Path(td) / "ride-recording-core"
+            _make_valid_sdk(sdk_dir)
+            (sdk_dir / "fixtures" / "photo.webp").write_bytes(_make_webp_with_gps_exif())
+            _write(
+                sdk_dir,
+                "fixtures/PROVENANCE.md",
+                "# Provenance\n| `synthetic.gpx` | ok |\n| `photo.webp` | ok |\n",
+            )
+            res = self._run_sdk(sdk_dir)
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("GPS EXIF", res.stderr + res.stdout)
+
+    def test_zip_with_synthetic_gpx_passes_and_outside_bbox_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            sdk_dir = Path(td) / "ride-recording-core"
+            _make_valid_sdk(sdk_dir)
+            zip_path = sdk_dir / "fixtures" / "import.zip"
+            with zipfile.ZipFile(zip_path, "w") as zf:
+                zf.writestr(
+                    "nested/good.gpx",
+                    '<?xml version="1.0"?><gpx><trk><trkseg><trkpt lat="52.5150" lon="13.3550"/></trkseg></trk></gpx>',
+                )
+            _write(
+                sdk_dir,
+                "fixtures/PROVENANCE.md",
+                "# Provenance\n| `synthetic.gpx` | ok |\n| `import.zip` | synthetic |\n",
+            )
+            res_ok = self._run_sdk(sdk_dir)
+            self.assertEqual(res_ok.returncode, 0, msg=res_ok.stdout + res_ok.stderr)
+
+            with zipfile.ZipFile(zip_path, "w") as zf:
+                zf.writestr(
+                    "nested/private.gpx",
+                    '<?xml version="1.0"?><gpx><trk><trkseg><trkpt lat="10.0" lon="20.0"/></trkseg></trk></gpx>',
+                )
+            res_bad = self._run_sdk(sdk_dir)
+            self.assertNotEqual(res_bad.returncode, 0)
+            self.assertIn("outside allowlisted synthetic_bboxes", res_bad.stderr + res_bad.stdout)
+
+            with zipfile.ZipFile(zip_path, "w") as zf:
+                zf.writestr("nested/private.fit", _make_synthetic_fit([(10.0, 20.0)]))
+            res_fit_bad = self._run_sdk(sdk_dir)
+            self.assertNotEqual(res_fit_bad.returncode, 0)
+            self.assertIn("outside allowlisted synthetic_bboxes", res_fit_bad.stderr + res_fit_bad.stdout)
 
     def test_publishignore_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as td:

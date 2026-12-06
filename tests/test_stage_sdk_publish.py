@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -161,6 +162,63 @@ class TestStageSdkPublish(unittest.TestCase):
             header = struct.pack("<BBHI4sH", 14, 0x20, 2100, len(records), b".FIT", 0)
             (sdk / "fixtures" / "private_ride.fit").write_bytes(header + bytes(records) + b"\x00\x00")
             _write(sdk, "fixtures/PROVENANCE.md", "| `ok.gpx` | synthetic |\n| `private_ride.fit` | synthetic |\n")
+
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT),
+                    "--root",
+                    str(root),
+                    "--sdk",
+                    "ride-recording-core",
+                    "--dry-run",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("check-sdk-fixtures", res.stderr + res.stdout)
+
+    def test_blocks_publish_when_zip_contains_gpx_outside_bbox(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "repo"
+            _make_mini_monorepo(root)
+            sdk = root / "packages" / "ride-recording-core"
+            with zipfile.ZipFile(sdk / "fixtures" / "import.zip", "w") as zf:
+                zf.writestr(
+                    "track.gpx",
+                    '<?xml version="1.0"?><gpx><trk><trkseg><trkpt lat="10.0" lon="20.0"/></trkseg></trk></gpx>',
+                )
+            _write(sdk, "fixtures/PROVENANCE.md", "| `ok.gpx` | synthetic |\n| `import.zip` | synthetic |\n")
+
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT),
+                    "--root",
+                    str(root),
+                    "--sdk",
+                    "ride-recording-core",
+                    "--dry-run",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("check-sdk-fixtures", res.stderr + res.stdout)
+
+    def test_blocks_publish_when_webp_has_gps_exif(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "repo"
+            _make_mini_monorepo(root)
+            sdk = root / "packages" / "ride-recording-core"
+            tiff = b"II" + struct.pack("<HI", 42, 8) + struct.pack("<H", 1) + struct.pack("<HHII", 0x8825, 4, 1, 26) + struct.pack("<I", 0)
+            exif_chunk = b"EXIF" + struct.pack("<I", len(tiff)) + tiff
+            riff_body = b"WEBP" + exif_chunk
+            (sdk / "fixtures" / "photo.webp").write_bytes(b"RIFF" + struct.pack("<I", len(riff_body)) + riff_body)
+            _write(sdk, "fixtures/PROVENANCE.md", "| `ok.gpx` | synthetic |\n| `photo.webp` | synthetic |\n")
 
             res = subprocess.run(
                 [
