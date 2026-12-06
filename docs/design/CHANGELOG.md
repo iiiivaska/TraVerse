@@ -24,6 +24,42 @@
 
 ---
 
+## [2026-12-07] · rev-003 — Финальный визуальный мудборд Раунда 2 (2 ветки: 3D Map/Garage + Not Boring / Any Distance Tactile Precision UI)
+- **Автор / Агент**: Design-агент (Antigravity) + отбор Фаундера (19 картографических/3D-лайков + 8 UI-референсов Not Boring / Any Distance)
+- **Тикет / PR**: #26
+- **Страница(ы) Figma**: `30 · Эксперименты и черновики` (`14:5`), `00 · Обложка и Changelog` (`0:1`, узел `18:77`)
+- **Ссылки на узлы**:
+  - Заголовок Раунда 2: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=50-2
+  - **`[IN REVIEW]` Ветка 1 · Сумеречный 3D-Атлас (`Graphite Dark + Tactile Precision UI`)**: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=50-12
+    - `Map/Home/Default`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=50-136
+    - `RideHUD/Active/SunlightHighContrast`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=50-222
+    - `PostRide/ShareCard/PrivacyZone`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=51-2
+    - `Garage/BikeDetail/Default`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=51-63
+  - **`[IN REVIEW]` Ветка 2 · Светлый 3D-Атлас (`Porcelain Light + Tactile Precision UI`)**: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=52-2
+    - `Map/Home/Default`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=52-126
+    - `RideHUD/Active/SunlightHighContrast`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=52-213
+    - `Map/ReliefMode/Toggle`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=53-2
+    - `PostRide/ShareCard/PrivacyZone`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=53-88
+    - `Garage/BikeDetail/Default`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=53-148
+  - **`[IN REVIEW]` Матрица выбора / Гибридная система тем**: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=53-226
+  - Визуальный Changelog (`rev-003` на `00`): https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=56-2
+- **Смена статуса**: `WIP → IN REVIEW` *(ждёт апрув фаундера перед стартом `#29` — токены `01` и библиотека `02`)*
+- **Ломающие изменения токенов / компонентов**: `Нет` *(исследование на странице `30`, токены `01` и компоненты `02` не менялись)*
+- **Что изменилось**:
+  - Собраны 2 цельные визуальные ветки Раунда 2 (9 экранов `390×844` + 6 карточек спецификаций + матрица выбора), объединяющие 3D-картографию `MapLibre Native` (`fill-extrusion`, `pitch 60°`, единый полупрозрачный GPU-слой `Fog of War` `alpha 0.70–0.85`, тонкие H3 Res 10 `Hex`), 3D-гараж с настенной картой последнего маршрута и тактильный приборный UI-язык **Not Boring Software / Any Distance** (`Oswald Bold` hero-цифры + `JetBrains Mono` с перечёркнутыми нулями, инверсные капсулы-хедеры, leader-строки, точечные скрабберы, силуэтный график высот, матовые поверхности вместо «мыльного стекла» и сигнальный янтарь `#FFB000`).
+  - Покрыты вело-edge-кейсы: дневная читаемость `Sunlight HUD` (>10–12:1 контраст, таргеты `64pt` Пауза и `52–56pt` под перчатки), офлайн-индикация (`● ЗАПИСЬ · ОФЛАЙН`), отдельный переключаемый режим рельефа `Map/ReliefMode/Toggle` (`ADR-002`, без радиального компаса), `Privacy Zone` на открытках `9:16` с атрибуцией `© OpenStreetMap contributors`.
+  - Строго исключены запрещённые элементы: радиальный компас, 3D-глобус (`D-46 A`), стрики и примитивные плоские заглушки карт.
+
+## [2026-12-06] · rev-002 — Архивация Раунда 1 мудборда (отклонён в `D-41 E`)
+- **Автор / Агент**: Координатор (Antigravity) + Фаундер
+- **Тикет / PR**: #26 / Draft PR #31 (закрыт без мержа)
+- **Страница(ы) Figma**: `99 · Архив` (`14:6`), `30 · Эксперименты и черновики` (`14:5`)
+- **Ссылки на узлы**: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=14-6
+- **Смена статуса**: `IN REVIEW → DEPRECATED`
+- **Ломающие изменения токенов / компонентов**: `Нет`
+- **Что изменилось**:
+  - Раунд 1 мудборда (`A/B/C`) отклонён основателем (`D-41 E`) из-за плоских примитивных заглушек вместо реальной картографии и перенесён в `99 · Архив` (`27:2`, `30:2`, `32:2`). Страница `30 · Эксперименты и черновики` очищена под Раунд 2.
+
 ## [2026-12-06] · rev-001 — Расширение до полной 7-страничной архитектуры `00–99` на русском
 - **Автор / Агент**: Координатор (Antigravity) + Фаундер
 - **Тикет / PR**: Настройка харнеса (Stage 1)
