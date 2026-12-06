@@ -19,7 +19,7 @@ Read the relevant pointer before acting in that area:
 - `docs/product/` — product specs, 6-pillar grilling checklist (`README.md`), monetization, constraints, and GTM/ASO (`docs/product/gtm/`).
 - `docs/research/market/` — primary-source competitor, pricing, and review intel (cycling benchmark list in `README.md`).
 - `docs/research/tech/` — technical and MAU unit-cost feasibility spikes (maps, tiles, H3, routing, GPS, APIs/ToS, mobile stack, backend).
-- `docs/design/` — **Design-First in Figma** contract, canonical Figma file pointer, page architecture, two-stage Design→Code handoff, and cycling edge-state checklist (`README.md`).
+- `docs/design/` — **Design-First in Figma** architecture, canonical Figma file pointer, multi-page system, `[READY FOR DEV]` vs `[EXPERIMENTAL]` status rules, cycling edge-state checklist (`README.md`), and mirrored Figma change log (`CHANGELOG.md`).
 - `docs/adr/` — Architecture Decision Records (created lazily for hard-to-reverse trade-offs only).
 - `docs/agents/toolbox.md` — full MCP inventory and Stage 2 skill/MCP install catalog (activate after stack ADR).
 - `docs/agents/orchestration.md` — Orca multi-agent coordinator/worker split, dynamic latest-model selection, and effort routing rules.
@@ -45,7 +45,7 @@ Repo-local skills live in `.agents/skills/` (symlinked at `.claude/skills/` and 
 
 Full workflow in `docs/agents/delivery-workflow.md`; templates in `.github/ISSUE_TEMPLATE/task.md` and `.github/PULL_REQUEST_TEMPLATE.md`:
 
-- **Design-first in Figma**: all UI screens, user flows, design tokens, and reusable components are designed and founder-approved in the canonical Figma file first (`docs/design/README.md`); a separate implementation agent translates approved Figma nodes into code (`figma-design-to-code`) and verifies visual parity against the Figma screenshot.
+- **Design-first in Figma**: all UI screens, user flows, design tokens, and reusable components are designed on structured Figma pages (`01 · Design Tokens`, `02 · Component Library`, `20 · Prototypes`, `30 · Experiments`, `03+ · Ready — <Epic>`) and logged in `docs/design/CHANGELOG.md` + Figma `00 · Cover & Changelog` (`docs/design/README.md`). Implementation agents ONLY code founder-approved `[READY FOR DEV]` sections (never `[EXPERIMENTAL]` or `[WIP]`) via `figma-design-to-code` and verify visual parity against the Figma screenshot.
 - **Structured tickets**: every code, architecture, prototype, or behavioral product ticket must define **Context**, **Goal**, **Action Points**, **Acceptance Criteria**, **Verification Flow** (automated checks, user flow, required screenshots, bug hypotheses), **Links**, and **Blocked by**.
 - **Test-first & fresh evidence**: build with `tdd` at public seams and apply `verification-before-completion` — no completion or PR claim without fresh test/build/flow output after the final edit.
 - **Visual proof & self-inspection**: capture screenshots for every UI/map/prototype state, visually inspect each PNG before attaching, and upload to the private `pr-assets` branch via `./scripts/pr-screenshot.sh` so images render inline in the PR.

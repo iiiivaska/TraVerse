@@ -28,7 +28,7 @@ Before opening a Pull Request or claiming a task is complete, execute every step
 - Claim the GitHub issue first (`gh issue edit <n> --add-assignee @me`).
 - Run in a dedicated Orca Git worktree (`--worktree new-child --name issue-<n>-<slug>`) linked to the issue via `orca worktree set --worktree current --issue <n> --workspace-status in-progress --json` (see `docs/agents/orchestration.md`).
 - Read `CONTEXT.md`, relevant `docs/adr/` entries, and every section of the ticket.
-- **Design-First Gate (for all UI tasks)**: verify the ticket links to founder-approved Figma frame(s) and Design System components in the canonical Figma file (`docs/design/README.md`). Never improvise unapproved UI layout directly in code — if design is missing, stop and create/complete the Figma design ticket first. When implementing from Figma, load `figma-design-to-code` before calling `get_design_context`, fetch variables via `get_variable_defs`, and fetch the reference visual via `get_screenshot`.
+- **Design-First Gate (for all UI tasks)**: read `docs/design/CHANGELOG.md` and verify the ticket links to founder-approved **`[READY FOR DEV]`** Figma frame(s) on a `Ready` page built from `01 · Design Tokens` and `02 · Component Library` (`docs/design/README.md`). Never implement from `30 · Experiments & Sandbox`, `[WIP]`, or `99 · Archive`, and never improvise unapproved UI layout directly in code. When implementing from Figma, load `figma-design-to-code` before calling `get_design_context`, fetch variables via `get_variable_defs`, fetch the reference visual via `get_screenshot`, and update `docs/design/CHANGELOG.md` once `[IMPLEMENTED]`.
 
 ### Step 2: Build with TDD (`tdd`)
 - Build in vertical tracer-bullet slices at public seams (red → green).

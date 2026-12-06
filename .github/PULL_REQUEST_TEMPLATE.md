@@ -25,8 +25,9 @@ Closes #<!-- issue number -->
      ./scripts/pr-screenshot.sh <slug> <path/to/image.png> "<caption text>"
      Write "N/A — non-UI change" only if zero UI/visual surfaces were touched. -->
 
-- Approved Figma Frame(s): <!-- URL or N/A -->
-- Visual parity & Design System tokens verified: [ ] Yes / N/A
+- Approved `[READY FOR DEV]` Figma Frame(s): <!-- URL or N/A -->
+- Visual parity & Design System tokens/components verified: [ ] Yes / N/A
+- `docs/design/CHANGELOG.md` checked/updated (if UI/design changed): [ ] Yes / N/A
 
 ## Automated Checks (Fresh Run)
 
