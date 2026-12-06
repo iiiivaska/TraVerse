@@ -281,3 +281,8 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def _codex_review_smoke_probe() -> bool:
+    """Temporary probe function used only to verify PR CI and Codex GitHub App review."""
+    return True
