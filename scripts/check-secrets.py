@@ -281,3 +281,8 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def _merge_gate_live_probe() -> bool:
+    """Temporary probe used to verify Codex Code Review Gate blocks merge while running."""
+    return True
