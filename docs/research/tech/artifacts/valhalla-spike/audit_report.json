@@ -1,13 +1,13 @@
 {
-  "generated_at": "2026-12-06T19:29:24Z",
+  "generated_at": "2026-12-06T19:37:22Z",
   "total_routes": 9,
   "routes_passing_20pct_kill_criterion": 8,
   "all_gpx_valid": true,
   "avg_strict_hard_hazard_pct": 0.13,
-  "avg_strict_road_attr_problematic_pct": 2.36,
-  "avg_strict_backtrack_pct": 6.67,
-  "avg_strict_problematic_pct": 9.03,
-  "avg_naive_problematic_pct": 11.36,
+  "avg_strict_road_attr_problematic_pct": 2.24,
+  "avg_strict_backtrack_pct": 6.2,
+  "avg_strict_problematic_pct": 8.44,
+  "avg_naive_problematic_pct": 10.77,
   "adversarial_probes": {
     "h2_tbilisi_trunk_corridor": {
       "naive_problematic_pct": 24.27,
@@ -37,7 +37,7 @@
       "title": "Berlin City \u2014 Smart Frontier Donut Loop (Mitte \u2192 Prenzlauer Berg / Friedrichshain)",
       "quest_type": "frontier_loop",
       "profile": "city",
-      "route_ms": 10.75,
+      "route_ms": 10.71,
       "distance_km": 7.13,
       "duration_min": 30.1,
       "total_hexes_res10": 61,
@@ -122,7 +122,7 @@
       "title": "Berlin Road \u2014 Paved Explorer Loop (Charlottenburg \u2192 Spandau / Havel, avoiding A100)",
       "quest_type": "frontier_loop",
       "profile": "road",
-      "route_ms": 28.16,
+      "route_ms": 20.6,
       "distance_km": 14.3,
       "duration_min": 42.0,
       "total_hexes_res10": 136,
@@ -206,7 +206,7 @@
       "title": "Berlin Gravel \u2014 Grunewald Forest & Lake Frontier Loop",
       "quest_type": "frontier_loop",
       "profile": "gravel",
-      "route_ms": 9.61,
+      "route_ms": 9.81,
       "distance_km": 14.78,
       "duration_min": 51.1,
       "total_hexes_res10": 126,
@@ -295,7 +295,7 @@
       "title": "Berlin City \u2014 A\u2192B Exploration Quest (Brandenburg Gate \u2192 Tempelhofer Feld)",
       "quest_type": "a_to_b",
       "profile": "city",
-      "route_ms": 41.06,
+      "route_ms": 39.93,
       "distance_km": 6.68,
       "duration_min": 29.0,
       "total_hexes_res10": 68,
@@ -380,7 +380,7 @@
       "title": "Berlin City \u2014 Off-Route Recalculation Back to Quest Frontier",
       "quest_type": "offroute",
       "profile": "city",
-      "route_ms": 21.47,
+      "route_ms": 20.35,
       "distance_km": 7.3,
       "duration_min": 29.2,
       "total_hexes_res10": 69,
@@ -462,68 +462,87 @@
       "title": "Tbilisi City \u2014 Urban Frontier Donut Loop (Vake / Saburtalo / Mtkvari)",
       "quest_type": "frontier_loop",
       "profile": "city",
-      "route_ms": 11.1,
-      "distance_km": 9.22,
-      "duration_min": 35.7,
-      "total_hexes_res10": 71,
-      "new_unexplored_hexes_res10": 44,
-      "unexplored_hex_ratio_pct": 62.0,
+      "route_ms": 14.48,
+      "distance_km": 14.77,
+      "duration_min": 58.4,
+      "total_hexes_res10": 117,
+      "new_unexplored_hexes_res10": 67,
+      "unexplored_hex_ratio_pct": 57.3,
       "gpx": {
         "file": "06_tbilisi_city_donut_loop.gpx",
-        "points": 461,
-        "haversine_km": 9.22,
-        "bytes": 22594,
+        "points": 711,
+        "haversine_km": 14.79,
+        "bytes": 34594,
         "valid_xml": true
       },
       "audit_strict": {
-        "edge_count": 193,
-        "audited_km": 9.211,
+        "edge_count": 328,
+        "audited_km": 14.755,
         "hard_hazard_km": 0.0,
         "hard_hazard_pct": 0.0,
-        "undesirable_road_km": 0.226,
-        "road_attr_problematic_pct": 2.45,
-        "backtrack_km": 1.532,
-        "backtrack_pct": 16.61,
-        "total_problematic_pct": 19.06,
+        "undesirable_road_km": 0.206,
+        "road_attr_problematic_pct": 1.39,
+        "backtrack_km": 1.821,
+        "backtrack_pct": 12.31,
+        "total_problematic_pct": 13.7,
         "passes_20pct_kill_criterion": true,
-        "cycle_friendly_infra_pct": 28.44,
-        "uturn_maneuver_count": 2,
+        "cycle_friendly_infra_pct": 26.06,
+        "uturn_maneuver_count": 5,
         "hazard_breakdown_km": {
           "motorway_or_trunk_unprotected_km": 0.0,
           "steps_km": 0.0,
           "ferry_km": 0.0,
           "hiking_sac_km": 0.0,
           "impassable_km": 0.0,
-          "high_speed_primary_no_lane_km": 0.226,
+          "high_speed_primary_no_lane_km": 0.206,
           "alley_driveway_parking_km": 0.0,
           "unpaved_on_road_bike_km": 0.0,
-          "deadend_backtrack_km": 1.532
+          "deadend_backtrack_km": 1.821
         },
         "road_class_km": {
-          "primary": 2.718,
-          "residential": 1.486,
-          "secondary": 2.212,
-          "service_other": 2.317,
-          "tertiary": 0.478
+          "primary": 1.804,
+          "residential": 3.807,
+          "secondary": 3.592,
+          "service_other": 3.103,
+          "tertiary": 2.449
         },
         "surface_km": {
-          "paved": 0.323,
-          "paved_smooth": 8.888
+          "paved": 0.66,
+          "paved_smooth": 14.095
         },
         "use_km": {
-          "cycleway": 2.091,
+          "cycleway": 2.601,
+          "footway": 0.012,
+          "pedestrian_crossing": 0.008,
           "ramp": 0.251,
-          "road": 6.459,
-          "service_road": 0.226,
-          "turn_channel": 0.184
+          "road": 11.06,
+          "service_road": 0.482,
+          "turn_channel": 0.341
         },
         "flagged_segments_sample": [
           {
-            "way_id": 97542907,
+            "way_id": 1214402319,
             "names": [
-              "\u10d2\u10db\u10d8\u10e0\u10d7\u10d0 \u10db\u10dd\u10d4\u10d3\u10d0\u10dc\u10d8"
+              "26 \u10db\u10d0\u10d8\u10e1\u10d8\u10e1 \u10db\u10dd\u10d4\u10d3\u10d0\u10dc\u10d8"
             ],
-            "length_m": 75.0,
+            "length_m": 50.0,
+            "road_class": "primary",
+            "use": "road",
+            "surface": "paved_smooth",
+            "cycle_lane": "none",
+            "speed_limit_kph": 0.0,
+            "lane_count": 7,
+            "severity": "undesirable",
+            "reasons": [
+              "high_speed_primary_no_lane(limit=0,lanes=7)"
+            ]
+          },
+          {
+            "way_id": 591749210,
+            "names": [
+              "\u10d0\u10dc\u10d0 \u10d9\u10d0\u10da\u10d0\u10dc\u10d3\u10d0\u10eb\u10d8\u10e1 \u10e5\u10e3\u10e9\u10d0"
+            ],
+            "length_m": 95.0,
             "road_class": "primary",
             "use": "road",
             "surface": "paved_smooth",
@@ -533,40 +552,6 @@
             "severity": "undesirable",
             "reasons": [
               "high_speed_primary_no_lane(limit=0,lanes=3)"
-            ]
-          },
-          {
-            "way_id": 1339483409,
-            "names": [
-              "\u10de\u10d4\u10d9\u10d8\u10dc\u10d8\u10e1 \u10d2\u10d0\u10db\u10d6\u10d8\u10e0\u10d8"
-            ],
-            "length_m": 7.0,
-            "road_class": "primary",
-            "use": "road",
-            "surface": "paved_smooth",
-            "cycle_lane": "none",
-            "speed_limit_kph": 60.0,
-            "lane_count": 5,
-            "severity": "undesirable",
-            "reasons": [
-              "high_speed_primary_no_lane(limit=60,lanes=5)"
-            ]
-          },
-          {
-            "way_id": 1339483407,
-            "names": [
-              "\u10de\u10d4\u10d9\u10d8\u10dc\u10d8\u10e1 \u10d2\u10d0\u10db\u10d6\u10d8\u10e0\u10d8"
-            ],
-            "length_m": 83.0,
-            "road_class": "primary",
-            "use": "road",
-            "surface": "paved_smooth",
-            "cycle_lane": "none",
-            "speed_limit_kph": 60.0,
-            "lane_count": 5,
-            "severity": "undesirable",
-            "reasons": [
-              "high_speed_primary_no_lane(limit=60,lanes=5)"
             ]
           },
           {
@@ -621,26 +606,26 @@
             ]
           }
         ],
-        "flagged_segments_total": 6
+        "flagged_segments_total": 5
       },
       "audit_naive_control": {
-        "distance_km": 9.22,
+        "distance_km": 14.77,
         "hard_hazard_pct": 0.0,
-        "road_attr_problematic_pct": 2.45,
-        "backtrack_pct": 16.61,
-        "total_problematic_pct": 19.06,
-        "cycle_friendly_infra_pct": 28.44,
-        "uturn_maneuver_count": 2,
+        "road_attr_problematic_pct": 1.39,
+        "backtrack_pct": 12.31,
+        "total_problematic_pct": 13.7,
+        "cycle_friendly_infra_pct": 26.06,
+        "uturn_maneuver_count": 5,
         "hazard_breakdown_km": {
           "motorway_or_trunk_unprotected_km": 0.0,
           "steps_km": 0.0,
           "ferry_km": 0.0,
           "hiking_sac_km": 0.0,
           "impassable_km": 0.0,
-          "high_speed_primary_no_lane_km": 0.226,
+          "high_speed_primary_no_lane_km": 0.206,
           "alley_driveway_parking_km": 0.0,
           "unpaved_on_road_bike_km": 0.0,
-          "deadend_backtrack_km": 1.532
+          "deadend_backtrack_km": 1.821
         }
       }
     },
@@ -650,7 +635,7 @@
       "title": "Tbilisi Road \u2014 Paved Valley Explorer Loop (Saburtalo \u2192 Didube / Digomi)",
       "quest_type": "frontier_loop",
       "profile": "road",
-      "route_ms": 10.57,
+      "route_ms": 10.52,
       "distance_km": 14.85,
       "duration_min": 38.4,
       "total_hexes_res10": 122,
@@ -993,7 +978,7 @@
       "title": "Tbilisi Gravel \u2014 Lisi Lake & Foothills Exploration Loop",
       "quest_type": "frontier_loop",
       "profile": "gravel",
-      "route_ms": 9.47,
+      "route_ms": 9.39,
       "distance_km": 9.53,
       "duration_min": 35.8,
       "total_hexes_res10": 80,
@@ -1214,7 +1199,7 @@
       "title": "Tbilisi City \u2014 A\u2192B Quest & Off-Route Recalc (Freedom Sq \u2192 Lisi Park)",
       "quest_type": "a_to_b",
       "profile": "city",
-      "route_ms": 15.71,
+      "route_ms": 15.85,
       "distance_km": 13.24,
       "duration_min": 49.0,
       "total_hexes_res10": 114,

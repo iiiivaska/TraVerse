@@ -70,6 +70,47 @@ class QuestSafetyAuditorRegressionTests(unittest.TestCase):
         self.assertTrue(gq.is_safe_locate_edge(safe_edge, "city"))
         self.assertTrue(gq.is_safe_locate_edge(safe_edge, "road"))
 
+    def test_locate_rejects_high_speed_primary_from_edge_info_speed_limit(self):
+        # Exact Valhalla 3.5.1 locate schema: speed_limit lives in edge_info, not edge.speeds
+        fast_two_lane_primary = {
+            "edge_info": {"speed_limit": 70, "way_id": 126880204},
+            "edge": {
+                "classification": {
+                    "classification": "primary",
+                    "use": "road",
+                    "surface": "paved_smooth",
+                },
+                "speeds": {"default": 60, "constrained_flow": 0, "free_flow": 0},
+                "sac_scale": "none",
+                "deadend": False,
+                "not_thru": False,
+                "destination_only": False,
+                "cycle_lane": "none",
+                "lane_count": 2,
+            },
+        }
+        self.assertFalse(gq.is_safe_locate_edge(fast_two_lane_primary, "city"))
+        self.assertFalse(gq.is_safe_locate_edge(fast_two_lane_primary, "road"))
+
+        # Same 2-lane primary WITH a dedicated cycle lane is safe
+        protected_primary = {
+            "edge_info": {"speed_limit": 70, "way_id": 126880205},
+            "edge": {
+                "classification": {
+                    "classification": "primary",
+                    "use": "road",
+                    "surface": "paved_smooth",
+                },
+                "sac_scale": "none",
+                "deadend": False,
+                "not_thru": False,
+                "destination_only": False,
+                "cycle_lane": "dedicated",
+                "lane_count": 2,
+            },
+        }
+        self.assertTrue(gq.is_safe_locate_edge(protected_primary, "city"))
+
     def test_audit_uses_vehicular_speed_limit_not_bicycle_costing_speed(self):
         # Bicycle costing reports edge.speed=18 km/h, while OSM speed_limit=70 km/h on primary road!
         edges = [

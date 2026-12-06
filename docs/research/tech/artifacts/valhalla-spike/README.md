@@ -12,7 +12,7 @@ Reproducible scripts, 9 validated `.gpx` cycling `Quest` routes across two contr
   - `03_berlin_gravel_forest_loop.gpx` — Berlin `Gravel` Grunewald Forest Loop (`14.78 km`, `+99` `Hex`es, `13.38%` backtrack, `0.00%` road hazard)
   - `04_berlin_city_a_to_b.gpx` — Berlin `City` `A→B` Quest (`6.68 km`, `+68` `Hex`es, `0.00%` problematic)
   - `05_berlin_city_offroute_recalc.gpx` — Berlin `City` Off-Route Recalculation (`7.30 km`, `+54` `Hex`es, `0.00%` problematic)
-  - `06_tbilisi_city_donut_loop.gpx` — Tbilisi `City` Urban Frontier Donut Loop (`9.22 km`, `+44` `Hex`es, `19.06%` total — `2.45%` road + `16.61%` backtrack)
+  - `06_tbilisi_city_donut_loop.gpx` — Tbilisi `City` Urban Frontier Donut Loop (`14.77 km`, `+67` `Hex`es, `13.70%` total — `1.39%` road + `12.31%` backtrack)
   - `07_tbilisi_road_valley_loop.gpx` — Tbilisi `Road` Valley Loop (`14.85 km`, `+97` `Hex`es, `10.93%` total — `1.19%` E117 trunk + `7.86%` 70 km/h primary + `1.88%` backtrack)
   - `08_tbilisi_gravel_hills_loop.gpx` — Tbilisi `Gravel` Lisi Lake & Foothills Loop (`9.53 km`, `+57` `Hex`es, `20.22%` total — `0.00%` hard hazard, `4.38%` approach + `15.84%` hill valley stem; FAIL vs `≤ 20%` gate)
   - `09_tbilisi_city_a_to_b_recalc.gpx` — Tbilisi `City` `A→B` + Off-Route Recalc (`13.24 km`, `+88` `Hex`es, `11.13%` total)

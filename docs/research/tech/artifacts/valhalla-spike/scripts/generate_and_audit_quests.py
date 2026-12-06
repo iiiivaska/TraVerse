@@ -199,10 +199,15 @@ def is_safe_locate_edge(edge_entry: Dict[str, Any], profile_name: str) -> bool:
     if edge_meta.get("destination_only") is True:
         return False
 
-    # Reject high-speed primaries without cycle lane at waypoint snap time
+    # Reject high-speed primaries without cycle lane at waypoint snap time.
+    # Note: Valhalla `locate` serializes `speed_limit` under `edge_info.speed_limit`
+    # (see valhalla src/baldr/edgeinfo.cc), not under `edge.speeds`.
     cycle_lane = str(edge_meta.get("cycle_lane", "none")).lower()
+    edge_info = edge_entry.get("edge_info") or {}
     speeds_obj = edge_meta.get("speeds") or {}
-    speed_limit = float(speeds_obj.get("speed_limit", 0) or 0)
+    speed_limit = float(
+        edge_info.get("speed_limit") or speeds_obj.get("speed_limit") or 0
+    )
     lane_count = int(edge_meta.get("lane_count", 0) or 0)
     if cls == "primary" and use == "road" and cycle_lane == "none":
         if speed_limit >= 60.0 or (speed_limit == 0.0 and lane_count >= 3):
