@@ -1,6 +1,6 @@
 # TraVerse
 
-Cycling exploration domain covering Fog of War map discovery, hexagonal territories, exploration quests, offline region packs, route planning, ride recording, bike maintenance, external activity imports, and future social exploration.
+Cycling exploration domain covering Fog of War map discovery, hexagonal territories, privacy zones, exploration quests, offline region packs, route planning, ride recording, bike maintenance, external activity imports, and future social exploration.
 
 ## Exploration & Map
 
@@ -15,6 +15,10 @@ _Avoid_: Tile, square, cell, polygon, cluster
 **Territory**:
 The aggregate set of map area and Hexes revealed by a Rider (or shared across a Group Ride).
 _Avoid_: Footprint, heatmap, coverage map
+
+**Privacy Zone**:
+A Rider-defined geographic area (such as home or work) whose revealed Hexes and Track endpoints are masked when sharing, exporting, or comparing Territory with others.
+_Avoid_: Safe zone, home radius, blur zone, hidden area
 
 **Quest**:
 An exploration objective generated for or chosen by a Rider—combining target unexplored Hexes or a thematic local exploration goal with a suggested Route and completion state.
