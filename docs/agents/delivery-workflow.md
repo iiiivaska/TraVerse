@@ -24,8 +24,9 @@ Every implementation, architecture, prototype, or product-behavior ticket in Git
 
 Before opening a Pull Request or claiming a task is complete, execute every step in order:
 
-### Step 1: Claim & Ground
+### Step 1: Claim, Isolate & Link Worktree
 - Claim the GitHub issue first (`gh issue edit <n> --add-assignee @me`).
+- Run in a dedicated Orca Git worktree (`--worktree new-child --name issue-<n>-<slug>`) linked to the issue via `orca worktree set --worktree current --issue <n> --workspace-status in-progress --json` (see `docs/agents/orchestration.md`).
 - Read `CONTEXT.md`, relevant `docs/adr/` entries, and every section of the ticket.
 
 ### Step 2: Build with TDD (`tdd`)
@@ -57,3 +58,4 @@ Before opening a Pull Request or claiming a task is complete, execute every step
 - Run `code-review` against `main` (both **Standards** and **Spec** axes). Fix all blocking findings.
 - Audit every single Acceptance Criterion from the ticket line by line against fresh evidence. Do **not** open a "ready" PR with unchecked acceptance criteria (if blocked, open as `--draft` and name the blocker explicitly).
 - Open the PR using `.github/PULL_REQUEST_TEMPLATE.md` (`Closes #<n>`), embedding the verified Acceptance Criteria table, executed user flow, inline screenshots, fresh test commands/results, and tested bug hypotheses.
+- Link the created PR to the current Orca worktree and mark it ready for review: `orca worktree set --worktree current --pr <PR_NUM> --workspace-status in-review --unread --json`.

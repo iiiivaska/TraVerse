@@ -30,9 +30,24 @@ The orchestrator selects the exact model variant and `--effort` per task complex
 | Scoped technical lookup, small fix, focused unit test | `antigravity` | Latest **Neon** (`gemini-4-neon`) | `medium` |
 | Deep geo/API/ToS/unit-cost spike, architecture, prototype, multi-file feature, code review | `antigravity` | Latest **Neon** (`gemini-4-neon`) | `high`–`xhigh` |
 
-## 4. Orca Dispatch Hygiene
+## 4. Orca Dispatch & Worktree-Per-Task Hygiene
 
 - Load the version-matched guide first (`orca skills get orchestration` and `references/parallel-start.md` for parallel fan-out).
-- Start independent workers in parallel (up to ~4 at once) in isolated Git worktrees (`--worktree new-child --name <short-slug>`) with `--environment local` and `--spec-file <path>` (write multiline specs to files rather than shell heredocs).
-- Instruct every worker to claim its GitHub issue (`gh issue edit <n> --add-assignee @me`), commit its deliverable on its worktree branch, post a concise resolution summary on the issue (or leave closure to the coordinator if specified), and finish with `worker_done`.
+- **One task = one isolated Git worktree**: every task that modifies files in the repo (code, architecture, prototypes, specs, or research deliverables) MUST run in its own child worktree (`--worktree new-child --name issue-<N>-<short-slug>`) on a dedicated branch (`feat/issue-<N>-<slug>`, `research/issue-<N>-<slug>`, `product/issue-<N>-<slug>`, `design/issue-<N>-<slug>`). Never commit task changes directly in the coordinator's `main` worktree.
+- **Link every worktree to its GitHub Issue immediately after start** using Orca's native metadata (so the sidebar, board, and `--worktree issue:<N>` selector track it):
+  ```bash
+  orca worktree set --worktree <worktree-selector> \
+    --issue <N> \
+    --display-name "#<N> <short title>" \
+    --workspace-status in-progress --json
+  ```
+- **Link every PR back to the worktree before finishing**: when the worker (or coordinator) opens a PR (`gh pr create` using `.github/PULL_REQUEST_TEMPLATE.md` with `Closes #<N>`), attach the PR number and move the worktree to `in-review`:
+  ```bash
+  orca worktree set --worktree current \
+    --pr <PR_NUM> \
+    --workspace-status in-review \
+    --unread --json
+  ```
+- Start independent workers in parallel (up to ~4 at once) with `--environment local` and `--spec-file <path>` (write multiline specs to files rather than shell heredocs).
+- Instruct every worker to claim its GitHub issue (`gh issue edit <n> --add-assignee @me`), run the Verification Flow from `docs/agents/delivery-workflow.md`, push its branch, open/link the PR (or hand off ready for PR), and finish with `worker_done`.
 - Never poll workers in a loop; end the coordinator turn after dispatching and let Orca wake the coordinator as workers finish.

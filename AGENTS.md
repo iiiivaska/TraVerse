@@ -54,7 +54,7 @@ Full workflow in `docs/agents/delivery-workflow.md`; templates in `.github/ISSUE
   - **Coordinator**: `antigravity` on the latest **Gemini Neon** (baseline `gemini-4-neon`).
   - **Creative, market, web research, naming, GTM/ASO workers**: `codex` on the latest **Sol** or **Astra** (baseline `gpt-6.2-sol` / `gpt-6.2-astra`), upgrading automatically whenever newer versions appear; coordinator picks Sol vs Astra and `--effort` by task complexity.
   - **Technical research (geo/maps/API/ToS/costs), architecture, prototyping, coding, testing, and code-review workers**: separate `antigravity` workers on the latest **Gemini Neon** (baseline `gemini-4-neon`), with `--effort` chosen by complexity.
-- Isolate parallel agent work in separate Orca worktrees (`--worktree new-child`) and branches (`research/<slug>`, `product/<slug>`, `design/<slug>`, `feat/<slug>`).
+- **One task = one isolated worktree linked to GitHub**: every repo-changing task runs in its own Orca child worktree (`--worktree new-child --name issue-<N>-<slug>`), linked immediately via `orca worktree set --worktree <sel> --issue <N> --workspace-status in-progress`, and linked to its PR via `orca worktree set --worktree current --pr <PR> --workspace-status in-review --unread`.
 - Claim a GitHub issue (`gh issue edit <n> --add-assignee @me`) before starting work so concurrent Gemini, Claude, and Codex sessions never collide.
 - Resolve at most one Wayfinder decision ticket per HITL session; AFK `wayfinder:research` tickets may fan out in parallel.
 
