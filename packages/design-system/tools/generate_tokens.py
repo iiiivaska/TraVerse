@@ -861,9 +861,46 @@ def render_swift(vt: ValidatedTokens) -> str:
         "        }",
         "    }",
         "",
+        "    public static func dynamicTypeScaleFactor(for size: DynamicTypeSize) -> Double {",
+        "        switch size {",
+        "        case .xSmall: return 0.82",
+        "        case .small: return 0.88",
+        "        case .medium: return 0.94",
+        "        case .large: return 1.00",
+        "        case .xLarge: return 1.12",
+        "        case .xxLarge: return 1.24",
+        "        case .xxxLarge: return 1.35",
+        "        case .accessibility1: return 1.60",
+        "        case .accessibility2: return 1.85",
+        "        case .accessibility3: return 2.00",
+        "        case .accessibility4: return 2.20",
+        "        case .accessibility5: return 2.35",
+        "        @unknown default: return 1.00",
+        "        }",
+        "    }",
+        "",
+        "    public func effectiveFontSize(for scale: Double) -> TvDimension {",
+        "        let safeScale = max(scale, 0.5)",
+        "        let clampedScale = hudDynamicTypeMaxScale.map { min(safeScale, $0) } ?? safeScale",
+        "        return TvDimension(Double(fontSize) * clampedScale)",
+        "    }",
+        "",
+        "    public func effectiveFontSize(for dynamicTypeSize: DynamicTypeSize) -> TvDimension {",
+        "        effectiveFontSize(for: Self.dynamicTypeScaleFactor(for: dynamicTypeSize))",
+        "    }",
+        "",
         "    public var font: Font {",
         "        let base = Font.custom(fontFamily, size: fontSize, relativeTo: relativeStyle.swiftUITextStyle).weight(swiftUIWeight)",
         "        return tabularNums ? base.monospacedDigit() : base",
+        "    }",
+        "",
+        "    public func font(for dynamicTypeSize: DynamicTypeSize) -> Font {",
+        "        if hudDynamicTypeMaxScale != nil {",
+        "            let cappedSize = effectiveFontSize(for: dynamicTypeSize)",
+        "            let base = Font.custom(fontFamily, fixedSize: cappedSize).weight(swiftUIWeight)",
+        "            return tabularNums ? base.monospacedDigit() : base",
+        "        }",
+        "        return font",
         "    }",
         "    #endif",
         "}",
@@ -1108,19 +1145,24 @@ def _kotlin_font_weight(weight: int) -> str:
     }.get(weight, f"FontWeight({weight})")
 
 
-def _kotlin_font_family(family: str) -> str:
+def _kotlin_font_family_expr(family: str) -> str:
+    if family == "Oswald":
+        return "fontFamilies.display"
     if family == "JetBrains Mono":
-        return "FontFamily.Monospace"
-    return "FontFamily.SansSerif"
+        return "fontFamilies.mono"
+    return "fontFamilies.ui"
 
 
 def render_kotlin(vt: ValidatedTokens) -> str:
     color_keys = _semantic_color_keys(vt)
     metric_keys = sorted(vt.metrics.keys())
+    display_family = vt.font_families["typography.font-family.display"]
+    mono_family = vt.font_families["typography.font-family.mono"]
+    ui_family = vt.font_families["typography.font-family.ui"]
     lines: list[str] = [
         GENERATED_HEADER,
         f"// Source: Figma {vt.manifest['figmaFileId']} ({vt.manifest['changelogRev']}), {vt.variable_count} variables.",
-        "@file:Suppress(\"MagicNumber\", \"LongParameterList\")",
+        '@file:Suppress("MagicNumber", "LongParameterList")',
         "",
         "package com.traverse.designsystem.generated",
         "",
@@ -1129,6 +1171,8 @@ def render_kotlin(vt: ValidatedTokens) -> str:
         "import androidx.compose.ui.graphics.Color",
         "import androidx.compose.ui.text.PlatformTextStyle",
         "import androidx.compose.ui.text.TextStyle",
+        "import androidx.compose.ui.text.font.DeviceFontFamilyName",
+        "import androidx.compose.ui.text.font.Font",
         "import androidx.compose.ui.text.font.FontFamily",
         "import androidx.compose.ui.text.font.FontWeight",
         "import androidx.compose.ui.text.style.LineHeightStyle",
@@ -1140,6 +1184,36 @@ def render_kotlin(vt: ValidatedTokens) -> str:
         '    AtlasLight("atlas-light", "Atlas Light", false),',
         '    AtlasDark("atlas-dark", "Atlas Dark", false),',
         '    SunlightHud("sunlight-hud", "Sunlight HUD", true),',
+        "}",
+        "",
+        "@Immutable",
+        "data class TvFontFamilies(",
+        "    val display: FontFamily,",
+        "    val mono: FontFamily,",
+        "    val ui: FontFamily,",
+        ") {",
+        "    companion object {",
+        "        /**",
+        "         * Default device-named font families resolved by exact Token SSOT family names.",
+        "         * Host apps bundling TTF/OTF resources should pass their `R.font.*`-backed",
+        "         * [TvFontFamilies] into `TvThemeProvider` / `TvTheme.resolve`.",
+        "         */",
+        "        val DeviceDefaults = TvFontFamilies(",
+        "            display = FontFamily(",
+        f'                Font(DeviceFontFamilyName("{display_family}"), FontWeight.Bold),',
+        "            ),",
+        "            mono = FontFamily(",
+        f'                Font(DeviceFontFamilyName("{mono_family}"), FontWeight.Medium),',
+        f'                Font(DeviceFontFamilyName("{mono_family}"), FontWeight.Bold),',
+        "            ),",
+        "            ui = FontFamily(",
+        f'                Font(DeviceFontFamilyName("{ui_family}"), FontWeight.Normal),',
+        f'                Font(DeviceFontFamilyName("{ui_family}"), FontWeight.Medium),',
+        f'                Font(DeviceFontFamilyName("{ui_family}"), FontWeight.SemiBold),',
+        f'                Font(DeviceFontFamilyName("{ui_family}"), FontWeight.Bold),',
+        "            ),",
+        "        )",
+        "    }",
         "}",
         "",
         "@Immutable",
@@ -1172,7 +1246,21 @@ def render_kotlin(vt: ValidatedTokens) -> str:
         "    val textStyle: TextStyle,",
         "    val uppercase: Boolean,",
         "    val hudDynamicTypeMaxScale: Float?,",
-        ")",
+        ") {",
+        "    /**",
+        "     * Returns a [TextStyle] enforcing [hudDynamicTypeMaxScale] when system `fontScale`",
+        "     * exceeds the token cap, preventing handlebar HUD numerals from clipping.",
+        "     */",
+        "    fun resolvedForFontScale(currentFontScale: Float): TextStyle {",
+        "        val maxScale = hudDynamicTypeMaxScale ?: return textStyle",
+        "        if (currentFontScale <= maxScale || currentFontScale <= 0f) return textStyle",
+        "        val compensation = maxScale / currentFontScale",
+        "        return textStyle.copy(",
+        "            fontSize = textStyle.fontSize * compensation,",
+        "            lineHeight = textStyle.lineHeight * compensation,",
+        "        )",
+        "    }",
+        "}",
         "",
         "private val TvDefaultPlatformTextStyle = PlatformTextStyle(includeFontPadding = false)",
         "private val TvDefaultLineHeightStyle = LineHeightStyle(",
@@ -1191,11 +1279,12 @@ def render_kotlin(vt: ValidatedTokens) -> str:
         lines.append(f"    val {to_camel_case([style_key])}: TvTextStyleSpec,")
     lines.append(") {")
     lines.append("    companion object {")
-    lines.append("        val Standard = TvTypographyTokens(")
+    lines.append("        fun create(fontFamilies: TvFontFamilies = TvFontFamilies.DeviceDefaults): TvTypographyTokens =")
+    lines.append("            TvTypographyTokens(")
     for k in sorted(vt.font_families.keys()):
-        lines.append(f'            {_swift_prop_name(k)} = "{vt.font_families[k]}",')
+        lines.append(f'                {_swift_prop_name(k)} = "{vt.font_families[k]}",')
     for k in sorted(vt.font_sizes.keys()):
-        lines.append(f"            {_swift_prop_name(k)} = {vt.font_sizes[k]:.1f}f,")
+        lines.append(f"                {_swift_prop_name(k)} = {vt.font_sizes[k]:.1f}f,")
     for style_key, style in vt.text_styles.items():
         features: list[str] = []
         if style["tabularNums"]:
@@ -1209,24 +1298,26 @@ def render_kotlin(vt: ValidatedTokens) -> str:
             else "null"
         )
         lines.extend([
-            f"            {to_camel_case([style_key])} = TvTextStyleSpec(",
-            f'                figmaStyle = "{style["figmaStyle"]}",',
-            f'                fontFamilyName = "{style["fontFamily"]}",',
-            "                textStyle = TextStyle(",
-            f"                    fontFamily = {_kotlin_font_family(style['fontFamily'])},",
-            f"                    fontWeight = {_kotlin_font_weight(style['fontWeight'])},",
-            f"                    fontSize = {style['fontSize']:.1f}.sp,",
-            f"                    lineHeight = {style['lineHeight']:.1f}.sp,",
-            f"                    letterSpacing = {style['letterSpacing']:.1f}.sp,",
-            f"                    fontFeatureSettings = {feat_expr},",
-            "                    platformStyle = TvDefaultPlatformTextStyle,",
-            "                    lineHeightStyle = TvDefaultLineHeightStyle,",
+            f"                {to_camel_case([style_key])} = TvTextStyleSpec(",
+            f'                    figmaStyle = "{style["figmaStyle"]}",',
+            f'                    fontFamilyName = "{style["fontFamily"]}",',
+            "                    textStyle = TextStyle(",
+            f"                        fontFamily = {_kotlin_font_family_expr(style['fontFamily'])},",
+            f"                        fontWeight = {_kotlin_font_weight(style['fontWeight'])},",
+            f"                        fontSize = {style['fontSize']:.1f}.sp,",
+            f"                        lineHeight = {style['lineHeight']:.1f}.sp,",
+            f"                        letterSpacing = {style['letterSpacing']:.1f}.sp,",
+            f"                        fontFeatureSettings = {feat_expr},",
+            "                        platformStyle = TvDefaultPlatformTextStyle,",
+            "                        lineHeightStyle = TvDefaultLineHeightStyle,",
+            "                    ),",
+            f"                    uppercase = {'true' if style['uppercase'] else 'false'},",
+            f"                    hudDynamicTypeMaxScale = {cap},",
             "                ),",
-            f"                uppercase = {'true' if style['uppercase'] else 'false'},",
-            f"                hudDynamicTypeMaxScale = {cap},",
-            "            ),",
         ])
-    lines.append("        )")
+    lines.append("            )")
+    lines.append("")
+    lines.append("        val Standard: TvTypographyTokens = create(TvFontFamilies.DeviceDefaults)")
     lines.append("    }")
     lines.append("}")
     lines.append("")
@@ -1317,10 +1408,17 @@ def render_kotlin(vt: ValidatedTokens) -> str:
         lines.append("")
 
     lines.extend([
-        "        fun resolve(mode: TvThemeMode): TvTheme = when (mode) {",
-        "            TvThemeMode.AtlasLight -> AtlasLight",
-        "            TvThemeMode.AtlasDark -> AtlasDark",
-        "            TvThemeMode.SunlightHud -> SunlightHud",
+        "        fun resolve(",
+        "            mode: TvThemeMode,",
+        "            fontFamilies: TvFontFamilies = TvFontFamilies.DeviceDefaults,",
+        "        ): TvTheme {",
+        "            val base = when (mode) {",
+        "                TvThemeMode.AtlasLight -> AtlasLight",
+        "                TvThemeMode.AtlasDark -> AtlasDark",
+        "                TvThemeMode.SunlightHud -> SunlightHud",
+        "            }",
+        "            if (fontFamilies == TvFontFamilies.DeviceDefaults) return base",
+        "            return base.copy(typography = TvTypographyTokens.create(fontFamilies))",
         "        }",
         "    }",
         "}",

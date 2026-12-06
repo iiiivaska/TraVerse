@@ -10,10 +10,12 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.traverse.designsystem.generated.LocalTvTheme
+import com.traverse.designsystem.generated.TvFontFamilies
 import com.traverse.designsystem.generated.TvTheme
 import com.traverse.designsystem.generated.TvThemeMode
 
@@ -103,9 +105,10 @@ private fun TvTheme.toMaterialColorScheme(): ColorScheme = when (mode) {
 @Composable
 fun TvThemeProvider(
     mode: TvThemeMode = TvThemeMode.AtlasLight,
+    fontFamilies: TvFontFamilies = TvFontFamilies.DeviceDefaults,
     content: @Composable () -> Unit,
 ) {
-    val theme = TvTheme.resolve(mode)
+    val theme = remember(mode, fontFamilies) { TvTheme.resolve(mode, fontFamilies) }
     CompositionLocalProvider(LocalTvTheme provides theme) {
         MaterialTheme(
             colorScheme = theme.toMaterialColorScheme(),

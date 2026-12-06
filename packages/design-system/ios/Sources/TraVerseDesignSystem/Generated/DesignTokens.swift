@@ -285,9 +285,46 @@ public struct TvTextStyleToken: Sendable, Equatable, Hashable {
         }
     }
 
+    public static func dynamicTypeScaleFactor(for size: DynamicTypeSize) -> Double {
+        switch size {
+        case .xSmall: return 0.82
+        case .small: return 0.88
+        case .medium: return 0.94
+        case .large: return 1.00
+        case .xLarge: return 1.12
+        case .xxLarge: return 1.24
+        case .xxxLarge: return 1.35
+        case .accessibility1: return 1.60
+        case .accessibility2: return 1.85
+        case .accessibility3: return 2.00
+        case .accessibility4: return 2.20
+        case .accessibility5: return 2.35
+        @unknown default: return 1.00
+        }
+    }
+
+    public func effectiveFontSize(for scale: Double) -> TvDimension {
+        let safeScale = max(scale, 0.5)
+        let clampedScale = hudDynamicTypeMaxScale.map { min(safeScale, $0) } ?? safeScale
+        return TvDimension(Double(fontSize) * clampedScale)
+    }
+
+    public func effectiveFontSize(for dynamicTypeSize: DynamicTypeSize) -> TvDimension {
+        effectiveFontSize(for: Self.dynamicTypeScaleFactor(for: dynamicTypeSize))
+    }
+
     public var font: Font {
         let base = Font.custom(fontFamily, size: fontSize, relativeTo: relativeStyle.swiftUITextStyle).weight(swiftUIWeight)
         return tabularNums ? base.monospacedDigit() : base
+    }
+
+    public func font(for dynamicTypeSize: DynamicTypeSize) -> Font {
+        if hudDynamicTypeMaxScale != nil {
+            let cappedSize = effectiveFontSize(for: dynamicTypeSize)
+            let base = Font.custom(fontFamily, fixedSize: cappedSize).weight(swiftUIWeight)
+            return tabularNums ? base.monospacedDigit() : base
+        }
+        return font
     }
     #endif
 }

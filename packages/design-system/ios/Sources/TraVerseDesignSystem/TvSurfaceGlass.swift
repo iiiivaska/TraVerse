@@ -157,23 +157,18 @@ public struct TvSurfaceGlassModifier: ViewModifier {
 }
 
 public struct TvTextStyleModifier: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private let style: TvTextStyleToken
 
     public init(style: TvTextStyleToken) {
         self.style = style
     }
 
-    @ViewBuilder
     public func body(content: Content) -> some View {
-        let base = content
-            .font(style.font)
+        content
+            .font(style.font(for: dynamicTypeSize))
             .lineSpacing(style.lineSpacing)
             .tracking(style.letterSpacing)
-        if style.hudDynamicTypeMaxScale != nil {
-            base.dynamicTypeSize(...DynamicTypeSize.accessibility1)
-        } else {
-            base
-        }
     }
 }
 

@@ -7,7 +7,7 @@
 | `TvThemeMode` | Theme enum: `.atlasLight`, `.atlasDark`, `.sunlightHud` (`requiresOpaqueSurfaces`). |
 | `TvTheme` | Immutable theme bundle (`colors`, `rawColors`, `metrics`, `typography`, `elevation`, `mapFog`) with static presets and `TvTheme.resolve(_:)`. |
 | `@Environment(\.tvTheme)` / `.tvTheme(_:)` | SwiftUI environment injection for active theme. |
-| `TvTextStyleToken` / `.tvTextStyle(_:)` | Dynamic Type `Font.custom(_:size:relativeTo:)` with `monospacedDigit()` and automatic `.dynamicTypeSize(...DynamicTypeSize.accessibility1)` cap on handlebar HUD numeric styles. |
+| `TvTextStyleToken` / `.tvTextStyle(_:)` | Dynamic Type `Font.custom(_:size:relativeTo:)` with `monospacedDigit()` and exact numeric `hudDynamicTypeMaxScale` clamping via `effectiveFontSize(for:)` / `font(for:)` on handlebar HUD styles. |
 | `TvGlassSurfaceRecipe` / `.tvSurfaceGlass(...)` | Resolves `iOS 26` `.glassEffect`, `iOS 16.4–25` `.ultraThinMaterial`, or strictly opaque backing when `SunlightHUD` or `Reduce Transparency` is active. |
 | `TvMapFogTokens` | Typed map overlay colors (`fog`, `privacyZone`, `routeHighlight`, `corridorStroke`) matching `generated/map-tokens.json`. |
 
@@ -18,9 +18,9 @@
 | `TvThemeMode` | Theme enum: `AtlasLight`, `AtlasDark`, `SunlightHud`. |
 | `TvTheme` (`@Immutable`) | Theme data holder (`colors`, `metrics`, `typography`, `elevation`, `mapFog`) with `TvTheme.resolve(mode)`. |
 | `LocalTvTheme` | `staticCompositionLocalOf { TvTheme.AtlasLight }` for zero-allocation Compose reads. |
-| `TvThemeProvider(mode) { ... }` | Provides `LocalTvTheme` and synchronized Material 3 `ColorScheme`. |
+| `TvThemeProvider(mode, fontFamilies) { ... }` | Provides `LocalTvTheme` (with `TvFontFamilies.DeviceDefaults` or host `R.font.*`-backed `TvFontFamilies`) and synchronized Material 3 `ColorScheme`. |
 | `TvSurfaceContainer(...)` | Tokenized surface container enforcing strictly opaque backing for `SunlightHud` and `reduceTransparency = true`. |
-| `TvTypographyTokens` | `sp` styles with `PlatformTextStyle(includeFontPadding = false)`, `LineHeightStyle`, and OpenType `"tnum, zero"` features on monospace telemetry styles. |
+| `TvTypographyTokens` / `TvFontFamilies` | `sp` styles backed by `DeviceFontFamilyName("Oswald" / "JetBrains Mono" / "Inter")` (or injected `R.font.*` `TvFontFamilies`), `PlatformTextStyle(includeFontPadding = false)`, `LineHeightStyle`, OpenType `"tnum, zero"`, and `resolvedForFontScale(currentFontScale)` numeric HUD cap. |
 
 ## Map/Fog JSON Token Bridge (`generated/map-tokens.json`)
 

@@ -38,6 +38,7 @@ import com.traverse.designsystem.TvSurfaceContainer
 import com.traverse.designsystem.TvSurfaceMode
 import com.traverse.designsystem.TvThemeProvider
 import com.traverse.designsystem.generated.LocalTvTheme
+import com.traverse.designsystem.generated.TvFontFamilies
 import com.traverse.designsystem.generated.TvThemeMode
 
 enum class TvCatalogFontScalePreset(val label: String, val scale: Float) {
@@ -52,6 +53,7 @@ fun TvDesignSystemCatalogScreen(
     initialSurfaceMode: TvSurfaceMode = TvSurfaceMode.Glass,
     initialReduceTransparency: Boolean = false,
     initialFontScale: TvCatalogFontScalePreset = TvCatalogFontScalePreset.Standard,
+    fontFamilies: TvFontFamilies = TvFontFamilies.DeviceDefaults,
 ) {
     var selectedMode by remember { mutableStateOf(initialMode) }
     var surfaceMode by remember { mutableStateOf(initialSurfaceMode) }
@@ -64,7 +66,7 @@ fun TvDesignSystemCatalogScreen(
     }
 
     CompositionLocalProvider(LocalDensity provides scaledDensity) {
-        TvThemeProvider(mode = selectedMode) {
+        TvThemeProvider(mode = selectedMode, fontFamilies = fontFamilies) {
             val theme = LocalTvTheme.current
             val resolvedRecipe = TvGlassSurfaceRecipe.resolve(
                 themeMode = selectedMode,
@@ -319,9 +321,10 @@ private fun CatalogColorSwatches() {
 @Composable
 private fun CatalogTypographySection() {
     val theme = LocalTvTheme.current
+    val currentFontScale = LocalDensity.current.fontScale
     Column(verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd)) {
         Text(
-            text = "TYPOGRAPHY · CYRILLIC + TABULAR-NUMS",
+            text = "TYPOGRAPHY · CYRILLIC + TABULAR-NUMS + HUD CAP",
             style = theme.typography.monoLabel.textStyle,
             color = theme.colors.inkMuted,
         )
@@ -335,7 +338,7 @@ private fun CatalogTypographySection() {
         ) {
             Text(
                 text = "150 M · +24 ГЕКСА",
-                style = theme.typography.displayHero.textStyle,
+                style = theme.typography.displayHero.resolvedForFontScale(currentFontScale),
                 color = theme.colors.inkPrimary,
             )
             Box(
@@ -347,13 +350,13 @@ private fun CatalogTypographySection() {
             ) {
                 Text(
                     text = "НАПРАВО · НАБЕРЕЖНАЯ",
-                    style = theme.typography.displayHudManeuver.textStyle,
+                    style = theme.typography.displayHudManeuver.resolvedForFontScale(currentFontScale),
                     color = theme.colors.accentAmberInk,
                 )
             }
             Text(
                 text = "018 H3   14.20 KM   38:04",
-                style = theme.typography.monoMetricXl.textStyle,
+                style = theme.typography.monoMetricXl.resolvedForFontScale(currentFontScale),
                 color = theme.colors.inkPrimary,
             )
             Text(

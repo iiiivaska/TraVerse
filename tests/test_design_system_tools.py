@@ -50,6 +50,20 @@ class TestDesignSystemTokenSSOT(unittest.TestCase):
         self.assertEqual(len(vt.elevation), 3)
         self.assertEqual(token_gen.run_generator(DS_ROOT, check=True), 0)
 
+    def test_android_kotlin_generates_real_font_families_and_host_injection(self) -> None:
+        kotlin_out = (
+            DS_ROOT / "android/src/main/kotlin/com/traverse/designsystem/generated/DesignTokens.kt"
+        ).read_text(encoding="utf-8")
+        # Must not unconditionally substitute Oswald/Inter/JetBrains Mono with generic system families
+        self.assertNotIn("FontFamily.SansSerif", kotlin_out)
+        self.assertNotIn("FontFamily.Monospace", kotlin_out)
+        self.assertIn('DeviceFontFamilyName("Oswald")', kotlin_out)
+        self.assertIn('DeviceFontFamilyName("JetBrains Mono")', kotlin_out)
+        self.assertIn('DeviceFontFamilyName("Inter")', kotlin_out)
+        self.assertIn("data class TvFontFamilies(", kotlin_out)
+        self.assertIn("fun create(fontFamilies: TvFontFamilies = TvFontFamilies.DeviceDefaults)", kotlin_out)
+        self.assertIn("fun resolvedForFontScale(currentFontScale: Float): TextStyle", kotlin_out)
+
     def test_zero_domain_leakage_and_zero_parent_path_escapes(self) -> None:
         excluded_dirs = {".build", "build", ".gradle", "__pycache__", ".swiftpm"}
         for path in sorted(DS_ROOT.rglob("*")):

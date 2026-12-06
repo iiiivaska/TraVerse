@@ -9,6 +9,8 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.DeviceFontFamilyName
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
@@ -20,6 +22,36 @@ enum class TvThemeMode(val id: String, val displayName: String, val requiresOpaq
     AtlasLight("atlas-light", "Atlas Light", false),
     AtlasDark("atlas-dark", "Atlas Dark", false),
     SunlightHud("sunlight-hud", "Sunlight HUD", true),
+}
+
+@Immutable
+data class TvFontFamilies(
+    val display: FontFamily,
+    val mono: FontFamily,
+    val ui: FontFamily,
+) {
+    companion object {
+        /**
+         * Default device-named font families resolved by exact Token SSOT family names.
+         * Host apps bundling TTF/OTF resources should pass their `R.font.*`-backed
+         * [TvFontFamilies] into `TvThemeProvider` / `TvTheme.resolve`.
+         */
+        val DeviceDefaults = TvFontFamilies(
+            display = FontFamily(
+                Font(DeviceFontFamilyName("Oswald"), FontWeight.Bold),
+            ),
+            mono = FontFamily(
+                Font(DeviceFontFamilyName("JetBrains Mono"), FontWeight.Medium),
+                Font(DeviceFontFamilyName("JetBrains Mono"), FontWeight.Bold),
+            ),
+            ui = FontFamily(
+                Font(DeviceFontFamilyName("Inter"), FontWeight.Normal),
+                Font(DeviceFontFamilyName("Inter"), FontWeight.Medium),
+                Font(DeviceFontFamilyName("Inter"), FontWeight.SemiBold),
+                Font(DeviceFontFamilyName("Inter"), FontWeight.Bold),
+            ),
+        )
+    }
 }
 
 @Immutable
@@ -105,7 +137,21 @@ data class TvTextStyleSpec(
     val textStyle: TextStyle,
     val uppercase: Boolean,
     val hudDynamicTypeMaxScale: Float?,
-)
+) {
+    /**
+     * Returns a [TextStyle] enforcing [hudDynamicTypeMaxScale] when system `fontScale`
+     * exceeds the token cap, preventing handlebar HUD numerals from clipping.
+     */
+    fun resolvedForFontScale(currentFontScale: Float): TextStyle {
+        val maxScale = hudDynamicTypeMaxScale ?: return textStyle
+        if (currentFontScale <= maxScale || currentFontScale <= 0f) return textStyle
+        val compensation = maxScale / currentFontScale
+        return textStyle.copy(
+            fontSize = textStyle.fontSize * compensation,
+            lineHeight = textStyle.lineHeight * compensation,
+        )
+    }
+}
 
 private val TvDefaultPlatformTextStyle = PlatformTextStyle(includeFontPadding = false)
 private val TvDefaultLineHeightStyle = LineHeightStyle(
@@ -139,195 +185,198 @@ data class TvTypographyTokens(
     val bodyCaption: TvTextStyleSpec,
 ) {
     companion object {
-        val Standard = TvTypographyTokens(
-            fontFamilyDisplay = "Oswald",
-            fontFamilyMono = "JetBrains Mono",
-            fontFamilyUi = "Inter",
-            fontSizeBody = 14.0f,
-            fontSizeCapsule = 11.0f,
-            fontSizeH1 = 22.0f,
-            fontSizeH2 = 17.0f,
-            fontSizeHero = 42.0f,
-            fontSizeHudManeuver = 36.0f,
-            fontSizeMetricMd = 20.0f,
-            fontSizeMetricXl = 30.0f,
-            displayHero = TvTextStyleSpec(
-                figmaStyle = "Display/Hero",
-                fontFamilyName = "Oswald",
-                textStyle = TextStyle(
-                    fontFamily = FontFamily.SansSerif,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 42.0.sp,
-                    lineHeight = 44.0.sp,
-                    letterSpacing = 0.0.sp,
-                    fontFeatureSettings = "tnum",
-                    platformStyle = TvDefaultPlatformTextStyle,
-                    lineHeightStyle = TvDefaultLineHeightStyle,
+        fun create(fontFamilies: TvFontFamilies = TvFontFamilies.DeviceDefaults): TvTypographyTokens =
+            TvTypographyTokens(
+                fontFamilyDisplay = "Oswald",
+                fontFamilyMono = "JetBrains Mono",
+                fontFamilyUi = "Inter",
+                fontSizeBody = 14.0f,
+                fontSizeCapsule = 11.0f,
+                fontSizeH1 = 22.0f,
+                fontSizeH2 = 17.0f,
+                fontSizeHero = 42.0f,
+                fontSizeHudManeuver = 36.0f,
+                fontSizeMetricMd = 20.0f,
+                fontSizeMetricXl = 30.0f,
+                displayHero = TvTextStyleSpec(
+                    figmaStyle = "Display/Hero",
+                    fontFamilyName = "Oswald",
+                    textStyle = TextStyle(
+                        fontFamily = fontFamilies.display,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 42.0.sp,
+                        lineHeight = 44.0.sp,
+                        letterSpacing = 0.0.sp,
+                        fontFeatureSettings = "tnum",
+                        platformStyle = TvDefaultPlatformTextStyle,
+                        lineHeightStyle = TvDefaultLineHeightStyle,
+                    ),
+                    uppercase = true,
+                    hudDynamicTypeMaxScale = 1.35f,
                 ),
-                uppercase = true,
-                hudDynamicTypeMaxScale = 1.35f,
-            ),
-            displayHudManeuver = TvTextStyleSpec(
-                figmaStyle = "Display/HUDManeuver",
-                fontFamilyName = "Oswald",
-                textStyle = TextStyle(
-                    fontFamily = FontFamily.SansSerif,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 36.0.sp,
-                    lineHeight = 38.0.sp,
-                    letterSpacing = 0.0.sp,
-                    fontFeatureSettings = "tnum",
-                    platformStyle = TvDefaultPlatformTextStyle,
-                    lineHeightStyle = TvDefaultLineHeightStyle,
+                displayHudManeuver = TvTextStyleSpec(
+                    figmaStyle = "Display/HUDManeuver",
+                    fontFamilyName = "Oswald",
+                    textStyle = TextStyle(
+                        fontFamily = fontFamilies.display,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 36.0.sp,
+                        lineHeight = 38.0.sp,
+                        letterSpacing = 0.0.sp,
+                        fontFeatureSettings = "tnum",
+                        platformStyle = TvDefaultPlatformTextStyle,
+                        lineHeightStyle = TvDefaultLineHeightStyle,
+                    ),
+                    uppercase = true,
+                    hudDynamicTypeMaxScale = 1.30f,
                 ),
-                uppercase = true,
-                hudDynamicTypeMaxScale = 1.30f,
-            ),
-            monoMetricXl = TvTextStyleSpec(
-                figmaStyle = "Mono/MetricXL",
-                fontFamilyName = "JetBrains Mono",
-                textStyle = TextStyle(
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 30.0.sp,
-                    lineHeight = 34.0.sp,
-                    letterSpacing = 0.0.sp,
-                    fontFeatureSettings = "tnum, zero",
-                    platformStyle = TvDefaultPlatformTextStyle,
-                    lineHeightStyle = TvDefaultLineHeightStyle,
+                monoMetricXl = TvTextStyleSpec(
+                    figmaStyle = "Mono/MetricXL",
+                    fontFamilyName = "JetBrains Mono",
+                    textStyle = TextStyle(
+                        fontFamily = fontFamilies.mono,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 30.0.sp,
+                        lineHeight = 34.0.sp,
+                        letterSpacing = 0.0.sp,
+                        fontFeatureSettings = "tnum, zero",
+                        platformStyle = TvDefaultPlatformTextStyle,
+                        lineHeightStyle = TvDefaultLineHeightStyle,
+                    ),
+                    uppercase = false,
+                    hudDynamicTypeMaxScale = 1.35f,
                 ),
-                uppercase = false,
-                hudDynamicTypeMaxScale = 1.35f,
-            ),
-            monoMetricMd = TvTextStyleSpec(
-                figmaStyle = "Mono/MetricMD",
-                fontFamilyName = "JetBrains Mono",
-                textStyle = TextStyle(
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 20.0.sp,
-                    lineHeight = 24.0.sp,
-                    letterSpacing = 0.0.sp,
-                    fontFeatureSettings = "tnum, zero",
-                    platformStyle = TvDefaultPlatformTextStyle,
-                    lineHeightStyle = TvDefaultLineHeightStyle,
+                monoMetricMd = TvTextStyleSpec(
+                    figmaStyle = "Mono/MetricMD",
+                    fontFamilyName = "JetBrains Mono",
+                    textStyle = TextStyle(
+                        fontFamily = fontFamilies.mono,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 20.0.sp,
+                        lineHeight = 24.0.sp,
+                        letterSpacing = 0.0.sp,
+                        fontFeatureSettings = "tnum, zero",
+                        platformStyle = TvDefaultPlatformTextStyle,
+                        lineHeightStyle = TvDefaultLineHeightStyle,
+                    ),
+                    uppercase = false,
+                    hudDynamicTypeMaxScale = 1.40f,
                 ),
-                uppercase = false,
-                hudDynamicTypeMaxScale = 1.40f,
-            ),
-            monoLabel = TvTextStyleSpec(
-                figmaStyle = "Mono/Label",
-                fontFamilyName = "JetBrains Mono",
-                textStyle = TextStyle(
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 12.0.sp,
-                    lineHeight = 16.0.sp,
-                    letterSpacing = 0.6.sp,
-                    fontFeatureSettings = "tnum, zero",
-                    platformStyle = TvDefaultPlatformTextStyle,
-                    lineHeightStyle = TvDefaultLineHeightStyle,
+                monoLabel = TvTextStyleSpec(
+                    figmaStyle = "Mono/Label",
+                    fontFamilyName = "JetBrains Mono",
+                    textStyle = TextStyle(
+                        fontFamily = fontFamilies.mono,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 12.0.sp,
+                        lineHeight = 16.0.sp,
+                        letterSpacing = 0.6.sp,
+                        fontFeatureSettings = "tnum, zero",
+                        platformStyle = TvDefaultPlatformTextStyle,
+                        lineHeightStyle = TvDefaultLineHeightStyle,
+                    ),
+                    uppercase = true,
+                    hudDynamicTypeMaxScale = null,
                 ),
-                uppercase = true,
-                hudDynamicTypeMaxScale = null,
-            ),
-            monoCapsule = TvTextStyleSpec(
-                figmaStyle = "Mono/Capsule",
-                fontFamilyName = "JetBrains Mono",
-                textStyle = TextStyle(
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 11.0.sp,
-                    lineHeight = 14.0.sp,
-                    letterSpacing = 1.1.sp,
-                    fontFeatureSettings = "tnum, zero",
-                    platformStyle = TvDefaultPlatformTextStyle,
-                    lineHeightStyle = TvDefaultLineHeightStyle,
+                monoCapsule = TvTextStyleSpec(
+                    figmaStyle = "Mono/Capsule",
+                    fontFamilyName = "JetBrains Mono",
+                    textStyle = TextStyle(
+                        fontFamily = fontFamilies.mono,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.0.sp,
+                        lineHeight = 14.0.sp,
+                        letterSpacing = 1.1.sp,
+                        fontFeatureSettings = "tnum, zero",
+                        platformStyle = TvDefaultPlatformTextStyle,
+                        lineHeightStyle = TvDefaultLineHeightStyle,
+                    ),
+                    uppercase = true,
+                    hudDynamicTypeMaxScale = null,
                 ),
-                uppercase = true,
-                hudDynamicTypeMaxScale = null,
-            ),
-            headingH1 = TvTextStyleSpec(
-                figmaStyle = "Heading/H1",
-                fontFamilyName = "Inter",
-                textStyle = TextStyle(
-                    fontFamily = FontFamily.SansSerif,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 22.0.sp,
-                    lineHeight = 28.0.sp,
-                    letterSpacing = -0.2.sp,
-                    fontFeatureSettings = null,
-                    platformStyle = TvDefaultPlatformTextStyle,
-                    lineHeightStyle = TvDefaultLineHeightStyle,
+                headingH1 = TvTextStyleSpec(
+                    figmaStyle = "Heading/H1",
+                    fontFamilyName = "Inter",
+                    textStyle = TextStyle(
+                        fontFamily = fontFamilies.ui,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 22.0.sp,
+                        lineHeight = 28.0.sp,
+                        letterSpacing = -0.2.sp,
+                        fontFeatureSettings = null,
+                        platformStyle = TvDefaultPlatformTextStyle,
+                        lineHeightStyle = TvDefaultLineHeightStyle,
+                    ),
+                    uppercase = false,
+                    hudDynamicTypeMaxScale = null,
                 ),
-                uppercase = false,
-                hudDynamicTypeMaxScale = null,
-            ),
-            headingH2 = TvTextStyleSpec(
-                figmaStyle = "Heading/H2",
-                fontFamilyName = "Inter",
-                textStyle = TextStyle(
-                    fontFamily = FontFamily.SansSerif,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 17.0.sp,
-                    lineHeight = 22.0.sp,
-                    letterSpacing = -0.1.sp,
-                    fontFeatureSettings = null,
-                    platformStyle = TvDefaultPlatformTextStyle,
-                    lineHeightStyle = TvDefaultLineHeightStyle,
+                headingH2 = TvTextStyleSpec(
+                    figmaStyle = "Heading/H2",
+                    fontFamilyName = "Inter",
+                    textStyle = TextStyle(
+                        fontFamily = fontFamilies.ui,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 17.0.sp,
+                        lineHeight = 22.0.sp,
+                        letterSpacing = -0.1.sp,
+                        fontFeatureSettings = null,
+                        platformStyle = TvDefaultPlatformTextStyle,
+                        lineHeightStyle = TvDefaultLineHeightStyle,
+                    ),
+                    uppercase = false,
+                    hudDynamicTypeMaxScale = null,
                 ),
-                uppercase = false,
-                hudDynamicTypeMaxScale = null,
-            ),
-            bodyMedium = TvTextStyleSpec(
-                figmaStyle = "Body/Medium",
-                fontFamilyName = "Inter",
-                textStyle = TextStyle(
-                    fontFamily = FontFamily.SansSerif,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 14.0.sp,
-                    lineHeight = 20.0.sp,
-                    letterSpacing = 0.0.sp,
-                    fontFeatureSettings = null,
-                    platformStyle = TvDefaultPlatformTextStyle,
-                    lineHeightStyle = TvDefaultLineHeightStyle,
+                bodyMedium = TvTextStyleSpec(
+                    figmaStyle = "Body/Medium",
+                    fontFamilyName = "Inter",
+                    textStyle = TextStyle(
+                        fontFamily = fontFamilies.ui,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 14.0.sp,
+                        lineHeight = 20.0.sp,
+                        letterSpacing = 0.0.sp,
+                        fontFeatureSettings = null,
+                        platformStyle = TvDefaultPlatformTextStyle,
+                        lineHeightStyle = TvDefaultLineHeightStyle,
+                    ),
+                    uppercase = false,
+                    hudDynamicTypeMaxScale = null,
                 ),
-                uppercase = false,
-                hudDynamicTypeMaxScale = null,
-            ),
-            bodyRegular = TvTextStyleSpec(
-                figmaStyle = "Body/Regular",
-                fontFamilyName = "Inter",
-                textStyle = TextStyle(
-                    fontFamily = FontFamily.SansSerif,
-                    fontWeight = FontWeight.Normal,
-                    fontSize = 14.0.sp,
-                    lineHeight = 20.0.sp,
-                    letterSpacing = 0.0.sp,
-                    fontFeatureSettings = null,
-                    platformStyle = TvDefaultPlatformTextStyle,
-                    lineHeightStyle = TvDefaultLineHeightStyle,
+                bodyRegular = TvTextStyleSpec(
+                    figmaStyle = "Body/Regular",
+                    fontFamilyName = "Inter",
+                    textStyle = TextStyle(
+                        fontFamily = fontFamilies.ui,
+                        fontWeight = FontWeight.Normal,
+                        fontSize = 14.0.sp,
+                        lineHeight = 20.0.sp,
+                        letterSpacing = 0.0.sp,
+                        fontFeatureSettings = null,
+                        platformStyle = TvDefaultPlatformTextStyle,
+                        lineHeightStyle = TvDefaultLineHeightStyle,
+                    ),
+                    uppercase = false,
+                    hudDynamicTypeMaxScale = null,
                 ),
-                uppercase = false,
-                hudDynamicTypeMaxScale = null,
-            ),
-            bodyCaption = TvTextStyleSpec(
-                figmaStyle = "Body/Caption",
-                fontFamilyName = "Inter",
-                textStyle = TextStyle(
-                    fontFamily = FontFamily.SansSerif,
-                    fontWeight = FontWeight.Normal,
-                    fontSize = 12.0.sp,
-                    lineHeight = 16.0.sp,
-                    letterSpacing = 0.1.sp,
-                    fontFeatureSettings = null,
-                    platformStyle = TvDefaultPlatformTextStyle,
-                    lineHeightStyle = TvDefaultLineHeightStyle,
+                bodyCaption = TvTextStyleSpec(
+                    figmaStyle = "Body/Caption",
+                    fontFamilyName = "Inter",
+                    textStyle = TextStyle(
+                        fontFamily = fontFamilies.ui,
+                        fontWeight = FontWeight.Normal,
+                        fontSize = 12.0.sp,
+                        lineHeight = 16.0.sp,
+                        letterSpacing = 0.1.sp,
+                        fontFeatureSettings = null,
+                        platformStyle = TvDefaultPlatformTextStyle,
+                        lineHeightStyle = TvDefaultLineHeightStyle,
+                    ),
+                    uppercase = false,
+                    hudDynamicTypeMaxScale = null,
                 ),
-                uppercase = false,
-                hudDynamicTypeMaxScale = null,
-            ),
-        )
+            )
+
+        val Standard: TvTypographyTokens = create(TvFontFamilies.DeviceDefaults)
     }
 }
 
@@ -569,10 +618,17 @@ data class TvTheme(
             ),
         )
 
-        fun resolve(mode: TvThemeMode): TvTheme = when (mode) {
-            TvThemeMode.AtlasLight -> AtlasLight
-            TvThemeMode.AtlasDark -> AtlasDark
-            TvThemeMode.SunlightHud -> SunlightHud
+        fun resolve(
+            mode: TvThemeMode,
+            fontFamilies: TvFontFamilies = TvFontFamilies.DeviceDefaults,
+        ): TvTheme {
+            val base = when (mode) {
+                TvThemeMode.AtlasLight -> AtlasLight
+                TvThemeMode.AtlasDark -> AtlasDark
+                TvThemeMode.SunlightHud -> SunlightHud
+            }
+            if (fontFamilies == TvFontFamilies.DeviceDefaults) return base
+            return base.copy(typography = TvTypographyTokens.create(fontFamilies))
         }
     }
 }

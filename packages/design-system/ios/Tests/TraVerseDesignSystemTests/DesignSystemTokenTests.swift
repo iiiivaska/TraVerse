@@ -76,12 +76,48 @@ final class DesignSystemTokenTests: XCTestCase {
         XCTAssertEqual(typo.fontFamilyDisplay, "Oswald")
         XCTAssertEqual(typo.fontFamilyMono, "JetBrains Mono")
         XCTAssertEqual(typo.fontFamilyUi, "Inter")
-        XCTAssertNotNil(typo.displayHero.hudDynamicTypeMaxScale)
-        XCTAssertNotNil(typo.displayHudManeuver.hudDynamicTypeMaxScale)
-        XCTAssertNotNil(typo.monoMetricXl.hudDynamicTypeMaxScale)
+        XCTAssertEqual(typo.displayHudManeuver.hudDynamicTypeMaxScale, 1.30)
+        XCTAssertEqual(typo.displayHero.hudDynamicTypeMaxScale, 1.35)
+        XCTAssertEqual(typo.monoMetricXl.hudDynamicTypeMaxScale, 1.35)
+        XCTAssertEqual(typo.monoMetricMd.hudDynamicTypeMaxScale, 1.40)
         XCTAssertNil(typo.bodyRegular.hudDynamicTypeMaxScale)
         XCTAssertTrue(typo.monoMetricXl.tabularNums)
         XCTAssertTrue(typo.monoMetricXl.slashedZero)
+
+        #if canImport(SwiftUI)
+        // Behavioral verification: each HUD style enforces its exact numeric cap
+        // 1) Display/HUDManeuver (36pt, cap 1.30): capped already at .xxxLarge (1.35 -> 1.30 = 46.8pt)
+        XCTAssertEqual(Double(typo.displayHudManeuver.effectiveFontSize(for: .large)), 36.0, accuracy: 0.01)
+        XCTAssertEqual(Double(typo.displayHudManeuver.effectiveFontSize(for: .xxxLarge)), 36.0 * 1.30, accuracy: 0.01)
+        XCTAssertEqual(Double(typo.displayHudManeuver.effectiveFontSize(for: .accessibility3)), 36.0 * 1.30, accuracy: 0.01)
+
+        // 2) Display/Hero (42pt, cap 1.35): scales to 1.35 at .xxxLarge and stays capped at .accessibility3 (2.00)
+        XCTAssertEqual(Double(typo.displayHero.effectiveFontSize(for: .xxxLarge)), 42.0 * 1.35, accuracy: 0.01)
+        XCTAssertEqual(Double(typo.displayHero.effectiveFontSize(for: .accessibility3)), 42.0 * 1.35, accuracy: 0.01)
+
+        // 3) Mono/MetricMD (20pt, cap 1.40): still scales freely at .xxxLarge (1.35 -> 27.0pt), caps at 1.40 (28.0pt) under 200%
+        XCTAssertEqual(Double(typo.monoMetricMd.effectiveFontSize(for: .xxxLarge)), 20.0 * 1.35, accuracy: 0.01)
+        XCTAssertEqual(Double(typo.monoMetricMd.effectiveFontSize(for: .accessibility3)), 20.0 * 1.40, accuracy: 0.01)
+
+        // 4) Body/Regular (14pt, uncapped): scales cleanly to 200% (28.0pt)
+        XCTAssertEqual(Double(typo.bodyRegular.effectiveFontSize(for: .accessibility3)), 14.0 * 2.00, accuracy: 0.01)
+
+        // 5) Mutating hudDynamicTypeMaxScale changes the resulting capped size directly
+        let tighterCap = TvTextStyleToken(
+            figmaStyle: "Display/HUDManeuver",
+            fontFamily: "Oswald",
+            fontWeight: 700,
+            fontSize: 36.0,
+            lineHeight: 38.0,
+            letterSpacing: 0.0,
+            tabularNums: true,
+            slashedZero: false,
+            uppercase: true,
+            relativeStyle: .title,
+            hudDynamicTypeMaxScale: 1.15
+        )
+        XCTAssertEqual(Double(tighterCap.effectiveFontSize(for: .accessibility3)), 36.0 * 1.15, accuracy: 0.01)
+        #endif
     }
 
     func testSurfaceGlassRecipeEnforcesOpaqueFallbackForSunlightAndReduceTransparency() {
