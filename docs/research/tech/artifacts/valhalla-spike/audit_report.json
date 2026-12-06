@@ -1,0 +1,822 @@
+{
+  "generated_at": "2026-12-06T19:17:22Z",
+  "total_routes": 9,
+  "routes_passing_20pct_kill_criterion": 9,
+  "all_gpx_valid": true,
+  "avg_strict_hard_hazard_pct": 0.16,
+  "avg_strict_problematic_pct": 0.16,
+  "avg_naive_problematic_pct": 0.66,
+  "adversarial_probes": {
+    "h2_tbilisi_trunk_corridor": {
+      "naive_problematic_pct": 6.8,
+      "naive_hard_hazard_pct": 6.8,
+      "naive_hazards_km": {
+        "motorway_or_trunk_unprotected_km": 0.62
+      },
+      "strict_city_problematic_pct": 6.79,
+      "strict_city_hard_hazard_pct": 6.79,
+      "strict_city_hazards_km": {
+        "motorway_or_trunk_unprotected_km": 0.62
+      },
+      "prefilter_rejected_trunk_centroid": false
+    },
+    "h3_boundary_search_cutoff": {
+      "without_search_cutoff": "silently_snapped_to_border_18.43km",
+      "with_search_cutoff_500m": "clean_error:Valhalla HTTP 400 on route: {\"error_code\":171,\"error\":\"No suitable edges near location\",\"status_code\":400,\"status\":\"Bad "
+    }
+  },
+  "routes": [
+    {
+      "id": "01_berlin_city_donut_loop",
+      "region": "berlin",
+      "title": "Berlin City \u2014 Smart Frontier Donut Loop (Mitte \u2192 Prenzlauer Berg / Friedrichshain)",
+      "quest_type": "frontier_loop",
+      "profile": "city",
+      "route_ms": 36.51,
+      "distance_km": 9.32,
+      "duration_min": 38.7,
+      "total_hexes_res10": 79,
+      "new_unexplored_hexes_res10": 53,
+      "unexplored_hex_ratio_pct": 67.1,
+      "gpx": {
+        "file": "01_berlin_city_donut_loop.gpx",
+        "points": 629,
+        "haversine_km": 9.34,
+        "bytes": 30687,
+        "valid_xml": true
+      },
+      "audit_strict": {
+        "edge_count": 353,
+        "audited_km": 9.317,
+        "hard_hazard_km": 0.0,
+        "hard_hazard_pct": 0.0,
+        "undesirable_km": 0.0,
+        "total_problematic_pct": 0.0,
+        "passes_20pct_kill_criterion": true,
+        "cycle_friendly_infra_pct": 58.87,
+        "uturn_maneuver_count": 0,
+        "hazard_breakdown_km": {
+          "motorway_or_trunk_unprotected_km": 0.0,
+          "steps_km": 0.0,
+          "ferry_km": 0.0,
+          "hiking_sac_km": 0.0,
+          "impassable_km": 0.0,
+          "high_speed_primary_no_lane_km": 0.0,
+          "alley_driveway_parking_km": 0.0,
+          "unpaved_on_road_bike_km": 0.0
+        },
+        "road_class_km": {
+          "primary": 1.131,
+          "residential": 3.114,
+          "secondary": 0.77,
+          "service_other": 3.695,
+          "tertiary": 0.607
+        },
+        "surface_km": {
+          "paved": 2.056,
+          "paved_smooth": 7.261
+        },
+        "use_km": {
+          "cycleway": 2.935,
+          "footway": 0.539,
+          "road": 5.622,
+          "service_road": 0.221
+        },
+        "flagged_segments_sample": [],
+        "flagged_segments_total": 0
+      },
+      "audit_naive_control": {
+        "distance_km": 9.32,
+        "hard_hazard_pct": 0.0,
+        "total_problematic_pct": 0.0,
+        "cycle_friendly_infra_pct": 58.87,
+        "uturn_maneuver_count": 0,
+        "hazard_breakdown_km": {
+          "motorway_or_trunk_unprotected_km": 0.0,
+          "steps_km": 0.0,
+          "ferry_km": 0.0,
+          "hiking_sac_km": 0.0,
+          "impassable_km": 0.0,
+          "high_speed_primary_no_lane_km": 0.0,
+          "alley_driveway_parking_km": 0.0,
+          "unpaved_on_road_bike_km": 0.0
+        }
+      }
+    },
+    {
+      "id": "02_berlin_road_explorer_loop",
+      "region": "berlin",
+      "title": "Berlin Road \u2014 Paved Explorer Loop (Charlottenburg \u2192 Spandau / Havel, avoiding A100)",
+      "quest_type": "frontier_loop",
+      "profile": "road",
+      "route_ms": 19.57,
+      "distance_km": 11.4,
+      "duration_min": 34.8,
+      "total_hexes_res10": 92,
+      "new_unexplored_hexes_res10": 67,
+      "unexplored_hex_ratio_pct": 72.8,
+      "gpx": {
+        "file": "02_berlin_road_explorer_loop.gpx",
+        "points": 548,
+        "haversine_km": 11.43,
+        "bytes": 26801,
+        "valid_xml": true
+      },
+      "audit_strict": {
+        "edge_count": 292,
+        "audited_km": 11.398,
+        "hard_hazard_km": 0.0,
+        "hard_hazard_pct": 0.0,
+        "undesirable_km": 0.0,
+        "total_problematic_pct": 0.0,
+        "passes_20pct_kill_criterion": true,
+        "cycle_friendly_infra_pct": 56.16,
+        "uturn_maneuver_count": 1,
+        "hazard_breakdown_km": {
+          "motorway_or_trunk_unprotected_km": 0.0,
+          "steps_km": 0.0,
+          "ferry_km": 0.0,
+          "hiking_sac_km": 0.0,
+          "impassable_km": 0.0,
+          "high_speed_primary_no_lane_km": 0.0,
+          "alley_driveway_parking_km": 0.0,
+          "unpaved_on_road_bike_km": 0.0
+        },
+        "road_class_km": {
+          "primary": 0.182,
+          "residential": 2.127,
+          "secondary": 1.854,
+          "service_other": 7.235
+        },
+        "surface_km": {
+          "compacted": 0.086,
+          "paved": 5.34,
+          "paved_smooth": 5.972
+        },
+        "use_km": {
+          "cycleway": 3.726,
+          "footway": 0.011,
+          "path": 1.109,
+          "pedestrian_crossing": 0.019,
+          "road": 4.163,
+          "service_road": 0.96,
+          "track": 1.41
+        },
+        "flagged_segments_sample": [],
+        "flagged_segments_total": 0
+      },
+      "audit_naive_control": {
+        "distance_km": 9.36,
+        "hard_hazard_pct": 0.27,
+        "total_problematic_pct": 0.27,
+        "cycle_friendly_infra_pct": 55.5,
+        "uturn_maneuver_count": 1,
+        "hazard_breakdown_km": {
+          "motorway_or_trunk_unprotected_km": 0.0,
+          "steps_km": 0.025,
+          "ferry_km": 0.0,
+          "hiking_sac_km": 0.0,
+          "impassable_km": 0.0,
+          "high_speed_primary_no_lane_km": 0.0,
+          "alley_driveway_parking_km": 0.0,
+          "unpaved_on_road_bike_km": 0.0
+        }
+      }
+    },
+    {
+      "id": "03_berlin_gravel_forest_loop",
+      "region": "berlin",
+      "title": "Berlin Gravel \u2014 Grunewald Forest & Lake Frontier Loop",
+      "quest_type": "frontier_loop",
+      "profile": "gravel",
+      "route_ms": 7.95,
+      "distance_km": 14.4,
+      "duration_min": 50.4,
+      "total_hexes_res10": 110,
+      "new_unexplored_hexes_res10": 75,
+      "unexplored_hex_ratio_pct": 68.2,
+      "gpx": {
+        "file": "03_berlin_gravel_forest_loop.gpx",
+        "points": 405,
+        "haversine_km": 14.41,
+        "bytes": 19883,
+        "valid_xml": true
+      },
+      "audit_strict": {
+        "edge_count": 181,
+        "audited_km": 14.399,
+        "hard_hazard_km": 0.0,
+        "hard_hazard_pct": 0.0,
+        "undesirable_km": 0.0,
+        "total_problematic_pct": 0.0,
+        "passes_20pct_kill_criterion": true,
+        "cycle_friendly_infra_pct": 45.35,
+        "uturn_maneuver_count": 1,
+        "hazard_breakdown_km": {
+          "motorway_or_trunk_unprotected_km": 0.0,
+          "steps_km": 0.0,
+          "ferry_km": 0.0,
+          "hiking_sac_km": 0.0,
+          "impassable_km": 0.0,
+          "high_speed_primary_no_lane_km": 0.0,
+          "alley_driveway_parking_km": 0.0,
+          "unpaved_on_road_bike_km": 0.0
+        },
+        "road_class_km": {
+          "residential": 2.941,
+          "secondary": 0.659,
+          "service_other": 9.687,
+          "tertiary": 0.124,
+          "unclassified": 0.988
+        },
+        "surface_km": {
+          "compacted": 1.771,
+          "dirt": 0.667,
+          "paved": 7.524,
+          "paved_rough": 0.482,
+          "paved_smooth": 3.955
+        },
+        "use_km": {
+          "cycleway": 3.886,
+          "path": 0.299,
+          "road": 4.712,
+          "service_road": 3.404,
+          "track": 2.098
+        },
+        "flagged_segments_sample": [],
+        "flagged_segments_total": 0
+      },
+      "audit_naive_control": {
+        "distance_km": 14.4,
+        "hard_hazard_pct": 0.0,
+        "total_problematic_pct": 0.0,
+        "cycle_friendly_infra_pct": 45.35,
+        "uturn_maneuver_count": 1,
+        "hazard_breakdown_km": {
+          "motorway_or_trunk_unprotected_km": 0.0,
+          "steps_km": 0.0,
+          "ferry_km": 0.0,
+          "hiking_sac_km": 0.0,
+          "impassable_km": 0.0,
+          "high_speed_primary_no_lane_km": 0.0,
+          "alley_driveway_parking_km": 0.0,
+          "unpaved_on_road_bike_km": 0.0
+        }
+      }
+    },
+    {
+      "id": "04_berlin_city_a_to_b",
+      "region": "berlin",
+      "title": "Berlin City \u2014 A\u2192B Exploration Quest (Brandenburg Gate \u2192 Tempelhofer Feld)",
+      "quest_type": "a_to_b",
+      "profile": "city",
+      "route_ms": 57.5,
+      "distance_km": 6.68,
+      "duration_min": 29.0,
+      "total_hexes_res10": 68,
+      "new_unexplored_hexes_res10": 68,
+      "unexplored_hex_ratio_pct": 100.0,
+      "gpx": {
+        "file": "04_berlin_city_a_to_b.gpx",
+        "points": 386,
+        "haversine_km": 6.69,
+        "bytes": 19009,
+        "valid_xml": true
+      },
+      "audit_strict": {
+        "edge_count": 197,
+        "audited_km": 6.676,
+        "hard_hazard_km": 0.0,
+        "hard_hazard_pct": 0.0,
+        "undesirable_km": 0.0,
+        "total_problematic_pct": 0.0,
+        "passes_20pct_kill_criterion": true,
+        "cycle_friendly_infra_pct": 95.36,
+        "uturn_maneuver_count": 0,
+        "hazard_breakdown_km": {
+          "motorway_or_trunk_unprotected_km": 0.0,
+          "steps_km": 0.0,
+          "ferry_km": 0.0,
+          "hiking_sac_km": 0.0,
+          "impassable_km": 0.0,
+          "high_speed_primary_no_lane_km": 0.0,
+          "alley_driveway_parking_km": 0.0,
+          "unpaved_on_road_bike_km": 0.0
+        },
+        "road_class_km": {
+          "primary": 1.779,
+          "residential": 0.181,
+          "service_other": 4.716
+        },
+        "surface_km": {
+          "compacted": 0.419,
+          "gravel": 0.014,
+          "paved": 2.219,
+          "paved_smooth": 4.024
+        },
+        "use_km": {
+          "cycleway": 2.91,
+          "footway": 1.402,
+          "path": 0.388,
+          "road": 1.96,
+          "service_road": 0.016
+        },
+        "flagged_segments_sample": [],
+        "flagged_segments_total": 0
+      },
+      "audit_naive_control": {
+        "distance_km": 6.68,
+        "hard_hazard_pct": 0.0,
+        "total_problematic_pct": 0.0,
+        "cycle_friendly_infra_pct": 95.36,
+        "uturn_maneuver_count": 0,
+        "hazard_breakdown_km": {
+          "motorway_or_trunk_unprotected_km": 0.0,
+          "steps_km": 0.0,
+          "ferry_km": 0.0,
+          "hiking_sac_km": 0.0,
+          "impassable_km": 0.0,
+          "high_speed_primary_no_lane_km": 0.0,
+          "alley_driveway_parking_km": 0.0,
+          "unpaved_on_road_bike_km": 0.0
+        }
+      }
+    },
+    {
+      "id": "05_berlin_city_offroute_recalc",
+      "region": "berlin",
+      "title": "Berlin City \u2014 Off-Route Recalculation Back to Quest Frontier",
+      "quest_type": "offroute",
+      "profile": "city",
+      "route_ms": 24.19,
+      "distance_km": 7.3,
+      "duration_min": 29.2,
+      "total_hexes_res10": 69,
+      "new_unexplored_hexes_res10": 54,
+      "unexplored_hex_ratio_pct": 78.3,
+      "gpx": {
+        "file": "05_berlin_city_offroute_recalc.gpx",
+        "points": 445,
+        "haversine_km": 7.32,
+        "bytes": 21807,
+        "valid_xml": true
+      },
+      "audit_strict": {
+        "edge_count": 215,
+        "audited_km": 7.294,
+        "hard_hazard_km": 0.0,
+        "hard_hazard_pct": 0.0,
+        "undesirable_km": 0.0,
+        "total_problematic_pct": 0.0,
+        "passes_20pct_kill_criterion": true,
+        "cycle_friendly_infra_pct": 75.19,
+        "uturn_maneuver_count": 0,
+        "hazard_breakdown_km": {
+          "motorway_or_trunk_unprotected_km": 0.0,
+          "steps_km": 0.0,
+          "ferry_km": 0.0,
+          "hiking_sac_km": 0.0,
+          "impassable_km": 0.0,
+          "high_speed_primary_no_lane_km": 0.0,
+          "alley_driveway_parking_km": 0.0,
+          "unpaved_on_road_bike_km": 0.0
+        },
+        "road_class_km": {
+          "primary": 3.284,
+          "residential": 1.56,
+          "secondary": 0.352,
+          "service_other": 2.098
+        },
+        "surface_km": {
+          "paved": 2.131,
+          "paved_smooth": 5.163
+        },
+        "use_km": {
+          "cycleway": 2.026,
+          "road": 5.196,
+          "service_road": 0.072
+        },
+        "flagged_segments_sample": [],
+        "flagged_segments_total": 0
+      },
+      "audit_naive_control": {
+        "distance_km": 7.3,
+        "hard_hazard_pct": 0.0,
+        "total_problematic_pct": 0.0,
+        "cycle_friendly_infra_pct": 75.19,
+        "uturn_maneuver_count": 0,
+        "hazard_breakdown_km": {
+          "motorway_or_trunk_unprotected_km": 0.0,
+          "steps_km": 0.0,
+          "ferry_km": 0.0,
+          "hiking_sac_km": 0.0,
+          "impassable_km": 0.0,
+          "high_speed_primary_no_lane_km": 0.0,
+          "alley_driveway_parking_km": 0.0,
+          "unpaved_on_road_bike_km": 0.0
+        }
+      }
+    },
+    {
+      "id": "06_tbilisi_city_donut_loop",
+      "region": "georgia",
+      "title": "Tbilisi City \u2014 Urban Frontier Donut Loop (Vake / Saburtalo / Mtkvari)",
+      "quest_type": "frontier_loop",
+      "profile": "city",
+      "route_ms": 38.26,
+      "distance_km": 11.12,
+      "duration_min": 44.2,
+      "total_hexes_res10": 76,
+      "new_unexplored_hexes_res10": 53,
+      "unexplored_hex_ratio_pct": 69.7,
+      "gpx": {
+        "file": "06_tbilisi_city_donut_loop.gpx",
+        "points": 548,
+        "haversine_km": 11.13,
+        "bytes": 26770,
+        "valid_xml": true
+      },
+      "audit_strict": {
+        "edge_count": 223,
+        "audited_km": 11.119,
+        "hard_hazard_km": 0.0,
+        "hard_hazard_pct": 0.0,
+        "undesirable_km": 0.0,
+        "total_problematic_pct": 0.0,
+        "passes_20pct_kill_criterion": true,
+        "cycle_friendly_infra_pct": 31.14,
+        "uturn_maneuver_count": 2,
+        "hazard_breakdown_km": {
+          "motorway_or_trunk_unprotected_km": 0.0,
+          "steps_km": 0.0,
+          "ferry_km": 0.0,
+          "hiking_sac_km": 0.0,
+          "impassable_km": 0.0,
+          "high_speed_primary_no_lane_km": 0.0,
+          "alley_driveway_parking_km": 0.0,
+          "unpaved_on_road_bike_km": 0.0
+        },
+        "road_class_km": {
+          "primary": 2.304,
+          "residential": 2.371,
+          "secondary": 2.15,
+          "service_other": 3.189,
+          "tertiary": 1.105
+        },
+        "surface_km": {
+          "paved": 0.344,
+          "paved_smooth": 10.775
+        },
+        "use_km": {
+          "cycleway": 2.837,
+          "road": 7.832,
+          "service_road": 0.352,
+          "turn_channel": 0.098
+        },
+        "flagged_segments_sample": [],
+        "flagged_segments_total": 0
+      },
+      "audit_naive_control": {
+        "distance_km": 11.12,
+        "hard_hazard_pct": 0.0,
+        "total_problematic_pct": 0.0,
+        "cycle_friendly_infra_pct": 31.14,
+        "uturn_maneuver_count": 2,
+        "hazard_breakdown_km": {
+          "motorway_or_trunk_unprotected_km": 0.0,
+          "steps_km": 0.0,
+          "ferry_km": 0.0,
+          "hiking_sac_km": 0.0,
+          "impassable_km": 0.0,
+          "high_speed_primary_no_lane_km": 0.0,
+          "alley_driveway_parking_km": 0.0,
+          "unpaved_on_road_bike_km": 0.0
+        }
+      }
+    },
+    {
+      "id": "07_tbilisi_road_valley_loop",
+      "region": "georgia",
+      "title": "Tbilisi Road \u2014 Paved Valley Explorer Loop (Saburtalo \u2192 Didube / Digomi)",
+      "quest_type": "frontier_loop",
+      "profile": "road",
+      "route_ms": 20.78,
+      "distance_km": 19.14,
+      "duration_min": 51.5,
+      "total_hexes_res10": 141,
+      "new_unexplored_hexes_res10": 116,
+      "unexplored_hex_ratio_pct": 82.3,
+      "gpx": {
+        "file": "07_tbilisi_road_valley_loop.gpx",
+        "points": 907,
+        "haversine_km": 19.16,
+        "bytes": 44011,
+        "valid_xml": true
+      },
+      "audit_strict": {
+        "edge_count": 398,
+        "audited_km": 19.136,
+        "hard_hazard_km": 0.176,
+        "hard_hazard_pct": 0.92,
+        "undesirable_km": 0.0,
+        "total_problematic_pct": 0.92,
+        "passes_20pct_kill_criterion": true,
+        "cycle_friendly_infra_pct": 12.88,
+        "uturn_maneuver_count": 0,
+        "hazard_breakdown_km": {
+          "motorway_or_trunk_unprotected_km": 0.176,
+          "steps_km": 0.0,
+          "ferry_km": 0.0,
+          "hiking_sac_km": 0.0,
+          "impassable_km": 0.0,
+          "high_speed_primary_no_lane_km": 0.0,
+          "alley_driveway_parking_km": 0.0,
+          "unpaved_on_road_bike_km": 0.0
+        },
+        "road_class_km": {
+          "primary": 1.561,
+          "residential": 2.981,
+          "secondary": 11.843,
+          "service_other": 2.398,
+          "tertiary": 0.177,
+          "trunk": 0.176
+        },
+        "surface_km": {
+          "compacted": 0.171,
+          "paved_smooth": 18.965
+        },
+        "use_km": {
+          "path": 0.171,
+          "road": 16.685,
+          "service_road": 2.227,
+          "turn_channel": 0.053
+        },
+        "flagged_segments_sample": [
+          {
+            "way_id": 1481659977,
+            "names": [
+              "E 117",
+              "\u10db\u10d0\u10e0\u10e8\u10d0\u10da \u10d2\u10d4\u10da\u10dd\u10d5\u10d0\u10dc\u10d8\u10e1 \u10d2\u10d0\u10db\u10d6\u10d8\u10e0\u10d8"
+            ],
+            "length_m": 45.0,
+            "road_class": "trunk",
+            "use": "road",
+            "surface": "paved_smooth",
+            "cycle_lane": "none",
+            "speed_kph": 25.0,
+            "severity": "hard_hazard",
+            "reasons": [
+              "unprotected_trunk"
+            ]
+          },
+          {
+            "way_id": 690310542,
+            "names": [
+              "E 117",
+              "\u10db\u10d0\u10e0\u10e8\u10d0\u10da \u10d2\u10d4\u10da\u10dd\u10d5\u10d0\u10dc\u10d8\u10e1 \u10d2\u10d0\u10db\u10d6\u10d8\u10e0\u10d8"
+            ],
+            "length_m": 45.0,
+            "road_class": "trunk",
+            "use": "road",
+            "surface": "paved_smooth",
+            "cycle_lane": "none",
+            "speed_kph": 25.0,
+            "severity": "hard_hazard",
+            "reasons": [
+              "unprotected_trunk"
+            ]
+          },
+          {
+            "way_id": 690310543,
+            "names": [
+              "E 117",
+              "\u10db\u10d0\u10e0\u10e8\u10d0\u10da \u10d2\u10d4\u10da\u10dd\u10d5\u10d0\u10dc\u10d8\u10e1 \u10d2\u10d0\u10db\u10d6\u10d8\u10e0\u10d8"
+            ],
+            "length_m": 6.0,
+            "road_class": "trunk",
+            "use": "road",
+            "surface": "paved_smooth",
+            "cycle_lane": "none",
+            "speed_kph": 25.0,
+            "severity": "hard_hazard",
+            "reasons": [
+              "unprotected_trunk"
+            ]
+          },
+          {
+            "way_id": 690310543,
+            "names": [
+              "E 117",
+              "\u10db\u10d0\u10e0\u10e8\u10d0\u10da \u10d2\u10d4\u10da\u10dd\u10d5\u10d0\u10dc\u10d8\u10e1 \u10d2\u10d0\u10db\u10d6\u10d8\u10e0\u10d8"
+            ],
+            "length_m": 80.0,
+            "road_class": "trunk",
+            "use": "road",
+            "surface": "paved_smooth",
+            "cycle_lane": "none",
+            "speed_kph": 25.0,
+            "severity": "hard_hazard",
+            "reasons": [
+              "unprotected_trunk"
+            ]
+          }
+        ],
+        "flagged_segments_total": 4
+      },
+      "audit_naive_control": {
+        "distance_km": 16.23,
+        "hard_hazard_pct": 1.09,
+        "total_problematic_pct": 4.57,
+        "cycle_friendly_infra_pct": 21.94,
+        "uturn_maneuver_count": 0,
+        "hazard_breakdown_km": {
+          "motorway_or_trunk_unprotected_km": 0.176,
+          "steps_km": 0.0,
+          "ferry_km": 0.0,
+          "hiking_sac_km": 0.0,
+          "impassable_km": 0.0,
+          "high_speed_primary_no_lane_km": 0.0,
+          "alley_driveway_parking_km": 0.361,
+          "unpaved_on_road_bike_km": 0.204
+        }
+      }
+    },
+    {
+      "id": "08_tbilisi_gravel_hills_loop",
+      "region": "georgia",
+      "title": "Tbilisi Gravel \u2014 Lisi Lake & Foothills Exploration Loop",
+      "quest_type": "frontier_loop",
+      "profile": "gravel",
+      "route_ms": 12.32,
+      "distance_km": 11.75,
+      "duration_min": 42.2,
+      "total_hexes_res10": 83,
+      "new_unexplored_hexes_res10": 62,
+      "unexplored_hex_ratio_pct": 74.7,
+      "gpx": {
+        "file": "08_tbilisi_gravel_hills_loop.gpx",
+        "points": 564,
+        "haversine_km": 11.75,
+        "bytes": 27520,
+        "valid_xml": true
+      },
+      "audit_strict": {
+        "edge_count": 246,
+        "audited_km": 11.739,
+        "hard_hazard_km": 0.062,
+        "hard_hazard_pct": 0.53,
+        "undesirable_km": 0.0,
+        "total_problematic_pct": 0.53,
+        "passes_20pct_kill_criterion": true,
+        "cycle_friendly_infra_pct": 7.85,
+        "uturn_maneuver_count": 0,
+        "hazard_breakdown_km": {
+          "motorway_or_trunk_unprotected_km": 0.0,
+          "steps_km": 0.0,
+          "ferry_km": 0.0,
+          "hiking_sac_km": 0.062,
+          "impassable_km": 0.0,
+          "high_speed_primary_no_lane_km": 0.0,
+          "alley_driveway_parking_km": 0.0,
+          "unpaved_on_road_bike_km": 0.0
+        },
+        "road_class_km": {
+          "residential": 4.583,
+          "secondary": 3.233,
+          "service_other": 3.254,
+          "tertiary": 0.669
+        },
+        "surface_km": {
+          "compacted": 0.232,
+          "dirt": 0.875,
+          "path": 0.09,
+          "paved": 0.057,
+          "paved_smooth": 10.485
+        },
+        "use_km": {
+          "footway": 1.302,
+          "path": 0.894,
+          "road": 8.411,
+          "service_road": 1.03,
+          "track": 0.028,
+          "turn_channel": 0.074
+        },
+        "flagged_segments_sample": [
+          {
+            "way_id": 1322565113,
+            "names": [],
+            "length_m": 62.0,
+            "road_class": "service_other",
+            "use": "path",
+            "surface": "path",
+            "cycle_lane": "shared",
+            "speed_kph": 5.0,
+            "severity": "hard_hazard",
+            "reasons": [
+              "sac_scale_2"
+            ]
+          }
+        ],
+        "flagged_segments_total": 1
+      },
+      "audit_naive_control": {
+        "distance_km": 12.02,
+        "hard_hazard_pct": 0.52,
+        "total_problematic_pct": 0.52,
+        "cycle_friendly_infra_pct": 4.75,
+        "uturn_maneuver_count": 0,
+        "hazard_breakdown_km": {
+          "motorway_or_trunk_unprotected_km": 0.0,
+          "steps_km": 0.0,
+          "ferry_km": 0.0,
+          "hiking_sac_km": 0.062,
+          "impassable_km": 0.0,
+          "high_speed_primary_no_lane_km": 0.0,
+          "alley_driveway_parking_km": 0.0,
+          "unpaved_on_road_bike_km": 0.0
+        }
+      }
+    },
+    {
+      "id": "09_tbilisi_city_a_to_b_recalc",
+      "region": "georgia",
+      "title": "Tbilisi City \u2014 A\u2192B Quest & Off-Route Recalc (Freedom Sq \u2192 Lisi Park)",
+      "quest_type": "a_to_b",
+      "profile": "city",
+      "route_ms": 16.98,
+      "distance_km": 13.24,
+      "duration_min": 49.0,
+      "total_hexes_res10": 114,
+      "new_unexplored_hexes_res10": 88,
+      "unexplored_hex_ratio_pct": 77.2,
+      "gpx": {
+        "file": "09_tbilisi_city_a_to_b_recalc.gpx",
+        "points": 714,
+        "haversine_km": 13.25,
+        "bytes": 34752,
+        "valid_xml": true
+      },
+      "audit_strict": {
+        "edge_count": 246,
+        "audited_km": 13.241,
+        "hard_hazard_km": 0.0,
+        "hard_hazard_pct": 0.0,
+        "undesirable_km": 0.0,
+        "total_problematic_pct": 0.0,
+        "passes_20pct_kill_criterion": true,
+        "cycle_friendly_infra_pct": 6.89,
+        "uturn_maneuver_count": 0,
+        "hazard_breakdown_km": {
+          "motorway_or_trunk_unprotected_km": 0.0,
+          "steps_km": 0.0,
+          "ferry_km": 0.0,
+          "hiking_sac_km": 0.0,
+          "impassable_km": 0.0,
+          "high_speed_primary_no_lane_km": 0.0,
+          "alley_driveway_parking_km": 0.0,
+          "unpaved_on_road_bike_km": 0.0
+        },
+        "road_class_km": {
+          "primary": 4.392,
+          "residential": 0.409,
+          "secondary": 2.684,
+          "service_other": 3.723,
+          "tertiary": 2.033
+        },
+        "surface_km": {
+          "compacted": 0.102,
+          "paved": 0.036,
+          "paved_rough": 0.238,
+          "paved_smooth": 12.865
+        },
+        "use_km": {
+          "cycleway": 0.294,
+          "footway": 3.086,
+          "path": 0.102,
+          "road": 9.439,
+          "service_road": 0.241,
+          "turn_channel": 0.079
+        },
+        "flagged_segments_sample": [],
+        "flagged_segments_total": 0
+      },
+      "audit_naive_control": {
+        "distance_km": 11.24,
+        "hard_hazard_pct": 0.55,
+        "total_problematic_pct": 0.55,
+        "cycle_friendly_infra_pct": 7.61,
+        "uturn_maneuver_count": 0,
+        "hazard_breakdown_km": {
+          "motorway_or_trunk_unprotected_km": 0.0,
+          "steps_km": 0.0,
+          "ferry_km": 0.0,
+          "hiking_sac_km": 0.062,
+          "impassable_km": 0.0,
+          "high_speed_primary_no_lane_km": 0.0,
+          "alley_driveway_parking_km": 0.0,
+          "unpaved_on_road_bike_km": 0.0
+        }
+      }
+    }
+  ]
+}
