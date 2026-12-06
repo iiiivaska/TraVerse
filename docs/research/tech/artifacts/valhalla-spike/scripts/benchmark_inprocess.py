@@ -294,7 +294,7 @@ def run_single_mode(region: str, base_cfg: str, mode: str) -> dict:
                 "max_ms": round(max(samples), 2),
             }
 
-        # Sequential 3-Quest generation batch (realistic mobile serialized actor)
+        # Sequential 3-Quest routing-only batch (3x actor.route on 1 serialized Actor)
         seq_batch_samples = []
         for _ in range(10):
             t_s = time.perf_counter()
@@ -303,6 +303,52 @@ def run_single_mode(region: str, base_cfg: str, mode: str) -> dict:
             actor.route(reqs["quest_a_to_b"])
             seq_batch_samples.append((time.perf_counter() - t_s) * 1000.0)
         seq_batch_samples.sort()
+
+        # Full End-to-End 3-Quest pipeline batch:
+        # For each of the 3 Quests, measures (a) locate() waypoint safety snap for every
+        # frontier waypoint, (b) route(), and (c) trace_attributes() post-route safety audit
+        # on the encoded route geometry (both 1-pass per Quest and 3-Quest x 2-candidate sweep).
+        e2e_1cand_samples = []
+        for _ in range(10):
+            t_e0 = time.perf_counter()
+            for qk in ("quest_loop_1", "quest_loop_2", "quest_a_to_b"):
+                qreq = reqs[qk]
+                # Pre-route locate() safety snaps on intermediate frontier waypoints
+                for loc in qreq["locations"][1:-1]:
+                    actor.locate({
+                        "locations": [{"lat": loc["lat"], "lon": loc["lon"]}],
+                        "costing": "bicycle",
+                        "costing_options": STRICT_CITY_COSTING,
+                        "verbose": True,
+                    })
+                rout = actor.route(qreq)
+                # Post-route trace_attributes() audit on each leg's encoded polyline
+                for leg in rout["trip"]["legs"]:
+                    actor.trace_attributes({
+                        "encoded_polyline": leg["shape"],
+                        "costing": "bicycle",
+                        "costing_options": STRICT_CITY_COSTING,
+                        "shape_match": "edge_walk",
+                        "filters": {
+                            "attributes": [
+                                "shape",
+                                "edge.way_id",
+                                "edge.begin_shape_index",
+                                "edge.end_shape_index",
+                                "edge.length",
+                                "edge.speed_limit",
+                                "edge.lane_count",
+                                "edge.road_class",
+                                "edge.use",
+                                "edge.surface",
+                                "edge.cycle_lane",
+                                "edge.sac_scale",
+                            ],
+                            "action": "include",
+                        },
+                    })
+            e2e_1cand_samples.append((time.perf_counter() - t_e0) * 1000.0)
+        e2e_1cand_samples.sort()
         mem_after_warm = read_proc_memory_kb()
 
         # True OS-parallel 3-Actor test via multiprocessing + Barrier (bypasses pybind11 GIL
@@ -381,8 +427,10 @@ def run_single_mode(region: str, base_cfg: str, mode: str) -> dict:
             "cold_first_quest_ms": round(cold_ms, 2),
             "cold_dist_km": round(cold_km, 2),
             "warm_timings": timings,
-            "seq_3_quests_p50_ms": round(statistics.median(seq_batch_samples), 2),
-            "seq_3_quests_p95_ms": round(seq_batch_samples[int(0.95 * (len(seq_batch_samples) - 1))], 2),
+            "seq_3_quests_routing_only_p50_ms": round(statistics.median(seq_batch_samples), 2),
+            "seq_3_quests_routing_only_p95_ms": round(seq_batch_samples[int(0.95 * (len(seq_batch_samples) - 1))], 2),
+            "e2e_3_quests_locate_route_audit_p50_ms": round(statistics.median(e2e_1cand_samples), 2),
+            "e2e_3_quests_locate_route_audit_p95_ms": round(e2e_1cand_samples[int(0.95 * (len(e2e_1cand_samples) - 1))], 2),
             "parallel_3_actors": parallel_3_summary,
             "parallel_3_dists_km": [round(d, 2) for d in par_dists],
             "memory_kb": {

@@ -348,6 +348,23 @@ class QuestSafetyAuditorRegressionTests(unittest.TestCase):
         self.assertEqual(res["total_problematic_pct"], 0.0)
         self.assertTrue(res["passes_20pct_kill_criterion"])
 
+    def test_candidate_selector_prefers_passing_route_over_lower_score_failing_route(self):
+        failing = {
+            "passes_20pct_kill_criterion": False,
+            "hard_hazard_pct": 0.0,
+            "total_problematic_pct": 21.0,
+            "uturn_maneuver_count": 0,
+        }
+        passing = {
+            "passes_20pct_kill_criterion": True,
+            "hard_hazard_pct": 4.0,
+            "total_problematic_pct": 15.0,
+            "uturn_maneuver_count": 0,
+        }
+        # Even though raw weighted score(failing)=42 < score(passing)=50,
+        # rank_frontier_candidate MUST strictly prefer the passing route.
+        self.assertLess(gq.rank_frontier_candidate(passing), gq.rank_frontier_candidate(failing))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -738,20 +738,33 @@ def route_and_decode(
     return (resp, all_coords, all_maneuvers, elapsed_ms)
 
 
+def rank_frontier_candidate(audit: Dict[str, Any]) -> Tuple[int, float]:
+    """
+    Deterministic candidate ranking key: any route passing the <=20% kill criterion
+    strictly outranks every failing route before comparing weighted quality scores.
+    """
+    gate_tier = 0 if audit.get("passes_20pct_kill_criterion") else 1
+    score = (
+        float(audit.get("hard_hazard_pct", 0.0)) * 5.0
+        + float(audit.get("total_problematic_pct", 0.0)) * 2.0
+        + int(audit.get("uturn_maneuver_count", 0)) * 3.0
+    )
+    return (gate_tier, score)
+
+
 def select_best_frontier_loop(
     base_url: str,
     sc: Dict[str, Any],
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any], List[Tuple[float, float]], List[Dict[str, Any]], Dict[str, Any], float]:
     """
     Production-style Smart Frontier candidate loop selector:
-    Tests 4 candidate bearing/spread configurations (taking ~40–60 ms total on-device)
-    and selects the loop minimizing combined road-hazard + dead-end backtracking %
-    while unlocking dense unexplored H3 Res 10 Hexes.
+    Tests 4 candidate bearing/spread configurations and strictly prefers candidates
+    passing the <=20% kill criterion before minimizing combined hazards + backtracking + U-turns.
     """
     origin = sc["origin"]
     profile_name = sc["profile"]
     best = None
-    best_score = float("inf")
+    best_rank: Tuple[int, float] = (2, float("inf"))
 
     candidate_specs = [
         (sc["bearing"], sc["spread"], 2),
@@ -781,14 +794,9 @@ def select_best_frontier_loop(
             audit = audit_route_edges(base_url, coords, mans, profile_name)
         except Exception:
             continue
-        # Score: strongly minimize hard hazards, total problematic (incl. backtrack), and U-turns
-        score = (
-            audit["hard_hazard_pct"] * 5.0
-            + audit["total_problematic_pct"] * 2.0
-            + audit["uturn_maneuver_count"] * 3.0
-        )
-        if score < best_score:
-            best_score = score
+        cand_rank = rank_frontier_candidate(audit)
+        if cand_rank < best_rank:
+            best_rank = cand_rank
             best = (locs, resp, coords, mans, audit, elapsed_ms)
 
     assert best is not None, f"Failed to generate any valid frontier loop for {sc['id']}"
