@@ -1,8 +1,8 @@
 # ADR-003: Local Storage, 1Hz WAL GPS, Provenance, `Privacy Zone` & Clean-Room Imports
 
-- **Status**: Accepted
-- **Date**: `2026-12-06`
-- **Driving Issue**: [#28](https://github.com/iiiivaska/TraVerse/issues/28)
+- **Status**: Accepted *(Native owner module synced to `packages/ride-recording-core` per [`ADR-005`](./005-split-push-sdk-repos-and-design-system.md))*
+- **Date**: `2026-12-06` *(Synced `2026-12-07` via [#43](https://github.com/iiiivaska/TraVerse/issues/43))*
+- **Driving Issue**: [#28](https://github.com/iiiivaska/TraVerse/issues/28) (native SDK split synced via [#43](https://github.com/iiiivaska/TraVerse/issues/43))
 - **Founder Decisions**: `D-47 A` (Clean-room C++20 FIT/GPX/TCX parser + minimal manual `.zip` Atlas Backup/Restore in `v1.0`), `D-16`, `D-18`–`D-25`
 - **Specs & Inputs**: [`00-product-spec.md`](../product/00-product-spec.md) (§7.2), [`02-features-and-mvp-scope.md`](../product/02-features-and-mvp-scope.md) (§5–§6), [`04-constraints-and-risks.md`](../product/04-constraints-and-risks.md) (§2, `T-1`, `T-7`, §5), [`activity-imports-api-tos.md`](../research/tech/activity-imports-api-tos.md)
 - **Verified `context7` Libraries (`2026-12-06`)**: `/websites/sqldelight_github_io_sqldelight`, `/uber/h3` (see [`docs/agents/toolbox.md`](../agents/toolbox.md))
@@ -29,7 +29,7 @@ We split local persistence into strictly isolated storage roots managed by `pack
 | --- | --- | --- | --- |
 | `Application Support/TraVerseMain/` (`main.sqlite`) | `NATIVE_GPS` & `FILE_IMPORT_*` `Ride`s, `track_blob`s, `ride_hex_set`s, `Bike`s, `Privacy Zone`s, local preferences, `Entitlements` grace metadata | **Backup eligible** (standard iOS device backup) · **`NSFileProtectionCompleteUntilFirstUserAuthentication`** | Included in standard backup (`dataExtractionRules`) up to quota |
 | `Application Support/TraVerseHealthKit/` (`hk.sqlite`) | `APPLE_HEALTHKIT` `Ride`s, HK-derived `track_blob`s, HK-only `ride_hex_set`s & HK-only `Hex`es | **`URLResourceValues.isExcludedFromBackup = true` set on the DIRECTORY** · **`NSFileProtectionCompleteUntilFirstUserAuthentication`** | N/A (iOS only) |
-| `Application Support/TraVerseRegionPacks/` | Versioned `Region Pack` directories (`basemap.pmtiles`, `tiles.tar`, `hex_index.bin.zst`, `relief.pmtiles`) | **`isExcludedFromBackup = true` on DIRECTORY** *(NEVER `Caches/` — iOS evicts `Caches/` under disk pressure)* | **Explicitly excluded** via `dataExtractionRules` (`cloud-backup` & `device-transfer`) so packs never blow Android's 25 MB Auto Backup quota |
+| `Application Support/TraVerseRegionPacks/` | Versioned `Region Pack` directories (`basemap.pmtiles`, `active_tiles_<sha256[:12]>.tar`, `hex_index.bin.zst`, `relief.pmtiles`) | **`isExcludedFromBackup = true` on DIRECTORY** *(NEVER `Caches/` — iOS evicts `Caches/` under disk pressure)* | **Explicitly excluded** via `dataExtractionRules` (`cloud-backup` & `device-transfer`) so packs never blow Android's 25 MB Auto Backup quota |
 | `Application Support/TraVerseCaches/` | Deterministic rebuildable merged `unlocked_hexes` materialized cache | **`isExcludedFromBackup = true` on DIRECTORY** | **Explicitly excluded** via `dataExtractionRules` |
 
 **Critical Operational Rules**:
@@ -54,20 +54,20 @@ We split local persistence into strictly isolated storage roots managed by `pack
 
 ### 2.3 Confirmed 1Hz Durable WAL GPS Recording (`T-1`)
 
-We explicitly **reject** 5-second buffered SQLite commits (a process kill destroys up to 5 seconds of unconfirmed points). Instead, `packages/geo-routing-core` implements a **confirmed 1Hz binary append-only WAL** isolated from SQLite import/routing locks:
+We explicitly **reject** 5-second buffered SQLite commits (a process kill destroys up to 5 seconds of unconfirmed points). Instead, `packages/ride-recording-core` implements a **confirmed 1Hz binary append-only WAL** (with mandatory `N-1` format backward-read compatibility decoupled from SDK SemVer per [`ADR-005`](./005-split-push-sdk-repos-and-design-system.md) §2.3) isolated from SQLite import and `packages/offline-routing-core` routing locks:
 
 1. **Durability Contract**: Every accepted 1Hz GPS fix is appended as a versioned, CRC32-framed record to `active_ride_<uuidv7>.wal` and **`fsync()`'d immediately** (or `SQLite synchronous=FULL` dedicated recording connection) **before** the fix is acknowledged to the UI as recorded. Every confirmed point survives process crash, Jetsam, or power loss.
 2. **Idempotent Finalization & Clean Gap Recovery**:
    - Re-running crash recovery or finalization on the same `ride_id` produces **exactly one `Ride`** (idempotent on `ride_id`).
    - **Android 14/15 OEM Kill Resilience**: `FOREGROUND_SERVICE_TYPE_LOCATION` can only be started from foreground; if an OEM battery killer stops the process without callback, it cannot auto-restart in background. On next launch, WAL recovery preserves the downtime cleanly as a **separate `Track` segment** (never drawing a straight line across the gap) and notifies the `Rider` honestly.
    - **iOS Lifecycle**: Uses `CLBackgroundActivitySession` on iOS `17+` alongside background location updates, and documents honest lock/force-quit recovery UX on iOS `16.4–16.7`.
-   - **I/O & Memory Isolation**: GPS WAL appends never contend with bulk ZIP imports or `Valhalla` routing. When the app moves to background **without active turn-by-turn navigation**, the `Valhalla` actor and its `mmap` handle are **unloaded immediately** to minimize iOS Jetsam risk.
+   - **I/O & Memory Isolation**: GPS WAL appends never contend with bulk ZIP imports or `Valhalla` routing. When the app moves to background **without active turn-by-turn navigation**, the `Valhalla` actor (`packages/offline-routing-core`, `tv_route_actor_close()`) and its `mmap` handle are **unloaded immediately** with zero lock contention against active 1Hz WAL `fsync()` to minimize iOS Jetsam risk.
 
 ### 2.4 Segment Anti-Cheat, Multi-Source Deduplication & Clean-Room Parsers (`D-47 A`, `T-7`)
 
-1. **Single C++20 Segment Anti-Cheat State Machine (`packages/geo-routing-core`)**:
+1. **Single C++20 Segment Anti-Cheat State Machine (`packages/ride-recording-core`)**:
    - Applied identically to live recording and `Activity Import`.
-   - Uses **SRTM/DEM elevation lookup from `hex_index.bin.zst`** (never noisy GPS altitude or barometer alone) to compute true road grade so fast paved descents (`> 45 km/h` downhill) are not falsely quarantined as motorized.
+   - Consumes **SRTM/DEM elevation lookup via a generic C11 callback (`tv_rec_elevation_fn`)** supplied by the host from `hex_index.bin.zst` (keeping `packages/ride-recording-core` decoupled from `Region Pack` schemas while never relying on noisy GPS altitude or barometer alone) to compute true road grade so fast paved descents (`> 45 km/h` downhill) are not falsely quarantined as motorized.
    - Thresholds (`04-constraints-and-risks.md` §2.1): sustained `> 45–50 km/h` flat/uphill for `> 25 s` or `> 75 km/h` anywhere → segment marked `suspected_motorized` (does not reveal `Fog of War` / `Hex` until post-ride user override `USER_OVERRIDDEN_DESCENT`); e-bike `≤ 45 km/h` passes cleanly; gaps `< 300 m` at `≤ 45 km/h` interpolate via H3 `gridPathCells`; jumps `> 300–500 m` or `> 90 km/h` break segment without interpolation; stationary drift (`horizontalAccuracy > 40 m` or `< 15 m` radius cluster at ~0 speed) discarded.
 2. **Multi-Source Deduplication & HealthKit Rules**:
    - **Step 1 (Self-Write Filter)**: Immediately skip any `HKWorkout` whose `HKSourceRevision.source.bundleIdentifier` matches TraVerse (prevents self-duplication once `v1.1` write-back ships).
@@ -75,7 +75,7 @@ We explicitly **reject** 5-second buffered SQLite commits (a process kill destro
    - **Step 3 (Geometry Confirmation)**: Confirm overlapping H3 Res 10 `Hex` intersection (`≥ 60%` of shorter `Ride`) before merging so two independent rides on the same afternoon are never destroyed. Preserve source identity and upgrade priority (`NATIVE_GPS > FILE_IMPORT_FIT > APPLE_HEALTHKIT > FILE_IMPORT_GPX/TCX`) without double-counting `Bike` distance.
    - **Opaque HealthKit Reads & Explicit Deletion**: Because Apple hides HealthKit read denials as empty results and throws `HKErrorDatabaseInaccessible` while locked, background `HKObserverQuery` always finishes `completionHandler()` and defers reads until `protectedDataDidBecomeAvailableNotification`. Settings provides an explicit **"Delete local HealthKit data"** action that purges `hk.sqlite` and rebuilds `unlocked_hexes`.
 3. **Clean-Room C++20 FIT / GPX / TCX & Streaming Bulk ZIP Parser (`D-47 A`)**:
-   - **Clean-Room Licensing**: Written from scratch in `C++20` inside `packages/geo-routing-core` from the public FIT binary protocol specification (header, definition messages, data messages, compressed timestamp headers, developer data fields, multi-session records, semicircle lat/lon `deg = raw * 180.0 / 2^31`) — **ZERO Garmin FIT SDK code and ZERO `fitparse-rs` / Garmin `Profile.xlsx` generated tables**. Extracts strictly cycling coordinates, timestamps, sport type, and `File Id` manufacturer/product strings (dropping heart-rate/power/cadence per Non-Goals).
+   - **Clean-Room Licensing**: Written from scratch in `C++20` inside `packages/ride-recording-core` from the public FIT binary protocol specification (header, definition messages, data messages, compressed timestamp headers, developer data fields, multi-session records, semicircle lat/lon `deg = raw * 180.0 / 2^31`) — **ZERO Garmin FIT SDK code and ZERO `fitparse-rs` / Garmin `Profile.xlsx` generated tables**. Extracts strictly cycling coordinates, timestamps, sport type, and `File Id` manufacturer/product strings (dropping heart-rate/power/cadence per Non-Goals).
    - **Guided Bulk ZIP (Strava / Garmin / Wahoo)**: Streams strictly `activities/*.fit[.gz]|.gpx[.gz]|.tcx[.gz]` and `activities.csv` (`Bike` name & ride title), discarding all platform social artifacts in memory (Strava ToS §19 compliant — manual user archive download only). Persists **idempotent per-activity resume checkpoints** keyed by `(archive_hash, entry_path)` so interrupted 1,000-ride imports resume cleanly without duplicates.
    - **Hardened Untrusted-Input Guards (Mandatory CI Blockers)**:
      - **`libFuzzer + ASan/UBSan`** fuzz targets in CI for FIT, GPX, TCX, GZIP, and ZIP parsers.
@@ -90,7 +90,7 @@ We explicitly **reject** 5-second buffered SQLite commits (a process kill destro
    - **Persisted Deterministic `jitter`**: Center offset generated once at zone creation and persisted in `main.sqlite` so repeated exports cannot average out the jitter.
    - **Geometric Circle-Intersection Clipping + Separate `<trkseg>`**: Do **not** merely drop points inside the circle (which leaves straight lines cutting across the home!). Compute exact segment-circle intersection points on **every entry and exit** — including mid-`Ride` passes through the zone — and emit a **new `<trkseg>`** on every exit.
    - **Per-Export Random Extra Trim (`50–150 m`)**: Apply an additional random `50–150 m` trim along the `Track` outside the circle boundary per export so an attacker cannot fit a circle to clipped endpoints and reconstruct the zone center.
-   - **Unified Mask Across All Outputs**: Identical `Privacy Zone` filter applies to `Hex` export, `Fog of War` corridor rendering on shared Atlas postcards, `.gpx` export of completed `Ride`s, and future Post-MVP `Friend`/`Group Ride` payloads (enabled by default; personal planned `Route` export to the `Rider`'s own bike computer leaves start unclipped).
+   - **Unified Mask Across All Outputs**: `Privacy Zone` policy (`500 m` minimum, persisted `jitter`, Pro → Free preservation) lives in `packages/domain-core`, calling `packages/ride-recording-core`'s neutral `tv_rec_clip_circles(...)` with an injected CSPRNG/test seed to produce **one unified masked snapshot** per share/export operation across `Hex` export, `Fog of War` corridor rendering on shared Atlas postcards (rendered via an isolated offscreen renderer, never reusing the personal live `R8` cache — [`ADR-005`](./005-split-push-sdk-repos-and-design-system.md) §2.2), `.gpx` export of completed `Ride`s, and future Post-MVP `Friend`/`Group Ride` payloads (enabled by default; personal planned `Route` export to the `Rider`'s own bike computer leaves start unclipped).
    - **Pro → Free Preservation**: Existing `Privacy Zone`s are **NEVER** disabled on subscription downgrade (`ADR-004`).
 2. **Single Telemetry `Redactor` (`Apple 5.1.3(i)` & Home-GPS Protection)**:
    - Every log sink, crash reporter breadcrumb/payload (e.g., Sentry), and analytics event passes through one canonical `Redactor` in `platform-adapters` that strips all latitude/longitude pairs, H3 cell IDs, file paths containing user names, and all HealthKit metadata (`0` PHI / `0` GPS in external telemetry).
@@ -107,10 +107,10 @@ flowchart TD
         FILES["FIT / GPX / TCX / Guided Bulk ZIP (FD Stream)"]
     end
 
-    subgraph GEO["packages/geo-routing-core (C++20 / C11 ABI)"]
-        WAL["1Hz fsync'd Binary WAL (Crash & OEM-Kill Safe)"]
+    subgraph REC["packages/ride-recording-core (C++20 / C11 tv_rec_*, ZERO Valhalla)"]
+        WAL["1Hz fsync'd Binary WAL (N-1 Reader, Crash & OEM-Kill Safe)"]
         PARSE["Clean-Room Parsers (libFuzzer + Bomb/Path Caps)"]
-        AC["Segment Anti-Cheat (SRTM/DEM Slope) + H3 v4 Codec"]
+        AC["Segment Anti-Cheat (DEM Callback) + H3 v4 Codec + Circle Clip"]
     end
 
     subgraph STOR["packages/storage (SQLDelight 2.x, CompleteUntilFirstUserAuthentication)"]

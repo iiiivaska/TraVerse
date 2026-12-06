@@ -1,6 +1,6 @@
 # TraVerse (working name; candidate: RideVerse)
 
-Global, offline-first cycling exploration app (iOS + Android) centered on Fog of War, hex discovery, gamification, friend fog comparison, group rides, bike garage, and activity imports. Locked `v1.0` stack (`docs/adr/001`–`004`): **Kotlin Multiplatform** (`domain-core`, `presentation-core`, `storage`) + **Native UI** (`SwiftUI` iOS 16.4+ / `Jetpack Compose` Android API 28+) + **Pure `C++20 / C11 ABI`** `geo-routing-core` (`Valhalla` + `H3` + WAL + clean-room FIT/GPX/TCX) + **Native GPU `map-fog-engine`** (`MapLibre Native` + `PMTiles`) + **`RevenueCat`**.
+Global, offline-first cycling exploration app (iOS + Android) centered on Fog of War, hex discovery, gamification, friend fog comparison, group rides, bike garage, and activity imports. Locked `v1.0` stack (`docs/adr/001`–`005`): **Kotlin Multiplatform** (`domain-core`, `presentation-core`, `storage`) + **Native UI** (`SwiftUI` iOS 16.4+ / `Jetpack Compose` Android API 28+) + **4 Autonomous Split-Push Layer-0 SDKs** (`packages/map-fog-engine` `MapLibre Native` Metal / `android-sdk-opengl:13.8.0` + `PMTiles` + `fog-prep`, `packages/ride-recording-core` C++20/C11 1Hz WAL + anti-cheat + clean-room FIT/GPX/TCX/ZIP + H3 v4 + circle clip, `packages/offline-routing-core` C++20/C11 `Valhalla` + `#35` multi-pack tar assembler, `packages/design-system` Figma-backed Token SSOT + neutral SwiftUI/Compose primitives; unified C++20 app binary `TraVerseNativeCore`) + **`RevenueCat`**.
 
 Treat this repository as a **clean slate** during product discovery: avoid importing assumptions from legacy iOS-only prototypes (`TraVerse-ios-v1`) unless a technical spike explicitly asks to cross-reference prior lessons.
 
@@ -20,7 +20,7 @@ Read the relevant pointer before acting in that area:
 - `docs/research/market/` — primary-source competitor, pricing, and review intel (cycling benchmark list in `README.md`).
 - `docs/research/tech/` — technical and MAU unit-cost feasibility spikes (maps, tiles, H3, routing, GPS, APIs/ToS, mobile stack, backend).
 - `docs/design/` — **Design-First in Figma** architecture, canonical Figma file pointer, multi-page system, `[READY FOR DEV]` vs `[EXPERIMENTAL]` status rules, cycling edge-state checklist (`README.md`), and mirrored Figma change log (`CHANGELOG.md`).
-- `docs/adr/` — Architecture Decision Records (`ADR-001`–`ADR-004` accepted + index in `docs/adr/README.md`).
+- `docs/adr/` — Architecture Decision Records (`ADR-001`–`ADR-004` accepted + `ADR-005` Split-Push 4 SDKs & Design System Token SSOT + index in `docs/adr/README.md`).
 - `docs/agents/toolbox.md` — active Stage 1 + Stage 2 skills, MCP inventory, and verified `context7` library IDs for the locked stack.
 - `docs/agents/orchestration.md` — Orca multi-agent coordinator/worker split, dynamic latest-model selection, and effort routing rules.
 - `docs/agents/delivery-workflow.md` — canonical ticket schema, mandatory Verification Flow, visual screenshot inspection, adversarial bug-hunting, and PR gate.
