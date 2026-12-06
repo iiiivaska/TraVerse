@@ -42,8 +42,8 @@ jobs:
         run: |
           printf '%s\n%s\n' "$PR_TITLE" "$PR_BODY" | python3 scripts/check-secrets.py --text-stdin
 
-      - name: Verify PR template sections (on non-draft PRs)
-        if: ${{ !github.event.pull_request.draft }}
+      - name: Verify PR template sections (on non-draft, non-Dependabot PRs)
+        if: ${{ !github.event.pull_request.draft && github.event.pull_request.user.login != 'dependabot[bot]' }}
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
         run: |
