@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""
+Regression unit tests for the Valhalla spike Quest safety auditor & locate pre-filter.
+Covers all 3 P1 edge-cases:
+  1. Vehicular road `speed_limit` / `lane_count` vs bicycle costing `edge.speed`.
+  2. Real Valhalla 3.5.1 `locate` (`DirectedEdge::json()`) `edge.sac_scale` string enum & `deadend`.
+  3. Dead-end bidirectional backtracking distance counted inside `total_problematic_pct` & <=20% kill gate.
+"""
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import generate_and_audit_quests as gq
+
+
+class QuestSafetyAuditorRegressionTests(unittest.TestCase):
+    def test_locate_rejects_string_sac_scale_and_deadend_on_real_valhalla_schema(self):
+        # Exact Valhalla 3.5.1 DirectedEdge::json() layout: sac_scale is a string directly on `edge`
+        hiking_edge = {
+            "edge": {
+                "classification": {
+                    "classification": "service_other",
+                    "use": "path",
+                    "surface": "dirt",
+                },
+                "sac_scale": "demanding_mountain_hiking",
+                "deadend": False,
+                "not_thru": False,
+                "destination_only": False,
+                "cycle_lane": "none",
+                "lane_count": 1,
+            }
+        }
+        self.assertFalse(gq.is_safe_locate_edge(hiking_edge, "gravel"))
+        self.assertFalse(gq.is_safe_locate_edge(hiking_edge, "city"))
+
+        deadend_edge = {
+            "edge": {
+                "classification": {
+                    "classification": "residential",
+                    "use": "road",
+                    "surface": "paved_smooth",
+                },
+                "sac_scale": "none",
+                "deadend": True,
+                "not_thru": False,
+                "destination_only": False,
+                "cycle_lane": "none",
+                "lane_count": 1,
+            }
+        }
+        self.assertFalse(gq.is_safe_locate_edge(deadend_edge, "city"))
+
+        safe_edge = {
+            "edge": {
+                "classification": {
+                    "classification": "residential",
+                    "use": "road",
+                    "surface": "paved_smooth",
+                },
+                "sac_scale": "none",
+                "deadend": False,
+                "not_thru": False,
+                "destination_only": False,
+                "cycle_lane": "dedicated",
+                "lane_count": 2,
+            }
+        }
+        self.assertTrue(gq.is_safe_locate_edge(safe_edge, "city"))
+        self.assertTrue(gq.is_safe_locate_edge(safe_edge, "road"))
+
+    def test_audit_uses_vehicular_speed_limit_not_bicycle_costing_speed(self):
+        # Bicycle costing reports edge.speed=18 km/h, while OSM speed_limit=70 km/h on primary road!
+        edges = [
+            {
+                "way_id": 126880204,
+                "names": ["High Speed Primary"],
+                "length": 3.0,
+                "road_class": "primary",
+                "use": "road",
+                "surface": "paved_smooth",
+                "cycle_lane": "none",
+                "speed": 18.0,
+                "speed_limit": 70.0,
+                "lane_count": 2,
+                "sac_scale": 0,
+            },
+            {
+                "way_id": 999,
+                "names": ["Quiet Residential"],
+                "length": 7.0,
+                "road_class": "residential",
+                "use": "road",
+                "surface": "paved_smooth",
+                "cycle_lane": "none",
+                "speed": 17.0,
+                "speed_limit": 30.0,
+                "lane_count": 1,
+                "sac_scale": 0,
+            },
+        ]
+        # Simple non-backtracking straight line (~10 km)
+        coords = [(52.5000 + i * 0.0009, 13.4000) for i in range(100)]
+        res = gq.evaluate_audit_edges(edges, coords, [], "city")
+        self.assertAlmostEqual(res["hazard_breakdown_km"]["high_speed_primary_no_lane_km"], 3.0, places=2)
+        self.assertGreaterEqual(res["total_problematic_pct"], 29.0)
+        self.assertFalse(res["passes_20pct_kill_criterion"])
+
+    def test_audit_counts_deadend_backtracking_against_20pct_kill_gate(self):
+        # Clean residential loop with a long dead-end out-and-back spur (>30% bidirectional overlap)
+        edges = [
+            {
+                "way_id": 1,
+                "names": ["Park Track"],
+                "length": 4.0,
+                "road_class": "service_other",
+                "use": "track",
+                "surface": "compacted",
+                "cycle_lane": "none",
+                "speed": 18.0,
+                "speed_limit": 0,
+                "lane_count": 1,
+                "sac_scale": 0,
+            }
+        ]
+        # Out-and-back straight spur (1.0 km north, 1.0 km south along identical path -> ~100% backtrack)
+        outbound = [(52.5000 + i * 0.0002, 13.4000) for i in range(46)]
+        inbound = list(reversed(outbound))[1:]
+        # Plus a small 1.2 km non-overlapping loop tail so total ~3.2 km, backtrack ~2.0 km (~62%)
+        tail = [
+            (52.5000, 13.4050),
+            (52.4960, 13.4050),
+            (52.4960, 13.4000),
+            (52.5000, 13.4000),
+        ]
+        coords = outbound + inbound + tail
+        res = gq.evaluate_audit_edges(edges, coords, [{"type": 12}], "gravel")
+        self.assertGreater(res["backtrack_pct"], 40.0)
+        self.assertGreater(res["total_problematic_pct"], 40.0)
+        self.assertFalse(res["passes_20pct_kill_criterion"])
+
+
+if __name__ == "__main__":
+    unittest.main()

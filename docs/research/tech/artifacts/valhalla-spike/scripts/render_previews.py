@@ -45,8 +45,8 @@ def build_svg_panel(route: dict, width: int = 1120, height: int = 760) -> str:
     mid_lat = 0.5 * (min_lat + max_lat)
     cos_lat = math.cos(math.radians(mid_lat))
 
-    # Project with aspect-ratio preservation into map box
-    pad_l, pad_r, pad_t, pad_b = 44, 44, 118, 86
+    # Project with aspect-ratio preservation into map box (keep right margin clear of telemetry card)
+    pad_l, pad_r, pad_t, pad_b = 44, 344, 118, 86
     map_w = width - pad_l - pad_r
     map_h = height - pad_t - pad_b
 
@@ -190,7 +190,7 @@ def build_svg_panel(route: dict, width: int = 1120, height: int = 760) -> str:
 
   <!-- Telemetry Cards (Top-Right over map) -->
   <g transform="translate({width - 324}, 114)">
-    <rect x="0" y="0" width="296" height="224" rx="14" fill="#0f172a" fill-opacity="0.92" stroke="#334155" stroke-width="1.2"/>
+    <rect x="0" y="0" width="296" height="252" rx="14" fill="#0f172a" fill-opacity="0.92" stroke="#334155" stroke-width="1.2"/>
     <text x="18" y="26" fill="#94a3b8" font-size="11" font-weight="700" letter-spacing="0.8">QUEST &amp; SAFETY TELEMETRY</text>
 
     <text x="18" y="54" fill="#cbd5e1" font-size="13">Distance / ETA</text>
@@ -202,14 +202,17 @@ def build_svg_panel(route: dict, width: int = 1120, height: int = 760) -> str:
     <text x="18" y="110" fill="#cbd5e1" font-size="13">Hard Hazard (hw/steps)</text>
     <text x="278" y="110" text-anchor="end" fill="#10b981" font-size="13.5" font-weight="700">{route["hard_hazard_pct"]:.2f}%</text>
 
-    <text x="18" y="138" fill="#cbd5e1" font-size="13">Problematic (Strict)</text>
-    <text x="278" y="138" text-anchor="end" fill="{pass_color}" font-size="13.5" font-weight="700">{route["total_problematic_pct"]:.2f}%</text>
+    <text x="18" y="138" fill="#cbd5e1" font-size="13">Backtrack / Dead-End</text>
+    <text x="278" y="138" text-anchor="end" fill="#fbbf24" font-size="13.5" font-weight="700">{route.get("backtrack_pct", 0.0):.2f}%</text>
 
-    <text x="18" y="166" fill="#cbd5e1" font-size="13">Problematic (Naive ctrl)</text>
-    <text x="278" y="166" text-anchor="end" fill="#94a3b8" font-size="13.5" font-weight="700">{route["naive_problematic_pct"]:.2f}%</text>
+    <text x="18" y="166" fill="#cbd5e1" font-size="13">Problematic (Strict)</text>
+    <text x="278" y="166" text-anchor="end" fill="{pass_color}" font-size="13.5" font-weight="700">{route["total_problematic_pct"]:.2f}%</text>
 
-    <text x="18" y="194" fill="#cbd5e1" font-size="13">Cycle-friendly infra</text>
-    <text x="278" y="194" text-anchor="end" fill="#38bdf8" font-size="13.5" font-weight="700">{route["cycle_infra_pct"]:.1f}%</text>
+    <text x="18" y="194" fill="#cbd5e1" font-size="13">Problematic (Naive ctrl)</text>
+    <text x="278" y="194" text-anchor="end" fill="#94a3b8" font-size="13.5" font-weight="700">{route["naive_problematic_pct"]:.2f}%</text>
+
+    <text x="18" y="222" fill="#cbd5e1" font-size="13">Cycle-friendly infra</text>
+    <text x="278" y="222" text-anchor="end" fill="#38bdf8" font-size="13.5" font-weight="700">{route["cycle_infra_pct"]:.1f}%</text>
   </g>
 
   <!-- Scale bar -->
