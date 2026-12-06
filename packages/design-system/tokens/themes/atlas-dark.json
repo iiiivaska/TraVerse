@@ -1,0 +1,155 @@
+{
+  "$schema": "https://tr.designtokens.org/format/",
+  "$extensions": {
+    "com.traverse.theme": {
+      "id": "atlas-dark",
+      "figmaCollection": "Theme/AtlasDark",
+      "opaqueSurfacesRequired": false
+    }
+  },
+  "surface": {
+    "base": {
+      "$value": "{color.primitives.slate.950}",
+      "$type": "color",
+      "$description": "Primary screen canvas background"
+    },
+    "dock": {
+      "$value": "{color.primitives.slate.850}",
+      "$type": "color",
+      "$description": "Matte bottom sheet and tactile dock surface"
+    },
+    "card": {
+      "$value": "{color.primitives.slate.800}",
+      "$type": "color",
+      "$description": "Nested panel and card surface inside dock"
+    },
+    "elevated": {
+      "$value": "{color.primitives.slate.700}",
+      "$type": "color",
+      "$description": "Raised interactive control and pill surface"
+    },
+    "inverse-pill": {
+      "$value": "{color.primitives.porcelain.50}",
+      "$type": "color",
+      "$description": "High-contrast inverted header capsule background"
+    }
+  },
+  "border": {
+    "subtle": {
+      "$value": "{color.primitives.slate.700}",
+      "$type": "color",
+      "$description": "Hairline divider and card outline"
+    },
+    "strong": {
+      "$value": "{color.primitives.porcelain.50}",
+      "$type": "color",
+      "$description": "High-contrast active outline and tactile bezel"
+    },
+    "focus": {
+      "$value": "{color.primitives.cobalt.400}",
+      "$type": "color",
+      "$description": "Keyboard and selected control focus ring"
+    }
+  },
+  "ink": {
+    "primary": {
+      "$value": "{color.primitives.porcelain.50}",
+      "$type": "color",
+      "$description": "Primary headings, telemetry numerals, and body copy"
+    },
+    "secondary": {
+      "$value": "{color.primitives.slate.300}",
+      "$type": "color",
+      "$description": "Subtitles and supporting descriptions (WCAG AAA >= 7:1)"
+    },
+    "muted": {
+      "$value": "{color.primitives.slate.400}",
+      "$type": "color",
+      "$description": "Leader-row labels and metadata captions (WCAG AA >= 4.5:1)"
+    },
+    "inverse": {
+      "$value": "{color.primitives.slate.950}",
+      "$type": "color",
+      "$description": "Text and icons on inverse capsule surfaces"
+    },
+    "on-accent": {
+      "$value": "{color.primitives.slate.950}",
+      "$type": "color",
+      "$description": "Foreground ink on cobalt, emerald, and vermilion accent fills"
+    }
+  },
+  "accent": {
+    "amber": {
+      "$value": "{color.primitives.amber.400}",
+      "$type": "color",
+      "$description": "Instrument amber primary HUD control and maneuver banner fill"
+    },
+    "amber-ink": {
+      "$value": "{color.primitives.slate.950}",
+      "$type": "color",
+      "$description": "High-contrast ink on instrument amber surfaces"
+    },
+    "amber-tint": {
+      "$value": "{color.primitives.amber.950}",
+      "$type": "color",
+      "$description": "Soft amber banner and stress-note surface tint"
+    },
+    "amber-border": {
+      "$value": "{color.primitives.amber.400}",
+      "$type": "color",
+      "$description": "Amber highlight border for alert or callout boxes"
+    },
+    "corridor": {
+      "$value": "{color.primitives.cobalt.400}",
+      "$type": "color",
+      "$description": "Explored corridor and hex discovery primary accent"
+    },
+    "cobalt-tint": {
+      "$value": "{color.primitives.cobalt.950}",
+      "$type": "color",
+      "$description": "Soft cobalt surface tint for informational callouts"
+    },
+    "record-green": {
+      "$value": "{color.primitives.emerald.400}",
+      "$type": "color",
+      "$description": "Active 1Hz WAL recording and offline-ready status indicator"
+    },
+    "record-green-tint": {
+      "$value": "{color.primitives.emerald.950}",
+      "$type": "color",
+      "$description": "Soft emerald status surface tint"
+    },
+    "timer-red": {
+      "$value": "{color.primitives.vermilion.400}",
+      "$type": "color",
+      "$description": "Timer, anomaly warning, and GPS-loss alert accent"
+    },
+    "timer-red-tint": {
+      "$value": "{color.primitives.vermilion.950}",
+      "$type": "color",
+      "$description": "Soft vermilion error surface tint"
+    }
+  },
+  "map": {
+    "fog": {
+      "$value": "{color.primitives.fog.dark}",
+      "$type": "color",
+      "$description": "Unified GPU fog overlay tint and alpha for map-fog-engine"
+    },
+    "route-highlight": {
+      "$value": "{color.primitives.amber.400}",
+      "$type": "color",
+      "$description": "Dashed active route highlight stroke on map canvas"
+    },
+    "privacy-zone": {
+      "$value": "{color.primitives.privacy.dark}",
+      "$type": "color",
+      "$description": "Privacy mask overlay tint and alpha for map canvas"
+    },
+    "corridor-stroke": {
+      "$value": "{color.primitives.cobalt.400}",
+      "$type": "color",
+      "$description": "Explored corridor outline stroke on map canvas"
+    }
+  }
+}

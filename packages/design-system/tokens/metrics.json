@@ -1,0 +1,103 @@
+{
+  "$schema": "https://tr.designtokens.org/format/",
+  "metrics": {
+    "spacing": {
+      "xs": {
+        "$value": 4,
+        "$type": "dimension",
+        "$description": "Base 4pt micro spacing"
+      },
+      "sm": {
+        "$value": 8,
+        "$type": "dimension",
+        "$description": "Compact element gap (8pt)"
+      },
+      "md": {
+        "$value": 12,
+        "$type": "dimension",
+        "$description": "Default internal padding (12pt)"
+      },
+      "lg": {
+        "$value": 16,
+        "$type": "dimension",
+        "$description": "Standard card and section spacing (16pt)"
+      },
+      "xl": {
+        "$value": 20,
+        "$type": "dimension",
+        "$description": "Horizontal viewport safe gutter (20pt)"
+      },
+      "2xl": {
+        "$value": 24,
+        "$type": "dimension",
+        "$description": "Major dock section gap (24pt)"
+      },
+      "3xl": {
+        "$value": 32,
+        "$type": "dimension",
+        "$description": "Hero layout breathing room (32pt)"
+      }
+    },
+    "radius": {
+      "sm": {
+        "$value": 8,
+        "$type": "dimension",
+        "$description": "Compact chip and badge corner radius (8pt)"
+      },
+      "md": {
+        "$value": 12,
+        "$type": "dimension",
+        "$description": "Nested row and input corner radius (12pt)"
+      },
+      "lg": {
+        "$value": 16,
+        "$type": "dimension",
+        "$description": "Card and floating bar corner radius (16pt)"
+      },
+      "xl": {
+        "$value": 24,
+        "$type": "dimension",
+        "$description": "Tactile dock and modal sheet corner radius (24pt)"
+      },
+      "pill": {
+        "$value": 999,
+        "$type": "dimension",
+        "$description": "Full capsule pill radius (999pt)"
+      }
+    },
+    "touch": {
+      "min": {
+        "$value": 44,
+        "$type": "dimension",
+        "$description": "Minimum accessible interactive tap target (44pt)"
+      },
+      "hud-secondary": {
+        "$value": 52,
+        "$type": "dimension",
+        "$description": "Gloved handlebar secondary HUD button diameter (52pt)"
+      },
+      "hud-primary": {
+        "$value": 64,
+        "$type": "dimension",
+        "$description": "Gloved handlebar primary HUD pause button diameter (64pt)"
+      }
+    },
+    "safe-area": {
+      "top": {
+        "$value": 59,
+        "$type": "dimension",
+        "$description": "Top Dynamic Island / status bar clearance (59pt)"
+      },
+      "bottom": {
+        "$value": 34,
+        "$type": "dimension",
+        "$description": "Bottom Home Indicator / gesture bar clearance (34pt)"
+      },
+      "side": {
+        "$value": 20,
+        "$type": "dimension",
+        "$description": "Side margin guarding Android edge back gesture (20pt)"
+      }
+    }
+  }
+}

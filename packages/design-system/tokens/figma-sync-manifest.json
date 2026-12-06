@@ -1,0 +1,3107 @@
+{
+  "schemaVersion": "1.0.0",
+  "figmaFileId": "qUk9Mi2T6aDBg2O11pd6We",
+  "figmaUrl": "https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse",
+  "changelogRev": "rev-004",
+  "pages": {
+    "tokens": "12:2"
+  },
+  "sections": {
+    "colors": "18:109",
+    "typography": "18:110",
+    "metrics": "18:111"
+  },
+  "expectedVariableCount": 147,
+  "collectionCounts": {
+    "Color/Primitives": 37,
+    "Theme/AtlasLight": 27,
+    "Theme/AtlasDark": 27,
+    "Theme/SunlightHUD": 27,
+    "Metrics": 18,
+    "Typography": 11
+  },
+  "variables": [
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "porcelain/0",
+      "tokenPath": "color.primitives.porcelain.0",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#FFFFFF",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-porcelain-0",
+        "iOS": "/* private */ porcelain0",
+        "ANDROID": "/* private */ porcelain0"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "porcelain/50",
+      "tokenPath": "color.primitives.porcelain.50",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#F7F8FA",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-porcelain-50",
+        "iOS": "/* private */ porcelain50",
+        "ANDROID": "/* private */ porcelain50"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "porcelain/100",
+      "tokenPath": "color.primitives.porcelain.100",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#F1F3F6",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-porcelain-100",
+        "iOS": "/* private */ porcelain100",
+        "ANDROID": "/* private */ porcelain100"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "porcelain/200",
+      "tokenPath": "color.primitives.porcelain.200",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#E6E9EF",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-porcelain-200",
+        "iOS": "/* private */ porcelain200",
+        "ANDROID": "/* private */ porcelain200"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "porcelain/300",
+      "tokenPath": "color.primitives.porcelain.300",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#D5DAE3",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-porcelain-300",
+        "iOS": "/* private */ porcelain300",
+        "ANDROID": "/* private */ porcelain300"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "porcelain/400",
+      "tokenPath": "color.primitives.porcelain.400",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#B9C1CE",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-porcelain-400",
+        "iOS": "/* private */ porcelain400",
+        "ANDROID": "/* private */ porcelain400"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "slate/300",
+      "tokenPath": "color.primitives.slate.300",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#A5AEBD",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-slate-300",
+        "iOS": "/* private */ slate300",
+        "ANDROID": "/* private */ slate300"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "slate/400",
+      "tokenPath": "color.primitives.slate.400",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#828C9D",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-slate-400",
+        "iOS": "/* private */ slate400",
+        "ANDROID": "/* private */ slate400"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "slate/500",
+      "tokenPath": "color.primitives.slate.500",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#5D6675",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-slate-500",
+        "iOS": "/* private */ slate500",
+        "ANDROID": "/* private */ slate500"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "slate/600",
+      "tokenPath": "color.primitives.slate.600",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#434B59",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-slate-600",
+        "iOS": "/* private */ slate600",
+        "ANDROID": "/* private */ slate600"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "slate/700",
+      "tokenPath": "color.primitives.slate.700",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#2A2F3A",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-slate-700",
+        "iOS": "/* private */ slate700",
+        "ANDROID": "/* private */ slate700"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "slate/800",
+      "tokenPath": "color.primitives.slate.800",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#1E222A",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-slate-800",
+        "iOS": "/* private */ slate800",
+        "ANDROID": "/* private */ slate800"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "slate/850",
+      "tokenPath": "color.primitives.slate.850",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#16191F",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-slate-850",
+        "iOS": "/* private */ slate850",
+        "ANDROID": "/* private */ slate850"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "slate/900",
+      "tokenPath": "color.primitives.slate.900",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#111317",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-slate-900",
+        "iOS": "/* private */ slate900",
+        "ANDROID": "/* private */ slate900"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "slate/950",
+      "tokenPath": "color.primitives.slate.950",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#0A0C0F",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-slate-950",
+        "iOS": "/* private */ slate950",
+        "ANDROID": "/* private */ slate950"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "amber/50",
+      "tokenPath": "color.primitives.amber.50",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#FFF4D6",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-amber-50",
+        "iOS": "/* private */ amber50",
+        "ANDROID": "/* private */ amber50"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "amber/400",
+      "tokenPath": "color.primitives.amber.400",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#FFB81C",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-amber-400",
+        "iOS": "/* private */ amber400",
+        "ANDROID": "/* private */ amber400"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "amber/500",
+      "tokenPath": "color.primitives.amber.500",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#F5A600",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-amber-500",
+        "iOS": "/* private */ amber500",
+        "ANDROID": "/* private */ amber500"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "amber/600",
+      "tokenPath": "color.primitives.amber.600",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#C88200",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-amber-600",
+        "iOS": "/* private */ amber600",
+        "ANDROID": "/* private */ amber600"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "amber/950",
+      "tokenPath": "color.primitives.amber.950",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#332507",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-amber-950",
+        "iOS": "/* private */ amber950",
+        "ANDROID": "/* private */ amber950"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "cobalt/50",
+      "tokenPath": "color.primitives.cobalt.50",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#E8F0FE",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-cobalt-50",
+        "iOS": "/* private */ cobalt50",
+        "ANDROID": "/* private */ cobalt50"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "cobalt/400",
+      "tokenPath": "color.primitives.cobalt.400",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#528BFF",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-cobalt-400",
+        "iOS": "/* private */ cobalt400",
+        "ANDROID": "/* private */ cobalt400"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "cobalt/600",
+      "tokenPath": "color.primitives.cobalt.600",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#1D4ED8",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-cobalt-600",
+        "iOS": "/* private */ cobalt600",
+        "ANDROID": "/* private */ cobalt600"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "cobalt/950",
+      "tokenPath": "color.primitives.cobalt.950",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#122347",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-cobalt-950",
+        "iOS": "/* private */ cobalt950",
+        "ANDROID": "/* private */ cobalt950"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "emerald/50",
+      "tokenPath": "color.primitives.emerald.50",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#E6F7ED",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-emerald-50",
+        "iOS": "/* private */ emerald50",
+        "ANDROID": "/* private */ emerald50"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "emerald/400",
+      "tokenPath": "color.primitives.emerald.400",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#22C55E",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-emerald-400",
+        "iOS": "/* private */ emerald400",
+        "ANDROID": "/* private */ emerald400"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "emerald/600",
+      "tokenPath": "color.primitives.emerald.600",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#15803D",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-emerald-600",
+        "iOS": "/* private */ emerald600",
+        "ANDROID": "/* private */ emerald600"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "emerald/950",
+      "tokenPath": "color.primitives.emerald.950",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#0F291A",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-emerald-950",
+        "iOS": "/* private */ emerald950",
+        "ANDROID": "/* private */ emerald950"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "vermilion/50",
+      "tokenPath": "color.primitives.vermilion.50",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#FEECEB",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-vermilion-50",
+        "iOS": "/* private */ vermilion50",
+        "ANDROID": "/* private */ vermilion50"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "vermilion/400",
+      "tokenPath": "color.primitives.vermilion.400",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#FF5A4E",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-vermilion-400",
+        "iOS": "/* private */ vermilion400",
+        "ANDROID": "/* private */ vermilion400"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "vermilion/600",
+      "tokenPath": "color.primitives.vermilion.600",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#D92D20",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-vermilion-600",
+        "iOS": "/* private */ vermilion600",
+        "ANDROID": "/* private */ vermilion600"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "vermilion/950",
+      "tokenPath": "color.primitives.vermilion.950",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#331412",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-vermilion-950",
+        "iOS": "/* private */ vermilion950",
+        "ANDROID": "/* private */ vermilion950"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "fog/light",
+      "tokenPath": "color.primitives.fog.light",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#D6DCE6C7",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-fog-light",
+        "iOS": "/* private */ fogLight",
+        "ANDROID": "/* private */ fogLight"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "fog/dark",
+      "tokenPath": "color.primitives.fog.dark",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#0B0E14CC",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-fog-dark",
+        "iOS": "/* private */ fogDark",
+        "ANDROID": "/* private */ fogDark"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "fog/sunlight",
+      "tokenPath": "color.primitives.fog.sunlight",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#C8D0DCB8",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-fog-sunlight",
+        "iOS": "/* private */ fogSunlight",
+        "ANDROID": "/* private */ fogSunlight"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "privacy/light",
+      "tokenPath": "color.primitives.privacy.light",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#7C3AED38",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-privacy-light",
+        "iOS": "/* private */ privacyLight",
+        "ANDROID": "/* private */ privacyLight"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "privacy/dark",
+      "tokenPath": "color.primitives.privacy.dark",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#A78BFA47",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-privacy-dark",
+        "iOS": "/* private */ privacyDark",
+        "ANDROID": "/* private */ privacyDark"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "surface/base",
+      "tokenPath": "themes.atlas-light.surface.base",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.porcelain.50",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-surface-base)",
+        "iOS": "theme.colors.surfaceBase",
+        "ANDROID": "LocalTvTheme.current.colors.surfaceBase"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "surface/dock",
+      "tokenPath": "themes.atlas-light.surface.dock",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.porcelain.0",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-surface-dock)",
+        "iOS": "theme.colors.surfaceDock",
+        "ANDROID": "LocalTvTheme.current.colors.surfaceDock"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "surface/card",
+      "tokenPath": "themes.atlas-light.surface.card",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.porcelain.100",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-surface-card)",
+        "iOS": "theme.colors.surfaceCard",
+        "ANDROID": "LocalTvTheme.current.colors.surfaceCard"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "surface/elevated",
+      "tokenPath": "themes.atlas-light.surface.elevated",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.porcelain.200",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-surface-elevated)",
+        "iOS": "theme.colors.surfaceElevated",
+        "ANDROID": "LocalTvTheme.current.colors.surfaceElevated"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "surface/inverse-pill",
+      "tokenPath": "themes.atlas-light.surface.inverse-pill",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.slate.900",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-surface-inverse-pill)",
+        "iOS": "theme.colors.surfaceInversePill",
+        "ANDROID": "LocalTvTheme.current.colors.surfaceInversePill"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "border/subtle",
+      "tokenPath": "themes.atlas-light.border.subtle",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.porcelain.300",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-border-subtle)",
+        "iOS": "theme.colors.borderSubtle",
+        "ANDROID": "LocalTvTheme.current.colors.borderSubtle"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "border/strong",
+      "tokenPath": "themes.atlas-light.border.strong",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.slate.900",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-border-strong)",
+        "iOS": "theme.colors.borderStrong",
+        "ANDROID": "LocalTvTheme.current.colors.borderStrong"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "border/focus",
+      "tokenPath": "themes.atlas-light.border.focus",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.cobalt.600",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-border-focus)",
+        "iOS": "theme.colors.borderFocus",
+        "ANDROID": "LocalTvTheme.current.colors.borderFocus"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "ink/primary",
+      "tokenPath": "themes.atlas-light.ink.primary",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "TEXT_FILL",
+        "SHAPE_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.slate.900",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-ink-primary)",
+        "iOS": "theme.colors.inkPrimary",
+        "ANDROID": "LocalTvTheme.current.colors.inkPrimary"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "ink/secondary",
+      "tokenPath": "themes.atlas-light.ink.secondary",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "TEXT_FILL",
+        "SHAPE_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.slate.600",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-ink-secondary)",
+        "iOS": "theme.colors.inkSecondary",
+        "ANDROID": "LocalTvTheme.current.colors.inkSecondary"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "ink/muted",
+      "tokenPath": "themes.atlas-light.ink.muted",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "TEXT_FILL",
+        "SHAPE_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.slate.500",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-ink-muted)",
+        "iOS": "theme.colors.inkMuted",
+        "ANDROID": "LocalTvTheme.current.colors.inkMuted"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "ink/inverse",
+      "tokenPath": "themes.atlas-light.ink.inverse",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "TEXT_FILL",
+        "SHAPE_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.porcelain.0",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-ink-inverse)",
+        "iOS": "theme.colors.inkInverse",
+        "ANDROID": "LocalTvTheme.current.colors.inkInverse"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "ink/on-accent",
+      "tokenPath": "themes.atlas-light.ink.on-accent",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "TEXT_FILL",
+        "SHAPE_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.porcelain.0",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-ink-on-accent)",
+        "iOS": "theme.colors.inkOnAccent",
+        "ANDROID": "LocalTvTheme.current.colors.inkOnAccent"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "accent/amber",
+      "tokenPath": "themes.atlas-light.accent.amber",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.amber.500",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-accent-amber)",
+        "iOS": "theme.colors.accentAmber",
+        "ANDROID": "LocalTvTheme.current.colors.accentAmber"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "accent/amber-ink",
+      "tokenPath": "themes.atlas-light.accent.amber-ink",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.slate.950",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-accent-amber-ink)",
+        "iOS": "theme.colors.accentAmberInk",
+        "ANDROID": "LocalTvTheme.current.colors.accentAmberInk"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "accent/amber-tint",
+      "tokenPath": "themes.atlas-light.accent.amber-tint",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.amber.50",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-accent-amber-tint)",
+        "iOS": "theme.colors.accentAmberTint",
+        "ANDROID": "LocalTvTheme.current.colors.accentAmberTint"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "accent/amber-border",
+      "tokenPath": "themes.atlas-light.accent.amber-border",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.amber.500",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-accent-amber-border)",
+        "iOS": "theme.colors.accentAmberBorder",
+        "ANDROID": "LocalTvTheme.current.colors.accentAmberBorder"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "accent/corridor",
+      "tokenPath": "themes.atlas-light.accent.corridor",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.cobalt.600",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-accent-corridor)",
+        "iOS": "theme.colors.accentCorridor",
+        "ANDROID": "LocalTvTheme.current.colors.accentCorridor"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "accent/cobalt-tint",
+      "tokenPath": "themes.atlas-light.accent.cobalt-tint",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.cobalt.50",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-accent-cobalt-tint)",
+        "iOS": "theme.colors.accentCobaltTint",
+        "ANDROID": "LocalTvTheme.current.colors.accentCobaltTint"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "accent/record-green",
+      "tokenPath": "themes.atlas-light.accent.record-green",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.emerald.600",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-accent-record-green)",
+        "iOS": "theme.colors.accentRecordGreen",
+        "ANDROID": "LocalTvTheme.current.colors.accentRecordGreen"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "accent/record-green-tint",
+      "tokenPath": "themes.atlas-light.accent.record-green-tint",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.emerald.50",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-accent-record-green-tint)",
+        "iOS": "theme.colors.accentRecordGreenTint",
+        "ANDROID": "LocalTvTheme.current.colors.accentRecordGreenTint"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "accent/timer-red",
+      "tokenPath": "themes.atlas-light.accent.timer-red",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.vermilion.600",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-accent-timer-red)",
+        "iOS": "theme.colors.accentTimerRed",
+        "ANDROID": "LocalTvTheme.current.colors.accentTimerRed"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "accent/timer-red-tint",
+      "tokenPath": "themes.atlas-light.accent.timer-red-tint",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.vermilion.50",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-accent-timer-red-tint)",
+        "iOS": "theme.colors.accentTimerRedTint",
+        "ANDROID": "LocalTvTheme.current.colors.accentTimerRedTint"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "map/fog",
+      "tokenPath": "themes.atlas-light.map.fog",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.fog.light",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-map-fog)",
+        "iOS": "theme.colors.mapFog",
+        "ANDROID": "LocalTvTheme.current.colors.mapFog"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "map/route-highlight",
+      "tokenPath": "themes.atlas-light.map.route-highlight",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.amber.600",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-map-route-highlight)",
+        "iOS": "theme.colors.mapRouteHighlight",
+        "ANDROID": "LocalTvTheme.current.colors.mapRouteHighlight"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "map/privacy-zone",
+      "tokenPath": "themes.atlas-light.map.privacy-zone",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.privacy.light",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-map-privacy-zone)",
+        "iOS": "theme.colors.mapPrivacyZone",
+        "ANDROID": "LocalTvTheme.current.colors.mapPrivacyZone"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "map/corridor-stroke",
+      "tokenPath": "themes.atlas-light.map.corridor-stroke",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.cobalt.600",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-map-corridor-stroke)",
+        "iOS": "theme.colors.mapCorridorStroke",
+        "ANDROID": "LocalTvTheme.current.colors.mapCorridorStroke"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "surface/base",
+      "tokenPath": "themes.atlas-dark.surface.base",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.slate.950",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-surface-base)",
+        "iOS": "theme.colors.surfaceBase",
+        "ANDROID": "LocalTvTheme.current.colors.surfaceBase"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "surface/dock",
+      "tokenPath": "themes.atlas-dark.surface.dock",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.slate.850",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-surface-dock)",
+        "iOS": "theme.colors.surfaceDock",
+        "ANDROID": "LocalTvTheme.current.colors.surfaceDock"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "surface/card",
+      "tokenPath": "themes.atlas-dark.surface.card",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.slate.800",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-surface-card)",
+        "iOS": "theme.colors.surfaceCard",
+        "ANDROID": "LocalTvTheme.current.colors.surfaceCard"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "surface/elevated",
+      "tokenPath": "themes.atlas-dark.surface.elevated",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.slate.700",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-surface-elevated)",
+        "iOS": "theme.colors.surfaceElevated",
+        "ANDROID": "LocalTvTheme.current.colors.surfaceElevated"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "surface/inverse-pill",
+      "tokenPath": "themes.atlas-dark.surface.inverse-pill",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.porcelain.50",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-surface-inverse-pill)",
+        "iOS": "theme.colors.surfaceInversePill",
+        "ANDROID": "LocalTvTheme.current.colors.surfaceInversePill"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "border/subtle",
+      "tokenPath": "themes.atlas-dark.border.subtle",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.slate.700",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-border-subtle)",
+        "iOS": "theme.colors.borderSubtle",
+        "ANDROID": "LocalTvTheme.current.colors.borderSubtle"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "border/strong",
+      "tokenPath": "themes.atlas-dark.border.strong",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.porcelain.50",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-border-strong)",
+        "iOS": "theme.colors.borderStrong",
+        "ANDROID": "LocalTvTheme.current.colors.borderStrong"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "border/focus",
+      "tokenPath": "themes.atlas-dark.border.focus",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.cobalt.400",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-border-focus)",
+        "iOS": "theme.colors.borderFocus",
+        "ANDROID": "LocalTvTheme.current.colors.borderFocus"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "ink/primary",
+      "tokenPath": "themes.atlas-dark.ink.primary",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "TEXT_FILL",
+        "SHAPE_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.porcelain.50",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-ink-primary)",
+        "iOS": "theme.colors.inkPrimary",
+        "ANDROID": "LocalTvTheme.current.colors.inkPrimary"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "ink/secondary",
+      "tokenPath": "themes.atlas-dark.ink.secondary",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "TEXT_FILL",
+        "SHAPE_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.slate.300",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-ink-secondary)",
+        "iOS": "theme.colors.inkSecondary",
+        "ANDROID": "LocalTvTheme.current.colors.inkSecondary"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "ink/muted",
+      "tokenPath": "themes.atlas-dark.ink.muted",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "TEXT_FILL",
+        "SHAPE_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.slate.400",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-ink-muted)",
+        "iOS": "theme.colors.inkMuted",
+        "ANDROID": "LocalTvTheme.current.colors.inkMuted"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "ink/inverse",
+      "tokenPath": "themes.atlas-dark.ink.inverse",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "TEXT_FILL",
+        "SHAPE_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.slate.950",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-ink-inverse)",
+        "iOS": "theme.colors.inkInverse",
+        "ANDROID": "LocalTvTheme.current.colors.inkInverse"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "ink/on-accent",
+      "tokenPath": "themes.atlas-dark.ink.on-accent",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "TEXT_FILL",
+        "SHAPE_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.slate.950",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-ink-on-accent)",
+        "iOS": "theme.colors.inkOnAccent",
+        "ANDROID": "LocalTvTheme.current.colors.inkOnAccent"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "accent/amber",
+      "tokenPath": "themes.atlas-dark.accent.amber",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.amber.400",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-accent-amber)",
+        "iOS": "theme.colors.accentAmber",
+        "ANDROID": "LocalTvTheme.current.colors.accentAmber"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "accent/amber-ink",
+      "tokenPath": "themes.atlas-dark.accent.amber-ink",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.slate.950",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-accent-amber-ink)",
+        "iOS": "theme.colors.accentAmberInk",
+        "ANDROID": "LocalTvTheme.current.colors.accentAmberInk"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "accent/amber-tint",
+      "tokenPath": "themes.atlas-dark.accent.amber-tint",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.amber.950",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-accent-amber-tint)",
+        "iOS": "theme.colors.accentAmberTint",
+        "ANDROID": "LocalTvTheme.current.colors.accentAmberTint"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "accent/amber-border",
+      "tokenPath": "themes.atlas-dark.accent.amber-border",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.amber.400",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-accent-amber-border)",
+        "iOS": "theme.colors.accentAmberBorder",
+        "ANDROID": "LocalTvTheme.current.colors.accentAmberBorder"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "accent/corridor",
+      "tokenPath": "themes.atlas-dark.accent.corridor",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.cobalt.400",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-accent-corridor)",
+        "iOS": "theme.colors.accentCorridor",
+        "ANDROID": "LocalTvTheme.current.colors.accentCorridor"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "accent/cobalt-tint",
+      "tokenPath": "themes.atlas-dark.accent.cobalt-tint",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.cobalt.950",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-accent-cobalt-tint)",
+        "iOS": "theme.colors.accentCobaltTint",
+        "ANDROID": "LocalTvTheme.current.colors.accentCobaltTint"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "accent/record-green",
+      "tokenPath": "themes.atlas-dark.accent.record-green",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.emerald.400",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-accent-record-green)",
+        "iOS": "theme.colors.accentRecordGreen",
+        "ANDROID": "LocalTvTheme.current.colors.accentRecordGreen"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "accent/record-green-tint",
+      "tokenPath": "themes.atlas-dark.accent.record-green-tint",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.emerald.950",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-accent-record-green-tint)",
+        "iOS": "theme.colors.accentRecordGreenTint",
+        "ANDROID": "LocalTvTheme.current.colors.accentRecordGreenTint"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "accent/timer-red",
+      "tokenPath": "themes.atlas-dark.accent.timer-red",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.vermilion.400",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-accent-timer-red)",
+        "iOS": "theme.colors.accentTimerRed",
+        "ANDROID": "LocalTvTheme.current.colors.accentTimerRed"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "accent/timer-red-tint",
+      "tokenPath": "themes.atlas-dark.accent.timer-red-tint",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.vermilion.950",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-accent-timer-red-tint)",
+        "iOS": "theme.colors.accentTimerRedTint",
+        "ANDROID": "LocalTvTheme.current.colors.accentTimerRedTint"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "map/fog",
+      "tokenPath": "themes.atlas-dark.map.fog",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.fog.dark",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-map-fog)",
+        "iOS": "theme.colors.mapFog",
+        "ANDROID": "LocalTvTheme.current.colors.mapFog"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "map/route-highlight",
+      "tokenPath": "themes.atlas-dark.map.route-highlight",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.amber.400",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-map-route-highlight)",
+        "iOS": "theme.colors.mapRouteHighlight",
+        "ANDROID": "LocalTvTheme.current.colors.mapRouteHighlight"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "map/privacy-zone",
+      "tokenPath": "themes.atlas-dark.map.privacy-zone",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.privacy.dark",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-map-privacy-zone)",
+        "iOS": "theme.colors.mapPrivacyZone",
+        "ANDROID": "LocalTvTheme.current.colors.mapPrivacyZone"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "map/corridor-stroke",
+      "tokenPath": "themes.atlas-dark.map.corridor-stroke",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.cobalt.400",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-map-corridor-stroke)",
+        "iOS": "theme.colors.mapCorridorStroke",
+        "ANDROID": "LocalTvTheme.current.colors.mapCorridorStroke"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "surface/base",
+      "tokenPath": "themes.sunlight-hud.surface.base",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.porcelain.0",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-surface-base)",
+        "iOS": "theme.colors.surfaceBase",
+        "ANDROID": "LocalTvTheme.current.colors.surfaceBase"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "surface/dock",
+      "tokenPath": "themes.sunlight-hud.surface.dock",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.porcelain.0",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-surface-dock)",
+        "iOS": "theme.colors.surfaceDock",
+        "ANDROID": "LocalTvTheme.current.colors.surfaceDock"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "surface/card",
+      "tokenPath": "themes.sunlight-hud.surface.card",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.porcelain.100",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-surface-card)",
+        "iOS": "theme.colors.surfaceCard",
+        "ANDROID": "LocalTvTheme.current.colors.surfaceCard"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "surface/elevated",
+      "tokenPath": "themes.sunlight-hud.surface.elevated",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.porcelain.200",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-surface-elevated)",
+        "iOS": "theme.colors.surfaceElevated",
+        "ANDROID": "LocalTvTheme.current.colors.surfaceElevated"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "surface/inverse-pill",
+      "tokenPath": "themes.sunlight-hud.surface.inverse-pill",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.slate.950",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-surface-inverse-pill)",
+        "iOS": "theme.colors.surfaceInversePill",
+        "ANDROID": "LocalTvTheme.current.colors.surfaceInversePill"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "border/subtle",
+      "tokenPath": "themes.sunlight-hud.border.subtle",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.porcelain.400",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-border-subtle)",
+        "iOS": "theme.colors.borderSubtle",
+        "ANDROID": "LocalTvTheme.current.colors.borderSubtle"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "border/strong",
+      "tokenPath": "themes.sunlight-hud.border.strong",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.slate.950",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-border-strong)",
+        "iOS": "theme.colors.borderStrong",
+        "ANDROID": "LocalTvTheme.current.colors.borderStrong"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "border/focus",
+      "tokenPath": "themes.sunlight-hud.border.focus",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.cobalt.600",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-border-focus)",
+        "iOS": "theme.colors.borderFocus",
+        "ANDROID": "LocalTvTheme.current.colors.borderFocus"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "ink/primary",
+      "tokenPath": "themes.sunlight-hud.ink.primary",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "TEXT_FILL",
+        "SHAPE_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.slate.950",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-ink-primary)",
+        "iOS": "theme.colors.inkPrimary",
+        "ANDROID": "LocalTvTheme.current.colors.inkPrimary"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "ink/secondary",
+      "tokenPath": "themes.sunlight-hud.ink.secondary",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "TEXT_FILL",
+        "SHAPE_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.slate.700",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-ink-secondary)",
+        "iOS": "theme.colors.inkSecondary",
+        "ANDROID": "LocalTvTheme.current.colors.inkSecondary"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "ink/muted",
+      "tokenPath": "themes.sunlight-hud.ink.muted",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "TEXT_FILL",
+        "SHAPE_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.slate.600",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-ink-muted)",
+        "iOS": "theme.colors.inkMuted",
+        "ANDROID": "LocalTvTheme.current.colors.inkMuted"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "ink/inverse",
+      "tokenPath": "themes.sunlight-hud.ink.inverse",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "TEXT_FILL",
+        "SHAPE_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.porcelain.0",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-ink-inverse)",
+        "iOS": "theme.colors.inkInverse",
+        "ANDROID": "LocalTvTheme.current.colors.inkInverse"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "ink/on-accent",
+      "tokenPath": "themes.sunlight-hud.ink.on-accent",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "TEXT_FILL",
+        "SHAPE_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.porcelain.0",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-ink-on-accent)",
+        "iOS": "theme.colors.inkOnAccent",
+        "ANDROID": "LocalTvTheme.current.colors.inkOnAccent"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "accent/amber",
+      "tokenPath": "themes.sunlight-hud.accent.amber",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.amber.500",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-accent-amber)",
+        "iOS": "theme.colors.accentAmber",
+        "ANDROID": "LocalTvTheme.current.colors.accentAmber"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "accent/amber-ink",
+      "tokenPath": "themes.sunlight-hud.accent.amber-ink",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.slate.950",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-accent-amber-ink)",
+        "iOS": "theme.colors.accentAmberInk",
+        "ANDROID": "LocalTvTheme.current.colors.accentAmberInk"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "accent/amber-tint",
+      "tokenPath": "themes.sunlight-hud.accent.amber-tint",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.amber.50",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-accent-amber-tint)",
+        "iOS": "theme.colors.accentAmberTint",
+        "ANDROID": "LocalTvTheme.current.colors.accentAmberTint"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "accent/amber-border",
+      "tokenPath": "themes.sunlight-hud.accent.amber-border",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.slate.950",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-accent-amber-border)",
+        "iOS": "theme.colors.accentAmberBorder",
+        "ANDROID": "LocalTvTheme.current.colors.accentAmberBorder"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "accent/corridor",
+      "tokenPath": "themes.sunlight-hud.accent.corridor",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.cobalt.600",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-accent-corridor)",
+        "iOS": "theme.colors.accentCorridor",
+        "ANDROID": "LocalTvTheme.current.colors.accentCorridor"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "accent/cobalt-tint",
+      "tokenPath": "themes.sunlight-hud.accent.cobalt-tint",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.cobalt.50",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-accent-cobalt-tint)",
+        "iOS": "theme.colors.accentCobaltTint",
+        "ANDROID": "LocalTvTheme.current.colors.accentCobaltTint"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "accent/record-green",
+      "tokenPath": "themes.sunlight-hud.accent.record-green",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.emerald.600",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-accent-record-green)",
+        "iOS": "theme.colors.accentRecordGreen",
+        "ANDROID": "LocalTvTheme.current.colors.accentRecordGreen"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "accent/record-green-tint",
+      "tokenPath": "themes.sunlight-hud.accent.record-green-tint",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.emerald.50",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-accent-record-green-tint)",
+        "iOS": "theme.colors.accentRecordGreenTint",
+        "ANDROID": "LocalTvTheme.current.colors.accentRecordGreenTint"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "accent/timer-red",
+      "tokenPath": "themes.sunlight-hud.accent.timer-red",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.vermilion.600",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-accent-timer-red)",
+        "iOS": "theme.colors.accentTimerRed",
+        "ANDROID": "LocalTvTheme.current.colors.accentTimerRed"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "accent/timer-red-tint",
+      "tokenPath": "themes.sunlight-hud.accent.timer-red-tint",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.vermilion.50",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-accent-timer-red-tint)",
+        "iOS": "theme.colors.accentTimerRedTint",
+        "ANDROID": "LocalTvTheme.current.colors.accentTimerRedTint"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "map/fog",
+      "tokenPath": "themes.sunlight-hud.map.fog",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.fog.sunlight",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-map-fog)",
+        "iOS": "theme.colors.mapFog",
+        "ANDROID": "LocalTvTheme.current.colors.mapFog"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "map/route-highlight",
+      "tokenPath": "themes.sunlight-hud.map.route-highlight",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.amber.500",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-map-route-highlight)",
+        "iOS": "theme.colors.mapRouteHighlight",
+        "ANDROID": "LocalTvTheme.current.colors.mapRouteHighlight"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "map/privacy-zone",
+      "tokenPath": "themes.sunlight-hud.map.privacy-zone",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.privacy.light",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-map-privacy-zone)",
+        "iOS": "theme.colors.mapPrivacyZone",
+        "ANDROID": "LocalTvTheme.current.colors.mapPrivacyZone"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "18:109",
+      "mode": "Default",
+      "name": "map/corridor-stroke",
+      "tokenPath": "themes.sunlight-hud.map.corridor-stroke",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.cobalt.600",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-map-corridor-stroke)",
+        "iOS": "theme.colors.mapCorridorStroke",
+        "ANDROID": "LocalTvTheme.current.colors.mapCorridorStroke"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "spacing/xs",
+      "tokenPath": "metrics.spacing.xs",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "GAP",
+        "WIDTH_HEIGHT"
+      ],
+      "value": 4,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "var(--tv-metric-spacing-xs)",
+        "iOS": "theme.metrics.spacingXs",
+        "ANDROID": "LocalTvTheme.current.metrics.spacingXs"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "spacing/sm",
+      "tokenPath": "metrics.spacing.sm",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "GAP",
+        "WIDTH_HEIGHT"
+      ],
+      "value": 8,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "var(--tv-metric-spacing-sm)",
+        "iOS": "theme.metrics.spacingSm",
+        "ANDROID": "LocalTvTheme.current.metrics.spacingSm"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "spacing/md",
+      "tokenPath": "metrics.spacing.md",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "GAP",
+        "WIDTH_HEIGHT"
+      ],
+      "value": 12,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "var(--tv-metric-spacing-md)",
+        "iOS": "theme.metrics.spacingMd",
+        "ANDROID": "LocalTvTheme.current.metrics.spacingMd"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "spacing/lg",
+      "tokenPath": "metrics.spacing.lg",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "GAP",
+        "WIDTH_HEIGHT"
+      ],
+      "value": 16,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "var(--tv-metric-spacing-lg)",
+        "iOS": "theme.metrics.spacingLg",
+        "ANDROID": "LocalTvTheme.current.metrics.spacingLg"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "spacing/xl",
+      "tokenPath": "metrics.spacing.xl",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "GAP",
+        "WIDTH_HEIGHT"
+      ],
+      "value": 20,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "var(--tv-metric-spacing-xl)",
+        "iOS": "theme.metrics.spacingXl",
+        "ANDROID": "LocalTvTheme.current.metrics.spacingXl"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "spacing/2xl",
+      "tokenPath": "metrics.spacing.2xl",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "GAP",
+        "WIDTH_HEIGHT"
+      ],
+      "value": 24,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "var(--tv-metric-spacing-2xl)",
+        "iOS": "theme.metrics.spacing2xl",
+        "ANDROID": "LocalTvTheme.current.metrics.spacing2xl"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "spacing/3xl",
+      "tokenPath": "metrics.spacing.3xl",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "GAP",
+        "WIDTH_HEIGHT"
+      ],
+      "value": 32,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "var(--tv-metric-spacing-3xl)",
+        "iOS": "theme.metrics.spacing3xl",
+        "ANDROID": "LocalTvTheme.current.metrics.spacing3xl"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "radius/sm",
+      "tokenPath": "metrics.radius.sm",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "CORNER_RADIUS"
+      ],
+      "value": 8,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "var(--tv-metric-radius-sm)",
+        "iOS": "theme.metrics.radiusSm",
+        "ANDROID": "LocalTvTheme.current.metrics.radiusSm"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "radius/md",
+      "tokenPath": "metrics.radius.md",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "CORNER_RADIUS"
+      ],
+      "value": 12,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "var(--tv-metric-radius-md)",
+        "iOS": "theme.metrics.radiusMd",
+        "ANDROID": "LocalTvTheme.current.metrics.radiusMd"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "radius/lg",
+      "tokenPath": "metrics.radius.lg",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "CORNER_RADIUS"
+      ],
+      "value": 16,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "var(--tv-metric-radius-lg)",
+        "iOS": "theme.metrics.radiusLg",
+        "ANDROID": "LocalTvTheme.current.metrics.radiusLg"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "radius/xl",
+      "tokenPath": "metrics.radius.xl",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "CORNER_RADIUS"
+      ],
+      "value": 24,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "var(--tv-metric-radius-xl)",
+        "iOS": "theme.metrics.radiusXl",
+        "ANDROID": "LocalTvTheme.current.metrics.radiusXl"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "radius/pill",
+      "tokenPath": "metrics.radius.pill",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "CORNER_RADIUS"
+      ],
+      "value": 999,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "var(--tv-metric-radius-pill)",
+        "iOS": "theme.metrics.radiusPill",
+        "ANDROID": "LocalTvTheme.current.metrics.radiusPill"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "touch/min",
+      "tokenPath": "metrics.touch.min",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "WIDTH_HEIGHT"
+      ],
+      "value": 44,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "var(--tv-metric-touch-min)",
+        "iOS": "theme.metrics.touchMin",
+        "ANDROID": "LocalTvTheme.current.metrics.touchMin"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "touch/hud-secondary",
+      "tokenPath": "metrics.touch.hud-secondary",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "WIDTH_HEIGHT"
+      ],
+      "value": 52,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "var(--tv-metric-touch-hud-secondary)",
+        "iOS": "theme.metrics.touchHudSecondary",
+        "ANDROID": "LocalTvTheme.current.metrics.touchHudSecondary"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "touch/hud-primary",
+      "tokenPath": "metrics.touch.hud-primary",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "WIDTH_HEIGHT"
+      ],
+      "value": 64,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "var(--tv-metric-touch-hud-primary)",
+        "iOS": "theme.metrics.touchHudPrimary",
+        "ANDROID": "LocalTvTheme.current.metrics.touchHudPrimary"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "safe-area/top",
+      "tokenPath": "metrics.safe-area.top",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "GAP",
+        "WIDTH_HEIGHT"
+      ],
+      "value": 59,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "var(--tv-metric-safe-area-top)",
+        "iOS": "theme.metrics.safeAreaTop",
+        "ANDROID": "LocalTvTheme.current.metrics.safeAreaTop"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "safe-area/bottom",
+      "tokenPath": "metrics.safe-area.bottom",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "GAP",
+        "WIDTH_HEIGHT"
+      ],
+      "value": 34,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "var(--tv-metric-safe-area-bottom)",
+        "iOS": "theme.metrics.safeAreaBottom",
+        "ANDROID": "LocalTvTheme.current.metrics.safeAreaBottom"
+      }
+    },
+    {
+      "collection": "Metrics",
+      "collectionId": "VariableCollectionId:60:6",
+      "figmaNodeId": "18:111",
+      "mode": "Default",
+      "name": "safe-area/side",
+      "tokenPath": "metrics.safe-area.side",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "GAP",
+        "WIDTH_HEIGHT"
+      ],
+      "value": 20,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "var(--tv-metric-safe-area-side)",
+        "iOS": "theme.metrics.safeAreaSide",
+        "ANDROID": "LocalTvTheme.current.metrics.safeAreaSide"
+      }
+    },
+    {
+      "collection": "Typography",
+      "collectionId": "VariableCollectionId:60:7",
+      "figmaNodeId": "18:110",
+      "mode": "Default",
+      "name": "font-family/display",
+      "tokenPath": "typography.font-family.display",
+      "type": "STRING",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FONT_FAMILY"
+      ],
+      "value": "Oswald",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "var(--tv-type-font-family-display)",
+        "iOS": "theme.typography.fontFamilyDisplay",
+        "ANDROID": "LocalTvTheme.current.typography.fontFamilyDisplay"
+      }
+    },
+    {
+      "collection": "Typography",
+      "collectionId": "VariableCollectionId:60:7",
+      "figmaNodeId": "18:110",
+      "mode": "Default",
+      "name": "font-family/mono",
+      "tokenPath": "typography.font-family.mono",
+      "type": "STRING",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FONT_FAMILY"
+      ],
+      "value": "JetBrains Mono",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "var(--tv-type-font-family-mono)",
+        "iOS": "theme.typography.fontFamilyMono",
+        "ANDROID": "LocalTvTheme.current.typography.fontFamilyMono"
+      }
+    },
+    {
+      "collection": "Typography",
+      "collectionId": "VariableCollectionId:60:7",
+      "figmaNodeId": "18:110",
+      "mode": "Default",
+      "name": "font-family/ui",
+      "tokenPath": "typography.font-family.ui",
+      "type": "STRING",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FONT_FAMILY"
+      ],
+      "value": "Inter",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "var(--tv-type-font-family-ui)",
+        "iOS": "theme.typography.fontFamilyUi",
+        "ANDROID": "LocalTvTheme.current.typography.fontFamilyUi"
+      }
+    },
+    {
+      "collection": "Typography",
+      "collectionId": "VariableCollectionId:60:7",
+      "figmaNodeId": "18:110",
+      "mode": "Default",
+      "name": "font-size/hero",
+      "tokenPath": "typography.font-size.hero",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FONT_SIZE"
+      ],
+      "value": 42,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "var(--tv-type-font-size-hero)",
+        "iOS": "theme.typography.fontSizeHero",
+        "ANDROID": "LocalTvTheme.current.typography.fontSizeHero"
+      }
+    },
+    {
+      "collection": "Typography",
+      "collectionId": "VariableCollectionId:60:7",
+      "figmaNodeId": "18:110",
+      "mode": "Default",
+      "name": "font-size/hud-maneuver",
+      "tokenPath": "typography.font-size.hud-maneuver",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FONT_SIZE"
+      ],
+      "value": 36,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "var(--tv-type-font-size-hud-maneuver)",
+        "iOS": "theme.typography.fontSizeHudManeuver",
+        "ANDROID": "LocalTvTheme.current.typography.fontSizeHudManeuver"
+      }
+    },
+    {
+      "collection": "Typography",
+      "collectionId": "VariableCollectionId:60:7",
+      "figmaNodeId": "18:110",
+      "mode": "Default",
+      "name": "font-size/metric-xl",
+      "tokenPath": "typography.font-size.metric-xl",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FONT_SIZE"
+      ],
+      "value": 30,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "var(--tv-type-font-size-metric-xl)",
+        "iOS": "theme.typography.fontSizeMetricXl",
+        "ANDROID": "LocalTvTheme.current.typography.fontSizeMetricXl"
+      }
+    },
+    {
+      "collection": "Typography",
+      "collectionId": "VariableCollectionId:60:7",
+      "figmaNodeId": "18:110",
+      "mode": "Default",
+      "name": "font-size/h1",
+      "tokenPath": "typography.font-size.h1",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FONT_SIZE"
+      ],
+      "value": 22,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "var(--tv-type-font-size-h1)",
+        "iOS": "theme.typography.fontSizeH1",
+        "ANDROID": "LocalTvTheme.current.typography.fontSizeH1"
+      }
+    },
+    {
+      "collection": "Typography",
+      "collectionId": "VariableCollectionId:60:7",
+      "figmaNodeId": "18:110",
+      "mode": "Default",
+      "name": "font-size/metric-md",
+      "tokenPath": "typography.font-size.metric-md",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FONT_SIZE"
+      ],
+      "value": 20,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "var(--tv-type-font-size-metric-md)",
+        "iOS": "theme.typography.fontSizeMetricMd",
+        "ANDROID": "LocalTvTheme.current.typography.fontSizeMetricMd"
+      }
+    },
+    {
+      "collection": "Typography",
+      "collectionId": "VariableCollectionId:60:7",
+      "figmaNodeId": "18:110",
+      "mode": "Default",
+      "name": "font-size/h2",
+      "tokenPath": "typography.font-size.h2",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FONT_SIZE"
+      ],
+      "value": 17,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "var(--tv-type-font-size-h2)",
+        "iOS": "theme.typography.fontSizeH2",
+        "ANDROID": "LocalTvTheme.current.typography.fontSizeH2"
+      }
+    },
+    {
+      "collection": "Typography",
+      "collectionId": "VariableCollectionId:60:7",
+      "figmaNodeId": "18:110",
+      "mode": "Default",
+      "name": "font-size/body",
+      "tokenPath": "typography.font-size.body",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FONT_SIZE"
+      ],
+      "value": 14,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "var(--tv-type-font-size-body)",
+        "iOS": "theme.typography.fontSizeBody",
+        "ANDROID": "LocalTvTheme.current.typography.fontSizeBody"
+      }
+    },
+    {
+      "collection": "Typography",
+      "collectionId": "VariableCollectionId:60:7",
+      "figmaNodeId": "18:110",
+      "mode": "Default",
+      "name": "font-size/capsule",
+      "tokenPath": "typography.font-size.capsule",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FONT_SIZE"
+      ],
+      "value": 11,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "var(--tv-type-font-size-capsule)",
+        "iOS": "theme.typography.fontSizeCapsule",
+        "ANDROID": "LocalTvTheme.current.typography.fontSizeCapsule"
+      }
+    }
+  ],
+  "textStyles": [
+    {
+      "key": "display-hero",
+      "figmaStyle": "Display/Hero",
+      "figmaNodeId": "18:110"
+    },
+    {
+      "key": "display-hud-maneuver",
+      "figmaStyle": "Display/HUDManeuver",
+      "figmaNodeId": "18:110"
+    },
+    {
+      "key": "mono-metric-xl",
+      "figmaStyle": "Mono/MetricXL",
+      "figmaNodeId": "18:110"
+    },
+    {
+      "key": "mono-metric-md",
+      "figmaStyle": "Mono/MetricMD",
+      "figmaNodeId": "18:110"
+    },
+    {
+      "key": "mono-label",
+      "figmaStyle": "Mono/Label",
+      "figmaNodeId": "18:110"
+    },
+    {
+      "key": "mono-capsule",
+      "figmaStyle": "Mono/Capsule",
+      "figmaNodeId": "18:110"
+    },
+    {
+      "key": "heading-h1",
+      "figmaStyle": "Heading/H1",
+      "figmaNodeId": "18:110"
+    },
+    {
+      "key": "heading-h2",
+      "figmaStyle": "Heading/H2",
+      "figmaNodeId": "18:110"
+    },
+    {
+      "key": "body-medium",
+      "figmaStyle": "Body/Medium",
+      "figmaNodeId": "18:110"
+    },
+    {
+      "key": "body-regular",
+      "figmaStyle": "Body/Regular",
+      "figmaNodeId": "18:110"
+    },
+    {
+      "key": "body-caption",
+      "figmaStyle": "Body/Caption",
+      "figmaNodeId": "18:110"
+    }
+  ],
+  "effectStyles": [
+    {
+      "key": "dock",
+      "figmaStyle": "Elevation/Dock",
+      "figmaNodeId": "18:111"
+    },
+    {
+      "key": "floating-control",
+      "figmaStyle": "Elevation/FloatingControl",
+      "figmaNodeId": "18:111"
+    },
+    {
+      "key": "card-subtle",
+      "figmaStyle": "Elevation/CardSubtle",
+      "figmaNodeId": "18:111"
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+# Synchronized Detekt rules mirroring packages/design-system/tools/check_zero_hardcode.py
+# Enforces ADR-005 §5.2 Zero-Hardcode Gate across Jetpack Compose layers outside generated/.
+
+build:
+  maxIssues: 0
+
+style:
+  active: true
+  ForbiddenImport:
+    active: true
+    excludes:
+      - "**/generated/**"
+    imports:
+      - value: "android.graphics.Color"
+        reason: "Use LocalTvTheme.current.colors.* instead of raw android.graphics.Color"
+  ForbiddenMethodCall:
+    active: true
+    excludes:
+      - "**/generated/**"
+    methods:
+      - value: "androidx.compose.ui.graphics.Color"
+        reason: "Hardcoded Color(...) constructors are forbidden outside generated/; use LocalTvTheme.current.colors.*"
+      - value: "androidx.compose.ui.text.font.FontFamily"
+        reason: "Hardcoded FontFamily(...) is forbidden outside generated/; use LocalTvTheme.current.typography.*"
+  MagicNumber:
+    active: true
+    excludes:
+      - "**/generated/**"
+      - "**/*Test.kt"
+    ignoreNumbers:
+      - "-1"
+      - "0"
+      - "0.0"
+      - "1"
+      - "2"
+    ignoreHashCodeFunction: true
+    ignorePropertyDeclaration: false
+    ignoreLocalVariableDeclaration: false
+    ignoreConstantDeclaration: true
+    ignoreCompanionObjectPropertyDeclaration: true
+    ignoreAnnotation: true
+    ignoreNamedArgument: false
+    ignoreEnums: true
+    ignoreRanges: true

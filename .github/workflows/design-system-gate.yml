@@ -1,0 +1,60 @@
+name: Design System Gate (Gate 6)
+
+on:
+  pull_request:
+    paths:
+      - "packages/design-system/**"
+      - "tests/test_design_system_*.py"
+      - ".github/workflows/design-system-gate.yml"
+  push:
+    branches: [main]
+    paths:
+      - "packages/design-system/**"
+      - "tests/test_design_system_*.py"
+      - ".github/workflows/design-system-gate.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: design-system-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  token-ssot-and-ast-gate:
+    name: Token SSOT, WCAG & AST Zero-Hardcode Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Verify Token SSOT codegen (147 vars, 3-theme parity, WCAG, SunlightHUD opacity, 0 drift)
+        run: python3 packages/design-system/tools/generate_tokens.py --check
+
+      - name: Verify AST Zero-Hardcode Gate across packages/design-system
+        run: python3 packages/design-system/tools/check_zero_hardcode.py packages/design-system
+
+      - name: Run Design System TDD unit tests
+        run: python3 -m unittest discover -s tests -p "test_design_system_*.py" -v
+
+  swiftpm-isolated-build-and-test:
+    name: Autonomous SwiftPM Build & Test (Isolated macOS)
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Stage isolated packages/design-system copy outside monorepo
+        run: |
+          rm -rf /tmp/isolated-ds
+          cp -R packages/design-system /tmp/isolated-ds
+
+      - name: Verify isolated Token SSOT and Zero-Hardcode Gate
+        working-directory: /tmp/isolated-ds
+        run: |
+          python3 tools/generate_tokens.py --check
+          python3 tools/check_zero_hardcode.py .
+
+      - name: Run swift test inside isolated SDK copy
+        working-directory: /tmp/isolated-ds
+        run: swift test

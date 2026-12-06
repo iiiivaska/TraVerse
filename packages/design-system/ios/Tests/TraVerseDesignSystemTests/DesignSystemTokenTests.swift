@@ -1,0 +1,175 @@
+import XCTest
+@testable import TraVerseDesignSystem
+#if canImport(SwiftUI)
+import SwiftUI
+@testable import TraVerseDesignSystemCatalog
+#endif
+
+final class DesignSystemTokenTests: XCTestCase {
+    func testFigmaMetadataAndVariableCount() {
+        XCTAssertEqual(TvTheme.figmaFileId, "qUk9Mi2T6aDBg2O11pd6We")
+        XCTAssertEqual(TvTheme.figmaChangelogRev, "rev-004")
+        XCTAssertEqual(TvTheme.totalVariableCount, 147)
+    }
+
+    func testAllThreeThemePresetsMatchFigmaSpecHexValues() {
+        let light = TvTheme.resolve(.atlasLight)
+        XCTAssertEqual(light.rawColors.surfaceBase.hex, "#F7F8FA")
+        XCTAssertEqual(light.rawColors.surfaceDock.hex, "#FFFFFF")
+        XCTAssertEqual(light.rawColors.surfaceCard.hex, "#F1F3F6")
+        XCTAssertEqual(light.rawColors.inkPrimary.hex, "#111317")
+        XCTAssertEqual(light.rawColors.inkSecondary.hex, "#434B59")
+        XCTAssertEqual(light.rawColors.inkMuted.hex, "#5D6675")
+        XCTAssertEqual(light.rawColors.accentAmber.hex, "#F5A600")
+        XCTAssertEqual(light.mapFog.fog.hex, "#D6DCE6C7")
+        XCTAssertEqual(light.mapFog.privacyZone.hex, "#7C3AED38")
+
+        let dark = TvTheme.resolve(.atlasDark)
+        XCTAssertEqual(dark.rawColors.surfaceBase.hex, "#0A0C0F")
+        XCTAssertEqual(dark.rawColors.surfaceDock.hex, "#16191F")
+        XCTAssertEqual(dark.rawColors.surfaceCard.hex, "#1E222A")
+        XCTAssertEqual(dark.rawColors.inkPrimary.hex, "#F7F8FA")
+        XCTAssertEqual(dark.rawColors.accentAmber.hex, "#FFB81C")
+        XCTAssertEqual(dark.mapFog.fog.hex, "#0B0E14CC")
+        XCTAssertEqual(dark.mapFog.privacyZone.hex, "#A78BFA47")
+
+        let sunlight = TvTheme.resolve(.sunlightHud)
+        XCTAssertEqual(sunlight.rawColors.surfaceBase.hex, "#FFFFFF")
+        XCTAssertEqual(sunlight.rawColors.surfaceDock.hex, "#FFFFFF")
+        XCTAssertEqual(sunlight.rawColors.inkPrimary.hex, "#0A0C0F")
+        XCTAssertEqual(sunlight.rawColors.inkSecondary.hex, "#2A2F3A")
+        XCTAssertEqual(sunlight.rawColors.inkMuted.hex, "#434B59")
+        XCTAssertEqual(sunlight.rawColors.accentAmber.hex, "#F5A600")
+        XCTAssertEqual(sunlight.mapFog.fog.hex, "#C8D0DCB8")
+    }
+
+    func testSunlightHudSurfacesAreStrictlyOpaque() {
+        let sunlight = TvTheme.sunlightHud
+        XCTAssertTrue(sunlight.isOpaqueSurfaceRequired)
+        for surface in sunlight.rawColors.surfaceValues {
+            XCTAssertEqual(
+                surface.value.alpha,
+                1.0,
+                accuracy: 0.0001,
+                "SunlightHUD surface '\(surface.name)' must be strictly opaque"
+            )
+        }
+        XCTAssertEqual(sunlight.rawColors.accentAmber.alpha, 1.0, accuracy: 0.0001)
+    }
+
+    func testMetricsAndErgonomicMinimums() {
+        let metrics = TvMetricTokens.standard
+        XCTAssertEqual(metrics.spacingXs, 4.0)
+        XCTAssertEqual(metrics.spacing3xl, 32.0)
+        XCTAssertEqual(metrics.radiusSm, 8.0)
+        XCTAssertEqual(metrics.radiusPill, 999.0)
+        XCTAssertEqual(metrics.touchMin, 44.0)
+        XCTAssertEqual(metrics.touchHudSecondary, 52.0)
+        XCTAssertEqual(metrics.touchHudPrimary, 64.0)
+        XCTAssertEqual(metrics.safeAreaTop, 59.0)
+        XCTAssertEqual(metrics.safeAreaBottom, 34.0)
+        XCTAssertEqual(metrics.safeAreaSide, 20.0)
+    }
+
+    func testTypographyAndHudDynamicTypeCap() {
+        let typo = TvTypographyTokens.standard
+        XCTAssertEqual(typo.fontFamilyDisplay, "Oswald")
+        XCTAssertEqual(typo.fontFamilyMono, "JetBrains Mono")
+        XCTAssertEqual(typo.fontFamilyUi, "Inter")
+        XCTAssertEqual(typo.displayHudManeuver.hudDynamicTypeMaxScale, 1.30)
+        XCTAssertEqual(typo.displayHero.hudDynamicTypeMaxScale, 1.35)
+        XCTAssertEqual(typo.monoMetricXl.hudDynamicTypeMaxScale, 1.35)
+        XCTAssertEqual(typo.monoMetricMd.hudDynamicTypeMaxScale, 1.40)
+        XCTAssertNil(typo.bodyRegular.hudDynamicTypeMaxScale)
+        XCTAssertTrue(typo.monoMetricXl.tabularNums)
+        XCTAssertTrue(typo.monoMetricXl.slashedZero)
+
+        #if canImport(SwiftUI)
+        // Behavioral verification: each HUD style enforces its exact numeric cap
+        // 1) Display/HUDManeuver (36pt, cap 1.30): capped already at .xxxLarge (1.35 -> 1.30 = 46.8pt)
+        XCTAssertEqual(Double(typo.displayHudManeuver.effectiveFontSize(for: .large)), 36.0, accuracy: 0.01)
+        XCTAssertEqual(Double(typo.displayHudManeuver.effectiveFontSize(for: .xxxLarge)), 36.0 * 1.30, accuracy: 0.01)
+        XCTAssertEqual(Double(typo.displayHudManeuver.effectiveFontSize(for: .accessibility3)), 36.0 * 1.30, accuracy: 0.01)
+
+        // 2) Display/Hero (42pt, cap 1.35): scales to 1.35 at .xxxLarge and stays capped at .accessibility3 (2.00)
+        XCTAssertEqual(Double(typo.displayHero.effectiveFontSize(for: .xxxLarge)), 42.0 * 1.35, accuracy: 0.01)
+        XCTAssertEqual(Double(typo.displayHero.effectiveFontSize(for: .accessibility3)), 42.0 * 1.35, accuracy: 0.01)
+
+        // 3) Mono/MetricMD (20pt, cap 1.40): still scales freely at .xxxLarge (1.35 -> 27.0pt), caps at 1.40 (28.0pt) under 200%
+        XCTAssertEqual(Double(typo.monoMetricMd.effectiveFontSize(for: .xxxLarge)), 20.0 * 1.35, accuracy: 0.01)
+        XCTAssertEqual(Double(typo.monoMetricMd.effectiveFontSize(for: .accessibility3)), 20.0 * 1.40, accuracy: 0.01)
+
+        // 4) Body/Regular (14pt, uncapped): scales cleanly to 200% (28.0pt)
+        XCTAssertEqual(Double(typo.bodyRegular.effectiveFontSize(for: .accessibility3)), 14.0 * 2.00, accuracy: 0.01)
+
+        // 5) Mutating hudDynamicTypeMaxScale changes the resulting capped size directly
+        let tighterCap = TvTextStyleToken(
+            figmaStyle: "Display/HUDManeuver",
+            fontFamily: "Oswald",
+            fontWeight: 700,
+            fontSize: 36.0,
+            lineHeight: 38.0,
+            letterSpacing: 0.0,
+            tabularNums: true,
+            slashedZero: false,
+            uppercase: true,
+            relativeStyle: .title,
+            hudDynamicTypeMaxScale: 1.15
+        )
+        XCTAssertEqual(Double(tighterCap.effectiveFontSize(for: .accessibility3)), 36.0 * 1.15, accuracy: 0.01)
+        #endif
+    }
+
+    func testSurfaceGlassRecipeEnforcesOpaqueFallbackForSunlightAndReduceTransparency() {
+        let sunlightGlass = TvGlassSurfaceRecipe.resolve(
+            themeMode: .sunlightHud,
+            preference: .ios26Glass,
+            reduceTransparency: false
+        )
+        XCTAssertEqual(sunlightGlass.resolvedMode, .opaqueFallback)
+        XCTAssertTrue(sunlightGlass.requiresOpaqueBacking)
+
+        let reduceTrans = TvGlassSurfaceRecipe.resolve(
+            themeMode: .atlasLight,
+            preference: .ios26Glass,
+            reduceTransparency: true
+        )
+        XCTAssertEqual(reduceTrans.resolvedMode, .opaqueFallback)
+        XCTAssertTrue(reduceTrans.requiresOpaqueBacking)
+
+        let normalGlass = TvGlassSurfaceRecipe.resolve(
+            themeMode: .atlasDark,
+            preference: .ios26Glass,
+            reduceTransparency: false
+        )
+        XCTAssertEqual(normalGlass.resolvedMode, .ios26Glass)
+        XCTAssertFalse(normalGlass.requiresOpaqueBacking)
+
+        let legacyMaterial = TvGlassSurfaceRecipe.resolve(
+            themeMode: .atlasLight,
+            preference: .iosLegacyMaterial,
+            reduceTransparency: false
+        )
+        XCTAssertEqual(legacyMaterial.resolvedMode, .iosLegacyMaterial)
+        XCTAssertFalse(legacyMaterial.requiresOpaqueBacking)
+    }
+
+    #if canImport(SwiftUI)
+    func testCatalogViewInstantiatesAcrossAllThemesAndAccessibilityModes() {
+        for mode in TvThemeMode.allCases {
+            for pref in TvSurfaceGlassPreference.allCases {
+                let catalog = TvDesignSystemCatalogView(
+                    initialMode: mode,
+                    initialSurfacePreference: pref,
+                    forceReduceTransparency: mode == .sunlightHud,
+                    initialDynamicTypePreset: .accessibility200
+                )
+                XCTAssertEqual(catalog.activeTheme.mode, mode)
+                if mode == .sunlightHud {
+                    XCTAssertTrue(catalog.resolvedGlassRecipe.requiresOpaqueBacking)
+                }
+            }
+        }
+    }
+    #endif
+}

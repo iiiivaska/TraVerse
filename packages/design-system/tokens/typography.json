@@ -1,0 +1,209 @@
+{
+  "$schema": "https://tr.designtokens.org/format/",
+  "typography": {
+    "font-family": {
+      "display": {
+        "$value": "Oswald",
+        "$type": "fontFamily",
+        "$description": "Condensed display font for hero numerals and handlebar maneuver banners"
+      },
+      "mono": {
+        "$value": "JetBrains Mono",
+        "$type": "fontFamily",
+        "$description": "Tabular monospace with slashed zero for telemetry metrics and status capsules"
+      },
+      "ui": {
+        "$value": "Inter",
+        "$type": "fontFamily",
+        "$description": "High-legibility sans-serif with full Cyrillic and German diacritic coverage"
+      }
+    },
+    "font-size": {
+      "hero": {
+        "$value": 42,
+        "$type": "dimension",
+        "$description": "Display hero headline size (42pt)"
+      },
+      "hud-maneuver": {
+        "$value": 36,
+        "$type": "dimension",
+        "$description": "Handlebar turn-by-turn maneuver banner size (36pt)"
+      },
+      "metric-xl": {
+        "$value": 30,
+        "$type": "dimension",
+        "$description": "Primary monospace telemetry readout size (30pt)"
+      },
+      "h1": {
+        "$value": 22,
+        "$type": "dimension",
+        "$description": "Primary screen heading size (22pt)"
+      },
+      "metric-md": {
+        "$value": 20,
+        "$type": "dimension",
+        "$description": "Secondary monospace telemetry readout size (20pt)"
+      },
+      "h2": {
+        "$value": 17,
+        "$type": "dimension",
+        "$description": "Section heading size (17pt)"
+      },
+      "body": {
+        "$value": 14,
+        "$type": "dimension",
+        "$description": "Standard body copy size (14pt)"
+      },
+      "capsule": {
+        "$value": 11,
+        "$type": "dimension",
+        "$description": "Uppercase monospace capsule and status chip size (11pt)"
+      }
+    }
+  },
+  "textStyles": {
+    "display-hero": {
+      "figmaStyle": "Display/Hero",
+      "fontFamily": "{typography.font-family.display}",
+      "fontWeight": 700,
+      "fontSize": "{typography.font-size.hero}",
+      "lineHeight": 44,
+      "letterSpacing": 0.0,
+      "tabularNums": true,
+      "slashedZero": false,
+      "uppercase": true,
+      "swiftTextStyle": "largeTitle",
+      "hudDynamicTypeMaxScale": 1.35
+    },
+    "display-hud-maneuver": {
+      "figmaStyle": "Display/HUDManeuver",
+      "fontFamily": "{typography.font-family.display}",
+      "fontWeight": 700,
+      "fontSize": "{typography.font-size.hud-maneuver}",
+      "lineHeight": 38,
+      "letterSpacing": 0.0,
+      "tabularNums": true,
+      "slashedZero": false,
+      "uppercase": true,
+      "swiftTextStyle": "title",
+      "hudDynamicTypeMaxScale": 1.3
+    },
+    "mono-metric-xl": {
+      "figmaStyle": "Mono/MetricXL",
+      "fontFamily": "{typography.font-family.mono}",
+      "fontWeight": 700,
+      "fontSize": "{typography.font-size.metric-xl}",
+      "lineHeight": 34,
+      "letterSpacing": 0.0,
+      "tabularNums": true,
+      "slashedZero": true,
+      "uppercase": false,
+      "swiftTextStyle": "title",
+      "hudDynamicTypeMaxScale": 1.35
+    },
+    "mono-metric-md": {
+      "figmaStyle": "Mono/MetricMD",
+      "fontFamily": "{typography.font-family.mono}",
+      "fontWeight": 700,
+      "fontSize": "{typography.font-size.metric-md}",
+      "lineHeight": 24,
+      "letterSpacing": 0.0,
+      "tabularNums": true,
+      "slashedZero": true,
+      "uppercase": false,
+      "swiftTextStyle": "title3",
+      "hudDynamicTypeMaxScale": 1.4
+    },
+    "mono-label": {
+      "figmaStyle": "Mono/Label",
+      "fontFamily": "{typography.font-family.mono}",
+      "fontWeight": 500,
+      "fontSize": 12,
+      "lineHeight": 16,
+      "letterSpacing": 0.6,
+      "tabularNums": true,
+      "slashedZero": true,
+      "uppercase": true,
+      "swiftTextStyle": "caption",
+      "hudDynamicTypeMaxScale": null
+    },
+    "mono-capsule": {
+      "figmaStyle": "Mono/Capsule",
+      "fontFamily": "{typography.font-family.mono}",
+      "fontWeight": 700,
+      "fontSize": "{typography.font-size.capsule}",
+      "lineHeight": 14,
+      "letterSpacing": 1.1,
+      "tabularNums": true,
+      "slashedZero": true,
+      "uppercase": true,
+      "swiftTextStyle": "caption2",
+      "hudDynamicTypeMaxScale": null
+    },
+    "heading-h1": {
+      "figmaStyle": "Heading/H1",
+      "fontFamily": "{typography.font-family.ui}",
+      "fontWeight": 700,
+      "fontSize": "{typography.font-size.h1}",
+      "lineHeight": 28,
+      "letterSpacing": -0.2,
+      "tabularNums": false,
+      "slashedZero": false,
+      "uppercase": false,
+      "swiftTextStyle": "title2",
+      "hudDynamicTypeMaxScale": null
+    },
+    "heading-h2": {
+      "figmaStyle": "Heading/H2",
+      "fontFamily": "{typography.font-family.ui}",
+      "fontWeight": 600,
+      "fontSize": "{typography.font-size.h2}",
+      "lineHeight": 22,
+      "letterSpacing": -0.1,
+      "tabularNums": false,
+      "slashedZero": false,
+      "uppercase": false,
+      "swiftTextStyle": "headline",
+      "hudDynamicTypeMaxScale": null
+    },
+    "body-medium": {
+      "figmaStyle": "Body/Medium",
+      "fontFamily": "{typography.font-family.ui}",
+      "fontWeight": 500,
+      "fontSize": "{typography.font-size.body}",
+      "lineHeight": 20,
+      "letterSpacing": 0.0,
+      "tabularNums": false,
+      "slashedZero": false,
+      "uppercase": false,
+      "swiftTextStyle": "subheadline",
+      "hudDynamicTypeMaxScale": null
+    },
+    "body-regular": {
+      "figmaStyle": "Body/Regular",
+      "fontFamily": "{typography.font-family.ui}",
+      "fontWeight": 400,
+      "fontSize": "{typography.font-size.body}",
+      "lineHeight": 20,
+      "letterSpacing": 0.0,
+      "tabularNums": false,
+      "slashedZero": false,
+      "uppercase": false,
+      "swiftTextStyle": "subheadline",
+      "hudDynamicTypeMaxScale": null
+    },
+    "body-caption": {
+      "figmaStyle": "Body/Caption",
+      "fontFamily": "{typography.font-family.ui}",
+      "fontWeight": 400,
+      "fontSize": 12,
+      "lineHeight": 16,
+      "letterSpacing": 0.1,
+      "tabularNums": false,
+      "slashedZero": false,
+      "uppercase": false,
+      "swiftTextStyle": "caption",
+      "hudDynamicTypeMaxScale": null
+    }
+  }
+}
