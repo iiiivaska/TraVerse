@@ -601,6 +601,7 @@ def audit_route_edges(
         "shape_match": "edge_walk",
         "filters": {
             "attributes": [
+                "shape",
                 "edge.way_id",
                 "edge.begin_shape_index",
                 "edge.end_shape_index",
@@ -628,7 +629,11 @@ def audit_route_edges(
         payload["shape_match"] = "map_snap"
         ta = post_valhalla(base_url, "trace_attributes", payload)
 
-    used_coords = [(p["lat"], p["lon"]) for p in shape]
+    matched_shape = ta.get("shape")
+    if isinstance(matched_shape, str) and matched_shape:
+        used_coords = decode_polyline6(matched_shape)
+    else:
+        used_coords = [(p["lat"], p["lon"]) for p in shape]
     return evaluate_audit_edges(ta.get("edges", []), used_coords, maneuvers, profile_name)
 
 

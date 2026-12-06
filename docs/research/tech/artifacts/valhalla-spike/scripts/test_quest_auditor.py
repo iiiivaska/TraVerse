@@ -233,6 +233,75 @@ class QuestSafetyAuditorRegressionTests(unittest.TestCase):
         self.assertLess(res["total_problematic_pct"], 15.0)
         self.assertTrue(res["passes_20pct_kill_criterion"])
 
+    def test_audit_route_edges_uses_response_shape_for_edge_indices(self):
+        # Verify audit_route_edges decodes `ta["shape"]` (not downsampled input coords)
+        # so edge `begin_shape_index`/`end_shape_index` align 1-to-1 with response geometry.
+        from unittest.mock import patch
+
+        # Encode a 4-point straight line (precision-6) using Valhalla polyline6 encoding
+        def encode_poly6(pts):
+            out = []
+            prev_lat = prev_lon = 0
+            for lat, lon in pts:
+                for val in (round(lat * 1e6) - prev_lat, round(lon * 1e6) - prev_lon):
+                    v = ~(val << 1) if val < 0 else (val << 1)
+                    while v >= 0x20:
+                        out.append(chr((0x20 | (v & 0x1F)) + 63))
+                        v >>= 5
+                    out.append(chr(v + 63))
+                prev_lat, prev_lon = round(lat * 1e6), round(lon * 1e6)
+            return "".join(out)
+
+        # Response geometry has a 1 km out-and-back spur on indices 0..2 followed by 1 km clean leg 2..4
+        resp_pts = [
+            (52.5000, 13.4000),
+            (52.5090, 13.4000),  # 1 km north
+            (52.5000, 13.4000),  # 1 km south (backtrack!)
+            (52.5000, 13.4150),  # ~1 km east
+            (52.4910, 13.4150),  # 1 km south
+        ]
+        mock_ta = {
+            "shape": encode_poly6(resp_pts),
+            "edges": [
+                {
+                    "way_id": 1,
+                    "begin_shape_index": 0,
+                    "end_shape_index": 2,
+                    "length": 2.0,
+                    "road_class": "primary",
+                    "use": "road",
+                    "surface": "paved_smooth",
+                    "cycle_lane": "none",
+                    "speed": 20.0,
+                    "speed_limit": 70.0,
+                    "lane_count": 2,
+                    "sac_scale": 0,
+                },
+                {
+                    "way_id": 2,
+                    "begin_shape_index": 2,
+                    "end_shape_index": 4,
+                    "length": 2.0,
+                    "road_class": "residential",
+                    "use": "road",
+                    "surface": "paved_smooth",
+                    "cycle_lane": "dedicated",
+                    "speed": 20.0,
+                    "speed_limit": 30.0,
+                    "lane_count": 1,
+                    "sac_scale": 0,
+                },
+            ],
+        }
+        # Pass intentionally different/shorter input coords to prove response shape is used
+        coarse_input = [(52.5000, 13.4000), (52.4910, 13.4150)]
+        with patch.object(gq, "post_valhalla", return_value=mock_ta) as mocked:
+            res = gq.audit_route_edges("http://unused", coarse_input, [], "city")
+            sent_attrs = mocked.call_args[0][2]["filters"]["attributes"]
+            self.assertIn("shape", sent_attrs)
+        # Spur (2 km of 4 km = 50%) is BOTH hazardous and backtracked; union must stay ~50%, not 100%
+        self.assertAlmostEqual(res["total_problematic_pct"], 50.0, delta=3.0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -5,8 +5,8 @@ Measures real Linux arm64 /proc/self/status RSS (VmRSS, VmHWM, RssAnon, RssFile)
 mmap (tile_extract) vs loose tile_dir + LRU hard cap, cold/warm p50/p95 latencies,
 3-Quest concurrent execution (Hypothesis 1), and Region Pack boundary safety (Hypothesis 3).
 """
-import concurrent.futures
 import json
+import multiprocessing as mp
 import os
 import statistics
 import subprocess
@@ -27,7 +27,44 @@ def read_proc_memory_kb() -> dict:
                 if line.startswith(k + ":"):
                     parts = line.split()
                     out[k] = int(parts[1])  # kB
+    # Also capture smaps_rollup (Pss / Private_Dirty / Shared_Clean) when available
+    try:
+        with open("/proc/self/smaps_rollup", "r", encoding="utf-8") as f:
+            for line in f:
+                for k in ("Pss", "Private_Dirty", "Shared_Clean", "Rss"):
+                    if line.startswith(k + ":"):
+                        out[f"smaps_{k}"] = int(line.split()[1])
+    except OSError:
+        pass
     return out
+
+
+def _parallel_actor_worker(
+    cfg_path: str, req: dict, barrier_start, barrier_hold, result_queue, idx: int
+) -> None:
+    """
+    Runs in its own OS process (zero Python GIL serialization) with a live Valhalla Actor,
+    synchronizes on `barrier_start` so all 3 C++ route() calls execute simultaneously,
+    holds the Actor alive across `barrier_hold` while reporting peak /proc/self/status
+    and /proc/self/smaps_rollup memory, then exits.
+    """
+    mem_pre = read_proc_memory_kb()
+    actor = valhalla.Actor(cfg_path)
+    barrier_start.wait()
+    t0 = time.perf_counter()
+    res = actor.route(req)
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    barrier_hold.wait()
+    mem_peak = read_proc_memory_kb()
+    result_queue.put({
+        "idx": idx,
+        "dist_km": round(float(res["trip"]["summary"]["length"]), 2),
+        "elapsed_ms": round(elapsed_ms, 2),
+        "mem_pre_kb": mem_pre,
+        "mem_peak_kb": mem_peak,
+    })
+    # Keep actor reference alive until after peak memory snapshot
+    _ = actor
 
 
 def make_config(base_cfg_path: str, mode: str, max_cache_bytes: int = 64 * 1024 * 1024) -> str:
@@ -268,18 +305,54 @@ def run_single_mode(region: str, base_cfg: str, mode: str) -> dict:
         seq_batch_samples.sort()
         mem_after_warm = read_proc_memory_kb()
 
-        # Parallel 3-Quest test with 3 separate actors (worst-case RAM Hypothesis 1!)
+        # True OS-parallel 3-Actor test via multiprocessing + Barrier (bypasses pybind11 GIL
+        # serialization and holds all 3 live Actors simultaneously during peak memory capture).
+        ctx = mp.get_context("spawn")
+        barrier_start = ctx.Barrier(3)
+        barrier_hold = ctx.Barrier(3)
+        q = ctx.Queue()
+        keys3 = ("quest_loop_1", "quest_loop_2", "quest_a_to_b")
+        procs = [
+            ctx.Process(
+                target=_parallel_actor_worker,
+                args=(cfg_path, reqs[k], barrier_start, barrier_hold, q, i),
+            )
+            for i, k in enumerate(keys3)
+        ]
         t_par0 = time.perf_counter()
-        def worker_task(req_key):
-            a = valhalla.Actor(cfg_path)
-            r = a.route(reqs[req_key])
-            return r["trip"]["summary"]["length"]
-
-        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
-            futs = [ex.submit(worker_task, k) for k in ("quest_loop_1", "quest_loop_2", "quest_a_to_b")]
-            par_dists = [f.result() for f in futs]
-        par_3actors_ms = (time.perf_counter() - t_par0) * 1000.0
-        mem_after_par3 = read_proc_memory_kb()
+        for p in procs:
+            p.start()
+        worker_stats = [q.get(timeout=60) for _ in range(3)]
+        for p in procs:
+            p.join(timeout=30)
+            if p.exitcode != 0:
+                raise RuntimeError(f"Parallel Valhalla worker exited with code {p.exitcode}")
+        par_3actors_wall_ms = (time.perf_counter() - t_par0) * 1000.0
+        worker_stats.sort(key=lambda x: x["idx"])
+        par_dists = [w["dist_km"] for w in worker_stats]
+        par_route_max_ms = max(w["elapsed_ms"] for w in worker_stats)
+        # Aggregate delta across all 3 simultaneously-live Actors:
+        # Sum incremental dirty anon across all 3 Actors + shared mmap RssFile (counted once via max/Pss)
+        sum_delta_anon_kb = sum(
+            max(0, w["mem_peak_kb"]["RssAnon"] - w["mem_pre_kb"]["RssAnon"])
+            for w in worker_stats
+        )
+        sum_pss_kb = sum(w["mem_peak_kb"].get("smaps_Pss", w["mem_peak_kb"]["VmRSS"]) for w in worker_stats)
+        sum_private_dirty_kb = sum(
+            w["mem_peak_kb"].get("smaps_Private_Dirty", w["mem_peak_kb"]["RssAnon"])
+            for w in worker_stats
+        )
+        max_rss_file_kb = max(w["mem_peak_kb"]["RssFile"] for w in worker_stats)
+        parallel_3_summary = {
+            "barrier_synchronized_processes": 3,
+            "max_concurrent_route_ms": round(par_route_max_ms, 2),
+            "total_spawn_and_join_ms": round(par_3actors_wall_ms, 2),
+            "sum_delta_rss_anon_kb": sum_delta_anon_kb,
+            "sum_smaps_pss_kb": sum_pss_kb,
+            "sum_smaps_private_dirty_kb": sum_private_dirty_kb,
+            "max_rss_file_kb": max_rss_file_kb,
+            "per_worker_route_ms": [w["elapsed_ms"] for w in worker_stats],
+        }
 
         # Boundary tests (Hypothesis 3 - E-1)
         boundary_results = []
@@ -310,14 +383,13 @@ def run_single_mode(region: str, base_cfg: str, mode: str) -> dict:
             "warm_timings": timings,
             "seq_3_quests_p50_ms": round(statistics.median(seq_batch_samples), 2),
             "seq_3_quests_p95_ms": round(seq_batch_samples[int(0.95 * (len(seq_batch_samples) - 1))], 2),
-            "parallel_3_actors_ms": round(par_3actors_ms, 2),
+            "parallel_3_actors": parallel_3_summary,
             "parallel_3_dists_km": [round(d, 2) for d in par_dists],
             "memory_kb": {
                 "before_init": mem_before,
                 "after_init": mem_after_init,
                 "after_cold": mem_after_cold,
                 "after_warm": mem_after_warm,
-                "after_parallel_3_actors": mem_after_par3,
             },
             "boundary_tests": boundary_results,
         }
