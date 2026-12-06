@@ -1,0 +1,33 @@
+name: Design System CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  token-ssot-and-zero-hardcode:
+    name: Token SSOT & Zero-Hardcode Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout SDK
+        uses: actions/checkout@v7
+
+      - name: Verify Token SSOT codegen (0 drift + WCAG + SunlightHUD opacity)
+        run: python3 tools/generate_tokens.py --check
+
+      - name: Verify AST Zero-Hardcode Gate
+        run: python3 tools/check_zero_hardcode.py .
+
+  swiftpm-test:
+    name: SwiftPM Build & Test (macOS)
+    runs-on: macos-15
+    steps:
+      - name: Checkout SDK
+        uses: actions/checkout@v7
+
+      - name: Run SwiftPM tests
+        run: swift test

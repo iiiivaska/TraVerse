@@ -1,0 +1,83 @@
+{
+  "$schema": "https://tr.designtokens.org/format/",
+  "elevation": {
+    "dock": {
+      "figmaStyle": "Elevation/Dock",
+      "$type": "shadow",
+      "$description": "Tactile bottom sheet elevation above map canvas",
+      "offsetX": 0,
+      "offsetY": -4,
+      "blurRadius": 20,
+      "spread": 0,
+      "androidElevationDp": 8,
+      "shadowColor": "#0A0C0F",
+      "opacity": {
+        "atlas-light": 0.08,
+        "atlas-dark": 0.36,
+        "sunlight-hud": 0.0
+      },
+      "sunlightBorderWidth": 2
+    },
+    "floating-control": {
+      "figmaStyle": "Elevation/FloatingControl",
+      "$type": "shadow",
+      "$description": "Floating map chip, recenter button, and HUD pill elevation",
+      "offsetX": 0,
+      "offsetY": 4,
+      "blurRadius": 12,
+      "spread": 0,
+      "androidElevationDp": 6,
+      "shadowColor": "#0A0C0F",
+      "opacity": {
+        "atlas-light": 0.12,
+        "atlas-dark": 0.44,
+        "sunlight-hud": 0.0
+      },
+      "sunlightBorderWidth": 2
+    },
+    "card-subtle": {
+      "figmaStyle": "Elevation/CardSubtle",
+      "$type": "shadow",
+      "$description": "Subtle card lift inside matte sheets",
+      "offsetX": 0,
+      "offsetY": 1,
+      "blurRadius": 4,
+      "spread": 0,
+      "androidElevationDp": 2,
+      "shadowColor": "#0A0C0F",
+      "opacity": {
+        "atlas-light": 0.05,
+        "atlas-dark": 0.24,
+        "sunlight-hud": 0.0
+      },
+      "sunlightBorderWidth": 1
+    }
+  },
+  "surfaceGlass": {
+    "ios26Glass": {
+      "minIosVersion": "26.0",
+      "swiftApi": "glassEffect(.regular, in: RoundedRectangle(cornerRadius: radius))",
+      "tintOpacity": 0.16,
+      "borderToken": "border/subtle",
+      "allowedInSunlightHud": false,
+      "allowedWithReduceTransparency": false
+    },
+    "iosLegacyMaterial": {
+      "minIosVersion": "16.4",
+      "maxIosVersion": "25.9",
+      "swiftApi": ".ultraThinMaterial",
+      "tintOpacity": 0.22,
+      "borderToken": "border/subtle",
+      "allowedInSunlightHud": false,
+      "allowedWithReduceTransparency": false
+    },
+    "reduceTransparencyFallback": {
+      "surfaceToken": "surface/dock",
+      "cardSurfaceToken": "surface/card",
+      "borderToken": "border/strong",
+      "opacity": 1.0,
+      "allowedInSunlightHud": true,
+      "allowedWithReduceTransparency": true
+    }
+  }
+}

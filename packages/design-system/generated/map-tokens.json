@@ -1,0 +1,193 @@
+{
+  "schemaVersion": "1.0.0",
+  "generatedNote": "DO NOT EDIT — GENERATED FROM tokens/",
+  "figmaChangelogRev": "rev-004",
+  "themes": {
+    "atlas-light": {
+      "fog": {
+        "token": "map/fog",
+        "hex": "#D6DCE6C7",
+        "hexRgb": "#D6DCE6",
+        "r": 0.839216,
+        "g": 0.862745,
+        "b": 0.901961,
+        "alpha": 0.780392,
+        "rgbaArray": [
+          0.839216,
+          0.862745,
+          0.901961,
+          0.780392
+        ]
+      },
+      "privacyZone": {
+        "token": "map/privacy-zone",
+        "hex": "#7C3AED38",
+        "hexRgb": "#7C3AED",
+        "r": 0.486275,
+        "g": 0.227451,
+        "b": 0.929412,
+        "alpha": 0.219608,
+        "rgbaArray": [
+          0.486275,
+          0.227451,
+          0.929412,
+          0.219608
+        ]
+      },
+      "routeHighlight": {
+        "token": "map/route-highlight",
+        "hex": "#C88200",
+        "hexRgb": "#C88200",
+        "r": 0.784314,
+        "g": 0.509804,
+        "b": 0.0,
+        "alpha": 1.0,
+        "rgbaArray": [
+          0.784314,
+          0.509804,
+          0.0,
+          1.0
+        ]
+      },
+      "corridorStroke": {
+        "token": "map/corridor-stroke",
+        "hex": "#1D4ED8",
+        "hexRgb": "#1D4ED8",
+        "r": 0.113725,
+        "g": 0.305882,
+        "b": 0.847059,
+        "alpha": 1.0,
+        "rgbaArray": [
+          0.113725,
+          0.305882,
+          0.847059,
+          1.0
+        ]
+      }
+    },
+    "atlas-dark": {
+      "fog": {
+        "token": "map/fog",
+        "hex": "#0B0E14CC",
+        "hexRgb": "#0B0E14",
+        "r": 0.043137,
+        "g": 0.054902,
+        "b": 0.078431,
+        "alpha": 0.8,
+        "rgbaArray": [
+          0.043137,
+          0.054902,
+          0.078431,
+          0.8
+        ]
+      },
+      "privacyZone": {
+        "token": "map/privacy-zone",
+        "hex": "#A78BFA47",
+        "hexRgb": "#A78BFA",
+        "r": 0.654902,
+        "g": 0.545098,
+        "b": 0.980392,
+        "alpha": 0.278431,
+        "rgbaArray": [
+          0.654902,
+          0.545098,
+          0.980392,
+          0.278431
+        ]
+      },
+      "routeHighlight": {
+        "token": "map/route-highlight",
+        "hex": "#FFB81C",
+        "hexRgb": "#FFB81C",
+        "r": 1.0,
+        "g": 0.721569,
+        "b": 0.109804,
+        "alpha": 1.0,
+        "rgbaArray": [
+          1.0,
+          0.721569,
+          0.109804,
+          1.0
+        ]
+      },
+      "corridorStroke": {
+        "token": "map/corridor-stroke",
+        "hex": "#528BFF",
+        "hexRgb": "#528BFF",
+        "r": 0.321569,
+        "g": 0.545098,
+        "b": 1.0,
+        "alpha": 1.0,
+        "rgbaArray": [
+          0.321569,
+          0.545098,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    "sunlight-hud": {
+      "fog": {
+        "token": "map/fog",
+        "hex": "#C8D0DCB8",
+        "hexRgb": "#C8D0DC",
+        "r": 0.784314,
+        "g": 0.815686,
+        "b": 0.862745,
+        "alpha": 0.721569,
+        "rgbaArray": [
+          0.784314,
+          0.815686,
+          0.862745,
+          0.721569
+        ]
+      },
+      "privacyZone": {
+        "token": "map/privacy-zone",
+        "hex": "#7C3AED38",
+        "hexRgb": "#7C3AED",
+        "r": 0.486275,
+        "g": 0.227451,
+        "b": 0.929412,
+        "alpha": 0.219608,
+        "rgbaArray": [
+          0.486275,
+          0.227451,
+          0.929412,
+          0.219608
+        ]
+      },
+      "routeHighlight": {
+        "token": "map/route-highlight",
+        "hex": "#F5A600",
+        "hexRgb": "#F5A600",
+        "r": 0.960784,
+        "g": 0.65098,
+        "b": 0.0,
+        "alpha": 1.0,
+        "rgbaArray": [
+          0.960784,
+          0.65098,
+          0.0,
+          1.0
+        ]
+      },
+      "corridorStroke": {
+        "token": "map/corridor-stroke",
+        "hex": "#1D4ED8",
+        "hexRgb": "#1D4ED8",
+        "r": 0.113725,
+        "g": 0.305882,
+        "b": 0.847059,
+        "alpha": 1.0,
+        "rgbaArray": [
+          0.113725,
+          0.305882,
+          0.847059,
+          1.0
+        ]
+      }
+    }
+  }
+}
