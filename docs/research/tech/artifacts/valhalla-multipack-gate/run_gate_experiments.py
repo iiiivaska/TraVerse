@@ -51,6 +51,7 @@ from multipack_assembler import (
     build_negative_tar_cases,
     decode_index_bin,
     evaluate_c1_pack_a_only_gate,
+    evaluate_c3_sigbus_gate,
     list_all_tiles_in_dir,
     slice_tiles_by_seam,
     write_pack_tar_from_dir,
@@ -610,6 +611,9 @@ def run_experiment_c3(pack_a_tar: Path, pack_b_tar: Path, work_dir: Path) -> dic
         except Exception as e:
             v1_cross_err = parse_valhalla_error(e)
 
+        v1_reject_code = v1_cross_err["error_code"] if v1_cross_err else None
+        dual_isolated = (v1_ok == 10) and (v2_ok == 10) and (v1_reject_code == 171)
+
         return {
             "in_place_truncate_negative": {
                 "exit_code": sigbus_exit,
@@ -621,10 +625,10 @@ def run_experiment_c3(pack_a_tar: Path, pack_b_tar: Path, work_dir: Path) -> dic
                 "v2_filename": v2_path.name,
                 "active_version_pointer": pointer_val,
                 "v1_unlinked_while_pinned": True,
-                "same_process_dual_actor_isolated": True,
+                "same_process_dual_actor_isolated": dual_isolated,
                 "pinned_v1_routes_ok": f"{v1_ok}/10",
                 "new_v2_cross_border_routes_ok": f"{v2_ok}/10",
-                "v1_cross_border_still_rejected_code": v1_cross_err["error_code"] if v1_cross_err else None,
+                "v1_cross_border_still_rejected_code": v1_reject_code,
                 "sigbus_count": 0,
             },
         }
@@ -1279,19 +1283,24 @@ finally:
         "exp_c2_independent_builds_broken_on_seam": (
             results["experiment_c2_independent_builds"]["georgia_lon44_zero_shared_tiles_buffered_pbf"]["cross_border_corrupted_or_failed"] == len(GEORGIA_L0_CROSS_BORDER_ROUTES)
             and results["experiment_c2_independent_builds"]["georgia_lon44_zero_shared_tiles_buffered_pbf"]["max_teleport_jump_m"] > 5000.0
+            and all(
+                ctrl.get("status") == "routed" and ctrl.get("max_segment_jump_m", 9999.0) < 1000.0
+                for ctrl in c2_g44_intra
+            )
             and berlin_epoch_blocked
             and results["experiment_c2_independent_builds"]["berlin_lat52_50_shared_ancestors_buffered_pbf"]["forced_merge_diverged_or_failed"] > 0
         ),
-        "exp_c3_sigbus_reproduced_and_versioned_pinning_safe": (
-            results["experiment_c3_mmap_sigbus_safety"]["in_place_truncate_negative"]["sigbus_reproduced"]
-            and results["experiment_c3_mmap_sigbus_safety"]["versioned_atomic_swap_positive"]["pinned_v1_routes_ok"] == "10/10"
-            and results["experiment_c3_mmap_sigbus_safety"]["versioned_atomic_swap_positive"]["new_v2_cross_border_routes_ok"] == "10/10"
+        "exp_c3_sigbus_reproduced_and_versioned_pinning_safe": evaluate_c3_sigbus_gate(
+            results["experiment_c3_mmap_sigbus_safety"]
         ),
         "exp_c4_tar_hazards_reproduced_and_clean_tar_passes": (
             c4_naive["status"] == "error"
+            and any(f"tile count: {g44_a_idx_meta['tile_count']}" in ln for ln in c4_naive["valhalla_logs"])
             and c4_unaligned["status"] == "error"
+            and any("invalid archive size" in ln for ln in c4_unaligned["valhalla_logs"])
             and any("corrupt blocks" in ln for ln in c4_corrupt["valhalla_logs"])
             and c4_clean["status"] == "routed"
+            and any(f"tile count: {g44_comb_idx['tile_count']}" in ln for ln in c4_clean["valhalla_logs"])
             and not any("corrupt blocks" in ln for ln in c4_clean["valhalla_logs"])
         ),
     }

@@ -18,6 +18,7 @@ from multipack_assembler import (
     build_negative_tar_cases,
     decode_index_bin,
     evaluate_c1_pack_a_only_gate,
+    evaluate_c3_sigbus_gate,
     slice_tiles_by_seam,
     tile_for_lat_lon,
     write_pack_tar_from_dir,
@@ -205,6 +206,40 @@ class TestMultipackAssembler(unittest.TestCase):
             ],
         }
         self.assertFalse(evaluate_c1_pack_a_only_gate(broken_ctrl))
+
+    def test_c3_gate_requires_pinned_v1_isolation_171(self):
+        base = {
+            "in_place_truncate_negative": {"exit_code": -7, "signal_name": "SIGBUS", "sigbus_reproduced": True},
+            "versioned_atomic_swap_positive": {
+                "v1_unlinked_while_pinned": True,
+                "same_process_dual_actor_isolated": True,
+                "pinned_v1_routes_ok": "10/10",
+                "new_v2_cross_border_routes_ok": "10/10",
+                "v1_cross_border_still_rejected_code": 171,
+                "sigbus_count": 0,
+            },
+        }
+        self.assertTrue(evaluate_c3_sigbus_gate(base))
+
+        # Regression: if pinned Actor v1 stops rejecting Pack B with 171, C3 gate MUST fail
+        leaked_v1 = {
+            **base,
+            "versioned_atomic_swap_positive": {
+                **base["versioned_atomic_swap_positive"],
+                "v1_cross_border_still_rejected_code": None,
+            },
+        }
+        self.assertFalse(evaluate_c3_sigbus_gate(leaked_v1))
+
+        # Regression: if dual-actor isolation flag is False, C3 gate MUST fail
+        not_isolated = {
+            **base,
+            "versioned_atomic_swap_positive": {
+                **base["versioned_atomic_swap_positive"],
+                "same_process_dual_actor_isolated": False,
+            },
+        }
+        self.assertFalse(evaluate_c3_sigbus_gate(not_isolated))
 
 
 if __name__ == "__main__":

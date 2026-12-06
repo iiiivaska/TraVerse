@@ -582,3 +582,24 @@ def evaluate_c1_pack_a_only_gate(c1_results: dict) -> bool:
             return False
 
     return True
+
+
+def evaluate_c3_sigbus_gate(c3_results: dict) -> bool:
+    """
+    Evaluates the Experiment C3 mmap/SIGBUS safety and active-Ride FD pinning gate:
+      - Negative test MUST reproduce real OS SIGBUS on in-place truncate.
+      - Positive test MUST keep pinned Actor v1 isolated on Pack A (10/10 intra-pack routes OK
+        AND cross-border route still rejected with error 171) while Actor v2 serves 10/10
+        cross-border routes in the same process with 0 SIGBUS.
+    """
+    neg = c3_results.get("in_place_truncate_negative") or {}
+    pos = c3_results.get("versioned_atomic_swap_positive") or {}
+    return bool(
+        neg.get("sigbus_reproduced") is True
+        and pos.get("v1_unlinked_while_pinned") is True
+        and pos.get("same_process_dual_actor_isolated") is True
+        and pos.get("pinned_v1_routes_ok") == "10/10"
+        and pos.get("new_v2_cross_border_routes_ok") == "10/10"
+        and pos.get("v1_cross_border_still_rejected_code") == 171
+        and pos.get("sigbus_count") == 0
+    )
