@@ -16,7 +16,9 @@ on:
 
 permissions:
   contents: read
+  issues: read
   pull-requests: read
+  checks: read
   statuses: write
 
 concurrency:
@@ -85,9 +87,9 @@ jobs:
           for r in result.get("reasons") or []:
               print(f"  - {r}")
 
-          if not sha:
-              print("No head SHA returned; skipping commit status update.", file=sys.stderr)
-              sys.exit(0)
+          if not sha or state == "error":
+              print("Gate evaluation failed with API error; failing workflow loudly.", file=sys.stderr)
+              sys.exit(1)
 
           api_state = state if state in ("pending", "failure", "success", "error") else "error"
           status_proc = subprocess.run(
