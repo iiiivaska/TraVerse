@@ -33,10 +33,11 @@ Repo-local skills live in `.agents/skills/` (symlinked at `.claude/skills/`) alo
 | **Product grilling & decisions** | `grill-with-docs` (`grilling` + `domain-modeling`), `identify-assumptions-new`, `strategy-red-team`, `pre-mortem` | `gh` CLI (Wayfinder tickets) |
 | **PRD & spec synthesis** | `create-prd` (product specs), `to-spec` / `to-tickets` (engineering specs) | `gh` CLI |
 | **Market & competitor intel** | `competitor-profiling`, `research` | `exa` (deep search), `firecrawl` (scrape pricing/pages) |
-| **Monetization, paywall & growth** | `monetization-strategy`, `pricing`, `paywalls`, `onboarding`, `marketing-loops`, `aso`, `product-name` | `exa`, `firecrawl` |
+| **Monetization, paywall & growth** | `monetization-strategy`, `pricing`, `paywalls`, `onboarding`, `marketing-loops`, `aso`, `product-name`, `apple-appstore-reviewer` | `exa`, `firecrawl` |
 | **Geo, API/ToS & MAU cost spikes** | `geo-tech-spike`, `research` | `context7` (SDK/API docs), `exa`, `firecrawl` |
 | **UX flows & interactive prototypes** | `prototype`, `frontend-design`, `webapp-testing`, `mobile-ios-design`, `mobile-android-design` | `figma` (design files), `playwright` / browser (verify & screenshot HTML prototypes) |
 | **Engineering, verification & QA** | `wayfinder`, `codebase-design`, `implement`, `tdd`, `verification-before-completion`, `code-review`, `diagnosing-bugs` | `context7` (up-to-date docs), `playwright` / Stage 2 simulator MCPs, `gh` CLI |
+| **Store release, TestFlight & Play tracks** | `apple-appstore-reviewer`, `aso` + Stage 2 `asc-*` & `gplay-*` skills (`docs/agents/toolbox.md`) | Stage 2 `asc` CLI (App Store Connect/TestFlight) & `gplay` CLI (Google Play tracks) |
 
 ## Delivery, Verification & PR Gate
 

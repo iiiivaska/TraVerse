@@ -1,5 +1,12 @@
 {
   "skills": {
+    "apple-appstore-reviewer": {
+      "commit": "43a11657b19afaa96568f4736a14f80583b8f583",
+      "computedHash": "be0e13fc7d40536a1fb6f3e9af524aa60c45a39a403e142d19a55243e95af18e",
+      "skillPath": "skills/apple-appstore-reviewer/SKILL.md",
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
+    },
     "aso": {
       "commit": "7f27586ad939437a79600c5643278073cdbc089d",
       "computedHash": "2a1c92aea59389a5a7379cd07360ce1dfd3de5765c19424ea293e7e581c7ee68",
