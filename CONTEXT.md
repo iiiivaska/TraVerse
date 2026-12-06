@@ -1,6 +1,6 @@
 # TraVerse
 
-Cycling exploration domain covering Fog of War map discovery, hexagonal territories, exploration quests, route planning, ride recording, bike maintenance, external activity imports, and future social exploration.
+Cycling exploration domain covering Fog of War map discovery, hexagonal territories, exploration quests, offline region packs, route planning, ride recording, bike maintenance, external activity imports, and future social exploration.
 
 ## Exploration & Map
 
@@ -23,6 +23,10 @@ _Avoid_: Mission, challenge, task, errand
 **Achievement**:
 A long-term milestone or badge earned by unlocking Hex counts, completing geographic areas, or reaching exploration milestones across Rides.
 _Avoid_: Trophy, medal, quest
+
+**Region Pack**:
+A single downloadable geographic bundle combining offline vector map data, a cycling routing graph, and the rideable Hex index for a region.
+_Avoid_: Offline map, tile pack, graph download, map bundle
 
 ## Riding & Navigation
 
