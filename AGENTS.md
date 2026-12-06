@@ -24,6 +24,7 @@ Read the relevant pointer before acting in that area:
 - `docs/agents/toolbox.md` — full MCP inventory and Stage 2 skill/MCP install catalog (activate after stack ADR).
 - `docs/agents/orchestration.md` — Orca multi-agent coordinator/worker split, dynamic latest-model selection, and effort routing rules.
 - `docs/agents/delivery-workflow.md` — canonical ticket schema, mandatory Verification Flow, visual screenshot inspection, adversarial bug-hunting, and PR gate.
+- `docs/agents/review-guidelines.md` — AI PR reviewer constitution (`[P0]`/`[P1]`/`[P2]` rubric, anti-nitpick rules, OpenAI Codex GitHub App + local `scripts/codex-pr-review.sh` on `gpt-6.2-sol`, and 2-round closed-loop fix protocol).
 - `docs/agents/branching-and-versioning.md` — Trunk-Based branching (`main`, short-lived `<type>/issue-<N>-<slug>`, `release/vX.Y`, `hotfix/vX.Y.Z`), Squash & Merge, branch cleanup, and SemVer / iOS+Android build numbering.
 
 ## Skill & MCP Routing Map
@@ -50,7 +51,16 @@ Full workflow in `docs/agents/delivery-workflow.md`; templates in `.github/ISSUE
 - **Structured tickets**: every code, architecture, prototype, or behavioral product ticket must define **Context**, **Goal**, **Action Points**, **Acceptance Criteria**, **Verification Flow** (automated checks, user flow, required screenshots, bug hypotheses), **Links**, and **Blocked by**.
 - **Test-first & fresh evidence**: build with `tdd` at public seams and apply `verification-before-completion` — no completion or PR claim without fresh test/build/flow output after the final edit.
 - **Visual proof & self-inspection**: capture screenshots for every UI/map/prototype state, visually inspect each PNG before attaching, and upload to the private `pr-assets` branch via `./scripts/pr-screenshot.sh` so images render inline in the PR.
-- **Adversarial bug hunt, PR CI watch & merge-to-green**: test 3–5 concrete bug hypotheses, run `code-review` (Standards + Spec) against `main`, verify every Acceptance Criterion checkbox in the PR template, and **actively watch `gh pr checks <PR> --watch`** — diagnose and fix any failing CI checks on the same PR branch until all checks are green (never hand off or merge red CI; if authorized to merge, finish with `gh pr merge <PR> --squash --delete-branch` and verify `MERGED`).
+- **Adversarial bug hunt, PR CI watch, AI review loop & merge-to-green**: test 3–5 concrete bug hypotheses, run `code-review` (Standards + Spec) against `main`, verify every Acceptance Criterion checkbox in the PR template, **actively watch `gh pr checks <PR> --watch`**, and resolve AI PR reviewer findings (`docs/agents/review-guidelines.md`: fix valid `[P0]`/`[P1]` on the same branch + regression test, rebut false positives with ADR/spec citations, max 2 review rounds) until CI is green and zero blocking review findings remain (never merge red CI; if authorized to merge, finish with `gh pr merge <PR> --squash --delete-branch` and verify `MERGED`).
+
+## Review guidelines
+
+Canonical PR review rules read natively by OpenAI Codex GitHub App (`@codex review` / Automatic review) and `./scripts/codex-pr-review.sh` (`gpt-6.2-sol`, ChatGPT quota only — never API billing). Full rubric in `docs/agents/review-guidelines.md`:
+
+- **Language**: Write all PR review comments and summaries in **Russian** (keep code identifiers, paths, and `CONTEXT.md` terms intact).
+- **Flag `[P0]` (Blockers)**: secret/PII/home-GPS leaks, security holes, offline Ride/Track/Hex data loss or broken sync, crashes, Strava/Apple/Google/map ToS violations, UI built without an approved `[READY FOR DEV]` Figma section (`docs/design/README.md`), unmet ticket Acceptance Criteria, or violations of `CONTEXT.md` / `docs/adr/`.
+- **Flag `[P1]` (Real bugs)**: H3/geo/mileage/anti-cheat math bugs, offline/GPS-drift/tunnel/permission-denial failures, race conditions or duplicate imports, battery/memory leaks, outdoor readability / <44pt tap targets, or missing regression tests on critical public seams.
+- **Do NOT flag (zero nitpicks)**: formatting/whitespace handled by linters, subjective renames outside `CONTEXT.md`, or speculative abstractions. If no `P0`/`P1` exist, reply concisely: `Проверено: критичных проблем (P0/P1) не обнаружено.`
 
 ## Security & Secrets Hygiene
 

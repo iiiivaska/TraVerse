@@ -6,6 +6,7 @@ chmod +x "$REPO_ROOT/.githooks/pre-commit" \
          "$REPO_ROOT/.githooks/commit-msg" \
          "$REPO_ROOT/.githooks/pre-push" \
          "$REPO_ROOT/scripts/check-secrets.py" \
+         "$REPO_ROOT/scripts/codex-pr-review.sh" \
          "$REPO_ROOT/scripts/pr-screenshot.sh" \
          "$REPO_ROOT/.agents/hooks/secret-guard.py"
 

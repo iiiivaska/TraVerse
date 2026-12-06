@@ -61,15 +61,21 @@ Before opening a Pull Request or claiming a task is complete, execute every step
 - Open the PR using `.github/PULL_REQUEST_TEMPLATE.md` (`Closes #<n>`), embedding the verified Acceptance Criteria table, executed user flow, inline screenshots, fresh test commands/results, and tested bug hypotheses.
 - Link the created PR to the current Orca worktree: `orca worktree set --worktree current --pr <PR_NUM> --workspace-status in-progress --json`.
 
-### Step 7: Watch CI to Green, Self-Heal Failures & Complete Merge
+### Step 7: Watch CI to Green, Resolve AI Reviewer Feedback & Complete Merge
 - **Never fire-and-forget a PR**: immediately after `gh pr create` or any follow-up push, actively monitor all GitHub Actions checks until completion:
   ```bash
   gh pr checks <PR_NUM> --watch
   ```
-- **Self-heal every failing check on the same PR branch** (do not abandon red PRs or spawn duplicate PRs for the same issue unless the original PR was explicitly closed):
+- **Self-heal every failing CI check on the same PR branch** (do not abandon red PRs or spawn duplicate PRs for the same issue unless the original PR was explicitly closed):
   1. Fetch the exact failing log (`gh run view <RUN_ID> --log-failed`) and identify the root cause.
-  2. Fix the issue locally, re-run affected verification commands (`verification-before-completion`), rebase onto `origin/main` if `main` moved (e.g., if a shared workflow or dependency fix landed on `main`), push the update, and re-run `gh pr checks <PR_NUM> --watch` until **every check passes** (`0 failing, 0 pending`).
+  2. Fix the issue locally, re-run affected verification commands (`verification-before-completion`), sync with `origin/main` if `main` moved (prefer `git merge origin/main` on already-published PR branches since PRs Squash-merge anyway, or obtain approval for `git push --force-with-lease` after a rebase), push the update, and re-run `gh pr checks <PR_NUM> --watch` on the new commit SHA until **every check passes** (`0 failing, 0 pending`).
   3. **Escalation cap**: if a failure is an external/repo-wide infrastructure issue outside the PR's scope or still fails after 3 targeted fix cycles on the same root cause, leave the PR as `--draft`, post the exact failing run URL + root-cause diagnosis, and escalate to the coordinator/founder — **never merge red CI**.
-- **Hand off or merge only when 100% green**:
-  - **If awaiting founder review**: only mark Ready for Review (`gh pr ready <PR_NUM>`) and update Orca to `orca worktree set --worktree current --pr <PR_NUM> --workspace-status in-review --unread --json` **after** all CI checks are green.
-  - **If authorized to merge**: verify `gh pr checks <PR_NUM>` is all-green and conflict-free against `origin/main`, merge via Squash & Merge (`gh pr merge <PR_NUM> --squash --delete-branch`), confirm the PR state is `MERGED` and post-merge `main` CI triggers cleanly, and clean up the finished local branch/worktree.
+- **Cross-model AI PR review & closed-loop resolution** (full rubric in `docs/agents/review-guidelines.md`):
+  1. Check PR comments (`gh pr view <PR_NUM> --comments`) and inline review threads (`gh api repos/iiiivaska/TraVerse/pulls/<PR_NUM>/comments`) for feedback from the **OpenAI Codex GitHub App** (if active) or run the local cross-model reviewer on ChatGPT quota (`./scripts/codex-pr-review.sh --pr <PR_NUM> --post`, default `gpt-6.2-sol`) on code/architecture/script PRs.
+  2. For every **`[P0]`** / **`[P1]`** finding:
+     - **Valid**: fix on the same PR branch, add a regression test (`tdd`), re-run verification, push, reply in the PR thread with the fix summary + commit SHA, re-watch `gh pr checks <PR_NUM> --watch`, and re-trigger review (`@codex review` or `./scripts/codex-pr-review.sh --pr <PR_NUM> --post`).
+     - **False positive**: reply in the PR thread with concrete spec / `CONTEXT.md` / ADR citations rather than blindly applying harmful changes.
+  3. Cap automated fix → re-review loops at **2 rounds**; escalate remaining disputed `P0`/`P1` items to the founder.
+- **Hand off or merge only when 100% green & clean**:
+  - **If awaiting founder review**: promote from draft if needed (`gh pr ready <PR_NUM>`), **re-run `gh pr checks <PR_NUM> --watch`** so non-draft `ready_for_review` checks (including PR body validation) pass, and only then update Orca to `orca worktree set --worktree current --pr <PR_NUM> --workspace-status in-review --unread --json`.
+  - **If authorized to merge**: verify the branch is up to date with `origin/main` (re-verifying CI if updated), `gh pr checks <PR_NUM>` is all-green on the latest non-draft SHA, and zero unresolved `P0`/`P1` review threads remain; merge via Squash & Merge (`gh pr merge <PR_NUM> --squash --delete-branch`), confirm the PR state is `MERGED`, **watch the post-merge `main` CI run to completion** (escalating with the run URL if `main` fails), and then clean up the finished local branch/worktree.

@@ -1,0 +1,85 @@
+# AI Code Review Guidelines & Closed-Loop Protocol
+
+Canonical review constitution for **all** AI PR reviewers in **TraVerse**:
+- **Cloud GitHub Reviewer**: Official OpenAI Codex GitHub App (`Automatic review` + `@codex review` on ChatGPT subscription quota — reads root `AGENTS.md ## Review guidelines`).
+- **Local Cross-Model Reviewer**: `./scripts/codex-pr-review.sh` (`codex exec -m gpt-6.2-sol -s read-only`, strictly on ChatGPT account quota via `env -u OPENAI_API_KEY`).
+- **Author Self-Review**: `code-review` skill (Standards + Spec).
+
+---
+
+## 1. Reviewer Output Contract
+
+- **Language**: Write all review summaries and inline/PR comments in **Russian** (keep code identifiers, file paths, CLI commands, and canonical `CONTEXT.md` terms intact).
+- **Signal over noise**: Be concise, specific, and grounded in exact `file:line` references and concrete failure scenarios. Never invent issues just to leave a comment.
+- **Clean pass format**: If no `P0` or `P1` issues exist, state explicitly:
+  > `Проверено: критичных проблем (P0/P1) не обнаружено.`
+- **Never leak secrets or PII** in review comments.
+
+---
+
+## 2. Project Context Every Reviewer Must Check
+
+Evaluate every diff against these repository sources of truth (read the relevant ones before flagging):
+
+1. **`SECURITY.md`**: Zero secrets, API keys, signing certs, tokens, or personal home GPS coordinates in code, docs, configs, or screenshots.
+2. **`CONTEXT.md`**: Canonical domain vocabulary (e.g., `Track`, `Route`, `Hex`, `Territory`, `Fog of War`, `Rider`, `Bike`, `Maintenance Schedule`, `Group Ride`, `Privacy Zone`).
+3. **`PRODUCT.md` & `docs/adr/`**: Product non-goals (exploration & community first, not fitness/FTP coaching) and recorded architectural constraints.
+4. **`docs/design/README.md`**: For any UI PR, verify it implements a founder-approved `[READY FOR DEV]` Figma section (never `[EXPERIMENTAL]` / `[WIP]`), reuses tokens/components, and handles cycling edge states.
+5. **`docs/agents/delivery-workflow.md` & Linked Ticket**: Check whether all Acceptance Criteria, fresh tests (`tdd`), visual proof (for UI), and bug hypotheses are actually satisfied by the diff — not just checked off in text.
+
+---
+
+## 3. Severity Rubric: What IS a Bug vs. What Is NOT
+
+### `[P0]` — Blocker (MUST fix before merge)
+- **Security & Privacy**: Secret/token/credential/cert leak; auth/permission bypass; SQLi/XSS/command injection; leaking personal home/work coordinates outside Privacy Zones; storing privileged backend secrets in mobile app bundles.
+- **Data Loss & Corruption**: Silent loss or corruption of offline recorded `Track` / `Ride` / unlocked `Hex` state or broken offline→online sync reconciliation.
+- **Crashes & Broken Core Flows**: Guaranteed crash, deadlock, unhandled exception on main ride/map/import paths, or broken build/CI.
+- **Legal / Platform ToS Violations**: Violating Strava API ToS (e.g., exposing one user's Strava data to others or ML training), Apple HealthKit / Google Health Connect rules, or map/tile provider licensing/caching limits (`docs/research/tech/`).
+- **Process / Spec Breach**: Shipping UI without an approved `[READY FOR DEV]` Figma frame; violating an accepted ADR; leaving a ticket Acceptance Criterion unmet or faking test/verification evidence.
+
+### `[P1]` — Real Bug / High-Risk Regression (MUST fix before merge)
+- **Logic & Geo Math Errors**: Wrong H3 hex resolution/indexing, distance/mileage calculation, elevation/speed anti-cheat thresholds (car/train vs bike), timezone/unit mismatches.
+- **Cycling & Mobile Edge-Case Failures**: Broken behavior on zero connectivity, GPS urban-canyon drift, tunnel dropouts, cafe pause point clusters, location/health/notification permission denial, or OS background-kill/resume.
+- **Concurrency & Idempotency**: Race conditions, duplicate activity imports creating double mileage/hexes, rapid double-tap bugs, stale cache overwrites.
+- **Performance, Battery & Outdoor UX**: Unbounded GPS polling / battery drain, memory leaks on map layers, unreadable low-contrast HUD in bright sunlight, or sub-44pt/48dp tap targets for gloved riding.
+- **Missing Verification**: New non-trivial logic or bug fix shipped without a focused regression/behavior test at the public seam.
+
+### `[P2]` — Improvement (Non-blocking — author discretion)
+- Minor readability improvements, small helper extractions, or clearer error messages without correctness/security impact.
+
+### Explicitly NOT Bugs (DO NOT Flag — Zero Nitpicks)
+- Formatting, whitespace, trailing commas, or import order (handled by linters/formatters).
+- Subjective variable/function renaming that does not violate `CONTEXT.md` or cause genuine ambiguity.
+- Speculative over-engineering ("what if we need multi-region sharding in 5 years?").
+- Complimentary filler or nitpicking already-documented deliberate trade-offs in `docs/adr/`.
+
+---
+
+## 4. Required Review Output Format
+
+For each finding, use this exact structure:
+
+```markdown
+- **[P0|P1|P2] `path/to/file.ext:LINE` — Краткая суть проблемы**
+  - **Почему это проблема / сценарий поломки**: конкретное условие (офлайн, обрыв GPS, дубль импорта, нарушение ADR и т.д.).
+  - **Как исправить**: минимальное, точное направление правки.
+```
+
+End with a 1-line summary:
+`Итого: P0: <n>, P1: <n>, P2: <n> — <Готово к мерджу | Нужны правки по P0/P1>.`
+
+---
+
+## 5. Closed-Loop Agent Response Protocol (Author Agents Fixing Review Comments)
+
+When a local agent (Antigravity, Claude Code, Codex, Orca worker) opens or maintains a PR:
+
+1. **Wait & Read Review Feedback**: After CI passes (`gh pr checks <PR> --watch`), check both PR comments (`gh pr view <PR> --comments`) and inline review threads (`gh api repos/iiiivaska/TraVerse/pulls/<PR>/comments`).
+   - If the OpenAI Codex GitHub App is enabled and hasn't commented yet (or after pushing fixes), wait briefly or trigger `@codex review` via `gh pr comment <PR> --body "@codex review"`.
+   - For code/architecture/script PRs, you may also run the local cross-model `gpt-6.2-sol` reviewer directly on your ChatGPT quota: `./scripts/codex-pr-review.sh --pr <PR> --post`.
+2. **Triage Every `[P0]` and `[P1]` Finding Honestly**:
+   - **Valid finding**: fix root cause on the **same PR branch**, add a regression test (`tdd`), re-run local checks (`verification-before-completion`), push, reply in the PR thread with the fix summary + commit SHA, and re-watch `gh pr checks <PR> --watch`.
+   - **False positive**: do **not** apply harmful or speculative edits blindly — reply concisely in the PR thread citing the exact spec, `CONTEXT.md` term, or `docs/adr/` decision explaining why the current code is intentional.
+3. **Handle `[P2]` Pragmatically**: Apply only if trivial and strictly safer; otherwise briefly acknowledge without delaying merge.
+4. **Anti-Ping-Pong Cap (Max 2 Rounds)**: Cap automated fix → re-review loops at **2 rounds** per PR. If unresolved `[P0]`/`[P1]` disagreements remain after Round 2, stop auto-looping, leave a concise Russian summary of the disagreement in the PR, and escalate to the founder.
