@@ -24,6 +24,31 @@
 
 ---
 
+## [2026-12-06] · rev-002 — Визуальный мудборд: 3 концепции Modern Outdoor Adventure + Dual-Mode Sunlight HUD (`#26`)
+- **Автор / Агент**: Design-агент (Antigravity)
+- **Тикет / PR**: #26 *(PR привязан к ветке `design/issue-26-figma-moodboard`)*
+- **Страница(ы) Figma**: `30 · Эксперименты и черновики` (`14:5`), `00 · Обложка и Changelog` (`0:1`, узел `18:77`)
+- **Ссылки на узлы**:
+  - Визуальный Changelog (`00`, `rev-002`): https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=18-77
+  - **`[IN REVIEW]` Концепция A — Топографический крафт (`Topographic Craft`)**: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=27-2
+    - `Map/Home/Default`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=27-80
+    - `RideHUD/Active/SunlightHighContrast`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=27-195
+    - `Share/FinishCard/Default`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=27-273
+  - **`[IN REVIEW]` Концепция B — Северная экспедиция (`Nordic Expedition`)**: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=30-2
+    - `Map/Home/Default`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=30-80
+    - `RideHUD/Active/SunlightHighContrast`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=30-190
+    - `Share/FinishCard/Default`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=30-269
+  - **`[IN REVIEW]` Концепция C — Солнечный компас (`Solar Compass / Tactile Minimal`)**: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=32-2
+    - `Map/Home/Default`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=32-80
+    - `RideHUD/Active/SunlightHighContrast`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=32-191
+    - `Share/FinishCard/Default`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=32-270
+- **Смена статуса**: `WIP → IN REVIEW` *(строго на странице `30 · Эксперименты и черновики`; страница `03 · Готово к разработке` не затронута)*
+- **Ломающие изменения токенов / компонентов**: `Нет` *(дизайн-токены `01` и библиотека `02` формируются в `#29` после выбора концепции основателем)*
+- **Что изменилось**:
+  - На странице `30 · Эксперименты и черновики` (`14:5`) созданы 3 визуально контрастные концепции мудборда (`A`, `B`, `C`) со сквозным выравниванием колонок: манифест/палитра/типографика (`tabular-nums`), `Map/Home/Default` (гибридный `Fog of War` + деликатная сетка `Hex` H3 Res 10 + прогресс района + 1-тап `Quest`), `RideHUD/Active/SunlightHighContrast` (WCAG AAA `18.6:1–19.3:1`, тройная обводка `Route`, кнопки `56pt` под перчатки) и `Share/FinishCard/Default` (`9:16` открытка `TraVerse · traverse.bike` с замаскированной `Privacy Zone` без адреса/PII).
+  - Покрытые вело-edge-кейсы: читаемость на прямом солнце (`E-2`), эргономика в перчатках (`56pt` таргеты в HUD, `≥44–48pt` в Атласе), индикация офлайн-`Region Pack` и точности GPS, скрытие `Privacy Zone` со случайным сдвигом центра на открытке финиша.
+  - Добавлена сравнительная матрица выбора для основателя: [`docs/design/moodboard-review.md`](./moodboard-review.md).
+
 ## [2026-12-06] · rev-001 — Расширение до полной 7-страничной архитектуры `00–99` на русском
 - **Автор / Агент**: Координатор (Antigravity) + Фаундер
 - **Тикет / PR**: Настройка харнеса (Stage 1)
