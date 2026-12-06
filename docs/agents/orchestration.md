@@ -31,6 +31,7 @@ The orchestrator selects the exact model variant and `--effort` per task complex
 | Scoped technical lookup, small fix, focused unit test | `antigravity` | Latest **Neon** (`gemini-4-neon`) | `medium` |
 | Design-First Figma authoring (tokens, component library, full user flows) | `antigravity` | Latest **Neon** (`gemini-4-neon`) | `high`–`xhigh` |
 | Deep geo/API/ToS/unit-cost spike, architecture, Figma → Code feature, code review | `antigravity` | Latest **Neon** (`gemini-4-neon`) | `high`–`xhigh` |
+| High-stakes Architecture Advisory Council (core module plan, ADR, framework choice, stubborn deep bug — parallel dual-model critique) | `antigravity` + `codex` | Latest **Claude Opus** (`claude-opus-5-5`) + Latest **Astra** (`gpt-6.2-astra`) | `medium` (Claude, protects weekly quota) + `high` (Astra) |
 
 ## 4. Orca Dispatch, `origin/main` Freshness & Worktree-Per-Task Hygiene
 
@@ -80,3 +81,23 @@ Long-running orchestrator sessions lose sharpness once context balloons or hits 
   - The launcher enforces `--approved-by-owner`, auto-inherits the current session's exact `agent`, `model`, and `effort` (validated against `orca agent models`), runs `./scripts/sync-main.sh --force-fetch`, spawns the new Orca chat session on `main`, renames its tab cleanly, **automatically enables the Decisions panel (`orca-decisions connect` + `orca plugin open local.decisions`)**, and sends a single clean initial turn embedding both the `[Decisions]` `replyTo` banner and the handoff brief so the successor starts the next block immediately.
   - Every newly created orchestrator MUST have the **Decisions** panel connected by default so all founder questions and approvals flow into Decisions.
   - **Orca Mobile dual-channel mirror**: because desktop plugin panels are not visible in Orca Mobile, every `orca-decisions ask` MUST also be mirrored in chat as a compact 3–6 line phone-readable card (`📌 D-n · <заголовок>`, 1–2 sentences + options `A/B/...`). If the founder answers directly in chat (from phone or desktop), accept the answer immediately and close the open card via `orca-decisions withdraw --args '{"id":"D-n","reason":"Отвечено в чате: <выбор>"}' --json` so no stale badge stays open on desktop. When asked `"открытые decisions"` in chat, run `orca-decisions list --args '{"status":"open"}' --json` and show a compact ID list.
+
+## 6. Architecture Advisory Council (Claude Opus + ChatGPT Astra)
+
+For **high-leverage technical decisions** — designing a new core module, drafting/revising a hard-to-reverse ADR (`docs/adr/`), choosing a major framework/SDK/database, settling a close architectural trade-off, or untangling a stubborn deep bug — the architect/orchestrator should selectively convene a **parallel dual-model second opinion** via the `architecture-council` skill (`.agents/skills/architecture-council/SKILL.md`):
+
+- **Two independent frontier advisors in parallel (subscription quotas only — zero API billing)**:
+  1. **Claude Opus via Antigravity (`agy`)**: latest `claude-opus-*` in Antigravity's catalog (baseline `claude-opus-5-5`), default **`--effort medium`** to conserve the founder's weekly Antigravity Claude token allowance (`ANTHROPIC_API_KEY` stripped).
+  2. **ChatGPT Astra via Codex (`codex exec`)**: latest `gpt-*-astra` in Codex's catalog (baseline `gpt-6.2-astra`), default **`--effort high`** on ChatGPT subscription quota (`OPENAI_API_KEY` stripped).
+- **One-command read-only invocation**:
+  ```bash
+  python3 scripts/arch-council.py \
+    --topic "<краткая тема>" \
+    --kind architecture|adr|framework|bug|tradeoff \
+    --proposal-file /tmp/arch-proposal.md \
+    --context-files PRODUCT.md CONTEXT.md \
+    --out /tmp/arch-council-report.md
+  ```
+  *(For deep multi-file codebase audits, the orchestrator may alternatively spawn two parallel read-only Orca workers with the same models/efforts.)*
+- **Quota discipline**: invoke ONLY for genuinely consequential architectural plans, ADRs, framework choices, or hard bugs — never for routine CRUD, copy, styling, or trivial fixes. If weekly Antigravity Claude quota is exhausted, gracefully fall back to `--reviewers astra`.
+- **Mandatory architect synthesis**: never copy-paste advice blindly; compare where Claude Opus and ChatGPT Astra agree vs disagree, explicitly **Accept** valid improvements into the plan, **Reject** overengineering with a 1-line rationale, and **Escalate** genuine product/cost/UX trade-offs to the founder (via Decisions + mobile chat mirror).

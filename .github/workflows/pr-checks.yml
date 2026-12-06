@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Validate Conventional PR title
         env:
@@ -88,6 +88,7 @@ jobs:
           python3 .agents/hooks/context-watch.py --self-test
           python3 scripts/context-budget.py --self-test
           python3 scripts/orchestrator-handoff.py --self-test
+          python3 scripts/arch-council.py --self-test
           python3 scripts/check-pr-merge-gate.py --self-test
           bash -n scripts/pr-screenshot.sh scripts/setup-hooks.sh scripts/codex-pr-review.sh scripts/sync-main.sh .githooks/pre-commit .githooks/commit-msg .githooks/pre-push
           echo "Shell syntax OK"

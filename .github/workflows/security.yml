@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -34,13 +34,14 @@ jobs:
           python3 .agents/hooks/context-watch.py --self-test
           python3 scripts/context-budget.py --self-test
           python3 scripts/orchestrator-handoff.py --self-test
+          python3 scripts/arch-council.py --self-test
           python3 scripts/check-pr-merge-gate.py --self-test
 
       - name: Scan all tracked files with built-in scanner
         run: python3 scripts/check-secrets.py --all
 
       - name: Scan git history with Gitleaks
-        uses: gitleaks/gitleaks-action@v2
+        uses: gitleaks/gitleaks-action@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_CONFIG: .gitleaks.toml
