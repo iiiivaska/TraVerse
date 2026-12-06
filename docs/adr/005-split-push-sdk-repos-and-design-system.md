@@ -1,6 +1,6 @@
 # ADR-005: Split-Push Topology for 4 Autonomous Layer-0 SDKs & Design System Token SSOT
 
-- **Status**: Proposed *(Founder Decisions `D-51 A` & `D-53 A` locked; Dual-Model Architecture Council verified — all `[P0]`/`[P1]` resolved; pending Founder PR sign-off)*
+- **Status**: Accepted *(Founder Decisions `D-51 A`, `D-53 A`, `D-54 A`; Dual-Model Architecture Council verified — all `[P0]`/`[P1]` resolved)*
 - **Date**: `2026-12-07`
 - **Driving Issue**: [#43](https://github.com/iiiivaska/TraVerse/issues/43) (Part of [#42](https://github.com/iiiivaska/TraVerse/issues/42))
 - **Founder Decisions**:

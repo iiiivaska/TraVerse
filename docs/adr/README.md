@@ -14,7 +14,7 @@ All ADRs are authored in **English** (per [`AGENTS.md`](../../AGENTS.md) Languag
 | [`ADR-002`](./002-map-fog-engine-and-region-pack-pipeline.md) | Map & Fog Engine + Tile-Grid `Region Pack` Pipeline *(Gates `#34` & `#35` Closed / PASS)* | **Accepted** | `2026-12-06` *(synced `2026-12-07`)* | `D-43 A`, `D-46 A`, `D-51 A` | [#28](https://github.com/iiiivaska/TraVerse/issues/28), [#34](https://github.com/iiiivaska/TraVerse/issues/34), [#35](https://github.com/iiiivaska/TraVerse/issues/35), [#43](https://github.com/iiiivaska/TraVerse/issues/43) |
 | [`ADR-003`](./003-local-storage-wal-gps-provenance-and-imports.md) | Local Storage, 1Hz WAL GPS, Provenance, `Privacy Zone` & Clean-Room Imports *(synced to `ride-recording-core`)* | **Accepted** | `2026-12-06` *(synced `2026-12-07`)* | `D-47 A`, `D-51 A` | [#28](https://github.com/iiiivaska/TraVerse/issues/28), [#43](https://github.com/iiiivaska/TraVerse/issues/43) |
 | [`ADR-004`](./004-billing-entitlements-and-offline-grace.md) | Billing, `Entitlements` & 14-Day Offline Grace | **Accepted** | `2026-12-06` | `D-28`–`D-32` | [#28](https://github.com/iiiivaska/TraVerse/issues/28) |
-| [`ADR-005`](./005-split-push-sdk-repos-and-design-system.md) | Split-Push Topology for 4 Autonomous Layer-0 SDKs & Design System Token SSOT | **Proposed** *(Council-Verified; Pending Founder PR Sign-Off)* | `2026-12-07` *(pending)* | `D-51 A`, `D-53 A` | [#43](https://github.com/iiiivaska/TraVerse/issues/43) |
+| [`ADR-005`](./005-split-push-sdk-repos-and-design-system.md) | Split-Push Topology for 4 Autonomous Layer-0 SDKs & Design System Token SSOT | **Accepted** | `2026-12-07` | `D-51 A`, `D-53 A`, `D-54 A` | [#43](https://github.com/iiiivaska/TraVerse/issues/43) |
 
 ---
 
