@@ -20,12 +20,15 @@ import importlib.util
 import json
 import os
 import re
+import shlex
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCANNER_PATH = REPO_ROOT / "scripts" / "check-secrets.py"
+MERGE_GATE_PATH = REPO_ROOT / "scripts" / "check-pr-merge-gate.py"
 
 SHELL_TOOLS = {
     "run_command",
@@ -224,6 +227,96 @@ def inspect_apply_patch(scanner: Any, patch_text: str, base_cwd: Path) -> tuple[
     return "pass", None
 
 
+def extract_pr_number_from_merge_cmd(cmd: str) -> int | None:
+    try:
+        tokens = shlex.split(cmd)
+    except ValueError:
+        tokens = cmd.split()
+
+    # Locate "gh pr merge" sequence
+    merge_idx = -1
+    for i in range(len(tokens) - 2):
+        if Path(tokens[i]).name == "gh" and tokens[i + 1] == "pr" and tokens[i + 2] == "merge":
+            merge_idx = i + 3
+            break
+    if merge_idx == -1:
+        return None
+
+    skip_next = False
+    value_flags = {"-b", "--body", "-F", "--body-file", "-t", "--subject", "--match-head-commit", "-R", "--repo"}
+    for tok in tokens[merge_idx:]:
+        if tok in ("&&", "||", ";", "|"):
+            break
+        if skip_next:
+            skip_next = False
+            continue
+        if tok in ("-h", "--help"):
+            return -1  # signal help invocation (allow)
+        if tok in value_flags:
+            skip_next = True
+            continue
+        if tok.startswith("-"):
+            continue
+        m_num = re.fullmatch(r"#?(\d+)", tok)
+        if m_num:
+            return int(m_num.group(1))
+        m_url = re.search(r"/pull/(\d+)", tok)
+        if m_url:
+            return int(m_url.group(1))
+    return None
+
+
+def inspect_pr_merge_gate(cmd: str, base_cwd: Path) -> tuple[str, str | None]:
+    if not MERGE_GATE_PATH.is_file():
+        return "pass", None
+
+    pr_num = extract_pr_number_from_merge_cmd(cmd)
+    if pr_num == -1:
+        return "pass", None  # `gh pr merge --help`
+
+    if pr_num is None:
+        # Resolve current branch's PR number via gh CLI
+        try:
+            probe = subprocess.run(
+                ["gh", "pr", "view", "--json", "number", "-q", ".number"],
+                cwd=str(base_cwd),
+                capture_output=True,
+                text=True,
+                timeout=6,
+                check=False,
+            )
+            if probe.returncode == 0 and probe.stdout.strip().isdigit():
+                pr_num = int(probe.stdout.strip())
+        except Exception:
+            pr_num = None
+
+    if pr_num is None:
+        return "ask", "Could not resolve PR number for 'gh pr merge' to verify Code Review & CI merge gate."
+
+    try:
+        gate = subprocess.run(
+            ["python3", str(MERGE_GATE_PATH), str(pr_num)],
+            cwd=str(base_cwd),
+            capture_output=True,
+            text=True,
+            timeout=8,
+            check=False,
+        )
+    except Exception as exc:
+        return "ask", f"Code Review merge gate check could not complete ({exc}); explicit confirmation required."
+
+    if gate.returncode == 0:
+        return "pass", None
+    if gate.returncode == 1:
+        details = (gate.stderr or gate.stdout).strip()
+        return (
+            "deny",
+            f"Blocked by Code Review & CI merge gate — wait for Codex review and resolve all issues before merging PR #{pr_num}:\n{details}",
+        )
+    details = (gate.stderr or gate.stdout).strip()
+    return "ask", f"Code Review merge gate returned an error for PR #{pr_num} (verify manually):\n{details}"
+
+
 def inspect_shell_command(scanner: Any, cmd: str, base_cwd: Path) -> tuple[str, str | None]:
     if not cmd.strip():
         return "pass", None
@@ -249,7 +342,11 @@ def inspect_shell_command(scanner: Any, cmd: str, base_cwd: Path) -> tuple[str, 
                 return "ask", f"Writing local environment file '{rel}' via shell requires explicit confirmation."
             return "deny", f"Blocked by secret guard: {forbidden}. See SECURITY.md."
 
-    # 3. Ask confirmation before bypassing git hooks or force-pushing
+    # 3. Enforce Code Review + CI merge gate before any `gh pr merge`
+    if re.search(r"\bgh\s+pr\s+merge\b", cmd):
+        return inspect_pr_merge_gate(cmd, base_cwd)
+
+    # 4. Ask confirmation before bypassing git hooks or force-pushing
     if re.search(r"\bgit\b.*\s--no-verify\b", cmd):
         return "ask", "Bypassing git hooks (--no-verify) requires explicit user confirmation."
     if re.search(r"\bgit\s+push\b.*(?:\s--force(?:-with-lease)?\b|\s-f\b)", cmd):
@@ -346,7 +443,13 @@ def run_self_test() -> int:
         decision, reason = evaluate(scanner, payload)
         assert decision == expected, f"{label}: expected {expected!r}, got {decision!r} ({reason})"
 
-    print(f"secret-guard self-test: PASS ({len(cases)} cross-agent cases)")
+    # Verify PR number parser for gh pr merge enforcement (offline unit check)
+    assert extract_pr_number_from_merge_cmd("gh pr merge 42 --squash --delete-branch") == 42
+    assert extract_pr_number_from_merge_cmd("gh pr merge https://github.com/iiiivaska/TraVerse/pull/99 --squash") == 99
+    assert extract_pr_number_from_merge_cmd("gh pr merge --help") == -1
+    assert extract_pr_number_from_merge_cmd("gh pr merge --squash") is None
+
+    print(f"secret-guard self-test: PASS ({len(cases)} cross-agent cases + 4 merge-gate parser cases)")
     return 0
 
 

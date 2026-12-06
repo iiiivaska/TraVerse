@@ -71,13 +71,18 @@ End with a 1-line summary:
 
 ---
 
-## 5. Closed-Loop Agent Response Protocol (Author Agents Fixing Review Comments)
+## 5. Closed-Loop Agent Response Protocol & Hard Merge Blocker
+
+**Code Review is a hard merge blocker** enforced at two layers:
+- **GitHub UI Commit Status (`.github/workflows/codex-review-gate.yml`)**: publishes **`Codex Code Review Gate`** directly on the PR's head SHA (`🟡 Pending` while Codex is running or on stale SHA, `❌ Failure` on unresolved findings or unresolved review threads, `✅ Success` only when Codex finishes clean on the latest SHA with 0 unresolved threads).
+- **Cross-agent Pre-Tool Hook (`.agents/hooks/secret-guard.py` → `scripts/check-pr-merge-gate.py`)**: physically **denies `gh pr merge`** across Antigravity, Claude Code, Codex, Gemini CLI, and Cursor while CI is not green, Codex review is still running / stale, or any unresolved finding/thread remains.
 
 When a local agent (Antigravity, Claude Code, Codex, Orca worker) opens or maintains a PR:
 
-1. **Wait & Read Review Feedback**: After CI passes (`gh pr checks <PR> --watch`), check both PR comments (`gh pr view <PR> --comments`) and inline review threads (`gh api repos/iiiivaska/TraVerse/pulls/<PR>/comments`).
-   - If the OpenAI Codex GitHub App is enabled and hasn't commented yet (or after pushing fixes), wait briefly or trigger `@codex review` via `gh pr comment <PR> --body "@codex review"`.
-   - For code/architecture/script PRs, you may also run the local cross-model `gpt-6.2-sol` reviewer directly on your ChatGPT quota: `./scripts/codex-pr-review.sh --pr <PR> --post`.
+1. **Wait for CI + Codex Review**: Run `python3 scripts/check-pr-merge-gate.py <PR> --wait` (waits until CI checks and `chatgpt-codex-connector[bot]` complete on the latest `headRefOid`, returning exit `0` only when clear to merge or exit `1` immediately if findings/failures occur).
+   - Also inspect PR comments (`gh pr view <PR> --comments`) and inline review threads (`gh api repos/iiiivaska/TraVerse/pulls/<PR>/comments`).
+   - If Codex didn't trigger automatically after a push, trigger `@codex review` via `gh pr comment <PR> --body "@codex review"`.
+   - For code/architecture/script PRs, you may also run the local cross-model `gpt-6.2-sol` reviewer directly on ChatGPT quota: `./scripts/codex-pr-review.sh --pr <PR> --post`.
 2. **Triage Every `[P0]` and `[P1]` Finding Honestly**:
    - **Valid finding**: fix root cause on the **same PR branch**, add a regression test (`tdd`), re-run local checks (`verification-before-completion`), push, reply in the PR thread with the fix summary + commit SHA, and re-watch `gh pr checks <PR> --watch`.
    - **False positive**: do **not** apply harmful or speculative edits blindly — reply concisely in the PR thread citing the exact spec, `CONTEXT.md` term, or `docs/adr/` decision explaining why the current code is intentional.

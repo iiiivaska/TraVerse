@@ -1,0 +1,117 @@
+name: Codex Code Review Gate
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+  issue_comment:
+    types: [created, edited]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Pull Request number to evaluate"
+        required: true
+        type: number
+
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: write
+
+concurrency:
+  group: codex-review-gate-${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number }}
+  cancel-in-progress: false
+
+jobs:
+  codex-review-gate:
+    name: Update Codex Code Review Gate Status
+    runs-on: ubuntu-latest
+    if: >
+      github.event_name == 'pull_request' ||
+      github.event_name == 'pull_request_review' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'issue_comment' &&
+       github.event.issue.pull_request != null &&
+       (github.event.comment.user.login == 'chatgpt-codex-connector[bot]' ||
+        contains(github.event.comment.body, 'codex-review-state:v1') ||
+        contains(github.event.comment.body, 'ai-review:codex-local') ||
+        contains(github.event.comment.body, '@codex')))
+    steps:
+      - name: Checkout default branch (gate script)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: Evaluate Codex Code Review state and publish commit status
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR_NUM: ${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, sys
+
+          pr_num = os.environ["PR_NUM"].strip()
+          repo = os.environ["REPO"].strip()
+          run_url = os.environ["RUN_URL"].strip()
+
+          proc = subprocess.run(
+              [
+                  "python3",
+                  "scripts/check-pr-merge-gate.py",
+                  pr_num,
+                  "--repo",
+                  repo,
+                  "--review-only",
+                  "--github-status",
+              ],
+              capture_output=True,
+              text=True,
+              check=False,
+          )
+          raw = proc.stdout.strip()
+          if not raw:
+              print("Gate script returned no JSON:", proc.stderr, file=sys.stderr)
+              sys.exit(1)
+
+          result = json.loads(raw)
+          sha = result.get("head_sha") or ""
+          state = result.get("state") or "error"
+          desc = (result.get("description") or "Codex Code Review Gate")[:140]
+
+          print(f"PR #{pr_num} ({sha[:7]}): state={state} — {desc}")
+          for r in result.get("reasons") or []:
+              print(f"  - {r}")
+
+          if not sha:
+              print("No head SHA returned; skipping commit status update.", file=sys.stderr)
+              sys.exit(0)
+
+          api_state = state if state in ("pending", "failure", "success", "error") else "error"
+          status_proc = subprocess.run(
+              [
+                  "gh",
+                  "api",
+                  "--method",
+                  "POST",
+                  f"repos/{repo}/statuses/{sha}",
+                  "-f",
+                  f"state={api_state}",
+                  "-f",
+                  "context=Codex Code Review Gate",
+                  "-f",
+                  f"description={desc}",
+                  "-f",
+                  f"target_url={run_url}",
+              ],
+              capture_output=True,
+              text=True,
+              check=False,
+          )
+          if status_proc.returncode != 0:
+              print("Failed to publish GitHub commit status:", status_proc.stderr, file=sys.stderr)
+              sys.exit(1)
+          print(f"Published commit status '{api_state}' for context 'Codex Code Review Gate' on {sha[:7]}.")
+          PY

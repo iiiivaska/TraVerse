@@ -72,6 +72,7 @@
 └── scripts/
     ├── setup-hooks.sh               # Активация .githooks для основного репо и всех Orca worktree
     ├── check-secrets.py             # Zero-dependency сканер секретов и запрещённых файлов
+    ├── check-pr-merge-gate.py       # Жёсткий гейт мерджа PR (CI + Codex Code Review + 0 открытых тредов)
     ├── codex-pr-review.sh           # Кросс-модельное AI-ревью PR на gpt-6.2-sol (квота ChatGPT, не API)
     └── pr-screenshot.sh             # Загрузка приватных скриншотов PR в orphan-ветку `pr-assets`
 ```
