@@ -1,8 +1,8 @@
 # Agent Toolbox: Skills & MCP Catalog
 
-Reference inventory of active Stage 1 + Stage 2 skills, MCP servers, and verified `context7` library IDs for **TraVerse**'s locked mobile stack (`ADR-001`–`ADR-004`).
+Reference inventory of active Stage 1 + Stage 2 skills, MCP servers, and verified `context7` library IDs for **TraVerse**'s locked mobile stack (`ADR-001`–`ADR-005`).
 
-- **Locked Stack (`ADR-001`–`ADR-004`, approved `2026-12-06`)**: **Kotlin Multiplatform** (`domain-core`, `presentation-core` with `StateFlow` + `SKIE` / Swift Export, `storage` via `SQLDelight`) + **Native UI** (`SwiftUI` iOS 16.4+ with iOS 26 `.glassEffect()` & `Material` fallback; `Jetpack Compose` Android API 28+) + **Pure `C++20 / C11 ABI`** `geo-routing-core` (`Valhalla`, `Uber H3`, 1Hz WAL recorder, clean-room FIT/GPX/TCX parser, CPU fog mask prep) + **Native GPU `map-fog-engine`** (`MapLibre Native` Metal / Vulkan-GLES + `Protomaps PMTiles`) + **`RevenueCat`** (`StoreKit 2` + `Google Play Billing`).
+- **Locked Stack (`ADR-001`–`ADR-005`, `2026-12-06` / synced `2026-12-07`)**: **Kotlin Multiplatform** (`domain-core`, `presentation-core` with `StateFlow` + `SKIE` / Swift Export, `storage` via `SQLDelight`) + **Native UI** (`SwiftUI` iOS 16.4+ with iOS 26 `.glassEffect()` & `Material` fallback; `Jetpack Compose` Android API 28+) + **4 Autonomous Split-Push Layer-0 SDKs** (`packages/map-fog-engine` `MapLibre Native` Metal / `android-sdk-opengl:13.8.0` + `Protomaps PMTiles` + C++20 `fog-prep`, `packages/ride-recording-core` C++20/C11 1Hz WAL + anti-cheat + clean-room FIT/GPX/TCX/ZIP + `Uber H3` v4 + circle clip, `packages/offline-routing-core` C++20/C11 `Valhalla` + `#35` multi-pack tar assembler, `packages/design-system` Figma-backed Token SSOT + neutral SwiftUI/Compose primitives; unified C++20 app binary `TraVerseNativeCore`) + **`RevenueCat`** (`StoreKit 2` + `Google Play Billing`).
 
 ---
 
