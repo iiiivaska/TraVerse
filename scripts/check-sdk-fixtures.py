@@ -46,6 +46,21 @@ IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp"}
 TIFF_GPS_IFD_TAG = 0x8825
 XMP_GPS_RE = re.compile(rb"exif:GPS(?:Latitude|Longitude|Position|Altitude)", re.IGNORECASE)
 
+# Clean-room FIT global message coordinate field pairs (field_def_num_lat, field_def_num_lon)
+# carrying sint32 (base_type 0x85) values in semicircles (degrees = value * 180 / 2^31).
+FIT_COORD_FIELD_PAIRS: Dict[int, Tuple[Tuple[int, int], ...]] = {
+    18: ((2, 3), (29, 30), (31, 32), (38, 39)),  # Session
+    19: ((3, 4), (5, 6)),                        # Lap
+    20: ((0, 1),),                               # Record
+    29: ((1, 2),),                               # Location
+    32: ((2, 3),),                               # CoursePoint
+    142: ((3, 4), (5, 6), (25, 26), (27, 28)),   # SegmentLap
+    150: ((1, 2),),                              # SegmentPoint
+    160: ((1, 2),),                              # GPSMetadata
+}
+FIT_SINT32_INVALID = 0x7FFFFFFF
+FIT_SEMICIRCLES_TO_DEGREES = 180.0 / float(1 << 31)
+
 
 def _iter_sdk_files(sdk_dir: Path) -> Iterable[Path]:
     for path in sorted(sdk_dir.rglob("*")):
@@ -155,6 +170,128 @@ def _extract_json_coords(path: Path) -> Tuple[List[Tuple[float, float]], Optiona
         return [], f"Invalid JSON: {exc}"
     coords: List[Tuple[float, float]] = []
     _walk_json_coords(data, coords)
+    return coords, None
+
+
+def _extract_fit_coords(path: Path) -> Tuple[List[Tuple[float, float]], Optional[str]]:
+    """Clean-room binary FIT coordinate extractor (fail-closed on malformed/opaque FIT)."""
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        return [], f"Failed reading FIT file: {exc}"
+
+    if len(data) < 12:
+        return [], f"Invalid FIT file: too short ({len(data)} bytes)"
+
+    coords: List[Tuple[float, float]] = []
+    pos = 0
+    total_len = len(data)
+
+    while pos < total_len:
+        if pos + 12 > total_len:
+            return [], f"Truncated FIT header at offset {pos}"
+        header_size = data[pos]
+        if header_size < 12 or pos + header_size > total_len:
+            return [], f"Invalid FIT header_size={header_size} at offset {pos}"
+        if data[pos + 8 : pos + 12] != b".FIT":
+            return [], f"Invalid FIT magic at offset {pos} (expected '.FIT')"
+
+        (data_size,) = struct.unpack_from("<I", data, pos + 4)
+        data_start = pos + header_size
+        data_end = data_start + data_size
+        if data_end > total_len:
+            return [], f"Truncated FIT data section (need {data_end} bytes, have {total_len})"
+
+        # local_msg_type -> (endian, global_msg_num, [(field_num, size, base_type), ...], dev_bytes)
+        defs: Dict[int, Tuple[str, int, List[Tuple[int, int, int]], int]] = {}
+        cur = data_start
+
+        while cur < data_end:
+            record_header = data[cur]
+            cur += 1
+
+            is_compressed_ts = bool(record_header & 0x80)
+            is_definition = (not is_compressed_ts) and bool(record_header & 0x40)
+
+            if is_definition:
+                has_dev_data = bool(record_header & 0x20)
+                local_type = record_header & 0x0F
+                if cur + 5 > data_end:
+                    return [], f"Truncated FIT definition message at offset {cur}"
+                _reserved = data[cur]
+                arch = data[cur + 1]
+                endian = ">" if arch == 1 else "<"
+                (global_msg_num,) = struct.unpack_from(f"{endian}H", data, cur + 2)
+                num_fields = data[cur + 4]
+                cur += 5
+
+                if cur + num_fields * 3 > data_end:
+                    return [], f"Truncated FIT field definitions at offset {cur}"
+                fields: List[Tuple[int, int, int]] = []
+                for _ in range(num_fields):
+                    f_num, f_size, f_base = data[cur], data[cur + 1], data[cur + 2]
+                    fields.append((f_num, f_size, f_base))
+                    cur += 3
+
+                dev_bytes = 0
+                if has_dev_data:
+                    if cur + 1 > data_end:
+                        return [], f"Truncated FIT developer field count at offset {cur}"
+                    num_dev = data[cur]
+                    cur += 1
+                    if cur + num_dev * 3 > data_end:
+                        return [], f"Truncated FIT developer field definitions at offset {cur}"
+                    for _ in range(num_dev):
+                        dev_bytes += data[cur + 1]
+                        cur += 3
+                    if dev_bytes > 0:
+                        return [], (
+                            "FIT file contains opaque developer data fields which cannot be "
+                            "audited for GPS coordinates; remove developer fields before publishing"
+                        )
+
+                defs[local_type] = (endian, global_msg_num, fields, dev_bytes)
+            else:
+                local_type = ((record_header >> 5) & 0x03) if is_compressed_ts else (record_header & 0x0F)
+                defn = defs.get(local_type)
+                if defn is None:
+                    return [], f"FIT data record references undefined local message type {local_type} at offset {cur}"
+                endian, global_msg_num, fields, dev_bytes = defn
+
+                sint32_fields: Dict[int, int] = {}
+                for f_num, f_size, f_base in fields:
+                    if cur + f_size > data_end:
+                        return [], f"Truncated FIT data field at offset {cur}"
+                    if f_size == 4 and (f_base & 0x1F) == 0x05:
+                        (raw_val,) = struct.unpack_from(f"{endian}i", data, cur)
+                        if raw_val != FIT_SINT32_INVALID:
+                            sint32_fields[f_num] = raw_val
+                    cur += f_size
+
+                if cur + dev_bytes > data_end:
+                    return [], f"Truncated FIT developer payload at offset {cur}"
+                cur += dev_bytes
+
+                pair_defs = FIT_COORD_FIELD_PAIRS.get(global_msg_num)
+                if pair_defs:
+                    for lat_f, lon_f in pair_defs:
+                        has_lat = lat_f in sint32_fields
+                        has_lon = lon_f in sint32_fields
+                        if has_lat != has_lon:
+                            return [], (
+                                f"FIT msg {global_msg_num} contains partial coordinate pair "
+                                f"(fields {lat_f}/{lon_f})"
+                            )
+                        if has_lat and has_lon:
+                            lat_deg = sint32_fields[lat_f] * FIT_SEMICIRCLES_TO_DEGREES
+                            lon_deg = sint32_fields[lon_f] * FIT_SEMICIRCLES_TO_DEGREES
+                            if not (-90.0 <= lat_deg <= 90.0 and -180.0 <= lon_deg <= 180.0):
+                                return [], f"FIT coordinate out of WGS84 range: ({lat_deg}, {lon_deg})"
+                            coords.append((lat_deg, lon_deg))
+
+        # Advance past trailing 2-byte FIT file CRC if present
+        pos = data_end + 2 if (data_end + 2 <= total_len) else data_end
+
     return coords, None
 
 
@@ -318,11 +455,13 @@ def check_sdk_dir(sdk_dir: Path) -> List[str]:
         elif suffix in {".json", ".geojson"}:
             coords, parse_err = _extract_json_coords(path)
         elif suffix == ".fit":
-            # Binary FIT fixtures MUST live inside fixtures/ and be documented in PROVENANCE.md
+            # Binary FIT fixtures MUST live inside fixtures/, parse cleanly, and have all
+            # coordinates strictly within allowlisted synthetic_bboxes (ADR-005 §4.2).
             if not rel.startswith("fixtures/"):
                 errors.append(
                     f"[{sdk_label}] {rel}: Binary .fit file outside fixtures/ is prohibited"
                 )
+            coords, parse_err = _extract_fit_coords(path)
         elif suffix in IMAGE_SUFFIXES:
             try:
                 raw_img = path.read_bytes()

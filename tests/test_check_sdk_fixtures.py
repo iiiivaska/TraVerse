@@ -67,6 +67,26 @@ def _make_valid_sdk(sdk_dir: Path) -> None:
     )
 
 
+def _make_synthetic_fit(points: list[tuple[float, float]]) -> bytes:
+    """Build a minimal valid binary FIT file with Record (global msg 20) lat/lon points."""
+    # Definition message for local msg 0 -> global msg 20 (Record), little-endian, 2 sint32 fields:
+    # field 0 = position_lat (sint32, base_type 0x85), field 1 = position_long (sint32, base_type 0x85)
+    records = bytearray()
+    records.extend(struct.pack("<BBBHB", 0x40, 0x00, 0x00, 20, 2))
+    records.extend(struct.pack("<BBB", 0, 4, 0x85))  # field 0: position_lat
+    records.extend(struct.pack("<BBB", 1, 4, 0x85))  # field 1: position_long
+
+    scale = float(1 << 31) / 180.0
+    for lat, lon in points:
+        lat_semi = int(round(lat * scale))
+        lon_semi = int(round(lon * scale))
+        records.extend(struct.pack("<Bii", 0x00, lat_semi, lon_semi))
+
+    header = struct.pack("<BBHI4sH", 14, 0x20, 2100, len(records), b".FIT", 0)
+    crc = struct.pack("<H", 0)
+    return header + bytes(records) + crc
+
+
 def _make_jpeg_with_gps_exif() -> bytes:
     """Create a minimal JPEG containing an Exif APP1 TIFF IFD with GPSInfo tag 0x8825."""
     # Little-endian TIFF header + IFD0 with 1 entry: tag 0x8825 (GPSInfoIFDPointer)
@@ -156,6 +176,51 @@ class TestCheckSdkFixtures(unittest.TestCase):
             res = self._run_sdk(sdk_dir)
             self.assertNotEqual(res.returncode, 0)
             self.assertIn(".publishignore", res.stderr + res.stdout)
+
+    def test_fit_inside_synthetic_bbox_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            sdk_dir = Path(td) / "ride-recording-core"
+            _make_valid_sdk(sdk_dir)
+            (sdk_dir / "fixtures" / "synthetic.fit").write_bytes(
+                _make_synthetic_fit([(52.5150, 13.3550), (52.5160, 13.3600)])
+            )
+            _write(
+                sdk_dir,
+                "fixtures/PROVENANCE.md",
+                "# Provenance\n| `synthetic.gpx` | ok |\n| `synthetic.fit` | synthetic |\n",
+            )
+            res = self._run_sdk(sdk_dir)
+            self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+
+    def test_fit_outside_synthetic_bbox_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            sdk_dir = Path(td) / "ride-recording-core"
+            _make_valid_sdk(sdk_dir)
+            (sdk_dir / "fixtures" / "leaked_real.fit").write_bytes(
+                _make_synthetic_fit([(10.0, 20.0)])
+            )
+            _write(
+                sdk_dir,
+                "fixtures/PROVENANCE.md",
+                "# Provenance\n| `synthetic.gpx` | ok |\n| `leaked_real.fit` | synthetic |\n",
+            )
+            res = self._run_sdk(sdk_dir)
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("outside allowlisted synthetic_bboxes", res.stderr + res.stdout)
+
+    def test_fit_corrupt_or_truncated_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            sdk_dir = Path(td) / "ride-recording-core"
+            _make_valid_sdk(sdk_dir)
+            (sdk_dir / "fixtures" / "corrupt.fit").write_bytes(b"NOT_A_VALID_FIT_BINARY")
+            _write(
+                sdk_dir,
+                "fixtures/PROVENANCE.md",
+                "# Provenance\n| `synthetic.gpx` | ok |\n| `corrupt.fit` | synthetic |\n",
+            )
+            res = self._run_sdk(sdk_dir)
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("FIT", res.stderr + res.stdout)
 
     def test_real_repo_passes(self) -> None:
         res = subprocess.run(

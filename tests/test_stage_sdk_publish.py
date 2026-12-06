@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import struct
 import subprocess
 import sys
 import tempfile
@@ -127,6 +128,39 @@ class TestStageSdkPublish(unittest.TestCase):
             root = Path(td) / "repo"
             _make_mini_monorepo(root)
             _write(root / "packages" / "ride-recording-core", "fixtures/crash-deadbeef", "boom")
+
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPT),
+                    "--root",
+                    str(root),
+                    "--sdk",
+                    "ride-recording-core",
+                    "--dry-run",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("check-sdk-fixtures", res.stderr + res.stdout)
+
+    def test_blocks_publish_when_fit_coordinate_outside_bbox(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "repo"
+            _make_mini_monorepo(root)
+            sdk = root / "packages" / "ride-recording-core"
+            # Build minimal FIT with Record(20) coordinate (10.0, 20.0) outside allowlisted bbox
+            records = bytearray()
+            records.extend(struct.pack("<BBBHB", 0x40, 0x00, 0x00, 20, 2))
+            records.extend(struct.pack("<BBB", 0, 4, 0x85))
+            records.extend(struct.pack("<BBB", 1, 4, 0x85))
+            scale = float(1 << 31) / 180.0
+            records.extend(struct.pack("<Bii", 0x00, int(round(10.0 * scale)), int(round(20.0 * scale))))
+            header = struct.pack("<BBHI4sH", 14, 0x20, 2100, len(records), b".FIT", 0)
+            (sdk / "fixtures" / "private_ride.fit").write_bytes(header + bytes(records) + b"\x00\x00")
+            _write(sdk, "fixtures/PROVENANCE.md", "| `ok.gpx` | synthetic |\n| `private_ride.fit` | synthetic |\n")
 
             res = subprocess.run(
                 [
