@@ -42,8 +42,8 @@ jobs:
         run: |
           printf '%s\n%s\n' "$PR_TITLE" "$PR_BODY" | python3 scripts/check-secrets.py --text-stdin
 
-      - name: Verify PR template sections (on non-draft PRs)
-        if: ${{ !github.event.pull_request.draft }}
+      - name: Verify PR template sections (on non-draft, non-Dependabot PRs)
+        if: ${{ !github.event.pull_request.draft && github.event.pull_request.user.login != 'dependabot[bot]' }}
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
         run: |
@@ -88,6 +88,7 @@ jobs:
           python3 .agents/hooks/context-watch.py --self-test
           python3 scripts/context-budget.py --self-test
           python3 scripts/orchestrator-handoff.py --self-test
+          python3 scripts/arch-council.py --self-test
           python3 scripts/check-pr-merge-gate.py --self-test
           bash -n scripts/pr-screenshot.sh scripts/setup-hooks.sh scripts/codex-pr-review.sh scripts/sync-main.sh .githooks/pre-commit .githooks/commit-msg .githooks/pre-push
           echo "Shell syntax OK"
