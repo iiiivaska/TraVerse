@@ -6,7 +6,7 @@ Pair this workflow with `tdd`, `verification-before-completion`, `code-review`, 
 
 ## 1. Canonical Ticket Structure
 
-Every implementation, architecture, prototype, or product-behavior ticket in GitHub Issues uses `.github/ISSUE_TEMPLATE/task.md` and includes all seven sections:
+Every implementation, architecture, prototype, or product-behavior ticket in GitHub Issues is authored in **Russian** using `.github/ISSUE_TEMPLATE/task.md` (and PRs use `.github/PULL_REQUEST_TEMPLATE.md` in **Russian**) and includes all seven sections:
 
 1. **Context** — why the work exists, current system/product state, and relevant domain/ADR boundaries (`CONTEXT.md`, `docs/adr/`).
 2. **Goal** — concise user-facing or architectural outcome (1–3 sentences).
@@ -28,7 +28,7 @@ Before opening a Pull Request or claiming a task is complete, execute every step
 - Claim the GitHub issue first (`gh issue edit <n> --add-assignee @me`).
 - Run in a dedicated Orca Git worktree (`--worktree new-child --name issue-<n>-<slug>`) linked to the issue via `orca worktree set --worktree current --issue <n> --workspace-status in-progress --json` (see `docs/agents/orchestration.md`).
 - Read `CONTEXT.md`, relevant `docs/adr/` entries, and every section of the ticket.
-- **Design-First Gate (for all UI tasks)**: read `docs/design/CHANGELOG.md` and verify the ticket links to founder-approved **`[READY FOR DEV]`** Figma frame(s) on `01 · Ready for Dev` built from `[SYSTEM] 01 · Design Tokens` and `[SYSTEM] 02 · Component Library` (`docs/design/README.md`). Never implement from `02 · Prototypes & Experiments`, `[EXPERIMENTAL]`, `[WIP]`, or `[DEPRECATED]`, and never improvise unapproved UI layout directly in code. When implementing from Figma, load `figma-design-to-code` before calling `get_design_context`, fetch variables via `get_variable_defs`, fetch the reference visual via `get_screenshot`, and update `docs/design/CHANGELOG.md` once `[IMPLEMENTED]`.
+- **Design-First Gate (for all UI tasks)**: read `docs/design/CHANGELOG.md` and verify the ticket links to founder-approved **`[READY FOR DEV]`** Figma frame(s) on `01 · Готово к разработке` built from `[SYSTEM] 01 · Дизайн-токены` and `[SYSTEM] 02 · Библиотека компонентов` (`docs/design/README.md`). Never implement from `02 · Прототипы и эксперименты`, `[EXPERIMENTAL]`, `[WIP]`, or `[DEPRECATED]`, and never improvise unapproved UI layout directly in code. All Figma annotations, headers, and changelog entries are written in **Russian**. When implementing from Figma, load `figma-design-to-code` before calling `get_design_context`, fetch variables via `get_variable_defs`, fetch the reference visual via `get_screenshot`, and update `docs/design/CHANGELOG.md` once `[IMPLEMENTED]`.
 
 ### Step 2: Build with TDD (`tdd`)
 - Build in vertical tracer-bullet slices at public seams (red → green).

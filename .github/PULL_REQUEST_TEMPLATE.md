@@ -1,51 +1,51 @@
-## Summary
+## Суть изменений
 
-Closes #<!-- issue number -->
+Closes #<!-- номер тикета -->
 
-<!-- 1-3 sentences explaining what changed and why -->
+<!-- 1–3 предложения: что изменено и зачем -->
 
-## Acceptance Criteria Verification
+## Проверка критериев приёмки
 
-<!-- Copy EVERY criterion from the linked ticket and cite the concrete evidence (test name, command, or screenshot). All must pass before marking Ready for Review. -->
+<!-- Скопируй КАЖДЫЙ критерий из привязанного тикета и укажи конкретное доказательство (имя теста, команда или скриншот). Все пункты должны быть закрыты до снятия Draft. -->
 
-| # | Acceptance Criterion | Status | Evidence |
+| # | Критерий приёмки | Статус | Доказательство |
 | --- | --- | --- | --- |
 | 1 | | [ ] | |
 
-## User Flow Verified
+## Проверенный пользовательский флоу
 
-<!-- Exact end-to-end flow walked through after the final edit (simulator, emulator, Playwright/browser, or CLI) -->
+<!-- Точные шаги, пройденные после финальной правки (симулятор, эмулятор, Playwright/браузер или CLI) -->
 
 1. 
 2. 
 
-## Visual Proof (Screenshots)
+## Визуальные доказательства (скриншоты)
 
-<!-- For UI changes: link the approved Figma frame(s), verify visual parity against Figma `get_screenshot` & design tokens, visually inspect every captured PNG yourself first, then attach via:
-     ./scripts/pr-screenshot.sh <slug> <path/to/image.png> "<caption text>"
-     Write "N/A — non-UI change" only if zero UI/visual surfaces were touched. -->
+<!-- Для UI-изменений: укажи ссылку на согласованный `[READY FOR DEV]` макет в Figma, проверь совпадение со скриншотом из Figma (`get_screenshot`) и токенами, сам просмотри каждый PNG и загрузи через:
+     ./scripts/pr-screenshot.sh <slug> <path/to/image.png> "<подпись>"
+     Напиши «Н/Д — без UI-изменений», только если визуальные поверхности не затрагивались. -->
 
-- Approved `[READY FOR DEV]` Figma Frame(s): <!-- URL or N/A -->
-- Visual parity & Design System tokens/components verified: [ ] Yes / N/A
-- `docs/design/CHANGELOG.md` checked/updated (if UI/design changed): [ ] Yes / N/A
+- Согласованный макет Figma `[READY FOR DEV]`: <!-- URL или Н/Д -->
+- Визуальный паритет и токены/компоненты Дизайн-системы проверены: [ ] Да / Н/Д
+- `docs/design/CHANGELOG.md` проверен/обновлён (если менялся UI/дизайн): [ ] Да / Н/Д
 
-## Automated Checks (Fresh Run)
+## Автоматические проверки (свежий прогон)
 
-<!-- Paste exact commands run AFTER the final edit and their observed outcomes (`verification-before-completion`) -->
+<!-- Вставь точные команды, запущенные ПОСЛЕ последней правки, и фактический результат (`verification-before-completion`) -->
 
-- [ ] Tests: `<command>` → `X passed, 0 failed`
-- [ ] Typecheck / Lint / Build: `<command>` → `exit 0`
-- [ ] Two-axis self-review (`code-review` against `main`): Standards + Spec checked
+- [ ] Тесты: `<команда>` → `X пройдено, 0 упало`
+- [ ] Тайпчек / Линтер / Сборка: `<команда>` → `exit 0`
+- [ ] Двухстороннее саморевью (`code-review` против `main`): Standards + Spec проверены
 
-## Adversarial Bug Hypotheses Tested
+## Проверенные гипотезы багов
 
-<!-- List 3-5 concrete failure modes you tried to trigger, how you tested them, and what happened -->
+<!-- Перечисли 3–5 конкретных сценариев поломок, которые ты пытался вызвать, как тестировал и что получилось -->
 
-- [ ] **Hypothesis 1**: <what could break> → **Test**: <how tested> → **Result**: <passed / bug caught & fixed>
-- [ ] **Hypothesis 2**: <what could break> → **Test**: <how tested> → **Result**: <passed / bug caught & fixed>
-- [ ] **Hypothesis 3**: <what could break> → **Test**: <how tested> → **Result**: <passed / bug caught & fixed>
+- [ ] **Гипотеза 1**: <что могло сломаться> → **Проверка**: <как проверил> → **Результат**: <ок / баг найден и исправлен>
+- [ ] **Гипотеза 2**: <что могло сломаться> → **Проверка**: <как проверил> → **Результат**: <ок / баг найден и исправлен>
+- [ ] **Гипотеза 3**: <что могло сломаться> → **Проверка**: <как проверил> → **Результат**: <ок / баг найден и исправлен>
 
-## Domain & Architecture Check
+## Проверка домена и архитектуры
 
-- [ ] Terminology matches `CONTEXT.md` (or `CONTEXT.md` updated in this PR)
-- [ ] Respects existing `docs/adr/` decisions (or new ADR added if hard-to-reverse trade-off)
+- [ ] Терминология соответствует `CONTEXT.md` (или `CONTEXT.md` обновлён в этом PR)
+- [ ] Учтены существующие решения из `docs/adr/` (или добавлен новый ADR для критичного компромисса)

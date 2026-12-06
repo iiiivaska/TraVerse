@@ -1,83 +1,84 @@
-# TraVerse *(working name — final brand TBD)*
+# TraVerse *(рабочее название — финальный бренд уточняется)*
 
 [![Security & Secret Scan](https://github.com/iiiivaska/TraVerse/actions/workflows/security.yml/badge.svg)](https://github.com/iiiivaska/TraVerse/actions/workflows/security.yml)
 [![PR Hygiene & Harness Checks](https://github.com/iiiivaska/TraVerse/actions/workflows/pr-checks.yml/badge.svg)](https://github.com/iiiivaska/TraVerse/actions/workflows/pr-checks.yml)
 
-> **Global, offline-first cycling exploration app (iOS + Android)** turning the real world into a **Fog of War** discovery map with hexagonal territories, gamification, friend fog comparison, group rides, bike garage maintenance, and external activity imports.
+> **Глобальное офлайн-приложение для велоисследований (iOS + Android)**, превращающее реальный мир в карту с **Туманом войны (Fog of War)**, открытием гексагональных территорий, геймификацией, сравнением открытой карты с друзьями, групповыми заездами, велогаражом с техобслуживанием и импортом активностей.
 
 ---
 
-## Product Pillars
+## Продуктовые столпы
 
-| Pillar | What it delivers |
+| Столп | Что даёт райдеру |
 | --- | --- |
-| **Fog of War & Global Hexes** | The world map starts covered in fog; cycling Tracks reveal the map along your ride, unlock global Hexes, and progress exploration Achievements. |
-| **Offline-First Routes & Recording** | Plan cycling Routes and record reliable GPS Tracks with zero cellular signal while viewing already revealed Territory offline. |
-| **Social Comparison & Group Rides** | Compare revealed Fog of War and Hexes with Friends and ride together in Group Rides — exploration and community first, not fitness/FTP coaching. |
-| **Bike Garage** | Track multiple Bikes, cumulative mileage per bike, and distance/time-based Maintenance Schedules. |
-| **Activity Imports** | Ingest cycling history from Strava, Apple Health, Android Health Connect, and GPX/FIT files within official API/ToS boundaries. |
+| **Туман войны и глобальные гексы** | Карта мира скрыта туманом; велосипедные треки открывают карту вдоль маршрута, разблокируют глобальные гексы и двигают достижения исследователя. |
+| **Офлайн-маршруты и запись заездов** | Построение веломаршрутов и надёжная запись GPS-треков без мобильной связи с доступом к уже открытой территории офлайн. |
+| **Социальное сравнение и групповые заезды** | Сравнение открытого Тумана войны и гексов с друзьями и совместные заезды — фокус на исследовании и комьюнити, а не на спортивном фитнес-коучинге. |
+| **Велогараж** | Учёт нескольких велосипедов, пробега по каждому байку и расписания ТО по километражу и времени. |
+| **Импорт активностей** | Загрузка истории велозаездов из Strava, Apple Health, Android Health Connect и файлов GPX/FIT строго в рамках официальных API/ToS. |
 
-See [`PRODUCT.md`](PRODUCT.md) *(Russian)* for the product brief and [`CONTEXT.md`](CONTEXT.md) *(English)* for the canonical domain glossary.
+См. [`PRODUCT.md`](PRODUCT.md) для продуктового брифа и [`CONTEXT.md`](CONTEXT.md) для канонического доменного глоссария.
 
 ---
 
-## Project Stage & Research Index
+## Стадия проекта и индекс исследований
 
-This repository is currently in **Stage 1: Product Discovery, Technical Feasibility & Specification** (tracked on [Wayfinder Map #1](https://github.com/iiiivaska/TraVerse/issues/1)). Mobile and backend tech stacks remain intentionally **TBD** until product specs and feasibility gates settle into ADRs (`docs/adr/`).
+Репозиторий сейчас находится на этапе **Stage 1: Продуктовая прожарка, техническая проработка и спецификации** (отслеживается на [Wayfinder Map #1](https://github.com/iiiivaska/TraVerse/issues/1)). Мобильный и бэкенд-стек намеренно остаются **TBD** до фиксации продуктовых ограничений и ADR (`docs/adr/`).
 
-| Track | Artifact | Status |
+| Трек | Артефакт | Статус |
 | --- | --- | --- |
-| **Product Brief** | [`PRODUCT.md`](PRODUCT.md) | Active draft |
-| **Domain Glossary** | [`CONTEXT.md`](CONTEXT.md) | Active canonical vocabulary |
-| **Market & Competitors (#2)** | [`docs/research/market/competitors-and-pricing.md`](docs/research/market/competitors-and-pricing.md) | Completed |
-| **Import APIs & ToS (#3)** | [`docs/research/tech/activity-imports-api-tos.md`](docs/research/tech/activity-imports-api-tos.md) | Completed |
-| **Maps, Routing & MAU Cost Model (#4)** | [`docs/research/tech/maps-routing-unit-economics.md`](docs/research/tech/maps-routing-unit-economics.md) | Completed |
-| **Naming & Collision Audit (#5)** | [`docs/product/gtm/naming-audit.md`](docs/product/gtm/naming-audit.md) | Completed |
-| **Product Specifications (#6–#10)** | [`docs/product/`](docs/product/README.md) | Next (Stage 1 grilling) |
+| **Продуктовый бриф** | [`PRODUCT.md`](PRODUCT.md) | Активный черновик |
+| **Доменный глоссарий** | [`CONTEXT.md`](CONTEXT.md) | Каноническая терминология |
+| **Рынок и конкуренты (#2)** | [`docs/research/market/competitors-and-pricing.md`](docs/research/market/competitors-and-pricing.md) | Завершено |
+| **API и ToS импорта (#3)** | [`docs/research/tech/activity-imports-api-tos.md`](docs/research/tech/activity-imports-api-tos.md) | Завершено |
+| **Карты, роутинг и MAU-экономика (#4)** | [`docs/research/tech/maps-routing-unit-economics.md`](docs/research/tech/maps-routing-unit-economics.md) | Завершено |
+| **Аудит нейминга и коллизий (#5)** | [`docs/product/gtm/naming-audit.md`](docs/product/gtm/naming-audit.md) | Завершено |
+| **Аудитория и JTBD (#6)** | [`docs/product/README.md`](docs/product/README.md) | В работе / прожарка #6–#10 |
+| **Дизайн-система и Figma** | [`docs/design/README.md`](docs/design/README.md) · [`CHANGELOG.md`](docs/design/CHANGELOG.md) | Инициализировано |
 
 ---
 
-## Repository Structure
+## Структура репозитория
 
 ```text
 .
-├── AGENTS.md                        # Cross-agent single source of truth (CLAUDE.md & GEMINI.md symlink here)
-├── PRODUCT.md                       # Product vision, pillars, non-goals, and open questions (RU)
-├── CONTEXT.md                       # Canonical domain glossary, zero implementation details (EN)
-├── CONTRIBUTING.md                  # Branching, Conventional Commits, TDD, Verification Flow & PR gate
-├── SECURITY.md                      # Secret protection policy, forbidden files & incident checklist
+├── AGENTS.md                        # Единая инструкция для всех ИИ-агентов (CLAUDE.md и GEMINI.md — симлинки)
+├── PRODUCT.md                       # Продуктовое видение, столпы, анти-цели и открытые вопросы (RU)
+├── CONTEXT.md                       # Канонический словарь домена без деталей реализации (EN)
+├── CONTRIBUTING.md                  # Ветки, Conventional Commits, TDD, Verification Flow и PR-гейт (RU)
+├── SECURITY.md                      # Политика защиты секретов, запрещённые файлы и реагирование (RU)
 ├── .agents/
-│   ├── skills/                      # 19 curated project skills (symlinked at .claude/skills/ & .gemini/skills/)
-│   ├── hooks/secret-guard.py        # Single canonical cross-agent PreToolUse / BeforeTool guard
-│   └── hooks.json                   # Antigravity PreToolUse hook wiring
-├── .claude/                         # Claude Code settings.json (hooks + permissions.deny) & skills symlink
-├── .codex/                          # OpenAI Codex hooks.json (PreToolUse for Bash & apply_patch)
-├── .gemini/                         # Gemini CLI settings.json (BeforeTool) & skills symlink
-├── .cursor/                         # Cursor hooks.json (beforeShellExecution & preToolUse)
-├── .githooks/                       # Local pre-commit (+ gitleaks), commit-msg & pre-push hooks
+│   ├── skills/                      # 19 проектных скиллов (симлинки в .claude/skills/ и .gemini/skills/)
+│   ├── hooks/secret-guard.py        # Единый кросс-агентный PreToolUse / BeforeTool охранник секретов
+│   └── hooks.json                   # Подключение хука для Antigravity
+├── .claude/                         # Claude Code: settings.json (хуки + permissions.deny) и симлинк скиллов
+├── .codex/                          # OpenAI Codex: hooks.json (PreToolUse для Bash и apply_patch)
+├── .gemini/                         # Gemini CLI: settings.json (BeforeTool) и симлинк скиллов
+├── .cursor/                         # Cursor: hooks.json (beforeShellExecution и preToolUse)
+├── .githooks/                       # Локальные Git-хуки: pre-commit (+ gitleaks), commit-msg и pre-push
 ├── .github/
-│   ├── ISSUE_TEMPLATE/              # Structured task & bug templates (with Verification Flow)
-│   ├── PULL_REQUEST_TEMPLATE.md     # PR verification gate (AC table, screenshots, bug hypotheses)
-│   └── workflows/                   # CI secret scanning (Gitleaks + built-in) & PR hygiene checks
-├── .mcp.json                        # Project MCP config (Context7, Exa, Firecrawl, Figma, Playwright — zero secrets)
+│   ├── ISSUE_TEMPLATE/              # Русские шаблоны задач и баг-репортов (с Verification Flow)
+│   ├── PULL_REQUEST_TEMPLATE.md     # PR-гейт на русском (AC, скриншоты, Figma-паритет, гипотезы багов)
+│   └── workflows/                   # CI: сканирование секретов (Gitleaks + встроенный) и гигиена PR
+├── .mcp.json                        # Проектные MCP (Context7, Exa, Firecrawl, Figma, Playwright — без секретов)
 ├── docs/
-│   ├── agents/                      # Issue tracker, orchestration routing, delivery workflow & Stage 2 toolbox
-│   ├── product/                     # Product specs, monetization, constraints & GTM/ASO (RU)
-│   ├── research/market/             # Primary-source competitor & review teardowns (RU)
-│   ├── research/tech/               # Geo, API/ToS, architecture & MAU cost spikes (EN)
-│   ├── design/                      # Design-First Figma workflow, Design System guide & cycling edge states
-│   └── adr/                         # Architecture Decision Records (created lazily)
+│   ├── agents/                      # Трекер задач, роутинг моделей Orca, delivery-workflow и Stage 2 каталог
+│   ├── product/                     # Продуктовые спецификации, монетизация, ограничения и GTM/ASO (RU)
+│   ├── research/market/             # Разборы конкурентов и отзывов по первоисточникам (RU)
+│   ├── research/tech/               # Технические и юнит-экономические спайки (EN)
+│   ├── design/                      # Подход Design-First в Figma, структура файла и Changelog дизайна (RU)
+│   └── adr/                         # Architecture Decision Records (создаются для ключевых решений)
 └── scripts/
-    ├── setup-hooks.sh               # Enable .githooks across repo and all linked Orca worktrees
-    ├── check-secrets.py             # Zero-dependency secret & forbidden-file scanner
-    └── pr-screenshot.sh             # Upload private PR verification screenshots to orphan `pr-assets` branch
+    ├── setup-hooks.sh               # Активация .githooks для основного репо и всех Orca worktree
+    ├── check-secrets.py             # Zero-dependency сканер секретов и запрещённых файлов
+    └── pr-screenshot.sh             # Загрузка приватных скриншотов PR в orphan-ветку `pr-assets`
 ```
 
 ---
 
-## Quickstart
+## Быстрый старт
 
-### 1. Clone and enable mandatory local Git hooks
+### 1. Клонирование и активация обязательных Git-хуков
 
 ```bash
 git clone https://github.com/iiiivaska/TraVerse.git
@@ -85,54 +86,55 @@ cd TraVerse
 ./scripts/setup-hooks.sh
 ```
 
-Running `./scripts/setup-hooks.sh` configures `core.hooksPath = .githooks` once in `.git/config`, automatically protecting the main checkout and every linked Orca Git worktree.
+Скрипт один раз прописывает `core.hooksPath = .githooks` в `.git/config`, автоматически защищая основной чекаут и каждый дочерний Orca worktree.
 
-### 2. Verify security tooling
+### 2. Проверка инструментов безопасности
 
 ```bash
 python3 scripts/check-secrets.py --self-test
 python3 scripts/check-secrets.py --all
+python3 .agents/hooks/secret-guard.py --self-test
 ```
 
-Optional extra local scanner layer:
+Дополнительный локальный слой сканирования (подхватывается в `.githooks/pre-commit` автоматически):
 
 ```bash
 brew install gitleaks
 ```
 
-### 3. Local environment variables (when needed)
+### 3. Локальные переменные окружения (когда понадобятся)
 
 ```bash
 cp .env.example .env
 ```
 
-Never commit `.env` or real credentials. See [`SECURITY.md`](SECURITY.md) for the full secret hygiene policy.
+Никогда не коммить `.env` и реальные ключи. Полные правила — в [`SECURITY.md`](SECURITY.md).
 
 ---
 
-## Multi-Agent Engineering Harness
+## Мульти-агентный инженерный харнес
 
-This repository is engineered with **strict cross-agent parity** across **Antigravity (Gemini)**, **Claude Code**, **OpenAI Codex**, **Gemini CLI**, **Cursor**, **Orca**, and any future CLI/IDE agent:
+Репозиторий настроен с **полным кросс-агентным паритетом** для **Antigravity (Gemini)**, **Claude Code**, **OpenAI Codex**, **Gemini CLI**, **Cursor**, **Orca** и любых других агентов:
 
-| Runtime | Instructions | Skills | Pre-Tool Security Hook | Git & CI Gates |
+| Агент | Инструкции | Скиллы | Pre-Tool хук безопасности | Git и CI-гейты |
 | --- | --- | --- | --- | --- |
 | **Antigravity** | `AGENTS.md` / `GEMINI.md` | `.agents/skills/` | [`.agents/hooks.json`](.agents/hooks.json) | `.githooks/` + GitHub Actions |
-| **Claude Code** | `CLAUDE.md` → `AGENTS.md` | `.claude/skills/` → `.agents/skills/` | [`.claude/settings.json`](.claude/settings.json) *(hooks + `permissions.deny`)* | `.githooks/` + GitHub Actions |
-| **OpenAI Codex** | `AGENTS.md` | `.agents/skills/` | [`.codex/hooks.json`](.codex/hooks.json) *(trust repo once via `/hooks`)* | `.githooks/` + GitHub Actions |
+| **Claude Code** | `CLAUDE.md` → `AGENTS.md` | `.claude/skills/` → `.agents/skills/` | [`.claude/settings.json`](.claude/settings.json) *(хуки + `permissions.deny`)* | `.githooks/` + GitHub Actions |
+| **OpenAI Codex** | `AGENTS.md` | `.agents/skills/` | [`.codex/hooks.json`](.codex/hooks.json) *(подтвердить доверие через `/hooks`)* | `.githooks/` + GitHub Actions |
 | **Gemini CLI** | `GEMINI.md` → `AGENTS.md` | `.gemini/skills/` → `.agents/skills/` | [`.gemini/settings.json`](.gemini/settings.json) | `.githooks/` + GitHub Actions |
 | **Cursor** | `AGENTS.md` | `.agents/skills/` | [`.cursor/hooks.json`](.cursor/hooks.json) | `.githooks/` + GitHub Actions |
-| **Any other agent** | `AGENTS.md` | `.agents/skills/` | — | `.githooks/` + GitHub Actions |
+| **Любой другой агент** | `AGENTS.md` | `.agents/skills/` | — | `.githooks/` + GitHub Actions |
 
-- **Single source of truth**: [`AGENTS.md`](AGENTS.md) for rules, `.agents/skills/` for skills, and [`.agents/hooks/secret-guard.py`](.agents/hooks/secret-guard.py) for pre-tool security enforcement.
-- **Role & model routing**: [`docs/agents/orchestration.md`](docs/agents/orchestration.md) — Antigravity (`Gemini Neon`) coordinates and handles technical spikes, architecture, prototypes, and code; Codex (`Sol`/`Astra`) handles market/web research, naming, and GTM/ASO. Every repo-changing task runs in an isolated Orca worktree natively linked to its GitHub Issue and PR.
-- **Design-First in Figma**: [`docs/design/README.md`](docs/design/README.md) — Design System tokens, component library, and full user flows are designed and approved in Figma first; a separate implementation agent translates approved Figma nodes into code and verifies visual parity.
-- **Delivery & verification gate**: [`docs/agents/delivery-workflow.md`](docs/agents/delivery-workflow.md) — structured tickets with `Verification Flow`, TDD at public seams, `verification-before-completion`, visual screenshot self-inspection via `./scripts/pr-screenshot.sh`, 3–5 adversarial bug hypotheses, and two-axis `code-review`.
-- **Toolbox & Stage 2 catalog**: [`docs/agents/toolbox.md`](docs/agents/toolbox.md) — active Stage 1 skills/MCPs plus vetted Stage 2 mobile (`expo/skills`, `SwiftUI`, `android/skills`, `mobile-mcp`, `XcodeBuildMCP`, `Sosumi`) and store release tooling (`asc` for App Store Connect/TestFlight, `gplay` for Google Play tracks).
+- **Единые источники правды**: [`AGENTS.md`](AGENTS.md) для правил, `.agents/skills/` для скиллов, [`.agents/hooks/secret-guard.py`](.agents/hooks/secret-guard.py) для защиты от утечки секретов и [файл TraVerse в Figma](https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse) для дизайна.
+- **Design-First в Figma**: [`docs/design/README.md`](docs/design/README.md) и [`docs/design/CHANGELOG.md`](docs/design/CHANGELOG.md) — дизайн-система, компоненты и флоу сначала проектируются и согласуются в Figma (`[READY FOR DEV]`), а затем отдельный Dev-агент переносит их в код и проверяет визуальное совпадение.
+- **Оркестрация и роутинг моделей**: [`docs/agents/orchestration.md`](docs/agents/orchestration.md) — Antigravity (`Gemini Neon`) координирует, делает технические спайки, дизайн в Figma, архитектуру и код; Codex (`Sol`/`Astra`) ведёт рыночный ресёрч, нейминг и GTM/ASO. Каждая задача живёт в своём изолированном Orca worktree, привязанном к GitHub Issue и PR.
+- **Контроль качества и PR-гейт**: [`docs/agents/delivery-workflow.md`](docs/agents/delivery-workflow.md) — структурированные тикеты на русском с `Verification Flow`, TDD, `verification-before-completion`, визуальная проверка скриншотов через `./scripts/pr-screenshot.sh`, 3–5 гипотез багов и двухсторонний `code-review`.
+- **Stage 2 каталог инструментов**: [`docs/agents/toolbox.md`](docs/agents/toolbox.md) — мобильные скиллы/MCP и CLI для релизов в TestFlight (`asc`) и Google Play (`gplay`).
 
 ---
 
-## Security & Governance
+## Безопасность и правила участия
 
-- **Four-layer secret protection**: `.gitignore` + unified cross-agent pre-tool guard ([`.agents/hooks/secret-guard.py`](.agents/hooks/secret-guard.py) wired into Antigravity, Claude Code, Codex, Gemini CLI, and Cursor) + local `.githooks/` (`pre-commit` with `gitleaks`, `commit-msg`, `pre-push`) + GitHub Actions CI (`security.yml` with Gitleaks + `scripts/check-secrets.py`).
-- **Contribution rules**: [`CONTRIBUTING.md`](CONTRIBUTING.md)
-- **Security policy & incident playbook**: [`SECURITY.md`](SECURITY.md)
+- **Четырёхслойная защита секретов**: `.gitignore` + кросс-агентный pre-tool охранник ([`.agents/hooks/secret-guard.py`](.agents/hooks/secret-guard.py)) + локальные `.githooks/` (`pre-commit` с `gitleaks`, `commit-msg`, `pre-push`) + серверный CI в GitHub Actions (`security.yml`).
+- **Правила контрибуции**: [`CONTRIBUTING.md`](CONTRIBUTING.md)
+- **Политика безопасности и действия при утечке**: [`SECURITY.md`](SECURITY.md)

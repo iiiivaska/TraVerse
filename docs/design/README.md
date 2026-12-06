@@ -1,126 +1,126 @@
-# Design-First Workflow & Figma Architecture (`docs/design/`)
+# Подход Design-First и архитектура Figma (`docs/design/`)
 
-TraVerse follows a strict **Design-First in Figma** workflow with an explicit, machine-readable Figma organization system so neither humans nor AI agents ever lose track of what is experimental vs. approved for engineering.
+Вся вёрстка в **TraVerse** идёт строго по принципу **Design-First в Figma** с чёткой, машиночитаемой структурой, чтобы ни фаундер, ни ИИ-агенты никогда не путались между черновиками и согласованными макетами.
 
-> **Golden Rule**: No production UI code without a founder-approved **`[READY FOR DEV]`** Figma design built from canonical Design Tokens and Component Library instances.
+> **Главное правило**: никакой продакшн-вёрстки в коде без согласованной фаундером секции **`[READY FOR DEV]`** в Figma, собранной из канонических дизайн-токенов и компонентов.
 
-All UI copy, labels, and entities follow [`CONTEXT.md`](../../CONTEXT.md). Every design change is logged in both Figma (`00 · Cover & Changelog`) and [`docs/design/CHANGELOG.md`](CHANGELOG.md).
-
----
-
-## 1. Canonical Figma File
-
-- **Document**: `TraVerse` *(single canonical Design System, Component Library, Flows & Prototypes)*
-- **Figma URL**: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse
-- **File Key**: `qUk9Mi2T6aDBg2O11pd6We`
-- **Live Pages & Section IDs** *(current Figma Starter 3-page layout; see Section 2 for Pro expansion)*:
-  - `00 · System & Changelog` (`0:1`) — Cover (`13:2`), Visual Changelog (`13:53`), `[SYSTEM] 01 · Design Tokens` (`13:72`), `[SYSTEM] 02 · Component Library` (`13:73`)
-  - `01 · Ready for Dev` (`12:2`) — Header (`13:74`), `[READY FOR DEV] Core Flows` (`13:79`)
-  - `02 · Prototypes & Experiments` (`12:3`) — Header (`13:80`), `[PROTOTYPE] Interactive User Flows` (`13:85`), `[EXPERIMENTAL] Sandbox & Explorations` (`13:86`), `[DEPRECATED] Archive` (`13:87`)
-- **Access & Security Hygiene**:
-  - Keep sharing set to **Only people invited** (never "Anyone with the link can view/edit").
-  - Storing the Figma URL / `fileKey` in this private repo is safe (access remains gated by Figma OAuth / file permissions) and prevents agents from creating duplicate Figma files.
-  - **Never** commit Figma personal access tokens (`figd_...`) or place real user PII, home GPS coordinates, or API keys in Figma frames. Authenticate exclusively via Figma MCP OAuth.
+**Язык оформления в Figma и `docs/design/`** — **русский** (обложка, заголовки, описания, заметки, Changelog). Машиночитаемые префиксы статусов в квадратных скобках (`[READY FOR DEV]`, `[EXPERIMENTAL]` и др.) и имена слоёв-компонентов сохраняются единообразными для парсинга агентами. Терминология домена соответствует [`CONTEXT.md`](../../CONTEXT.md).
 
 ---
 
-## 2. Multi-Page Figma Architecture (No Single-Page Dumps)
+## 1. Канонический файл Figma
 
-Never dump screens, components, and experiments into an unlabeled pile. Every artifact lives on its designated page and labeled Figma Section:
+- **Документ**: `TraVerse` *(единая дизайн-система, библиотека компонентов, флоу и прототипы)*
+- **Ссылка на Figma**: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse
+- **Идентификатор документа (`fileKey`)**: `qUk9Mi2T6aDBg2O11pd6We`
+- **Актуальные страницы и ID узлов** *(3-страничная архитектура под текущий лимит Figma Starter; см. раздел 2 про расширение на Pro)*:
+  - `00 · Система и Changelog` (`0:1`) — Обложка (`16:2`), визуальный Changelog (`16:53`), `[SYSTEM] 01 · Дизайн-токены (Variables и стили)` (`13:72`), `[SYSTEM] 02 · Библиотека компонентов (Auto Layout и варианты)` (`13:73`)
+  - `01 · Готово к разработке` (`12:2`) — Заголовок (`16:72`), `[READY FOR DEV] Основные флоу` (`13:79`)
+  - `02 · Прототипы и эксперименты` (`12:3`) — Заголовок (`16:77`), `[PROTOTYPE] Интерактивные пользовательские флоу` (`13:85`), `[EXPERIMENTAL] Песочница и черновики` (`13:86`), `[DEPRECATED] Архив` (`13:87`)
+- **Доступ и безопасность**:
+  - Держать настройки доступа к файлу **Only people invited** (не *Anyone with the link*).
+  - Хранить URL файла в приватном репозитории безопасно (доступ всё равно закрыт правами Figma OAuth), и это защищает от дублирования файлов агентами.
+  - **Запрещено** коммитить токены Figma (`figd_...`) или размещать в макетах реальные PII, домашние GPS-координаты или API-ключи. Авторизация идёт только через OAuth Figma MCP.
 
-### Active Layout (Figma Starter — 3 Pages + Strict Sections)
+---
 
-| Page (ID) | Audience | Sections & Contents | Engineering Read Policy |
+## 2. Многостраничная структура документа (без «каши» на одной странице)
+
+Все артефакты строго разнесены по пронумерованным страницам и именованным секциям Figma:
+
+### Актуальная схема (Figma Starter — 3 страницы + строгие секции)
+
+| Страница (ID) | Для кого | Секции и содержимое | Правило для Dev-агентов |
 | --- | --- | --- | --- |
-| `00 · System & Changelog` (`0:1`) | Humans & Agents | Cover (`13:2`), Visual **Design Changelog** (`13:53`, mirrored in [`docs/design/CHANGELOG.md`](CHANGELOG.md)), `[SYSTEM] 01 · Design Tokens` (`13:72`), `[SYSTEM] 02 · Component Library` (`13:73`). | Read Changelog first; pull `get_variable_defs` & component instances from here. |
-| `01 · Ready for Dev` (`12:2`) | Design Review & Dev | **Approved, production-ready flows and hi-fi screens** grouped into per-epic Figma Sections (`[READY FOR DEV] <Epic> (#<N>)` / `[IMPLEMENTED] <Epic> (#<N> · PR #<PR>)`), covering happy path + cycling edge states. | **THE ONLY page Implementation Agents may code from** (sections marked `[READY FOR DEV]`). |
-| `02 · Prototypes & Experiments` (`12:3`) | Design & Founder | `[PROTOTYPE]` clickable user journeys (`13:85`), `[EXPERIMENTAL]` / `[WIP]` / `[IN REVIEW]` sandbox explorations (`13:86`), and `[DEPRECATED]` Archive (`13:87`). | **FORBIDDEN for Implementation Agents** — never translate into production code directly. |
+| `00 · Система и Changelog` (`0:1`) | Люди и агенты | Обложка (`16:2`), визуальный **Changelog дизайна** (`16:53`, зеркало [`docs/design/CHANGELOG.md`](CHANGELOG.md)), `[SYSTEM] 01 · Дизайн-токены` (`13:72`), `[SYSTEM] 02 · Библиотека компонентов` (`13:73`). | Читать Changelog первым; забирать отсюда `get_variable_defs` и базовые компоненты. |
+| `01 · Готово к разработке` (`12:2`) | Ревью и разработка | **Только согласованные финальные флоу и экраны**, разложенные по эпикам в секции (`[READY FOR DEV] <Эпик> (#<N>)` / `[IMPLEMENTED] <Эпик> (#<N> · PR #<PR>)`), включая все вело-edge-кейсы. | **ЕДИНСТВЕННАЯ страница, с которой Dev-агенты имеют право верстать код** (только секции `[READY FOR DEV]`). |
+| `02 · Прототипы и эксперименты` (`12:3`) | Дизайн и фаундер | Кликабельные сценарии `[PROTOTYPE]` (`13:85`), черновики и эксперименты `[EXPERIMENTAL]` / `[WIP]` / `[IN REVIEW]` (`13:86`) и `[DEPRECATED] Архив` (`13:87`). | **ЗАПРЕЩЕНО для Dev-агентов** — напрямую в продакшн-код не переносится. |
 
-> **Expansion on Figma Professional+ (unlimited pages)**: If upgraded later, promote `[SYSTEM] 01 · Design Tokens`, `[SYSTEM] 02 · Component Library`, `20 · Prototypes`, `30 · Experiments & Sandbox`, `99 · Archive`, and per-epic `03`–`08 · Ready — <Epic>` sections into their own top-level pages while preserving the exact same section status prefixes and changelog workflow.
+> **Расширение при переходе на Figma Professional / Education (безлимит страниц)**: секции `[SYSTEM] 01 · Дизайн-токены`, `[SYSTEM] 02 · Библиотека компонентов`, `[PROTOTYPE]`, `[EXPERIMENTAL]`, `[DEPRECATED] Архив` и крупные эпики `03`–`08 · Готово — <Эпик>` выносятся на отдельные верхнеуровневые страницы при сохранении тех же статусных префиксов и Changelog.
 
 ---
 
-## 3. Machine-Readable Statuses & Naming Convention
+## 3. Машиночитаемые статусы и правила именования
 
-AI agents inspect Figma structure via node names (`get_metadata`). Generic names like `Frame 412` or color-only badges cause mistakes. Enforce strict naming everywhere:
+Агенты видят структуру Figma через `get_metadata` (XML-дерево имён слоёв). Названия вроде `Frame 412` и цветовые стикеры без текстового статуса ломают работу агентов.
 
-### Section Status Prefixes (Required on Every Flow Section)
+### Обязательные префиксы секций
 
-| Prefix | Meaning | Allowed Location | Implementation Agent Action |
+| Префикс | Смысл | Где находится | Действие Dev-агента |
 | --- | --- | --- | --- |
-| `[SYSTEM]` | Canonical Design Tokens & Component Library | `00 · System & Changelog` (`13:72`, `13:73`) | **Reuse** tokens & instances |
-| `[PROTOTYPE]` | Clickable interactive user journeys | `02 · Prototypes & Experiments` (`13:85`) | **Reference** transitions/navigation |
-| `[EXPERIMENTAL]` | Rough idea / exploration / A/B test | `02 · Prototypes & Experiments` (`13:86`) | **Ignore** (do not implement) |
-| `[WIP]` | Active design work in progress by Design Agent | `02 · Prototypes & Experiments` (`13:86`) | **Ignore** (do not implement) |
-| `[IN REVIEW]` | Design complete; awaiting founder sign-off | `02 · Prototypes & Experiments` (`13:85` / `13:86`) | **Blocked** (wait for founder approval) |
-| `[READY FOR DEV]` | Founder-approved! Frozen for implementation | `01 · Ready for Dev` (`12:2`) | **Implement** via Figma → Code workflow |
-| `[IMPLEMENTED]` | Shipped in code & visual parity verified | `01 · Ready for Dev` (`12:2`) | **Reference** (keep synced if later revised) |
-| `[DEPRECATED]` | Replaced by newer design | `02 · Prototypes & Experiments` → Archive (`13:87`) | **Ignore** |
+| `[SYSTEM]` | Канонические токены и библиотека компонентов | `00 · Система и Changelog` (`13:72`, `13:73`) | **Переиспользовать** токены и компоненты |
+| `[PROTOTYPE]` | Кликабельные интерактивные сценарии | `02 · Прототипы и эксперименты` (`13:85`) | **Референс** переходов и навигации |
+| `[EXPERIMENTAL]` | Идеи, A/B-варианты, исследования | `02 · Прототипы и эксперименты` (`13:86`) | **Игнорировать** (не верстать) |
+| `[WIP]` | Активный черновик в работе у Design-агента | `02 · Прототипы и эксперименты` (`13:86`) | **Игнорировать** (не верстать) |
+| `[IN REVIEW]` | Макет завершён, ждёт апрува фаундера | `02 · Прототипы и эксперименты` (`13:85` / `13:86`) | **Заблокировано** до апрува |
+| `[READY FOR DEV]` | Согласовано фаундером, заморожено для вёрстки | `01 · Готово к разработке` (`12:2`) | **Верстать** по флоу Figma → Code |
+| `[IMPLEMENTED]` | Реализовано в коде, визуально сверено | `01 · Готово к разработке` (`12:2`) | **Эталон** (синхронизировать при правках) |
+| `[DEPRECATED]` | Устаревшая версия | `02 · Прототипы и эксперименты` → Архив (`13:87`) | **Игнорировать** |
 
-Example section names:
-- `[READY FOR DEV] Cold-Start Fog Onboarding (#14)`
-- `[IMPLEMENTED] Ride HUD Active & Offline (#18 · PR #24)`
-- `[EXPERIMENTAL] Hex Reveal Glow Variant B`
+Примеры названий секций:
+- `[READY FOR DEV] Онбординг и первый туман (#14)`
+- `[IMPLEMENTED] Экран заезда и офлайн HUD (#18 · PR #24)`
+- `[EXPERIMENTAL] Вариант свечения гексов B`
 
-### Screen & Component Frame Naming
-- **Screens**: `<Epic>/<Screen>/<State>` — e.g. `Map/Home/Default`, `Map/Home/Offline`, `Map/Home/ColdStartFog`, `RideHUD/Active/SunlightHighContrast`, `Garage/BikeDetail/MaintenanceDue`.
-- **Components**: `<Category>/<Component>` with explicit variant properties (`State=Default|Pressed|Disabled|Loading`, `Theme=Light|Dark|Outdoor`, `Size=S|M|L`).
-- **Zero raw duplicates**: Screens MUST use live `INSTANCE` nodes from `02 · Component Library` and bound Variables from `01 · Design Tokens`. If a reusable pattern does not exist yet, create it in `02 · Component Library` first.
-
----
-
-## 4. Dual Design Changelog (Figma + Git)
-
-Every meaningful change in Figma (new/edited token, component change, flow moved to `[READY FOR DEV]`, or design revision after implementation) MUST be recorded in **two places** in the same task:
-
-1. **In Figma (`00 · System & Changelog`, node `13:53`)**: prepend a row/entry to the visual Changelog frame so the founder immediately sees what changed when opening Figma.
-2. **In Git ([`docs/design/CHANGELOG.md`](CHANGELOG.md))**: prepend the matching structured entry with date, revision ID, page, exact Figma node URL (`?node-id=...`), status transition, breaking token/component notes, and linked GitHub Issue/PR.
-
-**Why both?** Humans get visual clarity inside Figma, while AI agents (Antigravity, Claude Code, Codex) can read `docs/design/CHANGELOG.md` locally in milliseconds to see exactly what changed since the last PR — without scanning the entire Figma file or burning MCP rate limits.
+### Именование экранов и компонентов
+- **Экраны**: `<Эпик>/<Экран>/<Состояние>` — например `Map/Home/Default`, `Map/Home/Offline`, `Map/Home/ColdStartFog`, `RideHUD/Active/SunlightHighContrast`, `Garage/BikeDetail/MaintenanceDue`.
+- **Компоненты**: `<Категория>/<Компонент>` с явными свойствами вариантов (`State=Default|Pressed|Disabled|Loading|Offline`, `Theme=Light|Dark|Outdoor`, `Size=S|M|L`).
+- **Запрет на дубли и «магические» стили**: экраны обязаны использовать живые инстансы (`INSTANCE`) из `[SYSTEM] 02 · Библиотека компонентов` и привязанные Variables из `[SYSTEM] 01 · Дизайн-токены`. Если нужного паттерна ещё нет — сначала создаём его в системе компонентов, затем инстансим на экране.
 
 ---
 
-## 5. Two-Stage Agent Handoff (Design → Approval → Code)
+## 4. Двойной Changelog дизайна (Figma + Git)
 
-Design authoring and UI implementation are **strictly separated** into different tickets and agent sessions:
+Каждое значимое изменение в Figma (новый/изменённый токен, компонент, прототип, перевод флоу в `[IN REVIEW]` / `[READY FOR DEV]` или правка после релиза) фиксируется **одновременно в двух местах**:
 
-### Stage A — Design Agent (Figma Authoring)
-- **Trigger**: Approved product spec in `docs/product/` + a `design/issue-<N>-<slug>` ticket.
-- **Required skills & MCP**: `figma-use` *(mandatory before `use_figma`)*, `figma-generate-design` / `figma-generate-library`, `frontend-design`, `mobile-ios-design`, `mobile-android-design`, plus `figma` MCP.
-- **Rules**:
-  1. Read `docs/design/CHANGELOG.md` first, then call `create_session` with the canonical `fileKey`, followed by `search_design_system` and `get_libraries` — always reuse existing tokens and components.
-  2. Author new explorations/drafts on `02 · Prototypes & Experiments` (`12:3`) inside `[EXPERIMENTAL]` / `[WIP] <Flow> (#<N>)` (and clickable flows inside `[PROTOTYPE]` `13:85`).
-  3. Add any new reusable primitives on `00 · System & Changelog` (`0:1`) inside `[SYSTEM] 01 · Design Tokens` (`13:72`) / `[SYSTEM] 02 · Component Library` (`13:73`) first, then instantiate them.
-  4. Cover every applicable item from the **Mandatory Cycling Edge-State Checklist** below.
-  5. Self-inspect every created frame via `get_screenshot`, mark the section `[IN REVIEW]`, update both Changelogs (`00 · System & Changelog` `13:53` + `docs/design/CHANGELOG.md`), and hand off exact Figma `?node-id=...` URLs to the founder.
-  6. **Never** write production UI code in a design ticket.
+1. **В Figma (`00 · Система и Changelog`, узел `16:53`)** — новая строка сверху в визуальной таблице Changelog на русском, чтобы фаундер сразу видел историю изменений при открытии файла.
+2. **В Git ([`docs/design/CHANGELOG.md`](CHANGELOG.md))** — зеркальная структурированная запись с датой, номером ревизии, страницей, точной ссылкой `?node-id=...`, сменой статуса, breaking-изменениями токенов/компонентов и номером Issue/PR.
 
-### Stage B — Founder Review & Promotion Gate
-- Founder reviews tokens, components, prototypes, and flows directly in Figma.
-- On approval, the approved section is promoted to `01 · Ready for Dev` (`12:2`) with prefix **`[READY FOR DEV]`**, logged in both Changelogs, and linked in the engineering ticket.
-
-### Stage C — Implementation Agent (Figma → Code)
-- **Trigger**: Separate `feat/issue-<N>-<slug>` ticket referencing **`[READY FOR DEV]`** Figma node URL(s) (blocked on Stage B).
-- **Required skills & MCP**: `figma-design-to-code` *(mandatory before `get_design_context`)*, `figma-swiftui` (for SwiftUI), `figma-implement-motion` (when motion exists), `figma-code-connect` (to map Figma components to code), plus `figma` MCP.
-- **Rules**:
-  1. Check `docs/design/CHANGELOG.md` and verify the target section is `[READY FOR DEV]` on `01 · Ready for Dev` (`12:2`) — refuse if it is still on `02 · Prototypes & Experiments` or marked `[EXPERIMENTAL]` / `[WIP]`.
-  2. Call `create_session`, `get_variable_defs`, `get_design_context`, and `get_screenshot` on the approved Figma node(s).
-  3. Translate Figma variables to codebase design tokens and reuse/add shared UI components (maintain Code Connect mappings via `figma-code-connect`).
-  4. In the PR Verification Flow, capture rendered app screenshots and explicitly verify **visual parity** against the approved Figma screenshot.
-  5. Once merged, update the section prefix to `[IMPLEMENTED] <Flow> (#<N> · PR #<PR>)` and add a concise line in `docs/design/CHANGELOG.md`.
-
-### Exception: Throwaway Interactive Geo/Canvas Prototypes (`docs/design/prototypes/`)
-- Standalone HTML/JS prototypes (`prototypes/<slug>.html`) are allowed **only** for testing interactive map/canvas/gesture physics that Figma cannot simulate (Fog of War hex shader/mask performance, GPS smoothing, offline tile rendering) — never to bypass the Figma Design System, component library, or screen flows.
+**Зачем оба места?** Фаундеру удобно видеть статус прямо в Figma, а ИИ-агенты мгновенно читают `docs/design/CHANGELOG.md` локально за миллисекунды, не тратя лимиты Figma MCP на обход всего файла.
 
 ---
 
-## 6. Mandatory Cycling Edge-State Checklist
+## 5. Разделение ролей: Design-агент → Апрув фаундера → Dev-агент
 
-Verify every Figma flow, component, and UI implementation against every applicable case:
+Проектирование в Figma и перенос в код **строго разделены** по разным тикетам и сессиям агентов:
 
-- **Cold-start onboarding**: first open on a fully fogged map — time to rewarding reveal (historical Activity Import vs first short Ride).
-- **Outdoor riding ergonomics**: bright sunlight legibility, dark/light/high-contrast map contrast, one-handed or gloved tap targets, glanceable HUD while moving.
-- **Offline & degraded connectivity**: starting, pausing, finishing a Ride, viewing revealed Fog of War, and browsing cached Routes with zero signal; later sync reconciliation.
-- **GPS anomalies**: urban canyon drift, tunnel dropouts, cafe pause clusters, and accidental car/train recording (anti-cheat or trim prompt).
-- **Location privacy**: home/work privacy zone masking on shared Territory without breaking the Rider's personal map.
-- **Group Rides**: Friend invite, late join, offline participant disconnect, and post-ride combined/compared Hex reveal.
+### Этап A — Design-агент (проектирование в Figma)
+- **Условие старта**: согласована продуктовая спека в `docs/product/` и открыт дизайн-тикет (`design/issue-<N>-<slug>`).
+- **Скиллы и MCP**: `figma-use` *(обязательно перед `use_figma`)*, `figma-generate-design` / `figma-generate-library`, `frontend-design`, `mobile-ios-design`, `mobile-android-design` + `figma` MCP.
+- **Правила**:
+  1. Сначала прочитать `docs/design/CHANGELOG.md`, вызвать `create_session`, затем `search_design_system` и `get_libraries` — переиспользовать существующие токены и компоненты.
+  2. Собирать черновики на `02 · Прототипы и эксперименты` (`12:3`) в `[EXPERIMENTAL]` / `[WIP]` (интерактивные переходы — в `[PROTOTYPE]` `13:85`).
+  3. Новые переиспользуемые элементы сначала добавлять на `00 · Система и Changelog` (`13:72` / `13:73`).
+  4. Проработать все применимые пункты из **чек-листа вело-edge-кейсов** ниже.
+  5. Проверить каждый экран через `get_screenshot`, перевести секцию в `[IN REVIEW]`, обновить оба Changelog и передать ссылки `?node-id=...` фаундеру.
+  6. **Никогда** не писать продакшн-код UI внутри дизайн-тикета.
+
+### Этап B — Ревью и апрув фаундера
+- Фаундер проверяет токены, компоненты, прототип и все состояния в Figma.
+- После согласования секция переносится на `01 · Готово к разработке` (`12:2`) с префиксом **`[READY FOR DEV]`**, фиксируется в обоих Changelog и прикрепляется к тикету разработки.
+
+### Этап C — Dev-агент (перенос Figma → Код)
+- **Условие старта**: отдельный тикет (`feat/issue-<N>-<slug>`) со ссылкой на **`[READY FOR DEV]`** (заблокирован до этапа B).
+- **Скиллы и MCP**: `figma-design-to-code` *(обязательно перед `get_design_context`)*, `figma-swiftui` (для SwiftUI), `figma-implement-motion`, `figma-code-connect` + `figma` MCP.
+- **Правила**:
+  1. Проверить `docs/design/CHANGELOG.md` и убедиться, что секция имеет статус `[READY FOR DEV]` на `01 · Готово к разработке` (отказаться, если макет в `[EXPERIMENTAL]` / `[WIP]`).
+  2. Вызвать `create_session`, `get_variable_defs`, `get_design_context` и `get_screenshot`.
+  3. Перенести переменные в дизайн-токены кода, переиспользовать общие компоненты и поддерживать маппинг Code Connect (`figma-code-connect`).
+  4. В PR приложить скриншоты реального интерфейса и подтвердить визуальное совпадение с эталонным `get_screenshot` из Figma.
+  5. После мерджа сменить префикс секции на `[IMPLEMENTED] <Флоу> (#<N> · PR #<PR>)` и добавить строку в `docs/design/CHANGELOG.md`.
+
+### Исключение: технические интерактивные прототипы (`docs/design/prototypes/`)
+- Отдельные HTML/JS-прототипы (`prototypes/<slug>.html`) допускаются **только** для проверки физики карты/шейдеров/жестов, которую статическая Figma не симулирует (анимация снятия Тумана войны по гексам, сглаживание GPS, офлайн-тайлы) — но не в обход дизайн-системы и флоу в Figma.
+
+---
+
+## 6. Обязательный чек-лист вело-edge-кейсов
+
+Каждый флоу в Figma и каждая UI-реализация проверяются по всем применимым сценариям:
+
+- **Холодный старт (Cold-start onboarding)**: первый вход на полностью закрытую туманом карту — быстрый путь к первому открытию (импорт истории vs первый короткий заезд).
+- **Эргономика на улице и в движении**: читаемость на ярком солнце, контраст дневной/ночной/высококонтрастной карты, крупные таргеты под одну руку и перчатки, считываемый за долю секунды HUD.
+- **Офлайн и слабая связь**: старт, пауза, завершение заезда, просмотр уже открытого Тумана войны и кешированных маршрутов без сети; последующая синхронизация.
+- **Аномалии GPS**: дрейф в плотной застройке, обрывы в туннелях, «облако точек» на остановке в кафе, случайная запись поездки на машине/поезде (античит или обрезка).
+- **Приватность локации**: скрытие зон дома/работы на общей карте с друзьями без поломки личной карты райдера.
+- **Групповые заезды**: приглашение друга, позднее присоединение, отвал сети у участника и совместное/сравнительное открытие гексов после финиша.

@@ -1,53 +1,53 @@
 ---
-name: Engineering / Feature / Architecture Task
-about: Structured vertical-slice task with context, execution order, acceptance criteria, and verification flow
+name: Задача разработки / дизайна / архитектуры
+about: Структурированная задача с контекстом, порядком выполнения, критериями приёмки и сценарием проверки
 title: ""
 labels: ["needs-triage"]
 ---
 
-## Context
+## Контекст
 
-<!-- Why this task exists, current state, domain vocabulary (CONTEXT.md), and relevant ADR constraints -->
+<!-- Зачем нужна задача, текущее состояние, термины домена (CONTEXT.md) и ограничения ADR -->
 
-## Goal
+## Цель
 
-<!-- Exact user-facing or architectural outcome in 1-3 sentences -->
+<!-- Конкретный продуктовый или архитектурный результат в 1–3 предложениях -->
 
-## Action Points (Execution Order)
+## План выполнения (Action Points)
 
-1. <!-- Step 1 (prefactor / seam / vertical slice) -->
-2. <!-- Step 2 -->
-3. <!-- Step 3 -->
+1. <!-- Шаг 1 (подготовка / срез / контракт) -->
+2. <!-- Шаг 2 -->
+3. <!-- Шаг 3 -->
 
-## Acceptance Criteria
+## Критерии приёмки
 
-- [ ] <!-- Binary, independently verifiable criterion 1 -->
-- [ ] <!-- Binary, independently verifiable criterion 2 -->
+- [ ] <!-- Бинарный, независимо проверяемый критерий 1 -->
+- [ ] <!-- Бинарный, независимо проверяемый критерий 2 -->
 
-## Verification Flow
+## Сценарий проверки (Verification Flow)
 
-### Automated checks
-- [ ] Unit / integration tests (`tdd` at public seams)
-- [ ] Typecheck, linter, and build exit 0
+### Автоматические проверки
+- [ ] Юнит / интеграционные тесты (`tdd` по публичным интерфейсам)
+- [ ] Тайпчек, линтер и сборка завершаются с кодом `0`
 
-### End-to-end user flow to execute
-1. <!-- Exact user action / navigation step -->
-2. <!-- Expected observable state -->
+### Пользовательский флоу (прогнать целиком)
+1. <!-- Конкретное действие пользователя / переход -->
+2. <!-- Ожидаемое наблюдаемое состояние -->
 
-### Visual proof required (screenshots inspected & attached to PR)
-- [ ] <!-- Key screen / state 1 (e.g., happy path) — verify visual parity vs approved Figma frame -->
-- [ ] <!-- Edge / error / offline / empty state -->
+### Визуальные доказательства (скриншоты осмотрены и приложены к PR)
+- [ ] <!-- Ключевой экран / состояние 1 (сверка с согласованным макетом в Figma для UI) -->
+- [ ] <!-- Пограничное состояние (офлайн / ошибка / пустое состояние / тёмная тема) -->
 
-### Initial bug hypotheses to test
-- [ ] <!-- Potential failure mode 1 (e.g., offline, GPS drift, race condition, invalid input) -->
-- [ ] <!-- Potential failure mode 2 -->
+### Гипотезы багов для активной проверки
+- [ ] <!-- Потенциальный сбой 1 (офлайн, дрейф GPS, гонка, невалидный ввод, приватность) -->
+- [ ] <!-- Потенциальный сбой 2 -->
 
-## Links & References
+## Ссылки и материалы
 
-- Parent / Map: #
-- Spec / Research / ADR:
-- Approved Figma Frame(s) *(required before UI code — see `docs/design/README.md`)*:
+- Родительский тикет / Карта: #
+- Спецификация / Исследование / ADR:
+- Согласованный макет в Figma `[READY FOR DEV]` *(обязательно до вёрстки UI — см. `docs/design/README.md`)*:
 
-## Blocked by
+## Заблокировано (Blocked by)
 
-- None (can start immediately)
+- Нет (можно брать в работу сразу)

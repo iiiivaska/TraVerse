@@ -46,12 +46,16 @@ jobs:
           python3 - <<'PY'
           import os, sys
           body = os.environ.get("PR_BODY") or ""
-          required = [
-              "## Summary",
-              "## Acceptance Criteria Verification",
-              "## Automated Checks",
+          required_groups = [
+              ("## Суть изменений", "## Summary"),
+              ("## Проверка критериев приёмки", "## Acceptance Criteria Verification"),
+              ("## Автоматические проверки", "## Automated Checks"),
           ]
-          missing = [h for h in required if h not in body]
+          missing = [
+              f"{ru} (or {en})"
+              for ru, en in required_groups
+              if ru not in body and en not in body
+          ]
           if missing:
               print("PR description is missing required template sections:", ", ".join(missing), file=sys.stderr)
               print("Use .github/PULL_REQUEST_TEMPLATE.md before marking Ready for Review.", file=sys.stderr)

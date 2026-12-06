@@ -1,44 +1,44 @@
-# Figma Design Changelog
+# Changelog дизайна (Figma)
 
-Machine-readable and human-readable log of every meaningful change in the canonical `TraVerse` Figma file (mirrored visually on Figma page `00 · Cover & Changelog`).
+Единый журнал всех значимых изменений в каноническом файле Figma `TraVerse` (зеркалируется визуально на странице `00 · Система и Changelog`, узел `16:53`). Ведётся на **русском языке**.
 
-**Rules for all agents (Design & Engineering):**
-- **Design Agents**: prepend a new entry at the top whenever you add/modify Design Tokens (`01`), Component Library items (`02`), Interactive Prototypes (`20`), promote a flow to `[IN REVIEW]` / `[READY FOR DEV]` (`03`–`08`), or archive a superseded flow (`99`).
-- **Implementation Agents**: read the latest entries here **before** coding a UI ticket so you immediately see token/component changes and exact approved `?node-id=...` links, and log `[READY FOR DEV] → [IMPLEMENTED]` upon PR merge.
-- Keep entries concise, reverse-chronological, and secret/PII-free.
+**Правила для всех агентов (Design и Dev):**
+- **Design-агенты**: добавляйте новую запись сверху при каждом добавлении/изменении дизайн-токенов (`13:72`), компонентов (`13:73`), прототипов (`13:85`), переводе флоу в `[IN REVIEW]` / `[READY FOR DEV]` (`12:2`) или переносе в архив (`13:87`).
+- **Dev-агенты**: читайте свежие записи здесь **до** начала работы над UI-тикетом, чтобы сразу видеть изменения токенов/компонентов и точные ссылки `?node-id=...`, а после мерджа PR фиксируйте переход `[READY FOR DEV] → [IMPLEMENTED]`.
+- Записи должны быть лаконичными, в обратном хронологическом порядке, без секретов и PII.
 
-## Entry Template
+## Шаблон записи
 
 ```markdown
-## [YYYY-MM-DD] · rev-NNN — <Short Title>
-- **Author / Agent**: <Founder | Design Agent (Antigravity) | Dev Agent>
-- **Linked Issue / PR**: #<issue> / PR #<pr>
-- **Figma Page(s)**: `<page name>`
-- **Node Link(s)**: `<https://www.figma.com/design/<fileKey>/...?node-id=...>`
-- **Status Change**: `<WIP → IN REVIEW | IN REVIEW → READY FOR DEV | READY FOR DEV → IMPLEMENTED | Token/Component Update>`
-- **Breaking Token / Component Changes**: `None` *(or list exact renamed/removed tokens/variants so code stays in sync)*
-- **Summary**:
-  - <Bullet 1: what changed and why>
-  - <Bullet 2: cycling edge states covered>
+## [YYYY-MM-DD] · rev-NNN — <Краткое название изменения>
+- **Автор / Агент**: <Фаундер | Design-агент (Antigravity) | Dev-агент>
+- **Тикет / PR**: #<issue> / PR #<pr>
+- **Страница(ы) Figma**: `<название страницы>`
+- **Ссылки на узлы**: `<https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=...>`
+- **Смена статуса**: `<WIP → IN REVIEW | IN REVIEW → READY FOR DEV | READY FOR DEV → IMPLEMENTED | Обновление токенов/компонентов>`
+- **Ломающие изменения токенов / компонентов**: `Нет` *(или список переименованных/удалённых токенов и вариантов)*
+- **Что изменилось**:
+  - <Пункт 1: что поменялось и зачем>
+  - <Пункт 2: какие вело-edge-кейсы покрыты>
 ```
 
 ---
 
-## [2026-12-06] · rev-000 — Initialize Design-First System & Figma Architecture
-- **Author / Agent**: Coordinator (Antigravity)
-- **Linked Issue / PR**: Harness setup (pre-UI Stage 1)
-- **Figma Page(s)**: `00 · System & Changelog` (`0:1`), `01 · Ready for Dev` (`12:2`), `02 · Prototypes & Experiments` (`12:3`)
-- **Node Link(s)**:
-  - File: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse
-  - Cover: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=13-2
-  - Visual Changelog: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=13-53
-  - Design Tokens Section: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=13-72
-  - Component Library Section: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=13-73
-  - Ready for Dev Page: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=12-2
-  - Prototypes & Experiments Page: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=12-3
-- **Status Change**: `System Initialized`
-- **Breaking Token / Component Changes**: `None`
-- **Summary**:
-  - Scaffolded live 3-page Figma Starter architecture in `TraVerse` (`qUk9Mi2T6aDBg2O11pd6We`) separating System & Changelog (`00`), founder-approved Ready for Dev (`01`), and Prototypes / Experiments / Archive (`02`).
-  - Added visual Cover, Status Legend, and Changelog card on Page `00` (visually inspected via Figma screenshot) plus labeled Figma Sections (`[SYSTEM]`, `[READY FOR DEV]`, `[PROTOTYPE]`, `[EXPERIMENTAL]`, `[DEPRECATED]`).
-  - Mirrored initial `rev-000` entry in Git (`docs/design/CHANGELOG.md`).
+## [2026-12-06] · rev-000 — Запуск системы Design-First и структуры Figma
+- **Автор / Агент**: Координатор (Antigravity)
+- **Тикет / PR**: Настройка харнеса (Stage 1, до начала UI)
+- **Страница(ы) Figma**: `00 · Система и Changelog` (`0:1`), `01 · Готово к разработке` (`12:2`), `02 · Прототипы и эксперименты` (`12:3`)
+- **Ссылки на узлы**:
+  - Файл: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse
+  - Обложка: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=16-2
+  - Визуальный Changelog: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=16-53
+  - Секция дизайн-токенов: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=13-72
+  - Секция библиотеки компонентов: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=13-73
+  - Страница «Готово к разработке»: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=12-2
+  - Страница «Прототипы и эксперименты»: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=12-3
+- **Смена статуса**: `Система инициализирована`
+- **Ломающие изменения токенов / компонентов**: `Нет`
+- **Что изменилось**:
+  - В файле `TraVerse` (`qUk9Mi2T6aDBg2O11pd6We`) развёрнута 3-страничная архитектура под Figma Starter: `00 · Система и Changelog`, `01 · Готово к разработке`, `02 · Прототипы и эксперименты`.
+  - Оформлены обложка, легенда машиночитаемых статусов и таблица Changelog на русском языке (визуально проверены через скриншоты Figma) + созданы именованные секции `[SYSTEM]`, `[READY FOR DEV]`, `[PROTOTYPE]`, `[EXPERIMENTAL]`, `[DEPRECATED]`.
+  - Настроено зеркало журнала изменений в Git (`docs/design/CHANGELOG.md`).

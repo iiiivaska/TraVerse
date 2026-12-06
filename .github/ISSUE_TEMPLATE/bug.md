@@ -1,37 +1,37 @@
 ---
-name: Bug Report
-about: Report a reproducible defect with cycling/offline/GPS context and verification steps
+name: Баг-репорт
+about: Описание воспроизводимого бага с контекстом заезда / офлайна / GPS и шагами проверки
 title: "fix(): "
 labels: ["needs-triage"]
 ---
 
-## Context & Symptom
+## Контекст и симптом
 
-<!-- What failed, which screen/flow was affected, and how severe is the impact? -->
+<!-- Что сломалось, какой экран/флоу затронут и насколько критично влияние? -->
 
-## Steps to Reproduce
+## Шаги воспроизведения
 
 1. 
 2. 
 3. 
 
-## Expected vs Actual Behavior
+## Ожидаемое и фактическое поведение
 
-- **Expected**:
-- **Actual**:
+- **Ожидаемое**:
+- **Фактическое**:
 
-## Environment & Cycling Conditions
+## Окружение и условия заезда
 
-- Platform / OS version: (iOS / Android / Prototype)
-- Connectivity: (Online / Offline / Flaky)
-- GPS / Permissions state: (Active / Denied / Tunnel / Background)
+- Платформа / версия ОС: (iOS / Android / Прототип)
+- Связь: (Онлайн / Офлайн / Нестабильная)
+- GPS / разрешения: (Активен / Отказано / Туннель / Фон)
 
-## Visual Proof / Logs
+## Скриншоты и логи
 
-<!-- Attach redacted logs or screenshots (never include tokens, keys, or personal home GPS coordinates) -->
+<!-- Приложи очищенные логи или скриншоты (без токенов, ключей и личных координат дома) -->
 
-## Acceptance Criteria & Regression Verification
+## Критерии приёмки и регрессионная проверка
 
-- [ ] Failing regression test written first (`tdd`) reproducing the root cause
-- [ ] Root cause fixed without regressions across full test suite (`verification-before-completion`)
-- [ ] Reproduction steps verified manually/visually with fresh screenshot attached to PR
+- [ ] Написан падающий регрессионный тест (`tdd`), воспроизводящий первопричину
+- [ ] Первопричина устранена без регрессий во всём наборе тестов (`verification-before-completion`)
+- [ ] Шаги воспроизведения проверены вручную/визуально со свежим скриншотом в PR

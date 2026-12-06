@@ -6,8 +6,8 @@ Treat this repository as a **clean slate** during product discovery: avoid impor
 
 ## Language Policy
 
-- **Russian**: `PRODUCT.md`, `docs/product/**`, `docs/research/market/**`, and founder-facing product discussions.
-- **English**: `AGENTS.md`, `.agents/skills/**`, `docs/agents/**`, `CONTEXT.md`, `docs/adr/**`, `docs/research/tech/**`, code, technical specs, and git commit messages.
+- **Russian (primary founder-facing language)**: `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `PRODUCT.md`, `docs/product/**`, `docs/research/market/**`, `docs/design/**` (including `CHANGELOG.md`), **all GitHub Issues, PR descriptions, and comments**, **all Figma covers, pages, section descriptions, changelogs, and design notes** (keeping bracketed machine tags `[READY FOR DEV]`, `[EXPERIMENTAL]`, etc.), and all founder-facing discussions.
+- **English (code & internal agent infra)**: `AGENTS.md`, `.agents/skills/**`, `docs/agents/**`, `CONTEXT.md`, `docs/adr/**`, `docs/research/tech/**`, source code, identifiers, tests, and Conventional Commit prefixes (`feat|fix|docs|...`; commit/PR summary text may be Russian or English).
 
 ## Repository Map
 
@@ -45,7 +45,7 @@ Repo-local skills live in `.agents/skills/` (symlinked at `.claude/skills/` and 
 
 Full workflow in `docs/agents/delivery-workflow.md`; templates in `.github/ISSUE_TEMPLATE/task.md` and `.github/PULL_REQUEST_TEMPLATE.md`:
 
-- **Design-first in Figma**: all UI screens, user flows, design tokens, and reusable components are designed in the canonical `TraVerse` Figma file (URL, pages, and section IDs in `docs/design/README.md`) across structured pages (`00 · System & Changelog`, `01 · Ready for Dev`, `02 · Prototypes & Experiments`) and logged in `docs/design/CHANGELOG.md` + Figma `Design Changelog`. Implementation agents ONLY code founder-approved `[READY FOR DEV]` sections from `01 · Ready for Dev` (never `[EXPERIMENTAL]` or `[WIP]`) via `figma-design-to-code` and verify visual parity against the Figma screenshot.
+- **Design-first in Figma**: all UI screens, user flows, design tokens, and reusable components are designed in the canonical `TraVerse` Figma file (URL, pages, and section IDs in `docs/design/README.md`) across structured Russian-labeled pages (`00 · Система и Changelog`, `01 · Готово к разработке`, `02 · Прототипы и эксперименты`) and logged in `docs/design/CHANGELOG.md` + Figma `Changelog дизайна`. Implementation agents ONLY code founder-approved `[READY FOR DEV]` sections from `01 · Готово к разработке` (never `[EXPERIMENTAL]` or `[WIP]`) via `figma-design-to-code` and verify visual parity against the Figma screenshot.
 - **Structured tickets**: every code, architecture, prototype, or behavioral product ticket must define **Context**, **Goal**, **Action Points**, **Acceptance Criteria**, **Verification Flow** (automated checks, user flow, required screenshots, bug hypotheses), **Links**, and **Blocked by**.
 - **Test-first & fresh evidence**: build with `tdd` at public seams and apply `verification-before-completion` — no completion or PR claim without fresh test/build/flow output after the final edit.
 - **Visual proof & self-inspection**: capture screenshots for every UI/map/prototype state, visually inspect each PNG before attaching, and upload to the private `pr-assets` branch via `./scripts/pr-screenshot.sh` so images render inline in the PR.

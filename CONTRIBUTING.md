@@ -1,69 +1,64 @@
-# Contributing Guide
+# Руководство по участию и разработке (`CONTRIBUTING.md`)
 
-Standards and workflow for human contributors and AI agents (Antigravity/Gemini, Claude Code, Codex, Orca workers) working on TraVerse.
+Единые стандарты работы для людей и ИИ-агентов (Antigravity/Gemini, Claude Code, Codex, Gemini CLI, Cursor, воркеры Orca) в репозитории **TraVerse**.
 
-## 1. One-Time Setup
-
-Run once after cloning (applies automatically to all linked Orca Git worktrees):
+## 1. Первоначальная настройка (1 раз после клонирования)
 
 ```bash
 ./scripts/setup-hooks.sh
 ```
 
-This activates `.githooks/pre-commit`, `.githooks/commit-msg`, and `.githooks/pre-push`.
+Команда активирует `.githooks/pre-commit` (+ локальный `gitleaks`), `.githooks/commit-msg` и `.githooks/pre-push` сразу для основного репозитория и всех связанных Orca Git worktree.
 
-## 2. Language Policy
+## 2. Языковая политика
 
-- **Russian**: `PRODUCT.md`, `docs/product/**`, `docs/research/market/**`, and founder-facing product discussions.
-- **English**: `AGENTS.md`, `CONTEXT.md`, `CONTRIBUTING.md`, `SECURITY.md`, `docs/agents/**`, `docs/adr/**`, `docs/research/tech/**`, code, tests, technical specs, and git commit messages.
+- **Русский язык (основной язык для фаундера)**: `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `PRODUCT.md`, `docs/product/**`, `docs/research/market/**`, `docs/design/**` (включая `CHANGELOG.md`), **все тикеты GitHub Issues, описания PR и комментарии**, **все оформления, обложки, описания и Changelog в Figma** (с сохранением машиночитаемых префиксов `[READY FOR DEV]`, `[EXPERIMENTAL]` и т.д.), а также обсуждения с фаундером.
+- **Английский язык (код и внутренняя инфраструктура агентов)**: `AGENTS.md`, `.agents/skills/**`, `docs/agents/**`, `CONTEXT.md`, `docs/adr/**`, `docs/research/tech/**`, исходный код, идентификаторы, тесты и префиксы Conventional Commits (`feat|fix|docs|...`; сам текст заголовка коммита/PR может быть на русском или английском).
 
-## 3. Branching & One-Worktree-Per-Task
+## 3. Ветвление и правило «1 задача = 1 worktree»
 
-Every task that modifies repository files runs on its own branch in an isolated Git worktree — never commit feature or research changes directly on `main`:
+Любая задача, меняющая файлы в репозитории, выполняется в своей ветке в изолированном Git worktree (напрямую в `main` фичи и исследования не коммитятся):
 
-- Branch naming: `<type>/issue-<N>-<short-slug>` (e.g., `feat/issue-14-hex-overlay`, `research/issue-3-imports-tos`, `docs/issue-6-audience-jtbd`).
-- Claim the GitHub Issue first: `gh issue edit <N> --add-assignee @me`.
-- In Orca, link the worktree to its Issue immediately (`orca worktree set --worktree <sel> --issue <N> --workspace-status in-progress`) and to its PR upon creation (`orca worktree set --worktree current --pr <PR> --workspace-status in-review --unread`). See [`docs/agents/orchestration.md`](docs/agents/orchestration.md).
+- Формат веток: `<type>/issue-<N>-<short-slug>` (например: `feat/issue-14-hex-overlay`, `design/issue-12-fog-onboarding`, `research/issue-3-imports-tos`, `product/issue-6-audience-jtbd`).
+- Перед стартом обязательно заклеймить тикет: `gh issue edit <N> --add-assignee @me`.
+- В Orca сразу привязать worktree к Issue (`orca worktree set --worktree <sel> --issue <N> --workspace-status in-progress`) и к PR после создания (`orca worktree set --worktree current --pr <PR> --workspace-status in-review --unread`). Подробнее — [`docs/agents/orchestration.md`](docs/agents/orchestration.md).
 
-## 4. Conventional Commits & PR Titles
+## 4. Conventional Commits и заголовки PR
 
-Both commit messages (`.githooks/commit-msg`) and PR titles (`.github/workflows/pr-checks.yml`) enforce Conventional Commits:
+И локальный хук (`.githooks/commit-msg`), и CI (`.github/workflows/pr-checks.yml`) требуют формат Conventional Commits:
 
 ```text
-<type>(<optional-scope>): <imperative summary>
+<type>(<optional-scope>): <краткое описание>
 ```
 
-Allowed types: `feat`, `fix`, `docs`, `chore`, `refactor`, `test`, `ci`, `build`, `perf`, `style`, `revert`, `research`, `assets`.
+Допустимые типы: `feat`, `fix`, `docs`, `chore`, `refactor`, `test`, `ci`, `build`, `perf`, `style`, `revert`, `research`, `assets`.
 
-Examples:
-- `feat(fog): render revealed H3 hex mask on offline map`
-- `fix(gps): filter highway-speed car rides from hex unlocks`
-- `docs(product): finalize MVP scope and unit economics (#10)`
-- `chore(security): tighten pre-commit secret guard`
+Примеры:
+- `feat(fog): отрисовка открытых H3-гексов на офлайн-карте (#14)`
+- `fix(gps): фильтрация поездок на авто из разблокировки гексов`
+- `docs(product): фиксация MVP-скоупа и юнит-экономики (#10)`
+- `chore(security): усиление кросс-агентной проверки секретов`
 
-## 5. Structured Tickets
+## 5. Подход Design-First в Figma
 
-Every engineering, architecture, prototype, or behavioral product ticket uses [`.github/ISSUE_TEMPLATE/task.md`](.github/ISSUE_TEMPLATE/task.md) and defines:
+Вся вёрстка пользовательского интерфейса идёт **только** после согласования макета в каноническом файле Figma `TraVerse` ([`docs/design/README.md`](docs/design/README.md)):
 
-1. **Context**
-2. **Goal**
-3. **Action Points (Execution Order)**
-4. **Acceptance Criteria**
-5. **Verification Flow** (automated tests, end-to-end user flow, required screenshots, bug hypotheses)
-6. **Links & References**
-7. **Blocked by**
+1. **Design-агент** проектирует токены, компоненты и флоу (включая все вело-edge-кейсы) на странице `02 · Прототипы и эксперименты`, обновляет `docs/design/CHANGELOG.md` + визуальный Changelog в Figma и передаёт на ревью фаундеру.
+2. **Фаундер** согласует макет и переносит секцию на страницу `01 · Готово к разработке` с префиксом `[READY FOR DEV]`.
+3. **Dev-агент** в отдельном тикете переносит в код только `[READY FOR DEV]` секции и сверяет скриншоты приложения с эталонным скриншотом из Figma.
 
-## 6. Mandatory Delivery & Self-Verification Loop
+## 6. Структура тикетов и обязательный цикл самопроверки
 
-Full specification in [`docs/agents/delivery-workflow.md`](docs/agents/delivery-workflow.md):
+Каждый тикет разработки, архитектуры, дизайна или продуктового поведения оформляется на **русском языке** по шаблону [`.github/ISSUE_TEMPLATE/task.md`](.github/ISSUE_TEMPLATE/task.md) (Контекст, Цель, План выполнения, Критерии приёмки, Сценарий проверки, Ссылки, Заблокировано).
 
-1. **TDD**: write failing behavior tests first at public seams (`tdd`).
-2. **Fresh evidence**: run typecheck, linter, build, and full test suite after the final edit (`verification-before-completion`).
-3. **End-to-end flow & visual self-inspection**: execute the ticket's user flow, capture screenshots of key + edge states, visually inspect every PNG yourself, and attach inline via `./scripts/pr-screenshot.sh <slug> <path> "<caption>"`.
-4. **Adversarial bug hunt**: form and actively test 3–5 concrete bug hypotheses (offline drops, GPS drift, privacy zones, permission denials, invalid inputs, race conditions).
-5. **Two-axis review**: run `code-review` (Standards + Spec) against `main`.
-6. **PR gate**: open the PR using [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md), verify every Acceptance Criterion checkbox has concrete evidence, and ensure CI (`Security & Secret Scan` + `PR Hygiene & Harness Checks`) is green before marking Ready for Review.
+Перед открытием PR (подробнее в [`docs/agents/delivery-workflow.md`](docs/agents/delivery-workflow.md)):
+1. **TDD**: пишем падающие поведенческие тесты по публичным интерфейсам до реализации (`tdd`).
+2. **Свежие доказательства**: прогоняем тесты, линтер, тайпчек и сборку **после финальной правки** (`verification-before-completion`).
+3. **Пользовательский флоу и визуальный контроль**: проходим сценарий целиком, делаем скриншоты ключевых и пограничных состояний, **сами просматриваем каждый PNG** (и сверяем с Figma для UI), затем прикладываем в PR через `./scripts/pr-screenshot.sh <slug> <path> "<подпись>"`.
+4. **Охота на баги**: формулируем и проверяем 3–5 конкретных гипотез поломок (офлайн, дрейф GPS, приватность дома, отказы в разрешениях, гонки, невалидный ввод).
+5. **Двухстороннее ревью**: прогоняем `code-review` (Standards + Spec) относительно `main`.
+6. **PR-гейт**: открываем PR на русском по шаблону [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md), закрываем каждый чекбокс критериев приёмки конкретными доказательствами и дожидаемся зелёных проверок CI (`Security & Secret Scan` и `PR Hygiene & Harness Checks`).
 
-## 7. Security & Secret Hygiene
+## 7. Безопасность и гигиена секретов
 
-Never commit, paste, or screenshot real credentials, API tokens, signing certificates, or personal PII/home coordinates. Read [`SECURITY.md`](SECURITY.md) before introducing any third-party credential or integration.
+Никогда не коммить, не вставляй в тикеты/PR и не прикладывай на скриншотах реальные ключи, токены, сертификаты подписи, пароли или личные домашние GPS-координаты. Полная политика — в [`SECURITY.md`](SECURITY.md).
