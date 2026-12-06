@@ -15,13 +15,16 @@
 - **Русский язык (основной язык для фаундера)**: `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `PRODUCT.md`, `docs/product/**`, `docs/research/market/**`, `docs/design/**` (включая `CHANGELOG.md`), **все тикеты GitHub Issues, описания PR и комментарии**, **все оформления, обложки, описания и Changelog в Figma** (с сохранением машиночитаемых префиксов `[READY FOR DEV]`, `[EXPERIMENTAL]` и т.д.), а также обсуждения с фаундером.
 - **Английский язык (код и внутренняя инфраструктура агентов)**: `AGENTS.md`, `.agents/skills/**`, `docs/agents/**`, `CONTEXT.md`, `docs/adr/**`, `docs/research/tech/**`, исходный код, идентификаторы, тесты и префиксы Conventional Commits (`feat|fix|docs|...`; сам текст заголовка коммита/PR может быть на русском или английском).
 
-## 3. Ветвление и правило «1 задача = 1 worktree»
+## 3. Стратегия веток, слияние и версионирование
 
-Любая задача, меняющая файлы в репозитории, выполняется в своей ветке в изолированном Git worktree (напрямую в `main` фичи и исследования не коммитятся):
+Полный регламент — в [`docs/agents/branching-and-versioning.md`](docs/agents/branching-and-versioning.md). Используем **Trunk-Based Development** (без долгоживущих веток `develop` / `epic/*`, чтобы параллельные ИИ-агенты не тонули в конфликтах):
 
-- Формат веток: `<type>/issue-<N>-<short-slug>` (например: `feat/issue-14-hex-overlay`, `design/issue-12-fog-onboarding`, `research/issue-3-imports-tos`, `product/issue-6-audience-jtbd`).
-- Перед стартом обязательно заклеймить тикет: `gh issue edit <N> --add-assignee @me`.
-- В Orca сразу привязать worktree к Issue (`orca worktree set --worktree <sel> --issue <N> --workspace-status in-progress`) и к PR после создания (`orca worktree set --worktree current --pr <PR> --workspace-status in-review --unread`). Подробнее — [`docs/agents/orchestration.md`](docs/agents/orchestration.md).
+- **`main`** — единственная всегда готовая к релизу ветка.
+- **Задачи**: короткоживущая ветка `<type>/issue-<N>-<short-slug>` в отдельном Orca worktree (например: `feat/issue-14-hex-overlay`, `design/issue-12-fog-onboarding`, `research/issue-3-imports-tos`). Слияние в `main` — через **Squash & Merge** (`gh pr merge <PR> --squash --delete-branch`) после свежего `git rebase origin/main`.
+- **Крупные вехи (Milestones)**: отслеживаются через **GitHub Milestones** и **Feature Flags** в `main`, а не долгоживущими ветками.
+- **Релизы и хотфиксы для сторов**: `release/vX.Y` — короткая ветка стабилизации на время ревью в App Store / Google Play (только фиксы, без новых фич); `hotfix/vX.Y.Z-<slug>` — срочный патч от релизного тега с обратным переносом в `main`.
+- **Версионирование**: **SemVer** (`v0.Y.Z` до публичного запуска, далее `vMAJOR.MINOR.PATCH` + монотонный номер сборки iOS/Android) и фиксация заметных изменений в корневом [`CHANGELOG.md`](CHANGELOG.md).
+- Перед стартом обязательно заклеймить тикет (`gh issue edit <N> --add-assignee @me`) и привязать worktree в Orca к Issue/PR ([`docs/agents/orchestration.md`](docs/agents/orchestration.md)).
 
 ## 4. Conventional Commits и заголовки PR
 

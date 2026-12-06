@@ -13,7 +13,7 @@ Treat this repository as a **clean slate** during product discovery: avoid impor
 
 Read the relevant pointer before acting in that area:
 
-- `README.md`, `CONTRIBUTING.md`, `SECURITY.md` — repository overview, contribution contract, and secret-protection policy.
+- `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md` — repository overview, contribution contract, secret-protection policy, and release changelog.
 - `PRODUCT.md` — product vision, pillars, non-goals, and open questions; read before any product, market, UX, or scoping task.
 - `CONTEXT.md` — canonical domain glossary; read before naming concepts, writing specs, or modeling data.
 - `docs/product/` — product specs, 6-pillar grilling checklist (`README.md`), monetization, constraints, and GTM/ASO (`docs/product/gtm/`).
@@ -24,6 +24,7 @@ Read the relevant pointer before acting in that area:
 - `docs/agents/toolbox.md` — full MCP inventory and Stage 2 skill/MCP install catalog (activate after stack ADR).
 - `docs/agents/orchestration.md` — Orca multi-agent coordinator/worker split, dynamic latest-model selection, and effort routing rules.
 - `docs/agents/delivery-workflow.md` — canonical ticket schema, mandatory Verification Flow, visual screenshot inspection, adversarial bug-hunting, and PR gate.
+- `docs/agents/branching-and-versioning.md` — Trunk-Based branching (`main`, short-lived `<type>/issue-<N>-<slug>`, `release/vX.Y`, `hotfix/vX.Y.Z`), Squash & Merge, branch cleanup, and SemVer / iOS+Android build numbering.
 
 ## Skill & MCP Routing Map
 
@@ -66,6 +67,7 @@ Full policy in `SECURITY.md`, enforced across **all** agents by `.githooks/`, `.
   - **Coordinator**: `antigravity` on the latest **Gemini Neon** (baseline `gemini-4-neon`).
   - **Creative, market, web research, naming, GTM/ASO workers**: `codex` on the latest **Sol** or **Astra** (baseline `gpt-6.2-sol` / `gpt-6.2-astra`), upgrading automatically whenever newer versions appear; coordinator picks Sol vs Astra and `--effort` by task complexity.
   - **Technical research (geo/maps/API/ToS/costs), architecture, prototyping, coding, testing, and code-review workers**: separate `antigravity` workers on the latest **Gemini Neon** (baseline `gemini-4-neon`), with `--effort` chosen by complexity.
+- **Branching, milestones & versioning** (`docs/agents/branching-and-versioning.md`): Trunk-Based Development on `main` (NO long-lived `develop`/`epic` branches — track milestones via GitHub Milestones + Feature Flags); rebase on `origin/main`, merge via Squash & Merge (`--delete-branch`), use `release/vX.Y` only for store stabilization, and tag releases with SemVer `vX.Y.Z` + `CHANGELOG.md`.
 - **One task = one isolated worktree linked to GitHub**: every repo-changing task runs in its own Orca child worktree (`--worktree new-child --name issue-<N>-<slug>`), linked immediately via `orca worktree set --worktree <sel> --issue <N> --workspace-status in-progress`, and linked to its PR via `orca worktree set --worktree current --pr <PR> --workspace-status in-review --unread`.
 - Claim a GitHub issue (`gh issue edit <n> --add-assignee @me`) before starting work so concurrent Gemini, Claude, and Codex sessions never collide.
 - Resolve at most one Wayfinder decision ticket per HITL session; AFK `wayfinder:research` tickets may fan out in parallel.

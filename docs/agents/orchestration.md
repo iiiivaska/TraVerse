@@ -51,5 +51,5 @@ The orchestrator selects the exact model variant and `--effort` per task complex
     --unread --json
   ```
 - Start independent workers in parallel (up to ~4 at once) with `--environment local` and `--spec-file <path>` (write multiline specs to files rather than shell heredocs).
-- Instruct every worker to claim its GitHub issue (`gh issue edit <n> --add-assignee @me`), run the Verification Flow from `docs/agents/delivery-workflow.md`, push its branch, open/link the PR (or hand off ready for PR), and finish with `worker_done`.
+- Instruct every worker to claim its GitHub issue (`gh issue edit <n> --add-assignee @me`), rebase onto `origin/main` before opening its PR, follow the branching/Squash-merge rules in `docs/agents/branching-and-versioning.md` and the Verification Flow in `docs/agents/delivery-workflow.md`, push its branch, open/link the PR (or hand off ready for PR), and finish with `worker_done`. After a PR is Squash-merged (`gh pr merge <PR> --squash --delete-branch`), clean up the finished local branch and Orca worktree.
 - Never poll workers in a loop; end the coordinator turn after dispatching and let Orca wake the coordinator as workers finish.

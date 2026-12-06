@@ -45,8 +45,9 @@
 ├── AGENTS.md                        # Единая инструкция для всех ИИ-агентов (CLAUDE.md и GEMINI.md — симлинки)
 ├── PRODUCT.md                       # Продуктовое видение, столпы, анти-цели и открытые вопросы (RU)
 ├── CONTEXT.md                       # Канонический словарь домена без деталей реализации (EN)
-├── CONTRIBUTING.md                  # Ветки, Conventional Commits, TDD, Verification Flow и PR-гейт (RU)
+├── CONTRIBUTING.md                  # Ветки, версионирование, Conventional Commits, TDD и PR-гейт (RU)
 ├── SECURITY.md                      # Политика защиты секретов, запрещённые файлы и реагирование (RU)
+├── CHANGELOG.md                     # Продуктовый журнал релизов и изменений по SemVer (RU)
 ├── .agents/
 │   ├── skills/                      # 19 проектных скиллов (симлинки в .claude/skills/ и .gemini/skills/)
 │   ├── hooks/secret-guard.py        # Единый кросс-агентный PreToolUse / BeforeTool охранник секретов
@@ -128,6 +129,7 @@ cp .env.example .env
 - **Единые источники правды**: [`AGENTS.md`](AGENTS.md) для правил, `.agents/skills/` для скиллов, [`.agents/hooks/secret-guard.py`](.agents/hooks/secret-guard.py) для защиты от утечки секретов и [файл TraVerse в Figma](https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse) для дизайна.
 - **Design-First в Figma**: [`docs/design/README.md`](docs/design/README.md) и [`docs/design/CHANGELOG.md`](docs/design/CHANGELOG.md) — дизайн-система, компоненты и флоу сначала проектируются и согласуются в Figma (`[READY FOR DEV]`), а затем отдельный Dev-агент переносит их в код и проверяет визуальное совпадение.
 - **Оркестрация и роутинг моделей**: [`docs/agents/orchestration.md`](docs/agents/orchestration.md) — Antigravity (`Gemini Neon`) координирует, делает технические спайки, дизайн в Figma, архитектуру и код; Codex (`Sol`/`Astra`) ведёт рыночный ресёрч, нейминг и GTM/ASO. Каждая задача живёт в своём изолированном Orca worktree, привязанном к GitHub Issue и PR.
+- **Ветки и версионирование**: [`docs/agents/branching-and-versioning.md`](docs/agents/branching-and-versioning.md) + [`CHANGELOG.md`](CHANGELOG.md) — Trunk-Based Development на `main`, Squash & Merge с автоудалением веток, GitHub Milestones + Feature Flags для вех, `release/vX.Y` для сторов и SemVer `vX.Y.Z`.
 - **Контроль качества и PR-гейт**: [`docs/agents/delivery-workflow.md`](docs/agents/delivery-workflow.md) — структурированные тикеты на русском с `Verification Flow`, TDD, `verification-before-completion`, визуальная проверка скриншотов через `./scripts/pr-screenshot.sh`, 3–5 гипотез багов и двухсторонний `code-review`.
 - **Stage 2 каталог инструментов**: [`docs/agents/toolbox.md`](docs/agents/toolbox.md) — мобильные скиллы/MCP и CLI для релизов в TestFlight (`asc`) и Google Play (`gplay`).
 

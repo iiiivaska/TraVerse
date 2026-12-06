@@ -1,0 +1,49 @@
+# Branching, Merging & Semantic Versioning Policy
+
+Canonical Git branching, milestone, release, and versioning contract for all human contributors and AI agents (Antigravity, Claude Code, Codex, Gemini CLI, Cursor, Orca workers) in **TraVerse**.
+
+## 1. Core Model: Trunk-Based Development (NO Long-Lived `develop` / `epic` Branches)
+
+Parallel AI agents running in isolated Orca worktrees suffer severe merge-conflict drift on long-lived `develop` or `epic/*` branches. TraVerse therefore uses **Trunk-Based Development + Short-Lived Store Release Branches**:
+
+- **`main` is the single always-releasable trunk.** Every commit on `main` must pass CI (`Security & Secret Scan` + `PR Hygiene & Harness Checks` + app/backend test suite once Stage 2 code starts). Never force-push or delete `main` (enforced by `.githooks/pre-push`).
+- **Milestones (вехи) live in GitHub Milestones & Wayfinder Maps — NOT long-lived Git branches.** Unfinished multi-ticket features merge into `main` incrementally in small vertical slices behind **Feature Flags** (off by default until the milestone is complete).
+- **Every task runs in a short-lived branch + dedicated Orca worktree** (target lifetime: hours to 2–3 days max).
+
+## 2. Branch Taxonomy
+
+| Branch Pattern | Base | Merges Into | Lifetime | Purpose |
+| --- | --- | --- | --- | --- |
+| `main` | — | — | Permanent | Always-green, releasable trunk. |
+| `<type>/issue-<N>-<slug>` | `main` | `main` (Squash & Merge) | Short (≤ 3 days) | One task / ticket (`feat`, `fix`, `docs`, `chore`, `refactor`, `test`, `ci`, `research`, `product`, `design`). Always 1 Orca worktree = 1 branch. |
+| `release/v<MAJOR>.<MINOR>` | `main` | Tag `v<MAJOR>.<MINOR>.<PATCH>` + cherry-pick fixes back to `main` | Short (store review window, ~1–7 days) | Stabilization freeze for TestFlight / Google Play beta or App Store / Play Store submission while `main` keeps moving. Only `fix/*` bugfixes allowed; no new features. Deleted after release ships & fixes sync to `main`. |
+| `hotfix/v<MAJOR>.<MINOR>.<PATCH>-<slug>` | Tag `vX.Y.Z` | Tag `vX.Y.(Z+1)` + cherry-pick to `main` | Hours | Urgent production crash/security fix for a live store build when `main` already moved ahead. |
+| `pr-assets` | Orphan | Never merged | Permanent (orphan) | Private PR review screenshots uploaded via `./scripts/pr-screenshot.sh`. Never merge into `main`. |
+
+## 3. Sync, Merge & Cleanup Rules (Mandatory for All Agents)
+
+1. **Stay fresh against `main`**: before opening a PR (and before merging if `main` moved), rebase onto `origin/main` (`git fetch origin && git rebase origin/main`) and re-run verification checks (`verification-before-completion`).
+2. **Squash & Merge by default**: merge task PRs into `main` via **Squash & Merge** (`gh pr merge <PR> --squash --delete-branch`) so `main` stays strictly linear, every PR equals one clean Conventional Commit, and reverting a regression is a single `git revert`.
+3. **Zero stale branches**:
+   - GitHub repository setting `delete_branch_on_merge` is enabled (automatically deletes merged remote task branches).
+   - After a PR is merged, delete the local task branch and close/remove its Orca worktree once no longer needed.
+   - Never leave abandoned branches or duplicate branches for the same issue.
+4. **Never commit task work directly to `main`**: only tiny repo-harness maintenance by the coordinator (hooks/CI fixes) may land directly on `main` when no feature work is in flight.
+
+## 4. Semantic Versioning (`SemVer`) & Mobile Store Build Numbers
+
+TraVerse follows **Semantic Versioning 2.0.0** (`vMAJOR.MINOR.PATCH`), anchored via annotated Git tags (`git tag -a vX.Y.Z -m "Release vX.Y.Z"`):
+
+- **Pre-1.0 (`v0.Y.Z`)**:
+  - `v0.1.0` — first internal alpha (TestFlight Internal / Play Internal Track).
+  - `v0.Y.0` — each new milestone beta (`M1`, `M2`, `M3`...).
+  - `v0.Y.Z` — bugfix builds within a pre-1.0 milestone.
+- **Public Launch (`v1.0.0`+)**:
+  - **MAJOR (`X.0.0`)**: breaking backend/API/sync schema change or major generational app milestone.
+  - **MINOR (`x.Y.0`)**: backwards-compatible user-facing feature release.
+  - **PATCH (`x.y.Z`)**: bugfix / hotfix / crash patch without new features.
+- **iOS & Android Mapping (Stage 2+)**:
+  - User-visible version (`CFBundleShortVersionString` on iOS, `versionName` on Android) = `MAJOR.MINOR.PATCH` (without leading `v`).
+  - Monotonic build number (`CFBundleVersion` on iOS, `versionCode` on Android) = strictly increasing integer (e.g., CI build counter or `YYYYMMDDNN`), never reused across uploads to TestFlight / Google Play.
+- **Release Notes & Changelog**:
+  - Update root [`CHANGELOG.md`](../../CHANGELOG.md) *(Russian, Keep a Changelog format)* under `[Unreleased]` as notable user-facing work merges, and cut a versioned section + GitHub Release (`gh release create vX.Y.Z`) on every tagged release.
