@@ -27,11 +27,18 @@ Machine-readable and human-readable log of every meaningful change in the canoni
 ## [2026-12-06] · rev-000 — Initialize Design-First System & Figma Architecture
 - **Author / Agent**: Coordinator (Antigravity)
 - **Linked Issue / PR**: Harness setup (pre-UI Stage 1)
-- **Figma Page(s)**: `00 · Cover & Changelog`, `01 · Design Tokens`, `02 · Component Library`, `03 · Ready — <Epic>`, `20 · Prototypes (Interactive)`, `30 · Experiments & Sandbox`, `99 · Archive`
-- **Node Link(s)**: `TBD — pending canonical TraVerse Figma file URL`
+- **Figma Page(s)**: `00 · System & Changelog` (`0:1`), `01 · Ready for Dev` (`12:2`), `02 · Prototypes & Experiments` (`12:3`)
+- **Node Link(s)**:
+  - File: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse
+  - Cover: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=13-2
+  - Visual Changelog: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=13-53
+  - Design Tokens Section: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=13-72
+  - Component Library Section: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=13-73
+  - Ready for Dev Page: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=12-2
+  - Prototypes & Experiments Page: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=12-3
 - **Status Change**: `System Initialized`
 - **Breaking Token / Component Changes**: `None`
 - **Summary**:
-  - Defined strict multi-page Figma taxonomy separating Design Tokens, Component Library, Approved Ready-for-Dev screens, Interactive Prototypes, Experiments/Sandbox, and Archive.
-  - Established machine-readable section status prefixes (`[EXPERIMENTAL]`, `[WIP]`, `[IN REVIEW]`, `[READY FOR DEV]`, `[IMPLEMENTED]`, `[DEPRECATED]`) and `<Epic>/<Screen>/<State>` frame naming.
-  - Created dual-changelog workflow (Figma `00 · Cover & Changelog` + Git `docs/design/CHANGELOG.md`).
+  - Scaffolded live 3-page Figma Starter architecture in `TraVerse` (`qUk9Mi2T6aDBg2O11pd6We`) separating System & Changelog (`00`), founder-approved Ready for Dev (`01`), and Prototypes / Experiments / Archive (`02`).
+  - Added visual Cover, Status Legend, and Changelog card on Page `00` (visually inspected via Figma screenshot) plus labeled Figma Sections (`[SYSTEM]`, `[READY FOR DEV]`, `[PROTOTYPE]`, `[EXPERIMENTAL]`, `[DEPRECATED]`).
+  - Mirrored initial `rev-000` entry in Git (`docs/design/CHANGELOG.md`).

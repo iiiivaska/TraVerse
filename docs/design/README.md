@@ -11,9 +11,12 @@ All UI copy, labels, and entities follow [`CONTEXT.md`](../../CONTEXT.md). Every
 ## 1. Canonical Figma File
 
 - **Document**: `TraVerse` *(single canonical Design System, Component Library, Flows & Prototypes)*
-- **Figma URL**: `TBD — add canonical https://www.figma.com/design/<fileKey>/... URL once shared`
-- **File Key**: `TBD`
-- **Starter Plan Page-Limit Note**: On Figma Starter (free), files inside a **Team project** are capped at 3 pages, whereas files in personal **Drafts** (or on Figma Professional+) support unlimited pages. Keep the canonical `TraVerse` file in **Drafts** (or Professional+) so the full multi-page architecture below works without cramming everything onto one page.
+- **Figma URL**: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse
+- **File Key**: `qUk9Mi2T6aDBg2O11pd6We`
+- **Live Pages & Section IDs** *(current Figma Starter 3-page layout; see Section 2 for Pro expansion)*:
+  - `00 · System & Changelog` (`0:1`) — Cover (`13:2`), Visual Changelog (`13:53`), `[SYSTEM] 01 · Design Tokens` (`13:72`), `[SYSTEM] 02 · Component Library` (`13:73`)
+  - `01 · Ready for Dev` (`12:2`) — Header (`13:74`), `[READY FOR DEV] Core Flows` (`13:79`)
+  - `02 · Prototypes & Experiments` (`12:3`) — Header (`13:80`), `[PROTOTYPE] Interactive User Flows` (`13:85`), `[EXPERIMENTAL] Sandbox & Explorations` (`13:86`), `[DEPRECATED] Archive` (`13:87`)
 - **Access & Security Hygiene**:
   - Keep sharing set to **Only people invited** (never "Anyone with the link can view/edit").
   - Storing the Figma URL / `fileKey` in this private repo is safe (access remains gated by Figma OAuth / file permissions) and prevents agents from creating duplicate Figma files.
@@ -23,19 +26,17 @@ All UI copy, labels, and entities follow [`CONTEXT.md`](../../CONTEXT.md). Every
 
 ## 2. Multi-Page Figma Architecture (No Single-Page Dumps)
 
-Never dump screens, components, and experiments onto one page. Every artifact lives on its designated numbered page:
+Never dump screens, components, and experiments into an unlabeled pile. Every artifact lives on its designated page and labeled Figma Section:
 
-| Page | Audience | What belongs here | Engineering Read Policy |
+### Active Layout (Figma Starter — 3 Pages + Strict Sections)
+
+| Page (ID) | Audience | Sections & Contents | Engineering Read Policy |
 | --- | --- | --- | --- |
-| `00 · Cover & Changelog` | Humans & Agents | File cover, status legend, quick index of epic pages, and visual **Design Changelog** table (mirrored in [`docs/design/CHANGELOG.md`](CHANGELOG.md)). | Read first to see latest changes & active pages. |
-| `01 · Design Tokens` | Design & Dev | Figma **Variables & Styles**: color primitives + semantic tokens (`Light`, `Dark`, `High-Contrast Outdoor Map`), typography scale, spacing, radii, elevation, icon sizes, motion curves. | Canonical source for `get_variable_defs` & code theme tokens. |
-| `02 · Component Library` | Design & Dev | Reusable Figma **Components & Variants** (Auto Layout, all states: `Default`, `Pressed`, `Disabled`, `Loading`, `Error`, `Offline`, mobile 44pt/48dp+ targets, Code Connect links). | Canonical component inventory; screens MUST instantiate these. |
-| `03 · Ready — <Epic>` *(e.g. `03 · Ready — Onboarding & Import`, `04 · Ready — Map & Fog`, `05 · Ready — Ride HUD`, `06 · Ready — Social & Group Rides`, `07 · Ready — Bike Garage`, `08 · Ready — Paywall & Settings`)* | Design Review & Dev | **Approved, production-ready flows and hi-fi screens** organized into labeled Figma Sections, covering happy path + all cycling edge states. | **THE ONLY pages Implementation Agents may build code from** (only sections marked `[READY FOR DEV]`). |
-| `20 · Prototypes (Interactive)` | Founder & Testing | Clickable Figma interactive prototypes connecting flows with transitions, sheets, and overlays for end-to-end UX validation before coding. | Reference for navigation transitions & interaction behavior. |
-| `30 · Experiments & Sandbox` | Design Only | Early wireframes, visual explorations, A/B layout ideas, and agent drafts awaiting founder review. | **FORBIDDEN for Implementation Agents** — never translate into production code. |
-| `99 · Archive` | History Only | Superseded versions and deprecated flows moved out of active pages with date + reason. | **FORBIDDEN for Implementation Agents** — read-only historical reference. |
+| `00 · System & Changelog` (`0:1`) | Humans & Agents | Cover (`13:2`), Visual **Design Changelog** (`13:53`, mirrored in [`docs/design/CHANGELOG.md`](CHANGELOG.md)), `[SYSTEM] 01 · Design Tokens` (`13:72`), `[SYSTEM] 02 · Component Library` (`13:73`). | Read Changelog first; pull `get_variable_defs` & component instances from here. |
+| `01 · Ready for Dev` (`12:2`) | Design Review & Dev | **Approved, production-ready flows and hi-fi screens** grouped into per-epic Figma Sections (`[READY FOR DEV] <Epic> (#<N>)` / `[IMPLEMENTED] <Epic> (#<N> · PR #<PR>)`), covering happy path + cycling edge states. | **THE ONLY page Implementation Agents may code from** (sections marked `[READY FOR DEV]`). |
+| `02 · Prototypes & Experiments` (`12:3`) | Design & Founder | `[PROTOTYPE]` clickable user journeys (`13:85`), `[EXPERIMENTAL]` / `[WIP]` / `[IN REVIEW]` sandbox explorations (`13:86`), and `[DEPRECATED]` Archive (`13:87`). | **FORBIDDEN for Implementation Agents** — never translate into production code directly. |
 
-> Keep epic pages clean: start with `03 · Ready — Core Flows` if early in MVP, and split into per-epic `03`–`08` pages as soon as a flow exceeds ~8–10 screens.
+> **Expansion on Figma Professional+ (unlimited pages)**: If upgraded later, promote `[SYSTEM] 01 · Design Tokens`, `[SYSTEM] 02 · Component Library`, `20 · Prototypes`, `30 · Experiments & Sandbox`, `99 · Archive`, and per-epic `03`–`08 · Ready — <Epic>` sections into their own top-level pages while preserving the exact same section status prefixes and changelog workflow.
 
 ---
 
@@ -45,14 +46,16 @@ AI agents inspect Figma structure via node names (`get_metadata`). Generic names
 
 ### Section Status Prefixes (Required on Every Flow Section)
 
-| Prefix | Meaning | Allowed Pages | Implementation Agent Action |
+| Prefix | Meaning | Allowed Location | Implementation Agent Action |
 | --- | --- | --- | --- |
-| `[EXPERIMENTAL]` | Rough idea / exploration / A/B test | `30 · Experiments & Sandbox` | **Ignore** (do not implement) |
-| `[WIP]` | Active design work in progress by Design Agent | `30 · Experiments & Sandbox` | **Ignore** (do not implement) |
-| `[IN REVIEW]` | Design complete; awaiting founder sign-off | `30 · Experiments & Sandbox` or `20 · Prototypes` | **Blocked** (wait for founder approval) |
-| `[READY FOR DEV]` | Founder-approved! Frozen for implementation | `03`–`08 · Ready — <Epic>` | **Implement** via Figma → Code workflow |
-| `[IMPLEMENTED]` | Shipped in code & visual parity verified | `03`–`08 · Ready — <Epic>` | **Reference** (keep synced if later revised) |
-| `[DEPRECATED]` | Replaced by newer design | `99 · Archive` | **Ignore** |
+| `[SYSTEM]` | Canonical Design Tokens & Component Library | `00 · System & Changelog` (`13:72`, `13:73`) | **Reuse** tokens & instances |
+| `[PROTOTYPE]` | Clickable interactive user journeys | `02 · Prototypes & Experiments` (`13:85`) | **Reference** transitions/navigation |
+| `[EXPERIMENTAL]` | Rough idea / exploration / A/B test | `02 · Prototypes & Experiments` (`13:86`) | **Ignore** (do not implement) |
+| `[WIP]` | Active design work in progress by Design Agent | `02 · Prototypes & Experiments` (`13:86`) | **Ignore** (do not implement) |
+| `[IN REVIEW]` | Design complete; awaiting founder sign-off | `02 · Prototypes & Experiments` (`13:85` / `13:86`) | **Blocked** (wait for founder approval) |
+| `[READY FOR DEV]` | Founder-approved! Frozen for implementation | `01 · Ready for Dev` (`12:2`) | **Implement** via Figma → Code workflow |
+| `[IMPLEMENTED]` | Shipped in code & visual parity verified | `01 · Ready for Dev` (`12:2`) | **Reference** (keep synced if later revised) |
+| `[DEPRECATED]` | Replaced by newer design | `02 · Prototypes & Experiments` → Archive (`13:87`) | **Ignore** |
 
 Example section names:
 - `[READY FOR DEV] Cold-Start Fog Onboarding (#14)`
@@ -70,7 +73,7 @@ Example section names:
 
 Every meaningful change in Figma (new/edited token, component change, flow moved to `[READY FOR DEV]`, or design revision after implementation) MUST be recorded in **two places** in the same task:
 
-1. **In Figma (`00 · Cover & Changelog`)**: prepend a row/entry to the visual Changelog frame so the founder immediately sees what changed when opening Figma.
+1. **In Figma (`00 · System & Changelog`, node `13:53`)**: prepend a row/entry to the visual Changelog frame so the founder immediately sees what changed when opening Figma.
 2. **In Git ([`docs/design/CHANGELOG.md`](CHANGELOG.md))**: prepend the matching structured entry with date, revision ID, page, exact Figma node URL (`?node-id=...`), status transition, breaking token/component notes, and linked GitHub Issue/PR.
 
 **Why both?** Humans get visual clarity inside Figma, while AI agents (Antigravity, Claude Code, Codex) can read `docs/design/CHANGELOG.md` locally in milliseconds to see exactly what changed since the last PR — without scanning the entire Figma file or burning MCP rate limits.
@@ -86,21 +89,21 @@ Design authoring and UI implementation are **strictly separated** into different
 - **Required skills & MCP**: `figma-use` *(mandatory before `use_figma`)*, `figma-generate-design` / `figma-generate-library`, `frontend-design`, `mobile-ios-design`, `mobile-android-design`, plus `figma` MCP.
 - **Rules**:
   1. Read `docs/design/CHANGELOG.md` first, then call `create_session` with the canonical `fileKey`, followed by `search_design_system` and `get_libraries` — always reuse existing tokens and components.
-  2. Author new explorations/drafts on `30 · Experiments & Sandbox` under `[WIP] <Flow> (#<N>)` (and clickable flows on `20 · Prototypes (Interactive)`).
-  3. Add any new reusable primitives to `01 · Design Tokens` / `02 · Component Library` first, then instantiate them.
+  2. Author new explorations/drafts on `02 · Prototypes & Experiments` (`12:3`) inside `[EXPERIMENTAL]` / `[WIP] <Flow> (#<N>)` (and clickable flows inside `[PROTOTYPE]` `13:85`).
+  3. Add any new reusable primitives on `00 · System & Changelog` (`0:1`) inside `[SYSTEM] 01 · Design Tokens` (`13:72`) / `[SYSTEM] 02 · Component Library` (`13:73`) first, then instantiate them.
   4. Cover every applicable item from the **Mandatory Cycling Edge-State Checklist** below.
-  5. Self-inspect every created frame via `get_screenshot`, mark the section `[IN REVIEW]`, update both Changelogs (`00 · Cover & Changelog` + `docs/design/CHANGELOG.md`), and hand off exact Figma `?node-id=...` URLs to the founder.
+  5. Self-inspect every created frame via `get_screenshot`, mark the section `[IN REVIEW]`, update both Changelogs (`00 · System & Changelog` `13:53` + `docs/design/CHANGELOG.md`), and hand off exact Figma `?node-id=...` URLs to the founder.
   6. **Never** write production UI code in a design ticket.
 
 ### Stage B — Founder Review & Promotion Gate
 - Founder reviews tokens, components, prototypes, and flows directly in Figma.
-- On approval, the approved section is promoted to the appropriate `03`–`08 · Ready — <Epic>` page with prefix **`[READY FOR DEV]`**, logged in both Changelogs, and linked in the engineering ticket.
+- On approval, the approved section is promoted to `01 · Ready for Dev` (`12:2`) with prefix **`[READY FOR DEV]`**, logged in both Changelogs, and linked in the engineering ticket.
 
 ### Stage C — Implementation Agent (Figma → Code)
 - **Trigger**: Separate `feat/issue-<N>-<slug>` ticket referencing **`[READY FOR DEV]`** Figma node URL(s) (blocked on Stage B).
 - **Required skills & MCP**: `figma-design-to-code` *(mandatory before `get_design_context`)*, `figma-swiftui` (for SwiftUI), `figma-implement-motion` (when motion exists), `figma-code-connect` (to map Figma components to code), plus `figma` MCP.
 - **Rules**:
-  1. Check `docs/design/CHANGELOG.md` and verify the target section is `[READY FOR DEV]` on a `Ready` page (refuse if it is still `[EXPERIMENTAL]` or `[WIP]`).
+  1. Check `docs/design/CHANGELOG.md` and verify the target section is `[READY FOR DEV]` on `01 · Ready for Dev` (`12:2`) — refuse if it is still on `02 · Prototypes & Experiments` or marked `[EXPERIMENTAL]` / `[WIP]`.
   2. Call `create_session`, `get_variable_defs`, `get_design_context`, and `get_screenshot` on the approved Figma node(s).
   3. Translate Figma variables to codebase design tokens and reuse/add shared UI components (maintain Code Connect mappings via `figma-code-connect`).
   4. In the PR Verification Flow, capture rendered app screenshots and explicitly verify **visual parity** against the approved Figma screenshot.
