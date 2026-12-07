@@ -54,98 +54,30 @@ class StorageRepository(
         val trackJson = ride.track?.let { json.encodeToString(it) }
 
         if (ride.provenance.sourceProvider.isHealthKit) {
-            // Ensure no stale copy exists in mainDb.
-            mainDb.transaction {
-                mainDb.mainDatabaseQueries.deleteRideHexWitnessesByRideId(rideIdStr)
-                mainDb.mainDatabaseQueries.deleteRideRes7ByRideId(rideIdStr)
-                mainDb.mainDatabaseQueries.deleteRideById(rideIdStr)
-            }
+            // Save into hkDb first, preserving any hk_supersedes_main_ride links across INSERT OR REPLACE cascade.
             hkDb.transaction {
-                hkDb.healthKitDatabaseQueries.deleteHkHexWitnessesByRideId(rideIdStr)
-                hkDb.healthKitDatabaseQueries.deleteHkRes7ByRideId(rideIdStr)
-                hkDb.healthKitDatabaseQueries.upsertHkRide(
-                    id = rideIdStr,
-                    rider_id = ride.riderId.value,
-                    bike_id = ride.bikeId?.value,
-                    quest_id = ride.questId?.value,
-                    title = ride.title,
-                    started_at_ms = ride.startedAtMs,
-                    ended_at_ms = ride.endedAtMs,
-                    distance_meters = ride.distanceMeters,
-                    start_h3_res8 = ride.startH3Res8.raw,
-                    h3_library_version = ride.h3LibraryVersion.toLong(),
-                    hex_set_format_version = ride.hexSetFormatVersion.toLong(),
-                    track_json = trackJson,
-                    source_provider = ride.provenance.sourceProvider.name,
-                    device_manufacturer = ride.provenance.deviceManufacturer,
-                    device_model = ride.provenance.deviceModel,
-                    external_source_id = ride.provenance.externalSourceId,
-                    external_source_bundle_id = ride.provenance.externalSourceBundleId,
-                    integrity_flag = ride.provenance.integrityFlag.name,
-                    social_visibility_eligible = 0L,
-                    imported_at_ms = ride.provenance.importedAtMs,
-                )
-                ride.unlockedHexIds.forEach { hexId ->
-                    hkDb.healthKitDatabaseQueries.insertHkHexWitness(
-                        ride_id = rideIdStr,
-                        h3_res10 = hexId.raw,
-                        unlocked_at_ms = ride.startedAtMs,
+                val preservedSupersededMainIds = hkDb.healthKitDatabaseQueries
+                    .selectSupersededMainRideIdsByHkRideId(rideIdStr)
+                    .executeAsList()
+                writeHkRideInCurrentTransaction(ride, trackJson)
+                preservedSupersededMainIds.forEach { mainId ->
+                    hkDb.healthKitDatabaseQueries.insertHkSupersedesMainRide(
+                        hk_ride_id = rideIdStr,
+                        main_ride_id = mainId,
                     )
                 }
-                ride.res7FilterHexIds.forEach { res7 ->
-                    hkDb.healthKitDatabaseQueries.insertHkRes7Index(
-                        ride_id = rideIdStr,
-                        h3_res7 = res7.raw,
-                    )
-                }
+            }
+            // Remove any stale mainDb copy only after hkDb commits.
+            mainDb.transaction {
+                deleteMainRideInCurrentTransaction(rideIdStr)
             }
         } else {
-            // Ensure no stale copy exists in hkDb.
-            hkDb.transaction {
-                hkDb.healthKitDatabaseQueries.deleteHkHexWitnessesByRideId(rideIdStr)
-                hkDb.healthKitDatabaseQueries.deleteHkRes7ByRideId(rideIdStr)
-                hkDb.healthKitDatabaseQueries.deleteHkRideById(rideIdStr)
-            }
+            // Save into mainDb first before cleaning any stale hkDb copy.
             mainDb.transaction {
-                mainDb.mainDatabaseQueries.deleteRideHexWitnessesByRideId(rideIdStr)
-                mainDb.mainDatabaseQueries.deleteRideRes7ByRideId(rideIdStr)
-                mainDb.mainDatabaseQueries.upsertRide(
-                    id = rideIdStr,
-                    rider_id = ride.riderId.value,
-                    bike_id = ride.bikeId?.value,
-                    quest_id = ride.questId?.value,
-                    title = ride.title,
-                    started_at_ms = ride.startedAtMs,
-                    ended_at_ms = ride.endedAtMs,
-                    distance_meters = ride.distanceMeters,
-                    start_h3_res8 = ride.startH3Res8.raw,
-                    h3_library_version = ride.h3LibraryVersion.toLong(),
-                    hex_set_format_version = ride.hexSetFormatVersion.toLong(),
-                    track_json = trackJson,
-                    source_provider = ride.provenance.sourceProvider.name,
-                    device_manufacturer = ride.provenance.deviceManufacturer,
-                    device_model = ride.provenance.deviceModel,
-                    external_source_id = ride.provenance.externalSourceId,
-                    external_source_bundle_id = ride.provenance.externalSourceBundleId,
-                    integrity_flag = ride.provenance.integrityFlag.name,
-                    social_visibility_eligible = if (ride.provenance.socialVisibilityEligible) 1L else 0L,
-                    imported_at_ms = ride.provenance.importedAtMs,
-                )
-                val bit = ride.provenance.sourceProvider.provenanceBit.toLong()
-                ride.unlockedHexIds.forEach { hexId ->
-                    mainDb.mainDatabaseQueries.insertRideHexWitness(
-                        ride_id = rideIdStr,
-                        h3_res10 = hexId.raw,
-                        provenance_bit = bit,
-                        unlocked_at_ms = ride.startedAtMs,
-                    )
-                }
-                ride.res7FilterHexIds.forEach { res7 ->
-                    mainDb.mainDatabaseQueries.insertRideRes7Index(
-                        ride_id = rideIdStr,
-                        h3_res7 = res7.raw,
-                    )
-                }
+                writeMainRideInCurrentTransaction(ride, trackJson)
+            }
+            hkDb.transaction {
+                deleteHkRideInCurrentTransaction(rideIdStr)
             }
         }
 
@@ -156,6 +88,9 @@ class StorageRepository(
      * Ingests an incoming [Ride] through [MultiSourceDeduplicator] with strict Apple 5.1.3 &
      * ADR-003 §2.2/§2.4 invariants:
      * - Re-importing an identical `Ride.id` is 100% idempotent (zero Bike mileage double-count).
+     * - Replacements inside `main.sqlite` (and `hk.sqlite`) execute atomically in a single DB transaction
+     *   (delete loser + insert winner + Bike distance delta), preventing partial-failure data loss.
+     * - Cross-DB upgrades write the new winner before deleting the superseded duplicate.
      * - `APPLE_HEALTHKIT` Ride distance is NEVER written into `main.sqlite` (`Bike.cumulativeDistanceMeters`);
      *   query [getBikeDisplayDistanceMeters] to view combined mileage without leaking HK PHI into backups.
      * - Cross-DB merges between `APPLE_HEALTHKIT` and lower-priority `FILE_IMPORT_GPX`/`TCX` preserve
@@ -170,13 +105,60 @@ class StorageRepository(
         val existingSameId = getRideById(incoming.id)
         if (existingSameId != null) {
             if (existingSameId != incoming) {
-                if (!existingSameId.provenance.sourceProvider.isHealthKit) {
-                    adjustMainBikeDistance(existingSameId.bikeId, -existingSameId.distanceMeters)
+                val affectedHexes = LinkedHashSet<Long>()
+                existingSameId.unlockedHexIds.forEach { affectedHexes.add(it.raw) }
+                incoming.unlockedHexIds.forEach { affectedHexes.add(it.raw) }
+                val trackJson = incoming.track?.let { json.encodeToString(it) }
+
+                val existingIsHk = existingSameId.provenance.sourceProvider.isHealthKit
+                val incomingIsHk = incoming.provenance.sourceProvider.isHealthKit
+
+                when {
+                    !existingIsHk && !incomingIsHk -> {
+                        mainDb.transaction {
+                            writeMainRideInCurrentTransaction(incoming, trackJson)
+                            adjustMainBikeDistanceInCurrentTransaction(existingSameId.bikeId, -existingSameId.distanceMeters)
+                            adjustMainBikeDistanceInCurrentTransaction(incoming.bikeId, incoming.distanceMeters)
+                        }
+                    }
+
+                    existingIsHk && incomingIsHk -> {
+                        hkDb.transaction {
+                            val preservedSupersededMainIds = hkDb.healthKitDatabaseQueries
+                                .selectSupersededMainRideIdsByHkRideId(incoming.id.value)
+                                .executeAsList()
+                            writeHkRideInCurrentTransaction(incoming, trackJson)
+                            preservedSupersededMainIds.forEach { mainId ->
+                                hkDb.healthKitDatabaseQueries.insertHkSupersedesMainRide(
+                                    hk_ride_id = incoming.id.value,
+                                    main_ride_id = mainId,
+                                )
+                            }
+                        }
+                    }
+
+                    else -> {
+                        // Cross-DB source change on the same ID: save target first, then remove old copy.
+                        saveRide(incoming)
+                        if (!existingIsHk || !incomingIsHk) {
+                            mainDb.transaction {
+                                if (!existingIsHk) {
+                                    adjustMainBikeDistanceInCurrentTransaction(
+                                        existingSameId.bikeId,
+                                        -existingSameId.distanceMeters,
+                                    )
+                                }
+                                if (!incomingIsHk) {
+                                    adjustMainBikeDistanceInCurrentTransaction(
+                                        incoming.bikeId,
+                                        incoming.distanceMeters,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
-                saveRide(incoming)
-                if (!incoming.provenance.sourceProvider.isHealthKit) {
-                    adjustMainBikeDistance(incoming.bikeId, incoming.distanceMeters)
-                }
+                recomputeCacheForAffectedHexes(affectedHexes)
             }
             return DeduplicationDecision.IdempotentUpdate(
                 existingRide = existingSameId,
@@ -191,10 +173,21 @@ class StorageRepository(
             is DeduplicationDecision.SkipSelfWrite -> Unit
             is DeduplicationDecision.IdempotentUpdate -> Unit
             is DeduplicationDecision.KeepAsDistinct -> {
-                saveRide(decision.incomingRide)
-                if (!decision.incomingRide.provenance.sourceProvider.isHealthKit) {
-                    adjustMainBikeDistance(decision.incomingRide.bikeId, decision.incomingRide.distanceMeters)
+                val trackJson = decision.incomingRide.track?.let { json.encodeToString(it) }
+                if (decision.incomingRide.provenance.sourceProvider.isHealthKit) {
+                    hkDb.transaction {
+                        writeHkRideInCurrentTransaction(decision.incomingRide, trackJson)
+                    }
+                } else {
+                    mainDb.transaction {
+                        writeMainRideInCurrentTransaction(decision.incomingRide, trackJson)
+                        adjustMainBikeDistanceInCurrentTransaction(
+                            decision.incomingRide.bikeId,
+                            decision.incomingRide.distanceMeters,
+                        )
+                    }
                 }
+                recomputeCacheForAffectedHexes(decision.incomingRide.unlockedHexIds.mapTo(LinkedHashSet()) { it.raw })
             }
 
             is DeduplicationDecision.MergeDuplicate -> {
@@ -202,63 +195,115 @@ class StorageRepository(
                 val loserIsHk = decision.loser.provenance.sourceProvider.isHealthKit
 
                 if (decision.upgradedExistingRide) {
+                    val affectedHexes = LinkedHashSet<Long>()
+                    decision.loser.unlockedHexIds.forEach { affectedHexes.add(it.raw) }
+                    decision.winner.unlockedHexIds.forEach { affectedHexes.add(it.raw) }
+                    val winnerTrackJson = decision.winner.track?.let { json.encodeToString(it) }
+
                     when {
                         // HK upgrades a lower-priority main ride (GPX/TCX): keep main ride & its non-HK
                         // witnesses intact in main.sqlite (Graduation Rule), record visual supersession in hk.sqlite only.
                         winnerIsHk && !loserIsHk -> {
-                            saveRide(decision.winner)
-                            hkDb.healthKitDatabaseQueries.insertHkSupersedesMainRide(
-                                hk_ride_id = decision.winner.id.value,
-                                main_ride_id = decision.loser.id.value,
-                            )
+                            hkDb.transaction {
+                                writeHkRideInCurrentTransaction(decision.winner, winnerTrackJson)
+                                hkDb.healthKitDatabaseQueries.insertHkSupersedesMainRide(
+                                    hk_ride_id = decision.winner.id.value,
+                                    main_ride_id = decision.loser.id.value,
+                                )
+                            }
+                            recomputeCacheForAffectedHexes(affectedHexes)
                         }
 
-                        // Non-HK (NATIVE_GPS / FIT) upgrades an existing HK ride: remove HK duplicate
-                        // (plus any lower-priority main rides that HK visually superseded) and save main winner.
+                        // Non-HK (NATIVE_GPS / FIT) upgrades an existing HK ride: commit winner + superseded main
+                        // replacements atomically in mainDb FIRST, then remove the HK duplicate from hkDb.
                         !winnerIsHk && loserIsHk -> {
                             val previouslySupersededMainIds = hkDb.healthKitDatabaseQueries
                                 .selectSupersededMainRideIdsByHkRideId(decision.loser.id.value)
                                 .executeAsList()
-                            deleteRide(decision.loser.id)
-                            for (supersededMainId in previouslySupersededMainIds) {
-                                val supersededRide = getRideById(UuidV7(supersededMainId))
-                                if (supersededRide != null && !supersededRide.provenance.sourceProvider.isHealthKit) {
-                                    deleteRide(supersededRide.id)
-                                    adjustMainBikeDistance(supersededRide.bikeId, -supersededRide.distanceMeters)
+                            val supersededRides = previouslySupersededMainIds.mapNotNull { idStr ->
+                                mainDb.mainDatabaseQueries.selectRideById(idStr).executeAsOneOrNull()?.let { mapMainRide(it) }
+                            }
+                            supersededRides.forEach { sr -> sr.unlockedHexIds.forEach { affectedHexes.add(it.raw) } }
+
+                            mainDb.transaction {
+                                for (supersededRide in supersededRides) {
+                                    deleteMainRideInCurrentTransaction(supersededRide.id.value)
+                                    adjustMainBikeDistanceInCurrentTransaction(
+                                        supersededRide.bikeId,
+                                        -supersededRide.distanceMeters,
+                                    )
+                                }
+                                writeMainRideInCurrentTransaction(decision.winner, winnerTrackJson)
+                                adjustMainBikeDistanceInCurrentTransaction(
+                                    decision.winner.bikeId,
+                                    decision.winner.distanceMeters,
+                                )
+                            }
+                            hkDb.transaction {
+                                deleteHkRideInCurrentTransaction(decision.loser.id.value)
+                            }
+                            recomputeCacheForAffectedHexes(affectedHexes)
+                        }
+
+                        // Both in main.sqlite (e.g., FIT upgrades GPX): single atomic mainDb transaction!
+                        !winnerIsHk && !loserIsHk -> {
+                            mainDb.transaction {
+                                deleteMainRideInCurrentTransaction(decision.loser.id.value)
+                                adjustMainBikeDistanceInCurrentTransaction(
+                                    decision.loser.bikeId,
+                                    -decision.loser.distanceMeters,
+                                )
+                                writeMainRideInCurrentTransaction(decision.winner, winnerTrackJson)
+                                adjustMainBikeDistanceInCurrentTransaction(
+                                    decision.winner.bikeId,
+                                    decision.winner.distanceMeters,
+                                )
+                            }
+                            hkDb.healthKitDatabaseQueries.deleteHkSupersedesByMainRideId(decision.loser.id.value)
+                            recomputeCacheForAffectedHexes(affectedHexes)
+                        }
+
+                        // Both in hk.sqlite: single atomic hkDb transaction!
+                        else -> {
+                            hkDb.transaction {
+                                val preservedSuperseded = hkDb.healthKitDatabaseQueries
+                                    .selectSupersededMainRideIdsByHkRideId(decision.loser.id.value)
+                                    .executeAsList()
+                                deleteHkRideInCurrentTransaction(decision.loser.id.value)
+                                writeHkRideInCurrentTransaction(decision.winner, winnerTrackJson)
+                                preservedSuperseded.forEach { mainId ->
+                                    hkDb.healthKitDatabaseQueries.insertHkSupersedesMainRide(
+                                        hk_ride_id = decision.winner.id.value,
+                                        main_ride_id = mainId,
+                                    )
                                 }
                             }
-                            saveRide(decision.winner)
-                            adjustMainBikeDistance(decision.winner.bikeId, decision.winner.distanceMeters)
-                        }
-
-                        // Both in main.sqlite (e.g., FIT upgrades GPX): replace loser & adjust Bike distance by delta.
-                        !winnerIsHk && !loserIsHk -> {
-                            deleteRide(decision.loser.id)
-                            adjustMainBikeDistance(decision.loser.bikeId, -decision.loser.distanceMeters)
-                            saveRide(decision.winner)
-                            adjustMainBikeDistance(decision.winner.bikeId, decision.winner.distanceMeters)
-                        }
-
-                        // Both in hk.sqlite
-                        else -> {
-                            deleteRide(decision.loser.id)
-                            saveRide(decision.winner)
+                            recomputeCacheForAffectedHexes(affectedHexes)
                         }
                     }
                 } else {
                     // Existing winner stays canonical. If existing is HK and incoming is non-HK (GPX/TCX),
-                    // persist incoming in main.sqlite so its non-HK witnesses graduate Hexes per ADR-003 §2.2
-                    // while marking it visually superseded in hk.sqlite (without duplicating an already-stored main witness).
+                    // persist incoming in main.sqlite atomically with Bike distance so its non-HK witnesses
+                    // graduate Hexes per ADR-003 §2.2, then record visual supersession in hk.sqlite.
                     if (winnerIsHk && !loserIsHk) {
                         val existingSupersededMainIds = hkDb.healthKitDatabaseQueries
                             .selectSupersededMainRideIdsByHkRideId(decision.winner.id.value)
                             .executeAsList()
                         if (existingSupersededMainIds.isEmpty()) {
-                            saveRide(decision.loser)
-                            adjustMainBikeDistance(decision.loser.bikeId, decision.loser.distanceMeters)
+                            val loserTrackJson = decision.loser.track?.let { json.encodeToString(it) }
+                            mainDb.transaction {
+                                writeMainRideInCurrentTransaction(decision.loser, loserTrackJson)
+                                adjustMainBikeDistanceInCurrentTransaction(
+                                    decision.loser.bikeId,
+                                    decision.loser.distanceMeters,
+                                )
+                            }
                             hkDb.healthKitDatabaseQueries.insertHkSupersedesMainRide(
                                 hk_ride_id = decision.winner.id.value,
                                 main_ride_id = decision.loser.id.value,
+                            )
+                            recomputeCacheForAffectedHexes(
+                                decision.loser.unlockedHexIds.mapTo(LinkedHashSet()) { it.raw },
                             )
                         }
                     }
@@ -610,11 +655,116 @@ class StorageRepository(
         }
     }
 
-    private suspend fun adjustMainBikeDistance(bikeId: UuidV7?, deltaMeters: Double) {
+    private fun writeMainRideInCurrentTransaction(ride: Ride, trackJson: String?) {
+        val rideIdStr = ride.id.value
+        mainDb.mainDatabaseQueries.deleteRideHexWitnessesByRideId(rideIdStr)
+        mainDb.mainDatabaseQueries.deleteRideRes7ByRideId(rideIdStr)
+        mainDb.mainDatabaseQueries.upsertRide(
+            id = rideIdStr,
+            rider_id = ride.riderId.value,
+            bike_id = ride.bikeId?.value,
+            quest_id = ride.questId?.value,
+            title = ride.title,
+            started_at_ms = ride.startedAtMs,
+            ended_at_ms = ride.endedAtMs,
+            distance_meters = ride.distanceMeters,
+            start_h3_res8 = ride.startH3Res8.raw,
+            h3_library_version = ride.h3LibraryVersion.toLong(),
+            hex_set_format_version = ride.hexSetFormatVersion.toLong(),
+            track_json = trackJson,
+            source_provider = ride.provenance.sourceProvider.name,
+            device_manufacturer = ride.provenance.deviceManufacturer,
+            device_model = ride.provenance.deviceModel,
+            external_source_id = ride.provenance.externalSourceId,
+            external_source_bundle_id = ride.provenance.externalSourceBundleId,
+            integrity_flag = ride.provenance.integrityFlag.name,
+            social_visibility_eligible = if (ride.provenance.socialVisibilityEligible) 1L else 0L,
+            imported_at_ms = ride.provenance.importedAtMs,
+        )
+        val bit = ride.provenance.sourceProvider.provenanceBit.toLong()
+        ride.unlockedHexIds.forEach { hexId ->
+            mainDb.mainDatabaseQueries.insertRideHexWitness(
+                ride_id = rideIdStr,
+                h3_res10 = hexId.raw,
+                provenance_bit = bit,
+                unlocked_at_ms = ride.startedAtMs,
+            )
+        }
+        ride.res7FilterHexIds.forEach { res7 ->
+            mainDb.mainDatabaseQueries.insertRideRes7Index(
+                ride_id = rideIdStr,
+                h3_res7 = res7.raw,
+            )
+        }
+    }
+
+    private fun deleteMainRideInCurrentTransaction(rideIdStr: String) {
+        mainDb.mainDatabaseQueries.deleteRideHexWitnessesByRideId(rideIdStr)
+        mainDb.mainDatabaseQueries.deleteRideRes7ByRideId(rideIdStr)
+        mainDb.mainDatabaseQueries.deleteRideById(rideIdStr)
+    }
+
+    private fun writeHkRideInCurrentTransaction(ride: Ride, trackJson: String?) {
+        val rideIdStr = ride.id.value
+        hkDb.healthKitDatabaseQueries.deleteHkHexWitnessesByRideId(rideIdStr)
+        hkDb.healthKitDatabaseQueries.deleteHkRes7ByRideId(rideIdStr)
+        hkDb.healthKitDatabaseQueries.upsertHkRide(
+            id = rideIdStr,
+            rider_id = ride.riderId.value,
+            bike_id = ride.bikeId?.value,
+            quest_id = ride.questId?.value,
+            title = ride.title,
+            started_at_ms = ride.startedAtMs,
+            ended_at_ms = ride.endedAtMs,
+            distance_meters = ride.distanceMeters,
+            start_h3_res8 = ride.startH3Res8.raw,
+            h3_library_version = ride.h3LibraryVersion.toLong(),
+            hex_set_format_version = ride.hexSetFormatVersion.toLong(),
+            track_json = trackJson,
+            source_provider = ride.provenance.sourceProvider.name,
+            device_manufacturer = ride.provenance.deviceManufacturer,
+            device_model = ride.provenance.deviceModel,
+            external_source_id = ride.provenance.externalSourceId,
+            external_source_bundle_id = ride.provenance.externalSourceBundleId,
+            integrity_flag = ride.provenance.integrityFlag.name,
+            social_visibility_eligible = 0L,
+            imported_at_ms = ride.provenance.importedAtMs,
+        )
+        ride.unlockedHexIds.forEach { hexId ->
+            hkDb.healthKitDatabaseQueries.insertHkHexWitness(
+                ride_id = rideIdStr,
+                h3_res10 = hexId.raw,
+                unlocked_at_ms = ride.startedAtMs,
+            )
+        }
+        ride.res7FilterHexIds.forEach { res7 ->
+            hkDb.healthKitDatabaseQueries.insertHkRes7Index(
+                ride_id = rideIdStr,
+                h3_res7 = res7.raw,
+            )
+        }
+    }
+
+    private fun deleteHkRideInCurrentTransaction(rideIdStr: String) {
+        hkDb.healthKitDatabaseQueries.deleteHkSupersedesByHkRideId(rideIdStr)
+        hkDb.healthKitDatabaseQueries.deleteHkHexWitnessesByRideId(rideIdStr)
+        hkDb.healthKitDatabaseQueries.deleteHkRes7ByRideId(rideIdStr)
+        hkDb.healthKitDatabaseQueries.deleteHkRideById(rideIdStr)
+    }
+
+    private fun adjustMainBikeDistanceInCurrentTransaction(bikeId: UuidV7?, deltaMeters: Double) {
         if (bikeId == null || deltaMeters == 0.0) return
-        val bike = getBikeById(bikeId) ?: return
-        val updatedDistance = (bike.cumulativeDistanceMeters + deltaMeters).coerceAtLeast(0.0)
-        saveBike(bike.copy(cumulativeDistanceMeters = updatedDistance))
+        val row = mainDb.mainDatabaseQueries.selectBikeById(bikeId.value).executeAsOneOrNull() ?: return
+        val updatedDistance = (row.cumulative_distance_meters + deltaMeters).coerceAtLeast(0.0)
+        mainDb.mainDatabaseQueries.upsertBike(
+            id = row.id,
+            name = row.name,
+            brand = row.brand,
+            model = row.model,
+            is_primary = row.is_primary,
+            cumulative_distance_meters = updatedDistance,
+            created_at_ms = row.created_at_ms,
+        )
     }
 
     private fun mapMainRide(row: Rides): Ride {

@@ -488,4 +488,98 @@ class StorageRepositoryAndHealthKitTest {
             assertEquals(10_500.0, repo.getBikeById(bike.id)!!.cumulativeDistanceMeters, 1e-6)
         }
     }
+
+    @Test
+    fun codexRound2UpdatingHealthKitRidePreservesSupersessionLinkAndDisplayDistance() = runTest {
+        JvmStorageFactory.createInMemory().use { bundle ->
+            val repo = bundle.repository
+            val bike = Bike(
+                id = id(950L),
+                name = "All-Road",
+                isPrimary = true,
+                cumulativeDistanceMeters = 0.0,
+                createdAtMs = 950L,
+            )
+            repo.saveBike(bike)
+
+            val hexes = (1L..10L).mapTo(LinkedHashSet()) { HexId(95_000L + it) }
+            val gpx = ride(
+                provider = SourceProvider.FILE_IMPORT_GPX,
+                startMs = 95_000_000L,
+                distanceMeters = 10_000.0,
+                hexes = hexes,
+                bikeId = bike.id,
+            )
+            val hk = ride(
+                provider = SourceProvider.APPLE_HEALTHKIT,
+                startMs = 95_010_000L,
+                distanceMeters = 10_100.0,
+                hexes = hexes,
+                bikeId = bike.id,
+                bundleId = "com.apple.health",
+            )
+
+            repo.ingestRideWithDeduplication(gpx)
+            repo.ingestRideWithDeduplication(hk)
+            assertEquals(listOf(hk.id), repo.getAllRides().map { it.id })
+            assertEquals(10_100.0, repo.getBikeDisplayDistanceMeters(bike.id), 1e-6)
+
+            // Update the HK ride's title with the same Ride.id -> ON DELETE CASCADE must NOT drop hk_supersedes_main_ride!
+            val renamedHk = hk.copy(title = "Renamed HealthKit Ride")
+            val replay = repo.ingestRideWithDeduplication(renamedHk)
+            assertTrue(replay is DeduplicationDecision.IdempotentUpdate)
+            assertEquals(listOf(hk.id), repo.getAllRides().map { it.id })
+            assertEquals("Renamed HealthKit Ride", repo.getRideById(hk.id)!!.title)
+            assertEquals(10_100.0, repo.getBikeDisplayDistanceMeters(bike.id), 1e-6)
+            assertEquals(repo.computeExpectedUnlockedHexesFromWitnesses(), repo.getLiveUnlockedHexes())
+        }
+    }
+
+    @Test
+    fun codexRound2MainDbUpgradeRollsBackAtomicallyOnWriteFailure() = runTest {
+        JvmStorageFactory.createInMemory().use { bundle ->
+            val repo = bundle.repository
+            val bike = Bike(
+                id = id(980L),
+                name = "Atomic Test Bike",
+                isPrimary = true,
+                cumulativeDistanceMeters = 0.0,
+                createdAtMs = 980L,
+            )
+            repo.saveBike(bike)
+
+            val hexes = (1L..10L).mapTo(LinkedHashSet()) { HexId(98_000L + it) }
+            val gpx = ride(
+                provider = SourceProvider.FILE_IMPORT_GPX,
+                startMs = 98_000_000L,
+                distanceMeters = 10_000.0,
+                hexes = hexes,
+                bikeId = bike.id,
+            )
+            repo.ingestRideWithDeduplication(gpx)
+            assertEquals(10_000.0, repo.getBikeById(bike.id)!!.cumulativeDistanceMeters, 1e-6)
+
+            // Install a SQLite trigger that aborts inserting the FIT winner to simulate mid-upgrade failure.
+            bundle.mainDriver.execute(
+                identifier = null,
+                sql = "CREATE TRIGGER fail_fit_insert BEFORE INSERT ON rides WHEN NEW.source_provider = 'FILE_IMPORT_FIT' BEGIN SELECT RAISE(ABORT, 'simulated disk error'); END;",
+                parameters = 0,
+            )
+
+            val fitWinner = ride(
+                provider = SourceProvider.FILE_IMPORT_FIT,
+                startMs = 98_010_000L,
+                distanceMeters = 10_100.0,
+                hexes = hexes,
+                bikeId = bike.id,
+            )
+            assertFails { repo.ingestRideWithDeduplication(fitWinner) }
+
+            // Atomicity check: original GPX ride, witnesses, Bike mileage (10 km), and unlocked_hexes MUST survive intact!
+            assertEquals(listOf(gpx.id), repo.getMainRidesOnly().map { it.id })
+            assertEquals(10_000.0, repo.getBikeById(bike.id)!!.cumulativeDistanceMeters, 1e-6)
+            assertEquals(hexes, repo.getLiveUnlockedHexes().map { it.id }.toSet())
+            assertEquals(repo.computeExpectedUnlockedHexesFromWitnesses(), repo.getLiveUnlockedHexes())
+        }
+    }
 }
