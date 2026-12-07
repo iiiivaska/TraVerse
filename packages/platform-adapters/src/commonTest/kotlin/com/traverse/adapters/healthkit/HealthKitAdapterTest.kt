@@ -145,6 +145,41 @@ class HealthKitAdapterTest {
         assertTrue(storage.purgedHealthKit)
     }
 
+    @Test
+    fun reusesRideIdOnRepeatedHealthKitImportEvenWithEmptyHexes() = runTest {
+        val storage = InMemoryTestStoragePort()
+        val emptyHexWorkout = HealthKitWorkoutRecord(
+            externalWorkoutId = "hk-indoor-or-empty-hex-1",
+            sourceBundleId = "com.apple.health",
+            startedAtMs = 500_000L,
+            endedAtMs = 900_000L,
+            distanceMeters = 2_000.0,
+            startH3Res8 = HexId(0x881f1d48a3fffffL),
+            unlockedHexIds = emptySet(),
+            points = emptyList(),
+        )
+        val adapter = HealthKitAdapter(
+            client = FakeHealthKitClient(HealthKitFetchResult.Success(listOf(emptyHexWorkout))),
+            storagePort = storage,
+            clock = clock,
+            uuidGenerator = uuidGen,
+            redactor = redactor,
+        )
+
+        val first = adapter.importCyclingWorkouts(riderId = riderId)
+        assertIs<HealthKitImportOutcome.Completed>(first)
+        assertEquals(1, first.importedCount)
+        assertEquals(1, storage.hkRides.size)
+        val initialRideId = storage.hkRides.single().id
+
+        val second = adapter.importCyclingWorkouts(riderId = riderId)
+        assertIs<HealthKitImportOutcome.Completed>(second)
+        assertEquals(0, second.importedCount)
+        assertEquals(1, second.mergedDuplicateCount)
+        assertEquals(1, storage.hkRides.size)
+        assertEquals(initialRideId, storage.hkRides.single().id)
+    }
+
     private class FakeHealthKitClient(private val result: HealthKitFetchResult) : HealthKitSourceClient {
         override suspend fun fetchCyclingWorkouts(sinceEpochMs: Long?): HealthKitFetchResult = result
     }
@@ -155,7 +190,9 @@ class HealthKitAdapterTest {
         var purgedHealthKit = false
 
         override suspend fun saveRide(ride: Ride) {
-            if (ride.provenance.sourceProvider.isHealthKit) hkRides.add(ride) else mainRides.add(ride)
+            val target = if (ride.provenance.sourceProvider.isHealthKit) hkRides else mainRides
+            val idx = target.indexOfFirst { it.id == ride.id }
+            if (idx >= 0) target[idx] = ride else target.add(ride)
         }
 
         override suspend fun ingestRideWithDeduplication(
@@ -163,7 +200,9 @@ class HealthKitAdapterTest {
             deduplicator: MultiSourceDeduplicator,
         ): DeduplicationDecision {
             val decision = deduplicator.evaluate(incoming, mainRides + hkRides)
-            if (decision is DeduplicationDecision.KeepAsDistinct) {
+            if (decision is DeduplicationDecision.KeepAsDistinct ||
+                decision is DeduplicationDecision.IdempotentUpdate
+            ) {
                 saveRide(incoming)
             }
             return decision

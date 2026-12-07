@@ -118,16 +118,35 @@ class HealthKitAdapter(
         var skippedSelf = 0
         var skippedInvalid = 0
 
+        // INVARIANT: preserve stable Ride.id by (riderId, externalWorkoutId) so re-imports stay idempotent even with empty Hex sets.
+        val existingRideIdsByExternalId = LinkedHashMap<String, UuidV7>()
+        for (existing in storagePort.getHealthKitRidesOnly()) {
+            val extId = existing.provenance.externalSourceId
+            if (existing.riderId == riderId &&
+                existing.provenance.sourceProvider == SourceProvider.APPLE_HEALTHKIT &&
+                !extId.isNullOrBlank()
+            ) {
+                existingRideIdsByExternalId[extId] = existing.id
+            }
+        }
+
         for (workout in workouts) {
-            val ride = toHealthKitRide(riderId, workout)
+            val existingRideId = existingRideIdsByExternalId[workout.externalWorkoutId]
+            val ride = toHealthKitRide(riderId, workout, existingRideId)
             if (ride == null) {
                 skippedInvalid += 1
                 continue
             }
             when (storagePort.ingestRideWithDeduplication(ride, deduplicator)) {
-                is DeduplicationDecision.KeepAsDistinct,
-                is DeduplicationDecision.IdempotentUpdate,
-                -> imported += 1
+                is DeduplicationDecision.KeepAsDistinct -> {
+                    existingRideIdsByExternalId[workout.externalWorkoutId] = ride.id
+                    imported += 1
+                }
+
+                is DeduplicationDecision.IdempotentUpdate -> {
+                    existingRideIdsByExternalId[workout.externalWorkoutId] = ride.id
+                    merged += 1
+                }
 
                 is DeduplicationDecision.MergeDuplicate -> merged += 1
                 is DeduplicationDecision.SkipSelfWrite -> skippedSelf += 1
@@ -141,7 +160,11 @@ class HealthKitAdapter(
         )
     }
 
-    private fun toHealthKitRide(riderId: UuidV7, workout: HealthKitWorkoutRecord): Ride? {
+    private fun toHealthKitRide(
+        riderId: UuidV7,
+        workout: HealthKitWorkoutRecord,
+        existingRideId: UuidV7?,
+    ): Ride? {
         if (workout.externalWorkoutId.isBlank() ||
             workout.startedAtMs < 0L ||
             workout.endedAtMs < workout.startedAtMs ||
@@ -151,7 +174,7 @@ class HealthKitAdapter(
             return null
         }
 
-        val rideId = uuidGenerator.next()
+        val rideId = existingRideId ?: uuidGenerator.next()
         val track = if (workout.points.isNotEmpty()) {
             Track(
                 id = uuidGenerator.next(),
