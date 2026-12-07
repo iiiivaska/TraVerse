@@ -89,7 +89,7 @@ interface TelemetryTransport {
 
     fun persistFatalEnvelopeToDisk(envelope: TelemetryEnvelope): Boolean
 
-    fun flushPersistedEnvelopes(): Int = 0
+    fun flushPersistedEnvelopes(shouldContinue: () -> Boolean = { true }): Int = 0
 }
 
 interface TelemetryBackendPort {
@@ -149,6 +149,7 @@ class SentryEuAllowlistAdapter(
     private val maxBreadcrumbs: Int = DEFAULT_MAX_BREADCRUMBS,
 ) : TelemetryBackendPort {
     private val lock = createPlatformLock()
+    private val flushLock = createPlatformLock()
     private var riderOptedOut: Boolean = false
     private var rideActive: Boolean = false
     private var nonFatalSentCount: Int = 0
@@ -204,26 +205,29 @@ class SentryEuAllowlistAdapter(
         true
     }
 
-    override fun captureEvent(record: LogRecord): Boolean = lock.withLock {
-        if (riderOptedOut) return@withLock false
-        val sanitized = firewall.filterForRemote(record) ?: return@withLock false
-        val isFatal = sanitized.level == LogLevel.FATAL
-        if (!isFatal && nonFatalSentCount + deferredNonFatals.size >= options.maxNonFatalPerLaunch) {
-            return@withLock false
+    override fun captureEvent(record: LogRecord): Boolean {
+        val action = lock.withLock {
+            if (riderOptedOut) return false
+            val sanitized = firewall.filterForRemote(record) ?: return false
+            val isFatal = sanitized.level == LogLevel.FATAL
+            if (!isFatal && nonFatalSentCount + deferredNonFatals.size >= options.maxNonFatalPerLaunch) {
+                return false
+            }
+            val envelope = TelemetryEnvelope(
+                channel = sanitized.channel.wireName,
+                eventName = sanitized.eventName,
+                level = sanitized.level,
+                isFatal = isFatal,
+                releaseBuild = options.releaseBuild,
+                environment = options.environment.buildSuffix,
+                monoNs = sanitized.monoNs,
+                kv = sanitized.kv,
+                scopeTagsSnapshot = LinkedHashMap(scopeTags),
+                breadcrumbsSnapshot = breadcrumbs.toList(),
+            )
+            prepareDispatchLocked(envelope)
         }
-        val envelope = TelemetryEnvelope(
-            channel = sanitized.channel.wireName,
-            eventName = sanitized.eventName,
-            level = sanitized.level,
-            isFatal = isFatal,
-            releaseBuild = options.releaseBuild,
-            environment = options.environment.buildSuffix,
-            monoNs = sanitized.monoNs,
-            kv = sanitized.kv,
-            scopeTagsSnapshot = LinkedHashMap(scopeTags),
-            breadcrumbsSnapshot = breadcrumbs.toList(),
-        )
-        dispatchEnvelopeLocked(envelope)
+        return executeDispatchOutsideStateLock(action)
     }
 
     override fun captureUnhandledException(
@@ -231,64 +235,111 @@ class SentryEuAllowlistAdapter(
         channel: LogChannel,
         monoNs: Long,
         isFatal: Boolean,
-    ): Boolean = lock.withLock {
-        if (riderOptedOut) return@withLock false
-        if (!isFatal && nonFatalSentCount + deferredNonFatals.size >= options.maxNonFatalPerLaunch) {
-            return@withLock false
+    ): Boolean {
+        val action = lock.withLock {
+            if (riderOptedOut) return false
+            if (!isFatal && nonFatalSentCount + deferredNonFatals.size >= options.maxNonFatalPerLaunch) {
+                return false
+            }
+            val scrubbedSummary = firewall.sanitizeThrowableSummary(throwable)
+            val kv = if (channel.isHealthKit) {
+                mapOf("status_code" to KvValue.I64(1L))
+            } else {
+                mapOf("fatal" to KvValue.Bool(isFatal), "status_code" to KvValue.I64(1L))
+            }
+            val envelope = TelemetryEnvelope(
+                channel = channel.wireName,
+                eventName = "KMP_UNHANDLED_EXCEPTION",
+                level = if (isFatal) LogLevel.FATAL else LogLevel.ERROR,
+                isFatal = isFatal,
+                releaseBuild = options.releaseBuild,
+                environment = options.environment.buildSuffix,
+                monoNs = monoNs,
+                kv = kv,
+                exceptionSummary = if (channel.isHealthKit) null else scrubbedSummary,
+                scopeTagsSnapshot = LinkedHashMap(scopeTags),
+                breadcrumbsSnapshot = breadcrumbs.toList(),
+            )
+            prepareDispatchLocked(envelope)
         }
-        val scrubbedSummary = firewall.sanitizeThrowableSummary(throwable)
-        val kv = if (channel.isHealthKit) {
-            mapOf("status_code" to KvValue.I64(1L))
-        } else {
-            mapOf("fatal" to KvValue.Bool(isFatal), "status_code" to KvValue.I64(1L))
-        }
-        val envelope = TelemetryEnvelope(
-            channel = channel.wireName,
-            eventName = "KMP_UNHANDLED_EXCEPTION",
-            level = if (isFatal) LogLevel.FATAL else LogLevel.ERROR,
-            isFatal = isFatal,
-            releaseBuild = options.releaseBuild,
-            environment = options.environment.buildSuffix,
-            monoNs = monoNs,
-            kv = kv,
-            exceptionSummary = if (channel.isHealthKit) null else scrubbedSummary,
-            scopeTagsSnapshot = LinkedHashMap(scopeTags),
-            breadcrumbsSnapshot = breadcrumbs.toList(),
-        )
-        dispatchEnvelopeLocked(envelope)
+        return executeDispatchOutsideStateLock(action)
     }
 
-    override fun flushDeferredNonFatals(): Int = lock.withLock {
-        if (riderOptedOut || rideActive) return@withLock 0
-        var sent = transport.flushPersistedEnvelopes()
-        while (deferredNonFatals.isNotEmpty() && nonFatalSentCount < options.maxNonFatalPerLaunch) {
-            val next = deferredNonFatals.removeFirst()
-            if (transport.sendEvent(next)) {
-                nonFatalSentCount += 1
+    // INVARIANT: ADR-006 §4.3 — NEVER hold state `lock` across network I/O so Ride lifecycle transitions (setRideActive) never block.
+    override fun flushDeferredNonFatals(): Int = flushLock.withLock {
+        val canUpload = { lock.withLock { !riderOptedOut && !rideActive } }
+        if (!canUpload()) return@withLock 0
+
+        var sent = transport.flushPersistedEnvelopes(shouldContinue = canUpload)
+        while (true) {
+            val next = lock.withLock {
+                if (riderOptedOut || rideActive) return@withLock null
+                if (deferredNonFatals.isEmpty() || nonFatalSentCount >= options.maxNonFatalPerLaunch) {
+                    return@withLock null
+                }
+                deferredNonFatals.removeFirst()
+            } ?: break
+
+            val ok = transport.sendEvent(next)
+            if (ok) {
+                lock.withLock { nonFatalSentCount += 1 }
                 sent += 1
             } else {
-                deferredNonFatals.addFirst(next)
+                lock.withLock {
+                    if (!riderOptedOut) {
+                        deferredNonFatals.addFirst(next)
+                    }
+                }
                 break
             }
         }
         sent
     }
 
-    private fun dispatchEnvelopeLocked(envelope: TelemetryEnvelope): Boolean {
+    private sealed interface DispatchAction {
+        data object Deferred : DispatchAction
+        data object Rejected : DispatchAction
+        data class PersistFatal(val envelope: TelemetryEnvelope) : DispatchAction
+        data class SendNonFatal(val envelope: TelemetryEnvelope) : DispatchAction
+    }
+
+    private fun prepareDispatchLocked(envelope: TelemetryEnvelope): DispatchAction {
         if (envelope.isFatal) {
-            return transport.persistFatalEnvelopeToDisk(envelope)
+            return DispatchAction.PersistFatal(envelope)
         }
         // INVARIANT: ADR-006 §4.3 — zero non-fatal network uploads during active Ride (radio tail-energy budget).
         if (rideActive) {
             deferredNonFatals.addLast(envelope)
-            return true
+            return DispatchAction.Deferred
         }
-        if (nonFatalSentCount >= options.maxNonFatalPerLaunch) return false
-        transport.flushPersistedEnvelopes()
-        val ok = transport.sendEvent(envelope)
-        if (ok) nonFatalSentCount += 1
-        return ok
+        if (nonFatalSentCount >= options.maxNonFatalPerLaunch) {
+            return DispatchAction.Rejected
+        }
+        nonFatalSentCount += 1
+        return DispatchAction.SendNonFatal(envelope)
     }
+
+    private fun executeDispatchOutsideStateLock(action: DispatchAction): Boolean =
+        when (action) {
+            DispatchAction.Deferred -> true
+            DispatchAction.Rejected -> false
+            is DispatchAction.PersistFatal -> transport.persistFatalEnvelopeToDisk(action.envelope)
+            is DispatchAction.SendNonFatal -> {
+                val canUpload = { lock.withLock { !riderOptedOut && !rideActive } }
+                flushLock.withLock {
+                    if (canUpload()) {
+                        transport.flushPersistedEnvelopes(shouldContinue = canUpload)
+                    }
+                }
+                val ok = transport.sendEvent(action.envelope)
+                if (!ok) {
+                    lock.withLock {
+                        nonFatalSentCount = (nonFatalSentCount - 1).coerceAtLeast(0)
+                    }
+                }
+                ok
+            }
+        }
 
     companion object {
         const val DEFAULT_MAX_BREADCRUMBS: Int = 50

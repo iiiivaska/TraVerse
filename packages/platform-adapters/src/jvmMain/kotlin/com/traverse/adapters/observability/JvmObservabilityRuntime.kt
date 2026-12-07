@@ -150,13 +150,15 @@ class JvmDiskBackedSentryEuTransport(
     }
 
     // INVARIANT: ADR-006 §7.1–§7.2 — recover persisted fatal & offline spool envelopes and delete strictly after 2xx.
-    override fun flushPersistedEnvelopes(): Int = spoolLock.withLock {
+    override fun flushPersistedEnvelopes(shouldContinue: () -> Boolean): Int = spoolLock.withLock {
         val endpoint = parsedEndpoint ?: return@withLock 0
+        if (!shouldContinue()) return@withLock 0
         val pending = storageGuard.listDiagnosticFiles()
             .filter { isSpooledEnvelopeFile(it.name) }
             .sortedWith(compareBy<DiagnosticFileEntry> { it.modifiedAtEpochMs }.thenBy { it.name })
         var delivered = 0
         for (entry in pending) {
+            if (!shouldContinue()) break
             val raw = storageGuard.readFile(entry.name) ?: continue
             val wireBody = raw.decodeToString()
             val ok = runCatching {

@@ -256,24 +256,29 @@ class ObservabilityHubTest {
     @Test
     fun jsonlV1SerializerEmitsAllCanonicalFieldsAndNativeBridgeIngests() {
         var nowMs = 1_770_000_000_123L
-        val fakeBridge = object : NativeFlightRecorderBridge {
+        val fakeBridge = object : NativeFlightRecorderPort {
             val clamped = LinkedHashMap<String, LogLevel>()
-            override fun drainBatch(maxRecords: Int): List<NativeFlightRecorderRecord> = listOf(
-                NativeFlightRecorderRecord(
-                    channelWireName = "sdk.rec.wal",
-                    eventName = "WAL_FSYNC_SLOW",
-                    levelCode = LogLevel.WARN.code,
-                    statusCode = 0,
-                    tidHash = 4019L,
-                    monoNs = 8_429_104_421_000L,
-                    dictVersion = 1,
-                    droppedCount = 2L,
-                    kvs = listOf(
-                        LogKv("fsync_us", KvValue.I64(18_420L), KvSensitivity.NONE),
-                        LogKv("lat_deg", KvValue.F64(52.516275), KvSensitivity.GEO),
+            private var drained = false
+            override fun drainBatch(maxRecords: Int): List<NativeFlightRecorderRecord> {
+                if (drained) return emptyList()
+                drained = true
+                return listOf(
+                    NativeFlightRecorderRecord(
+                        channelWireName = "sdk.rec.wal",
+                        eventName = "WAL_FSYNC_SLOW",
+                        levelCode = LogLevel.WARN.code,
+                        statusCode = 0,
+                        tidHash = 4019L,
+                        monoNs = 8_429_104_421_000L,
+                        dictVersion = 1,
+                        droppedCount = 2L,
+                        kvs = listOf(
+                            LogKv("fsync_us", KvValue.I64(18_420L), KvSensitivity.NONE),
+                            LogKv("lat_deg", KvValue.F64(52.516275), KvSensitivity.GEO),
+                        ),
                     ),
-                ),
-            )
+                )
+            }
 
             override fun totalDroppedCount(): Long = 2L
 
@@ -568,8 +573,12 @@ class ObservabilityHubTest {
             firewall = AllowlistPrivacyFirewall(),
             transport = transport,
         )
-        val fakeBridge = object : NativeFlightRecorderBridge {
-            override fun drainBatch(maxRecords: Int): List<NativeFlightRecorderRecord> = listOf(
+        val fakeBridge = object : NativeFlightRecorderPort {
+            private var drained = false
+            override fun drainBatch(maxRecords: Int): List<NativeFlightRecorderRecord> {
+                if (drained) return emptyList()
+                drained = true
+                return listOf(
                 NativeFlightRecorderRecord(
                     channelWireName = "sdk.rec.parser",
                     eventName = "PARSER_REJECT",
@@ -650,6 +659,7 @@ class ObservabilityHubTest {
                     kvs = listOf(LogKv("maplibre_cat", KvValue.I64(1L), KvSensitivity.NONE)),
                 ),
             )
+            }
 
             override fun totalDroppedCount(): Long = 0L
 

@@ -30,6 +30,8 @@ import com.traverse.adapters.observability.JvmDiagnosticZipCodec
 import com.traverse.adapters.observability.JvmDiskBackedSentryEuTransport
 import com.traverse.adapters.observability.JvmMonotonicClock
 import com.traverse.adapters.observability.MonotonicClock
+import com.traverse.adapters.observability.NativeFlightRecorderBridge
+import com.traverse.adapters.observability.NativeFlightRecorderPort
 import com.traverse.adapters.observability.ObservabilityHub
 import com.traverse.adapters.observability.RuntimeEnvironmentResolver
 import com.traverse.adapters.observability.SentryEuAllowlistAdapter
@@ -244,6 +246,8 @@ class TraVerseAppGraph private constructor(
                 isDebugBuild = isDebuggable,
                 detector = AndroidInstallSourceDetector.forAndroidContext(context),
             )
+            // INVARIANT: ADR-006 §3.1 — attach L0 C11 log sinks to native Vyukov MPSC Flight Recorder before creating any L0 handles.
+            NativeFlightRecorderBridge.initAndAttachForProfile(envResolver.resolve())
             val redactor = TraVerseRedactor()
             val firewall = AllowlistPrivacyFirewall(redactor)
             val storageGuard = DiagnosticStorageGuard(JvmDiagnosticFileSystem(paths.diagnosticsDirectory))
@@ -266,6 +270,7 @@ class TraVerseAppGraph private constructor(
                 diagnosticStorageGuard = storageGuard,
                 zipCodec = JvmDiagnosticZipCodec,
                 telemetryBackend = resolvedBackend,
+                nativeBridge = NativeFlightRecorderBridge,
             )
             AndroidApplicationExitInfoCollector.forAndroidContext(context, paths.walDirectory)
                 .collectAndRecord(obsHub)
@@ -366,6 +371,7 @@ class TraVerseAppGraph private constructor(
             checkpointStore: ImportCheckpointStore = FileImportCheckpointStore(storageHandle.paths.importCheckpointsFile),
             scheduleStore: MaintenanceScheduleStore = InMemoryMaintenanceScheduleStore(),
             observabilityHub: ObservabilityHub? = null,
+            nativeFlightRecorder: NativeFlightRecorderPort? = null,
             sentryEuDsn: String = SentryEuOptions.UNCONFIGURED_LOCAL_SPOOL_DSN,
             telemetryTransport: TelemetryTransport? = null,
             telemetryBackend: TelemetryBackendPort? = null,
@@ -397,6 +403,7 @@ class TraVerseAppGraph private constructor(
                 diagnosticStorageGuard = storageGuard,
                 zipCodec = JvmDiagnosticZipCodec,
                 telemetryBackend = resolvedBackend,
+                nativeBridge = nativeFlightRecorder,
             )
             resolvedObsHub.scheduleAsyncRemoteFlush()
             val uncaughtExceptionBridge = AndroidUncaughtExceptionHandlerBridge().apply {

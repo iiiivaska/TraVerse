@@ -5,6 +5,9 @@
 -keepclassmembers class com.traverse.adapters.nativebridge.JvmJniNativeBridge$Companion {
     native <methods>;
 }
+-keepclassmembers class com.traverse.adapters.observability.NativeFlightRecorderBridge {
+    native <methods>;
+}
 
 # INVARIANT: ADR-006 §5.2 — strip android.util.Log.v/d/i calls from release DEX bytecode.
 -assumenosideeffects class android.util.Log {

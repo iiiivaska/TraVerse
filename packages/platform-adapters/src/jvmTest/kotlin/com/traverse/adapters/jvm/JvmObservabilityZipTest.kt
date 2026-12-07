@@ -340,6 +340,117 @@ class JvmObservabilityZipTest {
         assertTrue(checkedTotal >= 40, "Expected >= 40 L0 static decoder events, verified $checkedTotal")
     }
 
+    @Test
+    fun nativeFlightRecorderBridgeUnpacks32LongBatchAndDrainsAutomaticallyInHub() {
+        val packed = LongArray(32)
+        packed[0] = 7L
+        packed[1] = 1L
+        packed[2] = 0L
+        packed[3] = 1L
+        packed[4] = 1L
+        packed[5] = 11L
+        packed[6] = LogLevel.WARN.code.toLong()
+        packed[7] = 4L
+        packed[8] = 4242L
+        packed[9] = 99_000_000L
+        packed[10] = 1L
+        packed[11] = 2L
+        packed[12] = 8L or (5L shl 16) or (0L shl 24)
+        packed[13] = 1L
+        packed[15] = 17L or (2L shl 16) or (3L shl 24)
+        packed[16] = 123456789L
+
+        val decoded = com.traverse.adapters.observability.NativeFlightRecorderBridge.unpackDrainedBatch(
+            packed = packed,
+            decodeChannel = { _, _ -> "sdk.rec.parser" },
+            decodeEvent = { _, _ -> "PARSER_REJECT" },
+            decodeKey = { _, keyId -> if (keyId == 8) "import_fmt" else "path_hash" },
+        )
+        assertEquals(1, decoded.size)
+        assertEquals("sdk.rec.parser", decoded.single().channelWireName)
+        assertEquals("PARSER_REJECT", decoded.single().eventName)
+        assertEquals(2, decoded.single().kvs.size)
+
+        var deliveredOnce = false
+        val nativePort = object : com.traverse.adapters.observability.NativeFlightRecorderPort {
+            override fun drainBatch(maxRecords: Int) = if (deliveredOnce) emptyList() else {
+                deliveredOnce = true
+                decoded
+            }
+
+            override fun totalDroppedCount(): Long = 1L
+
+            override fun setChannelMinLevel(channelWireName: String, level: LogLevel) = Unit
+        }
+        val hub = ObservabilityHub(
+            buildVersion = "0.1.0+12",
+            environmentResolver = RuntimeEnvironmentResolver(isDebugBuild = true),
+            clock = Clock { 1_770_000_000_000L },
+            monotonicClock = JvmMonotonicClock,
+            uuidGenerator = UuidV7Generator(Clock { 1_770_000_000_000L }, Random(808)),
+            nativeBridge = nativePort,
+            drainDispatcher = com.traverse.adapters.observability.DrainDispatcher {},
+        )
+
+        assertEquals(1, hub.drainNow())
+        val rec = hub.retainedJsonlRecords().single()
+        assertEquals("PARSER_REJECT", rec.ev)
+        assertEquals(1L, rec.droppedCount)
+        assertEquals(KvValue.I64(1L), rec.kv["import_fmt"])
+        assertFalse("path_hash" in rec.kv, "SENS_PATH key from native batch must be structurally dropped")
+    }
+
+    @Test
+    fun setRideActiveDoesNotBlockWhileRemoteNetworkFlushIsInFlight() {
+        val euDsn = "https://publickey@o123456.ingest.de.sentry.io/42"
+        val fs = com.traverse.adapters.observability.InMemoryDiagnosticFileSystem()
+        val guard = DiagnosticStorageGuard(fs)
+        fs.writeFile("sentry-fatal-1000-1.envelope", "{}\n{\"type\":\"event\"}\n{}\n".encodeToByteArray())
+        fs.writeFile("sentry-event-2000-2.envelope", "{}\n{\"type\":\"event\"}\n{}\n".encodeToByteArray())
+
+        val enteredNetwork = java.util.concurrent.CountDownLatch(1)
+        val releaseNetwork = java.util.concurrent.CountDownLatch(1)
+        val postedCount = java.util.concurrent.atomic.AtomicInteger(0)
+
+        val transport = com.traverse.adapters.observability.JvmDiskBackedSentryEuTransport(
+            dsn = euDsn,
+            storageGuard = guard,
+            httpPoster = com.traverse.adapters.observability.SentryEuHttpPoster { _, _, _, _ ->
+                postedCount.incrementAndGet()
+                enteredNetwork.countDown()
+                releaseNetwork.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                true
+            },
+        )
+        val adapter = com.traverse.adapters.observability.SentryEuAllowlistAdapter(
+            options = com.traverse.adapters.observability.SentryEuOptions(
+                dsn = euDsn,
+                environment = RuntimeEnvironment.PRODUCTION,
+                releaseBuild = "0.1.0+12-release",
+            ),
+            firewall = com.traverse.adapters.observability.AllowlistPrivacyFirewall(),
+            transport = transport,
+        )
+
+        val flushThread = Thread {
+            adapter.flushDeferredNonFatals()
+        }.apply { start() }
+
+        assertTrue(enteredNetwork.await(5, java.util.concurrent.TimeUnit.SECONDS), "Flush did not enter network call")
+
+        val startNs = System.nanoTime()
+        adapter.setRideActive(true)
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+        assertTrue(elapsedMs < 500L, "setRideActive(true) blocked for ${elapsedMs}ms during network flush")
+        assertTrue(adapter.isRideActive())
+
+        releaseNetwork.countDown()
+        flushThread.join(5_000L)
+
+        assertEquals(1, postedCount.get(), "Starting Ride mid-flush must abort remaining spool uploads")
+        assertEquals(1, fs.listDiagnosticFiles().count { it.name.endsWith(".envelope") })
+    }
+
     private fun readZipEntries(zipBytes: ByteArray): Map<String, ByteArray> {
         val out = LinkedHashMap<String, ByteArray>()
         ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->

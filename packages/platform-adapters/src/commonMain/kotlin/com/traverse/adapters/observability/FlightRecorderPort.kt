@@ -21,13 +21,17 @@ interface FlightRecorderPort {
     fun clearForMemoryPressure()
 }
 
-// INVARIANT: Track 2.8A / 2.8B JNI seam — implemented by native C++20 Vyukov MPSC ring once #85 merges.
-interface NativeFlightRecorderBridge {
+// INVARIANT: Track 2.8A / 2.8B JNI seam — implemented by JVM NativeFlightRecorderBridge bound to C++20 Vyukov MPSC ring.
+interface NativeFlightRecorderPort {
     fun drainBatch(maxRecords: Int): List<NativeFlightRecorderRecord>
 
     fun totalDroppedCount(): Long
 
     fun setChannelMinLevel(channelWireName: String, level: LogLevel)
+
+    fun setRuntimeProfile(environment: RuntimeEnvironment, diagnosticModeActive: Boolean) = Unit
+
+    fun onMemoryPressure(targetSlots: Int = 0) = Unit
 }
 
 class InMemoryFlightRecorder(

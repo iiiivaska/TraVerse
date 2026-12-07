@@ -20,7 +20,7 @@ class ObservabilityHub(
     private val diagnosticStorageGuard: DiagnosticStorageGuard? = null,
     private val zipCodec: DiagnosticZipCodec = PureKotlinStoredZipCodec,
     private val telemetryBackend: TelemetryBackendPort = NoOpTelemetryBackend,
-    private val nativeBridge: NativeFlightRecorderBridge? = null,
+    private val nativeBridge: NativeFlightRecorderPort? = null,
     private val drainDispatcher: DrainDispatcher = createDefaultDrainDispatcher(),
     private val maxRetainedJsonlRecords: Int = DEFAULT_RETAINED_RECORDS,
     private val diagnosticModeDeadlineStore: DiagnosticModeDeadlineStore? =
@@ -57,6 +57,7 @@ class ObservabilityHub(
     init {
         enforceDiagnosticRetention()
         rotatedFileIndex = resolveInitialRotationSlot(diagnosticStorageGuard)
+        syncNativeChannelLevels()
     }
 
     val currentProfile: ObservabilityProfile
@@ -114,15 +115,20 @@ class ObservabilityHub(
     }
 
     fun onMemoryPressure() = stateLock.withLock {
+        nativeBridge?.onMemoryPressure()
         flightRecorder.clearForMemoryPressure()
         while (retainedRecords.size > MEMORY_PRESSURE_RETAINED_CAP) {
             retainedRecords.removeFirst()
         }
     }
 
-    fun emit(record: LogRecord): Boolean = emitInternal(record, skipRemoteDispatch = false)
+    fun emit(record: LogRecord): Boolean = emitInternal(record, skipRemoteDispatch = false, triggerAsyncDrain = true)
 
-    private fun emitInternal(record: LogRecord, skipRemoteDispatch: Boolean): Boolean {
+    private fun emitInternal(
+        record: LogRecord,
+        skipRemoteDispatch: Boolean,
+        triggerAsyncDrain: Boolean = true,
+    ): Boolean {
         val profile = currentProfile
         val minLevel = profile.defaultLocalLevel
         if (!record.level.isAtLeast(minLevel) && !record.level.isAtLeast(LogLevel.WARN)) {
@@ -145,8 +151,9 @@ class ObservabilityHub(
         val enqueued = flightRecorder.enqueue(stamped, skipRemoteDispatch = skipRemoteDispatch)
 
         // INVARIANT: ADR-006 §4.1–§4.3 — zero sync disk/network I/O on producer threads (even on FATAL); coalesce consumer signal.
-        if (flightRecorder.fillRatio() >= InMemoryFlightRecorder.HIGH_WATERMARK_RATIO ||
-            stamped.level.isAtLeast(LogLevel.WARN)
+        if (triggerAsyncDrain &&
+            (flightRecorder.fillRatio() >= InMemoryFlightRecorder.HIGH_WATERMARK_RATIO ||
+                stamped.level.isAtLeast(LogLevel.WARN))
         ) {
             signalAsyncDrain()
         }
@@ -212,7 +219,10 @@ class ObservabilityHub(
                 dictVersion = nativeRec.dictVersion,
                 kvs = nativeRec.kvs,
             )
-            if (emit(record)) accepted += 1
+            if (emitInternal(record, skipRemoteDispatch = false, triggerAsyncDrain = false)) accepted += 1
+        }
+        if (accepted > 0) {
+            signalAsyncDrain()
         }
         return accepted
     }
@@ -290,6 +300,27 @@ class ObservabilityHub(
 
     fun drainNow(): Int = stateLock.withLock {
         diagnosticMode.flushPendingExpirationCleanup()
+        if (nativeBridge != null) {
+            val batch = nativeBridge.drainBatch(NATIVE_DRAIN_BATCH_SIZE)
+            lastNativeDropped = nativeBridge.totalDroppedCount()
+            for (nativeRec in batch) {
+                val channel = LogChannel.fromWireName(nativeRec.channelWireName) ?: continue
+                emitInternal(
+                    record = LogRecord(
+                        channel = channel,
+                        eventName = nativeRec.eventName,
+                        level = LogLevel.fromCode(nativeRec.levelCode),
+                        statusCode = nativeRec.statusCode,
+                        tidHash = nativeRec.tidHash,
+                        monoNs = nativeRec.monoNs,
+                        dictVersion = nativeRec.dictVersion,
+                        kvs = nativeRec.kvs,
+                    ),
+                    skipRemoteDispatch = false,
+                    triggerAsyncDrain = false,
+                )
+            }
+        }
         val drained = flightRecorder.drain()
         if (drained.isEmpty()) return@withLock 0
 
@@ -423,11 +454,13 @@ class ObservabilityHub(
     private fun syncNativeChannelLevels() {
         val bridge = nativeBridge ?: return
         val profile = currentProfile
+        bridge.setRuntimeProfile(profile.environment, profile.diagnosticModeActive)
         bridge.setChannelMinLevel(LogChannel.SDK_ROUTE_MIDGARD.wireName, profile.thirdPartyNativeClamp)
         bridge.setChannelMinLevel(LogChannel.SDK_FOG_MAPLIBRE.wireName, profile.thirdPartyNativeClamp)
     }
 
     companion object {
+        private const val NATIVE_DRAIN_BATCH_SIZE: Int = 256
         private const val DEFAULT_RETAINED_RECORDS: Int = 4_096
         private const val MEMORY_PRESSURE_RETAINED_CAP: Int = 256
         private const val MAX_ROTATED_FILES: Int = 5
