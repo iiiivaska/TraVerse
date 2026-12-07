@@ -38,7 +38,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Gate 1 — Static DAG & L1 domain-core purity check
         run: python3 scripts/check-dag-and-boundaries.py
