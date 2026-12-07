@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -80,7 +81,7 @@ fun TvTopFloatingBar(
         ) {
             Row(
                 modifier = Modifier
-                    .heightIn(min = theme.metrics.touchMin)
+                    .defaultMinSize(minWidth = theme.metrics.touchMin, minHeight = theme.metrics.touchMin)
                     .then(if (onChipClick != null) Modifier.clickable(onClick = onChipClick) else Modifier)
                     .padding(
                         start = sizing.spacingMediumPlus,
@@ -595,10 +596,10 @@ fun TvDownloadRowCard(
 
                 Box(
                     modifier = Modifier
-                        .heightIn(min = if (onActionClick != null) theme.metrics.touchMin else 0.dp)
                         .then(
                             if (onActionClick != null) {
                                 Modifier
+                                    .defaultMinSize(minWidth = theme.metrics.touchMin, minHeight = theme.metrics.touchMin)
                                     .clickable(onClick = onActionClick)
                                     .semantics {
                                         role = Role.Button

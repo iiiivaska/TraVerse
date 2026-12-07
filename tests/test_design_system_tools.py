@@ -419,10 +419,19 @@ class TestPhase2ComponentParity(unittest.TestCase):
             DS_ROOT / "android/src/main/kotlin/com/traverse/designsystem/components/TvControls.kt"
         ).read_text(encoding="utf-8")
 
+        swift_nav = (
+            DS_ROOT / "ios/Sources/TraVerseDesignSystem/Components/TvNavigationAndCards.swift"
+        ).read_text(encoding="utf-8")
+        kotlin_nav = (
+            DS_ROOT / "android/src/main/kotlin/com/traverse/designsystem/components/TvNavigationAndCards.kt"
+        ).read_text(encoding="utf-8")
+
         self.assertNotIn("touchMin - theme.metrics.spacingSm", swift_controls)
         self.assertNotIn("touchMin - theme.metrics.spacingSm", kotlin_controls)
         self.assertIn("accessibilityAdjustableAction", swift_controls)
         self.assertIn("setProgress {", kotlin_controls)
+        self.assertIn("minWidth: theme.metrics.touchMin, minHeight: theme.metrics.touchMin", swift_nav)
+        self.assertIn("defaultMinSize(minWidth = theme.metrics.touchMin, minHeight = theme.metrics.touchMin)", kotlin_nav)
 
 
 if __name__ == "__main__":

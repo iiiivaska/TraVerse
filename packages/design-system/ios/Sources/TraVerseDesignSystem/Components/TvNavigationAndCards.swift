@@ -88,7 +88,7 @@ public struct TvTopFloatingBar: View {
         .padding(.leading, sizing.spacingMediumPlus)
         .padding(.trailing, theme.metrics.spacingLg)
         .padding(.vertical, theme.metrics.spacingMd)
-        .frame(minHeight: theme.metrics.touchMin)
+        .frame(minWidth: theme.metrics.touchMin, minHeight: theme.metrics.touchMin)
         .tvSurfaceGlass(
             role: .floatingControl,
             cornerRadius: theme.metrics.radiusPill,
@@ -681,7 +681,7 @@ public struct TvDownloadRowCard: View {
         if let onAction {
             Button(action: onAction) {
                 label
-                    .frame(minHeight: theme.metrics.touchMin)
+                    .frame(minWidth: theme.metrics.touchMin, minHeight: theme.metrics.touchMin)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
