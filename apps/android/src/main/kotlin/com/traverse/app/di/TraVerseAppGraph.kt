@@ -27,12 +27,15 @@ import com.traverse.adapters.observability.AllowlistPrivacyFirewall
 import com.traverse.adapters.observability.DiagnosticStorageGuard
 import com.traverse.adapters.observability.JvmDiagnosticFileSystem
 import com.traverse.adapters.observability.JvmDiagnosticZipCodec
+import com.traverse.adapters.observability.JvmDiskBackedSentryEuTransport
 import com.traverse.adapters.observability.JvmMonotonicClock
 import com.traverse.adapters.observability.MonotonicClock
-import com.traverse.adapters.observability.NoOpTelemetryBackend
 import com.traverse.adapters.observability.ObservabilityHub
 import com.traverse.adapters.observability.RuntimeEnvironmentResolver
+import com.traverse.adapters.observability.SentryEuAllowlistAdapter
+import com.traverse.adapters.observability.SentryEuOptions
 import com.traverse.adapters.observability.TelemetryBackendPort
+import com.traverse.adapters.observability.TelemetryTransport
 import com.traverse.adapters.redactor.TraVerseRedactor
 import com.traverse.app.observability.AndroidApplicationExitInfoCollector
 import com.traverse.app.observability.AndroidBootMonotonicClock
@@ -201,6 +204,9 @@ class TraVerseAppGraph private constructor(
             startCellResolver: StartCellResolverPort = StartCellResolverPort { null },
             trackHexResolver: TrackHexResolverPort = FailClosedTrackHexResolver,
             hexCenterResolver: ((HexId) -> GeoCoordinate?)? = null,
+            sentryEuDsn: String = SentryEuOptions.UNCONFIGURED_LOCAL_SPOOL_DSN,
+            telemetryTransport: TelemetryTransport? = null,
+            telemetryBackend: TelemetryBackendPort? = null,
             onDiagnostic: ((String) -> Unit)? = null,
         ): TraVerseAppGraph {
             val paths = TraVerseStoragePaths.forAndroid(context)
@@ -232,14 +238,28 @@ class TraVerseAppGraph private constructor(
                 isDebugBuild = isDebuggable,
                 detector = AndroidInstallSourceDetector.forAndroidContext(context),
             )
+            val redactor = TraVerseRedactor()
+            val firewall = AllowlistPrivacyFirewall(redactor)
+            val storageGuard = DiagnosticStorageGuard(JvmDiagnosticFileSystem(paths.diagnosticsDirectory))
+            val resolvedBackend = telemetryBackend ?: createProductionTelemetryBackend(
+                buildVersion = "0.1.0+1",
+                environmentResolver = envResolver,
+                firewall = firewall,
+                storageGuard = storageGuard,
+                sentryEuDsn = sentryEuDsn,
+                transport = telemetryTransport,
+            )
             val obsHub = ObservabilityHub(
                 buildVersion = "0.1.0+1",
                 environmentResolver = envResolver,
                 clock = clock,
                 monotonicClock = AndroidBootMonotonicClock,
                 uuidGenerator = idGen,
-                diagnosticStorageGuard = DiagnosticStorageGuard(JvmDiagnosticFileSystem(paths.diagnosticsDirectory)),
+                redactor = redactor,
+                firewall = firewall,
+                diagnosticStorageGuard = storageGuard,
                 zipCodec = JvmDiagnosticZipCodec,
+                telemetryBackend = resolvedBackend,
             )
             AndroidApplicationExitInfoCollector.forAndroidContext(context, paths.walDirectory)
                 .collectAndRecord(obsHub)
@@ -262,6 +282,35 @@ class TraVerseAppGraph private constructor(
                 checkpointStore = FileImportCheckpointStore(paths.importCheckpointsFile),
                 observabilityHub = obsHub,
                 onDiagnostic = onDiagnostic,
+            )
+        }
+
+        internal fun createProductionTelemetryBackend(
+            buildVersion: String,
+            environmentResolver: RuntimeEnvironmentResolver,
+            firewall: AllowlistPrivacyFirewall,
+            storageGuard: DiagnosticStorageGuard,
+            sentryEuDsn: String = SentryEuOptions.UNCONFIGURED_LOCAL_SPOOL_DSN,
+            transport: TelemetryTransport? = null,
+        ): SentryEuAllowlistAdapter {
+            val env = environmentResolver.resolve()
+            val effectiveDsn = if (SentryEuOptions.isValidEuDsn(sentryEuDsn)) {
+                sentryEuDsn.trim()
+            } else {
+                SentryEuOptions.UNCONFIGURED_LOCAL_SPOOL_DSN
+            }
+            val resolvedTransport = transport ?: JvmDiskBackedSentryEuTransport(
+                dsn = effectiveDsn,
+                storageGuard = storageGuard,
+            )
+            return SentryEuAllowlistAdapter(
+                options = SentryEuOptions(
+                    dsn = effectiveDsn,
+                    environment = env,
+                    releaseBuild = "$buildVersion-${env.buildSuffix}",
+                ),
+                firewall = firewall,
+                transport = resolvedTransport,
             )
         }
 
@@ -310,24 +359,37 @@ class TraVerseAppGraph private constructor(
             checkpointStore: ImportCheckpointStore = FileImportCheckpointStore(storageHandle.paths.importCheckpointsFile),
             scheduleStore: MaintenanceScheduleStore = InMemoryMaintenanceScheduleStore(),
             observabilityHub: ObservabilityHub? = null,
-            telemetryBackend: TelemetryBackendPort = NoOpTelemetryBackend,
+            sentryEuDsn: String = SentryEuOptions.UNCONFIGURED_LOCAL_SPOOL_DSN,
+            telemetryTransport: TelemetryTransport? = null,
+            telemetryBackend: TelemetryBackendPort? = null,
             monotonicClock: MonotonicClock = JvmMonotonicClock,
             onDiagnostic: ((String) -> Unit)? = null,
         ): TraVerseAppGraph {
             val redactor = TraVerseRedactor()
+            val firewall = AllowlistPrivacyFirewall(redactor)
+            val envResolver = RuntimeEnvironmentResolver(isDebugBuild = false)
+            val storageGuard = DiagnosticStorageGuard(
+                JvmDiagnosticFileSystem(storageHandle.paths.diagnosticsDirectory),
+            )
+            val resolvedBackend = telemetryBackend ?: createProductionTelemetryBackend(
+                buildVersion = "0.1.0+1",
+                environmentResolver = envResolver,
+                firewall = firewall,
+                storageGuard = storageGuard,
+                sentryEuDsn = sentryEuDsn,
+                transport = telemetryTransport,
+            )
             val resolvedObsHub = observabilityHub ?: ObservabilityHub(
                 buildVersion = "0.1.0+1",
-                environmentResolver = RuntimeEnvironmentResolver(isDebugBuild = false),
+                environmentResolver = envResolver,
                 clock = clock,
                 monotonicClock = monotonicClock,
                 uuidGenerator = idGenerator,
                 redactor = redactor,
-                firewall = AllowlistPrivacyFirewall(redactor),
-                diagnosticStorageGuard = DiagnosticStorageGuard(
-                    JvmDiagnosticFileSystem(storageHandle.paths.diagnosticsDirectory),
-                ),
+                firewall = firewall,
+                diagnosticStorageGuard = storageGuard,
                 zipCodec = JvmDiagnosticZipCodec,
-                telemetryBackend = telemetryBackend,
+                telemetryBackend = resolvedBackend,
             )
             val entitlementEngine = EntitlementEngine(clock)
             val deduplicator = MultiSourceDeduplicator()

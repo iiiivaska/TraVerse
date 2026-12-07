@@ -107,4 +107,77 @@ class AndroidObservabilityTest {
         val unknownOrThrowing = AndroidInstallSourceDetector { error("PackageManager unavailable") }
         assertEquals(RuntimeEnvironment.PRODUCTION, unknownOrThrowing.detect())
     }
+
+    @Test
+    fun diskBackedSentryEuTransportPostsToEuEndpointAndSpoolsWhenOffline() {
+        val postedUrls = ArrayList<String>()
+        val postedPayloads = ArrayList<String>()
+        val fs = InMemoryDiagnosticFileSystem()
+        val guard = DiagnosticStorageGuard(fs)
+        val onlineTransport = com.traverse.adapters.observability.JvmDiskBackedSentryEuTransport(
+            dsn = "https://publickey@o123456.ingest.de.sentry.io/42",
+            storageGuard = guard,
+            httpPoster = com.traverse.adapters.observability.SentryEuHttpPoster { url, auth, payload ->
+                assertTrue(auth.contains("sentry_key=publickey"))
+                postedUrls.add(url)
+                postedPayloads.add(payload)
+                true
+            },
+        )
+        val adapter = com.traverse.adapters.observability.SentryEuAllowlistAdapter(
+            options = com.traverse.adapters.observability.SentryEuOptions(
+                dsn = "https://publickey@o123456.ingest.de.sentry.io/42",
+                environment = RuntimeEnvironment.PRODUCTION,
+                releaseBuild = "0.1.0+7-release",
+            ),
+            firewall = com.traverse.adapters.observability.AllowlistPrivacyFirewall(),
+            transport = onlineTransport,
+        )
+
+        assertTrue(
+            adapter.captureEvent(
+                com.traverse.adapters.observability.LogRecord(
+                    channel = LogChannel.APP_ANDROID_EXITINFO,
+                    eventName = "PREV_PROCESS_EXIT",
+                    level = com.traverse.adapters.observability.LogLevel.WARN,
+                    statusCode = 3,
+                    kvs = listOf(
+                        com.traverse.adapters.observability.LogKv("exit_reason", KvValue.I64(3L)),
+                        com.traverse.adapters.observability.LogKv("active_wal_found", KvValue.Bool(true)),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(listOf("https://o123456.ingest.de.sentry.io/api/42/envelope/"), postedUrls)
+        assertTrue(postedPayloads.single().contains("\"event\":\"PREV_PROCESS_EXIT\""))
+
+        // Offline fallback must persist envelope safely to disk without losing telemetry
+        val offlineTransport = com.traverse.adapters.observability.JvmDiskBackedSentryEuTransport(
+            dsn = "https://publickey@o123456.ingest.de.sentry.io/42",
+            storageGuard = guard,
+            httpPoster = com.traverse.adapters.observability.SentryEuHttpPoster { _, _, _ -> false },
+        )
+        val offlineAdapter = com.traverse.adapters.observability.SentryEuAllowlistAdapter(
+            options = com.traverse.adapters.observability.SentryEuOptions(
+                dsn = "https://publickey@o123456.ingest.de.sentry.io/42",
+                environment = RuntimeEnvironment.PRODUCTION,
+                releaseBuild = "0.1.0+7-release",
+            ),
+            firewall = com.traverse.adapters.observability.AllowlistPrivacyFirewall(),
+            transport = offlineTransport,
+        )
+        assertTrue(
+            offlineAdapter.captureUnhandledException(
+                throwable = RuntimeException("secret /data/user/0/home.fit"),
+                channel = LogChannel.APP_ANDROID_LIFECYCLE,
+                monoNs = 55_000L,
+                isFatal = true,
+            ),
+        )
+        val spooled = fs.listDiagnosticFiles().firstOrNull { it.name.startsWith("sentry-fatal-") }
+        assertTrue(spooled != null, "Fatal envelope must be spooled to disk")
+        val content = fs.readFile(spooled!!.name)!!.decodeToString()
+        assertTrue(content.contains("\"exception_type\":\"RuntimeException\""))
+        assertFalse(content.contains("home.fit"))
+    }
 }

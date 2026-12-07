@@ -472,9 +472,59 @@ public final class KmpUnhandledExceptionHookBridge: UnhandledExceptionHookInstal
     }
 }
 
-public struct NoOpMetricKitSink: MetricKitDiagnosticSink {
-    public init() {}
-    public func recordAllowlistedSummary(_ summary: MetricKitAllowlistedSummary) {}
+public final class ProductionMetricKitDiagnosticSink: MetricKitDiagnosticSink, @unchecked Sendable {
+    private let lock = NSLock()
+    private let diagnosticsDirectoryURL: URL?
+    private let onAllowlistedSummary: @Sendable (MetricKitAllowlistedSummary) -> Void
+    private var summaries: [MetricKitAllowlistedSummary] = []
+
+    public init(
+        diagnosticsDirectoryURL: URL? = nil,
+        onAllowlistedSummary: @escaping @Sendable (MetricKitAllowlistedSummary) -> Void = { _ in }
+    ) {
+        self.diagnosticsDirectoryURL = diagnosticsDirectoryURL
+        self.onAllowlistedSummary = onAllowlistedSummary
+    }
+
+    public func recentSummaries() -> [MetricKitAllowlistedSummary] {
+        lock.lock()
+        defer { lock.unlock() }
+        return summaries
+    }
+
+    public func recordAllowlistedSummary(_ summary: MetricKitAllowlistedSummary) {
+        let snapshot: [MetricKitAllowlistedSummary]
+        lock.lock()
+        if summaries.count >= 16 {
+            summaries.removeFirst()
+        }
+        summaries.append(summary)
+        snapshot = summaries
+        lock.unlock()
+
+        persistAllowlistedJson(snapshot)
+        onAllowlistedSummary(summary)
+    }
+
+    private func persistAllowlistedJson(_ items: [MetricKitAllowlistedSummary]) {
+        guard let dir = diagnosticsDirectoryURL else { return }
+        // INVARIANT: ADR-006 §7.1 — persist strictly the 5 numeric MetricKit counters for Diagnostic .zip (0 PII/free text).
+        let payload = items.map { item -> [String: Int] in
+            [
+                "crash_count": item.crashCount,
+                "hang_count": item.hangCount,
+                "jetsam_count": item.jetsamCount,
+                "cpu_exception_count": item.cpuExceptionCount,
+                "disk_write_exception_count": item.diskWriteExceptionCount,
+            ]
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) else {
+            return
+        }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let target = dir.appendingPathComponent("metrickit_summary.json", isDirectory: false)
+        try? data.write(to: target, options: .atomic)
+    }
 }
 
 public struct TraVerseObservabilityBundle: Sendable {
@@ -494,11 +544,17 @@ public struct TraVerseObservabilityBundle: Sendable {
 
     public static func defaultProduction(
         redactor: RedactorPort,
+        diagnosticsDirectoryURL: URL? = nil,
+        onMetricKitSummary: @escaping @Sendable (MetricKitAllowlistedSummary) -> Void = { _ in },
         registerNativeHook: @escaping KmpUnhandledExceptionHookBridge.NativeHookRegistrar = KmpUnhandledExceptionHookBridge.productionNativeHookRegistrar
     ) -> TraVerseObservabilityBundle {
-        TraVerseObservabilityBundle(
+        let metricKitSink = ProductionMetricKitDiagnosticSink(
+            diagnosticsDirectoryURL: diagnosticsDirectoryURL,
+            onAllowlistedSummary: onMetricKitSummary
+        )
+        return TraVerseObservabilityBundle(
             environmentProvider: StoreKitAppTransactionEnvironmentProvider(),
-            metricKitSubscriber: MetricKitDiagnosticSubscriber(sink: NoOpMetricKitSink()),
+            metricKitSubscriber: MetricKitDiagnosticSubscriber(sink: metricKitSink),
             unhandledExceptionHook: KmpUnhandledExceptionHookBridge(
                 redactor: redactor,
                 registerNativeHook: registerNativeHook

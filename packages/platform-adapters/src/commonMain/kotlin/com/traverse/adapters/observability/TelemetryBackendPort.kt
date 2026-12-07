@@ -51,6 +51,7 @@ data class SentryEuOptions(
 
     companion object {
         const val DEFAULT_MAX_NON_FATAL_PER_LAUNCH: Int = 10
+        const val UNCONFIGURED_LOCAL_SPOOL_DSN: String = "https://unconfigured@local.ingest.de.sentry.io/0"
         private val EU_DSN_RE = Regex("""^https://[^@\s]+@[A-Za-z0-9.-]+\.ingest\.de\.sentry\.io/\d+$""")
 
         fun isValidEuDsn(dsn: String): Boolean = EU_DSN_RE.matches(dsn.trim())

@@ -609,6 +609,72 @@ class TraVerseAppGraphTest {
     }
 
     @Test
+    fun defaultProductionGraphWiresSentryEuBackendForExitInfoAndUnhandledExceptions() = runTest {
+        val tempRoot = Files.createTempDirectory("traverse-obs-backend-graph-test").toFile()
+        try {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val clock = Clock { 1_770_000_000_000L }
+            val idGen = UuidV7Generator(clock, Random(91))
+            val paths = testStoragePaths(tempRoot)
+            val bundle = JvmStorageFactory.create(
+                mainUrl = "jdbc:sqlite:${paths.mainDbFile.absolutePath}",
+                hkUrl = "jdbc:sqlite:${paths.healthKitDbFile.absolutePath}",
+                cacheUrl = "jdbc:sqlite:${paths.cacheDbFile.absolutePath}",
+            )
+            val storageHandle = TraVerseStorageHandle(bundle.repository, paths) { bundle.close() }
+
+            val graph = TraVerseAppGraph.create(
+                riderId = idGen.next(),
+                storageHandle = storageHandle,
+                nativeBridges = TraVerseNativeBridges(InMemoryRecordingBridge(), InMemoryRoutingBridge(), InMemoryFogPrepBridge()),
+                clock = clock,
+                idGenerator = idGen,
+                parentScope = CoroutineScope(dispatcher),
+                ownsScope = false,
+            )
+
+            graph.observabilityHub.recordApplicationExitInfo(
+                com.traverse.adapters.observability.ApplicationExitSummary(
+                    reason = 3,
+                    subreason = 19,
+                    importance = 125,
+                    pssKb = 65_536L,
+                    rssKb = 98_304L,
+                    activeWalFound = true,
+                ),
+            )
+            graph.observabilityHub.drainNow()
+            assertTrue(
+                graph.observabilityHub.captureUnhandledException(
+                    throwable = IllegalStateException("secret /data/user/0/com.traverse/home.fit 52.516275,13.377704"),
+                    channel = com.traverse.adapters.observability.LogChannel.APP_ANDROID_LIFECYCLE,
+                    isFatal = true,
+                ),
+                "Default Android production graph must wire active SentryEuAllowlistAdapter",
+            )
+
+            val diagFiles = paths.diagnosticsDirectory.listFiles()?.toList().orEmpty()
+            val eventFile = diagFiles.firstOrNull { it.name.startsWith("sentry-event-") && it.name.endsWith(".json") }
+            val fatalFile = diagFiles.firstOrNull { it.name.startsWith("sentry-fatal-") && it.name.endsWith(".json") }
+            assertNotNull(eventFile, "Expected persisted Sentry non-fatal envelope for PREV_PROCESS_EXIT in ${diagFiles.map { it.name }}")
+            assertNotNull(fatalFile, "Expected persisted Sentry fatal envelope in ${diagFiles.map { it.name }}")
+
+            val eventJson = eventFile.readText()
+            assertTrue(eventJson.contains("\"event\":\"PREV_PROCESS_EXIT\""), eventJson)
+            assertTrue(eventJson.contains("\"active_wal_found\":true"), eventJson)
+
+            val fatalJson = fatalFile.readText()
+            assertTrue(fatalJson.contains("\"exception_type\":\"IllegalStateException\""), fatalJson)
+            assertFalse(fatalJson.contains("home.fit"), fatalJson)
+            assertFalse(fatalJson.contains("52.516"), fatalJson)
+
+            graph.close()
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
     fun rejectsOverlappingMainAndHealthKitDirectories() {
         val tempRoot = Files.createTempDirectory("traverse-paths-test").toFile()
         try {

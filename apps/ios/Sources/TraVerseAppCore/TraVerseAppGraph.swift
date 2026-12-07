@@ -22,13 +22,18 @@ public final class TraVerseAppGraph: @unchecked Sendable {
         redactor: RedactorPort,
         screens: PresentationScreenBundle,
         observability: TraVerseObservabilityBundle? = nil,
-        onUnhandledKmpException: @escaping @Sendable (String) -> Void = { _ in }
+        onUnhandledKmpException: @escaping @Sendable (String) -> Void = { _ in },
+        onMetricKitSummary: @escaping @Sendable (MetricKitAllowlistedSummary) -> Void = { _ in }
     ) throws {
         let abi = try nativeCore.abiSnapshot()
         guard abi.isCompatible else {
             throw NativeCoreBridgeError.incompatibleABI(abi)
         }
-        let resolvedObs = observability ?? TraVerseObservabilityBundle.defaultProduction(redactor: redactor)
+        let resolvedObs = observability ?? TraVerseObservabilityBundle.defaultProduction(
+            redactor: redactor,
+            diagnosticsDirectoryURL: storagePaths.diagnosticsDirectoryURL,
+            onMetricKitSummary: onMetricKitSummary
+        )
         self.storagePaths = storagePaths
         self.nativeCore = nativeCore
         self.locationSession = locationSession

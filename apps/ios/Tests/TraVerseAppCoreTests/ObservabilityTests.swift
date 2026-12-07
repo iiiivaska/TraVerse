@@ -121,7 +121,9 @@ final class ObservabilityTests: XCTestCase {
         let hook = KmpUnhandledExceptionHookBridge(redactor: StubRedactorPort())
         let obsBundle = TraVerseObservabilityBundle(
             environmentProvider: StoreKitAppTransactionEnvironmentProvider(isDebugBuild: false) { .production },
-            metricKitSubscriber: MetricKitDiagnosticSubscriber(sink: NoOpMetricKitSink()),
+            metricKitSubscriber: MetricKitDiagnosticSubscriber(
+                sink: ProductionMetricKitDiagnosticSink(diagnosticsDirectoryURL: paths.diagnosticsDirectoryURL)
+            ),
             unhandledExceptionHook: hook
         )
         final class CaptureBox: @unchecked Sendable {
@@ -198,5 +200,60 @@ final class ObservabilityTests: XCTestCase {
         let restoredPtr = NSGetUncaughtExceptionHandler().map { unsafeBitCast($0, to: UnsafeRawPointer.self) }
         let previousPtr = previousHandler.map { unsafeBitCast($0, to: UnsafeRawPointer.self) }
         XCTAssertEqual(restoredPtr, previousPtr, "Closing TraVerseAppGraph must restore prior NSUncaughtExceptionHandler")
+    }
+
+    func testDefaultProductionAppGraphDeliversAndPersistsAllowlistedMetricKitSummaries() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
+
+        final class SummaryBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var items: [MetricKitAllowlistedSummary] = []
+            func append(_ item: MetricKitAllowlistedSummary) { lock.lock(); items.append(item); lock.unlock() }
+            var all: [MetricKitAllowlistedSummary] { lock.lock(); defer { lock.unlock() }; return items }
+        }
+        let delivered = SummaryBox()
+        let spies = makeSpyScreenBundle()
+
+        let graph = try TraVerseAppGraph(
+            storagePaths: paths,
+            nativeCore: FakeNativeCoreBridge(),
+            locationSession: SpyLocationSessionPort(),
+            healthKit: SpyHealthKitPort(),
+            entitlements: StubOfflineRevenueCatPort(),
+            redactor: StubRedactorPort(),
+            screens: spies.bundle,
+            observability: nil,
+            onMetricKitSummary: { summary in delivered.append(summary) }
+        )
+
+        let rawInput = RawMetricKitDiagnosticInput(
+            crashCount: 1,
+            hangCount: 2,
+            jetsamCount: 3,
+            cpuExceptionCount: 4,
+            diskWriteExceptionCount: 5,
+            rawFreeTextMetadata: "/var/mobile/Containers/home.fit 52.516275,13.377704 de-berlin-brandenburg HKWorkout"
+        )
+        let summary = graph.observability.metricKitSubscriber.ingestAllowlisted(rawInput)
+        let expected = MetricKitAllowlistedSummary(
+            crashCount: 1,
+            hangCount: 2,
+            jetsamCount: 3,
+            cpuExceptionCount: 4,
+            diskWriteExceptionCount: 5
+        )
+        XCTAssertEqual(summary, expected)
+        XCTAssertEqual(delivered.all, [expected])
+
+        let persistedURL = paths.diagnosticsDirectoryURL.appendingPathComponent("metrickit_summary.json")
+        let persistedText = try String(contentsOf: persistedURL, encoding: .utf8)
+        XCTAssertTrue(persistedText.contains("\"crash_count\":1"))
+        XCTAssertTrue(persistedText.contains("\"disk_write_exception_count\":5"))
+        XCTAssertFalse(persistedText.contains("52.516"))
+        XCTAssertFalse(persistedText.contains("home.fit"))
+        XCTAssertFalse(persistedText.contains("HKWorkout"))
+
+        graph.close()
     }
 }
