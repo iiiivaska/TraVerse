@@ -47,3 +47,13 @@
 | `tv_route_actor_locate` | `tv_route_status_t tv_route_actor_locate(tv_route_actor_t* actor, double lat, double lon, double search_cutoff_m, tv_route_locate_result_t* out_loc)` | Strictly Level 2 spatial locate within `search_cutoff_m <= 500 m` (returns `171` on uninstalled tiles with zero L0/L1 leakage). |
 | `tv_route_actor_trace_attributes` | `tv_route_status_t tv_route_actor_trace_attributes(tv_route_actor_t* actor, const tv_route_trace_request_t* req, tv_route_trace_result_t* out_res)` | Maps a coordinate shape against installed Level 2 tiles on the worker `pthread`. |
 | `tv_route_trace_result_free` | `void tv_route_trace_result_free(tv_route_trace_result_t* res)` | Releases heap-owned `tile_ids` inside `tv_route_trace_result_t`. |
+
+### Zero-Coupling Typed C11 Logging & `Valhalla midgard` Clamp (`ADR-006`)
+
+| Symbol | Signature | Semantics |
+| --- | --- | --- |
+| `tv_route_log_register_sink` | `tv_route_status_t tv_route_log_register_sink(tv_route_log_sink_fn fn, void* ctx)` | Registers one-time immutable process-lifetime `128 B` POD log sink strictly before opening any actor (`TV_ROUTE_ERR_INVALID_ARG` on repeat). |
+| `tv_route_log_set_channel_level` / `get` | `void tv_route_log_set_channel_level(uint16_t channel_id, tv_route_log_level_t min_level)` | Atomically updates minimum emit level per channel (`sdk.route.midgard` enforces runtime profile floor). |
+| `tv_route_log_set_runtime_profile` | `void tv_route_log_set_runtime_profile(tv_route_log_profile_t profile)` | Sets Release (`midgard` hard-clamped to `ERROR`), Beta/Diagnostic (`WARN`), or Debug (`DEBUG`). |
+| `tv_route_midgard_ingest_message` | `void tv_route_midgard_ingest_message(tv_route_log_level_t severity, const char* raw_message, int32_t code)` | Discards raw free text/coordinates and maps `Valhalla midgard` signatures into numeric `sdk.route.midgard` events under the Release `ERROR` clamp. |
+| `tv_route_log_event_name` / `channel_name` / `key_name` / `dict_version` | Static compile-time decoders | Zero allocation, never return `NULL`. |

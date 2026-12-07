@@ -1,0 +1,6 @@
+# Strict Mach-O symbol export allowlist for libtraverse_platform_jni (ADR-005 Gate 2 + ADR-006)
+_tv_rec_*
+_tv_route_*
+_tv_fog_*
+_JNI_OnLoad
+_Java_com_traverse_*
