@@ -171,7 +171,12 @@ def _enumerate_l2_tiles_in_bbox(bbox: BBox) -> list[CanonicalTile]:
     tiles: list[CanonicalTile] = []
     for r in range(min_row, max_row + 1):
         for c in range(min_col, max_col + 1):
-            tiles.append(CanonicalTile(level=2, tile_id=r * ncols + c))
+            ct = CanonicalTile(level=2, tile_id=r * ncols + c)
+            c_lat, c_lon = ct.center
+            lat_ok = (bbox.min_lat <= c_lat < bbox.max_lat) or (bbox.max_lat == 90.0 and c_lat == 90.0)
+            lon_ok = (bbox.min_lon <= c_lon < bbox.max_lon) or (bbox.max_lon == 180.0 and c_lon == 180.0)
+            if lat_ok and lon_ok:
+                tiles.append(ct)
     return sorted(tiles)
 
 
@@ -198,7 +203,10 @@ def build_synthetic_region_pack(
 
     l2_tiles = _enumerate_l2_tiles_in_bbox(bbox)
     if not l2_tiles:
-        l2_tiles = [tile_for_lat_lon((bbox.min_lat + bbox.max_lat) * 0.5, (bbox.min_lon + bbox.max_lon) * 0.5, 2)]
+        raise ValueError(
+            f"Synthetic bbox {bbox.as_csv()} contains no canonical Level 2 tile center; "
+            f"align bbox to 0.25-deg grid"
+        )
 
     all_tiles: set[CanonicalTile] = set(l2_tiles)
     for l2 in l2_tiles:

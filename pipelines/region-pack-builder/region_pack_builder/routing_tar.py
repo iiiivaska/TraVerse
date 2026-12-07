@@ -267,11 +267,10 @@ def select_tiles_for_bbox(
             if _bbox_contains_point_half_open(bbox, c_lat, c_lon):
                 selected_l2.append(ct)
         if not selected_l2:
-            fallback = tile_for_lat_lon((bbox.min_lat + bbox.max_lat) * 0.5, (bbox.min_lon + bbox.max_lon) * 0.5, 2)
-            if fallback in available:
-                selected_l2.append(fallback)
-        if not selected_l2:
-            raise RoutingTarError(f"No Level 2 tiles in {tile_dir} match bbox {bbox.as_csv()}")
+            raise RoutingTarError(
+                f"No Level 2 tile center in {tile_dir} falls within half-open bbox {bbox.as_csv()}; "
+                f"align bbox to canonical 0.25-deg tile grid or pass explicit owned_l2_tile_ids"
+            )
 
     selected: set[CanonicalTile] = set(selected_l2)
     for l2 in selected_l2:

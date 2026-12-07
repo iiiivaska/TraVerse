@@ -13,11 +13,13 @@ _PIPELINE_ROOT = str(Path(__file__).resolve().parents[1])
 if _PIPELINE_ROOT not in sys.path:
     sys.path.insert(0, _PIPELINE_ROOT)
 
+from region_pack_builder.epoch import BBox
 from region_pack_builder.routing_tar import (
     CanonicalTile,
     RoutingTarError,
     build_routing_tar,
     build_ustar_header,
+    select_tiles_for_bbox,
     tile_for_lat_lon,
     validate_routing_tar,
 )
@@ -186,6 +188,25 @@ class TestRoutingTarBuilderAndValidator(unittest.TestCase):
             out = Path(tmp) / "no_ancestors.tar"
             with self.assertRaises(RoutingTarError):
                 build_routing_tar(src, out, require_covering_ancestors=True)
+
+    def test_select_tiles_for_bbox_rejects_narrow_subtile_bbox_without_l2_center(self) -> None:
+        l2 = tile_for_lat_lon(52.375, 13.125, 2)
+        tiles = {
+            l2: b"L2-PAYLOAD",
+            l2.ancestor(1): b"L1-PAYLOAD",
+            l2.ancestor(0): b"L0-PAYLOAD",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "unified"
+            _create_tile_tree(src, tiles)
+
+            narrow_without_center = BBox.from_values(13.0, 52.25, 13.1, 52.5)
+            with self.assertRaises(RoutingTarError):
+                select_tiles_for_bbox(src, narrow_without_center)
+
+            adjacent_with_center = BBox.from_values(13.1, 52.25, 13.25, 52.5)
+            selected = select_tiles_for_bbox(src, adjacent_with_center)
+            self.assertIn(l2, selected)
 
 
 if __name__ == "__main__":

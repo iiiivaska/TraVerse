@@ -100,6 +100,12 @@ assert(f6 == 1)
 local f7, kv7 = ways_proc({{highway="primary", maxspeed="70"}}, 2)
 assert(f7 == 0 and kv7.cycle_lane_forward == 0 and kv7.shoulder_right == "false" and kv7.max_speed == 70)
 
+local f8, kv8 = ways_proc({{highway="residential", junction="roundabout"}}, 2)
+assert(f8 == 0 and kv8.bike_forward == "true" and kv8.bike_backward == "false" and kv8.roundabout == "true")
+
+local f9, kv9 = ways_proc({{highway="residential", junction="roundabout", ["oneway:bicycle"]="no"}}, 3)
+assert(f9 == 0 and kv9.bike_forward == "true" and kv9.bike_backward == "true")
+
 local nf1, nkv1 = nodes_proc({{barrier="wall"}}, 1)
 assert(nf1 == 0 and nkv1.access_mask == 0 and nkv1.tagged_access == 1)
 

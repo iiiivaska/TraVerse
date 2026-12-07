@@ -231,21 +231,26 @@ function ways_proc(kv, nokeys)
 
   local oneway = kv["oneway"]
   local oneway_bike = kv["oneway:bicycle"]
+  local junction = kv["junction"]
+  local is_roundabout = (junction == "roundabout" or junction == "circular")
+  if is_roundabout then
+    kv["roundabout"] = "true"
+  end
+
   local bike_forward = "true"
   local bike_backward = "true"
+  local bike_contraflow = (
+    oneway_bike == "no"
+    or kv["cycleway"] == "opposite_lane"
+    or kv["cycleway"] == "opposite_track"
+  )
 
-  if oneway == "yes" or oneway == "1" or oneway == "true" then
-    if oneway_bike == "no" or kv["cycleway"] == "opposite_lane" or kv["cycleway"] == "opposite_track" then
-      bike_backward = "true"
-    else
-      bike_backward = "false"
-    end
+  -- INVARIANT (Valhalla 3.9.3 graph.lua): roundabout/circular junctions are implicitly oneway unless oneway=no
+  local implicit_oneway = is_roundabout and oneway ~= "no" and oneway ~= "0" and oneway ~= "false"
+  if oneway == "yes" or oneway == "1" or oneway == "true" or implicit_oneway then
+    bike_backward = bike_contraflow and "true" or "false"
   elseif oneway == "-1" then
-    if oneway_bike == "no" then
-      bike_forward = "true"
-    else
-      bike_forward = "false"
-    end
+    bike_forward = (oneway_bike == "no") and "true" or "false"
   end
 
   zero_non_bike_access(kv)
