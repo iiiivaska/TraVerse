@@ -11,6 +11,7 @@
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",
     "publish-manifest.json",
+    ".gitattributes",
     "CMakeLists.txt",
     "Package.swift",
     "settings.gradle.kts",
@@ -22,6 +23,8 @@
     "android/",
     "examples/",
     "fixtures/",
+    "tests/",
+    "fuzz/",
     ".github/"
   ],
   "required_files": [
@@ -31,6 +34,8 @@
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",
     "fixtures/PROVENANCE.md",
+    "fixtures/wal_v1_golden.bin",
+    "fixtures/hexset_v1_golden.bin",
     "CMakeLists.txt",
     "Package.swift",
     "settings.gradle.kts",
