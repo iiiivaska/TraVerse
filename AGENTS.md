@@ -13,7 +13,8 @@ Treat this repository as a **clean slate** during product discovery: avoid impor
 
 Read the relevant pointer before acting in that area:
 
-- `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md` — repository overview, contribution contract, secret-protection policy, and release changelog.
+- **Source of Truth hierarchy (`README.md` is NEVER an SSOT)**: `README.md` is a human-facing overview/index only — **never** treat `README.md` as authoritative when making technical, architectural, or product decisions. Always verify against the real sources of truth: **source code, build files, schemas, tests, CI workflows, and scripts** (`packages/`, `apps/`, `pipelines/`, `CMakeLists.txt`, `settings.gradle.kts`, `.github/workflows/`, `scripts/`), plus **`docs/adr/`** (accepted architecture), **`CONTEXT.md`** (domain vocabulary), **`PRODUCT.md` / `docs/product/`** (approved product scope), and **Figma `[READY FOR DEV]` / `packages/design-system/tokens/`** (UI & tokens). Whenever `README.md` disagrees with them, trust the code/canonical artifacts and sync `README.md` to match.
+- `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md` — human-facing repository overview (derived, not SSOT), contribution contract, secret-protection policy, and release changelog.
 - `PRODUCT.md` — product vision, pillars, non-goals, and open questions; read before any product, market, UX, or scoping task.
 - `CONTEXT.md` — canonical domain glossary; read before naming concepts, writing specs, or modeling data.
 - `docs/product/` — product specs, 6-pillar grilling checklist (`README.md`), monetization, constraints, and GTM/ASO (`docs/product/gtm/`).

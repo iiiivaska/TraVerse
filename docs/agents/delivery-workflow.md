@@ -58,7 +58,7 @@ Before opening a Pull Request or claiming a task is complete, execute every step
 
 ### Step 6: Two-Axis Review (`code-review`) & PR Gate
 - Run `code-review` against `main` (both **Standards** and **Spec** axes). Fix all blocking findings.
-- Sync root `README.md` with any new/changed modules, ADRs, specs, scripts, hooks, skills, or CI workflows and verify `python3 scripts/check-readme-sync.py --diff-base origin/main` passes (enforced automatically by `.agents/hooks/secret-guard.py` before non-draft `gh pr create` / `gh pr ready` and by `.github/workflows/pr-checks.yml`).
+- Sync root `README.md` with any new/changed modules, ADRs, specs, scripts, hooks, skills, or CI workflows and verify `python3 scripts/check-readme-sync.py --diff-base origin/main` passes (enforced automatically by `.agents/hooks/secret-guard.py` before non-draft `gh pr create` / `gh pr ready` and by `.github/workflows/pr-checks.yml`). Remember: `README.md` is a **derived overview, never the source of truth** — always verify behavior against actual code, tests, build configs, `docs/adr/`, `CONTEXT.md`, `docs/product/`, and Figma `[READY FOR DEV]`, and update `README.md` to follow them.
 - Audit every single Acceptance Criterion from the ticket line by line against fresh evidence. Do **not** open a "ready" PR with unchecked acceptance criteria (if blocked, open as `--draft` and name the blocker explicitly).
 - Open the PR using `.github/PULL_REQUEST_TEMPLATE.md` (`Closes #<n>`), embedding the verified Acceptance Criteria table, executed user flow, inline screenshots, fresh test commands/results, and tested bug hypotheses.
 - Link the created PR to the current Orca worktree: `orca worktree set --worktree current --pr <PR_NUM> --workspace-status in-progress --json`.
