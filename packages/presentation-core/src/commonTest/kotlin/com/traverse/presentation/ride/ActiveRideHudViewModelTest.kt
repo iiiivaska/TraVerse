@@ -13,6 +13,7 @@ import com.traverse.domain.model.TrackPoint
 import com.traverse.domain.model.TrackSegment
 import com.traverse.domain.model.UuidV7
 import com.traverse.domain.model.UuidV7Generator
+import com.traverse.presentation.core.GeoMath
 import com.traverse.presentation.testsupport.FakeClock
 import com.traverse.presentation.testsupport.FakeRecordingPort
 import com.traverse.presentation.testsupport.FakeRedactorPort
@@ -952,6 +953,68 @@ class ActiveRideHudViewModelTest {
             assertEquals(RideRecordingPhase.SUMMARY, vm.uiState.value.phase)
             assertEquals(1, vm.uiState.value.confirmedFixCount)
             assertNotNull(vm.uiState.value.completedRide)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun failedFinalizationAdvancesSegmentEpochSoResumedRideSplitsCleanly() = runTest {
+        val clock = FakeClock(1_700_000_000_000L)
+        val storage = FakeStoragePort()
+        val recording = FakeRecordingPort()
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = ActiveRideHudViewModel(
+                recordingPort = recording,
+                storagePort = storage,
+                entitlementEngine = EntitlementEngine(clock),
+                clock = clock,
+                idGenerator = UuidV7Generator(clock, Random(51)),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+
+            vm.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId))
+            advanceUntilIdle()
+
+            val p1 = TrackPoint(47.3769, 8.5417, timestampMs = clock.currentMs)
+            val p2 = TrackPoint(47.3774, 8.5417, timestampMs = clock.currentMs + 10_000L)
+            vm.onIntent(ActiveRideHudIntent.RecordFix(point = p1, discoveredHexId = hexA, startH3Res8 = startRes8))
+            vm.onIntent(ActiveRideHudIntent.RecordFix(point = p2, discoveredHexId = hexA, startH3Res8 = startRes8))
+            advanceUntilIdle()
+
+            recording.onFinalizeRide = { throw IllegalStateException("Transient WAL flush failure") }
+            vm.onIntent(ActiveRideHudIntent.FinishRide)
+            advanceUntilIdle()
+            assertEquals(RideRecordingPhase.PAUSED, vm.uiState.value.phase)
+            assertNotNull(vm.uiState.value.errorMessage)
+            assertEquals(0, storage.rides.size)
+
+            recording.onFinalizeRide = null
+            vm.onIntent(ActiveRideHudIntent.ResumeRide)
+            // 100 m movement during failed finalization pause (< 300 m anti-cheat threshold)
+            val p3 = TrackPoint(47.3783, 8.5417, timestampMs = clock.currentMs + 60_000L)
+            val p4 = TrackPoint(47.3788, 8.5417, timestampMs = clock.currentMs + 70_000L)
+            vm.onIntent(ActiveRideHudIntent.RecordFix(point = p3, discoveredHexId = hexB, startH3Res8 = startRes8))
+            vm.onIntent(ActiveRideHudIntent.RecordFix(point = p4, discoveredHexId = hexB, startH3Res8 = startRes8))
+            advanceUntilIdle()
+
+            val expectedDistance = GeoMath.haversineMeters(p1, p2) + GeoMath.haversineMeters(p3, p4)
+            assertEquals(expectedDistance, vm.uiState.value.distanceMeters, 1e-3)
+
+            vm.onIntent(ActiveRideHudIntent.FinishRide)
+            advanceUntilIdle()
+
+            assertEquals(RideRecordingPhase.SUMMARY, vm.uiState.value.phase)
+            val completed = vm.uiState.value.completedRide
+            assertNotNull(completed)
+            val track = completed.track
+            assertNotNull(track)
+            assertEquals(2, track.segments.size)
+            assertEquals(listOf(p1, p2), track.segments[0].points)
+            assertEquals(listOf(p3, p4), track.segments[1].points)
+            assertEquals(expectedDistance, completed.distanceMeters, 1e-3)
         } finally {
             scope.cancel()
         }

@@ -486,7 +486,8 @@ public class ActiveRideHudViewModel(
                             }
                         },
                         onFailure = { error ->
-                            // INVARIANT: keep active Ride paused on finalization error so confirmed WAL Track is never lost.
+                            // INVARIANT: keep active Ride paused on finalization error and advance segment epoch so post-resume fixes split cleanly without bridging movement during pause (ADR-003 §2.3).
+                            dispatchSegmentEpoch++
                             updateState {
                                 it.copy(
                                     phase = RideRecordingPhase.PAUSED,
@@ -499,6 +500,7 @@ public class ActiveRideHudViewModel(
             } finally {
                 finalizeRequested = false
                 if (!finalized && currentState.phase == RideRecordingPhase.FINALIZING) {
+                    dispatchSegmentEpoch++
                     updateState { it.copy(phase = RideRecordingPhase.PAUSED) }
                 }
                 transitionGate.release()
