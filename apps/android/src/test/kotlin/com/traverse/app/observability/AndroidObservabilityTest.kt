@@ -201,7 +201,7 @@ class AndroidObservabilityTest {
         assertEquals(0, fs.listDiagnosticFiles().count { it.name.endsWith(".envelope") })
         assertEquals(3, postedRequests.size)
         assertEquals(0, adapter.flushDeferredNonFatals())
-        val fatalWire = postedRequests.last().third
+        val fatalWire = postedRequests.first { it.third.contains("\"level\":\"fatal\"") }.third
         assertTrue(fatalWire.contains("\"level\":\"fatal\""), fatalWire)
         assertTrue(fatalWire.contains("\"type\":\"RuntimeException\""), fatalWire)
         assertTrue(fatalWire.contains("\"stacktrace\":{\"frames\":["), fatalWire)
@@ -273,5 +273,100 @@ class AndroidObservabilityTest {
         assertTrue(zipLogs.contains("\"ch\":\"app.android.lifecycle\""), zipLogs)
         assertTrue(zipLogs.contains("\"ev\":\"KMP_UNHANDLED_EXCEPTION\""), zipLogs)
         assertFalse(zipLogs.contains("home.fit"), zipLogs)
+    }
+
+    @Test
+    fun recoveredSpoolRespectsMaxTenNonFatalPerLaunchCapWhileDeliveringFatalsUnbounded() {
+        val fs = InMemoryDiagnosticFileSystem()
+        val guard = DiagnosticStorageGuard(fs)
+        val euDsn = "https://publickey@o123456.ingest.de.sentry.io/42"
+
+        // Pre-seed 15 offline non-fatal envelopes and 2 fatal envelopes from prior offline launches
+        val offlineTransport = com.traverse.adapters.observability.JvmDiskBackedSentryEuTransport(
+            dsn = euDsn,
+            storageGuard = guard,
+            httpPoster = com.traverse.adapters.observability.SentryEuHttpPoster { _, _, _, _ -> false },
+        )
+        val baseEnvelope = com.traverse.adapters.observability.TelemetryEnvelope(
+            channel = LogChannel.SDK_REC_WAL.wireName,
+            eventName = "WAL_APPEND_ERR",
+            level = com.traverse.adapters.observability.LogLevel.ERROR,
+            isFatal = false,
+            releaseBuild = "0.1.0+7-release",
+            environment = "release",
+            monoNs = 1_000L,
+            kv = mapOf("status_code" to KvValue.I64(5L)),
+        )
+        repeat(15) { idx ->
+            assertTrue(offlineTransport.sendEvent(baseEnvelope.copy(monoNs = 1_000L + idx)))
+        }
+        repeat(2) { idx ->
+            assertTrue(
+                offlineTransport.persistFatalEnvelopeToDisk(
+                    baseEnvelope.copy(
+                        eventName = "KMP_UNHANDLED_EXCEPTION",
+                        level = com.traverse.adapters.observability.LogLevel.FATAL,
+                        isFatal = true,
+                        monoNs = 5_000L + idx,
+                        exceptionSummary = "IllegalStateException",
+                    ),
+                ),
+            )
+        }
+        assertEquals(17, fs.listDiagnosticFiles().count { it.name.endsWith(".envelope") })
+
+        // New online launch: must deliver BOTH fatals + strictly <= 10 non-fatals, leaving 5 non-fatals spooled
+        val postedBodies = ArrayList<String>()
+        val onlineTransport = com.traverse.adapters.observability.JvmDiskBackedSentryEuTransport(
+            dsn = euDsn,
+            storageGuard = guard,
+            httpPoster = com.traverse.adapters.observability.SentryEuHttpPoster { _, _, _, wire ->
+                postedBodies.add(wire)
+                true
+            },
+        )
+        val adapter = com.traverse.adapters.observability.SentryEuAllowlistAdapter(
+            options = com.traverse.adapters.observability.SentryEuOptions(
+                dsn = euDsn,
+                environment = RuntimeEnvironment.PRODUCTION,
+                releaseBuild = "0.1.0+7-release",
+            ),
+            firewall = com.traverse.adapters.observability.AllowlistPrivacyFirewall(),
+            transport = onlineTransport,
+        )
+
+        val flushed = adapter.flushDeferredNonFatals()
+        assertEquals(12, flushed, "Expected 2 fatals + 10 capped non-fatals on online launch")
+        assertEquals(12, postedBodies.size)
+        assertEquals(2, postedBodies.count { it.contains("\"level\":\"fatal\"") })
+        assertEquals(10, postedBodies.count { it.contains("\"level\":\"error\"") })
+        assertEquals(5, fs.listDiagnosticFiles().count { it.name.startsWith("sentry-event-") })
+        assertEquals(0, fs.listDiagnosticFiles().count { it.name.startsWith("sentry-fatal-") })
+
+        // Additional non-fatals in the same launch MUST be rejected once launch cap (10) is reached
+        assertFalse(
+            adapter.captureEvent(
+                com.traverse.adapters.observability.LogRecord(
+                    channel = LogChannel.SDK_REC_WAL,
+                    eventName = "WAL_APPEND_ERR",
+                    level = com.traverse.adapters.observability.LogLevel.ERROR,
+                    statusCode = 7,
+                ),
+            ),
+        )
+        assertEquals(0, adapter.flushDeferredNonFatals(), "No further non-fatals may flush after hitting 10/launch cap")
+
+        // A new fatal crash MUST still persist and flush even after non-fatal cap is exhausted
+        assertTrue(
+            adapter.captureUnhandledException(
+                throwable = RuntimeException("fatal after cap"),
+                channel = LogChannel.APP_ANDROID_LIFECYCLE,
+                monoNs = 99_000L,
+                isFatal = true,
+            ),
+        )
+        assertEquals(1, adapter.flushDeferredNonFatals(), "Fatal envelopes remain exempt from non-fatal launch cap")
+        assertEquals(3, postedBodies.count { it.contains("\"level\":\"fatal\"") })
+        assertEquals(10, postedBodies.count { it.contains("\"level\":\"error\"") })
     }
 }

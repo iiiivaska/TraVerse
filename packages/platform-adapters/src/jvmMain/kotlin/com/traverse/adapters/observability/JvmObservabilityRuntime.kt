@@ -168,16 +168,35 @@ class JvmDiskBackedSentryEuTransport(
         )
     }
 
-    // INVARIANT: ADR-006 §7.1–§7.2 — recover persisted fatal & offline spool envelopes and delete strictly after 2xx.
-    override fun flushPersistedEnvelopes(shouldContinue: () -> Boolean): Int = spoolLock.withLock {
-        val endpoint = parsedEndpoint ?: return@withLock 0
-        if (!shouldContinue()) return@withLock 0
+    // INVARIANT: ADR-006 §7.1–§7.2 — recover persisted fatal & offline spool envelopes, deleting strictly after 2xx; fatals are prioritized and exempt from non-fatal launch cap.
+    override fun flushPersistedEnvelopes(shouldContinue: () -> Boolean): Int =
+        flushPersistedEnvelopesWithBudget(
+            maxNonFatalDeliveries = Int.MAX_VALUE,
+            shouldContinue = shouldContinue,
+        ).totalDelivered
+
+    override fun flushPersistedEnvelopesWithBudget(
+        maxNonFatalDeliveries: Int,
+        shouldContinue: () -> Boolean,
+    ): PersistedSpoolFlushResult = spoolLock.withLock {
+        val endpoint = parsedEndpoint ?: return@withLock PersistedSpoolFlushResult()
+        if (!shouldContinue()) return@withLock PersistedSpoolFlushResult()
+        val nonFatalCap = maxNonFatalDeliveries.coerceAtLeast(0)
         val pending = storageGuard.listDiagnosticFiles()
             .filter { isSpooledEnvelopeFile(it.name) }
-            .sortedWith(compareBy<DiagnosticFileEntry> { it.modifiedAtEpochMs }.thenBy { it.name })
-        var delivered = 0
+            .sortedWith(
+                compareBy<DiagnosticFileEntry> { if (it.name.startsWith("sentry-fatal-")) 0 else 1 }
+                    .thenBy { it.modifiedAtEpochMs }
+                    .thenBy { it.name },
+            )
+        var fatalDelivered = 0
+        var nonFatalDelivered = 0
         for (entry in pending) {
             if (!shouldContinue()) break
+            val isFatal = entry.name.startsWith("sentry-fatal-")
+            if (!isFatal && nonFatalDelivered >= nonFatalCap) {
+                break
+            }
             val raw = storageGuard.readFile(entry.name) ?: continue
             val wireBody = raw.decodeToString()
             val ok = runCatching {
@@ -185,12 +204,19 @@ class JvmDiskBackedSentryEuTransport(
             }.getOrDefault(false)
             if (ok) {
                 storageGuard.deleteFile(entry.name)
-                delivered += 1
+                if (isFatal) {
+                    fatalDelivered += 1
+                } else {
+                    nonFatalDelivered += 1
+                }
             } else {
                 break
             }
         }
-        delivered
+        PersistedSpoolFlushResult(
+            fatalDelivered = fatalDelivered,
+            nonFatalDelivered = nonFatalDelivered,
+        )
     }
 
     fun currentScopeTags(): Map<String, String> = lock.withLock { LinkedHashMap(scopeTags) }

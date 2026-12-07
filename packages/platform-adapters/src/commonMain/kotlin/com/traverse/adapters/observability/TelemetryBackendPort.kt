@@ -89,6 +89,14 @@ data class TelemetryEnvelope(
     val breadcrumbsSnapshot: List<TelemetryBreadcrumb> = emptyList(),
 )
 
+data class PersistedSpoolFlushResult(
+    val fatalDelivered: Int = 0,
+    val nonFatalDelivered: Int = 0,
+) {
+    val totalDelivered: Int
+        get() = fatalDelivered + nonFatalDelivered
+}
+
 interface TelemetryTransport {
     val supportsNativeInprocCrashCapture: Boolean
         get() = false
@@ -102,6 +110,16 @@ interface TelemetryTransport {
     fun persistFatalEnvelopeToDisk(envelope: TelemetryEnvelope): Boolean
 
     fun flushPersistedEnvelopes(shouldContinue: () -> Boolean = { true }): Int = 0
+
+    fun flushPersistedEnvelopesWithBudget(
+        maxNonFatalDeliveries: Int,
+        shouldContinue: () -> Boolean = { true },
+    ): PersistedSpoolFlushResult {
+        val budget = maxNonFatalDeliveries.coerceAtLeast(0)
+        if (budget == 0) return PersistedSpoolFlushResult()
+        val delivered = flushPersistedEnvelopes(shouldContinue).coerceAtLeast(0)
+        return PersistedSpoolFlushResult(nonFatalDelivered = minOf(delivered, budget))
+    }
 }
 
 interface TelemetryBackendPort {
@@ -283,12 +301,22 @@ class SentryEuAllowlistAdapter(
         return executeDispatchOutsideStateLock(action)
     }
 
-    // INVARIANT: ADR-006 §4.3 — NEVER hold state `lock` across network I/O so Ride lifecycle transitions (setRideActive) never block.
+    // INVARIANT: ADR-006 §4.3 & §7.1 — NEVER hold state `lock` across network I/O; enforce <= maxNonFatalPerLaunch across both recovered spool and new non-fatals (fatals exempt).
     override fun flushDeferredNonFatals(): Int = flushLock.withLock {
         val canUpload = { lock.withLock { !riderOptedOut && !rideActive } }
         if (!canUpload()) return@withLock 0
 
-        var sent = transport.flushPersistedEnvelopes(shouldContinue = canUpload)
+        val remainingSpoolBudget = lock.withLock {
+            (options.maxNonFatalPerLaunch - nonFatalSentCount).coerceAtLeast(0)
+        }
+        val spoolResult = transport.flushPersistedEnvelopesWithBudget(
+            maxNonFatalDeliveries = remainingSpoolBudget,
+            shouldContinue = canUpload,
+        )
+        if (spoolResult.nonFatalDelivered > 0) {
+            lock.withLock { nonFatalSentCount += spoolResult.nonFatalDelivered }
+        }
+        var sent = spoolResult.totalDelivered
         while (true) {
             val next = lock.withLock {
                 if (riderOptedOut || rideActive) return@withLock null
@@ -346,7 +374,17 @@ class SentryEuAllowlistAdapter(
                 val canUpload = { lock.withLock { !riderOptedOut && !rideActive } }
                 flushLock.withLock {
                     if (canUpload()) {
-                        transport.flushPersistedEnvelopes(shouldContinue = canUpload)
+                        // nonFatalSentCount already reserved 1 slot for action.envelope in prepareDispatchLocked.
+                        val remainingSpoolBudget = lock.withLock {
+                            (options.maxNonFatalPerLaunch - nonFatalSentCount).coerceAtLeast(0)
+                        }
+                        val spoolResult = transport.flushPersistedEnvelopesWithBudget(
+                            maxNonFatalDeliveries = remainingSpoolBudget,
+                            shouldContinue = canUpload,
+                        )
+                        if (spoolResult.nonFatalDelivered > 0) {
+                            lock.withLock { nonFatalSentCount += spoolResult.nonFatalDelivered }
+                        }
                     }
                     // INVARIANT: ADR-006 §4.3 & §7.1 — re-verify opt-out and Ride state after spool flush before sending new envelope.
                     val postFlushDecision = lock.withLock {
