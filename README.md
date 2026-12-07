@@ -42,6 +42,7 @@
 | **L0 · SDK** | [`packages/ride-recording-core`](packages/ride-recording-core/README.md) | C++20 1Hz WAL (`N-1`), DEM-античит, clean-room FIT/GPX/TCX/ZIP, H3 v4 `cellset` и `circle clip`. |
 | **L0 · SDK** | [`packages/design-system`](packages/design-system/README.md) | W3C DTCG Token SSOT из Figma `01`, кодоген SwiftUI / Compose / `map-tokens.json`, AST zero-hardcode gate. |
 | **Pipelines** | [`pipelines/region-pack-builder`](pipelines/region-pack-builder/README.md) | Офлайн-сборка версионированных `Region Pack` (`.pmtiles` + `Valhalla tiles.tar` + `hex_index`). |
+| **Tests** | [`tests/integration-e2e`](tests/integration-e2e) | Gate 4 и сквозные не-UI E2E-тесты (`:tests:integration-e2e`: `L0 JNI → L1 → L2 → L3`). |
 
 Корневые конфиги сборки: [`CMakeLists.txt`](CMakeLists.txt), [`settings.gradle.kts`](settings.gradle.kts), [`build.gradle.kts`](build.gradle.kts).
 
