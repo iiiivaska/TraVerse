@@ -30,6 +30,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 SCANNER_PATH = REPO_ROOT / "scripts" / "check-secrets.py"
 MERGE_GATE_PATH = REPO_ROOT / "scripts" / "check-pr-merge-gate.py"
 README_SYNC_PATH = REPO_ROOT / "scripts" / "check-readme-sync.py"
+STORE_COMPLIANCE_PATH = REPO_ROOT / "scripts" / "check-store-compliance.sh"
 
 SHELL_TOOLS = {
     "run_command",
@@ -300,7 +301,7 @@ def inspect_pr_merge_gate(cmd: str, base_cwd: Path) -> tuple[str, str | None]:
             cwd=str(base_cwd),
             capture_output=True,
             text=True,
-            timeout=8,
+            timeout=7,
             check=False,
         )
     except Exception as exc:
@@ -679,7 +680,7 @@ def inspect_pr_readme_sync(cmd: str, base_cwd: Path) -> tuple[str, str | None]:
             cwd=str(wt_root),
             capture_output=True,
             text=True,
-            timeout=8,
+            timeout=7,
             check=False,
         )
     except Exception:
@@ -692,6 +693,227 @@ def inspect_pr_readme_sync(cmd: str, base_cwd: Path) -> tuple[str, str | None]:
         "deny",
         "Blocked by README sync guard — update root README.md to reflect repository/PR changes before "
         f"opening or readying this PR (run `python3 scripts/check-readme-sync.py --diff-base {diff_base}`):\n{details}",
+    )
+
+
+_STORE_VALUE_FLAGS = {
+    "--id",
+    "--output",
+    "-o",
+    "--file",
+    "-f",
+    "--ipa",
+    "--pkg",
+    "--aab",
+    "--apk",
+    "--notes",
+    "--profile",
+    "--app",
+    "--version",
+    "--version-id",
+    "--build",
+    "--track",
+    "--config",
+    "-c",
+    "--dir",
+    "--path",
+    "--env",
+    "--key",
+    "--issuer",
+    "--bundle-id",
+    "--name",
+    "--title",
+    "--body",
+    "--message",
+    "-m",
+}
+
+_ASC_SUBMIT_VERB_RE = re.compile(r"(?:^|-)(?:upload|submit|publish|release)(?:$|-)")
+_GPLAY_SUBMIT_VERB_RE = re.compile(r"(?:^|-)(?:upload|submit|publish|release|promote)(?:$|-)")
+
+
+def _extract_store_subcommands(args: list[str]) -> list[str]:
+    """Extract positional subcommand tokens, skipping flags and known option values."""
+    subcmds: list[str] = []
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if tok == "--":
+            break
+        if tok.startswith("-"):
+            if tok.lower() in _STORE_VALUE_FLAGS and i + 1 < len(args):
+                i += 2
+            else:
+                i += 1
+            continue
+        subcmds.append(tok.lower())
+        i += 1
+    return subcmds
+
+
+def detect_store_submit_platform(cmd: str) -> str | None:
+    """Detect iOS/Android store submission commands across quote-aware shell segments."""
+    if os.environ.get("APP_STORE_GUARD_OK") == "1":
+        return None
+
+    platforms: set[str] = set()
+    for seg in _split_shell_segments(cmd):
+        # Parse leading env assignments / `env ...` and detect explicit override
+        override = False
+        idx = 0
+        while idx < len(seg):
+            tok = seg[idx]
+            if "=" in tok and not tok.startswith("-"):
+                if tok == "APP_STORE_GUARD_OK=1":
+                    override = True
+                idx += 1
+                continue
+            if Path(tok).name == "env":
+                idx += 1
+                while idx < len(seg):
+                    et = seg[idx]
+                    if et == "APP_STORE_GUARD_OK=1":
+                        override = True
+                        idx += 1
+                    elif et in ("-u", "--unset", "-C", "--chdir") and idx + 1 < len(seg):
+                        idx += 2
+                    elif et.startswith("-") or ("=" in et and not et.startswith("-")):
+                        idx += 1
+                    else:
+                        break
+                continue
+            break
+        if override or idx >= len(seg):
+            continue
+
+        rest = seg[idx:]
+        if any(t in ("-h", "--help", "--dry-run", "-dry-run") for t in rest):
+            continue
+
+        # Unwrap `bundle exec <tool>`
+        if len(rest) >= 3 and Path(rest[0]).name == "bundle" and rest[1] == "exec":
+            rest = rest[2:]
+
+        tool = Path(rest[0]).name
+        args = rest[1:]
+        lower_args = [a.lower() for a in args]
+
+        if tool == "asc":
+            subcmds = _extract_store_subcommands(args)
+            if "--submit" in lower_args or any(_ASC_SUBMIT_VERB_RE.search(s) for s in subcmds):
+                platforms.add("ios")
+        elif tool == "xcrun":
+            if (
+                ("altool" in lower_args and any(f in lower_args for f in ("--upload-app", "--upload-package")))
+                or ("notarytool" in lower_args and "submit" in lower_args)
+                or ("itmstransporter" in lower_args and any(f in lower_args for f in ("-m", "upload")))
+            ):
+                platforms.add("ios")
+        elif tool.lower() in ("transporter", "itmstransporter"):
+            platforms.add("ios")
+        elif tool == "xcodebuild":
+            if "-exportarchive" in lower_args:
+                platforms.add("ios")
+        elif tool == "fastlane":
+            non_flags = [a.lower() for a in args if not a.startswith("-")]
+            if any(
+                lane in non_flags
+                for lane in ("deliver", "pilot", "testflight", "appstore", "upload_to_testflight", "upload_to_app_store")
+            ):
+                platforms.add("ios")
+            elif any(lane in non_flags for lane in ("supply", "play", "google_play", "upload_to_play_store")):
+                platforms.add("android")
+            elif any(lane in non_flags for lane in ("beta", "release", "submit")):
+                if "android" in non_flags:
+                    platforms.add("android")
+                elif "ios" in non_flags:
+                    platforms.add("ios")
+                else:
+                    platforms.update(("ios", "android"))
+        elif tool == "gplay":
+            subcmds = _extract_store_subcommands(args)
+            if "--submit" in lower_args or any(_GPLAY_SUBMIT_VERB_RE.search(s) for s in subcmds):
+                platforms.add("android")
+        elif tool in ("gradle", "gradlew"):
+            if any(
+                re.search(r"(?:^|:)(?:publish[a-z0-9_]*(?:bundle|apk|apps)|promote[a-z0-9_]*artifact)$", a)
+                for a in lower_args
+            ):
+                platforms.add("android")
+        elif tool == "eas" and "submit" in lower_args:
+            has_ios = any(a == "ios" or a.endswith("=ios") for a in lower_args)
+            has_android = any(a == "android" or a.endswith("=android") for a in lower_args)
+            if has_ios and not has_android:
+                platforms.add("ios")
+            elif has_android and not has_ios:
+                platforms.add("android")
+            else:
+                platforms.update(("ios", "android"))
+
+    if not platforms:
+        return None
+    if len(platforms) == 2:
+        return "both"
+    return next(iter(platforms))
+
+
+def inspect_store_compliance(cmd: str, base_cwd: Path) -> tuple[str, str | None]:
+    platform = detect_store_submit_platform(cmd)
+    if not platform:
+        return "pass", None
+
+    wt_root = base_cwd
+    try:
+        top = subprocess.run(
+            ["git", "-C", str(base_cwd), "rev-parse", "--show-toplevel"],
+            capture_output=True,
+            text=True,
+            timeout=4,
+            check=False,
+        )
+        if top.returncode == 0 and top.stdout.strip():
+            wt_root = Path(top.stdout.strip()).resolve()
+    except Exception:
+        pass
+
+    script = wt_root / "scripts" / "check-store-compliance.sh"
+    if not script.is_file():
+        script = STORE_COMPLIANCE_PATH
+    if not script.is_file():
+        return "pass", None
+
+    try:
+        proc = subprocess.run(
+            ["bash", str(script), "--platform", platform],
+            cwd=str(wt_root),
+            capture_output=True,
+            text=True,
+            timeout=7,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return (
+            "ask",
+            f"Store compliance scan for '{platform}' exceeded hook timeout; run "
+            f"`./scripts/check-store-compliance.sh --platform {platform}` directly before submitting.",
+        )
+    except Exception as exc:
+        return "ask", f"Store compliance check could not run ({exc}); verify before submitting."
+
+    if proc.returncode == 0:
+        return "pass", None
+    details = "\n".join(part for part in (proc.stdout.strip(), proc.stderr.strip()) if part)
+    snippet = details[-1200:] if len(details) > 1200 else details
+    if proc.returncode == 2:
+        return (
+            "deny",
+            f"Blocked by App Store / Google Play compliance guard (`{platform}`) — resolve all [CRITICAL] "
+            f"rejection risks before submitting (or set APP_STORE_GUARD_OK=1 to override):\n{snippet}",
+        )
+    return (
+        "ask",
+        f"Store compliance scan for `{platform}` returned NOT CHECKED (exit {proc.returncode}). "
+        f"Bootstrap/run `./scripts/check-store-compliance.sh --bootstrap --platform {platform}` or confirm:\n{snippet}",
     )
 
 
@@ -745,6 +967,14 @@ def inspect_shell_command(scanner: Any, cmd: str, base_cwd: Path) -> tuple[str, 
     # 3c. Enforce root README.md freshness before non-draft `gh pr create` or `gh pr ready`
     if re.search(r"\bgh\s+pr\s+(?:create|ready)\b", cmd):
         dec, rsn = inspect_pr_readme_sync(cmd, base_cwd)
+        if dec == "deny":
+            return dec, rsn
+        if dec == "ask" and rsn:
+            ask_reasons.append(rsn)
+
+    # 3d. Enforce App Store / Google Play pre-submission compliance before store upload/submit commands
+    if re.search(r"\b(?:asc|fastlane|xcrun|xcodebuild|transporter|itmstransporter|gplay|gradle|gradlew|eas)\b", cmd, re.IGNORECASE):
+        dec, rsn = inspect_store_compliance(cmd, base_cwd)
         if dec == "deny":
             return dec, rsn
         if dec == "ask" and rsn:
@@ -913,9 +1143,73 @@ def run_self_test() -> int:
         assert is_direct_push_to_main("git push origin", tmp_repo) is True
         assert is_direct_push_to_main("git push", tmp_repo) is True
 
+    # Verify App Store / Google Play pre-submission command detector
+    assert detect_store_submit_platform("asc builds upload --ipa TraVerse.ipa") == "ios"
+    assert detect_store_submit_platform("asc --verbose builds upload --ipa TraVerse.ipa") == "ios"
+    assert detect_store_submit_platform("asc builds upload --ipa TraVerse.ipa --notes -n") == "ios"
+    assert detect_store_submit_platform('asc review submissions-submit --id "SUBMISSION_ID" --confirm') == "ios"
+    assert detect_store_submit_platform("asc --profile prod review submissions-submit --id 123 --confirm") == "ios"
+    assert detect_store_submit_platform("asc review submissions-list --app 123") is None
+    assert detect_store_submit_platform("asc builds list --output release") is None
+    assert detect_store_submit_platform("bundle exec fastlane ios release") == "ios"
+    assert detect_store_submit_platform("fastlane run upload_to_testflight") == "ios"
+    assert detect_store_submit_platform("fastlane run upload_to_play_store") == "android"
+    assert detect_store_submit_platform("xcrun altool --upload-app -f TraVerse.ipa") == "ios"
+    assert detect_store_submit_platform("iTMSTransporter -m upload -assetFile TraVerse.ipa") == "ios"
+    assert detect_store_submit_platform("xcodebuild -exportArchive -archivePath build.xcarchive") == "ios"
+    assert detect_store_submit_platform("gplay release --track production") == "android"
+    assert detect_store_submit_platform("gplay tracks-release --track production") == "android"
+    assert detect_store_submit_platform("gplay promote --from internal --to production") == "android"
+    assert detect_store_submit_platform("./gradlew :apps:android:publishReleaseBundle") == "android"
+    assert detect_store_submit_platform("./gradlew :apps:android:publishProdReleaseBundle") == "android"
+    assert detect_store_submit_platform("./gradlew publishToMavenLocal") is None
+    assert detect_store_submit_platform("fastlane release") == "both"
+    assert detect_store_submit_platform("echo ok\nfastlane deliver") == "ios"
+    assert detect_store_submit_platform("APP_STORE_GUARD_OK=1 asc builds upload --ipa x.ipa") is None
+    assert detect_store_submit_platform('APP_STORE_GUARD_OK=1 asc review submissions-submit --id "SUB" --confirm') is None
+    assert detect_store_submit_platform("xcodebuild test -scheme TraVerse") is None
+    assert detect_store_submit_platform("gradle :packages:domain-core:jvmTest") is None
+    assert detect_store_submit_platform("echo 'fastlane deliver'") is None
+    assert detect_store_submit_platform("git commit -m 'asc builds upload & fastlane deliver'") is None
+
+    # Verify inspect_store_compliance maps exit 0 -> pass, exit 2 -> deny, exit 1 -> ask
+    with tempfile.TemporaryDirectory(prefix="secret-guard-store-") as tmp:
+        mock_root = Path(tmp)
+        mock_scripts = mock_root / "scripts"
+        mock_scripts.mkdir(parents=True)
+        mock_script = mock_scripts / "check-store-compliance.sh"
+        mock_script.write_text(
+            "#!/usr/bin/env bash\n"
+            "echo \"REPORT_STDOUT mode=$MOCK_STORE_RC\"\n"
+            "echo \"minor stderr\" >&2\n"
+            "exit \"${MOCK_STORE_RC:-0}\"\n",
+            encoding="utf-8",
+        )
+        mock_script.chmod(0o755)
+        old_rc = os.environ.get("MOCK_STORE_RC")
+        try:
+            os.environ["MOCK_STORE_RC"] = "0"
+            assert inspect_store_compliance("asc builds upload --ipa x.ipa", mock_root)[0] == "pass"
+            os.environ["MOCK_STORE_RC"] = "2"
+            d2, r2 = inspect_store_compliance("asc builds upload --ipa x.ipa", mock_root)
+            assert d2 == "deny" and r2 is not None and "REPORT_STDOUT" in r2
+            d2_sub, r2_sub = inspect_store_compliance(
+                'asc review submissions-submit --id "SUBMISSION_ID" --confirm',
+                mock_root,
+            )
+            assert d2_sub == "deny" and r2_sub is not None and "REPORT_STDOUT" in r2_sub
+            os.environ["MOCK_STORE_RC"] = "1"
+            d1, r1 = inspect_store_compliance("asc builds upload --ipa x.ipa", mock_root)
+            assert d1 == "ask" and r1 is not None and "REPORT_STDOUT" in r1
+        finally:
+            if old_rc is None:
+                os.environ.pop("MOCK_STORE_RC", None)
+            else:
+                os.environ["MOCK_STORE_RC"] = old_rc
+
     print(
         f"secret-guard self-test: PASS ({len(cases)} cross-agent cases + 4 merge-gate + "
-        f"7 readme-sync + 26 pr-only-main/compound/git-config cases)"
+        f"7 readme-sync + 26 pr-only-main + 31 store-compliance cases)"
     )
     return 0
 
