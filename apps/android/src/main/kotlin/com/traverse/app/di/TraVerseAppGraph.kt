@@ -173,9 +173,9 @@ class TraVerseAppGraph private constructor(
             clock: Clock = Clock { System.currentTimeMillis() },
             dispatcher: CoroutineDispatcher = Dispatchers.Default,
             regionPackHexIndex: RegionPackHexIndexPort = RegionPackHexIndexPort { _, _ -> null },
-            // WHY: ADR-001 §5 forbids Kotlin H3 libraries; callers inject the L0-backed resolver until latLngToCell JNI binds.
+            // WHY: ADR-001 §5 forbids Kotlin H3 libraries; callers inject L0-backed resolvers until latLngToCell JNI binds.
             startCellResolver: StartCellResolverPort = StartCellResolverPort { null },
-            trackHexResolver: TrackHexResolverPort = TrackHexResolverPort { emptySet() },
+            trackHexResolver: TrackHexResolverPort = FailClosedTrackHexResolver,
             hexCenterResolver: ((HexId) -> GeoCoordinate?)? = null,
             onDiagnostic: ((String) -> Unit)? = null,
         ): TraVerseAppGraph {
@@ -261,7 +261,7 @@ class TraVerseAppGraph private constructor(
             ownsScope: Boolean = true,
             regionPackHexIndex: RegionPackHexIndexPort = RegionPackHexIndexPort { _, _ -> null },
             startCellResolver: StartCellResolverPort = StartCellResolverPort { null },
-            trackHexResolver: TrackHexResolverPort = TrackHexResolverPort { emptySet() },
+            trackHexResolver: TrackHexResolverPort = FailClosedTrackHexResolver,
             hexCenterResolver: ((HexId) -> GeoCoordinate?)? = null,
             checkpointStore: ImportCheckpointStore = FileImportCheckpointStore(storageHandle.paths.importCheckpointsFile),
             scheduleStore: MaintenanceScheduleStore = InMemoryMaintenanceScheduleStore(),
@@ -456,4 +456,13 @@ private object UnconfiguredBillingActionPort : BillingActionPort {
 
     override suspend fun restorePurchases(): BillingActionResult =
         BillingActionResult.Failure("Billing SDK not configured")
+}
+
+// INVARIANT: ADR-003 §2.4 fail-closed — never clear suspectedMotorized without restoring Hexes via L0 H3 indexing.
+private val FailClosedTrackHexResolver = TrackHexResolverPort { segments ->
+    if (segments.isEmpty()) {
+        emptySet()
+    } else {
+        throw IllegalStateException("TrackHexResolver requires L0 ride-recording-core H3 binding")
+    }
 }

@@ -26,11 +26,14 @@ import com.traverse.domain.entitlements.PersistedEntitlementState
 import com.traverse.domain.entitlements.PlanType
 import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.HexId
+import com.traverse.domain.model.IntegrityFlag
 import com.traverse.domain.model.PrivacyZoneKind
 import com.traverse.domain.model.Ride
 import com.traverse.domain.model.RideProvenance
 import com.traverse.domain.model.SourceProvider
+import com.traverse.domain.model.Track
 import com.traverse.domain.model.TrackPoint
+import com.traverse.domain.model.TrackSegment
 import com.traverse.domain.model.UuidV7
 import com.traverse.domain.model.UuidV7Generator
 import com.traverse.domain.ports.Clock
@@ -501,6 +504,105 @@ class TraVerseAppGraphTest {
             assertEquals(expectedRes8, graph.activeRideHudViewModel.uiState.value.completedRide?.startH3Res8)
             assertEquals(1, resolverCalls)
             graph.close()
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun overrideQuarantinedDescentRestoresHexesOrFailsClosedWithoutCorruptingRide() = runTest {
+        val tempRoot = Files.createTempDirectory("traverse-descent-override-test").toFile()
+        try {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val clock = Clock { 1_770_000_000_000L }
+            val idGen = UuidV7Generator(clock, Random(88))
+            val riderId = idGen.next()
+            val startRes8 = HexId(0x881f1d4881fffffL)
+            val cleanHex = HexId(0x8a1f1d488057fffL)
+            val descentHex = HexId(0x8a1f1d48805ffffL)
+            val rideId = idGen.next()
+            val quarantinedRide = Ride(
+                id = rideId,
+                riderId = riderId,
+                startedAtMs = 1_770_000_000_000L,
+                endedAtMs = 1_770_001_000_000L,
+                distanceMeters = 1_500.0,
+                startH3Res8 = startRes8,
+                unlockedHexIds = setOf(cleanHex),
+                track = Track(
+                    id = idGen.next(),
+                    rideId = rideId,
+                    segments = listOf(
+                        TrackSegment(
+                            index = 0,
+                            points = listOf(
+                                TrackPoint(52.5145, 13.3501, 1_770_000_001_000L),
+                                TrackPoint(52.5180, 13.3560, 1_770_000_040_000L),
+                            ),
+                            suspectedMotorized = true,
+                        ),
+                    ),
+                ),
+                provenance = RideProvenance(
+                    sourceProvider = SourceProvider.FILE_IMPORT_GPX,
+                    integrityFlag = IntegrityFlag.TRIMMED_MOTORIZED,
+                ),
+            )
+
+            // 1. Default fail-closed resolver must NOT clear suspectedMotorized or corrupt Ride
+            val failClosedPaths = testStoragePaths(File(tempRoot, "fail-closed"))
+            val failClosedBundle = JvmStorageFactory.create(
+                mainUrl = "jdbc:sqlite:${failClosedPaths.mainDbFile.absolutePath}",
+                hkUrl = "jdbc:sqlite:${failClosedPaths.healthKitDbFile.absolutePath}",
+                cacheUrl = "jdbc:sqlite:${failClosedPaths.cacheDbFile.absolutePath}",
+            )
+            failClosedBundle.repository.saveRide(quarantinedRide)
+            val failClosedGraph = TraVerseAppGraph.create(
+                riderId = riderId,
+                storageHandle = TraVerseStorageHandle(failClosedBundle.repository, failClosedPaths) { failClosedBundle.close() },
+                nativeBridges = TraVerseNativeBridges(InMemoryRecordingBridge(), InMemoryRoutingBridge(), InMemoryFogPrepBridge()),
+                clock = clock,
+                idGenerator = idGen,
+                parentScope = CoroutineScope(dispatcher),
+                ownsScope = false,
+            )
+            failClosedGraph.postRideSummaryViewModel.onIntent(PostRideSummaryIntent.LoadRide(rideId))
+            advanceUntilIdle()
+            failClosedGraph.postRideSummaryViewModel.onIntent(PostRideSummaryIntent.OverrideQuarantinedDescent)
+            advanceUntilIdle()
+            val unchangedRide = assertNotNull(failClosedGraph.storage.getRideById(rideId))
+            assertEquals(IntegrityFlag.TRIMMED_MOTORIZED, unchangedRide.provenance.integrityFlag)
+            assertTrue(unchangedRide.track!!.segments.single().suspectedMotorized)
+            assertNotNull(failClosedGraph.postRideSummaryViewModel.uiState.value.errorMessage)
+            failClosedGraph.close()
+
+            // 2. Configured L0-backed resolver restores quarantined Hexes into Territory
+            val wiredPaths = testStoragePaths(File(tempRoot, "wired"))
+            val wiredBundle = JvmStorageFactory.create(
+                mainUrl = "jdbc:sqlite:${wiredPaths.mainDbFile.absolutePath}",
+                hkUrl = "jdbc:sqlite:${wiredPaths.healthKitDbFile.absolutePath}",
+                cacheUrl = "jdbc:sqlite:${wiredPaths.cacheDbFile.absolutePath}",
+            )
+            wiredBundle.repository.saveRide(quarantinedRide)
+            val wiredGraph = TraVerseAppGraph.create(
+                riderId = riderId,
+                storageHandle = TraVerseStorageHandle(wiredBundle.repository, wiredPaths) { wiredBundle.close() },
+                nativeBridges = TraVerseNativeBridges(InMemoryRecordingBridge(), InMemoryRoutingBridge(), InMemoryFogPrepBridge()),
+                clock = clock,
+                idGenerator = idGen,
+                parentScope = CoroutineScope(dispatcher),
+                ownsScope = false,
+                trackHexResolver = { setOf(descentHex) },
+            )
+            wiredGraph.postRideSummaryViewModel.onIntent(PostRideSummaryIntent.LoadRide(rideId))
+            advanceUntilIdle()
+            wiredGraph.postRideSummaryViewModel.onIntent(PostRideSummaryIntent.OverrideQuarantinedDescent)
+            advanceUntilIdle()
+            val updatedRide = assertNotNull(wiredGraph.storage.getRideById(rideId))
+            assertEquals(IntegrityFlag.USER_OVERRIDDEN_DESCENT, updatedRide.provenance.integrityFlag)
+            assertFalse(updatedRide.track!!.segments.single().suspectedMotorized)
+            assertEquals(setOf(cleanHex, descentHex), wiredGraph.storage.getLiveUnlockedHexes().map { it.id }.toSet())
+            wiredGraph.close()
         } finally {
             tempRoot.deleteRecursively()
         }
