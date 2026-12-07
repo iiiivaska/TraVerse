@@ -32,7 +32,7 @@ class ObservabilityHub(
         clock = clock,
         deadlineStore = diagnosticModeDeadlineStore,
         onExpired = {
-            diagnosticStorageGuard?.pruneAllDiagnostics()
+            diagnosticStorageGuard?.pruneDiagnosticModeFiles()
             syncNativeChannelLevels()
         },
     )
@@ -46,6 +46,7 @@ class ObservabilityHub(
     private val stateLock = createPlatformLock()
     private val signalLock = createPlatformLock()
     private var drainScheduled: Boolean = false
+    private var pendingRemoteFlush: Boolean = false
     private var seqCounter: Long = 0L
     private var lastNativeDropped: Long = 0L
     private var rotatedFileIndex: Int = 0
@@ -87,15 +88,20 @@ class ObservabilityHub(
 
     fun onRideStarted() {
         telemetryBackend.setRideActive(true)
-        drainNow()
+        signalAsyncDrain()
     }
 
+    // INVARIANT: ADR-006 §4.3 — never block Ride finalization/save on network; dispatch post-ride flush onto consumer thread.
     fun onRideFinished() {
-        drainNow()
         telemetryBackend.setRideActive(false)
-        if (currentProfile.remoteSentryEnabled) {
-            telemetryBackend.flushDeferredNonFatals()
+        scheduleAsyncRemoteFlush()
+    }
+
+    fun scheduleAsyncRemoteFlush() {
+        signalLock.withLock {
+            pendingRemoteFlush = true
         }
+        signalAsyncDrain()
     }
 
     fun flushPendingRemoteEnvelopes(): Int {
@@ -162,8 +168,16 @@ class ObservabilityHub(
                 try {
                     while (true) {
                         drainNow()
+                        val shouldFlushRemote = signalLock.withLock {
+                            val pending = pendingRemoteFlush
+                            pendingRemoteFlush = false
+                            pending
+                        }
+                        if (shouldFlushRemote) {
+                            flushPendingRemoteEnvelopes()
+                        }
                         val morePending = signalLock.withLock {
-                            if (flightRecorder.currentOccupancy() > 0 || diagnosticMode.isPurgePending()) {
+                            if (flightRecorder.currentOccupancy() > 0 || diagnosticMode.isPurgePending() || pendingRemoteFlush) {
                                 true
                             } else {
                                 drainScheduled = false

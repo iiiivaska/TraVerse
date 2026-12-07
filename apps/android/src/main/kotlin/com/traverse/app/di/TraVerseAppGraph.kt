@@ -269,7 +269,7 @@ class TraVerseAppGraph private constructor(
             )
             AndroidApplicationExitInfoCollector.forAndroidContext(context, paths.walDirectory)
                 .collectAndRecord(obsHub)
-            obsHub.flushPendingRemoteEnvelopes()
+            obsHub.scheduleAsyncRemoteFlush()
 
             return create(
                 riderId = riderId ?: idGen.next(),
@@ -398,7 +398,7 @@ class TraVerseAppGraph private constructor(
                 zipCodec = JvmDiagnosticZipCodec,
                 telemetryBackend = resolvedBackend,
             )
-            resolvedObsHub.flushPendingRemoteEnvelopes()
+            resolvedObsHub.scheduleAsyncRemoteFlush()
             val uncaughtExceptionBridge = AndroidUncaughtExceptionHandlerBridge().apply {
                 install(resolvedObsHub)
             }

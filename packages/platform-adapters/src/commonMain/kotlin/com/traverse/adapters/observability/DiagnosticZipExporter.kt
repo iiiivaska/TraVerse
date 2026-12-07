@@ -134,6 +134,20 @@ class DiagnosticStorageGuard(
         return deleted
     }
 
+    // INVARIANT: ADR-006 §6.3 & §7.1 — Diagnostic Mode expiry prunes temp JSONL/ZIP/deadline, preserving remote Sentry spool.
+    fun pruneDiagnosticModeFiles(): Int {
+        val files = listDiagnosticFiles().filter { entry ->
+            entry.name.endsWith(".jsonl") ||
+                entry.name.endsWith(".zip") ||
+                entry.name == DIAGNOSTIC_DEADLINE_META_FILE
+        }
+        var deleted = 0
+        for (entry in files) {
+            if (deleteFile(entry.name)) deleted += 1
+        }
+        return deleted
+    }
+
     companion object {
         const val DIAGNOSTIC_DEADLINE_META_FILE: String = ".diagnostic-mode-deadline.txt"
         const val MAX_DIAGNOSTIC_DISK_BYTES: Long = 20L * 1024L * 1024L

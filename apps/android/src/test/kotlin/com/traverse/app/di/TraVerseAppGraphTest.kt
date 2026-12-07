@@ -699,7 +699,10 @@ class TraVerseAppGraphTest {
                 cacheUrl = "jdbc:sqlite:${paths.cacheDbFile.absolutePath}",
             )
             val storageHandle = TraVerseStorageHandle(bundle.repository, paths) { bundle.close() }
-            val postedEnvelopes = ArrayList<String>()
+            val postedEnvelopes = java.util.concurrent.CopyOnWriteArrayList<String>()
+            val postThreads = java.util.concurrent.CopyOnWriteArrayList<String>()
+            val postLatch = java.util.concurrent.CountDownLatch(1)
+            val callerThreadName = Thread.currentThread().name
             val euDsn = "https://publickey@o123456.ingest.de.sentry.io/42"
             val storageGuard = com.traverse.adapters.observability.DiagnosticStorageGuard(
                 com.traverse.adapters.observability.JvmDiagnosticFileSystem(paths.diagnosticsDirectory),
@@ -708,7 +711,9 @@ class TraVerseAppGraphTest {
                 dsn = euDsn,
                 storageGuard = storageGuard,
                 httpPoster = com.traverse.adapters.observability.SentryEuHttpPoster { _, _, _, wireBody ->
+                    postThreads.add(Thread.currentThread().name)
                     postedEnvelopes.add(wireBody)
+                    postLatch.countDown()
                     true
                 },
             )
@@ -739,11 +744,16 @@ class TraVerseAppGraphTest {
             graph.observabilityHub.drainNow()
             assertEquals(0, postedEnvelopes.size, "Non-fatal remote upload must be deferred during active Ride (ADR-006 §4.3)")
 
-            // 2. Finish Ride via public graph ActiveRideHudViewModel -> deferred non-fatal envelope flushes immediately
+            // 2. Finish Ride via public graph ActiveRideHudViewModel -> flushes asynchronously on consumer thread (never blocking Ride save)
             graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.FinishRide)
             advanceUntilIdle()
+            assertTrue(postLatch.await(5, java.util.concurrent.TimeUnit.SECONDS), "Consumer thread did not flush deferred post-ride telemetry")
             assertEquals(1, postedEnvelopes.size, "Finishing Ride must flush deferred non-fatal telemetry")
             assertTrue(postedEnvelopes.single().contains("\"event\":\"WAL_APPEND_ERR\""))
+            assertTrue(
+                postThreads.all { it != callerThreadName && it == "traverse-obs-drainer" },
+                "Post-ride network flush must run on background consumer thread, got $postThreads",
+            )
 
             // 3. Default JVM UncaughtExceptionHandler captures scrubbed fatal envelope and chains prior handler
             val installedHandler = assertNotNull(Thread.getDefaultUncaughtExceptionHandler())

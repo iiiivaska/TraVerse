@@ -236,8 +236,10 @@ class ObservabilityHubTest {
         assertEquals(1, transport.persistedFatals.size)
         assertEquals(0, transport.sentEvents.size)
 
-        // Finish Ride -> deferred non-fatals flush, strictly capped at <= 10/launch
+        // Finish Ride -> pure state flip (0 sync network), explicit consumer flush capped at <= 10/launch
         adapter.setRideActive(false)
+        assertEquals(0, transport.sentEvents.size)
+        assertEquals(10, adapter.flushDeferredNonFatals())
         assertEquals(10, transport.sentEvents.size)
 
         // Rider opt-out halts all further remote sends
@@ -803,6 +805,60 @@ class ObservabilityHubTest {
             exported.all { it.droppedCount == 2L },
             "JSONL records exported by ObservabilityHub must expose dropped_count=2 on overflow",
         )
+    }
+
+    @Test
+    fun diagnosticModeExpiryPreservesRemoteSentrySpoolEnvelopes() {
+        var nowMs = 1_770_000_000_000L
+        val fs = InMemoryDiagnosticFileSystem(
+            simulatedFreeSpaceBytes = 500L * 1024L * 1024L,
+            nowEpochMsProvider = { nowMs },
+        )
+        val guard = DiagnosticStorageGuard(fileSystem = fs)
+        val resolver = RuntimeEnvironmentResolver(isDebugBuild = false) { RuntimeEnvironment.PRODUCTION }
+
+        val hub1 = ObservabilityHub(
+            buildVersion = "0.1.0+42",
+            environmentResolver = resolver,
+            clock = Clock { nowMs },
+            monotonicClock = MonotonicClock { 1_000L },
+            uuidGenerator = UuidV7Generator(Clock { nowMs }, Random(611)),
+            diagnosticStorageGuard = guard,
+            drainDispatcher = DrainDispatcher {},
+        )
+        hub1.enableDiagnosticMode24h()
+        hub1.emit(
+            LogRecord(
+                channel = LogChannel.SDK_REC_WAL,
+                eventName = "WAL_FSYNC_SLOW",
+                level = LogLevel.WARN,
+                monoNs = 1_000L,
+                kvs = listOf(LogKv("fsync_us", KvValue.I64(19_000L))),
+            ),
+        )
+        hub1.drainNow()
+
+        // Persist independent remote Sentry fatal & offline spool envelopes in the same diagnostics directory
+        fs.writeFile("sentry-fatal-55000-1.envelope", "{}\n{\"type\":\"event\"}\n{}\n".encodeToByteArray())
+        fs.writeFile("sentry-event-56000-2.envelope", "{}\n{\"type\":\"event\"}\n{}\n".encodeToByteArray())
+        assertTrue(fs.listDiagnosticFiles().any { it.name.endsWith(".jsonl") })
+
+        // Restart past 24h TTL: temporary JSONL & deadline MUST be purged, while remote Sentry spool MUST survive
+        nowMs += DiagnosticModeController.DEFAULT_TTL_MS + 60_000L
+        val hub2 = ObservabilityHub(
+            buildVersion = "0.1.0+42",
+            environmentResolver = resolver,
+            clock = Clock { nowMs },
+            monotonicClock = MonotonicClock { 2_000L },
+            uuidGenerator = UuidV7Generator(Clock { nowMs }, Random(612)),
+            diagnosticStorageGuard = guard,
+            drainDispatcher = DrainDispatcher {},
+        )
+        assertFalse(hub2.diagnosticMode.isActive())
+        val remainingNames = fs.listDiagnosticFiles().map { it.name }.toSet()
+        assertFalse(remainingNames.any { it.endsWith(".jsonl") }, "Expired diagnostic JSONL must be purged")
+        assertTrue("sentry-fatal-55000-1.envelope" in remainingNames, "Remote fatal spool must survive Diagnostic Mode expiry")
+        assertTrue("sentry-event-56000-2.envelope" in remainingNames, "Remote event spool must survive Diagnostic Mode expiry")
     }
 }
 

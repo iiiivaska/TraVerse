@@ -152,6 +152,8 @@ class Gate9PrivacyCanaryTest {
 
         // Finish Ride -> deferred non-fatals flush
         hub.onRideFinished()
+        hub.drainNow()
+        hub.flushPendingRemoteEnvelopes()
         assertTrue(transport.sentEvents.isNotEmpty(), "Allowlisted deferred non-fatals must flush after Ride")
         assertTrue(transport.sentEvents.size <= SentryEuOptions.DEFAULT_MAX_NON_FATAL_PER_LAUNCH)
 

@@ -170,12 +170,9 @@ class SentryEuAllowlistAdapter(
 
     override fun isRiderOptedOut(): Boolean = lock.withLock { riderOptedOut }
 
+    // INVARIANT: ADR-006 §4.3 — pure state flip (0 sync network I/O on Ride lifecycle path); consumer flushes asynchronously.
     override fun setRideActive(active: Boolean) = lock.withLock {
-        val wasActive = rideActive
         rideActive = active
-        if (wasActive && !active) {
-            flushDeferredNonFatals()
-        }
     }
 
     override fun isRideActive(): Boolean = lock.withLock { rideActive }

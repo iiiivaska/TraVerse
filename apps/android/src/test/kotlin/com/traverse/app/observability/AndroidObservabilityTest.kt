@@ -195,8 +195,9 @@ class AndroidObservabilityTest {
         assertEquals(0, adapter.flushDeferredNonFatals())
         assertEquals(2, fs.listDiagnosticFiles().count { it.name.endsWith(".envelope") })
 
-        // 4. Ending the ride triggers flush of persisted fatal & offline envelopes and deletes them strictly after 2xx
+        // 4. Ending the ride is non-blocking; explicit consumer flush delivers persisted fatal & offline envelopes and deletes strictly after 2xx
         adapter.setRideActive(false)
+        assertEquals(2, adapter.flushDeferredNonFatals())
         assertEquals(0, fs.listDiagnosticFiles().count { it.name.endsWith(".envelope") })
         assertEquals(3, postedRequests.size)
         assertEquals(0, adapter.flushDeferredNonFatals())
