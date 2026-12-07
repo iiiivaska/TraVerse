@@ -696,6 +696,61 @@ def inspect_pr_readme_sync(cmd: str, base_cwd: Path) -> tuple[str, str | None]:
     )
 
 
+_STORE_VALUE_FLAGS = {
+    "--id",
+    "--output",
+    "-o",
+    "--file",
+    "-f",
+    "--ipa",
+    "--pkg",
+    "--aab",
+    "--apk",
+    "--notes",
+    "--profile",
+    "--app",
+    "--version",
+    "--version-id",
+    "--build",
+    "--track",
+    "--config",
+    "-c",
+    "--dir",
+    "--path",
+    "--env",
+    "--key",
+    "--issuer",
+    "--bundle-id",
+    "--name",
+    "--title",
+    "--body",
+    "--message",
+    "-m",
+}
+
+_ASC_SUBMIT_VERB_RE = re.compile(r"(?:^|-)(?:upload|submit|publish|release)(?:$|-)")
+_GPLAY_SUBMIT_VERB_RE = re.compile(r"(?:^|-)(?:upload|submit|publish|release|promote)(?:$|-)")
+
+
+def _extract_store_subcommands(args: list[str]) -> list[str]:
+    """Extract positional subcommand tokens, skipping flags and known option values."""
+    subcmds: list[str] = []
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if tok == "--":
+            break
+        if tok.startswith("-"):
+            if tok.lower() in _STORE_VALUE_FLAGS and i + 1 < len(args):
+                i += 2
+            else:
+                i += 1
+            continue
+        subcmds.append(tok.lower())
+        i += 1
+    return subcmds
+
+
 def detect_store_submit_platform(cmd: str) -> str | None:
     """Detect iOS/Android store submission commands across quote-aware shell segments."""
     if os.environ.get("APP_STORE_GUARD_OK") == "1":
@@ -744,7 +799,8 @@ def detect_store_submit_platform(cmd: str) -> str | None:
         lower_args = [a.lower() for a in args]
 
         if tool == "asc":
-            if any(k in lower_args for k in ("upload", "submit", "publish", "release")):
+            subcmds = _extract_store_subcommands(args)
+            if "--submit" in lower_args or any(_ASC_SUBMIT_VERB_RE.search(s) for s in subcmds):
                 platforms.add("ios")
         elif tool == "xcrun":
             if (
@@ -775,7 +831,8 @@ def detect_store_submit_platform(cmd: str) -> str | None:
                 else:
                     platforms.update(("ios", "android"))
         elif tool == "gplay":
-            if any(k in lower_args for k in ("upload", "submit", "publish", "release")):
+            subcmds = _extract_store_subcommands(args)
+            if "--submit" in lower_args or any(_GPLAY_SUBMIT_VERB_RE.search(s) for s in subcmds):
                 platforms.add("android")
         elif tool in ("gradle", "gradlew"):
             if any(
@@ -1088,7 +1145,12 @@ def run_self_test() -> int:
 
     # Verify App Store / Google Play pre-submission command detector
     assert detect_store_submit_platform("asc builds upload --ipa TraVerse.ipa") == "ios"
+    assert detect_store_submit_platform("asc --verbose builds upload --ipa TraVerse.ipa") == "ios"
     assert detect_store_submit_platform("asc builds upload --ipa TraVerse.ipa --notes -n") == "ios"
+    assert detect_store_submit_platform('asc review submissions-submit --id "SUBMISSION_ID" --confirm') == "ios"
+    assert detect_store_submit_platform("asc --profile prod review submissions-submit --id 123 --confirm") == "ios"
+    assert detect_store_submit_platform("asc review submissions-list --app 123") is None
+    assert detect_store_submit_platform("asc builds list --output release") is None
     assert detect_store_submit_platform("bundle exec fastlane ios release") == "ios"
     assert detect_store_submit_platform("fastlane run upload_to_testflight") == "ios"
     assert detect_store_submit_platform("fastlane run upload_to_play_store") == "android"
@@ -1096,12 +1158,15 @@ def run_self_test() -> int:
     assert detect_store_submit_platform("iTMSTransporter -m upload -assetFile TraVerse.ipa") == "ios"
     assert detect_store_submit_platform("xcodebuild -exportArchive -archivePath build.xcarchive") == "ios"
     assert detect_store_submit_platform("gplay release --track production") == "android"
+    assert detect_store_submit_platform("gplay tracks-release --track production") == "android"
+    assert detect_store_submit_platform("gplay promote --from internal --to production") == "android"
     assert detect_store_submit_platform("./gradlew :apps:android:publishReleaseBundle") == "android"
     assert detect_store_submit_platform("./gradlew :apps:android:publishProdReleaseBundle") == "android"
     assert detect_store_submit_platform("./gradlew publishToMavenLocal") is None
     assert detect_store_submit_platform("fastlane release") == "both"
     assert detect_store_submit_platform("echo ok\nfastlane deliver") == "ios"
     assert detect_store_submit_platform("APP_STORE_GUARD_OK=1 asc builds upload --ipa x.ipa") is None
+    assert detect_store_submit_platform('APP_STORE_GUARD_OK=1 asc review submissions-submit --id "SUB" --confirm') is None
     assert detect_store_submit_platform("xcodebuild test -scheme TraVerse") is None
     assert detect_store_submit_platform("gradle :packages:domain-core:jvmTest") is None
     assert detect_store_submit_platform("echo 'fastlane deliver'") is None
@@ -1128,6 +1193,11 @@ def run_self_test() -> int:
             os.environ["MOCK_STORE_RC"] = "2"
             d2, r2 = inspect_store_compliance("asc builds upload --ipa x.ipa", mock_root)
             assert d2 == "deny" and r2 is not None and "REPORT_STDOUT" in r2
+            d2_sub, r2_sub = inspect_store_compliance(
+                'asc review submissions-submit --id "SUBMISSION_ID" --confirm',
+                mock_root,
+            )
+            assert d2_sub == "deny" and r2_sub is not None and "REPORT_STDOUT" in r2_sub
             os.environ["MOCK_STORE_RC"] = "1"
             d1, r1 = inspect_store_compliance("asc builds upload --ipa x.ipa", mock_root)
             assert d1 == "ask" and r1 is not None and "REPORT_STDOUT" in r1
@@ -1139,7 +1209,7 @@ def run_self_test() -> int:
 
     print(
         f"secret-guard self-test: PASS ({len(cases)} cross-agent cases + 4 merge-gate + "
-        f"7 readme-sync + 26 pr-only-main + 22 store-compliance cases)"
+        f"7 readme-sync + 26 pr-only-main + 31 store-compliance cases)"
     )
     return 0
 
