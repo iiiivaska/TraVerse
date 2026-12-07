@@ -99,6 +99,27 @@ public enum AppRuntimeEnvironment: String, Equatable, Sendable {
     case debug
     case testFlightBeta
     case production
+
+    public var buildSuffix: String {
+        switch self {
+        case .debug:
+            return "debug"
+        case .testFlightBeta:
+            return "testflight"
+        case .production:
+            return "release"
+        }
+    }
+
+    // INVARIANT: ADR-006 §6.3 — remote Sentry EU is disabled in Debug/Simulator builds and enabled in TestFlight & Production.
+    public var remoteSentryEnabled: Bool {
+        switch self {
+        case .debug:
+            return false
+        case .testFlightBeta, .production:
+            return true
+        }
+    }
 }
 
 public protocol AppTransactionEnvironmentProvider: Sendable {
@@ -122,6 +143,10 @@ public struct StoreKitAppTransactionEnvironmentProvider: AppTransactionEnvironme
     ) {
         self.isDebugBuild = isDebugBuild
         self.lookup = lookup
+    }
+
+    public var initialFailSafeEnvironment: AppRuntimeEnvironment {
+        isDebugBuild ? .debug : .production
     }
 
     // INVARIANT: ADR-006 §6.3 — single-binary TestFlight vs App Store resolution fails safely to .production.
@@ -786,6 +811,7 @@ public final class ProductionMetricKitDiagnosticSink: MetricKitDiagnosticSink, @
 
 public protocol FatalEnvelopeRecording: Sendable {
     func setRiderOptOut(_ optOut: Bool)
+    func applyRuntimeEnvironment(_ environment: AppRuntimeEnvironment)
     func recordUnhandledFatal(exceptionType: String)
     func recordUnhandledFatal(_ report: ScrubbedFatalCrashReport)
     @discardableResult
@@ -794,6 +820,8 @@ public protocol FatalEnvelopeRecording: Sendable {
 }
 
 public extension FatalEnvelopeRecording {
+    func applyRuntimeEnvironment(_ environment: AppRuntimeEnvironment) {}
+
     func recordUnhandledFatal(_ report: ScrubbedFatalCrashReport) {
         recordUnhandledFatal(exceptionType: report.exceptionType)
     }
@@ -812,28 +840,40 @@ public final class ProductionFatalEnvelopeSink: FatalEnvelopeRecording, @uncheck
     private let flushLock = NSLock()
     private let flushQueue: DispatchQueue
     private let storageGuard: IosDiagnosticStorageGuard?
-    private let releaseBuild: String
-    private let environment: String
+    private let baseReleaseVersion: String
     private let sentryEuDsn: String?
     private let envelopePoster: EnvelopePoster
+    private var runtimeEnvironment: AppRuntimeEnvironment
     private var riderOptedOut = false
     private var seqCounter: UInt64 = 0
 
     public init(
         diagnosticsDirectoryURL: URL? = nil,
         storageGuard: IosDiagnosticStorageGuard? = nil,
-        releaseBuild: String = "0.1.0+1-release",
-        environment: String = "release",
+        releaseBuild: String = "0.1.0+1",
+        environment: AppRuntimeEnvironment = .production,
         sentryEuDsn: String? = nil,
         flushQueue: DispatchQueue = DispatchQueue(label: "com.traverse.observability.ios.fatal-flusher", qos: .utility),
         envelopePoster: @escaping EnvelopePoster = ProductionFatalEnvelopeSink.defaultEuEnvelopePoster
     ) {
         self.flushQueue = flushQueue
         self.storageGuard = storageGuard ?? diagnosticsDirectoryURL.map { IosDiagnosticStorageGuard(directoryURL: $0) }
-        self.releaseBuild = releaseBuild
-        self.environment = environment
+        self.baseReleaseVersion = Self.stripKnownBuildSuffix(releaseBuild)
+        self.runtimeEnvironment = environment
         self.sentryEuDsn = sentryEuDsn
         self.envelopePoster = envelopePoster
+    }
+
+    public func currentRuntimeEnvironment() -> AppRuntimeEnvironment {
+        lock.lock()
+        defer { lock.unlock() }
+        return runtimeEnvironment
+    }
+
+    public func applyRuntimeEnvironment(_ environment: AppRuntimeEnvironment) {
+        lock.lock()
+        runtimeEnvironment = environment
+        lock.unlock()
     }
 
     public func setRiderOptOut(_ optOut: Bool) {
@@ -842,7 +882,7 @@ public final class ProductionFatalEnvelopeSink: FatalEnvelopeRecording, @uncheck
         lock.unlock()
     }
 
-    // INVARIANT: ADR-006 §4.4, §6.4 & §7.1 — persist strictly structural exception type + allowlisted symbolic frames in a 3-line Sentry Envelope bounded by IosDiagnosticStorageGuard.
+    // INVARIANT: ADR-006 §4.4, §6.3, §6.4 & §7.1 — persist strictly structural exception type + allowlisted symbolic frames in a 3-line Sentry Envelope when remote Sentry is enabled for the resolved runtime profile.
     public func recordUnhandledFatal(exceptionType: String) {
         recordUnhandledFatal(ScrubbedFatalCrashReport(exceptionType: exceptionType, stackFrames: []))
     }
@@ -850,15 +890,19 @@ public final class ProductionFatalEnvelopeSink: FatalEnvelopeRecording, @uncheck
     public func recordUnhandledFatal(_ report: ScrubbedFatalCrashReport) {
         lock.lock()
         let optedOut = riderOptedOut
+        let activeEnv = runtimeEnvironment
         seqCounter += 1
         let seq = seqCounter
         lock.unlock()
-        guard !optedOut, let guardRef = storageGuard else { return }
+        guard !optedOut, activeEnv.remoteSentryEnabled, let guardRef = storageGuard else { return }
 
         let safeType = sanitizeStructuralExceptionType(report.exceptionType)
         let safeFrames = Self.sanitizeAllowlistedFrames(report.stackFrames)
+        let effectiveRelease = "\(baseReleaseVersion)-\(activeEnv.buildSuffix)"
         guard let envelopeData = encodeFatalWireEnvelope(
-            report: ScrubbedFatalCrashReport(exceptionType: safeType, stackFrames: safeFrames)
+            report: ScrubbedFatalCrashReport(exceptionType: safeType, stackFrames: safeFrames),
+            environmentName: activeEnv.buildSuffix,
+            releaseTag: effectiveRelease
         ) else { return }
         let tsMs = Int64(Date().timeIntervalSince1970 * 1000.0)
         _ = guardRef.writeSafely(filename: "sentry-fatal-\(tsMs)-\(seq).envelope", data: envelopeData)
@@ -875,8 +919,10 @@ public final class ProductionFatalEnvelopeSink: FatalEnvelopeRecording, @uncheck
         flushLock.withLock {
             lock.lock()
             let optedOut = riderOptedOut
+            let activeEnv = runtimeEnvironment
             lock.unlock()
             guard !optedOut,
+                  activeEnv.remoteSentryEnabled,
                   let dir = storageGuard?.directoryURL,
                   let dsn = sentryEuDsn,
                   let endpoint = Self.parseEuEnvelopeEndpoint(dsn) else {
@@ -895,11 +941,12 @@ public final class ProductionFatalEnvelopeSink: FatalEnvelopeRecording, @uncheck
 
             var delivered = 0
             for fileURL in pending {
-                // INVARIANT: ADR-006 §7.1 — re-check Rider opt-out before every envelope upload outside lock.
+                // INVARIANT: ADR-006 §6.3 & §7.1 — re-check Rider opt-out and runtime profile before every envelope upload outside lock.
                 lock.lock()
                 let optedOutNow = riderOptedOut
+                let enabledNow = runtimeEnvironment.remoteSentryEnabled
                 lock.unlock()
-                if optedOutNow { break }
+                if optedOutNow || !enabledNow { break }
 
                 guard let data = try? Data(contentsOf: fileURL) else { continue }
                 if envelopePoster(endpoint.url, endpoint.authHeader, "application/x-sentry-envelope", data) {
@@ -975,7 +1022,20 @@ public final class ProductionFatalEnvelopeSink: FatalEnvelopeRecording, @uncheck
         )
     }
 
-    private func encodeFatalWireEnvelope(report: ScrubbedFatalCrashReport) -> Data? {
+    private static func stripKnownBuildSuffix(_ raw: String) -> String {
+        for suffix in ["-debug", "-testflight", "-release"] {
+            if raw.hasSuffix(suffix) {
+                return String(raw.dropLast(suffix.count))
+            }
+        }
+        return raw
+    }
+
+    private func encodeFatalWireEnvelope(
+        report: ScrubbedFatalCrashReport,
+        environmentName: String,
+        releaseTag: String
+    ) -> Data? {
         let eventId = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         var exceptionEntry: [String: Any] = [
             "type": report.exceptionType,
@@ -1006,8 +1066,8 @@ public final class ProductionFatalEnvelopeSink: FatalEnvelopeRecording, @uncheck
             "event_id": eventId,
             "platform": "cocoa",
             "level": "fatal",
-            "release": releaseBuild,
-            "environment": environment,
+            "release": releaseTag,
+            "environment": environmentName,
             "message": ["formatted": "KMP_UNHANDLED_EXCEPTION"],
             "tags": ["channel": "app.ios.lifecycle", "event": "KMP_UNHANDLED_EXCEPTION"],
             "exception": [
@@ -1096,6 +1156,8 @@ public struct TraVerseObservabilityBundle: Sendable {
         redactor: RedactorPort,
         diagnosticsDirectoryURL: URL? = nil,
         sentryEuDsn: String? = nil,
+        releaseVersion: String = "0.1.0+1",
+        environmentProvider: AppTransactionEnvironmentProvider = StoreKitAppTransactionEnvironmentProvider(),
         onMetricKitSummary: @escaping @Sendable (MetricKitAllowlistedSummary) -> Void = { _ in },
         registerNativeHook: KmpUnhandledExceptionHookBridge.NativeHookRegistrar? = nil
     ) -> TraVerseObservabilityBundle {
@@ -1104,12 +1166,15 @@ public struct TraVerseObservabilityBundle: Sendable {
             storageGuard: sharedGuard,
             onAllowlistedSummary: onMetricKitSummary
         )
+        let initialEnvironment = (environmentProvider as? StoreKitAppTransactionEnvironmentProvider)?.initialFailSafeEnvironment ?? .production
         let fatalSink = ProductionFatalEnvelopeSink(
             storageGuard: sharedGuard,
+            releaseBuild: releaseVersion,
+            environment: initialEnvironment,
             sentryEuDsn: sentryEuDsn
         )
         return TraVerseObservabilityBundle(
-            environmentProvider: StoreKitAppTransactionEnvironmentProvider(),
+            environmentProvider: environmentProvider,
             metricKitSubscriber: MetricKitDiagnosticSubscriber(sink: metricKitSink),
             unhandledExceptionHook: KmpUnhandledExceptionHookBridge(
                 redactor: redactor,

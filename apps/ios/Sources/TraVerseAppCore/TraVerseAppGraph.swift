@@ -12,6 +12,7 @@ public final class TraVerseAppGraph: @unchecked Sendable {
 
     private let lock = NSLock()
     private var closed = false
+    private let runtimeEnvironmentTask: Task<AppRuntimeEnvironment, Never>
 
     public init(
         storagePaths: TraVerseStoragePaths,
@@ -22,6 +23,8 @@ public final class TraVerseAppGraph: @unchecked Sendable {
         redactor: RedactorPort,
         screens: PresentationScreenBundle,
         observability: TraVerseObservabilityBundle? = nil,
+        environmentProvider: AppTransactionEnvironmentProvider? = nil,
+        sentryEuDsn: String? = nil,
         onUnhandledKmpException: (@Sendable (String) -> Void)? = nil,
         onMetricKitSummary: @escaping @Sendable (MetricKitAllowlistedSummary) -> Void = { _ in }
     ) throws {
@@ -32,6 +35,8 @@ public final class TraVerseAppGraph: @unchecked Sendable {
         let resolvedObs = observability ?? TraVerseObservabilityBundle.defaultProduction(
             redactor: redactor,
             diagnosticsDirectoryURL: storagePaths.diagnosticsDirectoryURL,
+            sentryEuDsn: sentryEuDsn,
+            environmentProvider: environmentProvider ?? StoreKitAppTransactionEnvironmentProvider(),
             onMetricKitSummary: onMetricKitSummary
         )
         self.storagePaths = storagePaths
@@ -49,9 +54,21 @@ public final class TraVerseAppGraph: @unchecked Sendable {
             fatalSink.recordUnhandledFatal(crashReport)
             observerCallback?(crashReport.exceptionType)
         }
-        // INVARIANT: ADR-006 §4.1 & §7.1 — recover persisted crash spool on background queue so app init never blocks on network I/O.
-        fatalSink.scheduleAsyncFlushPersistedFatals()
+        // INVARIANT: ADR-006 §4.1, §6.3 & §7.1 — resolve Debug/TestFlight/Production off the main thread BEFORE applying sink profile and flushing fatal spool.
+        let envProvider = resolvedObs.environmentProvider
+        self.runtimeEnvironmentTask = Task.detached(priority: .utility) {
+            let resolvedEnv = await envProvider.resolveEnvironment()
+            fatalSink.applyRuntimeEnvironment(resolvedEnv)
+            if resolvedEnv.remoteSentryEnabled {
+                fatalSink.scheduleAsyncFlushPersistedFatals()
+            }
+            return resolvedEnv
+        }
         resolvedObs.metricKitSubscriber.startObserving()
+    }
+
+    public func awaitRuntimeEnvironmentResolution() async -> AppRuntimeEnvironment {
+        await runtimeEnvironmentTask.value
     }
 
     public var atlasMap: AtlasMapScreenPort { screens.atlasMap }
@@ -81,6 +98,7 @@ public final class TraVerseAppGraph: @unchecked Sendable {
         closed = true
         lock.unlock()
 
+        runtimeEnvironmentTask.cancel()
         for port in allScreenPorts {
             port.clear()
         }
