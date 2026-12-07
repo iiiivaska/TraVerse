@@ -240,17 +240,25 @@ function ways_proc(kv, nokeys)
   local bike_forward = "true"
   local bike_backward = "true"
   local bike_contraflow = (
-    oneway_bike == "no"
-    or kv["cycleway"] == "opposite_lane"
+    kv["cycleway"] == "opposite_lane"
     or kv["cycleway"] == "opposite_track"
   )
 
-  -- INVARIANT (Valhalla 3.9.3 graph.lua): roundabout/circular junctions are implicitly oneway unless oneway=no
+  -- INVARIANT (Valhalla 3.9.3 graph.lua): oneway:bicycle takes precedence; roundabout/circular implies oneway
   local implicit_oneway = is_roundabout and oneway ~= "no" and oneway ~= "0" and oneway ~= "false"
-  if oneway == "yes" or oneway == "1" or oneway == "true" or implicit_oneway then
+  if oneway_bike == "yes" or oneway_bike == "1" or oneway_bike == "true" then
+    bike_forward = "true"
+    bike_backward = "false"
+  elseif oneway_bike == "-1" then
+    bike_forward = "false"
+    bike_backward = "true"
+  elseif oneway_bike == "no" or oneway_bike == "0" or oneway_bike == "false" then
+    bike_forward = "true"
+    bike_backward = "true"
+  elseif oneway == "yes" or oneway == "1" or oneway == "true" or implicit_oneway then
     bike_backward = bike_contraflow and "true" or "false"
   elseif oneway == "-1" then
-    bike_forward = (oneway_bike == "no") and "true" or "false"
+    bike_forward = "false"
   end
 
   zero_non_bike_access(kv)
@@ -366,10 +374,27 @@ function rels_proc(kv, nokeys)
 
   if kv["type"] == "restriction" then
     local r = RESTRICTION_ENUM[kv["restriction:bicycle"]] or RESTRICTION_ENUM[kv["restriction"]]
+    -- INVARIANT (Valhalla pbfgraphparser.cc): clear raw string restriction tags before returning numeric restriction:bicycle
+    for _, key in ipairs({
+      "restriction",
+      "restriction:conditional",
+      "restriction:probable",
+      "restriction:hgv",
+      "restriction:emergency",
+      "restriction:taxi",
+      "restriction:motorcar",
+      "restriction:motorcycle",
+      "restriction:bus",
+      "restriction:hazmat",
+      "restriction:foot",
+    }) do
+      kv[key] = nil
+    end
     if r ~= nil then
       kv["restriction:bicycle"] = r
       return 0, kv
     end
+    kv["restriction:bicycle"] = nil
     return 1, kv
   end
 
