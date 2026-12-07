@@ -714,6 +714,72 @@ class JvmObservabilityZipTest {
         assertFalse(eventJson.contains("/Users/demo"), eventJson)
     }
 
+    @Test
+    fun reEnablingDiagnosticModeDuringBackgroundExpirationCleanupPreservesNewDeadlineAndFiles() {
+        var nowMs = 1_770_000_000_000L
+        val clock = Clock { nowMs }
+        val fs = com.traverse.adapters.observability.InMemoryDiagnosticFileSystem()
+        val guard = DiagnosticStorageGuard(fs)
+        val baseStore = com.traverse.adapters.observability.StorageBackedDiagnosticModeDeadlineStore(guard)
+
+        val cleanupEnteredLatch = java.util.concurrent.CountDownLatch(1)
+        val allowCleanupFinishLatch = java.util.concurrent.CountDownLatch(1)
+        val enableStartedLatch = java.util.concurrent.CountDownLatch(1)
+
+        val synchronizingStore = object : com.traverse.adapters.observability.DiagnosticModeDeadlineStore {
+            override fun readDeadlineEpochMs(): Long? = baseStore.readDeadlineEpochMs()
+            override fun writeDeadlineEpochMs(deadlineEpochMs: Long) = baseStore.writeDeadlineEpochMs(deadlineEpochMs)
+            override fun clearDeadline() {
+                cleanupEnteredLatch.countDown()
+                allowCleanupFinishLatch.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                baseStore.clearDeadline()
+            }
+        }
+
+        val controller = com.traverse.adapters.observability.DiagnosticModeController(
+            clock = clock,
+            ttlMs = com.traverse.adapters.observability.DiagnosticModeController.DEFAULT_TTL_MS,
+            deadlineStore = synchronizingStore,
+            onExpired = { guard.pruneDiagnosticModeFiles() },
+        )
+
+        controller.enable()
+        // Advance past 24h so mode expires and marks purgePending
+        nowMs += com.traverse.adapters.observability.DiagnosticModeController.DEFAULT_TTL_MS + 1_000L
+        assertFalse(controller.checkActiveStateOnly())
+        assertTrue(controller.isPurgePending())
+
+        val cleanupThread = Thread {
+            assertTrue(controller.flushPendingExpirationCleanup())
+        }
+        val reEnableThread = Thread {
+            assertTrue(cleanupEnteredLatch.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            enableStartedLatch.countDown()
+            controller.enable()
+        }
+
+        cleanupThread.start()
+        reEnableThread.start()
+        assertTrue(enableStartedLatch.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        Thread.sleep(30L)
+        allowCleanupFinishLatch.countDown()
+
+        cleanupThread.join(5_000L)
+        reEnableThread.join(5_000L)
+
+        val expectedNewDeadline = nowMs + com.traverse.adapters.observability.DiagnosticModeController.DEFAULT_TTL_MS
+        assertTrue(controller.isActive(), "Re-enabled Diagnostic Mode must remain active after serialized expiration cleanup")
+        assertEquals(expectedNewDeadline, baseStore.readDeadlineEpochMs(), "Persisted deadline must reflect the re-enabled 24h window")
+
+        // Simulate app restart against the same persisted deadline store
+        val restarted = com.traverse.adapters.observability.DiagnosticModeController(
+            clock = clock,
+            ttlMs = com.traverse.adapters.observability.DiagnosticModeController.DEFAULT_TTL_MS,
+            deadlineStore = baseStore,
+        )
+        assertTrue(restarted.isActive(), "Restarted DiagnosticModeController must restore re-enabled 24h mode")
+    }
+
     private fun readZipEntries(zipBytes: ByteArray): Map<String, ByteArray> {
         val out = LinkedHashMap<String, ByteArray>()
         ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->

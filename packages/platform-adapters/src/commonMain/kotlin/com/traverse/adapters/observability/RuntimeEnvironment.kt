@@ -135,7 +135,8 @@ class DiagnosticModeController(
     private var expiresAtEpochMs: Long? = deadlineStore?.readDeadlineEpochMs()
     private var purgePending: Boolean = false
 
-    fun enable() {
+    // INVARIANT: ADR-006 §6.3 — serialize enable/disable/cleanup on cleanupLock (lock order: cleanupLock -> lock) so background expiration purge can never erase a concurrent re-enable.
+    fun enable() = cleanupLock.withLock {
         val deadline = clock.nowEpochMs() + ttlMs
         lock.withLock {
             expiresAtEpochMs = deadline
@@ -144,7 +145,7 @@ class DiagnosticModeController(
         deadlineStore?.writeDeadlineEpochMs(deadline)
     }
 
-    fun disable() {
+    fun disable() = cleanupLock.withLock {
         val hadActive = lock.withLock {
             val active = expiresAtEpochMs != null
             expiresAtEpochMs = null
