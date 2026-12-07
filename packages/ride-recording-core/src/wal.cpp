@@ -7,6 +7,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <new>
+#include <string>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
@@ -142,6 +143,37 @@ bool fsync_retry(int fd) noexcept {
     }
 }
 
+bool fsync_parent_dir(const char* file_path) noexcept {
+    const char* slash = std::strrchr(file_path, '/');
+    std::string dir_path;
+    try {
+        if (slash == nullptr) {
+            dir_path = ".";
+        } else if (slash == file_path) {
+            dir_path = "/";
+        } else {
+            dir_path.assign(file_path, static_cast<size_t>(slash - file_path));
+        }
+    } catch (...) {
+        return false;
+    }
+
+    int flags = O_RDONLY;
+#ifdef O_DIRECTORY
+    flags |= O_DIRECTORY;
+#endif
+#ifdef O_CLOEXEC
+    flags |= O_CLOEXEC;
+#endif
+    const int dir_fd = ::open(dir_path.c_str(), flags);
+    if (dir_fd < 0) {
+        return false;
+    }
+    const bool ok = fsync_retry(dir_fd);
+    const int close_rc = ::close(dir_fd);
+    return ok && (close_rc == 0);
+}
+
 tv_rec_status_t decode_wal_v1_stream(
     const std::vector<uint8_t>& raw,
     uint64_t gap_break_ms,
@@ -253,8 +285,10 @@ TV_REC_API tv_rec_status_t tv_rec_wal_open(const char* path, tv_rec_wal_t** out_
     if (st.st_size == 0) {
         uint8_t hdr[traverse::rec::detail::kWalHeaderBytes];
         traverse::rec::detail::encode_wal_v1_header(hdr);
+        // INVARIANT (ADR-003 §2.3): fsync parent directory so newly created WAL dirent survives power loss on Linux/Android.
         if (!traverse::rec::detail::pwrite_all(fd, hdr, sizeof(hdr), 0) ||
-            !traverse::rec::detail::fsync_retry(fd)) {
+            !traverse::rec::detail::fsync_retry(fd) ||
+            !traverse::rec::detail::fsync_parent_dir(path)) {
             ::close(fd);
             return TV_REC_ERR_IO;
         }

@@ -297,6 +297,20 @@ void test_timeless_track_preserves_distance_and_marks_unverified() {
     tv_rec_anticheat_result_free(&res);
 }
 
+void test_long_motorized_track_linear_complexity() {
+    auto pts = build_track(0.0, 0.0, 55.0, 20000);
+    tv_rec_anticheat_result_t res{};
+    EXPECT_EQ(tv_rec_classify_segments(pts.data(), pts.size(), nullptr, nullptr, &res), TV_REC_OK);
+    EXPECT_EQ(res.segment_count, 1u);
+    EXPECT_EQ(res.suspected_motorized_count, 1u);
+    if (res.segment_count == 1u) {
+        EXPECT_EQ(res.segments[0].classification, TV_REC_SEG_SUSPECTED_MOTORIZED);
+        EXPECT_EQ(res.segments[0].start_index, 0u);
+        EXPECT_EQ(res.segments[0].end_index, pts.size());
+    }
+    tv_rec_anticheat_result_free(&res);
+}
+
 } // namespace
 
 int main() {
@@ -308,6 +322,7 @@ int main() {
     test_descent_followed_by_car_tail_splits_cleanly();
     test_single_point_segments_preserve_breaks();
     test_timeless_track_preserves_distance_and_marks_unverified();
+    test_long_motorized_track_linear_complexity();
 
     if (g_failures != 0) {
         std::fprintf(stderr, "test_anticheat: %d failure(s)\n", g_failures);

@@ -160,11 +160,13 @@ TV_REC_API tv_rec_status_t tv_rec_classify_segments(
             edges.reserve(run_end - run_start);
 
             bool in_suspect_run = false;
+            bool suspect_promoted = false;
             size_t suspect_start_edge = 0u;
             int64_t suspect_accum_ms = 0;
 
             auto reset_suspect = [&]() {
                 in_suspect_run = false;
+                suspect_promoted = false;
                 suspect_start_edge = 0u;
                 suspect_accum_ms = 0;
             };
@@ -300,8 +302,11 @@ TV_REC_API tv_rec_status_t tv_rec_classify_segments(
                     suspect_accum_ms += dt_ms;
                     if (suspect_accum_ms > traverse::rec::detail::kSustainedMotorizedMs) {
                         edge_cls = TV_REC_SEG_SUSPECTED_MOTORIZED;
-                        for (size_t e = suspect_start_edge; e < edges.size(); ++e) {
-                            edges[e].classification = TV_REC_SEG_SUSPECTED_MOTORIZED;
+                        if (!suspect_promoted) {
+                            for (size_t e = suspect_start_edge; e < edges.size(); ++e) {
+                                edges[e].classification = TV_REC_SEG_SUSPECTED_MOTORIZED;
+                            }
+                            suspect_promoted = true;
                         }
                     }
                 } else {
