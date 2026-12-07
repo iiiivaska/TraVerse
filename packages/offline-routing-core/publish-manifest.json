@@ -17,6 +17,7 @@
     "build.gradle.kts",
     "include/",
     "src/",
+    "tests/",
     "exports/",
     "ios/",
     "android/",
@@ -34,7 +35,15 @@
     "CMakeLists.txt",
     "Package.swift",
     "settings.gradle.kts",
-    "include/tv_route_core.h"
+    "include/tv_route_core.h",
+    "src/route_internal.hpp",
+    "src/route_core.cpp",
+    "src/multipack_assembler.cpp",
+    "src/router_actor.cpp",
+    "tests/CMakeLists.txt",
+    "tests/offline_routing_core_tests.cpp",
+    "ios/Sources/OfflineRoutingCore/OfflineRoutingCore.swift",
+    "ios/Tests/OfflineRoutingCoreTests/OfflineRoutingCoreTests.swift"
   ],
   "synthetic_bboxes": [
     {

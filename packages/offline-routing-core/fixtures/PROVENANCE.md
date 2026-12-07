@@ -1,7 +1,9 @@
 # Fixture Provenance Registry (`offline-routing-core`)
 
 Every coordinate-bearing fixture published in this SDK MUST be synthetically
-generated inside an allowlisted test bounding box.
+generated inside an allowlisted test bounding box. All `.tar` tile pack archives
+used by tests and `examples/demo-app/` are synthesized deterministically at runtime
+in temporary directories (zero `.tar`/`.gz` binaries committed in Git).
 
 | File | Origin | Synthetic Bounding Box | Personal Data |
 | --- | --- | --- | --- |
