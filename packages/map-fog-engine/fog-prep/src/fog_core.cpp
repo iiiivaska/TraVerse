@@ -326,26 +326,46 @@ std::shared_ptr<const CorridorIndex> build_corridor_index(
             continue;
         }
 
-        const double dx = mx - anchor_mx;
+        double dx = mx - anchor_mx;
         const double dy = my - anchor_my;
-        const double dist_sq = dx * dx + dy * dy;
+        const bool crosses_antimeridian = std::abs(dx) > 0.5;
+        const double wrapped_dx = crosses_antimeridian ? (dx > 0.5 ? dx - 1.0 : dx + 1.0) : dx;
+        const double dist_sq = wrapped_dx * wrapped_dx + dy * dy;
         const float cap_r = 0.5f * (anchor_r_merc + r_merc);
         // Merge micro-steps (< 0.28 * corridor_radius, i.e. ~14 m for 50 m corridor)
-        // unless this is the end of the strip (next point breaks or ends).
+        // unless this is the end of the strip (next point breaks or ends) or crosses antimeridian.
         const bool is_strip_end = (i + 1u == count) || (points[i + 1u].segment_break != 0u);
         const double min_step = static_cast<double>(cap_r) * 0.28;
 
-        if (!is_strip_end && dist_sq < (min_step * min_step)) {
+        if (!crosses_antimeridian && !is_strip_end && dist_sq < (min_step * min_step)) {
             continue;
         }
 
-        const double mid_x = 0.5 * (anchor_mx + mx);
-        const double mid_y = 0.5 * (anchor_my + my);
-        const uint64_t bkey = spatial_grid_key(mid_x, mid_y);
+        auto emit_capsule = [&](double ax, double ay, double bx, double by) {
+            const double mid_x = 0.5 * (ax + bx);
+            const double mid_y = 0.5 * (ay + by);
+            const uint64_t bkey = spatial_grid_key(mid_x, mid_y);
+            raw_capsules.push_back(RawCapsule{bkey, ax, ay, bx, by, cap_r});
+        };
 
-        raw_capsules.push_back(RawCapsule{
-            bkey, anchor_mx, anchor_my, mx, my, cap_r
-        });
+        if (crosses_antimeridian && std::abs(wrapped_dx) > 1e-12) {
+            // Split segment cleanly at +/-180 deg world boundary so capsules never span the globe.
+            if (dx < -0.5) {
+                // Moving eastward: +180 (x=1.0) -> -180 (x=0.0).
+                const double t = std::clamp((1.0 - anchor_mx) / wrapped_dx, 0.0, 1.0);
+                const double y_cross = anchor_my + t * dy;
+                emit_capsule(anchor_mx, anchor_my, 1.0, y_cross);
+                emit_capsule(0.0, y_cross, mx, my);
+            } else {
+                // Moving westward: -180 (x=0.0) -> +180 (x=1.0).
+                const double t = std::clamp((0.0 - anchor_mx) / wrapped_dx, 0.0, 1.0);
+                const double y_cross = anchor_my + t * dy;
+                emit_capsule(anchor_mx, anchor_my, 0.0, y_cross);
+                emit_capsule(1.0, y_cross, mx, my);
+            }
+        } else {
+            emit_capsule(anchor_mx, anchor_my, mx, my);
+        }
 
         anchor_mx = mx;
         anchor_my = my;

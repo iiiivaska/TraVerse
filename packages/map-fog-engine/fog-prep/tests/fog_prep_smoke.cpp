@@ -94,6 +94,36 @@ int main() {
     REQUIRE(tv_fog_prep_submit_viewport(prep, &vp_stale) == TV_FOG_ERR_STALE_GENERATION,
             "Expected TV_FOG_ERR_STALE_GENERATION for out-of-order viewport");
 
+    // 6. Antimeridian regression test: corridor crossing +/-180 deg splits at world boundary
+    //    and MUST NOT emit a globe-spanning capsule visible at Greenwich (lon ~ 0).
+    std::vector<tv_fog_corridor_point_t> antimeridian_corridor = {
+        {0.0, 179.999, 50.0f, 1u},
+        {0.0, -179.999, 50.0f, 0u},
+    };
+    REQUIRE(tv_fog_prep_set_corridors(prep, antimeridian_corridor.data(), antimeridian_corridor.size()) == TV_FOG_OK,
+            "set_corridors antimeridian failed");
+
+    tv_fog_viewport_t vp_greenwich{-1.0, 1.0, -1.0, 1.0, 12.0, 0.0f, 0.10f, 20u};
+    REQUIRE(tv_fog_prep_prepare_sync(prep, &vp_greenwich, &geom) == TV_FOG_OK,
+            "prepare_sync Greenwich failed");
+    REQUIRE(geom.culled_capsule_count == 0u,
+            "Antimeridian corridor must NOT leak a globe-spanning capsule into Greenwich viewport");
+    tv_fog_prep_release_buffer(prep, &geom);
+
+    tv_fog_viewport_t vp_east_edge{-0.05, 0.05, 179.95, 180.0, 12.0, 0.0f, 0.05f, 21u};
+    REQUIRE(tv_fog_prep_prepare_sync(prep, &vp_east_edge, &geom) == TV_FOG_OK,
+            "prepare_sync east antimeridian failed");
+    REQUIRE(geom.culled_capsule_count == 1u,
+            "Expected 1 split capsule on east side of antimeridian");
+    tv_fog_prep_release_buffer(prep, &geom);
+
+    tv_fog_viewport_t vp_west_edge{-0.05, 0.05, -180.0, -179.95, 12.0, 0.0f, 0.05f, 22u};
+    REQUIRE(tv_fog_prep_prepare_sync(prep, &vp_west_edge, &geom) == TV_FOG_OK,
+            "prepare_sync west antimeridian failed");
+    REQUIRE(geom.culled_capsule_count == 1u,
+            "Expected 1 split capsule on west side of antimeridian");
+    tv_fog_prep_release_buffer(prep, &geom);
+
     tv_fog_prep_destroy(prep);
 
     std::printf("fog-prep standalone smoke: PASS (ABI=%u, H3=%u)\n",
