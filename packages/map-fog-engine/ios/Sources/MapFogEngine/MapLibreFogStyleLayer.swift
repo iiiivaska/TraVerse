@@ -41,7 +41,8 @@ public final class FogOfWarStyleLayer: MLNCustomStyleLayer {
             _ = controller.updateFogGeometry(
                 buffer: latest,
                 viewportPixels: (vpWidth, vpHeight),
-                projectionMatrix: proj
+                projectionMatrix: proj,
+                projectionZoom: context.zoomLevel
             )
         }
 

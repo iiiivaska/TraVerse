@@ -86,6 +86,7 @@ constexpr uint32_t kCapsuleFloatStride = 5u;
 
 struct GeometrySnapshot {
     uint64_t generation_id{0u};
+    uint64_t data_version{0u};
     double anchor_mercator_x{0.0};
     double anchor_mercator_y{0.0};
     double zoom{0.0};
@@ -96,6 +97,49 @@ struct GeometrySnapshot {
     std::vector<float> cells_xyr;
     std::vector<float> capsules;
 };
+
+inline bool mvp_matrices_differ(
+    const std::array<float, 16>& a,
+    const std::array<float, 16>& b
+) noexcept {
+    for (size_t i = 0; i < 16u; ++i) {
+        if (std::abs(a[i] - b[i]) > 1e-6f) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Computes projectionMatrix * Translate(worldScale * anchorX, worldScale * anchorY, 0)
+// * Scale(worldScale, worldScale, 1) in double precision before narrowing to float[16].
+// Converts fog-prep's normalized Mercator [0, 1] coordinates and radii into MapLibre Native's
+// Mercator world units [0, 512 * 2^zoom] while eliminating z14-z18 float32 jitter (#34 §3.3).
+inline std::array<float, 16> make_anchored_mvp_f32(
+    const std::array<double, 16>& proj,
+    double anchor_x,
+    double anchor_y,
+    double zoom
+) noexcept {
+    const double world_scale = 512.0 * std::pow(2.0, zoom);
+    const double world_anchor_x = world_scale * anchor_x;
+    const double world_anchor_y = world_scale * anchor_y;
+
+    std::array<double, 16> anchored{};
+    for (int row = 0; row < 4; ++row) {
+        anchored[0 + row] = proj[0 + row] * world_scale;
+        anchored[4 + row] = proj[4 + row] * world_scale;
+        anchored[8 + row] = proj[8 + row];
+        anchored[12 + row] =
+            proj[0 + row] * world_anchor_x +
+            proj[4 + row] * world_anchor_y +
+            proj[12 + row];
+    }
+    std::array<float, 16> out{};
+    for (size_t i = 0; i < 16u; ++i) {
+        out[i] = static_cast<float>(anchored[i]);
+    }
+    return out;
+}
 
 // UAF-safe ref-counted state shared between Kotlin controller (via JNI handle)
 // and MapLibre's render-thread CustomLayerHost (std::shared_ptr).
@@ -113,7 +157,11 @@ struct FogSharedState {
     // Lifecycle & Pass 1 dirty invalidation counters (Gate 8 verification).
     bool force_pass1_redraw{true};
     bool resources_initialized{false};
+    bool has_rendered_once{false};
+    bool has_rendered_mvp{false};
     uint64_t last_rendered_generation{0u};
+    uint64_t last_rendered_data_version{0u};
+    std::array<float, 16> last_rendered_mvp{};
     uint32_t mask_width{0u};
     uint32_t mask_height{0u};
     uint64_t pass1_render_count{0u};
@@ -155,6 +203,7 @@ struct FogSharedState {
             }
 
             dst.generation_id = view.generation_id;
+            dst.data_version = view.data_version;
             dst.anchor_mercator_x = view.anchor_mercator_x;
             dst.anchor_mercator_y = view.anchor_mercator_y;
             dst.zoom = view.zoom;
@@ -188,6 +237,7 @@ struct FogSharedState {
         std::lock_guard<std::mutex> lock(mutex);
         ++style_reload_count;
         force_pass1_redraw = true;
+        has_rendered_mvp = false;
     }
 
     void notify_surface_recreate() noexcept {
@@ -195,21 +245,35 @@ struct FogSharedState {
         ++context_lost_count;
         resources_initialized = false;
         force_pass1_redraw = true;
+        has_rendered_mvp = false;
         mask_width = 0u;
         mask_height = 0u;
     }
 
-    // Evaluates whether Pass 1 needs to re-render half-res GL_R8 FBO.
-    bool evaluate_pass1_step(uint32_t viewport_w, uint32_t viewport_h) noexcept {
+    // Evaluates whether Pass 1 needs to re-render half-res GL_R8 FBO, accounting for
+    // viewport resize, data_version progression across skipped dirty frames, and camera MVP changes.
+    bool evaluate_pass1_step(
+        uint32_t viewport_w,
+        uint32_t viewport_h,
+        const std::array<float, 16>* anchored_mvp = nullptr
+    ) noexcept {
         std::lock_guard<std::mutex> lock(mutex);
         const uint32_t half_w = std::max(1u, viewport_w / 2u);
         const uint32_t half_h = std::max(1u, viewport_h / 2u);
         const bool resized = (half_w != mask_width || half_h != mask_height);
 
         const auto& snap = double_buffer[active_read_index];
+        const bool data_version_changed =
+            has_geometry && (!has_rendered_once || snap.data_version != last_rendered_data_version);
         const bool new_dirty_geom =
-            has_geometry && snap.dirty && (snap.generation_id != last_rendered_generation);
-        const bool needs_pass1 = force_pass1_redraw || resized || new_dirty_geom;
+            has_geometry && snap.dirty &&
+            (!has_rendered_once || snap.generation_id != last_rendered_generation);
+        const bool mvp_changed =
+            (anchored_mvp != nullptr) &&
+            (!has_rendered_mvp || mvp_matrices_differ(last_rendered_mvp, *anchored_mvp));
+
+        const bool needs_pass1 = !has_rendered_once || force_pass1_redraw || resized ||
+                                 mvp_changed || data_version_changed || new_dirty_geom;
 
         if (!needs_pass1) {
             ++pass1_skip_count;
@@ -219,8 +283,14 @@ struct FogSharedState {
         mask_width = half_w;
         mask_height = half_h;
         force_pass1_redraw = false;
+        has_rendered_once = true;
         if (has_geometry) {
             last_rendered_generation = snap.generation_id;
+            last_rendered_data_version = snap.data_version;
+        }
+        if (anchored_mvp != nullptr) {
+            last_rendered_mvp = *anchored_mvp;
+            has_rendered_mvp = true;
         }
         ++pass1_render_count;
         return true;
@@ -240,28 +310,6 @@ struct FogSharedState {
         };
     }
 };
-
-// Computes projectionMatrix * Translate(anchorX, anchorY, 0) in double precision before
-// narrowing to column-major float[16] to prevent z14-z18 vertex swimming (#34 §3.3).
-inline std::array<float, 16> make_anchored_mvp_f32(
-    const std::array<double, 16>& proj,
-    double anchor_x,
-    double anchor_y
-) noexcept {
-    std::array<double, 16> anchored = proj;
-    // Column 3 = proj * (anchor_x, anchor_y, 0, 1)
-    for (int row = 0; row < 4; ++row) {
-        anchored[12 + row] =
-            proj[0 + row] * anchor_x +
-            proj[4 + row] * anchor_y +
-            proj[12 + row];
-    }
-    std::array<float, 16> out{};
-    for (size_t i = 0; i < 16u; ++i) {
-        out[i] = static_cast<float>(anchored[i]);
-    }
-    return out;
-}
 
 #if defined(__ANDROID__)
 class GlFogRenderer {
@@ -355,6 +403,7 @@ public:
             std::lock_guard<std::mutex> lock(state_->mutex);
             state_->resources_initialized = false;
             state_->force_pass1_redraw = true;
+            state_->has_rendered_mvp = false;
             ++state_->deinitialize_count;
         }
     }
@@ -362,6 +411,7 @@ public:
     void render_passes(
         uint32_t viewport_w,
         uint32_t viewport_h,
+        double zoom,
         const std::array<double, 16>& projection_matrix
     ) noexcept {
         if (!state_ || pass2_program_ == 0 || cell_program_ == 0 || capsule_program_ == 0) {
@@ -370,6 +420,7 @@ public:
 
         tv_fog_gl_style_t style_copy{};
         GeometrySnapshot geom_copy{};
+        std::array<float, 16> anchored_mvp{};
         bool run_pass1 = false;
         {
             std::lock_guard<std::mutex> lock(state_->mutex);
@@ -381,17 +432,35 @@ public:
             const uint32_t half_h = std::max(1u, viewport_h / 2u);
             const bool resized = (half_w != fbo_w_ || half_h != fbo_h_ || r8_tex_ == 0);
             const auto& active = state_->double_buffer[state_->active_read_index];
+            const double effective_zoom = std::isfinite(zoom) ? zoom : active.zoom;
+            anchored_mvp = make_anchored_mvp_f32(
+                projection_matrix, active.anchor_mercator_x, active.anchor_mercator_y, effective_zoom
+            );
+
+            const bool mvp_changed =
+                !state_->has_rendered_mvp ||
+                mvp_matrices_differ(state_->last_rendered_mvp, anchored_mvp);
+            const bool data_version_changed =
+                state_->has_geometry &&
+                (!state_->has_rendered_once || active.data_version != state_->last_rendered_data_version);
             const bool new_dirty_geom =
                 state_->has_geometry && active.dirty &&
-                (active.generation_id != state_->last_rendered_generation);
-            run_pass1 = state_->force_pass1_redraw || resized || new_dirty_geom;
+                (!state_->has_rendered_once || active.generation_id != state_->last_rendered_generation);
+            run_pass1 = !state_->has_rendered_once || state_->force_pass1_redraw || resized ||
+                        mvp_changed || data_version_changed || new_dirty_geom;
 
             if (run_pass1) {
                 geom_copy = active;
                 state_->force_pass1_redraw = false;
+                state_->has_rendered_once = true;
+                state_->has_rendered_mvp = true;
+                state_->last_rendered_mvp = anchored_mvp;
                 state_->mask_width = half_w;
                 state_->mask_height = half_h;
-                state_->last_rendered_generation = active.generation_id;
+                if (state_->has_geometry) {
+                    state_->last_rendered_generation = active.generation_id;
+                    state_->last_rendered_data_version = active.data_version;
+                }
                 ++state_->pass1_render_count;
             } else {
                 ++state_->pass1_skip_count;
@@ -424,10 +493,6 @@ public:
                 glEnable(GL_BLEND);
                 glBlendEquation(GL_MIN);
                 glBlendFunc(GL_ONE, GL_ONE);
-
-                const auto anchored_mvp = make_anchored_mvp_f32(
-                    projection_matrix, geom_copy.anchor_mercator_x, geom_copy.anchor_mercator_y
-                );
 
                 if (geom_copy.culled_cell_count > 0u && !geom_copy.cells_xyr.empty()) {
                     glUseProgram(cell_program_);
@@ -645,6 +710,7 @@ public:
         renderer_.render_passes(
             static_cast<uint32_t>(std::max(1.0, params.width)),
             static_cast<uint32_t>(std::max(1.0, params.height)),
+            params.zoom,
             params.projectionMatrix
         );
     }
@@ -742,7 +808,48 @@ uint32_t tv_fog_gl_evaluate_pass1(void* state_handle, uint32_t viewport_w, uint3
         return 0u;
     }
     auto* ptr = static_cast<std::shared_ptr<traverse::fog::gl::FogSharedState>*>(state_handle);
-    return (*ptr && (*ptr)->evaluate_pass1_step(viewport_w, viewport_h)) ? 1u : 0u;
+    return (*ptr && (*ptr)->evaluate_pass1_step(viewport_w, viewport_h, nullptr)) ? 1u : 0u;
+}
+
+__attribute__((visibility("default")))
+uint32_t tv_fog_gl_evaluate_pass1_mvp(
+    void* state_handle,
+    uint32_t viewport_w,
+    uint32_t viewport_h,
+    const float* anchored_mvp16
+) {
+    if (state_handle == nullptr) {
+        return 0u;
+    }
+    auto* ptr = static_cast<std::shared_ptr<traverse::fog::gl::FogSharedState>*>(state_handle);
+    if (!(*ptr)) {
+        return 0u;
+    }
+    if (anchored_mvp16 != nullptr) {
+        std::array<float, 16> mvp{};
+        std::memcpy(mvp.data(), anchored_mvp16, sizeof(mvp));
+        return (*ptr)->evaluate_pass1_step(viewport_w, viewport_h, &mvp) ? 1u : 0u;
+    }
+    return (*ptr)->evaluate_pass1_step(viewport_w, viewport_h, nullptr) ? 1u : 0u;
+}
+
+__attribute__((visibility("default")))
+uint32_t tv_fog_gl_make_anchored_mvp(
+    const double* proj16,
+    double anchor_x,
+    double anchor_y,
+    double zoom,
+    float* out_mvp16
+) {
+    if (proj16 == nullptr || out_mvp16 == nullptr ||
+        !std::isfinite(anchor_x) || !std::isfinite(anchor_y) || !std::isfinite(zoom)) {
+        return 0u;
+    }
+    std::array<double, 16> proj{};
+    std::memcpy(proj.data(), proj16, sizeof(proj));
+    const auto mvp = traverse::fog::gl::make_anchored_mvp_f32(proj, anchor_x, anchor_y, zoom);
+    std::memcpy(out_mvp16, mvp.data(), sizeof(mvp));
+    return 1u;
 }
 
 __attribute__((visibility("default")))
@@ -795,6 +902,7 @@ Java_com_traverse_mapfog_FogLayerNative_nativeUploadGeometry(
     jclass,
     jlong handle,
     jlong generation_id,
+    jlong data_version,
     jdouble anchor_x,
     jdouble anchor_y,
     jdouble zoom,
@@ -843,6 +951,7 @@ Java_com_traverse_mapfog_FogLayerNative_nativeUploadGeometry(
 
         tv_fog_gl_geometry_view_t view{};
         view.generation_id = static_cast<uint64_t>(generation_id);
+        view.data_version = static_cast<uint64_t>(data_version);
         view.anchor_mercator_x = static_cast<double>(anchor_x);
         view.anchor_mercator_y = static_cast<double>(anchor_y);
         view.zoom = static_cast<double>(zoom);

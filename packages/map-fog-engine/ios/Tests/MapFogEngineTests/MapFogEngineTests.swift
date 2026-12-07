@@ -243,5 +243,80 @@ final class MapFogEngineTests: XCTestCase {
         )
         let centerClip = mvp * SIMD4<Float>(0, 0, 0, 1)
         XCTAssertTrue(centerClip.x.isFinite && centerClip.y.isFinite)
+
+        // Regression test (MapLibre world units [0, 512 * 2^zoom] at z14):
+        // A Berlin anchor (~0.537, ~0.328) multiplied by worldScale (8,388,608) must project
+        // accurately to NDC (0, 0) when projectionMatrix is centered on world-space anchor.
+        let zoom = 14.0
+        let worldScale = FogProjectionMath.mapLibreWorldScale(zoom: zoom)
+        XCTAssertEqual(worldScale, 512.0 * 16384.0, accuracy: 1e-6)
+        let anchorX = 0.5371
+        let anchorY = 0.3282
+        let worldAnchorX = anchorX * worldScale
+        let worldAnchorY = anchorY * worldScale
+        let halfSpan = 512.0
+        let mapLibreProj = simd_double4x4(
+            SIMD4<Double>(1.0 / halfSpan, 0, 0, 0),
+            SIMD4<Double>(0, -1.0 / halfSpan, 0, 0),
+            SIMD4<Double>(0, 0, 1, 0),
+            SIMD4<Double>(-worldAnchorX / halfSpan, worldAnchorY / halfSpan, 0, 1)
+        )
+        let anchoredMvp = FogProjectionMath.makeAnchoredMVP(
+            projectionMatrix: mapLibreProj,
+            anchorMercatorX: anchorX,
+            anchorMercatorY: anchorY,
+            worldScale: worldScale
+        )
+        let projectedAnchor = anchoredMvp * SIMD4<Float>(0, 0, 0, 1)
+        XCTAssertEqual(projectedAnchor.x, 0.0, accuracy: 1e-4)
+        XCTAssertEqual(projectedAnchor.y, 0.0, accuracy: 1e-4)
+
+        // Offset by +256 world units (256 / worldScale normalized) must map to NDC x = +0.5.
+        let deltaNorm = Float(256.0 / worldScale)
+        let projectedOffset = anchoredMvp * SIMD4<Float>(deltaNorm, 0, 0, 1)
+        XCTAssertEqual(projectedOffset.x, 0.5, accuracy: 1e-4)
+    }
+
+    func testCameraRotationInvalidatesPass1EvenWhenGeometryClean() throws {
+        // Regression test: rotating camera bearing changes projectionMatrix while viewport
+        // pixel size and published geometry stay unchanged -> Pass 1 MUST redraw screen mask.
+        let controller = try MapFogEngineController()
+        try controller.setExploredCells([
+            FogCellInput(cellId: 1, parentBucketId: 100, centerLat: 52.515, centerLon: 13.360)
+        ])
+
+        let gen1 = try controller.submitViewport(bbox: berlinBBox, zoom: 14.0, pitchDeg: 0.0)
+        let geom1 = try XCTUnwrap(controller.waitLatestGeometry(minGenerationId: gen1, timeoutMs: 2000))
+        let gen2 = try controller.submitViewport(bbox: berlinBBox, zoom: 14.0, pitchDeg: 0.0)
+        let cleanGeom = try XCTUnwrap(controller.waitLatestGeometry(minGenerationId: gen2, timeoutMs: 2000))
+        XCTAssertFalse(cleanGeom.isDirty)
+
+        let worldScale = FogProjectionMath.mapLibreWorldScale(zoom: 14.0)
+        let wx = geom1.anchorMercatorX * worldScale
+        let wy = geom1.anchorMercatorY * worldScale
+        let proj0 = simd_double4x4(
+            SIMD4<Double>(1.0 / 512.0, 0, 0, 0),
+            SIMD4<Double>(0, -1.0 / 512.0, 0, 0),
+            SIMD4<Double>(0, 0, 1, 0),
+            SIMD4<Double>(-wx / 512.0, wy / 512.0, 0, 1)
+        )
+
+        // Frame 1 at bearing 0 deg renders Pass 1.
+        XCTAssertTrue(controller.updateFogGeometry(buffer: geom1, viewportPixels: (1000, 2000), projectionMatrix: proj0, projectionZoom: 14.0))
+        XCTAssertEqual(controller.latestVisibilityMaskDescriptor?.pass1RenderCount, 1)
+
+        // Frame 2 with clean geometry and identical projectionMatrix skips Pass 1.
+        XCTAssertFalse(controller.updateFogGeometry(buffer: cleanGeom, viewportPixels: (1000, 2000), projectionMatrix: proj0, projectionZoom: 14.0))
+        XCTAssertEqual(controller.latestVisibilityMaskDescriptor?.pass1RenderCount, 1)
+
+        // Frame 3 rotates camera 180 deg (negated X/Y basis) with same clean geometry -> Pass 1 MUST run.
+        let proj180 = simd_double4x4(
+            SIMD4<Double>(-1.0 / 512.0, 0, 0, 0),
+            SIMD4<Double>(0, 1.0 / 512.0, 0, 0),
+            SIMD4<Double>(0, 0, 1, 0),
+            SIMD4<Double>(wx / 512.0, -wy / 512.0, 0, 1)
+        )
+        XCTAssertTrue(controller.updateFogGeometry(buffer: cleanGeom, viewportPixels: (1000, 2000), projectionMatrix: proj180, projectionZoom: 14.0))
+        XCTAssertEqual(controller.latestVisibilityMaskDescriptor?.pass1RenderCount, 2)
     }
 }

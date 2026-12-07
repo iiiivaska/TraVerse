@@ -52,15 +52,20 @@ class MapEngineControllerTest {
             assertEquals(1L, controller.latestVisibilityMaskDescriptor?.pass1RenderCount)
             assertEquals(true, controller.latestVisibilityMaskDescriptor?.lastPass1Skipped)
 
+            // Regression: dirty generation superseded by clean generation with higher dataVersion -> Pass 1 MUST run.
+            val geom3CleanHigherDataVersion = geom1.copy(generationId = 3L, isDirty = false, dataVersion = 2L)
+            assertTrue(controller.updateFogGeometry(geom3CleanHigherDataVersion, viewportWidthPx = 1080, viewportHeightPx = 2400))
+            assertEquals(2L, controller.latestVisibilityMaskDescriptor?.pass1RenderCount)
+
             // Gate 8: style reload forces Pass 1 redraw even on clean geometry.
             controller.onStyleReloaded()
-            assertTrue(controller.updateFogGeometry(geom2, viewportWidthPx = 1080, viewportHeightPx = 2400))
-            assertEquals(2L, controller.latestVisibilityMaskDescriptor?.pass1RenderCount)
+            assertTrue(controller.updateFogGeometry(geom3CleanHigherDataVersion, viewportWidthPx = 1080, viewportHeightPx = 2400))
+            assertEquals(3L, controller.latestVisibilityMaskDescriptor?.pass1RenderCount)
 
             // Gate 8: surface recreate forces Pass 1 redraw & half-res FBO regeneration.
             controller.onSurfaceRecreated()
-            assertTrue(controller.updateFogGeometry(geom2, viewportWidthPx = 1080, viewportHeightPx = 2400))
-            assertEquals(3L, controller.latestVisibilityMaskDescriptor?.pass1RenderCount)
+            assertTrue(controller.updateFogGeometry(geom3CleanHigherDataVersion, viewportWidthPx = 1080, viewportHeightPx = 2400))
+            assertEquals(4L, controller.latestVisibilityMaskDescriptor?.pass1RenderCount)
             assertEquals(1L to 1L, controller.lifecycleCounts)
         }
     }

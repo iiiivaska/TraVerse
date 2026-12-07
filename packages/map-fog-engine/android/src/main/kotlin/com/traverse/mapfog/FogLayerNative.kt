@@ -36,6 +36,7 @@ internal object FogLayerNative {
         return nativeUploadGeometry(
             stateHandle = stateHandle,
             generationId = buffer.generationId,
+            dataVersion = buffer.dataVersion,
             anchorX = buffer.anchorMercatorX,
             anchorY = buffer.anchorMercatorY,
             zoom = buffer.zoom,
@@ -103,6 +104,7 @@ internal object FogLayerNative {
     private external fun nativeUploadGeometry(
         stateHandle: Long,
         generationId: Long,
+        dataVersion: Long,
         anchorX: Double,
         anchorY: Double,
         zoom: Double,

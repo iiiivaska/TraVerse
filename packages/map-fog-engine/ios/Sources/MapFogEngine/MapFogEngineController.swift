@@ -241,7 +241,8 @@ public final class MapFogEngineController: FogVisibilityProducer, @unchecked Sen
         buffer: FogGeometryBuffer,
         dirtyRegion: GeoBoundingBox? = nil,
         viewportPixels: (width: Int, height: Int) = (1170, 2532),
-        projectionMatrix: simd_double4x4? = nil
+        projectionMatrix: simd_double4x4? = nil,
+        projectionZoom: Double? = nil
     ) -> Bool {
         lock.lock()
         defer { lock.unlock() }
@@ -249,10 +250,12 @@ public final class MapFogEngineController: FogVisibilityProducer, @unchecked Sen
         let bbox = dirtyRegion ?? lastViewportBBox
         let anchoredMvp: simd_float4x4
         if let projectionMatrix {
+            let worldScale = FogProjectionMath.mapLibreWorldScale(zoom: projectionZoom ?? buffer.zoom)
             anchoredMvp = FogProjectionMath.makeAnchoredMVP(
                 projectionMatrix: projectionMatrix,
                 anchorMercatorX: buffer.anchorMercatorX,
-                anchorMercatorY: buffer.anchorMercatorY
+                anchorMercatorY: buffer.anchorMercatorY,
+                worldScale: worldScale
             )
         } else {
             anchoredMvp = FogProjectionMath.makeViewportOrthographicMVP(

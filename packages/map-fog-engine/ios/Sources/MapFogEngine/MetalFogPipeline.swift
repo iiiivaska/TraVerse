@@ -24,22 +24,52 @@ internal struct FogPass2UniformsPayload {
 
 /// Utility computing double-precision camera-anchor-relative MVP to prevent z14-z18 float32 jitter.
 public enum FogProjectionMath {
-    /// Pre-multiplies a 4x4 column-major double projection matrix by `Translate(anchorX, anchorY, 0)`
+    /// MapLibre Native Mercator world size in tile-world units for a given zoom level (`512 * 2^zoom`).
+    public static func mapLibreWorldScale(zoom: Double) -> Double {
+        512.0 * pow(2.0, zoom)
+    }
+
+    /// Pre-multiplies a 4x4 column-major double projection matrix by
+    /// `Translate(worldScale * anchorX, worldScale * anchorY, 0) * Scale(worldScale, worldScale, 1)`
     /// in double precision before narrowing to `simd_float4x4`.
+    ///
+    /// Pass `worldScale = mapLibreWorldScale(zoom: context.zoomLevel)` for MapLibre Native
+    /// `projectionMatrix` (`[0, 512 * 2^zoom]`), or `1.0` for normalized `[0, 1]` orthographic matrices.
     public static func makeAnchoredMVP(
         projectionMatrix: simd_double4x4,
         anchorMercatorX: Double,
-        anchorMercatorY: Double
+        anchorMercatorY: Double,
+        worldScale: Double = 1.0
     ) -> simd_float4x4 {
-        var translate = matrix_identity_double4x4
-        translate.columns.3 = SIMD4<Double>(anchorMercatorX, anchorMercatorY, 0.0, 1.0)
-        let anchored = simd_mul(projectionMatrix, translate)
+        var normToWorld = matrix_identity_double4x4
+        normToWorld.columns.0 = SIMD4<Double>(worldScale, 0.0, 0.0, 0.0)
+        normToWorld.columns.1 = SIMD4<Double>(0.0, worldScale, 0.0, 0.0)
+        normToWorld.columns.3 = SIMD4<Double>(
+            worldScale * anchorMercatorX,
+            worldScale * anchorMercatorY,
+            0.0,
+            1.0
+        )
+        let anchored = simd_mul(projectionMatrix, normToWorld)
         return simd_float4x4(
             SIMD4<Float>(anchored.columns.0),
             SIMD4<Float>(anchored.columns.1),
             SIMD4<Float>(anchored.columns.2),
             SIMD4<Float>(anchored.columns.3)
         )
+    }
+
+    /// Compares two 4x4 float matrices with tolerance to detect camera pan/zoom/bearing/pitch changes.
+    public static func matricesDiffer(_ a: simd_float4x4, _ b: simd_float4x4, epsilon: Float = 1e-6) -> Bool {
+        let colsA = [a.columns.0, a.columns.1, a.columns.2, a.columns.3]
+        let colsB = [b.columns.0, b.columns.1, b.columns.2, b.columns.3]
+        for i in 0..<4 {
+            let diff = simd_abs(colsA[i] - colsB[i])
+            if diff.x > epsilon || diff.y > epsilon || diff.z > epsilon || diff.w > epsilon {
+                return true
+            }
+        }
+        return false
     }
 
     /// Builds a simple orthographic projection mapping a Mercator viewport box into clip space `[-1, 1]^2`
@@ -106,6 +136,7 @@ public final class MetalFogPipeline {
     private var lastMaskHeight: Int = 0
     private var lastRenderedGeneration: UInt64 = 0
     private var lastRenderedDataVersion: UInt64 = UInt64.max
+    private var lastRenderedAnchoredMvp: simd_float4x4?
     private var hasRenderedOnce: Bool = false
 
     public private(set) var pass1RenderCount: UInt64 = 0
@@ -236,8 +267,14 @@ public final class MetalFogPipeline {
         let sizeChanged = (halfW != lastMaskWidth || halfH != lastMaskHeight)
         let dataChanged = (geometry.dataVersion != lastRenderedDataVersion)
         let newDirtyGeometry = geometry.isDirty && (!hasRenderedOnce || geometry.generationId != lastRenderedGeneration)
+        let mvpChanged: Bool
+        if let prevMvp = lastRenderedAnchoredMvp {
+            mvpChanged = FogProjectionMath.matricesDiffer(prevMvp, anchoredMvp)
+        } else {
+            mvpChanged = true
+        }
 
-        let needsRender = forceRedraw || !hasRenderedOnce || sizeChanged || newDirtyGeometry || dataChanged
+        let needsRender = forceRedraw || !hasRenderedOnce || sizeChanged || mvpChanged || newDirtyGeometry || dataChanged
         if !needsRender {
             lastPass1Skipped = true
             latestDescriptor = FogVisibilityMaskDescriptor(
@@ -278,6 +315,7 @@ public final class MetalFogPipeline {
         lastMaskHeight = halfH
         lastRenderedGeneration = geometry.generationId
         lastRenderedDataVersion = geometry.dataVersion
+        lastRenderedAnchoredMvp = anchoredMvp
         hasRenderedOnce = true
         pass1RenderCount += 1
         lastPass1Skipped = false
@@ -393,5 +431,6 @@ public final class MetalFogPipeline {
     /// Marks the offscreen R8 mask dirty so the next frame forces a Pass 1 redraw (e.g. style reload).
     public func invalidateMask() {
         hasRenderedOnce = false
+        lastRenderedAnchoredMvp = nil
     }
 }
