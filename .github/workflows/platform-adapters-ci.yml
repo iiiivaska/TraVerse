@@ -33,7 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Gate 1 — Static DAG & boundary check
         run: python3 scripts/check-dag-and-boundaries.py
@@ -42,7 +42,7 @@ jobs:
         run: python3 scripts/check-secrets.py --all
 
       - name: Set up JDK 21 (Temurin)
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
@@ -73,6 +73,5 @@ jobs:
             :packages:platform-adapters:jvmTest \
             -Dtraverse.jni.lib.dir="${GITHUB_WORKSPACE}/build-jni-jvm" \
             --no-daemon \
-            --configure-on-demand \
             --no-configuration-cache \
             --stacktrace

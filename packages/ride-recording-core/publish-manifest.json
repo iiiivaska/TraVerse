@@ -2,7 +2,7 @@
   "schema_version": 1,
   "sdk": "ride-recording-core",
   "target_repo": "iiiivaska/traverse-ride-recording-core",
-  "visibility": "private",
+  "visibility": "public",
   "license": "Proprietary-Internal-OpenSourceReady",
   "include": [
     "README.md",

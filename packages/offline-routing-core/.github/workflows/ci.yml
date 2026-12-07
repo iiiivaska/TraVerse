@@ -9,7 +9,7 @@ jobs:
   cmake-linux:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Configure & Build Standalone
         run: |
           cmake -S . -B build -DTRAVERSE_UNIFIED_BUILD=OFF
@@ -20,6 +20,6 @@ jobs:
   swiftpm-macos:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Run SwiftPM Tests
         run: swift test
