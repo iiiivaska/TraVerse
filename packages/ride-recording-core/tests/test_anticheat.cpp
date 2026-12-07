@@ -276,6 +276,27 @@ void test_single_point_segments_preserve_breaks() {
     tv_rec_anticheat_result_free(&res);
 }
 
+void test_timeless_track_preserves_distance_and_marks_unverified() {
+    // Codex P1 regression: GPX without <time> emits timestamp_ms == 0.
+    // Must preserve geometric distance (~222 m) and mark UNVERIFIED_NO_TIMESTAMP (never CLEAN with 0 m).
+    tv_rec_gps_fix_t pts[3]{};
+    pts[0].lat_deg = 0.0;
+    pts[0].lon_deg = 0.0;
+    pts[1].lat_deg = 0.0;
+    pts[1].lon_deg = 0.001;
+    pts[2].lat_deg = 0.0;
+    pts[2].lon_deg = 0.002;
+
+    tv_rec_anticheat_result_t res{};
+    EXPECT_EQ(tv_rec_classify_segments(pts, 3u, nullptr, nullptr, &res), TV_REC_OK);
+    EXPECT_EQ(res.segment_count, 1u);
+    if (res.segment_count == 1u) {
+        EXPECT_EQ(res.segments[0].classification, TV_REC_SEG_UNVERIFIED_NO_TIMESTAMP);
+        EXPECT_TRUE(res.segments[0].distance_m > 215.0 && res.segments[0].distance_m < 230.0);
+    }
+    tv_rec_anticheat_result_free(&res);
+}
+
 } // namespace
 
 int main() {
@@ -286,6 +307,7 @@ int main() {
     test_drift_filtering_accuracy_and_stationary_cluster();
     test_descent_followed_by_car_tail_splits_cleanly();
     test_single_point_segments_preserve_breaks();
+    test_timeless_track_preserves_distance_and_marks_unverified();
 
     if (g_failures != 0) {
         std::fprintf(stderr, "test_anticheat: %d failure(s)\n", g_failures);

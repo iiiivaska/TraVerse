@@ -680,6 +680,7 @@ tv_rec_status_t parse_gpx_impl(
         const std::string_view xml(reinterpret_cast<const char*>(data), len);
         BoundedPointCollector points(len);
         bool saw_gpx_root = false;
+        bool saw_gpx_close = false;
         bool in_trk = false;
         bool in_trkseg = false;
         bool in_trkpt = false;
@@ -753,6 +754,9 @@ tv_rec_status_t parse_gpx_impl(
             if (!is_closing) {
                 if (eq_ignore_case(local_name, "gpx")) {
                     saw_gpx_root = true;
+                    if (is_self_closing) {
+                        saw_gpx_close = true;
+                    }
                     std::string_view creator;
                     if (find_xml_attr(tag_content, "creator", creator)) {
                         copy_cstr_bounded(out_track->manufacturer_name,
@@ -801,7 +805,9 @@ tv_rec_status_t parse_gpx_impl(
                     text_buf.clear();
                 }
             } else {
-                if (eq_ignore_case(local_name, "trk")) {
+                if (eq_ignore_case(local_name, "gpx")) {
+                    saw_gpx_close = true;
+                } else if (eq_ignore_case(local_name, "trk")) {
                     in_trk = false;
                 } else if (eq_ignore_case(local_name, "name") && in_trk_name) {
                     copy_cstr_bounded(out_track->track_name, sizeof(out_track->track_name), text_buf);
@@ -828,7 +834,8 @@ tv_rec_status_t parse_gpx_impl(
             }
         }
 
-        if (!saw_gpx_root) {
+        if (!saw_gpx_root || !saw_gpx_close || in_trk || in_trkseg || in_trkpt || in_ele ||
+            in_time || in_trk_name) {
             return TV_REC_ERR_CORRUPT_DATA;
         }
 
@@ -867,6 +874,7 @@ tv_rec_status_t parse_tcx_impl(
         BoundedPointCollector points(len);
 
         bool saw_tcx_root = false;
+        bool saw_tcx_close = false;
         bool in_trackpoint = false;
         bool in_position = false;
         bool in_creator = false;
@@ -933,6 +941,9 @@ tv_rec_status_t parse_tcx_impl(
             if (!is_closing) {
                 if (eq_ignore_case(local_name, "TrainingCenterDatabase")) {
                     saw_tcx_root = true;
+                    if (is_self_closing) {
+                        saw_tcx_close = true;
+                    }
                 } else if (eq_ignore_case(local_name, "Activity")) {
                     std::string_view sport;
                     if (find_xml_attr(tag_content, "Sport", sport)) {
@@ -974,7 +985,9 @@ tv_rec_status_t parse_tcx_impl(
                     text_buf.clear();
                 }
             } else {
-                if (eq_ignore_case(local_name, "Creator")) {
+                if (eq_ignore_case(local_name, "TrainingCenterDatabase")) {
+                    saw_tcx_close = true;
+                } else if (eq_ignore_case(local_name, "Creator")) {
                     in_creator = false;
                 } else if (eq_ignore_case(local_name, "Name") && in_creator_name) {
                     copy_cstr_bounded(out_track->product_name, sizeof(out_track->product_name), text_buf);
@@ -1024,7 +1037,8 @@ tv_rec_status_t parse_tcx_impl(
             }
         }
 
-        if (!saw_tcx_root) {
+        if (!saw_tcx_root || !saw_tcx_close || in_trackpoint || in_position || in_creator ||
+            in_time || in_lat || in_lon || in_alt || in_creator_name) {
             return TV_REC_ERR_CORRUPT_DATA;
         }
 

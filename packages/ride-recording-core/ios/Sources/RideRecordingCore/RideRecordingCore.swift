@@ -97,6 +97,7 @@ public enum SegmentClassification: UInt32, Equatable, Sendable {
     case interpolatedGap = 2
     case breakTeleport = 3
     case driftFiltered = 4
+    case unverifiedNoTimestamp = 5
 }
 
 public struct ClassifiedSegment: Equatable, Sendable {

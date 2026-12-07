@@ -175,6 +175,44 @@ TV_REC_API tv_rec_status_t tv_rec_classify_segments(
                 const auto& a = fixes[idx_a];
                 const auto& b = fixes[idx_b];
 
+                // Handle timeless trackpoints (timestamp_ms == 0 in GPX/TCX imports without <time>):
+                // preserve geometric distance and teleport breaks while explicitly marking speed
+                // unverified rather than falsely classifying as CLEAN or dropping distance.
+                if (a.timestamp_ms == 0LL || b.timestamp_ms == 0LL) {
+                    reset_suspect();
+                    const double dist_m = traverse::rec::detail::haversine_distance_m(
+                        a.lat_deg, a.lon_deg, b.lat_deg, b.lon_deg);
+                    const double grade_pct = traverse::rec::detail::query_dem_grade_pct(
+                        a, b, dist_m, elevation_fn, elevation_ctx);
+                    if (dist_m > traverse::rec::detail::kTeleportMaxJumpM) {
+                        ++current_out_seg;
+                        edges.push_back(traverse::rec::detail::ClassifiedEdge{
+                            idx_a,
+                            idx_b,
+                            current_out_seg,
+                            TV_REC_SEG_BREAK_TELEPORT,
+                            0.0,
+                            grade_pct,
+                            dist_m,
+                            0LL,
+                            0u,
+                        });
+                        ++current_out_seg;
+                    } else {
+                        edges.push_back(traverse::rec::detail::ClassifiedEdge{
+                            idx_a,
+                            idx_b,
+                            current_out_seg,
+                            TV_REC_SEG_UNVERIFIED_NO_TIMESTAMP,
+                            0.0,
+                            grade_pct,
+                            dist_m,
+                            0LL,
+                            0u,
+                        });
+                    }
+                    continue;
+                }
                 if (b.timestamp_ms == a.timestamp_ms) {
                     continue; // Ignore duplicate-timestamp fix without breaking segment
                 }

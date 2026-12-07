@@ -375,6 +375,30 @@ void test_gpx_and_tcx_parsers(const char* gpx_fixture_path) {
         EXPECT_TRUE(bomb_track.points == nullptr);
         tv_rec_parsed_track_free(&bomb_track);
     }
+
+    // Codex P1 regression: truncated/unclosed GPX and TCX must fail with TV_REC_ERR_CORRUPT_DATA
+    {
+        const std::string trunc_gpx =
+            "<gpx><trk><trkseg><trkpt lat='0' lon='0'/><trkpt lat='0' lon='0.001'>"
+            "<time>2026-01-01T00:00:00Z";
+        tv_rec_parsed_track_t bad_gpx{};
+        EXPECT_EQ(tv_rec_parse_gpx_bytes(reinterpret_cast<const uint8_t*>(trunc_gpx.data()),
+                                         trunc_gpx.size(), &bad_gpx),
+                  TV_REC_ERR_CORRUPT_DATA);
+        EXPECT_EQ(bad_gpx.point_count, 0u);
+        tv_rec_parsed_track_free(&bad_gpx);
+
+        const std::string trunc_tcx =
+            "<TrainingCenterDatabase><Activities><Activity Sport='Biking'><Lap><Track>"
+            "<Trackpoint><Position><LatitudeDegrees>0</LatitudeDegrees>"
+            "<LongitudeDegrees>0</LongitudeDegrees></Position></Trackpoint>";
+        tv_rec_parsed_track_t bad_tcx{};
+        EXPECT_EQ(tv_rec_parse_tcx_bytes(reinterpret_cast<const uint8_t*>(trunc_tcx.data()),
+                                         trunc_tcx.size(), &bad_tcx),
+                  TV_REC_ERR_CORRUPT_DATA);
+        EXPECT_EQ(bad_tcx.point_count, 0u);
+        tv_rec_parsed_track_free(&bad_tcx);
+    }
 }
 
 void test_zip_streaming_and_hypothesis2_security() {

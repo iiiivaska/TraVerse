@@ -125,7 +125,8 @@ typedef enum tv_rec_segment_class_t {
     TV_REC_SEG_SUSPECTED_MOTORIZED = 1,
     TV_REC_SEG_INTERPOLATED_GAP = 2,
     TV_REC_SEG_BREAK_TELEPORT = 3,
-    TV_REC_SEG_DRIFT_FILTERED = 4
+    TV_REC_SEG_DRIFT_FILTERED = 4,
+    TV_REC_SEG_UNVERIFIED_NO_TIMESTAMP = 5
 } tv_rec_segment_class_t;
 
 typedef struct tv_rec_classified_segment_t {

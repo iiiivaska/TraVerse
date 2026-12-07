@@ -30,7 +30,7 @@
 
 | Symbol | Signature | Semantics |
 | --- | --- | --- |
-| `tv_rec_classify_segments` | `tv_rec_status_t tv_rec_classify_segments(const tv_rec_gps_fix_t* fixes, size_t fix_count, tv_rec_elevation_fn elevation_fn, void* elevation_ctx, tv_rec_anticheat_result_t* out_result)` | Filters stationary/low-accuracy drift and classifies segments (`CLEAN`, `SUSPECTED_MOTORIZED`, `INTERPOLATED_GAP`, `BREAK_TELEPORT`) using optional DEM callback. |
+| `tv_rec_classify_segments` | `tv_rec_status_t tv_rec_classify_segments(const tv_rec_gps_fix_t* fixes, size_t fix_count, tv_rec_elevation_fn elevation_fn, void* elevation_ctx, tv_rec_anticheat_result_t* out_result)` | Filters stationary/low-accuracy drift and classifies segments (`CLEAN`, `SUSPECTED_MOTORIZED`, `INTERPOLATED_GAP`, `BREAK_TELEPORT`, `UNVERIFIED_NO_TIMESTAMP`) using optional DEM callback. |
 | `tv_rec_anticheat_result_free` | `void tv_rec_anticheat_result_free(tv_rec_anticheat_result_t* result)` | Releases segment and drift arrays. |
 
 ### Clean-Room FIT / GPX / TCX & Streaming ZIP Parsers
