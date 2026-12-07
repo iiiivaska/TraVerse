@@ -3,6 +3,7 @@ package com.traverse.adapters.healthkit
 import com.traverse.domain.dedup.DeduplicationDecision
 import com.traverse.domain.dedup.MultiSourceDeduplicator
 import com.traverse.domain.model.HexId
+import com.traverse.domain.model.IntegrityFlag
 import com.traverse.domain.model.Ride
 import com.traverse.domain.model.RideProvenance
 import com.traverse.domain.model.SourceProvider
@@ -122,33 +123,33 @@ class HealthKitAdapter(
         var skippedSelf = 0
         var skippedInvalid = 0
 
-        // INVARIANT: serialize externalWorkoutId lookup + ingest so concurrent imports cannot duplicate empty-Hex rides.
-        val existingRideIdsByExternalId = LinkedHashMap<String, UuidV7>()
+        // INVARIANT: serialize externalWorkoutId lookup + ingest so concurrent imports cannot duplicate or wipe user metadata.
+        val existingRidesByExternalId = LinkedHashMap<String, Ride>()
         for (existing in storagePort.getHealthKitRidesOnly()) {
             val extId = existing.provenance.externalSourceId
             if (existing.riderId == riderId &&
                 existing.provenance.sourceProvider == SourceProvider.APPLE_HEALTHKIT &&
                 !extId.isNullOrBlank()
             ) {
-                existingRideIdsByExternalId[extId] = existing.id
+                existingRidesByExternalId[extId] = existing
             }
         }
 
         for (workout in workouts) {
-            val existingRideId = existingRideIdsByExternalId[workout.externalWorkoutId]
-            val ride = toHealthKitRide(riderId, workout, existingRideId)
+            val existingRide = existingRidesByExternalId[workout.externalWorkoutId]
+            val ride = toHealthKitRide(riderId, workout, existingRide)
             if (ride == null) {
                 skippedInvalid += 1
                 continue
             }
             when (storagePort.ingestRideWithDeduplication(ride, deduplicator)) {
                 is DeduplicationDecision.KeepAsDistinct -> {
-                    existingRideIdsByExternalId[workout.externalWorkoutId] = ride.id
+                    existingRidesByExternalId[workout.externalWorkoutId] = ride
                     imported += 1
                 }
 
                 is DeduplicationDecision.IdempotentUpdate -> {
-                    existingRideIdsByExternalId[workout.externalWorkoutId] = ride.id
+                    existingRidesByExternalId[workout.externalWorkoutId] = ride
                     merged += 1
                 }
 
@@ -167,7 +168,7 @@ class HealthKitAdapter(
     private fun toHealthKitRide(
         riderId: UuidV7,
         workout: HealthKitWorkoutRecord,
-        existingRideId: UuidV7?,
+        existingRide: Ride?,
     ): Ride? {
         if (workout.externalWorkoutId.isBlank() ||
             workout.startedAtMs < 0L ||
@@ -178,31 +179,35 @@ class HealthKitAdapter(
             return null
         }
 
-        val rideId = existingRideId ?: uuidGenerator.next()
+        val rideId = existingRide?.id ?: uuidGenerator.next()
         val track = if (workout.points.isNotEmpty()) {
             Track(
-                id = uuidGenerator.next(),
+                id = existingRide?.track?.id ?: uuidGenerator.next(),
                 rideId = rideId,
                 segments = listOf(TrackSegment(index = 0, points = workout.points)),
             )
         } else {
-            null
+            existingRide?.track
         }
 
         // INVARIANT: Apple 5.1.3(i)-(ii) — strictly stamp APPLE_HEALTHKIT with socialVisibilityEligible = false.
         val provenance = RideProvenance(
             sourceProvider = SourceProvider.APPLE_HEALTHKIT,
-            deviceManufacturer = workout.deviceManufacturer,
-            deviceModel = workout.deviceModel,
+            deviceManufacturer = workout.deviceManufacturer ?: existingRide?.provenance?.deviceManufacturer,
+            deviceModel = workout.deviceModel ?: existingRide?.provenance?.deviceModel,
             externalSourceId = workout.externalWorkoutId,
-            externalSourceBundleId = workout.sourceBundleId,
+            externalSourceBundleId = workout.sourceBundleId ?: existingRide?.provenance?.externalSourceBundleId,
+            integrityFlag = existingRide?.provenance?.integrityFlag ?: IntegrityFlag.CLEAN,
             socialVisibilityEligible = false,
-            importedAtMs = clock.nowEpochMs().coerceAtLeast(0L),
+            importedAtMs = existingRide?.provenance?.importedAtMs ?: clock.nowEpochMs().coerceAtLeast(0L),
         )
 
         return Ride(
             id = rideId,
             riderId = riderId,
+            bikeId = existingRide?.bikeId,
+            questId = existingRide?.questId,
+            title = existingRide?.title,
             startedAtMs = workout.startedAtMs,
             endedAtMs = workout.endedAtMs,
             distanceMeters = workout.distanceMeters,

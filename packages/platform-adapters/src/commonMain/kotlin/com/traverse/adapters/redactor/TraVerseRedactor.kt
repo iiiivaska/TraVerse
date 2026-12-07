@@ -201,14 +201,14 @@ class TraVerseRedactor : RedactorPort {
             """\b\d{1,3}\s*°\s*\d{1,2}(?:\.\d+)?\s*['′](?:\s*\d{1,2}(?:\.\d+)?\s*["″])?\s*[NSEWnsew]\b""",
         )
         private val KEYED_COORD_RE = Regex(
-            """("?(?:(?:min|max|center)_?)?(?:lat|lon|lng|latitude|longitude)(?:_?deg)?"?)(\s*[:=]\s*)[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?""",
+            """(["']?(?:(?:min|max|center)_?)?(?:lat|lon|lng|latitude|longitude)(?:_?deg)?["']?)(\s*[:=]\s*)(?:["']\s*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?\s*["']|[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?)""",
             RegexOption.IGNORE_CASE,
         )
         private val COORD_PAIR_RE = Regex(
             """(?<![\w.])([+-]?\d{1,2}(?:\.\d{3,}(?:[eE][+-]?\d+)?|\.\d+[eE][+-]?\d+))\s*(?:,|/|\s)\s*([+-]?\d{1,3}(?:\.\d{3,}(?:[eE][+-]?\d+)?|\.\d+[eE][+-]?\d+))(?![\w.])""",
         )
         private val HIGH_PRECISION_COORD_RE = Regex(
-            """(?<![\w.])[+-]?\d{1,3}\.\d{4,}(?![\w.])""",
+            """(?<![\w.])[+-]?(?:\d{1,3}\.\d{4,}(?:[eE][+-]?\d+)?|\d\.\d{3,}[eE][+-]?\d+)(?![\w.])""",
         )
         private val H3_CELL_RE = Regex(
             """\b(?:0x)?8[0-9a-fA-F]{14}\b""",

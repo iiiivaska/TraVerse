@@ -217,6 +217,44 @@ class HealthKitAdapterTest {
         assertEquals(1, totalMerged)
     }
 
+    @Test
+    fun preservesAssignedBikeTitleAndQuestOnRepeatedHealthKitImport() = runTest {
+        val storage = InMemoryTestStoragePort()
+        val bikeId = UuidV7.generate(1_730_000_000_100L)
+        val questId = UuidV7.generate(1_730_000_000_200L)
+        val workout = HealthKitWorkoutRecord(
+            externalWorkoutId = "hk-bike-preserve-1",
+            sourceBundleId = "com.apple.health",
+            startedAtMs = 500_000L,
+            endedAtMs = 900_000L,
+            distanceMeters = 12_000.0,
+            startH3Res8 = HexId(0x881f1d48a3fffffL),
+            unlockedHexIds = setOf(HexId(0x8a1f1d48a25ffffL)),
+            points = listOf(TrackPoint(52.5145, 13.3501, 500_000L)),
+        )
+        val adapter = HealthKitAdapter(
+            client = FakeHealthKitClient(HealthKitFetchResult.Success(listOf(workout))),
+            storagePort = storage,
+            clock = clock,
+            uuidGenerator = uuidGen,
+            redactor = redactor,
+        )
+
+        assertIs<HealthKitImportOutcome.Completed>(adapter.importCyclingWorkouts(riderId = riderId))
+        val imported = storage.hkRides.single()
+        storage.saveRide(imported.copy(bikeId = bikeId, questId = questId, title = "Morning Gravel"))
+
+        val second = adapter.importCyclingWorkouts(riderId = riderId)
+        assertIs<HealthKitImportOutcome.Completed>(second)
+        assertEquals(0, second.importedCount)
+        assertEquals(1, second.mergedDuplicateCount)
+        val updated = storage.hkRides.single()
+        assertEquals(imported.id, updated.id)
+        assertEquals(bikeId, updated.bikeId)
+        assertEquals(questId, updated.questId)
+        assertEquals("Morning Gravel", updated.title)
+    }
+
     private class FakeHealthKitClient(private val result: HealthKitFetchResult) : HealthKitSourceClient {
         override suspend fun fetchCyclingWorkouts(sinceEpochMs: Long?): HealthKitFetchResult = result
     }

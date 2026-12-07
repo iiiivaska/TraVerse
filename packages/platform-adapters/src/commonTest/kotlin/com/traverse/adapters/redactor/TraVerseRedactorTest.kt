@@ -211,4 +211,15 @@ class TraVerseRedactorTest {
         assertFalse(redacted.contains("tail"), "Leaked escaped token suffix: $redacted")
         assertFalse(redacted.contains("Apt 4"), "Leaked escaped privacy zone suffix: $redacted")
     }
+
+    @Test
+    fun scrubsQuotedStringJsonCoordinatesIncludingScientificNotation() {
+        val raw = """{"latitude":"1.234567e1","longitude":"-2.345678e1","centerLatDeg":"52.514501"}"""
+
+        val redacted = redactor.redactMessage(raw)
+        assertFalse(redacted.contains("1.234567"), "Leaked quoted sci lat: $redacted")
+        assertFalse(redacted.contains("2.345678"), "Leaked quoted sci lon: $redacted")
+        assertFalse(redacted.contains("52.5145"), "Leaked quoted decimal lat: $redacted")
+        assertTrue(redacted.contains(TraVerseRedactor.REDACTED_COORD), "Missing coord marker: $redacted")
+    }
 }
