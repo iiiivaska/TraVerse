@@ -373,10 +373,12 @@ def _current_git_branch(repo_dir: Path) -> str | None:
 
 def _refspec_targets_main(refspec: str, current_branch: str | None) -> bool:
     clean = refspec.lstrip("+")
+    if clean == ":":
+        return True  # matching push updates all matching branches including main
     if ":" in clean:
         _, dst = clean.split(":", 1)
-        return dst in ("main", "refs/heads/main")
-    if clean in ("main", "refs/heads/main"):
+        return dst in ("main", "refs/heads/main") or "*" in dst
+    if clean in ("main", "refs/heads/main") or "*" in clean:
         return True
     if clean == "HEAD":
         return current_branch == "main"
@@ -449,6 +451,8 @@ def is_direct_push_to_main(cmd: str, base_cwd: Path, *, branch_override: str | N
             if tok == "--":
                 positionals.extend(push_args[j + 1 :])
                 break
+            if tok in ("--all", "--branches", "--mirror"):
+                return True
             if tok in push_value_flags:
                 j += 2
                 continue
@@ -533,6 +537,8 @@ def inspect_shell_command(scanner: Any, cmd: str, base_cwd: Path) -> tuple[str, 
     if not cmd.strip():
         return "pass", None
 
+    ask_reasons: list[str] = []
+
     # 1. Hard-block obvious secret literals anywhere in shell commands (git/gh/echo/curl/etc.)
     hits = scanner.scan_text(cmd, source_label="shell_command")
     if hits:
@@ -551,18 +557,12 @@ def inspect_shell_command(scanner: Any, cmd: str, base_cwd: Path) -> tuple[str, 
         if forbidden:
             base = Path(rel).name
             if base == ".env" or base.startswith(".env."):
-                return "ask", f"Writing local environment file '{rel}' via shell requires explicit confirmation."
-            return "deny", f"Blocked by secret guard: {forbidden}. See SECURITY.md."
+                ask_reasons.append(f"Writing local environment file '{rel}' via shell requires explicit confirmation.")
+            else:
+                return "deny", f"Blocked by secret guard: {forbidden}. See SECURITY.md."
 
-    # 3. Enforce Code Review + CI merge gate before any `gh pr merge`
-    if re.search(r"\bgh\s+pr\s+merge\b", cmd):
-        return inspect_pr_merge_gate(cmd, base_cwd)
-
-    # 3b. Enforce root README.md freshness before non-draft `gh pr create` or `gh pr ready`
-    if re.search(r"\bgh\s+pr\s+(?:create|ready)\b", cmd):
-        return inspect_pr_readme_sync(cmd, base_cwd)
-
-    # 3c. Block direct `git push` to remote `main` — all GitHub main changes go through Pull Requests
+    # 3a. Block direct `git push` to remote `main` — runs before PR helpers so compound commands
+    # like `git push origin main && gh pr create --draft` can never bypass it.
     if re.search(r"\bgit\b.*\bpush\b", cmd) and is_direct_push_to_main(cmd, base_cwd):
         return (
             "deny",
@@ -572,12 +572,30 @@ def inspect_shell_command(scanner: Any, cmd: str, base_cwd: Path) -> tuple[str, 
             "`gh pr merge <PR> --squash --delete-branch`.",
         )
 
+    # 3b. Enforce Code Review + CI merge gate before any `gh pr merge` (deny > ask > pass)
+    if re.search(r"\bgh\s+pr\s+merge\b", cmd):
+        dec, rsn = inspect_pr_merge_gate(cmd, base_cwd)
+        if dec == "deny":
+            return dec, rsn
+        if dec == "ask" and rsn:
+            ask_reasons.append(rsn)
+
+    # 3c. Enforce root README.md freshness before non-draft `gh pr create` or `gh pr ready`
+    if re.search(r"\bgh\s+pr\s+(?:create|ready)\b", cmd):
+        dec, rsn = inspect_pr_readme_sync(cmd, base_cwd)
+        if dec == "deny":
+            return dec, rsn
+        if dec == "ask" and rsn:
+            ask_reasons.append(rsn)
+
     # 4. Ask confirmation before bypassing git hooks or force-pushing
     if re.search(r"\bgit\b.*\s--no-verify\b", cmd):
-        return "ask", "Bypassing git hooks (--no-verify) requires explicit user confirmation."
+        ask_reasons.append("Bypassing git hooks (--no-verify) requires explicit user confirmation.")
     if re.search(r"\bgit\s+push\b.*(?:\s--force(?:-with-lease)?\b|\s-f\b)", cmd):
-        return "ask", "Force-pushing requires explicit user confirmation."
+        ask_reasons.append("Force-pushing requires explicit user confirmation.")
 
+    if ask_reasons:
+        return "ask", "\n".join(ask_reasons)
     return "pass", None
 
 
@@ -684,10 +702,15 @@ def run_self_test() -> int:
     assert should_check_readme_sync("gh pr ready 56 --undo") == (False, None)
     assert should_check_readme_sync("gh pr create --base release/v1.0 --title 'fix: x'") == (True, "origin/release/v1.0")
 
-    # Verify direct git push to main blocker
+    # Verify direct git push to main blocker (including --all/--mirror/--branches/wildcards & compound cmds)
     assert is_direct_push_to_main("git push origin main", REPO_ROOT, branch_override="feat/x") is True
     assert is_direct_push_to_main("git push origin +HEAD:main", REPO_ROOT, branch_override="feat/x") is True
     assert is_direct_push_to_main("git push origin HEAD:refs/heads/main", REPO_ROOT, branch_override="feat/x") is True
+    assert is_direct_push_to_main("git push --all origin", REPO_ROOT, branch_override="feat/x") is True
+    assert is_direct_push_to_main("git push --mirror origin", REPO_ROOT, branch_override="feat/x") is True
+    assert is_direct_push_to_main("git push --branches origin", REPO_ROOT, branch_override="feat/x") is True
+    assert is_direct_push_to_main("git push origin 'refs/heads/*:refs/heads/*'", REPO_ROOT, branch_override="feat/x") is True
+    assert is_direct_push_to_main("git push origin :", REPO_ROOT, branch_override="feat/x") is True
     assert is_direct_push_to_main("git push", REPO_ROOT, branch_override="main") is True
     assert is_direct_push_to_main("git push origin HEAD", REPO_ROOT, branch_override="main") is True
     assert is_direct_push_to_main("git push -u origin feat/issue-50-wal", REPO_ROOT, branch_override="feat/issue-50-wal") is False
@@ -696,9 +719,15 @@ def run_self_test() -> int:
     assert is_direct_push_to_main("git push origin v0.1.0", REPO_ROOT, branch_override="main") is False
     assert is_direct_push_to_main("git push --dry-run origin main", REPO_ROOT, branch_override="main") is False
 
+    # Verify compound shell commands respect deny > ask > pass precedence (never bypassed by draft pass)
+    dec_compound, _ = inspect_shell_command(scanner, "git push origin main && gh pr create --draft", REPO_ROOT)
+    assert dec_compound == "deny", f"Expected deny on compound push-to-main + draft PR, got {dec_compound!r}"
+    dec_nv, _ = inspect_shell_command(scanner, "git commit --no-verify -m 'x' && gh pr create --draft", REPO_ROOT)
+    assert dec_nv == "ask", f"Expected ask on compound --no-verify + draft PR, got {dec_nv!r}"
+
     print(
         f"secret-guard self-test: PASS ({len(cases)} cross-agent cases + 4 merge-gate + "
-        f"7 readme-sync + 10 pr-only-main cases)"
+        f"7 readme-sync + 17 pr-only-main/compound cases)"
     )
     return 0
 
