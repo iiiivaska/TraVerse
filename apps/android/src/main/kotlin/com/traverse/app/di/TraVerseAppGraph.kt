@@ -39,7 +39,6 @@ import com.traverse.presentation.garage.InMemoryMaintenanceScheduleStore
 import com.traverse.presentation.garage.MaintenanceScheduleStore
 import com.traverse.presentation.imports.BulkImportViewModel
 import com.traverse.presentation.imports.ImportCheckpointStore
-import com.traverse.presentation.imports.InMemoryImportCheckpointStore
 import com.traverse.presentation.paywall.BillingActionPort
 import com.traverse.presentation.paywall.BillingActionResult
 import com.traverse.presentation.paywall.PaywallViewModel
@@ -67,6 +66,10 @@ data class TraVerseStoragePaths(
     val healthKitDbFile: File,
     val cacheDbFile: File,
     val walDirectory: File,
+    val importCheckpointsFile: File = File(
+        File(mainDbFile.parentFile?.parentFile ?: mainDbFile.parentFile, "import_checkpoints"),
+        "checkpoints.tsv",
+    ),
 ) {
     init {
         val mainCanonical = mainDbFile.canonicalFile
@@ -88,6 +91,7 @@ data class TraVerseStoragePaths(
                 healthKitDbFile = File(File(context.noBackupFilesDir, "healthkit"), "hk.sqlite"),
                 cacheDbFile = File(File(context.cacheDir, "storage"), "unlocked_hexes.sqlite"),
                 walDirectory = File(context.filesDir, "wal"),
+                importCheckpointsFile = File(File(context.filesDir, "import_checkpoints"), "checkpoints.tsv"),
             )
     }
 }
@@ -212,6 +216,7 @@ class TraVerseAppGraph private constructor(
                 idGenerator = idGen,
                 parentScope = CoroutineScope(SupervisorJob() + dispatcher),
                 ownsScope = true,
+                checkpointStore = FileImportCheckpointStore(paths.importCheckpointsFile),
                 onDiagnostic = onDiagnostic,
             )
         }
@@ -232,7 +237,7 @@ class TraVerseAppGraph private constructor(
             startCellResolver: StartCellResolverPort = StartCellResolverPort { null },
             trackHexResolver: TrackHexResolverPort = TrackHexResolverPort { emptySet() },
             hexCenterResolver: ((HexId) -> GeoCoordinate?)? = null,
-            checkpointStore: ImportCheckpointStore = InMemoryImportCheckpointStore(),
+            checkpointStore: ImportCheckpointStore = FileImportCheckpointStore(storageHandle.paths.importCheckpointsFile),
             scheduleStore: MaintenanceScheduleStore = InMemoryMaintenanceScheduleStore(),
             onDiagnostic: ((String) -> Unit)? = null,
         ): TraVerseAppGraph {

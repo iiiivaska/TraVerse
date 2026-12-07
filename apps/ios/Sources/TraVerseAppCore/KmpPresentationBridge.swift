@@ -23,11 +23,11 @@ public final class KmpAtlasMapAdapter: AtlasMapScreenPort, @unchecked Sendable {
         return cleared
     }
 
-    public var currentState: AtlasMapUiState {
+    public var currentState: AtlasMapUiState? {
         viewModel.uiState.value
     }
 
-    public var uiStateStream: SkieSwiftStateFlow<AtlasMapUiState> {
+    public var uiStateStream: SkieSwiftOptionalStateFlow<AtlasMapUiState> {
         viewModel.uiState
     }
 
@@ -77,11 +77,11 @@ public final class KmpActiveRideHudAdapter: ActiveRideHudScreenPort, @unchecked 
         return cleared
     }
 
-    public var currentState: ActiveRideHudUiState {
+    public var currentState: ActiveRideHudUiState? {
         viewModel.uiState.value
     }
 
-    public var uiStateStream: SkieSwiftStateFlow<ActiveRideHudUiState> {
+    public var uiStateStream: SkieSwiftOptionalStateFlow<ActiveRideHudUiState> {
         viewModel.uiState
     }
 
@@ -131,11 +131,11 @@ public final class KmpPostRideSummaryAdapter: PostRideSummaryScreenPort, @unchec
         return cleared
     }
 
-    public var currentState: PostRideSummaryUiState {
+    public var currentState: PostRideSummaryUiState? {
         viewModel.uiState.value
     }
 
-    public var uiStateStream: SkieSwiftStateFlow<PostRideSummaryUiState> {
+    public var uiStateStream: SkieSwiftOptionalStateFlow<PostRideSummaryUiState> {
         viewModel.uiState
     }
 
@@ -181,11 +181,11 @@ public final class KmpBulkImportAdapter: BulkImportScreenPort, @unchecked Sendab
         return cleared
     }
 
-    public var currentState: BulkImportUiState {
+    public var currentState: BulkImportUiState? {
         viewModel.uiState.value
     }
 
-    public var uiStateStream: SkieSwiftStateFlow<BulkImportUiState> {
+    public var uiStateStream: SkieSwiftOptionalStateFlow<BulkImportUiState> {
         viewModel.uiState
     }
 
@@ -231,11 +231,11 @@ public final class KmpPrivacyZoneAdapter: PrivacyZoneScreenPort, @unchecked Send
         return cleared
     }
 
-    public var currentState: PrivacyZoneUiState {
+    public var currentState: PrivacyZoneUiState? {
         viewModel.uiState.value
     }
 
-    public var uiStateStream: SkieSwiftStateFlow<PrivacyZoneUiState> {
+    public var uiStateStream: SkieSwiftOptionalStateFlow<PrivacyZoneUiState> {
         viewModel.uiState
     }
 
@@ -277,11 +277,11 @@ public final class KmpBikeGarageAdapter: BikeGarageScreenPort, @unchecked Sendab
         return cleared
     }
 
-    public var currentState: BikeGarageUiState {
+    public var currentState: BikeGarageUiState? {
         viewModel.uiState.value
     }
 
-    public var uiStateStream: SkieSwiftStateFlow<BikeGarageUiState> {
+    public var uiStateStream: SkieSwiftOptionalStateFlow<BikeGarageUiState> {
         viewModel.uiState
     }
 
@@ -327,11 +327,11 @@ public final class KmpPaywallAdapter: PaywallScreenPort, @unchecked Sendable {
         return cleared
     }
 
-    public var currentState: PaywallUiState {
+    public var currentState: PaywallUiState? {
         viewModel.uiState.value
     }
 
-    public var uiStateStream: SkieSwiftStateFlow<PaywallUiState> {
+    public var uiStateStream: SkieSwiftOptionalStateFlow<PaywallUiState> {
         viewModel.uiState
     }
 

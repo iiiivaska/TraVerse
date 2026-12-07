@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- INVARIANT: ADR-003 §2.1 — allowlist only files/storage/ (main.sqlite); region_packs, wal, import_checkpoints, cacheDir, and noBackupFilesDir are excluded. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="file" path="storage/" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="file" path="storage/" />
+    </device-transfer>
+</data-extraction-rules>

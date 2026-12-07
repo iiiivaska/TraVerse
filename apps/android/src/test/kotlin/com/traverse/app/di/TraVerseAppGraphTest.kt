@@ -314,6 +314,85 @@ class TraVerseAppGraphTest {
     }
 
     @Test
+    fun persistsImportCheckpointsAcrossGraphRecreation() = runTest {
+        val tempRoot = Files.createTempDirectory("traverse-checkpoint-restart-test").toFile()
+        try {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val clock = Clock { 1_770_000_000_000L }
+            val idGen = UuidV7Generator(clock, Random(123))
+            val riderId = idGen.next()
+            val startRes8 = HexId(0x881f1d4881fffffL)
+            val hexA = HexId(0x8a1f1d488027fffL)
+            val paths = testStoragePaths(tempRoot)
+
+            fun openGraph(): TraVerseAppGraph {
+                val bundle = JvmStorageFactory.create(
+                    mainUrl = "jdbc:sqlite:${paths.mainDbFile.absolutePath}",
+                    hkUrl = "jdbc:sqlite:${paths.healthKitDbFile.absolutePath}",
+                    cacheUrl = "jdbc:sqlite:${paths.cacheDbFile.absolutePath}",
+                )
+                val handle = TraVerseStorageHandle(bundle.repository, paths) { bundle.close() }
+                return TraVerseAppGraph.create(
+                    riderId = riderId,
+                    storageHandle = handle,
+                    nativeBridges = TraVerseNativeBridges(
+                        InMemoryRecordingBridge(),
+                        InMemoryRoutingBridge(),
+                        InMemoryFogPrepBridge(),
+                    ),
+                    clock = clock,
+                    idGenerator = idGen,
+                    parentScope = CoroutineScope(dispatcher),
+                    ownsScope = false,
+                )
+            }
+
+            var parseCalls = 0
+            val candidate = ImportCandidate(
+                entryPath = "activities/tiergarten_01.gpx",
+                sourceProvider = SourceProvider.FILE_IMPORT_GPX,
+                archiveHash = "sha256-archive-restart-01",
+                parse = {
+                    parseCalls += 1
+                    ImportEntryOutcome.Parsed(
+                        Ride(
+                            id = idGen.next(),
+                            riderId = riderId,
+                            startedAtMs = 1_770_030_000_000L,
+                            endedAtMs = 1_770_031_000_000L,
+                            distanceMeters = 5_400.0,
+                            startH3Res8 = startRes8,
+                            unlockedHexIds = setOf(hexA),
+                            provenance = RideProvenance(sourceProvider = SourceProvider.FILE_IMPORT_GPX),
+                        ),
+                    )
+                },
+            )
+
+            val firstGraph = openGraph()
+            firstGraph.bulkImportViewModel.onIntent(BulkImportIntent.StartImport(listOf(candidate)))
+            advanceUntilIdle()
+            assertEquals(BulkImportPhase.COMPLETED, firstGraph.bulkImportViewModel.uiState.value.phase)
+            assertEquals(1, firstGraph.bulkImportViewModel.uiState.value.acceptedCount)
+            assertEquals(1, parseCalls)
+            assertTrue(paths.importCheckpointsFile.isFile)
+            firstGraph.close()
+
+            // Recreate graph simulating process restart against the same persisted files
+            val restartedGraph = openGraph()
+            restartedGraph.bulkImportViewModel.onIntent(BulkImportIntent.StartImport(listOf(candidate)))
+            advanceUntilIdle()
+            assertEquals(BulkImportPhase.COMPLETED, restartedGraph.bulkImportViewModel.uiState.value.phase)
+            assertEquals(0, restartedGraph.bulkImportViewModel.uiState.value.acceptedCount)
+            assertEquals(1, restartedGraph.bulkImportViewModel.uiState.value.skippedCount)
+            assertEquals(1, parseCalls)
+            restartedGraph.close()
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
     fun rejectsOverlappingMainAndHealthKitDirectories() {
         val tempRoot = Files.createTempDirectory("traverse-paths-test").toFile()
         try {
