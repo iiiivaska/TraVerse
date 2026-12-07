@@ -16,12 +16,15 @@ import com.traverse.designsystem.components.TvStatusBannerTone
 import com.traverse.designsystem.components.TvStatusChipState
 import com.traverse.designsystem.components.TvTierBadgeTone
 import com.traverse.designsystem.components.TvToastTone
+import com.traverse.designsystem.components.resolveLeaderRowValueColor
+import com.traverse.designsystem.components.resolveProfileMetricTextColor
 import com.traverse.designsystem.generated.TvTheme
 import com.traverse.designsystem.generated.TvThemeMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.pow
 
 class DesignSystemComponentsUnitTest {
 
@@ -70,6 +73,30 @@ class DesignSystemComponentsUnitTest {
         )
         assertEquals(TvSurfaceMode.Glass, standardGlass.resolvedMode)
         assertFalse(standardGlass.requiresOpaqueBacking)
+    }
+
+    @Test
+    fun amberMetricAndLeaderRowTextMeetsHighContrastAcrossAllThemes() {
+        fun linearize(c: Float): Double =
+            if (c <= 0.03928f) c / 12.92 else ((c + 0.055) / 1.055).pow(2.4)
+
+        fun luminance(r: Float, g: Float, b: Float): Double =
+            0.2126 * linearize(r) + 0.7152 * linearize(g) + 0.0722 * linearize(b)
+
+        fun contrast(a: androidx.compose.ui.graphics.Color, b: androidx.compose.ui.graphics.Color): Double {
+            val l1 = maxOf(luminance(a.red, a.green, a.blue), luminance(b.red, b.green, b.blue))
+            val l2 = minOf(luminance(a.red, a.green, a.blue), luminance(b.red, b.green, b.blue))
+            return (l1 + 0.05) / (l2 + 0.05)
+        }
+
+        TvThemeMode.entries.forEach { mode ->
+            val theme = TvTheme.resolve(mode)
+            val metricText = resolveProfileMetricTextColor(TvProfileMetricTone.Amber, theme)
+            val leaderText = resolveLeaderRowValueColor(TvLeaderRowAccent.Amber, theme)
+            val backing = if (mode == TvThemeMode.AtlasDark) theme.colors.surfaceDock else theme.colors.accentAmberTint
+            assertTrue("Amber profile metric text contrast < 7:1 in $mode", contrast(metricText, backing) >= 7.0)
+            assertTrue("Amber leader row value contrast < 7:1 in $mode", contrast(leaderText, backing) >= 7.0)
+        }
     }
 
     @Test

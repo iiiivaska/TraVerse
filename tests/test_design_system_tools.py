@@ -411,5 +411,19 @@ class TestPhase2ComponentParity(unittest.TestCase):
                 )
 
 
+    def test_accessibility_and_touch_target_invariants_in_controls(self) -> None:
+        swift_controls = (
+            DS_ROOT / "ios/Sources/TraVerseDesignSystem/Components/TvControls.swift"
+        ).read_text(encoding="utf-8")
+        kotlin_controls = (
+            DS_ROOT / "android/src/main/kotlin/com/traverse/designsystem/components/TvControls.kt"
+        ).read_text(encoding="utf-8")
+
+        self.assertNotIn("touchMin - theme.metrics.spacingSm", swift_controls)
+        self.assertNotIn("touchMin - theme.metrics.spacingSm", kotlin_controls)
+        self.assertIn("accessibilityAdjustableAction", swift_controls)
+        self.assertIn("setProgress {", kotlin_controls)
+
+
 if __name__ == "__main__":
     unittest.main()

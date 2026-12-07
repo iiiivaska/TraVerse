@@ -45,11 +45,14 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.traverse.designsystem.generated.LocalTvTheme
+import com.traverse.designsystem.generated.TvTheme
+import com.traverse.designsystem.generated.TvThemeMode
 
 enum class TvPrimaryButtonState {
     Default,
@@ -330,7 +333,7 @@ private fun PillSegment(
 
     Box(
         modifier = modifier
-            .heightIn(min = theme.metrics.touchMin - theme.metrics.spacingSm)
+            .heightIn(min = theme.metrics.touchMin)
             .clip(pillShape)
             .background(if (active) theme.colors.surfaceInversePill else Color.Transparent)
             .clickable(onClick = onClick)
@@ -376,6 +379,10 @@ fun TvTactileScrubber(
             .semantics(mergeDescendants = true) {
                 this.contentDescription = "$contentDescription, $valueLabel"
                 progressBarRangeInfo = ProgressBarRangeInfo(clamped, 0f..1f)
+                setProgress { target ->
+                    onValueChange(target.coerceIn(0f, 1f))
+                    true
+                }
             },
         horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
         verticalAlignment = Alignment.CenterVertically,
@@ -511,6 +518,14 @@ enum class TvLeaderRowAccent {
     Red,
 }
 
+// INVARIANT: Amber on light/sunlight surfaces fails WCAG AA (2.03:1); use high-contrast amberInk text on amberTint badge.
+internal fun resolveLeaderRowValueColor(accent: TvLeaderRowAccent, theme: TvTheme): Color = when (accent) {
+    TvLeaderRowAccent.Default -> theme.colors.inkPrimary
+    TvLeaderRowAccent.Cobalt -> theme.colors.accentCorridor
+    TvLeaderRowAccent.Amber -> if (theme.mode == TvThemeMode.AtlasDark) theme.colors.accentAmber else theme.colors.accentAmberInk
+    TvLeaderRowAccent.Red -> theme.colors.accentTimerRed
+}
+
 @Composable
 fun TvLeaderRow(
     label: String,
@@ -521,11 +536,32 @@ fun TvLeaderRow(
     val theme = LocalTvTheme.current
     val sizing = TvComponentSizing(theme)
     val isLargeFont = LocalDensity.current.fontScale >= TV_ACCESSIBILITY_FONT_SCALE_THRESHOLD
-    val valueColor = when (accent) {
-        TvLeaderRowAccent.Default -> theme.colors.inkPrimary
-        TvLeaderRowAccent.Cobalt -> theme.colors.accentCorridor
-        TvLeaderRowAccent.Amber -> theme.colors.accentAmber
-        TvLeaderRowAccent.Red -> theme.colors.accentTimerRed
+    val valueColor = resolveLeaderRowValueColor(accent, theme)
+    val usesAmberBadge = accent == TvLeaderRowAccent.Amber && theme.mode != TvThemeMode.AtlasDark
+
+    val renderValue: @Composable () -> Unit = {
+        if (usesAmberBadge) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(sizing.skeletonRadius))
+                    .background(theme.colors.accentAmberTint)
+                    .padding(horizontal = sizing.spacingCompact, vertical = sizing.spacingTight),
+            ) {
+                Text(
+                    text = value,
+                    style = theme.typography.monoLabel.textStyle.copy(fontWeight = FontWeight.Bold),
+                    color = valueColor,
+                    textAlign = TextAlign.End,
+                )
+            }
+        } else {
+            Text(
+                text = value,
+                style = theme.typography.monoLabel.textStyle.copy(fontWeight = FontWeight.Bold),
+                color = valueColor,
+                textAlign = TextAlign.End,
+            )
+        }
     }
 
     if (isLargeFont) {
@@ -546,11 +582,7 @@ fun TvLeaderRow(
                     .height(sizing.hairline)
                     .background(theme.colors.borderSubtle),
             )
-            Text(
-                text = value,
-                style = theme.typography.monoLabel.textStyle.copy(fontWeight = FontWeight.Bold),
-                color = valueColor,
-            )
+            renderValue()
         }
     } else {
         Row(
@@ -572,12 +604,7 @@ fun TvLeaderRow(
                     .height(sizing.hairline)
                     .background(theme.colors.borderSubtle),
             )
-            Text(
-                text = value,
-                style = theme.typography.monoLabel.textStyle.copy(fontWeight = FontWeight.Bold),
-                color = valueColor,
-                textAlign = TextAlign.End,
-            )
+            renderValue()
         }
     }
 }

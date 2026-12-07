@@ -496,7 +496,18 @@ public struct TvProfileSummaryCard: View {
         )
     }
 
-    private func toneColor(_ tone: TvProfileMetricTone) -> Color {
+    // INVARIANT: Amber text on white dock fails WCAG AA (2.03:1); use accentAmberInk on accentAmberTint for light/sunlight.
+    public static func resolvedMetricTextColor(for tone: TvProfileMetricTone, theme: TvTheme) -> TvColorRGBA {
+        switch tone {
+        case .neutral: return theme.rawColors.inkPrimary
+        case .amber: return theme.mode == .atlasDark ? theme.rawColors.accentAmber : theme.rawColors.accentAmberInk
+        case .green: return theme.rawColors.accentRecordGreen
+        case .cobalt: return theme.rawColors.accentCorridor
+        case .red: return theme.rawColors.accentTimerRed
+        }
+    }
+
+    private func indicatorColor(_ tone: TvProfileMetricTone) -> Color {
         switch tone {
         case .neutral: return theme.colors.inkPrimary
         case .amber: return theme.colors.accentAmber
@@ -507,7 +518,9 @@ public struct TvProfileSummaryCard: View {
     }
 
     private func metricTile(item: TvProfileMetricItem, sizing: TvComponentSizing) -> some View {
-        let accent = toneColor(item.tone)
+        let barAccent = indicatorColor(item.tone)
+        let textColor = Self.resolvedMetricTextColor(for: item.tone, theme: theme).color
+        let usesAmberHighlight = item.tone == .amber && theme.mode != .atlasDark
         let tileShape = RoundedRectangle(cornerRadius: sizing.actionBadgeRadius, style: .continuous)
 
         return VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
@@ -516,18 +529,32 @@ public struct TvProfileSummaryCard: View {
                 .foregroundStyle(theme.colors.inkMuted)
                 .fixedSize(horizontal: false, vertical: true)
 
-            Text(item.value)
-                .tvTextStyle(theme.typography.monoLabel)
-                .fontWeight(.bold)
-                .foregroundStyle(accent)
-                .fixedSize(horizontal: false, vertical: true)
+            if usesAmberHighlight {
+                Text(item.value)
+                    .tvTextStyle(theme.typography.monoLabel)
+                    .fontWeight(.bold)
+                    .foregroundStyle(textColor)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, sizing.spacingCompact)
+                    .padding(.vertical, sizing.spacingTight)
+                    .background(
+                        theme.colors.accentAmberTint,
+                        in: RoundedRectangle(cornerRadius: sizing.skeletonRadius, style: .continuous)
+                    )
+            } else {
+                Text(item.value)
+                    .tvTextStyle(theme.typography.monoLabel)
+                    .fontWeight(.bold)
+                    .foregroundStyle(textColor)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             if let progress = item.progress {
                 GeometryReader { proxy in
                     ZStack(alignment: .leading) {
                         Capsule().fill(theme.colors.surfaceElevated)
                         Capsule()
-                            .fill(accent)
+                            .fill(barAccent)
                             .frame(width: proxy.size.width * progress)
                     }
                 }

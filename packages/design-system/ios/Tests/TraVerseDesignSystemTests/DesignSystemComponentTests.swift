@@ -188,6 +188,38 @@ final class DesignSystemComponentTests: XCTestCase {
         XCTAssertEqual(reduceRecipe.tintOpacity, 1.0, accuracy: 0.001)
     }
 
+    func testAmberMetricAndLeaderRowTextMeetsHighContrastAcrossAllThemes() {
+        func linearize(_ channel: Double) -> Double {
+            channel <= 0.03928 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
+        }
+        func luminance(_ c: TvColorRGBA) -> Double {
+            0.2126 * linearize(c.red) + 0.7152 * linearize(c.green) + 0.0722 * linearize(c.blue)
+        }
+        func contrast(_ a: TvColorRGBA, _ b: TvColorRGBA) -> Double {
+            let l1 = max(luminance(a), luminance(b))
+            let l2 = min(luminance(a), luminance(b))
+            return (l1 + 0.05) / (l2 + 0.05)
+        }
+
+        for mode in TvThemeMode.allCases {
+            let theme = TvTheme.resolve(mode)
+            let metricText = TvProfileSummaryCard.resolvedMetricTextColor(for: .amber, theme: theme)
+            let leaderText = TvLeaderRow.resolvedValueColor(for: .amber, theme: theme)
+            let backing = mode == .atlasDark ? theme.rawColors.surfaceDock : theme.rawColors.accentAmberTint
+
+            XCTAssertGreaterThanOrEqual(
+                contrast(metricText, backing),
+                7.0,
+                "Amber profile metric text contrast failed in \(mode.rawValue)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                contrast(leaderText, backing),
+                7.0,
+                "Amber leader row value contrast failed in \(mode.rawValue)"
+            )
+        }
+    }
+
     func testHudTypographyClampsUnder200PercentDynamicType() {
         let typo = TvTypographyTokens.standard
         XCTAssertEqual(

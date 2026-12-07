@@ -276,8 +276,9 @@ public struct TvPillSwitcher: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, theme.metrics.spacingSm)
                 .padding(.vertical, theme.metrics.spacingSm)
-                .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin - theme.metrics.spacingSm)
+                .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin)
                 .background(isActive ? theme.colors.surfaceInversePill : Color.clear, in: pillShape)
+                .contentShape(pillShape)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isActive ? [.isSelected] : [])
@@ -456,12 +457,43 @@ public struct TvLeaderRow: View {
         self.accent = accent
     }
 
-    private var valueColor: Color {
+    // INVARIANT: Amber on light/sunlight surfaces fails WCAG AA (2.03:1); use high-contrast amberInk text on amberTint badge.
+    public static func resolvedValueColor(for accent: TvLeaderRowAccent, theme: TvTheme) -> TvColorRGBA {
         switch accent {
-        case .default: return theme.colors.inkPrimary
-        case .cobalt: return theme.colors.accentCorridor
-        case .amber: return theme.colors.accentAmber
-        case .red: return theme.colors.accentTimerRed
+        case .default: return theme.rawColors.inkPrimary
+        case .cobalt: return theme.rawColors.accentCorridor
+        case .amber: return theme.mode == .atlasDark ? theme.rawColors.accentAmber : theme.rawColors.accentAmberInk
+        case .red: return theme.rawColors.accentTimerRed
+        }
+    }
+
+    private var valueColor: Color {
+        Self.resolvedValueColor(for: accent, theme: theme).color
+    }
+
+    private var usesAmberBadge: Bool {
+        accent == .amber && theme.mode != .atlasDark
+    }
+
+    @ViewBuilder
+    private func valueLabelView(sizing: TvComponentSizing) -> some View {
+        let text = Text(value)
+            .tvTextStyle(theme.typography.monoLabel)
+            .fontWeight(.bold)
+            .foregroundStyle(valueColor)
+            .multilineTextAlignment(.trailing)
+            .fixedSize(horizontal: false, vertical: true)
+
+        if usesAmberBadge {
+            text
+                .padding(.horizontal, sizing.spacingCompact)
+                .padding(.vertical, sizing.spacingTight)
+                .background(
+                    theme.colors.accentAmberTint,
+                    in: RoundedRectangle(cornerRadius: sizing.skeletonRadius, style: .continuous)
+                )
+        } else {
+            text
         }
     }
 
@@ -478,11 +510,7 @@ public struct TvLeaderRow: View {
                     Rectangle()
                         .fill(theme.colors.borderSubtle)
                         .frame(height: sizing.hairline)
-                    Text(value)
-                        .tvTextStyle(theme.typography.monoLabel)
-                        .fontWeight(.bold)
-                        .foregroundStyle(valueColor)
-                        .fixedSize(horizontal: false, vertical: true)
+                    valueLabelView(sizing: sizing)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {
@@ -496,12 +524,7 @@ public struct TvLeaderRow: View {
                         .fill(theme.colors.borderSubtle)
                         .frame(minWidth: theme.metrics.spacingLg, maxWidth: .infinity, maxHeight: sizing.hairline)
 
-                    Text(value)
-                        .tvTextStyle(theme.typography.monoLabel)
-                        .fontWeight(.bold)
-                        .foregroundStyle(valueColor)
-                        .multilineTextAlignment(.trailing)
-                        .fixedSize(horizontal: false, vertical: true)
+                    valueLabelView(sizing: sizing)
                 }
             }
         }

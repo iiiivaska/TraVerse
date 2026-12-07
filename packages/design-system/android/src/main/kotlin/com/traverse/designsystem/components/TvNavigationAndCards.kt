@@ -25,6 +25,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -39,6 +40,8 @@ import com.traverse.designsystem.TvGlassSurfaceRecipe
 import com.traverse.designsystem.TvSurfaceContainer
 import com.traverse.designsystem.TvSurfaceMode
 import com.traverse.designsystem.generated.LocalTvTheme
+import com.traverse.designsystem.generated.TvTheme
+import com.traverse.designsystem.generated.TvThemeMode
 
 @Immutable
 data class TvFloatingBarAction(
@@ -430,6 +433,15 @@ fun TvProfileSummaryCard(
     }
 }
 
+// INVARIANT: Amber text on white dock fails WCAG AA (2.03:1); use accentAmberInk on accentAmberTint for light/sunlight.
+internal fun resolveProfileMetricTextColor(tone: TvProfileMetricTone, theme: TvTheme): Color = when (tone) {
+    TvProfileMetricTone.Neutral -> theme.colors.inkPrimary
+    TvProfileMetricTone.Amber -> if (theme.mode == TvThemeMode.AtlasDark) theme.colors.accentAmber else theme.colors.accentAmberInk
+    TvProfileMetricTone.Green -> theme.colors.accentRecordGreen
+    TvProfileMetricTone.Cobalt -> theme.colors.accentCorridor
+    TvProfileMetricTone.Red -> theme.colors.accentTimerRed
+}
+
 @Composable
 private fun ProfileMetricTile(
     item: TvProfileMetricItem,
@@ -437,13 +449,15 @@ private fun ProfileMetricTile(
 ) {
     val theme = LocalTvTheme.current
     val sizing = TvComponentSizing(theme)
-    val accentColor = when (item.tone) {
+    val barAccent = when (item.tone) {
         TvProfileMetricTone.Neutral -> theme.colors.inkPrimary
         TvProfileMetricTone.Amber -> theme.colors.accentAmber
         TvProfileMetricTone.Green -> theme.colors.accentRecordGreen
         TvProfileMetricTone.Cobalt -> theme.colors.accentCorridor
         TvProfileMetricTone.Red -> theme.colors.accentTimerRed
     }
+    val textColor = resolveProfileMetricTextColor(item.tone, theme)
+    val usesAmberHighlight = item.tone == TvProfileMetricTone.Amber && theme.mode != TvThemeMode.AtlasDark
 
     Column(
         modifier = modifier
@@ -460,11 +474,26 @@ private fun ProfileMetricTile(
             style = theme.typography.monoCapsule.textStyle,
             color = theme.colors.inkMuted,
         )
-        Text(
-            text = item.value,
-            style = theme.typography.monoLabel.textStyle.copy(fontWeight = FontWeight.Bold),
-            color = accentColor,
-        )
+        if (usesAmberHighlight) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(sizing.skeletonRadius))
+                    .background(theme.colors.accentAmberTint)
+                    .padding(horizontal = sizing.spacingCompact, vertical = sizing.spacingTight),
+            ) {
+                Text(
+                    text = item.value,
+                    style = theme.typography.monoLabel.textStyle.copy(fontWeight = FontWeight.Bold),
+                    color = textColor,
+                )
+            }
+        } else {
+            Text(
+                text = item.value,
+                style = theme.typography.monoLabel.textStyle.copy(fontWeight = FontWeight.Bold),
+                color = textColor,
+            )
+        }
         if (item.progress != null) {
             val fraction = item.progress.coerceIn(0f, 1f)
             Box(
@@ -479,7 +508,7 @@ private fun ProfileMetricTile(
                         .fillMaxWidth(fraction)
                         .height(theme.metrics.spacingXs)
                         .clip(RoundedCornerShape(theme.metrics.radiusPill))
-                        .background(accentColor),
+                        .background(barAccent),
                 )
             }
         }
