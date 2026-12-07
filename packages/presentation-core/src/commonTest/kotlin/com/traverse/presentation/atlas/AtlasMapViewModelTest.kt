@@ -90,6 +90,9 @@ class AtlasMapViewModelTest {
                 routingEngine = FakeRoutingEnginePort(),
                 redactor = FakeRedactorPort(),
                 scope = scope,
+                regionPackHexIndex = InMemoryRegionPackHexIndex(
+                    mapOf("eu-alps" to setOf(HexId(0x8a2830828107fffL), HexId(0x8a283082810ffffL))),
+                ),
             )
 
             vm.onIntent(AtlasMapIntent.Load)
@@ -98,6 +101,7 @@ class AtlasMapViewModelTest {
             val state = vm.uiState.value
             assertFalse(state.isLoading)
             assertEquals(2, state.territory.totalHexCount)
+            assertEquals(2, state.activeRegionPackUnlockedHexCount)
             assertEquals("eu-alps", state.activeRegionPackId)
             assertEquals(0.02, state.explorationProgressFraction, 1e-6)
             assertEquals(FogDisplayMode.FOG_OF_WAR, state.fogDisplayMode)
@@ -212,6 +216,84 @@ class AtlasMapViewModelTest {
 
             assertNull(vm.uiState.value.errorMessage)
             assertFalse(vm.uiState.value.isLoading)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun explorationProgressUsesOnlyActiveRegionPackIntersectionNotGlobalHexes() = runTest {
+        val hexAlps1 = HexId(0x8a2830828107fffL)
+        val hexAlps2 = HexId(0x8a283082810ffffL)
+        val hexBerlin1 = HexId(0x8a2830828117fffL)
+        val hexBerlin2 = HexId(0x8a283082811ffffL)
+        val storage = FakeStoragePort()
+        storage.saveRegionPack(
+            RegionPack(
+                packId = "eu-alps",
+                name = "Alps",
+                packVersion = "2026.12",
+                graphEpochId = "epoch-1",
+                hexDenominatorVersion = 1,
+                valhallaTileIds = listOf("0/000"),
+                totalRideableHexCount = 2L,
+                sizeBytes = 10_000L,
+                isDownloaded = true,
+                isHomePack = true,
+            ),
+        )
+        storage.saveRegionPack(
+            RegionPack(
+                packId = "de-berlin",
+                name = "Berlin",
+                packVersion = "2026.12",
+                graphEpochId = "epoch-1",
+                hexDenominatorVersion = 1,
+                valhallaTileIds = listOf("0/001"),
+                totalRideableHexCount = 2L,
+                sizeBytes = 10_000L,
+                isDownloaded = true,
+            ),
+        )
+        storage.saveRide(
+            Ride(
+                id = UuidV7.generate(1_700_000_005_000L),
+                riderId = riderId,
+                startedAtMs = 1_700_000_005_000L,
+                endedAtMs = 1_700_000_065_000L,
+                distanceMeters = 2_000.0,
+                startH3Res8 = HexId(0x8828308281fffffL),
+                unlockedHexIds = setOf(hexAlps1, hexAlps2),
+                provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
+            ),
+        )
+
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = AtlasMapViewModel(
+                riderId = riderId,
+                storagePort = storage,
+                routingEngine = FakeRoutingEnginePort(),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+                regionPackHexIndex = InMemoryRegionPackHexIndex(
+                    mapOf(
+                        "eu-alps" to setOf(hexAlps1, hexAlps2),
+                        "de-berlin" to setOf(hexBerlin1, hexBerlin2),
+                    ),
+                ),
+            )
+            vm.onIntent(AtlasMapIntent.Load)
+            advanceUntilIdle()
+
+            assertEquals(2, vm.uiState.value.territory.totalHexCount)
+            assertEquals(2, vm.uiState.value.activeRegionPackUnlockedHexCount)
+            assertEquals(1.0, vm.uiState.value.explorationProgressFraction, 1e-6)
+
+            vm.onIntent(AtlasMapIntent.SelectRegionPack("de-berlin"))
+            assertEquals(2, vm.uiState.value.territory.totalHexCount)
+            assertEquals(0, vm.uiState.value.activeRegionPackUnlockedHexCount)
+            assertEquals(0.0, vm.uiState.value.explorationProgressFraction, 1e-6)
         } finally {
             scope.cancel()
         }

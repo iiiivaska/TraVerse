@@ -2,6 +2,7 @@ package com.traverse.presentation.atlas
 
 import androidx.lifecycle.viewModelScope
 import com.traverse.domain.model.GeoCoordinate
+import com.traverse.domain.model.HexId
 import com.traverse.domain.model.RegionPack
 import com.traverse.domain.model.Route
 import com.traverse.domain.model.Territory
@@ -14,6 +15,19 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
+public fun interface RegionPackHexIndexPort {
+    public suspend fun countUnlockedHexesInPack(packId: String, unlockedHexIds: Set<HexId>): Int?
+}
+
+public class InMemoryRegionPackHexIndex(
+    private val rideableHexesByPackId: Map<String, Set<HexId>>,
+) : RegionPackHexIndexPort {
+    override suspend fun countUnlockedHexesInPack(packId: String, unlockedHexIds: Set<HexId>): Int? {
+        val packHexes = rideableHexesByPackId[packId] ?: return null
+        return unlockedHexIds.count { it in packHexes }
+    }
+}
+
 public enum class FogDisplayMode {
     FOG_OF_WAR,
     HEX_GRID,
@@ -25,6 +39,7 @@ public data class AtlasMapUiState(
     val territory: Territory,
     val regionPacks: List<RegionPack> = emptyList(),
     val activeRegionPackId: String? = null,
+    val unlockedHexCountByPackId: Map<String, Int> = emptyMap(),
     val fogDisplayMode: FogDisplayMode = FogDisplayMode.FOG_OF_WAR,
     val isFogOverlayVisible: Boolean = true,
     val isOffline: Boolean = false,
@@ -35,11 +50,14 @@ public data class AtlasMapUiState(
     public val activeRegionPack: RegionPack?
         get() = regionPacks.firstOrNull { it.packId == activeRegionPackId }
 
+    public val activeRegionPackUnlockedHexCount: Int
+        get() = activeRegionPackId?.let { unlockedHexCountByPackId[it] } ?: 0
+
     public val explorationProgressFraction: Double
         get() {
             val totalRideable = activeRegionPack?.totalRideableHexCount ?: 0L
             if (totalRideable <= 0L) return 0.0
-            return (territory.totalHexCount.toDouble() / totalRideable.toDouble()).coerceIn(0.0, 1.0)
+            return (activeRegionPackUnlockedHexCount.toDouble() / totalRideable.toDouble()).coerceIn(0.0, 1.0)
         }
 }
 
@@ -79,6 +97,7 @@ public class AtlasMapViewModel(
     private val routingEngine: RoutingEnginePort,
     private val redactor: RedactorPort,
     scope: CoroutineScope,
+    private val regionPackHexIndex: RegionPackHexIndexPort = RegionPackHexIndexPort { _, _ -> null },
 ) : StateViewModel<AtlasMapUiState, AtlasMapEffect>(
     initialState = AtlasMapUiState(
         territory = Territory(riderId = riderId, unlockedHexes = emptySet()),
@@ -112,10 +131,12 @@ public class AtlasMapViewModel(
                 val result = runCancellableCatching {
                     val hexes = storagePort.getLiveUnlockedHexes()
                     val packs = storagePort.getAllRegionPacks()
-                    hexes to packs
+                    val unlockedIds = hexes.mapTo(LinkedHashSet()) { it.id }
+                    val countsByPack = computeUnlockedCountsByPack(packs, unlockedIds)
+                    Triple(hexes, packs, countsByPack)
                 }
                 result.fold(
-                    onSuccess = { (hexes, packs) ->
+                    onSuccess = { (hexes, packs, countsByPack) ->
                         updateState { current ->
                             val resolvedPackId = current.activeRegionPackId
                                 ?.takeIf { id -> packs.any { it.packId == id } }
@@ -126,6 +147,7 @@ public class AtlasMapViewModel(
                                 territory = Territory(riderId = riderId, unlockedHexes = hexes),
                                 regionPacks = packs,
                                 activeRegionPackId = resolvedPackId,
+                                unlockedHexCountByPackId = countsByPack,
                                 errorMessage = null,
                             )
                         }
@@ -144,12 +166,19 @@ public class AtlasMapViewModel(
 
     private fun refreshTerritory() {
         viewModelScope.launch {
-            val result = runCancellableCatching { storagePort.getLiveUnlockedHexes() }
+            val result = runCancellableCatching {
+                val hexes = storagePort.getLiveUnlockedHexes()
+                val packs = currentState.regionPacks.ifEmpty { storagePort.getAllRegionPacks() }
+                val unlockedIds = hexes.mapTo(LinkedHashSet()) { it.id }
+                val countsByPack = computeUnlockedCountsByPack(packs, unlockedIds)
+                hexes to countsByPack
+            }
             result.fold(
-                onSuccess = { hexes ->
+                onSuccess = { (hexes, countsByPack) ->
                     updateState { current ->
                         current.copy(
                             territory = Territory(riderId = riderId, unlockedHexes = hexes),
+                            unlockedHexCountByPackId = countsByPack,
                             errorMessage = null,
                         )
                     }
@@ -161,6 +190,21 @@ public class AtlasMapViewModel(
                 },
             )
         }
+    }
+
+    private suspend fun computeUnlockedCountsByPack(
+        packs: List<RegionPack>,
+        unlockedHexIds: Set<HexId>,
+    ): Map<String, Int> {
+        // INVARIANT: intersect global unlocked Hexes with each pack's rideable index so cross-region Hexes never inflate another pack's progress.
+        val counts = linkedMapOf<String, Int>()
+        for (pack in packs) {
+            val count = regionPackHexIndex.countUnlockedHexesInPack(pack.packId, unlockedHexIds)
+            if (count != null) {
+                counts[pack.packId] = count.coerceAtLeast(0)
+            }
+        }
+        return counts
     }
 
     private fun selectRegionPack(packId: String) {

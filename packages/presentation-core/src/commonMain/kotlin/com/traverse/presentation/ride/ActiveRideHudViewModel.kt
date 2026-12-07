@@ -8,7 +8,9 @@ import com.traverse.domain.model.HexId
 import com.traverse.domain.model.Ride
 import com.traverse.domain.model.RideProvenance
 import com.traverse.domain.model.SourceProvider
+import com.traverse.domain.model.Track
 import com.traverse.domain.model.TrackPoint
+import com.traverse.domain.model.TrackSegment
 import com.traverse.domain.model.UuidV7
 import com.traverse.domain.model.UuidV7Generator
 import com.traverse.domain.ports.Clock
@@ -116,6 +118,8 @@ public class ActiveRideHudViewModel(
     private var lastConfirmedPoint: TrackPoint? = null
     private var capturedStartH3Res8: HexId? = null
     private var gapPending: Boolean = false
+    private var finalizeRequested: Boolean = false
+    private val gapRestartPoints: MutableList<TrackPoint> = mutableListOf()
 
     public fun onIntent(intent: ActiveRideHudIntent) {
         when (intent) {
@@ -163,6 +167,8 @@ public class ActiveRideHudViewModel(
                             lastConfirmedPoint = null
                             capturedStartH3Res8 = null
                             gapPending = false
+                            finalizeRequested = false
+                            gapRestartPoints.clear()
                             updateState {
                                 ActiveRideHudUiState(
                                     phase = RideRecordingPhase.RECORDING,
@@ -192,6 +198,8 @@ public class ActiveRideHudViewModel(
     }
 
     private fun recordFix(intent: ActiveRideHudIntent.RecordFix) {
+        if (finalizeRequested) return
+
         viewModelScope.launch {
             fixMutex.withLock {
                 val state = currentState
@@ -209,6 +217,9 @@ public class ActiveRideHudViewModel(
                         }
                         val previous = lastConfirmedPoint
                         val isContinuous = previous != null && !gapPending
+                        if (previous != null && gapPending) {
+                            gapRestartPoints += intent.point
+                        }
                         val deltaMeters = if (isContinuous) {
                             GeoMath.haversineMeters(previous!!, intent.point)
                         } else {
@@ -294,18 +305,23 @@ public class ActiveRideHudViewModel(
         }
         if (!transitionGate.tryAcquire()) return
 
-        updateState { it.copy(phase = RideRecordingPhase.FINALIZING, currentSpeedMps = 0.0, errorMessage = null) }
+        // WHY: defer FINALIZING phase transition until fixMutex is acquired so already-queued RecordFix coroutines flush first.
+        finalizeRequested = true
         viewModelScope.launch {
             var finalized = false
             try {
                 fixMutex.withLock {
+                    updateState {
+                        it.copy(phase = RideRecordingPhase.FINALIZING, currentSpeedMps = 0.0, errorMessage = null)
+                    }
                     val snapshot = currentState
                     val rideId = snapshot.activeRideId ?: return@withLock
                     val riderId = snapshot.riderId ?: return@withLock
                     val startedAtMs = snapshot.startedAtMs ?: clock.nowEpochMs().coerceAtLeast(0L)
 
                     val result = runCancellableCatching {
-                        val track = recordingPort.finalizeRide(rideId)
+                        val rawTrack = recordingPort.finalizeRide(rideId)
+                        val track = rawTrack?.let { splitTrackAtGapBoundaries(it, gapRestartPoints) }
                         val endedAtMs = maxOf(startedAtMs, clock.nowEpochMs().coerceAtLeast(0L))
                         val startCell = capturedStartH3Res8
                             ?: snapshot.sessionHexIds.firstOrNull()
@@ -378,12 +394,53 @@ public class ActiveRideHudViewModel(
                     )
                 }
             } finally {
+                finalizeRequested = false
                 if (!finalized && currentState.phase == RideRecordingPhase.FINALIZING) {
                     updateState { it.copy(phase = RideRecordingPhase.PAUSED) }
                 }
                 transitionGate.release()
             }
         }
+    }
+
+    private fun splitTrackAtGapBoundaries(track: Track, restartPoints: List<TrackPoint>): Track {
+        if (restartPoints.isEmpty() || track.segments.isEmpty()) return track
+
+        // INVARIANT: ADR-003 §2.3 requires a distinct TrackSegment after every pause or system interruption gap.
+        val resultSegments = mutableListOf<TrackSegment>()
+        var nextBreakIdx = 0
+        var nextSegmentIndex = 0
+
+        for (segment in track.segments) {
+            if (segment.points.isEmpty()) {
+                resultSegments += segment.copy(index = nextSegmentIndex++)
+                continue
+            }
+            var currentPoints = mutableListOf<TrackPoint>()
+            for (point in segment.points) {
+                val matchesBreak = nextBreakIdx < restartPoints.size && point == restartPoints[nextBreakIdx]
+                if (matchesBreak) {
+                    nextBreakIdx++
+                    if (currentPoints.isNotEmpty()) {
+                        resultSegments += TrackSegment(
+                            index = nextSegmentIndex++,
+                            points = currentPoints,
+                            suspectedMotorized = segment.suspectedMotorized,
+                        )
+                        currentPoints = mutableListOf()
+                    }
+                }
+                currentPoints += point
+            }
+            if (currentPoints.isNotEmpty()) {
+                resultSegments += TrackSegment(
+                    index = nextSegmentIndex++,
+                    points = currentPoints,
+                    suspectedMotorized = segment.suspectedMotorized,
+                )
+            }
+        }
+        return track.copy(segments = resultSegments)
     }
 
     private fun evaluateEntitlement(remote: RemoteEntitlementSnapshot?) {
@@ -428,6 +485,8 @@ public class ActiveRideHudViewModel(
         lastConfirmedPoint = null
         capturedStartH3Res8 = null
         gapPending = false
+        finalizeRequested = false
+        gapRestartPoints.clear()
         updateState { current ->
             ActiveRideHudUiState(accessState = current.accessState)
         }

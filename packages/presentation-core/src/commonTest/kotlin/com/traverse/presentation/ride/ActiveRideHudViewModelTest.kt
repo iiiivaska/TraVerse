@@ -332,4 +332,103 @@ class ActiveRideHudViewModelTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun queuedFixesBeforeFinishRideAreFlushedIntoFinalizedTrackAndMetrics() = runTest {
+        val walGate = CompletableDeferred<Boolean>()
+        val clock = FakeClock(1_700_000_000_000L)
+        val storage = FakeStoragePort()
+        var fixIndex = 0
+        val recording = FakeRecordingPort().apply {
+            onAppendFix = { _, _ ->
+                if (fixIndex++ == 0) walGate.await() else true
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = ActiveRideHudViewModel(
+                recordingPort = recording,
+                storagePort = storage,
+                entitlementEngine = EntitlementEngine(clock),
+                clock = clock,
+                idGenerator = UuidV7Generator(clock, Random(31)),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+
+            vm.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId))
+            advanceUntilIdle()
+
+            val p1 = TrackPoint(47.3769, 8.5417, timestampMs = clock.currentMs, speedMps = 6.0)
+            val p2 = TrackPoint(47.3779, 8.5417, timestampMs = clock.currentMs + 10_000L, speedMps = 6.0)
+            vm.onIntent(ActiveRideHudIntent.RecordFix(point = p1, discoveredHexId = hexA, startH3Res8 = startRes8))
+            vm.onIntent(ActiveRideHudIntent.RecordFix(point = p2, discoveredHexId = hexB))
+            vm.onIntent(ActiveRideHudIntent.FinishRide)
+            vm.onIntent(ActiveRideHudIntent.FinishRide)
+
+            walGate.complete(true)
+            advanceUntilIdle()
+
+            assertEquals(RideRecordingPhase.SUMMARY, vm.uiState.value.phase)
+            assertEquals(2, vm.uiState.value.confirmedFixCount)
+            assertEquals(1, recording.finalizeRideCalls)
+            val ride = assertNotNull(vm.uiState.value.completedRide)
+            assertEquals(setOf(hexA, hexB), ride.unlockedHexIds)
+            assertTrue(ride.distanceMeters > 100.0)
+            assertEquals(listOf(p1, p2), ride.track?.allPoints)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun systemInterruptionAndPauseSplitFinalizedTrackIntoSeparateSegments() = runTest {
+        val clock = FakeClock(1_700_000_000_000L)
+        val storage = FakeStoragePort()
+        val recording = FakeRecordingPort()
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = ActiveRideHudViewModel(
+                recordingPort = recording,
+                storagePort = storage,
+                entitlementEngine = EntitlementEngine(clock),
+                clock = clock,
+                idGenerator = UuidV7Generator(clock, Random(32)),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+
+            val p1 = TrackPoint(47.3769, 8.5417, timestampMs = clock.currentMs, speedMps = 6.0)
+            val p2 = TrackPoint(47.3900, 8.5417, timestampMs = clock.currentMs + 60_000L, speedMps = 6.0)
+            val p3 = TrackPoint(47.4050, 8.5417, timestampMs = clock.currentMs + 120_000L, speedMps = 6.0)
+
+            vm.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId))
+            advanceUntilIdle()
+
+            vm.onIntent(ActiveRideHudIntent.RecordFix(point = p1, discoveredHexId = hexA, startH3Res8 = startRes8))
+            advanceUntilIdle()
+
+            vm.onIntent(ActiveRideHudIntent.MarkSystemInterruption)
+            vm.onIntent(ActiveRideHudIntent.ResumeRide)
+            vm.onIntent(ActiveRideHudIntent.RecordFix(point = p2, discoveredHexId = hexB))
+            advanceUntilIdle()
+
+            vm.onIntent(ActiveRideHudIntent.PauseRide)
+            vm.onIntent(ActiveRideHudIntent.ResumeRide)
+            vm.onIntent(ActiveRideHudIntent.RecordFix(point = p3, discoveredHexId = hexB))
+            advanceUntilIdle()
+
+            vm.onIntent(ActiveRideHudIntent.FinishRide)
+            advanceUntilIdle()
+
+            val segments = assertNotNull(vm.uiState.value.completedRide?.track?.segments)
+            assertEquals(3, segments.size)
+            assertEquals(listOf(p1), segments[0].points)
+            assertEquals(listOf(p2), segments[1].points)
+            assertEquals(listOf(p3), segments[2].points)
+            assertEquals(0.0, vm.uiState.value.distanceMeters, 1e-6)
+        } finally {
+            scope.cancel()
+        }
+    }
 }

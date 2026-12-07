@@ -13,6 +13,7 @@ import com.traverse.domain.model.UuidV7
 import com.traverse.domain.model.UuidV7Generator
 import com.traverse.presentation.atlas.AtlasMapIntent
 import com.traverse.presentation.atlas.AtlasMapViewModel
+import com.traverse.presentation.atlas.InMemoryRegionPackHexIndex
 import com.traverse.presentation.garage.BikeGarageIntent
 import com.traverse.presentation.garage.BikeGarageViewModel
 import com.traverse.presentation.garage.InMemoryMaintenanceScheduleStore
@@ -113,7 +114,16 @@ class EndToEndPresentationFlowTest {
                 scope = scope,
             )
             val summaryVm = PostRideSummaryViewModel(storage, clipper, redactor, scope)
-            val atlasVm = AtlasMapViewModel(riderId, storage, FakeRoutingEnginePort(), redactor, scope)
+            val atlasVm = AtlasMapViewModel(
+                riderId = riderId,
+                storagePort = storage,
+                routingEngine = FakeRoutingEnginePort(),
+                redactor = redactor,
+                scope = scope,
+                regionPackHexIndex = InMemoryRegionPackHexIndex(
+                    mapOf("eu-zurich" to setOf(hex1, hex2, hex3)),
+                ),
+            )
 
             garageVm.onIntent(BikeGarageIntent.AddBike(name = "Explorer Gravel"))
             privacyVm.onIntent(
@@ -169,6 +179,7 @@ class EndToEndPresentationFlowTest {
             val completedRide = hudVm.uiState.value.completedRide
             assertNotNull(completedRide)
             assertTrue(completedRide.distanceMeters > 700.0)
+            assertEquals(2, completedRide.track?.segments?.size)
 
             summaryVm.onIntent(PostRideSummaryIntent.LoadRide(completedRide.id))
             advanceUntilIdle()
