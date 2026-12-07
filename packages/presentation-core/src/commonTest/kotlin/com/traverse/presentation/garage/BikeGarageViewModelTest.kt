@@ -3,6 +3,7 @@ package com.traverse.presentation.garage
 import com.traverse.domain.entitlements.EntitlementEngine
 import com.traverse.domain.entitlements.PersistedEntitlementState
 import com.traverse.domain.entitlements.PlanType
+import com.traverse.domain.model.Bike
 import com.traverse.domain.model.HexId
 import com.traverse.domain.model.Ride
 import com.traverse.domain.model.RideProvenance
@@ -253,6 +254,76 @@ class BikeGarageViewModelTest {
             advanceUntilIdle()
             assertEquals(10_000.0, vm.uiState.value.bikes.single().computedDistanceMeters, 1e-6)
             assertEquals(10_000.0, storage.getBikeById(bikeId)?.cumulativeDistanceMeters ?: -1.0, 1e-6)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun recalculateMileagePreservesRestoredBikeBaseOdometerWithoutHealthKitLeak() = runTest {
+        val clock = FakeClock(1_700_000_000_000L)
+        val storage = FakeStoragePort()
+        val idGen = UuidV7Generator(clock, Random(77))
+        val restoredBikeId = idGen.next()
+        storage.saveBike(
+            Bike(
+                id = restoredBikeId,
+                name = "Restored Touring",
+                isPrimary = true,
+                cumulativeDistanceMeters = 20_000.0,
+                createdAtMs = clock.currentMs - 1_000_000L,
+            ),
+        )
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = BikeGarageViewModel(
+                storagePort = storage,
+                scheduleStore = InMemoryMaintenanceScheduleStore(),
+                entitlementEngine = EntitlementEngine(clock),
+                clock = clock,
+                idGenerator = idGen,
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+
+            vm.onIntent(BikeGarageIntent.Load)
+            advanceUntilIdle()
+            assertEquals(20_000.0, vm.uiState.value.bikes.single().computedDistanceMeters, 1e-6)
+
+            storage.saveRide(
+                Ride(
+                    id = idGen.next(),
+                    riderId = riderId,
+                    bikeId = restoredBikeId,
+                    startedAtMs = clock.currentMs,
+                    endedAtMs = clock.currentMs + 1_800_000L,
+                    distanceMeters = 5_000.0,
+                    startH3Res8 = startRes8,
+                    unlockedHexIds = setOf(hex1),
+                    provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
+                ),
+            )
+            storage.saveRide(
+                Ride(
+                    id = idGen.next(),
+                    riderId = riderId,
+                    bikeId = restoredBikeId,
+                    startedAtMs = clock.currentMs + 3_600_000L,
+                    endedAtMs = clock.currentMs + 7_200_000L,
+                    distanceMeters = 8_000.0,
+                    startH3Res8 = startRes8,
+                    unlockedHexIds = setOf(hex1),
+                    provenance = RideProvenance(sourceProvider = SourceProvider.APPLE_HEALTHKIT),
+                ),
+            )
+
+            vm.onIntent(BikeGarageIntent.RecalculateMileage)
+            advanceUntilIdle()
+
+            val item = vm.uiState.value.bikes.single()
+            assertEquals(33_000.0, item.computedDistanceMeters, 1e-6)
+            assertEquals(25_000.0, item.bike.cumulativeDistanceMeters, 1e-6)
+            assertEquals(25_000.0, storage.getBikeById(restoredBikeId)?.cumulativeDistanceMeters ?: -1.0, 1e-6)
         } finally {
             scope.cancel()
         }

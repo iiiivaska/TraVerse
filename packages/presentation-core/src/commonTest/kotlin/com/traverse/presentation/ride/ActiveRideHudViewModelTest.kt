@@ -21,7 +21,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -693,6 +695,46 @@ class ActiveRideHudViewModelTest {
             val ride = assertNotNull(vm.uiState.value.completedRide)
             assertTrue(ride.distanceMeters > 200.0 && ride.distanceMeters < 240.0)
             assertEquals(ride.distanceMeters, vm.uiState.value.distanceMeters, 1e-6)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun finishEmptyRideWithZeroFixesReturnsCleanlyToIdleWithoutPersistingRide() = runTest {
+        val clock = FakeClock(1_700_000_000_000L)
+        val storage = FakeStoragePort()
+        val recording = FakeRecordingPort()
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = ActiveRideHudViewModel(
+                recordingPort = recording,
+                storagePort = storage,
+                entitlementEngine = EntitlementEngine(clock),
+                clock = clock,
+                idGenerator = UuidV7Generator(clock, Random(46)),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+
+            vm.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId))
+            advanceUntilIdle()
+            val startedId = assertNotNull(vm.uiState.value.activeRideId)
+            assertEquals(ActiveRideHudEffect.RideStarted(startedId), vm.effects.first())
+
+            val discardedEffect = async { vm.effects.first() }
+            vm.onIntent(ActiveRideHudIntent.FinishRide)
+            advanceUntilIdle()
+
+            assertEquals(RideRecordingPhase.IDLE, vm.uiState.value.phase)
+            assertNull(vm.uiState.value.activeRideId)
+            assertNull(vm.uiState.value.errorMessage)
+            assertEquals(0, storage.rides.size)
+            assertEquals(ActiveRideHudEffect.EmptyRideDiscarded(startedId), discardedEffect.await())
+
+            vm.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId))
+            advanceUntilIdle()
+            assertEquals(RideRecordingPhase.RECORDING, vm.uiState.value.phase)
         } finally {
             scope.cancel()
         }

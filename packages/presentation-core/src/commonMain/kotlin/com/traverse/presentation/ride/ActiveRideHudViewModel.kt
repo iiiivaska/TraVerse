@@ -82,6 +82,8 @@ public sealed interface ActiveRideHudIntent {
 
     public data object FinishRide : ActiveRideHudIntent
 
+    public data object DiscardEmptyRide : ActiveRideHudIntent
+
     public data class EvaluateEntitlement(val remote: RemoteEntitlementSnapshot?) : ActiveRideHudIntent
 
     public data object ResetToIdle : ActiveRideHudIntent
@@ -93,6 +95,8 @@ public sealed interface ActiveRideHudEffect {
     public data class RideStarted(val rideId: UuidV7) : ActiveRideHudEffect
 
     public data class RideFinalized(val ride: Ride) : ActiveRideHudEffect
+
+    public data class EmptyRideDiscarded(val rideId: UuidV7) : ActiveRideHudEffect
 
     public data class WalAppendRejected(val timestampMs: Long) : ActiveRideHudEffect
 
@@ -139,6 +143,7 @@ public class ActiveRideHudViewModel(
             ActiveRideHudIntent.ResumeRide -> resumeRide()
             ActiveRideHudIntent.MarkSystemInterruption -> markSystemInterruption()
             ActiveRideHudIntent.FinishRide -> finishRide()
+            ActiveRideHudIntent.DiscardEmptyRide -> discardEmptyRide()
             is ActiveRideHudIntent.EvaluateEntitlement -> evaluateEntitlement(intent.remote)
             ActiveRideHudIntent.ResetToIdle -> resetToIdle()
             ActiveRideHudIntent.DismissError -> updateState { it.copy(errorMessage = null) }
@@ -348,17 +353,36 @@ public class ActiveRideHudViewModel(
 
                     val result = runCancellableCatching {
                         val rawTrack = recordingPort.finalizeRide(rideId)
+                        // WHY: allow exiting cleanly without persisting a Ride when 0 GPS fixes were confirmed (e.g. location permission denied).
+                        if (snapshot.confirmedFixCount == 0) {
+                            val persistedEntitlement = storagePort.getEntitlementState()
+                            val postRideEval = if (
+                                persistedEntitlement.deferredDowngradePending ||
+                                persistedEntitlement.planType.isRecurringOrTrial
+                            ) {
+                                val eval = entitlementEngine.reconcile(
+                                    persisted = persistedEntitlement,
+                                    remote = null,
+                                    isRideActive = false,
+                                )
+                                storagePort.saveEntitlementState(eval.updatedState)
+                                eval
+                            } else {
+                                null
+                            }
+                            return@runCancellableCatching FinalizeOutcome.DiscardedEmpty(rideId, postRideEval)
+                        }
                         // INVARIANT: never finalize confirmed GPS fixes without a persisted Track (ADR-003 §2.3).
-                        if (snapshot.confirmedFixCount > 0 && (rawTrack == null || rawTrack.allPoints.isEmpty())) {
+                        if (rawTrack == null || rawTrack.allPoints.isEmpty()) {
                             error("Recording WAL finalization returned no Track")
                         }
-                        val track = rawTrack?.let { splitTrackAtGapBoundaries(it, gapRestartPoints) }
+                        val track = splitTrackAtGapBoundaries(rawTrack, gapRestartPoints)
                         val endedAtMs = maxOf(startedAtMs, clock.nowEpochMs().coerceAtLeast(0L))
                         // INVARIANT: startH3Res8 must be a genuine H3 Res 8 cell for MultiSourceDeduplicator — never a Res 10 hex or placeholder.
                         val startCell = capturedStartH3Res8
                             ?: firstConfirmedPoint?.let { startCellResolver.resolveStartH3Res8(it) }
                             ?: error("Missing H3 Res 8 start cell for Ride")
-                        val hasMotorizedSegments = track?.segments?.any { it.suspectedMotorized } == true
+                        val hasMotorizedSegments = track.segments.any { it.suspectedMotorized }
                         val integrityFlag = if (hasMotorizedSegments) {
                             IntegrityFlag.TRIMMED_MOTORIZED
                         } else {
@@ -366,7 +390,7 @@ public class ActiveRideHudViewModel(
                         }
                         // INVARIANT: ADR-003 §2.4 prohibits revealing Hexes from suspected_motorized segments before user override.
                         val eligibleHexIds = if (hasMotorizedSegments) {
-                            track?.segments.orEmpty()
+                            track.segments
                                 .asSequence()
                                 .filterNot { it.suspectedMotorized }
                                 .flatMap { it.points.asSequence() }
@@ -376,11 +400,7 @@ public class ActiveRideHudViewModel(
                             snapshot.sessionHexIds
                         }
                         // INVARIANT: compute persisted Ride distance strictly within final non-motorized TrackSegments so GPS-jump splits never add straight-line distance (ADR-003 §2.3 & §2.4).
-                        val finalDistanceMeters = if (track != null) {
-                            GeoMath.trackDistanceMeters(track)
-                        } else {
-                            snapshot.distanceMeters
-                        }
+                        val finalDistanceMeters = GeoMath.trackDistanceMeters(track)
                         val ride = Ride(
                             id = rideId,
                             riderId = riderId,
@@ -416,30 +436,55 @@ public class ActiveRideHudViewModel(
                         } else {
                             null
                         }
-                        ride to postRideEval
+                        FinalizeOutcome.Persisted(ride, postRideEval)
                     }
                     result.fold(
-                        onSuccess = { (ride, postRideEval) ->
+                        onSuccess = { outcome ->
                             finalized = true
-                            val downgradedAfterRide = postRideEval != null && !postRideEval.accessState.hasProAccess
-                            updateState { current ->
-                                current.copy(
-                                    phase = RideRecordingPhase.SUMMARY,
-                                    distanceMeters = ride.distanceMeters,
-                                    completedRide = ride,
-                                    accessState = postRideEval?.accessState ?: current.accessState,
-                                    isMidRideEntitlementProtected = false,
-                                    errorMessage = null,
-                                )
+                            when (outcome) {
+                                is FinalizeOutcome.DiscardedEmpty -> {
+                                    val postRideEval = outcome.postRideEval
+                                    val downgradedAfterRide = postRideEval != null && !postRideEval.accessState.hasProAccess
+                                    clearSessionTracking()
+                                    updateState { current ->
+                                        ActiveRideHudUiState(
+                                            accessState = postRideEval?.accessState ?: current.accessState,
+                                        )
+                                    }
+                                    if (downgradedAfterRide) {
+                                        emitEffect(
+                                            ActiveRideHudEffect.PostRideDowngradeApplied(
+                                                showOfflineRecheckBanner = postRideEval!!.showOfflineRecheckBanner,
+                                            ),
+                                        )
+                                    }
+                                    emitEffect(ActiveRideHudEffect.EmptyRideDiscarded(outcome.rideId))
+                                }
+
+                                is FinalizeOutcome.Persisted -> {
+                                    val ride = outcome.ride
+                                    val postRideEval = outcome.postRideEval
+                                    val downgradedAfterRide = postRideEval != null && !postRideEval.accessState.hasProAccess
+                                    updateState { current ->
+                                        current.copy(
+                                            phase = RideRecordingPhase.SUMMARY,
+                                            distanceMeters = ride.distanceMeters,
+                                            completedRide = ride,
+                                            accessState = postRideEval?.accessState ?: current.accessState,
+                                            isMidRideEntitlementProtected = false,
+                                            errorMessage = null,
+                                        )
+                                    }
+                                    if (downgradedAfterRide) {
+                                        emitEffect(
+                                            ActiveRideHudEffect.PostRideDowngradeApplied(
+                                                showOfflineRecheckBanner = postRideEval!!.showOfflineRecheckBanner,
+                                            ),
+                                        )
+                                    }
+                                    emitEffect(ActiveRideHudEffect.RideFinalized(ride))
+                                }
                             }
-                            if (downgradedAfterRide) {
-                                emitEffect(
-                                    ActiveRideHudEffect.PostRideDowngradeApplied(
-                                        showOfflineRecheckBanner = postRideEval!!.showOfflineRecheckBanner,
-                                    ),
-                                )
-                            }
-                            emitEffect(ActiveRideHudEffect.RideFinalized(ride))
                         },
                         onFailure = { error ->
                             // INVARIANT: keep active Ride paused on finalization error so confirmed WAL Track is never lost.
@@ -536,10 +581,22 @@ public class ActiveRideHudViewModel(
         }
     }
 
+    private fun discardEmptyRide() {
+        if (currentState.confirmedFixCount > 0) return
+        finishRide()
+    }
+
     private fun resetToIdle() {
         if (currentState.phase != RideRecordingPhase.SUMMARY && currentState.phase != RideRecordingPhase.IDLE) {
             return
         }
+        clearSessionTracking()
+        updateState { current ->
+            ActiveRideHudUiState(accessState = current.accessState)
+        }
+    }
+
+    private fun clearSessionTracking() {
         baselineUnlockedHexIds = emptySet()
         firstConfirmedPoint = null
         lastConfirmedPoint = null
@@ -550,8 +607,17 @@ public class ActiveRideHudViewModel(
         lastConfirmedSegmentEpoch = null
         gapRestartPoints.clear()
         hexByConfirmedPoint.clear()
-        updateState { current ->
-            ActiveRideHudUiState(accessState = current.accessState)
-        }
+    }
+
+    private sealed interface FinalizeOutcome {
+        data class DiscardedEmpty(
+            val rideId: UuidV7,
+            val postRideEval: com.traverse.domain.entitlements.EntitlementEvaluation?,
+        ) : FinalizeOutcome
+
+        data class Persisted(
+            val ride: Ride,
+            val postRideEval: com.traverse.domain.entitlements.EntitlementEvaluation?,
+        ) : FinalizeOutcome
     }
 }

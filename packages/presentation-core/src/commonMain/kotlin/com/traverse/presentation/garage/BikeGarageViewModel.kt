@@ -137,6 +137,7 @@ public class BikeGarageViewModel(
 ) {
     private val mutationGate = InFlightGate()
     private var loadJob: Job? = null
+    private val baseOdometerByBikeId: MutableMap<UuidV7, Double> = linkedMapOf()
 
     public fun onIntent(intent: BikeGarageIntent) {
         when (intent) {
@@ -303,6 +304,7 @@ public class BikeGarageViewModel(
                     val existing = storagePort.getBikeById(bikeId)
                     storagePort.deleteBike(bikeId)
                     scheduleStore.deleteForBike(bikeId)
+                    baseOdometerByBikeId.remove(bikeId)
                     if (existing?.isPrimary == true) {
                         val remaining = storagePort.getAllBikes()
                         val nextPrimary = remaining.firstOrNull()
@@ -539,9 +541,16 @@ public class BikeGarageViewModel(
         val items = bikes.map { bike ->
             val bikeAllRides = allRidesByBike[bike.id].orEmpty()
             val bikeMainRides = mainRidesByBike[bike.id].orEmpty()
-            val displayedDistance = bikeAllRides.sumOf { it.distanceMeters }
-            // INVARIANT: Apple 5.1.3 / ADR-003 §2.1 forbids persisting HealthKit-derived mileage into main.sqlite / backup-eligible Bike records.
-            val backupEligibleDistance = bikeMainRides.sumOf { it.distanceMeters }
+            val mainRidesDistance = bikeMainRides.sumOf { it.distanceMeters }
+            val hkRidesDistance = bikeAllRides
+                .filter { it.provenance.sourceProvider.isHealthKit }
+                .sumOf { it.distanceMeters }
+            // INVARIANT: preserve pre-existing base odometer from backup-restored Bikes (AtlasBackupService) while keeping HealthKit mileage strictly out of main.sqlite (ADR-003 §2.1).
+            val baseOdometer = baseOdometerByBikeId.getOrPut(bike.id) {
+                (bike.cumulativeDistanceMeters - mainRidesDistance).coerceAtLeast(0.0)
+            }
+            val backupEligibleDistance = baseOdometer + mainRidesDistance
+            val displayedDistance = backupEligibleDistance + hkRidesDistance
             val syncedBike = if (persistRecomputedDistance && bike.cumulativeDistanceMeters != backupEligibleDistance) {
                 val updated = bike.copy(cumulativeDistanceMeters = backupEligibleDistance)
                 storagePort.saveBike(updated)
