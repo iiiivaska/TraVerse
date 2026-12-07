@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- INVARIANT: ADR-006 §7.1 — required for EU Sentry allowlisted crash/envelope transport (HttpURLConnection). -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <!-- INVARIANT: D-60 B — non-UI shell (0 Activity screens); extractNativeLibs=false for 16 KB zipalign; ADR-003 §2.1 selective backup via dataExtractionRules/fullBackupContent. -->
     <application
         android:name=".TraVerseApplication"

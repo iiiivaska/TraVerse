@@ -161,6 +161,54 @@ class AllowlistPrivacyFirewall(
         return types.joinToString(separator = " <- ")
     }
 
+    // INVARIANT: ADR-006 §6.4 — capture strictly allowlisted symbolic Kotlin/JVM frames (0 Throwable.message, 0 locals/args, 0 OS paths).
+    fun sanitizeThrowableStackFrames(
+        throwable: Throwable,
+        maxFrames: Int = MAX_STACK_FRAMES,
+    ): List<StructuredStackFrame> {
+        val raw = extractRawStackFrames(throwable, maxFrames)
+        if (raw.isNotEmpty()) {
+            return sanitizeRawStackFrames(raw, maxFrames)
+        }
+        val cause = throwable.cause
+        return if (cause != null && cause !== throwable) {
+            sanitizeRawStackFrames(extractRawStackFrames(cause, maxFrames), maxFrames)
+        } else {
+            emptyList()
+        }
+    }
+
+    fun sanitizeRawStackFrames(
+        rawFrames: List<RawStackFrame>,
+        maxFrames: Int = MAX_STACK_FRAMES,
+    ): List<StructuredStackFrame> {
+        if (maxFrames <= 0 || rawFrames.isEmpty()) return emptyList()
+        val out = ArrayList<StructuredStackFrame>(minOf(rawFrames.size, maxFrames))
+        for (raw in rawFrames) {
+            if (out.size >= maxFrames) break
+            val module = raw.module.trim()
+            val function = raw.function.trim()
+            if (!SAFE_FRAME_MODULE_RE.matches(module) || redactor.redactMessage(module) != module) continue
+            if (!SAFE_FRAME_FUNCTION_RE.matches(function) || redactor.redactMessage(function) != function) continue
+            val safeFile = raw.fileName?.trim()?.takeIf { candidate ->
+                !candidate.contains("..") &&
+                    SAFE_SOURCE_BASENAME_RE.matches(candidate) &&
+                    redactor.redactMessage(candidate) == candidate
+            }
+            val safeLine = raw.lineNumber?.takeIf { it in 1..MAX_REASONABLE_LINE_NUMBER }
+            out.add(
+                StructuredStackFrame(
+                    module = module,
+                    function = function,
+                    fileName = safeFile,
+                    lineNumber = safeLine,
+                    inApp = module.startsWith("com.traverse.") || module.startsWith("TraVerse"),
+                ),
+            )
+        }
+        return out
+    }
+
     fun scrubStringValue(raw: String): String = redactor.redactMessage(raw)
 
     // INVARIANT: ADR-006 §6.2 — redact typed string fields BEFORE JSON encoding so numeric JSON fields remain valid JSON.
@@ -281,8 +329,13 @@ class AllowlistPrivacyFirewall(
 
     companion object {
         private const val MAX_THROWABLE_CHAIN_DEPTH: Int = 8
+        const val MAX_STACK_FRAMES: Int = 64
+        private const val MAX_REASONABLE_LINE_NUMBER: Int = 1_000_000
         private val SAFE_ENUM_TAG_RE = Regex("""^[A-Za-z0-9._+-]{1,64}$""")
         private val SAFE_EXCEPTION_TYPE_RE = Regex("""^[A-Za-z0-9_.$]{1,64}$""")
+        private val SAFE_FRAME_MODULE_RE = Regex("""^[A-Za-z0-9_.$-]{1,160}$""")
+        private val SAFE_FRAME_FUNCTION_RE = Regex("""^[A-Za-z0-9_.$<>-]{1,128}$""")
+        private val SAFE_SOURCE_BASENAME_RE = Regex("""^(?:SourceFile|[A-Za-z0-9_.$-]{1,96}\.(?:kt|java|swift))$""")
 
         private val ALLOWED_SCOPE_TAG_KEYS = setOf(
             "env",

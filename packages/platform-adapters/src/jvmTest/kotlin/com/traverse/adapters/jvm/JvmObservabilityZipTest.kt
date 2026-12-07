@@ -663,6 +663,57 @@ class JvmObservabilityZipTest {
         assertTrue(fs.freeSpaceBytes() >= walReserve)
     }
 
+    @Test
+    fun unhandledExceptionSerializesStructuredAllowlistedStackFramesIntoSentryWireEnvelope() {
+        val posted = ArrayList<String>()
+        val fs = com.traverse.adapters.observability.InMemoryDiagnosticFileSystem()
+        val guard = DiagnosticStorageGuard(fs)
+        val dsn = "https://pub@o42.ingest.de.sentry.io/7"
+        val transport = com.traverse.adapters.observability.JvmDiskBackedSentryEuTransport(
+            dsn = dsn,
+            storageGuard = guard,
+            httpPoster = com.traverse.adapters.observability.SentryEuHttpPoster { _, _, _, wire ->
+                posted.add(wire)
+                true
+            },
+        )
+        val adapter = com.traverse.adapters.observability.SentryEuAllowlistAdapter(
+            options = com.traverse.adapters.observability.SentryEuOptions(
+                dsn = dsn,
+                environment = RuntimeEnvironment.PRODUCTION,
+                releaseBuild = "0.1.0+12-release",
+            ),
+            firewall = com.traverse.adapters.observability.AllowlistPrivacyFirewall(),
+            transport = transport,
+        )
+
+        fun innerCrashSite(): RuntimeException =
+            IllegalStateException("secret 52.516275,13.377704 /Users/demo/private.gpx")
+
+        val boom = innerCrashSite()
+        assertTrue(adapter.captureUnhandledException(boom, LogChannel.APP_ANDROID_LIFECYCLE, monoNs = 999L, isFatal = true))
+        assertEquals(1, adapter.flushDeferredNonFatals())
+        assertEquals(1, posted.size)
+
+        val wireLines = posted.single().trimEnd('\n').split('\n')
+        assertEquals(3, wireLines.size)
+        val eventJson = wireLines[2]
+        assertTrue(wireLines[1].contains("\"length\":${eventJson.encodeToByteArray().size}"), wireLines[1])
+        assertTrue(eventJson.contains("\"platform\":\"java\""), eventJson)
+        assertTrue(eventJson.contains("\"type\":\"IllegalStateException\""), eventJson)
+        assertTrue(eventJson.contains("\"stacktrace\":{\"frames\":["), eventJson)
+        assertTrue(eventJson.contains("\"module\":\"com.traverse.adapters.jvm.JvmObservabilityZipTest\""), eventJson)
+        assertTrue(eventJson.contains("\"filename\":\"JvmObservabilityZipTest.kt\""), eventJson)
+        assertTrue(eventJson.contains("\"in_app\":true"), eventJson)
+        // Sentry Stack Trace Interface places oldest caller first and crash site last.
+        val outerIdx = eventJson.indexOf("unhandledExceptionSerializesStructuredAllowlistedStackFramesIntoSentryWireEnvelope")
+        val innerIdx = eventJson.indexOf("innerCrashSite")
+        assertTrue(outerIdx in 0 until innerIdx, "Expected oldest-caller-first frame ordering in $eventJson")
+        assertFalse(eventJson.contains("52.516275"), eventJson)
+        assertFalse(eventJson.contains("private.gpx"), eventJson)
+        assertFalse(eventJson.contains("/Users/demo"), eventJson)
+    }
+
     private fun readZipEntries(zipBytes: ByteArray): Map<String, ByteArray> {
         val out = LinkedHashMap<String, ByteArray>()
         ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->

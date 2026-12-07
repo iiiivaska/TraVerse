@@ -66,6 +66,14 @@ data class TelemetryBreadcrumb(
     val kv: Map<String, KvValue>,
 )
 
+data class StructuredStackFrame(
+    val module: String,
+    val function: String,
+    val fileName: String? = null,
+    val lineNumber: Int? = null,
+    val inApp: Boolean = false,
+)
+
 data class TelemetryEnvelope(
     val channel: String,
     val eventName: String,
@@ -76,6 +84,7 @@ data class TelemetryEnvelope(
     val monoNs: Long,
     val kv: Map<String, KvValue>,
     val exceptionSummary: String? = null,
+    val stackFrames: List<StructuredStackFrame> = emptyList(),
     val scopeTagsSnapshot: Map<String, String> = emptyMap(),
     val breadcrumbsSnapshot: List<TelemetryBreadcrumb> = emptyList(),
 )
@@ -245,6 +254,11 @@ class SentryEuAllowlistAdapter(
                 return false
             }
             val scrubbedSummary = firewall.sanitizeThrowableSummary(throwable)
+            val scrubbedFrames = if (channel.isHealthKit) {
+                emptyList()
+            } else {
+                firewall.sanitizeThrowableStackFrames(throwable)
+            }
             val kv = if (channel.isHealthKit) {
                 mapOf("status_code" to KvValue.I64(1L))
             } else {
@@ -260,6 +274,7 @@ class SentryEuAllowlistAdapter(
                 monoNs = monoNs,
                 kv = kv,
                 exceptionSummary = if (channel.isHealthKit) null else scrubbedSummary,
+                stackFrames = scrubbedFrames,
                 scopeTagsSnapshot = LinkedHashMap(scopeTags),
                 breadcrumbsSnapshot = breadcrumbs.toList(),
             )

@@ -29,6 +29,46 @@ actual fun createDefaultDrainDispatcher(): DrainDispatcher {
     }
 }
 
+@OptIn(ExperimentalNativeApi::class)
+actual fun extractRawStackFrames(throwable: Throwable, maxFrames: Int): List<RawStackFrame> {
+    if (maxFrames <= 0) return emptyList()
+    @Suppress("DEPRECATION")
+    val lines = throwable.getStackTrace()
+    val count = minOf(lines.size, maxFrames)
+    val out = ArrayList<RawStackFrame>(count)
+    for (i in 0 until count) {
+        parseNativeStackLine(lines[i])?.let(out::add)
+    }
+    return out
+}
+
+private fun parseNativeStackLine(line: String): RawStackFrame? {
+    val trimmed = line.trim()
+    if (trimmed.isEmpty()) return null
+    val kfunIdx = trimmed.indexOf("kfun:")
+    if (kfunIdx >= 0) {
+        val after = trimmed.substring(kfunIdx + 5)
+        val sigEnd = after.indexOfFirst { it == '(' || it == ' ' || it == '{' }
+        val symbol = if (sigEnd >= 0) after.substring(0, sigEnd) else after
+        val hashIdx = symbol.indexOf('#')
+        return if (hashIdx > 0 && hashIdx + 1 < symbol.length) {
+            RawStackFrame(
+                module = symbol.substring(0, hashIdx),
+                function = symbol.substring(hashIdx + 1),
+            )
+        } else if (symbol.isNotEmpty()) {
+            RawStackFrame(module = "kotlin.native", function = symbol)
+        } else {
+            null
+        }
+    }
+    val tokens = trimmed.split(Regex("\\s+")).let { parts ->
+        if (parts.firstOrNull() == "at") parts.drop(1) else parts
+    }
+    if (tokens.size < 4) return null
+    return RawStackFrame(module = tokens[1], function = tokens[3])
+}
+
 object IosMonotonicClock : MonotonicClock {
     // INVARIANT: ADR-006 §4.2 — Darwin CLOCK_MONOTONIC_RAW is mach_continuous_time() in nanoseconds (advances during sleep).
     override fun nowNanos(): Long =

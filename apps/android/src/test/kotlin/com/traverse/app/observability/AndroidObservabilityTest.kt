@@ -204,6 +204,24 @@ class AndroidObservabilityTest {
         val fatalWire = postedRequests.last().third
         assertTrue(fatalWire.contains("\"level\":\"fatal\""), fatalWire)
         assertTrue(fatalWire.contains("\"type\":\"RuntimeException\""), fatalWire)
+        assertTrue(fatalWire.contains("\"stacktrace\":{\"frames\":["), fatalWire)
+        assertTrue(fatalWire.contains("\"filename\":\"AndroidObservabilityTest.kt\""), fatalWire)
+        assertTrue(fatalWire.contains("\"in_app\":true"), fatalWire)
         assertFalse(fatalWire.contains("home.fit"), fatalWire)
+    }
+
+    @Test
+    fun androidManifestDeclaresInternetPermissionForProductionEuTelemetry() {
+        val candidates = listOf(
+            java.io.File("src/main/AndroidManifest.xml"),
+            java.io.File("apps/android/src/main/AndroidManifest.xml"),
+        )
+        val manifest = candidates.firstOrNull { it.isFile }
+            ?: error("Could not locate AndroidManifest.xml from ${java.io.File(".").absolutePath}")
+        val xml = manifest.readText()
+        assertTrue(
+            xml.contains("android.permission.INTERNET"),
+            "AndroidManifest.xml must declare android.permission.INTERNET for production EU Sentry transport",
+        )
     }
 }

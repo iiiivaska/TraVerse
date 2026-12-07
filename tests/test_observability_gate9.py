@@ -71,6 +71,22 @@ class TestObservabilityGate9(unittest.TestCase):
             self.assertTrue(any("BadLogcat.kt" in e for e in errs), errs)
             self.assertTrue(any("proguard-rules.pro" in e for e in errs), errs)
             self.assertTrue(any("backup_rules.xml" in e for e in errs), errs)
+            self.assertTrue(any("AndroidManifest" in e for e in errs), errs)
+
+    def test_detects_missing_internet_permission_in_android_manifest(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            manifest = root / "apps/android/src/main/AndroidManifest.xml"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text(
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                '<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n'
+                '    <application android:label="TraVerse" />\n'
+                '</manifest>\n',
+                encoding="utf-8",
+            )
+            errs = GATE9.check_android_logcat_lint_and_r8(root)
+            self.assertTrue(any("android.permission.INTERNET" in e for e in errs), errs)
 
 
 if __name__ == "__main__":

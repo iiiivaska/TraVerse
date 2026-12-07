@@ -251,6 +251,16 @@ def check_android_logcat_lint_and_r8(root: Path) -> List[str]:
         xml_text = xml_path.read_text(encoding="utf-8")
         if 'exclude' not in xml_text or 'TraVerseDiagnostics' not in xml_text:
             errors.append(f"[Backup] {xml_rel}: must explicitly exclude TraVerseDiagnostics/")
+
+    manifest_path = root / "apps/android/src/main/AndroidManifest.xml"
+    if not manifest_path.is_file():
+        errors.append("[AndroidManifest] Missing apps/android/src/main/AndroidManifest.xml")
+    else:
+        manifest_text = manifest_path.read_text(encoding="utf-8")
+        if "android.permission.INTERNET" not in manifest_text:
+            errors.append(
+                "[AndroidManifest] apps/android/src/main/AndroidManifest.xml must declare android.permission.INTERNET for EU Sentry transport"
+            )
     return errors
 
 

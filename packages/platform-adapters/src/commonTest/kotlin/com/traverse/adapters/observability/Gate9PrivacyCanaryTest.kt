@@ -188,6 +188,7 @@ class Gate9PrivacyCanaryTest {
             for (env in transport.sentEvents + transport.persistedFatals) {
                 append(env.channel).append('|').append(env.eventName).append('|')
                     .append(env.kv).append('|').append(env.exceptionSummary.orEmpty()).append('|')
+                    .append(env.stackFrames).append('|')
                     .append(env.scopeTagsSnapshot).append('\n')
             }
             append(bundle.zipBytes.decodeToString())
@@ -231,6 +232,41 @@ class Gate9PrivacyCanaryTest {
         assertFalse(env.exceptionSummary.orEmpty().contains("MorningRide.gpx"))
         assertFalse(env.exceptionSummary.orEmpty().contains("HomeRoute.fit"))
         assertFalse(env.exceptionSummary.orEmpty().contains("Cannot open"))
+        assertTrue(env.stackFrames.isNotEmpty(), "ADR-006 §6.4 requires structured symbolic frames on unhandled exception")
+        assertTrue(
+            env.stackFrames.any {
+                it.module.contains("Gate9PrivacyCanaryTest") &&
+                    it.function.contains("unhandledExceptionSummary") &&
+                    it.inApp
+            },
+            "Expected in-app symbolic Kotlin frame in ${env.stackFrames}",
+        )
+        assertFalse(env.stackFrames.toString().contains("MorningRide.gpx"))
+        assertFalse(env.stackFrames.toString().contains("HomeRoute.fit"))
+
+        val hkErr = IllegalStateException("HKWorkout count=42 duration=5432")
+        assertTrue(adapter.captureUnhandledException(hkErr, LogChannel.CORE_STORAGE_HK, monoNs = 43L, isFatal = true))
+        val hkEnv = transport.persistedFatals.last()
+        assertEquals(null, hkEnv.exceptionSummary)
+        assertTrue(hkEnv.stackFrames.isEmpty(), "Apple 5.1.3(i): core.storage.hk must emit 0 stack frames")
+
+        val sanitizedCustom = AllowlistPrivacyFirewall().sanitizeRawStackFrames(
+            listOf(
+                RawStackFrame("com.traverse.domain.RideEngine", "commitFix", "RideEngine.kt", 128),
+                RawStackFrame("a.b.c", "a", "SourceFile", 14),
+                RawStackFrame("com.traverse.domain.SafeModule", "handle", "/Users/demo/Secret.kt", 99),
+                RawStackFrame("com.traverse.Bad/Path", "fn", "Bad.kt", 10),
+                RawStackFrame("com.traverse.Ok", "bad(lat=52.516275)", "Ok.kt", 10),
+            ),
+        )
+        assertEquals(3, sanitizedCustom.size)
+        assertEquals("RideEngine.kt", sanitizedCustom[0].fileName)
+        assertEquals(128, sanitizedCustom[0].lineNumber)
+        assertTrue(sanitizedCustom[0].inApp)
+        assertEquals("SourceFile", sanitizedCustom[1].fileName)
+        assertEquals(false, sanitizedCustom[1].inApp)
+        assertEquals(null, sanitizedCustom[2].fileName, "Full OS path in fileName must be stripped")
+        assertEquals(99, sanitizedCustom[2].lineNumber)
     }
 
     companion object {

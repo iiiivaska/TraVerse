@@ -29,6 +29,25 @@ actual fun createDefaultDrainDispatcher(): DrainDispatcher {
     }
 }
 
+actual fun extractRawStackFrames(throwable: Throwable, maxFrames: Int): List<RawStackFrame> {
+    if (maxFrames <= 0) return emptyList()
+    val elements = throwable.stackTrace
+    val count = minOf(elements.size, maxFrames)
+    val out = ArrayList<RawStackFrame>(count)
+    for (i in 0 until count) {
+        val el = elements[i]
+        out.add(
+            RawStackFrame(
+                module = el.className.orEmpty(),
+                function = el.methodName.orEmpty(),
+                fileName = el.fileName,
+                lineNumber = el.lineNumber.takeIf { it > 0 },
+            ),
+        )
+    }
+    return out
+}
+
 object JvmMonotonicClock : MonotonicClock {
     override fun nowNanos(): Long = System.nanoTime().coerceAtLeast(0L)
 }
@@ -205,17 +224,35 @@ class JvmDiskBackedSentryEuTransport(
         val sb = StringBuilder(384)
         sb.append('{')
         sb.append("\"event_id\":"); JsonlV1Serializer.appendJsonString(sb, eventId); sb.append(',')
-        sb.append("\"platform\":\"other\",")
+        sb.append("\"platform\":\"java\",")
         sb.append("\"level\":"); JsonlV1Serializer.appendJsonString(sb, sentryLevel); sb.append(',')
         sb.append("\"release\":"); JsonlV1Serializer.appendJsonString(sb, envelope.releaseBuild); sb.append(',')
         sb.append("\"environment\":"); JsonlV1Serializer.appendJsonString(sb, envelope.environment); sb.append(',')
         sb.append("\"message\":{\"formatted\":"); JsonlV1Serializer.appendJsonString(sb, envelope.eventName); sb.append("},")
-        if (envelope.exceptionSummary != null) {
+        if (envelope.exceptionSummary != null || envelope.stackFrames.isNotEmpty()) {
             sb.append("\"exception\":{\"values\":[{\"type\":")
-            JsonlV1Serializer.appendJsonString(sb, envelope.exceptionSummary)
+            JsonlV1Serializer.appendJsonString(sb, envelope.exceptionSummary ?: "UnhandledException")
             sb.append(",\"mechanism\":{\"type\":\"generic\",\"handled\":")
             sb.append(!envelope.isFatal)
-            sb.append("}}]},")
+            sb.append('}')
+            if (envelope.stackFrames.isNotEmpty()) {
+                // INVARIANT: Sentry Stack Trace Interface requires oldest-caller-first ordering; strictly symbolic fields only.
+                sb.append(",\"stacktrace\":{\"frames\":[")
+                envelope.stackFrames.asReversed().forEachIndexed { idx, frame ->
+                    if (idx > 0) sb.append(',')
+                    sb.append("{\"module\":"); JsonlV1Serializer.appendJsonString(sb, frame.module)
+                    sb.append(",\"function\":"); JsonlV1Serializer.appendJsonString(sb, frame.function)
+                    if (frame.fileName != null) {
+                        sb.append(",\"filename\":"); JsonlV1Serializer.appendJsonString(sb, frame.fileName)
+                    }
+                    if (frame.lineNumber != null) {
+                        sb.append(",\"lineno\":").append(frame.lineNumber)
+                    }
+                    sb.append(",\"in_app\":").append(frame.inApp).append('}')
+                }
+                sb.append("]}")
+            }
+            sb.append("}]},")
         }
         sb.append("\"tags\":{")
         sb.append("\"channel\":"); JsonlV1Serializer.appendJsonString(sb, envelope.channel); sb.append(',')
