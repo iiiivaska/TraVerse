@@ -518,7 +518,11 @@ class ObservabilityHubTest {
         val existingSlot = fs.readFile("traverse-log-0000.jsonl")!!
         fs.writeFile("traverse-log-0000.jsonl", existingSlot + tampered.encodeToByteArray())
 
-        // Session 2: brand-new ObservabilityHub after process restart (empty RAM retainedRecords)
+        // Calling export on Session 1 (where records exist in BOTH RAM and disk) must deduplicate cleanly
+        val session1Bundle = hubSession1.exportDiagnosticZip(persistToDisk = false)
+        assertEquals(3, session1Bundle.exportedRecordCount)
+
+        // Session 2: brand-new ObservabilityHub after process restart within 24h (restores active Diagnostic Mode)
         nowMs += 60_000L
         val hubSession2 = ObservabilityHub(
             buildVersion = "0.1.0+42",
@@ -540,17 +544,264 @@ class ObservabilityHubTest {
         )
 
         val bundle = hubSession2.exportDiagnosticZip(persistToDisk = false)
-        // 3 records from Session 1 on disk + 1 record from Session 2 in RAM = 4 total, 0 duplicates
+        // 3 records from Session 1 on disk + 1 record from Session 2 = 4 total, 0 duplicates
         assertEquals(4, bundle.exportedRecordCount)
         val zipText = bundle.zipBytes.decodeToString()
         assertTrue(zipText.contains("WAL_FSYNC_SLOW"), "Missing prior-session WAL record in zip")
         assertTrue(zipText.contains("PREV_PROCESS_EXIT"), "Missing current-session exit record in zip")
         assertFalse(zipText.contains("workout_count"), "Export must re-filter disk JSONL through firewall")
         assertFalse(zipText.contains("99999"), "Export must strip tampered HK metrics from disk JSONL")
+    }
 
-        // Calling export on Session 1 (where records exist in BOTH RAM and disk) must deduplicate cleanly
-        val session1Bundle = hubSession1.exportDiagnosticZip(persistToDisk = false)
-        assertEquals(3, session1Bundle.exportedRecordCount)
+    @Test
+    fun nativeBridgeIngestPreservesRealL0DecoderEventsAndDropsSensitiveKeys() {
+        val transport = RecordingFakeTransport()
+        val backend = SentryEuAllowlistAdapter(
+            options = SentryEuOptions(
+                dsn = "https://public@o123456.ingest.de.sentry.io/42",
+                environment = RuntimeEnvironment.PRODUCTION,
+                releaseBuild = "0.1.0+42-release",
+            ),
+            firewall = AllowlistPrivacyFirewall(),
+            transport = transport,
+        )
+        val fakeBridge = object : NativeFlightRecorderBridge {
+            override fun drainBatch(maxRecords: Int): List<NativeFlightRecorderRecord> = listOf(
+                NativeFlightRecorderRecord(
+                    channelWireName = "sdk.rec.parser",
+                    eventName = "PARSER_REJECT",
+                    levelCode = LogLevel.WARN.code,
+                    statusCode = 4,
+                    tidHash = 11L,
+                    monoNs = 100L,
+                    dictVersion = 1,
+                    droppedCount = 0L,
+                    kvs = listOf(
+                        LogKv("import_fmt", KvValue.I64(1L), KvSensitivity.NONE),
+                        LogKv("byte_len", KvValue.I64(4096L), KvSensitivity.NONE),
+                        LogKv("path_hash", KvValue.U64(9999uL), KvSensitivity.PATH),
+                    ),
+                ),
+                NativeFlightRecorderRecord(
+                    channelWireName = "sdk.rec.h3",
+                    eventName = "H3_DECODE_ERR",
+                    levelCode = LogLevel.WARN.code,
+                    statusCode = 2,
+                    tidHash = 12L,
+                    monoNs = 200L,
+                    dictVersion = 1,
+                    droppedCount = 0L,
+                    kvs = listOf(
+                        LogKv("h3_major", KvValue.I64(4L), KvSensitivity.NONE),
+                        LogKv("sample_cell", KvValue.U64(0x8928308280fffffuL), KvSensitivity.GEO),
+                    ),
+                ),
+                NativeFlightRecorderRecord(
+                    channelWireName = "sdk.route.multipack",
+                    eventName = "MULTIPACK_EPOCH_ERR",
+                    levelCode = LogLevel.WARN.code,
+                    statusCode = 9,
+                    tidHash = 13L,
+                    monoNs = 300L,
+                    dictVersion = 1,
+                    droppedCount = 0L,
+                    kvs = listOf(LogKv("pack_count", KvValue.I64(2L), KvSensitivity.NONE)),
+                ),
+                NativeFlightRecorderRecord(
+                    channelWireName = "sdk.route.midgard",
+                    eventName = "MIDGARD_LOG",
+                    levelCode = LogLevel.ERROR.code,
+                    statusCode = 171,
+                    tidHash = 14L,
+                    monoNs = 400L,
+                    dictVersion = 1,
+                    droppedCount = 0L,
+                    kvs = listOf(
+                        LogKv("midgard_code", KvValue.I64(171L), KvSensitivity.NONE),
+                        LogKv("midgard_severity", KvValue.I64(4L), KvSensitivity.NONE),
+                    ),
+                ),
+                NativeFlightRecorderRecord(
+                    channelWireName = "sdk.fog.gles",
+                    eventName = "GLES_ERR",
+                    levelCode = LogLevel.ERROR.code,
+                    statusCode = 1285,
+                    tidHash = 15L,
+                    monoNs = 500L,
+                    dictVersion = 1,
+                    droppedCount = 0L,
+                    kvs = listOf(
+                        LogKv("gl_error", KvValue.I64(1285L), KvSensitivity.NONE),
+                        LogKv("slot_index", KvValue.I64(1L), KvSensitivity.NONE),
+                    ),
+                ),
+                NativeFlightRecorderRecord(
+                    channelWireName = "sdk.fog.maplibre",
+                    eventName = "MAPLIBRE_TILE_ERR",
+                    levelCode = LogLevel.ERROR.code,
+                    statusCode = 503,
+                    tidHash = 16L,
+                    monoNs = 600L,
+                    dictVersion = 1,
+                    droppedCount = 0L,
+                    kvs = listOf(LogKv("maplibre_cat", KvValue.I64(1L), KvSensitivity.NONE)),
+                ),
+            )
+
+            override fun totalDroppedCount(): Long = 0L
+
+            override fun setChannelMinLevel(channelWireName: String, level: LogLevel) = Unit
+        }
+        val hub = ObservabilityHub(
+            buildVersion = "0.1.0+42",
+            environmentResolver = RuntimeEnvironmentResolver(isDebugBuild = false) { RuntimeEnvironment.PRODUCTION },
+            clock = Clock { 1_770_000_000_000L },
+            monotonicClock = MonotonicClock { 1_000L },
+            uuidGenerator = UuidV7Generator(Clock { 1_770_000_000_000L }, Random(303)),
+            telemetryBackend = backend,
+            nativeBridge = fakeBridge,
+            drainDispatcher = DrainDispatcher {},
+        )
+
+        assertEquals(6, hub.ingestNativeBridgeBatch(32))
+        hub.drainNow()
+
+        val remoteNames = transport.sentEvents.map { it.eventName }.toSet()
+        assertEquals(
+            setOf("PARSER_REJECT", "H3_DECODE_ERR", "MULTIPACK_EPOCH_ERR", "MIDGARD_LOG", "GLES_ERR", "MAPLIBRE_TILE_ERR"),
+            remoteNames,
+        )
+        val zipBundle = hub.exportDiagnosticZip(persistToDisk = false)
+        assertEquals(6, zipBundle.exportedRecordCount)
+        val zipText = zipBundle.zipBytes.decodeToString()
+        assertTrue(zipText.contains("\"h3_major\":4"), "Safe h3_major version integer must survive allowlist")
+        assertFalse(zipText.contains("path_hash"), "SENS_PATH key must be dropped")
+        assertFalse(zipText.contains("sample_cell"), "SENS_GEO key must be dropped")
+    }
+
+    @Test
+    fun diagnosticModeDeadlinePersistsAcrossRestartsAndPurgesDiskJsonlAfter24hExpiry() {
+        var nowMs = 1_770_000_000_000L
+        val fs = InMemoryDiagnosticFileSystem(
+            simulatedFreeSpaceBytes = 500L * 1024L * 1024L,
+            nowEpochMsProvider = { nowMs },
+        )
+        val guard = DiagnosticStorageGuard(fileSystem = fs)
+        val resolver = RuntimeEnvironmentResolver(isDebugBuild = false) { RuntimeEnvironment.PRODUCTION }
+
+        // Session 1: enable 24h Diagnostic Mode and flush a record to disk JSONL
+        val hub1 = ObservabilityHub(
+            buildVersion = "0.1.0+42",
+            environmentResolver = resolver,
+            clock = Clock { nowMs },
+            monotonicClock = MonotonicClock { 1_000L },
+            uuidGenerator = UuidV7Generator(Clock { nowMs }, Random(401)),
+            diagnosticStorageGuard = guard,
+            drainDispatcher = DrainDispatcher {},
+        )
+        hub1.enableDiagnosticMode24h()
+        hub1.emit(
+            LogRecord(
+                channel = LogChannel.SDK_REC_WAL,
+                eventName = "WAL_FSYNC_SLOW",
+                level = LogLevel.WARN,
+                monoNs = 1_000L,
+                kvs = listOf(LogKv("fsync_us", KvValue.I64(31_000L))),
+            ),
+        )
+        hub1.drainNow()
+        assertTrue(fs.listDiagnosticFiles().any { it.name.endsWith(".jsonl") })
+
+        // Session 2: restart 6h later (within 24h TTL) -> restores active mode and keeps disk JSONL
+        nowMs += 6L * 60L * 60L * 1000L
+        val hub2 = ObservabilityHub(
+            buildVersion = "0.1.0+42",
+            environmentResolver = resolver,
+            clock = Clock { nowMs },
+            monotonicClock = MonotonicClock { 2_000L },
+            uuidGenerator = UuidV7Generator(Clock { nowMs }, Random(402)),
+            diagnosticStorageGuard = guard,
+            drainDispatcher = DrainDispatcher {},
+        )
+        assertTrue(hub2.diagnosticMode.isActive(), "Diagnostic Mode must stay active across restarts within 24h")
+        assertEquals(1, hub2.exportDiagnosticZip(persistToDisk = false).exportedRecordCount)
+
+        // Session 3: restart 19h later (25h total > 24h TTL) -> deadline expired, disk JSONL MUST be purged
+        nowMs += 19L * 60L * 60L * 1000L
+        val hub3 = ObservabilityHub(
+            buildVersion = "0.1.0+42",
+            environmentResolver = resolver,
+            clock = Clock { nowMs },
+            monotonicClock = MonotonicClock { 3_000L },
+            uuidGenerator = UuidV7Generator(Clock { nowMs }, Random(403)),
+            diagnosticStorageGuard = guard,
+            drainDispatcher = DrainDispatcher {},
+        )
+        assertFalse(hub3.diagnosticMode.isActive(), "Diagnostic Mode must expire after 24h across restarts")
+        assertTrue(
+            fs.listDiagnosticFiles().none { it.name.endsWith(".jsonl") },
+            "Expired temporary JSONL files must be purged from disk on restart",
+        )
+        assertEquals(
+            0,
+            hub3.exportDiagnosticZip(persistToDisk = false).exportedRecordCount,
+            "Expired JSONL records must never appear in Diagnostic .zip",
+        )
+    }
+
+    @Test
+    fun flightRecorderOverflowSurfacesDroppedCountOnDrainWithoutSubsequentEnqueue() {
+        val ring = InMemoryFlightRecorder(capacity = 4, lazyAllocate = false)
+        repeat(6) { idx ->
+            val ok = ring.enqueue(
+                LogRecord(
+                    channel = LogChannel.SDK_REC_WAL,
+                    eventName = "WAL_FSYNC_SLOW",
+                    level = LogLevel.WARN,
+                    monoNs = 1_000L + idx,
+                ),
+            )
+            assertEquals(idx < 4, ok)
+        }
+        assertEquals(2L, ring.droppedCount)
+
+        // Drain immediately without any subsequent successful enqueue
+        val drained = ring.drain()
+        assertEquals(4, drained.size)
+        assertTrue(
+            drained.all { it.droppedCountSnapshot == 2L },
+            "Drained records must reflect current cumulative dropped_count=2, got ${drained.map { it.droppedCountSnapshot }}",
+        )
+
+        // End-to-end check through ObservabilityHub so inspect-logs.py --check-drops sees dropped_count > 0
+        val hubRing = InMemoryFlightRecorder(capacity = 4, lazyAllocate = false)
+        var monoNs = 10_000_000_000L
+        val hub = ObservabilityHub(
+            buildVersion = "0.1.0+42",
+            environmentResolver = RuntimeEnvironmentResolver(isDebugBuild = true),
+            clock = Clock { 1_770_000_000_000L },
+            monotonicClock = MonotonicClock { monoNs.also { monoNs += 20_000_000_000L } },
+            uuidGenerator = UuidV7Generator(Clock { 1_770_000_000_000L }, Random(505)),
+            flightRecorder = hubRing,
+            drainDispatcher = DrainDispatcher {},
+        )
+        repeat(6) {
+            hub.emit(
+                LogRecord(
+                    channel = LogChannel.SDK_REC_WAL,
+                    eventName = "WAL_FSYNC_SLOW",
+                    level = LogLevel.WARN,
+                ),
+            )
+        }
+        assertEquals(2L, hubRing.droppedCount)
+        hub.drainNow()
+        val exported = hub.retainedJsonlRecords()
+        assertEquals(4, exported.size)
+        assertTrue(
+            exported.all { it.droppedCount == 2L },
+            "JSONL records exported by ObservabilityHub must expose dropped_count=2 on overflow",
+        )
     }
 }
 

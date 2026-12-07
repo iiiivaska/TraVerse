@@ -23,11 +23,14 @@ class ObservabilityHub(
     private val nativeBridge: NativeFlightRecorderBridge? = null,
     private val drainDispatcher: DrainDispatcher = createDefaultDrainDispatcher(),
     private val maxRetainedJsonlRecords: Int = DEFAULT_RETAINED_RECORDS,
+    private val diagnosticModeDeadlineStore: DiagnosticModeDeadlineStore? =
+        diagnosticStorageGuard?.let { StorageBackedDiagnosticModeDeadlineStore(it) },
 ) {
     val sessionId: String = uuidGenerator.next().value
 
     val diagnosticMode: DiagnosticModeController = DiagnosticModeController(
         clock = clock,
+        deadlineStore = diagnosticModeDeadlineStore,
         onExpired = {
             diagnosticStorageGuard?.pruneAllDiagnostics()
             syncNativeChannelLevels()
@@ -45,10 +48,15 @@ class ObservabilityHub(
     private var drainScheduled: Boolean = false
     private var seqCounter: Long = 0L
     private var lastNativeDropped: Long = 0L
-    private var rotatedFileIndex: Int = resolveInitialRotationSlot(diagnosticStorageGuard)
+    private var rotatedFileIndex: Int = 0
     private val retainedRecords = ArrayDeque<JsonlV1Record>(minOf(maxRetainedJsonlRecords, 512))
     private val exitSummaries = ArrayDeque<ApplicationExitSummary>()
     private val metricKitSummaries = ArrayDeque<MetricKitSummary>()
+
+    init {
+        enforceDiagnosticRetention()
+        rotatedFileIndex = resolveInitialRotationSlot(diagnosticStorageGuard)
+    }
 
     val currentProfile: ObservabilityProfile
         get() = environmentResolver.resolveProfile(diagnosticMode.isActive())
@@ -67,6 +75,7 @@ class ObservabilityHub(
 
     fun disableDiagnosticMode() {
         diagnosticMode.disable()
+        enforceDiagnosticRetention()
         syncNativeChannelLevels()
     }
 
@@ -258,11 +267,12 @@ class ObservabilityHub(
 
         val profile = currentProfile
         val buildTag = fullBuildTag
+        val currentRingDropped = flightRecorder.droppedCount
         val diskLines = ArrayList<String>()
 
         for (item in drained) {
             val rec = item.record
-            val cumulativeDrops = item.droppedCountSnapshot + lastNativeDropped
+            val cumulativeDrops = maxOf(item.droppedCountSnapshot, currentRingDropped) + lastNativeDropped
             val sanitizedForZip = firewall.filterForDiagnosticZip(rec)
             if (sanitizedForZip != null) {
                 val seq = ++seqCounter
@@ -330,10 +340,10 @@ class ObservabilityHub(
     fun retainedJsonlRecords(): List<JsonlV1Record> = stateLock.withLock { retainedRecords.toList() }
 
     fun exportDiagnosticZip(persistToDisk: Boolean = false): DiagnosticExportBundle = stateLock.withLock {
+        val profile = enforceDiagnosticRetention()
         drainNow()
-        val profile = currentProfile
         val mergedByKey = LinkedHashMap<Pair<String, Long>, JsonlV1Record>()
-        if (diagnosticStorageGuard != null) {
+        if (diagnosticStorageGuard != null && profile.localDiskJsonlEnabled) {
             val jsonlFiles = diagnosticStorageGuard.listDiagnosticFiles()
                 .filter { it.name.endsWith(".jsonl") }
                 .sortedWith(compareBy<DiagnosticFileEntry> { it.modifiedAtEpochMs }.thenBy { it.name })
@@ -358,6 +368,14 @@ class ObservabilityHub(
             metricKitSummaries = metricKitSummaries.toList(),
             persistToDisk = persistToDisk,
         )
+    }
+
+    private fun enforceDiagnosticRetention(): ObservabilityProfile {
+        val profile = currentProfile
+        if (!profile.localDiskJsonlEnabled && diagnosticStorageGuard != null) {
+            diagnosticStorageGuard.pruneDiagnosticJsonl()
+        }
+        return profile
     }
 
     private fun rotatedChunkName(index: Int): String =

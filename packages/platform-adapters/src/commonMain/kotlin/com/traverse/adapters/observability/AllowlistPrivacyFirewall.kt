@@ -23,26 +23,58 @@ data class SanitizedTelemetryRecord(
 
 object AllowlistEventCatalog {
     private val rules: Map<Pair<LogChannel, String>, AllowlistRule> = listOf(
-        // L0: ride-recording-core
-        AllowlistRule(LogChannel.SDK_REC_WAL, "WAL_FSYNC_SLOW", LogLevel.WARN, setOf("fsync_us", "frame_ver", "status", "suppressed_count")),
-        AllowlistRule(LogChannel.SDK_REC_WAL, "WAL_APPEND_ERR", LogLevel.WARN, setOf("status_code", "errno", "frame_ver", "suppressed_count")),
-        AllowlistRule(LogChannel.SDK_REC_WAL, "WAL_RECOVERED", LogLevel.INFO, setOf("segment_count", "gap_breaks", "dropped_tail", "status_code")),
-        AllowlistRule(LogChannel.SDK_REC_PARSER, "IMPORT_PARSE_ERR", LogLevel.WARN, setOf("format_code", "status_code", "entry_index", "suppressed_count")),
-        AllowlistRule(LogChannel.SDK_REC_ANTICHEAT, "SEGMENT_QUARANTINED", LogLevel.WARN, setOf("segment_count", "reason_code", "status_code")),
-        AllowlistRule(LogChannel.SDK_REC_H3, "H3_INDEX_ERR", LogLevel.WARN, setOf("status_code", "h3_ver", "suppressed_count")),
-        AllowlistRule(LogChannel.SDK_REC_CLIP, "CLIP_FAILED", LogLevel.WARN, setOf("status_code", "circle_count", "segment_count")),
+        // L0: ride-recording-core (synced 1:1 with packages/ride-recording-core/src/rec_log.cpp)
+        AllowlistRule(LogChannel.SDK_REC_WAL, "WAL_OPEN", LogLevel.WARN, setOf("format_ver", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_REC_WAL, "WAL_APPEND_ERR", LogLevel.WARN, setOf("format_ver", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_REC_WAL, "WAL_FSYNC_SLOW", LogLevel.WARN, setOf("fsync_us", "format_ver", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_REC_WAL, "WAL_RECOVER", LogLevel.INFO, setOf("format_ver", "fix_count", "seg_count", "gap_breaks", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_REC_WAL, "WAL_CORRUPT_TAIL", LogLevel.WARN, setOf("trunc_bytes", "fix_count", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_REC_WAL, "WAL_CLOSE", LogLevel.WARN, setOf("format_ver", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_REC_PARSER, "PARSER_TRACK", LogLevel.WARN, setOf("import_fmt", "point_count", "byte_len", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_REC_PARSER, "PARSER_REJECT", LogLevel.WARN, setOf("import_fmt", "byte_len", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_REC_PARSER, "ZIP_ENTRY", LogLevel.WARN, setOf("byte_len", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_REC_PARSER, "ZIP_REJECT", LogLevel.WARN, setOf("byte_len", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_REC_ANTICHEAT, "ANTICHEAT_SUMMARY", LogLevel.WARN, setOf("point_count", "seg_count", "drift_cnt", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_REC_ANTICHEAT, "ANTICHEAT_ANOMALY", LogLevel.WARN, setOf("motorized_cnt", "teleport_cnt", "drift_cnt", "seg_count", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_REC_H3, "H3_ENCODE", LogLevel.WARN, setOf("cell_count", "byte_len", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_REC_H3, "H3_DECODE", LogLevel.WARN, setOf("cell_count", "h3_major", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_REC_H3, "H3_DECODE_ERR", LogLevel.WARN, setOf("format_ver", "h3_major", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_REC_CLIP, "CLIP_APPLIED", LogLevel.WARN, setOf("circle_count", "point_count", "seg_count", "status_code", "suppressed_count")),
 
-        // L0: offline-routing-core
-        AllowlistRule(LogChannel.SDK_ROUTE_ACTOR, "ROUTE_ERR", LogLevel.WARN, setOf("status_code", "tiles_traversed", "elapsed_ms", "suppressed_count")),
-        AllowlistRule(LogChannel.SDK_ROUTE_ACTOR, "ACTOR_UNLOADED_BG", LogLevel.INFO, setOf("status_code", "stack_bytes")),
-        AllowlistRule(LogChannel.SDK_ROUTE_MULTIPACK, "TAR_EPOCH_MISMATCH", LogLevel.WARN, setOf("status_code", "installed_pack_count", "pack_schema_ver", "epoch_mismatch")),
-        AllowlistRule(LogChannel.SDK_ROUTE_MIDGARD, "MIDGARD_ERR", LogLevel.ERROR, setOf("status_code", "severity_code", "suppressed_count")),
+        // L0: offline-routing-core (synced 1:1 with packages/offline-routing-core/src/route_log.cpp)
+        AllowlistRule(LogChannel.SDK_ROUTE_ACTOR, "ACTOR_OPEN", LogLevel.WARN, setOf("tile_count", "stack_bytes", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_ROUTE_ACTOR, "ACTOR_CLOSE", LogLevel.WARN, setOf("tile_count", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_ROUTE_ACTOR, "ACTOR_OPEN_ERR", LogLevel.WARN, setOf("status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_ROUTE_ACTOR, "ROUTE_OK", LogLevel.WARN, setOf("tiles_traversed", "elapsed_us", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_ROUTE_ACTOR, "ROUTE_ERR", LogLevel.WARN, setOf("waypoint_cnt", "tiles_traversed", "elapsed_us", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_ROUTE_ACTOR, "LOCATE_ERR", LogLevel.WARN, setOf("status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_ROUTE_ACTOR, "TRACE_OK", LogLevel.WARN, setOf("tiles_traversed", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_ROUTE_MULTIPACK, "MULTIPACK_OK", LogLevel.WARN, setOf("pack_count", "tile_count", "dedup_tiles", "tar_bytes", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_ROUTE_MULTIPACK, "MULTIPACK_ERR", LogLevel.WARN, setOf("pack_count", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_ROUTE_MULTIPACK, "MULTIPACK_ENOSPC", LogLevel.WARN, setOf("pack_count", "free_bytes", "reserve_bytes", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_ROUTE_MULTIPACK, "MULTIPACK_EPOCH_ERR", LogLevel.WARN, setOf("pack_count", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_ROUTE_MIDGARD, "MIDGARD_LOG", LogLevel.ERROR, setOf("midgard_code", "midgard_severity", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_ROUTE_MIDGARD, "MIDGARD_ERR_171", LogLevel.ERROR, setOf("midgard_code", "midgard_severity", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_ROUTE_MIDGARD, "MIDGARD_TILE_IO", LogLevel.ERROR, setOf("midgard_code", "midgard_severity", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_ROUTE_MIDGARD, "MIDGARD_MEM_WARN", LogLevel.ERROR, setOf("midgard_code", "midgard_severity", "status_code", "suppressed_count")),
 
-        // L0: map-fog-engine
-        AllowlistRule(LogChannel.SDK_FOG_PREP, "FOG_PREP_SLOW", LogLevel.WARN, setOf("prep_us", "culled_cells", "stale_dropped", "lod_mode", "suppressed_count")),
-        AllowlistRule(LogChannel.SDK_FOG_METAL, "METAL_DRAW_ERR", LogLevel.WARN, setOf("status_code", "frame_us", "suppressed_count")),
-        AllowlistRule(LogChannel.SDK_FOG_GLES, "GLES_DRAW_ERR", LogLevel.WARN, setOf("gl_error_code", "frame_us", "slot_index", "dropped_stale_frames", "suppressed_count")),
-        AllowlistRule(LogChannel.SDK_FOG_MAPLIBRE, "MAPLIBRE_ERR", LogLevel.ERROR, setOf("status_code", "category_code", "suppressed_count")),
+        // L0: map-fog-engine (synced 1:1 with packages/map-fog-engine/fog-prep/src/fog_log.cpp)
+        AllowlistRule(LogChannel.SDK_FOG_PREP, "PREP_CREATE", LogLevel.WARN, setOf("status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_FOG_PREP, "PREP_DESTROY", LogLevel.WARN, setOf("status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_FOG_PREP, "DATASET_CELLS", LogLevel.WARN, setOf("cell_count", "bucket_count", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_FOG_PREP, "DATASET_CORRIDORS", LogLevel.WARN, setOf("capsule_count", "bucket_count", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_FOG_PREP, "PREP_FRAME", LogLevel.WARN, setOf("cell_count", "capsule_count", "prep_us", "lod_mode", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_FOG_PREP, "PREP_STALE_DROP", LogLevel.WARN, setOf("stale_drops", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_FOG_METAL, "METAL_FRAME", LogLevel.WARN, setOf("frame_us", "slot_index", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_FOG_METAL, "METAL_ERR", LogLevel.WARN, setOf("frame_us", "slot_index", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_FOG_GLES, "GLES_FRAME", LogLevel.WARN, setOf("frame_us", "slot_index", "stale_drops", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_FOG_GLES, "GLES_ERR", LogLevel.WARN, setOf("gl_error", "frame_us", "slot_index", "stale_drops", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_FOG_GLES, "GLES_CONTEXT_LOST", LogLevel.WARN, setOf("slot_index", "stale_drops", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_FOG_GLES, "GLES_STYLE_RELOAD", LogLevel.WARN, setOf("slot_index", "stale_drops", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_FOG_MAPLIBRE, "MAPLIBRE_LOG", LogLevel.ERROR, setOf("maplibre_cat", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_FOG_MAPLIBRE, "MAPLIBRE_TILE_ERR", LogLevel.ERROR, setOf("maplibre_cat", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_FOG_MAPLIBRE, "MAPLIBRE_STYLE_ERR", LogLevel.ERROR, setOf("maplibre_cat", "status_code", "suppressed_count")),
+        AllowlistRule(LogChannel.SDK_FOG_MAPLIBRE, "MAPLIBRE_GL_ERR", LogLevel.ERROR, setOf("maplibre_cat", "status_code", "suppressed_count")),
         AllowlistRule(LogChannel.SDK_DS, "DS_FALLBACK", LogLevel.OFF, setOf("reason_code")),
 
         // L1: domain-core
@@ -225,7 +257,8 @@ class AllowlistPrivacyFirewall(
             normalized.contains("lon") ||
             normalized.contains("lng") ||
             normalized.contains("coord") ||
-            normalized.contains("h3") ||
+            (normalized.contains("h3") && normalized != "h3major" && normalized != "h3ver") ||
+            normalized.contains("samplecell") ||
             normalized.contains("hex") ||
             normalized.contains("polyline") ||
             normalized.contains("mercator") ||

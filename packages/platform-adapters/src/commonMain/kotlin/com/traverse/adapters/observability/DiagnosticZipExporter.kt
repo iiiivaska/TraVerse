@@ -74,10 +74,12 @@ class DiagnosticStorageGuard(
         }
 
         val currentFiles = runCatching { fileSystem.listDiagnosticFiles() }.getOrElse { return false }
-        var totalUsed = currentFiles.filter { it.name != name }.sumOf { it.sizeBytes }
+        var totalUsed = currentFiles
+            .filter { it.name != name && it.name != DIAGNOSTIC_DEADLINE_META_FILE }
+            .sumOf { it.sizeBytes }
         if (totalUsed + needed > cap) {
             val oldestFirst = currentFiles
-                .filter { it.name != name }
+                .filter { it.name != name && it.name != DIAGNOSTIC_DEADLINE_META_FILE }
                 .sortedWith(compareBy<DiagnosticFileEntry> { it.modifiedAtEpochMs }.thenBy { it.name })
             for (candidate in oldestFirst) {
                 if (totalUsed + needed <= cap) break
@@ -111,7 +113,27 @@ class DiagnosticStorageGuard(
     fun readFile(name: String): ByteArray? =
         runCatching { fileSystem.readFile(name) }.getOrNull()
 
+    fun deleteFile(name: String): Boolean =
+        runCatching { fileSystem.deleteFile(name) }.getOrDefault(false)
+
+    fun writeMetadata(name: String, bytes: ByteArray): Boolean {
+        val needed = bytes.size.toLong()
+        val free = runCatching { fileSystem.freeSpaceBytes() }.getOrElse { return false }
+        if (free - needed < walSafetyReserveBytes) return false
+        return runCatching { fileSystem.writeFile(name, bytes) }.getOrDefault(false)
+    }
+
+    fun pruneDiagnosticJsonl(): Int {
+        val files = listDiagnosticFiles().filter { it.name.endsWith(".jsonl") }
+        var deleted = 0
+        for (entry in files) {
+            if (deleteFile(entry.name)) deleted += 1
+        }
+        return deleted
+    }
+
     companion object {
+        const val DIAGNOSTIC_DEADLINE_META_FILE: String = ".diagnostic-mode-deadline.txt"
         const val MAX_DIAGNOSTIC_DISK_BYTES: Long = 20L * 1024L * 1024L
         const val WAL_SAFETY_RESERVE_BYTES: Long = 150L * 1024L * 1024L
     }

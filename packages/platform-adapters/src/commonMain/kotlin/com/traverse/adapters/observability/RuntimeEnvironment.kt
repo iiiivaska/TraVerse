@@ -91,9 +91,38 @@ class RuntimeEnvironmentResolver(
     }
 }
 
+interface DiagnosticModeDeadlineStore {
+    fun readDeadlineEpochMs(): Long?
+
+    fun writeDeadlineEpochMs(expiresAtEpochMs: Long)
+
+    fun clearDeadline()
+}
+
+class StorageBackedDiagnosticModeDeadlineStore(
+    private val storageGuard: DiagnosticStorageGuard,
+) : DiagnosticModeDeadlineStore {
+    override fun readDeadlineEpochMs(): Long? {
+        val raw = storageGuard.readFile(DiagnosticStorageGuard.DIAGNOSTIC_DEADLINE_META_FILE) ?: return null
+        return raw.decodeToString().trim().toLongOrNull()
+    }
+
+    override fun writeDeadlineEpochMs(expiresAtEpochMs: Long) {
+        storageGuard.writeMetadata(
+            DiagnosticStorageGuard.DIAGNOSTIC_DEADLINE_META_FILE,
+            expiresAtEpochMs.toString().encodeToByteArray(),
+        )
+    }
+
+    override fun clearDeadline() {
+        storageGuard.deleteFile(DiagnosticStorageGuard.DIAGNOSTIC_DEADLINE_META_FILE)
+    }
+}
+
 class DiagnosticModeController(
     private val clock: Clock,
     private val ttlMs: Long = DEFAULT_TTL_MS,
+    private val deadlineStore: DiagnosticModeDeadlineStore? = null,
     private val onExpired: (() -> Unit)? = null,
 ) {
     init {
@@ -101,38 +130,46 @@ class DiagnosticModeController(
     }
 
     private val lock = createPlatformLock()
-    private var expiresAtEpochMs: Long? = null
+    // INVARIANT: ADR-006 §6.3 — persist 24h Diagnostic Mode deadline across restarts so expired temp JSONL is purged.
+    private var expiresAtEpochMs: Long? = deadlineStore?.readDeadlineEpochMs()
 
-    fun enable() = lock.withLock {
-        expiresAtEpochMs = clock.nowEpochMs() + ttlMs
+    fun enable() {
+        val deadline = clock.nowEpochMs() + ttlMs
+        lock.withLock {
+            expiresAtEpochMs = deadline
+        }
+        deadlineStore?.writeDeadlineEpochMs(deadline)
     }
 
     fun disable() {
-        val wasActive = lock.withLock {
+        val hadActive = lock.withLock {
             val active = expiresAtEpochMs != null
             expiresAtEpochMs = null
             active
         }
-        if (wasActive) {
+        val hadPersisted = deadlineStore?.readDeadlineEpochMs() != null
+        deadlineStore?.clearDeadline()
+        if (hadActive || hadPersisted) {
             onExpired?.invoke()
         }
     }
 
     fun isActive(): Boolean {
-        val expiredNow = lock.withLock {
-            val expiry = expiresAtEpochMs ?: return false
+        val (active, expiredNow) = lock.withLock {
+            val expiry = expiresAtEpochMs ?: return@withLock (false to false)
             if (clock.nowEpochMs() >= expiry) {
                 expiresAtEpochMs = null
-                true
+                false to true
             } else {
-                false
+                true to false
             }
         }
         if (expiredNow) {
+            deadlineStore?.clearDeadline()
             onExpired?.invoke()
             return false
         }
-        return true
+        return active
     }
 
     fun remainingMs(): Long {
@@ -149,6 +186,7 @@ class DiagnosticModeController(
             }
         }
         if (expiredNow) {
+            deadlineStore?.clearDeadline()
             onExpired?.invoke()
         }
         return remaining

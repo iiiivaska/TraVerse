@@ -172,7 +172,7 @@ class JvmObservabilityZipTest {
                     tidHash = 123_456_789L,
                     kvs = listOf(
                         LogKv("status_code", KvValue.I64(171L)),
-                        LogKv("elapsed_ms", KvValue.F64(18.123456)),
+                        LogKv("elapsed_us", KvValue.F64(18.123456)),
                     ),
                 ),
             )
@@ -182,14 +182,14 @@ class JvmObservabilityZipTest {
             assertTrue(diskFiles.isNotEmpty())
             val diskLine = fs.readFile(diskFiles.first().name)!!.decodeToString().trim()
             assertTrue(diskLine.contains("\"tid\":123456789"), "Corrupted tid in disk JSONL: $diskLine")
-            assertTrue(diskLine.contains("\"elapsed_ms\":18.123456"), "Corrupted elapsed_ms in disk JSONL: $diskLine")
+            assertTrue(diskLine.contains("\"elapsed_us\":18.123456"), "Corrupted elapsed_us in disk JSONL: $diskLine")
             assertFalse(diskLine.contains("[REDACTED_COORD]"), "Corrupted numeric JSON field: $diskLine")
 
             val bundle = hub.exportDiagnosticZip()
             val zipEntries = readZipEntries(bundle.zipBytes)
             val zipLine = zipEntries.getValue(DiagnosticZipExporter.ENTRY_LOGS).decodeToString().trim()
             assertTrue(zipLine.contains("\"tid\":123456789"), "Corrupted tid in zip JSONL: $zipLine")
-            assertTrue(zipLine.contains("\"elapsed_ms\":18.123456"), "Corrupted elapsed_ms in zip JSONL: $zipLine")
+            assertTrue(zipLine.contains("\"elapsed_us\":18.123456"), "Corrupted elapsed_us in zip JSONL: $zipLine")
             assertFalse(zipLine.contains("[REDACTED_COORD]"), "Corrupted numeric JSON field in zip: $zipLine")
         } finally {
             tempDir.deleteRecursively()
@@ -238,6 +238,42 @@ class JvmObservabilityZipTest {
         } finally {
             tempDir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun allowlistCatalogCoversEveryRealL0StaticDecoderEvent() {
+        val repoRoot = generateSequence(java.io.File(System.getProperty("user.dir")).canonicalFile) { it.parentFile }
+            .firstOrNull { java.io.File(it, "packages/ride-recording-core/src/rec_log.cpp").isFile }
+            ?: error("Could not locate repository root from ${System.getProperty("user.dir")}")
+
+        val decoders = listOf(
+            "packages/ride-recording-core/src/rec_log.cpp" to "tv_rec_log_event_name",
+            "packages/offline-routing-core/src/route_log.cpp" to "tv_route_log_event_name",
+            "packages/map-fog-engine/fog-prep/src/fog_log.cpp" to "tv_fog_log_event_name",
+        )
+        val caseRe = Regex("""case\s+TV_[A-Z]+_EV_[A-Z0-9_]+\s*:\s*return\s+"([A-Z0-9_]+)";""")
+        val catalogEvents = com.traverse.adapters.observability.AllowlistEventCatalog.allRules()
+            .map { it.eventName }
+            .toSet()
+
+        var checkedTotal = 0
+        for ((relPath, fnName) in decoders) {
+            val text = java.io.File(repoRoot, relPath).readText()
+            val fnStart = text.indexOf(fnName)
+            assertTrue(fnStart >= 0, "Missing $fnName in $relPath")
+            val fnEnd = text.indexOf("}", text.indexOf("switch", fnStart))
+            val body = text.substring(fnStart, fnEnd)
+            val events = caseRe.findAll(body).map { it.groupValues[1] }.toList()
+            assertTrue(events.isNotEmpty(), "No events parsed from $relPath")
+            for (ev in events) {
+                assertTrue(
+                    ev in catalogEvents,
+                    "L0 static decoder event '$ev' from $relPath is missing from AllowlistEventCatalog",
+                )
+                checkedTotal += 1
+            }
+        }
+        assertTrue(checkedTotal >= 40, "Expected >= 40 L0 static decoder events, verified $checkedTotal")
     }
 
     private fun readZipEntries(zipBytes: ByteArray): Map<String, ByteArray> {

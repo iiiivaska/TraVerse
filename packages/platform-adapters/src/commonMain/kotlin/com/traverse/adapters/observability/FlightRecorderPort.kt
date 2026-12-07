@@ -69,9 +69,12 @@ class InMemoryFlightRecorder(
         val buffer = ring ?: return@withLock emptyList()
         if (buffer.isEmpty() || maxRecords <= 0) return@withLock emptyList()
         val count = minOf(maxRecords, buffer.size)
+        val currentDropped = totalDropped
         val out = ArrayList<EnqueuedFlightRecord>(count)
         repeat(count) {
-            out.add(buffer.removeFirst())
+            val item = buffer.removeFirst()
+            // INVARIANT: ADR-006 §4.1 — surface latest cumulative dropped_count on drained snapshots even without a later enqueue.
+            out.add(item.copy(droppedCountSnapshot = maxOf(item.droppedCountSnapshot, currentDropped)))
         }
         out
     }
