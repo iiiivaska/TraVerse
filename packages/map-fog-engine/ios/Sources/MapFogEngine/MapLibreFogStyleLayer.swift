@@ -1,52 +1,63 @@
 import Foundation
 import simd
-
-#if canImport(MapLibre) && canImport(Metal)
-import MapLibre
+#if canImport(Metal)
 import Metal
+#endif
 
-/// MapLibre Native iOS Metal `MLNCustomStyleLayer` host (ADR-002 §2.1–2.2).
-/// Inserted above roads and 3D `fill-extrusion` buildings to composite atmospheric Fog of War
-/// modulated by the half-resolution R8 visibility texture without depth-clipping artifacts.
-public final class FogOfWarStyleLayer: MLNCustomStyleLayer {
+// INVARIANT: Kept decoupled from MapLibre binary SDK so macOS host `swift test` runs without iOS-only XCFramework.
+public final class FogStyleLayerDriver {
     private weak var controller: MapFogEngineController?
     private var shimmerStartTimestamp: CFAbsoluteTime = CFAbsoluteTimeGetCurrent()
 
-    public init(identifier: String, controller: MapFogEngineController) {
+    public init(controller: MapFogEngineController) {
         self.controller = controller
-        super.init(identifier: identifier)
     }
 
-    public override func didMove(to mapView: MLNMapView) {
-        super.didMove(to: mapView)
+    public func didAttachToMap() {
         shimmerStartTimestamp = CFAbsoluteTimeGetCurrent()
         controller?.invalidateVisibilityMask()
     }
 
-    public override func willMove(from mapView: MLNMapView) {
+    public func willDetachFromMap() {
         controller?.invalidateVisibilityMask()
-        super.willMove(from: mapView)
     }
 
-    public override func draw(in mapView: MLNMapView, with context: MLNStyleLayerDrawingContext) {
-        guard let controller else { return }
-        if controller.renderBudget == .background0Fps {
+    @discardableResult
+    public func prepareFrame(
+        projectionMatrix: simd_double4x4,
+        zoomLevel: Double,
+        viewportPixels: (width: Int, height: Int)
+    ) -> Bool {
+        guard let controller, controller.renderBudget != .background0Fps else {
+            return false
+        }
+        guard let latest = controller.acquireLatestGeometry() else {
+            return false
+        }
+        return controller.updateFogGeometry(
+            buffer: latest,
+            viewportPixels: viewportPixels,
+            projectionMatrix: projectionMatrix,
+            projectionZoom: zoomLevel
+        )
+    }
+
+    #if canImport(Metal)
+    public func drawMetalFrame(
+        projectionMatrix: simd_double4x4,
+        zoomLevel: Double,
+        viewportPixels: (width: Int, height: Int),
+        renderEncoder: MTLRenderCommandEncoder?
+    ) {
+        guard let controller, controller.renderBudget != .background0Fps else {
             return
         }
-
-        if let latest = controller.acquireLatestGeometry() {
-            let vpWidth = max(1, Int(context.size.width * context.scale))
-            let vpHeight = max(1, Int(context.size.height * context.scale))
-            let proj = convertProjectionMatrix(context.projectionMatrix)
-            _ = controller.updateFogGeometry(
-                buffer: latest,
-                viewportPixels: (vpWidth, vpHeight),
-                projectionMatrix: proj,
-                projectionZoom: context.zoomLevel
-            )
-        }
-
-        if let encoder = self.renderEncoder {
+        _ = prepareFrame(
+            projectionMatrix: projectionMatrix,
+            zoomLevel: zoomLevel,
+            viewportPixels: viewportPixels
+        )
+        if let encoder = renderEncoder {
             let elapsed = Float(CFAbsoluteTimeGetCurrent() - shimmerStartTimestamp)
             controller.metalPipeline.encodePass2(
                 encoder: encoder,
@@ -55,6 +66,40 @@ public final class FogOfWarStyleLayer: MLNCustomStyleLayer {
                 shimmerTimeSeconds: elapsed
             )
         }
+    }
+    #endif
+}
+
+#if canImport(MapLibre) && canImport(Metal)
+import MapLibre
+
+public final class FogOfWarStyleLayer: MLNCustomStyleLayer {
+    private let driver: FogStyleLayerDriver
+
+    public init(identifier: String, controller: MapFogEngineController) {
+        self.driver = FogStyleLayerDriver(controller: controller)
+        super.init(identifier: identifier)
+    }
+
+    public override func didMove(to mapView: MLNMapView) {
+        super.didMove(to: mapView)
+        driver.didAttachToMap()
+    }
+
+    public override func willMove(from mapView: MLNMapView) {
+        driver.willDetachFromMap()
+        super.willMove(from: mapView)
+    }
+
+    public override func draw(in mapView: MLNMapView, with context: MLNStyleLayerDrawingContext) {
+        let vpWidth = max(1, Int(context.size.width * context.scale))
+        let vpHeight = max(1, Int(context.size.height * context.scale))
+        driver.drawMetalFrame(
+            projectionMatrix: convertProjectionMatrix(context.projectionMatrix),
+            zoomLevel: context.zoomLevel,
+            viewportPixels: (vpWidth, vpHeight),
+            renderEncoder: self.renderEncoder
+        )
     }
 
     private func convertProjectionMatrix(_ m: MLNMatrix4) -> simd_double4x4 {

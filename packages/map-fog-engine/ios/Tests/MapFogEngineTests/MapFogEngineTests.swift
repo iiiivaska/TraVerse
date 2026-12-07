@@ -331,5 +331,20 @@ final class MapFogEngineTests: XCTestCase {
 
         XCTAssertTrue(controller.updateFogGeometry(buffer: cleanGeomB, viewportPixels: (1000, 2000), projectionMatrix: proj180, projectionZoom: 14.0))
         XCTAssertEqual(controller.latestVisibilityMaskDescriptor?.pass1RenderCount, 3)
+
+        // Verify MapLibre-independent FogStyleLayerDriver drives attach -> prepareFrame -> background skip cleanly.
+        let driver = FogStyleLayerDriver(controller: controller)
+        driver.didAttachToMap()
+        XCTAssertTrue(driver.prepareFrame(projectionMatrix: proj180, zoomLevel: 14.0, viewportPixels: (1000, 2000)))
+        XCTAssertEqual(controller.latestVisibilityMaskDescriptor?.pass1RenderCount, 4)
+
+        // Second draw with unchanged geometry & MVP skips Pass 1.
+        XCTAssertFalse(driver.prepareFrame(projectionMatrix: proj180, zoomLevel: 14.0, viewportPixels: (1000, 2000)))
+        XCTAssertEqual(controller.latestVisibilityMaskDescriptor?.pass1RenderCount, 4)
+
+        // Background 0fps budget skips drawing completely.
+        controller.setRenderBudget(.background0Fps)
+        XCTAssertFalse(driver.prepareFrame(projectionMatrix: proj0, zoomLevel: 14.0, viewportPixels: (1000, 2000)))
+        driver.willDetachFromMap()
     }
 }
