@@ -382,5 +382,62 @@ class AtlasBackupAndEndToEndFlowTest {
             assertEquals(listOf(fit.id), repo.getMainRidesOnly().map { it.id })
             assertEquals(10_100.0, repo.getBikeById(bike.id)!!.cumulativeDistanceMeters, 1e-6)
         }
+
+        // Cross-DB restore: GPX backup restored onto DB that already holds matching APPLE_HEALTHKIT ride
+        // -> records GPX witnesses in main.sqlite + hk_supersedes_main_ride in hk.sqlite -> 1 visible Ride & 10.1 km display!
+        JvmStorageFactory.createInMemory().use { hkFirstBundle ->
+            val repo = hkFirstBundle.repository
+            val backupService = AtlasBackupService(repo, codec)
+            val riderId = id(4_000_000L)
+            val bike = Bike(
+                id = id(4_000_100L),
+                name = "Cross-DB Bike",
+                isPrimary = true,
+                cumulativeDistanceMeters = 0.0,
+                createdAtMs = 4_000_100L,
+            )
+            val sharedHexes = (1L..10L).mapTo(LinkedHashSet()) { HexId(66_000L + it) }
+            val gpx = Ride(
+                id = id(4_010_000L),
+                riderId = riderId,
+                bikeId = bike.id,
+                startedAtMs = 4_010_000L,
+                endedAtMs = 4_020_000L,
+                distanceMeters = 10_000.0,
+                startH3Res8 = HexId(0x881f1d4a89fffffL),
+                unlockedHexIds = sharedHexes,
+                provenance = RideProvenance(sourceProvider = SourceProvider.FILE_IMPORT_GPX),
+            )
+
+            // Create GPX backup from a separate clean source DB
+            val gpxBackup = JvmStorageFactory.createInMemory().use { src ->
+                src.repository.saveBike(bike)
+                src.repository.ingestRideWithDeduplication(gpx)
+                AtlasBackupService(src.repository, codec).exportBackupZip(exportedAtMs = 4_030_000L)
+            }
+
+            // Target DB already has the matching HealthKit ride on the same Bike
+            repo.saveBike(bike)
+            val hk = Ride(
+                id = id(4_010_010L),
+                riderId = riderId,
+                bikeId = bike.id,
+                startedAtMs = 4_010_010L,
+                endedAtMs = 4_020_010L,
+                distanceMeters = 10_100.0,
+                startH3Res8 = HexId(0x881f1d4a89fffffL),
+                unlockedHexIds = sharedHexes,
+                provenance = RideProvenance(
+                    sourceProvider = SourceProvider.APPLE_HEALTHKIT,
+                    externalSourceBundleId = "com.apple.health",
+                ),
+            )
+            repo.ingestRideWithDeduplication(hk)
+
+            backupService.restoreBackupZip(gpxBackup)
+            assertEquals(listOf(hk.id), repo.getAllRides().map { it.id })
+            assertEquals(10_100.0, repo.getBikeDisplayDistanceMeters(bike.id), 1e-6)
+            assertTrue(repo.getLiveUnlockedHexes().all { it.hasNativeOrFileWitness && it.isSocialAndBackupEligible })
+        }
     }
 }

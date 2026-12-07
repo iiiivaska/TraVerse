@@ -51,7 +51,7 @@ object JvmStorageFactory {
         val hkDb = HealthKitDatabase(hkDriver)
 
         val cacheDriver = JdbcSqliteDriver(cacheUrl, props)
-        val cacheNewlyCreated = initializeOrMigrate(cacheDriver, UnlockedHexCacheDatabase.Schema)
+        initializeOrMigrate(cacheDriver, UnlockedHexCacheDatabase.Schema)
         val cacheDb = UnlockedHexCacheDatabase(cacheDriver)
 
         val repository = StorageRepository(
@@ -59,11 +59,9 @@ object JvmStorageFactory {
             hkDb = hkDb,
             cacheDb = cacheDb,
         )
-        // ADR-003 §2.1–2.2: unlocked_hexes cache is excluded from OS device backup;
-        // if main/hk DBs reopen without an existing cache file, rebuild deterministically upfront.
-        if (cacheNewlyCreated) {
-            repository.rebuildUnlockedHexesBlocking()
-        }
+        // ADR-003 §2.1–2.2: always reconcile the rebuildable unlocked_hexes cache against
+        // main.sqlite + hk.sqlite witnesses on open so missing cache files or interrupted writes never leave stale Territory.
+        repository.rebuildUnlockedHexesBlocking()
         return JvmStorageBundle(
             mainDriver = mainDriver,
             hkDriver = hkDriver,

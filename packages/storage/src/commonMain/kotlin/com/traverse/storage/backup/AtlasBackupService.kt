@@ -192,32 +192,25 @@ class AtlasBackupService(
         privacyZones.forEach { storage.savePrivacyZone(it) }
         regionPacks.forEach { storage.saveRegionPack(it) }
 
-        // Deduplicate restored main rides against existing main rides so restoring an older GPX backup
-        // never re-introduces a duplicate alongside a higher-priority FIT/NATIVE_GPS ride.
-        val currentMainRides = storage.getMainRidesOnly().toMutableList()
+        // Ensure every backed-up bike row exists before ride ingestion without clobbering existing mileage yet.
+        bikes.forEach { backupBike ->
+            if (backupBike.id !in existingBikesBeforeRestore) {
+                storage.saveBike(backupBike.copy(cumulativeDistanceMeters = 0.0))
+            }
+        }
+
+        // Delegate to StoragePort.ingestRideWithDeduplication so both same-DB (GPX/FIT) and cross-DB
+        // (GPX vs existing APPLE_HEALTHKIT with hk_supersedes_main_ride & Graduation Rule) deduplication apply uniformly.
         var restoredRideCount = 0
         for (ride in rides) {
-            when (val decision = deduplicator.evaluate(ride, currentMainRides)) {
+            when (val decision = storage.ingestRideWithDeduplication(ride, deduplicator)) {
                 is DeduplicationDecision.SkipSelfWrite -> Unit
-                is DeduplicationDecision.IdempotentUpdate -> {
-                    storage.saveRide(ride)
-                    val idx = currentMainRides.indexOfFirst { it.id == ride.id }
-                    if (idx >= 0) currentMainRides[idx] = ride
-                    restoredRideCount += 1
-                }
-
-                is DeduplicationDecision.KeepAsDistinct -> {
-                    storage.saveRide(ride)
-                    currentMainRides += ride
-                    restoredRideCount += 1
-                }
+                is DeduplicationDecision.IdempotentUpdate,
+                is DeduplicationDecision.KeepAsDistinct,
+                -> restoredRideCount += 1
 
                 is DeduplicationDecision.MergeDuplicate -> {
-                    if (decision.upgradedExistingRide) {
-                        storage.saveRide(decision.winner)
-                        storage.deleteRide(decision.loser.id)
-                        currentMainRides.removeAll { it.id == decision.loser.id }
-                        currentMainRides += decision.winner
+                    if (decision.upgradedExistingRide || decision.winner.provenance.sourceProvider.isHealthKit) {
                         restoredRideCount += 1
                     }
                 }

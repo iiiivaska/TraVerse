@@ -97,9 +97,9 @@ class StorageRepository(
      *   the non-HK Ride and its witnesses in `main.sqlite` (HealthKit Graduation Rule) while recording
      *   visual supersession exclusively in `hk.sqlite` so `deleteAllHealthKitData()` restores the GPX/TCX Ride cleanly.
      */
-    suspend fun ingestRideWithDeduplication(
+    override suspend fun ingestRideWithDeduplication(
         incoming: Ride,
-        deduplicator: MultiSourceDeduplicator = MultiSourceDeduplicator(),
+        deduplicator: MultiSourceDeduplicator,
     ): DeduplicationDecision {
         // Check exact ID across ALL stored rides (including visually superseded rides) for strict idempotency.
         val existingSameId = getRideById(incoming.id)

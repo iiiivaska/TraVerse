@@ -1,5 +1,7 @@
 package com.traverse.domain.ports
 
+import com.traverse.domain.dedup.DeduplicationDecision
+import com.traverse.domain.dedup.MultiSourceDeduplicator
 import com.traverse.domain.entitlements.PersistedEntitlementState
 import com.traverse.domain.entitlements.QuotaState
 import com.traverse.domain.entitlements.RemoteEntitlementSnapshot
@@ -103,6 +105,11 @@ interface RecordingPort {
  */
 interface StoragePort {
     suspend fun saveRide(ride: Ride)
+
+    suspend fun ingestRideWithDeduplication(
+        incoming: Ride,
+        deduplicator: MultiSourceDeduplicator = MultiSourceDeduplicator(),
+    ): DeduplicationDecision
 
     suspend fun getRideById(rideId: UuidV7): Ride?
 

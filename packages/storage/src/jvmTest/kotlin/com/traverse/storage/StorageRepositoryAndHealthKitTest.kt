@@ -637,6 +637,15 @@ class StorageRepositoryAndHealthKitTest {
                     recovered.repository.getLiveUnlockedHexes(),
                 )
             }
+            // Fourth open with stale existing cache.sqlite (simulating crash between mainDb commit and cache update):
+            // factory MUST still reconcile unlocked_hexes on open!
+            JvmStorageFactory.create(mainUrl, hkUrl, cacheUrl).use { staleSim ->
+                staleSim.cacheDb.unlockedHexCacheDatabaseQueries.deleteAllUnlockedHexes()
+                assertTrue(staleSim.repository.getLiveUnlockedHexes().isEmpty())
+            }
+            JvmStorageFactory.create(mainUrl, hkUrl, cacheUrl).use { reconciled ->
+                assertEquals(setOf(HexId(110_001L)), reconciled.repository.getLiveUnlockedHexes().map { it.id }.toSet())
+            }
         } finally {
             tmpDir.toFile().deleteRecursively()
         }
