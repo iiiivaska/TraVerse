@@ -24,6 +24,46 @@
 
 ---
 
+## [2026-12-07] · rev-006 — Промоушен всех 5 флоу (19 экранов) в `[READY FOR DEV]` на `03 · Готово к разработке` (апрув основателя `D-60 B`)
+- **Автор / Агент**: Design-агент (Antigravity) + апрув Фаундера (`D-60 B`: «По фигме ок»)
+- **Тикет / PR**: #29 (финальное закрытие; разблокирован Трек 3: `packages/design-system` Фаза 2 + экраны `apps/ios` & `apps/android`)
+- **Страница(ы) Figma**: `00 · Обложка и Changelog` (`0:1`), `03 · Готово к разработке` (`14:3`) *(эталонный кликабельный прототип на `20 · Прототипы` `14:4` сохранён без изменений)*
+- **Ссылки на узлы**:
+  - **Визуальный Changelog (`00`, добавлена строка `rev-006`)**: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=18-77 (`rev-006`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=89-2)
+  - **Страница `03 · Готово к разработке` (5 секций `[READY FOR DEV]` · 19 экранов · 177 живых инстансов · 617 узлов с Variables)**: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=14-3
+    1. **`[READY FOR DEV] Флоу 1 · Онбординг и холодный старт (#29)`**: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=18-126
+       - `Onboarding/Welcome/ZeroLogin`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=88-9
+       - `Onboarding/RegionPack/Downloading`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=88-63
+       - `Onboarding/Import/HealthKitOneTap`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=88-118
+       - `Onboarding/Trial/SoftSkip`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=88-161
+    2. **`[READY FOR DEV] Флоу 2 · Главная карта, Туман войны и офлайн-паки (#29)`**: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=88-226
+       - `Map/Home/Default`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=88-234
+       - `Map/Home/Dark`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=88-318
+       - `Map/Home/Offline`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=88-402
+       - `Map/Home/ColdStartFog`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=88-481
+       - `Map/ReliefMode/Toggle`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=88-538
+    3. **`[READY FOR DEV] Флоу 3 · Активный заезд, Sunlight HUD и Пост-райд (#29)`**: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=88-611
+       - `RideHUD/Active/SunlightHighContrast`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=88-619
+       - `RideHUD/Anomaly/GpsLostTunnel`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=88-711
+       - `PostRide/AntiCheat/SuspectedMotorized`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=88-772
+       - `PostRide/ShareCard/PrivacyZone`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=88-839
+    4. **`[READY FOR DEV] Флоу 4 · Импорт, Privacy Zone, Гараж и Ручной .zip бэкап (#29)`**: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=88-890
+       - `Import/Local/BulkZip`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=88-898
+       - `Settings/PrivacyZone/Edit`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=88-958
+       - `Garage/BikeDetail/Default`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=88-1037
+       - `Settings/Backup/ManualZip`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=88-1122
+    5. **`[READY FOR DEV] Флоу 5 · Этический Paywall Pro и Free vs Pro (#29)`**: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=88-1172
+       - `Paywall/Pro/Offer`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=88-1180
+       - `Paywall/Pro/FreeComparison`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=88-1242
+- **Смена статуса**: `IN REVIEW → READY FOR DEV` *(явный апрув основателя `D-60 B`; снят гейт на старт Трека 3)*
+- **Ломающие изменения токенов / компонентов**: `Нет` *(все 177 `INSTANCE`-связей на `02` и 617 привязанных Variables на `01` сохранены 1:1)*
+- **Что изменилось**:
+  - Все 5 утверждённых флоу (`rev-005`, 19 экранов `390×844`) клонированы со страницы `20 · Прототипы` (`18:132`, оставлена живым референсом без изменений) на страницу **`03 · Готово к разработке` (`14:3`)** в 5 машиночитаемых секций `[READY FOR DEV]` с переиспользованием прежней заглушки `18:126` (0 пустых секций, 0 наложений, 0 отвязанных инстансов).
+  - На `00 · Обложка и Changelog` сверху в таблицу `18:77` добавлена зеркальная строка **`rev-006`** (`89:2`) со статусом `READY FOR DEV`, ссылками на все 5 секций `03` и фиксацией разблокировки Трека 3 (`packages/design-system` Фаза 2 + экраны `apps/ios` & `apps/android`).
+  - Полная раскладка страницы `03` (`14:3`) и таблица `18:77` визуально проверены по свежим PNG-скриншотам через `get_screenshot` и приложены к PR.
+
+---
+
 ## [2026-12-07] · rev-005 — Этап B микрополировки (`02`/`20`) и синхронизация визуального Changelog (`00`, `18:77`)
 - **Автор / Агент**: Design-агент (Antigravity)
 - **Тикет / PR**: #29 (Этап B — закрытие очереди 2-го прохода микрополировки; `03 · Готово к разработке` по-прежнему не затрагивалась до апрува основателя)
