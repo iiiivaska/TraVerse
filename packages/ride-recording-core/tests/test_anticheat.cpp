@@ -311,6 +311,30 @@ void test_long_motorized_track_linear_complexity() {
     tv_rec_anticheat_result_free(&res);
 }
 
+void test_duplicate_timestamp_cannot_bypass_teleport_detection() {
+    tv_rec_gps_fix_t pts[3]{};
+    pts[0].timestamp_ms = 1000LL;
+    pts[0].lat_deg = 0.0;
+    pts[0].lon_deg = 0.0;
+    pts[0].horizontal_accuracy_m = 4.0f;
+
+    pts[1].timestamp_ms = 1000LL;
+    pts[1].lat_deg = 0.0;
+    pts[1].lon_deg = 101.5 / kMetersPerDegLat;
+    pts[1].horizontal_accuracy_m = 4.0f;
+
+    pts[2].timestamp_ms = 2000LL;
+    pts[2].lat_deg = 0.0;
+    pts[2].lon_deg = 102.5 / kMetersPerDegLat;
+    pts[2].horizontal_accuracy_m = 4.0f;
+
+    tv_rec_anticheat_result_t res{};
+    EXPECT_EQ(tv_rec_classify_segments(pts, 3u, nullptr, nullptr, &res), TV_REC_OK);
+    EXPECT_EQ(res.point_discarded[1], 1u);
+    EXPECT_EQ(res.teleport_break_count, 1u);
+    tv_rec_anticheat_result_free(&res);
+}
+
 } // namespace
 
 int main() {
@@ -323,6 +347,7 @@ int main() {
     test_single_point_segments_preserve_breaks();
     test_timeless_track_preserves_distance_and_marks_unverified();
     test_long_motorized_track_linear_complexity();
+    test_duplicate_timestamp_cannot_bypass_teleport_detection();
 
     if (g_failures != 0) {
         std::fprintf(stderr, "test_anticheat: %d failure(s)\n", g_failures);

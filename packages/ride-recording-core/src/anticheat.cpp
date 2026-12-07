@@ -108,6 +108,11 @@ TV_REC_API tv_rec_status_t tv_rec_classify_segments(
             }
 
             if (has_anchor && f.segment_index == fixes[anchor_idx].segment_index) {
+                if (f.timestamp_ms != 0LL && f.timestamp_ms == fixes[anchor_idx].timestamp_ms) {
+                    discarded[i] = 1u;
+                    ++drift_count;
+                    continue;
+                }
                 const double d_anchor = traverse::rec::detail::haversine_distance_m(
                     fixes[anchor_idx].lat_deg, fixes[anchor_idx].lon_deg, f.lat_deg, f.lon_deg);
                 const bool has_pos_dt = f.timestamp_ms > fixes[anchor_idx].timestamp_ms;
