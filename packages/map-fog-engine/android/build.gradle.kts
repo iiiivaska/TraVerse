@@ -52,4 +52,5 @@ android {
 dependencies {
     // Locked by #34 & ADR-002: OpenGL ES backend (Vulkan rejected due to CustomLayerHost ABI gap)
     api("org.maplibre.gl:android-sdk-opengl:13.8.0")
+    testImplementation("junit:junit:4.13.2")
 }

@@ -14,6 +14,10 @@ add_library(traverse_mapfog_gl SHARED
     mapfog_gl_adapter.cpp
 )
 
+target_include_directories(traverse_mapfog_gl PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+)
+
 target_compile_features(traverse_mapfog_gl PRIVATE cxx_std_20)
 set_target_properties(traverse_mapfog_gl PROPERTIES
     CXX_STANDARD 20
@@ -37,14 +41,23 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
 endif()
 
 if(UNIX AND NOT APPLE)
+    set(GL_EXPORTS "${CMAKE_CURRENT_SOURCE_DIR}/fog_gl_exports.map")
     target_link_options(traverse_mapfog_gl PRIVATE
+        "-Wl,--version-script=${GL_EXPORTS}"
         "-Wl,--gc-sections"
         "-Wl,-z,max-page-size=16384"
+    )
+    set_target_properties(traverse_mapfog_gl PROPERTIES
+        LINK_DEPENDS "${GL_EXPORTS}"
     )
 endif()
 
 if(ANDROID)
+    find_package(MapLibreAndroid CONFIG QUIET)
     find_library(GLES3_LIB GLESv3)
     find_library(LOG_LIB log)
+    if(TARGET MapLibreAndroid::maplibre)
+        target_link_libraries(traverse_mapfog_gl PRIVATE MapLibreAndroid::maplibre)
+    endif()
     target_link_libraries(traverse_mapfog_gl PRIVATE ${GLES3_LIB} ${LOG_LIB})
 endif()

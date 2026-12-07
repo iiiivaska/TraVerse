@@ -12,10 +12,31 @@ public object NativeLoader {
     @Volatile
     private var fogPrepLibraryName: String = STANDALONE_FOG_PREP_LIBRARY_NAME
 
+    @Volatile
+    private var glAdapterLoaded: Boolean = false
+
     public fun configure(unifiedNative: Boolean) {
         fogPrepLibraryName =
             if (unifiedNative) UNIFIED_CORE_LIBRARY_NAME else STANDALONE_FOG_PREP_LIBRARY_NAME
     }
 
     public fun fogPrepLibrary(): String = fogPrepLibraryName
+
+    /**
+     * Loads `libtraverse_mapfog_gl.so` once on Android runtime; returns `false` cleanly
+     * under headless JVM unit tests when native `.so` binaries are absent.
+     */
+    public fun ensureGlAdapterLoaded(): Boolean {
+        if (glAdapterLoaded) return true
+        return synchronized(this) {
+            if (glAdapterLoaded) return@synchronized true
+            try {
+                System.loadLibrary(GL_ADAPTER_LIBRARY_NAME)
+                glAdapterLoaded = true
+                true
+            } catch (_: UnsatisfiedLinkError) {
+                false
+            }
+        }
+    }
 }

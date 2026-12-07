@@ -7,7 +7,9 @@ project(TraVerseFogPrep
 )
 
 option(TRAVERSE_UNIFIED_BUILD "Build as OBJECT library for unified TraVerseNativeCore linking" OFF)
-option(TV_FOG_BUILD_TESTS "Build standalone fog-prep smoke test" ON)
+option(TV_FOG_BUILD_TESTS "Build standalone fog-prep smoke and stress tests" ON)
+
+find_package(Threads REQUIRED)
 
 if(COMMAND traverse_verify_h3_pin)
     traverse_verify_h3_pin("map-fog-engine/fog-prep" 4)
@@ -21,6 +23,8 @@ target_include_directories(traverse_fog_prep_obj
     PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/include"
 )
+
+target_link_libraries(traverse_fog_prep_obj PRIVATE Threads::Threads)
 
 if(COMMAND traverse_apply_unified_cpp_options)
     traverse_apply_unified_cpp_options(traverse_fog_prep_obj)
@@ -62,6 +66,7 @@ if(NOT TRAVERSE_UNIFIED_BUILD)
         PUBLIC
             "${CMAKE_CURRENT_SOURCE_DIR}/include"
     )
+    target_link_libraries(traverse_fog_prep PRIVATE Threads::Threads)
 
     if(APPLE)
         set(APPLE_EXPORTS "${CMAKE_CURRENT_SOURCE_DIR}/exports/apple_exports.txt")
@@ -89,8 +94,15 @@ if(NOT TRAVERSE_UNIFIED_BUILD)
         add_executable(fog_prep_smoke
             tests/fog_prep_smoke.cpp
         )
-        target_link_libraries(fog_prep_smoke PRIVATE traverse_fog_prep)
+        target_link_libraries(fog_prep_smoke PRIVATE traverse_fog_prep Threads::Threads)
         target_compile_features(fog_prep_smoke PRIVATE cxx_std_20)
         add_test(NAME fog_prep_smoke COMMAND fog_prep_smoke)
+
+        add_executable(fog_prep_stress_test
+            tests/fog_prep_stress_test.cpp
+        )
+        target_link_libraries(fog_prep_stress_test PRIVATE traverse_fog_prep Threads::Threads)
+        target_compile_features(fog_prep_stress_test PRIVATE cxx_std_20)
+        add_test(NAME fog_prep_stress_test COMMAND fog_prep_stress_test)
     endif()
 endif()

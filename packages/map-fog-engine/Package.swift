@@ -31,7 +31,10 @@ let package = Package(
         .target(
             name: "MapFogEngine",
             dependencies: ["CFogPrep"],
-            path: "ios/Sources/MapFogEngine"
+            path: "ios/Sources/MapFogEngine",
+            resources: [
+                .copy("Shaders/FogOfWar.metal"),
+            ]
         ),
         .testTarget(
             name: "MapFogEngineTests",
