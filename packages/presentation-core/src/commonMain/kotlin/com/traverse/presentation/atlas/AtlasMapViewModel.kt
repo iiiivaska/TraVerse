@@ -118,7 +118,7 @@ public class AtlasMapViewModel(
             is AtlasMapIntent.SetOfflineStatus -> updateState { it.copy(isOffline = intent.isOffline) }
             is AtlasMapIntent.CalculateRoute -> calculateRoute(intent.waypoints)
             AtlasMapIntent.CancelRouteCalculation -> cancelRouteCalculation()
-            AtlasMapIntent.ClearRoute -> updateState { it.copy(plannedRoute = null) }
+            AtlasMapIntent.ClearRoute -> clearRoute()
             AtlasMapIntent.DismissError -> updateState { it.copy(errorMessage = null) }
         }
     }
@@ -265,5 +265,12 @@ public class AtlasMapViewModel(
         routeJob = null
         updateState { it.copy(isRoutingInProgress = false) }
         tryEmitEffect(AtlasMapEffect.RouteCalculationCancelled)
+    }
+
+    private fun clearRoute() {
+        latestRouteRequestId++
+        routeJob?.cancel()
+        routeJob = null
+        updateState { it.copy(plannedRoute = null, isRoutingInProgress = false) }
     }
 }

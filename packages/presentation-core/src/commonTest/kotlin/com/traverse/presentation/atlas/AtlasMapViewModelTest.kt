@@ -298,4 +298,40 @@ class AtlasMapViewModelTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun clearRouteDuringInFlightCalculationDiscardsLateRouteResult() = runTest {
+        val routeGate = CompletableDeferred<Route?>()
+        val lateRoute = Route(
+            id = UuidV7.generate(1_700_000_009_000L),
+            name = "Late Route",
+            encodedPolyline = "_p~iF~ps|U_ulLnnqC",
+            distanceMeters = 9_000.0,
+            createdAtMs = 1_700_000_009_000L,
+        )
+        val routing = FakeRoutingEnginePort().apply {
+            handler = { routeGate.await() }
+        }
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = AtlasMapViewModel(riderId, FakeStoragePort(), routing, FakeRedactorPort(), scope)
+            val waypoints = listOf(GeoCoordinate(47.3769, 8.5417), GeoCoordinate(47.4100, 8.5900))
+
+            vm.onIntent(AtlasMapIntent.CalculateRoute(waypoints))
+            testScheduler.runCurrent()
+            assertTrue(vm.uiState.value.isRoutingInProgress)
+
+            vm.onIntent(AtlasMapIntent.ClearRoute)
+            assertFalse(vm.uiState.value.isRoutingInProgress)
+            assertNull(vm.uiState.value.plannedRoute)
+
+            routeGate.complete(lateRoute)
+            advanceUntilIdle()
+
+            assertFalse(vm.uiState.value.isRoutingInProgress)
+            assertNull(vm.uiState.value.plannedRoute)
+        } finally {
+            scope.cancel()
+        }
+    }
 }

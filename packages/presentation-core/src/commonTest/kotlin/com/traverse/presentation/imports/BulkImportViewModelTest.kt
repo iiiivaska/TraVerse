@@ -287,4 +287,52 @@ class BulkImportViewModelTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun cancelBeforeStartCoroutineRunsStillReleasesGateForNextImport() = runTest {
+        val clock = FakeClock(1_700_000_000_000L)
+        val storage = FakeStoragePort()
+        val idGen = UuidV7Generator(clock, Random(101))
+        val ride1 = buildRide(idGen.next(), SourceProvider.FILE_IMPORT_FIT, 1_700_000_000_000L, setOf(hex1))
+        val ride2 = buildRide(idGen.next(), SourceProvider.FILE_IMPORT_FIT, 1_700_020_000_000L, setOf(hex2))
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = BulkImportViewModel(
+                storagePort = storage,
+                deduplicator = MultiSourceDeduplicator(),
+                clock = clock,
+                idGenerator = idGen,
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+
+            vm.onIntent(
+                BulkImportIntent.StartImport(
+                    listOf(
+                        ImportCandidate("activities/first.fit", SourceProvider.FILE_IMPORT_FIT, null) {
+                            ImportEntryOutcome.Parsed(ride1)
+                        },
+                    ),
+                ),
+            )
+            vm.onIntent(BulkImportIntent.CancelImport)
+            vm.onIntent(
+                BulkImportIntent.StartImport(
+                    listOf(
+                        ImportCandidate("activities/second.fit", SourceProvider.FILE_IMPORT_FIT, null) {
+                            ImportEntryOutcome.Parsed(ride2)
+                        },
+                    ),
+                ),
+            )
+            advanceUntilIdle()
+
+            assertEquals(BulkImportPhase.COMPLETED, vm.uiState.value.phase)
+            assertEquals(1, vm.uiState.value.acceptedCount)
+            assertEquals(1, storage.rides.size)
+            assertTrue(ride2.id in storage.rides)
+        } finally {
+            scope.cancel()
+        }
+    }
 }

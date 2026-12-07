@@ -11,7 +11,6 @@ import com.traverse.domain.model.UuidV7Generator
 import com.traverse.domain.ports.Clock
 import com.traverse.domain.ports.RedactorPort
 import com.traverse.domain.ports.StoragePort
-import com.traverse.presentation.core.InFlightGate
 import com.traverse.presentation.core.StateViewModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -117,8 +116,8 @@ public class BulkImportViewModel(
     initialState = BulkImportUiState(),
     scope = scope,
 ) {
-    private val importGate = InFlightGate()
     private var importJob: Job? = null
+    private var latestImportId: Long = 0L
 
     public fun onIntent(intent: BulkImportIntent) {
         when (intent) {
@@ -134,8 +133,9 @@ public class BulkImportViewModel(
             updateState { it.copy(errorMessage = "No Activity Import entries selected") }
             return
         }
-        if (!importGate.tryAcquire()) return
+        if (importJob?.isActive == true) return
 
+        val runId = ++latestImportId
         updateState {
             it.copy(
                 phase = BulkImportPhase.RUNNING,
@@ -152,11 +152,12 @@ public class BulkImportViewModel(
             )
         }
 
-        importJob = viewModelScope.launch {
+        val job = viewModelScope.launch {
             var completedNormally = false
             try {
                 // INVARIANT: load persisted (archive_hash, entry_path) checkpoints before batch start so process restart resumes idempotently (ADR-003 §2.4).
                 val persistedResult = runCancellableCatching { checkpointStore.loadCompletedCheckpoints() }
+                if (runId != latestImportId) return@launch
                 val persistedError = persistedResult.exceptionOrNull()
                 if (persistedError != null) {
                     updateState {
@@ -172,6 +173,7 @@ public class BulkImportViewModel(
 
                 for (candidate in candidates) {
                     currentCoroutineContext().ensureActive()
+                    if (runId != latestImportId) return@launch
 
                     val checkpoint = candidate.archiveHash?.let { ImportCheckpoint(it, candidate.entryPath) }
                     if (checkpoint != null && checkpoint in existingCheckpoints) {
@@ -188,6 +190,7 @@ public class BulkImportViewModel(
                     updateState { it.copy(currentEntryPath = candidate.entryPath) }
 
                     val outcomeResult = runCancellableCatching { candidate.parse() }
+                    if (runId != latestImportId) return@launch
                     val parseError = outcomeResult.exceptionOrNull()
                     if (parseError != null) {
                         recordFailure(candidate, scrubError(redactor, parseError, "Activity Import parse failed"))
@@ -205,12 +208,14 @@ public class BulkImportViewModel(
                             val ingestResult = runCancellableCatching {
                                 storagePort.ingestRideWithDeduplication(outcome.ride, deduplicator)
                             }
+                            if (runId != latestImportId) return@launch
                             ingestResult.fold(
                                 onSuccess = { decision ->
                                     if (checkpoint != null) {
                                         val saveCheckpointResult = runCancellableCatching {
                                             checkpointStore.recordCheckpoint(checkpoint)
                                         }
+                                        if (runId != latestImportId) return@fold
                                         val checkpointError = saveCheckpointResult.exceptionOrNull()
                                         if (checkpointError != null) {
                                             recordFailure(
@@ -231,28 +236,30 @@ public class BulkImportViewModel(
                 }
                 completedNormally = true
             } finally {
-                if (completedNormally) {
-                    updateState { it.copy(phase = BulkImportPhase.COMPLETED, currentEntryPath = null) }
-                    val finalState = currentState
-                    tryEmitEffect(
-                        BulkImportEffect.BatchCompleted(
-                            accepted = finalState.acceptedCount,
-                            duplicate = finalState.duplicateCount,
-                            skipped = finalState.skippedCount,
-                            failed = finalState.failedCount,
-                        ),
-                    )
-                } else {
-                    updateState { current ->
-                        current.copy(
-                            phase = if (current.phase == BulkImportPhase.RUNNING) BulkImportPhase.CANCELLED else current.phase,
-                            currentEntryPath = null,
+                if (runId == latestImportId) {
+                    if (completedNormally) {
+                        updateState { it.copy(phase = BulkImportPhase.COMPLETED, currentEntryPath = null) }
+                        val finalState = currentState
+                        tryEmitEffect(
+                            BulkImportEffect.BatchCompleted(
+                                accepted = finalState.acceptedCount,
+                                duplicate = finalState.duplicateCount,
+                                skipped = finalState.skippedCount,
+                                failed = finalState.failedCount,
+                            ),
                         )
+                    } else {
+                        updateState { current ->
+                            current.copy(
+                                phase = if (current.phase == BulkImportPhase.RUNNING) BulkImportPhase.CANCELLED else current.phase,
+                                currentEntryPath = null,
+                            )
+                        }
                     }
                 }
-                importGate.release()
             }
         }
+        importJob = job
     }
 
     private fun recordDecision(
@@ -325,11 +332,12 @@ public class BulkImportViewModel(
     private fun cancelImport() {
         val job = importJob ?: return
         if (!job.isActive) return
-        // INVARIANT: cancelling stops remaining entries without rolling back already persisted Rides.
+        // INVARIANT: cancelling stops remaining entries without rolling back already persisted Rides and immediately frees the slot for a subsequent StartImport.
         val acceptedSoFar = currentState.acceptedCount
+        latestImportId++
+        importJob = null
         updateState { it.copy(phase = BulkImportPhase.CANCELLED, currentEntryPath = null) }
         job.cancel()
-        importJob = null
         tryEmitEffect(BulkImportEffect.BatchCancelled(preservedAccepted = acceptedSoFar))
     }
 
