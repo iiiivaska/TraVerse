@@ -78,6 +78,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
@@ -491,6 +492,20 @@ class TraVerseAppGraph private constructor(
                 scope = vmScope,
                 startCellResolver = startCellResolver,
             )
+            // INVARIANT: ADR-006 §4.3 — mirror canonical HUD active-ride phase (RECORDING/PAUSED/FINALIZING -> IDLE/SUMMARY) so failed finalize/resume never unblocks non-fatal network I/O during an active Ride.
+            var wasRideActive = false
+            vmScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                activeRideHudViewModel.uiState.collect { hudState ->
+                    val isNowActive = hudState.isRideActive
+                    if (isNowActive && !wasRideActive) {
+                        wasRideActive = true
+                        resolvedObsHub.onRideStarted()
+                    } else if (!isNowActive && (wasRideActive || resolvedObsHub.isRideActive())) {
+                        wasRideActive = false
+                        resolvedObsHub.onRideFinished()
+                    }
+                }
+            }
             val postRideSummaryViewModel = PostRideSummaryViewModel(
                 storagePort = storageHandle.repository,
                 circleClipper = circleClipperAdapter,
@@ -602,11 +617,17 @@ private class ObservabilityLifecycleRecordingPort(
         return ok
     }
 
+    // INVARIANT: ADR-006 §4.3 — never release rideActive on raw finalizeRide exit (failed WAL finalize returns to PAUSED/RECORDING); HUD state collector releases rideActive only on confirmed SUMMARY/IDLE.
     override suspend fun finalizeRide(rideId: UuidV7): Track? =
         try {
-            delegate.finalizeRide(rideId)
-        } finally {
-            observabilityHub.onRideFinished()
+            delegate.finalizeRide(rideId).also { track ->
+                if (track == null) {
+                    observabilityHub.notifyNativeDrainAvailable()
+                }
+            }
+        } catch (t: Throwable) {
+            observabilityHub.notifyNativeDrainAvailable()
+            throw t
         }
 }
 

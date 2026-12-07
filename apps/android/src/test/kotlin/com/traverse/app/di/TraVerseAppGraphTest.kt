@@ -780,6 +780,120 @@ class TraVerseAppGraphTest {
     }
 
     @Test
+    fun failedRideFinalizationAndResumeKeepNonFatalTelemetryDeferredUntilConfirmedFinish() = runTest {
+        val tempRoot = Files.createTempDirectory("traverse-failed-finalize-obs-test").toFile()
+        try {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val clock = Clock { 1_770_000_000_000L }
+            val idGen = UuidV7Generator(clock, Random(778))
+            val riderId = idGen.next()
+            val startRes8 = HexId(0x881f1d4881fffffL)
+            val paths = testStoragePaths(tempRoot)
+            val bundle = JvmStorageFactory.create(
+                mainUrl = "jdbc:sqlite:${paths.mainDbFile.absolutePath}",
+                hkUrl = "jdbc:sqlite:${paths.healthKitDbFile.absolutePath}",
+                cacheUrl = "jdbc:sqlite:${paths.cacheDbFile.absolutePath}",
+            )
+            val storageHandle = TraVerseStorageHandle(bundle.repository, paths) { bundle.close() }
+            val postedEnvelopes = java.util.concurrent.CopyOnWriteArrayList<String>()
+            val postLatch = java.util.concurrent.CountDownLatch(1)
+            val euDsn = "https://publickey@o123456.ingest.de.sentry.io/42"
+            val storageGuard = com.traverse.adapters.observability.DiagnosticStorageGuard(
+                com.traverse.adapters.observability.JvmDiagnosticFileSystem(paths.diagnosticsDirectory),
+            )
+            val transport = com.traverse.adapters.observability.JvmDiskBackedSentryEuTransport(
+                dsn = euDsn,
+                storageGuard = storageGuard,
+                httpPoster = com.traverse.adapters.observability.SentryEuHttpPoster { _, _, _, wireBody ->
+                    postedEnvelopes.add(wireBody)
+                    postLatch.countDown()
+                    true
+                },
+            )
+
+            val delegateRec = InMemoryRecordingBridge()
+            var failFirstRecover = true
+            val flakyRecordingBridge = object : NativeRecordingBridge by delegateRec {
+                override fun recoverWal(path: String, gapBreakMs: Long): NativeWalRecovery {
+                    if (failFirstRecover) {
+                        failFirstRecover = false
+                        return NativeWalRecovery(status = TvRecStatus.ERR_IO)
+                    }
+                    return delegateRec.recoverWal(path, gapBreakMs)
+                }
+            }
+
+            val graph = TraVerseAppGraph.create(
+                riderId = riderId,
+                storageHandle = storageHandle,
+                nativeBridges = TraVerseNativeBridges(flakyRecordingBridge, InMemoryRoutingBridge(), InMemoryFogPrepBridge()),
+                clock = clock,
+                idGenerator = idGen,
+                parentScope = CoroutineScope(dispatcher),
+                ownsScope = false,
+                startCellResolver = com.traverse.presentation.ride.StartCellResolverPort { startRes8 },
+                sentryEuDsn = euDsn,
+                telemetryTransport = transport,
+            )
+
+            // 1. Start Ride & record a confirmed GPS fix
+            graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId))
+            advanceUntilIdle()
+            graph.activeRideHudViewModel.onIntent(
+                ActiveRideHudIntent.RecordFix(
+                    point = TrackPoint(
+                        latDeg = 52.5200,
+                        lonDeg = 13.4050,
+                        timestampMs = 1_770_000_001_000L,
+                        horizontalAccuracyMeters = 4.0,
+                        speedMps = 6.0,
+                    ),
+                    startH3Res8 = startRes8,
+                ),
+            )
+            advanceUntilIdle()
+            assertTrue(graph.observabilityHub.isRideActive())
+
+            // 2. First FinishRide fails WAL recovery -> HUD stays PAUSED, rideActive MUST remain true (0 remote uploads)
+            graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.FinishRide)
+            advanceUntilIdle()
+            assertEquals(RideRecordingPhase.PAUSED, graph.activeRideHudViewModel.uiState.value.phase)
+            assertTrue(
+                graph.observabilityHub.isRideActive(),
+                "Failed WAL finalization returning to PAUSED must keep rideActive = true (ADR-006 §4.3)",
+            )
+
+            // 3. Resume Ride -> non-fatal events emitted after resume MUST remain deferred (0 uploads)
+            graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.ResumeRide)
+            advanceUntilIdle()
+            assertEquals(RideRecordingPhase.RECORDING, graph.activeRideHudViewModel.uiState.value.phase)
+            graph.observabilityHub.emit(
+                com.traverse.adapters.observability.LogRecord(
+                    channel = com.traverse.adapters.observability.LogChannel.SDK_REC_WAL,
+                    eventName = "WAL_APPEND_ERR",
+                    level = com.traverse.adapters.observability.LogLevel.ERROR,
+                    statusCode = 3,
+                ),
+            )
+            graph.observabilityHub.drainNow()
+            assertEquals(0, postedEnvelopes.size, "Resumed Ride after failed finalize must keep non-fatal uploads deferred")
+
+            // 4. Retry FinishRide succeeds -> HUD reaches SUMMARY, rideActive flips false and deferred event flushes
+            graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.FinishRide)
+            advanceUntilIdle()
+            assertEquals(RideRecordingPhase.SUMMARY, graph.activeRideHudViewModel.uiState.value.phase)
+            assertFalse(graph.observabilityHub.isRideActive())
+            assertTrue(postLatch.await(5, java.util.concurrent.TimeUnit.SECONDS), "Confirmed Ride finish must flush deferred telemetry")
+            assertEquals(1, postedEnvelopes.size)
+            assertTrue(postedEnvelopes.single().contains("\"event\":\"WAL_APPEND_ERR\""))
+
+            graph.close()
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
     fun routingAndFogNativeErrorsTriggerEventDrivenNativeFlightRecorderDrainWithoutManagedSignals() = runTest {
         val tempRoot = Files.createTempDirectory("traverse-l0-drain-trigger-test").toFile()
         try {

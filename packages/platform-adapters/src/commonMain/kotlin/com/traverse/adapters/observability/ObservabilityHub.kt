@@ -90,6 +90,8 @@ class ObservabilityHub(
         syncNativeChannelLevels()
     }
 
+    fun isRideActive(): Boolean = telemetryBackend.isRideActive()
+
     fun onRideStarted() {
         telemetryBackend.setRideActive(true)
         signalAsyncDrain()
