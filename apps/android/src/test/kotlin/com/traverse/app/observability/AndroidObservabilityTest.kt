@@ -224,4 +224,54 @@ class AndroidObservabilityTest {
             "AndroidManifest.xml must declare android.permission.INTERNET for production EU Sentry transport",
         )
     }
+
+    @Test
+    fun androidUnhandledExceptionIsRetainedInLocalJsonlAndDiagnosticZipInDebugMode() {
+        val clock = Clock { 1_770_000_000_000L }
+        val fs = InMemoryDiagnosticFileSystem()
+        val hub = ObservabilityHub(
+            buildVersion = "0.1.0+7",
+            environmentResolver = RuntimeEnvironmentResolver(isDebugBuild = true),
+            clock = clock,
+            monotonicClock = JvmMonotonicClock,
+            uuidGenerator = UuidV7Generator(clock, Random(88)),
+            diagnosticStorageGuard = DiagnosticStorageGuard(fs),
+            zipCodec = JvmDiagnosticZipCodec,
+        )
+
+        hub.captureUnhandledException(
+            throwable = IllegalStateException("secret /data/user/0/com.traverse/home.fit 52.516275,13.377704"),
+            channel = LogChannel.APP_ANDROID_LIFECYCLE,
+            isFatal = true,
+        )
+        hub.drainNow()
+
+        val retained = hub.retainedJsonlRecords()
+        assertEquals(1, retained.size, "APP_ANDROID_LIFECYCLE KMP_UNHANDLED_EXCEPTION must pass local allowlist")
+        assertEquals(LogChannel.APP_ANDROID_LIFECYCLE.wireName, retained.single().ch)
+        assertEquals("KMP_UNHANDLED_EXCEPTION", retained.single().ev)
+        assertEquals(KvValue.Bool(true), retained.single().kv["fatal"])
+
+        val diskJsonlFiles = fs.listDiagnosticFiles().filter { it.name.endsWith(".jsonl") }
+        assertTrue(diskJsonlFiles.isNotEmpty(), "Debug build must persist Android unhandled exception record to local JSONL")
+        val diskText = fs.readFile(diskJsonlFiles.first().name)!!.decodeToString()
+        assertTrue(diskText.contains("\"ch\":\"app.android.lifecycle\""), diskText)
+        assertTrue(diskText.contains("\"ev\":\"KMP_UNHANDLED_EXCEPTION\""), diskText)
+        assertFalse(diskText.contains("home.fit"), diskText)
+        assertFalse(diskText.contains("52.516"), diskText)
+
+        val bundle = hub.exportDiagnosticZip()
+        val entries = LinkedHashMap<String, String>()
+        ZipInputStream(ByteArrayInputStream(bundle.zipBytes)).use { zis ->
+            while (true) {
+                val entry = zis.nextEntry ?: break
+                entries[entry.name] = zis.readBytes().decodeToString()
+                zis.closeEntry()
+            }
+        }
+        val zipLogs = entries.getValue(com.traverse.adapters.observability.DiagnosticZipExporter.ENTRY_LOGS)
+        assertTrue(zipLogs.contains("\"ch\":\"app.android.lifecycle\""), zipLogs)
+        assertTrue(zipLogs.contains("\"ev\":\"KMP_UNHANDLED_EXCEPTION\""), zipLogs)
+        assertFalse(zipLogs.contains("home.fit"), zipLogs)
+    }
 }

@@ -107,6 +107,7 @@ object AllowlistEventCatalog {
         AllowlistRule(LogChannel.APP_IOS_METRICKIT, "METRICKIT_DIAGNOSTIC", LogLevel.WARN, setOf("crash_count", "hang_count", "jetsam_count", "cpu_exception_count", "disk_write_exception_count", "status_code")),
         AllowlistRule(LogChannel.APP_IOS_UI, "IOS_UI_ERR", LogLevel.ERROR, setOf("status_code")),
         AllowlistRule(LogChannel.APP_ANDROID_LIFECYCLE, "ANDROID_LIFECYCLE", LogLevel.WARN, setOf("state_code", "trim_level", "status_code")),
+        AllowlistRule(LogChannel.APP_ANDROID_LIFECYCLE, "KMP_UNHANDLED_EXCEPTION", LogLevel.ERROR, setOf("status_code", "fatal")),
         AllowlistRule(LogChannel.APP_ANDROID_FGS, "ANDROID_FGS_EVENT", LogLevel.WARN, setOf("status_code", "fgs_state_code")),
         AllowlistRule(LogChannel.APP_ANDROID_EXITINFO, "PREV_PROCESS_EXIT", LogLevel.WARN, setOf("exit_reason", "exit_subreason", "importance", "pss_kb", "rss_kb", "active_wal_found", "status_code")),
         AllowlistRule(LogChannel.APP_ANDROID_UI, "ANDROID_UI_ERR", LogLevel.ERROR, setOf("status_code")),
