@@ -1,9 +1,10 @@
+import org.gradle.api.tasks.testing.Test
+
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
 }
 
-// Layer 2 (ADR-001 / ADR-005): Platform adapters (cinterop/JNI bridges, GPS, HealthKit, RevenueCat, Redactor).
-// DAG Invariant: L2 -> {L1, L0}
+// INVARIANT: L2 -> {L1, L0}; RevenueCat SDK is bridged via RevenueCatClient so jvm() tests run without Android/iOS runtime.
 kotlin {
     jvm()
     iosArm64()
@@ -13,10 +14,20 @@ kotlin {
         commonMain.dependencies {
             implementation(project(":packages:domain-core"))
             implementation(libs.kotlinx.coroutines.core)
-            implementation(libs.revenuecat.kmp.core)
         }
         commonTest.dependencies {
             implementation(kotlin("test"))
+            implementation(libs.kotlinx.coroutines.test)
         }
+    }
+}
+
+tasks.withType<Test>().configureEach {
+    System.getProperty("traverse.jni.lib.dir")?.let { dir ->
+        jvmArgs("-Djava.library.path=$dir")
+        systemProperty("traverse.jni.lib.dir", dir)
+    }
+    System.getProperty("traverse.jni.lib.path")?.let {
+        systemProperty("traverse.jni.lib.path", it)
     }
 }

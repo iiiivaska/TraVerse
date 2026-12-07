@@ -1,0 +1,78 @@
+name: Platform Adapters CI (L2)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "packages/platform-adapters/**"
+      - "packages/domain-core/**"
+      - "packages/ride-recording-core/**"
+      - "packages/offline-routing-core/**"
+      - "packages/map-fog-engine/fog-prep/**"
+      - ".github/workflows/platform-adapters-ci.yml"
+  pull_request:
+    paths:
+      - "packages/platform-adapters/**"
+      - "packages/domain-core/**"
+      - "packages/ride-recording-core/**"
+      - "packages/offline-routing-core/**"
+      - "packages/map-fog-engine/fog-prep/**"
+      - ".github/workflows/platform-adapters-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platform-adapters-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  platform-adapters-jvm-and-jni:
+    name: L2 — Platform Adapters JVM Tests, JNI ASan/UBSan & DAG Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Gate 1 — Static DAG & boundary check
+        run: python3 scripts/check-dag-and-boundaries.py
+
+      - name: Secrets scan
+        run: python3 scripts/check-secrets.py --all
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Build and run C++20 JNI bridge tests under ASan/UBSan
+        run: |
+          cmake -S packages/platform-adapters/native -B build-jni-asan \
+            -DTV_JNI_ENABLE_ASAN=ON \
+            -DTV_JNI_BUILD_TESTS=ON
+          cmake --build build-jni-asan -j
+          ctest --test-dir build-jni-asan --output-on-failure
+
+      - name: Build JVM-loadable JNI shared library for live Kotlin->JNI->C11 tests
+        run: |
+          cmake -S packages/platform-adapters/native -B build-jni-jvm \
+            -DTV_JNI_ENABLE_ASAN=OFF \
+            -DTV_JNI_BUILD_TESTS=OFF
+          cmake --build build-jni-jvm -j --target traverse_platform_jni
+
+      - name: Set up Gradle 8.13
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+
+      - name: Run L2 platform-adapters JVM tests (including live default JNI load)
+        run: |
+          gradle \
+            :packages:platform-adapters:jvmTest \
+            -Dtraverse.jni.lib.dir="${GITHUB_WORKSPACE}/build-jni-jvm" \
+            --no-daemon \
+            --configure-on-demand \
+            --no-configuration-cache \
+            --stacktrace
