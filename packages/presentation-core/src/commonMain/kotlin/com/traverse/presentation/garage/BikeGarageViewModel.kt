@@ -387,8 +387,13 @@ public class BikeGarageViewModel(
                         )
                     }
                     val bike = storagePort.getBikeById(intent.bikeId) ?: error("Bike not found")
-                    val rides = storagePort.getAllRides()
-                    val currentOdometer = rides.filter { it.bikeId == bike.id }.sumOf { it.distanceMeters }
+                    val allRides = storagePort.getAllRides()
+                    val mainRides = storagePort.getMainRidesOnly()
+                    val distances = computeBikeDistances(
+                        bike = bike,
+                        bikeAllRides = allRides.filter { it.bikeId == bike.id },
+                        bikeMainRides = mainRides.filter { it.bikeId == bike.id },
+                    )
                     val schedule = MaintenanceSchedule(
                         id = idGenerator.next(),
                         bikeId = bike.id,
@@ -396,7 +401,7 @@ public class BikeGarageViewModel(
                         intervalMeters = intent.intervalMeters,
                         intervalDays = intent.intervalDays,
                         lastServicedAtMs = clock.nowEpochMs().coerceAtLeast(0L),
-                        lastServicedOdometerMeters = currentOdometer,
+                        lastServicedOdometerMeters = distances.displayedDistanceMeters,
                     )
                     scheduleStore.save(schedule)
                     ScheduleOutcome.Saved(schedule.id, buildSnapshot(persistRecomputedDistance = false))
@@ -440,11 +445,17 @@ public class BikeGarageViewModel(
                 val result = runCancellableCatching {
                     val existing = scheduleStore.getAll().firstOrNull { it.id == scheduleId }
                         ?: error("Maintenance Schedule not found")
-                    val rides = storagePort.getAllRides()
-                    val currentOdometer = rides.filter { it.bikeId == existing.bikeId }.sumOf { it.distanceMeters }
+                    val bike = storagePort.getBikeById(existing.bikeId) ?: error("Bike not found")
+                    val allRides = storagePort.getAllRides()
+                    val mainRides = storagePort.getMainRidesOnly()
+                    val distances = computeBikeDistances(
+                        bike = bike,
+                        bikeAllRides = allRides.filter { it.bikeId == existing.bikeId },
+                        bikeMainRides = mainRides.filter { it.bikeId == existing.bikeId },
+                    )
                     val updated = existing.copy(
                         lastServicedAtMs = clock.nowEpochMs().coerceAtLeast(0L),
-                        lastServicedOdometerMeters = currentOdometer,
+                        lastServicedOdometerMeters = distances.displayedDistanceMeters,
                     )
                     scheduleStore.save(updated)
                     updated.id to buildSnapshot(persistRecomputedDistance = false)
@@ -541,30 +552,21 @@ public class BikeGarageViewModel(
         val items = bikes.map { bike ->
             val bikeAllRides = allRidesByBike[bike.id].orEmpty()
             val bikeMainRides = mainRidesByBike[bike.id].orEmpty()
-            val mainRidesDistance = bikeMainRides.sumOf { it.distanceMeters }
-            val hkRidesDistance = bikeAllRides
-                .filter { it.provenance.sourceProvider.isHealthKit }
-                .sumOf { it.distanceMeters }
-            // INVARIANT: preserve pre-existing base odometer from backup-restored Bikes (AtlasBackupService) while keeping HealthKit mileage strictly out of main.sqlite (ADR-003 §2.1).
-            val baseOdometer = baseOdometerByBikeId.getOrPut(bike.id) {
-                (bike.cumulativeDistanceMeters - mainRidesDistance).coerceAtLeast(0.0)
-            }
-            val backupEligibleDistance = baseOdometer + mainRidesDistance
-            val displayedDistance = backupEligibleDistance + hkRidesDistance
-            val syncedBike = if (persistRecomputedDistance && bike.cumulativeDistanceMeters != backupEligibleDistance) {
-                val updated = bike.copy(cumulativeDistanceMeters = backupEligibleDistance)
+            val distances = computeBikeDistances(bike, bikeAllRides, bikeMainRides)
+            val syncedBike = if (persistRecomputedDistance && bike.cumulativeDistanceMeters != distances.backupEligibleDistanceMeters) {
+                val updated = bike.copy(cumulativeDistanceMeters = distances.backupEligibleDistanceMeters)
                 storagePort.saveBike(updated)
                 updated
             } else {
-                bike.copy(cumulativeDistanceMeters = backupEligibleDistance)
+                bike.copy(cumulativeDistanceMeters = distances.backupEligibleDistanceMeters)
             }
             val statuses = schedulesByBike[bike.id].orEmpty().map { schedule ->
-                evaluateSchedule(schedule, displayedDistance, nowMs)
+                evaluateSchedule(schedule, distances.displayedDistanceMeters, nowMs)
             }
             BikeGarageItem(
                 bike = syncedBike,
                 rideCount = bikeAllRides.size,
-                computedDistanceMeters = displayedDistance,
+                computedDistanceMeters = distances.displayedDistanceMeters,
                 maintenanceStatuses = statuses,
             )
         }
@@ -575,6 +577,28 @@ public class BikeGarageViewModel(
             accessState = access,
         )
     }
+
+    private fun computeBikeDistances(
+        bike: Bike,
+        bikeAllRides: List<Ride>,
+        bikeMainRides: List<Ride>,
+    ): BikeDistances {
+        val mainRidesDistance = bikeMainRides.sumOf { it.distanceMeters }
+        val deduplicatedAllRidesDistance = bikeAllRides.sumOf { it.distanceMeters }
+        // INVARIANT: preserve pre-existing base odometer (AtlasBackupService), keep HealthKit out of main.sqlite (ADR-003 §2.1), and rely on deduplicated getAllRides() so HK-superseded main rides are never double-counted.
+        val baseOdometer = baseOdometerByBikeId.getOrPut(bike.id) {
+            (bike.cumulativeDistanceMeters - mainRidesDistance).coerceAtLeast(0.0)
+        }
+        return BikeDistances(
+            backupEligibleDistanceMeters = baseOdometer + mainRidesDistance,
+            displayedDistanceMeters = baseOdometer + deduplicatedAllRidesDistance,
+        )
+    }
+
+    private data class BikeDistances(
+        val backupEligibleDistanceMeters: Double,
+        val displayedDistanceMeters: Double,
+    )
 
     private fun evaluateSchedule(
         schedule: MaintenanceSchedule,

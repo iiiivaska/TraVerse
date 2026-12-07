@@ -48,7 +48,7 @@ internal class FakeRedactorPort : RedactorPort {
         attributes.mapValues { (_, v) -> redactMessage(v) }
 }
 
-internal class FakeStoragePort : StoragePort {
+internal open class FakeStoragePort : StoragePort {
     val rides = linkedMapOf<UuidV7, Ride>()
     val bikes = linkedMapOf<UuidV7, Bike>()
     val privacyZones = linkedMapOf<UuidV7, PrivacyZone>()

@@ -328,4 +328,94 @@ class BikeGarageViewModelTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun maintenanceScheduleUsesFullOdometerIncludingBaseAndSkipsSupersededHealthKitDuplicates() = runTest {
+        val clock = FakeClock(1_700_000_000_000L)
+        val idGen = UuidV7Generator(clock, Random(88))
+        val bikeId = idGen.next()
+        val gpxRide = Ride(
+            id = idGen.next(),
+            riderId = riderId,
+            bikeId = bikeId,
+            startedAtMs = clock.currentMs,
+            endedAtMs = clock.currentMs + 1_800_000L,
+            distanceMeters = 10_000.0,
+            startH3Res8 = startRes8,
+            unlockedHexIds = setOf(hex1),
+            provenance = RideProvenance(sourceProvider = SourceProvider.FILE_IMPORT_GPX),
+        )
+        val hkSupersedingRide = Ride(
+            id = idGen.next(),
+            riderId = riderId,
+            bikeId = bikeId,
+            startedAtMs = clock.currentMs,
+            endedAtMs = clock.currentMs + 1_800_000L,
+            distanceMeters = 10_000.0,
+            startH3Res8 = startRes8,
+            unlockedHexIds = setOf(hex1),
+            provenance = RideProvenance(sourceProvider = SourceProvider.APPLE_HEALTHKIT),
+        )
+        val storage = object : FakeStoragePort() {
+            override suspend fun getAllRides(): List<Ride> = listOf(hkSupersedingRide)
+
+            override suspend fun getMainRidesOnly(): List<Ride> = listOf(gpxRide)
+        }.apply {
+            entitlementState = PersistedEntitlementState(
+                planType = PlanType.PRO_ANNUAL,
+                paidThroughEpochMs = clock.currentMs + 30L * EntitlementEngine.DAY_MS,
+                lastVerifiedOnlineEpochMs = clock.currentMs,
+                maxSeenWallClockMs = clock.currentMs,
+                activeAccountId = "pro-1",
+            )
+            saveBike(
+                Bike(
+                    id = bikeId,
+                    name = "Touring",
+                    isPrimary = true,
+                    cumulativeDistanceMeters = 30_000.0,
+                    createdAtMs = clock.currentMs - 1_000_000L,
+                ),
+            )
+        }
+
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = BikeGarageViewModel(
+                storagePort = storage,
+                scheduleStore = InMemoryMaintenanceScheduleStore(),
+                entitlementEngine = EntitlementEngine(clock),
+                clock = clock,
+                idGenerator = idGen,
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+
+            vm.onIntent(BikeGarageIntent.Load)
+            advanceUntilIdle()
+            assertEquals(30_000.0, vm.uiState.value.bikes.single().computedDistanceMeters, 1e-6)
+
+            vm.onIntent(
+                BikeGarageIntent.AddMaintenanceSchedule(
+                    bikeId = bikeId,
+                    componentName = "Brake Pads",
+                    intervalMeters = 5_000.0,
+                ),
+            )
+            advanceUntilIdle()
+
+            val scheduleStatus = vm.uiState.value.bikes.single().maintenanceStatuses.single()
+            assertEquals(30_000.0, scheduleStatus.schedule.lastServicedOdometerMeters, 1e-6)
+            assertEquals(0.0, scheduleStatus.distanceSinceServiceMeters, 1e-6)
+            assertEquals(MaintenanceDueStatus.OK, scheduleStatus.dueStatus)
+
+            vm.onIntent(BikeGarageIntent.MarkMaintenanceServiced(scheduleStatus.schedule.id))
+            advanceUntilIdle()
+            val afterService = vm.uiState.value.bikes.single().maintenanceStatuses.single()
+            assertEquals(30_000.0, afterService.schedule.lastServicedOdometerMeters, 1e-6)
+            assertEquals(MaintenanceDueStatus.OK, afterService.dueStatus)
+        } finally {
+            scope.cancel()
+        }
+    }
 }
