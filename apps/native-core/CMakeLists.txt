@@ -64,4 +64,16 @@ if(TRAVERSE_BUILD_TESTS)
     target_link_libraries(traverse_native_core_smoke PRIVATE traverse_native_core)
     target_compile_features(traverse_native_core_smoke PRIVATE cxx_std_20)
     add_test(NAME traverse_native_core_smoke COMMAND traverse_native_core_smoke)
+
+    add_executable(traverse_native_core_gate4
+        tests/gate4_integration_test.cpp
+    )
+    target_link_libraries(traverse_native_core_gate4 PRIVATE traverse_native_core Threads::Threads)
+    target_compile_features(traverse_native_core_gate4 PRIVATE cxx_std_20)
+    add_test(
+        NAME traverse_native_core_gate4
+        COMMAND traverse_native_core_gate4
+            "${CMAKE_SOURCE_DIR}/packages/ride-recording-core/fixtures/wal_v1_golden.bin"
+            "${CMAKE_SOURCE_DIR}/packages/ride-recording-core/fixtures/hexset_v1_golden.bin"
+    )
 endif()

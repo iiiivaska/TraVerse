@@ -1,0 +1,104 @@
+name: Integration E2E & Gate 4 CI (L0 -> L1 -> L2 -> L3)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "CMakeLists.txt"
+      - "cmake/**"
+      - "settings.gradle.kts"
+      - "build.gradle.kts"
+      - "gradle.properties"
+      - "gradle/**"
+      - "apps/native-core/**"
+      - "packages/ride-recording-core/**"
+      - "packages/offline-routing-core/**"
+      - "packages/map-fog-engine/fog-prep/**"
+      - "packages/domain-core/**"
+      - "packages/storage/**"
+      - "packages/platform-adapters/**"
+      - "packages/presentation-core/**"
+      - "tests/integration-e2e/**"
+      - ".github/workflows/integration-e2e-gate4.yml"
+  pull_request:
+    paths:
+      - "CMakeLists.txt"
+      - "cmake/**"
+      - "settings.gradle.kts"
+      - "build.gradle.kts"
+      - "gradle.properties"
+      - "gradle/**"
+      - "apps/native-core/**"
+      - "packages/ride-recording-core/**"
+      - "packages/offline-routing-core/**"
+      - "packages/map-fog-engine/fog-prep/**"
+      - "packages/domain-core/**"
+      - "packages/storage/**"
+      - "packages/platform-adapters/**"
+      - "packages/presentation-core/**"
+      - "tests/integration-e2e/**"
+      - ".github/workflows/integration-e2e-gate4.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integration-e2e-gate4-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  gate4-and-integration-e2e:
+    name: Gate 4 (C++20) & Full-Stack JVM E2E (L0 JNI -> L1 -> L2 -> L3)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Gate 1 — Static DAG & boundary check
+        run: python3 scripts/check-dag-and-boundaries.py
+
+      - name: Security — Tracked file secret scan
+        run: python3 scripts/check-secrets.py --all
+
+      - name: Gate 4 — Build unified C++20 native core & run CTest (4A/4B/4C)
+        run: |
+          cmake -S . -B build-gate4 -DTRAVERSE_UNIFIED_BUILD=ON -DTRAVERSE_BUILD_TESTS=ON
+          cmake --build build-gate4 -j
+          ctest --test-dir build-gate4 --output-on-failure
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Build and run C++20 JNI bridge tests under ASan/UBSan
+        run: |
+          cmake -S packages/platform-adapters/native -B build-jni-asan \
+            -DTV_JNI_ENABLE_ASAN=ON \
+            -DTV_JNI_BUILD_TESTS=ON
+          cmake --build build-jni-asan -j
+          ctest --test-dir build-jni-asan --output-on-failure
+
+      - name: Build JVM-loadable JNI shared library (traverse_platform_jni)
+        run: |
+          cmake -S packages/platform-adapters/native -B build-jni-jvm \
+            -DTV_JNI_ENABLE_ASAN=OFF \
+            -DTV_JNI_BUILD_TESTS=OFF
+          cmake --build build-jni-jvm -j --target traverse_platform_jni
+
+      - name: Set up Gradle 8.13
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+
+      - name: Run L0 -> L1 -> L2 -> L3 non-UI E2E integration suite
+        run: |
+          gradle \
+            :tests:integration-e2e:test \
+            -Dtraverse.jni.lib.dir="${GITHUB_WORKSPACE}/build-jni-jvm" \
+            --no-daemon \
+            --no-configuration-cache \
+            --stacktrace
