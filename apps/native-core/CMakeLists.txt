@@ -13,11 +13,15 @@ if(NOT TARGET traverse_ride_recording_obj OR NOT TARGET traverse_offline_routing
     message(FATAL_ERROR "apps/native-core requires TRAVERSE_UNIFIED_BUILD=ON from root CMakeLists.txt")
 endif()
 
+find_package(Threads REQUIRED)
+
 add_library(traverse_native_core SHARED
     $<TARGET_OBJECTS:traverse_ride_recording_obj>
     $<TARGET_OBJECTS:traverse_offline_routing_obj>
     $<TARGET_OBJECTS:traverse_fog_prep_obj>
 )
+
+target_link_libraries(traverse_native_core PRIVATE Threads::Threads)
 
 target_include_directories(traverse_native_core
     PUBLIC
