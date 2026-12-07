@@ -320,6 +320,66 @@ int test_event_driven_drainer_zero_idle_timers() {
     return EXIT_SUCCESS;
 }
 
+int test_delayed_info_slot_rewakes_drainer_for_pending_fatal() {
+    // Regression test for PR #87 Codex [P1]:
+    // Producer A claims slot 0 (INFO) and pauses before publishing seq=1;
+    // Producer B publishes slot 1 (FATAL) and wakes drainer (drainer sees gap at slot 0 and sleeps);
+    // Producer A resumes and finishes slot 0 -> MUST re-wake drainer automatically so BOTH drain without flush().
+    std::atomic<bool> slot0_claimed{false};
+    std::atomic<bool> release_slot0{false};
+
+    FlightRecorderConfig cfg{};
+    cfg.capacity_slots = 64u;
+    cfg.lazy_allocation = false;
+    cfg.start_drainer_thread = true;
+    cfg.rate_window_ns = 0u;
+    cfg.test_after_claim_hook = [&](uint64_t pos) {
+        if (pos == 0u) {
+            slot0_claimed.store(true, std::memory_order_release);
+            while (!release_slot0.load(std::memory_order_acquire)) {
+                std::this_thread::yield();
+            }
+        }
+    };
+
+    FlightRecorder fr(cfg);
+
+    std::thread producer_a([&]() {
+        (void)fr.enqueue(SourceSdk::Rec, make_payload(0u, 1u, 2u)); // INFO at slot 0
+    });
+
+    while (!slot0_claimed.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+    }
+
+    // Producer B enqueues FATAL at slot 1 and wakes drainer while slot 0 is still unpublished.
+    REQUIRE(fr.enqueue(SourceSdk::Rec, make_payload(0u, 2u, 5u)) == EnqueueStatus::Enqueued,
+            "slot 1 FATAL must enqueue");
+
+    const auto wake_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+    while (fr.stats().drainer_wakeups == 0u && std::chrono::steady_clock::now() < wake_deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    REQUIRE(fr.stats().drainer_wakeups >= 1u, "drainer must wake on slot 1 FATAL");
+    REQUIRE(fr.stats().drained_count == 0u, "slot 0 gap prevents draining before Producer A publishes");
+
+    // Release Producer A; it publishes INFO at slot 0 and MUST re-wake drainer automatically.
+    release_slot0.store(true, std::memory_order_release);
+    producer_a.join();
+
+    const auto drain_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+    while (fr.stats().drained_count < 2u && std::chrono::steady_clock::now() < drain_deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    REQUIRE(fr.stats().drained_count == 2u,
+            "publishing blocking INFO slot must re-wake drainer so pending FATAL drains without explicit flush()");
+
+    auto batch = fr.poll_drained(4u);
+    REQUIRE(batch.size() == 2u && batch[0].payload.level == 2u && batch[1].payload.level == 5u,
+            "drained order must preserve slot 0 INFO followed by slot 1 FATAL");
+    return EXIT_SUCCESS;
+}
+
 int test_multithreaded_tsan_storm() {
     FlightRecorderConfig cfg{};
     cfg.capacity_slots = 1024u;
@@ -490,6 +550,7 @@ int main() {
     if (test_drop_and_count_even_on_fatal() != EXIT_SUCCESS) return EXIT_FAILURE;
     if (test_rate_limiter_5_per_10s_and_fatal_exempt() != EXIT_SUCCESS) return EXIT_FAILURE;
     if (test_event_driven_drainer_zero_idle_timers() != EXIT_SUCCESS) return EXIT_FAILURE;
+    if (test_delayed_info_slot_rewakes_drainer_for_pending_fatal() != EXIT_SUCCESS) return EXIT_FAILURE;
     if (test_multithreaded_tsan_storm() != EXIT_SUCCESS) return EXIT_FAILURE;
     if (test_three_sdk_wiring_and_jni_bridge() != EXIT_SUCCESS) return EXIT_FAILURE;
 

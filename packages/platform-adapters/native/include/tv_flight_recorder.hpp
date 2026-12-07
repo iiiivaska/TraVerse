@@ -106,6 +106,7 @@ struct FlightRecorderConfig {
     uint32_t rate_max_per_window{kDefaultRateMaxPerWindow};
     uint64_t warn_debounce_ns{kDefaultWarnDebounceNs};
     size_t max_retained_drained_records{kMaxDrainedQueueRecords};
+    std::function<void(uint64_t pos)> test_after_claim_hook{};
 };
 
 struct FlightRecorderStats {
@@ -172,6 +173,7 @@ private:
     void allocate_ring_locked(size_t slots) noexcept;
     void free_ring_locked() noexcept;
     void signal_drainer_nonblocking() noexcept;
+    void advance_drain_target(uint64_t target_pos) noexcept;
     void drainer_loop();
     size_t drain_available_locked();
 
@@ -188,6 +190,7 @@ private:
 
     alignas(64) std::atomic<uint64_t> enqueue_pos_{0u};
     alignas(64) std::atomic<uint64_t> dequeue_pos_{0u};
+    alignas(64) std::atomic<uint64_t> drain_target_pos_{0u};
 
     alignas(64) std::atomic<uint64_t> enqueued_count_{0u};
     std::atomic<uint64_t> drained_count_{0u};

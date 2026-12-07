@@ -212,6 +212,7 @@ void FlightRecorder::allocate_ring_locked(size_t slots) noexcept {
     capacity_mask_ = cap - 1u;
     enqueue_pos_.store(0u, std::memory_order_relaxed);
     dequeue_pos_.store(0u, std::memory_order_relaxed);
+    drain_target_pos_.store(0u, std::memory_order_relaxed);
     active_capacity_atomic_.store(cap, std::memory_order_release);
     allocated_bytes_atomic_.store(cap * sizeof(RingSlot), std::memory_order_release);
     ctrl_.fetch_or(kLiveBit, std::memory_order_release);
@@ -324,6 +325,14 @@ bool FlightRecorder::allow_rate_limited(
     return true;
 }
 
+void FlightRecorder::advance_drain_target(uint64_t target_pos) noexcept {
+    uint64_t cur = drain_target_pos_.load(std::memory_order_relaxed);
+    while (cur < target_pos &&
+           !drain_target_pos_.compare_exchange_weak(
+               cur, target_pos, std::memory_order_seq_cst, std::memory_order_relaxed)) {
+    }
+}
+
 void FlightRecorder::signal_drainer_nonblocking() noexcept {
     if (wake_pipe_wr_ < 0) {
         return;
@@ -379,11 +388,16 @@ EnqueueStatus FlightRecorder::enqueue(SourceSdk source, const CanonicalLogPayloa
         if (diff == 0) {
             if (enqueue_pos_.compare_exchange_weak(
                     pos, pos + 1u, std::memory_order_relaxed, std::memory_order_relaxed)) {
+                if (config_.test_after_claim_hook) [[unlikely]] {
+                    config_.test_after_claim_hook(pos);
+                }
                 slot.source_sdk = static_cast<uint8_t>(source);
                 slot.flags = 0u;
                 slot.suppressed_count = suppressed_rollover;
                 slot.payload = payload;
-                slot.seq.store(pos + 1u, std::memory_order_release);
+                // INVARIANT: seq_cst store pairs with drain_target_pos_ seq_cst load so a delayed
+                // producer completing an earlier slot always re-wakes the drainer for pending WARN+/watermark drains.
+                slot.seq.store(pos + 1u, std::memory_order_seq_cst);
                 claimed = true;
                 break;
             }
@@ -399,9 +413,13 @@ EnqueueStatus FlightRecorder::enqueue(SourceSdk source, const CanonicalLogPayloa
         const uint64_t deq = dequeue_pos_.load(std::memory_order_relaxed);
         const uint64_t fill = (pos + 1u > deq) ? (pos + 1u - deq) : 0u;
         const bool watermark_hit = (fill * 4u >= cap * 3u);
+        const bool pending_drain_covers_slot =
+            (pos < drain_target_pos_.load(std::memory_order_seq_cst));
         if (watermark_hit) {
+            advance_drain_target(pos + 1u);
             signal_drainer_nonblocking();
         } else if (payload.level >= 3u) {
+            advance_drain_target(pos + 1u);
             const uint64_t now_ns = payload.mono_ns;
             uint64_t prev_warn = last_warn_wake_ns_.load(std::memory_order_relaxed);
             if (prev_warn == 0ull || now_ns >= prev_warn + config_.warn_debounce_ns) {
@@ -414,12 +432,15 @@ EnqueueStatus FlightRecorder::enqueue(SourceSdk source, const CanonicalLogPayloa
             } else if (!warn_deferred_.exchange(true, std::memory_order_acq_rel)) {
                 signal_drainer_nonblocking();
             }
+        } else if (pending_drain_covers_slot) {
+            signal_drainer_nonblocking();
         }
         ctrl_.fetch_sub(kRefStep, std::memory_order_release);
         return EnqueueStatus::Enqueued;
     }
 
     dropped_count_.fetch_add(1u, std::memory_order_relaxed);
+    advance_drain_target(enqueue_pos_.load(std::memory_order_relaxed));
     signal_drainer_nonblocking();
     ctrl_.fetch_sub(kRefStep, std::memory_order_release);
     return EnqueueStatus::DroppedFull;
@@ -526,6 +547,12 @@ void FlightRecorder::drainer_loop() {
         if (!defer_drain) {
             std::lock_guard<std::mutex> lock(lifecycle_mu_);
             (void)drain_available_locked();
+            const uint64_t enq_now = enqueue_pos_.load(std::memory_order_acquire);
+            if (dequeue_pos_.load(std::memory_order_relaxed) < enq_now) {
+                // Gap caused by an in-flight earlier slot: record target and re-check once to close Dekker window.
+                advance_drain_target(enq_now);
+                (void)drain_available_locked();
+            }
             if (explicit_flush) {
                 flush_completed_gen_.store(req_gen, std::memory_order_release);
                 flush_cv_.notify_all();
@@ -550,6 +577,7 @@ bool FlightRecorder::flush(uint32_t timeout_ms) {
         return true;
     }
     const uint64_t target = flush_request_gen_.fetch_add(1u, std::memory_order_seq_cst) + 1u;
+    advance_drain_target(enqueue_pos_.load(std::memory_order_acquire));
     if (wake_pipe_wr_ >= 0) {
         const uint8_t byte = 1u;
         (void)::write(wake_pipe_wr_, &byte, 1u);
