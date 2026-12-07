@@ -620,6 +620,49 @@ class JvmObservabilityZipTest {
         assertTrue(drainCalls.get() >= 2, "Expected >= 2 batch pulls for 300 records, got ${drainCalls.get()}")
     }
 
+    @Test
+    fun diagnosticStorageGuardSerializesConcurrentWritesWithinDiskCapAndWalReserve() {
+        val tick = java.util.concurrent.atomic.AtomicLong(1_770_000_000_000L)
+        val capBytes = 2_000L
+        val walReserve = 150L * 1024L * 1024L
+        val fs = com.traverse.adapters.observability.InMemoryDiagnosticFileSystem(
+            simulatedFreeSpaceBytes = walReserve + capBytes,
+            nowEpochMsProvider = { tick.incrementAndGet() },
+        )
+        val guard = DiagnosticStorageGuard(
+            fileSystem = fs,
+            maxDiagnosticBytes = capBytes,
+            walSafetyReserveBytes = walReserve,
+        )
+        val payload = ByteArray(900) { 0x41 }
+        val startGate = java.util.concurrent.CountDownLatch(1)
+        val violations = java.util.concurrent.CopyOnWriteArrayList<String>()
+
+        val workers = List(4) { workerId ->
+            Thread {
+                startGate.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                repeat(25) { i ->
+                    val prefix = if (workerId % 2 == 0) "traverse-log" else "sentry-fatal"
+                    guard.writeSafely("$prefix-$workerId-$i.dat", payload)
+                    val total = guard.listDiagnosticFiles().sumOf { it.sizeBytes }
+                    if (total > capBytes) {
+                        violations.add("cap exceeded: $total > $capBytes")
+                    }
+                    val free = fs.freeSpaceBytes()
+                    if (free < walReserve) {
+                        violations.add("WAL reserve breached: $free < $walReserve")
+                    }
+                }
+            }.apply { start() }
+        }
+        startGate.countDown()
+        workers.forEach { it.join(10_000L) }
+
+        assertTrue(violations.isEmpty(), "Concurrent DiagnosticStorageGuard violations: $violations")
+        assertTrue(guard.listDiagnosticFiles().sumOf { it.sizeBytes } <= capBytes)
+        assertTrue(fs.freeSpaceBytes() >= walReserve)
+    }
+
     private fun readZipEntries(zipBytes: ByteArray): Map<String, ByteArray> {
         val out = LinkedHashMap<String, ByteArray>()
         ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->

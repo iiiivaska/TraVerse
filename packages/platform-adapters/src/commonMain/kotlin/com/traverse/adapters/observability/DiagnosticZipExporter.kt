@@ -63,19 +63,22 @@ class DiagnosticStorageGuard(
         require(walSafetyReserveBytes >= 0L) { "walSafetyReserveBytes must be non-negative" }
     }
 
+    // INVARIANT: ADR-006 §4.4 — serialize check-budget -> evict -> write & prune across concurrent JSONL consumer and crash threads.
+    private val ioLock = createPlatformLock()
+
     // INVARIANT: ADR-002 §2.3 & ADR-006 §4.4 — 1Hz GPS WAL always holds priority over diagnostic storage.
-    fun writeSafely(name: String, bytes: ByteArray, effectiveMaxBytes: Long = maxDiagnosticBytes): Boolean {
+    fun writeSafely(name: String, bytes: ByteArray, effectiveMaxBytes: Long = maxDiagnosticBytes): Boolean = ioLock.withLock {
         val cap = minOf(maxDiagnosticBytes, effectiveMaxBytes)
         val needed = bytes.size.toLong()
-        if (needed > cap) return false
+        if (needed > cap) return@withLock false
 
-        val free = runCatching { fileSystem.freeSpaceBytes() }.getOrElse { return false }
+        val free = runCatching { fileSystem.freeSpaceBytes() }.getOrElse { return@withLock false }
         if (free - needed < walSafetyReserveBytes) {
             pruneAllDiagnostics()
-            return false
+            return@withLock false
         }
 
-        val currentFiles = runCatching { fileSystem.listDiagnosticFiles() }.getOrElse { return false }
+        val currentFiles = runCatching { fileSystem.listDiagnosticFiles() }.getOrElse { return@withLock false }
         var totalUsed = currentFiles
             .filter { it.name != name && it.name != DIAGNOSTIC_DEADLINE_META_FILE }
             .sumOf { it.sizeBytes }
@@ -90,52 +93,55 @@ class DiagnosticStorageGuard(
                 }
             }
         }
-        if (totalUsed + needed > cap) return false
+        if (totalUsed + needed > cap) return@withLock false
 
-        val postFree = runCatching { fileSystem.freeSpaceBytes() }.getOrElse { return false }
-        if (postFree - needed < walSafetyReserveBytes) return false
+        val postFree = runCatching { fileSystem.freeSpaceBytes() }.getOrElse { return@withLock false }
+        if (postFree - needed < walSafetyReserveBytes) return@withLock false
 
-        return runCatching { fileSystem.writeFile(name, bytes) }.getOrDefault(false)
+        runCatching { fileSystem.writeFile(name, bytes) }.getOrDefault(false)
     }
 
-    fun pruneAllDiagnostics(): Int {
-        val files = runCatching { fileSystem.listDiagnosticFiles() }.getOrElse { return 0 }
+    fun pruneAllDiagnostics(): Int = ioLock.withLock {
+        val files = runCatching { fileSystem.listDiagnosticFiles() }.getOrElse { return@withLock 0 }
         var deleted = 0
         for (entry in files) {
             if (runCatching { fileSystem.deleteFile(entry.name) }.getOrDefault(false)) {
                 deleted += 1
             }
         }
-        return deleted
+        deleted
     }
 
-    fun listDiagnosticFiles(): List<DiagnosticFileEntry> =
+    fun listDiagnosticFiles(): List<DiagnosticFileEntry> = ioLock.withLock {
         runCatching { fileSystem.listDiagnosticFiles() }.getOrElse { emptyList() }
-
-    fun readFile(name: String): ByteArray? =
-        runCatching { fileSystem.readFile(name) }.getOrNull()
-
-    fun deleteFile(name: String): Boolean =
-        runCatching { fileSystem.deleteFile(name) }.getOrDefault(false)
-
-    fun writeMetadata(name: String, bytes: ByteArray): Boolean {
-        val needed = bytes.size.toLong()
-        val free = runCatching { fileSystem.freeSpaceBytes() }.getOrElse { return false }
-        if (free - needed < walSafetyReserveBytes) return false
-        return runCatching { fileSystem.writeFile(name, bytes) }.getOrDefault(false)
     }
 
-    fun pruneDiagnosticJsonl(): Int {
+    fun readFile(name: String): ByteArray? = ioLock.withLock {
+        runCatching { fileSystem.readFile(name) }.getOrNull()
+    }
+
+    fun deleteFile(name: String): Boolean = ioLock.withLock {
+        runCatching { fileSystem.deleteFile(name) }.getOrDefault(false)
+    }
+
+    fun writeMetadata(name: String, bytes: ByteArray): Boolean = ioLock.withLock {
+        val needed = bytes.size.toLong()
+        val free = runCatching { fileSystem.freeSpaceBytes() }.getOrElse { return@withLock false }
+        if (free - needed < walSafetyReserveBytes) return@withLock false
+        runCatching { fileSystem.writeFile(name, bytes) }.getOrDefault(false)
+    }
+
+    fun pruneDiagnosticJsonl(): Int = ioLock.withLock {
         val files = listDiagnosticFiles().filter { it.name.endsWith(".jsonl") }
         var deleted = 0
         for (entry in files) {
             if (deleteFile(entry.name)) deleted += 1
         }
-        return deleted
+        deleted
     }
 
     // INVARIANT: ADR-006 §6.3 & §7.1 — Diagnostic Mode expiry prunes temp JSONL/ZIP/deadline, preserving remote Sentry spool.
-    fun pruneDiagnosticModeFiles(): Int {
+    fun pruneDiagnosticModeFiles(): Int = ioLock.withLock {
         val files = listDiagnosticFiles().filter { entry ->
             entry.name.endsWith(".jsonl") ||
                 entry.name.endsWith(".zip") ||
@@ -145,7 +151,7 @@ class DiagnosticStorageGuard(
         for (entry in files) {
             if (deleteFile(entry.name)) deleted += 1
         }
-        return deleted
+        deleted
     }
 
     companion object {
