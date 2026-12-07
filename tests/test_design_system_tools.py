@@ -337,5 +337,108 @@ val okOpacity = 0.75f
             self.assertEqual(dir_violations, [])
 
 
+class TestPhase2ComponentParity(unittest.TestCase):
+    EXPECTED_23_COMPONENTS = (
+        "TvPrimaryButton",
+        "TvSecondaryButton",
+        "TvRoundHudButton",
+        "TvPillSwitcher",
+        "TvTactileScrubber",
+        "TvInverseHeaderPill",
+        "TvLeaderRow",
+        "TvTopFloatingBar",
+        "TvTactileDock",
+        "TvMediaSummaryCard",
+        "TvProfileSummaryCard",
+        "TvDownloadRowCard",
+        "TvSelectableTierCard",
+        "TvManeuverBanner",
+        "TvMetricCell",
+        "TvStatusChip",
+        "TvOverlayBadge",
+        "TvWarningActionCard",
+        "TvStatusBanner",
+        "TvAlertBanner",
+        "TvEmptyStateCard",
+        "TvToast",
+        "TvLoadingSkeleton",
+    )
+
+    def test_all_23_components_exist_in_swiftui_and_compose(self) -> None:
+        swift_dir = DS_ROOT / "ios/Sources/TraVerseDesignSystem/Components"
+        kotlin_dir = DS_ROOT / "android/src/main/kotlin/com/traverse/designsystem/components"
+
+        swift_sources = "\n".join(p.read_text(encoding="utf-8") for p in sorted(swift_dir.glob("*.swift")))
+        kotlin_sources = "\n".join(p.read_text(encoding="utf-8") for p in sorted(kotlin_dir.glob("*.kt")))
+
+        self.assertEqual(len(self.EXPECTED_23_COMPONENTS), 23)
+        for name in self.EXPECTED_23_COMPONENTS:
+            self.assertRegex(
+                swift_sources,
+                rf"\bpublic\s+struct\s+{name}\b",
+                f"Missing SwiftUI component declaration for {name}",
+            )
+            self.assertRegex(
+                kotlin_sources,
+                rf"\bfun\s+{name}\s*\(",
+                f"Missing Jetpack Compose component declaration for {name}",
+            )
+
+    def test_no_extended_domain_terms_in_phase2_components_or_catalog(self) -> None:
+        extended_re = re.compile(
+            r"\b(?:valhalla|healthkit|strava|privacyzone|regionpack)\b",
+            re.IGNORECASE,
+        )
+        scan_roots = (
+            DS_ROOT / "ios/Sources/TraVerseDesignSystem/Components",
+            DS_ROOT / "android/src/main/kotlin/com/traverse/designsystem/components",
+            DS_ROOT / "examples/catalog-app",
+            DS_ROOT / "ios/Tests/TraVerseDesignSystemTests/DesignSystemComponentTests.swift",
+            DS_ROOT / "android/src/test/kotlin/com/traverse/designsystem/DesignSystemComponentsUnitTest.kt",
+        )
+        for root in scan_roots:
+            paths = [root] if root.is_file() else sorted(root.rglob("*"))
+            for p in paths:
+                if not p.is_file():
+                    continue
+                if p.suffix.lower() not in {".swift", ".kt", ".md"}:
+                    continue
+                text = p.read_text(encoding="utf-8")
+                match = extended_re.search(text)
+                self.assertIsNone(
+                    match,
+                    f"Forbidden domain term '{match.group(0) if match else ''}' in {p.relative_to(DS_ROOT)}",
+                )
+
+
+    def test_accessibility_and_touch_target_invariants_in_controls(self) -> None:
+        swift_controls = (
+            DS_ROOT / "ios/Sources/TraVerseDesignSystem/Components/TvControls.swift"
+        ).read_text(encoding="utf-8")
+        kotlin_controls = (
+            DS_ROOT / "android/src/main/kotlin/com/traverse/designsystem/components/TvControls.kt"
+        ).read_text(encoding="utf-8")
+
+        swift_nav = (
+            DS_ROOT / "ios/Sources/TraVerseDesignSystem/Components/TvNavigationAndCards.swift"
+        ).read_text(encoding="utf-8")
+        kotlin_nav = (
+            DS_ROOT / "android/src/main/kotlin/com/traverse/designsystem/components/TvNavigationAndCards.kt"
+        ).read_text(encoding="utf-8")
+
+        kotlin_hud = (
+            DS_ROOT / "android/src/main/kotlin/com/traverse/designsystem/components/TvHudAndOverlays.kt"
+        ).read_text(encoding="utf-8")
+
+        self.assertNotIn("touchMin - theme.metrics.spacingSm", swift_controls)
+        self.assertNotIn("touchMin - theme.metrics.spacingSm", kotlin_controls)
+        self.assertIn("accessibilityAdjustableAction", swift_controls)
+        self.assertIn("setProgress {", kotlin_controls)
+        self.assertIn("minWidth: theme.metrics.touchMin, minHeight: theme.metrics.touchMin", swift_nav)
+        self.assertIn("defaultMinSize(minWidth = theme.metrics.touchMin, minHeight = theme.metrics.touchMin)", kotlin_nav)
+        self.assertIn("Modifier.weight(1f, fill = false)", kotlin_hud)
+        self.assertIn("nextMetricScaleFactor", kotlin_hud)
+
+
 if __name__ == "__main__":
     unittest.main()
