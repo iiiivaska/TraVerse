@@ -1,0 +1,75 @@
+name: Gate 8 — Published Consumer Contract CI
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "tests/consumer-contract/**"
+      - "scripts/check-consumer-contract.py"
+      - "tests/test_consumer_contract.py"
+      - "packages/**/consumer-rules.pro"
+      - ".github/workflows/consumer-contract-gate.yml"
+  pull_request:
+    paths:
+      - "tests/consumer-contract/**"
+      - "scripts/check-consumer-contract.py"
+      - "tests/test_consumer_contract.py"
+      - "packages/**/consumer-rules.pro"
+      - ".github/workflows/consumer-contract-gate.yml"
+  workflow_dispatch:
+    inputs:
+      sdk_tag:
+        description: "Published SemVer tag across all 4 iiiivaska/traverse-* SDK repos"
+        required: false
+        default: "v0.1.0"
+        type: string
+  schedule:
+    - cron: "0 4 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: consumer-contract-gate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  linux-consumer-contract:
+    name: Gate 8 (Linux) — R8 Rules, Manifest Autonomy & Published Dual-SDK CMake
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Verify R8 consumer-rules.pro & consumer manifest autonomy
+        run: python3 scripts/check-consumer-contract.py --verify-r8 --verify-manifests
+
+      - name: Run consumer contract unit tests
+        run: python3 -m unittest tests/test_consumer_contract.py -v
+
+      - name: Clone published C++ SDK tags outside monorepo & run dual-SDK CMake + CTest + symbol hygiene
+        env:
+          SDK_TAG: ${{ inputs.sdk_tag || 'v0.1.0' }}
+        run: |
+          python3 scripts/check-consumer-contract.py \
+            --run-cmake-dual-sdk \
+            --sdk-tag "$SDK_TAG" \
+            --work-dir /tmp/consumer-check
+
+  macos-swiftpm-consumer-contract:
+    name: Gate 8 (macOS) — Published 4-SDK SwiftPM Consumer Contract
+    needs: [linux-consumer-contract]
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Copy SwiftPM consumer outside monorepo & run swift test against 4 published SDK tags
+        env:
+          SDK_TAG: ${{ inputs.sdk_tag || 'v0.1.0' }}
+        run: |
+          python3 scripts/check-consumer-contract.py \
+            --run-swiftpm-all-sdks \
+            --sdk-tag "$SDK_TAG" \
+            --work-dir /tmp/consumer-swiftpm
