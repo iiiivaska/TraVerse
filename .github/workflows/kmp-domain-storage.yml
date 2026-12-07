@@ -1,0 +1,47 @@
+name: KMP Domain Core & Storage CI (L1 + L2)
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kmp-domain-storage-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  kmp-jvm-and-sqldelight:
+    name: L1/L2 — KMP JVM Tests, SQLDelight Migrations & DAG Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Gate 1 — Static DAG & L1 domain-core purity check
+        run: python3 scripts/check-dag-and-boundaries.py
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle 8.13
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+
+      - name: Run L1 domain-core & L2 storage JVM tests and SQLDelight migration checks
+        run: |
+          gradle \
+            :packages:domain-core:jvmTest \
+            :packages:storage:jvmTest \
+            :packages:storage:verifySqlDelightMigration \
+            --no-daemon \
+            --configure-on-demand \
+            --no-configuration-cache \
+            --stacktrace

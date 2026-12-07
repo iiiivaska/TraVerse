@@ -1,0 +1,28 @@
+-- Deterministic rebuildable unlocked Hex cache (Application Support/TraVerseCaches/unlocked_hexes.sqlite).
+-- Directory excluded from OS backup (ADR-003 §2.1 & §2.2).
+
+CREATE TABLE unlocked_hexes (
+    h3_res10 INTEGER NOT NULL PRIMARY KEY,
+    provenance_bitmask INTEGER NOT NULL CHECK (provenance_bitmask != 0),
+    first_unlocked_at_ms INTEGER NOT NULL
+);
+
+upsertUnlockedHex:
+INSERT OR REPLACE INTO unlocked_hexes(h3_res10, provenance_bitmask, first_unlocked_at_ms)
+VALUES (?, ?, ?);
+
+selectUnlockedHexById:
+SELECT h3_res10, provenance_bitmask, first_unlocked_at_ms
+FROM unlocked_hexes
+WHERE h3_res10 = ?;
+
+selectAllUnlockedHexes:
+SELECT h3_res10, provenance_bitmask, first_unlocked_at_ms
+FROM unlocked_hexes
+ORDER BY h3_res10 ASC;
+
+deleteUnlockedHexById:
+DELETE FROM unlocked_hexes WHERE h3_res10 = ?;
+
+deleteAllUnlockedHexes:
+DELETE FROM unlocked_hexes;

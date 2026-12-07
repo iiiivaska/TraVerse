@@ -1,0 +1,151 @@
+package com.traverse.domain.ports
+
+import com.traverse.domain.entitlements.PersistedEntitlementState
+import com.traverse.domain.entitlements.QuotaState
+import com.traverse.domain.entitlements.RemoteEntitlementSnapshot
+import com.traverse.domain.model.Bike
+import com.traverse.domain.model.GeoCoordinate
+import com.traverse.domain.model.Hex
+import com.traverse.domain.model.HexId
+import com.traverse.domain.model.PrivacyZone
+import com.traverse.domain.model.RegionPack
+import com.traverse.domain.model.Ride
+import com.traverse.domain.model.Route
+import com.traverse.domain.model.Track
+import com.traverse.domain.model.TrackPoint
+import com.traverse.domain.model.TrackSegment
+import com.traverse.domain.model.UuidV7
+
+/** Injectable wall-clock abstraction for deterministic testing (ADR-004 §2.1). */
+fun interface Clock {
+    fun nowEpochMs(): Long
+}
+
+/** Domain-neutral geometric circle passed to [CircleClipperPort] (ADR-005 §2.2). */
+data class ClipCircle(
+    val centerLatDeg: Double,
+    val centerLonDeg: Double,
+    val radiusMeters: Double,
+) {
+    init {
+        require(centerLatDeg.isFinite() && centerLatDeg in -90.0..90.0) {
+            "centerLatDeg must be finite in [-90, 90]"
+        }
+        require(centerLonDeg.isFinite() && centerLonDeg in -180.0..180.0) {
+            "centerLonDeg must be finite in [-180, 180]"
+        }
+        require(radiusMeters.isFinite() && radiusMeters > 0.0) {
+            "radiusMeters must be finite and positive"
+        }
+    }
+}
+
+/** Unified geometric clipping output returned by [CircleClipperPort]. */
+data class ClippedTrackResult(
+    val segments: List<TrackSegment>,
+    val survivingHexIds: Set<HexId>,
+    val appliedTrimMeters: Double,
+) {
+    init {
+        require(appliedTrimMeters.isFinite() && appliedTrimMeters >= 0.0) {
+            "appliedTrimMeters must be finite and non-negative"
+        }
+    }
+}
+
+/**
+ * Dependency-inverted port to the Layer-0 geometric circle clipper (`tv_rec_clip_circles`
+ * in `packages/ride-recording-core`, ADR-003 §2.5 & ADR-005 §2.2).
+ */
+interface CircleClipperPort {
+    fun clipTrackAndHexes(
+        track: Track,
+        rideHexIds: Set<HexId>,
+        circles: List<ClipCircle>,
+        extraTrimMinMeters: Double,
+        extraTrimMaxMeters: Double,
+        seed: Long,
+    ): ClippedTrackResult
+}
+
+/** Dependency-inverted billing provider port (implemented in platform-adapters, ADR-004 §2.1). */
+interface EntitlementProvider {
+    suspend fun fetchRemoteSnapshot(): RemoteEntitlementSnapshot?
+}
+
+/**
+ * Single canonical PII / GPS / HealthKit scrubbing port (ADR-003 §2.5, Apple 5.1.3(i)).
+ * Every log, crash breadcrumb, and analytics event passes through this boundary.
+ */
+interface RedactorPort {
+    fun redactMessage(raw: String): String
+
+    fun redactAttributes(attributes: Map<String, String>): Map<String, String>
+}
+
+/** Dependency-inverted offline routing port (backed by Layer-0 offline-routing-core, ADR-001 §5). */
+interface RoutingEnginePort {
+    suspend fun computeRoute(waypoints: List<GeoCoordinate>): Route?
+}
+
+/** Dependency-inverted 1Hz durable WAL recording port (backed by Layer-0 ride-recording-core). */
+interface RecordingPort {
+    suspend fun startRide(rideId: UuidV7): Boolean
+
+    suspend fun appendFix(rideId: UuidV7, point: TrackPoint): Boolean
+
+    suspend fun finalizeRide(rideId: UuidV7): Track?
+}
+
+/**
+ * Dependency-inverted persistence port implemented by `packages/storage` (ADR-001 §4.2 & ADR-003).
+ * Exposes suspending operations with caller-owned cancellation and zero leaked coroutine scopes.
+ */
+interface StoragePort {
+    suspend fun saveRide(ride: Ride)
+
+    suspend fun getRideById(rideId: UuidV7): Ride?
+
+    suspend fun getAllRides(): List<Ride>
+
+    suspend fun getMainRidesOnly(): List<Ride>
+
+    suspend fun getHealthKitRidesOnly(): List<Ride>
+
+    suspend fun deleteRide(rideId: UuidV7): Boolean
+
+    suspend fun saveBike(bike: Bike)
+
+    suspend fun getBikeById(bikeId: UuidV7): Bike?
+
+    suspend fun getAllBikes(): List<Bike>
+
+    suspend fun deleteBike(bikeId: UuidV7): Boolean
+
+    suspend fun savePrivacyZone(zone: PrivacyZone)
+
+    suspend fun getAllPrivacyZones(): List<PrivacyZone>
+
+    suspend fun deletePrivacyZone(zoneId: UuidV7): Boolean
+
+    suspend fun saveRegionPack(pack: RegionPack)
+
+    suspend fun getAllRegionPacks(): List<RegionPack>
+
+    suspend fun saveEntitlementState(state: PersistedEntitlementState)
+
+    suspend fun getEntitlementState(): PersistedEntitlementState
+
+    suspend fun saveQuotaState(state: QuotaState)
+
+    suspend fun getQuotaState(): QuotaState
+
+    /** Returns the live materialized unlocked Hex set from the rebuildable cache. */
+    suspend fun getLiveUnlockedHexes(): Set<Hex>
+
+    /** Rebuilds the materialized unlocked Hex cache deterministically from main + HealthKit witnesses. */
+    suspend fun rebuildUnlockedHexes(): Set<Hex>
+
+    /** Explicitly purges all local Apple HealthKit data and rebuilds the unlocked Hex cache. */
+    suspend fun deleteAllHealthKitData()
+}
