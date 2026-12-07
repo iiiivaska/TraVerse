@@ -1,0 +1,219 @@
+package com.traverse.presentation.atlas
+
+import com.traverse.domain.model.GeoCoordinate
+import com.traverse.domain.model.HexId
+import com.traverse.domain.model.RegionPack
+import com.traverse.domain.model.Ride
+import com.traverse.domain.model.RideProvenance
+import com.traverse.domain.model.Route
+import com.traverse.domain.model.SourceProvider
+import com.traverse.domain.model.UuidV7
+import com.traverse.presentation.testsupport.FakeRedactorPort
+import com.traverse.presentation.testsupport.FakeRoutingEnginePort
+import com.traverse.presentation.testsupport.FakeStoragePort
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class AtlasMapViewModelTest {
+    private val riderId = UuidV7.generate(1_700_000_000_000L)
+
+    @Test
+    fun constructionDoesNotAutoLaunchStorageReads() = runTest {
+        var reads = 0
+        val storage = FakeStoragePort().apply { onGetLiveUnlockedHexes = { reads++ } }
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            AtlasMapViewModel(
+                riderId = riderId,
+                storagePort = storage,
+                routingEngine = FakeRoutingEnginePort(),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+            advanceUntilIdle()
+            assertEquals(0, reads)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun loadPopulatesTerritoryProgressAndSelectsHomeRegionPack() = runTest {
+        val storage = FakeStoragePort()
+        storage.saveRegionPack(
+            RegionPack(
+                packId = "eu-alps",
+                name = "Alps",
+                packVersion = "2026.12",
+                graphEpochId = "epoch-1",
+                hexDenominatorVersion = 1,
+                valhallaTileIds = listOf("0/000"),
+                totalRideableHexCount = 100L,
+                sizeBytes = 50_000_000L,
+                isDownloaded = true,
+                isHomePack = true,
+            ),
+        )
+        storage.saveRide(
+            Ride(
+                id = UuidV7.generate(1_700_000_001_000L),
+                riderId = riderId,
+                startedAtMs = 1_700_000_001_000L,
+                endedAtMs = 1_700_000_061_000L,
+                distanceMeters = 1_500.0,
+                startH3Res8 = HexId(0x8828308281fffffL),
+                unlockedHexIds = setOf(HexId(0x8a2830828107fffL), HexId(0x8a283082810ffffL)),
+                provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
+            ),
+        )
+
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = AtlasMapViewModel(
+                riderId = riderId,
+                storagePort = storage,
+                routingEngine = FakeRoutingEnginePort(),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+
+            vm.onIntent(AtlasMapIntent.Load)
+            advanceUntilIdle()
+
+            val state = vm.uiState.value
+            assertFalse(state.isLoading)
+            assertEquals(2, state.territory.totalHexCount)
+            assertEquals("eu-alps", state.activeRegionPackId)
+            assertEquals(0.02, state.explorationProgressFraction, 1e-6)
+            assertEquals(FogDisplayMode.FOG_OF_WAR, state.fogDisplayMode)
+            assertTrue(state.isFogOverlayVisible)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun offlineModeBlocksSelectingUndownloadedPackButAllowsDownloadedPack() = runTest {
+        val storage = FakeStoragePort()
+        storage.saveRegionPack(
+            RegionPack(
+                packId = "pack-local",
+                name = "Local",
+                packVersion = "1",
+                graphEpochId = "e1",
+                hexDenominatorVersion = 1,
+                valhallaTileIds = emptyList(),
+                totalRideableHexCount = 50L,
+                sizeBytes = 10_000L,
+                isDownloaded = true,
+                isHomePack = true,
+            ),
+        )
+        storage.saveRegionPack(
+            RegionPack(
+                packId = "pack-remote",
+                name = "Remote",
+                packVersion = "1",
+                graphEpochId = "e1",
+                hexDenominatorVersion = 1,
+                valhallaTileIds = emptyList(),
+                totalRideableHexCount = 50L,
+                sizeBytes = 10_000L,
+                isDownloaded = false,
+            ),
+        )
+
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = AtlasMapViewModel(riderId, storage, FakeRoutingEnginePort(), FakeRedactorPort(), scope)
+            vm.onIntent(AtlasMapIntent.Load)
+            vm.onIntent(AtlasMapIntent.SetOfflineStatus(isOffline = true))
+            advanceUntilIdle()
+
+            vm.onIntent(AtlasMapIntent.SelectRegionPack("pack-remote"))
+            assertEquals("pack-local", vm.uiState.value.activeRegionPackId)
+            assertTrue(vm.uiState.value.errorMessage != null)
+
+            vm.onIntent(AtlasMapIntent.DismissError)
+            vm.onIntent(AtlasMapIntent.SelectRegionPack("pack-local"))
+            assertEquals("pack-local", vm.uiState.value.activeRegionPackId)
+            assertNull(vm.uiState.value.errorMessage)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun calculateRouteComputesAndCancelStopsInFlightCalculation() = runTest {
+        val routeGate = CompletableDeferred<Route?>()
+        val expectedRoute = Route(
+            id = UuidV7.generate(1_700_000_002_000L),
+            name = "Frontier Loop",
+            encodedPolyline = "_p~iF~ps|U_ulLnnqC",
+            distanceMeters = 12_400.0,
+            createdAtMs = 1_700_000_002_000L,
+        )
+        val routing = FakeRoutingEnginePort().apply {
+            handler = { routeGate.await() }
+        }
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = AtlasMapViewModel(riderId, FakeStoragePort(), routing, FakeRedactorPort(), scope)
+            val waypoints = listOf(GeoCoordinate(47.3769, 8.5417), GeoCoordinate(47.4100, 8.5900))
+
+            val cancelEffect = async { vm.effects.first() }
+            vm.onIntent(AtlasMapIntent.CalculateRoute(waypoints))
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.isRoutingInProgress)
+
+            vm.onIntent(AtlasMapIntent.CancelRouteCalculation)
+            advanceUntilIdle()
+            assertFalse(vm.uiState.value.isRoutingInProgress)
+            assertNull(vm.uiState.value.plannedRoute)
+            assertEquals(AtlasMapEffect.RouteCalculationCancelled, cancelEffect.await())
+
+            routing.handler = { expectedRoute }
+            val computedEffect = async { vm.effects.first() }
+            vm.onIntent(AtlasMapIntent.CalculateRoute(waypoints))
+            advanceUntilIdle()
+
+            assertEquals(expectedRoute, vm.uiState.value.plannedRoute)
+            assertEquals(AtlasMapEffect.RouteComputed(expectedRoute), computedEffect.await())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun cancellationExceptionIsNeverSwallowedIntoErrorMessage() = runTest {
+        val storage = FakeStoragePort().apply {
+            onGetLiveUnlockedHexes = { throw CancellationException("caller cancelled") }
+        }
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = AtlasMapViewModel(riderId, storage, FakeRoutingEnginePort(), FakeRedactorPort(), scope)
+            vm.onIntent(AtlasMapIntent.Load)
+            advanceUntilIdle()
+
+            assertNull(vm.uiState.value.errorMessage)
+            assertFalse(vm.uiState.value.isLoading)
+        } finally {
+            scope.cancel()
+        }
+    }
+}

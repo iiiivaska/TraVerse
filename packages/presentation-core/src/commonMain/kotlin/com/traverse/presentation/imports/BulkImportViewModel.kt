@@ -1,0 +1,290 @@
+package com.traverse.presentation.imports
+
+import androidx.lifecycle.viewModelScope
+import com.traverse.domain.dedup.DeduplicationDecision
+import com.traverse.domain.dedup.MultiSourceDeduplicator
+import com.traverse.domain.model.ActivityImport
+import com.traverse.domain.model.ActivityImportStatus
+import com.traverse.domain.model.Ride
+import com.traverse.domain.model.SourceProvider
+import com.traverse.domain.model.UuidV7Generator
+import com.traverse.domain.ports.Clock
+import com.traverse.domain.ports.RedactorPort
+import com.traverse.domain.ports.StoragePort
+import com.traverse.presentation.core.InFlightGate
+import com.traverse.presentation.core.StateViewModel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+
+public enum class BulkImportPhase {
+    IDLE,
+    RUNNING,
+    COMPLETED,
+    CANCELLED,
+}
+
+public data class ImportCheckpoint(
+    val archiveHash: String,
+    val entryPath: String,
+)
+
+public sealed interface ImportEntryOutcome {
+    public data class Parsed(val ride: Ride) : ImportEntryOutcome
+
+    public data class Failed(val reason: String) : ImportEntryOutcome
+}
+
+public data class ImportCandidate(
+    val entryPath: String,
+    val sourceProvider: SourceProvider,
+    val archiveHash: String? = null,
+    val parse: suspend () -> ImportEntryOutcome,
+)
+
+public data class BulkImportUiState(
+    val phase: BulkImportPhase = BulkImportPhase.IDLE,
+    val totalCount: Int = 0,
+    val processedCount: Int = 0,
+    val acceptedCount: Int = 0,
+    val duplicateCount: Int = 0,
+    val skippedCount: Int = 0,
+    val failedCount: Int = 0,
+    val currentEntryPath: String? = null,
+    val itemRecords: List<ActivityImport> = emptyList(),
+    val completedCheckpoints: Set<ImportCheckpoint> = emptySet(),
+    val recentFailures: List<String> = emptyList(),
+    val errorMessage: String? = null,
+) {
+    public val progressFraction: Double
+        get() = if (totalCount <= 0) 0.0 else (processedCount.toDouble() / totalCount.toDouble()).coerceIn(0.0, 1.0)
+}
+
+public sealed interface BulkImportIntent {
+    public data class StartImport(val candidates: List<ImportCandidate>) : BulkImportIntent
+
+    public data object CancelImport : BulkImportIntent
+
+    public data object Reset : BulkImportIntent
+
+    public data object DismissError : BulkImportIntent
+}
+
+public sealed interface BulkImportEffect {
+    public data class BatchCompleted(
+        val accepted: Int,
+        val duplicate: Int,
+        val skipped: Int,
+        val failed: Int,
+    ) : BulkImportEffect
+
+    public data class BatchCancelled(val preservedAccepted: Int) : BulkImportEffect
+}
+
+public class BulkImportViewModel(
+    private val storagePort: StoragePort,
+    private val deduplicator: MultiSourceDeduplicator,
+    private val clock: Clock,
+    private val idGenerator: UuidV7Generator,
+    private val redactor: RedactorPort,
+    scope: CoroutineScope,
+) : StateViewModel<BulkImportUiState, BulkImportEffect>(
+    initialState = BulkImportUiState(),
+    scope = scope,
+) {
+    private val importGate = InFlightGate()
+    private var importJob: Job? = null
+
+    public fun onIntent(intent: BulkImportIntent) {
+        when (intent) {
+            is BulkImportIntent.StartImport -> startImport(intent.candidates)
+            BulkImportIntent.CancelImport -> cancelImport()
+            BulkImportIntent.Reset -> reset()
+            BulkImportIntent.DismissError -> updateState { it.copy(errorMessage = null) }
+        }
+    }
+
+    private fun startImport(candidates: List<ImportCandidate>) {
+        if (candidates.isEmpty()) {
+            updateState { it.copy(errorMessage = "No Activity Import entries selected") }
+            return
+        }
+        if (!importGate.tryAcquire()) return
+
+        val existingCheckpoints = currentState.completedCheckpoints
+        updateState {
+            it.copy(
+                phase = BulkImportPhase.RUNNING,
+                totalCount = candidates.size,
+                processedCount = 0,
+                acceptedCount = 0,
+                duplicateCount = 0,
+                skippedCount = 0,
+                failedCount = 0,
+                currentEntryPath = null,
+                itemRecords = emptyList(),
+                recentFailures = emptyList(),
+                errorMessage = null,
+            )
+        }
+
+        importJob = viewModelScope.launch {
+            var completedNormally = false
+            try {
+                for (candidate in candidates) {
+                    currentCoroutineContext().ensureActive()
+
+                    val checkpoint = candidate.archiveHash?.let { ImportCheckpoint(it, candidate.entryPath) }
+                    if (checkpoint != null && checkpoint in existingCheckpoints) {
+                        updateState { current ->
+                            current.copy(
+                                processedCount = current.processedCount + 1,
+                                skippedCount = current.skippedCount + 1,
+                                currentEntryPath = candidate.entryPath,
+                            )
+                        }
+                        continue
+                    }
+
+                    updateState { it.copy(currentEntryPath = candidate.entryPath) }
+
+                    val outcomeResult = runCancellableCatching { candidate.parse() }
+                    val parseError = outcomeResult.exceptionOrNull()
+                    if (parseError != null) {
+                        recordFailure(candidate, scrubError(redactor, parseError, "Activity Import parse failed"))
+                        continue
+                    }
+                    val outcome = outcomeResult.getOrThrow()
+
+                    when (outcome) {
+                        is ImportEntryOutcome.Failed -> {
+                            val scrubbed = redactor.redactMessage(outcome.reason).ifBlank { "Corrupt import entry" }
+                            recordFailure(candidate, scrubbed)
+                        }
+
+                        is ImportEntryOutcome.Parsed -> {
+                            val ingestResult = runCancellableCatching {
+                                storagePort.ingestRideWithDeduplication(outcome.ride, deduplicator)
+                            }
+                            ingestResult.fold(
+                                onSuccess = { decision ->
+                                    recordDecision(candidate, decision, checkpoint)
+                                },
+                                onFailure = { error ->
+                                    recordFailure(candidate, scrubError(redactor, error, "Activity Import storage failed"))
+                                },
+                            )
+                        }
+                    }
+                }
+                completedNormally = true
+            } finally {
+                if (completedNormally) {
+                    updateState { it.copy(phase = BulkImportPhase.COMPLETED, currentEntryPath = null) }
+                    val finalState = currentState
+                    tryEmitEffect(
+                        BulkImportEffect.BatchCompleted(
+                            accepted = finalState.acceptedCount,
+                            duplicate = finalState.duplicateCount,
+                            skipped = finalState.skippedCount,
+                            failed = finalState.failedCount,
+                        ),
+                    )
+                } else {
+                    updateState { current ->
+                        current.copy(
+                            phase = if (current.phase == BulkImportPhase.RUNNING) BulkImportPhase.CANCELLED else current.phase,
+                            currentEntryPath = null,
+                        )
+                    }
+                }
+                importGate.release()
+            }
+        }
+    }
+
+    private fun recordDecision(
+        candidate: ImportCandidate,
+        decision: DeduplicationDecision,
+        checkpoint: ImportCheckpoint?,
+    ) {
+        val nowMs = clock.nowEpochMs().coerceAtLeast(0L)
+        val recordId = idGenerator.next()
+        val (status, resultingRideId) = when (decision) {
+            is DeduplicationDecision.KeepAsDistinct ->
+                ActivityImportStatus.IMPORTED to decision.incomingRide.id
+
+            is DeduplicationDecision.IdempotentUpdate ->
+                ActivityImportStatus.MERGED_DUPLICATE to decision.incomingRide.id
+
+            is DeduplicationDecision.MergeDuplicate ->
+                ActivityImportStatus.MERGED_DUPLICATE to decision.winner.id
+
+            is DeduplicationDecision.SkipSelfWrite ->
+                ActivityImportStatus.SKIPPED_SELF_WRITE to null
+        }
+        val importRecord = ActivityImport(
+            id = recordId,
+            sourceProvider = candidate.sourceProvider,
+            archiveHash = candidate.archiveHash,
+            entryPath = candidate.entryPath,
+            status = status,
+            resultingRideId = resultingRideId,
+            importedAtMs = nowMs,
+        )
+        updateState { current ->
+            val updatedCheckpoints = if (checkpoint != null) {
+                current.completedCheckpoints + checkpoint
+            } else {
+                current.completedCheckpoints
+            }
+            current.copy(
+                processedCount = current.processedCount + 1,
+                acceptedCount = current.acceptedCount + if (status == ActivityImportStatus.IMPORTED) 1 else 0,
+                duplicateCount = current.duplicateCount + if (status == ActivityImportStatus.MERGED_DUPLICATE) 1 else 0,
+                skippedCount = current.skippedCount + if (status == ActivityImportStatus.SKIPPED_SELF_WRITE) 1 else 0,
+                itemRecords = current.itemRecords + importRecord,
+                completedCheckpoints = updatedCheckpoints,
+            )
+        }
+    }
+
+    private fun recordFailure(candidate: ImportCandidate, scrubbedReason: String) {
+        val nowMs = clock.nowEpochMs().coerceAtLeast(0L)
+        val record = ActivityImport(
+            id = idGenerator.next(),
+            sourceProvider = candidate.sourceProvider,
+            archiveHash = candidate.archiveHash,
+            entryPath = candidate.entryPath,
+            status = ActivityImportStatus.FAILED,
+            resultingRideId = null,
+            importedAtMs = nowMs,
+        )
+        updateState { current ->
+            current.copy(
+                processedCount = current.processedCount + 1,
+                failedCount = current.failedCount + 1,
+                itemRecords = current.itemRecords + record,
+                recentFailures = current.recentFailures + "${candidate.entryPath}: $scrubbedReason",
+            )
+        }
+    }
+
+    private fun cancelImport() {
+        val job = importJob ?: return
+        if (!job.isActive) return
+        // INVARIANT: cancelling stops remaining entries without rolling back already persisted Rides.
+        val acceptedSoFar = currentState.acceptedCount
+        updateState { it.copy(phase = BulkImportPhase.CANCELLED, currentEntryPath = null) }
+        job.cancel()
+        importJob = null
+        tryEmitEffect(BulkImportEffect.BatchCancelled(preservedAccepted = acceptedSoFar))
+    }
+
+    private fun reset() {
+        if (importJob?.isActive == true) return
+        updateState { BulkImportUiState() }
+    }
+}

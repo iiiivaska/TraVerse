@@ -1,0 +1,194 @@
+package com.traverse.presentation.summary
+
+import com.traverse.domain.model.HexId
+import com.traverse.domain.model.IntegrityFlag
+import com.traverse.domain.model.PrivacyZoneKind
+import com.traverse.domain.model.Ride
+import com.traverse.domain.model.RideProvenance
+import com.traverse.domain.model.SourceProvider
+import com.traverse.domain.model.Track
+import com.traverse.domain.model.TrackPoint
+import com.traverse.domain.model.TrackSegment
+import com.traverse.domain.model.UuidV7
+import com.traverse.domain.privacy.PrivacyZonePolicy
+import com.traverse.presentation.testsupport.FakeCircleClipperPort
+import com.traverse.presentation.testsupport.FakeRedactorPort
+import com.traverse.presentation.testsupport.FakeStoragePort
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class PostRideSummaryViewModelTest {
+    private val riderId = UuidV7.generate(1_700_000_000_000L)
+    private val rideId = UuidV7.generate(1_700_000_010_000L)
+    private val startRes8 = HexId(0x8828308281fffffL)
+    private val hex1 = HexId(0x8a2830828107fffL)
+    private val hex2 = HexId(0x8a283082810ffffL)
+
+    private fun sampleRide(
+        source: SourceProvider = SourceProvider.NATIVE_GPS,
+        integrity: IntegrityFlag = IntegrityFlag.CLEAN,
+        quarantinedSegment: Boolean = false,
+    ): Ride {
+        val track = Track(
+            id = UuidV7.generate(1_700_000_011_000L),
+            rideId = rideId,
+            segments = listOf(
+                TrackSegment(
+                    index = 0,
+                    points = listOf(
+                        TrackPoint(47.3769, 8.5417, 1_700_000_010_000L),
+                        TrackPoint(47.3800, 8.5500, 1_700_000_020_000L),
+                        TrackPoint(47.3900, 8.5600, 1_700_000_030_000L),
+                    ),
+                    suspectedMotorized = quarantinedSegment,
+                ),
+            ),
+        )
+        return Ride(
+            id = rideId,
+            riderId = riderId,
+            startedAtMs = 1_700_000_010_000L,
+            endedAtMs = 1_700_000_040_000L,
+            distanceMeters = 4_200.0,
+            startH3Res8 = startRes8,
+            unlockedHexIds = setOf(hex1, hex2),
+            track = track,
+            provenance = RideProvenance(sourceProvider = source, integrityFlag = integrity),
+        )
+    }
+
+    @Test
+    fun loadAndPrepareExportPreviewAppliesPrivacyZoneClippingBeforeShare() = runTest {
+        val storage = FakeStoragePort()
+        storage.saveRide(sampleRide())
+        val homeZone = PrivacyZonePolicy.createZone(
+            id = UuidV7.generate(1_699_000_000_000L),
+            name = "Home",
+            kind = PrivacyZoneKind.HOME,
+            centerLatDeg = 47.3769,
+            centerLonDeg = 8.5417,
+            radiusMeters = 500.0,
+            createdAtMs = 1_699_000_000_000L,
+            random = Random(3),
+        )
+        storage.savePrivacyZone(homeZone)
+        val clipper = FakeCircleClipperPort()
+
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = PostRideSummaryViewModel(storage, clipper, FakeRedactorPort(), scope)
+            vm.onIntent(PostRideSummaryIntent.LoadRide(rideId))
+            advanceUntilIdle()
+
+            assertEquals(1, vm.uiState.value.activePrivacyZoneCount)
+            assertTrue(vm.uiState.value.isSocialShareEligible)
+            assertEquals(IntegrityFlag.CLEAN, vm.uiState.value.integrityFlag)
+
+            vm.onIntent(PostRideSummaryIntent.PrepareExportPreview(seed = 99L, forSocialShare = true))
+            advanceUntilIdle()
+
+            val preview = vm.uiState.value.exportPreview
+            assertNotNull(preview)
+            assertEquals(1, clipper.clipCalls)
+            assertEquals(listOf(homeZone.id), preview.appliedZoneIds)
+            assertEquals(100.0, preview.appliedTrimMeters, 1e-6)
+            assertEquals(1, preview.maskedHexIds.size)
+
+            val effect = async { vm.effects.first() }
+            vm.onIntent(PostRideSummaryIntent.ConfirmExport)
+            advanceUntilIdle()
+            assertEquals(PostRideSummaryEffect.ExportReady(preview), effect.await())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun overridesQuarantinedDescentAndPersistsUpdatedIntegrityFlag() = runTest {
+        val storage = FakeStoragePort()
+        storage.saveRide(
+            sampleRide(
+                integrity = IntegrityFlag.TRIMMED_MOTORIZED,
+                quarantinedSegment = true,
+            ),
+        )
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = PostRideSummaryViewModel(storage, FakeCircleClipperPort(), FakeRedactorPort(), scope)
+            vm.onIntent(PostRideSummaryIntent.LoadRide(rideId))
+            advanceUntilIdle()
+
+            assertEquals(IntegrityFlag.TRIMMED_MOTORIZED, vm.uiState.value.integrityFlag)
+            assertEquals(1, vm.uiState.value.quarantinedSegmentCount)
+            assertTrue(vm.uiState.value.canOverrideDescent)
+
+            vm.onIntent(PostRideSummaryIntent.OverrideQuarantinedDescent)
+            advanceUntilIdle()
+
+            assertEquals(IntegrityFlag.USER_OVERRIDDEN_DESCENT, vm.uiState.value.integrityFlag)
+            assertEquals(0, vm.uiState.value.quarantinedSegmentCount)
+            assertFalse(vm.uiState.value.canOverrideDescent)
+            assertEquals(IntegrityFlag.USER_OVERRIDDEN_DESCENT, storage.getRideById(rideId)?.provenance?.integrityFlag)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun blocksSocialShareForAppleHealthKitRidesPerApple513() = runTest {
+        val storage = FakeStoragePort()
+        storage.saveRide(sampleRide(source = SourceProvider.APPLE_HEALTHKIT))
+        val clipper = FakeCircleClipperPort()
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = PostRideSummaryViewModel(storage, clipper, FakeRedactorPort(), scope)
+            vm.onIntent(PostRideSummaryIntent.LoadRide(rideId))
+            advanceUntilIdle()
+
+            assertFalse(vm.uiState.value.isSocialShareEligible)
+            val blocked = async { vm.effects.first() }
+            vm.onIntent(PostRideSummaryIntent.PrepareExportPreview(seed = 7L, forSocialShare = true))
+            advanceUntilIdle()
+
+            assertEquals(PostRideSummaryEffect.ShareBlockedHealthKit, blocked.await())
+            assertNull(vm.uiState.value.exportPreview)
+            assertEquals(0, clipper.clipCalls)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun cancellationExceptionPropagatesWithoutSettingErrorMessage() = runTest {
+        val storage = FakeStoragePort().apply {
+            onGetRideById = { throw CancellationException("cancelled") }
+        }
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = PostRideSummaryViewModel(storage, FakeCircleClipperPort(), FakeRedactorPort(), scope)
+            vm.onIntent(PostRideSummaryIntent.LoadRide(rideId))
+            advanceUntilIdle()
+
+            assertNull(vm.uiState.value.errorMessage)
+            assertFalse(vm.uiState.value.isLoading)
+        } finally {
+            scope.cancel()
+        }
+    }
+}

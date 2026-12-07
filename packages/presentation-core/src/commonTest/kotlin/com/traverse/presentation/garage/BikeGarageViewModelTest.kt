@@ -1,0 +1,194 @@
+package com.traverse.presentation.garage
+
+import com.traverse.domain.entitlements.EntitlementEngine
+import com.traverse.domain.entitlements.PersistedEntitlementState
+import com.traverse.domain.entitlements.PlanType
+import com.traverse.domain.model.HexId
+import com.traverse.domain.model.Ride
+import com.traverse.domain.model.RideProvenance
+import com.traverse.domain.model.SourceProvider
+import com.traverse.domain.model.UuidV7
+import com.traverse.domain.model.UuidV7Generator
+import com.traverse.presentation.testsupport.FakeClock
+import com.traverse.presentation.testsupport.FakeRedactorPort
+import com.traverse.presentation.testsupport.FakeStoragePort
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class BikeGarageViewModelTest {
+    private val riderId = UuidV7.generate(1_700_000_000_000L)
+    private val startRes8 = HexId(0x8828308281fffffL)
+    private val hex1 = HexId(0x8a2830828107fffL)
+
+    @Test
+    fun managesBikesCalculatesRideMileageAndEvaluatesMaintenanceSchedules() = runTest {
+        val clock = FakeClock(1_700_000_000_000L)
+        val storage = FakeStoragePort().apply {
+            entitlementState = PersistedEntitlementState(
+                planType = PlanType.PRO_ANNUAL,
+                paidThroughEpochMs = clock.currentMs + 30L * EntitlementEngine.DAY_MS,
+                lastVerifiedOnlineEpochMs = clock.currentMs,
+                maxSeenWallClockMs = clock.currentMs,
+                activeAccountId = "pro-1",
+            )
+        }
+        val idGen = UuidV7Generator(clock, Random(21))
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = BikeGarageViewModel(
+                storagePort = storage,
+                scheduleStore = InMemoryMaintenanceScheduleStore(),
+                entitlementEngine = EntitlementEngine(clock),
+                clock = clock,
+                idGenerator = idGen,
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+
+            vm.onIntent(BikeGarageIntent.AddBike(name = "Gravel One", brand = "Canyon", model = "Grizl"))
+            advanceUntilIdle()
+            val bike1Id = vm.uiState.value.bikes.single().bike.id
+            assertEquals(bike1Id, vm.uiState.value.activeBikeId)
+
+            vm.onIntent(
+                BikeGarageIntent.AddMaintenanceSchedule(
+                    bikeId = bike1Id,
+                    componentName = "Chain",
+                    intervalMeters = 100_000.0,
+                ),
+            )
+            advanceUntilIdle()
+
+            storage.saveRide(
+                Ride(
+                    id = idGen.next(),
+                    riderId = riderId,
+                    bikeId = bike1Id,
+                    startedAtMs = clock.currentMs,
+                    endedAtMs = clock.currentMs + 3_600_000L,
+                    distanceMeters = 85_000.0,
+                    startH3Res8 = startRes8,
+                    unlockedHexIds = setOf(hex1),
+                    provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
+                ),
+            )
+            vm.onIntent(BikeGarageIntent.RecalculateMileage)
+            advanceUntilIdle()
+
+            val itemAfterRide1 = vm.uiState.value.bikes.single()
+            assertEquals(85_000.0, itemAfterRide1.computedDistanceMeters, 1e-6)
+            assertEquals(85_000.0, storage.getBikeById(bike1Id)?.cumulativeDistanceMeters ?: 0.0, 1e-6)
+            assertEquals(MaintenanceDueStatus.DUE_SOON, itemAfterRide1.maintenanceStatuses.single().dueStatus)
+
+            storage.saveRide(
+                Ride(
+                    id = idGen.next(),
+                    riderId = riderId,
+                    bikeId = bike1Id,
+                    startedAtMs = clock.currentMs + 86_400_000L,
+                    endedAtMs = clock.currentMs + 90_000_000L,
+                    distanceMeters = 25_000.0,
+                    startH3Res8 = startRes8,
+                    unlockedHexIds = setOf(hex1),
+                    provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
+                ),
+            )
+            vm.onIntent(BikeGarageIntent.Load)
+            advanceUntilIdle()
+
+            val overdueItem = vm.uiState.value.bikes.single()
+            assertEquals(110_000.0, overdueItem.computedDistanceMeters, 1e-6)
+            val scheduleId = overdueItem.maintenanceStatuses.single().schedule.id
+            assertEquals(MaintenanceDueStatus.OVERDUE, overdueItem.maintenanceStatuses.single().dueStatus)
+
+            vm.onIntent(BikeGarageIntent.MarkMaintenanceServiced(scheduleId))
+            advanceUntilIdle()
+            assertEquals(MaintenanceDueStatus.OK, vm.uiState.value.bikes.single().maintenanceStatuses.single().dueStatus)
+
+            vm.onIntent(BikeGarageIntent.AddBike(name = "Road Two", makePrimary = false))
+            advanceUntilIdle()
+            val bike2Id = vm.uiState.value.bikes.first { it.bike.name == "Road Two" }.bike.id
+            vm.onIntent(BikeGarageIntent.SelectActiveBike(bike2Id))
+            advanceUntilIdle()
+            assertEquals(bike2Id, vm.uiState.value.activeBikeId)
+            assertTrue(storage.getBikeById(bike2Id)?.isPrimary == true)
+            assertFalse(storage.getBikeById(bike1Id)?.isPrimary == true)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun freeTierAllowsFirstBikeAndBlocksSecondaryBikeWithPaywallEffect() = runTest {
+        val clock = FakeClock(1_700_000_000_000L)
+        val storage = FakeStoragePort()
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = BikeGarageViewModel(
+                storagePort = storage,
+                scheduleStore = InMemoryMaintenanceScheduleStore(),
+                entitlementEngine = EntitlementEngine(clock),
+                clock = clock,
+                idGenerator = UuidV7Generator(clock, Random(44)),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+
+            vm.onIntent(BikeGarageIntent.AddBike("Commuter"))
+            advanceUntilIdle()
+            assertEquals(1, vm.uiState.value.bikes.size)
+            val firstBikeId = vm.uiState.value.bikes.single().bike.id
+            assertEquals(BikeGarageEffect.BikeSaved(firstBikeId), vm.effects.first())
+
+            val effect = async { vm.effects.first() }
+            vm.onIntent(BikeGarageIntent.AddBike("Second Bike"))
+            advanceUntilIdle()
+            assertEquals(BikeGarageEffect.PaywallRequired, effect.await())
+            assertEquals(1, vm.uiState.value.bikes.size)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun cancellationExceptionPropagatesWithoutSettingErrorMessage() = runTest {
+        val clock = FakeClock(1_700_000_000_000L)
+        val storage = FakeStoragePort().apply {
+            onGetAllBikes = { throw CancellationException("cancelled") }
+        }
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = BikeGarageViewModel(
+                storagePort = storage,
+                scheduleStore = InMemoryMaintenanceScheduleStore(),
+                entitlementEngine = EntitlementEngine(clock),
+                clock = clock,
+                idGenerator = UuidV7Generator(clock, Random(55)),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+            vm.onIntent(BikeGarageIntent.Load)
+            advanceUntilIdle()
+
+            assertNull(vm.uiState.value.errorMessage)
+            assertFalse(vm.uiState.value.isLoading)
+        } finally {
+            scope.cancel()
+        }
+    }
+}

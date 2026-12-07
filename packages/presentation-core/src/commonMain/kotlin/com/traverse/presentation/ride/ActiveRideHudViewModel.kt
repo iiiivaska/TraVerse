@@ -1,0 +1,439 @@
+package com.traverse.presentation.ride
+
+import androidx.lifecycle.viewModelScope
+import com.traverse.domain.entitlements.AccessState
+import com.traverse.domain.entitlements.EntitlementEngine
+import com.traverse.domain.entitlements.RemoteEntitlementSnapshot
+import com.traverse.domain.model.HexId
+import com.traverse.domain.model.Ride
+import com.traverse.domain.model.RideProvenance
+import com.traverse.domain.model.SourceProvider
+import com.traverse.domain.model.TrackPoint
+import com.traverse.domain.model.UuidV7
+import com.traverse.domain.model.UuidV7Generator
+import com.traverse.domain.ports.Clock
+import com.traverse.domain.ports.RecordingPort
+import com.traverse.domain.ports.RedactorPort
+import com.traverse.domain.ports.StoragePort
+import com.traverse.presentation.core.GeoMath
+import com.traverse.presentation.core.InFlightGate
+import com.traverse.presentation.core.StateViewModel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+public enum class RideRecordingPhase {
+    IDLE,
+    RECORDING,
+    PAUSED,
+    FINALIZING,
+    SUMMARY,
+}
+
+public data class ActiveRideHudUiState(
+    val phase: RideRecordingPhase = RideRecordingPhase.IDLE,
+    val activeRideId: UuidV7? = null,
+    val riderId: UuidV7? = null,
+    val selectedBikeId: UuidV7? = null,
+    val activeQuestId: UuidV7? = null,
+    val rideTitle: String? = null,
+    val startedAtMs: Long? = null,
+    val elapsedActiveMs: Long = 0L,
+    val distanceMeters: Double = 0.0,
+    val currentSpeedMps: Double = 0.0,
+    val confirmedFixCount: Int = 0,
+    val newHexCount: Int = 0,
+    val sessionHexIds: Set<HexId> = emptySet(),
+    val gapRecoveryCount: Int = 0,
+    val accessState: AccessState = AccessState.FREE,
+    val isMidRideEntitlementProtected: Boolean = false,
+    val completedRide: Ride? = null,
+    val errorMessage: String? = null,
+) {
+    public val isRideActive: Boolean
+        get() = phase == RideRecordingPhase.RECORDING ||
+            phase == RideRecordingPhase.PAUSED ||
+            phase == RideRecordingPhase.FINALIZING
+}
+
+public sealed interface ActiveRideHudIntent {
+    public data class StartRide(
+        val riderId: UuidV7,
+        val bikeId: UuidV7? = null,
+        val questId: UuidV7? = null,
+        val title: String? = null,
+    ) : ActiveRideHudIntent
+
+    public data class RecordFix(
+        val point: TrackPoint,
+        val discoveredHexId: HexId? = null,
+        val startH3Res8: HexId? = null,
+    ) : ActiveRideHudIntent
+
+    public data object PauseRide : ActiveRideHudIntent
+
+    public data object ResumeRide : ActiveRideHudIntent
+
+    public data object MarkSystemInterruption : ActiveRideHudIntent
+
+    public data object FinishRide : ActiveRideHudIntent
+
+    public data class EvaluateEntitlement(val remote: RemoteEntitlementSnapshot?) : ActiveRideHudIntent
+
+    public data object ResetToIdle : ActiveRideHudIntent
+
+    public data object DismissError : ActiveRideHudIntent
+}
+
+public sealed interface ActiveRideHudEffect {
+    public data class RideStarted(val rideId: UuidV7) : ActiveRideHudEffect
+
+    public data class RideFinalized(val ride: Ride) : ActiveRideHudEffect
+
+    public data class WalAppendRejected(val timestampMs: Long) : ActiveRideHudEffect
+
+    public data object MidRideDowngradeDeferred : ActiveRideHudEffect
+
+    public data class PostRideDowngradeApplied(val showOfflineRecheckBanner: Boolean) : ActiveRideHudEffect
+}
+
+public class ActiveRideHudViewModel(
+    private val recordingPort: RecordingPort,
+    private val storagePort: StoragePort,
+    private val entitlementEngine: EntitlementEngine,
+    private val clock: Clock,
+    private val idGenerator: UuidV7Generator,
+    private val redactor: RedactorPort,
+    scope: CoroutineScope,
+) : StateViewModel<ActiveRideHudUiState, ActiveRideHudEffect>(
+    initialState = ActiveRideHudUiState(),
+    scope = scope,
+) {
+    private val transitionGate = InFlightGate()
+    private val fixMutex = Mutex()
+    private var baselineUnlockedHexIds: Set<HexId> = emptySet()
+    private var lastConfirmedPoint: TrackPoint? = null
+    private var capturedStartH3Res8: HexId? = null
+    private var gapPending: Boolean = false
+
+    public fun onIntent(intent: ActiveRideHudIntent) {
+        when (intent) {
+            is ActiveRideHudIntent.StartRide -> startRide(intent)
+            is ActiveRideHudIntent.RecordFix -> recordFix(intent)
+            ActiveRideHudIntent.PauseRide -> pauseRide()
+            ActiveRideHudIntent.ResumeRide -> resumeRide()
+            ActiveRideHudIntent.MarkSystemInterruption -> markSystemInterruption()
+            ActiveRideHudIntent.FinishRide -> finishRide()
+            is ActiveRideHudIntent.EvaluateEntitlement -> evaluateEntitlement(intent.remote)
+            ActiveRideHudIntent.ResetToIdle -> resetToIdle()
+            ActiveRideHudIntent.DismissError -> updateState { it.copy(errorMessage = null) }
+        }
+    }
+
+    private fun startRide(intent: ActiveRideHudIntent.StartRide) {
+        if (currentState.phase != RideRecordingPhase.IDLE && currentState.phase != RideRecordingPhase.SUMMARY) {
+            return
+        }
+        if (!transitionGate.tryAcquire()) return
+
+        viewModelScope.launch {
+            try {
+                fixMutex.withLock {
+                    val result = runCancellableCatching {
+                        val rideId = idGenerator.next()
+                        val startedAtMs = clock.nowEpochMs().coerceAtLeast(0L)
+                        val started = recordingPort.startRide(rideId)
+                        if (!started) {
+                            error("Recording WAL failed to start")
+                        }
+                        val baseline = storagePort.getLiveUnlockedHexes().mapTo(LinkedHashSet()) { it.id }
+                        val persistedEntitlement = storagePort.getEntitlementState()
+                        val eval = entitlementEngine.reconcile(
+                            persisted = persistedEntitlement,
+                            remote = null,
+                            isRideActive = true,
+                        )
+                        Triple(rideId to startedAtMs, baseline, eval)
+                    }
+                    result.fold(
+                        onSuccess = { (idAndStart, baseline, eval) ->
+                            val (rideId, startedAtMs) = idAndStart
+                            baselineUnlockedHexIds = baseline
+                            lastConfirmedPoint = null
+                            capturedStartH3Res8 = null
+                            gapPending = false
+                            updateState {
+                                ActiveRideHudUiState(
+                                    phase = RideRecordingPhase.RECORDING,
+                                    activeRideId = rideId,
+                                    riderId = intent.riderId,
+                                    selectedBikeId = intent.bikeId,
+                                    activeQuestId = intent.questId,
+                                    rideTitle = intent.title,
+                                    startedAtMs = startedAtMs,
+                                    accessState = eval.accessState,
+                                    isMidRideEntitlementProtected = eval.activeRideDowngradeDeferred,
+                                )
+                            }
+                            emitEffect(ActiveRideHudEffect.RideStarted(rideId))
+                        },
+                        onFailure = { error ->
+                            updateState {
+                                it.copy(errorMessage = scrubError(redactor, error, "Failed to start Ride"))
+                            }
+                        },
+                    )
+                }
+            } finally {
+                transitionGate.release()
+            }
+        }
+    }
+
+    private fun recordFix(intent: ActiveRideHudIntent.RecordFix) {
+        viewModelScope.launch {
+            fixMutex.withLock {
+                val state = currentState
+                val rideId = state.activeRideId ?: return@withLock
+                if (state.phase != RideRecordingPhase.RECORDING) return@withLock
+
+                val result = runCancellableCatching {
+                    recordingPort.appendFix(rideId, intent.point)
+                }
+                result.fold(
+                    onSuccess = { confirmed ->
+                        if (!confirmed) {
+                            emitEffect(ActiveRideHudEffect.WalAppendRejected(intent.point.timestampMs))
+                            return@fold
+                        }
+                        val previous = lastConfirmedPoint
+                        val isContinuous = previous != null && !gapPending
+                        val deltaMeters = if (isContinuous) {
+                            GeoMath.haversineMeters(previous!!, intent.point)
+                        } else {
+                            0.0
+                        }
+                        val deltaMs = if (isContinuous) {
+                            (intent.point.timestampMs - previous!!.timestampMs).coerceAtLeast(0L)
+                        } else {
+                            0L
+                        }
+                        val speedMps = intent.point.speedMps ?: if (deltaMs > 0L) {
+                            deltaMeters / (deltaMs / 1_000.0)
+                        } else {
+                            0.0
+                        }
+
+                        lastConfirmedPoint = intent.point
+                        gapPending = false
+                        if (capturedStartH3Res8 == null && intent.startH3Res8 != null) {
+                            capturedStartH3Res8 = intent.startH3Res8
+                        }
+
+                        updateState { current ->
+                            val updatedHexes = if (intent.discoveredHexId != null) {
+                                current.sessionHexIds + intent.discoveredHexId
+                            } else {
+                                current.sessionHexIds
+                            }
+                            val newlyUnlocked = updatedHexes.count { it !in baselineUnlockedHexIds }
+                            current.copy(
+                                distanceMeters = current.distanceMeters + deltaMeters,
+                                elapsedActiveMs = current.elapsedActiveMs + deltaMs,
+                                currentSpeedMps = speedMps,
+                                confirmedFixCount = current.confirmedFixCount + 1,
+                                sessionHexIds = updatedHexes,
+                                newHexCount = newlyUnlocked,
+                                errorMessage = null,
+                            )
+                        }
+                    },
+                    onFailure = { error ->
+                        updateState {
+                            it.copy(errorMessage = scrubError(redactor, error, "Failed to record GPS fix"))
+                        }
+                    },
+                )
+            }
+        }
+    }
+
+    private fun pauseRide() {
+        if (currentState.phase != RideRecordingPhase.RECORDING) return
+        // INVARIANT: mark gap boundary so resuming never adds straight-line distance across a pause (ADR-003 §2.3).
+        gapPending = true
+        updateState { it.copy(phase = RideRecordingPhase.PAUSED, currentSpeedMps = 0.0) }
+    }
+
+    private fun resumeRide() {
+        if (currentState.phase != RideRecordingPhase.PAUSED) return
+        gapPending = true
+        updateState { it.copy(phase = RideRecordingPhase.RECORDING, errorMessage = null) }
+    }
+
+    private fun markSystemInterruption() {
+        if (currentState.phase != RideRecordingPhase.RECORDING && currentState.phase != RideRecordingPhase.PAUSED) {
+            return
+        }
+        // INVARIANT: preserve confirmed WAL fixes as a clean gap rather than discarding the active Track (ADR-003 §2.3).
+        gapPending = true
+        updateState {
+            it.copy(
+                phase = RideRecordingPhase.PAUSED,
+                currentSpeedMps = 0.0,
+                gapRecoveryCount = it.gapRecoveryCount + 1,
+            )
+        }
+    }
+
+    private fun finishRide() {
+        val currentPhase = currentState.phase
+        if (currentPhase != RideRecordingPhase.RECORDING && currentPhase != RideRecordingPhase.PAUSED) {
+            return
+        }
+        if (!transitionGate.tryAcquire()) return
+
+        updateState { it.copy(phase = RideRecordingPhase.FINALIZING, currentSpeedMps = 0.0, errorMessage = null) }
+        viewModelScope.launch {
+            var finalized = false
+            try {
+                fixMutex.withLock {
+                    val snapshot = currentState
+                    val rideId = snapshot.activeRideId ?: return@withLock
+                    val riderId = snapshot.riderId ?: return@withLock
+                    val startedAtMs = snapshot.startedAtMs ?: clock.nowEpochMs().coerceAtLeast(0L)
+
+                    val result = runCancellableCatching {
+                        val track = recordingPort.finalizeRide(rideId)
+                        val endedAtMs = maxOf(startedAtMs, clock.nowEpochMs().coerceAtLeast(0L))
+                        val startCell = capturedStartH3Res8
+                            ?: snapshot.sessionHexIds.firstOrNull()
+                            ?: DEFAULT_START_H3_RES8
+                        val ride = Ride(
+                            id = rideId,
+                            riderId = riderId,
+                            bikeId = snapshot.selectedBikeId,
+                            questId = snapshot.activeQuestId,
+                            title = snapshot.rideTitle,
+                            startedAtMs = startedAtMs,
+                            endedAtMs = endedAtMs,
+                            distanceMeters = snapshot.distanceMeters,
+                            startH3Res8 = startCell,
+                            unlockedHexIds = snapshot.sessionHexIds,
+                            track = track,
+                            provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
+                        )
+                        storagePort.saveRide(ride)
+
+                        val persistedEntitlement = storagePort.getEntitlementState()
+                        val postRideEval = if (
+                            persistedEntitlement.deferredDowngradePending ||
+                            persistedEntitlement.planType.isRecurringOrTrial
+                        ) {
+                            // INVARIANT: finalize ADR-004 deferred mid-ride downgrade only after Ride persists cleanly.
+                            val eval = entitlementEngine.reconcile(
+                                persisted = persistedEntitlement,
+                                remote = null,
+                                isRideActive = false,
+                            )
+                            storagePort.saveEntitlementState(eval.updatedState)
+                            eval
+                        } else {
+                            null
+                        }
+                        ride to postRideEval
+                    }
+                    result.fold(
+                        onSuccess = { (ride, postRideEval) ->
+                            finalized = true
+                            val downgradedAfterRide = postRideEval != null && !postRideEval.accessState.hasProAccess
+                            updateState { current ->
+                                current.copy(
+                                    phase = RideRecordingPhase.SUMMARY,
+                                    completedRide = ride,
+                                    accessState = postRideEval?.accessState ?: current.accessState,
+                                    isMidRideEntitlementProtected = false,
+                                    errorMessage = null,
+                                )
+                            }
+                            if (downgradedAfterRide) {
+                                emitEffect(
+                                    ActiveRideHudEffect.PostRideDowngradeApplied(
+                                        showOfflineRecheckBanner = postRideEval!!.showOfflineRecheckBanner,
+                                    ),
+                                )
+                            }
+                            emitEffect(ActiveRideHudEffect.RideFinalized(ride))
+                        },
+                        onFailure = { error ->
+                            // INVARIANT: keep active Ride paused on finalization error so confirmed WAL Track is never lost.
+                            updateState {
+                                it.copy(
+                                    phase = RideRecordingPhase.PAUSED,
+                                    errorMessage = scrubError(redactor, error, "Failed to finalize Ride"),
+                                )
+                            }
+                        },
+                    )
+                }
+            } finally {
+                if (!finalized && currentState.phase == RideRecordingPhase.FINALIZING) {
+                    updateState { it.copy(phase = RideRecordingPhase.PAUSED) }
+                }
+                transitionGate.release()
+            }
+        }
+    }
+
+    private fun evaluateEntitlement(remote: RemoteEntitlementSnapshot?) {
+        viewModelScope.launch {
+            val result = runCancellableCatching {
+                val persisted = storagePort.getEntitlementState()
+                val eval = entitlementEngine.reconcile(
+                    persisted = persisted,
+                    remote = remote,
+                    isRideActive = currentState.isRideActive,
+                )
+                storagePort.saveEntitlementState(eval.updatedState)
+                eval
+            }
+            result.fold(
+                onSuccess = { eval ->
+                    // INVARIANT: ADR-004 mid-ride protection never interrupts or stops an active Ride.
+                    updateState { current ->
+                        current.copy(
+                            accessState = eval.accessState,
+                            isMidRideEntitlementProtected = eval.activeRideDowngradeDeferred,
+                        )
+                    }
+                    if (eval.activeRideDowngradeDeferred) {
+                        emitEffect(ActiveRideHudEffect.MidRideDowngradeDeferred)
+                    }
+                },
+                onFailure = { error ->
+                    updateState {
+                        it.copy(errorMessage = scrubError(redactor, error, "Failed to evaluate entitlement"))
+                    }
+                },
+            )
+        }
+    }
+
+    private fun resetToIdle() {
+        if (currentState.phase != RideRecordingPhase.SUMMARY && currentState.phase != RideRecordingPhase.IDLE) {
+            return
+        }
+        baselineUnlockedHexIds = emptySet()
+        lastConfirmedPoint = null
+        capturedStartH3Res8 = null
+        gapPending = false
+        updateState { current ->
+            ActiveRideHudUiState(accessState = current.accessState)
+        }
+    }
+
+    private companion object {
+        val DEFAULT_START_H3_RES8: HexId = HexId(0x8828308281fffffL)
+    }
+}

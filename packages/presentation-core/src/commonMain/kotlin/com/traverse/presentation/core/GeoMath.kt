@@ -1,0 +1,24 @@
+package com.traverse.presentation.core
+
+import com.traverse.domain.model.TrackPoint
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+internal object GeoMath {
+    private const val EARTH_RADIUS_METERS: Double = 6_371_000.0
+
+    fun haversineMeters(from: TrackPoint, to: TrackPoint): Double {
+        val lat1 = from.latDeg * PI / 180.0
+        val lat2 = to.latDeg * PI / 180.0
+        val dLat = lat2 - lat1
+        val dLon = (to.lonDeg - from.lonDeg) * PI / 180.0
+        val sinLat = sin(dLat / 2.0)
+        val sinLon = sin(dLon / 2.0)
+        val a = sinLat * sinLat + cos(lat1) * cos(lat2) * sinLon * sinLon
+        val c = 2.0 * atan2(sqrt(a), sqrt((1.0 - a).coerceAtLeast(0.0)))
+        return EARTH_RADIUS_METERS * c
+    }
+}

@@ -1,0 +1,245 @@
+package com.traverse.presentation.summary
+
+import androidx.lifecycle.viewModelScope
+import com.traverse.domain.model.IntegrityFlag
+import com.traverse.domain.model.Ride
+import com.traverse.domain.model.UuidV7
+import com.traverse.domain.ports.CircleClipperPort
+import com.traverse.domain.ports.RedactorPort
+import com.traverse.domain.ports.StoragePort
+import com.traverse.domain.privacy.PrivacyZonePolicy
+import com.traverse.domain.privacy.UnifiedExportSnapshot
+import com.traverse.domain.privacy.UnifiedExportSnapshotOrchestrator
+import com.traverse.presentation.core.InFlightGate
+import com.traverse.presentation.core.StateViewModel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+
+public data class PostRideSummaryUiState(
+    val isLoading: Boolean = false,
+    val isPreparingExport: Boolean = false,
+    val ride: Ride? = null,
+    val integrityFlag: IntegrityFlag = IntegrityFlag.CLEAN,
+    val quarantinedSegmentCount: Int = 0,
+    val isSocialShareEligible: Boolean = false,
+    val activePrivacyZoneCount: Int = 0,
+    val exportPreview: UnifiedExportSnapshot? = null,
+    val errorMessage: String? = null,
+) {
+    public val canOverrideDescent: Boolean
+        get() = ride != null && (integrityFlag == IntegrityFlag.TRIMMED_MOTORIZED || quarantinedSegmentCount > 0)
+}
+
+public sealed interface PostRideSummaryIntent {
+    public data class LoadRide(val rideId: UuidV7) : PostRideSummaryIntent
+
+    public data object OverrideQuarantinedDescent : PostRideSummaryIntent
+
+    public data class PrepareExportPreview(
+        val seed: Long,
+        val forSocialShare: Boolean = true,
+    ) : PostRideSummaryIntent
+
+    public data object ConfirmExport : PostRideSummaryIntent
+
+    public data object ClearExportPreview : PostRideSummaryIntent
+
+    public data object DismissError : PostRideSummaryIntent
+}
+
+public sealed interface PostRideSummaryEffect {
+    public data class ExportReady(val snapshot: UnifiedExportSnapshot) : PostRideSummaryEffect
+
+    public data object ShareBlockedHealthKit : PostRideSummaryEffect
+
+    public data object DescentOverridden : PostRideSummaryEffect
+}
+
+public class PostRideSummaryViewModel(
+    private val storagePort: StoragePort,
+    circleClipper: CircleClipperPort,
+    private val redactor: RedactorPort,
+    scope: CoroutineScope,
+) : StateViewModel<PostRideSummaryUiState, PostRideSummaryEffect>(
+    initialState = PostRideSummaryUiState(),
+    scope = scope,
+) {
+    private val exportOrchestrator = UnifiedExportSnapshotOrchestrator(circleClipper)
+    private val exportGate = InFlightGate()
+    private val overrideGate = InFlightGate()
+    private var loadJob: Job? = null
+
+    public fun onIntent(intent: PostRideSummaryIntent) {
+        when (intent) {
+            is PostRideSummaryIntent.LoadRide -> loadRide(intent.rideId)
+            PostRideSummaryIntent.OverrideQuarantinedDescent -> overrideQuarantinedDescent()
+            is PostRideSummaryIntent.PrepareExportPreview -> prepareExportPreview(intent.seed, intent.forSocialShare)
+            PostRideSummaryIntent.ConfirmExport -> confirmExport()
+            PostRideSummaryIntent.ClearExportPreview -> updateState { it.copy(exportPreview = null) }
+            PostRideSummaryIntent.DismissError -> updateState { it.copy(errorMessage = null) }
+        }
+    }
+
+    private fun loadRide(rideId: UuidV7) {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
+            updateState { it.copy(isLoading = true, errorMessage = null, exportPreview = null) }
+            try {
+                val result = runCancellableCatching {
+                    val ride = storagePort.getRideById(rideId)
+                    val zones = storagePort.getAllPrivacyZones()
+                    ride to zones
+                }
+                result.fold(
+                    onSuccess = { (ride, zones) ->
+                        if (ride == null) {
+                            updateState {
+                                it.copy(
+                                    ride = null,
+                                    activePrivacyZoneCount = PrivacyZonePolicy.activeZonesForExport(zones).size,
+                                    errorMessage = "Ride not found",
+                                )
+                            }
+                            return@fold
+                        }
+                        val activeZones = PrivacyZonePolicy.activeZonesForExport(zones)
+                        val quarantined = ride.track?.segments?.count { it.suspectedMotorized } ?: 0
+                        val socialEligible = ride.provenance.socialVisibilityEligible &&
+                            !ride.provenance.sourceProvider.isHealthKit
+                        updateState {
+                            it.copy(
+                                ride = ride,
+                                integrityFlag = ride.provenance.integrityFlag,
+                                quarantinedSegmentCount = quarantined,
+                                isSocialShareEligible = socialEligible,
+                                activePrivacyZoneCount = activeZones.size,
+                                errorMessage = null,
+                            )
+                        }
+                    },
+                    onFailure = { error ->
+                        updateState {
+                            it.copy(errorMessage = scrubError(redactor, error, "Failed to load Ride summary"))
+                        }
+                    },
+                )
+            } finally {
+                updateState { it.copy(isLoading = false) }
+            }
+        }
+    }
+
+    private fun overrideQuarantinedDescent() {
+        val currentRide = currentState.ride ?: return
+        if (!currentState.canOverrideDescent) return
+        if (!overrideGate.tryAcquire()) return
+
+        viewModelScope.launch {
+            try {
+                val result = runCancellableCatching {
+                    val updatedTrack = currentRide.track?.let { track ->
+                        track.copy(segments = track.segments.map { it.copy(suspectedMotorized = false) })
+                    }
+                    val updatedRide = currentRide.copy(
+                        track = updatedTrack,
+                        provenance = currentRide.provenance.copy(
+                            integrityFlag = IntegrityFlag.USER_OVERRIDDEN_DESCENT,
+                        ),
+                    )
+                    storagePort.saveRide(updatedRide)
+                    updatedRide
+                }
+                result.fold(
+                    onSuccess = { updatedRide ->
+                        updateState {
+                            it.copy(
+                                ride = updatedRide,
+                                integrityFlag = updatedRide.provenance.integrityFlag,
+                                quarantinedSegmentCount = 0,
+                                exportPreview = null,
+                                errorMessage = null,
+                            )
+                        }
+                        emitEffect(PostRideSummaryEffect.DescentOverridden)
+                    },
+                    onFailure = { error ->
+                        updateState {
+                            it.copy(errorMessage = scrubError(redactor, error, "Failed to override descent status"))
+                        }
+                    },
+                )
+            } finally {
+                overrideGate.release()
+            }
+        }
+    }
+
+    private fun prepareExportPreview(seed: Long, forSocialShare: Boolean) {
+        val ride = currentState.ride
+        if (ride == null) {
+            updateState { it.copy(errorMessage = "Load a Ride before preparing export") }
+            return
+        }
+        if (forSocialShare && !currentState.isSocialShareEligible) {
+            // INVARIANT: Apple 5.1.3 prohibits social export of APPLE_HEALTHKIT Rides.
+            updateState { it.copy(exportPreview = null, errorMessage = "HealthKit Rides cannot be shared socially") }
+            tryEmitEffect(PostRideSummaryEffect.ShareBlockedHealthKit)
+            return
+        }
+        val track = ride.track
+        if (track == null) {
+            updateState { it.copy(errorMessage = "Ride has no Track to export") }
+            return
+        }
+        if (!exportGate.tryAcquire()) return
+
+        viewModelScope.launch {
+            updateState { it.copy(isPreparingExport = true, errorMessage = null) }
+            try {
+                val result = runCancellableCatching {
+                    val latestZones = storagePort.getAllPrivacyZones()
+                    val snapshot = exportOrchestrator.buildSnapshot(
+                        ride = ride,
+                        track = track,
+                        privacyZones = latestZones,
+                        seed = seed,
+                        forSocialShare = forSocialShare,
+                    )
+                    latestZones to snapshot
+                }
+                result.fold(
+                    onSuccess = { (latestZones, snapshot) ->
+                        updateState {
+                            it.copy(
+                                activePrivacyZoneCount = PrivacyZonePolicy.activeZonesForExport(latestZones).size,
+                                exportPreview = snapshot,
+                                errorMessage = null,
+                            )
+                        }
+                    },
+                    onFailure = { error ->
+                        updateState {
+                            it.copy(
+                                exportPreview = null,
+                                errorMessage = scrubError(redactor, error, "Failed to apply Privacy Zone clipping"),
+                            )
+                        }
+                    },
+                )
+            } finally {
+                updateState { it.copy(isPreparingExport = false) }
+                exportGate.release()
+            }
+        }
+    }
+
+    private fun confirmExport() {
+        val preview = currentState.exportPreview
+        if (preview == null) {
+            updateState { it.copy(errorMessage = "Prepare a Privacy Zone preview before exporting") }
+            return
+        }
+        tryEmitEffect(PostRideSummaryEffect.ExportReady(preview))
+    }
+}

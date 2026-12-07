@@ -7,8 +7,17 @@ plugins {
 // DAG Invariant: L3 -> L1 ONLY (zero dependency on storage, platform-adapters, or L0 SDKs).
 kotlin {
     jvm()
-    iosArm64()
-    iosSimulatorArm64()
+    listOf(
+        iosArm64(),
+        iosSimulatorArm64(),
+    ).forEach { iosTarget ->
+        iosTarget.binaries.framework {
+            baseName = "TraVersePresentationCore"
+            isStatic = true
+            export(project(":packages:domain-core"))
+            export(libs.androidx.lifecycle.viewmodel)
+        }
+    }
 
     sourceSets {
         commonMain.dependencies {

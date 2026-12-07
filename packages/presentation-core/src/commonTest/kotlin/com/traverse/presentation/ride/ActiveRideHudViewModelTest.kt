@@ -1,0 +1,335 @@
+package com.traverse.presentation.ride
+
+import com.traverse.domain.entitlements.AccessState
+import com.traverse.domain.entitlements.EntitlementEngine
+import com.traverse.domain.entitlements.PersistedEntitlementState
+import com.traverse.domain.entitlements.PlanType
+import com.traverse.domain.entitlements.RemoteEntitlementSnapshot
+import com.traverse.domain.model.HexId
+import com.traverse.domain.model.TrackPoint
+import com.traverse.domain.model.UuidV7
+import com.traverse.domain.model.UuidV7Generator
+import com.traverse.presentation.testsupport.FakeClock
+import com.traverse.presentation.testsupport.FakeRecordingPort
+import com.traverse.presentation.testsupport.FakeRedactorPort
+import com.traverse.presentation.testsupport.FakeStoragePort
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ActiveRideHudViewModelTest {
+    private val riderId = UuidV7.generate(1_700_000_000_000L)
+    private val startRes8 = HexId(0x8828308281fffffL)
+    private val hexA = HexId(0x8a2830828107fffL)
+    private val hexB = HexId(0x8a283082810ffffL)
+
+    @Test
+    fun fullLifecycleRecordsFixesHandlesPauseGapAndPersistsRide() = runTest {
+        val clock = FakeClock(1_700_000_000_000L)
+        val storage = FakeStoragePort()
+        val recording = FakeRecordingPort()
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = ActiveRideHudViewModel(
+                recordingPort = recording,
+                storagePort = storage,
+                entitlementEngine = EntitlementEngine(clock),
+                clock = clock,
+                idGenerator = UuidV7Generator(clock, Random(42)),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+
+            val bikeId = UuidV7.generate(1_699_000_000_000L)
+            vm.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId, bikeId = bikeId))
+            advanceUntilIdle()
+            assertEquals(RideRecordingPhase.RECORDING, vm.uiState.value.phase)
+
+            vm.onIntent(
+                ActiveRideHudIntent.RecordFix(
+                    point = TrackPoint(47.3769, 8.5417, timestampMs = clock.currentMs, speedMps = 6.0),
+                    discoveredHexId = hexA,
+                    startH3Res8 = startRes8,
+                ),
+            )
+            clock.advanceBy(10_000L)
+            vm.onIntent(
+                ActiveRideHudIntent.RecordFix(
+                    point = TrackPoint(47.3779, 8.5417, timestampMs = clock.currentMs, speedMps = 7.0),
+                    discoveredHexId = hexB,
+                ),
+            )
+            advanceUntilIdle()
+
+            val distanceBeforePause = vm.uiState.value.distanceMeters
+            assertTrue(distanceBeforePause > 100.0 && distanceBeforePause < 120.0)
+            assertEquals(2, vm.uiState.value.confirmedFixCount)
+            assertEquals(2, vm.uiState.value.newHexCount)
+
+            vm.onIntent(ActiveRideHudIntent.PauseRide)
+            assertEquals(RideRecordingPhase.PAUSED, vm.uiState.value.phase)
+            assertEquals(0.0, vm.uiState.value.currentSpeedMps)
+
+            clock.advanceBy(60_000L)
+            vm.onIntent(ActiveRideHudIntent.ResumeRide)
+            assertEquals(RideRecordingPhase.RECORDING, vm.uiState.value.phase)
+
+            vm.onIntent(
+                ActiveRideHudIntent.RecordFix(
+                    point = TrackPoint(47.3900, 8.5417, timestampMs = clock.currentMs, speedMps = 5.0),
+                    discoveredHexId = hexB,
+                ),
+            )
+            advanceUntilIdle()
+
+            assertEquals(distanceBeforePause, vm.uiState.value.distanceMeters, 1e-6)
+            assertEquals(3, vm.uiState.value.confirmedFixCount)
+
+            clock.advanceBy(5_000L)
+            vm.onIntent(ActiveRideHudIntent.FinishRide)
+            advanceUntilIdle()
+
+            assertEquals(RideRecordingPhase.SUMMARY, vm.uiState.value.phase)
+            val savedRide = vm.uiState.value.completedRide
+            assertNotNull(savedRide)
+            assertEquals(bikeId, savedRide.bikeId)
+            assertEquals(setOf(hexA, hexB), savedRide.unlockedHexIds)
+            assertEquals(1, storage.rides.size)
+            assertEquals(1, recording.finalizeRideCalls)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun rapidDoubleTapStartAndFinishAreIdempotent() = runTest {
+        val startGate = CompletableDeferred<Boolean>()
+        val finalizeGate = CompletableDeferred<Unit>()
+        val clock = FakeClock(1_700_000_000_000L)
+        val storage = FakeStoragePort()
+        val recording = FakeRecordingPort().apply {
+            onStartRide = { startGate.await() }
+        }
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = ActiveRideHudViewModel(
+                recordingPort = recording,
+                storagePort = storage,
+                entitlementEngine = EntitlementEngine(clock),
+                clock = clock,
+                idGenerator = UuidV7Generator(clock, Random(7)),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+
+            vm.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId))
+            vm.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId))
+            startGate.complete(true)
+            advanceUntilIdle()
+
+            assertEquals(1, recording.startRideCalls)
+            assertEquals(RideRecordingPhase.RECORDING, vm.uiState.value.phase)
+
+            recording.onFinalizeRide = { id ->
+                finalizeGate.await()
+                com.traverse.domain.model.Track(
+                    id = UuidV7.generate(clock.currentMs),
+                    rideId = id,
+                    segments = emptyList(),
+                )
+            }
+            vm.onIntent(ActiveRideHudIntent.FinishRide)
+            vm.onIntent(ActiveRideHudIntent.FinishRide)
+            finalizeGate.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(1, recording.finalizeRideCalls)
+            assertEquals(1, storage.saveRideCalls)
+            assertEquals(RideRecordingPhase.SUMMARY, vm.uiState.value.phase)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun subscriptionExpiryMidRideDoesNotInterruptRecordingAndAppliesAfterFinish() = runTest {
+        val startMs = 1_700_000_000_000L
+        val clock = FakeClock(startMs)
+        val storage = FakeStoragePort().apply {
+            entitlementState = PersistedEntitlementState(
+                planType = PlanType.PRO_ANNUAL,
+                paidThroughEpochMs = startMs + EntitlementEngine.DAY_MS,
+                lastVerifiedOnlineEpochMs = startMs,
+                maxSeenWallClockMs = startMs,
+                activeAccountId = "acct-1",
+            )
+        }
+        val recording = FakeRecordingPort()
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = ActiveRideHudViewModel(
+                recordingPort = recording,
+                storagePort = storage,
+                entitlementEngine = EntitlementEngine(clock),
+                clock = clock,
+                idGenerator = UuidV7Generator(clock, Random(11)),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+
+            vm.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId))
+            advanceUntilIdle()
+            assertEquals(RideRecordingPhase.RECORDING, vm.uiState.value.phase)
+
+            clock.advanceBy(16L * EntitlementEngine.DAY_MS)
+            vm.onIntent(
+                ActiveRideHudIntent.EvaluateEntitlement(
+                    remote = RemoteEntitlementSnapshot(
+                        accountId = "acct-1",
+                        isOnlineVerification = true,
+                        planType = PlanType.NONE,
+                    ),
+                ),
+            )
+            advanceUntilIdle()
+
+            assertEquals(RideRecordingPhase.RECORDING, vm.uiState.value.phase)
+            assertEquals(AccessState.PRO_OFFLINE_GRACE, vm.uiState.value.accessState)
+            assertTrue(vm.uiState.value.isMidRideEntitlementProtected)
+
+            vm.onIntent(
+                ActiveRideHudIntent.RecordFix(
+                    point = TrackPoint(47.3769, 8.5417, timestampMs = clock.currentMs),
+                    discoveredHexId = hexA,
+                    startH3Res8 = startRes8,
+                ),
+            )
+            vm.onIntent(ActiveRideHudIntent.FinishRide)
+            advanceUntilIdle()
+
+            assertEquals(RideRecordingPhase.SUMMARY, vm.uiState.value.phase)
+            assertNotNull(vm.uiState.value.completedRide)
+            assertEquals(AccessState.FREE, vm.uiState.value.accessState)
+            assertFalse(vm.uiState.value.isMidRideEntitlementProtected)
+            assertTrue(storage.entitlementState.downgradeAppliedWhileIdle)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun systemInterruptionPreservesConfirmedPointsAndDoesNotLoseTrack() = runTest {
+        val clock = FakeClock(1_700_000_000_000L)
+        val storage = FakeStoragePort()
+        val recording = FakeRecordingPort()
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = ActiveRideHudViewModel(
+                recordingPort = recording,
+                storagePort = storage,
+                entitlementEngine = EntitlementEngine(clock),
+                clock = clock,
+                idGenerator = UuidV7Generator(clock, Random(9)),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+            vm.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId))
+            vm.onIntent(
+                ActiveRideHudIntent.RecordFix(
+                    point = TrackPoint(47.3769, 8.5417, timestampMs = clock.currentMs),
+                    discoveredHexId = hexA,
+                    startH3Res8 = startRes8,
+                ),
+            )
+            advanceUntilIdle()
+
+            vm.onIntent(ActiveRideHudIntent.MarkSystemInterruption)
+            assertEquals(RideRecordingPhase.PAUSED, vm.uiState.value.phase)
+            assertEquals(1, vm.uiState.value.gapRecoveryCount)
+            assertEquals(1, vm.uiState.value.confirmedFixCount)
+            assertNotNull(vm.uiState.value.activeRideId)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun cancellationExceptionPropagatesWithoutSettingErrorMessage() = runTest {
+        val clock = FakeClock(1_700_000_000_000L)
+        val recording = FakeRecordingPort().apply {
+            onStartRide = { throw CancellationException("cancelled") }
+        }
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = ActiveRideHudViewModel(
+                recordingPort = recording,
+                storagePort = FakeStoragePort(),
+                entitlementEngine = EntitlementEngine(clock),
+                clock = clock,
+                idGenerator = UuidV7Generator(clock, Random(5)),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+            vm.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId))
+            advanceUntilIdle()
+
+            assertEquals(RideRecordingPhase.IDLE, vm.uiState.value.phase)
+            assertNull(vm.uiState.value.errorMessage)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun cancellationDuringFinalizeRestoresPausedPhaseWithoutLosingRide() = runTest {
+        val clock = FakeClock(1_700_000_000_000L)
+        val recording = FakeRecordingPort().apply {
+            onFinalizeRide = { throw CancellationException("finalize cancelled") }
+        }
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = ActiveRideHudViewModel(
+                recordingPort = recording,
+                storagePort = FakeStoragePort(),
+                entitlementEngine = EntitlementEngine(clock),
+                clock = clock,
+                idGenerator = UuidV7Generator(clock, Random(6)),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+            vm.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId))
+            vm.onIntent(
+                ActiveRideHudIntent.RecordFix(
+                    point = TrackPoint(47.3769, 8.5417, timestampMs = clock.currentMs),
+                    discoveredHexId = hexA,
+                    startH3Res8 = startRes8,
+                ),
+            )
+            advanceUntilIdle()
+
+            vm.onIntent(ActiveRideHudIntent.FinishRide)
+            advanceUntilIdle()
+
+            assertEquals(RideRecordingPhase.PAUSED, vm.uiState.value.phase)
+            assertNotNull(vm.uiState.value.activeRideId)
+            assertEquals(1, vm.uiState.value.confirmedFixCount)
+            assertNull(vm.uiState.value.errorMessage)
+        } finally {
+            scope.cancel()
+        }
+    }
+}
