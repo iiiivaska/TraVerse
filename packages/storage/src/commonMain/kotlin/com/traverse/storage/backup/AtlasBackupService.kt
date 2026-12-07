@@ -25,7 +25,7 @@ interface ZipArchiveCodec {
 
 /** Hardened path-traversal and decompression-cap validator for untrusted `.zip` archives (ADR-003 §2.1 & §2.4). */
 object ZipEntryValidator {
-    const val MAX_ENTRY_COUNT: Int = 64
+    const val MAX_ENTRY_COUNT: Int = 256
     const val MAX_SINGLE_ENTRY_BYTES: Long = 64L * 1024L * 1024L
     const val MAX_TOTAL_UNCOMPRESSED_BYTES: Long = 256L * 1024L * 1024L
 
@@ -64,6 +64,7 @@ data class AtlasBackupManifest(
     val exportedAtMs: Long,
     val includesHealthKitData: Boolean = false,
     val rideCount: Int,
+    val rideChunkCount: Int = 1,
     val bikeCount: Int,
     val privacyZoneCount: Int,
     val regionPackCount: Int,
@@ -71,6 +72,9 @@ data class AtlasBackupManifest(
     init {
         require(formatVersion == CURRENT_FORMAT_VERSION) {
             "Unsupported Atlas Backup formatVersion: $formatVersion"
+        }
+        require(rideChunkCount >= 1) {
+            "Atlas Backup rideChunkCount must be >= 1"
         }
         if (includesHealthKitData) {
             throw AtlasBackupSecurityException("Atlas Backup manifest MUST NOT include HealthKit PHI")
@@ -103,8 +107,15 @@ class AtlasBackupService(
     private val storage: StoragePort,
     private val zipCodec: ZipArchiveCodec,
     private val deduplicator: MultiSourceDeduplicator = MultiSourceDeduplicator(),
+    private val maxRideChunkBytes: Int = DEFAULT_MAX_RIDE_CHUNK_BYTES,
     private val json: Json = BACKUP_JSON,
 ) {
+    init {
+        require(maxRideChunkBytes in 1024..ZipEntryValidator.MAX_SINGLE_ENTRY_BYTES.toInt()) {
+            "maxRideChunkBytes must be between 1024 and ${ZipEntryValidator.MAX_SINGLE_ENTRY_BYTES}"
+        }
+    }
+
     suspend fun exportBackupZip(exportedAtMs: Long): ByteArray {
         val mainRides = storage.getMainRidesOnly()
         if (mainRides.any { it.provenance.sourceProvider.isHealthKit }) {
@@ -113,29 +124,62 @@ class AtlasBackupService(
 
         val bikes = storage.getAllBikes()
         val privacyZones = storage.getAllPrivacyZones()
-        val regionPacks = storage.getAllRegionPacks()
+        // Region Pack binary map/routing files are excluded from backup (ADR-003 §2.1);
+        // export catalog/home-pack metadata with isDownloaded = false so a new device never assumes missing files exist.
+        val regionPacksForExport = storage.getAllRegionPacks().map { pack ->
+            pack.copy(isDownloaded = false, downloadedAtMs = null)
+        }
         val entitlementState = storage.getEntitlementState()
         val quotaState = storage.getQuotaState()
 
+        val rideChunks = chunkRidesForExport(mainRides)
         val manifest = AtlasBackupManifest(
             formatVersion = AtlasBackupManifest.CURRENT_FORMAT_VERSION,
             exportedAtMs = exportedAtMs,
             includesHealthKitData = false,
             rideCount = mainRides.size,
+            rideChunkCount = rideChunks.size,
             bikeCount = bikes.size,
             privacyZoneCount = privacyZones.size,
-            regionPackCount = regionPacks.size,
+            regionPackCount = regionPacksForExport.size,
         )
 
-        val entries = linkedMapOf(
-            ENTRY_MANIFEST to json.encodeToString(manifest).encodeToByteArray(),
-            ENTRY_BIKES to json.encodeToString(bikes).encodeToByteArray(),
-            ENTRY_PRIVACY_ZONES to json.encodeToString(privacyZones).encodeToByteArray(),
-            ENTRY_REGION_PACKS to json.encodeToString(regionPacks).encodeToByteArray(),
-            ENTRY_RIDES to json.encodeToString(mainRides).encodeToByteArray(),
-            ENTRY_ENTITLEMENT_STATE to json.encodeToString(entitlementState).encodeToByteArray(),
-            ENTRY_QUOTA_STATE to json.encodeToString(quotaState).encodeToByteArray(),
-        )
+        val entries = LinkedHashMap<String, ByteArray>()
+        entries[ENTRY_MANIFEST] = json.encodeToString(manifest).encodeToByteArray()
+        entries[ENTRY_BIKES] = json.encodeToString(bikes).encodeToByteArray()
+        entries[ENTRY_PRIVACY_ZONES] = json.encodeToString(privacyZones).encodeToByteArray()
+        entries[ENTRY_REGION_PACKS] = json.encodeToString(regionPacksForExport).encodeToByteArray()
+        entries[ENTRY_ENTITLEMENT_STATE] = json.encodeToString(entitlementState).encodeToByteArray()
+        entries[ENTRY_QUOTA_STATE] = json.encodeToString(quotaState).encodeToByteArray()
+        if (rideChunks.size == 1) {
+            entries[ENTRY_RIDES] = rideChunks.single()
+        } else {
+            rideChunks.forEachIndexed { index, chunkBytes ->
+                entries[rideChunkEntryName(index)] = chunkBytes
+            }
+        }
+
+        // Enforce restore limits at export time so export NEVER emits an unrestorable archive.
+        if (entries.size > ZipEntryValidator.MAX_ENTRY_COUNT) {
+            throw AtlasBackupSecurityException(
+                "Exported backup exceeds maximum entry count (${entries.size} > ${ZipEntryValidator.MAX_ENTRY_COUNT})",
+            )
+        }
+        var totalBytes = 0L
+        for ((name, payload) in entries) {
+            if (payload.size.toLong() > ZipEntryValidator.MAX_SINGLE_ENTRY_BYTES) {
+                throw AtlasBackupSecurityException(
+                    "Exported backup entry '$name' exceeds single-entry limit (${ZipEntryValidator.MAX_SINGLE_ENTRY_BYTES} bytes)",
+                )
+            }
+            totalBytes += payload.size.toLong()
+        }
+        if (totalBytes > ZipEntryValidator.MAX_TOTAL_UNCOMPRESSED_BYTES) {
+            throw AtlasBackupSecurityException(
+                "Exported backup exceeds maximum total uncompressed size (${ZipEntryValidator.MAX_TOTAL_UNCOMPRESSED_BYTES} bytes)",
+            )
+        }
+
         return zipCodec.encode(entries)
     }
 
@@ -146,7 +190,7 @@ class AtlasBackupService(
         }
         for (entryName in rawEntries.keys) {
             ZipEntryValidator.validateEntryPath(entryName)
-            if (entryName !in ALLOWED_ENTRIES) {
+            if (!isAllowedEntryName(entryName)) {
                 throw AtlasBackupSecurityException("Unexpected entry in Atlas Backup archive: '$entryName'")
             }
         }
@@ -163,8 +207,7 @@ class AtlasBackupService(
         val regionPacks =
             rawEntries[ENTRY_REGION_PACKS]?.let { json.decodeFromString<List<RegionPack>>(it.decodeToString()) }
                 ?: emptyList()
-        val rides = rawEntries[ENTRY_RIDES]?.let { json.decodeFromString<List<Ride>>(it.decodeToString()) }
-            ?: emptyList()
+        val rides = decodeRidesFromEntries(rawEntries, manifest)
         val entitlementState =
             rawEntries[ENTRY_ENTITLEMENT_STATE]?.let {
                 json.decodeFromString<PersistedEntitlementState>(it.decodeToString())
@@ -184,13 +227,24 @@ class AtlasBackupService(
             throw AtlasBackupSecurityException("Atlas Backup manifest counts do not match archive contents")
         }
 
-        // Idempotent upsert of all main-database entities, reconciling Bike cumulative distance
-        // against the full merged non-HK Ride set while preserving any pre-existing base odometer offset.
+        // Idempotent upsert of all main-database entities, preserving local Region Pack installation state
+        // (since binary map/routing pack files are never stored in .zip backups, ADR-003 §2.1) and
+        // reconciling Bike cumulative distance against the full merged non-HK Ride set.
         val existingMainRidesBeforeRestore = storage.getMainRidesOnly()
         val existingBikesBeforeRestore = storage.getAllBikes().associateBy { it.id }
+        val existingPacksBeforeRestore = storage.getAllRegionPacks().associateBy { it.packId }
 
         privacyZones.forEach { storage.savePrivacyZone(it) }
-        regionPacks.forEach { storage.saveRegionPack(it) }
+        regionPacks.forEach { archivedPack ->
+            val localPack = existingPacksBeforeRestore[archivedPack.packId]
+            val localInstalled = localPack?.isDownloaded == true && localPack.packVersion == archivedPack.packVersion
+            storage.saveRegionPack(
+                archivedPack.copy(
+                    isDownloaded = localInstalled,
+                    downloadedAtMs = if (localInstalled) localPack?.downloadedAtMs else null,
+                ),
+            )
+        }
 
         // Ensure every backed-up bike row exists before ride ingestion without clobbering existing mileage yet.
         bikes.forEach { backupBike ->
@@ -254,7 +308,72 @@ class AtlasBackupService(
         )
     }
 
+    private fun chunkRidesForExport(rides: List<Ride>): List<ByteArray> {
+        if (rides.isEmpty()) {
+            return listOf("[]".encodeToByteArray())
+        }
+        val chunks = ArrayList<ByteArray>()
+        val currentChunk = ArrayList<Ride>()
+        var currentBytes = 2 // "[]"
+
+        for (ride in rides) {
+            val encodedSingle = json.encodeToString(ride).encodeToByteArray()
+            if (encodedSingle.size + 2 > maxRideChunkBytes) {
+                throw AtlasBackupSecurityException(
+                    "Single Ride ${ride.id} exceeds backup chunk limit ($maxRideChunkBytes bytes)",
+                )
+            }
+            val addedBytes = encodedSingle.size + if (currentChunk.isEmpty()) 0 else 1
+            if (currentChunk.isNotEmpty() && currentBytes + addedBytes > maxRideChunkBytes) {
+                chunks += json.encodeToString(currentChunk).encodeToByteArray()
+                currentChunk.clear()
+                currentBytes = 2
+            }
+            currentChunk += ride
+            currentBytes += encodedSingle.size + if (currentChunk.size == 1) 0 else 1
+        }
+        if (currentChunk.isNotEmpty()) {
+            chunks += json.encodeToString(currentChunk).encodeToByteArray()
+        }
+        return chunks
+    }
+
+    private fun decodeRidesFromEntries(
+        rawEntries: Map<String, ByteArray>,
+        manifest: AtlasBackupManifest,
+    ): List<Ride> {
+        val chunkNames = rawEntries.keys.filter { RIDE_CHUNK_REGEX.matches(it) }.sorted()
+        val hasSingleRidesEntry = ENTRY_RIDES in rawEntries
+        if (hasSingleRidesEntry && chunkNames.isNotEmpty()) {
+            throw AtlasBackupSecurityException("Backup archive mixes $ENTRY_RIDES with chunked ride entries")
+        }
+        if (chunkNames.isNotEmpty()) {
+            if (chunkNames.size != manifest.rideChunkCount) {
+                throw AtlasBackupSecurityException(
+                    "Backup archive ride chunk count (${chunkNames.size}) does not match manifest (${manifest.rideChunkCount})",
+                )
+            }
+            return chunkNames.flatMap { name ->
+                json.decodeFromString<List<Ride>>(rawEntries.getValue(name).decodeToString())
+            }
+        }
+        if (manifest.rideChunkCount != 1) {
+            throw AtlasBackupSecurityException(
+                "Backup archive missing chunked ride entries declared by manifest (${manifest.rideChunkCount})",
+            )
+        }
+        return rawEntries[ENTRY_RIDES]?.let { json.decodeFromString<List<Ride>>(it.decodeToString()) }
+            ?: emptyList()
+    }
+
+    private fun isAllowedEntryName(name: String): Boolean =
+        name in ALLOWED_ENTRIES || RIDE_CHUNK_REGEX.matches(name)
+
+    private fun rideChunkEntryName(index: Int): String =
+        "rides/chunk_${index.toString().padStart(4, '0')}.json"
+
     companion object {
+        const val DEFAULT_MAX_RIDE_CHUNK_BYTES: Int = 16 * 1024 * 1024
         const val ENTRY_MANIFEST: String = "manifest.json"
         const val ENTRY_BIKES: String = "bikes.json"
         const val ENTRY_PRIVACY_ZONES: String = "privacy_zones.json"
@@ -262,6 +381,8 @@ class AtlasBackupService(
         const val ENTRY_RIDES: String = "rides.json"
         const val ENTRY_ENTITLEMENT_STATE: String = "entitlement_state.json"
         const val ENTRY_QUOTA_STATE: String = "quota_state.json"
+
+        private val RIDE_CHUNK_REGEX: Regex = Regex("""^rides/chunk_\d{4}\.json$""")
 
         val ALLOWED_ENTRIES: Set<String> = setOf(
             ENTRY_MANIFEST,

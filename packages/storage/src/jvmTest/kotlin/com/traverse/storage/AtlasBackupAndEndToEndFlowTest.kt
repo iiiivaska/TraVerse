@@ -196,7 +196,9 @@ class AtlasBackupAndEndToEndFlowTest {
             assertTrue(targetRepo.getHealthKitRidesOnly().isEmpty())
             assertEquals(listOf(bike), targetRepo.getAllBikes())
             assertEquals(listOf(homeZone), targetRepo.getAllPrivacyZones())
-            assertEquals(listOf(pack), targetRepo.getAllRegionPacks())
+            // Binary Region Pack map/routing files are excluded from backup (ADR-003 §2.1):
+            // on a fresh device, metadata restores with isDownloaded = false until actually downloaded locally.
+            assertEquals(listOf(pack.copy(isDownloaded = false, downloadedAtMs = null)), targetRepo.getAllRegionPacks())
             assertEquals(entState, targetRepo.getEntitlementState())
             assertEquals(quotaState, targetRepo.getQuotaState())
             assertEquals(setOf(hexNativeOnly, hexShared), targetRepo.getLiveUnlockedHexes().map { it.id }.toSet())
@@ -438,6 +440,63 @@ class AtlasBackupAndEndToEndFlowTest {
             assertEquals(listOf(hk.id), repo.getAllRides().map { it.id })
             assertEquals(10_100.0, repo.getBikeDisplayDistanceMeters(bike.id), 1e-6)
             assertTrue(repo.getLiveUnlockedHexes().all { it.hasNativeOrFileWitness && it.isSocialAndBackupEligible })
+        }
+    }
+
+    @Test
+    fun codexRound5BackupChunksLargeRideHistoryAndPreservesLocalRegionPackInstallStatus() = runTest {
+        val riderId = id(5_000_000L)
+        val pack = RegionPack(
+            packId = "de-berlin",
+            name = "Berlin",
+            packVersion = "2026.12.1",
+            graphEpochId = "epoch-2026-12",
+            hexDenominatorVersion = 1,
+            valhallaTileIds = listOf("2/000/123"),
+            totalRideableHexCount = 30_000L,
+            sizeBytes = 64_000_000L,
+            isDownloaded = true,
+            isHomePack = true,
+            downloadedAtMs = 5_000_500L,
+        )
+        val rides = (0 until 6).map { i ->
+            val ts = 5_100_000L + i * 3_600_000L
+            Ride(
+                id = id(ts),
+                riderId = riderId,
+                title = "Long Exploration Ride #$i " + "x".repeat(250),
+                startedAtMs = ts,
+                endedAtMs = ts + 1_800_000L,
+                distanceMeters = 12_000.0,
+                startH3Res8 = HexId(0x881f1d4a89fffffL),
+                unlockedHexIds = setOf(HexId(75_000L + i)),
+                provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
+            )
+        }
+
+        val chunkedZip = JvmStorageFactory.createInMemory().use { src ->
+            src.repository.saveRegionPack(pack)
+            rides.forEach { src.repository.saveRide(it) }
+            // Small chunk budget (1500 bytes) forces deterministic multi-chunk export (`rides/chunk_0000.json`, ...).
+            val chunkedService = AtlasBackupService(src.repository, codec, maxRideChunkBytes = 1_500)
+            chunkedService.exportBackupZip(exportedAtMs = 5_900_000L)
+        }
+
+        val entryNames = codec.decode(chunkedZip).keys
+        val chunkEntries = entryNames.filter { it.startsWith("rides/chunk_") }
+        assertTrue(chunkEntries.size >= 2, "Expected multi-chunk ride export, got $entryNames")
+
+        // Restore onto a device where `de-berlin` IS already downloaded locally -> preserves isDownloaded = true!
+        JvmStorageFactory.createInMemory().use { localInstalledTarget ->
+            localInstalledTarget.repository.saveRegionPack(pack)
+            val restoreService = AtlasBackupService(localInstalledTarget.repository, codec)
+            val summary = restoreService.restoreBackupZip(chunkedZip)
+
+            assertEquals(rides.size, summary.restoredRides)
+            assertEquals(rides.size, localInstalledTarget.repository.getMainRidesOnly().size)
+            val restoredPack = localInstalledTarget.repository.getAllRegionPacks().single()
+            assertTrue(restoredPack.isDownloaded, "Locally installed Region Pack must remain downloaded after restore")
+            assertEquals(5_000_500L, restoredPack.downloadedAtMs)
         }
     }
 }
