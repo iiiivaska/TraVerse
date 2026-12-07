@@ -212,6 +212,33 @@ void test_wal_unsupported_version_rejected() {
     ::unlink(path.c_str());
 }
 
+void test_wal_rejects_second_concurrent_writer() {
+    const std::string path = make_temp_wal_path("_exclusive.wal");
+    tv_rec_wal_t* wal1 = nullptr;
+    tv_rec_wal_t* wal2 = nullptr;
+    EXPECT_EQ(tv_rec_wal_open(path.c_str(), &wal1), TV_REC_OK);
+    EXPECT_TRUE(wal1 != nullptr);
+
+    EXPECT_EQ(tv_rec_wal_open(path.c_str(), &wal2), TV_REC_ERR_IO);
+    EXPECT_TRUE(wal2 == nullptr);
+
+    auto f1 = make_fix(1767254400000LL, 52.5145, 13.3501);
+    EXPECT_EQ(tv_rec_wal_append_fix(wal1, &f1), TV_REC_OK);
+    EXPECT_EQ(tv_rec_wal_close(wal1), TV_REC_OK);
+
+    // After closing first writer, reopening succeeds and preserves confirmed fix
+    EXPECT_EQ(tv_rec_wal_open(path.c_str(), &wal2), TV_REC_OK);
+    auto f2 = make_fix(1767254401000LL, 52.5146, 13.3502);
+    EXPECT_EQ(tv_rec_wal_append_fix(wal2, &f2), TV_REC_OK);
+    EXPECT_EQ(tv_rec_wal_close(wal2), TV_REC_OK);
+
+    tv_rec_wal_recovery_t rec{};
+    EXPECT_EQ(tv_rec_wal_recover(path.c_str(), 30000, &rec), TV_REC_OK);
+    EXPECT_EQ(rec.fix_count, 2u);
+    tv_rec_wal_recovery_free(&rec);
+    ::unlink(path.c_str());
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -219,6 +246,7 @@ int main(int argc, char** argv) {
     test_wal_hypothesis1_corrupt_tail_truncation();
     test_wal_oem_kill_gap_creates_new_segment();
     test_wal_unsupported_version_rejected();
+    test_wal_rejects_second_concurrent_writer();
     if (argc > 1) {
         test_wal_v1_golden_fixture(argv[1]);
     } else {

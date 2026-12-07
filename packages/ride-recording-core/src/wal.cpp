@@ -6,21 +6,56 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <mutex>
 #include <new>
+#include <set>
 #include <string>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 struct tv_rec_wal_t {
     int fd;
     off_t write_offset;
     uint8_t format_version;
+    dev_t dev;
+    ino_t ino;
 };
 
 namespace traverse::rec::detail {
 
 namespace {
+
+using WalInodeKey = std::pair<dev_t, ino_t>;
+
+std::mutex& active_wal_mutex() noexcept {
+    static std::mutex m;
+    return m;
+}
+
+std::set<WalInodeKey>& active_wal_inodes() {
+    static std::set<WalInodeKey> s;
+    return s;
+}
+
+bool acquire_wal_inode(dev_t dev, ino_t ino) noexcept {
+    try {
+        std::lock_guard<std::mutex> lock(active_wal_mutex());
+        return active_wal_inodes().emplace(dev, ino).second;
+    } catch (...) {
+        return false;
+    }
+}
+
+void release_wal_inode(dev_t dev, ino_t ino) noexcept {
+    try {
+        std::lock_guard<std::mutex> lock(active_wal_mutex());
+        active_wal_inodes().erase(WalInodeKey{dev, ino});
+    } catch (...) {
+    }
+}
 
 constexpr size_t kWalHeaderBytes = 8u;
 constexpr size_t kWalV1FrameBytes = 56u;
@@ -273,11 +308,28 @@ TV_REC_API tv_rec_status_t tv_rec_wal_open(const char* path, tv_rec_wal_t** out_
         return TV_REC_ERR_IO;
     }
 
+    // INVARIANT (ADR-003 §2.3): enforce single exclusive writer per WAL file across processes and threads.
+    if (::flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        ::close(fd);
+        return TV_REC_ERR_IO;
+    }
+
     struct stat st{};
     if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0) {
         ::close(fd);
         return TV_REC_ERR_IO;
     }
+
+    if (!traverse::rec::detail::acquire_wal_inode(st.st_dev, st.st_ino)) {
+        ::close(fd);
+        return TV_REC_ERR_IO;
+    }
+
+    auto fail_open = [&](tv_rec_status_t err) -> tv_rec_status_t {
+        traverse::rec::detail::release_wal_inode(st.st_dev, st.st_ino);
+        ::close(fd);
+        return err;
+    };
 
     off_t write_offset = 0;
     uint8_t format_version = TV_REC_WAL_FORMAT_VERSION_V1;
@@ -289,8 +341,7 @@ TV_REC_API tv_rec_status_t tv_rec_wal_open(const char* path, tv_rec_wal_t** out_
         if (!traverse::rec::detail::pwrite_all(fd, hdr, sizeof(hdr), 0) ||
             !traverse::rec::detail::fsync_retry(fd) ||
             !traverse::rec::detail::fsync_parent_dir(path)) {
-            ::close(fd);
-            return TV_REC_ERR_IO;
+            return fail_open(TV_REC_ERR_IO);
         }
         write_offset = static_cast<off_t>(sizeof(hdr));
     } else {
@@ -298,14 +349,12 @@ TV_REC_API tv_rec_status_t tv_rec_wal_open(const char* path, tv_rec_wal_t** out_
         const tv_rec_status_t read_st =
             traverse::rec::detail::read_all_pread(fd, TV_REC_PARSER_MAX_FILE_BYTES, raw);
         if (read_st != TV_REC_OK) {
-            ::close(fd);
-            return read_st;
+            return fail_open(read_st);
         }
         const tv_rec_status_t hdr_st =
             traverse::rec::detail::validate_wal_header(raw.data(), raw.size(), format_version);
         if (hdr_st != TV_REC_OK) {
-            ::close(fd);
-            return hdr_st;
+            return fail_open(hdr_st);
         }
 
         std::vector<tv_rec_gps_fix_t> ignored_fixes;
@@ -317,15 +366,13 @@ TV_REC_API tv_rec_status_t tv_rec_wal_open(const char* path, tv_rec_wal_t** out_
         const tv_rec_status_t dec_st = traverse::rec::detail::decode_wal_v1_stream(
             raw, 0ull, ignored_fixes, valid_end, dropped, trunc_bytes, seg_count, gap_count);
         if (dec_st != TV_REC_OK) {
-            ::close(fd);
-            return dec_st;
+            return fail_open(dec_st);
         }
 
         if (valid_end < raw.size()) {
             if (::ftruncate(fd, static_cast<off_t>(valid_end)) != 0 ||
                 !traverse::rec::detail::fsync_retry(fd)) {
-                ::close(fd);
-                return TV_REC_ERR_IO;
+                return fail_open(TV_REC_ERR_IO);
             }
         }
         write_offset = static_cast<off_t>(valid_end);
@@ -333,12 +380,13 @@ TV_REC_API tv_rec_status_t tv_rec_wal_open(const char* path, tv_rec_wal_t** out_
 
     auto* handle = static_cast<tv_rec_wal_t*>(std::calloc(1u, sizeof(tv_rec_wal_t)));
     if (handle == nullptr) {
-        ::close(fd);
-        return TV_REC_ERR_OUT_OF_MEMORY;
+        return fail_open(TV_REC_ERR_OUT_OF_MEMORY);
     }
     handle->fd = fd;
     handle->write_offset = write_offset;
     handle->format_version = format_version;
+    handle->dev = st.st_dev;
+    handle->ino = st.st_ino;
     *out_wal = handle;
     return TV_REC_OK;
 }
@@ -459,6 +507,8 @@ TV_REC_API tv_rec_status_t tv_rec_wal_close(tv_rec_wal_t* wal) {
         if (!traverse::rec::detail::fsync_retry(wal->fd)) {
             status = TV_REC_ERR_IO;
         }
+        (void)::flock(wal->fd, LOCK_UN);
+        traverse::rec::detail::release_wal_inode(wal->dev, wal->ino);
         if (::close(wal->fd) != 0) {
             status = TV_REC_ERR_IO;
         }
