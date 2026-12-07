@@ -93,7 +93,14 @@ class ObservabilityHub(
     fun onRideFinished() {
         drainNow()
         telemetryBackend.setRideActive(false)
-        telemetryBackend.flushDeferredNonFatals()
+        if (currentProfile.remoteSentryEnabled) {
+            telemetryBackend.flushDeferredNonFatals()
+        }
+    }
+
+    fun flushPendingRemoteEnvelopes(): Int {
+        if (!currentProfile.remoteSentryEnabled) return 0
+        return telemetryBackend.flushDeferredNonFatals()
     }
 
     fun onAppBackgrounded() {

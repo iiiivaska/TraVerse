@@ -22,7 +22,7 @@ public final class TraVerseAppGraph: @unchecked Sendable {
         redactor: RedactorPort,
         screens: PresentationScreenBundle,
         observability: TraVerseObservabilityBundle? = nil,
-        onUnhandledKmpException: @escaping @Sendable (String) -> Void = { _ in },
+        onUnhandledKmpException: (@Sendable (String) -> Void)? = nil,
         onMetricKitSummary: @escaping @Sendable (MetricKitAllowlistedSummary) -> Void = { _ in }
     ) throws {
         let abi = try nativeCore.abiSnapshot()
@@ -43,7 +43,13 @@ public final class TraVerseAppGraph: @unchecked Sendable {
         self.screens = screens
         self.observability = resolvedObs
 
-        resolvedObs.unhandledExceptionHook.install(onScrubbedFatal: onUnhandledKmpException)
+        let fatalSink = resolvedObs.fatalEnvelopeSink
+        let observerCallback = onUnhandledKmpException
+        resolvedObs.unhandledExceptionHook.install { scrubbedFatal in
+            fatalSink.recordUnhandledFatal(exceptionType: scrubbedFatal)
+            observerCallback?(scrubbedFatal)
+        }
+        _ = fatalSink.flushPersistedFatals()
         resolvedObs.metricKitSubscriber.startObserving()
     }
 

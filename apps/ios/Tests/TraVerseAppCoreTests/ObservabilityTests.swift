@@ -169,6 +169,7 @@ final class ObservabilityTests: XCTestCase {
         let spies = makeSpyScreenBundle()
 
         let previousHandler = NSGetUncaughtExceptionHandler()
+        // Default production init with ZERO observability / fatal callback overrides
         let graph = try TraVerseAppGraph(
             storagePaths: paths,
             nativeCore: FakeNativeCoreBridge(),
@@ -177,8 +178,7 @@ final class ObservabilityTests: XCTestCase {
             entitlements: StubOfflineRevenueCatPort(),
             redactor: StubRedactorPort(),
             screens: spies.bundle,
-            observability: nil,
-            onUnhandledKmpException: { msg in captured.append(msg) }
+            observability: nil
         )
 
         XCTAssertTrue(graph.observability.unhandledExceptionHook.isInstalled)
@@ -193,7 +193,43 @@ final class ObservabilityTests: XCTestCase {
             userInfo: ["path": "/var/mobile/Containers/Data"]
         )
         registeredHandler(uncaught)
-        XCTAssertEqual(captured.all, ["KotlinIllegalStateException"])
+
+        // Default production fatal sink must persist a wire-compatible 3-line Sentry Envelope to disk
+        let diagFiles = try FileManager.default.contentsOfDirectory(
+            at: paths.diagnosticsDirectoryURL,
+            includingPropertiesForKeys: nil
+        )
+        let fatalFile = try XCTUnwrap(
+            diagFiles.first { $0.lastPathComponent.hasPrefix("sentry-fatal-") && $0.lastPathComponent.hasSuffix(".envelope") },
+            "Default production TraVerseAppGraph must persist fatal envelope on disk without custom callback"
+        )
+        let envelopeText = try String(contentsOf: fatalFile, encoding: .utf8)
+        let lines = envelopeText.trimmingCharacters(in: .newlines).components(separatedBy: "\n")
+        XCTAssertEqual(lines.count, 3, "Expected 3-line Sentry wire envelope")
+        XCTAssertTrue(lines[1].contains("\"type\":\"event\""))
+        XCTAssertTrue(lines[1].contains("\"length\":\(Data(lines[2].utf8).count)"))
+        XCTAssertTrue(lines[2].contains("\"level\":\"fatal\""))
+        XCTAssertTrue(lines[2].contains("\"type\":\"KotlinIllegalStateException\""))
+        XCTAssertFalse(envelopeText.contains("home.fit"))
+        XCTAssertFalse(envelopeText.contains("52.516"))
+        XCTAssertFalse(envelopeText.contains("hk.sqlite"))
+
+        // Verify persisted fatal envelope flushes to EU Sentry and deletes strictly after 2xx
+        let posted = CaptureBox()
+        let flushSink = ProductionFatalEnvelopeSink(
+            diagnosticsDirectoryURL: paths.diagnosticsDirectoryURL,
+            sentryEuDsn: "https://publickey@o123456.ingest.de.sentry.io/42",
+            envelopePoster: { url, auth, contentType, payload in
+                XCTAssertEqual(url.absoluteString, "https://o123456.ingest.de.sentry.io/api/42/envelope/")
+                XCTAssertTrue(auth.contains("sentry_key=publickey"))
+                XCTAssertEqual(contentType, "application/x-sentry-envelope")
+                posted.append(String(decoding: payload, as: UTF8.self))
+                return true
+            }
+        )
+        XCTAssertEqual(flushSink.flushPersistedFatals(), 1)
+        XCTAssertEqual(posted.all.count, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fatalFile.path))
 
         graph.close()
         XCTAssertFalse(graph.observability.unhandledExceptionHook.isInstalled)

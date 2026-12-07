@@ -263,6 +263,7 @@ class TraVerseAppGraph private constructor(
             )
             AndroidApplicationExitInfoCollector.forAndroidContext(context, paths.walDirectory)
                 .collectAndRecord(obsHub)
+            obsHub.flushPendingRemoteEnvelopes()
 
             return create(
                 riderId = riderId ?: idGen.next(),
@@ -391,6 +392,7 @@ class TraVerseAppGraph private constructor(
                 zipCodec = JvmDiagnosticZipCodec,
                 telemetryBackend = resolvedBackend,
             )
+            resolvedObsHub.flushPendingRemoteEnvelopes()
             val entitlementEngine = EntitlementEngine(clock)
             val deduplicator = MultiSourceDeduplicator()
 

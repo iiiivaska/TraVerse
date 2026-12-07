@@ -654,19 +654,25 @@ class TraVerseAppGraphTest {
             )
 
             val diagFiles = paths.diagnosticsDirectory.listFiles()?.toList().orEmpty()
-            val eventFile = diagFiles.firstOrNull { it.name.startsWith("sentry-event-") && it.name.endsWith(".json") }
-            val fatalFile = diagFiles.firstOrNull { it.name.startsWith("sentry-fatal-") && it.name.endsWith(".json") }
+            val eventFile = diagFiles.firstOrNull { it.name.startsWith("sentry-event-") && it.name.endsWith(".envelope") }
+            val fatalFile = diagFiles.firstOrNull { it.name.startsWith("sentry-fatal-") && it.name.endsWith(".envelope") }
             assertNotNull(eventFile, "Expected persisted Sentry non-fatal envelope for PREV_PROCESS_EXIT in ${diagFiles.map { it.name }}")
             assertNotNull(fatalFile, "Expected persisted Sentry fatal envelope in ${diagFiles.map { it.name }}")
 
-            val eventJson = eventFile.readText()
-            assertTrue(eventJson.contains("\"event\":\"PREV_PROCESS_EXIT\""), eventJson)
-            assertTrue(eventJson.contains("\"active_wal_found\":true"), eventJson)
+            val eventLines = eventFile.readText().trimEnd('\n').split('\n')
+            assertEquals(3, eventLines.size, "Sentry wire envelope must have 3 lines (header, item header, event payload)")
+            assertTrue(eventLines[1].contains("\"type\":\"event\""), eventLines[1])
+            assertTrue(eventLines[1].contains("\"length\":${eventLines[2].encodeToByteArray().size}"), eventLines[1])
+            assertTrue(eventLines[2].contains("\"event\":\"PREV_PROCESS_EXIT\""), eventLines[2])
+            assertTrue(eventLines[2].contains("\"active_wal_found\":true"), eventLines[2])
 
-            val fatalJson = fatalFile.readText()
-            assertTrue(fatalJson.contains("\"exception_type\":\"IllegalStateException\""), fatalJson)
-            assertFalse(fatalJson.contains("home.fit"), fatalJson)
-            assertFalse(fatalJson.contains("52.516"), fatalJson)
+            val fatalLines = fatalFile.readText().trimEnd('\n').split('\n')
+            assertEquals(3, fatalLines.size, "Fatal Sentry wire envelope must have 3 lines")
+            assertTrue(fatalLines[1].contains("\"length\":${fatalLines[2].encodeToByteArray().size}"), fatalLines[1])
+            assertTrue(fatalLines[2].contains("\"level\":\"fatal\""), fatalLines[2])
+            assertTrue(fatalLines[2].contains("\"type\":\"IllegalStateException\""), fatalLines[2])
+            assertFalse(fatalLines[2].contains("home.fit"), fatalLines[2])
+            assertFalse(fatalLines[2].contains("52.516"), fatalLines[2])
 
             graph.close()
         } finally {

@@ -88,6 +88,8 @@ interface TelemetryTransport {
     fun sendEvent(envelope: TelemetryEnvelope): Boolean
 
     fun persistFatalEnvelopeToDisk(envelope: TelemetryEnvelope): Boolean
+
+    fun flushPersistedEnvelopes(): Int = 0
 }
 
 interface TelemetryBackendPort {
@@ -261,7 +263,7 @@ class SentryEuAllowlistAdapter(
 
     override fun flushDeferredNonFatals(): Int = lock.withLock {
         if (riderOptedOut || rideActive) return@withLock 0
-        var sent = 0
+        var sent = transport.flushPersistedEnvelopes()
         while (deferredNonFatals.isNotEmpty() && nonFatalSentCount < options.maxNonFatalPerLaunch) {
             val next = deferredNonFatals.removeFirst()
             if (transport.sendEvent(next)) {
@@ -285,6 +287,7 @@ class SentryEuAllowlistAdapter(
             return true
         }
         if (nonFatalSentCount >= options.maxNonFatalPerLaunch) return false
+        transport.flushPersistedEnvelopes()
         val ok = transport.sendEvent(envelope)
         if (ok) nonFatalSentCount += 1
         return ok

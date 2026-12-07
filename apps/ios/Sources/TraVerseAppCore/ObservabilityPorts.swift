@@ -527,24 +527,208 @@ public final class ProductionMetricKitDiagnosticSink: MetricKitDiagnosticSink, @
     }
 }
 
+public protocol FatalEnvelopeRecording: Sendable {
+    func setRiderOptOut(_ optOut: Bool)
+    func recordUnhandledFatal(exceptionType: String)
+    @discardableResult
+    func flushPersistedFatals() -> Int
+}
+
+public final class ProductionFatalEnvelopeSink: FatalEnvelopeRecording, @unchecked Sendable {
+    public typealias EnvelopePoster = @Sendable (URL, String, String, Data) -> Bool
+
+    private let lock = NSLock()
+    private let diagnosticsDirectoryURL: URL?
+    private let releaseBuild: String
+    private let environment: String
+    private let sentryEuDsn: String?
+    private let envelopePoster: EnvelopePoster
+    private var riderOptedOut = false
+    private var seqCounter: UInt64 = 0
+
+    public init(
+        diagnosticsDirectoryURL: URL? = nil,
+        releaseBuild: String = "0.1.0+1-release",
+        environment: String = "release",
+        sentryEuDsn: String? = nil,
+        envelopePoster: @escaping EnvelopePoster = ProductionFatalEnvelopeSink.defaultEuEnvelopePoster
+    ) {
+        self.diagnosticsDirectoryURL = diagnosticsDirectoryURL
+        self.releaseBuild = releaseBuild
+        self.environment = environment
+        self.sentryEuDsn = sentryEuDsn
+        self.envelopePoster = envelopePoster
+    }
+
+    public func setRiderOptOut(_ optOut: Bool) {
+        lock.lock()
+        riderOptedOut = optOut
+        lock.unlock()
+    }
+
+    // INVARIANT: ADR-006 §6.4 & §7.1 — persist strictly structural exception type in a 3-line Sentry Envelope on disk before termination.
+    public func recordUnhandledFatal(exceptionType: String) {
+        lock.lock()
+        let optedOut = riderOptedOut
+        seqCounter += 1
+        let seq = seqCounter
+        lock.unlock()
+        guard !optedOut, let dir = diagnosticsDirectoryURL else { return }
+
+        let safeType = sanitizeStructuralExceptionType(exceptionType)
+        guard let envelopeData = encodeFatalWireEnvelope(exceptionType: safeType) else { return }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let tsMs = Int64(Date().timeIntervalSince1970 * 1000.0)
+        let target = dir.appendingPathComponent("sentry-fatal-\(tsMs)-\(seq).envelope", isDirectory: false)
+        try? envelopeData.write(to: target, options: .atomic)
+    }
+
+    @discardableResult
+    public func flushPersistedFatals() -> Int {
+        lock.lock()
+        let optedOut = riderOptedOut
+        lock.unlock()
+        guard !optedOut,
+              let dir = diagnosticsDirectoryURL,
+              let dsn = sentryEuDsn,
+              let endpoint = Self.parseEuEnvelopeEndpoint(dsn) else {
+            return 0
+        }
+        guard let entries = try? FileManager.default.contentsOfDirectory(
+            at: dir,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return 0
+        }
+        let pending = entries
+            .filter { $0.lastPathComponent.hasPrefix("sentry-fatal-") && $0.lastPathComponent.hasSuffix(".envelope") }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+
+        var delivered = 0
+        for fileURL in pending {
+            guard let data = try? Data(contentsOf: fileURL) else { continue }
+            if envelopePoster(endpoint.url, endpoint.authHeader, "application/x-sentry-envelope", data) {
+                try? FileManager.default.removeItem(at: fileURL)
+                delivered += 1
+            } else {
+                break
+            }
+        }
+        return delivered
+    }
+
+    private func sanitizeStructuralExceptionType(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 96 else { return "UnhandledException" }
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_.$ <-"))
+        if trimmed.unicodeScalars.allSatisfy({ allowed.contains($0) }) {
+            return trimmed
+        }
+        return "UnhandledException"
+    }
+
+    private func encodeFatalWireEnvelope(exceptionType: String) -> Data? {
+        let eventId = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        let eventObj: [String: Any] = [
+            "event_id": eventId,
+            "platform": "cocoa",
+            "level": "fatal",
+            "release": releaseBuild,
+            "environment": environment,
+            "message": ["formatted": "KMP_UNHANDLED_EXCEPTION"],
+            "tags": ["channel": "app.ios.lifecycle", "event": "KMP_UNHANDLED_EXCEPTION"],
+            "exception": [
+                "values": [
+                    [
+                        "type": exceptionType,
+                        "mechanism": ["type": "generic", "handled": false],
+                    ],
+                ],
+            ],
+        ]
+        var envHeaderObj: [String: Any] = [
+            "event_id": eventId,
+            "sdk": ["name": "traverse.ios", "version": "1.0.0"],
+        ]
+        if let dsn = sentryEuDsn, Self.parseEuEnvelopeEndpoint(dsn) != nil {
+            envHeaderObj["dsn"] = dsn
+        }
+        guard let eventData = try? JSONSerialization.data(withJSONObject: eventObj, options: [.sortedKeys]),
+              let envHeaderData = try? JSONSerialization.data(withJSONObject: envHeaderObj, options: [.sortedKeys]),
+              let envHeaderStr = String(data: envHeaderData, encoding: .utf8),
+              let eventStr = String(data: eventData, encoding: .utf8) else {
+            return nil
+        }
+        let itemHeaderStr = "{\"content_type\":\"application/json\",\"length\":\(eventData.count),\"type\":\"event\"}"
+        return "\(envHeaderStr)\n\(itemHeaderStr)\n\(eventStr)\n".data(using: .utf8)
+    }
+
+    public static func parseEuEnvelopeEndpoint(_ dsn: String) -> (url: URL, authHeader: String)? {
+        guard let components = URLComponents(string: dsn.trimmingCharacters(in: .whitespacesAndNewlines)),
+              components.scheme == "https",
+              let host = components.host,
+              host.hasSuffix(".ingest.de.sentry.io"),
+              let publicKey = components.user, !publicKey.isEmpty else {
+            return nil
+        }
+        let projectId = components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard !projectId.isEmpty, projectId.allSatisfy(\.isNumber),
+              let url = URL(string: "https://\(host)/api/\(projectId)/envelope/") else {
+            return nil
+        }
+        let auth = "Sentry sentry_version=7, sentry_client=traverse.ios/1.0.0, sentry_key=\(publicKey)"
+        return (url, auth)
+    }
+
+    public static func defaultEuEnvelopePoster(
+        url: URL,
+        authHeader: String,
+        contentType: String,
+        payload: Data
+    ) -> Bool {
+        var req = URLRequest(url: url, timeoutInterval: 5.0)
+        req.httpMethod = "POST"
+        req.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        req.setValue(authHeader, forHTTPHeaderField: "X-Sentry-Auth")
+        req.httpBody = payload
+        let sem = DispatchSemaphore(value: 0)
+        final class StatusBox: @unchecked Sendable { var ok = false }
+        let box = StatusBox()
+        let task = URLSession.shared.dataTask(with: req) { _, response, error in
+            if error == nil, let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) {
+                box.ok = true
+            }
+            sem.signal()
+        }
+        task.resume()
+        _ = sem.wait(timeout: .now() + 5.0)
+        return box.ok
+    }
+}
+
 public struct TraVerseObservabilityBundle: Sendable {
     public let environmentProvider: AppTransactionEnvironmentProvider
     public let metricKitSubscriber: MetricKitDiagnosticSubscriber
     public let unhandledExceptionHook: UnhandledExceptionHookInstalling
+    public let fatalEnvelopeSink: FatalEnvelopeRecording
 
     public init(
         environmentProvider: AppTransactionEnvironmentProvider,
         metricKitSubscriber: MetricKitDiagnosticSubscriber,
-        unhandledExceptionHook: UnhandledExceptionHookInstalling
+        unhandledExceptionHook: UnhandledExceptionHookInstalling,
+        fatalEnvelopeSink: FatalEnvelopeRecording = ProductionFatalEnvelopeSink()
     ) {
         self.environmentProvider = environmentProvider
         self.metricKitSubscriber = metricKitSubscriber
         self.unhandledExceptionHook = unhandledExceptionHook
+        self.fatalEnvelopeSink = fatalEnvelopeSink
     }
 
     public static func defaultProduction(
         redactor: RedactorPort,
         diagnosticsDirectoryURL: URL? = nil,
+        sentryEuDsn: String? = nil,
         onMetricKitSummary: @escaping @Sendable (MetricKitAllowlistedSummary) -> Void = { _ in },
         registerNativeHook: @escaping KmpUnhandledExceptionHookBridge.NativeHookRegistrar = KmpUnhandledExceptionHookBridge.productionNativeHookRegistrar
     ) -> TraVerseObservabilityBundle {
@@ -552,13 +736,18 @@ public struct TraVerseObservabilityBundle: Sendable {
             diagnosticsDirectoryURL: diagnosticsDirectoryURL,
             onAllowlistedSummary: onMetricKitSummary
         )
+        let fatalSink = ProductionFatalEnvelopeSink(
+            diagnosticsDirectoryURL: diagnosticsDirectoryURL,
+            sentryEuDsn: sentryEuDsn
+        )
         return TraVerseObservabilityBundle(
             environmentProvider: StoreKitAppTransactionEnvironmentProvider(),
             metricKitSubscriber: MetricKitDiagnosticSubscriber(sink: metricKitSink),
             unhandledExceptionHook: KmpUnhandledExceptionHookBridge(
                 redactor: redactor,
                 registerNativeHook: registerNativeHook
-            )
+            ),
+            fatalEnvelopeSink: fatalSink
         )
     }
 }

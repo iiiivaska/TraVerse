@@ -109,31 +109,34 @@ class AndroidObservabilityTest {
     }
 
     @Test
-    fun diskBackedSentryEuTransportPostsToEuEndpointAndSpoolsWhenOffline() {
-        val postedUrls = ArrayList<String>()
-        val postedPayloads = ArrayList<String>()
+    fun diskBackedSentryEuTransportSendsWireEnvelopeAndFlushesPersistedSpoolRespectingOptOutAndActiveRide() {
+        val postedRequests = ArrayList<Triple<String, String, String>>()
+        var networkOnline = true
         val fs = InMemoryDiagnosticFileSystem()
         val guard = DiagnosticStorageGuard(fs)
-        val onlineTransport = com.traverse.adapters.observability.JvmDiskBackedSentryEuTransport(
-            dsn = "https://publickey@o123456.ingest.de.sentry.io/42",
+        val euDsn = "https://publickey@o123456.ingest.de.sentry.io/42"
+        val transport = com.traverse.adapters.observability.JvmDiskBackedSentryEuTransport(
+            dsn = euDsn,
             storageGuard = guard,
-            httpPoster = com.traverse.adapters.observability.SentryEuHttpPoster { url, auth, payload ->
+            httpPoster = com.traverse.adapters.observability.SentryEuHttpPoster { url, auth, contentType, wireBody ->
                 assertTrue(auth.contains("sentry_key=publickey"))
-                postedUrls.add(url)
-                postedPayloads.add(payload)
+                assertEquals("application/x-sentry-envelope", contentType)
+                if (!networkOnline) return@SentryEuHttpPoster false
+                postedRequests.add(Triple(url, contentType, wireBody))
                 true
             },
         )
         val adapter = com.traverse.adapters.observability.SentryEuAllowlistAdapter(
             options = com.traverse.adapters.observability.SentryEuOptions(
-                dsn = "https://publickey@o123456.ingest.de.sentry.io/42",
+                dsn = euDsn,
                 environment = RuntimeEnvironment.PRODUCTION,
                 releaseBuild = "0.1.0+7-release",
             ),
             firewall = com.traverse.adapters.observability.AllowlistPrivacyFirewall(),
-            transport = onlineTransport,
+            transport = transport,
         )
 
+        // 1. Online non-fatal sends 3-line wire-compatible Sentry Envelope with exact byte length
         assertTrue(
             adapter.captureEvent(
                 com.traverse.adapters.observability.LogRecord(
@@ -148,36 +151,58 @@ class AndroidObservabilityTest {
                 ),
             ),
         )
-        assertEquals(listOf("https://o123456.ingest.de.sentry.io/api/42/envelope/"), postedUrls)
-        assertTrue(postedPayloads.single().contains("\"event\":\"PREV_PROCESS_EXIT\""))
+        assertEquals(1, postedRequests.size)
+        assertEquals("https://o123456.ingest.de.sentry.io/api/42/envelope/", postedRequests[0].first)
+        assertEquals("application/x-sentry-envelope", postedRequests[0].second)
+        val wireLines = postedRequests[0].third.trimEnd('\n').split('\n')
+        assertEquals(3, wireLines.size, "Expected 3-line Sentry Envelope")
+        assertTrue(wireLines[0].contains("\"dsn\":\"$euDsn\""), wireLines[0])
+        assertTrue(wireLines[1].contains("\"type\":\"event\""), wireLines[1])
+        assertTrue(wireLines[1].contains("\"length\":${wireLines[2].encodeToByteArray().size}"), wireLines[1])
+        assertTrue(wireLines[2].contains("\"event\":\"PREV_PROCESS_EXIT\""), wireLines[2])
 
-        // Offline fallback must persist envelope safely to disk without losing telemetry
-        val offlineTransport = com.traverse.adapters.observability.JvmDiskBackedSentryEuTransport(
-            dsn = "https://publickey@o123456.ingest.de.sentry.io/42",
-            storageGuard = guard,
-            httpPoster = com.traverse.adapters.observability.SentryEuHttpPoster { _, _, _ -> false },
-        )
-        val offlineAdapter = com.traverse.adapters.observability.SentryEuAllowlistAdapter(
-            options = com.traverse.adapters.observability.SentryEuOptions(
-                dsn = "https://publickey@o123456.ingest.de.sentry.io/42",
-                environment = RuntimeEnvironment.PRODUCTION,
-                releaseBuild = "0.1.0+7-release",
+        // 2. Offline non-fatal + fatal crash spool to disk as .envelope files
+        networkOnline = false
+        assertTrue(
+            adapter.captureEvent(
+                com.traverse.adapters.observability.LogRecord(
+                    channel = LogChannel.SDK_REC_WAL,
+                    eventName = "WAL_APPEND_ERR",
+                    level = com.traverse.adapters.observability.LogLevel.ERROR,
+                    statusCode = 5,
+                ),
             ),
-            firewall = com.traverse.adapters.observability.AllowlistPrivacyFirewall(),
-            transport = offlineTransport,
         )
         assertTrue(
-            offlineAdapter.captureUnhandledException(
+            adapter.captureUnhandledException(
                 throwable = RuntimeException("secret /data/user/0/home.fit"),
                 channel = LogChannel.APP_ANDROID_LIFECYCLE,
                 monoNs = 55_000L,
                 isFatal = true,
             ),
         )
-        val spooled = fs.listDiagnosticFiles().firstOrNull { it.name.startsWith("sentry-fatal-") }
-        assertTrue(spooled != null, "Fatal envelope must be spooled to disk")
-        val content = fs.readFile(spooled!!.name)!!.decodeToString()
-        assertTrue(content.contains("\"exception_type\":\"RuntimeException\""))
-        assertFalse(content.contains("home.fit"))
+        val spooledBeforeFlush = fs.listDiagnosticFiles().filter { it.name.endsWith(".envelope") }
+        assertEquals(2, spooledBeforeFlush.size, "Both offline non-fatal and fatal must be spooled on disk")
+
+        // 3. Recovery respects opt-out and active Ride (0 uploads & files preserved on disk)
+        networkOnline = true
+        adapter.setRiderOptOut(true)
+        assertEquals(0, adapter.flushDeferredNonFatals())
+        assertEquals(2, fs.listDiagnosticFiles().count { it.name.endsWith(".envelope") })
+
+        adapter.setRiderOptOut(false)
+        adapter.setRideActive(true)
+        assertEquals(0, adapter.flushDeferredNonFatals())
+        assertEquals(2, fs.listDiagnosticFiles().count { it.name.endsWith(".envelope") })
+
+        // 4. Ending the ride triggers flush of persisted fatal & offline envelopes and deletes them strictly after 2xx
+        adapter.setRideActive(false)
+        assertEquals(0, fs.listDiagnosticFiles().count { it.name.endsWith(".envelope") })
+        assertEquals(3, postedRequests.size)
+        assertEquals(0, adapter.flushDeferredNonFatals())
+        val fatalWire = postedRequests.last().third
+        assertTrue(fatalWire.contains("\"level\":\"fatal\""), fatalWire)
+        assertTrue(fatalWire.contains("\"type\":\"RuntimeException\""), fatalWire)
+        assertFalse(fatalWire.contains("home.fit"), fatalWire)
     }
 }
