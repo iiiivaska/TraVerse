@@ -678,9 +678,9 @@ bool FlightRecorder::configure_blackbox(const BlackBoxConfig& config) noexcept {
     return blackbox_ ? blackbox_->open(config) : false;
 }
 
-void FlightRecorder::disable_blackbox() noexcept {
+void FlightRecorder::disable_blackbox(bool mark_fallback) noexcept {
     if (blackbox_) {
-        blackbox_->close();
+        blackbox_->close(mark_fallback);
     }
 }
 

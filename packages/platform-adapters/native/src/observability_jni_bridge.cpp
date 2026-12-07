@@ -370,7 +370,19 @@ Java_com_traverse_adapters_observability_NativeFlightRecorderBridge_disableBlack
     jclass /*clazz*/
 ) {
     try {
-        global_flight_recorder().disable_blackbox();
+        global_flight_recorder().disable_blackbox(false);
+    } catch (...) {
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_traverse_adapters_observability_NativeFlightRecorderBridge_evictBlackBoxForLowDiskNative(
+    JNIEnv* /*env*/,
+    jclass /*clazz*/
+) {
+    try {
+        // INVARIANT: ADR-006 §4.4 — unmap blackbox.bin before unlink on WAL reserve breach so OS immediately reclaims blocks.
+        global_flight_recorder().disable_blackbox(true);
     } catch (...) {
     }
 }

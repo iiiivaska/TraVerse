@@ -81,6 +81,9 @@ object NativeFlightRecorderBridge : NativeFlightRecorderPort {
     external fun disableBlackBoxNative()
 
     @JvmStatic
+    external fun evictBlackBoxForLowDiskNative()
+
+    @JvmStatic
     external fun getBlackBoxStatsNative(): LongArray?
 
     @JvmStatic
@@ -143,6 +146,10 @@ object NativeFlightRecorderBridge : NativeFlightRecorderPort {
 
     override fun disableBlackBox() {
         runCatching { disableBlackBoxNative() }
+    }
+
+    override fun evictBlackBoxForLowDisk() {
+        runCatching { evictBlackBoxForLowDiskNative() }
     }
 
     override fun blackBoxStatus(): BlackBoxStatus {

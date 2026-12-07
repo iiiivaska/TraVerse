@@ -467,6 +467,18 @@ class AndroidObservabilityTest {
                 val xml = xmlFile.readText()
                 assertTrue(xml.contains("""domain="no_backup"""") && xml.contains("TraVerseDiagnostics/"), xml)
             }
+
+            val cmakeFile = listOf(
+                java.io.File("src/main/cpp/CMakeLists.txt"),
+                java.io.File("apps/android/src/main/cpp/CMakeLists.txt"),
+            ).firstOrNull { it.isFile } ?: error("Missing apps/android/src/main/cpp/CMakeLists.txt")
+            val cmake = cmakeFile.readText()
+            assertTrue(cmake.contains("flight_recorder.cpp"), "Android unified native core must compile flight_recorder.cpp")
+            assertTrue(cmake.contains("mmap_blackbox.cpp"), "Android unified native core must compile mmap_blackbox.cpp")
+            assertTrue(
+                cmake.contains("observability_jni_bridge.cpp"),
+                "Android unified native core must compile observability_jni_bridge.cpp",
+            )
         } finally {
             tempRoot.deleteRecursively()
         }

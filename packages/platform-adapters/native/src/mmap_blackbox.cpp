@@ -265,9 +265,12 @@ void MmapWarnBlackBox::unmap_locked() noexcept {
     slot_count_atomic_.store(0u, std::memory_order_release);
 }
 
-void MmapWarnBlackBox::close() noexcept {
+void MmapWarnBlackBox::close(bool mark_fallback) noexcept {
     std::lock_guard<std::mutex> lock(lifecycle_mu_);
     unmap_locked();
+    if (mark_fallback) {
+        fallback_to_ram_atomic_.store(true, std::memory_order_release);
+    }
 }
 
 void MmapWarnBlackBox::recover_existing_file(

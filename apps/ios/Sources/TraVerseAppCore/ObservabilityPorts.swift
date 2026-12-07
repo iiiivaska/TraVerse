@@ -631,12 +631,14 @@ public final class IosDiagnosticStorageGuard: @unchecked Sendable {
     public static let requiredBlackBoxFileProtection: FileProtectionType = .completeUntilFirstUserAuthentication
 
     public typealias FreeSpaceProvider = @Sendable (URL) -> Int64?
+    public typealias BeforeBlackBoxUnlinkHandler = @Sendable () -> Void
 
     private let lock = NSLock()
     public let directoryURL: URL
     public let maxDiagnosticBytes: Int64
     public let walSafetyReserveBytes: Int64
     private let freeSpaceProvider: FreeSpaceProvider
+    private var beforeBlackBoxUnlink: BeforeBlackBoxUnlinkHandler?
 
     public init(
         directoryURL: URL,
@@ -767,6 +769,12 @@ public final class IosDiagnosticStorageGuard: @unchecked Sendable {
         }
     }
 
+    public func setBeforeBlackBoxUnlink(_ handler: BeforeBlackBoxUnlinkHandler?) {
+        lock.withLock {
+            beforeBlackBoxUnlink = handler
+        }
+    }
+
     @discardableResult
     public func pruneAllDiagnostics() -> Int {
         lock.withLock { pruneAllDiagnosticsLocked() }
@@ -805,6 +813,10 @@ public final class IosDiagnosticStorageGuard: @unchecked Sendable {
     private func pruneAllDiagnosticsLocked() -> Int {
         var deleted = 0
         for entry in listFileEntriesLocked() {
+            if entry.name == Self.blackBoxFileName {
+                // INVARIANT: ADR-006 §4.4 — unmap active blackbox.bin strictly before unlink so OS immediately reclaims blocks for WAL.
+                beforeBlackBoxUnlink?()
+            }
             if (try? FileManager.default.removeItem(at: entry.url)) != nil {
                 deleted += 1
             }

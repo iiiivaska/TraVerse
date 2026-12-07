@@ -67,6 +67,9 @@ class ObservabilityHub(
         rotatedFileIndex = resolveInitialRotationSlot(diagnosticStorageGuard)
         syncNativeChannelLevels()
         nativeBridge?.registerDrainListener { notifyNativeDrainAvailable() }
+        if (nativeBridge != null) {
+            diagnosticStorageGuard?.setBeforeBlackBoxUnlink { nativeBridge.evictBlackBoxForLowDisk() }
+        }
         if (blackBoxFilePath != null && nativeBridge != null) {
             initializeBlackBox(
                 filePath = blackBoxFilePath,
@@ -157,6 +160,7 @@ class ObservabilityHub(
         allowSmallForTests: Boolean = false,
     ): BlackBoxStatus {
         val bridge = nativeBridge ?: return BlackBoxStatus(active = false, fallbackToRam = true)
+        diagnosticStorageGuard?.setBeforeBlackBoxUnlink { bridge.evictBlackBoxForLowDisk() }
         bridge.configureBlackBox(
             filePath = filePath,
             slotCount = slotCount,

@@ -65,6 +65,11 @@ class DiagnosticStorageGuard(
 
     // INVARIANT: ADR-006 §4.4 — serialize check-budget -> evict -> write & prune across concurrent JSONL consumer and crash threads.
     private val ioLock = createPlatformLock()
+    private var beforeBlackBoxUnlink: (() -> Unit)? = null
+
+    fun setBeforeBlackBoxUnlink(callback: (() -> Unit)?) = ioLock.withLock {
+        beforeBlackBoxUnlink = callback
+    }
 
     // INVARIANT: ADR-002 §2.3 & ADR-006 §4.4 — 1Hz GPS WAL always holds priority over diagnostic storage.
     fun writeSafely(name: String, bytes: ByteArray, effectiveMaxBytes: Long = maxDiagnosticBytes): Boolean = ioLock.withLock {
@@ -109,6 +114,10 @@ class DiagnosticStorageGuard(
         val files = runCatching { fileSystem.listDiagnosticFiles() }.getOrElse { return@withLock 0 }
         var deleted = 0
         for (entry in files) {
+            if (entry.name == BLACKBOX_FILE_NAME) {
+                // INVARIANT: ADR-006 §4.4 — unmap active blackbox.bin strictly before unlink so OS reclaims blocks immediately for WAL.
+                runCatching { beforeBlackBoxUnlink?.invoke() }
+            }
             if (runCatching { fileSystem.deleteFile(entry.name) }.getOrDefault(false)) {
                 deleted += 1
             }

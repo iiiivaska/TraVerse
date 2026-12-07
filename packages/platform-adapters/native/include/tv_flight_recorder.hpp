@@ -159,7 +159,7 @@ public:
 
     // Phase 2 optional circular mmap WARN+ black box (ADR-006 §4.4).
     bool configure_blackbox(const BlackBoxConfig& config) noexcept;
-    void disable_blackbox() noexcept;
+    void disable_blackbox(bool mark_fallback = false) noexcept;
     BlackBoxStats blackbox_stats() const noexcept;
     std::vector<DrainedRecord> poll_recovered_blackbox(size_t max_records);
 

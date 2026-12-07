@@ -558,6 +558,38 @@ class E2E5NativeObservabilityL0ToGate9Test {
             for (forbidden in FORBIDDEN_LEAK_TOKENS) {
                 assertFalse(cliOutput.contains(forbidden, ignoreCase = true), "inspect-logs.py leaked '$forbidden'")
             }
+
+            // 7. Regression for WAL reserve breach: pruning diagnostics unmaps live native mmap blackbox BEFORE unlinking blackbox.bin.
+            val lowDiskDir = File(tempRoot, "LowDiskDiagnostics").apply { mkdirs() }
+            val lowDiskBlackBox = File(lowDiskDir, DiagnosticStorageGuard.BLACKBOX_FILE_NAME)
+            val realFs = JvmDiagnosticFileSystem(lowDiskDir)
+            var simulatedLowFreeSpace = false
+            val lowDiskFs = object : com.traverse.adapters.observability.DiagnosticFileSystem by realFs {
+                override fun freeSpaceBytes(): Long =
+                    if (simulatedLowFreeSpace) 100L * 1024L * 1024L else realFs.freeSpaceBytes()
+            }
+            val lowDiskGuard = DiagnosticStorageGuard(
+                fileSystem = lowDiskFs,
+                walSafetyReserveBytes = DiagnosticStorageGuard.WAL_SAFETY_RESERVE_BYTES,
+            )
+            val lowDiskHub = ObservabilityHub(
+                buildVersion = "0.1.0+91",
+                environmentResolver = RuntimeEnvironmentResolver(isDebugBuild = false) { RuntimeEnvironment.PRODUCTION },
+                clock = clock,
+                monotonicClock = JvmMonotonicClock,
+                uuidGenerator = UuidV7Generator(clock, Random(92)),
+                diagnosticStorageGuard = lowDiskGuard,
+                zipCodec = JvmDiagnosticZipCodec,
+                nativeBridge = NativeFlightRecorderBridge,
+                drainDispatcher = DrainDispatcher {},
+                blackBoxFilePath = lowDiskBlackBox.absolutePath,
+            )
+            assertTrue(lowDiskHub.blackBoxStatus().active && lowDiskBlackBox.isFile)
+            simulatedLowFreeSpace = true
+            assertFalse(lowDiskGuard.writeSafely("low-disk-probe.jsonl", ByteArray(4_096)))
+            assertFalse(lowDiskHub.blackBoxStatus().active, "Emergency WAL-reserve prune must unmap active native blackbox")
+            assertTrue(lowDiskHub.blackBoxStatus().fallbackToRam, "Emergency WAL-reserve prune must transition to RAM fallback")
+            assertFalse(lowDiskBlackBox.exists(), "blackbox.bin must be unlinked after unmap to reclaim blocks for WAL")
         } finally {
             NativeFlightRecorderBridge.disableBlackBox()
             tempRoot.deleteRecursively()

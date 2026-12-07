@@ -45,6 +45,8 @@ interface NativeFlightRecorderPort {
 
     fun disableBlackBox() = Unit
 
+    fun evictBlackBoxForLowDisk() = disableBlackBox()
+
     fun blackBoxStatus(): BlackBoxStatus = BlackBoxStatus()
 
     fun drainRecoveredBlackBoxBatch(maxRecords: Int = 256): List<NativeFlightRecorderRecord> = emptyList()

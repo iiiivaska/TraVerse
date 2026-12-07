@@ -997,6 +997,64 @@ class JvmObservabilityZipTest {
         assertFalse(logs.contains("path_hash"), logs)
     }
 
+    @Test
+    fun walReserveBreachUnmapsBlackBoxStrictlyBeforeUnlinkingFile() {
+        val events = ArrayList<String>()
+        val backingFs = com.traverse.adapters.observability.InMemoryDiagnosticFileSystem(
+            simulatedFreeSpaceBytes = 500L * 1024L * 1024L,
+        )
+        backingFs.writeFile(DiagnosticStorageGuard.BLACKBOX_FILE_NAME, ByteArray(1_052_672))
+        val spyFs = object : com.traverse.adapters.observability.DiagnosticFileSystem by backingFs {
+            override fun deleteFile(name: String): Boolean {
+                events.add("delete:$name")
+                return backingFs.deleteFile(name)
+            }
+        }
+        val guard = DiagnosticStorageGuard(
+            fileSystem = spyFs,
+            maxDiagnosticBytes = 20L * 1024L * 1024L,
+            walSafetyReserveBytes = 150L * 1024L * 1024L,
+        )
+        var evicted = false
+        val nativePort = object : com.traverse.adapters.observability.NativeFlightRecorderPort {
+            override fun drainBatch(maxRecords: Int) = emptyList<com.traverse.adapters.observability.NativeFlightRecorderRecord>()
+            override fun totalDroppedCount(): Long = 0L
+            override fun setChannelMinLevel(channelWireName: String, level: LogLevel) = Unit
+            override fun configureBlackBox(filePath: String, slotCount: Int, allowSmallForTests: Boolean): Boolean = true
+            override fun evictBlackBoxForLowDisk() {
+                evicted = true
+                events.add("evict:blackbox")
+            }
+            override fun blackBoxStatus() = com.traverse.adapters.observability.BlackBoxStatus(
+                active = !evicted,
+                fallbackToRam = evicted,
+            )
+        }
+        val clock = Clock { 1_770_000_000_000L }
+        val hub = ObservabilityHub(
+            buildVersion = "0.1.0+91",
+            environmentResolver = RuntimeEnvironmentResolver(isDebugBuild = false),
+            clock = clock,
+            monotonicClock = JvmMonotonicClock,
+            uuidGenerator = UuidV7Generator(clock, Random(91)),
+            diagnosticStorageGuard = guard,
+            zipCodec = JvmDiagnosticZipCodec,
+            nativeBridge = nativePort,
+            drainDispatcher = com.traverse.adapters.observability.DrainDispatcher {},
+            blackBoxFilePath = "/tmp/synthetic/TraVerseDiagnostics/blackbox.bin",
+        )
+        assertTrue(hub.blackBoxStatus().active)
+
+        // Drop free space below 150 MiB WAL reserve -> writeSafely must evict/unmap BEFORE unlinking blackbox.bin.
+        backingFs.simulatedFreeSpaceBytes = 100L * 1024L * 1024L
+        assertFalse(guard.writeSafely("traverse-log-0000.jsonl", ByteArray(4_096)))
+        assertTrue(evicted)
+        assertFalse(hub.blackBoxStatus().active)
+        assertTrue(hub.blackBoxStatus().fallbackToRam)
+        assertEquals(listOf("evict:blackbox", "delete:blackbox.bin"), events)
+        assertTrue(backingFs.readFile(DiagnosticStorageGuard.BLACKBOX_FILE_NAME) == null)
+    }
+
     private fun readZipEntries(zipBytes: ByteArray): Map<String, ByteArray> {
         val out = LinkedHashMap<String, ByteArray>()
         ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->

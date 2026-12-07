@@ -102,7 +102,7 @@ public:
     // Cold-launch open: recovers CRC32C-valid prior slots first, then preallocates + zero-fills + fsyncs before mmap.
     bool open(const BlackBoxConfig& config) noexcept;
 
-    void close() noexcept;
+    void close(bool mark_fallback = false) noexcept;
 
     // INVARIANT: ADR-006 §4.4 — hot-path WARN+ only; 0 msync, 0 fsync, 0 write, 0 mutexes, 0 heap allocs even on FATAL.
     bool record_warn_plus(SourceSdk source, const CanonicalLogPayload& payload, uint32_t suppressed_count = 0u) noexcept;

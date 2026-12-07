@@ -709,5 +709,32 @@ final class ObservabilityTests: XCTestCase {
         XCTAssertTrue(tightGuard.writeSafely(filename: "old-log.jsonl", data: Data(repeating: 0x41, count: 600_000)))
         XCTAssertTrue(tightGuard.writeSafely(filename: "new-log.jsonl", data: Data(repeating: 0x42, count: 600_000)))
         XCTAssertTrue(FileManager.default.fileExists(atPath: preparedURL.path))
+
+        // 5. Emergency WAL-reserve prune invokes beforeBlackBoxUnlink strictly BEFORE removing blackbox.bin.
+        final class UnlinkProbe: @unchecked Sendable {
+            private let lock = NSLock()
+            var callbackInvokedWhileFileExisted = false
+            var count = 0
+            func record(fileExists: Bool) {
+                lock.lock()
+                count += 1
+                callbackInvokedWhileFileExisted = fileExists
+                lock.unlock()
+            }
+        }
+        let probe = UnlinkProbe()
+        let emergencyGuard = IosDiagnosticStorageGuard(
+            directoryURL: paths.diagnosticsDirectoryURL,
+            maxDiagnosticBytes: 20 * 1024 * 1024,
+            walSafetyReserveBytes: 150 * 1024 * 1024,
+            freeSpaceProvider: { _ in 100 * 1024 * 1024 }
+        )
+        emergencyGuard.setBeforeBlackBoxUnlink {
+            probe.record(fileExists: FileManager.default.fileExists(atPath: preparedURL.path))
+        }
+        XCTAssertFalse(emergencyGuard.writeSafely(filename: "wal-breach.jsonl", data: Data(repeating: 0x43, count: 1024)))
+        XCTAssertEqual(probe.count, 1)
+        XCTAssertTrue(probe.callbackInvokedWhileFileExisted, "beforeBlackBoxUnlink must fire BEFORE blackbox.bin is unlinked")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: preparedURL.path))
     }
 }

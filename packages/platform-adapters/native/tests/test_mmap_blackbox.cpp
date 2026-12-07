@@ -24,6 +24,7 @@ using namespace traverse::adapters::obs;
 extern "C" {
 JNIEXPORT jboolean JNICALL Java_com_traverse_adapters_observability_NativeFlightRecorderBridge_configureBlackBoxNative(JNIEnv*, jclass, jstring, jint, jboolean);
 JNIEXPORT void JNICALL Java_com_traverse_adapters_observability_NativeFlightRecorderBridge_disableBlackBoxNative(JNIEnv*, jclass);
+JNIEXPORT void JNICALL Java_com_traverse_adapters_observability_NativeFlightRecorderBridge_evictBlackBoxForLowDiskNative(JNIEnv*, jclass);
 JNIEXPORT jlongArray JNICALL Java_com_traverse_adapters_observability_NativeFlightRecorderBridge_getBlackBoxStatsNative(JNIEnv*, jclass);
 JNIEXPORT jlongArray JNICALL Java_com_traverse_adapters_observability_NativeFlightRecorderBridge_pollRecoveredBlackBoxBatchNative(JNIEnv*, jclass, jint);
 JNIEXPORT jboolean JNICALL Java_com_traverse_adapters_observability_NativeFlightRecorderBridge_enqueueManagedEventNative(JNIEnv*, jclass, jint, jint, jint, jint, jintArray, jlongArray);
@@ -576,6 +577,15 @@ int test_jni_blackbox_bridge() {
     REQUIRE(batch_obj->longs.size() == 2u * 32u, "recovered batch must contain 2 packed records");
     REQUIRE(batch_obj->longs[6] == 3 && batch_obj->longs[32 + 6] == 5, "recovered levels WARN then FATAL");
     jni.release(batch_arr);
+
+    Java_com_traverse_adapters_observability_NativeFlightRecorderBridge_evictBlackBoxForLowDiskNative(env, nullptr);
+    jlongArray evicted_stats =
+        Java_com_traverse_adapters_observability_NativeFlightRecorderBridge_getBlackBoxStatsNative(env, nullptr);
+    REQUIRE(evicted_stats != nullptr, "getBlackBoxStatsNative after low-disk eviction");
+    auto* evicted_obj = reinterpret_cast<MockObj*>(evicted_stats);
+    REQUIRE(evicted_obj->longs[0] == 0 && evicted_obj->longs[1] == 1,
+            "evictBlackBoxForLowDiskNative must unmap and set active=0, fallback_to_ram=1");
+    jni.release(evicted_stats);
 
     Java_com_traverse_adapters_observability_NativeFlightRecorderBridge_disableBlackBoxNative(env, nullptr);
     jni.release(reinterpret_cast<jobject>(path_str));
