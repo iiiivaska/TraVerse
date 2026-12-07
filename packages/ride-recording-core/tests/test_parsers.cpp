@@ -642,6 +642,41 @@ void test_zip_streaming_and_hypothesis2_security() {
         auto z2 = build_zip({deflate_over_32m});
         EXPECT_EQ(tv_rec_stream_zip_bytes(z2.data(), z2.size(), noop_cb, nullptr),
                   TV_REC_ERR_CORRUPT_DATA);
+
+        // Case C: Empty fixed-Huffman DEFLATE block DoS (20,000 empty blocks -> 0 output bytes)
+        std::vector<uint8_t> empty_blocks_deflate;
+        uint64_t bitbuf = 0ull;
+        int bitcnt = 0;
+        auto push_bits = [&](uint32_t v, int n) {
+            bitbuf |= static_cast<uint64_t>(v) << bitcnt;
+            bitcnt += n;
+            while (bitcnt >= 8) {
+                empty_blocks_deflate.push_back(static_cast<uint8_t>(bitbuf & 0xFFu));
+                bitbuf >>= 8;
+                bitcnt -= 8;
+            }
+        };
+        for (int i = 0; i < 20000; ++i) {
+            push_bits(0u, 1); // BFINAL=0
+            push_bits(1u, 2); // BTYPE=01 (fixed Huffman)
+            push_bits(0u, 7); // symbol 256 (EOB) = 7 zero bits
+        }
+        push_bits(1u, 1); // BFINAL=1
+        push_bits(1u, 2); // BTYPE=01
+        push_bits(0u, 7); // EOB
+        if (bitcnt > 0) {
+            empty_blocks_deflate.push_back(static_cast<uint8_t>(bitbuf & 0xFFu));
+        }
+        ZipBuildEntry empty_dos;
+        empty_dos.name = "activities/empty_blocks.gpx";
+        empty_dos.payload = empty_blocks_deflate;
+        empty_dos.method = 8u;
+        empty_dos.use_overrides = true;
+        empty_dos.override_uncomp_size = 0u;
+        empty_dos.override_crc = 0u;
+        auto z3 = build_zip({empty_dos});
+        EXPECT_EQ(tv_rec_stream_zip_bytes(z3.data(), z3.size(), noop_cb, nullptr),
+                  TV_REC_ERR_CORRUPT_DATA);
     }
 }
 

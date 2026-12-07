@@ -1,6 +1,7 @@
 #include "rec_internal.h"
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <limits>
 #include <new>
@@ -291,8 +292,17 @@ tv_rec_status_t inflate_raw_deflate(
 
     try {
         BitReader br(src, src_len);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
         uint32_t bfinal = 0u;
+        uint32_t block_count = 0u;
+        uint32_t empty_block_streak = 0u;
         do {
+            // INVARIANT (ADR-003 §2.4): enforce <= 5s parse timeout and block empty-block CPU DoS.
+            if ((++block_count & 1023u) == 0u && std::chrono::steady_clock::now() > deadline) {
+                out.clear();
+                return TV_REC_ERR_CORRUPT_DATA;
+            }
+            const size_t out_before_block = out.size();
             uint32_t btype = 0u;
             if (!br.read_bits(1, bfinal) || !br.read_bits(2, btype)) {
                 out.clear();
@@ -333,7 +343,13 @@ tv_rec_status_t inflate_raw_deflate(
                     return TV_REC_ERR_CORRUPT_DATA;
                 }
 
+                uint32_t sym_count = 0u;
                 for (;;) {
+                    if ((++sym_count & 65535u) == 0u &&
+                        std::chrono::steady_clock::now() > deadline) {
+                        out.clear();
+                        return TV_REC_ERR_CORRUPT_DATA;
+                    }
                     uint16_t sym = 0u;
                     if (!litlen.decode(br, sym)) {
                         out.clear();
@@ -391,6 +407,15 @@ tv_rec_status_t inflate_raw_deflate(
             } else {
                 out.clear();
                 return TV_REC_ERR_CORRUPT_DATA;
+            }
+
+            if (out.size() == out_before_block) {
+                if (++empty_block_streak > 1024u) {
+                    out.clear();
+                    return TV_REC_ERR_CORRUPT_DATA;
+                }
+            } else {
+                empty_block_streak = 0u;
             }
         } while (bfinal == 0u);
     } catch (const std::bad_alloc&) {
