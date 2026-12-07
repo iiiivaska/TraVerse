@@ -334,4 +334,92 @@ class AtlasMapViewModelTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun staleRefreshTerritoryDoesNotOverwriteNewerRefreshOrLoad() = runTest {
+        val hex1 = HexId(0x8a2830828007fffL)
+        val hex2 = HexId(0x8a283082800ffffL)
+        val pack = RegionPack(
+            packId = "eu-alps",
+            name = "Alps",
+            packVersion = "2026.12",
+            graphEpochId = "epoch-1",
+            hexDenominatorVersion = 1,
+            valhallaTileIds = listOf("0/000"),
+            totalRideableHexCount = 2L,
+            sizeBytes = 50_000_000L,
+            isDownloaded = true,
+            isHomePack = true,
+        )
+        val storage = FakeStoragePort()
+        storage.saveRegionPack(pack)
+        storage.saveRide(
+            Ride(
+                id = UuidV7.generate(1_700_000_010_000L),
+                riderId = riderId,
+                startedAtMs = 1_700_000_010_000L,
+                endedAtMs = 1_700_000_070_000L,
+                distanceMeters = 1_000.0,
+                startH3Res8 = HexId(0x8828308281fffffL),
+                unlockedHexIds = setOf(hex1),
+                provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
+            ),
+        )
+
+        val staleIndexGate = CompletableDeferred<Int?>()
+        var indexCalls = 0
+        val hexIndex = RegionPackHexIndexPort { _, unlocked ->
+            indexCalls++
+            if (indexCalls == 2) {
+                staleIndexGate.await()
+            } else {
+                unlocked.count { it == hex1 || it == hex2 }
+            }
+        }
+
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = AtlasMapViewModel(
+                riderId = riderId,
+                storagePort = storage,
+                routingEngine = FakeRoutingEnginePort(),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+                regionPackHexIndex = hexIndex,
+            )
+
+            vm.onIntent(AtlasMapIntent.Load)
+            advanceUntilIdle()
+            assertEquals(1, vm.uiState.value.territory.totalHexCount)
+            assertEquals(1, vm.uiState.value.activeRegionPackUnlockedHexCount)
+
+            vm.onIntent(AtlasMapIntent.RefreshTerritory)
+            testScheduler.runCurrent()
+
+            storage.saveRide(
+                Ride(
+                    id = UuidV7.generate(1_700_000_020_000L),
+                    riderId = riderId,
+                    startedAtMs = 1_700_000_020_000L,
+                    endedAtMs = 1_700_000_080_000L,
+                    distanceMeters = 1_500.0,
+                    startH3Res8 = HexId(0x8828308281fffffL),
+                    unlockedHexIds = setOf(hex2),
+                    provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
+                ),
+            )
+            vm.onIntent(AtlasMapIntent.RefreshTerritory)
+            advanceUntilIdle()
+            assertEquals(2, vm.uiState.value.territory.totalHexCount)
+            assertEquals(2, vm.uiState.value.activeRegionPackUnlockedHexCount)
+
+            staleIndexGate.complete(1)
+            advanceUntilIdle()
+            assertEquals(2, vm.uiState.value.territory.totalHexCount)
+            assertEquals(2, vm.uiState.value.activeRegionPackUnlockedHexCount)
+            assertEquals(1.0, vm.uiState.value.explorationProgressFraction, 1e-6)
+        } finally {
+            scope.cancel()
+        }
+    }
 }

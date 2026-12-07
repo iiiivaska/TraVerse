@@ -137,6 +137,7 @@ public class BikeGarageViewModel(
 ) {
     private val mutationGate = InFlightGate()
     private var loadJob: Job? = null
+    private var loadGeneration: Long = 0L
     private val baseOdometerByBikeId: MutableMap<UuidV7, Double> = linkedMapOf()
 
     public fun onIntent(intent: BikeGarageIntent) {
@@ -156,12 +157,14 @@ public class BikeGarageViewModel(
 
     private fun loadGarage() {
         loadJob?.cancel()
+        val generation = ++loadGeneration
         loadJob = viewModelScope.launch {
             updateState { it.copy(isLoading = true, errorMessage = null) }
             try {
                 val result = runCancellableCatching { buildSnapshot(persistRecomputedDistance = false) }
+                if (generation != loadGeneration) return@launch
                 result.fold(
-                    onSuccess = { snapshot -> applySnapshot(snapshot) },
+                    onSuccess = { snapshot -> applySnapshot(snapshot, invalidateLoads = false) },
                     onFailure = { error ->
                         updateState {
                             it.copy(errorMessage = scrubError(redactor, error, "Failed to load Bike garage"))
@@ -169,7 +172,9 @@ public class BikeGarageViewModel(
                     },
                 )
             } finally {
-                updateState { it.copy(isLoading = false) }
+                if (generation == loadGeneration) {
+                    updateState { it.copy(isLoading = false) }
+                }
             }
         }
     }
@@ -629,9 +634,15 @@ public class BikeGarageViewModel(
         )
     }
 
-    private fun applySnapshot(snapshot: GarageSnapshot) {
+    private fun applySnapshot(snapshot: GarageSnapshot, invalidateLoads: Boolean = true) {
+        if (invalidateLoads) {
+            loadGeneration++
+            loadJob?.cancel()
+            loadJob = null
+        }
         updateState {
             it.copy(
+                isLoading = if (invalidateLoads) false else it.isLoading,
                 bikes = snapshot.items,
                 activeBikeId = snapshot.activeBikeId,
                 accessState = snapshot.accessState,

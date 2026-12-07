@@ -22,6 +22,7 @@ import com.traverse.presentation.core.GeoMath
 import com.traverse.presentation.core.InFlightGate
 import com.traverse.presentation.core.StateViewModel
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -124,6 +125,8 @@ public class ActiveRideHudViewModel(
 ) {
     private val transitionGate = InFlightGate()
     private val fixMutex = Mutex()
+    private var entitlementJob: Job? = null
+    private var entitlementGeneration: Long = 0L
     private var baselineUnlockedHexIds: Set<HexId> = emptySet()
     private var firstConfirmedPoint: TrackPoint? = null
     private var lastConfirmedPoint: TrackPoint? = null
@@ -179,6 +182,7 @@ public class ActiveRideHudViewModel(
                     result.fold(
                         onSuccess = { (idAndStart, baseline, eval) ->
                             val (rideId, startedAtMs) = idAndStart
+                            invalidateInFlightEntitlement()
                             baselineUnlockedHexIds = baseline
                             firstConfirmedPoint = null
                             lastConfirmedPoint = null
@@ -361,6 +365,7 @@ public class ActiveRideHudViewModel(
                         }
                         // WHY: 0 confirmed fixes OR a non-null empty Track (all fixes filtered by anti-cheat) exits cleanly to IDLE without trapping the Rider in PAUSED.
                         if (snapshot.confirmedFixCount == 0 || rawTrack == null || rawTrack.allPoints.isEmpty()) {
+                            invalidateInFlightEntitlement()
                             val persistedEntitlement = storagePort.getEntitlementState()
                             val postRideEval = if (
                                 persistedEntitlement.deferredDowngradePending ||
@@ -419,6 +424,7 @@ public class ActiveRideHudViewModel(
                         // INVARIANT: ingestRideWithDeduplication atomically and idempotently updates Bike.cumulativeDistanceMeters alongside persisting the Ride.
                         storagePort.ingestRideWithDeduplication(ride)
 
+                        invalidateInFlightEntitlement()
                         val persistedEntitlement = storagePort.getEntitlementState()
                         val postRideEval = if (
                             persistedEntitlement.deferredDowngradePending ||
@@ -551,7 +557,9 @@ public class ActiveRideHudViewModel(
     }
 
     private fun evaluateEntitlement(remote: RemoteEntitlementSnapshot?) {
-        viewModelScope.launch {
+        entitlementJob?.cancel()
+        val generation = ++entitlementGeneration
+        entitlementJob = viewModelScope.launch {
             val result = runCancellableCatching {
                 val persisted = storagePort.getEntitlementState()
                 val eval = entitlementEngine.reconcile(
@@ -559,11 +567,14 @@ public class ActiveRideHudViewModel(
                     remote = remote,
                     isRideActive = currentState.isRideActive,
                 )
+                if (generation != entitlementGeneration) return@runCancellableCatching null
                 storagePort.saveEntitlementState(eval.updatedState)
                 eval
             }
+            if (generation != entitlementGeneration) return@launch
             result.fold(
                 onSuccess = { eval ->
+                    if (eval == null) return@fold
                     // INVARIANT: ADR-004 mid-ride protection never interrupts or stops an active Ride.
                     updateState { current ->
                         current.copy(
@@ -572,7 +583,7 @@ public class ActiveRideHudViewModel(
                         )
                     }
                     if (eval.activeRideDowngradeDeferred) {
-                        emitEffect(ActiveRideHudEffect.MidRideDowngradeDeferred)
+                        tryEmitEffect(ActiveRideHudEffect.MidRideDowngradeDeferred)
                     }
                 },
                 onFailure = { error ->
@@ -582,6 +593,12 @@ public class ActiveRideHudViewModel(
                 },
             )
         }
+    }
+
+    private fun invalidateInFlightEntitlement() {
+        entitlementGeneration++
+        entitlementJob?.cancel()
+        entitlementJob = null
     }
 
     private fun discardEmptyRide() {

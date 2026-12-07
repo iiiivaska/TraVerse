@@ -74,6 +74,7 @@ public class PrivacyZoneViewModel(
 ) {
     private val mutationGate = InFlightGate()
     private var loadJob: Job? = null
+    private var loadGeneration: Long = 0L
 
     public fun onIntent(intent: PrivacyZoneIntent) {
         when (intent) {
@@ -87,6 +88,7 @@ public class PrivacyZoneViewModel(
 
     private fun loadZones() {
         loadJob?.cancel()
+        val generation = ++loadGeneration
         loadJob = viewModelScope.launch {
             updateState { it.copy(isLoading = true, errorMessage = null) }
             try {
@@ -95,6 +97,7 @@ public class PrivacyZoneViewModel(
                     val access = resolveAccessState()
                     zones to access
                 }
+                if (generation != loadGeneration) return@launch
                 result.fold(
                     onSuccess = { (zones, access) ->
                         updateState {
@@ -111,9 +114,18 @@ public class PrivacyZoneViewModel(
                     },
                 )
             } finally {
-                updateState { it.copy(isLoading = false) }
+                if (generation == loadGeneration) {
+                    updateState { it.copy(isLoading = false) }
+                }
             }
         }
+    }
+
+    private fun invalidateInFlightLoad() {
+        loadGeneration++
+        loadJob?.cancel()
+        loadJob = null
+        updateState { it.copy(isLoading = false) }
     }
 
     private fun createZone(intent: PrivacyZoneIntent.CreateZone) {
@@ -150,6 +162,7 @@ public class PrivacyZoneViewModel(
                         random = random,
                     )
                     storagePort.savePrivacyZone(zone)
+                    invalidateInFlightLoad()
                     val refreshed = storagePort.getAllPrivacyZones()
                     CreateOutcome.Created(zone.id, refreshed, access)
                 }
@@ -233,6 +246,7 @@ public class PrivacyZoneViewModel(
                         active = intent.active,
                     )
                     storagePort.savePrivacyZone(updated)
+                    invalidateInFlightLoad()
                     val refreshed = storagePort.getAllPrivacyZones()
                     val access = resolveAccessState()
                     Triple(updated.id, refreshed, access)
@@ -268,6 +282,7 @@ public class PrivacyZoneViewModel(
             try {
                 val result = runCancellableCatching {
                     storagePort.deletePrivacyZone(zoneId)
+                    invalidateInFlightLoad()
                     val refreshed = storagePort.getAllPrivacyZones()
                     val access = resolveAccessState()
                     refreshed to access

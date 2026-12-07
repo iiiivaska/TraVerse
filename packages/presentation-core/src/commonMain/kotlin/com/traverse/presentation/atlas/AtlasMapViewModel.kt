@@ -105,6 +105,7 @@ public class AtlasMapViewModel(
     scope = scope,
 ) {
     private var loadJob: Job? = null
+    private var territoryGeneration: Long = 0L
     private var routeJob: Job? = null
     private var latestRouteRequestId: Long = 0L
 
@@ -125,6 +126,7 @@ public class AtlasMapViewModel(
 
     private fun loadAtlas() {
         loadJob?.cancel()
+        val generation = ++territoryGeneration
         loadJob = viewModelScope.launch {
             updateState { it.copy(isLoading = true, errorMessage = null) }
             try {
@@ -135,6 +137,7 @@ public class AtlasMapViewModel(
                     val countsByPack = computeUnlockedCountsByPack(packs, unlockedIds)
                     Triple(hexes, packs, countsByPack)
                 }
+                if (generation != territoryGeneration) return@launch
                 result.fold(
                     onSuccess = { (hexes, packs, countsByPack) ->
                         updateState { current ->
@@ -159,36 +162,55 @@ public class AtlasMapViewModel(
                     },
                 )
             } finally {
-                updateState { it.copy(isLoading = false) }
+                if (generation == territoryGeneration) {
+                    updateState { it.copy(isLoading = false) }
+                }
             }
         }
     }
 
     private fun refreshTerritory() {
-        viewModelScope.launch {
-            val result = runCancellableCatching {
-                val hexes = storagePort.getLiveUnlockedHexes()
-                val packs = currentState.regionPacks.ifEmpty { storagePort.getAllRegionPacks() }
-                val unlockedIds = hexes.mapTo(LinkedHashSet()) { it.id }
-                val countsByPack = computeUnlockedCountsByPack(packs, unlockedIds)
-                hexes to countsByPack
+        loadJob?.cancel()
+        val generation = ++territoryGeneration
+        loadJob = viewModelScope.launch {
+            try {
+                val result = runCancellableCatching {
+                    val hexes = storagePort.getLiveUnlockedHexes()
+                    val packs = currentState.regionPacks.ifEmpty { storagePort.getAllRegionPacks() }
+                    val unlockedIds = hexes.mapTo(LinkedHashSet()) { it.id }
+                    val countsByPack = computeUnlockedCountsByPack(packs, unlockedIds)
+                    Triple(hexes, packs, countsByPack)
+                }
+                if (generation != territoryGeneration) return@launch
+                result.fold(
+                    onSuccess = { (hexes, packs, countsByPack) ->
+                        updateState { current ->
+                            val resolvedPacks = current.regionPacks.ifEmpty { packs }
+                            val resolvedPackId = current.activeRegionPackId
+                                ?.takeIf { id -> resolvedPacks.any { it.packId == id } }
+                                ?: resolvedPacks.firstOrNull { it.isHomePack }?.packId
+                                ?: resolvedPacks.firstOrNull { it.isDownloaded }?.packId
+                                ?: resolvedPacks.firstOrNull()?.packId
+                            current.copy(
+                                territory = Territory(riderId = riderId, unlockedHexes = hexes),
+                                regionPacks = resolvedPacks,
+                                activeRegionPackId = resolvedPackId,
+                                unlockedHexCountByPackId = countsByPack,
+                                errorMessage = null,
+                            )
+                        }
+                    },
+                    onFailure = { error ->
+                        updateState {
+                            it.copy(errorMessage = scrubError(redactor, error, "Failed to refresh Territory"))
+                        }
+                    },
+                )
+            } finally {
+                if (generation == territoryGeneration) {
+                    updateState { it.copy(isLoading = false) }
+                }
             }
-            result.fold(
-                onSuccess = { (hexes, countsByPack) ->
-                    updateState { current ->
-                        current.copy(
-                            territory = Territory(riderId = riderId, unlockedHexes = hexes),
-                            unlockedHexCountByPackId = countsByPack,
-                            errorMessage = null,
-                        )
-                    }
-                },
-                onFailure = { error ->
-                    updateState {
-                        it.copy(errorMessage = scrubError(redactor, error, "Failed to refresh Territory"))
-                    }
-                },
-            )
         }
     }
 
