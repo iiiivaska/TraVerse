@@ -47,10 +47,12 @@ Evaluate every diff against these repository sources of truth (read the relevant
 
 ### `[P2]` — Improvement (Non-blocking — author discretion)
 - Minor readability improvements, small helper extractions, or clearer error messages without correctness/security impact.
+- Widespread noise comments (narration of "what the code does", decorative banners, redundant docblocks repeating signatures) or extra `.md` docs inside internal L1–L3 monorepo modules — briefly remind of the `WHY / INVARIANT` only policy without blocking merge (unless a comment actively misstates a critical invariant, which is `[P1]`).
 
 ### Explicitly NOT Bugs (DO NOT Flag — Zero Nitpicks)
 - Formatting, whitespace, trailing commas, or import order (handled by linters/formatters).
 - Subjective variable/function renaming that does not violate `CONTEXT.md` or cause genuine ambiguity.
+- Missing comments or docblocks on self-evident code — TraVerse follows a `WHY / INVARIANT` only policy (only rare 1-line comments for hidden external traps, platform constraints, or legal/ABI invariants).
 - Speculative over-engineering ("what if we need multi-region sharding in 5 years?").
 - Complimentary filler or nitpicking already-documented deliberate trade-offs in `docs/adr/`.
 
