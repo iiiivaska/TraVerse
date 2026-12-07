@@ -259,20 +259,44 @@ public struct TvMediaSummaryCard<MediaSlot: View>: View {
         self.mediaSlot = mediaSlot()
     }
 
+    // INVARIANT: Amber eyebrow on light surfaceCard fails WCAG AA (1.83:1); use accentAmberInk on accentAmberTint in light/sunlight.
+    public static func resolvedEyebrowColor(for status: TvMediaSummaryStatus, theme: TvTheme) -> TvColorRGBA {
+        switch status {
+        case .ready:
+            return theme.rawColors.accentCorridor
+        case .downloading:
+            return theme.mode == .atlasDark ? theme.rawColors.accentAmber : theme.rawColors.accentAmberInk
+        }
+    }
+
     public var body: some View {
         let sizing = TvComponentSizing(theme: theme)
         let isSunlight = theme.isOpaqueSurfaceRequired
         let shape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
         let mediaShape = RoundedRectangle(cornerRadius: sizing.cardMediumRadius, style: .continuous)
-        let eyebrowColor = status == .downloading ? theme.colors.accentAmber : theme.colors.accentCorridor
+        let eyebrowColor = Self.resolvedEyebrowColor(for: status, theme: theme).color
+        let usesAmberHighlight = status == .downloading && theme.mode != .atlasDark
 
         VStack(alignment: .leading, spacing: sizing.spacingCompact + theme.metrics.spacingXs) {
             HStack(alignment: .center, spacing: theme.metrics.spacingMd) {
                 VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
-                    Text(eyebrow)
-                        .tvTextStyle(theme.typography.monoCapsule)
-                        .foregroundStyle(eyebrowColor)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if usesAmberHighlight {
+                        Text(eyebrow)
+                            .tvTextStyle(theme.typography.monoCapsule)
+                            .foregroundStyle(eyebrowColor)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, sizing.spacingCompact)
+                            .padding(.vertical, sizing.spacingTight)
+                            .background(
+                                theme.colors.accentAmberTint,
+                                in: RoundedRectangle(cornerRadius: sizing.skeletonRadius, style: .continuous)
+                            )
+                    } else {
+                        Text(eyebrow)
+                            .tvTextStyle(theme.typography.monoCapsule)
+                            .foregroundStyle(eyebrowColor)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
 
                     Text(title)
                         .tvTextStyle(theme.typography.headingH2)

@@ -17,6 +17,7 @@ import com.traverse.designsystem.components.TvStatusChipState
 import com.traverse.designsystem.components.TvTierBadgeTone
 import com.traverse.designsystem.components.TvToastTone
 import com.traverse.designsystem.components.resolveLeaderRowValueColor
+import com.traverse.designsystem.components.resolveMediaSummaryEyebrowColor
 import com.traverse.designsystem.components.resolveProfileMetricTextColor
 import com.traverse.designsystem.generated.TvTheme
 import com.traverse.designsystem.generated.TvThemeMode
@@ -93,9 +94,12 @@ class DesignSystemComponentsUnitTest {
             val theme = TvTheme.resolve(mode)
             val metricText = resolveProfileMetricTextColor(TvProfileMetricTone.Amber, theme)
             val leaderText = resolveLeaderRowValueColor(TvLeaderRowAccent.Amber, theme)
+            val mediaEyebrow = resolveMediaSummaryEyebrowColor(TvMediaSummaryStatus.Downloading, theme)
             val backing = if (mode == TvThemeMode.AtlasDark) theme.colors.surfaceDock else theme.colors.accentAmberTint
+            val mediaBacking = if (mode == TvThemeMode.AtlasDark) theme.colors.surfaceCard else theme.colors.accentAmberTint
             assertTrue("Amber profile metric text contrast < 7:1 in $mode", contrast(metricText, backing) >= 7.0)
             assertTrue("Amber leader row value contrast < 7:1 in $mode", contrast(leaderText, backing) >= 7.0)
+            assertTrue("Amber downloading eyebrow contrast < 7:1 in $mode", contrast(mediaEyebrow, mediaBacking) >= 7.0)
         }
     }
 

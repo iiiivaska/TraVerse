@@ -202,6 +202,12 @@ enum class TvMediaSummaryStatus {
     Downloading,
 }
 
+// INVARIANT: Amber eyebrow on light surfaceCard fails WCAG AA (1.83:1); use accentAmberInk on accentAmberTint in light/sunlight.
+internal fun resolveMediaSummaryEyebrowColor(status: TvMediaSummaryStatus, theme: TvTheme): Color = when (status) {
+    TvMediaSummaryStatus.Ready -> theme.colors.accentCorridor
+    TvMediaSummaryStatus.Downloading -> if (theme.mode == TvThemeMode.AtlasDark) theme.colors.accentAmber else theme.colors.accentAmberInk
+}
+
 @Composable
 fun TvMediaSummaryCard(
     eyebrow: String,
@@ -228,11 +234,8 @@ fun TvMediaSummaryCard(
     val theme = LocalTvTheme.current
     val sizing = TvComponentSizing(theme)
     val isSunlight = theme.isOpaqueSurfaceRequired
-    val eyebrowColor = if (status == TvMediaSummaryStatus.Downloading) {
-        theme.colors.accentAmber
-    } else {
-        theme.colors.accentCorridor
-    }
+    val eyebrowColor = resolveMediaSummaryEyebrowColor(status, theme)
+    val usesAmberHighlight = status == TvMediaSummaryStatus.Downloading && theme.mode != TvThemeMode.AtlasDark
     val mediaShape = RoundedCornerShape(sizing.cardMediumRadius)
 
     Surface(
@@ -259,11 +262,26 @@ fun TvMediaSummaryCard(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
                 ) {
-                    Text(
-                        text = eyebrow,
-                        style = theme.typography.monoCapsule.textStyle,
-                        color = eyebrowColor,
-                    )
+                    if (usesAmberHighlight) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(sizing.skeletonRadius))
+                                .background(theme.colors.accentAmberTint)
+                                .padding(horizontal = sizing.spacingCompact, vertical = sizing.spacingTight),
+                        ) {
+                            Text(
+                                text = eyebrow,
+                                style = theme.typography.monoCapsule.textStyle,
+                                color = eyebrowColor,
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = eyebrow,
+                            style = theme.typography.monoCapsule.textStyle,
+                            color = eyebrowColor,
+                        )
+                    }
                     Text(
                         text = title,
                         style = theme.typography.headingH2.textStyle.copy(fontWeight = FontWeight.Bold),

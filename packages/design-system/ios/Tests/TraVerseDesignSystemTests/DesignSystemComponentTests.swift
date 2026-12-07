@@ -205,7 +205,9 @@ final class DesignSystemComponentTests: XCTestCase {
             let theme = TvTheme.resolve(mode)
             let metricText = TvProfileSummaryCard.resolvedMetricTextColor(for: .amber, theme: theme)
             let leaderText = TvLeaderRow.resolvedValueColor(for: .amber, theme: theme)
+            let mediaEyebrow = TvMediaSummaryCard<TvDefaultMediaPlaceholder>.resolvedEyebrowColor(for: .downloading, theme: theme)
             let backing = mode == .atlasDark ? theme.rawColors.surfaceDock : theme.rawColors.accentAmberTint
+            let mediaBacking = mode == .atlasDark ? theme.rawColors.surfaceCard : theme.rawColors.accentAmberTint
 
             XCTAssertGreaterThanOrEqual(
                 contrast(metricText, backing),
@@ -216,6 +218,11 @@ final class DesignSystemComponentTests: XCTestCase {
                 contrast(leaderText, backing),
                 7.0,
                 "Amber leader row value contrast failed in \(mode.rawValue)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                contrast(mediaEyebrow, mediaBacking),
+                7.0,
+                "Amber downloading eyebrow contrast failed in \(mode.rawValue)"
             )
         }
     }
