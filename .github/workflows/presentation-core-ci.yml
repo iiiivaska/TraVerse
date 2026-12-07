@@ -1,0 +1,72 @@
+name: Presentation Core CI (L3 + SKIE)
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: presentation-core-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  presentation-core-jvm:
+    name: L3 — DAG Gate & KMP JVM Tests (without --configure-on-demand)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Gate 1 — Static DAG & L3 -> L1 boundary check
+        run: python3 scripts/check-dag-and-boundaries.py
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle 8.13
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+
+      - name: Run L3 presentation-core + L1 domain-core + L2 storage JVM tests
+        run: |
+          gradle \
+            :packages:presentation-core:jvmTest \
+            :packages:domain-core:jvmTest \
+            :packages:storage:jvmTest \
+            --no-daemon \
+            --no-configuration-cache \
+            --stacktrace
+
+  presentation-core-ios-skie:
+    name: L3 — macOS iOS Simulator Arm64 & SKIE Compile Check
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle 8.13
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+
+      - name: Compile presentation-core for iosSimulatorArm64 with SKIE
+        run: |
+          gradle \
+            :packages:presentation-core:compileKotlinIosSimulatorArm64 \
+            --no-daemon \
+            --no-configuration-cache \
+            --stacktrace
