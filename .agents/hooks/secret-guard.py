@@ -485,6 +485,51 @@ def _split_shell_segments(cmd: str) -> list[list[str]]:
     return segments
 
 
+def _configured_push_targets_main(repo_dir: Path, remote: str, cur_branch: str | None) -> bool:
+    """Check git config (`remote.<remote>.push`, `push.default`, `branch.<cur>.merge`) for implicit pushes to `main`."""
+    try:
+        # 1. Explicit `remote.<remote>.push` refspecs override default branch push
+        res = subprocess.run(
+            ["git", "-C", str(repo_dir), "config", "--get-all", f"remote.{remote}.push"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            for line in res.stdout.splitlines():
+                spec = line.strip()
+                if spec and _refspec_targets_main(spec, cur_branch):
+                    return True
+            return False
+
+        # 2. Check `push.default` (e.g. `matching` pushes all matching branches including main;
+        #    `upstream`/`tracking` pushes to `branch.<cur>.merge`)
+        pd = subprocess.run(
+            ["git", "-C", str(repo_dir), "config", "--get", "push.default"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+        push_default = pd.stdout.strip().lower() if pd.returncode == 0 else "simple"
+        if push_default == "matching":
+            return True
+        if cur_branch and push_default in ("upstream", "tracking", "simple"):
+            merge_ref = subprocess.run(
+                ["git", "-C", str(repo_dir), "config", "--get", f"branch.{cur_branch}.merge"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+                check=False,
+            )
+            if merge_ref.returncode == 0 and merge_ref.stdout.strip() in ("main", "refs/heads/main"):
+                return True
+    except Exception:
+        pass
+    return False
+
+
 def is_direct_push_to_main(cmd: str, base_cwd: Path, *, branch_override: str | None = None) -> bool:
     """Return True if any shell command segment attempts to push directly to remote `main`."""
     segments = _split_shell_segments(cmd)
@@ -571,8 +616,25 @@ def is_direct_push_to_main(cmd: str, base_cwd: Path, *, branch_override: str | N
         else:
             if len(positionals) == 1 and _refspec_targets_main(positionals[0], cur_branch):
                 return True
-            if not has_tags_only and cur_branch == "main":
-                return True
+            if not has_tags_only:
+                if cur_branch == "main":
+                    return True
+                if len(positionals) == 1:
+                    remote_name = positionals[0]
+                else:
+                    remote_name = "origin"
+                    if cur_branch:
+                        r_proc = subprocess.run(
+                            ["git", "-C", str(repo_dir), "config", "--get", f"branch.{cur_branch}.remote"],
+                            capture_output=True,
+                            text=True,
+                            timeout=3,
+                            check=False,
+                        )
+                        if r_proc.returncode == 0 and r_proc.stdout.strip():
+                            remote_name = r_proc.stdout.strip()
+                if branch_override is None and _configured_push_targets_main(repo_dir, remote_name, cur_branch):
+                    return True
 
     return False
 
@@ -838,9 +900,22 @@ def run_self_test() -> int:
     dec_nv, _ = inspect_shell_command(scanner, "git commit --no-verify -m 'x' && gh pr create --draft", REPO_ROOT)
     assert dec_nv == "ask", f"Expected ask on compound --no-verify + draft PR, got {dec_nv!r}"
 
+    # Verify configured `remote.<name>.push` targeting `main` is caught even from a feature branch
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix="secret-guard-push-cfg-") as tmp:
+        tmp_repo = Path(tmp)
+        subprocess.run(["git", "-C", str(tmp_repo), "init", "-b", "feat/demo"], check=True, capture_output=True)
+        subprocess.run(
+            ["git", "-C", str(tmp_repo), "config", "remote.origin.push", "HEAD:refs/heads/main"],
+            check=True,
+            capture_output=True,
+        )
+        assert is_direct_push_to_main("git push origin", tmp_repo) is True
+        assert is_direct_push_to_main("git push", tmp_repo) is True
+
     print(
         f"secret-guard self-test: PASS ({len(cases)} cross-agent cases + 4 merge-gate + "
-        f"7 readme-sync + 24 pr-only-main/compound cases)"
+        f"7 readme-sync + 26 pr-only-main/compound/git-config cases)"
     )
     return 0
 
