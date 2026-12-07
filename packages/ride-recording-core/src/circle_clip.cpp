@@ -34,30 +34,65 @@ double deterministic_trim_distance_m(uint64_t seed, double min_trim_m, double ma
     return min_trim_m + u * (max_trim_m - min_trim_m);
 }
 
-double wrap_delta_lon_deg(double dlon) noexcept {
-    while (dlon > 180.0) {
-        dlon -= 360.0;
-    }
-    while (dlon < -180.0) {
-        dlon += 360.0;
-    }
-    return dlon;
+struct Vec3 {
+    double x;
+    double y;
+    double z;
+};
+
+Vec3 latlon_to_unit_vec(double lat_deg, double lon_deg) noexcept {
+    const double rlat = lat_deg * kDegToRad;
+    const double rlon = lon_deg * kDegToRad;
+    const double clat = std::cos(rlat);
+    return Vec3{clat * std::cos(rlon), clat * std::sin(rlon), std::sin(rlat)};
 }
 
-double normalize_lon_deg(double lon) noexcept {
-    while (lon > 180.0) {
-        lon -= 360.0;
+double dot3(const Vec3& a, const Vec3& b) noexcept {
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+Vec3 sub3(const Vec3& a, const Vec3& b) noexcept {
+    return Vec3{a.x - b.x, a.y - b.y, a.z - b.z};
+}
+
+Vec3 add3(const Vec3& a, const Vec3& b) noexcept {
+    return Vec3{a.x + b.x, a.y + b.y, a.z + b.z};
+}
+
+Vec3 scale3(const Vec3& a, double s) noexcept {
+    return Vec3{a.x * s, a.y * s, a.z * s};
+}
+
+void unit_vec_to_latlon(const Vec3& v, double& out_lat_deg, double& out_lon_deg) noexcept {
+    const double norm = std::sqrt(dot3(v, v));
+    if (norm <= 1e-15) {
+        out_lat_deg = 0.0;
+        out_lon_deg = 0.0;
+        return;
     }
-    while (lon < -180.0) {
-        lon += 360.0;
-    }
-    return lon;
+    const double z = std::clamp(v.z / norm, -1.0, 1.0);
+    out_lat_deg = std::asin(z) * kRadToDeg;
+    out_lon_deg = std::atan2(v.y, v.x) * kRadToDeg;
 }
 
 tv_rec_gps_fix_t lerp_fix(const tv_rec_gps_fix_t& a, const tv_rec_gps_fix_t& b, double t) noexcept {
     tv_rec_gps_fix_t out = a;
-    out.lat_deg = a.lat_deg + (b.lat_deg - a.lat_deg) * t;
-    out.lon_deg = normalize_lon_deg(a.lon_deg + wrap_delta_lon_deg(b.lon_deg - a.lon_deg) * t);
+    if (t <= 0.0) {
+        return a;
+    }
+    if (t >= 1.0) {
+        return b;
+    }
+    // Great-circle chord projection on unit sphere: exact across ±180° antimeridian and high latitudes.
+    const Vec3 va = latlon_to_unit_vec(a.lat_deg, a.lon_deg);
+    const Vec3 vb = latlon_to_unit_vec(b.lat_deg, b.lon_deg);
+    const Vec3 q = add3(va, scale3(sub3(vb, va), t));
+    if (dot3(q, q) > 1e-12) {
+        unit_vec_to_latlon(q, out.lat_deg, out.lon_deg);
+    } else {
+        out.lat_deg = a.lat_deg + (b.lat_deg - a.lat_deg) * t;
+        out.lon_deg = a.lon_deg + (b.lon_deg - a.lon_deg) * t;
+    }
     out.timestamp_ms = a.timestamp_ms +
                        static_cast<int64_t>(std::llround(
                            (static_cast<double>(b.timestamp_ms) -
@@ -91,7 +126,9 @@ bool point_inside_any_circle(
     return false;
 }
 
-// Compute forbidden parameter interval [t_lo, t_hi] subset of [0, 1] where segment A->B lies inside circle C
+// Compute exact spherical forbidden parameter interval [t_lo, t_hi] subset of [0, 1] where
+// great-circle segment Q(t)/|Q(t)| (Q(t) = A + t*(B - A) on unit sphere) lies inside spherical cap C.
+// Exact across all latitudes (including poles) and across the ±180° antimeridian.
 bool segment_circle_forbidden_interval(
     const tv_rec_gps_fix_t& a,
     const tv_rec_gps_fix_t& b,
@@ -99,28 +136,36 @@ bool segment_circle_forbidden_interval(
     double& out_lo,
     double& out_hi
 ) noexcept {
-    const double cos_lat = std::cos(c.center_lat_deg * kDegToRad);
-    const double scale_x = kDegToRad * kEarthRadiusMeters * cos_lat;
-    const double scale_y = kDegToRad * kEarthRadiusMeters;
+    const double theta = c.radius_m / kEarthRadiusMeters;
+    if (theta >= kPi) {
+        out_lo = 0.0;
+        out_hi = 1.0;
+        return true;
+    }
 
-    // Normalize longitudes across the antimeridian (±180°) relative to circle center and segment arc.
-    const double dlon_a = wrap_delta_lon_deg(a.lon_deg - c.center_lon_deg);
-    const double dlon_ab = wrap_delta_lon_deg(b.lon_deg - a.lon_deg);
+    const Vec3 va = latlon_to_unit_vec(a.lat_deg, a.lon_deg);
+    const Vec3 vb = latlon_to_unit_vec(b.lat_deg, b.lon_deg);
+    const Vec3 vc = latlon_to_unit_vec(c.center_lat_deg, c.center_lon_deg);
+    const Vec3 d = sub3(vb, va);
 
-    const double ax = dlon_a * scale_x;
-    const double ay = (a.lat_deg - c.center_lat_deg) * scale_y;
-    const double bx = (dlon_a + dlon_ab) * scale_x;
-    const double by = (b.lat_deg - c.center_lat_deg) * scale_y;
+    const double cos_r = std::cos(theta);
+    const double p0 = dot3(va, vc);
+    const double dp = dot3(d, vc);
+    const double dd = dot3(d, d);
+    const double ad = dot3(va, d);
 
-    const double dx = bx - ax;
-    const double dy = by - ay;
-    const double r2 = c.radius_m * c.radius_m;
+    auto inside_at = [&](double t) noexcept -> bool {
+        const Vec3 q = add3(va, scale3(d, t));
+        const double q2 = dot3(q, q);
+        if (q2 <= 1e-18) {
+            return false;
+        }
+        const double dot_qc = dot3(q, vc);
+        return (dot_qc / std::sqrt(q2)) > cos_r;
+    };
 
-    const double qa = dx * dx + dy * dy;
-    const double qc = ax * ax + ay * ay - r2;
-
-    if (qa <= 1e-12) {
-        if (qc < 0.0) {
+    if (dd <= 1e-18) {
+        if (p0 > cos_r) {
             out_lo = 0.0;
             out_hi = 1.0;
             return true;
@@ -128,19 +173,62 @@ bool segment_circle_forbidden_interval(
         return false;
     }
 
-    const double qb = 2.0 * (ax * dx + ay * dy);
-    const double disc = qb * qb - 4.0 * qa * qc;
-    if (disc <= 0.0) {
-        return false; // Completely outside or single-point tangent touch
+    // Solve (p0 + t*dp)^2 = cos^2(theta) * (1 + 2*t*ad + t^2*dd)
+    const double k2 = cos_r * cos_r;
+    const double qa = dp * dp - k2 * dd;
+    const double qb = 2.0 * (p0 * dp - k2 * ad);
+    const double qc = p0 * p0 - k2;
+
+    double splits[6];
+    int nsplits = 0;
+    splits[nsplits++] = 0.0;
+    splits[nsplits++] = 1.0;
+
+    auto add_split = [&](double t) noexcept {
+        if (std::isfinite(t) && t > kParamEps && t < 1.0 - kParamEps) {
+            splits[nsplits++] = t;
+        }
+    };
+
+    // Half-space sign flip boundary dot(Q(t), C) = 0 (guards antipodal branch of squared equation)
+    if (std::fabs(dp) > 1e-15) {
+        add_split(-p0 / dp);
     }
 
-    const double sqrt_d = std::sqrt(disc);
-    const double t1 = (-qb - sqrt_d) / (2.0 * qa);
-    const double t2 = (-qb + sqrt_d) / (2.0 * qa);
+    if (std::fabs(qa) <= 1e-15) {
+        if (std::fabs(qb) > 1e-15) {
+            add_split(-qc / qb);
+        }
+    } else {
+        const double disc = qb * qb - 4.0 * qa * qc;
+        if (disc >= 0.0) {
+            const double sd = std::sqrt(disc);
+            add_split((-qb - sd) / (2.0 * qa));
+            add_split((-qb + sd) / (2.0 * qa));
+        }
+    }
 
-    const double lo = std::max(0.0, t1);
-    const double hi = std::min(1.0, t2);
-    if (hi <= lo + kParamEps) {
+    std::sort(splits, splits + nsplits);
+
+    bool found = false;
+    double lo = 1.0;
+    double hi = 0.0;
+    for (int i = 0; i + 1 < nsplits; ++i) {
+        const double s0 = splits[i];
+        const double s1 = splits[i + 1];
+        if (s1 - s0 <= kParamEps) {
+            continue;
+        }
+        if (inside_at(0.5 * (s0 + s1))) {
+            if (!found) {
+                lo = s0;
+                found = true;
+            }
+            hi = s1;
+        }
+    }
+
+    if (!found || hi <= lo + kParamEps) {
         return false;
     }
     out_lo = lo;

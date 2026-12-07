@@ -306,6 +306,44 @@ void test_circle_clip_antimeridian_wrap() {
         }
     }
     tv_rec_clipped_track_free(&cross_out);
+
+    // Codex P0 regression: high-latitude spherical geometry (circle at (89.99, 0), R = 1500 m;
+    // segment (89.99, 80) -> (89.99, 81) lies completely inside at ~1429 m / ~1444 m).
+    tv_rec_gps_fix_t polar[2]{};
+    polar[0].timestamp_ms = 1767254400000LL;
+    polar[0].lat_deg = 89.99;
+    polar[0].lon_deg = 80.0;
+    polar[1].timestamp_ms = 1767254410000LL;
+    polar[1].lat_deg = 89.99;
+    polar[1].lon_deg = 81.0;
+
+    tv_rec_circle_t polar_circle{89.99, 0.0, 1500.0};
+    tv_rec_clipped_track_t polar_out{};
+    EXPECT_EQ(tv_rec_clip_circles(polar, 2u, &polar_circle, 1u, &cfg, &polar_out), TV_REC_OK);
+    EXPECT_EQ(polar_out.point_count, 0u);
+    EXPECT_EQ(polar_out.segment_count, 0u);
+    tv_rec_clipped_track_free(&polar_out);
+
+    // High-latitude 70°N pass-through verifying every surviving point satisfies exact haversine clearance
+    tv_rec_gps_fix_t arctic[2]{};
+    arctic[0].timestamp_ms = 1767254400000LL;
+    arctic[0].lat_deg = 70.0;
+    arctic[0].lon_deg = 20.0 - 0.05;
+    arctic[1].timestamp_ms = 1767254500000LL;
+    arctic[1].lat_deg = 70.0;
+    arctic[1].lon_deg = 20.0 + 0.05;
+
+    tv_rec_circle_t arctic_circle{70.0, 20.0, 500.0};
+    tv_rec_clipped_track_t arctic_out{};
+    EXPECT_EQ(tv_rec_clip_circles(arctic, 2u, &arctic_circle, 1u, &cfg, &arctic_out), TV_REC_OK);
+    EXPECT_EQ(arctic_out.segment_count, 2u);
+    EXPECT_EQ(arctic_out.point_count, 4u);
+    for (size_t i = 0; i < arctic_out.point_count; ++i) {
+        const double d = haversine_m(arctic_out.points[i].lat_deg, arctic_out.points[i].lon_deg,
+                                     arctic_circle.center_lat_deg, arctic_circle.center_lon_deg);
+        EXPECT_TRUE(d >= 500.0 + arctic_out.applied_trim_m - 2.0);
+    }
+    tv_rec_clipped_track_free(&arctic_out);
 }
 
 } // namespace

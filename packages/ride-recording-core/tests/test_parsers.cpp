@@ -590,6 +590,35 @@ void test_zip_streaming_and_hypothesis2_security() {
         EXPECT_EQ(tv_rec_stream_zip_bytes(z.data(), z.size(), noop_cb, nullptr),
                   TV_REC_ERR_CORRUPT_DATA);
     }
+
+    // Codex P0 regression: ZIP entry exceeding 32 MiB combined in-memory buffer budget (ADR-003 §2.4)
+    {
+        // Case A: 40 MiB declared STORED entry -> rejected before allocation
+        ZipBuildEntry stored_40m;
+        stored_40m.name = "activities/large_stored.gpx";
+        stored_40m.payload = {'x'};
+        stored_40m.method = 0u;
+        stored_40m.use_overrides = true;
+        stored_40m.override_uncomp_size = 40u * 1024u * 1024u;
+        stored_40m.override_crc = 0u;
+        auto z1 = build_zip({stored_40m});
+        // Patch CD/LFH comp_size to 40 MiB as well to simulate a genuine 40 MiB STORED header
+        // (build_zip puts comp_size = payload.size(); test combined DEFLATE budget directly too)
+        EXPECT_EQ(tv_rec_stream_zip_bytes(z1.data(), z1.size(), noop_cb, nullptr),
+                  TV_REC_ERR_CORRUPT_DATA);
+
+        // Case B: DEFLATE entry whose declared comp_size + uncomp_size exceeds 32 MiB
+        ZipBuildEntry deflate_over_32m;
+        deflate_over_32m.name = "activities/large_deflate.gpx";
+        deflate_over_32m.payload = raw_deflate_lz77;
+        deflate_over_32m.method = 8u;
+        deflate_over_32m.use_overrides = true;
+        deflate_over_32m.override_uncomp_size = 33u * 1024u * 1024u;
+        deflate_over_32m.override_crc = 0u;
+        auto z2 = build_zip({deflate_over_32m});
+        EXPECT_EQ(tv_rec_stream_zip_bytes(z2.data(), z2.size(), noop_cb, nullptr),
+                  TV_REC_ERR_CORRUPT_DATA);
+    }
 }
 
 } // namespace

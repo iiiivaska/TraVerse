@@ -1170,28 +1170,24 @@ tv_rec_status_t stream_zip_impl(
             static_cast<uint64_t>(cd_size) > eocd_abs_offset - static_cast<uint64_t>(cd_offset)) {
             return TV_REC_ERR_CORRUPT_DATA;
         }
-        // Bound Central Directory memory to 32 MiB
-        if (cd_size > TV_REC_PARSER_MAX_FILE_BYTES) {
-            return TV_REC_ERR_CORRUPT_DATA;
-        }
-
-        std::vector<uint8_t> cd(cd_size);
-        if (!src.read_exact(cd_offset, cd.data(), cd_size)) {
-            return TV_REC_ERR_IO;
-        }
-
+        // Stream Central Directory headers one entry at a time via src.read_exact (O(1) CD RAM)
+        // and enforce ADR-003 §2.4 <= 32 MiB combined per-entry in-memory buffer budget.
         uint64_t running_total_uncompressed = 0ull;
-        size_t cd_pos = 0u;
+        uint64_t cd_pos = 0ull;
         uint32_t seen_entries = 0u;
+        const uint64_t cd_end = static_cast<uint64_t>(cd_size);
 
-        while (cd_pos < cd.size()) {
+        while (cd_pos < cd_end) {
             if (seen_entries >= TV_REC_ZIP_MAX_ENTRIES) {
                 return TV_REC_ERR_CORRUPT_DATA;
             }
-            if (cd.size() - cd_pos < 46u) {
+            if (cd_end - cd_pos < 46ull) {
                 return TV_REC_ERR_CORRUPT_DATA;
             }
-            const uint8_t* h = cd.data() + cd_pos;
+            uint8_t h[46];
+            if (!src.read_exact(static_cast<uint64_t>(cd_offset) + cd_pos, h, sizeof(h))) {
+                return TV_REC_ERR_IO;
+            }
             if (read_u32_le(h) != 0x02014B50u) {
                 return TV_REC_ERR_CORRUPT_DATA;
             }
@@ -1207,14 +1203,18 @@ tv_rec_status_t stream_zip_impl(
             const uint32_t ext_attr = read_u32_le(h + 38u);
             const uint32_t lfh_offset = read_u32_le(h + 42u);
 
-            const size_t entry_hdr_total =
-                46u + static_cast<size_t>(name_len) + static_cast<size_t>(extra_len) +
-                static_cast<size_t>(comment_len);
-            if (entry_hdr_total > cd.size() - cd_pos) {
+            const uint64_t entry_hdr_total =
+                46ull + static_cast<uint64_t>(name_len) + static_cast<uint64_t>(extra_len) +
+                static_cast<uint64_t>(comment_len);
+            if (entry_hdr_total > cd_end - cd_pos || name_len == 0u || name_len > 4096u) {
                 return TV_REC_ERR_CORRUPT_DATA;
             }
 
-            const std::string entry_path(reinterpret_cast<const char*>(h + 46u), name_len);
+            std::string entry_path(name_len, '\0');
+            if (!src.read_exact(static_cast<uint64_t>(cd_offset) + cd_pos + 46ull,
+                                reinterpret_cast<uint8_t*>(entry_path.data()), name_len)) {
+                return TV_REC_ERR_IO;
+            }
             cd_pos += entry_hdr_total;
             ++seen_entries;
 
@@ -1237,9 +1237,16 @@ tv_rec_status_t stream_zip_impl(
                 return TV_REC_ERR_CORRUPT_DATA;
             }
 
-            // 3. Zip bomb guards (declared size, ratio, and archive total)
+            // 3. Zip bomb & ADR-003 §2.4 <= 32 MiB combined per-entry in-memory buffer budget
             if (uncomp_size > TV_REC_ZIP_MAX_ENTRY_BYTES ||
                 comp_size > TV_REC_ZIP_MAX_ENTRY_BYTES) {
+                return TV_REC_ERR_CORRUPT_DATA;
+            }
+            const uint64_t combined_entry_mem =
+                (method == 0u)
+                    ? static_cast<uint64_t>(comp_size)
+                    : (static_cast<uint64_t>(comp_size) + static_cast<uint64_t>(uncomp_size));
+            if (combined_entry_mem > static_cast<uint64_t>(TV_REC_PARSER_MAX_FILE_BYTES)) {
                 return TV_REC_ERR_CORRUPT_DATA;
             }
             if (uncomp_size > 0u) {
@@ -1283,8 +1290,13 @@ tv_rec_status_t stream_zip_impl(
             }
 
             std::vector<uint8_t> entry_bytes;
+            const uint64_t per_entry_mem_cap =
+                (method == 0u)
+                    ? static_cast<uint64_t>(TV_REC_PARSER_MAX_FILE_BYTES)
+                    : (static_cast<uint64_t>(TV_REC_PARSER_MAX_FILE_BYTES) -
+                       static_cast<uint64_t>(comp_size));
             const size_t remaining_budget = static_cast<size_t>(std::min<uint64_t>(
-                TV_REC_ZIP_MAX_ENTRY_BYTES,
+                std::min<uint64_t>(TV_REC_ZIP_MAX_ENTRY_BYTES, per_entry_mem_cap),
                 TV_REC_ZIP_MAX_TOTAL_BYTES - running_total_uncompressed));
 
             if (method == 0u) {
