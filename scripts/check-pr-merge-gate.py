@@ -24,9 +24,11 @@ import re
 import subprocess
 import sys
 import time
+from datetime import datetime, timezone
 from typing import Any
 
 GATE_STATUS_CONTEXT = "Codex Code Review Gate"
+GATE_WORKFLOW_JOB_NAME = "Update Codex Code Review Gate Status"
 CODEX_BOT_LOGINS = {"chatgpt-codex-connector", "chatgpt-codex-connector[bot]"}
 CODEX_STATE_RE = re.compile(r"<!--\s*codex-review-state:v1\s+(\{.*?\})\s*-->", re.DOTALL)
 LOCAL_CODEX_RE = re.compile(r"<!--\s*ai-review:codex-local\s+head=([0-9a-fA-F]+)\s*-->")
@@ -41,6 +43,79 @@ def parse_codex_state(comment_body: str) -> dict[str, Any] | None:
         return data if isinstance(data, dict) else None
     except json.JSONDecodeError:
         return None
+
+
+def _parse_iso_ts(raw: Any) -> float | None:
+    if not raw or not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    try:
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        dt = datetime.fromisoformat(text)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp()
+    except ValueError:
+        return None
+
+
+def _extract_workflow_name(chk: dict[str, Any]) -> str:
+    direct = chk.get("workflowName") or chk.get("workflow")
+    if isinstance(direct, str) and direct.strip():
+        return direct.strip()
+    suite = chk.get("checkSuite")
+    if isinstance(suite, dict):
+        wf_run = suite.get("workflowRun")
+        if isinstance(wf_run, dict):
+            wf = wf_run.get("workflow")
+            if isinstance(wf, dict):
+                name = wf.get("name")
+                if isinstance(name, str) and name.strip():
+                    return name.strip()
+    return ""
+
+
+def _is_ignored_self_check(name: str, workflow: str, is_status_context: bool) -> bool:
+    if name == GATE_STATUS_CONTEXT:
+        return True
+    if not is_status_context and name == GATE_WORKFLOW_JOB_NAME:
+        return workflow in ("", GATE_STATUS_CONTEXT)
+    return False
+
+
+def _deduplicate_checks(checks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    freshest: dict[tuple[str, str, str], tuple[tuple[Any, ...], dict[str, Any]]] = {}
+    for idx, chk in enumerate(checks):
+        name = str(chk.get("name") or chk.get("context") or "unknown-check")
+        commit_state = str(chk.get("state") or "").upper()
+        is_status_context = bool(commit_state)
+        workflow = "" if is_status_context else _extract_workflow_name(chk)
+        if _is_ignored_self_check(name, workflow, is_status_context):
+            continue
+        if is_status_context:
+            key = ("StatusContext", "", name)
+            created_ts = _parse_iso_ts(chk.get("createdAt"))
+            rank: tuple[Any, ...] = (created_ts if created_ts is not None else -1.0, idx)
+        else:
+            key = ("CheckRun", workflow, name)
+            status = str(chk.get("status") or "").upper()
+            started_ts = _parse_iso_ts(chk.get("startedAt"))
+            completed_ts = _parse_iso_ts(chk.get("completedAt"))
+            is_incomplete = bool(status) and status != "COMPLETED"
+            # INVARIANT: An unstarted active CheckRun (e.g. QUEUED with null startedAt) must not be shadowed by an older COMPLETED run.
+            unstarted_active = 1 if (is_incomplete and started_ts is None) else 0
+            primary_ts = started_ts if started_ts is not None else (completed_ts if completed_ts is not None else -1.0)
+            secondary_ts = float("inf") if is_incomplete else (completed_ts if completed_ts is not None else -1.0)
+            rank = (unstarted_active, primary_ts, secondary_ts, idx)
+
+        prev = freshest.get(key)
+        if prev is None or rank >= prev[0]:
+            freshest[key] = (rank, chk)
+
+    return [entry[1] for entry in freshest.values()]
 
 
 def evaluate_pr_snapshot(snapshot: dict[str, Any], *, review_only: bool = False) -> dict[str, Any]:
@@ -64,12 +139,10 @@ def evaluate_pr_snapshot(snapshot: dict[str, Any], *, review_only: bool = False)
     if not review_only and mergeable == "CONFLICTING":
         failures.append("PR has merge conflicts with base branch.")
 
-    # 1. Evaluate CI checks & commit statuses (excluding our own Codex Review Gate status)
+    # 1. Evaluate CI checks & commit statuses (excluding our own Codex Review Gate status & job)
     if not review_only:
-        for chk in checks:
+        for chk in _deduplicate_checks(checks):
             name = str(chk.get("name") or chk.get("context") or "unknown-check")
-            if name == GATE_STATUS_CONTEXT:
-                continue
             status = str(chk.get("status") or "").upper()
             conclusion = str(chk.get("conclusion") or "").upper()
             commit_state = str(chk.get("state") or "").upper()
@@ -206,8 +279,21 @@ def fetch_pr_snapshot(pr_num: int, repo: str | None = None) -> dict[str, Any]:
                   contexts(first: 100) {
                     nodes {
                       __typename
-                      ... on CheckRun { name status conclusion }
-                      ... on StatusContext { context state }
+                      ... on CheckRun {
+                        name
+                        status
+                        conclusion
+                        startedAt
+                        completedAt
+                        checkSuite {
+                          workflowRun {
+                            workflow {
+                              name
+                            }
+                          }
+                        }
+                      }
+                      ... on StatusContext { context state createdAt }
                     }
                   }
                 }
@@ -362,7 +448,114 @@ def run_self_test() -> int:
     r10_rev = evaluate_pr_snapshot(s10, review_only=True)
     assert r10_full["allowed"] is False and r10_rev["allowed"] is True, f"review_only mismatch: {r10_full} vs {r10_rev}"
 
-    print("check-pr-merge-gate self-test: PASS (10 cases)")
+    # 11. Cancelled service job 'Update Codex Code Review Gate Status' is ignored
+    s11 = {
+        **base,
+        "checks": [
+            {"name": "Secret & Forbidden File Scan", "status": "COMPLETED", "conclusion": "SUCCESS"},
+            {"name": GATE_WORKFLOW_JOB_NAME, "status": "COMPLETED", "conclusion": "CANCELLED"},
+            {"context": GATE_STATUS_CONTEXT, "state": "SUCCESS"},
+        ],
+    }
+    r11 = evaluate_pr_snapshot(s11)
+    assert r11["allowed"] is True and r11["state"] == "success", f"Expected gate job ignore, got {r11}"
+
+    # 12. Rerun product CI check CANCELLED -> SUCCESS passes via freshest-run dedup
+    s12 = {
+        **base,
+        "checks": [
+            {
+                "name": "Gate 4 E2E",
+                "status": "COMPLETED",
+                "conclusion": "CANCELLED",
+                "startedAt": "2026-12-07T10:00:00Z",
+                "completedAt": "2026-12-07T10:00:20Z",
+                "workflowName": "Integration E2E",
+            },
+            {
+                "name": "Gate 4 E2E",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS",
+                "startedAt": "2026-12-07T10:02:00Z",
+                "completedAt": "2026-12-07T10:04:00Z",
+                "workflowName": "Integration E2E",
+            },
+        ],
+    }
+    r12 = evaluate_pr_snapshot(s12)
+    assert r12["allowed"] is True and r12["state"] == "success", f"Expected rerun SUCCESS pass, got {r12}"
+
+    # 13. Regression SUCCESS -> FAILURE and SUCCESS -> IN_PROGRESS stay strictly BLOCKED
+    s13_fail = {
+        **base,
+        "checks": [
+            {
+                "name": "Gate 4 E2E",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS",
+                "startedAt": "2026-12-07T10:00:00Z",
+                "completedAt": "2026-12-07T10:01:00Z",
+            },
+            {
+                "name": "Gate 4 E2E",
+                "status": "COMPLETED",
+                "conclusion": "FAILURE",
+                "startedAt": "2026-12-07T10:02:00Z",
+                "completedAt": "2026-12-07T10:03:00Z",
+            },
+        ],
+    }
+    r13_fail = evaluate_pr_snapshot(s13_fail)
+    assert r13_fail["allowed"] is False and r13_fail["state"] == "failure", f"Expected regression fail, got {r13_fail}"
+
+    s13_run = {
+        **base,
+        "checks": [
+            {
+                "name": "Gate 4 E2E",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS",
+                "startedAt": "2026-12-07T10:00:00Z",
+                "completedAt": "2026-12-07T10:01:00Z",
+            },
+            {
+                "name": "Gate 4 E2E",
+                "status": "IN_PROGRESS",
+                "conclusion": "",
+                "startedAt": "2026-12-07T10:02:00Z",
+                "completedAt": "",
+            },
+        ],
+    }
+    r13_run = evaluate_pr_snapshot(s13_run)
+    assert r13_run["allowed"] is False and r13_run["state"] == "pending", f"Expected in_progress block, got {r13_run}"
+
+    # 14. Same check name in different workflows never masks failure
+    s14 = {
+        **base,
+        "checks": [
+            {
+                "name": "Security Scan",
+                "status": "COMPLETED",
+                "conclusion": "FAILURE",
+                "startedAt": "2026-12-07T10:00:00Z",
+                "completedAt": "2026-12-07T10:01:00Z",
+                "workflowName": "CI Gates",
+            },
+            {
+                "name": "Security Scan",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS",
+                "startedAt": "2026-12-07T10:02:00Z",
+                "completedAt": "2026-12-07T10:03:00Z",
+                "workflowName": "PR Hygiene",
+            },
+        ],
+    }
+    r14 = evaluate_pr_snapshot(s14)
+    assert r14["allowed"] is False and r14["state"] == "failure", f"Expected cross-workflow isolation, got {r14}"
+
+    print("check-pr-merge-gate self-test: PASS (14 cases)")
     return 0
 
 

@@ -85,8 +85,11 @@ When a local agent (Antigravity, Claude Code, Codex, Orca worker) opens or maint
    - Also inspect PR comments (`gh pr view <PR> --comments`) and inline review threads (`gh api repos/iiiivaska/TraVerse/pulls/<PR>/comments`).
    - If Codex didn't trigger automatically after a push, trigger `@codex review` via `gh pr comment <PR> --body "@codex review"`.
    - For code/architecture/script PRs, you may also run the local cross-model `gpt-6.2-sol` reviewer directly on ChatGPT quota: `./scripts/codex-pr-review.sh --pr <PR> --post`.
-2. **Triage Every `[P0]` and `[P1]` Finding Honestly**:
-   - **Valid finding**: fix root cause on the **same PR branch**, add a regression test (`tdd`), re-run local checks (`verification-before-completion`), push, reply in the PR thread with the fix summary + commit SHA, and re-watch `gh pr checks <PR> --watch`.
-   - **False positive**: do **not** apply harmful or speculative edits blindly — reply concisely in the PR thread citing the exact spec, `CONTEXT.md` term, or `docs/adr/` decision explaining why the current code is intentional.
-3. **Handle `[P2]` Pragmatically**: Apply only if trivial and strictly safer; otherwise briefly acknowledge without delaying merge.
-4. **Anti-Ping-Pong Cap (Max 2 Rounds)**: Cap automated fix → re-review loops at **2 rounds** per PR. If unresolved `[P0]`/`[P1]` disagreements remain after Round 2, stop auto-looping, leave a concise Russian summary of the disagreement in the PR, and escalate to the founder.
+2. **Mandatory Critical Triage of Every AI Review Comment**:
+   - Evaluate every finding against actual source code, tests, `CONTEXT.md`, and accepted `docs/adr/` specs before touching code — **never edit code blindly "just to appease the bot"**.
+   - **Valid `[P0]` / `[P1]`**: fix the root cause on the **same PR branch**, add a focused regression test (`tdd`), re-run local checks (`verification-before-completion`), push, reply in the PR thread with the fix summary + commit SHA, resolve the thread, and re-watch CI + `check-pr-merge-gate.py <PR> --wait`.
+   - **False positive, nitpick, or speculative micro-race outside the documented contract**: reject it explicitly — reply concisely in Russian in the PR thread citing the exact `file:line`, `CONTEXT.md` term, or `docs/adr/` invariant explaining why the current code is intentional, and **resolve the thread** instead of adding speculative defensive churn.
+3. **Handle `[P2]` Pragmatically**: Apply only if trivial and strictly safer; otherwise briefly acknowledge, resolve, and do not delay merge.
+4. **Hard Stop-Gap After 2 Rounds (Max `≤ 2` Review Rounds)**:
+   - Automated fix → re-review loops are strictly capped at **2 rounds** per PR.
+   - If open or disputed `[P0]`/`[P1]` threads remain after Round 2, the worker **MUST STOP immediately** (never launch Round 3+ silently), leave a concise Russian summary of the unresolved threads, and **escalate the thread list to the coordinator (`orca orchestration ask`) / founder for arbitration**.
