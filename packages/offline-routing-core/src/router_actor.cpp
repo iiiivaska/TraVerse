@@ -623,16 +623,8 @@ private:
             return TV_ROUTE_ERR_INTERNAL;
         }
         try {
-            char req_buf[256]{};
-            std::snprintf(
-                req_buf,
-                sizeof(req_buf),
-                "{\"locations\":[{\"lat\":%.6f,\"lon\":%.6f,\"search_cutoff\":%.1f}],"
-                "\"costing\":\"bicycle\",\"costing_options\":{\"bicycle\":{\"steps_factor\":50.0}}}",
-                lat,
-                lon,
-                cutoff_m);
-            const std::string raw_json = valhalla_actor_->locate(req_buf);
+            const std::string req_json = build_valhalla_locate_request_json(lat, lon, cutoff_m);
+            const std::string raw_json = valhalla_actor_->locate(req_json);
             return parse_valhalla_locate_json(
                 raw_json,
                 lat,
@@ -663,29 +655,8 @@ private:
             return TV_ROUTE_ERR_INTERNAL;
         }
         try {
-            std::string req_json = "{\"locations\":[";
-            for (size_t i = 0; i < waypoints.size(); ++i) {
-                if (i > 0u) {
-                    req_json += ",";
-                }
-                char loc_buf[128]{};
-                std::snprintf(
-                    loc_buf,
-                    sizeof(loc_buf),
-                    "{\"lat\":%.6f,\"lon\":%.6f,\"search_cutoff\":%.1f}",
-                    waypoints[i].lat,
-                    waypoints[i].lon,
-                    cutoff_m);
-                req_json += loc_buf;
-            }
-            char tail_buf[128]{};
-            std::snprintf(
-                tail_buf,
-                sizeof(tail_buf),
-                "],\"costing\":\"bicycle\",\"units\":\"kilometers\","
-                "\"costing_options\":{\"bicycle\":{\"steps_factor\":%.2f}}}",
-                steps_factor);
-            req_json += tail_buf;
+            const std::string req_json =
+                build_valhalla_route_request_json(waypoints, cutoff_m, steps_factor);
             const std::string raw_json = valhalla_actor_->route(req_json);
             return parse_valhalla_route_json(raw_json, waypoints, out_resp);
         } catch (const valhalla::valhalla_exception_t& ex) {
@@ -798,24 +769,7 @@ private:
             return TV_ROUTE_ERR_INTERNAL;
         }
         try {
-            std::string req_json = "{\"shape\":[";
-            for (size_t i = 0; i < shape.size(); ++i) {
-                if (i > 0u) {
-                    req_json += ",";
-                }
-                char coord_buf[96]{};
-                std::snprintf(coord_buf, sizeof(coord_buf), "{\"lat\":%.6f,\"lon\":%.6f}",
-                              shape[i].lat, shape[i].lon);
-                req_json += coord_buf;
-            }
-            char tail_buf[160]{};
-            std::snprintf(
-                tail_buf,
-                sizeof(tail_buf),
-                "],\"costing\":\"bicycle\",\"shape_match\":\"map_snap\",\"units\":\"kilometers\","
-                "\"search_radius\":%.1f,\"costing_options\":{\"bicycle\":{\"steps_factor\":50.0}}}",
-                cutoff_m);
-            req_json += tail_buf;
+            const std::string req_json = build_valhalla_trace_request_json(shape, cutoff_m);
             const std::string raw_json = valhalla_actor_->trace_attributes(req_json);
             return parse_valhalla_trace_json(raw_json, out_res);
         } catch (const valhalla::valhalla_exception_t& ex) {

@@ -185,6 +185,32 @@ void test_build_valhalla_config_json_complete() {
     REQUIRE(parse_valhalla_trace_json(cfg, &dummy) == TV_ROUTE_ERR_NO_SUITABLE_EDGES);
 }
 
+void test_build_valhalla_request_json_schemas() {
+    // Regression test for PR #53 P1 finding:
+    // 1. trace_attributes MUST place search_radius under /trace_options/search_radius (Valhalla 3.9 worker.cc)
+    // 2. locate and route MUST pass unsigned integer search_cutoff inside locations[*]
+    const std::vector<tv_route_coord_t> shape = {{52.490000, 13.350100}, {52.514500, 13.350100}};
+    const std::string trace_custom = build_valhalla_trace_request_json(shape, 125.0);
+    REQUIRE(trace_custom.find("\"trace_options\":{\"search_radius\":125.0}") != std::string::npos);
+    REQUIRE(trace_custom.find("\"units\":\"kilometers\",\"search_radius\"") == std::string::npos);
+
+    const std::string trace_500 = build_valhalla_trace_request_json(shape, 500.0);
+    REQUIRE(trace_500.find("\"trace_options\":{\"search_radius\":500.0}") != std::string::npos);
+
+    const std::string locate_req = build_valhalla_locate_request_json(52.514500, 13.350100, 250.0);
+    REQUIRE(locate_req.find("\"search_cutoff\":250}") != std::string::npos);
+
+    const std::string route_req = build_valhalla_route_request_json(shape, 500.0, 50.0);
+    REQUIRE(route_req.find("\"search_cutoff\":500}") != std::string::npos);
+    REQUIRE(route_req.find("\"steps_factor\":50.00}") != std::string::npos);
+
+    // Confirm all generated requests are valid JSON
+    tv_route_trace_result_t dummy{};
+    REQUIRE(parse_valhalla_trace_json(trace_custom, &dummy) == TV_ROUTE_ERR_NO_SUITABLE_EDGES);
+    REQUIRE(parse_valhalla_trace_json(locate_req, &dummy) == TV_ROUTE_ERR_NO_SUITABLE_EDGES);
+    REQUIRE(parse_valhalla_trace_json(route_req, &dummy) == TV_ROUTE_ERR_NO_SUITABLE_EDGES);
+}
+
 } // namespace
 
 int main() {
@@ -193,6 +219,7 @@ int main() {
     test_parse_valhalla_locate_and_171_empty_edges();
     test_parse_valhalla_trace_attributes();
     test_build_valhalla_config_json_complete();
+    test_build_valhalla_request_json_schemas();
     std::printf("offline-routing-core Valhalla JSON parser regression tests: PASS\n");
     return EXIT_SUCCESS;
 }

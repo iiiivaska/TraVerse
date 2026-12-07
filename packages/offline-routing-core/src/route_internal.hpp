@@ -100,6 +100,16 @@ double haversine_m(double lat1, double lon1, double lat2, double lon2) noexcept;
 std::string encode_polyline6(const std::vector<tv_route_coord_t>& points);
 bool decode_polyline6(std::string_view encoded, std::vector<tv_route_coord_t>& out_points);
 std::string build_valhalla_config_json(std::string_view tiles_tar_path);
+std::string build_valhalla_locate_request_json(double lat, double lon, double cutoff_m);
+std::string build_valhalla_route_request_json(
+    const std::vector<tv_route_coord_t>& waypoints,
+    double cutoff_m,
+    double steps_factor
+);
+std::string build_valhalla_trace_request_json(
+    const std::vector<tv_route_coord_t>& shape,
+    double cutoff_m
+);
 
 tv_route_status_t parse_valhalla_route_json(
     std::string_view json,

@@ -545,6 +545,78 @@ std::string build_valhalla_config_json(std::string_view tiles_tar_path) {
     return cfg;
 }
 
+std::string build_valhalla_locate_request_json(double lat, double lon, double cutoff_m) {
+    const auto cutoff_u = static_cast<unsigned int>(std::max<long>(1L, std::lround(cutoff_m)));
+    char req_buf[256]{};
+    std::snprintf(
+        req_buf,
+        sizeof(req_buf),
+        "{\"locations\":[{\"lat\":%.6f,\"lon\":%.6f,\"search_cutoff\":%u}],"
+        "\"costing\":\"bicycle\",\"costing_options\":{\"bicycle\":{\"steps_factor\":50.0}}}",
+        lat,
+        lon,
+        cutoff_u);
+    return std::string(req_buf);
+}
+
+std::string build_valhalla_route_request_json(
+    const std::vector<tv_route_coord_t>& waypoints,
+    double cutoff_m,
+    double steps_factor
+) {
+    const auto cutoff_u = static_cast<unsigned int>(std::max<long>(1L, std::lround(cutoff_m)));
+    std::string req_json = "{\"locations\":[";
+    for (size_t i = 0; i < waypoints.size(); ++i) {
+        if (i > 0u) {
+            req_json += ",";
+        }
+        char loc_buf[128]{};
+        std::snprintf(
+            loc_buf,
+            sizeof(loc_buf),
+            "{\"lat\":%.6f,\"lon\":%.6f,\"search_cutoff\":%u}",
+            waypoints[i].lat,
+            waypoints[i].lon,
+            cutoff_u);
+        req_json += loc_buf;
+    }
+    char tail_buf[128]{};
+    std::snprintf(
+        tail_buf,
+        sizeof(tail_buf),
+        "],\"costing\":\"bicycle\",\"units\":\"kilometers\","
+        "\"costing_options\":{\"bicycle\":{\"steps_factor\":%.2f}}}",
+        steps_factor);
+    req_json += tail_buf;
+    return req_json;
+}
+
+std::string build_valhalla_trace_request_json(
+    const std::vector<tv_route_coord_t>& shape,
+    double cutoff_m
+) {
+    std::string req_json = "{\"shape\":[";
+    for (size_t i = 0; i < shape.size(); ++i) {
+        if (i > 0u) {
+            req_json += ",";
+        }
+        char coord_buf[96]{};
+        std::snprintf(coord_buf, sizeof(coord_buf), "{\"lat\":%.6f,\"lon\":%.6f}",
+                      shape[i].lat, shape[i].lon);
+        req_json += coord_buf;
+    }
+    char tail_buf[192]{};
+    std::snprintf(
+        tail_buf,
+        sizeof(tail_buf),
+        "],\"costing\":\"bicycle\",\"shape_match\":\"map_snap\",\"units\":\"kilometers\","
+        "\"trace_options\":{\"search_radius\":%.1f},"
+        "\"costing_options\":{\"bicycle\":{\"steps_factor\":50.0}}}",
+        cutoff_m);
+    req_json += tail_buf;
+    return req_json;
+}
+
 bool decode_polyline6(std::string_view encoded, std::vector<tv_route_coord_t>& out_points) {
     out_points.clear();
     if (encoded.empty()) {
