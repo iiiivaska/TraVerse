@@ -8,15 +8,35 @@ project(TraVerseOfflineRoutingCore
 
 option(TRAVERSE_UNIFIED_BUILD "Build as OBJECT library for unified TraVerseNativeCore linking" OFF)
 option(TV_ROUTE_BUILD_DEMO "Build standalone demo smoke application" ON)
+option(TV_ROUTE_BUILD_TESTS "Build standalone C++20 unit and integration tests" ON)
+option(TV_ROUTE_WITH_VALHALLA "Compile with real libvalhalla actor_t engine seam" OFF)
+
+find_package(Threads REQUIRED)
 
 add_library(traverse_offline_routing_obj OBJECT
     src/route_core.cpp
+    src/multipack_assembler.cpp
+    src/router_actor.cpp
+    src/valhalla_json.cpp
 )
 
 target_include_directories(traverse_offline_routing_obj
     PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/include"
 )
+
+target_link_libraries(traverse_offline_routing_obj
+    PRIVATE
+        Threads::Threads
+)
+
+if(TV_ROUTE_WITH_VALHALLA)
+    find_package(Valhalla REQUIRED)
+    target_compile_definitions(traverse_offline_routing_obj PRIVATE TV_ROUTE_WITH_VALHALLA=1)
+    target_link_libraries(traverse_offline_routing_obj PRIVATE Valhalla::valhalla)
+else()
+    target_compile_definitions(traverse_offline_routing_obj PRIVATE TV_ROUTE_WITH_VALHALLA=0)
+endif()
 
 if(COMMAND traverse_apply_unified_cpp_options)
     traverse_apply_unified_cpp_options(traverse_offline_routing_obj)
@@ -58,6 +78,13 @@ if(NOT TRAVERSE_UNIFIED_BUILD)
         PUBLIC
             "${CMAKE_CURRENT_SOURCE_DIR}/include"
     )
+    target_link_libraries(traverse_offline_routing_core
+        PRIVATE
+            Threads::Threads
+    )
+    if(TV_ROUTE_WITH_VALHALLA)
+        target_link_libraries(traverse_offline_routing_core PRIVATE Valhalla::valhalla)
+    endif()
 
     if(APPLE)
         set(APPLE_EXPORTS "${CMAKE_CURRENT_SOURCE_DIR}/exports/apple_exports.txt")
@@ -80,8 +107,13 @@ if(NOT TRAVERSE_UNIFIED_BUILD)
         )
     endif()
 
-    if(TV_ROUTE_BUILD_DEMO)
+    if(TV_ROUTE_BUILD_DEMO OR TV_ROUTE_BUILD_TESTS)
         enable_testing()
+    endif()
+    if(TV_ROUTE_BUILD_DEMO)
         add_subdirectory(examples/demo-app)
+    endif()
+    if(TV_ROUTE_BUILD_TESTS)
+        add_subdirectory(tests)
     endif()
 endif()
