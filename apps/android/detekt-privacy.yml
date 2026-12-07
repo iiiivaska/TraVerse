@@ -1,0 +1,35 @@
+# ADR-006 §5.2 — Android/KMP Detekt privacy rules banning direct Logcat & println() outside observability sinks.
+
+build:
+  maxIssues: 0
+
+style:
+  active: true
+  ForbiddenImport:
+    active: true
+    excludes:
+      - "**/observability/**"
+      - "**/*Test.kt"
+    imports:
+      - value: "android.util.Log"
+        reason: "ADR-006 §5.2: direct android.util.Log.* is forbidden outside observability sinks"
+  ForbiddenMethodCall:
+    active: true
+    excludes:
+      - "**/observability/**"
+      - "**/*Test.kt"
+    methods:
+      - value: "kotlin.io.println"
+        reason: "ADR-006 §5.2: println() is forbidden outside observability sinks"
+      - value: "kotlin.io.print"
+        reason: "ADR-006 §5.2: print() is forbidden outside observability sinks"
+      - value: "android.util.Log.v"
+        reason: "ADR-006 §5.2: direct Log.v is forbidden outside observability sinks"
+      - value: "android.util.Log.d"
+        reason: "ADR-006 §5.2: direct Log.d is forbidden outside observability sinks"
+      - value: "android.util.Log.i"
+        reason: "ADR-006 §5.2: direct Log.i is forbidden outside observability sinks"
+      - value: "android.util.Log.w"
+        reason: "ADR-006 §5.2: direct Log.w is forbidden outside observability sinks"
+      - value: "android.util.Log.e"
+        reason: "ADR-006 §5.2: direct Log.e is forbidden outside observability sinks"

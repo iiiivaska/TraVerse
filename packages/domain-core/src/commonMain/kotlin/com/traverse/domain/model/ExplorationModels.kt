@@ -59,6 +59,8 @@ data class PrivacyZone(
     val effectiveCenterLonDeg: Double
         get() = ((centerLonDeg + jitterLonDeg + 540.0) % 360.0) - 180.0
 
+    override fun toString(): String = "PrivacyZone(<redacted>)"
+
     companion object {
         const val HOME_MIN_RADIUS_METERS: Double = 500.0
         const val CUSTOM_MIN_RADIUS_METERS: Double = 200.0
@@ -100,6 +102,8 @@ data class Quest(
         require(createdAtMs >= 0L) { "createdAtMs must be non-negative" }
         completedAtMs?.let { require(it >= createdAtMs) { "completedAtMs must be >= createdAtMs" } }
     }
+
+    override fun toString(): String = "Quest(<redacted>)"
 }
 
 /** Long-term exploration milestone or badge earned across Rides (CONTEXT.md: Achievement). */
@@ -148,4 +152,6 @@ data class RegionPack(
         require(totalRideableHexCount >= 0L) { "totalRideableHexCount must be non-negative" }
         require(sizeBytes >= 0L) { "sizeBytes must be non-negative" }
     }
+
+    override fun toString(): String = "RegionPack(<redacted>)"
 }

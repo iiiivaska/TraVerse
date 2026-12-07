@@ -35,6 +35,11 @@ FORBIDDEN_DUPLICATE_SOS = frozenset({
     "libtraverse_fog_prep.so",
     "libtraverse_platform_jni.so",
 })
+FORBIDDEN_OBSERVABILITY_SO_PREFIXES: Tuple[str, ...] = (
+    "libcrashpad",
+    "crashpad_handler",
+)
+SENTRY_SO_PREFIX = "libsentry"
 REQUIRED_CORE_SYMBOLS: Tuple[str, ...] = (
     "tv_rec_abi_version",
     "tv_route_abi_version",
@@ -63,6 +68,7 @@ class Gate3Report:
     apk_size_bytes: int = 0
     checked_64bit_sos: list[str] = field(default_factory=list)
     unified_core_entries: list[str] = field(default_factory=list)
+    sentry_so_entries: list[str] = field(default_factory=list)
     zipalign_status: str = "skipped"
     errors: list[str] = field(default_factory=list)
 
@@ -156,6 +162,11 @@ def audit_apk(
                     report.errors.append(
                         f"{apk_path.name}!{info.filename}: forbidden standalone L0/JNI .so packaged alongside unified {UNIFIED_SO_NAME}"
                     )
+                if any(basename.startswith(prefix) for prefix in FORBIDDEN_OBSERVABILITY_SO_PREFIXES):
+                    # INVARIANT: ADR-006 §5.1 — crashpad/minidump is hard-banned (raw stack/register coordinate leaks).
+                    report.errors.append(
+                        f"{apk_path.name}!{info.filename}: forbidden crashpad/minidump binary packaged in APK (ADR-006 §5.1)"
+                    )
 
             so_64_infos = [
                 info for info in sorted(so_infos, key=lambda item: item.filename)
@@ -177,6 +188,8 @@ def audit_apk(
                 raw = zf.read(info)
                 elf_errors, _ = _ELF_CHECKER.inspect_elf_bytes(raw, f"{apk_path.name}!{info.filename}")
                 report.errors.extend(elf_errors)
+                if Path(info.filename).name.startswith(SENTRY_SO_PREFIX):
+                    report.sentry_so_entries.append(info.filename)
 
                 if Path(info.filename).name == UNIFIED_SO_NAME:
                     report.unified_core_entries.append(info.filename)

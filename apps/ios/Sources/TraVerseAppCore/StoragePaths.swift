@@ -12,21 +12,24 @@ public struct TraVerseStoragePaths: Equatable, Sendable {
     public let healthKitSqliteURL: URL
     public let unlockedHexCacheURL: URL
     public let walDirectoryURL: URL
+    public let diagnosticsDirectoryURL: URL
 
     public init(
         mainSqliteURL: URL,
         healthKitDirectoryURL: URL,
         healthKitSqliteURL: URL,
         unlockedHexCacheURL: URL,
-        walDirectoryURL: URL
+        walDirectoryURL: URL,
+        diagnosticsDirectoryURL: URL? = nil
     ) throws {
         let mainNorm = mainSqliteURL.standardizedFileURL
         let hkDirNorm = healthKitDirectoryURL.standardizedFileURL
         let hkNorm = healthKitSqliteURL.standardizedFileURL
         let cacheNorm = unlockedHexCacheURL.standardizedFileURL
         let walNorm = walDirectoryURL.standardizedFileURL
+        let diagNorm = (diagnosticsDirectoryURL ?? walNorm.deletingLastPathComponent().appendingPathComponent("TraVerseDiagnostics", isDirectory: true)).standardizedFileURL
 
-        if mainNorm.path.isEmpty || hkNorm.path.isEmpty || cacheNorm.path.isEmpty || walNorm.path.isEmpty {
+        if mainNorm.path.isEmpty || hkNorm.path.isEmpty || cacheNorm.path.isEmpty || walNorm.path.isEmpty || diagNorm.path.isEmpty {
             throw TraVerseStoragePathError.emptyPathComponent
         }
         // INVARIANT: Apple 5.1.3 & ADR-003 §2.1 — main.sqlite, healthkit_dir/hk.sqlite, and cache MUST stay physically isolated.
@@ -36,7 +39,7 @@ public struct TraVerseStoragePaths: Equatable, Sendable {
         if hkNorm.deletingLastPathComponent() != hkDirNorm {
             throw TraVerseStoragePathError.healthKitNotIsolatedInDedicatedDirectory
         }
-        if mainNorm.deletingLastPathComponent() == hkDirNorm {
+        if mainNorm.deletingLastPathComponent() == hkDirNorm || diagNorm == hkDirNorm {
             throw TraVerseStoragePathError.healthKitNotIsolatedInDedicatedDirectory
         }
 
@@ -45,6 +48,7 @@ public struct TraVerseStoragePaths: Equatable, Sendable {
         self.healthKitSqliteURL = hkNorm
         self.unlockedHexCacheURL = cacheNorm
         self.walDirectoryURL = walNorm
+        self.diagnosticsDirectoryURL = diagNorm
     }
 
     public static func defaultContainer(baseDirectory: URL) throws -> TraVerseStoragePaths {
@@ -52,13 +56,21 @@ public struct TraVerseStoragePaths: Equatable, Sendable {
         let healthKitDir = baseDirectory.appendingPathComponent("healthkit_dir", isDirectory: true)
         let cacheDir = baseDirectory.appendingPathComponent("cache", isDirectory: true)
         let walDir = baseDirectory.appendingPathComponent("wal", isDirectory: true)
+        var diagnosticsDir = baseDirectory.appendingPathComponent("TraVerseDiagnostics", isDirectory: true)
+
+        // INVARIANT: ADR-006 §4.4 — exclude TraVerseDiagnostics directory from iCloud/iTunes system backup.
+        try? FileManager.default.createDirectory(at: diagnosticsDir, withIntermediateDirectories: true)
+        var backupValues = URLResourceValues()
+        backupValues.isExcludedFromBackup = true
+        try? diagnosticsDir.setResourceValues(backupValues)
 
         return try TraVerseStoragePaths(
             mainSqliteURL: storageDir.appendingPathComponent("main.sqlite", isDirectory: false),
             healthKitDirectoryURL: healthKitDir,
             healthKitSqliteURL: healthKitDir.appendingPathComponent("hk.sqlite", isDirectory: false),
             unlockedHexCacheURL: cacheDir.appendingPathComponent("unlocked_hexes.sqlite", isDirectory: false),
-            walDirectoryURL: walDir
+            walDirectoryURL: walDir,
+            diagnosticsDirectoryURL: diagnosticsDir
         )
     }
 }

@@ -23,15 +23,37 @@ import com.traverse.adapters.nativebridge.NativeRecordingAdapter
 import com.traverse.adapters.nativebridge.NativeRecordingBridge
 import com.traverse.adapters.nativebridge.NativeRoutingAdapter
 import com.traverse.adapters.nativebridge.NativeRoutingBridge
+import com.traverse.adapters.observability.AllowlistPrivacyFirewall
+import com.traverse.adapters.observability.DiagnosticStorageGuard
+import com.traverse.adapters.observability.JvmDiagnosticFileSystem
+import com.traverse.adapters.observability.JvmDiagnosticZipCodec
+import com.traverse.adapters.observability.JvmDiskBackedSentryEuTransport
+import com.traverse.adapters.observability.JvmMonotonicClock
+import com.traverse.adapters.observability.MonotonicClock
+import com.traverse.adapters.observability.NativeFlightRecorderBridge
+import com.traverse.adapters.observability.NativeFlightRecorderPort
+import com.traverse.adapters.observability.ObservabilityHub
+import com.traverse.adapters.observability.RuntimeEnvironmentResolver
+import com.traverse.adapters.observability.SentryEuAllowlistAdapter
+import com.traverse.adapters.observability.SentryEuOptions
+import com.traverse.adapters.observability.TelemetryBackendPort
+import com.traverse.adapters.observability.TelemetryTransport
 import com.traverse.adapters.redactor.TraVerseRedactor
+import com.traverse.app.observability.AndroidApplicationExitInfoCollector
+import com.traverse.app.observability.AndroidBootMonotonicClock
+import com.traverse.app.observability.AndroidInstallSourceDetector
+import com.traverse.app.observability.AndroidUncaughtExceptionHandlerBridge
 import com.traverse.domain.dedup.MultiSourceDeduplicator
 import com.traverse.domain.entitlements.EntitlementEngine
 import com.traverse.domain.entitlements.ProductSku
 import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.HexId
+import com.traverse.domain.model.Track
+import com.traverse.domain.model.TrackPoint
 import com.traverse.domain.model.UuidV7
 import com.traverse.domain.model.UuidV7Generator
 import com.traverse.domain.ports.Clock
+import com.traverse.domain.ports.RecordingPort
 import com.traverse.presentation.atlas.AtlasMapViewModel
 import com.traverse.presentation.atlas.RegionPackHexIndexPort
 import com.traverse.presentation.garage.BikeGarageViewModel
@@ -56,6 +78,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
@@ -70,17 +93,25 @@ data class TraVerseStoragePaths(
         File(mainDbFile.parentFile?.parentFile ?: mainDbFile.parentFile, "import_checkpoints"),
         "checkpoints.tsv",
     ),
+    val diagnosticsDirectory: File = File(
+        mainDbFile.parentFile?.parentFile ?: mainDbFile.parentFile,
+        "TraVerseDiagnostics",
+    ),
 ) {
     init {
         val mainCanonical = mainDbFile.canonicalFile
         val hkCanonical = healthKitDbFile.canonicalFile
         val cacheCanonical = cacheDbFile.canonicalFile
+        val diagCanonical = diagnosticsDirectory.canonicalFile
         // INVARIANT: ADR-003 §2.1 & Apple 5.1.3 — main.sqlite, hk.sqlite, and cache MUST stay physically isolated.
         require(mainCanonical != hkCanonical) { "main.sqlite and hk.sqlite paths must be distinct" }
         require(mainCanonical != cacheCanonical) { "main.sqlite and cache DB paths must be distinct" }
         require(hkCanonical != cacheCanonical) { "hk.sqlite and cache DB paths must be distinct" }
         require(mainCanonical.parentFile != hkCanonical.parentFile) {
             "hk.sqlite must live in a dedicated isolated directory separate from main.sqlite"
+        }
+        require(diagCanonical != hkCanonical.parentFile) {
+            "TraVerseDiagnostics must stay isolated from HealthKit storage directory"
         }
     }
 
@@ -92,6 +123,7 @@ data class TraVerseStoragePaths(
                 cacheDbFile = File(File(context.cacheDir, "storage"), "unlocked_hexes.sqlite"),
                 walDirectory = File(context.filesDir, "wal"),
                 importCheckpointsFile = File(File(context.filesDir, "import_checkpoints"), "checkpoints.tsv"),
+                diagnosticsDirectory = File(context.noBackupFilesDir, "TraVerseDiagnostics"),
             )
     }
 }
@@ -121,6 +153,7 @@ class TraVerseAppGraph private constructor(
     val storagePaths: TraVerseStoragePaths,
     private val storageHandle: TraVerseStorageHandle,
     val redactor: TraVerseRedactor,
+    val observabilityHub: ObservabilityHub,
     val clock: Clock,
     val idGenerator: UuidV7Generator,
     val entitlementEngine: EntitlementEngine,
@@ -139,6 +172,7 @@ class TraVerseAppGraph private constructor(
     val privacyZoneViewModel: PrivacyZoneViewModel,
     val bikeGarageViewModel: BikeGarageViewModel,
     val paywallViewModel: PaywallViewModel,
+    private val uncaughtExceptionBridge: AndroidUncaughtExceptionHandlerBridge,
     private val appScope: CoroutineScope,
     private val ownsScope: Boolean,
 ) : AutoCloseable {
@@ -152,6 +186,8 @@ class TraVerseAppGraph private constructor(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        uncaughtExceptionBridge.uninstall()
+        observabilityHub.onAppBackgrounded()
         if (ownsScope) {
             appScope.cancel()
         }
@@ -177,6 +213,9 @@ class TraVerseAppGraph private constructor(
             startCellResolver: StartCellResolverPort = StartCellResolverPort { null },
             trackHexResolver: TrackHexResolverPort = FailClosedTrackHexResolver,
             hexCenterResolver: ((HexId) -> GeoCoordinate?)? = null,
+            sentryEuDsn: String = SentryEuOptions.UNCONFIGURED_LOCAL_SPOOL_DSN,
+            telemetryTransport: TelemetryTransport? = null,
+            telemetryBackend: TelemetryBackendPort? = null,
             onDiagnostic: ((String) -> Unit)? = null,
         ): TraVerseAppGraph {
             val paths = TraVerseStoragePaths.forAndroid(context)
@@ -201,6 +240,43 @@ class TraVerseAppGraph private constructor(
             )
 
             val idGen = UuidV7Generator(clock)
+            val isDebuggable = runCatching {
+                (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+            }.getOrDefault(false)
+            val envResolver = RuntimeEnvironmentResolver(
+                isDebugBuild = isDebuggable,
+                detector = AndroidInstallSourceDetector.forAndroidContext(context),
+            )
+            // INVARIANT: ADR-006 §3.1 — attach L0 C11 log sinks to native Vyukov MPSC Flight Recorder before creating any L0 handles.
+            NativeFlightRecorderBridge.initAndAttachForProfile(envResolver.resolve())
+            val redactor = TraVerseRedactor()
+            val firewall = AllowlistPrivacyFirewall(redactor)
+            val storageGuard = DiagnosticStorageGuard(JvmDiagnosticFileSystem(paths.diagnosticsDirectory))
+            val resolvedBackend = telemetryBackend ?: createProductionTelemetryBackend(
+                buildVersion = "0.1.0+1",
+                environmentResolver = envResolver,
+                firewall = firewall,
+                storageGuard = storageGuard,
+                sentryEuDsn = sentryEuDsn,
+                transport = telemetryTransport,
+            )
+            val obsHub = ObservabilityHub(
+                buildVersion = "0.1.0+1",
+                environmentResolver = envResolver,
+                clock = clock,
+                monotonicClock = AndroidBootMonotonicClock,
+                uuidGenerator = idGen,
+                redactor = redactor,
+                firewall = firewall,
+                diagnosticStorageGuard = storageGuard,
+                zipCodec = JvmDiagnosticZipCodec,
+                telemetryBackend = resolvedBackend,
+                nativeBridge = NativeFlightRecorderBridge,
+            )
+            AndroidApplicationExitInfoCollector.forAndroidContext(context, paths.walDirectory)
+                .collectAndRecord(obsHub)
+            obsHub.scheduleAsyncRemoteFlush()
+
             return create(
                 riderId = riderId ?: idGen.next(),
                 storageHandle = storageHandle,
@@ -217,7 +293,39 @@ class TraVerseAppGraph private constructor(
                 trackHexResolver = trackHexResolver,
                 hexCenterResolver = hexCenterResolver,
                 checkpointStore = FileImportCheckpointStore(paths.importCheckpointsFile),
+                observabilityHub = obsHub,
                 onDiagnostic = onDiagnostic,
+            )
+        }
+
+        internal fun createProductionTelemetryBackend(
+            buildVersion: String,
+            environmentResolver: RuntimeEnvironmentResolver,
+            firewall: AllowlistPrivacyFirewall,
+            storageGuard: DiagnosticStorageGuard,
+            sentryEuDsn: String = SentryEuOptions.UNCONFIGURED_LOCAL_SPOOL_DSN,
+            transport: TelemetryTransport? = null,
+        ): SentryEuAllowlistAdapter {
+            val env = environmentResolver.resolve()
+            val effectiveDsn = if (SentryEuOptions.isValidEuDsn(sentryEuDsn)) {
+                sentryEuDsn.trim()
+            } else {
+                SentryEuOptions.UNCONFIGURED_LOCAL_SPOOL_DSN
+            }
+            val resolvedTransport = transport ?: JvmDiskBackedSentryEuTransport(
+                dsn = effectiveDsn,
+                storageGuard = storageGuard,
+            )
+            // INVARIANT: ADR-006 §4.4 bans custom POSIX SIGSEGV/SIGABRT handlers; native inproc capture activates when vendor Sentry NDK transport is bound.
+            return SentryEuAllowlistAdapter(
+                options = SentryEuOptions(
+                    dsn = effectiveDsn,
+                    environment = env,
+                    releaseBuild = "$buildVersion-${env.buildSuffix}",
+                    ndkInprocEnabled = resolvedTransport.supportsNativeInprocCrashCapture,
+                ),
+                firewall = firewall,
+                transport = resolvedTransport,
             )
         }
 
@@ -265,32 +373,84 @@ class TraVerseAppGraph private constructor(
             hexCenterResolver: ((HexId) -> GeoCoordinate?)? = null,
             checkpointStore: ImportCheckpointStore = FileImportCheckpointStore(storageHandle.paths.importCheckpointsFile),
             scheduleStore: MaintenanceScheduleStore = InMemoryMaintenanceScheduleStore(),
+            observabilityHub: ObservabilityHub? = null,
+            nativeFlightRecorder: NativeFlightRecorderPort? = null,
+            sentryEuDsn: String = SentryEuOptions.UNCONFIGURED_LOCAL_SPOOL_DSN,
+            telemetryTransport: TelemetryTransport? = null,
+            telemetryBackend: TelemetryBackendPort? = null,
+            monotonicClock: MonotonicClock = JvmMonotonicClock,
             onDiagnostic: ((String) -> Unit)? = null,
         ): TraVerseAppGraph {
             val redactor = TraVerseRedactor()
+            val firewall = AllowlistPrivacyFirewall(redactor)
+            val envResolver = RuntimeEnvironmentResolver(isDebugBuild = false)
+            val storageGuard = DiagnosticStorageGuard(
+                JvmDiagnosticFileSystem(storageHandle.paths.diagnosticsDirectory),
+            )
+            val resolvedBackend = telemetryBackend ?: createProductionTelemetryBackend(
+                buildVersion = "0.1.0+1",
+                environmentResolver = envResolver,
+                firewall = firewall,
+                storageGuard = storageGuard,
+                sentryEuDsn = sentryEuDsn,
+                transport = telemetryTransport,
+            )
+            val resolvedObsHub = observabilityHub ?: ObservabilityHub(
+                buildVersion = "0.1.0+1",
+                environmentResolver = envResolver,
+                clock = clock,
+                monotonicClock = monotonicClock,
+                uuidGenerator = idGenerator,
+                redactor = redactor,
+                firewall = firewall,
+                diagnosticStorageGuard = storageGuard,
+                zipCodec = JvmDiagnosticZipCodec,
+                telemetryBackend = resolvedBackend,
+                nativeBridge = nativeFlightRecorder,
+            )
+            resolvedObsHub.scheduleAsyncRemoteFlush()
+            val uncaughtExceptionBridge = AndroidUncaughtExceptionHandlerBridge().apply {
+                install(resolvedObsHub)
+            }
             val entitlementEngine = EntitlementEngine(clock)
             val deduplicator = MultiSourceDeduplicator()
 
+            val notifyNativeDrain: () -> Unit = {
+                resolvedObsHub.notifyNativeDrainAvailable()
+            }
+            val diagnosticHook: (String) -> Unit = { message ->
+                notifyNativeDrain()
+                onDiagnostic?.invoke(message)
+            }
+            val observedRecordingBridge = ObservabilityNotifyingRecordingBridge(nativeBridges.recording, notifyNativeDrain)
+            val observedRoutingBridge = ObservabilityNotifyingRoutingBridge(nativeBridges.routing, notifyNativeDrain)
+            val observedFogPrepBridge = ObservabilityNotifyingFogPrepBridge(nativeBridges.fogPrep, notifyNativeDrain)
+
             val recordingAdapter = NativeRecordingAdapter(
-                bridge = nativeBridges.recording,
+                bridge = observedRecordingBridge,
                 walDirectory = storageHandle.paths.walDirectory.absolutePath,
                 uuidGenerator = idGenerator,
                 redactor = redactor,
-                onDiagnostic = onDiagnostic,
+                onDiagnostic = diagnosticHook,
+            )
+            // INVARIANT: ADR-006 §4.3 — bind Ride start/finish/discard transitions to ObservabilityHub remote deferral.
+            val lifecycleRecordingPort = ObservabilityLifecycleRecordingPort(
+                delegate = recordingAdapter,
+                observabilityHub = resolvedObsHub,
             )
             val circleClipperAdapter = NativeCircleClipperAdapter(
-                bridge = nativeBridges.recording,
+                bridge = observedRecordingBridge,
                 hexCenterResolver = hexCenterResolver,
             )
             val routingAdapter = NativeRoutingAdapter(
-                bridge = nativeBridges.routing,
+                bridge = observedRoutingBridge,
                 clock = clock,
                 uuidGenerator = idGenerator,
                 redactor = redactor,
-                onDiagnostic = onDiagnostic,
+                onDiagnostic = diagnosticHook,
             )
             val fogPrepAdapter = NativeFogPrepAdapter(
-                bridge = nativeBridges.fogPrep,
+                bridge = observedFogPrepBridge,
             )
             val entitlementAdapter = RevenueCatEntitlementAdapter(
                 client = revenueCatClient,
@@ -323,7 +483,7 @@ class TraVerseAppGraph private constructor(
                 regionPackHexIndex = regionPackHexIndex,
             )
             val activeRideHudViewModel = ActiveRideHudViewModel(
-                recordingPort = recordingAdapter,
+                recordingPort = lifecycleRecordingPort,
                 storagePort = storageHandle.repository,
                 entitlementEngine = entitlementEngine,
                 clock = clock,
@@ -332,6 +492,20 @@ class TraVerseAppGraph private constructor(
                 scope = vmScope,
                 startCellResolver = startCellResolver,
             )
+            // INVARIANT: ADR-006 §4.3 — mirror canonical HUD active-ride phase (RECORDING/PAUSED/FINALIZING -> IDLE/SUMMARY) so failed finalize/resume never unblocks non-fatal network I/O during an active Ride.
+            var wasRideActive = false
+            vmScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                activeRideHudViewModel.uiState.collect { hudState ->
+                    val isNowActive = hudState.isRideActive
+                    if (isNowActive && !wasRideActive) {
+                        wasRideActive = true
+                        resolvedObsHub.onRideStarted()
+                    } else if (!isNowActive && (wasRideActive || resolvedObsHub.isRideActive())) {
+                        wasRideActive = false
+                        resolvedObsHub.onRideFinished()
+                    }
+                }
+            }
             val postRideSummaryViewModel = PostRideSummaryViewModel(
                 storagePort = storageHandle.repository,
                 circleClipper = circleClipperAdapter,
@@ -381,6 +555,7 @@ class TraVerseAppGraph private constructor(
                 storagePaths = storageHandle.paths,
                 storageHandle = storageHandle,
                 redactor = redactor,
+                observabilityHub = resolvedObsHub,
                 clock = clock,
                 idGenerator = idGenerator,
                 entitlementEngine = entitlementEngine,
@@ -399,6 +574,7 @@ class TraVerseAppGraph private constructor(
                 privacyZoneViewModel = privacyZoneViewModel,
                 bikeGarageViewModel = bikeGarageViewModel,
                 paywallViewModel = paywallViewModel,
+                uncaughtExceptionBridge = uncaughtExceptionBridge,
                 appScope = if (ownsScope) parentScope else vmScope,
                 ownsScope = true,
             )
@@ -419,6 +595,163 @@ class TraVerseAppGraph private constructor(
             )
         }
     }
+}
+
+private class ObservabilityLifecycleRecordingPort(
+    private val delegate: RecordingPort,
+    private val observabilityHub: ObservabilityHub,
+) : RecordingPort {
+    override suspend fun startRide(rideId: UuidV7): Boolean {
+        val started = delegate.startRide(rideId)
+        if (started) {
+            observabilityHub.onRideStarted()
+        }
+        return started
+    }
+
+    override suspend fun appendFix(rideId: UuidV7, point: TrackPoint): Boolean {
+        val ok = delegate.appendFix(rideId, point)
+        if (!ok) {
+            observabilityHub.notifyNativeDrainAvailable()
+        }
+        return ok
+    }
+
+    // INVARIANT: ADR-006 §4.3 — never release rideActive on raw finalizeRide exit (failed WAL finalize returns to PAUSED/RECORDING); HUD state collector releases rideActive only on confirmed SUMMARY/IDLE.
+    override suspend fun finalizeRide(rideId: UuidV7): Track? =
+        try {
+            delegate.finalizeRide(rideId).also { track ->
+                if (track == null) {
+                    observabilityHub.notifyNativeDrainAvailable()
+                }
+            }
+        } catch (t: Throwable) {
+            observabilityHub.notifyNativeDrainAvailable()
+            throw t
+        }
+}
+
+// INVARIANT: ADR-006 §4.3 — trigger zero-polling event-driven native drain on any L0 recording/routing/fog error without crossing Track 2.8A C++ boundaries.
+private class ObservabilityNotifyingRecordingBridge(
+    private val delegate: com.traverse.adapters.nativebridge.NativeRecordingBridge,
+    private val onNativeEvent: () -> Unit,
+) : com.traverse.adapters.nativebridge.NativeRecordingBridge by delegate {
+    override fun openWal(path: String): Long =
+        delegate.openWal(path).also { handle -> if (handle <= 0L) onNativeEvent() }
+
+    override fun appendFix(
+        walHandle: Long,
+        fix: com.traverse.adapters.nativebridge.NativeGpsFix,
+    ): com.traverse.adapters.nativebridge.TvRecStatus =
+        delegate.appendFix(walHandle, fix).also { status ->
+            if (status != com.traverse.adapters.nativebridge.TvRecStatus.OK) onNativeEvent()
+        }
+
+    override fun recoverWal(
+        path: String,
+        gapBreakMs: Long,
+    ): com.traverse.adapters.nativebridge.NativeWalRecovery =
+        delegate.recoverWal(path, gapBreakMs).also { rec ->
+            if (rec.status != com.traverse.adapters.nativebridge.TvRecStatus.OK || rec.droppedCorruptTail) {
+                onNativeEvent()
+            }
+        }
+
+    override fun closeWal(walHandle: Long): com.traverse.adapters.nativebridge.TvRecStatus =
+        delegate.closeWal(walHandle).also { status ->
+            if (status != com.traverse.adapters.nativebridge.TvRecStatus.OK) onNativeEvent()
+        }
+
+    override fun clipCircles(
+        points: List<com.traverse.adapters.nativebridge.NativeGpsFix>,
+        circles: List<com.traverse.adapters.nativebridge.NativeClipCircle>,
+        minTrimMeters: Double,
+        maxTrimMeters: Double,
+        seed: Long,
+    ): com.traverse.adapters.nativebridge.NativeClipResult =
+        delegate.clipCircles(points, circles, minTrimMeters, maxTrimMeters, seed).also { result ->
+            if (result.status != com.traverse.adapters.nativebridge.TvRecStatus.OK) onNativeEvent()
+        }
+}
+
+private class ObservabilityNotifyingRoutingBridge(
+    private val delegate: com.traverse.adapters.nativebridge.NativeRoutingBridge,
+    private val onNativeEvent: () -> Unit,
+) : com.traverse.adapters.nativebridge.NativeRoutingBridge by delegate {
+    override fun openActor(tilesTarPath: String): Long =
+        delegate.openActor(tilesTarPath).also { handle -> if (handle <= 0L) onNativeEvent() }
+
+    override fun route(
+        actorHandle: Long,
+        waypoints: List<com.traverse.domain.model.GeoCoordinate>,
+        searchCutoffMeters: Double,
+        stepsFactor: Double,
+    ): com.traverse.adapters.nativebridge.NativeRouteResponse =
+        delegate.route(actorHandle, waypoints, searchCutoffMeters, stepsFactor).also { response ->
+            if (response.status != com.traverse.adapters.nativebridge.TvRouteStatus.OK) onNativeEvent()
+        }
+}
+
+private class ObservabilityNotifyingFogPrepBridge(
+    private val delegate: com.traverse.adapters.nativebridge.NativeFogPrepBridge,
+    private val onNativeEvent: () -> Unit,
+) : com.traverse.adapters.nativebridge.NativeFogPrepBridge by delegate {
+    override fun create(): Long =
+        delegate.create().also { handle -> if (handle <= 0L) onNativeEvent() }
+
+    override fun setExploredCells(
+        handle: Long,
+        cells: List<com.traverse.adapters.nativebridge.NativeFogCellInput>,
+    ): com.traverse.adapters.nativebridge.TvFogStatus =
+        delegate.setExploredCells(handle, cells).also { status ->
+            if (status != com.traverse.adapters.nativebridge.TvFogStatus.OK) onNativeEvent()
+        }
+
+    override fun setCorridors(
+        handle: Long,
+        points: List<com.traverse.adapters.nativebridge.NativeFogCorridorPoint>,
+    ): com.traverse.adapters.nativebridge.TvFogStatus =
+        delegate.setCorridors(handle, points).also { status ->
+            if (status != com.traverse.adapters.nativebridge.TvFogStatus.OK) onNativeEvent()
+        }
+
+    override fun submitViewport(
+        handle: Long,
+        viewport: com.traverse.adapters.nativebridge.NativeFogViewport,
+    ): com.traverse.adapters.nativebridge.TvFogStatus =
+        delegate.submitViewport(handle, viewport).also { status ->
+            if (status != com.traverse.adapters.nativebridge.TvFogStatus.OK) onNativeEvent()
+        }
+
+    override fun acquireLatest(handle: Long): com.traverse.adapters.nativebridge.NativeFogGeometry =
+        delegate.acquireLatest(handle).also { geom ->
+            if (geom.status != com.traverse.adapters.nativebridge.TvFogStatus.OK &&
+                geom.status != com.traverse.adapters.nativebridge.TvFogStatus.ERR_NO_BUFFER_READY
+            ) {
+                onNativeEvent()
+            }
+        }
+
+    override fun waitLatest(
+        handle: Long,
+        minGenerationId: Long,
+        timeoutMs: Int,
+    ): com.traverse.adapters.nativebridge.NativeFogGeometry =
+        delegate.waitLatest(handle, minGenerationId, timeoutMs).also { geom ->
+            if (geom.status != com.traverse.adapters.nativebridge.TvFogStatus.OK &&
+                geom.status != com.traverse.adapters.nativebridge.TvFogStatus.ERR_NO_BUFFER_READY
+            ) {
+                onNativeEvent()
+            }
+        }
+
+    override fun prepareSync(
+        handle: Long,
+        viewport: com.traverse.adapters.nativebridge.NativeFogViewport,
+    ): com.traverse.adapters.nativebridge.NativeFogGeometry =
+        delegate.prepareSync(handle, viewport).also { geom ->
+            if (geom.status != com.traverse.adapters.nativebridge.TvFogStatus.OK) onNativeEvent()
+        }
 }
 
 private class IsolatedDatabaseContext(

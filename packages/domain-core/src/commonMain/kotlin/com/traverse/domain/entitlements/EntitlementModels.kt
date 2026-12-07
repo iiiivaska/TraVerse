@@ -81,6 +81,8 @@ data class PersistedEntitlementState(
     init {
         require(maxSeenWallClockMs >= 0L) { "maxSeenWallClockMs must be non-negative" }
     }
+
+    override fun toString(): String = "PersistedEntitlementState(<redacted>)"
 }
 
 /**
@@ -119,6 +121,8 @@ data class QuotaState(
     init {
         require(maxSeenWallClockMs >= 0L) { "maxSeenWallClockMs must be non-negative" }
     }
+
+    override fun toString(): String = "QuotaState(<redacted>)"
 }
 
 /** Result of reconciling persisted entitlement state, optional remote snapshot, and active Ride status. */

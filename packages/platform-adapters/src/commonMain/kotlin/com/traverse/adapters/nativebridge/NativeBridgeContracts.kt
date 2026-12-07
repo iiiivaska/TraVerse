@@ -85,7 +85,9 @@ data class NativeGpsFix(
     val speedMps: Float = Float.NaN,
     val segmentIndex: Int = 0,
     val flags: Int = 0,
-)
+) {
+    override fun toString(): String = "NativeGpsFix(<redacted>)"
+}
 
 data class NativeWalRecovery(
     val status: TvRecStatus,
@@ -95,20 +97,26 @@ data class NativeWalRecovery(
     val segmentCount: Int = 0,
     val gapBreakCount: Int = 0,
     val truncatedTailBytes: Long = 0L,
-)
+) {
+    override fun toString(): String = "NativeWalRecovery(status=$status, fixCount=${fixes.size}, segmentCount=$segmentCount)"
+}
 
 data class NativeClipCircle(
     val centerLatDeg: Double,
     val centerLonDeg: Double,
     val radiusMeters: Double,
-)
+) {
+    override fun toString(): String = "NativeClipCircle(<redacted>)"
+}
 
 data class NativeClipResult(
     val status: TvRecStatus,
     val points: List<NativeGpsFix> = emptyList(),
     val segmentCount: Int = 0,
     val appliedTrimMeters: Double = 0.0,
-)
+) {
+    override fun toString(): String = "NativeClipResult(status=$status, segmentCount=$segmentCount)"
+}
 
 data class NativeRouteResponse(
     val status: TvRouteStatus,
@@ -117,7 +125,9 @@ data class NativeRouteResponse(
     val maxSnapDistanceMeters: Double = 0.0,
     val tilesTraversed: Int = 0,
     val polyline6: String = "",
-)
+) {
+    override fun toString(): String = "NativeRouteResponse(status=$status, tilesTraversed=$tilesTraversed)"
+}
 
 data class NativeFogCellInput(
     val cellId: Long,
@@ -125,14 +135,18 @@ data class NativeFogCellInput(
     val centerLat: Double,
     val centerLon: Double,
     val radiusMeters: Float,
-)
+) {
+    override fun toString(): String = "NativeFogCellInput(<redacted>)"
+}
 
 data class NativeFogCorridorPoint(
     val lat: Double,
     val lon: Double,
     val radiusMeters: Float,
     val segmentBreak: Boolean = false,
-)
+) {
+    override fun toString(): String = "NativeFogCorridorPoint(<redacted>)"
+}
 
 data class NativeFogViewport(
     val minLat: Double,
@@ -143,7 +157,9 @@ data class NativeFogViewport(
     val pitchDeg: Float,
     val padRatio: Float,
     val generationId: Long,
-)
+) {
+    override fun toString(): String = "NativeFogViewport(<redacted>)"
+}
 
 data class NativeFogGeometry(
     val status: TvFogStatus,

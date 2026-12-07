@@ -609,6 +609,415 @@ class TraVerseAppGraphTest {
     }
 
     @Test
+    fun defaultProductionGraphWiresSentryEuBackendForExitInfoAndUnhandledExceptions() = runTest {
+        val tempRoot = Files.createTempDirectory("traverse-obs-backend-graph-test").toFile()
+        try {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val clock = Clock { 1_770_000_000_000L }
+            val idGen = UuidV7Generator(clock, Random(91))
+            val paths = testStoragePaths(tempRoot)
+            val bundle = JvmStorageFactory.create(
+                mainUrl = "jdbc:sqlite:${paths.mainDbFile.absolutePath}",
+                hkUrl = "jdbc:sqlite:${paths.healthKitDbFile.absolutePath}",
+                cacheUrl = "jdbc:sqlite:${paths.cacheDbFile.absolutePath}",
+            )
+            val storageHandle = TraVerseStorageHandle(bundle.repository, paths) { bundle.close() }
+
+            val graph = TraVerseAppGraph.create(
+                riderId = idGen.next(),
+                storageHandle = storageHandle,
+                nativeBridges = TraVerseNativeBridges(InMemoryRecordingBridge(), InMemoryRoutingBridge(), InMemoryFogPrepBridge()),
+                clock = clock,
+                idGenerator = idGen,
+                parentScope = CoroutineScope(dispatcher),
+                ownsScope = false,
+            )
+
+            graph.observabilityHub.recordApplicationExitInfo(
+                com.traverse.adapters.observability.ApplicationExitSummary(
+                    reason = 3,
+                    subreason = 19,
+                    importance = 125,
+                    pssKb = 65_536L,
+                    rssKb = 98_304L,
+                    activeWalFound = true,
+                ),
+            )
+            graph.observabilityHub.drainNow()
+            assertTrue(
+                graph.observabilityHub.captureUnhandledException(
+                    throwable = IllegalStateException("secret /data/user/0/com.traverse/home.fit 52.516275,13.377704"),
+                    channel = com.traverse.adapters.observability.LogChannel.APP_ANDROID_LIFECYCLE,
+                    isFatal = true,
+                ),
+                "Default Android production graph must wire active SentryEuAllowlistAdapter",
+            )
+
+            val diagFiles = paths.diagnosticsDirectory.listFiles()?.toList().orEmpty()
+            val eventFile = diagFiles.firstOrNull { it.name.startsWith("sentry-event-") && it.name.endsWith(".envelope") }
+            val fatalFile = diagFiles.firstOrNull { it.name.startsWith("sentry-fatal-") && it.name.endsWith(".envelope") }
+            assertNotNull(eventFile, "Expected persisted Sentry non-fatal envelope for PREV_PROCESS_EXIT in ${diagFiles.map { it.name }}")
+            assertNotNull(fatalFile, "Expected persisted Sentry fatal envelope in ${diagFiles.map { it.name }}")
+
+            val eventLines = eventFile.readText().trimEnd('\n').split('\n')
+            assertEquals(3, eventLines.size, "Sentry wire envelope must have 3 lines (header, item header, event payload)")
+            assertTrue(eventLines[1].contains("\"type\":\"event\""), eventLines[1])
+            assertTrue(eventLines[1].contains("\"length\":${eventLines[2].encodeToByteArray().size}"), eventLines[1])
+            assertTrue(eventLines[2].contains("\"event\":\"PREV_PROCESS_EXIT\""), eventLines[2])
+            assertTrue(eventLines[2].contains("\"active_wal_found\":true"), eventLines[2])
+
+            val fatalLines = fatalFile.readText().trimEnd('\n').split('\n')
+            assertEquals(3, fatalLines.size, "Fatal Sentry wire envelope must have 3 lines")
+            assertTrue(fatalLines[1].contains("\"length\":${fatalLines[2].encodeToByteArray().size}"), fatalLines[1])
+            assertTrue(fatalLines[2].contains("\"level\":\"fatal\""), fatalLines[2])
+            assertTrue(fatalLines[2].contains("\"type\":\"IllegalStateException\""), fatalLines[2])
+            assertFalse(fatalLines[2].contains("home.fit"), fatalLines[2])
+            assertFalse(fatalLines[2].contains("52.516"), fatalLines[2])
+
+            graph.close()
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun androidGraphInstallsDefaultUncaughtExceptionHandlerAndDefersNonFatalTelemetryDuringActiveRide() = runTest {
+        val tempRoot = Files.createTempDirectory("traverse-obs-lifecycle-crash-test").toFile()
+        val originalHandler = Thread.getDefaultUncaughtExceptionHandler()
+        var priorInvokedWith: Throwable? = null
+        val spyPriorHandler = Thread.UncaughtExceptionHandler { _, t -> priorInvokedWith = t }
+        Thread.setDefaultUncaughtExceptionHandler(spyPriorHandler)
+        try {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val clock = Clock { 1_770_000_000_000L }
+            val idGen = UuidV7Generator(clock, Random(97))
+            val riderId = idGen.next()
+            val paths = testStoragePaths(tempRoot)
+            val bundle = JvmStorageFactory.create(
+                mainUrl = "jdbc:sqlite:${paths.mainDbFile.absolutePath}",
+                hkUrl = "jdbc:sqlite:${paths.healthKitDbFile.absolutePath}",
+                cacheUrl = "jdbc:sqlite:${paths.cacheDbFile.absolutePath}",
+            )
+            val storageHandle = TraVerseStorageHandle(bundle.repository, paths) { bundle.close() }
+            val postedEnvelopes = java.util.concurrent.CopyOnWriteArrayList<String>()
+            val postThreads = java.util.concurrent.CopyOnWriteArrayList<String>()
+            val postLatch = java.util.concurrent.CountDownLatch(1)
+            val callerThreadName = Thread.currentThread().name
+            val euDsn = "https://publickey@o123456.ingest.de.sentry.io/42"
+            val storageGuard = com.traverse.adapters.observability.DiagnosticStorageGuard(
+                com.traverse.adapters.observability.JvmDiagnosticFileSystem(paths.diagnosticsDirectory),
+            )
+            val transport = com.traverse.adapters.observability.JvmDiskBackedSentryEuTransport(
+                dsn = euDsn,
+                storageGuard = storageGuard,
+                httpPoster = com.traverse.adapters.observability.SentryEuHttpPoster { _, _, _, wireBody ->
+                    postThreads.add(Thread.currentThread().name)
+                    postedEnvelopes.add(wireBody)
+                    postLatch.countDown()
+                    true
+                },
+            )
+
+            val graph = TraVerseAppGraph.create(
+                riderId = riderId,
+                storageHandle = storageHandle,
+                nativeBridges = TraVerseNativeBridges(InMemoryRecordingBridge(), InMemoryRoutingBridge(), InMemoryFogPrepBridge()),
+                clock = clock,
+                idGenerator = idGen,
+                parentScope = CoroutineScope(dispatcher),
+                ownsScope = false,
+                sentryEuDsn = euDsn,
+                telemetryTransport = transport,
+            )
+
+            // 1. Start Ride via public graph ActiveRideHudViewModel -> non-fatal telemetry MUST be deferred (0 uploads mid-ride)
+            graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId))
+            advanceUntilIdle()
+            graph.observabilityHub.emit(
+                com.traverse.adapters.observability.LogRecord(
+                    channel = com.traverse.adapters.observability.LogChannel.SDK_REC_WAL,
+                    eventName = "WAL_APPEND_ERR",
+                    level = com.traverse.adapters.observability.LogLevel.ERROR,
+                    statusCode = 7,
+                ),
+            )
+            graph.observabilityHub.drainNow()
+            assertEquals(0, postedEnvelopes.size, "Non-fatal remote upload must be deferred during active Ride (ADR-006 §4.3)")
+
+            // 2. Finish Ride via public graph ActiveRideHudViewModel -> flushes asynchronously on consumer thread (never blocking Ride save)
+            graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.FinishRide)
+            advanceUntilIdle()
+            assertTrue(postLatch.await(5, java.util.concurrent.TimeUnit.SECONDS), "Consumer thread did not flush deferred post-ride telemetry")
+            assertEquals(1, postedEnvelopes.size, "Finishing Ride must flush deferred non-fatal telemetry")
+            assertTrue(postedEnvelopes.single().contains("\"event\":\"WAL_APPEND_ERR\""))
+            assertTrue(
+                postThreads.all { it != callerThreadName && it == "traverse-obs-drainer" },
+                "Post-ride network flush must run on background consumer thread, got $postThreads",
+            )
+
+            // 3. Default JVM UncaughtExceptionHandler captures scrubbed fatal envelope and chains prior handler
+            val installedHandler = assertNotNull(Thread.getDefaultUncaughtExceptionHandler())
+            assertTrue(installedHandler !== spyPriorHandler, "Graph must install default UncaughtExceptionHandler")
+            val boom = IllegalStateException("secret /data/user/0/com.traverse/home.fit 52.516275,13.377704")
+            installedHandler.uncaughtException(Thread.currentThread(), boom)
+            assertEquals(boom, priorInvokedWith, "Prior UncaughtExceptionHandler must be chained")
+
+            val fatalFile = paths.diagnosticsDirectory.listFiles()
+                ?.firstOrNull { it.name.startsWith("sentry-fatal-") && it.name.endsWith(".envelope") }
+            assertNotNull(fatalFile, "Uncaught exception handler must persist fatal Sentry Envelope to disk")
+            val fatalText = fatalFile.readText()
+            assertTrue(fatalText.contains("\"type\":\"IllegalStateException\""), fatalText)
+            assertFalse(fatalText.contains("home.fit"), fatalText)
+            assertFalse(fatalText.contains("52.516"), fatalText)
+
+            // 4. Closing graph restores prior UncaughtExceptionHandler
+            graph.close()
+            assertEquals(spyPriorHandler, Thread.getDefaultUncaughtExceptionHandler())
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(originalHandler)
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun failedRideFinalizationAndResumeKeepNonFatalTelemetryDeferredUntilConfirmedFinish() = runTest {
+        val tempRoot = Files.createTempDirectory("traverse-failed-finalize-obs-test").toFile()
+        try {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val clock = Clock { 1_770_000_000_000L }
+            val idGen = UuidV7Generator(clock, Random(778))
+            val riderId = idGen.next()
+            val startRes8 = HexId(0x881f1d4881fffffL)
+            val paths = testStoragePaths(tempRoot)
+            val bundle = JvmStorageFactory.create(
+                mainUrl = "jdbc:sqlite:${paths.mainDbFile.absolutePath}",
+                hkUrl = "jdbc:sqlite:${paths.healthKitDbFile.absolutePath}",
+                cacheUrl = "jdbc:sqlite:${paths.cacheDbFile.absolutePath}",
+            )
+            val storageHandle = TraVerseStorageHandle(bundle.repository, paths) { bundle.close() }
+            val postedEnvelopes = java.util.concurrent.CopyOnWriteArrayList<String>()
+            val postLatch = java.util.concurrent.CountDownLatch(1)
+            val euDsn = "https://publickey@o123456.ingest.de.sentry.io/42"
+            val storageGuard = com.traverse.adapters.observability.DiagnosticStorageGuard(
+                com.traverse.adapters.observability.JvmDiagnosticFileSystem(paths.diagnosticsDirectory),
+            )
+            val transport = com.traverse.adapters.observability.JvmDiskBackedSentryEuTransport(
+                dsn = euDsn,
+                storageGuard = storageGuard,
+                httpPoster = com.traverse.adapters.observability.SentryEuHttpPoster { _, _, _, wireBody ->
+                    postedEnvelopes.add(wireBody)
+                    postLatch.countDown()
+                    true
+                },
+            )
+
+            val delegateRec = InMemoryRecordingBridge()
+            var failFirstRecover = true
+            val flakyRecordingBridge = object : NativeRecordingBridge by delegateRec {
+                override fun recoverWal(path: String, gapBreakMs: Long): NativeWalRecovery {
+                    if (failFirstRecover) {
+                        failFirstRecover = false
+                        return NativeWalRecovery(status = TvRecStatus.ERR_IO)
+                    }
+                    return delegateRec.recoverWal(path, gapBreakMs)
+                }
+            }
+
+            val graph = TraVerseAppGraph.create(
+                riderId = riderId,
+                storageHandle = storageHandle,
+                nativeBridges = TraVerseNativeBridges(flakyRecordingBridge, InMemoryRoutingBridge(), InMemoryFogPrepBridge()),
+                clock = clock,
+                idGenerator = idGen,
+                parentScope = CoroutineScope(dispatcher),
+                ownsScope = false,
+                startCellResolver = com.traverse.presentation.ride.StartCellResolverPort { startRes8 },
+                sentryEuDsn = euDsn,
+                telemetryTransport = transport,
+            )
+
+            // 1. Start Ride & record a confirmed GPS fix
+            graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId))
+            advanceUntilIdle()
+            graph.activeRideHudViewModel.onIntent(
+                ActiveRideHudIntent.RecordFix(
+                    point = TrackPoint(
+                        latDeg = 52.5200,
+                        lonDeg = 13.4050,
+                        timestampMs = 1_770_000_001_000L,
+                        horizontalAccuracyMeters = 4.0,
+                        speedMps = 6.0,
+                    ),
+                    startH3Res8 = startRes8,
+                ),
+            )
+            advanceUntilIdle()
+            assertTrue(graph.observabilityHub.isRideActive())
+
+            // 2. First FinishRide fails WAL recovery -> HUD stays PAUSED, rideActive MUST remain true (0 remote uploads)
+            graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.FinishRide)
+            advanceUntilIdle()
+            assertEquals(RideRecordingPhase.PAUSED, graph.activeRideHudViewModel.uiState.value.phase)
+            assertTrue(
+                graph.observabilityHub.isRideActive(),
+                "Failed WAL finalization returning to PAUSED must keep rideActive = true (ADR-006 §4.3)",
+            )
+
+            // 3. Resume Ride -> non-fatal events emitted after resume MUST remain deferred (0 uploads)
+            graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.ResumeRide)
+            advanceUntilIdle()
+            assertEquals(RideRecordingPhase.RECORDING, graph.activeRideHudViewModel.uiState.value.phase)
+            graph.observabilityHub.emit(
+                com.traverse.adapters.observability.LogRecord(
+                    channel = com.traverse.adapters.observability.LogChannel.SDK_REC_WAL,
+                    eventName = "WAL_APPEND_ERR",
+                    level = com.traverse.adapters.observability.LogLevel.ERROR,
+                    statusCode = 3,
+                ),
+            )
+            graph.observabilityHub.drainNow()
+            assertEquals(0, postedEnvelopes.size, "Resumed Ride after failed finalize must keep non-fatal uploads deferred")
+
+            // 4. Retry FinishRide succeeds -> HUD reaches SUMMARY, rideActive flips false and deferred event flushes
+            graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.FinishRide)
+            advanceUntilIdle()
+            assertEquals(RideRecordingPhase.SUMMARY, graph.activeRideHudViewModel.uiState.value.phase)
+            assertFalse(graph.observabilityHub.isRideActive())
+            assertTrue(postLatch.await(5, java.util.concurrent.TimeUnit.SECONDS), "Confirmed Ride finish must flush deferred telemetry")
+            assertEquals(1, postedEnvelopes.size)
+            assertTrue(postedEnvelopes.single().contains("\"event\":\"WAL_APPEND_ERR\""))
+
+            graph.close()
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun routingAndFogNativeErrorsTriggerEventDrivenNativeFlightRecorderDrainWithoutManagedSignals() = runTest {
+        val tempRoot = Files.createTempDirectory("traverse-l0-drain-trigger-test").toFile()
+        try {
+            val clock = Clock { 1_770_000_000_000L }
+            val idGen = UuidV7Generator(clock, Random(999))
+            val riderId = idGen.next()
+            val paths = testStoragePaths(tempRoot)
+            val bundle = JvmStorageFactory.create(
+                mainUrl = "jdbc:sqlite:${paths.mainDbFile.absolutePath}",
+                hkUrl = "jdbc:sqlite:${paths.healthKitDbFile.absolutePath}",
+                cacheUrl = "jdbc:sqlite:${paths.cacheDbFile.absolutePath}",
+            )
+            val handle = TraVerseStorageHandle(bundle.repository, paths) { bundle.close() }
+
+            val pendingNative = java.util.concurrent.ConcurrentLinkedQueue<com.traverse.adapters.observability.NativeFlightRecorderRecord>()
+            val drainedLatch = java.util.concurrent.CountDownLatch(2)
+            val nativePort = object : com.traverse.adapters.observability.NativeFlightRecorderPort {
+                override fun drainBatch(maxRecords: Int): List<com.traverse.adapters.observability.NativeFlightRecorderRecord> {
+                    val out = ArrayList<com.traverse.adapters.observability.NativeFlightRecorderRecord>()
+                    while (out.size < maxRecords) {
+                        val rec = pendingNative.poll() ?: break
+                        out.add(rec)
+                        drainedLatch.countDown()
+                    }
+                    return out
+                }
+
+                override fun totalDroppedCount(): Long = 0L
+
+                override fun setChannelMinLevel(channelWireName: String, level: com.traverse.adapters.observability.LogLevel) = Unit
+            }
+
+            val failingRoutingBridge = object : NativeRoutingBridge by InMemoryRoutingBridge() {
+                override fun route(
+                    actorHandle: Long,
+                    waypoints: List<GeoCoordinate>,
+                    searchCutoffMeters: Double,
+                    stepsFactor: Double,
+                ): NativeRouteResponse {
+                    pendingNative.add(
+                        com.traverse.adapters.observability.NativeFlightRecorderRecord(
+                            channelWireName = "sdk.route.actor",
+                            eventName = "ROUTE_ERR",
+                            levelCode = com.traverse.adapters.observability.LogLevel.ERROR.code,
+                            statusCode = 4,
+                            tidHash = 11L,
+                            monoNs = 100L,
+                            dictVersion = 1,
+                            droppedCount = 0L,
+                        ),
+                    )
+                    return NativeRouteResponse(status = TvRouteStatus.ERR_NO_PATH)
+                }
+            }
+            val failingFogBridge = object : NativeFogPrepBridge by InMemoryFogPrepBridge() {
+                override fun submitViewport(handle: Long, viewport: NativeFogViewport): TvFogStatus {
+                    pendingNative.add(
+                        com.traverse.adapters.observability.NativeFlightRecorderRecord(
+                            channelWireName = "sdk.fog.prep",
+                            eventName = "PREP_FRAME",
+                            levelCode = com.traverse.adapters.observability.LogLevel.ERROR.code,
+                            statusCode = 2,
+                            tidHash = 12L,
+                            monoNs = 200L,
+                            dictVersion = 1,
+                            droppedCount = 0L,
+                        ),
+                    )
+                    return TvFogStatus.ERR_OUT_OF_MEMORY
+                }
+            }
+
+            val graph = TraVerseAppGraph.create(
+                riderId = riderId,
+                storageHandle = handle,
+                nativeBridges = TraVerseNativeBridges(
+                    recording = InMemoryRecordingBridge(),
+                    routing = failingRoutingBridge,
+                    fogPrep = failingFogBridge,
+                ),
+                clock = clock,
+                idGenerator = idGen,
+                nativeFlightRecorder = nativePort,
+            )
+
+            assertTrue(graph.routingAdapter.open("/tmp/test-pack.tar"))
+            val routeRes = graph.routingAdapter.computeRoute(
+                listOf(GeoCoordinate(52.52, 13.40), GeoCoordinate(52.53, 13.41)),
+            )
+            assertEquals(null, routeRes)
+
+            assertTrue(graph.fogPrepAdapter.open())
+            val fogStatus = graph.fogPrepAdapter.submitViewport(
+                NativeFogViewport(
+                    minLat = 52.5,
+                    maxLat = 52.6,
+                    minLon = 13.3,
+                    maxLon = 13.5,
+                    zoom = 12.0,
+                    pitchDeg = 0f,
+                    padRatio = 0.1f,
+                    generationId = 1L,
+                ),
+            )
+            assertEquals(TvFogStatus.ERR_OUT_OF_MEMORY, fogStatus)
+
+            assertTrue(
+                drainedLatch.await(5, java.util.concurrent.TimeUnit.SECONDS),
+                "L0 routing and fog errors must wake background consumer and drain native records without any managed log signal",
+            )
+            val deadline = System.currentTimeMillis() + 3_000L
+            while (graph.observabilityHub.retainedJsonlRecords().size < 2 && System.currentTimeMillis() < deadline) {
+                Thread.sleep(10L)
+            }
+            val events = graph.observabilityHub.retainedJsonlRecords().map { it.ev }.toSet()
+            assertTrue("ROUTE_ERR" in events, "Expected ROUTE_ERR in $events")
+            assertTrue("PREP_FRAME" in events, "Expected PREP_FRAME in $events")
+            graph.close()
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
     fun rejectsOverlappingMainAndHealthKitDirectories() {
         val tempRoot = Files.createTempDirectory("traverse-paths-test").toFile()
         try {

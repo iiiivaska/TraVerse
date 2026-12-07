@@ -18,7 +18,8 @@ value class HexId(val raw: Long) : Comparable<HexId> {
 
     override fun compareTo(other: HexId): Int = raw.toULong().compareTo(other.raw.toULong())
 
-    override fun toString(): String = toHexString()
+    // INVARIANT: ADR-006 §5.2 — prevent accidental H3 cell leaks in logs/exceptions; use toHexString() explicitly.
+    override fun toString(): String = "HexId(<redacted>)"
 
     companion object {
         fun fromHexString(hex: String): HexId = HexId(hex.trim().toULong(16).toLong())
@@ -52,6 +53,8 @@ data class Hex(
     val isSocialAndBackupEligible: Boolean
         get() = hasNativeOrFileWitness
 
+    override fun toString(): String = "Hex(<redacted>)"
+
     companion object {
         const val PROVENANCE_NATIVE_GPS: Int = 1 shl 0
         const val PROVENANCE_FILE_IMPORT_FIT: Int = 1 shl 1
@@ -75,12 +78,14 @@ data class GeoCoordinate(
 ) {
     init {
         require(latDeg.isFinite() && latDeg in -90.0..90.0) {
-            "Latitude must be finite in [-90, 90], got $latDeg"
+            "Latitude must be finite in [-90, 90]"
         }
         require(lonDeg.isFinite() && lonDeg in -180.0..180.0) {
-            "Longitude must be finite in [-180, 180], got $lonDeg"
+            "Longitude must be finite in [-180, 180]"
         }
     }
+
+    override fun toString(): String = "GeoCoordinate(<redacted>)"
 }
 
 /**
@@ -103,4 +108,6 @@ data class Territory(
 
     val socialEligibleHexes: Set<Hex>
         get() = unlockedHexes.filterTo(LinkedHashSet()) { it.isSocialAndBackupEligible }
+
+    override fun toString(): String = "Territory(<redacted>)"
 }

@@ -42,7 +42,9 @@ data class RawLocationFix(
     val horizontalAccuracyMeters: Double? = null,
     val speedMps: Double? = null,
     val isMockLocation: Boolean = false,
-)
+) {
+    override fun toString(): String = "RawLocationFix(<redacted>)"
+}
 
 enum class LocationFixRejection {
     INVALID_COORDINATE,

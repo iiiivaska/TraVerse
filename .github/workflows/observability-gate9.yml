@@ -1,0 +1,110 @@
+name: Gate 9 — Observability Privacy Canary & Static Lint CI (ADR-006)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "packages/domain-core/**"
+      - "packages/storage/**"
+      - "packages/platform-adapters/**"
+      - "apps/android/**"
+      - "apps/ios/**"
+      - "scripts/inspect-logs.py"
+      - "scripts/check-observability-gate9.py"
+      - "scripts/check-apk-gate3.py"
+      - "tests/test_inspect_logs.py"
+      - "tests/test_observability_gate9.py"
+      - "tests/test_apk_gate3.py"
+      - ".github/workflows/observability-gate9.yml"
+  pull_request:
+    paths:
+      - "packages/domain-core/**"
+      - "packages/storage/**"
+      - "packages/platform-adapters/**"
+      - "apps/android/**"
+      - "apps/ios/**"
+      - "scripts/inspect-logs.py"
+      - "scripts/check-observability-gate9.py"
+      - "scripts/check-apk-gate3.py"
+      - "tests/test_inspect_logs.py"
+      - "tests/test_observability_gate9.py"
+      - "tests/test_apk_gate3.py"
+      - ".github/workflows/observability-gate9.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: observability-gate9-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  gate9-privacy-canary-and-static:
+    name: Gate 9 — Multi-Encoding Privacy Canary, CLI & Static Lint (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Gate 9 — Static privacy lint (toString, Sentry/crashpad ban, SwiftLint/Detekt, R8, Backup rules)
+        run: python3 scripts/check-observability-gate9.py
+
+      - name: Run Python unit tests (inspect-logs.py, Gate 9 static checks, Gate 3 libsentry*.so)
+        run: |
+          python3 -m unittest \
+            tests/test_inspect_logs.py \
+            tests/test_observability_gate9.py \
+            tests/test_apk_gate3.py -v
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Android SDK platform 35 & build-tools 35.0.0
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          test -x "${SDKMANAGER}"
+          yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses >/dev/null 2>&1 || true
+          "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --install \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "${GITHUB_ENV}"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "${GITHUB_ENV}"
+
+      - name: Set up Gradle 8.13
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+
+      - name: Run Gate 9 KMP Privacy Canary, Redaction & Android L4 Observability Tests
+        run: |
+          gradle \
+            :packages:domain-core:jvmTest \
+            :packages:storage:jvmTest \
+            :packages:platform-adapters:jvmTest \
+            :apps:android:testDebugUnitTest \
+            --no-daemon \
+            --no-configuration-cache \
+            --stacktrace
+
+  gate9-ios-observability:
+    name: Gate 9 — iOS L4 Observability, MetricKit & Redaction Tests (macOS)
+    needs: [gate9-privacy-canary-and-static]
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Run iOS non-UI TraVerseAppCore SwiftPM tests
+        run: swift test --package-path apps/ios
+
+      - name: Typecheck iOS TraVerseAppCore for iOS 16.4 Simulator
+        run: |
+          xcrun --sdk iphonesimulator swiftc -typecheck \
+            -target arm64-apple-ios16.4-simulator \
+            apps/ios/Sources/TraVerseAppCore/*.swift
