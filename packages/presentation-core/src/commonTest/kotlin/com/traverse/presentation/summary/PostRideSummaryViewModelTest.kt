@@ -301,4 +301,82 @@ class PostRideSummaryViewModelTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun overrideQuarantinedDescentRestoresQuarantinedSegmentHexesIntoPersistedRide() = runTest {
+        val hexQuarantined = HexId(0x8a2830828117fffL)
+        val storage = FakeStoragePort()
+        val rideWithQuarantined = sampleRide(
+            integrity = IntegrityFlag.TRIMMED_MOTORIZED,
+            quarantinedSegment = true,
+        ).copy(unlockedHexIds = setOf(hex1))
+        storage.saveRide(rideWithQuarantined)
+
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = PostRideSummaryViewModel(
+                storagePort = storage,
+                circleClipper = FakeCircleClipperPort(),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+                trackHexResolver = TrackHexResolverPort { segments ->
+                    if (segments.isNotEmpty()) setOf(hexQuarantined) else emptySet()
+                },
+            )
+            vm.onIntent(PostRideSummaryIntent.LoadRide(rideId))
+            advanceUntilIdle()
+
+            vm.onIntent(PostRideSummaryIntent.OverrideQuarantinedDescent)
+            advanceUntilIdle()
+
+            val persisted = assertNotNull(storage.getRideById(rideId))
+            assertEquals(IntegrityFlag.USER_OVERRIDDEN_DESCENT, persisted.provenance.integrityFlag)
+            assertEquals(setOf(hex1, hexQuarantined), persisted.unlockedHexIds)
+            assertEquals(setOf(hex1, hexQuarantined), vm.uiState.value.ride?.unlockedHexIds)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun prepareExportPreviewIsBlockedWhileSwitchingToAnotherRide() = runTest {
+        val rideBId = UuidV7.generate(1_700_000_099_000L)
+        val rideA = sampleRide()
+        val rideB = sampleRide().copy(
+            id = rideBId,
+            track = sampleRide().track!!.copy(rideId = rideBId),
+        )
+        val loadBGate = CompletableDeferred<Unit>()
+        val storage = FakeStoragePort().apply {
+            onGetRideById = { id ->
+                if (id == rideBId) loadBGate.await()
+            }
+        }
+        storage.saveRide(rideA)
+        storage.saveRide(rideB)
+        val clipper = FakeCircleClipperPort()
+
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = PostRideSummaryViewModel(storage, clipper, FakeRedactorPort(), scope)
+            vm.onIntent(PostRideSummaryIntent.LoadRide(rideA.id))
+            advanceUntilIdle()
+
+            vm.onIntent(PostRideSummaryIntent.LoadRide(rideB.id))
+            testScheduler.runCurrent()
+
+            vm.onIntent(PostRideSummaryIntent.PrepareExportPreview(seed = 55L, forSocialShare = true))
+            testScheduler.runCurrent()
+            assertEquals(0, clipper.clipCalls)
+            assertNull(vm.uiState.value.exportPreview)
+
+            loadBGate.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(rideB.id, vm.uiState.value.ride?.id)
+            assertNull(vm.uiState.value.exportPreview)
+        } finally {
+            scope.cancel()
+        }
+    }
 }

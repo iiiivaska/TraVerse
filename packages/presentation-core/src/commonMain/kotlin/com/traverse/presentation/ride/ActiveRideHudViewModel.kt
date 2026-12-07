@@ -375,6 +375,12 @@ public class ActiveRideHudViewModel(
                         } else {
                             snapshot.sessionHexIds
                         }
+                        // INVARIANT: compute persisted Ride distance strictly within final non-motorized TrackSegments so GPS-jump splits never add straight-line distance (ADR-003 §2.3 & §2.4).
+                        val finalDistanceMeters = if (track != null) {
+                            GeoMath.trackDistanceMeters(track)
+                        } else {
+                            snapshot.distanceMeters
+                        }
                         val ride = Ride(
                             id = rideId,
                             riderId = riderId,
@@ -383,7 +389,7 @@ public class ActiveRideHudViewModel(
                             title = snapshot.rideTitle,
                             startedAtMs = startedAtMs,
                             endedAtMs = endedAtMs,
-                            distanceMeters = snapshot.distanceMeters,
+                            distanceMeters = finalDistanceMeters,
                             startH3Res8 = startCell,
                             unlockedHexIds = eligibleHexIds,
                             track = track,
@@ -419,6 +425,7 @@ public class ActiveRideHudViewModel(
                             updateState { current ->
                                 current.copy(
                                     phase = RideRecordingPhase.SUMMARY,
+                                    distanceMeters = ride.distanceMeters,
                                     completedRide = ride,
                                     accessState = postRideEval?.accessState ?: current.accessState,
                                     isMidRideEntitlementProtected = false,

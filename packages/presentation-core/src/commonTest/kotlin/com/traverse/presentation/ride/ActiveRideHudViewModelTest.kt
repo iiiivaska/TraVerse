@@ -645,4 +645,56 @@ class ActiveRideHudViewModelTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun finalizeRecomputesDistanceFromFinalTrackSegmentsExcludingGpsTeleportJump() = runTest {
+        val clock = FakeClock(1_700_000_000_000L)
+        val storage = FakeStoragePort()
+        val p1 = TrackPoint(47.3769, 8.5417, timestampMs = clock.currentMs, speedMps = 6.0)
+        val p2 = TrackPoint(47.3779, 8.5417, timestampMs = clock.currentMs + 10_000L, speedMps = 6.0)
+        val pJump = TrackPoint(47.4500, 8.5417, timestampMs = clock.currentMs + 20_000L, speedMps = 6.0)
+        val p3 = TrackPoint(47.4510, 8.5417, timestampMs = clock.currentMs + 30_000L, speedMps = 6.0)
+        val recording = FakeRecordingPort().apply {
+            onFinalizeRide = { rideId ->
+                Track(
+                    id = UuidV7.generate(clock.currentMs),
+                    rideId = rideId,
+                    segments = listOf(
+                        TrackSegment(index = 0, points = listOf(p1, p2)),
+                        TrackSegment(index = 1, points = listOf(pJump, p3)),
+                    ),
+                )
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = ActiveRideHudViewModel(
+                recordingPort = recording,
+                storagePort = storage,
+                entitlementEngine = EntitlementEngine(clock),
+                clock = clock,
+                idGenerator = UuidV7Generator(clock, Random(45)),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+
+            vm.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId))
+            vm.onIntent(ActiveRideHudIntent.RecordFix(point = p1, discoveredHexId = hexA, startH3Res8 = startRes8))
+            vm.onIntent(ActiveRideHudIntent.RecordFix(point = p2, discoveredHexId = hexA))
+            vm.onIntent(ActiveRideHudIntent.RecordFix(point = pJump, discoveredHexId = hexB))
+            vm.onIntent(ActiveRideHudIntent.RecordFix(point = p3, discoveredHexId = hexB))
+            advanceUntilIdle()
+
+            assertTrue(vm.uiState.value.distanceMeters > 8_000.0)
+
+            vm.onIntent(ActiveRideHudIntent.FinishRide)
+            advanceUntilIdle()
+
+            val ride = assertNotNull(vm.uiState.value.completedRide)
+            assertTrue(ride.distanceMeters > 200.0 && ride.distanceMeters < 240.0)
+            assertEquals(ride.distanceMeters, vm.uiState.value.distanceMeters, 1e-6)
+        } finally {
+            scope.cancel()
+        }
+    }
 }

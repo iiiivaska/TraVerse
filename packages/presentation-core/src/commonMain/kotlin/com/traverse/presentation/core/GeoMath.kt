@@ -1,5 +1,6 @@
 package com.traverse.presentation.core
 
+import com.traverse.domain.model.Track
 import com.traverse.domain.model.TrackPoint
 import kotlin.math.PI
 import kotlin.math.atan2
@@ -20,5 +21,17 @@ internal object GeoMath {
         val a = sinLat * sinLat + cos(lat1) * cos(lat2) * sinLon * sinLon
         val c = 2.0 * atan2(sqrt(a), sqrt((1.0 - a).coerceAtLeast(0.0)))
         return EARTH_RADIUS_METERS * c
+    }
+
+    fun trackDistanceMeters(track: Track): Double {
+        var total = 0.0
+        for (segment in track.segments) {
+            if (segment.suspectedMotorized) continue
+            val pts = segment.points
+            for (i in 1 until pts.size) {
+                total += haversineMeters(pts[i - 1], pts[i])
+            }
+        }
+        return total
     }
 }

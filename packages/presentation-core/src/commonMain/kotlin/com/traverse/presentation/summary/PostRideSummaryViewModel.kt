@@ -1,8 +1,10 @@
 package com.traverse.presentation.summary
 
 import androidx.lifecycle.viewModelScope
+import com.traverse.domain.model.HexId
 import com.traverse.domain.model.IntegrityFlag
 import com.traverse.domain.model.Ride
+import com.traverse.domain.model.TrackSegment
 import com.traverse.domain.model.UuidV7
 import com.traverse.domain.ports.CircleClipperPort
 import com.traverse.domain.ports.RedactorPort
@@ -56,11 +58,16 @@ public sealed interface PostRideSummaryEffect {
     public data object DescentOverridden : PostRideSummaryEffect
 }
 
+public fun interface TrackHexResolverPort {
+    public suspend fun resolveHexIds(segments: List<TrackSegment>): Set<HexId>
+}
+
 public class PostRideSummaryViewModel(
     private val storagePort: StoragePort,
     circleClipper: CircleClipperPort,
     private val redactor: RedactorPort,
     scope: CoroutineScope,
+    private val trackHexResolver: TrackHexResolverPort = TrackHexResolverPort { emptySet() },
 ) : StateViewModel<PostRideSummaryUiState, PostRideSummaryEffect>(
     initialState = PostRideSummaryUiState(),
     scope = scope,
@@ -87,8 +94,18 @@ public class PostRideSummaryViewModel(
         val loadGeneration = ++rideLoadGeneration
         invalidateExportPreview()
         loadJob?.cancel()
+        // WHY: clear prior Ride synchronously before launching so PrepareExportPreview/ConfirmExport cannot operate on a stale Ride while switching.
+        updateState {
+            it.copy(
+                isLoading = true,
+                ride = null,
+                quarantinedSegmentCount = 0,
+                isSocialShareEligible = false,
+                exportPreview = null,
+                errorMessage = null,
+            )
+        }
         loadJob = viewModelScope.launch {
-            updateState { it.copy(isLoading = true, errorMessage = null, exportPreview = null) }
             try {
                 val result = runCancellableCatching {
                     val ride = storagePort.getRideById(rideId)
@@ -103,6 +120,7 @@ public class PostRideSummaryViewModel(
                                 it.copy(
                                     ride = null,
                                     activePrivacyZoneCount = PrivacyZonePolicy.activeZonesForExport(zones).size,
+                                    exportPreview = null,
                                     errorMessage = "Ride not found",
                                 )
                             }
@@ -119,6 +137,7 @@ public class PostRideSummaryViewModel(
                                 quarantinedSegmentCount = quarantined,
                                 isSocialShareEligible = socialEligible,
                                 activePrivacyZoneCount = activeZones.size,
+                                exportPreview = null,
                                 errorMessage = null,
                             )
                         }
@@ -138,6 +157,7 @@ public class PostRideSummaryViewModel(
     }
 
     private fun overrideQuarantinedDescent() {
+        if (currentState.isLoading) return
         val currentRide = currentState.ride ?: return
         if (!currentState.canOverrideDescent) return
         if (!overrideGate.tryAcquire()) return
@@ -148,10 +168,18 @@ public class PostRideSummaryViewModel(
         viewModelScope.launch {
             try {
                 val result = runCancellableCatching {
+                    val quarantinedSegments = currentRide.track?.segments?.filter { it.suspectedMotorized }.orEmpty()
+                    // INVARIANT: ADR-003 §2.4 requires restoring quarantined segment Hexes into unlockedHexIds when the Rider confirms a fast descent.
+                    val restoredHexIds = if (quarantinedSegments.isNotEmpty()) {
+                        trackHexResolver.resolveHexIds(quarantinedSegments)
+                    } else {
+                        emptySet()
+                    }
                     val updatedTrack = currentRide.track?.let { track ->
                         track.copy(segments = track.segments.map { it.copy(suspectedMotorized = false) })
                     }
                     val updatedRide = currentRide.copy(
+                        unlockedHexIds = currentRide.unlockedHexIds + restoredHexIds,
                         track = updatedTrack,
                         provenance = currentRide.provenance.copy(
                             integrityFlag = IntegrityFlag.USER_OVERRIDDEN_DESCENT,
@@ -188,6 +216,7 @@ public class PostRideSummaryViewModel(
     }
 
     private fun prepareExportPreview(seed: Long, forSocialShare: Boolean) {
+        if (currentState.isLoading) return
         val ride = currentState.ride
         if (ride == null) {
             updateState { it.copy(errorMessage = "Load a Ride before preparing export") }
@@ -259,6 +288,7 @@ public class PostRideSummaryViewModel(
     }
 
     private fun confirmExport() {
+        if (currentState.isLoading) return
         val preview = currentState.exportPreview
         if (preview == null) {
             updateState { it.copy(errorMessage = "Prepare a Privacy Zone preview before exporting") }
