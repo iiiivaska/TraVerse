@@ -30,6 +30,7 @@ from region_pack_builder.manifest import build_manifest_dict, write_manifest_jso
 from region_pack_builder.routing_tar import (
     CanonicalTile,
     build_routing_tar,
+    select_tiles_for_bbox,
     tile_for_lat_lon,
 )
 
@@ -43,6 +44,7 @@ def build_region_pack(
     epoch_config: EpochConfig,
     tiles_dir: Path,
     graph_lua_path: Path = DEFAULT_GRAPH_LUA_PATH,
+    owned_l2_tile_ids: Sequence[int] | None = None,
     basemap_pmtiles_path: Path | None = None,
     source_planet_pmtiles: Path | None = None,
     hex_records: Sequence[HexRecord] | None = None,
@@ -58,7 +60,13 @@ def build_region_pack(
     output_dir.mkdir(parents=True, exist_ok=True)
 
     routing_tar_path = output_dir / "routing.tar"
-    routing_summary = build_routing_tar(tiles_dir, routing_tar_path, require_covering_ancestors=True)
+    selected_tiles = select_tiles_for_bbox(tiles_dir, bbox, owned_l2_tile_ids=owned_l2_tile_ids)
+    routing_summary = build_routing_tar(
+        tiles_dir,
+        routing_tar_path,
+        tiles=selected_tiles,
+        require_covering_ancestors=True,
+    )
 
     routing_zst_path = output_dir / "routing.tar.zst"
     zst_bytes, zst_sha, zst_codec = compress_file(

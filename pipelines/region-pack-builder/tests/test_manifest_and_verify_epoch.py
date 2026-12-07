@@ -10,8 +10,10 @@ if _PIPELINE_ROOT not in sys.path:
     sys.path.insert(0, _PIPELINE_ROOT)
 
 from region_pack_builder.epoch import BBox, DEFAULT_EPOCH_CONFIG_PATH, DEFAULT_GRAPH_LUA_PATH, EpochConfig
+from region_pack_builder.hex_index import HexRecord, make_synthetic_h3_res10_index
 from region_pack_builder.manifest import ManifestError, validate_region_pack, verify_epoch_packs
-from region_pack_builder.pipeline import build_synthetic_region_pack
+from region_pack_builder.pipeline import build_region_pack, build_synthetic_region_pack
+from region_pack_builder.routing_tar import tile_for_lat_lon
 
 
 class TestManifestAndVerifyEpoch(unittest.TestCase):
@@ -168,6 +170,64 @@ class TestManifestAndVerifyEpoch(unittest.TestCase):
             basemap.write_bytes(bytes(bm_bytes))
             with self.assertRaises(ManifestError):
                 validate_region_pack(pack)
+
+    def test_build_region_pack_slices_disjoint_packs_from_shared_unified_tiles_dir(self) -> None:
+        cfg = self._epoch_config()
+        bbox_south = BBox.from_values(13.0, 52.25, 13.75, 52.5)
+        bbox_north = BBox.from_values(13.0, 52.5, 13.75, 52.75)
+
+        south_l2 = [tile_for_lat_lon(52.35, 13.15, 2), tile_for_lat_lon(52.35, 13.40, 2)]
+        north_l2 = [tile_for_lat_lon(52.60, 13.15, 2), tile_for_lat_lon(52.60, 13.40, 2)]
+        foreign_l2 = tile_for_lat_lon(41.72, 44.78, 2)
+
+        all_tiles = set(south_l2 + north_l2 + [foreign_l2])
+        for l2 in list(all_tiles):
+            all_tiles.add(l2.ancestor(1))
+            all_tiles.add(l2.ancestor(0))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            unified_dir = Path(tmp) / "unified_tiles"
+            for ct in sorted(all_tiles):
+                fp = unified_dir / ct.rel_path
+                fp.parent.mkdir(parents=True, exist_ok=True)
+                fp.write_bytes(f"UNIFIED:{ct.rel_path}".encode("ascii") * 16)
+
+            pack_s = Path(tmp) / "berlin_south"
+            pack_n = Path(tmp) / "berlin_north"
+            build_region_pack(
+                pack_id="eu-de-berlin-south",
+                pack_version="2026.12.01",
+                bbox=bbox_south,
+                output_dir=pack_s,
+                epoch_config=cfg,
+                tiles_dir=unified_dir,
+                graph_lua_path=DEFAULT_GRAPH_LUA_PATH,
+                hex_records=[HexRecord(make_synthetic_h3_res10_index(15, 1), 40)],
+                synthetic_basemap=True,
+            )
+            build_region_pack(
+                pack_id="eu-de-berlin-north",
+                pack_version="2026.12.01",
+                bbox=bbox_north,
+                output_dir=pack_n,
+                epoch_config=cfg,
+                tiles_dir=unified_dir,
+                graph_lua_path=DEFAULT_GRAPH_LUA_PATH,
+                hex_records=[HexRecord(make_synthetic_h3_res10_index(16, 1), 55)],
+                synthetic_basemap=True,
+            )
+
+            val_s = validate_region_pack(pack_s)
+            val_n = validate_region_pack(pack_n)
+            self.assertEqual(val_s["owned_l2_tile_ids"], sorted(t.tile_id for t in south_l2))
+            self.assertEqual(val_n["owned_l2_tile_ids"], sorted(t.tile_id for t in north_l2))
+            self.assertNotIn(foreign_l2.tile_id, val_s["owned_l2_tile_ids"])
+            self.assertNotIn(foreign_l2.tile_id, val_n["owned_l2_tile_ids"])
+
+            epoch_res = verify_epoch_packs([pack_s, pack_n])
+            self.assertEqual(epoch_res["status"], "PASS")
+            self.assertEqual(epoch_res["total_unique_l2_tiles"], 4)
+            self.assertGreaterEqual(epoch_res["shared_ancestor_count"], 2)
 
 
 if __name__ == "__main__":

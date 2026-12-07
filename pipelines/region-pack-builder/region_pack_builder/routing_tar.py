@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
 
+from region_pack_builder.epoch import BBox
+
 TAR_BLOCK_SIZE = 512
 INDEX_FILE_NAME = "index.bin"
 MAX_USTAR_FILE_SIZE = 0o77777777777
@@ -222,6 +224,66 @@ def _scan_tile_dir(tile_dir: Path) -> list[tuple[CanonicalTile, Path]]:
             discovered[ct] = fpath
 
     return sorted(discovered.items(), key=lambda item: item[0])
+
+
+def _bbox_contains_point_half_open(bbox: BBox, lat: float, lon: float) -> bool:
+    lat_ok = (bbox.min_lat <= lat < bbox.max_lat) or (bbox.max_lat == 90.0 and lat == 90.0)
+    lon_ok = (bbox.min_lon <= lon < bbox.max_lon) or (bbox.max_lon == 180.0 and lon == 180.0)
+    return lat_ok and lon_ok
+
+
+def select_tiles_for_bbox(
+    tile_dir: Path,
+    bbox: BBox,
+    *,
+    owned_l2_tile_ids: Sequence[int] | None = None,
+) -> list[CanonicalTile]:
+    scanned = _scan_tile_dir(tile_dir)
+    available = {ct for ct, _ in scanned}
+
+    selected_l2: list[CanonicalTile] = []
+    if owned_l2_tile_ids is not None:
+        if not owned_l2_tile_ids:
+            raise RoutingTarError("owned_l2_tile_ids must be non-empty when provided")
+        for tid in sorted(set(owned_l2_tile_ids)):
+            if isinstance(tid, bool) or not isinstance(tid, int):
+                raise RoutingTarError(f"Invalid owned L2 tile ID: {tid!r}")
+            ct = CanonicalTile(level=2, tile_id=tid)
+            if ct not in available:
+                raise RoutingTarError(f"Requested owned L2 tile missing from {tile_dir}: {ct.rel_path}")
+            t_min_lat, t_min_lon, t_max_lat, t_max_lon = ct.bbox
+            tile_box = BBox.from_values(t_min_lon, t_min_lat, t_max_lon, t_max_lat)
+            if not tile_box.intersects(bbox):
+                raise RoutingTarError(
+                    f"Requested owned L2 tile {ct.rel_path} outside pack bbox {bbox.as_csv()}"
+                )
+            selected_l2.append(ct)
+    else:
+        # INVARIANT (ADR-002 §2.3): half-open [min, max) center ownership guarantees disjoint L2 packs on shared seams
+        for ct in sorted(available):
+            if ct.level != 2:
+                continue
+            c_lat, c_lon = ct.center
+            if _bbox_contains_point_half_open(bbox, c_lat, c_lon):
+                selected_l2.append(ct)
+        if not selected_l2:
+            fallback = tile_for_lat_lon((bbox.min_lat + bbox.max_lat) * 0.5, (bbox.min_lon + bbox.max_lon) * 0.5, 2)
+            if fallback in available:
+                selected_l2.append(fallback)
+        if not selected_l2:
+            raise RoutingTarError(f"No Level 2 tiles in {tile_dir} match bbox {bbox.as_csv()}")
+
+    selected: set[CanonicalTile] = set(selected_l2)
+    for l2 in selected_l2:
+        for anc_lvl in (1, 0):
+            anc = l2.ancestor(anc_lvl)
+            if anc not in available:
+                raise RoutingTarError(
+                    f"Missing covering L{anc_lvl} ancestor {anc.rel_path} in {tile_dir} for {l2.rel_path}"
+                )
+            selected.add(anc)
+
+    return sorted(selected)
 
 
 def build_routing_tar(

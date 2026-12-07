@@ -29,12 +29,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Ensure zstd CLI is available
+      - name: Ensure zstd and lua5.3 CLIs are available
         run: |
-          if ! command -v zstd >/dev/null 2>&1; then
-            sudo apt-get update && sudo apt-get install -y zstd
+          if ! command -v zstd >/dev/null 2>&1 || ! command -v lua5.3 >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y zstd lua5.3
           fi
           zstd --version
+          lua5.3 -v
           python3 --version
           cmake --version
 

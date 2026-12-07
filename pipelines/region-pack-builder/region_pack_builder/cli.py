@@ -36,6 +36,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_build.add_argument("--epoch-config", default=str(DEFAULT_EPOCH_CONFIG_PATH), help="Path to epoch_config.json")
     p_build.add_argument("--graph-lua", default=str(DEFAULT_GRAPH_LUA_PATH), help="Path to canonical cycling graph.lua")
     p_build.add_argument("--tiles-dir", default=None, help="Directory of unified Valhalla .gph tiles")
+    p_build.add_argument("--owned-l2-tiles", default=None, help="Optional comma-separated explicit owned Level 2 tile IDs")
     p_build.add_argument("--basemap-pmtiles", default=None, help="Pre-extracted basemap.pmtiles file")
     p_build.add_argument("--planet-pmtiles", default=None, help="Source planet.pmtiles for pmtiles extract")
     p_build.add_argument("--hex-input-json", default=None, help="JSON list of H3 Res 10 records with DEM elevation_m")
@@ -88,6 +89,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             else:
                 if not args.tiles_dir:
                     raise ValueError("--tiles-dir is required unless --synthetic-fixture is set")
+                owned_l2: list[int] | None = None
+                if args.owned_l2_tiles:
+                    try:
+                        owned_l2 = [int(tok.strip()) for tok in args.owned_l2_tiles.split(",") if tok.strip()]
+                    except ValueError as exc:
+                        raise ValueError(f"Invalid --owned-l2-tiles list: {args.owned_l2_tiles!r}") from exc
                 res = build_region_pack(
                     pack_id=args.pack_id,
                     pack_version=args.pack_version,
@@ -96,6 +103,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     epoch_config=epoch_cfg,
                     tiles_dir=Path(args.tiles_dir),
                     graph_lua_path=graph_lua,
+                    owned_l2_tile_ids=owned_l2,
                     basemap_pmtiles_path=Path(args.basemap_pmtiles) if args.basemap_pmtiles else None,
                     source_planet_pmtiles=Path(args.planet_pmtiles) if args.planet_pmtiles else None,
                     hex_input_json=Path(args.hex_input_json) if args.hex_input_json else None,

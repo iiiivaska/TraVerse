@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import math
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -55,14 +57,57 @@ class TestBBoxValidation(unittest.TestCase):
 
 
 class TestEpochAndValhallaConfig(unittest.TestCase):
-    def test_canonical_graph_lua_blocks_motorways_unprotected_trunks_and_impassable_trails(self) -> None:
+    def test_canonical_graph_lua_implements_valhalla_lua_contract(self) -> None:
         self.assertTrue(DEFAULT_GRAPH_LUA_PATH.is_file())
         lua_text = DEFAULT_GRAPH_LUA_PATH.read_text(encoding="utf-8")
-        self.assertIn("motorway", lua_text)
-        self.assertIn("trunk", lua_text)
-        self.assertIn("cycleway", lua_text)
-        self.assertIn("sac_scale", lua_text)
-        self.assertIn("function way_function", lua_text)
+        for symbol in (
+            "function ways_proc",
+            "function nodes_proc",
+            "function rels_proc",
+            "function rel_members_proc",
+            "motorway",
+            "trunk",
+            "cycleway",
+            "sac_scale",
+        ):
+            self.assertIn(symbol, lua_text)
+
+        lua_bin = shutil.which("luajit") or shutil.which("lua5.3") or shutil.which("lua")
+        if not lua_bin:
+            return
+
+        probe_script = f"""
+dofile({json.dumps(str(DEFAULT_GRAPH_LUA_PATH))})
+
+local f1, kv1, p1, r1 = ways_proc({{highway="cycleway"}}, 1)
+assert(f1 == 0 and kv1.bike_forward == "true" and kv1.bike_backward == "true" and kv1.auto_forward == "false" and p1 == 0 and r1 == 0)
+
+local f2, _ = ways_proc({{highway="motorway"}}, 1)
+assert(f2 == 1)
+
+local f3, _ = ways_proc({{highway="trunk"}}, 1)
+assert(f3 == 1)
+
+local f4, kv4 = ways_proc({{highway="trunk", cycleway="track"}}, 2)
+assert(f4 == 0 and kv4.bike_forward == "true" and kv4.cycle_lane_forward == 3)
+
+local f5, _ = ways_proc({{highway="steps"}}, 1)
+assert(f5 == 1)
+
+local f6, _ = ways_proc({{highway="path", sac_scale="alpine_hiking"}}, 2)
+assert(f6 == 1)
+
+local f7, kv7 = ways_proc({{highway="primary", maxspeed="70"}}, 2)
+assert(f7 == 0 and kv7.cycle_lane_forward == 0 and kv7.shoulder_right == "false" and kv7.max_speed == 70)
+
+local nf1, nkv1 = nodes_proc({{barrier="wall"}}, 1)
+assert(nf1 == 0 and nkv1.access_mask == 0 and nkv1.tagged_access == 1)
+
+local rf1, rkv1 = rels_proc({{type="route", route="bicycle", network="ncn"}}, 3)
+assert(rf1 == 0 and rkv1.bike_network_mask == 1)
+"""
+        proc = subprocess.run([lua_bin, "-e", probe_script], capture_output=True, text=True, check=False)
+        self.assertEqual(proc.returncode, 0, f"{lua_bin} failed:\n{proc.stdout}\n{proc.stderr}")
 
     def test_graph_epoch_id_is_deterministic_and_sensitive_to_graph_lua_and_params(self) -> None:
         base_cfg = EpochConfig(

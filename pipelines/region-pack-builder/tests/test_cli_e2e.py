@@ -167,6 +167,21 @@ class TestRegionPackBuilderCLI(unittest.TestCase):
             self.assertEqual(r_val.returncode, 0, r_val.stderr)
             self.assertEqual(json.loads(r_val.stdout)["status"], "PASS")
 
+            out_explicit = Path(tmp) / "pack_explicit_l2"
+            res_exp = _run_cli(
+                "build",
+                "--pack-id", "eu-de-berlin-explicit",
+                "--pack-version", "2026.12.01",
+                "--bbox", bbox.as_csv(),
+                "--tiles-dir", str(tiles_dir),
+                "--owned-l2-tiles", str(l2.tile_id),
+                "--basemap-pmtiles", str(bm_src),
+                "--hex-input-json", str(hex_json),
+                "--output-dir", str(out_explicit),
+            )
+            self.assertEqual(res_exp.returncode, 0, res_exp.stderr)
+            self.assertEqual(_run_cli("validate", "--pack-dir", str(out_explicit)).returncode, 0)
+
 
 
 if __name__ == "__main__":
