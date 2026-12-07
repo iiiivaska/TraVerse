@@ -14,6 +14,7 @@
 #include <vector>
 
 #if defined(__ANDROID__)
+#  include <EGL/egl.h>
 #  include <GLES3/gl3.h>
 #  include <android/log.h>
 #  include <jni.h>
@@ -625,6 +626,22 @@ public:
         drain_gl_errors();
     }
 
+    bool execute_offscreen_pass1_only(
+        uint32_t viewport_w,
+        uint32_t viewport_h,
+        double zoom,
+        const std::array<double, 16>& projection_matrix
+    ) noexcept {
+        if (!state_ || cell_program_ == 0 || capsule_program_ == 0) {
+            return false;
+        }
+        const uint64_t renders_before = state_->snapshot_stats().pass1_render_count;
+        render_passes(viewport_w, viewport_h, zoom, projection_matrix);
+        glFinish();
+        const uint64_t renders_after = state_->snapshot_stats().pass1_render_count;
+        return renders_after > renders_before && r8_tex_ != 0 && r8_fbo_ != 0;
+    }
+
 private:
     static GLuint compile_shader(GLenum type, const char* src) noexcept {
         GLuint shader = glCreateShader(type);
@@ -887,6 +904,124 @@ uint32_t tv_fog_gl_make_anchored_mvp(
 }
 
 __attribute__((visibility("default")))
+uint32_t tv_fog_gl_render_offscreen_pass1(
+    void* state_handle,
+    uint32_t viewport_w,
+    uint32_t viewport_h,
+    double min_lat,
+    double max_lat,
+    double min_lon,
+    double max_lon
+) {
+    if (state_handle == nullptr || viewport_w == 0u || viewport_h == 0u ||
+        !std::isfinite(min_lat) || !std::isfinite(max_lat) ||
+        !std::isfinite(min_lon) || !std::isfinite(max_lon) ||
+        min_lat > max_lat || min_lon > max_lon) {
+        return 0u;
+    }
+#if defined(__ANDROID__)
+    auto* ptr = static_cast<std::shared_ptr<traverse::fog::gl::FogSharedState>*>(state_handle);
+    if (!(*ptr)) {
+        return 0u;
+    }
+
+    // Save any caller EGL context so isolated offscreen rendering never disrupts another surface.
+    const EGLDisplay prev_display = eglGetCurrentDisplay();
+    const EGLSurface prev_draw = eglGetCurrentSurface(EGL_DRAW);
+    const EGLSurface prev_read = eglGetCurrentSurface(EGL_READ);
+    const EGLContext prev_ctx = eglGetCurrentContext();
+
+    EGLDisplay display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+    if (display == EGL_NO_DISPLAY || !eglInitialize(display, nullptr, nullptr)) {
+        return 0u;
+    }
+
+    const EGLint config_attribs[] = {
+        EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
+        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
+        EGL_RED_SIZE, 8,
+        EGL_GREEN_SIZE, 8,
+        EGL_BLUE_SIZE, 8,
+        EGL_ALPHA_SIZE, 8,
+        EGL_NONE
+    };
+    EGLConfig config = nullptr;
+    EGLint num_configs = 0;
+    if (!eglChooseConfig(display, config_attribs, &config, 1, &num_configs) || num_configs < 1) {
+        return 0u;
+    }
+
+    const EGLint pbuffer_attribs[] = {
+        EGL_WIDTH, 1,
+        EGL_HEIGHT, 1,
+        EGL_NONE
+    };
+    EGLSurface surface = eglCreatePbufferSurface(display, config, pbuffer_attribs);
+    const EGLint ctx_attribs[] = {
+        EGL_CONTEXT_CLIENT_VERSION, 3,
+        EGL_NONE
+    };
+    // EGL_NO_CONTEXT share guarantees zero shared GL textures/FBOs with the live MapLibre context.
+    EGLContext ctx = eglCreateContext(display, config, EGL_NO_CONTEXT, ctx_attribs);
+    if (surface == EGL_NO_SURFACE || ctx == EGL_NO_CONTEXT) {
+        if (surface != EGL_NO_SURFACE) eglDestroySurface(display, surface);
+        if (ctx != EGL_NO_CONTEXT) eglDestroyContext(display, ctx);
+        return 0u;
+    }
+
+    bool ok = false;
+    if (eglMakeCurrent(display, surface, surface, ctx)) {
+        double zoom = 14.0;
+        {
+            std::lock_guard<std::mutex> lock((*ptr)->mutex);
+            const auto& active = (*ptr)->double_buffer[(*ptr)->active_read_index];
+            zoom = std::isfinite(active.zoom) ? active.zoom : 14.0;
+            (*ptr)->force_pass1_redraw = true;
+        }
+        const double world_scale = 512.0 * std::pow(2.0, zoom);
+        auto merc_y = [](double lat_deg) {
+            const double c = std::clamp(lat_deg, -85.05112878, 85.05112878);
+            const double s = std::sin(c * (3.14159265358979323846 / 180.0));
+            return 0.5 - std::log((1.0 + s) / (1.0 - s)) / (4.0 * 3.14159265358979323846);
+        };
+        const double min_x = ((min_lon + 180.0) / 360.0) * world_scale;
+        const double max_x = ((max_lon + 180.0) / 360.0) * world_scale;
+        const double y_n = merc_y(max_lat) * world_scale;
+        const double y_s = merc_y(min_lat) * world_scale;
+        const double min_y = std::min(y_n, y_s);
+        const double max_y = std::max(y_n, y_s);
+        const double half_w = std::max(1e-3, 0.5 * (max_x - min_x));
+        const double half_h = std::max(1e-3, 0.5 * (max_y - min_y));
+        const double cx = 0.5 * (min_x + max_x);
+        const double cy = 0.5 * (min_y + max_y);
+
+        const std::array<double, 16> ortho_proj = {
+            1.0 / half_w, 0.0, 0.0, 0.0,
+            0.0, -1.0 / half_h, 0.0, 0.0,
+            0.0, 0.0, 1.0, 0.0,
+            -cx / half_w, cy / half_h, 0.0, 1.0
+        };
+
+        traverse::fog::gl::GlFogRenderer isolated_renderer(*ptr);
+        isolated_renderer.initialize();
+        ok = isolated_renderer.execute_offscreen_pass1_only(viewport_w, viewport_h, zoom, ortho_proj);
+        isolated_renderer.deinitialize();
+    }
+
+    if (prev_display != EGL_NO_DISPLAY && prev_ctx != EGL_NO_CONTEXT) {
+        eglMakeCurrent(prev_display, prev_draw, prev_read, prev_ctx);
+    } else {
+        eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    }
+    eglDestroySurface(display, surface);
+    eglDestroyContext(display, ctx);
+    return ok ? 1u : 0u;
+#else
+    return 0u;
+#endif
+}
+
+__attribute__((visibility("default")))
 void tv_fog_gl_get_stats(void* state_handle, tv_fog_gl_lifecycle_stats_t* out_stats) {
     if (state_handle == nullptr || out_stats == nullptr) {
         return;
@@ -1040,6 +1175,32 @@ Java_com_traverse_mapfog_FogLayerNative_nativeNotifyStyleReload(JNIEnv*, jclass,
 JNIEXPORT void JNICALL
 Java_com_traverse_mapfog_FogLayerNative_nativeNotifySurfaceRecreate(JNIEnv*, jclass, jlong handle) {
     tv_fog_gl_notify_surface_recreate(reinterpret_cast<void*>(handle));
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_traverse_mapfog_FogLayerNative_nativeRenderOffscreenPass1(
+    JNIEnv*,
+    jclass,
+    jlong handle,
+    jint viewport_w,
+    jint viewport_h,
+    jdouble min_lat,
+    jdouble max_lat,
+    jdouble min_lon,
+    jdouble max_lon
+) {
+    if (handle == 0 || viewport_w <= 0 || viewport_h <= 0) {
+        return JNI_FALSE;
+    }
+    return tv_fog_gl_render_offscreen_pass1(
+        reinterpret_cast<void*>(handle),
+        static_cast<uint32_t>(viewport_w),
+        static_cast<uint32_t>(viewport_h),
+        static_cast<double>(min_lat),
+        static_cast<double>(max_lat),
+        static_cast<double>(min_lon),
+        static_cast<double>(max_lon)
+    ) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jlongArray JNICALL

@@ -119,6 +119,9 @@ class MapEngineControllerTest {
                 assertEquals(1, result.culledCellCount)
                 assertEquals(540, result.maskWidth)
                 assertFalse(result.effectiveVisualConfig.shimmerEnabled)
+                // Headless JVM has no Android EGL/GLES context: pass1Executed must honestly report false.
+                assertEquals(FogLayerNative.isNativeAvailable(), result.renderedOnGles)
+                assertEquals(result.renderedOnGles, result.pass1Executed)
                 assertEquals(before, live.latestVisibilityMaskDescriptor)
             }
         }

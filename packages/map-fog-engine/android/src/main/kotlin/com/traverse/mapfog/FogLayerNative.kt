@@ -74,6 +74,24 @@ internal object FogLayerNative {
         nativeNotifySurfaceRecreate(stateHandle)
     }
 
+    fun renderOffscreenPass1(
+        stateHandle: Long,
+        viewportWidthPx: Int,
+        viewportHeightPx: Int,
+        viewport: GeoBoundingBox,
+    ): Boolean {
+        if (stateHandle == 0L || !isNativeAvailable()) return false
+        return nativeRenderOffscreenPass1(
+            stateHandle = stateHandle,
+            viewportWidthPx = viewportWidthPx,
+            viewportHeightPx = viewportHeightPx,
+            minLat = viewport.minLat,
+            maxLat = viewport.maxLat,
+            minLon = viewport.minLon,
+            maxLon = viewport.maxLon,
+        )
+    }
+
     fun getLifecycleStats(stateHandle: Long): LongArray {
         if (stateHandle == 0L || !isNativeAvailable()) return LongArray(6)
         return nativeGetLifecycleStats(stateHandle)
@@ -134,6 +152,17 @@ internal object FogLayerNative {
 
     @JvmStatic
     private external fun nativeNotifySurfaceRecreate(stateHandle: Long)
+
+    @JvmStatic
+    private external fun nativeRenderOffscreenPass1(
+        stateHandle: Long,
+        viewportWidthPx: Int,
+        viewportHeightPx: Int,
+        minLat: Double,
+        maxLat: Double,
+        minLon: Double,
+        maxLon: Double,
+    ): Boolean
 
     @JvmStatic
     private external fun nativeGetLifecycleStats(stateHandle: Long): LongArray

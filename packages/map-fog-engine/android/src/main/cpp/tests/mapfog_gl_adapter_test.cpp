@@ -53,6 +53,15 @@ uint32_t tv_fog_gl_make_anchored_mvp(
     double zoom,
     float* out_mvp16
 );
+uint32_t tv_fog_gl_render_offscreen_pass1(
+    void* state_handle,
+    uint32_t viewport_w,
+    uint32_t viewport_h,
+    double min_lat,
+    double max_lat,
+    double min_lon,
+    double max_lon
+);
 void tv_fog_gl_get_stats(void* state_handle, tv_fog_gl_lifecycle_stats_t* out_stats);
 
 } // extern "C"
@@ -192,6 +201,11 @@ int main() {
             "Lifecycle counters mismatch");
     REQUIRE(stats.mask_width == 540u && stats.mask_height == 1200u,
             "Half-res R8 mask dimensions mismatch");
+
+    // Regression: on non-Android hosts without an EGL/GLES context, offscreen Pass 1 MUST NOT
+    // report fake GPU execution success.
+    REQUIRE(tv_fog_gl_render_offscreen_pass1(state, 1080u, 1080u, 52.500, 52.530, 13.330, 13.390) == 0u,
+            "Offscreen Pass 1 must honestly return 0 when no Android EGL/GLES context is available");
 
     tv_fog_gl_state_destroy(state);
     std::printf("mapfog_gl_adapter regression test: PASS (renders=%llu, skips=%llu)\n",
