@@ -201,7 +201,8 @@ public class ActiveRideHudViewModel(
                                     isMidRideEntitlementProtected = eval.activeRideDowngradeDeferred,
                                 )
                             }
-                            emitEffect(ActiveRideHudEffect.RideStarted(rideId))
+                            // INVARIANT: never suspend on UI effect delivery while holding fixMutex (background GPS recording has no active UI collector).
+                            tryEmitEffect(ActiveRideHudEffect.RideStarted(rideId))
                         },
                         onFailure = { error ->
                             updateState {
@@ -237,7 +238,8 @@ public class ActiveRideHudViewModel(
                 result.fold(
                     onSuccess = { confirmed ->
                         if (!confirmed) {
-                            emitEffect(ActiveRideHudEffect.WalAppendRejected(intent.point.timestampMs))
+                            updateState { it.copy(errorMessage = "GPS fix could not be persisted to WAL") }
+                            tryEmitEffect(ActiveRideHudEffect.WalAppendRejected(intent.point.timestampMs))
                             return@fold
                         }
                         val previous = lastConfirmedPoint
@@ -449,13 +451,13 @@ public class ActiveRideHudViewModel(
                                         )
                                     }
                                     if (downgradedAfterRide) {
-                                        emitEffect(
+                                        tryEmitEffect(
                                             ActiveRideHudEffect.PostRideDowngradeApplied(
                                                 showOfflineRecheckBanner = postRideEval!!.showOfflineRecheckBanner,
                                             ),
                                         )
                                     }
-                                    emitEffect(ActiveRideHudEffect.EmptyRideDiscarded(outcome.rideId))
+                                    tryEmitEffect(ActiveRideHudEffect.EmptyRideDiscarded(outcome.rideId))
                                 }
 
                                 is FinalizeOutcome.Persisted -> {
@@ -473,13 +475,13 @@ public class ActiveRideHudViewModel(
                                         )
                                     }
                                     if (downgradedAfterRide) {
-                                        emitEffect(
+                                        tryEmitEffect(
                                             ActiveRideHudEffect.PostRideDowngradeApplied(
                                                 showOfflineRecheckBanner = postRideEval!!.showOfflineRecheckBanner,
                                             ),
                                         )
                                     }
-                                    emitEffect(ActiveRideHudEffect.RideFinalized(ride))
+                                    tryEmitEffect(ActiveRideHudEffect.RideFinalized(ride))
                                 }
                             }
                         },

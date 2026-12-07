@@ -904,4 +904,56 @@ class ActiveRideHudViewModelTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun repeatedWalAppendRejectionsWithoutEffectCollectorNeverDeadlockRecordingOrFinish() = runTest {
+        val clock = FakeClock(1_700_000_000_000L)
+        val storage = FakeStoragePort()
+        val recording = FakeRecordingPort().apply { appendResult = false }
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = ActiveRideHudViewModel(
+                recordingPort = recording,
+                storagePort = storage,
+                entitlementEngine = EntitlementEngine(clock),
+                clock = clock,
+                idGenerator = UuidV7Generator(clock, Random(50)),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+
+            vm.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId))
+            advanceUntilIdle()
+
+            repeat(100) { i ->
+                vm.onIntent(
+                    ActiveRideHudIntent.RecordFix(
+                        point = TrackPoint(47.3769, 8.5417, timestampMs = clock.currentMs + i * 1_000L),
+                        discoveredHexId = hexA,
+                        startH3Res8 = startRes8,
+                    ),
+                )
+            }
+            advanceUntilIdle()
+            assertEquals(0, vm.uiState.value.confirmedFixCount)
+            assertNotNull(vm.uiState.value.errorMessage)
+
+            recording.appendResult = true
+            vm.onIntent(
+                ActiveRideHudIntent.RecordFix(
+                    point = TrackPoint(47.3780, 8.5417, timestampMs = clock.currentMs + 200_000L),
+                    discoveredHexId = hexA,
+                    startH3Res8 = startRes8,
+                ),
+            )
+            vm.onIntent(ActiveRideHudIntent.FinishRide)
+            advanceUntilIdle()
+
+            assertEquals(RideRecordingPhase.SUMMARY, vm.uiState.value.phase)
+            assertEquals(1, vm.uiState.value.confirmedFixCount)
+            assertNotNull(vm.uiState.value.completedRide)
+        } finally {
+            scope.cancel()
+        }
+    }
 }
