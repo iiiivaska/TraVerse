@@ -117,6 +117,7 @@ public class BulkImportViewModel(
     scope = scope,
 ) {
     private var importJob: Job? = null
+    private var resetJob: Job? = null
     private var latestImportId: Long = 0L
 
     public fun onIntent(intent: BulkImportIntent) {
@@ -136,6 +137,7 @@ public class BulkImportViewModel(
         if (importJob?.isActive == true) return
 
         val runId = ++latestImportId
+        val pendingReset = resetJob
         updateState {
             it.copy(
                 phase = BulkImportPhase.RUNNING,
@@ -155,6 +157,9 @@ public class BulkImportViewModel(
         val job = viewModelScope.launch {
             var completedNormally = false
             try {
+                // WHY: await any in-flight Reset checkpoint clear before reading checkpoints so Reset -> StartImport is strictly serialized.
+                pendingReset?.join()
+                if (runId != latestImportId) return@launch
                 // INVARIANT: load persisted (archive_hash, entry_path) checkpoints before batch start so process restart resumes idempotently (ADR-003 §2.4).
                 val persistedResult = runCancellableCatching { checkpointStore.loadCompletedCheckpoints() }
                 if (runId != latestImportId) return@launch
@@ -343,9 +348,11 @@ public class BulkImportViewModel(
 
     private fun reset() {
         if (importJob?.isActive == true) return
-        viewModelScope.launch {
+        updateState { BulkImportUiState() }
+        val priorReset = resetJob
+        resetJob = viewModelScope.launch {
+            priorReset?.join()
             runCancellableCatching { checkpointStore.clearCheckpoints() }
-            updateState { BulkImportUiState() }
         }
     }
 }

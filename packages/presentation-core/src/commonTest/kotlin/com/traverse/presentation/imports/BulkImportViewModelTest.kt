@@ -335,4 +335,72 @@ class BulkImportViewModelTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun resetImmediatelyFollowedByStartImportSerializesCheckpointClearWithoutWipingUiState() = runTest {
+        val clock = FakeClock(1_700_000_000_000L)
+        val storage = FakeStoragePort()
+        val clearGate = CompletableDeferred<Unit>()
+        val backing = InMemoryImportCheckpointStore()
+        val checkpointStore = object : ImportCheckpointStore {
+            override suspend fun loadCompletedCheckpoints(): Set<ImportCheckpoint> =
+                backing.loadCompletedCheckpoints()
+
+            override suspend fun recordCheckpoint(checkpoint: ImportCheckpoint) {
+                backing.recordCheckpoint(checkpoint)
+            }
+
+            override suspend fun clearCheckpoints() {
+                clearGate.await()
+                backing.clearCheckpoints()
+            }
+        }
+        val idGen = UuidV7Generator(clock, Random(102))
+        val ride1 = buildRide(idGen.next(), SourceProvider.FILE_IMPORT_FIT, 1_700_000_000_000L, setOf(hex1))
+        val ride2 = buildRide(idGen.next(), SourceProvider.FILE_IMPORT_FIT, 1_700_020_000_000L, setOf(hex2))
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = BulkImportViewModel(
+                storagePort = storage,
+                deduplicator = MultiSourceDeduplicator(),
+                clock = clock,
+                idGenerator = idGen,
+                redactor = FakeRedactorPort(),
+                scope = scope,
+                checkpointStore = checkpointStore,
+            )
+
+            vm.onIntent(
+                BulkImportIntent.StartImport(
+                    listOf(
+                        ImportCandidate("activities/1.fit", SourceProvider.FILE_IMPORT_FIT, "arch-reset") {
+                            ImportEntryOutcome.Parsed(ride1)
+                        },
+                    ),
+                ),
+            )
+            advanceUntilIdle()
+            assertEquals(1, vm.uiState.value.completedCheckpoints.size)
+
+            vm.onIntent(BulkImportIntent.Reset)
+            vm.onIntent(
+                BulkImportIntent.StartImport(
+                    listOf(
+                        ImportCandidate("activities/2.fit", SourceProvider.FILE_IMPORT_FIT, "arch-reset") {
+                            ImportEntryOutcome.Parsed(ride2)
+                        },
+                    ),
+                ),
+            )
+            clearGate.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(BulkImportPhase.COMPLETED, vm.uiState.value.phase)
+            assertEquals(1, vm.uiState.value.totalCount)
+            assertEquals(1, vm.uiState.value.acceptedCount)
+            assertEquals(setOf(ImportCheckpoint("arch-reset", "activities/2.fit")), vm.uiState.value.completedCheckpoints)
+        } finally {
+            scope.cancel()
+        }
+    }
 }
