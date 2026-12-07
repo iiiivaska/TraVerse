@@ -601,7 +601,10 @@ class StorageRepository(
         }
     }
 
-    override suspend fun rebuildUnlockedHexes(): Set<Hex> {
+    override suspend fun rebuildUnlockedHexes(): Set<Hex> = rebuildUnlockedHexesBlocking()
+
+    /** Synchronous deterministic cache rebuild used during cold-start recovery when cache DB was missing/evicted. */
+    internal fun rebuildUnlockedHexesBlocking(): Set<Hex> {
         val rebuilt = computeExpectedUnlockedHexesFromWitnesses()
         cacheDb.transaction {
             cacheDb.unlockedHexCacheDatabaseQueries.deleteAllUnlockedHexes()

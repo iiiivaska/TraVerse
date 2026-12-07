@@ -51,7 +51,7 @@ object JvmStorageFactory {
         val hkDb = HealthKitDatabase(hkDriver)
 
         val cacheDriver = JdbcSqliteDriver(cacheUrl, props)
-        initializeOrMigrate(cacheDriver, UnlockedHexCacheDatabase.Schema)
+        val cacheNewlyCreated = initializeOrMigrate(cacheDriver, UnlockedHexCacheDatabase.Schema)
         val cacheDb = UnlockedHexCacheDatabase(cacheDriver)
 
         val repository = StorageRepository(
@@ -59,6 +59,11 @@ object JvmStorageFactory {
             hkDb = hkDb,
             cacheDb = cacheDb,
         )
+        // ADR-003 §2.1–2.2: unlocked_hexes cache is excluded from OS device backup;
+        // if main/hk DBs reopen without an existing cache file, rebuild deterministically upfront.
+        if (cacheNewlyCreated) {
+            repository.rebuildUnlockedHexesBlocking()
+        }
         return JvmStorageBundle(
             mainDriver = mainDriver,
             hkDriver = hkDriver,
@@ -70,10 +75,11 @@ object JvmStorageFactory {
         )
     }
 
+    /** Returns true when a fresh version-0 database schema was newly created. */
     private fun initializeOrMigrate(
         driver: SqlDriver,
         schema: SqlSchema<QueryResult.Value<Unit>>,
-    ) {
+    ): Boolean {
         val currentVersion = driver.executeQuery(
             identifier = null,
             sql = "PRAGMA user_version;",
@@ -84,16 +90,20 @@ object JvmStorageFactory {
             parameters = 0,
         ).value
 
-        when {
+        return when {
             currentVersion == 0L -> {
                 schema.create(driver)
                 driver.execute(null, "PRAGMA user_version = ${schema.version};", 0)
+                true
             }
 
             currentVersion < schema.version -> {
                 schema.migrate(driver, currentVersion, schema.version)
                 driver.execute(null, "PRAGMA user_version = ${schema.version};", 0)
+                false
             }
+
+            else -> false
         }
     }
 }

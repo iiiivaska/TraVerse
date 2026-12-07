@@ -626,6 +626,17 @@ class StorageRepositoryAndHealthKitTest {
                 assertEquals(10_000.0, reopened.repository.getBikeById(bike.id)!!.cumulativeDistanceMeters, 1e-6)
                 assertEquals(setOf(HexId(110_001L)), reopened.repository.getLiveUnlockedHexes().map { it.id }.toSet())
             }
+
+            // Third open with missing/evicted cache.sqlite (simulating OS backup restore per ADR-003 §2.1):
+            // factory MUST automatically rebuild unlocked_hexes from main.sqlite + hk.sqlite witnesses!
+            java.nio.file.Files.deleteIfExists(tmpDir.resolve("cache.sqlite"))
+            JvmStorageFactory.create(mainUrl, hkUrl, cacheUrl).use { recovered ->
+                assertEquals(setOf(HexId(110_001L)), recovered.repository.getLiveUnlockedHexes().map { it.id }.toSet())
+                assertEquals(
+                    recovered.repository.computeExpectedUnlockedHexesFromWitnesses(),
+                    recovered.repository.getLiveUnlockedHexes(),
+                )
+            }
         } finally {
             tmpDir.toFile().deleteRecursively()
         }

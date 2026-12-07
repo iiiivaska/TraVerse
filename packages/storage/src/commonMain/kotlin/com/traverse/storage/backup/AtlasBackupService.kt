@@ -1,5 +1,7 @@
 package com.traverse.storage.backup
 
+import com.traverse.domain.dedup.DeduplicationDecision
+import com.traverse.domain.dedup.MultiSourceDeduplicator
 import com.traverse.domain.entitlements.PersistedEntitlementState
 import com.traverse.domain.entitlements.QuotaState
 import com.traverse.domain.model.Bike
@@ -100,6 +102,7 @@ data class AtlasRestoreSummary(
 class AtlasBackupService(
     private val storage: StoragePort,
     private val zipCodec: ZipArchiveCodec,
+    private val deduplicator: MultiSourceDeduplicator = MultiSourceDeduplicator(),
     private val json: Json = BACKUP_JSON,
 ) {
     suspend fun exportBackupZip(exportedAtMs: Long): ByteArray {
@@ -188,7 +191,38 @@ class AtlasBackupService(
 
         privacyZones.forEach { storage.savePrivacyZone(it) }
         regionPacks.forEach { storage.saveRegionPack(it) }
-        rides.forEach { storage.saveRide(it) }
+
+        // Deduplicate restored main rides against existing main rides so restoring an older GPX backup
+        // never re-introduces a duplicate alongside a higher-priority FIT/NATIVE_GPS ride.
+        val currentMainRides = storage.getMainRidesOnly().toMutableList()
+        var restoredRideCount = 0
+        for (ride in rides) {
+            when (val decision = deduplicator.evaluate(ride, currentMainRides)) {
+                is DeduplicationDecision.SkipSelfWrite -> Unit
+                is DeduplicationDecision.IdempotentUpdate -> {
+                    storage.saveRide(ride)
+                    val idx = currentMainRides.indexOfFirst { it.id == ride.id }
+                    if (idx >= 0) currentMainRides[idx] = ride
+                    restoredRideCount += 1
+                }
+
+                is DeduplicationDecision.KeepAsDistinct -> {
+                    storage.saveRide(ride)
+                    currentMainRides += ride
+                    restoredRideCount += 1
+                }
+
+                is DeduplicationDecision.MergeDuplicate -> {
+                    if (decision.upgradedExistingRide) {
+                        storage.saveRide(decision.winner)
+                        storage.deleteRide(decision.loser.id)
+                        currentMainRides.removeAll { it.id == decision.loser.id }
+                        currentMainRides += decision.winner
+                        restoredRideCount += 1
+                    }
+                }
+            }
+        }
 
         val mergedMainRides = storage.getMainRidesOnly()
         bikes.forEach { backupBike ->
@@ -219,7 +253,7 @@ class AtlasBackupService(
 
         val rebuilt = storage.rebuildUnlockedHexes()
         return AtlasRestoreSummary(
-            restoredRides = rides.size,
+            restoredRides = restoredRideCount,
             restoredBikes = bikes.size,
             restoredPrivacyZones = privacyZones.size,
             restoredRegionPacks = regionPacks.size,

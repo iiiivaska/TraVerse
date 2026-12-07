@@ -330,4 +330,57 @@ class AtlasBackupAndEndToEndFlowTest {
             assertEquals(15_000.0, repo.getBikeById(bike.id)!!.cumulativeDistanceMeters, 1e-6)
         }
     }
+
+    @Test
+    fun codexRound4RestoreDeduplicatesOlderGpxBackupAgainstUpgradedFitRide() = runTest {
+        JvmStorageFactory.createInMemory().use { bundle ->
+            val repo = bundle.repository
+            val backupService = AtlasBackupService(repo, codec)
+            val riderId = id(3_000_000L)
+            val bike = Bike(
+                id = id(3_000_100L),
+                name = "Road",
+                isPrimary = true,
+                cumulativeDistanceMeters = 0.0,
+                createdAtMs = 3_000_100L,
+            )
+            repo.saveBike(bike)
+
+            val sharedHexes = (1L..10L).mapTo(LinkedHashSet()) { HexId(65_000L + it) }
+            val gpx = Ride(
+                id = id(3_010_000L),
+                riderId = riderId,
+                bikeId = bike.id,
+                startedAtMs = 3_010_000L,
+                endedAtMs = 3_020_000L,
+                distanceMeters = 10_000.0,
+                startH3Res8 = HexId(0x881f1d4a89fffffL),
+                unlockedHexIds = sharedHexes,
+                provenance = RideProvenance(sourceProvider = SourceProvider.FILE_IMPORT_GPX),
+            )
+            repo.ingestRideWithDeduplication(gpx)
+            val gpxBackup = backupService.exportBackupZip(exportedAtMs = 3_030_000L)
+
+            // Upgrade GPX to matching FIT (10.1 km)
+            val fit = Ride(
+                id = id(3_010_010L),
+                riderId = riderId,
+                bikeId = bike.id,
+                startedAtMs = 3_010_010L,
+                endedAtMs = 3_020_010L,
+                distanceMeters = 10_100.0,
+                startH3Res8 = HexId(0x881f1d4a89fffffL),
+                unlockedHexIds = sharedHexes,
+                provenance = RideProvenance(sourceProvider = SourceProvider.FILE_IMPORT_FIT),
+            )
+            repo.ingestRideWithDeduplication(fit)
+            assertEquals(listOf(fit.id), repo.getMainRidesOnly().map { it.id })
+            assertEquals(10_100.0, repo.getBikeById(bike.id)!!.cumulativeDistanceMeters, 1e-6)
+
+            // Restoring older GPX backup MUST NOT duplicate GPX next to FIT or double-count Bike mileage!
+            backupService.restoreBackupZip(gpxBackup)
+            assertEquals(listOf(fit.id), repo.getMainRidesOnly().map { it.id })
+            assertEquals(10_100.0, repo.getBikeById(bike.id)!!.cumulativeDistanceMeters, 1e-6)
+        }
+    }
 }
