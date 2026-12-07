@@ -23,6 +23,10 @@ kotlin {
 }
 
 tasks.withType<Test>().configureEach {
+    System.getProperty("traverse.jni.lib.dir")?.let { dir ->
+        jvmArgs("-Djava.library.path=$dir")
+        systemProperty("traverse.jni.lib.dir", dir)
+    }
     System.getProperty("traverse.jni.lib.path")?.let {
         systemProperty("traverse.jni.lib.path", it)
     }

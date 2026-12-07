@@ -40,9 +40,9 @@ JNIEXPORT jint JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridg
 JNIEXPORT jint JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSubmitViewportNative(
     JNIEnv*, jclass, jlong, jdouble, jdouble, jdouble, jdouble, jdouble, jfloat, jfloat, jlong);
 JNIEXPORT jfloatArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogAcquireLatestNative(
-    JNIEnv*, jclass, jlong, jlong, jint, jlongArray);
+    JNIEnv*, jclass, jlong, jlong, jint, jlongArray, jdoubleArray);
 JNIEXPORT jfloatArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogPrepareSyncNative(
-    JNIEnv*, jclass, jlong, jdouble, jdouble, jdouble, jdouble, jdouble, jfloat, jfloat, jlong, jlongArray);
+    JNIEnv*, jclass, jlong, jdouble, jdouble, jdouble, jdouble, jdouble, jfloat, jfloat, jlong, jlongArray, jdoubleArray);
 }
 
 namespace {
@@ -404,14 +404,21 @@ int main() {
           "fogSetExploredCellsNative must succeed");
 
     MockObj* fog_meta = jni.alloc(MockObjKind::LongArray);
-    fog_meta->longs.assign(6, 0);
+    fog_meta->longs.assign(9, 0);
+    MockObj* fog_anchors = jni.alloc(MockObjKind::DoubleArray);
+    fog_anchors->doubles.assign(3, 0.0);
     jfloatArray fog_verts = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogPrepareSyncNative(
         env, nullptr, fog_h, 52.50, 52.53, 13.33, 13.38, 12.0, 45.0f, 0.15f, 1,
-        reinterpret_cast<jlongArray>(fog_meta));
+        reinterpret_cast<jlongArray>(fog_meta),
+        reinterpret_cast<jdoubleArray>(fog_anchors));
     CHECK(fog_verts != nullptr && !jni.exception_pending, "fogPrepareSyncNative must succeed");
     CHECK(fog_meta->longs[0] == TV_FOG_OK && fog_meta->longs[1] == 1 && fog_meta->longs[2] == 1,
           "fog meta must report 1 culled cell at generation 1");
+    CHECK(fog_anchors->doubles[0] > 0.5 && fog_anchors->doubles[0] < 0.6, "fog sync anchor_mercator_x");
+    CHECK(fog_anchors->doubles[1] > 0.3 && fog_anchors->doubles[1] < 0.4, "fog sync anchor_mercator_y");
+    CHECK(std::abs(fog_anchors->doubles[2] - 12.0) < 1e-6, "fog sync zoom == 12.0");
     jni.release_ref(fog_verts);
+    jni.release_ref(reinterpret_cast<jobject>(fog_anchors));
     jni.release_ref(reinterpret_cast<jobject>(fog_meta));
     jni.release_ref(reinterpret_cast<jobject>(cell_ids));
     jni.release_ref(reinterpret_cast<jobject>(parent_ids));
@@ -473,12 +480,20 @@ int main() {
               env, nullptr, fog_async, 52.50, 52.53, 13.33, 13.38, 13.0, 30.0f, 0.15f, 1) == TV_FOG_OK,
           "fogSubmitViewportNative");
     MockObj* async_meta = jni.alloc(MockObjKind::LongArray);
-    async_meta->longs.assign(6, 0);
+    async_meta->longs.assign(9, 0);
+    MockObj* async_anchors = jni.alloc(MockObjKind::DoubleArray);
+    async_anchors->doubles.assign(3, 0.0);
     jfloatArray async_verts = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogAcquireLatestNative(
-        env, nullptr, fog_async, 1, 2000, reinterpret_cast<jlongArray>(async_meta));
+        env, nullptr, fog_async, 1, 2000,
+        reinterpret_cast<jlongArray>(async_meta),
+        reinterpret_cast<jdoubleArray>(async_anchors));
     CHECK(async_verts != nullptr && async_meta->longs[0] == TV_FOG_OK && async_meta->longs[1] == 1,
           "fogAcquireLatestNative waitLatest");
+    CHECK(async_anchors->doubles[0] > 0.5 && async_anchors->doubles[0] < 0.6, "fog async anchor_mercator_x");
+    CHECK(async_anchors->doubles[1] > 0.3 && async_anchors->doubles[1] < 0.4, "fog async anchor_mercator_y");
+    CHECK(std::abs(async_anchors->doubles[2] - 13.0) < 1e-6, "fog async zoom == 13.0");
     jni.release_ref(async_verts);
+    jni.release_ref(reinterpret_cast<jobject>(async_anchors));
     jni.release_ref(reinterpret_cast<jobject>(async_meta));
     jni.release_ref(reinterpret_cast<jobject>(corr_coords));
     jni.release_ref(reinterpret_cast<jobject>(corr_radii));

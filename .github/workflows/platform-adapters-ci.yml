@@ -67,11 +67,11 @@ jobs:
         with:
           gradle-version: "8.13"
 
-      - name: Run L2 platform-adapters JVM tests (including live JNI roundtrip)
+      - name: Run L2 platform-adapters JVM tests (including live default JNI load)
         run: |
           gradle \
             :packages:platform-adapters:jvmTest \
-            -Dtraverse.jni.lib.path="${GITHUB_WORKSPACE}/build-jni-jvm/libtraverse_platform_jni.so" \
+            -Dtraverse.jni.lib.dir="${GITHUB_WORKSPACE}/build-jni-jvm" \
             --no-daemon \
             --configure-on-demand \
             --no-configuration-cache \

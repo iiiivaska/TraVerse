@@ -4,6 +4,7 @@ import com.traverse.domain.model.GeoCoordinate
 
 object NativeLoaderConfig {
     const val UNIFIED_LIBRARY_NAME: String = "traverse_native_core"
+    const val PLATFORM_JNI_LIBRARY_NAME: String = "traverse_platform_jni"
     const val RECORDING_STANDALONE_NAME: String = "traverse_ride_recording_core"
     const val ROUTING_STANDALONE_NAME: String = "traverse_offline_routing_core"
     const val FOG_PREP_STANDALONE_NAME: String = "traverse_fog_prep"

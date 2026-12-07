@@ -131,4 +131,36 @@ class NativeCircleClipperAdapterTest {
         assertTrue(result.segments.isEmpty())
         assertTrue(result.survivingHexIds.isEmpty())
     }
+
+    @Test
+    fun failsClosedOnHexesWhenResolverIsMissingAndTrackSurvives() {
+        val bridge = FakeNativeRecordingBridge()
+        val clipper = NativeCircleClipperAdapter(bridge = bridge, hexCenterResolver = null)
+        val rideId = UuidV7.generate(1_730_000_000_000L)
+        val track = Track(
+            id = UuidV7.generate(1_730_000_000_001L),
+            rideId = rideId,
+            segments = listOf(
+                TrackSegment(
+                    index = 0,
+                    points = listOf(
+                        TrackPoint(52.5000, 13.3501, 1_000L),
+                        TrackPoint(52.5145, 13.3501, 2_000L),
+                        TrackPoint(52.5300, 13.3501, 3_000L),
+                    ),
+                ),
+            ),
+        )
+        val result = clipper.clipTrackAndHexes(
+            track = track,
+            rideHexIds = setOf(HexId(0x8a1f1d48a25ffffL), HexId(0x8a1f1d48a26ffffL)),
+            circles = listOf(ClipCircle(52.5145, 13.3501, 500.0)),
+            extraTrimMinMeters = 50.0,
+            extraTrimMaxMeters = 150.0,
+            seed = 7L,
+        )
+
+        assertEquals(2, result.segments.size)
+        assertTrue(result.survivingHexIds.isEmpty(), "Must fail closed when Privacy Zones are active without hexCenterResolver")
+    }
 }

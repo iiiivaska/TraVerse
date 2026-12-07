@@ -947,23 +947,25 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogAcquireLatestNativ
     jlong handle,
     jlong min_generation_id,
     jint timeout_ms,
-    jlongArray out_meta
+    jlongArray out_meta,
+    jdoubleArray out_anchors
 ) {
     try {
-        if (env == nullptr || out_meta == nullptr || env->GetArrayLength(out_meta) < 6 || timeout_ms < 0) {
+        if (env == nullptr || out_meta == nullptr || out_anchors == nullptr ||
+            env->GetArrayLength(out_meta) < 9 || env->GetArrayLength(out_anchors) < 3 || timeout_ms < 0) {
             throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid fog acquire arguments");
             return nullptr;
         }
         auto entry = fog_registry().get(handle);
         if (!entry) {
-            jlong meta[6] = {static_cast<jlong>(TV_FOG_ERR_INVALID_ARG), 0, 0, 0, 0, -1};
-            env->SetLongArrayRegion(out_meta, 0, 6, meta);
+            jlong meta[9] = {static_cast<jlong>(TV_FOG_ERR_INVALID_ARG), 0, 0, 0, 0, 0, 0, 0, 0};
+            env->SetLongArrayRegion(out_meta, 0, 9, meta);
             return nullptr;
         }
         std::lock_guard<std::mutex> lock(entry->op_mu);
         if (entry->raw == nullptr) {
-            jlong meta[6] = {static_cast<jlong>(TV_FOG_ERR_INVALID_ARG), 0, 0, 0, 0, -1};
-            env->SetLongArrayRegion(out_meta, 0, 6, meta);
+            jlong meta[9] = {static_cast<jlong>(TV_FOG_ERR_INVALID_ARG), 0, 0, 0, 0, 0, 0, 0, 0};
+            env->SetLongArrayRegion(out_meta, 0, 9, meta);
             return nullptr;
         }
 
@@ -972,16 +974,24 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogAcquireLatestNativ
             ? tv_fog_prep_wait_latest(entry->raw, static_cast<uint64_t>(min_generation_id), static_cast<uint32_t>(timeout_ms), &geom)
             : tv_fog_prep_acquire_latest(entry->raw, &geom);
 
-        jlong meta[6] = {
+        jlong meta[9] = {
             static_cast<jlong>(st),
             static_cast<jlong>(geom.generation_id),
             static_cast<jlong>(geom.culled_cell_count),
             static_cast<jlong>(geom.culled_capsule_count),
             static_cast<jlong>(geom.lod_mode),
-            static_cast<jlong>(geom.slot_index),
+            static_cast<jlong>(geom.dirty),
+            static_cast<jlong>(geom.stale_discarded_count),
+            static_cast<jlong>(geom.data_version),
+            static_cast<jlong>(geom.prep_time_us),
+        };
+        jdouble anchors[3] = {
+            geom.anchor_mercator_x,
+            geom.anchor_mercator_y,
+            geom.zoom,
         };
         if (st != TV_FOG_OK) {
-            env->SetLongArrayRegion(out_meta, 0, 6, meta);
+            env->SetLongArrayRegion(out_meta, 0, 9, meta);
             return nullptr;
         }
 
@@ -1009,7 +1019,12 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogAcquireLatestNativ
             if (verts != nullptr) env->DeleteLocalRef(verts);
             return nullptr;
         }
-        env->SetLongArrayRegion(out_meta, 0, 6, meta);
+        env->SetLongArrayRegion(out_meta, 0, 9, meta);
+        if (env->ExceptionCheck()) {
+            env->DeleteLocalRef(verts);
+            return nullptr;
+        }
+        env->SetDoubleArrayRegion(out_anchors, 0, 3, anchors);
         if (env->ExceptionCheck()) {
             env->DeleteLocalRef(verts);
             return nullptr;
@@ -1034,11 +1049,13 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogPrepareSyncNative(
     jfloat pitch_deg,
     jfloat pad_ratio,
     jlong generation_id,
-    jlongArray out_meta
+    jlongArray out_meta,
+    jdoubleArray out_anchors
 ) {
     try {
-        if (env == nullptr || out_meta == nullptr || env->GetArrayLength(out_meta) < 6) {
-            throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid fog out_meta buffer");
+        if (env == nullptr || out_meta == nullptr || out_anchors == nullptr ||
+            env->GetArrayLength(out_meta) < 9 || env->GetArrayLength(out_anchors) < 3) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid fog output buffers");
             return nullptr;
         }
         if (!is_valid_lat_lon(min_lat, min_lon) || !is_valid_lat_lon(max_lat, max_lon) ||
@@ -1052,15 +1069,15 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogPrepareSyncNative(
 
         auto entry = fog_registry().get(handle);
         if (!entry) {
-            jlong meta[6] = {static_cast<jlong>(TV_FOG_ERR_INVALID_ARG), 0, 0, 0, 0, -1};
-            env->SetLongArrayRegion(out_meta, 0, 6, meta);
+            jlong meta[9] = {static_cast<jlong>(TV_FOG_ERR_INVALID_ARG), 0, 0, 0, 0, 0, 0, 0, 0};
+            env->SetLongArrayRegion(out_meta, 0, 9, meta);
             return nullptr;
         }
 
         std::lock_guard<std::mutex> lock(entry->op_mu);
         if (entry->raw == nullptr) {
-            jlong meta[6] = {static_cast<jlong>(TV_FOG_ERR_INVALID_ARG), 0, 0, 0, 0, -1};
-            env->SetLongArrayRegion(out_meta, 0, 6, meta);
+            jlong meta[9] = {static_cast<jlong>(TV_FOG_ERR_INVALID_ARG), 0, 0, 0, 0, 0, 0, 0, 0};
+            env->SetLongArrayRegion(out_meta, 0, 9, meta);
             return nullptr;
         }
 
@@ -1076,16 +1093,24 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogPrepareSyncNative(
 
         tv_fog_geometry_t geom{};
         const tv_fog_status_t st = tv_fog_prep_prepare_sync(entry->raw, &vp, &geom);
-        jlong meta[6] = {
+        jlong meta[9] = {
             static_cast<jlong>(st),
             static_cast<jlong>(geom.generation_id),
             static_cast<jlong>(geom.culled_cell_count),
             static_cast<jlong>(geom.culled_capsule_count),
             static_cast<jlong>(geom.lod_mode),
-            static_cast<jlong>(geom.slot_index),
+            static_cast<jlong>(geom.dirty),
+            static_cast<jlong>(geom.stale_discarded_count),
+            static_cast<jlong>(geom.data_version),
+            static_cast<jlong>(geom.prep_time_us),
+        };
+        jdouble anchors[3] = {
+            geom.anchor_mercator_x,
+            geom.anchor_mercator_y,
+            geom.zoom,
         };
         if (st != TV_FOG_OK) {
-            env->SetLongArrayRegion(out_meta, 0, 6, meta);
+            env->SetLongArrayRegion(out_meta, 0, 9, meta);
             return nullptr;
         }
 
@@ -1119,7 +1144,12 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogPrepareSyncNative(
             if (verts != nullptr) env->DeleteLocalRef(verts);
             return nullptr;
         }
-        env->SetLongArrayRegion(out_meta, 0, 6, meta);
+        env->SetLongArrayRegion(out_meta, 0, 9, meta);
+        if (env->ExceptionCheck()) {
+            env->DeleteLocalRef(verts);
+            return nullptr;
+        }
+        env->SetDoubleArrayRegion(out_anchors, 0, 3, anchors);
         if (env->ExceptionCheck()) {
             env->DeleteLocalRef(verts);
             return nullptr;

@@ -131,8 +131,9 @@ class NativeCircleClipperAdapter(
         circles: List<ClipCircle>,
         appliedTrimMeters: Double,
     ): Set<HexId> {
+        // INVARIANT: ADR-003 §2.5 fail-closed — never return unfiltered Hexes when Privacy Zones are active without a resolver.
         if (clippedSegments.isEmpty() || rideHexIds.isEmpty()) return emptySet()
-        val resolver = hexCenterResolver ?: return rideHexIds
+        val resolver = hexCenterResolver ?: return emptySet()
         val surviving = LinkedHashSet<HexId>(rideHexIds.size)
         for (hexId in rideHexIds) {
             val center = resolver(hexId) ?: continue

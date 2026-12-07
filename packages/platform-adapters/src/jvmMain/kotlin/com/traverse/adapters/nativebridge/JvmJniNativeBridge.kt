@@ -255,20 +255,21 @@ class JvmJniNativeBridge private constructor() {
         }
 
         override fun acquireLatest(handle: Long): NativeFogGeometry =
-            unpackFogGeometry(handle, minGenerationId = 0L, timeoutMs = 0, zoom = 0.0)
+            unpackFogGeometry(handle, minGenerationId = 0L, timeoutMs = 0)
 
         override fun waitLatest(handle: Long, minGenerationId: Long, timeoutMs: Int): NativeFogGeometry =
             if (minGenerationId <= 0L || timeoutMs < 0) {
                 NativeFogGeometry(status = TvFogStatus.ERR_INVALID_ARG)
             } else {
-                unpackFogGeometry(handle, minGenerationId = minGenerationId, timeoutMs = timeoutMs, zoom = 0.0)
+                unpackFogGeometry(handle, minGenerationId = minGenerationId, timeoutMs = timeoutMs)
             }
 
         override fun prepareSync(handle: Long, viewport: NativeFogViewport): NativeFogGeometry {
             if (handle <= 0L || viewport.generationId <= 0L) {
                 return NativeFogGeometry(status = TvFogStatus.ERR_INVALID_ARG)
             }
-            val outMeta = LongArray(6)
+            val outMeta = LongArray(9)
+            val outAnchors = DoubleArray(3)
             val packedVerts = fogPrepareSyncNative(
                 handle = handle,
                 minLat = viewport.minLat,
@@ -280,8 +281,9 @@ class JvmJniNativeBridge private constructor() {
                 padRatio = viewport.padRatio,
                 generationId = viewport.generationId,
                 outMeta = outMeta,
+                outAnchors = outAnchors,
             )
-            return decodeFogResult(outMeta, packedVerts, viewport.zoom)
+            return decodeFogResult(outMeta, outAnchors, packedVerts)
         }
 
         override fun releaseBuffer(handle: Long, slotIndex: Int) {
@@ -292,18 +294,18 @@ class JvmJniNativeBridge private constructor() {
             handle: Long,
             minGenerationId: Long,
             timeoutMs: Int,
-            zoom: Double,
         ): NativeFogGeometry {
             if (handle <= 0L) return NativeFogGeometry(status = TvFogStatus.ERR_INVALID_ARG)
-            val outMeta = LongArray(6)
-            val packedVerts = fogAcquireLatestNative(handle, minGenerationId, timeoutMs, outMeta)
-            return decodeFogResult(outMeta, packedVerts, zoom)
+            val outMeta = LongArray(9)
+            val outAnchors = DoubleArray(3)
+            val packedVerts = fogAcquireLatestNative(handle, minGenerationId, timeoutMs, outMeta, outAnchors)
+            return decodeFogResult(outMeta, outAnchors, packedVerts)
         }
 
         private fun decodeFogResult(
             outMeta: LongArray,
+            outAnchors: DoubleArray,
             packedVerts: FloatArray?,
-            zoom: Double,
         ): NativeFogGeometry {
             val status = TvFogStatus.fromCode(outMeta[0].toInt())
             if (status != TvFogStatus.OK || packedVerts == null) {
@@ -316,14 +318,19 @@ class JvmJniNativeBridge private constructor() {
             return NativeFogGeometry(
                 status = TvFogStatus.OK,
                 generationId = outMeta[1],
-                zoom = zoom,
+                anchorMercatorX = outAnchors[0],
+                anchorMercatorY = outAnchors[1],
+                zoom = outAnchors[2],
                 cellVerticesXyr = packedVerts.copyOfRange(0, cellFloatCount),
                 capsuleVertices = packedVerts.copyOfRange(cellFloatCount, cellFloatCount + capFloatCount),
                 culledCellCount = cellCount,
                 culledCapsuleCount = capCount,
                 lodMode = TvFogLodMode.fromCode(outMeta[4].toInt()),
-                dirty = true,
+                dirty = outMeta[5] != 0L,
                 slotIndex = -1,
+                staleDiscardedCount = outMeta[6].toInt(),
+                dataVersion = outMeta[7],
+                prepTimeUs = outMeta[8],
             )
         }
     }
@@ -344,13 +351,9 @@ class JvmJniNativeBridge private constructor() {
         private const val MAX_WAYPOINTS: Int = 64
         private const val MAX_FOG_CELLS: Int = 200_000
 
-        fun load(unifiedNative: Boolean = true): JvmJniNativeBridge {
-            System.loadLibrary(
-                NativeLoaderConfig.libraryNameFor(
-                    unifiedNative = unifiedNative,
-                    standaloneName = NativeLoaderConfig.RECORDING_STANDALONE_NAME,
-                ),
-            )
+        fun load(libraryName: String = NativeLoaderConfig.PLATFORM_JNI_LIBRARY_NAME): JvmJniNativeBridge {
+            require(libraryName.isNotBlank()) { "libraryName must not be blank" }
+            System.loadLibrary(libraryName)
             return JvmJniNativeBridge()
         }
 
@@ -473,6 +476,7 @@ class JvmJniNativeBridge private constructor() {
             minGenerationId: Long,
             timeoutMs: Int,
             outMeta: LongArray,
+            outAnchors: DoubleArray,
         ): FloatArray?
 
         @JvmStatic
@@ -487,6 +491,7 @@ class JvmJniNativeBridge private constructor() {
             padRatio: Float,
             generationId: Long,
             outMeta: LongArray,
+            outAnchors: DoubleArray,
         ): FloatArray?
     }
 }

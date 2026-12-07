@@ -61,12 +61,19 @@ class JvmPlatformAdaptersTest {
     }
 
     @Test
-    fun exercisesLiveJniBridgeWhenNativeLibraryPathIsProvided() {
-        val libPath = System.getProperty("traverse.jni.lib.path") ?: return
-        val libFile = File(libPath)
-        assertTrue(libFile.exists(), "Provided JNI library does not exist: $libPath")
+    fun exercisesLiveJniBridgeViaDefaultLoaderAndPreservesFogMercatorAnchors() {
+        val libDir = System.getProperty("traverse.jni.lib.dir")
+        val libPath = System.getProperty("traverse.jni.lib.path")
+        if (libDir == null && libPath == null) return
 
-        val bridge = JvmJniNativeBridge.loadFromAbsolutePath(libFile.absolutePath)
+        val bridge = if (libDir != null) {
+            JvmJniNativeBridge.load()
+        } else {
+            val libFile = File(libPath!!)
+            assertTrue(libFile.exists(), "Provided JNI library does not exist: $libPath")
+            JvmJniNativeBridge.loadFromAbsolutePath(libFile.absolutePath)
+        }
+
         assertEquals(1, bridge.recording.abiVersion())
         assertEquals(4, bridge.recording.h3PinMajor())
         assertEquals(1, bridge.routing.abiVersion())
@@ -102,12 +109,29 @@ class JvmPlatformAdaptersTest {
                     listOf(NativeFogCellInput(0x8a1f1d48a25ffffL, 0x871f1d48affffffL, 52.5145, 13.3501, 65f)),
                 ),
             )
-            val geom = bridge.fogPrep.prepareSync(
+            val syncGeom = bridge.fogPrep.prepareSync(
                 fog,
                 NativeFogViewport(52.50, 52.53, 13.33, 13.38, 12.0, 45f, 0.15f, 1L),
             )
-            assertEquals(TvFogStatus.OK, geom.status)
-            assertEquals(1, geom.culledCellCount)
+            assertEquals(TvFogStatus.OK, syncGeom.status)
+            assertEquals(1, syncGeom.culledCellCount)
+            assertTrue(syncGeom.anchorMercatorX in 0.5..0.6, "Expected Berlin Mercator X, got ${syncGeom.anchorMercatorX}")
+            assertTrue(syncGeom.anchorMercatorY in 0.3..0.4, "Expected Berlin Mercator Y, got ${syncGeom.anchorMercatorY}")
+            assertEquals(12.0, syncGeom.zoom, 1e-6)
+
+            assertEquals(
+                TvFogStatus.OK,
+                bridge.fogPrep.submitViewport(
+                    fog,
+                    NativeFogViewport(52.50, 52.53, 13.33, 13.38, 13.5, 30f, 0.15f, 2L),
+                ),
+            )
+            val asyncGeom = bridge.fogPrep.waitLatest(fog, minGenerationId = 2L, timeoutMs = 2_000)
+            assertEquals(TvFogStatus.OK, asyncGeom.status)
+            assertEquals(2L, asyncGeom.generationId)
+            assertTrue(asyncGeom.anchorMercatorX in 0.5..0.6, "Expected async Mercator X, got ${asyncGeom.anchorMercatorX}")
+            assertTrue(asyncGeom.anchorMercatorY in 0.3..0.4, "Expected async Mercator Y, got ${asyncGeom.anchorMercatorY}")
+            assertEquals(13.5, asyncGeom.zoom, 1e-6)
         } finally {
             bridge.fogPrep.destroy(fog)
             bridge.fogPrep.destroy(fog)
