@@ -1,6 +1,8 @@
 package com.traverse.e2e
 
 import com.traverse.adapters.nativebridge.JvmJniNativeBridge
+import com.traverse.adapters.observability.NativeFlightRecorderBridge
+import com.traverse.adapters.observability.RuntimeEnvironment
 import com.traverse.domain.entitlements.ProductSku
 import com.traverse.domain.model.HexId
 import com.traverse.domain.model.Track
@@ -44,6 +46,10 @@ internal object JniTestBridge {
         check(bridge.routing.abiVersion() == 1) { "Unexpected route ABI version" }
         check(bridge.fogPrep.abiVersion() == 1) { "Unexpected fog ABI version" }
         check(bridge.fogPrep.h3PinMajor() == 4) { "Unexpected fog H3 pin major" }
+        // INVARIANT: ADR-006 §3.1 — attach L0 C11 log sinks before any E2E test creates an L0 handle.
+        check(NativeFlightRecorderBridge.initAndAttachForProfile(RuntimeEnvironment.DEBUG)) {
+            "Failed to attach L0 C11 log sinks to native Vyukov Flight Recorder"
+        }
         bridge
     }
 }
@@ -63,7 +69,7 @@ internal object NoopBillingActionPort : BillingActionPort {
 }
 
 internal object GoldenFixtureSupport {
-    private fun repoRoot(): File {
+    fun repoRoot(): File {
         val configured = System.getProperty("traverse.repo.root")
         if (!configured.isNullOrBlank()) {
             val dir = File(configured)
