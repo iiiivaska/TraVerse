@@ -40,14 +40,18 @@ import com.traverse.adapters.redactor.TraVerseRedactor
 import com.traverse.app.observability.AndroidApplicationExitInfoCollector
 import com.traverse.app.observability.AndroidBootMonotonicClock
 import com.traverse.app.observability.AndroidInstallSourceDetector
+import com.traverse.app.observability.AndroidUncaughtExceptionHandlerBridge
 import com.traverse.domain.dedup.MultiSourceDeduplicator
 import com.traverse.domain.entitlements.EntitlementEngine
 import com.traverse.domain.entitlements.ProductSku
 import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.HexId
+import com.traverse.domain.model.Track
+import com.traverse.domain.model.TrackPoint
 import com.traverse.domain.model.UuidV7
 import com.traverse.domain.model.UuidV7Generator
 import com.traverse.domain.ports.Clock
+import com.traverse.domain.ports.RecordingPort
 import com.traverse.presentation.atlas.AtlasMapViewModel
 import com.traverse.presentation.atlas.RegionPackHexIndexPort
 import com.traverse.presentation.garage.BikeGarageViewModel
@@ -165,6 +169,7 @@ class TraVerseAppGraph private constructor(
     val privacyZoneViewModel: PrivacyZoneViewModel,
     val bikeGarageViewModel: BikeGarageViewModel,
     val paywallViewModel: PaywallViewModel,
+    private val uncaughtExceptionBridge: AndroidUncaughtExceptionHandlerBridge,
     private val appScope: CoroutineScope,
     private val ownsScope: Boolean,
 ) : AutoCloseable {
@@ -178,6 +183,7 @@ class TraVerseAppGraph private constructor(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        uncaughtExceptionBridge.uninstall()
         observabilityHub.onAppBackgrounded()
         if (ownsScope) {
             appScope.cancel()
@@ -393,6 +399,9 @@ class TraVerseAppGraph private constructor(
                 telemetryBackend = resolvedBackend,
             )
             resolvedObsHub.flushPendingRemoteEnvelopes()
+            val uncaughtExceptionBridge = AndroidUncaughtExceptionHandlerBridge().apply {
+                install(resolvedObsHub)
+            }
             val entitlementEngine = EntitlementEngine(clock)
             val deduplicator = MultiSourceDeduplicator()
 
@@ -402,6 +411,11 @@ class TraVerseAppGraph private constructor(
                 uuidGenerator = idGenerator,
                 redactor = redactor,
                 onDiagnostic = onDiagnostic,
+            )
+            // INVARIANT: ADR-006 §4.3 — bind Ride start/finish/discard transitions to ObservabilityHub remote deferral.
+            val lifecycleRecordingPort = ObservabilityLifecycleRecordingPort(
+                delegate = recordingAdapter,
+                observabilityHub = resolvedObsHub,
             )
             val circleClipperAdapter = NativeCircleClipperAdapter(
                 bridge = nativeBridges.recording,
@@ -448,7 +462,7 @@ class TraVerseAppGraph private constructor(
                 regionPackHexIndex = regionPackHexIndex,
             )
             val activeRideHudViewModel = ActiveRideHudViewModel(
-                recordingPort = recordingAdapter,
+                recordingPort = lifecycleRecordingPort,
                 storagePort = storageHandle.repository,
                 entitlementEngine = entitlementEngine,
                 clock = clock,
@@ -525,6 +539,7 @@ class TraVerseAppGraph private constructor(
                 privacyZoneViewModel = privacyZoneViewModel,
                 bikeGarageViewModel = bikeGarageViewModel,
                 paywallViewModel = paywallViewModel,
+                uncaughtExceptionBridge = uncaughtExceptionBridge,
                 appScope = if (ownsScope) parentScope else vmScope,
                 ownsScope = true,
             )
@@ -545,6 +560,29 @@ class TraVerseAppGraph private constructor(
             )
         }
     }
+}
+
+private class ObservabilityLifecycleRecordingPort(
+    private val delegate: RecordingPort,
+    private val observabilityHub: ObservabilityHub,
+) : RecordingPort {
+    override suspend fun startRide(rideId: UuidV7): Boolean {
+        val started = delegate.startRide(rideId)
+        if (started) {
+            observabilityHub.onRideStarted()
+        }
+        return started
+    }
+
+    override suspend fun appendFix(rideId: UuidV7, point: TrackPoint): Boolean =
+        delegate.appendFix(rideId, point)
+
+    override suspend fun finalizeRide(rideId: UuidV7): Track? =
+        try {
+            delegate.finalizeRide(rideId)
+        } finally {
+            observabilityHub.onRideFinished()
+        }
 }
 
 private class IsolatedDatabaseContext(

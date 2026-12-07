@@ -472,17 +472,152 @@ public final class KmpUnhandledExceptionHookBridge: UnhandledExceptionHookInstal
     }
 }
 
+public final class IosDiagnosticStorageGuard: @unchecked Sendable {
+    public static let maxDiagnosticDiskBytes: Int64 = 20 * 1024 * 1024
+    public static let walSafetyReserveBytes: Int64 = 150 * 1024 * 1024
+
+    public typealias FreeSpaceProvider = @Sendable (URL) -> Int64?
+
+    private let lock = NSLock()
+    public let directoryURL: URL
+    public let maxDiagnosticBytes: Int64
+    public let walSafetyReserveBytes: Int64
+    private let freeSpaceProvider: FreeSpaceProvider
+
+    public init(
+        directoryURL: URL,
+        maxDiagnosticBytes: Int64 = IosDiagnosticStorageGuard.maxDiagnosticDiskBytes,
+        walSafetyReserveBytes: Int64 = IosDiagnosticStorageGuard.walSafetyReserveBytes,
+        freeSpaceProvider: @escaping FreeSpaceProvider = IosDiagnosticStorageGuard.defaultFreeSpaceBytes
+    ) {
+        self.directoryURL = directoryURL
+        self.maxDiagnosticBytes = max(1, maxDiagnosticBytes)
+        self.walSafetyReserveBytes = max(0, walSafetyReserveBytes)
+        self.freeSpaceProvider = freeSpaceProvider
+    }
+
+    // INVARIANT: ADR-006 §4.4 — ensure TraVerseDiagnostics exists and is excluded from system backup prior to every write.
+    public func ensureExcludedDirectory() throws {
+        var dir = directoryURL
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try dir.setResourceValues(values)
+    }
+
+    // INVARIANT: ADR-002 §2.3 & ADR-006 §4.4 — enforce <= 20 MiB diagnostic disk cap and 150 MiB WAL safety reserve.
+    @discardableResult
+    public func writeSafely(filename: String, data: Data) -> Bool {
+        guard !filename.isEmpty, !filename.contains("/"), !filename.contains("\\"), !filename.contains("..") else {
+            return false
+        }
+        return lock.withLock {
+            let needed = Int64(data.count)
+            guard needed <= maxDiagnosticBytes else { return false }
+            guard (try? ensureExcludedDirectory()) != nil else { return false }
+
+            guard let freeBytes = freeSpaceProvider(directoryURL) else { return false }
+            if freeBytes - needed < walSafetyReserveBytes {
+                pruneAllDiagnosticsLocked()
+                return false
+            }
+
+            let entries = listFileEntriesLocked().filter { $0.name != filename }
+            var totalUsed = entries.reduce(Int64(0)) { $0 + $1.sizeBytes }
+            if totalUsed + needed > maxDiagnosticBytes {
+                let oldestFirst = entries.sorted { lhs, rhs in
+                    if lhs.modifiedAt != rhs.modifiedAt {
+                        return lhs.modifiedAt < rhs.modifiedAt
+                    }
+                    return lhs.name < rhs.name
+                }
+                for candidate in oldestFirst {
+                    if totalUsed + needed <= maxDiagnosticBytes { break }
+                    if (try? FileManager.default.removeItem(at: candidate.url)) != nil {
+                        totalUsed -= candidate.sizeBytes
+                    }
+                }
+            }
+            guard totalUsed + needed <= maxDiagnosticBytes else { return false }
+            guard let postFree = freeSpaceProvider(directoryURL), postFree - needed >= walSafetyReserveBytes else {
+                return false
+            }
+
+            let target = directoryURL.appendingPathComponent(filename, isDirectory: false)
+            return (try? data.write(to: target, options: .atomic)) != nil
+        }
+    }
+
+    @discardableResult
+    public func pruneAllDiagnostics() -> Int {
+        lock.withLock { pruneAllDiagnosticsLocked() }
+    }
+
+    private struct EntryInfo {
+        let url: URL
+        let name: String
+        let sizeBytes: Int64
+        let modifiedAt: Date
+    }
+
+    private func listFileEntriesLocked() -> [EntryInfo] {
+        guard let urls = try? FileManager.default.contentsOfDirectory(
+            at: directoryURL,
+            includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return []
+        }
+        return urls.compactMap { url in
+            guard let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey]),
+                  values.isRegularFile == true else {
+                return nil
+            }
+            return EntryInfo(
+                url: url,
+                name: url.lastPathComponent,
+                sizeBytes: Int64(values.fileSize ?? 0),
+                modifiedAt: values.contentModificationDate ?? Date.distantPast
+            )
+        }
+    }
+
+    @discardableResult
+    private func pruneAllDiagnosticsLocked() -> Int {
+        var deleted = 0
+        for entry in listFileEntriesLocked() {
+            if (try? FileManager.default.removeItem(at: entry.url)) != nil {
+                deleted += 1
+            }
+        }
+        return deleted
+    }
+
+    public static func defaultFreeSpaceBytes(for directoryURL: URL) -> Int64? {
+        if let values = try? directoryURL.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
+           let important = values.volumeAvailableCapacityForImportantUsage {
+            return important
+        }
+        if let values = try? directoryURL.resourceValues(forKeys: [.volumeAvailableCapacityKey]),
+           let regular = values.volumeAvailableCapacity {
+            return Int64(regular)
+        }
+        return nil
+    }
+}
+
 public final class ProductionMetricKitDiagnosticSink: MetricKitDiagnosticSink, @unchecked Sendable {
     private let lock = NSLock()
-    private let diagnosticsDirectoryURL: URL?
+    private let storageGuard: IosDiagnosticStorageGuard?
     private let onAllowlistedSummary: @Sendable (MetricKitAllowlistedSummary) -> Void
     private var summaries: [MetricKitAllowlistedSummary] = []
 
     public init(
         diagnosticsDirectoryURL: URL? = nil,
+        storageGuard: IosDiagnosticStorageGuard? = nil,
         onAllowlistedSummary: @escaping @Sendable (MetricKitAllowlistedSummary) -> Void = { _ in }
     ) {
-        self.diagnosticsDirectoryURL = diagnosticsDirectoryURL
+        self.storageGuard = storageGuard ?? diagnosticsDirectoryURL.map { IosDiagnosticStorageGuard(directoryURL: $0) }
         self.onAllowlistedSummary = onAllowlistedSummary
     }
 
@@ -507,7 +642,7 @@ public final class ProductionMetricKitDiagnosticSink: MetricKitDiagnosticSink, @
     }
 
     private func persistAllowlistedJson(_ items: [MetricKitAllowlistedSummary]) {
-        guard let dir = diagnosticsDirectoryURL else { return }
+        guard let guardRef = storageGuard else { return }
         // INVARIANT: ADR-006 §7.1 — persist strictly the 5 numeric MetricKit counters for Diagnostic .zip (0 PII/free text).
         let payload = items.map { item -> [String: Int] in
             [
@@ -521,9 +656,7 @@ public final class ProductionMetricKitDiagnosticSink: MetricKitDiagnosticSink, @
         guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) else {
             return
         }
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let target = dir.appendingPathComponent("metrickit_summary.json", isDirectory: false)
-        try? data.write(to: target, options: .atomic)
+        _ = guardRef.writeSafely(filename: "metrickit_summary.json", data: data)
     }
 }
 
@@ -538,7 +671,7 @@ public final class ProductionFatalEnvelopeSink: FatalEnvelopeRecording, @uncheck
     public typealias EnvelopePoster = @Sendable (URL, String, String, Data) -> Bool
 
     private let lock = NSLock()
-    private let diagnosticsDirectoryURL: URL?
+    private let storageGuard: IosDiagnosticStorageGuard?
     private let releaseBuild: String
     private let environment: String
     private let sentryEuDsn: String?
@@ -548,12 +681,13 @@ public final class ProductionFatalEnvelopeSink: FatalEnvelopeRecording, @uncheck
 
     public init(
         diagnosticsDirectoryURL: URL? = nil,
+        storageGuard: IosDiagnosticStorageGuard? = nil,
         releaseBuild: String = "0.1.0+1-release",
         environment: String = "release",
         sentryEuDsn: String? = nil,
         envelopePoster: @escaping EnvelopePoster = ProductionFatalEnvelopeSink.defaultEuEnvelopePoster
     ) {
-        self.diagnosticsDirectoryURL = diagnosticsDirectoryURL
+        self.storageGuard = storageGuard ?? diagnosticsDirectoryURL.map { IosDiagnosticStorageGuard(directoryURL: $0) }
         self.releaseBuild = releaseBuild
         self.environment = environment
         self.sentryEuDsn = sentryEuDsn
@@ -566,21 +700,19 @@ public final class ProductionFatalEnvelopeSink: FatalEnvelopeRecording, @uncheck
         lock.unlock()
     }
 
-    // INVARIANT: ADR-006 §6.4 & §7.1 — persist strictly structural exception type in a 3-line Sentry Envelope on disk before termination.
+    // INVARIANT: ADR-006 §4.4, §6.4 & §7.1 — persist strictly structural exception type in a 3-line Sentry Envelope bounded by IosDiagnosticStorageGuard.
     public func recordUnhandledFatal(exceptionType: String) {
         lock.lock()
         let optedOut = riderOptedOut
         seqCounter += 1
         let seq = seqCounter
         lock.unlock()
-        guard !optedOut, let dir = diagnosticsDirectoryURL else { return }
+        guard !optedOut, let guardRef = storageGuard else { return }
 
         let safeType = sanitizeStructuralExceptionType(exceptionType)
         guard let envelopeData = encodeFatalWireEnvelope(exceptionType: safeType) else { return }
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let tsMs = Int64(Date().timeIntervalSince1970 * 1000.0)
-        let target = dir.appendingPathComponent("sentry-fatal-\(tsMs)-\(seq).envelope", isDirectory: false)
-        try? envelopeData.write(to: target, options: .atomic)
+        _ = guardRef.writeSafely(filename: "sentry-fatal-\(tsMs)-\(seq).envelope", data: envelopeData)
     }
 
     @discardableResult
@@ -589,7 +721,7 @@ public final class ProductionFatalEnvelopeSink: FatalEnvelopeRecording, @uncheck
         let optedOut = riderOptedOut
         lock.unlock()
         guard !optedOut,
-              let dir = diagnosticsDirectoryURL,
+              let dir = storageGuard?.directoryURL,
               let dsn = sentryEuDsn,
               let endpoint = Self.parseEuEnvelopeEndpoint(dsn) else {
             return 0
@@ -732,12 +864,13 @@ public struct TraVerseObservabilityBundle: Sendable {
         onMetricKitSummary: @escaping @Sendable (MetricKitAllowlistedSummary) -> Void = { _ in },
         registerNativeHook: @escaping KmpUnhandledExceptionHookBridge.NativeHookRegistrar = KmpUnhandledExceptionHookBridge.productionNativeHookRegistrar
     ) -> TraVerseObservabilityBundle {
+        let sharedGuard = diagnosticsDirectoryURL.map { IosDiagnosticStorageGuard(directoryURL: $0) }
         let metricKitSink = ProductionMetricKitDiagnosticSink(
-            diagnosticsDirectoryURL: diagnosticsDirectoryURL,
+            storageGuard: sharedGuard,
             onAllowlistedSummary: onMetricKitSummary
         )
         let fatalSink = ProductionFatalEnvelopeSink(
-            diagnosticsDirectoryURL: diagnosticsDirectoryURL,
+            storageGuard: sharedGuard,
             sentryEuDsn: sentryEuDsn
         )
         return TraVerseObservabilityBundle(

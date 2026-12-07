@@ -6,10 +6,12 @@ import android.os.Build
 import android.os.SystemClock
 import com.traverse.adapters.observability.ApplicationExitSummary
 import com.traverse.adapters.observability.InstallEnvironmentDetector
+import com.traverse.adapters.observability.LogChannel
 import com.traverse.adapters.observability.MonotonicClock
 import com.traverse.adapters.observability.ObservabilityHub
 import com.traverse.adapters.observability.RuntimeEnvironment
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 object AndroidBootMonotonicClock : MonotonicClock {
     // INVARIANT: ADR-006 §4.2 — elapsedRealtimeNanos() uses CLOCK_BOOTTIME (advances during Doze/sleep).
@@ -134,5 +136,43 @@ class AndroidInstallSourceDetector(
                     )
                 }
             }
+    }
+}
+
+class AndroidUncaughtExceptionHandlerBridge {
+    private val installed = AtomicBoolean(false)
+    @Volatile
+    private var previousHandler: Thread.UncaughtExceptionHandler? = null
+    @Volatile
+    private var installedHandler: Thread.UncaughtExceptionHandler? = null
+
+    // INVARIANT: ADR-006 §7.1 — capture scrubbed fatal envelope to disk before delegating to prior JVM/ART crash handler.
+    fun install(hub: ObservabilityHub) {
+        if (!installed.compareAndSet(false, true)) return
+        val prior = Thread.getDefaultUncaughtExceptionHandler()
+        previousHandler = prior
+        val handler = Thread.UncaughtExceptionHandler { thread, throwable ->
+            runCatching {
+                hub.captureUnhandledException(
+                    throwable = throwable,
+                    channel = LogChannel.APP_ANDROID_LIFECYCLE,
+                    isFatal = true,
+                )
+                hub.drainNow()
+            }
+            prior?.uncaughtException(thread, throwable)
+        }
+        installedHandler = handler
+        Thread.setDefaultUncaughtExceptionHandler(handler)
+    }
+
+    fun uninstall() {
+        if (!installed.compareAndSet(true, false)) return
+        val current = Thread.getDefaultUncaughtExceptionHandler()
+        if (current === installedHandler) {
+            Thread.setDefaultUncaughtExceptionHandler(previousHandler)
+        }
+        installedHandler = null
+        previousHandler = null
     }
 }

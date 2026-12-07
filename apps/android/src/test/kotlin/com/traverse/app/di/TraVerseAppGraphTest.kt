@@ -681,6 +681,95 @@ class TraVerseAppGraphTest {
     }
 
     @Test
+    fun androidGraphInstallsDefaultUncaughtExceptionHandlerAndDefersNonFatalTelemetryDuringActiveRide() = runTest {
+        val tempRoot = Files.createTempDirectory("traverse-obs-lifecycle-crash-test").toFile()
+        val originalHandler = Thread.getDefaultUncaughtExceptionHandler()
+        var priorInvokedWith: Throwable? = null
+        val spyPriorHandler = Thread.UncaughtExceptionHandler { _, t -> priorInvokedWith = t }
+        Thread.setDefaultUncaughtExceptionHandler(spyPriorHandler)
+        try {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val clock = Clock { 1_770_000_000_000L }
+            val idGen = UuidV7Generator(clock, Random(97))
+            val riderId = idGen.next()
+            val paths = testStoragePaths(tempRoot)
+            val bundle = JvmStorageFactory.create(
+                mainUrl = "jdbc:sqlite:${paths.mainDbFile.absolutePath}",
+                hkUrl = "jdbc:sqlite:${paths.healthKitDbFile.absolutePath}",
+                cacheUrl = "jdbc:sqlite:${paths.cacheDbFile.absolutePath}",
+            )
+            val storageHandle = TraVerseStorageHandle(bundle.repository, paths) { bundle.close() }
+            val postedEnvelopes = ArrayList<String>()
+            val euDsn = "https://publickey@o123456.ingest.de.sentry.io/42"
+            val storageGuard = com.traverse.adapters.observability.DiagnosticStorageGuard(
+                com.traverse.adapters.observability.JvmDiagnosticFileSystem(paths.diagnosticsDirectory),
+            )
+            val transport = com.traverse.adapters.observability.JvmDiskBackedSentryEuTransport(
+                dsn = euDsn,
+                storageGuard = storageGuard,
+                httpPoster = com.traverse.adapters.observability.SentryEuHttpPoster { _, _, _, wireBody ->
+                    postedEnvelopes.add(wireBody)
+                    true
+                },
+            )
+
+            val graph = TraVerseAppGraph.create(
+                riderId = riderId,
+                storageHandle = storageHandle,
+                nativeBridges = TraVerseNativeBridges(InMemoryRecordingBridge(), InMemoryRoutingBridge(), InMemoryFogPrepBridge()),
+                clock = clock,
+                idGenerator = idGen,
+                parentScope = CoroutineScope(dispatcher),
+                ownsScope = false,
+                sentryEuDsn = euDsn,
+                telemetryTransport = transport,
+            )
+
+            // 1. Start Ride via public graph ActiveRideHudViewModel -> non-fatal telemetry MUST be deferred (0 uploads mid-ride)
+            graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId))
+            advanceUntilIdle()
+            graph.observabilityHub.emit(
+                com.traverse.adapters.observability.LogRecord(
+                    channel = com.traverse.adapters.observability.LogChannel.SDK_REC_WAL,
+                    eventName = "WAL_APPEND_ERR",
+                    level = com.traverse.adapters.observability.LogLevel.ERROR,
+                    statusCode = 7,
+                ),
+            )
+            graph.observabilityHub.drainNow()
+            assertEquals(0, postedEnvelopes.size, "Non-fatal remote upload must be deferred during active Ride (ADR-006 §4.3)")
+
+            // 2. Finish Ride via public graph ActiveRideHudViewModel -> deferred non-fatal envelope flushes immediately
+            graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.FinishRide)
+            advanceUntilIdle()
+            assertEquals(1, postedEnvelopes.size, "Finishing Ride must flush deferred non-fatal telemetry")
+            assertTrue(postedEnvelopes.single().contains("\"event\":\"WAL_APPEND_ERR\""))
+
+            // 3. Default JVM UncaughtExceptionHandler captures scrubbed fatal envelope and chains prior handler
+            val installedHandler = assertNotNull(Thread.getDefaultUncaughtExceptionHandler())
+            assertTrue(installedHandler !== spyPriorHandler, "Graph must install default UncaughtExceptionHandler")
+            val boom = IllegalStateException("secret /data/user/0/com.traverse/home.fit 52.516275,13.377704")
+            installedHandler.uncaughtException(Thread.currentThread(), boom)
+            assertEquals(boom, priorInvokedWith, "Prior UncaughtExceptionHandler must be chained")
+
+            val fatalFile = paths.diagnosticsDirectory.listFiles()
+                ?.firstOrNull { it.name.startsWith("sentry-fatal-") && it.name.endsWith(".envelope") }
+            assertNotNull(fatalFile, "Uncaught exception handler must persist fatal Sentry Envelope to disk")
+            val fatalText = fatalFile.readText()
+            assertTrue(fatalText.contains("\"type\":\"IllegalStateException\""), fatalText)
+            assertFalse(fatalText.contains("home.fit"), fatalText)
+            assertFalse(fatalText.contains("52.516"), fatalText)
+
+            // 4. Closing graph restores prior UncaughtExceptionHandler
+            graph.close()
+            assertEquals(spyPriorHandler, Thread.getDefaultUncaughtExceptionHandler())
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(originalHandler)
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
     fun rejectsOverlappingMainAndHealthKitDirectories() {
         val tempRoot = Files.createTempDirectory("traverse-paths-test").toFile()
         try {

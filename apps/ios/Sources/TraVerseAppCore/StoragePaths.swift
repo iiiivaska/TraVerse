@@ -56,7 +56,13 @@ public struct TraVerseStoragePaths: Equatable, Sendable {
         let healthKitDir = baseDirectory.appendingPathComponent("healthkit_dir", isDirectory: true)
         let cacheDir = baseDirectory.appendingPathComponent("cache", isDirectory: true)
         let walDir = baseDirectory.appendingPathComponent("wal", isDirectory: true)
-        let diagnosticsDir = baseDirectory.appendingPathComponent("TraVerseDiagnostics", isDirectory: true)
+        var diagnosticsDir = baseDirectory.appendingPathComponent("TraVerseDiagnostics", isDirectory: true)
+
+        // INVARIANT: ADR-006 §4.4 — exclude TraVerseDiagnostics directory from iCloud/iTunes system backup.
+        try? FileManager.default.createDirectory(at: diagnosticsDir, withIntermediateDirectories: true)
+        var backupValues = URLResourceValues()
+        backupValues.isExcludedFromBackup = true
+        try? diagnosticsDir.setResourceValues(backupValues)
 
         return try TraVerseStoragePaths(
             mainSqliteURL: storageDir.appendingPathComponent("main.sqlite", isDirectory: false),

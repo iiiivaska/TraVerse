@@ -290,6 +290,56 @@ final class ObservabilityTests: XCTestCase {
         XCTAssertFalse(persistedText.contains("home.fit"))
         XCTAssertFalse(persistedText.contains("HKWorkout"))
 
+        let resourceValues = try paths.diagnosticsDirectoryURL.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        XCTAssertEqual(
+            resourceValues.isExcludedFromBackup,
+            true,
+            "TraVerseDiagnostics directory must set URLResourceValues.isExcludedFromBackup = true (ADR-006 §4.4)"
+        )
+
         graph.close()
+    }
+
+    func testIosDiagnosticStorageGuardEnforcesBackupExclusionDiskCapAndWalReserve() throws {
+        let diagDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("traverse-ios-guard-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: diagDir) }
+
+        // 1. Cap at 1800 bytes: writing 5 fatal envelopes (~450-600 B each) must evict oldest and stay <= 1800 B
+        let cappedGuard = IosDiagnosticStorageGuard(
+            directoryURL: diagDir,
+            maxDiagnosticBytes: 1_800,
+            walSafetyReserveBytes: 150 * 1024 * 1024,
+            freeSpaceProvider: { _ in 500 * 1024 * 1024 }
+        )
+        let sink = ProductionFatalEnvelopeSink(storageGuard: cappedGuard)
+        for idx in 0..<5 {
+            sink.recordUnhandledFatal(exceptionType: "CrashKind\(idx)")
+        }
+
+        let backupValues = try diagDir.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        XCTAssertEqual(backupValues.isExcludedFromBackup, true)
+
+        let filesAfterCap = try FileManager.default.contentsOfDirectory(
+            at: diagDir,
+            includingPropertiesForKeys: [.fileSizeKey]
+        )
+        let totalBytes = try filesAfterCap.reduce(Int64(0)) { acc, url in
+            acc + Int64((try url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        }
+        XCTAssertTrue(filesAfterCap.count >= 1 && filesAfterCap.count < 5, "Oldest envelopes must be evicted under cap")
+        XCTAssertLessThanOrEqual(totalBytes, 1_800, "Total diagnostic spool bytes must stay <= maxDiagnosticBytes")
+
+        // 2. WAL reserve breach (< 150 MiB free space): refuses write and prunes existing diagnostic spool
+        let lowSpaceGuard = IosDiagnosticStorageGuard(
+            directoryURL: diagDir,
+            maxDiagnosticBytes: 20 * 1024 * 1024,
+            walSafetyReserveBytes: 150 * 1024 * 1024,
+            freeSpaceProvider: { _ in 100 * 1024 * 1024 }
+        )
+        let lowSpaceSink = ProductionFatalEnvelopeSink(storageGuard: lowSpaceGuard)
+        lowSpaceSink.recordUnhandledFatal(exceptionType: "LowDiskCrash")
+        let filesAfterBreach = try FileManager.default.contentsOfDirectory(at: diagDir, includingPropertiesForKeys: nil)
+        XCTAssertTrue(filesAfterBreach.isEmpty, "Breaching 150 MiB WAL safety reserve must prune diagnostics and refuse write")
     }
 }
