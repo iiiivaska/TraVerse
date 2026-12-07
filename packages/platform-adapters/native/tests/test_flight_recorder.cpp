@@ -380,6 +380,59 @@ int test_delayed_info_slot_rewakes_drainer_for_pending_fatal() {
     return EXIT_SUCCESS;
 }
 
+int test_flush_waits_for_target_pos_or_times_out() {
+    // Regression test for PR #87 Codex Round 2 [P1]:
+    // flush() MUST NOT return true before consumer reaches the target_pos captured at flush() call time.
+    std::atomic<bool> slot0_claimed{false};
+    std::atomic<bool> release_slot0{false};
+
+    FlightRecorderConfig cfg{};
+    cfg.capacity_slots = 64u;
+    cfg.lazy_allocation = false;
+    cfg.start_drainer_thread = true;
+    cfg.rate_window_ns = 0u;
+    cfg.test_after_claim_hook = [&](uint64_t pos) {
+        if (pos == 0u) {
+            slot0_claimed.store(true, std::memory_order_release);
+            while (!release_slot0.load(std::memory_order_acquire)) {
+                std::this_thread::yield();
+            }
+        }
+    };
+
+    FlightRecorder fr(cfg);
+
+    std::thread producer_a([&]() {
+        (void)fr.enqueue(SourceSdk::Rec, make_payload(0u, 10u, 2u)); // INFO at slot 0
+    });
+
+    while (!slot0_claimed.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+    }
+
+    REQUIRE(fr.enqueue(SourceSdk::Rec, make_payload(0u, 11u, 5u)) == EnqueueStatus::Enqueued,
+            "slot 1 FATAL must enqueue");
+
+    // While slot 0 is unpublished, a short flush() MUST return false (timeout), NOT premature true.
+    REQUIRE(!fr.flush(30u), "flush() must time out instead of returning premature true while slot 0 blocks");
+    REQUIRE(fr.stats().drained_count == 0u, "drained_count still 0 while slot 0 is unpublished");
+
+    // Start blocking flush(1000) and release slot 0 after 15 ms -> flush() returns true ONLY after both drain.
+    std::thread releaser([&]() {
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+        release_slot0.store(true, std::memory_order_release);
+    });
+    REQUIRE(fr.flush(1000u), "flush() must return true once blocking slot 0 publishes and target_pos drains");
+    releaser.join();
+    producer_a.join();
+
+    REQUIRE(fr.stats().drained_count == 2u, "drained_count must be 2 immediately upon flush() returning true");
+    auto batch = fr.poll_drained(4u);
+    REQUIRE(batch.size() == 2u && batch[0].payload.event_id == 10u && batch[1].payload.event_id == 11u,
+            "poll_drained immediately after flush() must contain both slot 0 and slot 1");
+    return EXIT_SUCCESS;
+}
+
 int test_multithreaded_tsan_storm() {
     FlightRecorderConfig cfg{};
     cfg.capacity_slots = 1024u;
@@ -551,6 +604,7 @@ int main() {
     if (test_rate_limiter_5_per_10s_and_fatal_exempt() != EXIT_SUCCESS) return EXIT_FAILURE;
     if (test_event_driven_drainer_zero_idle_timers() != EXIT_SUCCESS) return EXIT_FAILURE;
     if (test_delayed_info_slot_rewakes_drainer_for_pending_fatal() != EXIT_SUCCESS) return EXIT_FAILURE;
+    if (test_flush_waits_for_target_pos_or_times_out() != EXIT_SUCCESS) return EXIT_FAILURE;
     if (test_multithreaded_tsan_storm() != EXIT_SUCCESS) return EXIT_FAILURE;
     if (test_three_sdk_wiring_and_jni_bridge() != EXIT_SUCCESS) return EXIT_FAILURE;
 

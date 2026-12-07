@@ -174,6 +174,7 @@ private:
     void free_ring_locked() noexcept;
     void signal_drainer_nonblocking() noexcept;
     void advance_drain_target(uint64_t target_pos) noexcept;
+    void advance_flush_target(uint64_t target_pos) noexcept;
     void drainer_loop();
     size_t drain_available_locked();
 
@@ -191,6 +192,7 @@ private:
     alignas(64) std::atomic<uint64_t> enqueue_pos_{0u};
     alignas(64) std::atomic<uint64_t> dequeue_pos_{0u};
     alignas(64) std::atomic<uint64_t> drain_target_pos_{0u};
+    std::atomic<uint64_t> flush_target_pos_{0u};
 
     alignas(64) std::atomic<uint64_t> enqueued_count_{0u};
     std::atomic<uint64_t> drained_count_{0u};
@@ -207,6 +209,7 @@ private:
     std::atomic<bool> shutting_down_{false};
     std::atomic<uint64_t> flush_request_gen_{0u};
     std::atomic<uint64_t> flush_completed_gen_{0u};
+    std::atomic<uint64_t> ring_epoch_{0u};
 
     RateBucket rate_buckets_[kRateLimiterBuckets]{};
 
