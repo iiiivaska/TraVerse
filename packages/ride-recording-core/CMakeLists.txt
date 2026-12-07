@@ -8,6 +8,9 @@ project(TraVerseRideRecordingCore
 
 option(TRAVERSE_UNIFIED_BUILD "Build as OBJECT library for unified TraVerseNativeCore linking" OFF)
 option(TV_REC_BUILD_DEMO "Build standalone demo smoke application" ON)
+option(TV_REC_BUILD_TESTS "Build standalone C++20 unit test suite" ON)
+option(TV_REC_ENABLE_ASAN "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+option(TV_REC_ENABLE_LIBFUZZER "Build libFuzzer parser harness target" OFF)
 
 if(COMMAND traverse_verify_h3_pin)
     traverse_verify_h3_pin("ride-recording-core" 4)
@@ -15,11 +18,19 @@ endif()
 
 add_library(traverse_ride_recording_obj OBJECT
     src/rec_core.cpp
+    src/wal.cpp
+    src/anticheat.cpp
+    src/inflate.cpp
+    src/parsers.cpp
+    src/cellset.cpp
+    src/circle_clip.cpp
 )
 
 target_include_directories(traverse_ride_recording_obj
     PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
 )
 
 if(COMMAND traverse_apply_unified_cpp_options)
@@ -54,6 +65,15 @@ else()
     endif()
 endif()
 
+if(TV_REC_ENABLE_ASAN AND NOT TRAVERSE_UNIFIED_BUILD)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|AppleClang|GNU")
+        target_compile_options(traverse_ride_recording_obj PRIVATE
+            -fsanitize=address,undefined
+            -fno-omit-frame-pointer
+        )
+    endif()
+endif()
+
 if(NOT TRAVERSE_UNIFIED_BUILD)
     add_library(traverse_ride_recording_core SHARED
         $<TARGET_OBJECTS:traverse_ride_recording_obj>
@@ -62,6 +82,12 @@ if(NOT TRAVERSE_UNIFIED_BUILD)
         PUBLIC
             "${CMAKE_CURRENT_SOURCE_DIR}/include"
     )
+
+    if(TV_REC_ENABLE_ASAN AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|AppleClang|GNU")
+        target_link_options(traverse_ride_recording_core PRIVATE
+            -fsanitize=address,undefined
+        )
+    endif()
 
     if(APPLE)
         set(APPLE_EXPORTS "${CMAKE_CURRENT_SOURCE_DIR}/exports/apple_exports.txt")
@@ -84,8 +110,15 @@ if(NOT TRAVERSE_UNIFIED_BUILD)
         )
     endif()
 
-    if(TV_REC_BUILD_DEMO)
+    if(TV_REC_BUILD_DEMO OR TV_REC_BUILD_TESTS)
         enable_testing()
+    endif()
+
+    if(TV_REC_BUILD_DEMO)
         add_subdirectory(examples/demo-app)
+    endif()
+
+    if(TV_REC_BUILD_TESTS)
+        add_subdirectory(tests)
     endif()
 endif()

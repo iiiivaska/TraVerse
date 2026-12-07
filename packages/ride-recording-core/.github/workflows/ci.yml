@@ -14,8 +14,13 @@ jobs:
         run: |
           cmake -S . -B build -DTRAVERSE_UNIFIED_BUILD=OFF
           cmake --build build
-      - name: Run Smoke Tests
+      - name: Run Standalone Tests
         run: ctest --test-dir build --output-on-failure
+      - name: Configure, Build & Test with ASan/UBSan
+        run: |
+          cmake -S . -B build-asan -DTRAVERSE_UNIFIED_BUILD=OFF -DTV_REC_ENABLE_ASAN=ON
+          cmake --build build-asan
+          ctest --test-dir build-asan --output-on-failure
 
   swiftpm-macos:
     runs-on: macos-15

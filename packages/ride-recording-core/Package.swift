@@ -23,7 +23,10 @@ let package = Package(
                 "examples",
                 "exports",
                 "fixtures",
+                "tests",
+                "fuzz",
                 ".github",
+                ".gitattributes",
                 "CMakeLists.txt",
                 "settings.gradle.kts",
                 "build.gradle.kts",
@@ -34,10 +37,19 @@ let package = Package(
                 "LICENSE",
                 "THIRD_PARTY_NOTICES.md",
             ],
-            sources: ["src/rec_core.cpp"],
+            sources: [
+                "src/rec_core.cpp",
+                "src/wal.cpp",
+                "src/anticheat.cpp",
+                "src/inflate.cpp",
+                "src/parsers.cpp",
+                "src/cellset.cpp",
+                "src/circle_clip.cpp",
+            ],
             publicHeadersPath: "include",
             cxxSettings: [
                 .headerSearchPath("include"),
+                .headerSearchPath("src"),
             ]
         ),
         .target(
