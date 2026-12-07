@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 project(TraVerseFogPrep
-    VERSION 0.1.0
+    VERSION 0.2.0
     DESCRIPTION "Autonomous C++20/C11 worker-thread viewport culling and LOD module for map-fog-engine"
     LANGUAGES C CXX
 )

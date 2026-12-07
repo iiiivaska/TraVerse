@@ -210,10 +210,151 @@ class TestConsumerContract(unittest.TestCase):
 
     def test_invalid_sdk_tag_is_rejected(self) -> None:
         mod = _load_module()
-        for bad_tag in ("main", "0.1.0", "v0.1.0;rm -rf /", "../v0.1.0"):
+        for bad_tag in ("main", "0.1.0", "v0.1.0;rm -rf /", "../v0.1.0", "v0.2"):
             with self.assertRaises(ValueError):
                 mod._validate_sdk_tag(bad_tag)
+            with self.assertRaises(ValueError):
+                mod.resolve_sdk_tags(native_sdk_tag=bad_tag)
+            with self.assertRaises(ValueError):
+                mod.resolve_sdk_tags(design_system_tag=bad_tag)
         self.assertEqual(mod._validate_sdk_tag("v0.1.0"), "v0.1.0")
+        self.assertEqual(mod._validate_sdk_tag("v0.2.0"), "v0.2.0")
+
+    def test_resolve_sdk_tags_per_sdk_and_legacy_fallback(self) -> None:
+        mod = _load_module()
+        self.assertEqual(
+            mod.resolve_sdk_tags(),
+            (mod.DEFAULT_NATIVE_SDK_TAG, mod.DEFAULT_DESIGN_SYSTEM_TAG),
+        )
+        self.assertEqual(
+            mod.resolve_sdk_tags(sdk_tag="v0.1.0"),
+            ("v0.1.0", "v0.1.0"),
+        )
+        self.assertEqual(
+            mod.resolve_sdk_tags(native_sdk_tag="v0.2.0", design_system_tag="v0.1.0"),
+            ("v0.2.0", "v0.1.0"),
+        )
+        self.assertEqual(
+            mod.resolve_sdk_tags(sdk_tag="v0.2.0", design_system_tag="v0.1.0"),
+            ("v0.2.0", "v0.1.0"),
+        )
+
+    def test_rewrite_swiftpm_manifest_pins_native_and_design_system_separately(self) -> None:
+        mod = _load_module()
+        manifest = (
+            REPO_ROOT / "tests" / "consumer-contract" / "swiftpm-all-sdks" / "Package.swift"
+        ).read_text(encoding="utf-8")
+
+        rewritten = mod.rewrite_swiftpm_package_manifest(
+            manifest,
+            native_sdk_tag="v0.2.0",
+            design_system_tag="v0.1.0",
+        )
+        self.assertIn(
+            'url: "https://github.com/iiiivaska/traverse-design-system.git", exact: "0.1.0"',
+            rewritten,
+        )
+        for repo in (
+            "traverse-ride-recording-core.git",
+            "traverse-offline-routing-core.git",
+            "traverse-map-fog-engine.git",
+        ):
+            self.assertIn(
+                f'url: "https://github.com/iiiivaska/{repo}", exact: "0.2.0"',
+                rewritten,
+            )
+
+    def test_rewrite_swiftpm_manifest_rejects_missing_repo(self) -> None:
+        mod = _load_module()
+        manifest = (
+            REPO_ROOT / "tests" / "consumer-contract" / "swiftpm-all-sdks" / "Package.swift"
+        ).read_text(encoding="utf-8")
+        broken = manifest.replace("traverse-design-system.git", "traverse-other.git")
+        with self.assertRaises(ValueError):
+            mod.rewrite_swiftpm_package_manifest(
+                broken,
+                native_sdk_tag="v0.2.0",
+                design_system_tag="v0.1.0",
+            )
+
+    def test_run_swiftpm_all_sdks_writes_per_sdk_tags_in_isolated_manifest(self) -> None:
+        mod = _load_module()
+        observed: dict[str, str] = {}
+
+        def fake_run(cmd, cwd=None):
+            assert cmd == ["swift", "test"]
+            assert cwd is not None
+            observed["Package.swift"] = (Path(cwd) / "Package.swift").read_text(encoding="utf-8")
+
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(mod, "_run", side_effect=fake_run):
+                mod.run_swiftpm_all_sdks(
+                    REPO_ROOT,
+                    None,
+                    Path(td),
+                    native_sdk_tag="v0.2.0",
+                    design_system_tag="v0.1.0",
+                )
+
+        pkg_text = observed["Package.swift"]
+        self.assertIn(
+            'url: "https://github.com/iiiivaska/traverse-design-system.git", exact: "0.1.0"',
+            pkg_text,
+        )
+        self.assertIn(
+            'url: "https://github.com/iiiivaska/traverse-ride-recording-core.git", exact: "0.2.0"',
+            pkg_text,
+        )
+        self.assertIn(
+            'url: "https://github.com/iiiivaska/traverse-offline-routing-core.git", exact: "0.2.0"',
+            pkg_text,
+        )
+        self.assertIn(
+            'url: "https://github.com/iiiivaska/traverse-map-fog-engine.git", exact: "0.2.0"',
+            pkg_text,
+        )
+
+    def test_cli_main_routes_per_sdk_and_legacy_tags(self) -> None:
+        mod = _load_module()
+        with (
+            mock.patch.object(mod, "run_cmake_dual_sdk") as mock_cmake,
+            mock.patch.object(mod, "run_swiftpm_all_sdks") as mock_swift,
+        ):
+            rc = mod.main(
+                [
+                    "--run-cmake-dual-sdk",
+                    "--run-swiftpm-all-sdks",
+                    "--native-sdk-tag",
+                    "v0.2.0",
+                    "--design-system-tag",
+                    "v0.1.0",
+                    "--work-dir",
+                    "/tmp/consumer-unit-test",
+                ]
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(mock_cmake.call_args.kwargs["sdk_tag"], "v0.2.0")
+            self.assertEqual(mock_swift.call_args.kwargs["native_sdk_tag"], "v0.2.0")
+            self.assertEqual(mock_swift.call_args.kwargs["design_system_tag"], "v0.1.0")
+
+        with (
+            mock.patch.object(mod, "run_cmake_dual_sdk") as mock_cmake,
+            mock.patch.object(mod, "run_swiftpm_all_sdks") as mock_swift,
+        ):
+            rc = mod.main(
+                [
+                    "--run-cmake-dual-sdk",
+                    "--run-swiftpm-all-sdks",
+                    "--sdk-tag",
+                    "v0.1.0",
+                    "--work-dir",
+                    "/tmp/consumer-unit-test",
+                ]
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(mock_cmake.call_args.kwargs["sdk_tag"], "v0.1.0")
+            self.assertEqual(mock_swift.call_args.kwargs["native_sdk_tag"], "v0.1.0")
+            self.assertEqual(mock_swift.call_args.kwargs["design_system_tag"], "v0.1.0")
 
 
 if __name__ == "__main__":
