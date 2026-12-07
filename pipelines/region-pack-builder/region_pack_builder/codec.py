@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import shutil
 import struct
 import subprocess
@@ -43,7 +44,7 @@ def compress_bytes(data: bytes, *, level: int = 15, prefer: str = "auto") -> tup
         zstd_bin = _zstd_cli_path()
         if zstd_bin is not None:
             proc = subprocess.run(
-                [zstd_bin, "-q", "-c", f"-{level}", "-T1"],
+                [zstd_bin, "-q", "-c", f"-{level}", "-T1", f"--stream-size={len(data)}"],
                 input=data,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -71,7 +72,9 @@ def decompress_bytes(compressed: bytes) -> tuple[bytes, str]:
         if zstd_mod is not None:
             try:
                 dctx = zstd_mod.ZstdDecompressor()
-                return dctx.decompress(compressed), "zstd"
+                # INVARIANT: stream_reader handles zstd frames both with and without header content size
+                with dctx.stream_reader(io.BytesIO(compressed)) as reader:
+                    return reader.read(), "zstd"
             except Exception as exc:
                 raise CodecError(f"zstandard decompression failed: {exc}") from exc
 

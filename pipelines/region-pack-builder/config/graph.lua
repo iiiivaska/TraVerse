@@ -223,7 +223,7 @@ function ways_proc(kv, nokeys)
     return 1, kv, 0, 0
   end
 
-  if (access == "no" or access == "private" or kv["impassable"] == "yes") and not explicit_bike then
+  if (access == "no" or access == "private" or kv["vehicle"] == "no" or kv["vehicle"] == "private" or kv["impassable"] == "yes") and not explicit_bike then
     return 1, kv, 0, 0
   end
 

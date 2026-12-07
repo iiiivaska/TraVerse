@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import io
 import struct
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _PIPELINE_ROOT = str(Path(__file__).resolve().parents[1])
 if _PIPELINE_ROOT not in sys.path:
@@ -122,6 +124,27 @@ class TestHexIndexPackerAndValidator(unittest.TestCase):
             with self.assertRaises(HexIndexError):
                 validate_hex_index(bad_magic)
             self.assertEqual(HEX_INDEX_MAGIC, b"TVHX")
+
+    def test_zstd_decompress_uses_streaming_reader_for_sizeless_cli_frames(self) -> None:
+        raw_payload = b"TVHX-STREAM-TEST" * 16
+        compressed, codec = compress_bytes(raw_payload, prefer="auto")
+        if codec != "zstd":
+            self.skipTest("zstd not available")
+
+        def _fake_stream_reader(bio: io.BytesIO) -> io.BytesIO:
+            with mock.patch("region_pack_builder.codec._try_import_zstandard", return_value=None):
+                out, _ = decompress_bytes(bio.read())
+            return io.BytesIO(out)
+
+        fake_mod = mock.Mock()
+        fake_mod.ZstdDecompressor.return_value = mock.Mock(
+            decompress=mock.Mock(side_effect=AssertionError("must use stream_reader")),
+            stream_reader=_fake_stream_reader,
+        )
+        with mock.patch("region_pack_builder.codec._try_import_zstandard", return_value=fake_mod):
+            decoded, used_codec = decompress_bytes(compressed)
+        self.assertEqual(used_codec, "zstd")
+        self.assertEqual(decoded, raw_payload)
 
 
 if __name__ == "__main__":
