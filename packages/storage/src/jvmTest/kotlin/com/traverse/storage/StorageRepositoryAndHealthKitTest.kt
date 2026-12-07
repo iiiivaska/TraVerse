@@ -582,4 +582,52 @@ class StorageRepositoryAndHealthKitTest {
             assertEquals(repo.computeExpectedUnlockedHexesFromWitnesses(), repo.getLiveUnlockedHexes())
         }
     }
+
+    @Test
+    fun codexRound3DeleteRideSubtractsBikeDistanceAndFileBackedFactoryReopensExistingDatabases() = runTest {
+        val tmpDir = java.nio.file.Files.createTempDirectory("traverse-storage-reopen")
+        try {
+            val mainUrl = "jdbc:sqlite:${tmpDir.resolve("main.sqlite")}"
+            val hkUrl = "jdbc:sqlite:${tmpDir.resolve("hk.sqlite")}"
+            val cacheUrl = "jdbc:sqlite:${tmpDir.resolve("cache.sqlite")}"
+
+            val bike = Bike(
+                id = id(1_100L),
+                name = "Touring",
+                isPrimary = true,
+                cumulativeDistanceMeters = 0.0,
+                createdAtMs = 1_100L,
+            )
+            val ride1 = ride(
+                provider = SourceProvider.NATIVE_GPS,
+                startMs = 110_000_000L,
+                distanceMeters = 10_000.0,
+                hexes = setOf(HexId(110_001L)),
+                bikeId = bike.id,
+            )
+
+            // First open: create schemas, save Bike & Ride, delete Ride -> Bike mileage returns to 0, re-import -> 10 km.
+            JvmStorageFactory.create(mainUrl, hkUrl, cacheUrl).use { bundle ->
+                val repo = bundle.repository
+                repo.saveBike(bike)
+                repo.ingestRideWithDeduplication(ride1)
+                assertEquals(10_000.0, repo.getBikeById(bike.id)!!.cumulativeDistanceMeters, 1e-6)
+
+                assertTrue(repo.deleteRide(ride1.id))
+                assertEquals(0.0, repo.getBikeById(bike.id)!!.cumulativeDistanceMeters, 1e-6)
+
+                repo.ingestRideWithDeduplication(ride1)
+                assertEquals(10_000.0, repo.getBikeById(bike.id)!!.cumulativeDistanceMeters, 1e-6)
+            }
+
+            // Second open on existing SQLite files MUST succeed without "table rides already exists" and retain all data!
+            JvmStorageFactory.create(mainUrl, hkUrl, cacheUrl).use { reopened ->
+                assertEquals(listOf(ride1.id), reopened.repository.getMainRidesOnly().map { it.id })
+                assertEquals(10_000.0, reopened.repository.getBikeById(bike.id)!!.cumulativeDistanceMeters, 1e-6)
+                assertEquals(setOf(HexId(110_001L)), reopened.repository.getLiveUnlockedHexes().map { it.id }.toSet())
+            }
+        } finally {
+            tmpDir.toFile().deleteRecursively()
+        }
+    }
 }

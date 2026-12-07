@@ -362,27 +362,27 @@ class StorageRepository(
 
     override suspend fun deleteRide(rideId: UuidV7): Boolean {
         val rideIdStr = rideId.value
-        val inMain = mainDb.mainDatabaseQueries.selectRideById(rideIdStr).executeAsOneOrNull() != null
+        val mainRow = mainDb.mainDatabaseQueries.selectRideById(rideIdStr).executeAsOneOrNull()
+        val inMain = mainRow != null
         val inHk = hkDb.healthKitDatabaseQueries.selectHkRideById(rideIdStr).executeAsOneOrNull() != null
         if (!inMain && !inHk) return false
 
         val affectedHexes = LinkedHashSet<Long>()
-        if (inMain) {
+        if (mainRow != null) {
             affectedHexes.addAll(mainDb.mainDatabaseQueries.selectHexIdsByRideId(rideIdStr).executeAsList())
             hkDb.healthKitDatabaseQueries.deleteHkSupersedesByMainRideId(rideIdStr)
             mainDb.transaction {
-                mainDb.mainDatabaseQueries.deleteRideHexWitnessesByRideId(rideIdStr)
-                mainDb.mainDatabaseQueries.deleteRideRes7ByRideId(rideIdStr)
-                mainDb.mainDatabaseQueries.deleteRideById(rideIdStr)
+                deleteMainRideInCurrentTransaction(rideIdStr)
+                adjustMainBikeDistanceInCurrentTransaction(
+                    bikeId = mainRow.bike_id?.let { UuidV7(it) },
+                    deltaMeters = -mainRow.distance_meters,
+                )
             }
         }
         if (inHk) {
             affectedHexes.addAll(hkDb.healthKitDatabaseQueries.selectHkHexIdsByRideId(rideIdStr).executeAsList())
             hkDb.transaction {
-                hkDb.healthKitDatabaseQueries.deleteHkSupersedesByHkRideId(rideIdStr)
-                hkDb.healthKitDatabaseQueries.deleteHkHexWitnessesByRideId(rideIdStr)
-                hkDb.healthKitDatabaseQueries.deleteHkRes7ByRideId(rideIdStr)
-                hkDb.healthKitDatabaseQueries.deleteHkRideById(rideIdStr)
+                deleteHkRideInCurrentTransaction(rideIdStr)
             }
         }
 

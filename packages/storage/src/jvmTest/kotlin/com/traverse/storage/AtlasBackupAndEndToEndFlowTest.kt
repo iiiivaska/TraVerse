@@ -272,4 +272,62 @@ class AtlasBackupAndEndToEndFlowTest {
             }
         }
     }
+
+    @Test
+    fun codexRound3RestoreOlderBackupOntoNonEmptyDbReconcilesBikeDistanceWithMergedRides() = runTest {
+        JvmStorageFactory.createInMemory().use { bundle ->
+            val repo = bundle.repository
+            val backupService = AtlasBackupService(repo, codec)
+            val riderId = id(2_000_000L)
+            val bike = Bike(
+                id = id(2_000_100L),
+                name = "Gravel",
+                isPrimary = true,
+                cumulativeDistanceMeters = 0.0,
+                createdAtMs = 2_000_100L,
+            )
+            repo.saveBike(bike)
+
+            val ride10km = Ride(
+                id = id(2_010_000L),
+                riderId = riderId,
+                bikeId = bike.id,
+                startedAtMs = 2_010_000L,
+                endedAtMs = 2_020_000L,
+                distanceMeters = 10_000.0,
+                startH3Res8 = HexId(0x881f1d4a89fffffL),
+                unlockedHexIds = setOf(HexId(60_001L)),
+                provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
+            )
+            repo.ingestRideWithDeduplication(ride10km)
+            assertEquals(10_000.0, repo.getBikeById(bike.id)!!.cumulativeDistanceMeters, 1e-6)
+
+            // Export older backup (Bike = 10 km, Ride1 = 10 km)
+            val olderBackup = backupService.exportBackupZip(exportedAtMs = 2_030_000L)
+
+            // Add newer 5 km Ride -> Bike becomes 15 km
+            val ride5km = Ride(
+                id = id(2_050_000L),
+                riderId = riderId,
+                bikeId = bike.id,
+                startedAtMs = 2_050_000L,
+                endedAtMs = 2_060_000L,
+                distanceMeters = 5_000.0,
+                startH3Res8 = HexId(0x881f1d4a89fffffL),
+                unlockedHexIds = setOf(HexId(60_002L)),
+                provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
+            )
+            repo.ingestRideWithDeduplication(ride5km)
+            assertEquals(15_000.0, repo.getBikeById(bike.id)!!.cumulativeDistanceMeters, 1e-6)
+
+            // Restore older backup onto non-empty DB -> both rides remain and Bike mileage stays 15 km (never regresses to 10 km)!
+            backupService.restoreBackupZip(olderBackup)
+            assertEquals(2, repo.getMainRidesOnly().size)
+            assertEquals(15_000.0, repo.getBikeById(bike.id)!!.cumulativeDistanceMeters, 1e-6)
+
+            // Re-restoring stays 100% idempotent at 15 km
+            backupService.restoreBackupZip(olderBackup)
+            assertEquals(15_000.0, repo.getBikeById(bike.id)!!.cumulativeDistanceMeters, 1e-6)
+        }
+    }
 }

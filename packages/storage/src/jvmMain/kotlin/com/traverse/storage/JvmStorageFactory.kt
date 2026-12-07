@@ -1,6 +1,8 @@
 package com.traverse.storage
 
+import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlDriver
+import app.cash.sqldelight.db.SqlSchema
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.traverse.storage.db.cache.UnlockedHexCacheDatabase
 import com.traverse.storage.db.hk.HealthKitDatabase
@@ -41,15 +43,15 @@ object JvmStorageFactory {
         val props = Properties().apply { put("foreign_keys", "true") }
 
         val mainDriver = JdbcSqliteDriver(mainUrl, props)
-        MainDatabase.Schema.create(mainDriver)
+        initializeOrMigrate(mainDriver, MainDatabase.Schema)
         val mainDb = MainDatabase(mainDriver)
 
         val hkDriver = JdbcSqliteDriver(hkUrl, props)
-        HealthKitDatabase.Schema.create(hkDriver)
+        initializeOrMigrate(hkDriver, HealthKitDatabase.Schema)
         val hkDb = HealthKitDatabase(hkDriver)
 
         val cacheDriver = JdbcSqliteDriver(cacheUrl, props)
-        UnlockedHexCacheDatabase.Schema.create(cacheDriver)
+        initializeOrMigrate(cacheDriver, UnlockedHexCacheDatabase.Schema)
         val cacheDb = UnlockedHexCacheDatabase(cacheDriver)
 
         val repository = StorageRepository(
@@ -66,5 +68,32 @@ object JvmStorageFactory {
             cacheDb = cacheDb,
             repository = repository,
         )
+    }
+
+    private fun initializeOrMigrate(
+        driver: SqlDriver,
+        schema: SqlSchema<QueryResult.Value<Unit>>,
+    ) {
+        val currentVersion = driver.executeQuery(
+            identifier = null,
+            sql = "PRAGMA user_version;",
+            mapper = { cursor ->
+                val version = if (cursor.next().value) cursor.getLong(0) ?: 0L else 0L
+                QueryResult.Value(version)
+            },
+            parameters = 0,
+        ).value
+
+        when {
+            currentVersion == 0L -> {
+                schema.create(driver)
+                driver.execute(null, "PRAGMA user_version = ${schema.version};", 0)
+            }
+
+            currentVersion < schema.version -> {
+                schema.migrate(driver, currentVersion, schema.version)
+                driver.execute(null, "PRAGMA user_version = ${schema.version};", 0)
+            }
+        }
     }
 }

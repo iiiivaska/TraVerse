@@ -181,11 +181,39 @@ class AtlasBackupService(
             throw AtlasBackupSecurityException("Atlas Backup manifest counts do not match archive contents")
         }
 
-        // Idempotent upsert of all main-database entities.
-        bikes.forEach { storage.saveBike(it) }
+        // Idempotent upsert of all main-database entities, reconciling Bike cumulative distance
+        // against the full merged non-HK Ride set while preserving any pre-existing base odometer offset.
+        val existingMainRidesBeforeRestore = storage.getMainRidesOnly()
+        val existingBikesBeforeRestore = storage.getAllBikes().associateBy { it.id }
+
         privacyZones.forEach { storage.savePrivacyZone(it) }
         regionPacks.forEach { storage.saveRegionPack(it) }
         rides.forEach { storage.saveRide(it) }
+
+        val mergedMainRides = storage.getMainRidesOnly()
+        bikes.forEach { backupBike ->
+            val backupBikeRidesMeters = rides
+                .filter { it.bikeId == backupBike.id }
+                .sumOf { it.distanceMeters }
+            val backupBaseOdometer = (backupBike.cumulativeDistanceMeters - backupBikeRidesMeters).coerceAtLeast(0.0)
+
+            val existingBike = existingBikesBeforeRestore[backupBike.id]
+            val existingBaseOdometer = if (existingBike != null) {
+                val existingBikeRidesMeters = existingMainRidesBeforeRestore
+                    .filter { it.bikeId == backupBike.id }
+                    .sumOf { it.distanceMeters }
+                (existingBike.cumulativeDistanceMeters - existingBikeRidesMeters).coerceAtLeast(0.0)
+            } else {
+                0.0
+            }
+
+            val mergedBikeRidesMeters = mergedMainRides
+                .filter { it.bikeId == backupBike.id }
+                .sumOf { it.distanceMeters }
+            val reconciledDistance = maxOf(backupBaseOdometer, existingBaseOdometer) + mergedBikeRidesMeters
+            storage.saveBike(backupBike.copy(cumulativeDistanceMeters = reconciledDistance))
+        }
+
         entitlementState?.let { storage.saveEntitlementState(it) }
         quotaState?.let { storage.saveQuotaState(it) }
 
