@@ -45,7 +45,7 @@ class ObservabilityHub(
     private var drainScheduled: Boolean = false
     private var seqCounter: Long = 0L
     private var lastNativeDropped: Long = 0L
-    private var rotatedFileIndex: Int = 0
+    private var rotatedFileIndex: Int = resolveInitialRotationSlot(diagnosticStorageGuard)
     private val retainedRecords = ArrayDeque<JsonlV1Record>(minOf(maxRetainedJsonlRecords, 512))
     private val exitSummaries = ArrayDeque<ApplicationExitSummary>()
     private val metricKitSummaries = ArrayDeque<MetricKitSummary>()
@@ -300,12 +300,31 @@ class ObservabilityHub(
         }
 
         if (profile.localDiskJsonlEnabled && diskLines.isNotEmpty() && diagnosticStorageGuard != null) {
-            val chunkName = "traverse-log-${rotatedFileIndex.toString().padStart(4, '0')}.jsonl"
-            rotatedFileIndex = (rotatedFileIndex + 1) % MAX_ROTATED_FILES
             val payload = (diskLines.joinToString("\n") + "\n").encodeToByteArray()
-            diagnosticStorageGuard.writeSafely(chunkName, payload, profile.localDiskMaxBytes)
+            writeWithSizeRotationLocked(diagnosticStorageGuard, payload, profile.localDiskMaxBytes)
         }
         drained.size
+    }
+
+    private fun writeWithSizeRotationLocked(
+        guard: DiagnosticStorageGuard,
+        payload: ByteArray,
+        effectiveDiskCapBytes: Long,
+    ) {
+        val slotCap = maxOf(1L, minOf(guard.maxDiagnosticBytes, effectiveDiskCapBytes) / MAX_ROTATED_FILES)
+        var slotName = rotatedChunkName(rotatedFileIndex)
+        val existing = guard.readFile(slotName) ?: ByteArray(0)
+        // INVARIANT: ADR-006 §4.4 — append to active JSONL slot until slot size limit (e.g., 5 × 4 MiB), then rotate.
+        val combined = if (existing.isNotEmpty() && existing.size.toLong() + payload.size.toLong() <= slotCap) {
+            existing + payload
+        } else {
+            if (existing.isNotEmpty()) {
+                rotatedFileIndex = (rotatedFileIndex + 1) % MAX_ROTATED_FILES
+                slotName = rotatedChunkName(rotatedFileIndex)
+            }
+            payload
+        }
+        guard.writeSafely(slotName, combined, effectiveDiskCapBytes)
     }
 
     fun retainedJsonlRecords(): List<JsonlV1Record> = stateLock.withLock { retainedRecords.toList() }
@@ -313,8 +332,24 @@ class ObservabilityHub(
     fun exportDiagnosticZip(persistToDisk: Boolean = false): DiagnosticExportBundle = stateLock.withLock {
         drainNow()
         val profile = currentProfile
+        val mergedByKey = LinkedHashMap<Pair<String, Long>, JsonlV1Record>()
+        if (diagnosticStorageGuard != null) {
+            val jsonlFiles = diagnosticStorageGuard.listDiagnosticFiles()
+                .filter { it.name.endsWith(".jsonl") }
+                .sortedWith(compareBy<DiagnosticFileEntry> { it.modifiedAtEpochMs }.thenBy { it.name })
+            for (entry in jsonlFiles) {
+                val raw = diagnosticStorageGuard.readFile(entry.name) ?: continue
+                for (line in raw.decodeToString().lineSequence()) {
+                    val decoded = JsonlV1Serializer.decode(line) ?: continue
+                    mergedByKey[decoded.sess to decoded.seq] = decoded
+                }
+            }
+        }
+        for (rec in retainedRecords) {
+            mergedByKey[rec.sess to rec.seq] = rec
+        }
         zipExporter.export(
-            records = retainedRecords.toList(),
+            records = mergedByKey.values.toList(),
             exportedAtEpochMs = clock.nowEpochMs(),
             build = fullBuildTag,
             environment = profile.environment,
@@ -323,6 +358,19 @@ class ObservabilityHub(
             metricKitSummaries = metricKitSummaries.toList(),
             persistToDisk = persistToDisk,
         )
+    }
+
+    private fun rotatedChunkName(index: Int): String =
+        "traverse-log-${index.toString().padStart(4, '0')}.jsonl"
+
+    private fun resolveInitialRotationSlot(guard: DiagnosticStorageGuard?): Int {
+        if (guard == null) return 0
+        val latest = guard.listDiagnosticFiles()
+            .filter { it.name.startsWith("traverse-log-") && it.name.endsWith(".jsonl") }
+            .maxByOrNull { it.modifiedAtEpochMs }
+            ?: return 0
+        val idxStr = latest.name.removePrefix("traverse-log-").removeSuffix(".jsonl")
+        return idxStr.toIntOrNull()?.coerceIn(0, MAX_ROTATED_FILES - 1) ?: 0
     }
 
     private fun syncNativeChannelLevels() {

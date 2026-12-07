@@ -105,6 +105,12 @@ class DiagnosticStorageGuard(
         return deleted
     }
 
+    fun listDiagnosticFiles(): List<DiagnosticFileEntry> =
+        runCatching { fileSystem.listDiagnosticFiles() }.getOrElse { emptyList() }
+
+    fun readFile(name: String): ByteArray? =
+        runCatching { fileSystem.readFile(name) }.getOrNull()
+
     companion object {
         const val MAX_DIAGNOSTIC_DISK_BYTES: Long = 20L * 1024L * 1024L
         const val WAL_SAFETY_RESERVE_BYTES: Long = 150L * 1024L * 1024L

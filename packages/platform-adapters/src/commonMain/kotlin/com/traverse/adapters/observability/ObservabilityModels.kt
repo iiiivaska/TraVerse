@@ -242,6 +242,147 @@ object JsonlV1Serializer {
         }
         sb.append('"')
     }
+
+    fun decode(line: String): JsonlV1Record? {
+        val trimmed = line.trim()
+        if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return null
+        val root = parseJsonObject(trimmed, 0)?.takeIf { it.second == trimmed.length }?.first ?: return null
+        val v = (root["v"] as? Long)?.toInt() ?: return null
+        if (v != JsonlV1Record.SCHEMA_VERSION) return null
+        val seq = root["seq"] as? Long ?: return null
+        val dropped = root["dropped_count"] as? Long ?: return null
+        val monoNs = root["mono_ns"] as? Long ?: return null
+        val ts = root["ts"] as? String ?: return null
+        val lvlStr = root["lvl"] as? String ?: return null
+        val lvl = LogLevel.entries.firstOrNull { it.wireName == lvlStr } ?: return null
+        val ch = root["ch"] as? String ?: return null
+        val ev = root["ev"] as? String ?: return null
+        val tid = root["tid"] as? Long ?: return null
+        val sess = root["sess"] as? String ?: return null
+        val build = root["build"] as? String ?: return null
+        val dictV = (root["dict_v"] as? Long)?.toInt() ?: return null
+        @Suppress("UNCHECKED_CAST")
+        val rawKv = root["kv"] as? Map<String, Any?> ?: return null
+        val kv = LinkedHashMap<String, KvValue>(rawKv.size)
+        for ((k, rawVal) in rawKv) {
+            val mapped: KvValue? = when (rawVal) {
+                is Long -> KvValue.I64(rawVal)
+                is ULong -> KvValue.U64(rawVal)
+                is Double -> KvValue.F64(rawVal)
+                is Boolean -> KvValue.Bool(rawVal)
+                is String -> KvValue.EnumCode(rawVal)
+                else -> null
+            }
+            if (mapped != null) kv[k] = mapped
+        }
+        return if (seq >= 0L && dropped >= 0L && monoNs >= 0L) {
+            JsonlV1Record(v, seq, dropped, monoNs, ts, lvl, ch, ev, tid, sess, build, dictV, kv)
+        } else {
+            null
+        }
+    }
+
+    private fun parseJsonObject(s: String, start: Int): Pair<Map<String, Any?>, Int>? {
+        var i = skipWs(s, start)
+        if (i >= s.length || s[i] != '{') return null
+        i += 1
+        val out = LinkedHashMap<String, Any?>()
+        i = skipWs(s, i)
+        if (i < s.length && s[i] == '}') return out to (i + 1)
+        while (i < s.length) {
+            val keyRes = parseJsonString(s, i) ?: return null
+            val key = keyRes.first
+            i = skipWs(s, keyRes.second)
+            if (i >= s.length || s[i] != ':') return null
+            i = skipWs(s, i + 1)
+            val valRes = parseJsonValue(s, i) ?: return null
+            out[key] = valRes.first
+            i = skipWs(s, valRes.second)
+            if (i >= s.length) return null
+            when (s[i]) {
+                ',' -> i = skipWs(s, i + 1)
+                '}' -> return out to (i + 1)
+                else -> return null
+            }
+        }
+        return null
+    }
+
+    private fun parseJsonValue(s: String, start: Int): Pair<Any?, Int>? {
+        val i = skipWs(s, start)
+        if (i >= s.length) return null
+        return when (s[i]) {
+            '"' -> parseJsonString(s, i)
+            '{' -> parseJsonObject(s, i)
+            't' -> if (s.startsWith("true", i)) true to (i + 4) else null
+            'f' -> if (s.startsWith("false", i)) false to (i + 5) else null
+            'n' -> if (s.startsWith("null", i)) null to (i + 4) else null
+            else -> parseJsonNumber(s, i)
+        }
+    }
+
+    private fun parseJsonString(s: String, start: Int): Pair<String, Int>? {
+        var i = skipWs(s, start)
+        if (i >= s.length || s[i] != '"') return null
+        i += 1
+        val sb = StringBuilder()
+        while (i < s.length) {
+            val ch = s[i]
+            if (ch == '"') return sb.toString() to (i + 1)
+            if (ch == '\\') {
+                if (i + 1 >= s.length) return null
+                when (val esc = s[i + 1]) {
+                    '"', '\\', '/' -> { sb.append(esc); i += 2 }
+                    'b' -> { sb.append('\b'); i += 2 }
+                    'f' -> { sb.append('\u000C'); i += 2 }
+                    'n' -> { sb.append('\n'); i += 2 }
+                    'r' -> { sb.append('\r'); i += 2 }
+                    't' -> { sb.append('\t'); i += 2 }
+                    'u' -> {
+                        if (i + 6 > s.length) return null
+                        val code = s.substring(i + 2, i + 6).toIntOrNull(16) ?: return null
+                        sb.append(code.toChar())
+                        i += 6
+                    }
+                    else -> return null
+                }
+            } else {
+                sb.append(ch)
+                i += 1
+            }
+        }
+        return null
+    }
+
+    private fun parseJsonNumber(s: String, start: Int): Pair<Any, Int>? {
+        var i = start
+        if (i < s.length && s[i] == '-') i += 1
+        var isFloat = false
+        while (i < s.length && s[i] in "0123456789.eE+-") {
+            if (s[i] == '.' || s[i] == 'e' || s[i] == 'E') isFloat = true
+            i += 1
+        }
+        val raw = s.substring(start, i)
+        if (raw.isEmpty() || raw == "-") return null
+        return if (isFloat) {
+            val d = raw.toDoubleOrNull() ?: return null
+            d to i
+        } else {
+            val l = raw.toLongOrNull()
+            if (l != null) {
+                l to i
+            } else {
+                val u = raw.toULongOrNull() ?: return null
+                u to i
+            }
+        }
+    }
+
+    private fun skipWs(s: String, start: Int): Int {
+        var i = start
+        while (i < s.length && s[i] in " \t\r\n") i += 1
+        return i
+    }
 }
 
 object IsoUtcFormatter {

@@ -433,6 +433,125 @@ class ObservabilityHubTest {
         assertEquals("IllegalArgumentException", transport.sentEvents.single().exceptionSummary)
         assertEquals(2, hub.retainedJsonlRecords().size, "Local JSONL must retain both exception events")
     }
+
+    @Test
+    fun jsonlRotationAppendsAcrossDrainsAndRotatesBySlotSizeCap() {
+        var nowMs = 1_770_000_000_000L
+        var monoNs = 1_000_000_000L
+        val fs = InMemoryDiagnosticFileSystem(
+            simulatedFreeSpaceBytes = 500L * 1024L * 1024L,
+            nowEpochMsProvider = { nowMs++ },
+        )
+        // 5 slots * 700 B = 3500 B max -> each slot fits ~2 lines (~250 B each) before rotating
+        val guard = DiagnosticStorageGuard(fileSystem = fs, maxDiagnosticBytes = 3_500L)
+        val hub = ObservabilityHub(
+            buildVersion = "0.1.0+42",
+            environmentResolver = RuntimeEnvironmentResolver(isDebugBuild = true),
+            clock = Clock { nowMs },
+            monotonicClock = MonotonicClock { monoNs.also { monoNs += 20_000_000_000L } },
+            uuidGenerator = UuidV7Generator(Clock { nowMs }, Random(88)),
+            diagnosticStorageGuard = guard,
+            drainDispatcher = DrainDispatcher {},
+        )
+
+        // 8 separate single-record drains (would overwrite slot 0 after 5 if rotating per drain)
+        repeat(8) { idx ->
+            hub.emit(
+                LogRecord(
+                    channel = LogChannel.SDK_REC_WAL,
+                    eventName = "WAL_FSYNC_SLOW",
+                    level = LogLevel.WARN,
+                    kvs = listOf(LogKv("fsync_us", KvValue.I64(10_000L + idx))),
+                ),
+            )
+            hub.drainNow()
+        }
+
+        val files = fs.listDiagnosticFiles().filter { it.name.endsWith(".jsonl") }.sortedBy { it.name }
+        assertTrue(files.size in 2..5, "Expected size-based rotation into multiple slots, got ${files.map { it.name }}")
+        val allLines = files.flatMap { fs.readFile(it.name)!!.decodeToString().trim().lines() }
+        assertEquals(8, allLines.size, "Size-based rotation must preserve all 8 records without early overwrite")
+    }
+
+    @Test
+    fun exportDiagnosticZipIncludesPersistedDiskJsonlAcrossRestartWithoutDuplicates() {
+        var nowMs = 1_770_000_000_000L
+        val fs = InMemoryDiagnosticFileSystem(
+            simulatedFreeSpaceBytes = 500L * 1024L * 1024L,
+            nowEpochMsProvider = { nowMs++ },
+        )
+        val guard = DiagnosticStorageGuard(fileSystem = fs)
+
+        // Session 1: write 2 records to disk JSONL (simulating Diagnostic Mode before crash/restart)
+        val hubSession1 = ObservabilityHub(
+            buildVersion = "0.1.0+42",
+            environmentResolver = RuntimeEnvironmentResolver(isDebugBuild = false) { RuntimeEnvironment.PRODUCTION },
+            clock = Clock { nowMs },
+            monotonicClock = MonotonicClock { 1_000_000L },
+            uuidGenerator = UuidV7Generator(Clock { nowMs }, Random(101)),
+            diagnosticStorageGuard = guard,
+            drainDispatcher = DrainDispatcher {},
+        )
+        hubSession1.enableDiagnosticMode24h()
+        hubSession1.emit(
+            LogRecord(
+                channel = LogChannel.SDK_REC_WAL,
+                eventName = "WAL_FSYNC_SLOW",
+                level = LogLevel.WARN,
+                monoNs = 1_000L,
+                kvs = listOf(LogKv("fsync_us", KvValue.I64(22_000L))),
+            ),
+        )
+        hubSession1.emit(
+            LogRecord(
+                channel = LogChannel.CORE_STORAGE_HK,
+                eventName = "HK_READ_DEFERRED",
+                level = LogLevel.WARN,
+                statusCode = 6,
+                monoNs = 2_000L,
+            ),
+        )
+        hubSession1.drainNow()
+
+        // Also inject a synthetic tampered disk line carrying a disallowed key to prove re-filtering on export
+        val tampered = """{"v":1,"seq":99,"dropped_count":0,"mono_ns":2500,"ts":"2026-12-07T00:00:00.000Z","lvl":"WARN","ch":"core.storage.hk","ev":"HK_READ_DEFERRED","tid":1,"sess":"${hubSession1.sessionId}","build":"0.1.0+42-release","dict_v":1,"kv":{"status_code":6,"workout_count":99999}}""" + "\n"
+        val existingSlot = fs.readFile("traverse-log-0000.jsonl")!!
+        fs.writeFile("traverse-log-0000.jsonl", existingSlot + tampered.encodeToByteArray())
+
+        // Session 2: brand-new ObservabilityHub after process restart (empty RAM retainedRecords)
+        nowMs += 60_000L
+        val hubSession2 = ObservabilityHub(
+            buildVersion = "0.1.0+42",
+            environmentResolver = RuntimeEnvironmentResolver(isDebugBuild = false) { RuntimeEnvironment.PRODUCTION },
+            clock = Clock { nowMs },
+            monotonicClock = MonotonicClock { 5_000_000L },
+            uuidGenerator = UuidV7Generator(Clock { nowMs }, Random(202)),
+            diagnosticStorageGuard = guard,
+            drainDispatcher = DrainDispatcher {},
+        )
+        hubSession2.emit(
+            LogRecord(
+                channel = LogChannel.APP_ANDROID_EXITINFO,
+                eventName = "PREV_PROCESS_EXIT",
+                level = LogLevel.WARN,
+                monoNs = 3_000L,
+                kvs = listOf(LogKv("exit_reason", KvValue.I64(3L))),
+            ),
+        )
+
+        val bundle = hubSession2.exportDiagnosticZip(persistToDisk = false)
+        // 3 records from Session 1 on disk + 1 record from Session 2 in RAM = 4 total, 0 duplicates
+        assertEquals(4, bundle.exportedRecordCount)
+        val zipText = bundle.zipBytes.decodeToString()
+        assertTrue(zipText.contains("WAL_FSYNC_SLOW"), "Missing prior-session WAL record in zip")
+        assertTrue(zipText.contains("PREV_PROCESS_EXIT"), "Missing current-session exit record in zip")
+        assertFalse(zipText.contains("workout_count"), "Export must re-filter disk JSONL through firewall")
+        assertFalse(zipText.contains("99999"), "Export must strip tampered HK metrics from disk JSONL")
+
+        // Calling export on Session 1 (where records exist in BOTH RAM and disk) must deduplicate cleanly
+        val session1Bundle = hubSession1.exportDiagnosticZip(persistToDisk = false)
+        assertEquals(3, session1Bundle.exportedRecordCount)
+    }
 }
 
 internal class RecordingFakeTransport : TelemetryTransport {
