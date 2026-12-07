@@ -1,11 +1,12 @@
 # ADR-005: Split-Push Topology for 4 Autonomous Layer-0 SDKs & Design System Token SSOT
 
-- **Status**: Accepted *(Founder Decisions `D-51 A`, `D-53 A`, `D-54 A`; Dual-Model Architecture Council verified — all `[P0]`/`[P1]` resolved)*
+- **Status**: Accepted *(Founder Decisions `D-51 A`, `D-53 A`, `D-54 A`; amended by `D-59 A`; Dual-Model Architecture Council verified — all `[P0]`/`[P1]` resolved)*
 - **Date**: `2026-12-07`
 - **Driving Issue**: [#43](https://github.com/iiiivaska/TraVerse/issues/43) (Part of [#42](https://github.com/iiiivaska/TraVerse/issues/42))
 - **Founder Decisions**:
   - **`D-51 A`**: Monorepo (`iiiivaska/TraVerse`) remains the single Source of Truth while 4 autonomous Layer-0 SDKs are automatically published via **Split-Push / Subtree Publish** into 4 dedicated GitHub repositories with clean history, docs, automated tests, SemVer tags, and mocked `examples/demo-app/` (or `examples/catalog-app/`).
   - **`D-53 A`**: All 4 target repositories (`iiiivaska/traverse-map-fog-engine`, `iiiivaska/traverse-ride-recording-core`, `iiiivaska/traverse-offline-routing-core`, `iiiivaska/traverse-design-system`) start as **Private** with an internal proprietary license (`All Rights Reserved` by `iiiivaska`) while maintaining strict **`Open-Source-Ready`** cleanliness (zero secrets, zero real GPS/PII fixtures, clean headers/notices) so any SDK can be flipped to Public under `Apache-2.0` later without rewriting Git history.
+  - **`D-59 A` (`2026-12-07`, amends `D-53 A` visibility)**: All 4 target SDK repositories are created as **Public** (`"visibility": "public"` in `packages/*/publish-manifest.json`), keeping the current `LICENSE` unchanged until a separate Founder decision on switching to `Apache-2.0`. Migrating Android AAR distribution from GitHub Packages to **Maven Central** remains open prior to the first public AAR publication (§4.3, §7).
 - **Amends / Supersedes**:
   - [`ADR-001`](./001-mobile-stack-and-modular-workspace.md) §2.3, §4.1–§4.2, §5, §6.1, and §7 (items 1–2, 4): splits historical `packages/geo-routing-core` (`TraVerseGeoCore` / `tv_geo_*`) into `packages/ride-recording-core` (`tv_rec_*`) + `packages/offline-routing-core` (`tv_route_*`), moves CPU `Fog of War` viewport culling (`tv_fog_*`) into `packages/map-fog-engine` (`B1-split`), and adds `packages/design-system` as the 4th Layer-0 autonomous SDK.
   - [`ADR-002`](./002-map-fog-engine-and-region-pack-pipeline.md) §2.2, §2.3, §3, §4, and §6: updates CPU fog culling ownership to `packages/map-fog-engine` (`fog-prep`), updates routing ownership to `packages/offline-routing-core`, and formally closes Pre-Code Gate 2 ([#35](https://github.com/iiiivaska/TraVerse/issues/35)).

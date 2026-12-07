@@ -2,7 +2,7 @@
   "schemaVersion": "1.0.0",
   "sdk": "design-system",
   "targetRepo": "iiiivaska/traverse-design-system",
-  "visibility": "private",
+  "visibility": "public",
   "openSourceReady": true,
   "include": [
     "README.md",
