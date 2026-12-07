@@ -31,6 +31,28 @@ public data class ImportCheckpoint(
     val entryPath: String,
 )
 
+public interface ImportCheckpointStore {
+    public suspend fun loadCompletedCheckpoints(): Set<ImportCheckpoint>
+
+    public suspend fun recordCheckpoint(checkpoint: ImportCheckpoint)
+
+    public suspend fun clearCheckpoints()
+}
+
+public class InMemoryImportCheckpointStore : ImportCheckpointStore {
+    private val checkpoints = linkedSetOf<ImportCheckpoint>()
+
+    override suspend fun loadCompletedCheckpoints(): Set<ImportCheckpoint> = checkpoints.toSet()
+
+    override suspend fun recordCheckpoint(checkpoint: ImportCheckpoint) {
+        checkpoints += checkpoint
+    }
+
+    override suspend fun clearCheckpoints() {
+        checkpoints.clear()
+    }
+}
+
 public sealed interface ImportEntryOutcome {
     public data class Parsed(val ride: Ride) : ImportEntryOutcome
 
@@ -90,6 +112,7 @@ public class BulkImportViewModel(
     private val idGenerator: UuidV7Generator,
     private val redactor: RedactorPort,
     scope: CoroutineScope,
+    private val checkpointStore: ImportCheckpointStore = InMemoryImportCheckpointStore(),
 ) : StateViewModel<BulkImportUiState, BulkImportEffect>(
     initialState = BulkImportUiState(),
     scope = scope,
@@ -113,7 +136,6 @@ public class BulkImportViewModel(
         }
         if (!importGate.tryAcquire()) return
 
-        val existingCheckpoints = currentState.completedCheckpoints
         updateState {
             it.copy(
                 phase = BulkImportPhase.RUNNING,
@@ -133,6 +155,21 @@ public class BulkImportViewModel(
         importJob = viewModelScope.launch {
             var completedNormally = false
             try {
+                // INVARIANT: load persisted (archive_hash, entry_path) checkpoints before batch start so process restart resumes idempotently (ADR-003 §2.4).
+                val persistedResult = runCancellableCatching { checkpointStore.loadCompletedCheckpoints() }
+                val persistedError = persistedResult.exceptionOrNull()
+                if (persistedError != null) {
+                    updateState {
+                        it.copy(
+                            phase = BulkImportPhase.IDLE,
+                            errorMessage = scrubError(redactor, persistedError, "Failed to load import checkpoints"),
+                        )
+                    }
+                    return@launch
+                }
+                val existingCheckpoints = currentState.completedCheckpoints + persistedResult.getOrThrow()
+                updateState { it.copy(completedCheckpoints = existingCheckpoints) }
+
                 for (candidate in candidates) {
                     currentCoroutineContext().ensureActive()
 
@@ -170,6 +207,19 @@ public class BulkImportViewModel(
                             }
                             ingestResult.fold(
                                 onSuccess = { decision ->
+                                    if (checkpoint != null) {
+                                        val saveCheckpointResult = runCancellableCatching {
+                                            checkpointStore.recordCheckpoint(checkpoint)
+                                        }
+                                        val checkpointError = saveCheckpointResult.exceptionOrNull()
+                                        if (checkpointError != null) {
+                                            recordFailure(
+                                                candidate,
+                                                scrubError(redactor, checkpointError, "Failed to persist import checkpoint"),
+                                            )
+                                            return@fold
+                                        }
+                                    }
                                     recordDecision(candidate, decision, checkpoint)
                                 },
                                 onFailure = { error ->
@@ -285,6 +335,9 @@ public class BulkImportViewModel(
 
     private fun reset() {
         if (importJob?.isActive == true) return
-        updateState { BulkImportUiState() }
+        viewModelScope.launch {
+            runCancellableCatching { checkpointStore.clearCheckpoints() }
+            updateState { BulkImportUiState() }
+        }
     }
 }

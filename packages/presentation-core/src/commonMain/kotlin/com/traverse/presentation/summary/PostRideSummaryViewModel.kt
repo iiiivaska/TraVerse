@@ -12,6 +12,7 @@ import com.traverse.domain.ports.StoragePort
 import com.traverse.domain.privacy.PrivacyZonePolicy
 import com.traverse.domain.privacy.UnifiedExportSnapshot
 import com.traverse.domain.privacy.UnifiedExportSnapshotOrchestrator
+import com.traverse.presentation.core.GeoMath
 import com.traverse.presentation.core.InFlightGate
 import com.traverse.presentation.core.StateViewModel
 import kotlinx.coroutines.CoroutineScope
@@ -178,7 +179,14 @@ public class PostRideSummaryViewModel(
                     val updatedTrack = currentRide.track?.let { track ->
                         track.copy(segments = track.segments.map { it.copy(suspectedMotorized = false) })
                     }
+                    // INVARIANT: recompute Ride.distanceMeters across restored TrackSegments so garage & dedup include the overridden descent.
+                    val updatedDistanceMeters = if (updatedTrack != null && updatedTrack.allPoints.size >= 2) {
+                        GeoMath.trackDistanceMeters(updatedTrack)
+                    } else {
+                        currentRide.distanceMeters
+                    }
                     val updatedRide = currentRide.copy(
+                        distanceMeters = updatedDistanceMeters,
                         unlockedHexIds = currentRide.unlockedHexIds + restoredHexIds,
                         track = updatedTrack,
                         provenance = currentRide.provenance.copy(

@@ -309,7 +309,7 @@ class PostRideSummaryViewModelTest {
         val rideWithQuarantined = sampleRide(
             integrity = IntegrityFlag.TRIMMED_MOTORIZED,
             quarantinedSegment = true,
-        ).copy(unlockedHexIds = setOf(hex1))
+        ).copy(distanceMeters = 0.0, unlockedHexIds = setOf(hex1))
         storage.saveRide(rideWithQuarantined)
 
         val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
@@ -333,6 +333,8 @@ class PostRideSummaryViewModelTest {
             assertEquals(IntegrityFlag.USER_OVERRIDDEN_DESCENT, persisted.provenance.integrityFlag)
             assertEquals(setOf(hex1, hexQuarantined), persisted.unlockedHexIds)
             assertEquals(setOf(hex1, hexQuarantined), vm.uiState.value.ride?.unlockedHexIds)
+            assertTrue(persisted.distanceMeters > 1_500.0)
+            assertEquals(persisted.distanceMeters, vm.uiState.value.ride?.distanceMeters ?: 0.0, 1e-6)
         } finally {
             scope.cancel()
         }

@@ -107,6 +107,7 @@ public class PaywallViewModel(
 ) {
     private val billingGate = InFlightGate()
     private var loadJob: Job? = null
+    private var reconcileGeneration: Long = 0L
 
     public fun onIntent(intent: PaywallIntent) {
         when (intent) {
@@ -126,6 +127,7 @@ public class PaywallViewModel(
     }
 
     private fun reconcileFromStorage(fetchRemote: Boolean, isRideActive: Boolean) {
+        val generation = ++reconcileGeneration
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             updateState { it.copy(isLoading = true, isRideActive = isRideActive, errorMessage = null) }
@@ -139,6 +141,8 @@ public class PaywallViewModel(
                     } else {
                         null
                     }
+                    // WHY: discard stale refresh before writing storage so a concurrent purchase/restore cannot be overwritten by an older FREE snapshot.
+                    if (generation != reconcileGeneration) return@runCancellableCatching null
                     val evaluation = entitlementEngine.reconcile(
                         persisted = persisted,
                         remote = remote,
@@ -147,9 +151,13 @@ public class PaywallViewModel(
                     storagePort.saveEntitlementState(evaluation.updatedState)
                     evaluation to entitlementEngine.remainingFreeSmartQuests(quota)
                 }
+                if (generation != reconcileGeneration) return@launch
                 result.fold(
-                    onSuccess = { (evaluation, remainingQuests) ->
-                        applyEvaluation(evaluation, remainingQuests, isRideActive)
+                    onSuccess = { evaluated ->
+                        if (evaluated != null) {
+                            val (evaluation, remainingQuests) = evaluated
+                            applyEvaluation(evaluation, remainingQuests, isRideActive)
+                        }
                     },
                     onFailure = { error ->
                         updateState {
@@ -158,7 +166,9 @@ public class PaywallViewModel(
                     },
                 )
             } finally {
-                updateState { it.copy(isLoading = false) }
+                if (generation == reconcileGeneration) {
+                    updateState { it.copy(isLoading = false) }
+                }
             }
         }
     }
@@ -179,6 +189,7 @@ public class PaywallViewModel(
         }
         if (!billingGate.tryAcquire()) return
 
+        invalidateInFlightReconcile()
         val isRideActive = currentState.isRideActive
         viewModelScope.launch {
             updateState { it.copy(isPurchaseInProgress = true, errorMessage = null) }
@@ -199,6 +210,7 @@ public class PaywallViewModel(
     private fun restorePurchases() {
         if (!billingGate.tryAcquire()) return
 
+        invalidateInFlightReconcile()
         val isRideActive = currentState.isRideActive
         viewModelScope.launch {
             updateState { it.copy(isRestoreInProgress = true, errorMessage = null) }
@@ -223,6 +235,7 @@ public class PaywallViewModel(
     ) {
         when (outcome) {
             is BillingActionResult.Success -> {
+                invalidateInFlightReconcile()
                 val reconcileResult = runCancellableCatching {
                     val persisted = storagePort.getEntitlementState()
                     val quota = storagePort.getQuotaState()
@@ -260,6 +273,7 @@ public class PaywallViewModel(
             }
 
             BillingActionResult.Pending -> {
+                invalidateInFlightReconcile()
                 val pendingResult = runCancellableCatching {
                     val persisted = storagePort.getEntitlementState()
                     val quota = storagePort.getQuotaState()
@@ -298,6 +312,13 @@ public class PaywallViewModel(
                 updateState { it.copy(errorMessage = scrubbed) }
             }
         }
+    }
+
+    private fun invalidateInFlightReconcile() {
+        reconcileGeneration++
+        loadJob?.cancel()
+        loadJob = null
+        updateState { it.copy(isLoading = false) }
     }
 
     private fun applyEvaluation(

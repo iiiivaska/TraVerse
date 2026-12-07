@@ -11,6 +11,7 @@ import com.traverse.presentation.testsupport.FakeEntitlementProvider
 import com.traverse.presentation.testsupport.FakeRedactorPort
 import com.traverse.presentation.testsupport.FakeStoragePort
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
@@ -170,6 +171,56 @@ class PaywallViewModelTest {
 
             assertNull(vm.uiState.value.errorMessage)
             assertFalse(vm.uiState.value.isLoading)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun inFlightRefreshDoesNotOverwriteConcurrentSuccessfulPurchase() = runTest {
+        val t0 = 1_700_000_000_000L
+        val clock = FakeClock(t0)
+        val storage = FakeStoragePort()
+        val refreshGate = CompletableDeferred<RemoteEntitlementSnapshot?>()
+        val provider = FakeEntitlementProvider().apply {
+            handler = { refreshGate.await() }
+        }
+        val billing = FakeBillingActionPort().apply {
+            purchaseHandler = {
+                BillingActionResult.Success(
+                    RemoteEntitlementSnapshot(
+                        accountId = "acct-pro",
+                        isOnlineVerification = true,
+                        planType = PlanType.PRO_ANNUAL,
+                        paidThroughEpochMs = t0 + 365L * EntitlementEngine.DAY_MS,
+                    ),
+                )
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = PaywallViewModel(
+                storagePort = storage,
+                entitlementProvider = provider,
+                billingActions = billing,
+                entitlementEngine = EntitlementEngine(clock),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+
+            vm.onIntent(PaywallIntent.RefreshEntitlement(isRideActive = false))
+            testScheduler.runCurrent()
+            assertTrue(vm.uiState.value.isLoading)
+
+            vm.onIntent(PaywallIntent.PurchaseSelectedSku)
+            advanceUntilIdle()
+            assertEquals(AccessState.PRO_ACTIVE, vm.uiState.value.accessState)
+
+            refreshGate.complete(null)
+            advanceUntilIdle()
+
+            assertEquals(AccessState.PRO_ACTIVE, vm.uiState.value.accessState)
+            assertEquals(PlanType.PRO_ANNUAL, storage.entitlementState.planType)
         } finally {
             scope.cancel()
         }

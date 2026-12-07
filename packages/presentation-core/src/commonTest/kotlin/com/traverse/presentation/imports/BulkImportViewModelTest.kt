@@ -214,4 +214,77 @@ class BulkImportViewModelTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun recreatedViewModelResumesFromPersistedCheckpointStoreWithoutReparsing() = runTest {
+        val clock = FakeClock(1_700_000_000_000L)
+        val storage = FakeStoragePort()
+        val checkpointStore = InMemoryImportCheckpointStore()
+        val idGen = UuidV7Generator(clock, Random(99))
+        val ride1 = buildRide(idGen.next(), SourceProvider.FILE_IMPORT_FIT, 1_700_000_000_000L, setOf(hex1))
+        val ride2 = buildRide(idGen.next(), SourceProvider.FILE_IMPORT_FIT, 1_700_010_000_000L, setOf(hex2))
+        val secondEntryGate = CompletableDeferred<ImportEntryOutcome>()
+        var firstParseCount = 0
+
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm1 = BulkImportViewModel(
+                storagePort = storage,
+                deduplicator = MultiSourceDeduplicator(),
+                clock = clock,
+                idGenerator = idGen,
+                redactor = FakeRedactorPort(),
+                scope = scope,
+                checkpointStore = checkpointStore,
+            )
+            vm1.onIntent(
+                BulkImportIntent.StartImport(
+                    listOf(
+                        ImportCandidate("activities/1.fit", SourceProvider.FILE_IMPORT_FIT, "arch-persist") {
+                            firstParseCount++
+                            ImportEntryOutcome.Parsed(ride1)
+                        },
+                        ImportCandidate("activities/2.fit", SourceProvider.FILE_IMPORT_FIT, "arch-persist") {
+                            secondEntryGate.await()
+                        },
+                    ),
+                ),
+            )
+            advanceUntilIdle()
+            vm1.onIntent(BulkImportIntent.CancelImport)
+            advanceUntilIdle()
+
+            val vm2 = BulkImportViewModel(
+                storagePort = storage,
+                deduplicator = MultiSourceDeduplicator(),
+                clock = clock,
+                idGenerator = idGen,
+                redactor = FakeRedactorPort(),
+                scope = scope,
+                checkpointStore = checkpointStore,
+            )
+            vm2.onIntent(
+                BulkImportIntent.StartImport(
+                    listOf(
+                        ImportCandidate("activities/1.fit", SourceProvider.FILE_IMPORT_FIT, "arch-persist") {
+                            firstParseCount++
+                            ImportEntryOutcome.Parsed(ride1)
+                        },
+                        ImportCandidate("activities/2.fit", SourceProvider.FILE_IMPORT_FIT, "arch-persist") {
+                            ImportEntryOutcome.Parsed(ride2)
+                        },
+                    ),
+                ),
+            )
+            advanceUntilIdle()
+
+            assertEquals(BulkImportPhase.COMPLETED, vm2.uiState.value.phase)
+            assertEquals(1, firstParseCount)
+            assertEquals(1, vm2.uiState.value.skippedCount)
+            assertEquals(1, vm2.uiState.value.acceptedCount)
+            assertEquals(2, storage.rides.size)
+        } finally {
+            scope.cancel()
+        }
+    }
 }
