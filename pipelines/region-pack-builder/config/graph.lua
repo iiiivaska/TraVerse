@@ -145,15 +145,33 @@ local function parse_maxspeed_kmh(raw)
   return num
 end
 
-local function cycleway_level(kv)
-  local best = 0
-  for _, key in ipairs({"cycleway", "cycleway:both", "cycleway:left", "cycleway:right"}) do
-    local lvl = CYCLEWAY_LEVEL[kv[key]]
-    if lvl and lvl > best then
-      best = lvl
+local function cycleway_side_level(kv, side_key)
+  local side = CYCLEWAY_LEVEL[kv[side_key]]
+  if side then
+    return side
+  end
+  local both = CYCLEWAY_LEVEL[kv["cycleway:both"]]
+  if both then
+    return both
+  end
+  return CYCLEWAY_LEVEL[kv["cycleway"]] or 0
+end
+
+local function is_opposite_cycleway(val)
+  return val == "opposite_lane" or val == "opposite_track"
+end
+
+local function has_bicycle_except(raw)
+  if not raw then
+    return false
+  end
+  for token in string.gmatch(tostring(raw), "[^;]+") do
+    local norm = string.lower(string.match(token, "^%s*(.-)%s*$") or "")
+    if norm == "bicycle" or norm == "bicycles" then
+      return true
     end
   end
-  return best
+  return false
 end
 
 local function zero_non_bike_access(kv)
@@ -197,8 +215,9 @@ function ways_proc(kv, nokeys)
   local surface = kv["surface"]
   local mtb_scale = tonumber(kv["mtb:scale"])
   local explicit_bike = (bicycle == "yes" or bicycle == "designated" or bicycle == "permissive")
-  local cl_level = cycleway_level(kv)
-  local protected = (cl_level > 0)
+  local right_cl = cycleway_side_level(kv, "cycleway:right")
+  local left_cl = cycleway_side_level(kv, "cycleway:left")
+  local protected = (right_cl > 0 or left_cl > 0)
 
   if bicycle == "no" or bicycle == "private" or bicycle == "use_sidepath" then
     return 1, kv, 0, 0
@@ -275,22 +294,33 @@ function ways_proc(kv, nokeys)
   end
 
   local lanes = tonumber(kv["lanes"]) or 0
-  local bike_lane = cl_level
-  if highway == "cycleway" and bike_lane < 3 then
-    bike_lane = 3
+  if highway == "cycleway" then
+    if right_cl < 3 then
+      right_cl = 3
+    end
+    if left_cl < 3 then
+      left_cl = 3
+    end
   end
 
   -- WHY (#25 E-3): strip shoulder/cycle_lane hints on high-speed unprotected primary arterials (>=60 km/h or >=3 lanes)
   if (highway == "primary" or highway == "primary_link") and not protected and not explicit_bike then
     if (speed_kmh and speed_kmh >= 60) or lanes >= 3 then
-      bike_lane = 0
+      right_cl = 0
+      left_cl = 0
       kv["shoulder_right"] = "false"
       kv["shoulder_left"] = "false"
     end
   end
 
-  kv["cycle_lane_forward"] = bike_lane
-  kv["cycle_lane_backward"] = bike_lane
+  kv["cycle_lane_right"] = right_cl
+  kv["cycle_lane_left"] = left_cl
+  if is_opposite_cycleway(kv["cycleway:right"]) or is_opposite_cycleway(kv["cycleway"]) then
+    kv["cycle_lane_right_opposite"] = "true"
+  end
+  if is_opposite_cycleway(kv["cycleway:left"]) or is_opposite_cycleway(kv["cycleway"]) then
+    kv["cycle_lane_left_opposite"] = "true"
+  end
 
   local use = SERVICE_USE[kv["service"]]
   if highway == "cycleway" then
@@ -373,8 +403,10 @@ function rels_proc(kv, nokeys)
   end
 
   if kv["type"] == "restriction" then
-    local r = RESTRICTION_ENUM[kv["restriction:bicycle"]] or RESTRICTION_ENUM[kv["restriction"]]
-    -- INVARIANT (Valhalla pbfgraphparser.cc): clear raw string restriction tags before returning numeric restriction:bicycle
+    local bike_r = RESTRICTION_ENUM[kv["restriction:bicycle"]]
+    local generic_r = RESTRICTION_ENUM[kv["restriction"]]
+    local exempt_bike = has_bicycle_except(kv["except"])
+    -- INVARIANT (Valhalla pbfgraphparser.cc): clear raw string restriction tags; never copy generic restriction when except=bicycle
     for _, key in ipairs({
       "restriction",
       "restriction:conditional",
@@ -389,6 +421,10 @@ function rels_proc(kv, nokeys)
       "restriction:foot",
     }) do
       kv[key] = nil
+    end
+    local r = bike_r
+    if r == nil and not exempt_bike then
+      r = generic_r
     end
     if r ~= nil then
       kv["restriction:bicycle"] = r

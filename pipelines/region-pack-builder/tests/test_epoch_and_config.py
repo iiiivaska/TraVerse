@@ -89,7 +89,10 @@ local f3, _ = ways_proc({{highway="trunk"}}, 1)
 assert(f3 == 1)
 
 local f4, kv4 = ways_proc({{highway="trunk", cycleway="track"}}, 2)
-assert(f4 == 0 and kv4.bike_forward == "true" and kv4.cycle_lane_forward == 3)
+assert(f4 == 0 and kv4.bike_forward == "true" and kv4.cycle_lane_right == 3 and kv4.cycle_lane_left == 3)
+
+local f4b, kv4b = ways_proc({{highway="secondary", ["cycleway:right"]="lane"}}, 2)
+assert(f4b == 0 and kv4b.cycle_lane_right == 2 and kv4b.cycle_lane_left == 0)
 
 local f5, _ = ways_proc({{highway="steps"}}, 1)
 assert(f5 == 1)
@@ -98,7 +101,7 @@ local f6, _ = ways_proc({{highway="path", sac_scale="alpine_hiking"}}, 2)
 assert(f6 == 1)
 
 local f7, kv7 = ways_proc({{highway="primary", maxspeed="70"}}, 2)
-assert(f7 == 0 and kv7.cycle_lane_forward == 0 and kv7.shoulder_right == "false" and kv7.max_speed == 70)
+assert(f7 == 0 and kv7.cycle_lane_right == 0 and kv7.cycle_lane_left == 0 and kv7.shoulder_right == "false" and kv7.max_speed == 70)
 
 local f8, kv8 = ways_proc({{highway="residential", junction="roundabout"}}, 2)
 assert(f8 == 0 and kv8.bike_forward == "true" and kv8.bike_backward == "false" and kv8.roundabout == "true")
@@ -120,6 +123,9 @@ assert(rf1 == 0 and rkv1.bike_network_mask == 1)
 
 local rf2, rkv2 = rels_proc({{type="restriction", restriction="no_left_turn", ["restriction:motorcar"]="no_right_turn"}}, 3)
 assert(rf2 == 0 and rkv2["restriction:bicycle"] == 0 and rkv2["restriction"] == nil and rkv2["restriction:motorcar"] == nil)
+
+local rf3, rkv3 = rels_proc({{type="restriction", restriction="no_left_turn", except="bus;bicycle"}}, 3)
+assert(rf3 == 1 and rkv3["restriction:bicycle"] == nil and rkv3["restriction"] == nil)
 """
         proc = subprocess.run([lua_bin, "-e", probe_script], capture_output=True, text=True, check=False)
         self.assertEqual(proc.returncode, 0, f"{lua_bin} failed:\n{proc.stdout}\n{proc.stderr}")
