@@ -4,7 +4,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   pull_request_review:
-    types: [submitted, edited, dismissed]
+    types: [submitted, dismissed]
   issue_comment:
     types: [created, edited]
   workflow_dispatch:
@@ -21,16 +21,17 @@ permissions:
   checks: read
   statuses: write
 
-concurrency:
-  group: codex-review-gate-${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number }}
-  cancel-in-progress: false
-
 jobs:
   codex-review-gate:
     name: Update Codex Code Review Gate Status
     runs-on: ubuntu-latest
+    # Job-level concurrency ensures skipped non-Codex comments never cancel an active gate run,
+    # while bursty real events on the same PR collapse to the latest stateless API check.
+    concurrency:
+      group: codex-review-gate-${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number }}
+      cancel-in-progress: true
     if: >
-      github.event_name == 'pull_request' ||
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft) ||
       github.event_name == 'pull_request_review' ||
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'issue_comment' &&
