@@ -369,4 +369,81 @@ class AndroidObservabilityTest {
         assertEquals(3, postedBodies.count { it.contains("\"level\":\"fatal\"") })
         assertEquals(10, postedBodies.count { it.contains("\"level\":\"error\"") })
     }
+
+    @Test
+    fun concurrentCaptureEventDuringSpoolRecoveryNeverExceedsTenNonFatalPerLaunch() {
+        val fs = InMemoryDiagnosticFileSystem()
+        val guard = DiagnosticStorageGuard(fs)
+        val euDsn = "https://publickey@o123456.ingest.de.sentry.io/42"
+
+        val offlineTransport = com.traverse.adapters.observability.JvmDiskBackedSentryEuTransport(
+            dsn = euDsn,
+            storageGuard = guard,
+            httpPoster = com.traverse.adapters.observability.SentryEuHttpPoster { _, _, _, _ -> false },
+        )
+        val baseEnvelope = com.traverse.adapters.observability.TelemetryEnvelope(
+            channel = LogChannel.SDK_REC_WAL.wireName,
+            eventName = "WAL_APPEND_ERR",
+            level = com.traverse.adapters.observability.LogLevel.ERROR,
+            isFatal = false,
+            releaseBuild = "0.1.0+7-release",
+            environment = "release",
+            monoNs = 1_000L,
+            kv = mapOf("status_code" to KvValue.I64(5L)),
+        )
+        repeat(10) { idx ->
+            assertTrue(offlineTransport.sendEvent(baseEnvelope.copy(monoNs = 1_000L + idx)))
+        }
+
+        val firstPostStartedLatch = java.util.concurrent.CountDownLatch(1)
+        val concurrentCaptureAttemptedLatch = java.util.concurrent.CountDownLatch(1)
+        val postedCount = java.util.concurrent.atomic.AtomicInteger(0)
+
+        val onlineTransport = com.traverse.adapters.observability.JvmDiskBackedSentryEuTransport(
+            dsn = euDsn,
+            storageGuard = guard,
+            httpPoster = com.traverse.adapters.observability.SentryEuHttpPoster { _, _, _, _ ->
+                if (postedCount.incrementAndGet() == 1) {
+                    firstPostStartedLatch.countDown()
+                    concurrentCaptureAttemptedLatch.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                }
+                true
+            },
+        )
+        val adapter = com.traverse.adapters.observability.SentryEuAllowlistAdapter(
+            options = com.traverse.adapters.observability.SentryEuOptions(
+                dsn = euDsn,
+                environment = RuntimeEnvironment.PRODUCTION,
+                releaseBuild = "0.1.0+7-release",
+            ),
+            firewall = com.traverse.adapters.observability.AllowlistPrivacyFirewall(),
+            transport = onlineTransport,
+        )
+
+        val flushThread = Thread {
+            adapter.flushDeferredNonFatals()
+        }
+        val concurrentCaptureResult = java.util.concurrent.atomic.AtomicBoolean(true)
+        val captureThread = Thread {
+            assertTrue(firstPostStartedLatch.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            val accepted = adapter.captureEvent(
+                com.traverse.adapters.observability.LogRecord(
+                    channel = LogChannel.SDK_REC_WAL,
+                    eventName = "WAL_APPEND_ERR",
+                    level = com.traverse.adapters.observability.LogLevel.ERROR,
+                    statusCode = 9,
+                ),
+            )
+            concurrentCaptureResult.set(accepted)
+            concurrentCaptureAttemptedLatch.countDown()
+        }
+
+        flushThread.start()
+        captureThread.start()
+        flushThread.join(5_000L)
+        captureThread.join(5_000L)
+
+        assertFalse(concurrentCaptureResult.get(), "Concurrent captureEvent during full-budget spool recovery must be rejected")
+        assertEquals(10, postedCount.get(), "Total non-fatal deliveries must strictly stay <= 10/launch under concurrency")
+    }
 }

@@ -183,6 +183,7 @@ class SentryEuAllowlistAdapter(
     private var riderOptedOut: Boolean = false
     private var rideActive: Boolean = false
     private var nonFatalSentCount: Int = 0
+    private var reservedNonFatalSlots: Int = 0
     private val scopeTags = LinkedHashMap<String, String>()
     private val breadcrumbs = ArrayDeque<TelemetryBreadcrumb>(maxBreadcrumbs)
     private val deferredNonFatals = ArrayDeque<TelemetryEnvelope>()
@@ -240,7 +241,7 @@ class SentryEuAllowlistAdapter(
             if (riderOptedOut) return false
             val sanitized = firewall.filterForRemote(record) ?: return false
             val isFatal = sanitized.level == LogLevel.FATAL
-            if (!isFatal && nonFatalSentCount + deferredNonFatals.size >= options.maxNonFatalPerLaunch) {
+            if (!isFatal && nonFatalSentCount + reservedNonFatalSlots + deferredNonFatals.size >= options.maxNonFatalPerLaunch) {
                 return false
             }
             val envelope = TelemetryEnvelope(
@@ -268,7 +269,7 @@ class SentryEuAllowlistAdapter(
     ): Boolean {
         val action = lock.withLock {
             if (riderOptedOut) return false
-            if (!isFatal && nonFatalSentCount + deferredNonFatals.size >= options.maxNonFatalPerLaunch) {
+            if (!isFatal && nonFatalSentCount + reservedNonFatalSlots + deferredNonFatals.size >= options.maxNonFatalPerLaunch) {
                 return false
             }
             val scrubbedSummary = firewall.sanitizeThrowableSummary(throwable)
@@ -301,45 +302,65 @@ class SentryEuAllowlistAdapter(
         return executeDispatchOutsideStateLock(action)
     }
 
-    // INVARIANT: ADR-006 §4.3 & §7.1 — NEVER hold state `lock` across network I/O; enforce <= maxNonFatalPerLaunch across both recovered spool and new non-fatals (fatals exempt).
+    // INVARIANT: ADR-006 §4.3 & §7.1 — NEVER hold state `lock` across network I/O; reserve spool & in-flight slots atomically under `lock` so concurrent captureEvent() never breaches <= maxNonFatalPerLaunch (fatals exempt).
     override fun flushDeferredNonFatals(): Int = flushLock.withLock {
         val canUpload = { lock.withLock { !riderOptedOut && !rideActive } }
         if (!canUpload()) return@withLock 0
 
-        val remainingSpoolBudget = lock.withLock {
-            (options.maxNonFatalPerLaunch - nonFatalSentCount).coerceAtLeast(0)
-        }
-        val spoolResult = transport.flushPersistedEnvelopesWithBudget(
-            maxNonFatalDeliveries = remainingSpoolBudget,
-            shouldContinue = canUpload,
-        )
-        if (spoolResult.nonFatalDelivered > 0) {
-            lock.withLock { nonFatalSentCount += spoolResult.nonFatalDelivered }
-        }
+        val spoolResult = flushSpoolUnderFlushLock(canUpload)
         var sent = spoolResult.totalDelivered
         while (true) {
             val next = lock.withLock {
                 if (riderOptedOut || rideActive) return@withLock null
-                if (deferredNonFatals.isEmpty() || nonFatalSentCount >= options.maxNonFatalPerLaunch) {
+                if (deferredNonFatals.isEmpty() || nonFatalSentCount + reservedNonFatalSlots >= options.maxNonFatalPerLaunch) {
                     return@withLock null
                 }
+                reservedNonFatalSlots += 1
                 deferredNonFatals.removeFirst()
             } ?: break
 
-            val ok = transport.sendEvent(next)
-            if (ok) {
-                lock.withLock { nonFatalSentCount += 1 }
-                sent += 1
-            } else {
+            var ok = false
+            try {
+                ok = transport.sendEvent(next)
+            } finally {
                 lock.withLock {
-                    if (!riderOptedOut) {
+                    reservedNonFatalSlots = (reservedNonFatalSlots - 1).coerceAtLeast(0)
+                    if (ok) {
+                        nonFatalSentCount += 1
+                    } else if (!riderOptedOut) {
                         deferredNonFatals.addFirst(next)
                     }
                 }
+            }
+            if (ok) {
+                sent += 1
+            } else {
                 break
             }
         }
         sent
+    }
+
+    private fun flushSpoolUnderFlushLock(canUpload: () -> Boolean): PersistedSpoolFlushResult {
+        val reservedForSpool = lock.withLock {
+            val avail = (options.maxNonFatalPerLaunch - nonFatalSentCount - reservedNonFatalSlots).coerceAtLeast(0)
+            reservedNonFatalSlots += avail
+            avail
+        }
+        var deliveredNonFatal = 0
+        return try {
+            val res = transport.flushPersistedEnvelopesWithBudget(
+                maxNonFatalDeliveries = reservedForSpool,
+                shouldContinue = canUpload,
+            )
+            deliveredNonFatal = res.nonFatalDelivered
+            res
+        } finally {
+            lock.withLock {
+                reservedNonFatalSlots = (reservedNonFatalSlots - reservedForSpool).coerceAtLeast(0)
+                nonFatalSentCount += deliveredNonFatal
+            }
+        }
     }
 
     private sealed interface DispatchAction {
@@ -358,10 +379,10 @@ class SentryEuAllowlistAdapter(
             deferredNonFatals.addLast(envelope)
             return DispatchAction.Deferred
         }
-        if (nonFatalSentCount >= options.maxNonFatalPerLaunch) {
+        if (nonFatalSentCount + reservedNonFatalSlots >= options.maxNonFatalPerLaunch) {
             return DispatchAction.Rejected
         }
-        nonFatalSentCount += 1
+        reservedNonFatalSlots += 1
         return DispatchAction.SendNonFatal(envelope)
     }
 
@@ -372,45 +393,53 @@ class SentryEuAllowlistAdapter(
             is DispatchAction.PersistFatal -> transport.persistFatalEnvelopeToDisk(action.envelope)
             is DispatchAction.SendNonFatal -> {
                 val canUpload = { lock.withLock { !riderOptedOut && !rideActive } }
-                flushLock.withLock {
-                    if (canUpload()) {
-                        // nonFatalSentCount already reserved 1 slot for action.envelope in prepareDispatchLocked.
-                        val remainingSpoolBudget = lock.withLock {
-                            (options.maxNonFatalPerLaunch - nonFatalSentCount).coerceAtLeast(0)
+                var slotReleased = false
+                try {
+                    flushLock.withLock {
+                        if (canUpload()) {
+                            flushSpoolUnderFlushLock(canUpload)
                         }
-                        val spoolResult = transport.flushPersistedEnvelopesWithBudget(
-                            maxNonFatalDeliveries = remainingSpoolBudget,
-                            shouldContinue = canUpload,
-                        )
-                        if (spoolResult.nonFatalDelivered > 0) {
-                            lock.withLock { nonFatalSentCount += spoolResult.nonFatalDelivered }
-                        }
-                    }
-                    // INVARIANT: ADR-006 §4.3 & §7.1 — re-verify opt-out and Ride state after spool flush before sending new envelope.
-                    val postFlushDecision = lock.withLock {
-                        when {
-                            riderOptedOut -> {
-                                nonFatalSentCount = (nonFatalSentCount - 1).coerceAtLeast(0)
-                                0
+                        // INVARIANT: ADR-006 §4.3 & §7.1 — re-verify opt-out and Ride state after spool flush before sending new envelope.
+                        val postFlushDecision = lock.withLock {
+                            when {
+                                riderOptedOut -> {
+                                    reservedNonFatalSlots = (reservedNonFatalSlots - 1).coerceAtLeast(0)
+                                    slotReleased = true
+                                    0
+                                }
+                                rideActive -> {
+                                    reservedNonFatalSlots = (reservedNonFatalSlots - 1).coerceAtLeast(0)
+                                    slotReleased = true
+                                    deferredNonFatals.addLast(action.envelope)
+                                    1
+                                }
+                                else -> 2
                             }
-                            rideActive -> {
-                                nonFatalSentCount = (nonFatalSentCount - 1).coerceAtLeast(0)
-                                deferredNonFatals.addLast(action.envelope)
-                                1
-                            }
-                            else -> 2
                         }
-                    }
-                    if (postFlushDecision == 0) return@withLock false
-                    if (postFlushDecision == 1) return@withLock true
+                        if (postFlushDecision == 0) return@withLock false
+                        if (postFlushDecision == 1) return@withLock true
 
-                    val ok = transport.sendEvent(action.envelope)
-                    if (!ok) {
+                        var ok = false
+                        try {
+                            ok = transport.sendEvent(action.envelope)
+                        } finally {
+                            lock.withLock {
+                                reservedNonFatalSlots = (reservedNonFatalSlots - 1).coerceAtLeast(0)
+                                slotReleased = true
+                                if (ok) {
+                                    nonFatalSentCount += 1
+                                }
+                            }
+                        }
+                        ok
+                    }
+                } catch (t: Throwable) {
+                    if (!slotReleased) {
                         lock.withLock {
-                            nonFatalSentCount = (nonFatalSentCount - 1).coerceAtLeast(0)
+                            reservedNonFatalSlots = (reservedNonFatalSlots - 1).coerceAtLeast(0)
                         }
                     }
-                    ok
+                    throw t
                 }
             }
         }
