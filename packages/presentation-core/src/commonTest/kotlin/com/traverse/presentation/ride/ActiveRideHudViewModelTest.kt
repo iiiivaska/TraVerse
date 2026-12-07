@@ -851,4 +851,57 @@ class ActiveRideHudViewModelTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun finalizeWithAllFixesFilteredOutByAntiCheatDiscardsEmptyRideCleanly() = runTest {
+        val clock = FakeClock(1_700_000_000_000L)
+        val storage = FakeStoragePort()
+        val recording = FakeRecordingPort().apply {
+            onFinalizeRide = { rideId ->
+                Track(
+                    id = UuidV7.generate(clock.currentMs),
+                    rideId = rideId,
+                    segments = emptyList(),
+                )
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = ActiveRideHudViewModel(
+                recordingPort = recording,
+                storagePort = storage,
+                entitlementEngine = EntitlementEngine(clock),
+                clock = clock,
+                idGenerator = UuidV7Generator(clock, Random(49)),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+
+            vm.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId))
+            advanceUntilIdle()
+            val startedId = assertNotNull(vm.uiState.value.activeRideId)
+            assertEquals(ActiveRideHudEffect.RideStarted(startedId), vm.effects.first())
+
+            vm.onIntent(
+                ActiveRideHudIntent.RecordFix(
+                    point = TrackPoint(47.3769, 8.5417, timestampMs = clock.currentMs, horizontalAccuracyMeters = 90.0),
+                    discoveredHexId = hexA,
+                    startH3Res8 = startRes8,
+                ),
+            )
+            advanceUntilIdle()
+
+            val discarded = async { vm.effects.first() }
+            vm.onIntent(ActiveRideHudIntent.FinishRide)
+            advanceUntilIdle()
+
+            assertEquals(RideRecordingPhase.IDLE, vm.uiState.value.phase)
+            assertNull(vm.uiState.value.activeRideId)
+            assertNull(vm.uiState.value.errorMessage)
+            assertEquals(0, storage.rides.size)
+            assertEquals(ActiveRideHudEffect.EmptyRideDiscarded(startedId), discarded.await())
+        } finally {
+            scope.cancel()
+        }
+    }
 }

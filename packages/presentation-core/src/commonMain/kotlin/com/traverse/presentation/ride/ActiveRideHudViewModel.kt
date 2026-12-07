@@ -353,8 +353,12 @@ public class ActiveRideHudViewModel(
 
                     val result = runCancellableCatching {
                         val rawTrack = recordingPort.finalizeRide(rideId)
-                        // WHY: allow exiting cleanly without persisting a Ride when 0 GPS fixes were confirmed (e.g. location permission denied).
-                        if (snapshot.confirmedFixCount == 0) {
+                        // INVARIANT: null Track with confirmed WAL fixes is a finalization error — keep PAUSED for recovery (ADR-003 §2.3).
+                        if (snapshot.confirmedFixCount > 0 && rawTrack == null) {
+                            error("Recording WAL finalization returned no Track")
+                        }
+                        // WHY: 0 confirmed fixes OR a non-null empty Track (all fixes filtered by anti-cheat) exits cleanly to IDLE without trapping the Rider in PAUSED.
+                        if (snapshot.confirmedFixCount == 0 || rawTrack == null || rawTrack.allPoints.isEmpty()) {
                             val persistedEntitlement = storagePort.getEntitlementState()
                             val postRideEval = if (
                                 persistedEntitlement.deferredDowngradePending ||
@@ -371,10 +375,6 @@ public class ActiveRideHudViewModel(
                                 null
                             }
                             return@runCancellableCatching FinalizeOutcome.DiscardedEmpty(rideId, postRideEval)
-                        }
-                        // INVARIANT: never finalize confirmed GPS fixes without a persisted Track (ADR-003 §2.3).
-                        if (rawTrack == null || rawTrack.allPoints.isEmpty()) {
-                            error("Recording WAL finalization returned no Track")
                         }
                         val track = splitTrackAtGapBoundaries(rawTrack, gapBoundaryTimestampsMs)
                         val endedAtMs = maxOf(startedAtMs, clock.nowEpochMs().coerceAtLeast(0L))

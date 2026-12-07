@@ -229,4 +229,64 @@ class PrivacyZoneViewModelTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun updateZoneRejectsShrinkingRadiusBelowPersistedJitterSafeMargin() = runTest {
+        val clock = FakeClock(1_700_000_000_000L)
+        val storage = FakeStoragePort()
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = PrivacyZoneViewModel(
+                storagePort = storage,
+                entitlementEngine = EntitlementEngine(clock),
+                clock = clock,
+                idGenerator = UuidV7Generator(clock, Random(90)),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+                random = Random(90),
+            )
+
+            vm.onIntent(
+                PrivacyZoneIntent.CreateZone(
+                    name = "Home Wide",
+                    kind = PrivacyZoneKind.HOME,
+                    centerLatDeg = 47.3769,
+                    centerLonDeg = 8.5417,
+                    radiusMeters = 1_500.0,
+                ),
+            )
+            advanceUntilIdle()
+            val created = vm.uiState.value.zones.single()
+
+            vm.onIntent(
+                PrivacyZoneIntent.UpdateZone(
+                    zoneId = created.id,
+                    name = "Home Narrow",
+                    radiusMeters = 500.0,
+                    active = true,
+                ),
+            )
+            advanceUntilIdle()
+
+            assertNotNull(vm.uiState.value.errorMessage)
+            assertFalse(vm.uiState.value.errorMessage!!.contains("47.3769"))
+            assertEquals(1_500.0, storage.privacyZones[created.id]?.radiusMeters ?: 0.0, 1e-6)
+
+            vm.onIntent(
+                PrivacyZoneIntent.UpdateZone(
+                    zoneId = created.id,
+                    name = "Home Safe",
+                    radiusMeters = 1_200.0,
+                    active = true,
+                ),
+            )
+            advanceUntilIdle()
+
+            assertNull(vm.uiState.value.errorMessage)
+            assertEquals(1_200.0, storage.privacyZones[created.id]?.radiusMeters ?: 0.0, 1e-6)
+            assertEquals(created.jitterLatDeg, storage.privacyZones[created.id]?.jitterLatDeg ?: 0.0, 1e-12)
+        } finally {
+            scope.cancel()
+        }
+    }
 }

@@ -11,6 +11,7 @@ import com.traverse.domain.ports.Clock
 import com.traverse.domain.ports.RedactorPort
 import com.traverse.domain.ports.StoragePort
 import com.traverse.domain.privacy.PrivacyZonePolicy
+import com.traverse.presentation.core.GeoMath
 import com.traverse.presentation.core.InFlightGate
 import com.traverse.presentation.core.StateViewModel
 import kotlinx.coroutines.CoroutineScope
@@ -212,8 +213,18 @@ public class PrivacyZoneViewModel(
                         "Privacy Zone edit not permitted"
                     }
                     val minRadius = minRadiusFor(existing.kind)
-                    if (!intent.radiusMeters.isFinite() || intent.radiusMeters < minRadius) {
-                        throw IllegalArgumentException("Privacy Zone radius must be at least ${minRadius.toInt()} m")
+                    val jitterOffsetMeters = GeoMath.haversineMeters(
+                        fromLatDeg = existing.centerLatDeg,
+                        fromLonDeg = existing.centerLonDeg,
+                        toLatDeg = existing.effectiveCenterLatDeg,
+                        toLonDeg = existing.effectiveCenterLonDeg,
+                    )
+                    // INVARIANT: shrinking radius must keep true zone center protected inside the persisted jittered circle with >= 65% of minRadius clearance (ADR-003 §2.5).
+                    val minSafeRadius = maxOf(minRadius, jitterOffsetMeters + minRadius * SAFE_CENTER_MARGIN_RATIO)
+                    if (!intent.radiusMeters.isFinite() || intent.radiusMeters < minSafeRadius) {
+                        throw IllegalArgumentException(
+                            "Privacy Zone radius must be at least ${minSafeRadius.toInt()} m to keep the protected center masked",
+                        )
                     }
                     // INVARIANT: preserve persisted center & jitter on edit so repeated exports cannot average out center (ADR-003 §2.5).
                     val updated = existing.copy(
@@ -326,5 +337,9 @@ public class PrivacyZoneViewModel(
         data class PaywallLimitReached(val zones: List<PrivacyZone>, val access: AccessState) : CreateOutcome
 
         data class Created(val zoneId: UuidV7, val zones: List<PrivacyZone>, val access: AccessState) : CreateOutcome
+    }
+
+    private companion object {
+        const val SAFE_CENTER_MARGIN_RATIO: Double = 0.65
     }
 }
