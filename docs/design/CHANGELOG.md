@@ -24,6 +24,32 @@
 
 ---
 
+## [2026-12-07] · rev-005 — Этап B микрополировки (`02`/`20`) и синхронизация визуального Changelog (`00`, `18:77`)
+- **Автор / Агент**: Design-агент (Antigravity)
+- **Тикет / PR**: #29 (Этап B — закрытие очереди 2-го прохода микрополировки; `03 · Готово к разработке` по-прежнему не затрагивалась до апрува основателя)
+- **Страница(ы) Figma**: `00 · Обложка и Changelog` (`0:1`), `02 · Библиотека компонентов` (`12:3`), `20 · Прототипы (интерактивные)` (`14:4`)
+- **Ссылки на узлы**:
+  - **Визуальный Changelog (`00`, добавлены строки `rev-005` и `rev-004`)**: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=18-77 (`rev-005`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=86-10, `rev-004`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=86-2)
+  - **`[SYSTEM]` Библиотека компонентов (`02`)**:
+    - Осветлённые заголовки 25 секций (`#93C5FD`, контраст `>10:1` на `#111720`): https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=18-117, https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=18-118, https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=18-119, https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=18-120
+    - `Card/BikeSummary`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=62-401
+    - `State/EmptyFogCard`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=63-165
+    - `State/ErrorToast`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=63-173
+  - **`[IN REVIEW]` Прототип v1.0 (`20`, 5 отполированных экранов)**:
+    - `Onboarding/Trial/SoftSkip`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=64-155
+    - `Map/Home/Dark`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=64-306
+    - `PostRide/ShareCard/PrivacyZone`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=66-613
+    - `Settings/Backup/ManualZip`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=66-888
+    - `Paywall/Pro/FreeComparison`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=66-1002
+- **Смена статуса**: `IN REVIEW` *(очередь 6 микрополировок и визуальный Changelog `18:77` закрыты; ждёт апрува основателя перед переносом в `[READY FOR DEV]` на `03 · Готово к разработке`)*
+- **Ломающие изменения токенов / компонентов**: `Нет` *(только типографика, переносы `HEIGHT`, auto-layout и контраст заголовков на канвасе)*
+- **Что изменилось**:
+  - На `02 · Библиотека компонентов` осветлены все 25 заголовков секций `Heading/*` на тёмном фоне (`#1D4ED8` → `#93C5FD`, контраст `>10:1`); в `Card/BikeSummary` (`62:401`) зафиксирован `Badge/BikeKm` в `HUG` с `Col/BikeTitle` в `FILL` без вылета за `316pt` и сокращена подпись `КОЛОДКИ: 1100/1500 КМ`; в `State/EmptyFogCard` (`63:165`) расширен `EmptyDesc` до 3 строк (`textAutoResize = "HEIGHT"`, `AUTO`-высота варианта `194pt`) без наезда на кнопки; в `State/ErrorToast` (`63:173`) включён перенос `textAutoResize = "HEIGHT"` + `FILL` + `AUTO`-высота (`minHeight = 44pt`).
+  - На `20 · Прототипы` устранены все 5 длинных текстовых переполнений: `Onboarding/Trial/SoftSkip` (`64:155`, шапка, 3 строки таймлайна и 3-строчный legal-футер), `Map/Home/Dark` (`64:306`, eyebrow `ВЕЧЕРНИЙ · 30 МИН`), `PostRide/ShareCard/PrivacyZone` (`66:613`, нижняя подпись с переносом в `314pt`), `Settings/Backup/ManualZip` (`66:888`, полный 5-строчный блок `PhiDesc` по Apple 5.1.3 и 2-строчный перенос `ErrorToast`), `Paywall/Pro/FreeComparison` (`66:1002`, компактные ключи/значения всех 8 строк `Free vs Pro` с видимыми leader-линиями и `AUTO`-высотой `Card/LifetimeHonesty`).
+  - На `00 · Обложка и Changelog` в визуальную таблицу `18:77` сверху добавлены зеркальные строки `rev-004` (`86:2`) и `rev-005` (`86:10`) в стиле `rev-003` (`56:2`). Все правки подтверждены визуальным осмотром 5 свежих PNG-скриншотов (`18:77`, `18:120`, `64:155`, `66:888`, `66:1002`).
+
+---
+
 ## [2026-12-07] · rev-004 — Дизайн-токены (`01`), Библиотека компонентов (`02`) и Кликабельный прототип v1.0 (`20`)
 - **Автор / Агент**: Design-агент (Antigravity)
 - **Тикет / PR**: #29 (Этап A — сборка и ревью; `03 · Готово к разработке` не затрагивалась до апрува основателя)
