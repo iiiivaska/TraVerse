@@ -1,0 +1,115 @@
+package com.traverse.designsystem
+
+import com.traverse.designsystem.components.TvComponentSizing
+import com.traverse.designsystem.components.TvDownloadRowState
+import com.traverse.designsystem.components.TvIcon
+import com.traverse.designsystem.components.TvLeaderRowAccent
+import com.traverse.designsystem.components.TvMediaSummaryStatus
+import com.traverse.designsystem.components.TvMetricAccent
+import com.traverse.designsystem.components.TvPillSelection
+import com.traverse.designsystem.components.TvPrimaryButtonState
+import com.traverse.designsystem.components.TvProfileMetricItem
+import com.traverse.designsystem.components.TvProfileMetricTone
+import com.traverse.designsystem.components.TvRoundHudButtonRole
+import com.traverse.designsystem.components.TvSecondaryButtonState
+import com.traverse.designsystem.components.TvStatusBannerTone
+import com.traverse.designsystem.components.TvStatusChipState
+import com.traverse.designsystem.components.TvTierBadgeTone
+import com.traverse.designsystem.components.TvToastTone
+import com.traverse.designsystem.generated.TvTheme
+import com.traverse.designsystem.generated.TvThemeMode
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DesignSystemComponentsUnitTest {
+
+    @Test
+    fun componentSizingDerivesExactFigmaMetrics() {
+        val sizing = TvComponentSizing(TvTheme.AtlasLight)
+        assertEquals(54f, sizing.buttonPrimaryHeight.value, 0.01f)
+        assertEquals(48f, sizing.buttonSecondaryHeight.value, 0.01f)
+        assertEquals(48f, sizing.floatingButtonSize.value, 0.01f)
+        assertEquals(56f, sizing.maneuverIconBox.value, 0.01f)
+        assertEquals(40f, sizing.alertIconBox.value, 0.01f)
+        assertEquals(70f, sizing.mediaSlotSize.value, 0.01f)
+        assertEquals(40f, sizing.grabHandleWidth.value, 0.01f)
+        assertEquals(4f, sizing.grabHandleHeight.value, 0.01f)
+        assertEquals(34f, sizing.inversePillHeight.value, 0.01f)
+        assertEquals(6f, sizing.progressHeight.value, 0.01f)
+        assertEquals(44f, sizing.metrics.touchMin.value, 0.01f)
+        assertEquals(52f, sizing.metrics.touchHudSecondary.value, 0.01f)
+        assertEquals(64f, sizing.metrics.touchHudPrimary.value, 0.01f)
+    }
+
+    @Test
+    fun sunlightHudAndReduceTransparencyEnforceOpaqueSurfaces() {
+        val sunlight = TvGlassSurfaceRecipe.resolve(
+            themeMode = TvThemeMode.SunlightHud,
+            preferredMode = TvSurfaceMode.Glass,
+            reduceTransparency = false,
+        )
+        assertEquals(TvSurfaceMode.OpaqueFallback, sunlight.resolvedMode)
+        assertEquals(1.0f, sunlight.surfaceAlpha, 0.0001f)
+        assertTrue(sunlight.requiresOpaqueBacking)
+
+        val reduced = TvGlassSurfaceRecipe.resolve(
+            themeMode = TvThemeMode.AtlasDark,
+            preferredMode = TvSurfaceMode.Glass,
+            reduceTransparency = true,
+        )
+        assertEquals(TvSurfaceMode.OpaqueFallback, reduced.resolvedMode)
+        assertEquals(1.0f, reduced.surfaceAlpha, 0.0001f)
+        assertTrue(reduced.requiresOpaqueBacking)
+
+        val standardGlass = TvGlassSurfaceRecipe.resolve(
+            themeMode = TvThemeMode.AtlasLight,
+            preferredMode = TvSurfaceMode.Glass,
+            reduceTransparency = false,
+        )
+        assertEquals(TvSurfaceMode.Glass, standardGlass.resolvedMode)
+        assertFalse(standardGlass.requiresOpaqueBacking)
+    }
+
+    @Test
+    fun hudTypographyClampsAt200PercentFontScale() {
+        val typo = TvTheme.SunlightHud.typography
+        val scaledManeuver = typo.displayHudManeuver.resolvedForFontScale(2.0f)
+        assertEquals(36f * (1.30f / 2.0f), scaledManeuver.fontSize.value, 0.05f)
+
+        val scaledMetric = typo.monoMetricXl.resolvedForFontScale(2.0f)
+        assertEquals(30f * (1.35f / 2.0f), scaledMetric.fontSize.value, 0.05f)
+
+        val unscaledBody = typo.bodyRegular.resolvedForFontScale(2.0f)
+        assertEquals(14f, unscaledBody.fontSize.value, 0.01f)
+    }
+
+    @Test
+    fun componentEnumsAndModelsCoverAllCatalogStates() {
+        assertEquals(4, TvPrimaryButtonState.entries.size)
+        assertEquals(2, TvSecondaryButtonState.entries.size)
+        assertEquals(2, TvRoundHudButtonRole.entries.size)
+        assertEquals(2, TvPillSelection.entries.size)
+        assertEquals(4, TvLeaderRowAccent.entries.size)
+        assertEquals(2, TvMediaSummaryStatus.entries.size)
+        assertEquals(5, TvProfileMetricTone.entries.size)
+        assertEquals(4, TvDownloadRowState.entries.size)
+        assertEquals(3, TvTierBadgeTone.entries.size)
+        assertEquals(3, TvMetricAccent.entries.size)
+        assertEquals(3, TvStatusChipState.entries.size)
+        assertEquals(3, TvStatusBannerTone.entries.size)
+        assertEquals(3, TvToastTone.entries.size)
+        assertEquals(18, TvIcon.entries.size)
+
+        val item = TvProfileMetricItem(
+            id = "wear-1",
+            label = "CHAIN",
+            value = "80%",
+            progress = 0.8f,
+            tone = TvProfileMetricTone.Amber,
+        )
+        assertEquals("wear-1", item.id)
+        assertEquals(0.8f, item.progress)
+    }
+}

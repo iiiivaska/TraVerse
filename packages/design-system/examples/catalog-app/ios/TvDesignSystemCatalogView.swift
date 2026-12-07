@@ -18,22 +18,35 @@ public enum TvCatalogDynamicTypePreset: String, CaseIterable, Sendable, Equatabl
     }
 }
 
+public enum TvCatalogLocalePreset: String, CaseIterable, Sendable, Equatable, Identifiable {
+    case ru = "RU"
+    case ruDeStress = "RU/DE"
+
+    public var id: String { rawValue }
+}
+
 public struct TvDesignSystemCatalogView: View {
     @State private var selectedMode: TvThemeMode
     @State private var surfacePreference: TvSurfaceGlassPreference
     @State private var forceReduceTransparency: Bool
     @State private var dynamicTypePreset: TvCatalogDynamicTypePreset
+    @State private var localePreset: TvCatalogLocalePreset
+    @State private var pillSelection: TvPillSelection = .left
+    @State private var scrubberValue: Double = 0.62
+    @State private var selectedTier: Int = 0
 
     public init(
         initialMode: TvThemeMode = .atlasLight,
         initialSurfacePreference: TvSurfaceGlassPreference = .ios26Glass,
         forceReduceTransparency: Bool = false,
-        initialDynamicTypePreset: TvCatalogDynamicTypePreset = .standard
+        initialDynamicTypePreset: TvCatalogDynamicTypePreset = .standard,
+        initialLocalePreset: TvCatalogLocalePreset = .ru
     ) {
         self._selectedMode = State(initialValue: initialMode)
         self._surfacePreference = State(initialValue: initialSurfacePreference)
         self._forceReduceTransparency = State(initialValue: forceReduceTransparency)
         self._dynamicTypePreset = State(initialValue: initialDynamicTypePreset)
+        self._localePreset = State(initialValue: initialLocalePreset)
     }
 
     public var activeTheme: TvTheme {
@@ -53,12 +66,16 @@ public struct TvDesignSystemCatalogView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: theme.metrics.spacing2xl) {
                 headerSection(theme: theme)
-                controlsSection(theme: theme)
-                colorSwatchesSection(theme: theme)
-                typographySection(theme: theme)
-                ruDeStressSection(theme: theme)
-                metricsSection(theme: theme)
-                elevationAndGlassSection(theme: theme)
+                controlsPanel(theme: theme)
+                TvDesignSystemShowcaseBoard(
+                    mode: selectedMode,
+                    surfacePreference: surfacePreference,
+                    reduceTransparency: forceReduceTransparency,
+                    localePreset: localePreset,
+                    pillSelection: $pillSelection,
+                    scrubberValue: $scrubberValue,
+                    selectedTier: $selectedTier
+                )
             }
             .padding(.horizontal, theme.metrics.safeAreaSide)
             .padding(.top, theme.metrics.spacingLg)
@@ -71,27 +88,22 @@ public struct TvDesignSystemCatalogView: View {
 
     private func headerSection(theme: TvTheme) -> some View {
         VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
-            Text("TOKEN SSOT · REV-004 · 147 VARIABLES")
-                .tvTextStyle(theme.typography.monoCapsule)
-                .foregroundStyle(theme.colors.inkInverse)
-                .padding(.horizontal, theme.metrics.spacingMd)
-                .padding(.vertical, theme.metrics.spacingXs)
-                .background(
-                    theme.colors.surfaceInversePill,
-                    in: RoundedRectangle(cornerRadius: theme.metrics.radiusPill)
-                )
+            TvInverseHeaderPill(
+                title: "DESIGN SYSTEM · V0.2.0",
+                value: "147 TOKENS · 23 TV*"
+            )
 
             Text("TraVerse Design System Catalog")
                 .tvTextStyle(theme.typography.headingH1)
                 .foregroundStyle(theme.colors.inkPrimary)
 
-            Text("Phase 1 token, theme, typography, RU/DE wrap, Dynamic Type, and surface glass verification harness.")
+            Text("23 domain-neutral SwiftUI primitives across AtlasLight, AtlasDark, SunlightHUD, RU/DE wrap, and 200% Dynamic Type.")
                 .tvTextStyle(theme.typography.bodyRegular)
                 .foregroundStyle(theme.colors.inkSecondary)
         }
     }
 
-    private func controlsSection(theme: TvTheme) -> some View {
+    private func controlsPanel(theme: TvTheme) -> some View {
         VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
             Text("THEME MODE")
                 .tvTextStyle(theme.typography.monoLabel)
@@ -105,8 +117,7 @@ public struct TvDesignSystemCatalogView: View {
                             .foregroundStyle(
                                 selectedMode == mode ? theme.colors.inkInverse : theme.colors.inkPrimary
                             )
-                            .frame(minHeight: theme.metrics.touchMin)
-                            .frame(maxWidth: .infinity)
+                            .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin)
                             .background(
                                 selectedMode == mode ? theme.colors.surfaceInversePill : theme.colors.surfaceCard,
                                 in: RoundedRectangle(cornerRadius: theme.metrics.radiusMd)
@@ -116,36 +127,6 @@ public struct TvDesignSystemCatalogView: View {
                 }
             }
 
-            Text("SURFACE RECIPE & ACCESSIBILITY")
-                .tvTextStyle(theme.typography.monoLabel)
-                .foregroundStyle(theme.colors.inkMuted)
-
-            HStack(spacing: theme.metrics.spacingSm) {
-                ForEach(TvSurfaceGlassPreference.allCases) { pref in
-                    Button(action: { surfacePreference = pref }) {
-                        Text(pref.displayName)
-                            .tvTextStyle(theme.typography.bodyCaption)
-                            .foregroundStyle(
-                                surfacePreference == pref ? theme.colors.inkOnAccent : theme.colors.inkPrimary
-                            )
-                            .frame(minHeight: theme.metrics.touchMin)
-                            .frame(maxWidth: .infinity)
-                            .background(
-                                surfacePreference == pref ? theme.colors.accentCorridor : theme.colors.surfaceCard,
-                                in: RoundedRectangle(cornerRadius: theme.metrics.radiusMd)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-
-            Toggle(isOn: $forceReduceTransparency) {
-                Text("Simulate Reduce Transparency")
-                    .tvTextStyle(theme.typography.bodyMedium)
-                    .foregroundStyle(theme.colors.inkPrimary)
-            }
-            .tint(theme.colors.accentCorridor)
-
             HStack(spacing: theme.metrics.spacingSm) {
                 ForEach(TvCatalogDynamicTypePreset.allCases) { preset in
                     Button(action: { dynamicTypePreset = preset }) {
@@ -154,8 +135,7 @@ public struct TvDesignSystemCatalogView: View {
                             .foregroundStyle(
                                 dynamicTypePreset == preset ? theme.colors.inkInverse : theme.colors.inkPrimary
                             )
-                            .frame(minHeight: theme.metrics.touchMin)
-                            .frame(maxWidth: .infinity)
+                            .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin)
                             .background(
                                 dynamicTypePreset == preset ? theme.colors.surfaceInversePill : theme.colors.surfaceCard,
                                 in: RoundedRectangle(cornerRadius: theme.metrics.radiusMd)
@@ -164,6 +144,22 @@ public struct TvDesignSystemCatalogView: View {
                     .buttonStyle(.plain)
                 }
             }
+
+            TvPillSwitcher(
+                leftTitle: "RU STANDARD",
+                rightTitle: "RU/DE STRESS",
+                selection: localePreset == .ru ? .left : .right,
+                onSelect: { sel in
+                    localePreset = sel == .left ? .ru : .ruDeStress
+                }
+            )
+
+            Toggle(isOn: $forceReduceTransparency) {
+                Text("Simulate Reduce Transparency")
+                    .tvTextStyle(theme.typography.bodyMedium)
+                    .foregroundStyle(theme.colors.inkPrimary)
+            }
+            .tint(theme.colors.accentCorridor)
         }
         .padding(theme.metrics.spacingLg)
         .tvSurfaceGlass(
@@ -173,223 +169,327 @@ public struct TvDesignSystemCatalogView: View {
             overrideReduceTransparency: forceReduceTransparency
         )
     }
+}
 
-    private func colorSwatchesSection(theme: TvTheme) -> some View {
-        let items: [(String, TvColorRGBA)] = [
-            ("surface/base", theme.rawColors.surfaceBase),
-            ("surface/dock", theme.rawColors.surfaceDock),
-            ("surface/card", theme.rawColors.surfaceCard),
-            ("surface/elevated", theme.rawColors.surfaceElevated),
-            ("surface/inverse-pill", theme.rawColors.surfaceInversePill),
-            ("ink/primary", theme.rawColors.inkPrimary),
-            ("ink/secondary", theme.rawColors.inkSecondary),
-            ("ink/muted", theme.rawColors.inkMuted),
-            ("accent/amber", theme.rawColors.accentAmber),
-            ("accent/corridor", theme.rawColors.accentCorridor),
-            ("accent/record-green", theme.rawColors.accentRecordGreen),
-            ("accent/timer-red", theme.rawColors.accentTimerRed),
-            ("map/fog", theme.mapFog.fog),
-            ("map/privacy-zone", theme.mapFog.privacyZone),
-            ("map/route-highlight", theme.mapFog.routeHighlight)
-        ]
+public struct TvDesignSystemShowcaseBoard: View {
+    private let mode: TvThemeMode
+    private let surfacePreference: TvSurfaceGlassPreference
+    private let reduceTransparency: Bool
+    private let localePreset: TvCatalogLocalePreset
+    @Binding private var pillSelection: TvPillSelection
+    @Binding private var scrubberValue: Double
+    @Binding private var selectedTier: Int
 
-        return VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
-            Text("SEMANTIC PALETTE & MAP TOKENS")
-                .tvTextStyle(theme.typography.monoLabel)
-                .foregroundStyle(theme.colors.inkMuted)
+    public init(
+        mode: TvThemeMode,
+        surfacePreference: TvSurfaceGlassPreference = .opaqueFallback,
+        reduceTransparency: Bool = false,
+        localePreset: TvCatalogLocalePreset = .ru,
+        pillSelection: Binding<TvPillSelection> = .constant(.left),
+        scrubberValue: Binding<Double> = .constant(0.62),
+        selectedTier: Binding<Int> = .constant(0)
+    ) {
+        self.mode = mode
+        self.surfacePreference = surfacePreference
+        self.reduceTransparency = reduceTransparency
+        self.localePreset = localePreset
+        self._pillSelection = pillSelection
+        self._scrubberValue = scrubberValue
+        self._selectedTier = selectedTier
+    }
+
+    private var isStress: Bool { localePreset == .ruDeStress }
+
+    public var body: some View {
+        let theme = TvTheme.resolve(mode)
+        VStack(alignment: .leading, spacing: theme.metrics.spacing2xl) {
+            section1Controls(theme: theme)
+            section2NavigationAndCards(theme: theme)
+            section3HudAndOverlays(theme: theme)
+            section4States(theme: theme)
+        }
+        .tvTheme(theme)
+    }
+
+    public var twoColumnBody: some View {
+        let theme = TvTheme.resolve(mode)
+        return HStack(alignment: .top, spacing: theme.metrics.spacingXl) {
+            VStack(alignment: .leading, spacing: theme.metrics.spacing2xl) {
+                section1Controls(theme: theme)
+                section3HudAndOverlays(theme: theme)
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+
+            VStack(alignment: .leading, spacing: theme.metrics.spacing2xl) {
+                section2NavigationAndCards(theme: theme)
+                section4States(theme: theme)
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+        .tvTheme(theme)
+    }
+
+    private func sectionHeader(_ title: String, theme: TvTheme) -> some View {
+        Text(title)
+            .tvTextStyle(theme.typography.monoLabel)
+            .foregroundStyle(theme.colors.inkMuted)
+    }
+
+    private func section1Controls(theme: TvTheme) -> some View {
+        VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
+            sectionHeader("01 · CONTROLS (7 COMPONENTS)", theme: theme)
+
+            TvPrimaryButton(
+                title: isStress ? "KOSTENLOS FORTFAHREN · НАЧАТЬ МАРШРУТ" : "НАЧАТЬ МАРШРУТ",
+                state: .default
+            )
+            TvPrimaryButton(
+                title: isStress ? "VORBEREITUNG LÄUFT…" : "ПОДГОТОВКА МАРШРУТА…",
+                state: .loading
+            )
+            TvPrimaryButton(
+                title: isStress ? "NICHT VERFÜGBAR · НЕТ СИГНАЛА" : "НЕДОСТУПНО",
+                state: .disabled
+            )
+            TvSecondaryButton(
+                title: isStress ? "GPX-DATEI LOKAL EXPORTIEREN" : "ЭКСПОРТ .GPX",
+                state: .default
+            )
+            TvSecondaryButton(
+                title: "ЭКСПОРТ НЕДОСТУПЕН",
+                state: .disabled
+            )
+
+            HStack(spacing: theme.metrics.spacingMd) {
+                TvRoundHudButton(icon: .pause, role: .primary, accessibilityLabel: "Pause")
+                TvRoundHudButton(icon: .lock, role: .secondary, accessibilityLabel: "Lock")
+                TvRoundHudButton(icon: .voice, role: .secondary, accessibilityLabel: "Voice")
+                TvRoundHudButton(icon: .plus, role: .secondary, accessibilityLabel: "Marker")
+            }
+
+            TvPillSwitcher(
+                leftTitle: isStress ? "KARTE · АТЛАС" : "АТЛАС",
+                rightTitle: isStress ? "HÖHENPROFIL · РЕЛЬЕФ" : "РЕЛЬЕФ",
+                selection: pillSelection,
+                onSelect: { pillSelection = $0 }
+            )
+
+            TvTactileScrubber(
+                value: scrubberValue,
+                valueLabel: "\(Int(round(15 + scrubberValue * 75))) МИН",
+                accessibilityLabel: "Duration",
+                onValueChange: { scrubberValue = $0 }
+            )
+
+            TvInverseHeaderPill(
+                title: isStress ? "ERKUNDET · ОТКРЫТО РАЙОНА" : "ОТКРЫТО РАЙОНА",
+                value: "49% · 538 H3"
+            )
 
             VStack(spacing: theme.metrics.spacingSm) {
-                ForEach(items, id: \.0) { item in
-                    HStack(spacing: theme.metrics.spacingMd) {
-                        RoundedRectangle(cornerRadius: theme.metrics.radiusSm)
-                            .fill(item.1.color)
-                            .frame(width: theme.metrics.spacing3xl, height: theme.metrics.spacing3xl)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: theme.metrics.radiusSm)
-                                    .strokeBorder(
-                                        theme.colors.borderSubtle,
-                                        lineWidth: theme.elevation.cardSubtle.sunlightBorderWidth
-                                    )
-                            )
-
-                        VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
-                            Text(item.0)
-                                .tvTextStyle(theme.typography.bodyMedium)
-                                .foregroundStyle(theme.colors.inkPrimary)
-                            Text(item.1.hex)
-                                .tvTextStyle(theme.typography.monoLabel)
-                                .foregroundStyle(theme.colors.inkMuted)
-                        }
-
-                        Spacer()
-                    }
-                    .padding(theme.metrics.spacingMd)
-                    .background(
-                        theme.colors.surfaceCard,
-                        in: RoundedRectangle(cornerRadius: theme.metrics.radiusMd)
-                    )
-                }
+                TvLeaderRow(
+                    label: isStress ? "NEUE SEKTOREN · НОВЫХ ГЕКСОВ H3" : "НОВЫХ ГЕКСОВ H3",
+                    value: "+15 H3",
+                    accent: .cobalt
+                )
+                TvLeaderRow(
+                    label: "ДИСТАНЦИЯ",
+                    value: "18.4 КМ",
+                    accent: .default
+                )
+                TvLeaderRow(
+                    label: "ПОДЪЁМ",
+                    value: "+240 М",
+                    accent: .amber
+                )
+                TvLeaderRow(
+                    label: "ИСКЛЮЧЕНО",
+                    value: "4.2 КМ",
+                    accent: .red
+                )
             }
         }
     }
 
-    private func typographySection(theme: TvTheme) -> some View {
+    private func section2NavigationAndCards(theme: TvTheme) -> some View {
         VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
-            Text("TYPOGRAPHY · CYRILLIC + TABULAR-NUMS + HUD CAP")
-                .tvTextStyle(theme.typography.monoLabel)
-                .foregroundStyle(theme.colors.inkMuted)
+            sectionHeader("02 · NAVIGATION, CARDS & DOCK (6 COMPONENTS)", theme: theme)
 
-            VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
-                Text("150 M · +24 ГЕКСА")
-                    .tvTextStyle(theme.typography.displayHero)
-                    .foregroundStyle(theme.colors.inkPrimary)
+            TvTopFloatingBar(
+                title: isStress ? "ZENTRUM · ЦЕНТР АТЛАСА" : "АТЛАС · ЦЕНТР",
+                leadingIcon: .hexagon,
+                actions: [
+                    TvFloatingBarAction(id: "layers", icon: .layers, accessibilityLabel: "Layers"),
+                    TvFloatingBarAction(id: "recenter", icon: .recenter, accessibilityLabel: "Recenter")
+                ],
+                horizontalPadding: 0,
+                surfacePreference: surfacePreference,
+                overrideReduceTransparency: reduceTransparency
+            )
 
-                Text("НАПРАВО · НАБЕРЕЖНАЯ")
-                    .tvTextStyle(theme.typography.displayHudManeuver)
-                    .foregroundStyle(theme.colors.accentAmberInk)
-                    .padding(theme.metrics.spacingMd)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        theme.colors.accentAmber,
-                        in: RoundedRectangle(cornerRadius: theme.metrics.radiusLg)
-                    )
-
-                Text("018 H3   14.20 KM   38:04")
-                    .tvTextStyle(theme.typography.monoMetricXl)
-                    .foregroundStyle(theme.colors.inkPrimary)
-
-                Text("Ботанический квартал и кромка тумана")
-                    .tvTextStyle(theme.typography.headingH1)
-                    .foregroundStyle(theme.colors.inkPrimary)
-
-                Text("Локальная запись WAL 1 Гц работает в полном авиарежиме без потери точек.")
-                    .tvTextStyle(theme.typography.bodyRegular)
+            TvTactileDock(
+                showGrabHandle: true,
+                surfacePreference: surfacePreference,
+                overrideReduceTransparency: reduceTransparency
+            ) {
+                TvInverseHeaderPill(title: "СВОДКА ПОЕЗДКИ", value: "14.20 КМ")
+                Text("Матовая шторка с радиусом 24pt и обязательной непрозрачностью в SunlightHUD.")
+                    .tvTextStyle(theme.typography.bodyCaption)
                     .foregroundStyle(theme.colors.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(theme.metrics.spacingLg)
-            .background(
-                theme.colors.surfaceCard,
-                in: RoundedRectangle(cornerRadius: theme.metrics.radiusLg)
+
+            TvMediaSummaryCard(
+                eyebrow: isStress ? "OFFLINE BEREIT · 20 МИН · ОФЛАЙН ОК" : "МАРШРУТ · 20 МИН · ОФЛАЙН ОК",
+                title: "Ботанический квартал",
+                subtitle: "Утренний коридор к кромке тумана",
+                primaryMeta: "6.8 КМ · +15 ГЕКСОВ H3",
+                secondaryMeta: "ПРОФИЛЬ · ГОРОД",
+                status: .ready,
+                mediaTag: "Обзор ›"
+            )
+
+            TvMediaSummaryCard(
+                eyebrow: "ЗАГРУЗКА ПАКЕТА · 68%",
+                title: "Набережный контур",
+                subtitle: "Ожидание офлайн-индекса маршрута",
+                primaryMeta: "12.4 КМ · +28 ГЕКСОВ H3",
+                secondaryMeta: "ОФЛАЙН-ОЧЕРЕДЬ",
+                status: .downloading,
+                mediaTag: "68%"
+            )
+
+            TvProfileSummaryCard(
+                title: "Canyon Grizl CF 7",
+                subtitle: "Профиль маршрутизации: Лёгкий гравий · По умолч.",
+                badgeText: "1 428 КМ",
+                metrics: [
+                    TvProfileMetricItem(id: "m1", label: "ЦЕПЬ: 240/300 КМ", value: "80%", progress: 0.80, tone: .amber),
+                    TvProfileMetricItem(id: "m2", label: "КОЛОДКИ: 1100/1500 КМ", value: "73%", progress: 0.73, tone: .green)
+                ]
+            )
+
+            TvDownloadRowCard(
+                title: "Амстердам и окрестности",
+                subtitle: "68 МБ · Векторная карта + велограф + H3",
+                actionLabel: "СКАЧАТЬ",
+                state: .default,
+                onAction: {}
+            )
+            TvDownloadRowCard(
+                title: "Берлин · Центр",
+                subtitle: "46 МБ из 68 МБ · Карта + граф + H3",
+                actionLabel: "68%",
+                state: .downloading,
+                progress: 0.68
+            )
+            TvDownloadRowCard(
+                title: "Мюнхен · Юг",
+                subtitle: isStress ? "VERBINDUNG UNTERBROCHEN · Сеть прервана на 68%" : "Сеть прервана на 68% · Прогресс сохранён",
+                actionLabel: "ПОВТОРИТЬ",
+                state: .offlineError,
+                progress: 0.68,
+                onAction: {}
+            )
+            TvDownloadRowCard(
+                title: "Утрехт · Восток",
+                subtitle: "68 МБ · Активен офлайн (v2026.12)",
+                actionLabel: "ГОТОВ",
+                state: .installed
+            )
+
+            TvSelectableTierCard(
+                title: "Годовой план",
+                priceText: "$29.99 / год",
+                subtitle: "~$2.50 / мес · Автопродление, отмена в любой момент",
+                badgeText: "14 ДНЕЙ БЕСПЛАТНО · ЛУЧШИЙ ВЫБОР",
+                badgeTone: .highlighted,
+                isSelected: selectedTier == 0,
+                onSelect: { selectedTier = 0 }
+            )
+            TvSelectableTierCard(
+                title: "Месячный план",
+                priceText: "$4.99 / мес",
+                subtitle: "Помесячное продление · Без долгой привязки",
+                badgeText: "ГИБКИЙ СЕЗОННЫЙ",
+                badgeTone: .subtle,
+                isSelected: selectedTier == 1,
+                onSelect: { selectedTier = 1 }
             )
         }
     }
 
-    private func ruDeStressSection(theme: TvTheme) -> some View {
-        VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
-            Text("RU / DE LONG-STRING & 200% DYNAMIC TYPE STRESS")
-                .tvTextStyle(theme.typography.monoCapsule)
-                .foregroundStyle(theme.colors.inkPrimary)
-
-            Text("RU: «ОСТАВИТЬ ОБРЕЗКУ СЕГМЕНТА» · «ПРОДОЛЖИТЬ БЕСПЛАТНО» · «ВОССТАНОВИТЬ ПОКУПКИ»")
-                .tvTextStyle(theme.typography.bodyRegular)
-                .foregroundStyle(theme.colors.inkPrimary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Text("DE: «AUFZEICHNUNG · OFFLINE» · «PRIVATSPHÄRE-ZONE SCHÜTZEN» · «KOSTENLOS FORTFAHREN»")
-                .tvTextStyle(theme.typography.bodyRegular)
-                .foregroundStyle(theme.colors.inkPrimary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(theme.metrics.spacingLg)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            theme.colors.accentAmberTint,
-            in: RoundedRectangle(cornerRadius: theme.metrics.radiusLg)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: theme.metrics.radiusLg)
-                .strokeBorder(
-                    theme.colors.accentAmberBorder,
-                    lineWidth: theme.elevation.cardSubtle.sunlightBorderWidth
-                )
-        )
-    }
-
-    private func metricsSection(theme: TvTheme) -> some View {
+    private func section3HudAndOverlays(theme: TvTheme) -> some View {
         VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
-            Text("TOUCH TARGETS (44 / 52 / 64 PT) & SAFE AREAS (59 / 34 / 20 PT)")
-                .tvTextStyle(theme.typography.monoLabel)
-                .foregroundStyle(theme.colors.inkMuted)
+            sectionHeader("03 · MAP OVERLAYS & HUD (5 COMPONENTS)", theme: theme)
 
-            HStack(spacing: theme.metrics.spacingLg) {
-                touchTargetCircle(
-                    label: "44",
-                    diameter: theme.metrics.touchMin,
-                    fill: theme.colors.surfaceCard,
-                    ink: theme.colors.inkPrimary,
-                    theme: theme
-                )
-                touchTargetCircle(
-                    label: "52",
-                    diameter: theme.metrics.touchHudSecondary,
-                    fill: theme.colors.surfaceElevated,
-                    ink: theme.colors.inkPrimary,
-                    theme: theme
-                )
-                touchTargetCircle(
-                    label: "64",
-                    diameter: theme.metrics.touchHudPrimary,
-                    fill: theme.colors.accentAmber,
-                    ink: theme.colors.accentAmberInk,
-                    theme: theme
-                )
+            TvManeuverBanner(
+                distanceText: "150 М",
+                instructionText: isStress ? "RECHTS ABBIEGEN · НАПРАВО НА НАБЕРЕЖНУЮ" : "НАПРАВО · НАБЕРЕЖНАЯ",
+                icon: .turnRight
+            )
+
+            HStack(alignment: .top, spacing: theme.metrics.spacingMd) {
+                TvMetricCell(value: "14.20", unit: "КМ", label: "ДИСТАНЦИЯ", accent: .primary)
+                TvMetricCell(value: "018", unit: "H3", label: "НОВЫХ ГЕКСОВ", accent: .cobalt)
+                TvMetricCell(value: "2.1", unit: "КМ", label: "ДО ЦЕЛИ", accent: .red)
             }
-            .padding(theme.metrics.spacingLg)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                theme.colors.surfaceCard,
-                in: RoundedRectangle(cornerRadius: theme.metrics.radiusLg)
+
+            VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
+                TvStatusChip(label: isStress ? "AUFZEICHNUNG · ЗАПИСЬ · WAL 1 ГЦ" : "ЗАПИСЬ · ОФЛАЙН · WAL 1 ГЦ", state: .active)
+                TvStatusChip(label: "ПАУЗА · ЗАПИСЬ ПРИОСТАНОВЛЕНА", state: .paused)
+                TvStatusChip(label: "НЕТ GPS · ТОННЕЛЬ · WAL ОК", state: .signalLost)
+            }
+
+            TvOverlayBadge(
+                leadingText: isStress ? "PRIVATSPHÄRE-ZONE SCHÜTZEN" : "Защитная зона скрыта",
+                trailingText: "© OpenStreetMap contributors",
+                icon: .shield,
+                surfacePreference: surfacePreference,
+                overrideReduceTransparency: reduceTransparency
+            )
+
+            TvWarningActionCard(
+                title: "КАРАНТИН СЕГМЕНТА · АНОМАЛИЯ СКОРОСТИ",
+                message: "Последние 4.2 км (ср. 64 км/ч по ровному профилю рельефа) исключены из слоя тумана. Основной трек полностью сохранён.",
+                primaryActionLabel: isStress ? "ZUSCHNITT BEHALTEN · Оставить обрезку" : "Оставить обрезку",
+                secondaryActionLabel: isStress ? "ABFAHRT BESTÄTIGEN · Это был спуск" : "Это был спуск"
             )
         }
     }
 
-    private func touchTargetCircle(
-        label: String,
-        diameter: TvDimension,
-        fill: Color,
-        ink: Color,
-        theme: TvTheme
-    ) -> some View {
-        Text(label)
-            .tvTextStyle(theme.typography.monoLabel)
-            .foregroundStyle(ink)
-            .frame(width: diameter, height: diameter)
-            .background(fill, in: Circle())
-            .overlay(
-                Circle().strokeBorder(
-                    theme.colors.borderStrong,
-                    lineWidth: theme.elevation.dock.sunlightBorderWidth
-                )
+    private func section4States(theme: TvTheme) -> some View {
+        VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
+            sectionHeader("04 · STATES (5 COMPONENTS)", theme: theme)
+
+            TvStatusBanner(
+                title: "ОФЛАЙН-РЕЖИМ · ЛОКАЛЬНЫЙ ГРАФ АКТИВЕН",
+                message: "Локальный пакет «Амстердам» на устройстве: маршруты, туман и запись GPS работают на 100% без сети.",
+                tone: .amber
             )
-    }
 
-    private func elevationAndGlassSection(theme: TvTheme) -> some View {
-        let recipe = resolvedGlassRecipe
-        return VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
-            Text("SURFACE GLASS / MATERIAL / REDUCE TRANSPARENCY")
-                .tvTextStyle(theme.typography.monoLabel)
-                .foregroundStyle(theme.colors.inkMuted)
-
-            Text("Resolved mode: \(recipe.resolvedMode.displayName)")
-                .tvTextStyle(theme.typography.headingH2)
-                .foregroundStyle(theme.colors.inkPrimary)
-
-            Text(
-                recipe.requiresOpaqueBacking
-                    ? "Opaque surface enforced (Sunlight HUD or Reduce Transparency active)."
-                    : "Translucent surface active with tokenized tint opacity."
+            TvAlertBanner(
+                title: "СЛАБЫЙ GPS · ТОННЕЛЬ (< 300 М)",
+                message: "WAL-журнал сохранён. Трек восстановится автоматически на выезде без телепортаций."
             )
-            .tvTextStyle(theme.typography.bodyRegular)
-            .foregroundStyle(theme.colors.inkSecondary)
+
+            TvEmptyStateCard(
+                eyebrow: "ХОЛОДНЫЙ СТАРТ · 0% ОТКРЫТО",
+                title: "Твой мир ждёт первого открытия",
+                message: "Раскрой прошлые поездки из локального архива .zip или выезжай на короткий 15-минутный маршрут прямо от дома.",
+                primaryActionLabel: "Маршрут 15 мин (+8 H3)",
+                secondaryActionLabel: "Импорт треков"
+            )
+
+            VStack(spacing: theme.metrics.spacingSm) {
+                TvToast(message: "Недостаточно места (<150 МБ резерв WAL)", tone: .error)
+                TvToast(message: "Экспорт .gpx и .zip архив сохранены локально", tone: .success)
+                TvToast(message: "Пропущено 2 дубля из локального ZIP-архива", tone: .info)
+            }
+
+            TvLoadingSkeleton(lineCount: 4, overrideReduceMotion: true)
         }
-        .padding(theme.metrics.spacingLg)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .tvSurfaceGlass(
-            role: .floatingControl,
-            cornerRadius: theme.metrics.radiusXl,
-            preference: surfacePreference,
-            overrideReduceTransparency: forceReduceTransparency
-        )
     }
 }
 #endif

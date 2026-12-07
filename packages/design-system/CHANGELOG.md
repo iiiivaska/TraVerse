@@ -2,6 +2,19 @@
 
 All notable changes to `TraVerseDesignSystem` (`packages/design-system`) are documented in this file.
 
+## [0.2.0] - 2026-12-07
+
+### Added
+- Full Phase 2 Tier A library of **23 domain-neutral `Tv*` components** with 1:1 SwiftUI (`iOS 16.4+` / `macOS 13+` / `iOS 26 .glassEffect`) and Jetpack Compose (`Material 3`, `API 28+`) parity across 4 modules:
+  - Controls: `TvPrimaryButton`, `TvSecondaryButton`, `TvRoundHudButton`, `TvPillSwitcher`, `TvTactileScrubber`, `TvInverseHeaderPill`, `TvLeaderRow`.
+  - Navigation & Cards: `TvTopFloatingBar`, `TvTactileDock`, `TvMediaSummaryCard`, `TvProfileSummaryCard`, `TvDownloadRowCard`, `TvSelectableTierCard`.
+  - Map Overlays & HUD: `TvManeuverBanner`, `TvMetricCell`, `TvStatusChip`, `TvOverlayBadge`, `TvWarningActionCard`.
+  - States: `TvStatusBanner`, `TvAlertBanner`, `TvEmptyStateCard`, `TvToast`, `TvLoadingSkeleton`.
+- Shared tokenized vector iconography (`TvIcon` / `TvIconView`) with zero third-party icon pack overhead and zero hardcoded colors or dimensions.
+- Expanded interactive `examples/catalog-app/` (SwiftUI + Compose) showcasing all 23 components across `AtlasLight`, `AtlasDark`, `SunlightHUD`, `Reduce Transparency`, `RU/DE` long-string stress, and `200%` Dynamic Type / `fontScale`.
+- SwiftUI component unit tests + opt-in `ImageRenderer` PNG snapshot harness (`DesignSystemComponentTests.swift`) and Android Compose JVM unit tests (`DesignSystemComponentsUnitTest.kt`).
+- Android Compose `assembleDebug` + `testDebugUnitTest` CI job in `.github/workflows/ci.yml` and updated `consumer-rules.pro` R8 keep rules for `com.traverse.designsystem.components.**`.
+
 ## [0.1.0] - 2026-12-07
 
 ### Added

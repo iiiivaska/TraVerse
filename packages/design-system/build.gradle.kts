@@ -6,7 +6,7 @@ plugins {
 }
 
 group = "com.traverse.designsystem"
-version = "0.1.0"
+version = "0.2.0"
 
 android {
     namespace = "com.traverse.designsystem"
@@ -20,6 +20,9 @@ android {
     sourceSets["main"].apply {
         manifest.srcFile("android/src/main/AndroidManifest.xml")
         java.srcDirs("android/src/main/kotlin")
+    }
+    sourceSets["test"].apply {
+        java.srcDirs("android/src/test/kotlin")
     }
 
     buildFeatures {
@@ -48,6 +51,7 @@ dependencies {
     api("androidx.compose.ui:ui")
     api("androidx.compose.foundation:foundation")
     api("androidx.compose.material3:material3")
+    testImplementation("junit:junit:4.13.2")
 }
 
 afterEvaluate {

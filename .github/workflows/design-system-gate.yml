@@ -38,6 +38,47 @@ jobs:
       - name: Run Design System TDD unit tests
         run: python3 -m unittest discover -s tests -p "test_design_system_*.py" -v
 
+  android-compose-build-and-test:
+    name: Android Compose Build & Unit Tests (Isolated Ubuntu)
+    needs: token-ssot-and-ast-gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Android SDK 35 platform & build-tools
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          test -x "${SDKMANAGER}"
+          yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses >/dev/null 2>&1 || true
+          "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --install \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "${GITHUB_ENV}"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "${GITHUB_ENV}"
+
+      - name: Set up Gradle 8.13
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+
+      - name: Build Android Compose library, catalog-app & run unit tests
+        run: |
+          gradle -p packages/design-system \
+            assembleDebug \
+            testDebugUnitTest \
+            :catalog-app:assembleDebug \
+            --no-daemon \
+            --no-configuration-cache \
+            --stacktrace
+
   swiftpm-isolated-build-and-test:
     name: Autonomous SwiftPM Build & Test (Isolated macOS)
     # Fail-fast after Ubuntu token/AST gates so broken DS tokens never burn 10x macOS minutes.
