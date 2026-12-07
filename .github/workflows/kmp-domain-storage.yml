@@ -4,7 +4,26 @@ on:
   push:
     branches:
       - main
+    paths:
+      - "settings.gradle.kts"
+      - "build.gradle.kts"
+      - "gradle.properties"
+      - "gradle/**"
+      - "packages/domain-core/**"
+      - "packages/storage/**"
+      - "scripts/check-dag-and-boundaries.py"
+      - ".github/workflows/kmp-domain-storage.yml"
   pull_request:
+    paths:
+      - "settings.gradle.kts"
+      - "build.gradle.kts"
+      - "gradle.properties"
+      - "gradle/**"
+      - "packages/domain-core/**"
+      - "packages/storage/**"
+      - "scripts/check-dag-and-boundaries.py"
+      - ".github/workflows/kmp-domain-storage.yml"
+  workflow_dispatch:
 
 permissions:
   contents: read

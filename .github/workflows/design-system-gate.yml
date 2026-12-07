@@ -12,13 +12,14 @@ on:
       - "packages/design-system/**"
       - "tests/test_design_system_*.py"
       - ".github/workflows/design-system-gate.yml"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: design-system-gate-${{ github.ref }}
-  cancel-in-progress: true
+  group: design-system-gate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   token-ssot-and-ast-gate:
@@ -39,6 +40,8 @@ jobs:
 
   swiftpm-isolated-build-and-test:
     name: Autonomous SwiftPM Build & Test (Isolated macOS)
+    # Fail-fast after Ubuntu token/AST gates so broken DS tokens never burn 10x macOS minutes.
+    needs: token-ssot-and-ast-gate
     runs-on: macos-15
     steps:
       - name: Checkout repository
