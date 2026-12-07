@@ -1,0 +1,393 @@
+import Foundation
+#if canImport(StoreKit)
+import StoreKit
+#endif
+#if canImport(MetricKit) && os(iOS)
+import MetricKit
+#endif
+
+// INVARIANT: ADR-006 §5.2 — CustomStringConvertible & CustomDebugStringConvertible static redaction helpers.
+public struct RedactedGeoPoint: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let latDeg: Double
+    public let lonDeg: Double
+
+    public init(latDeg: Double, lonDeg: Double) {
+        self.latDeg = latDeg
+        self.lonDeg = lonDeg
+    }
+
+    public var description: String { "GeoPoint(<redacted>)" }
+    public var debugDescription: String { "GeoPoint(<redacted>)" }
+}
+
+public struct RedactedTrackPoint: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let latDeg: Double
+    public let lonDeg: Double
+    public let timestampMs: Int64
+
+    public init(latDeg: Double, lonDeg: Double, timestampMs: Int64) {
+        self.latDeg = latDeg
+        self.lonDeg = lonDeg
+        self.timestampMs = timestampMs
+    }
+
+    public var description: String { "TrackPoint(<redacted>)" }
+    public var debugDescription: String { "TrackPoint(<redacted>)" }
+}
+
+public struct RedactedH3Cell: Equatable, Hashable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let rawValue: UInt64
+
+    public init(rawValue: UInt64) {
+        self.rawValue = rawValue
+    }
+
+    public var description: String { "H3Cell(<redacted>)" }
+    public var debugDescription: String { "H3Cell(<redacted>)" }
+}
+
+public struct RedactedPrivacyZoneRef: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let id: String
+    public let name: String
+    public let center: RedactedGeoPoint
+    public let radiusMeters: Double
+
+    public init(id: String, name: String, center: RedactedGeoPoint, radiusMeters: Double) {
+        self.id = id
+        self.name = name
+        self.center = center
+        self.radiusMeters = radiusMeters
+    }
+
+    public var description: String { "PrivacyZone(<redacted>)" }
+    public var debugDescription: String { "PrivacyZone(<redacted>)" }
+}
+
+public struct RedactedRegionPackRef: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let packId: String
+    public let name: String
+
+    public init(packId: String, name: String) {
+        self.packId = packId
+        self.name = name
+    }
+
+    public var description: String { "RegionPackId(<redacted>)" }
+    public var debugDescription: String { "RegionPackId(<redacted>)" }
+}
+
+public struct RedactedHealthKitWorkoutSummary: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let workoutCount: Int
+    public let totalDurationSeconds: Double
+    public let totalDistanceMeters: Double
+
+    public init(workoutCount: Int, totalDurationSeconds: Double, totalDistanceMeters: Double) {
+        self.workoutCount = workoutCount
+        self.totalDurationSeconds = totalDurationSeconds
+        self.totalDistanceMeters = totalDistanceMeters
+    }
+
+    // INVARIANT: Apple 5.1.3(i) — never expose HKWorkout counts, durations, or distances via string descriptions.
+    public var description: String { "HealthKitWorkoutSummary(<redacted>)" }
+    public var debugDescription: String { "HealthKitWorkoutSummary(<redacted>)" }
+}
+
+public enum AppRuntimeEnvironment: String, Equatable, Sendable {
+    case debug
+    case testFlightBeta
+    case production
+}
+
+public protocol AppTransactionEnvironmentProvider: Sendable {
+    func resolveEnvironment() async -> AppRuntimeEnvironment
+}
+
+public enum AppTransactionLookupOutcome: Equatable, Sendable {
+    case sandbox
+    case production
+    case unverified
+    case unavailable
+}
+
+public struct StoreKitAppTransactionEnvironmentProvider: AppTransactionEnvironmentProvider {
+    private let isDebugBuild: Bool
+    private let lookup: @Sendable () async -> AppTransactionLookupOutcome
+
+    public init(
+        isDebugBuild: Bool = Self.defaultIsDebugBuild,
+        lookup: @escaping @Sendable () async -> AppTransactionLookupOutcome = { await Self.liveStoreKitLookup() }
+    ) {
+        self.isDebugBuild = isDebugBuild
+        self.lookup = lookup
+    }
+
+    // INVARIANT: ADR-006 §6.3 — single-binary TestFlight vs App Store resolution fails safely to .production.
+    public func resolveEnvironment() async -> AppRuntimeEnvironment {
+        if isDebugBuild {
+            return .debug
+        }
+        switch await lookup() {
+        case .sandbox:
+            return .testFlightBeta
+        case .production, .unverified, .unavailable:
+            return .production
+        }
+    }
+
+    public static var defaultIsDebugBuild: Bool {
+        #if DEBUG
+        return true
+        #else
+        return false
+        #endif
+    }
+
+    public static func liveStoreKitLookup() async -> AppTransactionLookupOutcome {
+        #if canImport(StoreKit)
+        if #available(iOS 16.0, macOS 13.0, *) {
+            do {
+                let verification = try await AppTransaction.shared
+                switch verification {
+                case .verified(let transaction):
+                    if transaction.environment == .sandbox {
+                        return .sandbox
+                    }
+                    return .production
+                case .unverified:
+                    return .unverified
+                }
+            } catch {
+                return .unavailable
+            }
+        }
+        #endif
+        return .unavailable
+    }
+}
+
+public struct MetricKitAllowlistedSummary: Equatable, Sendable {
+    public let crashCount: Int
+    public let hangCount: Int
+    public let jetsamCount: Int
+    public let cpuExceptionCount: Int
+    public let diskWriteExceptionCount: Int
+
+    public init(
+        crashCount: Int,
+        hangCount: Int,
+        jetsamCount: Int,
+        cpuExceptionCount: Int,
+        diskWriteExceptionCount: Int
+    ) {
+        self.crashCount = max(0, crashCount)
+        self.hangCount = max(0, hangCount)
+        self.jetsamCount = max(0, jetsamCount)
+        self.cpuExceptionCount = max(0, cpuExceptionCount)
+        self.diskWriteExceptionCount = max(0, diskWriteExceptionCount)
+    }
+}
+
+public struct RawMetricKitDiagnosticInput: Sendable {
+    public let crashCount: Int
+    public let hangCount: Int
+    public let jetsamCount: Int
+    public let cpuExceptionCount: Int
+    public let diskWriteExceptionCount: Int
+    public let rawFreeTextMetadata: String?
+
+    public init(
+        crashCount: Int,
+        hangCount: Int,
+        jetsamCount: Int,
+        cpuExceptionCount: Int,
+        diskWriteExceptionCount: Int,
+        rawFreeTextMetadata: String? = nil
+    ) {
+        self.crashCount = crashCount
+        self.hangCount = hangCount
+        self.jetsamCount = jetsamCount
+        self.cpuExceptionCount = cpuExceptionCount
+        self.diskWriteExceptionCount = diskWriteExceptionCount
+        self.rawFreeTextMetadata = rawFreeTextMetadata
+    }
+}
+
+public protocol MetricKitDiagnosticSink: Sendable {
+    func recordAllowlistedSummary(_ summary: MetricKitAllowlistedSummary)
+}
+
+public final class MetricKitDiagnosticSubscriber: NSObject, @unchecked Sendable {
+    private let lock = NSLock()
+    private let sink: MetricKitDiagnosticSink
+    private var riderOptedOut = false
+    private var registered = false
+
+    public init(sink: MetricKitDiagnosticSink) {
+        self.sink = sink
+        super.init()
+    }
+
+    public var isRiderOptedOut: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return riderOptedOut
+    }
+
+    public func setRiderOptOut(_ optOut: Bool) {
+        lock.lock()
+        riderOptedOut = optOut
+        lock.unlock()
+    }
+
+    public func startObserving() {
+        lock.lock()
+        if registered {
+            lock.unlock()
+            return
+        }
+        registered = true
+        lock.unlock()
+        #if canImport(MetricKit) && os(iOS)
+        MXMetricManager.shared.add(self)
+        #endif
+    }
+
+    public func stopObserving() {
+        lock.lock()
+        if !registered {
+            lock.unlock()
+            return
+        }
+        registered = false
+        lock.unlock()
+        #if canImport(MetricKit) && os(iOS)
+        MXMetricManager.shared.remove(self)
+        #endif
+    }
+
+    // INVARIANT: ADR-006 §5.1 & §7.1 — strip rawFreeTextMetadata structurally; forward numeric counts only.
+    @discardableResult
+    public func ingestAllowlisted(_ input: RawMetricKitDiagnosticInput) -> MetricKitAllowlistedSummary? {
+        if isRiderOptedOut {
+            return nil
+        }
+        let summary = MetricKitAllowlistedSummary(
+            crashCount: input.crashCount,
+            hangCount: input.hangCount,
+            jetsamCount: input.jetsamCount,
+            cpuExceptionCount: input.cpuExceptionCount,
+            diskWriteExceptionCount: input.diskWriteExceptionCount
+        )
+        sink.recordAllowlistedSummary(summary)
+        return summary
+    }
+}
+
+#if canImport(MetricKit) && os(iOS)
+extension MetricKitDiagnosticSubscriber: MXMetricManagerSubscriber {
+    public func didReceive(_ payloads: [MXDiagnosticPayload]) {
+        for payload in payloads {
+            _ = ingestAllowlisted(
+                RawMetricKitDiagnosticInput(
+                    crashCount: payload.crashDiagnostics?.count ?? 0,
+                    hangCount: payload.hangDiagnostics?.count ?? 0,
+                    jetsamCount: 0,
+                    cpuExceptionCount: payload.cpuExceptionDiagnostics?.count ?? 0,
+                    diskWriteExceptionCount: payload.diskWriteExceptionDiagnostics?.count ?? 0,
+                    rawFreeTextMetadata: nil
+                )
+            )
+        }
+    }
+}
+#endif
+
+public protocol UnhandledExceptionHookInstalling: Sendable {
+    var isInstalled: Bool { get }
+    func install(onScrubbedFatal: @escaping @Sendable (String) -> Void)
+    func uninstall()
+}
+
+public final class KmpUnhandledExceptionHookBridge: UnhandledExceptionHookInstalling, @unchecked Sendable {
+    private let lock = NSLock()
+    private let redactor: RedactorPort
+    private let registerNativeHook: @Sendable (@escaping @Sendable (String) -> Void) -> Void
+    private var installed = false
+    private var activeCallback: (@Sendable (String) -> Void)?
+
+    public init(
+        redactor: RedactorPort,
+        registerNativeHook: @escaping @Sendable (@escaping @Sendable (String) -> Void) -> Void = { _ in }
+    ) {
+        self.redactor = redactor
+        self.registerNativeHook = registerNativeHook
+    }
+
+    public var isInstalled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return installed
+    }
+
+    public func install(onScrubbedFatal: @escaping @Sendable (String) -> Void) {
+        lock.lock()
+        if installed {
+            lock.unlock()
+            return
+        }
+        installed = true
+        activeCallback = onScrubbedFatal
+        lock.unlock()
+
+        let redactorRef = self.redactor
+        registerNativeHook { rawMessage in
+            let scrubbed = redactorRef.redactMessage(rawMessage)
+            onScrubbedFatal(scrubbed)
+        }
+    }
+
+    public func dispatchSyntheticUnhandledExceptionForTesting(_ rawMessage: String) {
+        lock.lock()
+        let cb = activeCallback
+        let active = installed
+        lock.unlock()
+        guard active, let cb else { return }
+        cb(redactor.redactMessage(rawMessage))
+    }
+
+    public func uninstall() {
+        lock.lock()
+        installed = false
+        activeCallback = nil
+        lock.unlock()
+    }
+}
+
+public struct NoOpMetricKitSink: MetricKitDiagnosticSink {
+    public init() {}
+    public func recordAllowlistedSummary(_ summary: MetricKitAllowlistedSummary) {}
+}
+
+public struct TraVerseObservabilityBundle: Sendable {
+    public let environmentProvider: AppTransactionEnvironmentProvider
+    public let metricKitSubscriber: MetricKitDiagnosticSubscriber
+    public let unhandledExceptionHook: UnhandledExceptionHookInstalling
+
+    public init(
+        environmentProvider: AppTransactionEnvironmentProvider,
+        metricKitSubscriber: MetricKitDiagnosticSubscriber,
+        unhandledExceptionHook: UnhandledExceptionHookInstalling
+    ) {
+        self.environmentProvider = environmentProvider
+        self.metricKitSubscriber = metricKitSubscriber
+        self.unhandledExceptionHook = unhandledExceptionHook
+    }
+
+    public static func defaultProduction(redactor: RedactorPort) -> TraVerseObservabilityBundle {
+        TraVerseObservabilityBundle(
+            environmentProvider: StoreKitAppTransactionEnvironmentProvider(),
+            metricKitSubscriber: MetricKitDiagnosticSubscriber(sink: NoOpMetricKitSink()),
+            unhandledExceptionHook: KmpUnhandledExceptionHookBridge(redactor: redactor)
+        )
+    }
+}

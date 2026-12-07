@@ -23,7 +23,20 @@ import com.traverse.adapters.nativebridge.NativeRecordingAdapter
 import com.traverse.adapters.nativebridge.NativeRecordingBridge
 import com.traverse.adapters.nativebridge.NativeRoutingAdapter
 import com.traverse.adapters.nativebridge.NativeRoutingBridge
+import com.traverse.adapters.observability.AllowlistPrivacyFirewall
+import com.traverse.adapters.observability.DiagnosticStorageGuard
+import com.traverse.adapters.observability.JvmDiagnosticFileSystem
+import com.traverse.adapters.observability.JvmDiagnosticZipCodec
+import com.traverse.adapters.observability.JvmMonotonicClock
+import com.traverse.adapters.observability.MonotonicClock
+import com.traverse.adapters.observability.NoOpTelemetryBackend
+import com.traverse.adapters.observability.ObservabilityHub
+import com.traverse.adapters.observability.RuntimeEnvironmentResolver
+import com.traverse.adapters.observability.TelemetryBackendPort
 import com.traverse.adapters.redactor.TraVerseRedactor
+import com.traverse.app.observability.AndroidApplicationExitInfoCollector
+import com.traverse.app.observability.AndroidBootMonotonicClock
+import com.traverse.app.observability.AndroidInstallSourceDetector
 import com.traverse.domain.dedup.MultiSourceDeduplicator
 import com.traverse.domain.entitlements.EntitlementEngine
 import com.traverse.domain.entitlements.ProductSku
@@ -70,17 +83,25 @@ data class TraVerseStoragePaths(
         File(mainDbFile.parentFile?.parentFile ?: mainDbFile.parentFile, "import_checkpoints"),
         "checkpoints.tsv",
     ),
+    val diagnosticsDirectory: File = File(
+        mainDbFile.parentFile?.parentFile ?: mainDbFile.parentFile,
+        "TraVerseDiagnostics",
+    ),
 ) {
     init {
         val mainCanonical = mainDbFile.canonicalFile
         val hkCanonical = healthKitDbFile.canonicalFile
         val cacheCanonical = cacheDbFile.canonicalFile
+        val diagCanonical = diagnosticsDirectory.canonicalFile
         // INVARIANT: ADR-003 §2.1 & Apple 5.1.3 — main.sqlite, hk.sqlite, and cache MUST stay physically isolated.
         require(mainCanonical != hkCanonical) { "main.sqlite and hk.sqlite paths must be distinct" }
         require(mainCanonical != cacheCanonical) { "main.sqlite and cache DB paths must be distinct" }
         require(hkCanonical != cacheCanonical) { "hk.sqlite and cache DB paths must be distinct" }
         require(mainCanonical.parentFile != hkCanonical.parentFile) {
             "hk.sqlite must live in a dedicated isolated directory separate from main.sqlite"
+        }
+        require(diagCanonical != hkCanonical.parentFile) {
+            "TraVerseDiagnostics must stay isolated from HealthKit storage directory"
         }
     }
 
@@ -92,6 +113,7 @@ data class TraVerseStoragePaths(
                 cacheDbFile = File(File(context.cacheDir, "storage"), "unlocked_hexes.sqlite"),
                 walDirectory = File(context.filesDir, "wal"),
                 importCheckpointsFile = File(File(context.filesDir, "import_checkpoints"), "checkpoints.tsv"),
+                diagnosticsDirectory = File(context.noBackupFilesDir, "TraVerseDiagnostics"),
             )
     }
 }
@@ -121,6 +143,7 @@ class TraVerseAppGraph private constructor(
     val storagePaths: TraVerseStoragePaths,
     private val storageHandle: TraVerseStorageHandle,
     val redactor: TraVerseRedactor,
+    val observabilityHub: ObservabilityHub,
     val clock: Clock,
     val idGenerator: UuidV7Generator,
     val entitlementEngine: EntitlementEngine,
@@ -152,6 +175,7 @@ class TraVerseAppGraph private constructor(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        observabilityHub.onAppBackgrounded()
         if (ownsScope) {
             appScope.cancel()
         }
@@ -201,6 +225,25 @@ class TraVerseAppGraph private constructor(
             )
 
             val idGen = UuidV7Generator(clock)
+            val isDebuggable = runCatching {
+                (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+            }.getOrDefault(false)
+            val envResolver = RuntimeEnvironmentResolver(
+                isDebugBuild = isDebuggable,
+                detector = AndroidInstallSourceDetector.forAndroidContext(context),
+            )
+            val obsHub = ObservabilityHub(
+                buildVersion = "0.1.0+1",
+                environmentResolver = envResolver,
+                clock = clock,
+                monotonicClock = AndroidBootMonotonicClock,
+                uuidGenerator = idGen,
+                diagnosticStorageGuard = DiagnosticStorageGuard(JvmDiagnosticFileSystem(paths.diagnosticsDirectory)),
+                zipCodec = JvmDiagnosticZipCodec,
+            )
+            AndroidApplicationExitInfoCollector.forAndroidContext(context, paths.walDirectory)
+                .collectAndRecord(obsHub)
+
             return create(
                 riderId = riderId ?: idGen.next(),
                 storageHandle = storageHandle,
@@ -217,6 +260,7 @@ class TraVerseAppGraph private constructor(
                 trackHexResolver = trackHexResolver,
                 hexCenterResolver = hexCenterResolver,
                 checkpointStore = FileImportCheckpointStore(paths.importCheckpointsFile),
+                observabilityHub = obsHub,
                 onDiagnostic = onDiagnostic,
             )
         }
@@ -265,9 +309,26 @@ class TraVerseAppGraph private constructor(
             hexCenterResolver: ((HexId) -> GeoCoordinate?)? = null,
             checkpointStore: ImportCheckpointStore = FileImportCheckpointStore(storageHandle.paths.importCheckpointsFile),
             scheduleStore: MaintenanceScheduleStore = InMemoryMaintenanceScheduleStore(),
+            observabilityHub: ObservabilityHub? = null,
+            telemetryBackend: TelemetryBackendPort = NoOpTelemetryBackend,
+            monotonicClock: MonotonicClock = JvmMonotonicClock,
             onDiagnostic: ((String) -> Unit)? = null,
         ): TraVerseAppGraph {
             val redactor = TraVerseRedactor()
+            val resolvedObsHub = observabilityHub ?: ObservabilityHub(
+                buildVersion = "0.1.0+1",
+                environmentResolver = RuntimeEnvironmentResolver(isDebugBuild = false),
+                clock = clock,
+                monotonicClock = monotonicClock,
+                uuidGenerator = idGenerator,
+                redactor = redactor,
+                firewall = AllowlistPrivacyFirewall(redactor),
+                diagnosticStorageGuard = DiagnosticStorageGuard(
+                    JvmDiagnosticFileSystem(storageHandle.paths.diagnosticsDirectory),
+                ),
+                zipCodec = JvmDiagnosticZipCodec,
+                telemetryBackend = telemetryBackend,
+            )
             val entitlementEngine = EntitlementEngine(clock)
             val deduplicator = MultiSourceDeduplicator()
 
@@ -381,6 +442,7 @@ class TraVerseAppGraph private constructor(
                 storagePaths = storageHandle.paths,
                 storageHandle = storageHandle,
                 redactor = redactor,
+                observabilityHub = resolvedObsHub,
                 clock = clock,
                 idGenerator = idGenerator,
                 entitlementEngine = entitlementEngine,

@@ -82,7 +82,9 @@ object PrivacyZonePolicy {
 data class MaskedFogCorridor(
     val segmentIndex: Int,
     val points: List<TrackPoint>,
-)
+) {
+    override fun toString(): String = "MaskedFogCorridor(<redacted>)"
+}
 
 /**
  * Single coordinated masked snapshot for GPX export, offscreen Atlas postcard Fog of War rendering,
@@ -96,7 +98,9 @@ data class UnifiedExportSnapshot(
     val maskedFogCorridors: List<MaskedFogCorridor>,
     val maskedHexIds: Set<HexId>,
     val appliedZoneIds: List<UuidV7>,
-)
+) {
+    override fun toString(): String = "UnifiedExportSnapshot(<redacted>)"
+}
 
 /**
  * Orchestrates Privacy Zone masking by invoking [CircleClipperPort] ONCE with a single seed and

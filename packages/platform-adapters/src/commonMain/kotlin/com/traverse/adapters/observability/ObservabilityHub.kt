@@ -1,0 +1,298 @@
+package com.traverse.adapters.observability
+
+import com.traverse.adapters.redactor.TraVerseRedactor
+import com.traverse.domain.model.UuidV7Generator
+import com.traverse.domain.ports.Clock
+
+class ObservabilityHub(
+    val buildVersion: String,
+    private val environmentResolver: RuntimeEnvironmentResolver,
+    private val clock: Clock,
+    private val monotonicClock: MonotonicClock,
+    private val uuidGenerator: UuidV7Generator = UuidV7Generator(clock),
+    val redactor: TraVerseRedactor = TraVerseRedactor(),
+    val firewall: AllowlistPrivacyFirewall = AllowlistPrivacyFirewall(redactor),
+    private val flightRecorder: FlightRecorderPort = InMemoryFlightRecorder(
+        capacity = environmentResolver.resolveProfile(false).ramRingCapacityRecords,
+        lazyAllocate = environmentResolver.resolveProfile(false).lazyRamRing,
+    ),
+    private val rateLimiter: ProducerRateLimiter = ProducerRateLimiter(),
+    private val diagnosticStorageGuard: DiagnosticStorageGuard? = null,
+    private val zipCodec: DiagnosticZipCodec = PureKotlinStoredZipCodec,
+    private val telemetryBackend: TelemetryBackendPort = NoOpTelemetryBackend,
+    private val nativeBridge: NativeFlightRecorderBridge? = null,
+    private val maxRetainedJsonlRecords: Int = DEFAULT_RETAINED_RECORDS,
+) {
+    val sessionId: String = uuidGenerator.next().value
+
+    val diagnosticMode: DiagnosticModeController = DiagnosticModeController(
+        clock = clock,
+        onExpired = {
+            diagnosticStorageGuard?.pruneAllDiagnostics()
+            syncNativeChannelLevels()
+        },
+    )
+
+    private val zipExporter = DiagnosticZipExporter(
+        firewall = firewall,
+        zipCodec = zipCodec,
+        storageGuard = diagnosticStorageGuard,
+    )
+
+    private val stateLock = createPlatformLock()
+    private var seqCounter: Long = 0L
+    private var lastNativeDropped: Long = 0L
+    private var rotatedFileIndex: Int = 0
+    private val retainedRecords = ArrayDeque<JsonlV1Record>(minOf(maxRetainedJsonlRecords, 512))
+    private val exitSummaries = ArrayDeque<ApplicationExitSummary>()
+    private val metricKitSummaries = ArrayDeque<MetricKitSummary>()
+
+    val currentProfile: ObservabilityProfile
+        get() = environmentResolver.resolveProfile(diagnosticMode.isActive())
+
+    val fullBuildTag: String
+        get() = "$buildVersion-${currentProfile.environment.buildSuffix}"
+
+    fun setRiderTelemetryOptOut(optOut: Boolean) {
+        telemetryBackend.setRiderOptOut(optOut)
+    }
+
+    fun enableDiagnosticMode24h() {
+        diagnosticMode.enable()
+        syncNativeChannelLevels()
+    }
+
+    fun disableDiagnosticMode() {
+        diagnosticMode.disable()
+        syncNativeChannelLevels()
+    }
+
+    fun onRideStarted() {
+        telemetryBackend.setRideActive(true)
+        drainNow()
+    }
+
+    fun onRideFinished() {
+        drainNow()
+        telemetryBackend.setRideActive(false)
+        telemetryBackend.flushDeferredNonFatals()
+    }
+
+    fun onAppBackgrounded() {
+        drainNow()
+    }
+
+    fun onMemoryPressure() = stateLock.withLock {
+        flightRecorder.clearForMemoryPressure()
+        while (retainedRecords.size > MEMORY_PRESSURE_RETAINED_CAP) {
+            retainedRecords.removeFirst()
+        }
+    }
+
+    fun emit(record: LogRecord): Boolean {
+        val profile = currentProfile
+        val minLevel = profile.defaultLocalLevel
+        if (!record.level.isAtLeast(minLevel) && !record.level.isAtLeast(LogLevel.WARN)) {
+            return false
+        }
+
+        val monoNs = if (record.monoNs > 0L) record.monoNs else monotonicClock.nowNanos().coerceAtLeast(0L)
+        val decision = rateLimiter.evaluate(record.channel, record.eventName, record.level, monoNs)
+        val suppressedCount = when (decision) {
+            RateLimitDecision.Suppress -> return false
+            is RateLimitDecision.Allow -> decision.suppressedSinceLastWindow
+        }
+
+        val enrichedKvs = if (suppressedCount > 0L && !record.channel.isHealthKit) {
+            record.kvs + LogKv("suppressed_count", KvValue.I64(suppressedCount), KvSensitivity.NONE)
+        } else {
+            record.kvs
+        }
+        val stamped = record.copy(monoNs = monoNs, kvs = enrichedKvs)
+        val enqueued = flightRecorder.enqueue(stamped)
+
+        // INVARIANT: ADR-006 §4.3 — zero periodic idle timers; drain only on watermark >= 75% or WARN+ escalation.
+        if (flightRecorder.fillRatio() >= InMemoryFlightRecorder.HIGH_WATERMARK_RATIO ||
+            stamped.level.isAtLeast(LogLevel.WARN)
+        ) {
+            drainNow()
+        }
+        return enqueued
+    }
+
+    fun ingestNativeBridgeBatch(maxRecords: Int = 256): Int {
+        val bridge = nativeBridge ?: return 0
+        val batch = bridge.drainBatch(maxRecords)
+        stateLock.withLock { lastNativeDropped = bridge.totalDroppedCount() }
+        var accepted = 0
+        for (nativeRec in batch) {
+            val channel = LogChannel.fromWireName(nativeRec.channelWireName) ?: continue
+            val record = LogRecord(
+                channel = channel,
+                eventName = nativeRec.eventName,
+                level = LogLevel.fromCode(nativeRec.levelCode),
+                statusCode = nativeRec.statusCode,
+                tidHash = nativeRec.tidHash,
+                monoNs = nativeRec.monoNs,
+                dictVersion = nativeRec.dictVersion,
+                kvs = nativeRec.kvs,
+            )
+            if (emit(record)) accepted += 1
+        }
+        return accepted
+    }
+
+    fun recordApplicationExitInfo(summary: ApplicationExitSummary) {
+        stateLock.withLock {
+            if (exitSummaries.size >= MAX_SUMMARY_ENTRIES) exitSummaries.removeFirst()
+            exitSummaries.addLast(summary)
+        }
+        emit(
+            LogRecord(
+                channel = LogChannel.APP_ANDROID_EXITINFO,
+                eventName = "PREV_PROCESS_EXIT",
+                level = LogLevel.WARN,
+                statusCode = summary.reason,
+                kvs = listOf(
+                    LogKv("exit_reason", KvValue.I64(summary.reason.toLong())),
+                    LogKv("exit_subreason", KvValue.I64(summary.subreason.toLong())),
+                    LogKv("importance", KvValue.I64(summary.importance.toLong())),
+                    LogKv("pss_kb", KvValue.I64(summary.pssKb)),
+                    LogKv("rss_kb", KvValue.I64(summary.rssKb)),
+                    LogKv("active_wal_found", KvValue.Bool(summary.activeWalFound)),
+                ),
+            ),
+        )
+    }
+
+    fun recordMetricKitSummary(summary: MetricKitSummary) {
+        stateLock.withLock {
+            if (metricKitSummaries.size >= MAX_SUMMARY_ENTRIES) metricKitSummaries.removeFirst()
+            metricKitSummaries.addLast(summary)
+        }
+        emit(
+            LogRecord(
+                channel = LogChannel.APP_IOS_METRICKIT,
+                eventName = "METRICKIT_DIAGNOSTIC",
+                level = LogLevel.WARN,
+                kvs = listOf(
+                    LogKv("crash_count", KvValue.I64(summary.crashCount.toLong())),
+                    LogKv("hang_count", KvValue.I64(summary.hangCount.toLong())),
+                    LogKv("jetsam_count", KvValue.I64(summary.jetsamCount.toLong())),
+                    LogKv("cpu_exception_count", KvValue.I64(summary.cpuExceptionCount.toLong())),
+                    LogKv("disk_write_exception_count", KvValue.I64(summary.diskWriteExceptionCount.toLong())),
+                ),
+            ),
+        )
+    }
+
+    fun captureUnhandledException(throwable: Throwable, channel: LogChannel, isFatal: Boolean = true): Boolean {
+        val monoNs = monotonicClock.nowNanos().coerceAtLeast(0L)
+        val eventName = if (channel.isHealthKit) "HK_DB_OPEN_ERR" else "KMP_UNHANDLED_EXCEPTION"
+        val kvs = if (channel.isHealthKit) {
+            listOf(LogKv("status_code", KvValue.I64(1L)))
+        } else {
+            listOf(LogKv("fatal", KvValue.Bool(isFatal)))
+        }
+        emit(
+            LogRecord(
+                channel = channel,
+                eventName = eventName,
+                level = if (isFatal) LogLevel.FATAL else LogLevel.ERROR,
+                statusCode = 1,
+                monoNs = monoNs,
+                kvs = kvs,
+            ),
+        )
+        return if (currentProfile.remoteSentryEnabled) {
+            telemetryBackend.captureUnhandledException(throwable, channel, monoNs, isFatal)
+        } else {
+            false
+        }
+    }
+
+    fun drainNow(): Int = stateLock.withLock {
+        val drained = flightRecorder.drain()
+        if (drained.isEmpty()) return@withLock 0
+
+        val profile = currentProfile
+        val buildTag = fullBuildTag
+        val diskLines = ArrayList<String>()
+
+        for (item in drained) {
+            val rec = item.record
+            val cumulativeDrops = item.droppedCountSnapshot + lastNativeDropped
+            val sanitizedForZip = firewall.filterForDiagnosticZip(rec)
+            if (sanitizedForZip != null) {
+                val seq = ++seqCounter
+                val jsonlRecord = JsonlV1Record(
+                    seq = seq,
+                    droppedCount = cumulativeDrops,
+                    monoNs = sanitizedForZip.monoNs,
+                    ts = IsoUtcFormatter.formatIsoMillis(clock.nowEpochMs()),
+                    lvl = sanitizedForZip.level,
+                    ch = sanitizedForZip.channel.wireName,
+                    ev = sanitizedForZip.eventName,
+                    tid = sanitizedForZip.tidHash,
+                    sess = sessionId,
+                    build = buildTag,
+                    dictV = sanitizedForZip.dictVersion,
+                    kv = sanitizedForZip.kv,
+                )
+                if (retainedRecords.size >= maxRetainedJsonlRecords) {
+                    retainedRecords.removeFirst()
+                }
+                retainedRecords.addLast(jsonlRecord)
+                if (profile.localDiskJsonlEnabled) {
+                    diskLines.add(firewall.scrubLine(JsonlV1Serializer.encode(jsonlRecord)))
+                }
+            }
+
+            if (profile.remoteSentryEnabled) {
+                telemetryBackend.recordBreadcrumb(rec)
+                if (rec.level.isAtLeast(LogLevel.WARN)) {
+                    telemetryBackend.captureEvent(rec)
+                }
+            }
+        }
+
+        if (profile.localDiskJsonlEnabled && diskLines.isNotEmpty() && diagnosticStorageGuard != null) {
+            val chunkName = "traverse-log-${rotatedFileIndex.toString().padStart(4, '0')}.jsonl"
+            rotatedFileIndex = (rotatedFileIndex + 1) % MAX_ROTATED_FILES
+            val payload = (diskLines.joinToString("\n") + "\n").encodeToByteArray()
+            diagnosticStorageGuard.writeSafely(chunkName, payload, profile.localDiskMaxBytes)
+        }
+        drained.size
+    }
+
+    fun retainedJsonlRecords(): List<JsonlV1Record> = stateLock.withLock { retainedRecords.toList() }
+
+    fun exportDiagnosticZip(persistToDisk: Boolean = false): DiagnosticExportBundle = stateLock.withLock {
+        drainNow()
+        val profile = currentProfile
+        zipExporter.export(
+            records = retainedRecords.toList(),
+            exportedAtEpochMs = clock.nowEpochMs(),
+            build = fullBuildTag,
+            environment = profile.environment,
+            droppedCount = flightRecorder.droppedCount + lastNativeDropped,
+            exitSummaries = exitSummaries.toList(),
+            metricKitSummaries = metricKitSummaries.toList(),
+            persistToDisk = persistToDisk,
+        )
+    }
+
+    private fun syncNativeChannelLevels() {
+        val bridge = nativeBridge ?: return
+        val profile = currentProfile
+        bridge.setChannelMinLevel(LogChannel.SDK_ROUTE_MIDGARD.wireName, profile.thirdPartyNativeClamp)
+        bridge.setChannelMinLevel(LogChannel.SDK_FOG_MAPLIBRE.wireName, profile.thirdPartyNativeClamp)
+    }
+
+    companion object {
+        private const val DEFAULT_RETAINED_RECORDS: Int = 4_096
+        private const val MEMORY_PRESSURE_RETAINED_CAP: Int = 256
+        private const val MAX_ROTATED_FILES: Int = 5
+        private const val MAX_SUMMARY_ENTRIES: Int = 64
+    }
+}

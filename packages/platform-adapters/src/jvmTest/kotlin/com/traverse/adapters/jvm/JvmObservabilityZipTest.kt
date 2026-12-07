@@ -1,0 +1,161 @@
+package com.traverse.adapters.jvm
+
+import com.traverse.adapters.observability.AllowlistPrivacyFirewall
+import com.traverse.adapters.observability.ApplicationExitSummary
+import com.traverse.adapters.observability.DiagnosticStorageGuard
+import com.traverse.adapters.observability.DiagnosticZipExporter
+import com.traverse.adapters.observability.JvmDiagnosticFileSystem
+import com.traverse.adapters.observability.JvmDiagnosticZipCodec
+import com.traverse.adapters.observability.JvmMonotonicClock
+import com.traverse.adapters.observability.KvValue
+import com.traverse.adapters.observability.LogChannel
+import com.traverse.adapters.observability.LogKv
+import com.traverse.adapters.observability.LogLevel
+import com.traverse.adapters.observability.LogRecord
+import com.traverse.adapters.observability.MetricKitSummary
+import com.traverse.adapters.observability.ObservabilityHub
+import com.traverse.adapters.observability.PureKotlinStoredZipCodec
+import com.traverse.adapters.observability.RuntimeEnvironment
+import com.traverse.adapters.observability.RuntimeEnvironmentResolver
+import com.traverse.domain.model.UuidV7Generator
+import com.traverse.domain.ports.Clock
+import java.io.ByteArrayInputStream
+import java.nio.file.Files
+import java.util.zip.ZipInputStream
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class JvmObservabilityZipTest {
+    @Test
+    fun bothStoredAndDeflatedDiagnosticZipsUnpackCleanlyWithValidJsonlV1() {
+        val tempDir = Files.createTempDirectory("traverse-diag-zip-test").toFile()
+        try {
+            val clock = Clock { 1_770_000_000_000L }
+            val fs = JvmDiagnosticFileSystem(tempDir)
+            val guard = DiagnosticStorageGuard(fs, walSafetyReserveBytes = 0L)
+
+            for (codec in listOf(PureKotlinStoredZipCodec, JvmDiagnosticZipCodec)) {
+                val hub = ObservabilityHub(
+                    buildVersion = "0.1.0+12",
+                    environmentResolver = RuntimeEnvironmentResolver(isDebugBuild = true),
+                    clock = clock,
+                    monotonicClock = JvmMonotonicClock,
+                    uuidGenerator = UuidV7Generator(clock, Random(33)),
+                    firewall = AllowlistPrivacyFirewall(),
+                    diagnosticStorageGuard = guard,
+                    zipCodec = codec,
+                )
+
+                hub.recordApplicationExitInfo(
+                    ApplicationExitSummary(
+                        reason = 3,
+                        subreason = 1,
+                        importance = 125,
+                        pssKb = 65_536L,
+                        rssKb = 98_304L,
+                        activeWalFound = true,
+                    ),
+                )
+                hub.recordMetricKitSummary(
+                    MetricKitSummary(
+                        crashCount = 1,
+                        hangCount = 0,
+                        jetsamCount = 1,
+                        cpuExceptionCount = 0,
+                        diskWriteExceptionCount = 0,
+                    ),
+                )
+                hub.emit(
+                    LogRecord(
+                        channel = LogChannel.CORE_STORAGE_HK,
+                        eventName = "HK_READ_DEFERRED",
+                        level = LogLevel.WARN,
+                        statusCode = 6,
+                        kvs = listOf(
+                            LogKv("status_code", KvValue.I64(6L)),
+                            LogKv("workout_count", KvValue.I64(774_411L)),
+                        ),
+                    ),
+                )
+
+                val bundle = hub.exportDiagnosticZip(persistToDisk = true)
+                assertTrue(bundle.persistedToDisk)
+                val entries = readZipEntries(bundle.zipBytes)
+                assertEquals(
+                    setOf(
+                        DiagnosticZipExporter.ENTRY_MANIFEST,
+                        DiagnosticZipExporter.ENTRY_LOGS,
+                        DiagnosticZipExporter.ENTRY_EXIT_INFO,
+                        DiagnosticZipExporter.ENTRY_METRICKIT,
+                    ),
+                    entries.keys,
+                )
+
+                val logsText = entries.getValue(DiagnosticZipExporter.ENTRY_LOGS).decodeToString()
+                val lines = logsText.trim().lines()
+                assertEquals(3, lines.size)
+                assertTrue(lines.all { it.startsWith("{\"v\":1,") && it.endsWith("}") })
+                assertFalse(logsText.contains("workout_count"))
+                assertFalse(logsText.contains("774411"))
+            }
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun concurrentMultiThreadEmitDrainAndZipExportHaveZeroRaces() {
+        val clock = Clock { 1_770_000_000_000L }
+        val hub = ObservabilityHub(
+            buildVersion = "0.1.0+12",
+            environmentResolver = RuntimeEnvironmentResolver(isDebugBuild = true),
+            clock = clock,
+            monotonicClock = JvmMonotonicClock,
+            uuidGenerator = UuidV7Generator(clock, Random(99)),
+            zipCodec = JvmDiagnosticZipCodec,
+        )
+        val errors = java.util.concurrent.CopyOnWriteArrayList<Throwable>()
+        val threads = (0 until 4).map { workerIdx ->
+            Thread {
+                try {
+                    repeat(150) { i ->
+                        hub.emit(
+                            LogRecord(
+                                channel = LogChannel.SDK_REC_WAL,
+                                eventName = "WAL_FSYNC_SLOW",
+                                level = if (i % 10 == 0) LogLevel.WARN else LogLevel.INFO,
+                                tidHash = workerIdx.toLong(),
+                                kvs = listOf(LogKv("fsync_us", KvValue.I64(1_000L + i))),
+                            ),
+                        )
+                        if (i % 25 == 0) {
+                            hub.exportDiagnosticZip(persistToDisk = false)
+                        }
+                    }
+                } catch (t: Throwable) {
+                    errors.add(t)
+                }
+            }
+        }
+        threads.forEach { it.start() }
+        threads.forEach { it.join(10_000L) }
+        assertTrue(errors.isEmpty(), "Concurrent ObservabilityHub stress test threw: $errors")
+        val finalBundle = hub.exportDiagnosticZip()
+        assertTrue(finalBundle.exportedRecordCount > 0)
+    }
+
+    private fun readZipEntries(zipBytes: ByteArray): Map<String, ByteArray> {
+        val out = LinkedHashMap<String, ByteArray>()
+        ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
+            while (true) {
+                val entry = zis.nextEntry ?: break
+                out[entry.name] = zis.readBytes()
+                zis.closeEntry()
+            }
+        }
+        return out
+    }
+}

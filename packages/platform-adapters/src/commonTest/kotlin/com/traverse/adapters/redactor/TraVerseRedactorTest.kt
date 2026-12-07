@@ -233,4 +233,27 @@ class TraVerseRedactorTest {
         assertFalse(redacted.contains("deadbeef1234567890"), "Leaked Digest response: $redacted")
         assertTrue(redacted.contains(TraVerseRedactor.REDACTED_SECRET), "Missing secret marker: $redacted")
     }
+
+    @Test
+    fun scrubsGate9MultiEncodingCorpusWithoutTouchingBenignMetrics() {
+        val samples = listOf(
+            "e7 pair 525162750, 133777040" to listOf("525162750", "133777040"),
+            "fit semicircles 626489142, 159641802" to listOf("626489142", "159641802"),
+            "mercator 1489200.4, 6894012.8" to listOf("1489200.4", "6894012.8"),
+            "tile /tiles/14/8801/5374.mvt failed" to listOf("14/8801/5374"),
+            "h3 hex 8a1f1d48a4b7fff and decimal 622042599581679615" to listOf("8a1f1d48a4b7fff", "622042599581679615"),
+            "poly5 _p~iF~ps|U_ulLnnqC_mqNvxq`@ and poly6 k~faI_~dq@aBcDeFgH~iJ" to listOf("_p~iF~ps|U", "k~faI_~dq@"),
+            "ios /var/mobile/Containers/Data/Application/1234/Documents/ride.fit and android /data/user/0/com.traverse.app/files/wal/a.wal" to
+                listOf("/var/mobile/Containers", "/data/user/0/com.traverse.app"),
+            "pack de-berlin-brandenburg bike_name=MyCarbonGravel workout_count=17 workout_duration=5432 workout_distance=42195" to
+                listOf("de-berlin-brandenburg", "MyCarbonGravel", "workout_count", "5432", "42195"),
+        )
+
+        for ((raw, forbidden) in samples) {
+            val redacted = redactor.redactMessage(raw)
+            for (token in forbidden) {
+                assertFalse(redacted.contains(token), "Gate 9 canary leaked '$token' in: $redacted")
+            }
+        }
+    }
 }

@@ -76,6 +76,8 @@ data class RideProvenance(
             }
         }
     }
+
+    override fun toString(): String = "RideProvenance(<redacted>)"
 }
 
 /** Single timestamped GPS point within a TrackSegment (CONTEXT.md: Track). */
@@ -90,10 +92,10 @@ data class TrackPoint(
 ) {
     init {
         require(latDeg.isFinite() && latDeg in -90.0..90.0) {
-            "Latitude must be finite in [-90, 90], got $latDeg"
+            "Latitude must be finite in [-90, 90]"
         }
         require(lonDeg.isFinite() && lonDeg in -180.0..180.0) {
-            "Longitude must be finite in [-180, 180], got $lonDeg"
+            "Longitude must be finite in [-180, 180]"
         }
         require(timestampMs >= 0L) { "timestampMs must be non-negative" }
         altitudeMeters?.let { require(it.isFinite()) { "altitudeMeters must be finite" } }
@@ -102,6 +104,8 @@ data class TrackPoint(
         }
         speedMps?.let { require(it.isFinite() && it >= 0.0) { "speedMps must be finite and non-negative" } }
     }
+
+    override fun toString(): String = "TrackPoint(<redacted>)"
 }
 
 /** Contiguous segment of a Track (split across gaps, Privacy Zone exits, or motorized quarantine). */
@@ -114,6 +118,8 @@ data class TrackSegment(
     init {
         require(index >= 0) { "TrackSegment index must be non-negative" }
     }
+
+    override fun toString(): String = "TrackSegment(<redacted>)"
 }
 
 /**
@@ -133,6 +139,8 @@ data class Track(
 
     val allPoints: List<TrackPoint>
         get() = segments.flatMap { it.points }
+
+    override fun toString(): String = "Track(<redacted>)"
 
     companion object {
         const val CURRENT_FORMAT_VERSION: Int = 1
@@ -175,6 +183,8 @@ data class Ride(
 
     val durationMs: Long
         get() = endedAtMs - startedAtMs
+
+    override fun toString(): String = "Ride(<redacted>)"
 }
 
 /**
@@ -200,6 +210,8 @@ data class Route(
         }
         require(createdAtMs >= 0L) { "createdAtMs must be non-negative" }
     }
+
+    override fun toString(): String = "Route(<redacted>)"
 
     companion object {
         const val DEFAULT_POLYLINE_PRECISION: Int = 6

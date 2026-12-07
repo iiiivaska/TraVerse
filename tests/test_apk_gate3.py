@@ -293,6 +293,42 @@ class TestApkGate3(unittest.TestCase):
             recorded = args_log.read_text(encoding="utf-8").splitlines()
             self.assertEqual(recorded, ["-c", "-P", "16", "4", str(apk)])
 
+    def test_sentry_so_16kb_passes_4kb_fails_and_crashpad_is_forbidden(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            apk_ok = root / "sentry-16kb.apk"
+            _write_apk(
+                apk_ok,
+                {
+                    "lib/arm64-v8a/libtraverse_native_core.so": (_build_elf64([0x4000]), zipfile.ZIP_STORED),
+                    "lib/arm64-v8a/libsentry.so": (_build_elf64([0x4000]), zipfile.ZIP_STORED),
+                },
+            )
+            ok_report = GATE3.audit_apk(
+                apk_path=apk_ok,
+                require_zipalign=False,
+                nm_runner=lambda _p, _m: CLEAN_NM_OUTPUT,
+            )
+            self.assertEqual(ok_report.errors, [])
+            self.assertEqual(ok_report.sentry_so_entries, ["lib/arm64-v8a/libsentry.so"])
+
+            apk_bad = root / "sentry-4kb-crashpad.apk"
+            _write_apk(
+                apk_bad,
+                {
+                    "lib/arm64-v8a/libtraverse_native_core.so": (_build_elf64([0x4000]), zipfile.ZIP_STORED),
+                    "lib/arm64-v8a/libsentry-android.so": (_build_elf64([0x1000]), zipfile.ZIP_STORED),
+                    "lib/arm64-v8a/libcrashpad_handler.so": (_build_elf64([0x4000]), zipfile.ZIP_STORED),
+                },
+            )
+            bad_report = GATE3.audit_apk(
+                apk_path=apk_bad,
+                require_zipalign=False,
+                nm_runner=lambda _p, _m: CLEAN_NM_OUTPUT,
+            )
+            self.assertTrue(any("libsentry-android.so" in e and "0x1000" in e for e in bad_report.errors), bad_report.errors)
+            self.assertTrue(any("crashpad" in e.lower() for e in bad_report.errors), bad_report.errors)
+
 
 if __name__ == "__main__":
     unittest.main()

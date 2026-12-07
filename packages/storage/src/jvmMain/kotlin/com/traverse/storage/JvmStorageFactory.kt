@@ -24,6 +24,8 @@ data class JvmStorageBundle(
         hkDriver.close()
         cacheDriver.close()
     }
+
+    override fun toString(): String = "JvmStorageBundle(<redacted>)"
 }
 
 /** Factory creating three strictly isolated real SQLite databases for JVM runtime and integration tests. */

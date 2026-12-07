@@ -1,0 +1,294 @@
+package com.traverse.adapters.observability
+
+enum class LogLevel(val wireName: String, val code: Int) {
+    TRACE("TRACE", 0),
+    DEBUG("DEBUG", 1),
+    INFO("INFO", 2),
+    WARN("WARN", 3),
+    ERROR("ERROR", 4),
+    FATAL("FATAL", 5),
+    OFF("OFF", 6);
+
+    fun isAtLeast(minLevel: LogLevel): Boolean = code >= minLevel.code && this != OFF
+
+    companion object {
+        fun fromCode(code: Int): LogLevel =
+            entries.firstOrNull { it.code == code } ?: INFO
+    }
+}
+
+enum class KvSensitivity(val code: Int) {
+    NONE(0),
+    GEO(1),
+    PHI(2),
+    PATH(3);
+
+    companion object {
+        fun fromCode(code: Int): KvSensitivity =
+            entries.firstOrNull { it.code == code } ?: PATH
+    }
+}
+
+sealed interface KvValue {
+    data class I64(val value: Long) : KvValue
+
+    data class U64(val value: ULong) : KvValue
+
+    data class F64(val value: Double) : KvValue
+
+    data class Bool(val value: Boolean) : KvValue
+
+    data class EnumCode(val name: String) : KvValue
+}
+
+data class LogKv(
+    val key: String,
+    val value: KvValue,
+    val sensitivity: KvSensitivity = KvSensitivity.NONE,
+) {
+    override fun toString(): String =
+        if (sensitivity == KvSensitivity.NONE) "LogKv($key)" else "LogKv($key=<redacted>)"
+}
+
+enum class LogChannel(
+    val wireName: String,
+    val layer: String,
+    val isHealthKit: Boolean = false,
+) {
+    SDK_REC_WAL("sdk.rec.wal", "L0"),
+    SDK_REC_PARSER("sdk.rec.parser", "L0"),
+    SDK_REC_ANTICHEAT("sdk.rec.anticheat", "L0"),
+    SDK_REC_H3("sdk.rec.h3", "L0"),
+    SDK_REC_CLIP("sdk.rec.clip", "L0"),
+    SDK_ROUTE_ACTOR("sdk.route.actor", "L0"),
+    SDK_ROUTE_MULTIPACK("sdk.route.multipack", "L0"),
+    SDK_ROUTE_MIDGARD("sdk.route.midgard", "L0"),
+    SDK_FOG_PREP("sdk.fog.prep", "L0"),
+    SDK_FOG_METAL("sdk.fog.metal", "L0"),
+    SDK_FOG_GLES("sdk.fog.gles", "L0"),
+    SDK_FOG_MAPLIBRE("sdk.fog.maplibre", "L0"),
+    SDK_DS("sdk.ds.tokens", "L0"),
+    CORE_DOMAIN_QUEST("core.domain.quest", "L1"),
+    CORE_DOMAIN_ENTITLEMENTS("core.domain.entitlements", "L1"),
+    CORE_DOMAIN_PRIVACY("core.domain.privacy", "L1"),
+    CORE_DOMAIN_PACK("core.domain.pack", "L1"),
+    CORE_STORAGE_MAIN("core.storage.main", "L2"),
+    CORE_STORAGE_BACKUP("core.storage.backup", "L2"),
+    CORE_STORAGE_HK("core.storage.hk", "L2", isHealthKit = true),
+    CORE_ADAPTER_GPS("core.adapter.gps", "L2"),
+    CORE_ADAPTER_BILLING("core.adapter.billing", "L2"),
+    CORE_ADAPTER_OBSERVABILITY("core.adapter.observability", "L2"),
+    CORE_VM("core.vm.state", "L3"),
+    APP_IOS_LIFECYCLE("app.ios.lifecycle", "L4"),
+    APP_IOS_METRICKIT("app.ios.metrickit", "L4"),
+    APP_IOS_UI("app.ios.ui", "L4"),
+    APP_ANDROID_LIFECYCLE("app.android.lifecycle", "L4"),
+    APP_ANDROID_FGS("app.android.fgs", "L4"),
+    APP_ANDROID_EXITINFO("app.android.exitinfo", "L4"),
+    APP_ANDROID_UI("app.android.ui", "L4");
+
+    companion object {
+        fun fromWireName(wireName: String): LogChannel? =
+            entries.firstOrNull { it.wireName == wireName }
+    }
+}
+
+data class LogRecord(
+    val channel: LogChannel,
+    val eventName: String,
+    val level: LogLevel,
+    val statusCode: Int = 0,
+    val tidHash: Long = 0L,
+    val monoNs: Long = 0L,
+    val dictVersion: Int = 1,
+    val kvs: List<LogKv> = emptyList(),
+    val freeTextNote: String? = null,
+) {
+    override fun toString(): String =
+        "LogRecord(ch=${channel.wireName}, ev=$eventName, lvl=${level.wireName}, status=$statusCode)"
+}
+
+data class NativeFlightRecorderRecord(
+    val channelWireName: String,
+    val eventName: String,
+    val levelCode: Int,
+    val statusCode: Int,
+    val tidHash: Long,
+    val monoNs: Long,
+    val dictVersion: Int,
+    val droppedCount: Long,
+    val kvs: List<LogKv> = emptyList(),
+)
+
+data class JsonlV1Record(
+    val v: Int = SCHEMA_VERSION,
+    val seq: Long,
+    val droppedCount: Long,
+    val monoNs: Long,
+    val ts: String,
+    val lvl: LogLevel,
+    val ch: String,
+    val ev: String,
+    val tid: Long,
+    val sess: String,
+    val build: String,
+    val dictV: Int,
+    val kv: Map<String, KvValue>,
+) {
+    init {
+        require(v == SCHEMA_VERSION) { "JSONL schema version must be $SCHEMA_VERSION" }
+        require(seq >= 0L) { "seq must be non-negative" }
+        require(droppedCount >= 0L) { "droppedCount must be non-negative" }
+        require(monoNs >= 0L) { "monoNs must be non-negative" }
+    }
+
+    companion object {
+        const val SCHEMA_VERSION: Int = 1
+    }
+}
+
+fun interface MonotonicClock {
+    fun nowNanos(): Long
+}
+
+object JsonlV1Serializer {
+    fun encode(record: JsonlV1Record): String {
+        val sb = StringBuilder(256)
+        sb.append("{\"v\":").append(record.v)
+        sb.append(",\"seq\":").append(record.seq)
+        sb.append(",\"dropped_count\":").append(record.droppedCount)
+        sb.append(",\"mono_ns\":").append(record.monoNs)
+        sb.append(",\"ts\":")
+        appendJsonString(sb, record.ts)
+        sb.append(",\"lvl\":")
+        appendJsonString(sb, record.lvl.wireName)
+        sb.append(",\"ch\":")
+        appendJsonString(sb, record.ch)
+        sb.append(",\"ev\":")
+        appendJsonString(sb, record.ev)
+        sb.append(",\"tid\":").append(record.tid and 0xFFFF_FFFFL)
+        sb.append(",\"sess\":")
+        appendJsonString(sb, record.sess)
+        sb.append(",\"build\":")
+        appendJsonString(sb, record.build)
+        sb.append(",\"dict_v\":").append(record.dictV)
+        sb.append(",\"kv\":{")
+        var first = true
+        for (key in record.kv.keys.sorted()) {
+            if (!first) sb.append(',')
+            first = false
+            appendJsonString(sb, key)
+            sb.append(':')
+            appendKvValue(sb, record.kv.getValue(key))
+        }
+        sb.append("}}")
+        return sb.toString()
+    }
+
+    fun encodeFlatJsonObject(entries: Map<String, Any?>): String {
+        val sb = StringBuilder(128)
+        sb.append('{')
+        var first = true
+        for (key in entries.keys.sorted()) {
+            if (!first) sb.append(',')
+            first = false
+            appendJsonString(sb, key)
+            sb.append(':')
+            when (val value = entries[key]) {
+                null -> sb.append("null")
+                is Boolean -> sb.append(if (value) "true" else "false")
+                is Int -> sb.append(value)
+                is Long -> sb.append(value)
+                is ULong -> sb.append(value.toString())
+                is Double -> sb.append(if (value.isFinite()) value.toString() else "0")
+                is KvValue -> appendKvValue(sb, value)
+                else -> appendJsonString(sb, value.toString())
+            }
+        }
+        sb.append('}')
+        return sb.toString()
+    }
+
+    private fun appendKvValue(sb: StringBuilder, value: KvValue) {
+        when (value) {
+            is KvValue.I64 -> sb.append(value.value)
+            is KvValue.U64 -> sb.append(value.value.toString())
+            is KvValue.F64 -> sb.append(if (value.value.isFinite()) value.value.toString() else "0")
+            is KvValue.Bool -> sb.append(if (value.value) "true" else "false")
+            is KvValue.EnumCode -> appendJsonString(sb, value.name)
+        }
+    }
+
+    internal fun appendJsonString(sb: StringBuilder, raw: String) {
+        sb.append('"')
+        for (ch in raw) {
+            when (ch) {
+                '"' -> sb.append("\\\"")
+                '\\' -> sb.append("\\\\")
+                '\b' -> sb.append("\\b")
+                '\u000C' -> sb.append("\\f")
+                '\n' -> sb.append("\\n")
+                '\r' -> sb.append("\\r")
+                '\t' -> sb.append("\\t")
+                else -> {
+                    if (ch.code < 0x20) {
+                        sb.append("\\u")
+                        sb.append(ch.code.toString(16).padStart(4, '0'))
+                    } else {
+                        sb.append(ch)
+                    }
+                }
+            }
+        }
+        sb.append('"')
+    }
+}
+
+object IsoUtcFormatter {
+    fun formatIsoMillis(epochMs: Long): String {
+        val safeMs = epochMs.coerceAtLeast(0L)
+        val totalSeconds = safeMs / 1000L
+        val millis = (safeMs % 1000L).toInt()
+        val days = totalSeconds / 86_400L
+        val secondsOfDay = (totalSeconds % 86_400L).toInt()
+        val hour = secondsOfDay / 3600
+        val minute = (secondsOfDay % 3600) / 60
+        val second = secondsOfDay % 60
+        val (year, month, day) = civilFromDays(days)
+        return buildString(24) {
+            append(year.toString().padStart(4, '0'))
+            append('-')
+            append(month.toString().padStart(2, '0'))
+            append('-')
+            append(day.toString().padStart(2, '0'))
+            append('T')
+            append(hour.toString().padStart(2, '0'))
+            append(':')
+            append(minute.toString().padStart(2, '0'))
+            append(':')
+            append(second.toString().padStart(2, '0'))
+            append('.')
+            append(millis.toString().padStart(3, '0'))
+            append('Z')
+        }
+    }
+
+    fun formatCompactFilenameUtc(epochMs: Long): String {
+        val iso = formatIsoMillis(epochMs)
+        return iso.substring(0, 19).replace("-", "").replace(":", "") + "Z"
+    }
+
+    private fun civilFromDays(daysSinceEpoch: Long): Triple<Int, Int, Int> {
+        val z = daysSinceEpoch + 719_468L
+        val era = (if (z >= 0L) z else z - 146_096L) / 146_097L
+        val doe = (z - era * 146_097L).toInt()
+        val yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365
+        var y = yoe + (era * 400L).toInt()
+        val doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+        val mp = (5 * doy + 2) / 153
+        val d = doy - (153 * mp + 2) / 5 + 1
+        val m = mp + (if (mp < 10) 3 else -9)
+        if (m <= 2) y += 1
+        return Triple(y, m, d)
+    }
+}

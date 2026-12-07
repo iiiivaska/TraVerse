@@ -31,7 +31,10 @@ data class HealthKitWorkoutRecord(
     val points: List<TrackPoint> = emptyList(),
     val deviceManufacturer: String? = null,
     val deviceModel: String? = null,
-)
+) {
+    // INVARIANT: Apple 5.1.3(i) — never expose HealthKit workout counts, timestamps, distances, or coordinates via toString().
+    override fun toString(): String = "HealthKitWorkoutRecord(<redacted>)"
+}
 
 sealed interface HealthKitFetchResult {
     data class Success(val workouts: List<HealthKitWorkoutRecord>) : HealthKitFetchResult

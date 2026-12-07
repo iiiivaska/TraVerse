@@ -37,6 +37,16 @@ android {
         }
     }
 
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+        }
+    }
+
     packaging {
         jniLibs {
             // INVARIANT: uncompressed 16 KB aligned .so storage required for zipalign -c -P 16.

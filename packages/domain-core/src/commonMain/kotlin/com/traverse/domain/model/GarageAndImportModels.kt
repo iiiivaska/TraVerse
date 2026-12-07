@@ -22,6 +22,8 @@ data class Bike(
         }
         require(createdAtMs >= 0L) { "createdAtMs must be non-negative" }
     }
+
+    override fun toString(): String = "Bike(<redacted>)"
 }
 
 /**
@@ -79,4 +81,6 @@ data class ActivityImport(
     init {
         require(importedAtMs >= 0L) { "importedAtMs must be non-negative" }
     }
+
+    override fun toString(): String = "ActivityImport(<redacted>)"
 }

@@ -1,0 +1,155 @@
+import Foundation
+import XCTest
+@testable import TraVerseAppCore
+
+final class ObservabilityTests: XCTestCase {
+    func testRedactedCustomStringConvertibleHelpersNeverLeakSensitiveFields() {
+        let geo = RedactedGeoPoint(latDeg: 52.516275, lonDeg: 13.377704)
+        let trackPoint = RedactedTrackPoint(latDeg: 52.516275, lonDeg: 13.377704, timestampMs: 1_770_000_000_000)
+        let h3 = RedactedH3Cell(rawValue: 0x08a1f1d48a4b7fff)
+        let zone = RedactedPrivacyZoneRef(id: "z-1", name: "HomeSweetSecret", center: geo, radiusMeters: 500.0)
+        let pack = RedactedRegionPackRef(packId: "de-berlin-brandenburg", name: "Berlin")
+        let hk = RedactedHealthKitWorkoutSummary(workoutCount: 17, totalDurationSeconds: 5432, totalDistanceMeters: 42195)
+
+        XCTAssertEqual(String(describing: geo), "GeoPoint(<redacted>)")
+        XCTAssertEqual(String(reflecting: geo), "GeoPoint(<redacted>)")
+        XCTAssertEqual(String(describing: trackPoint), "TrackPoint(<redacted>)")
+        XCTAssertEqual(String(describing: h3), "H3Cell(<redacted>)")
+        XCTAssertEqual(String(describing: zone), "PrivacyZone(<redacted>)")
+        XCTAssertEqual(String(describing: pack), "RegionPackId(<redacted>)")
+        XCTAssertEqual(String(describing: hk), "HealthKitWorkoutSummary(<redacted>)")
+
+        let combined = [
+            String(describing: geo), String(reflecting: geo),
+            String(describing: trackPoint), String(reflecting: trackPoint),
+            String(describing: h3), String(reflecting: h3),
+            String(describing: zone), String(reflecting: zone),
+            String(describing: pack), String(reflecting: pack),
+            String(describing: hk), String(reflecting: hk),
+        ].joined(separator: " | ")
+
+        for secret in ["52.516", "13.377", "622042599581679615", "8a1f1d48a4b7fff", "HomeSweetSecret", "de-berlin-brandenburg", "17", "5432", "42195"] {
+            XCTAssertFalse(combined.contains(secret), "Leaked \(secret) in \(combined)")
+        }
+    }
+
+    func testAppTransactionEnvironmentProviderResolvesAndFailsSafelyToProduction() async {
+        let debugProvider = StoreKitAppTransactionEnvironmentProvider(isDebugBuild: true) { .production }
+        let debugEnv = await debugProvider.resolveEnvironment()
+        XCTAssertEqual(debugEnv, .debug)
+
+        let tfProvider = StoreKitAppTransactionEnvironmentProvider(isDebugBuild: false) { .sandbox }
+        let tfEnv = await tfProvider.resolveEnvironment()
+        XCTAssertEqual(tfEnv, .testFlightBeta)
+
+        let prodProvider = StoreKitAppTransactionEnvironmentProvider(isDebugBuild: false) { .production }
+        let prodEnv = await prodProvider.resolveEnvironment()
+        XCTAssertEqual(prodEnv, .production)
+
+        let offlineProvider = StoreKitAppTransactionEnvironmentProvider(isDebugBuild: false) { .unavailable }
+        let offlineEnv = await offlineProvider.resolveEnvironment()
+        XCTAssertEqual(offlineEnv, .production)
+
+        let unverifiedProvider = StoreKitAppTransactionEnvironmentProvider(isDebugBuild: false) { .unverified }
+        let unverifiedEnv = await unverifiedProvider.resolveEnvironment()
+        XCTAssertEqual(unverifiedEnv, .production)
+    }
+
+    func testMetricKitSubscriberFiltersStrictlyToNumericAllowlistAndRespectsOptOut() {
+        final class SpyMetricKitSink: MetricKitDiagnosticSink, @unchecked Sendable {
+            private let lock = NSLock()
+            private var items: [MetricKitAllowlistedSummary] = []
+
+            var recorded: [MetricKitAllowlistedSummary] {
+                lock.lock()
+                defer { lock.unlock() }
+                return items
+            }
+
+            func recordAllowlistedSummary(_ summary: MetricKitAllowlistedSummary) {
+                lock.lock()
+                items.append(summary)
+                lock.unlock()
+            }
+        }
+
+        let sink = SpyMetricKitSink()
+        let subscriber = MetricKitDiagnosticSubscriber(sink: sink)
+
+        let summary = subscriber.ingestAllowlisted(
+            RawMetricKitDiagnosticInput(
+                crashCount: 2,
+                hangCount: 1,
+                jetsamCount: 3,
+                cpuExceptionCount: 0,
+                diskWriteExceptionCount: 1,
+                rawFreeTextMetadata: "/var/mobile/Containers/home.fit 52.516275,13.377704 de-berlin-brandenburg HKWorkout"
+            )
+        )
+        XCTAssertEqual(
+            summary,
+            MetricKitAllowlistedSummary(
+                crashCount: 2,
+                hangCount: 1,
+                jetsamCount: 3,
+                cpuExceptionCount: 0,
+                diskWriteExceptionCount: 1
+            )
+        )
+        XCTAssertEqual(sink.recorded.count, 1)
+
+        subscriber.setRiderOptOut(true)
+        let suppressed = subscriber.ingestAllowlisted(
+            RawMetricKitDiagnosticInput(
+                crashCount: 1,
+                hangCount: 0,
+                jetsamCount: 0,
+                cpuExceptionCount: 0,
+                diskWriteExceptionCount: 0
+            )
+        )
+        XCTAssertNil(suppressed)
+        XCTAssertEqual(sink.recorded.count, 1)
+    }
+
+    func testAppGraphWiresUnhandledExceptionHookAndDiagnosticsDirectoryIsolation() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
+        XCTAssertEqual(paths.diagnosticsDirectoryURL.lastPathComponent, "TraVerseDiagnostics")
+        XCTAssertNotEqual(paths.diagnosticsDirectoryURL, paths.healthKitDirectoryURL)
+
+        let hook = KmpUnhandledExceptionHookBridge(redactor: StubRedactorPort())
+        let obsBundle = TraVerseObservabilityBundle(
+            environmentProvider: StoreKitAppTransactionEnvironmentProvider(isDebugBuild: false) { .production },
+            metricKitSubscriber: MetricKitDiagnosticSubscriber(sink: NoOpMetricKitSink()),
+            unhandledExceptionHook: hook
+        )
+        final class CaptureBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var messages: [String] = []
+            func append(_ m: String) { lock.lock(); messages.append(m); lock.unlock() }
+            var all: [String] { lock.lock(); defer { lock.unlock() }; return messages }
+        }
+        let captured = CaptureBox()
+        let spies = makeSpyScreenBundle()
+
+        let graph = try TraVerseAppGraph(
+            storagePaths: paths,
+            nativeCore: FakeNativeCoreBridge(),
+            locationSession: SpyLocationSessionPort(),
+            healthKit: SpyHealthKitPort(),
+            entitlements: StubOfflineRevenueCatPort(),
+            redactor: StubRedactorPort(),
+            screens: spies.bundle,
+            observability: obsBundle,
+            onUnhandledKmpException: { msg in captured.append(msg) }
+        )
+
+        XCTAssertTrue(hook.isInstalled)
+        hook.dispatchSyntheticUnhandledExceptionForTesting("Uncaught crash on hk.sqlite")
+        XCTAssertEqual(captured.all, ["Uncaught crash on [REDACTED_HEALTHKIT_PHI]"])
+
+        graph.close()
+        XCTAssertFalse(hook.isInstalled)
+    }
+}

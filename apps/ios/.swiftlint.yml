@@ -1,0 +1,32 @@
+# ADR-006 §5.2 — iOS Privacy & Observability SwiftLint rules (mirrored in Gate 9).
+
+excluded:
+  - .build
+  - DerivedData
+  - Tests
+
+custom_rules:
+  tv_no_public_logger_geo_hk:
+    name: "Privacy: No Public os.Logger Interpolation of Geo/HealthKit/Privacy Data"
+    regex: 'privacy\s*:\s*\.public[^\n]*(?:CLLocation|CLLocationCoordinate2D|GeoPoint|GeoCoordinate|H3Cell|HexId|lat|lon|HKWorkout|HKQuantity|HealthKit|PrivacyZone|RegionPack)|(?:CLLocation|CLLocationCoordinate2D|GeoPoint|GeoCoordinate|H3Cell|HexId|latDeg|lonDeg|HKWorkout|HKQuantity|HealthKit|PrivacyZone|RegionPack)[^\n]*privacy\s*:\s*\.public'
+    match_kinds:
+      - identifier
+      - keyword
+    message: "ADR-006 §5.2: privacy: .public is forbidden for geo, H3, PrivacyZone, RegionPack, or HealthKit values"
+    severity: error
+
+  tv_no_raw_print:
+    name: "Observability: No Raw print() in Production iOS Targets"
+    regex: '(?<![A-Za-z0-9_.])print\s*\('
+    match_kinds:
+      - identifier
+    message: "ADR-006 §5.2: raw print() is forbidden in production targets; emit structured allowlisted events"
+    severity: error
+
+  tv_no_nslog:
+    name: "Observability: No NSLog() in Production iOS Targets"
+    regex: '\bNSLog\s*\('
+    match_kinds:
+      - identifier
+    message: "ADR-006 §5.2: NSLog() is forbidden in production targets; emit structured allowlisted events"
+    severity: error

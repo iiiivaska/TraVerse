@@ -8,6 +8,7 @@ public final class TraVerseAppGraph: @unchecked Sendable {
     public let entitlements: RevenueCatEntitlementPort
     public let redactor: RedactorPort
     public let screens: PresentationScreenBundle
+    public let observability: TraVerseObservabilityBundle
 
     private let lock = NSLock()
     private var closed = false
@@ -19,12 +20,15 @@ public final class TraVerseAppGraph: @unchecked Sendable {
         healthKit: HealthKitPort,
         entitlements: RevenueCatEntitlementPort,
         redactor: RedactorPort,
-        screens: PresentationScreenBundle
+        screens: PresentationScreenBundle,
+        observability: TraVerseObservabilityBundle? = nil,
+        onUnhandledKmpException: @escaping @Sendable (String) -> Void = { _ in }
     ) throws {
         let abi = try nativeCore.abiSnapshot()
         guard abi.isCompatible else {
             throw NativeCoreBridgeError.incompatibleABI(abi)
         }
+        let resolvedObs = observability ?? TraVerseObservabilityBundle.defaultProduction(redactor: redactor)
         self.storagePaths = storagePaths
         self.nativeCore = nativeCore
         self.locationSession = locationSession
@@ -32,6 +36,10 @@ public final class TraVerseAppGraph: @unchecked Sendable {
         self.entitlements = entitlements
         self.redactor = redactor
         self.screens = screens
+        self.observability = resolvedObs
+
+        resolvedObs.unhandledExceptionHook.install(onScrubbedFatal: onUnhandledKmpException)
+        resolvedObs.metricKitSubscriber.startObserving()
     }
 
     public var atlasMap: AtlasMapScreenPort { screens.atlasMap }
@@ -64,6 +72,8 @@ public final class TraVerseAppGraph: @unchecked Sendable {
         for port in allScreenPorts {
             port.clear()
         }
+        observability.metricKitSubscriber.stopObserving()
+        observability.unhandledExceptionHook.uninstall()
         locationSession.stopBackgroundSession()
         nativeCore.close()
     }

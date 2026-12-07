@@ -40,6 +40,8 @@ data class ClipCircle(
             "radiusMeters must be finite and positive"
         }
     }
+
+    override fun toString(): String = "ClipCircle(<redacted>)"
 }
 
 /** Unified geometric clipping output returned by [CircleClipperPort]. */
@@ -53,6 +55,8 @@ data class ClippedTrackResult(
             "appliedTrimMeters must be finite and non-negative"
         }
     }
+
+    override fun toString(): String = "ClippedTrackResult(<redacted>)"
 }
 
 /**

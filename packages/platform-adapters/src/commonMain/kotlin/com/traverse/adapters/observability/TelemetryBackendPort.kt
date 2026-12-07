@@ -1,0 +1,295 @@
+package com.traverse.adapters.observability
+
+import com.traverse.adapters.redactor.TraVerseRedactor
+
+data class SentryEuOptions(
+    val dsn: String,
+    val environment: RuntimeEnvironment,
+    val releaseBuild: String,
+    val sendDefaultPii: Boolean = false,
+    val autoUserId: Boolean = false,
+    val storeClientIp: Boolean = false,
+    val attachScreenshot: Boolean = false,
+    val attachViewHierarchy: Boolean = false,
+    val sessionReplayEnabled: Boolean = false,
+    val userInteractionBreadcrumbsEnabled: Boolean = false,
+    val httpBreadcrumbsEnabled: Boolean = false,
+    val logcatAutoInstrumentationEnabled: Boolean = false,
+    val consoleBreadcrumbsEnabled: Boolean = false,
+    val tracesSampleRate: Double = 0.0,
+    val profilesSampleRate: Double = 0.0,
+    val crashpadMinidumpEnabled: Boolean = false,
+    val ndkInprocEnabled: Boolean = true,
+    val anrEnabled: Boolean = true,
+    val appHangEnabled: Boolean = true,
+    val watchdogTerminationEnabled: Boolean = true,
+    val maxNonFatalPerLaunch: Int = DEFAULT_MAX_NON_FATAL_PER_LAUNCH,
+) {
+    init {
+        // INVARIANT: ADR-006 §7.1 (D-63 A) — enforce EU Sentry residency and hard-disable all PII/minidump/tracing features.
+        require(isValidEuDsn(dsn)) { "Sentry DSN must target EU ingestion host (*.ingest.de.sentry.io)" }
+        require(!sendDefaultPii) { "sendDefaultPii must be false" }
+        require(!autoUserId) { "autoUserId must be false" }
+        require(!storeClientIp) { "storeClientIp must be false" }
+        require(!attachScreenshot) { "attachScreenshot must be false" }
+        require(!attachViewHierarchy) { "attachViewHierarchy must be false" }
+        require(!sessionReplayEnabled) { "sessionReplayEnabled must be false" }
+        require(!userInteractionBreadcrumbsEnabled) { "userInteractionBreadcrumbsEnabled must be false" }
+        require(!httpBreadcrumbsEnabled) { "httpBreadcrumbsEnabled must be false" }
+        require(!logcatAutoInstrumentationEnabled) { "logcatAutoInstrumentationEnabled must be false" }
+        require(!consoleBreadcrumbsEnabled) { "consoleBreadcrumbsEnabled must be false" }
+        require(tracesSampleRate == 0.0) { "tracesSampleRate must be 0.0" }
+        require(profilesSampleRate == 0.0) { "profilesSampleRate must be 0.0" }
+        require(!crashpadMinidumpEnabled) { "crashpad/minidump is hard-banned (ADR-006 §5.1)" }
+        require(maxNonFatalPerLaunch in 1..DEFAULT_MAX_NON_FATAL_PER_LAUNCH) {
+            "maxNonFatalPerLaunch must be in 1..$DEFAULT_MAX_NON_FATAL_PER_LAUNCH"
+        }
+    }
+
+    override fun toString(): String =
+        "SentryEuOptions(env=${environment.buildSuffix}, release=$releaseBuild, dsn=${TraVerseRedactor.REDACTED_SECRET})"
+
+    companion object {
+        const val DEFAULT_MAX_NON_FATAL_PER_LAUNCH: Int = 10
+        private val EU_DSN_RE = Regex("""^https://[^@\s]+@[A-Za-z0-9.-]+\.ingest\.de\.sentry\.io/\d+$""")
+
+        fun isValidEuDsn(dsn: String): Boolean = EU_DSN_RE.matches(dsn.trim())
+    }
+}
+
+data class TelemetryBreadcrumb(
+    val channel: String,
+    val eventName: String,
+    val level: LogLevel,
+    val monoNs: Long,
+    val kv: Map<String, KvValue>,
+)
+
+data class TelemetryEnvelope(
+    val channel: String,
+    val eventName: String,
+    val level: LogLevel,
+    val isFatal: Boolean,
+    val releaseBuild: String,
+    val environment: String,
+    val monoNs: Long,
+    val kv: Map<String, KvValue>,
+    val exceptionSummary: String? = null,
+    val scopeTagsSnapshot: Map<String, String> = emptyMap(),
+    val breadcrumbsSnapshot: List<TelemetryBreadcrumb> = emptyList(),
+)
+
+interface TelemetryTransport {
+    fun setNdkScopeTag(key: String, value: String)
+
+    fun addBreadcrumb(breadcrumb: TelemetryBreadcrumb)
+
+    fun sendEvent(envelope: TelemetryEnvelope): Boolean
+
+    fun persistFatalEnvelopeToDisk(envelope: TelemetryEnvelope): Boolean
+}
+
+interface TelemetryBackendPort {
+    fun setRiderOptOut(optOut: Boolean)
+
+    fun isRiderOptedOut(): Boolean
+
+    fun setRideActive(active: Boolean)
+
+    fun isRideActive(): Boolean
+
+    fun setScopeTag(key: String, value: String): Boolean
+
+    fun recordBreadcrumb(record: LogRecord): Boolean
+
+    fun captureEvent(record: LogRecord): Boolean
+
+    fun captureUnhandledException(
+        throwable: Throwable,
+        channel: LogChannel,
+        monoNs: Long,
+        isFatal: Boolean = true,
+    ): Boolean
+
+    fun flushDeferredNonFatals(): Int
+}
+
+object NoOpTelemetryBackend : TelemetryBackendPort {
+    override fun setRiderOptOut(optOut: Boolean) = Unit
+
+    override fun isRiderOptedOut(): Boolean = true
+
+    override fun setRideActive(active: Boolean) = Unit
+
+    override fun isRideActive(): Boolean = false
+
+    override fun setScopeTag(key: String, value: String): Boolean = false
+
+    override fun recordBreadcrumb(record: LogRecord): Boolean = false
+
+    override fun captureEvent(record: LogRecord): Boolean = false
+
+    override fun captureUnhandledException(
+        throwable: Throwable,
+        channel: LogChannel,
+        monoNs: Long,
+        isFatal: Boolean,
+    ): Boolean = false
+
+    override fun flushDeferredNonFatals(): Int = 0
+}
+
+class SentryEuAllowlistAdapter(
+    val options: SentryEuOptions,
+    private val firewall: AllowlistPrivacyFirewall,
+    private val transport: TelemetryTransport,
+    private val maxBreadcrumbs: Int = DEFAULT_MAX_BREADCRUMBS,
+) : TelemetryBackendPort {
+    private val lock = createPlatformLock()
+    private var riderOptedOut: Boolean = false
+    private var rideActive: Boolean = false
+    private var nonFatalSentCount: Int = 0
+    private val scopeTags = LinkedHashMap<String, String>()
+    private val breadcrumbs = ArrayDeque<TelemetryBreadcrumb>(maxBreadcrumbs)
+    private val deferredNonFatals = ArrayDeque<TelemetryEnvelope>()
+
+    init {
+        setScopeTag("env", options.environment.buildSuffix)
+        setScopeTag("build", options.releaseBuild)
+    }
+
+    override fun setRiderOptOut(optOut: Boolean) = lock.withLock {
+        riderOptedOut = optOut
+        if (optOut) {
+            deferredNonFatals.clear()
+        }
+    }
+
+    override fun isRiderOptedOut(): Boolean = lock.withLock { riderOptedOut }
+
+    override fun setRideActive(active: Boolean) = lock.withLock {
+        val wasActive = rideActive
+        rideActive = active
+        if (wasActive && !active) {
+            flushDeferredNonFatals()
+        }
+    }
+
+    override fun isRideActive(): Boolean = lock.withLock { rideActive }
+
+    override fun setScopeTag(key: String, value: String): Boolean = lock.withLock {
+        if (riderOptedOut) return@withLock false
+        // INVARIANT: ADR-006 §5.1 Echelon 1 — drop forbidden keys/values BEFORE NDK scope mutation.
+        val safePair = firewall.sanitizeScopeTag(key, value) ?: return@withLock false
+        scopeTags[safePair.first] = safePair.second
+        transport.setNdkScopeTag(safePair.first, safePair.second)
+        true
+    }
+
+    override fun recordBreadcrumb(record: LogRecord): Boolean = lock.withLock {
+        if (riderOptedOut) return@withLock false
+        val sanitized = firewall.filterForRemote(record) ?: return@withLock false
+        val breadcrumb = TelemetryBreadcrumb(
+            channel = sanitized.channel.wireName,
+            eventName = sanitized.eventName,
+            level = sanitized.level,
+            monoNs = sanitized.monoNs,
+            kv = sanitized.kv,
+        )
+        if (breadcrumbs.size >= maxBreadcrumbs) {
+            breadcrumbs.removeFirst()
+        }
+        breadcrumbs.addLast(breadcrumb)
+        transport.addBreadcrumb(breadcrumb)
+        true
+    }
+
+    override fun captureEvent(record: LogRecord): Boolean = lock.withLock {
+        if (riderOptedOut) return@withLock false
+        val sanitized = firewall.filterForRemote(record) ?: return@withLock false
+        val isFatal = sanitized.level == LogLevel.FATAL
+        if (!isFatal && nonFatalSentCount + deferredNonFatals.size >= options.maxNonFatalPerLaunch) {
+            return@withLock false
+        }
+        val envelope = TelemetryEnvelope(
+            channel = sanitized.channel.wireName,
+            eventName = sanitized.eventName,
+            level = sanitized.level,
+            isFatal = isFatal,
+            releaseBuild = options.releaseBuild,
+            environment = options.environment.buildSuffix,
+            monoNs = sanitized.monoNs,
+            kv = sanitized.kv,
+            scopeTagsSnapshot = LinkedHashMap(scopeTags),
+            breadcrumbsSnapshot = breadcrumbs.toList(),
+        )
+        dispatchEnvelopeLocked(envelope)
+    }
+
+    override fun captureUnhandledException(
+        throwable: Throwable,
+        channel: LogChannel,
+        monoNs: Long,
+        isFatal: Boolean,
+    ): Boolean = lock.withLock {
+        if (riderOptedOut) return@withLock false
+        if (!isFatal && nonFatalSentCount + deferredNonFatals.size >= options.maxNonFatalPerLaunch) {
+            return@withLock false
+        }
+        val scrubbedSummary = firewall.sanitizeThrowableSummary(throwable)
+        val kv = if (channel.isHealthKit) {
+            mapOf("status_code" to KvValue.I64(1L))
+        } else {
+            mapOf("fatal" to KvValue.Bool(isFatal), "status_code" to KvValue.I64(1L))
+        }
+        val envelope = TelemetryEnvelope(
+            channel = channel.wireName,
+            eventName = "KMP_UNHANDLED_EXCEPTION",
+            level = if (isFatal) LogLevel.FATAL else LogLevel.ERROR,
+            isFatal = isFatal,
+            releaseBuild = options.releaseBuild,
+            environment = options.environment.buildSuffix,
+            monoNs = monoNs,
+            kv = kv,
+            exceptionSummary = if (channel.isHealthKit) null else scrubbedSummary,
+            scopeTagsSnapshot = LinkedHashMap(scopeTags),
+            breadcrumbsSnapshot = breadcrumbs.toList(),
+        )
+        dispatchEnvelopeLocked(envelope)
+    }
+
+    override fun flushDeferredNonFatals(): Int = lock.withLock {
+        if (riderOptedOut || rideActive) return@withLock 0
+        var sent = 0
+        while (deferredNonFatals.isNotEmpty() && nonFatalSentCount < options.maxNonFatalPerLaunch) {
+            val next = deferredNonFatals.removeFirst()
+            if (transport.sendEvent(next)) {
+                nonFatalSentCount += 1
+                sent += 1
+            } else {
+                deferredNonFatals.addFirst(next)
+                break
+            }
+        }
+        sent
+    }
+
+    private fun dispatchEnvelopeLocked(envelope: TelemetryEnvelope): Boolean {
+        if (envelope.isFatal) {
+            return transport.persistFatalEnvelopeToDisk(envelope)
+        }
+        // INVARIANT: ADR-006 §4.3 — zero non-fatal network uploads during active Ride (radio tail-energy budget).
+        if (rideActive) {
+            deferredNonFatals.addLast(envelope)
+            return true
+        }
+        if (nonFatalSentCount >= options.maxNonFatalPerLaunch) return false
+        val ok = transport.sendEvent(envelope)
+        if (ok) nonFatalSentCount += 1
+        return ok
+    }
+
+    companion object {
+        const val DEFAULT_MAX_BREADCRUMBS: Int = 50
+    }
+}
