@@ -665,12 +665,23 @@ public protocol FatalEnvelopeRecording: Sendable {
     func recordUnhandledFatal(exceptionType: String)
     @discardableResult
     func flushPersistedFatals() -> Int
+    func scheduleAsyncFlushPersistedFatals()
+}
+
+public extension FatalEnvelopeRecording {
+    func scheduleAsyncFlushPersistedFatals() {
+        DispatchQueue.global(qos: .utility).async {
+            _ = self.flushPersistedFatals()
+        }
+    }
 }
 
 public final class ProductionFatalEnvelopeSink: FatalEnvelopeRecording, @unchecked Sendable {
     public typealias EnvelopePoster = @Sendable (URL, String, String, Data) -> Bool
 
     private let lock = NSLock()
+    private let flushLock = NSLock()
+    private let flushQueue: DispatchQueue
     private let storageGuard: IosDiagnosticStorageGuard?
     private let releaseBuild: String
     private let environment: String
@@ -685,8 +696,10 @@ public final class ProductionFatalEnvelopeSink: FatalEnvelopeRecording, @uncheck
         releaseBuild: String = "0.1.0+1-release",
         environment: String = "release",
         sentryEuDsn: String? = nil,
+        flushQueue: DispatchQueue = DispatchQueue(label: "com.traverse.observability.ios.fatal-flusher", qos: .utility),
         envelopePoster: @escaping EnvelopePoster = ProductionFatalEnvelopeSink.defaultEuEnvelopePoster
     ) {
+        self.flushQueue = flushQueue
         self.storageGuard = storageGuard ?? diagnosticsDirectoryURL.map { IosDiagnosticStorageGuard(directoryURL: $0) }
         self.releaseBuild = releaseBuild
         self.environment = environment
@@ -715,45 +728,53 @@ public final class ProductionFatalEnvelopeSink: FatalEnvelopeRecording, @uncheck
         _ = guardRef.writeSafely(filename: "sentry-fatal-\(tsMs)-\(seq).envelope", data: envelopeData)
     }
 
+    public func scheduleAsyncFlushPersistedFatals() {
+        flushQueue.async { [weak self] in
+            _ = self?.flushPersistedFatals()
+        }
+    }
+
     @discardableResult
     public func flushPersistedFatals() -> Int {
-        lock.lock()
-        let optedOut = riderOptedOut
-        lock.unlock()
-        guard !optedOut,
-              let dir = storageGuard?.directoryURL,
-              let dsn = sentryEuDsn,
-              let endpoint = Self.parseEuEnvelopeEndpoint(dsn) else {
-            return 0
-        }
-        guard let entries = try? FileManager.default.contentsOfDirectory(
-            at: dir,
-            includingPropertiesForKeys: [.contentModificationDateKey],
-            options: [.skipsHiddenFiles]
-        ) else {
-            return 0
-        }
-        let pending = entries
-            .filter { $0.lastPathComponent.hasPrefix("sentry-fatal-") && $0.lastPathComponent.hasSuffix(".envelope") }
-            .sorted { $0.lastPathComponent < $1.lastPathComponent }
-
-        var delivered = 0
-        for fileURL in pending {
-            // INVARIANT: ADR-006 §7.1 — re-check Rider opt-out before every envelope upload outside lock.
+        flushLock.withLock {
             lock.lock()
-            let optedOutNow = riderOptedOut
+            let optedOut = riderOptedOut
             lock.unlock()
-            if optedOutNow { break }
-
-            guard let data = try? Data(contentsOf: fileURL) else { continue }
-            if envelopePoster(endpoint.url, endpoint.authHeader, "application/x-sentry-envelope", data) {
-                try? FileManager.default.removeItem(at: fileURL)
-                delivered += 1
-            } else {
-                break
+            guard !optedOut,
+                  let dir = storageGuard?.directoryURL,
+                  let dsn = sentryEuDsn,
+                  let endpoint = Self.parseEuEnvelopeEndpoint(dsn) else {
+                return 0
             }
+            guard let entries = try? FileManager.default.contentsOfDirectory(
+                at: dir,
+                includingPropertiesForKeys: [.contentModificationDateKey],
+                options: [.skipsHiddenFiles]
+            ) else {
+                return 0
+            }
+            let pending = entries
+                .filter { $0.lastPathComponent.hasPrefix("sentry-fatal-") && $0.lastPathComponent.hasSuffix(".envelope") }
+                .sorted { $0.lastPathComponent < $1.lastPathComponent }
+
+            var delivered = 0
+            for fileURL in pending {
+                // INVARIANT: ADR-006 §7.1 — re-check Rider opt-out before every envelope upload outside lock.
+                lock.lock()
+                let optedOutNow = riderOptedOut
+                lock.unlock()
+                if optedOutNow { break }
+
+                guard let data = try? Data(contentsOf: fileURL) else { continue }
+                if envelopePoster(endpoint.url, endpoint.authHeader, "application/x-sentry-envelope", data) {
+                    try? FileManager.default.removeItem(at: fileURL)
+                    delivered += 1
+                } else {
+                    break
+                }
+            }
+            return delivered
         }
-        return delivered
     }
 
     private func sanitizeStructuralExceptionType(_ raw: String) -> String {

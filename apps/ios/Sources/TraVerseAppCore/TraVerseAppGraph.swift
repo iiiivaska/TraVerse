@@ -49,7 +49,8 @@ public final class TraVerseAppGraph: @unchecked Sendable {
             fatalSink.recordUnhandledFatal(exceptionType: scrubbedFatal)
             observerCallback?(scrubbedFatal)
         }
-        _ = fatalSink.flushPersistedFatals()
+        // INVARIANT: ADR-006 §4.1 & §7.1 — recover persisted crash spool on background queue so app init never blocks on network I/O.
+        fatalSink.scheduleAsyncFlushPersistedFatals()
         resolvedObs.metricKitSubscriber.startObserving()
     }
 

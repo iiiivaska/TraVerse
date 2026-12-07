@@ -389,4 +389,80 @@ final class ObservabilityTests: XCTestCase {
         let remaining = try FileManager.default.contentsOfDirectory(at: diagDir, includingPropertiesForKeys: nil)
         XCTAssertEqual(remaining.count, 1, "Second fatal envelope must remain unsent after opt-out")
     }
+
+    func testAppGraphInitDoesNotBlockOnSlowFatalSpoolUploadAndFlushesAsynchronously() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
+
+        let guardRef = IosDiagnosticStorageGuard(
+            directoryURL: paths.diagnosticsDirectoryURL,
+            freeSpaceProvider: { _ in 500 * 1024 * 1024 }
+        )
+        let preSeedSink = ProductionFatalEnvelopeSink(storageGuard: guardRef)
+        preSeedSink.recordUnhandledFatal(exceptionType: "StartupSlowUploadCrash")
+
+        let initReturnedGate = DispatchSemaphore(value: 0)
+        let uploadCompletedGate = DispatchSemaphore(value: 0)
+        final class ThreadFlag: @unchecked Sendable {
+            private let lock = NSLock()
+            var ranOnMainThread = false
+            var uploadedCount = 0
+            func record(isMain: Bool) {
+                lock.lock()
+                ranOnMainThread = ranOnMainThread || isMain
+                uploadedCount += 1
+                lock.unlock()
+            }
+        }
+        let flag = ThreadFlag()
+
+        let slowSink = ProductionFatalEnvelopeSink(
+            storageGuard: guardRef,
+            sentryEuDsn: "https://publickey@o123456.ingest.de.sentry.io/42",
+            envelopePoster: { _, _, _, _ in
+                // Blocks until AFTER TraVerseAppGraph.init returns; would deadlock if init called flush synchronously.
+                let unlocked = initReturnedGate.wait(timeout: .now() + 5.0)
+                flag.record(isMain: Thread.isMainThread)
+                uploadCompletedGate.signal()
+                return unlocked == .success
+            }
+        )
+        let obsBundle = TraVerseObservabilityBundle(
+            environmentProvider: StoreKitAppTransactionEnvironmentProvider(isDebugBuild: false) { .production },
+            metricKitSubscriber: MetricKitDiagnosticSubscriber(
+                sink: ProductionMetricKitDiagnosticSink(storageGuard: guardRef)
+            ),
+            unhandledExceptionHook: KmpUnhandledExceptionHookBridge(redactor: StubRedactorPort()),
+            fatalEnvelopeSink: slowSink
+        )
+
+        let graph = try TraVerseAppGraph(
+            storagePaths: paths,
+            nativeCore: FakeNativeCoreBridge(),
+            locationSession: SpyLocationSessionPort(),
+            healthKit: SpyHealthKitPort(),
+            entitlements: StubOfflineRevenueCatPort(),
+            redactor: StubRedactorPort(),
+            screens: makeSpyScreenBundle().bundle,
+            observability: obsBundle
+        )
+        // Release background uploader ONLY after graph init returned.
+        initReturnedGate.signal()
+        XCTAssertEqual(uploadCompletedGate.wait(timeout: .now() + 5.0), .success, "Background fatal flush did not execute")
+        XCTAssertFalse(flag.ranOnMainThread, "Fatal spool flush must run off the main thread")
+        XCTAssertEqual(flag.uploadedCount, 1)
+
+        // Wait briefly for post-2xx file deletion on the serial flush queue.
+        let deadline = Date().addingTimeInterval(2.0)
+        while Date() < deadline {
+            let files = (try? FileManager.default.contentsOfDirectory(at: paths.diagnosticsDirectoryURL, includingPropertiesForKeys: nil)) ?? []
+            if files.filter({ $0.lastPathComponent.hasSuffix(".envelope") }).isEmpty { break }
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        let remaining = try FileManager.default.contentsOfDirectory(at: paths.diagnosticsDirectoryURL, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasSuffix(".envelope") }
+        XCTAssertTrue(remaining.isEmpty, "Persisted fatal envelope must be deleted after async 2xx flush")
+        graph.close()
+    }
 }
