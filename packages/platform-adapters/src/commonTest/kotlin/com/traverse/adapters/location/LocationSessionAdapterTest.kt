@@ -134,7 +134,12 @@ class LocationSessionAdapterTest {
         bridge.failNextRecoverWith = com.traverse.adapters.nativebridge.TvRecStatus.ERR_IO
         assertEquals(null, adapter.stopAndFinalize())
         assertEquals(ride1, adapter.state.value.activeRideId)
-        assertEquals(LocationSessionState.PAUSED, adapter.state.value.sessionState)
+        assertEquals(LocationSessionState.FINALIZATION_PENDING, adapter.state.value.sessionState)
+        assertFalse(adapter.resumeSession())
+        assertFalse(adapter.startSession(ride1))
+        assertIs<LocationFixDecision.Rejected>(
+            adapter.onRawFix(RawLocationFix(52.5150, 13.3505, 2_000L, horizontalAccuracyMeters = 5.0)),
+        ).also { assertEquals(LocationFixRejection.SESSION_NOT_RECORDING, it.reason) }
 
         val retried = adapter.stopAndFinalize()
         assertNotNull(retried)

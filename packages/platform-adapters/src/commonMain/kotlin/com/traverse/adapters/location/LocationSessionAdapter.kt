@@ -29,6 +29,7 @@ enum class LocationSessionState {
     RECORDING,
     PAUSED,
     INTERRUPTED_OS_KILL,
+    FINALIZATION_PENDING,
     PERMISSION_DENIED,
     PERMISSION_RESTRICTED,
 }
@@ -91,19 +92,23 @@ class LocationSessionAdapter(
 
     suspend fun onAuthorizationChanged(newStatus: LocationAuthorizationState) = mutex.withLock {
         val current = _state.value
-        val nextSessionState = when (newStatus) {
-            LocationAuthorizationState.DENIED -> LocationSessionState.PERMISSION_DENIED
-            LocationAuthorizationState.RESTRICTED -> LocationSessionState.PERMISSION_RESTRICTED
-            LocationAuthorizationState.NOT_DETERMINED,
-            LocationAuthorizationState.AUTHORIZED_ALWAYS,
-            LocationAuthorizationState.AUTHORIZED_WHEN_IN_USE,
-            -> {
-                if (current.sessionState == LocationSessionState.PERMISSION_DENIED ||
-                    current.sessionState == LocationSessionState.PERMISSION_RESTRICTED
-                ) {
-                    if (current.activeRideId != null) LocationSessionState.PAUSED else LocationSessionState.IDLE
-                } else {
-                    current.sessionState
+        val nextSessionState = if (current.sessionState == LocationSessionState.FINALIZATION_PENDING) {
+            LocationSessionState.FINALIZATION_PENDING
+        } else {
+            when (newStatus) {
+                LocationAuthorizationState.DENIED -> LocationSessionState.PERMISSION_DENIED
+                LocationAuthorizationState.RESTRICTED -> LocationSessionState.PERMISSION_RESTRICTED
+                LocationAuthorizationState.NOT_DETERMINED,
+                LocationAuthorizationState.AUTHORIZED_ALWAYS,
+                LocationAuthorizationState.AUTHORIZED_WHEN_IN_USE,
+                -> {
+                    if (current.sessionState == LocationSessionState.PERMISSION_DENIED ||
+                        current.sessionState == LocationSessionState.PERMISSION_RESTRICTED
+                    ) {
+                        if (current.activeRideId != null) LocationSessionState.PAUSED else LocationSessionState.IDLE
+                    } else {
+                        current.sessionState
+                    }
                 }
             }
         }
@@ -123,6 +128,10 @@ class LocationSessionAdapter(
 
     suspend fun startSession(rideId: UuidV7): Boolean = mutex.withLock {
         val current = _state.value
+        if (current.sessionState == LocationSessionState.FINALIZATION_PENDING) {
+            emitDiagnostic("Location session start rejected: ride finalization pending")
+            return@withLock false
+        }
         val existingRideId = current.activeRideId
         if (existingRideId != null) {
             if (existingRideId != rideId) {
@@ -258,8 +267,8 @@ class LocationSessionAdapter(
         val rideId = current.activeRideId ?: return@withLock null
         val track = recordingPort.finalizeRide(rideId)
         if (track == null) {
-            // INVARIANT: preserve activeRideId when finalizeRide fails transiently so caller can retry recovery.
-            _state.value = current.copy(sessionState = LocationSessionState.PAUSED)
+            // INVARIANT: preserve activeRideId in FINALIZATION_PENDING so caller retries finalize without resuming closed WAL.
+            _state.value = current.copy(sessionState = LocationSessionState.FINALIZATION_PENDING)
             return@withLock null
         }
         _state.value = current.copy(

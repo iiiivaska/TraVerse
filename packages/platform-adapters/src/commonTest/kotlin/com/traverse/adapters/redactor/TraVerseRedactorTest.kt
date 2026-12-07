@@ -222,4 +222,15 @@ class TraVerseRedactorTest {
         assertFalse(redacted.contains("52.5145"), "Leaked quoted decimal lat: $redacted")
         assertTrue(redacted.contains(TraVerseRedactor.REDACTED_COORD), "Missing coord marker: $redacted")
     }
+
+    @Test
+    fun scrubsStructuredDigestAuthorizationHeaderCompletely() {
+        val raw = """HTTP 401 Authorization: Digest username="demoUser", realm="demoRealm", nonce="nonceValue99", uri="/resource", response="deadbeef1234567890" failed"""
+
+        val redacted = redactor.redactMessage(raw)
+        assertFalse(redacted.contains("demoUser"), "Leaked Digest username: $redacted")
+        assertFalse(redacted.contains("nonceValue99"), "Leaked Digest nonce: $redacted")
+        assertFalse(redacted.contains("deadbeef1234567890"), "Leaked Digest response: $redacted")
+        assertTrue(redacted.contains(TraVerseRedactor.REDACTED_SECRET), "Missing secret marker: $redacted")
+    }
 }
