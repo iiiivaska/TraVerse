@@ -308,6 +308,7 @@ class TestApkGate3(unittest.TestCase):
                 apk_path=apk_ok,
                 require_zipalign=False,
                 nm_runner=lambda _p, _m: CLEAN_NM_OUTPUT,
+                zipalign_runner=lambda _z, _a: (0, ""),
             )
             self.assertEqual(ok_report.errors, [])
             self.assertEqual(ok_report.sentry_so_entries, ["lib/arm64-v8a/libsentry.so"])
@@ -325,6 +326,7 @@ class TestApkGate3(unittest.TestCase):
                 apk_path=apk_bad,
                 require_zipalign=False,
                 nm_runner=lambda _p, _m: CLEAN_NM_OUTPUT,
+                zipalign_runner=lambda _z, _a: (0, ""),
             )
             self.assertTrue(any("libsentry-android.so" in e and "0x1000" in e for e in bad_report.errors), bad_report.errors)
             self.assertTrue(any("crashpad" in e.lower() for e in bad_report.errors), bad_report.errors)
