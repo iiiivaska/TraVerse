@@ -96,4 +96,26 @@ object IosKmpUnhandledExceptionBridge {
             onScrubbedSummary(firewall.sanitizeThrowableSummary(throwable))
         }
     }
+
+    // INVARIANT: ADR-006 §6.4 — forward both scrubbed exception type chain and allowlisted symbolic Kotlin/Native frames to iOS fatal sink.
+    @OptIn(ExperimentalNativeApi::class)
+    fun installWithStructuredCrashCallback(onScrubbedCrash: (String, List<String>) -> Unit) {
+        val firewall = AllowlistPrivacyFirewall()
+        kotlin.native.setUnhandledExceptionHook { throwable ->
+            val summary = firewall.sanitizeThrowableSummary(throwable)
+            val encodedFrames = encodeStructuredFramesForSwift(firewall.sanitizeThrowableStackFrames(throwable))
+            onScrubbedCrash(summary, encodedFrames)
+        }
+    }
+
+    internal fun encodeStructuredFramesForSwift(frames: List<StructuredStackFrame>): List<String> =
+        frames.map { frame ->
+            buildString(128) {
+                append(frame.module).append('|')
+                append(frame.function).append('|')
+                append(frame.fileName.orEmpty()).append('|')
+                append(frame.lineNumber?.toString().orEmpty()).append('|')
+                append(if (frame.inApp) "1" else "0")
+            }
+        }
 }

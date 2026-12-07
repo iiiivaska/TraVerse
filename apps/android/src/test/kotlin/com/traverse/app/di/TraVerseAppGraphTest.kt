@@ -780,6 +780,130 @@ class TraVerseAppGraphTest {
     }
 
     @Test
+    fun routingAndFogNativeErrorsTriggerEventDrivenNativeFlightRecorderDrainWithoutManagedSignals() = runTest {
+        val tempRoot = Files.createTempDirectory("traverse-l0-drain-trigger-test").toFile()
+        try {
+            val clock = Clock { 1_770_000_000_000L }
+            val idGen = UuidV7Generator(clock, Random(999))
+            val riderId = idGen.next()
+            val paths = testStoragePaths(tempRoot)
+            val bundle = JvmStorageFactory.create(
+                mainUrl = "jdbc:sqlite:${paths.mainDbFile.absolutePath}",
+                hkUrl = "jdbc:sqlite:${paths.healthKitDbFile.absolutePath}",
+                cacheUrl = "jdbc:sqlite:${paths.cacheDbFile.absolutePath}",
+            )
+            val handle = TraVerseStorageHandle(bundle.repository, paths) { bundle.close() }
+
+            val pendingNative = java.util.concurrent.ConcurrentLinkedQueue<com.traverse.adapters.observability.NativeFlightRecorderRecord>()
+            val drainedLatch = java.util.concurrent.CountDownLatch(2)
+            val nativePort = object : com.traverse.adapters.observability.NativeFlightRecorderPort {
+                override fun drainBatch(maxRecords: Int): List<com.traverse.adapters.observability.NativeFlightRecorderRecord> {
+                    val out = ArrayList<com.traverse.adapters.observability.NativeFlightRecorderRecord>()
+                    while (out.size < maxRecords) {
+                        val rec = pendingNative.poll() ?: break
+                        out.add(rec)
+                        drainedLatch.countDown()
+                    }
+                    return out
+                }
+
+                override fun totalDroppedCount(): Long = 0L
+
+                override fun setChannelMinLevel(channelWireName: String, level: com.traverse.adapters.observability.LogLevel) = Unit
+            }
+
+            val failingRoutingBridge = object : NativeRoutingBridge by InMemoryRoutingBridge() {
+                override fun route(
+                    actorHandle: Long,
+                    waypoints: List<GeoCoordinate>,
+                    searchCutoffMeters: Double,
+                    stepsFactor: Double,
+                ): NativeRouteResponse {
+                    pendingNative.add(
+                        com.traverse.adapters.observability.NativeFlightRecorderRecord(
+                            channelWireName = "sdk.route.actor",
+                            eventName = "ROUTE_ERR",
+                            levelCode = com.traverse.adapters.observability.LogLevel.ERROR.code,
+                            statusCode = 4,
+                            tidHash = 11L,
+                            monoNs = 100L,
+                            dictVersion = 1,
+                            droppedCount = 0L,
+                        ),
+                    )
+                    return NativeRouteResponse(status = TvRouteStatus.ERR_NO_PATH)
+                }
+            }
+            val failingFogBridge = object : NativeFogPrepBridge by InMemoryFogPrepBridge() {
+                override fun submitViewport(handle: Long, viewport: NativeFogViewport): TvFogStatus {
+                    pendingNative.add(
+                        com.traverse.adapters.observability.NativeFlightRecorderRecord(
+                            channelWireName = "sdk.fog.prep",
+                            eventName = "PREP_FRAME",
+                            levelCode = com.traverse.adapters.observability.LogLevel.ERROR.code,
+                            statusCode = 2,
+                            tidHash = 12L,
+                            monoNs = 200L,
+                            dictVersion = 1,
+                            droppedCount = 0L,
+                        ),
+                    )
+                    return TvFogStatus.ERR_OUT_OF_MEMORY
+                }
+            }
+
+            val graph = TraVerseAppGraph.create(
+                riderId = riderId,
+                storageHandle = handle,
+                nativeBridges = TraVerseNativeBridges(
+                    recording = InMemoryRecordingBridge(),
+                    routing = failingRoutingBridge,
+                    fogPrep = failingFogBridge,
+                ),
+                clock = clock,
+                idGenerator = idGen,
+                nativeFlightRecorder = nativePort,
+            )
+
+            assertTrue(graph.routingAdapter.open("/tmp/test-pack.tar"))
+            val routeRes = graph.routingAdapter.computeRoute(
+                listOf(GeoCoordinate(52.52, 13.40), GeoCoordinate(52.53, 13.41)),
+            )
+            assertEquals(null, routeRes)
+
+            assertTrue(graph.fogPrepAdapter.open())
+            val fogStatus = graph.fogPrepAdapter.submitViewport(
+                NativeFogViewport(
+                    minLat = 52.5,
+                    maxLat = 52.6,
+                    minLon = 13.3,
+                    maxLon = 13.5,
+                    zoom = 12.0,
+                    pitchDeg = 0f,
+                    padRatio = 0.1f,
+                    generationId = 1L,
+                ),
+            )
+            assertEquals(TvFogStatus.ERR_OUT_OF_MEMORY, fogStatus)
+
+            assertTrue(
+                drainedLatch.await(5, java.util.concurrent.TimeUnit.SECONDS),
+                "L0 routing and fog errors must wake background consumer and drain native records without any managed log signal",
+            )
+            val deadline = System.currentTimeMillis() + 3_000L
+            while (graph.observabilityHub.retainedJsonlRecords().size < 2 && System.currentTimeMillis() < deadline) {
+                Thread.sleep(10L)
+            }
+            val events = graph.observabilityHub.retainedJsonlRecords().map { it.ev }.toSet()
+            assertTrue("ROUTE_ERR" in events, "Expected ROUTE_ERR in $events")
+            assertTrue("PREP_FRAME" in events, "Expected PREP_FRAME in $events")
+            graph.close()
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
     fun rejectsOverlappingMainAndHealthKitDirectories() {
         val tempRoot = Files.createTempDirectory("traverse-paths-test").toFile()
         try {

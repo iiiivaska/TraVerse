@@ -414,13 +414,19 @@ class TraVerseAppGraph private constructor(
             val entitlementEngine = EntitlementEngine(clock)
             val deduplicator = MultiSourceDeduplicator()
 
-            val diagnosticHook: (String) -> Unit = { message ->
+            val notifyNativeDrain: () -> Unit = {
                 resolvedObsHub.notifyNativeDrainAvailable()
+            }
+            val diagnosticHook: (String) -> Unit = { message ->
+                notifyNativeDrain()
                 onDiagnostic?.invoke(message)
             }
+            val observedRecordingBridge = ObservabilityNotifyingRecordingBridge(nativeBridges.recording, notifyNativeDrain)
+            val observedRoutingBridge = ObservabilityNotifyingRoutingBridge(nativeBridges.routing, notifyNativeDrain)
+            val observedFogPrepBridge = ObservabilityNotifyingFogPrepBridge(nativeBridges.fogPrep, notifyNativeDrain)
 
             val recordingAdapter = NativeRecordingAdapter(
-                bridge = nativeBridges.recording,
+                bridge = observedRecordingBridge,
                 walDirectory = storageHandle.paths.walDirectory.absolutePath,
                 uuidGenerator = idGenerator,
                 redactor = redactor,
@@ -432,18 +438,18 @@ class TraVerseAppGraph private constructor(
                 observabilityHub = resolvedObsHub,
             )
             val circleClipperAdapter = NativeCircleClipperAdapter(
-                bridge = nativeBridges.recording,
+                bridge = observedRecordingBridge,
                 hexCenterResolver = hexCenterResolver,
             )
             val routingAdapter = NativeRoutingAdapter(
-                bridge = nativeBridges.routing,
+                bridge = observedRoutingBridge,
                 clock = clock,
                 uuidGenerator = idGenerator,
                 redactor = redactor,
                 onDiagnostic = diagnosticHook,
             )
             val fogPrepAdapter = NativeFogPrepAdapter(
-                bridge = nativeBridges.fogPrep,
+                bridge = observedFogPrepBridge,
             )
             val entitlementAdapter = RevenueCatEntitlementAdapter(
                 client = revenueCatClient,
@@ -601,6 +607,129 @@ private class ObservabilityLifecycleRecordingPort(
             delegate.finalizeRide(rideId)
         } finally {
             observabilityHub.onRideFinished()
+        }
+}
+
+// INVARIANT: ADR-006 §4.3 — trigger zero-polling event-driven native drain on any L0 recording/routing/fog error without crossing Track 2.8A C++ boundaries.
+private class ObservabilityNotifyingRecordingBridge(
+    private val delegate: com.traverse.adapters.nativebridge.NativeRecordingBridge,
+    private val onNativeEvent: () -> Unit,
+) : com.traverse.adapters.nativebridge.NativeRecordingBridge by delegate {
+    override fun openWal(path: String): Long =
+        delegate.openWal(path).also { handle -> if (handle <= 0L) onNativeEvent() }
+
+    override fun appendFix(
+        walHandle: Long,
+        fix: com.traverse.adapters.nativebridge.NativeGpsFix,
+    ): com.traverse.adapters.nativebridge.TvRecStatus =
+        delegate.appendFix(walHandle, fix).also { status ->
+            if (status != com.traverse.adapters.nativebridge.TvRecStatus.OK) onNativeEvent()
+        }
+
+    override fun recoverWal(
+        path: String,
+        gapBreakMs: Long,
+    ): com.traverse.adapters.nativebridge.NativeWalRecovery =
+        delegate.recoverWal(path, gapBreakMs).also { rec ->
+            if (rec.status != com.traverse.adapters.nativebridge.TvRecStatus.OK || rec.droppedCorruptTail) {
+                onNativeEvent()
+            }
+        }
+
+    override fun closeWal(walHandle: Long): com.traverse.adapters.nativebridge.TvRecStatus =
+        delegate.closeWal(walHandle).also { status ->
+            if (status != com.traverse.adapters.nativebridge.TvRecStatus.OK) onNativeEvent()
+        }
+
+    override fun clipCircles(
+        points: List<com.traverse.adapters.nativebridge.NativeGpsFix>,
+        circles: List<com.traverse.adapters.nativebridge.NativeClipCircle>,
+        minTrimMeters: Double,
+        maxTrimMeters: Double,
+        seed: Long,
+    ): com.traverse.adapters.nativebridge.NativeClipResult =
+        delegate.clipCircles(points, circles, minTrimMeters, maxTrimMeters, seed).also { result ->
+            if (result.status != com.traverse.adapters.nativebridge.TvRecStatus.OK) onNativeEvent()
+        }
+}
+
+private class ObservabilityNotifyingRoutingBridge(
+    private val delegate: com.traverse.adapters.nativebridge.NativeRoutingBridge,
+    private val onNativeEvent: () -> Unit,
+) : com.traverse.adapters.nativebridge.NativeRoutingBridge by delegate {
+    override fun openActor(tilesTarPath: String): Long =
+        delegate.openActor(tilesTarPath).also { handle -> if (handle <= 0L) onNativeEvent() }
+
+    override fun route(
+        actorHandle: Long,
+        waypoints: List<com.traverse.domain.model.GeoCoordinate>,
+        searchCutoffMeters: Double,
+        stepsFactor: Double,
+    ): com.traverse.adapters.nativebridge.NativeRouteResponse =
+        delegate.route(actorHandle, waypoints, searchCutoffMeters, stepsFactor).also { response ->
+            if (response.status != com.traverse.adapters.nativebridge.TvRouteStatus.OK) onNativeEvent()
+        }
+}
+
+private class ObservabilityNotifyingFogPrepBridge(
+    private val delegate: com.traverse.adapters.nativebridge.NativeFogPrepBridge,
+    private val onNativeEvent: () -> Unit,
+) : com.traverse.adapters.nativebridge.NativeFogPrepBridge by delegate {
+    override fun create(): Long =
+        delegate.create().also { handle -> if (handle <= 0L) onNativeEvent() }
+
+    override fun setExploredCells(
+        handle: Long,
+        cells: List<com.traverse.adapters.nativebridge.NativeFogCellInput>,
+    ): com.traverse.adapters.nativebridge.TvFogStatus =
+        delegate.setExploredCells(handle, cells).also { status ->
+            if (status != com.traverse.adapters.nativebridge.TvFogStatus.OK) onNativeEvent()
+        }
+
+    override fun setCorridors(
+        handle: Long,
+        points: List<com.traverse.adapters.nativebridge.NativeFogCorridorPoint>,
+    ): com.traverse.adapters.nativebridge.TvFogStatus =
+        delegate.setCorridors(handle, points).also { status ->
+            if (status != com.traverse.adapters.nativebridge.TvFogStatus.OK) onNativeEvent()
+        }
+
+    override fun submitViewport(
+        handle: Long,
+        viewport: com.traverse.adapters.nativebridge.NativeFogViewport,
+    ): com.traverse.adapters.nativebridge.TvFogStatus =
+        delegate.submitViewport(handle, viewport).also { status ->
+            if (status != com.traverse.adapters.nativebridge.TvFogStatus.OK) onNativeEvent()
+        }
+
+    override fun acquireLatest(handle: Long): com.traverse.adapters.nativebridge.NativeFogGeometry =
+        delegate.acquireLatest(handle).also { geom ->
+            if (geom.status != com.traverse.adapters.nativebridge.TvFogStatus.OK &&
+                geom.status != com.traverse.adapters.nativebridge.TvFogStatus.ERR_NO_BUFFER_READY
+            ) {
+                onNativeEvent()
+            }
+        }
+
+    override fun waitLatest(
+        handle: Long,
+        minGenerationId: Long,
+        timeoutMs: Int,
+    ): com.traverse.adapters.nativebridge.NativeFogGeometry =
+        delegate.waitLatest(handle, minGenerationId, timeoutMs).also { geom ->
+            if (geom.status != com.traverse.adapters.nativebridge.TvFogStatus.OK &&
+                geom.status != com.traverse.adapters.nativebridge.TvFogStatus.ERR_NO_BUFFER_READY
+            ) {
+                onNativeEvent()
+            }
+        }
+
+    override fun prepareSync(
+        handle: Long,
+        viewport: com.traverse.adapters.nativebridge.NativeFogViewport,
+    ): com.traverse.adapters.nativebridge.NativeFogGeometry =
+        delegate.prepareSync(handle, viewport).also { geom ->
+            if (geom.status != com.traverse.adapters.nativebridge.TvFogStatus.OK) onNativeEvent()
         }
 }
 

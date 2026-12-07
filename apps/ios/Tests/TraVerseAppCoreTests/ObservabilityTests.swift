@@ -465,4 +465,87 @@ final class ObservabilityTests: XCTestCase {
         XCTAssertTrue(remaining.isEmpty, "Persisted fatal envelope must be deleted after async 2xx flush")
         graph.close()
     }
+
+    func testProductionIosUnhandledCrashPersistsStructuredAllowlistedStackFramesAndStripsUnsafePaths() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
+
+        let decoded = KmpUnhandledExceptionHookBridge.decodeAllowlistedFrames([
+            "com.traverse.domain.RideEngine|commitFix|RideEngine.kt|128|1",
+            "com.traverse.presentation.ActiveRideHudViewModel|onIntent|/Users/alice/HomeSecret.kt|44|1",
+            "com.traverse.Bad/Path|fn|Bad.kt|10|0",
+            "com.traverse.Ok|bad(52.516275)|Ok.kt|10|0",
+            "kotlin.stdlib|checkNotNull|SourceFile|9|0",
+        ])
+        XCTAssertEqual(decoded.count, 3)
+        XCTAssertEqual(decoded[0].module, "com.traverse.domain.RideEngine")
+        XCTAssertEqual(decoded[0].function, "commitFix")
+        XCTAssertEqual(decoded[0].fileName, "RideEngine.kt")
+        XCTAssertEqual(decoded[0].lineNumber, 128)
+        XCTAssertTrue(decoded[0].inApp)
+        XCTAssertNil(decoded[1].fileName, "Full OS path in fileName must be stripped")
+        XCTAssertEqual(decoded[1].lineNumber, 44)
+        XCTAssertEqual(decoded[2].fileName, "SourceFile")
+        XCTAssertFalse(decoded[2].inApp)
+
+        let guardRef = IosDiagnosticStorageGuard(
+            directoryURL: paths.diagnosticsDirectoryURL,
+            freeSpaceProvider: { _ in 500 * 1024 * 1024 }
+        )
+        let hook = KmpUnhandledExceptionHookBridge(
+            redactor: StubRedactorPort(),
+            registerNativeCrashHook: { _ in return {} }
+        )
+        let obsBundle = TraVerseObservabilityBundle(
+            environmentProvider: StoreKitAppTransactionEnvironmentProvider(isDebugBuild: false) { .production },
+            metricKitSubscriber: MetricKitDiagnosticSubscriber(
+                sink: ProductionMetricKitDiagnosticSink(storageGuard: guardRef)
+            ),
+            unhandledExceptionHook: hook,
+            fatalEnvelopeSink: ProductionFatalEnvelopeSink(storageGuard: guardRef)
+        )
+
+        let graph = try TraVerseAppGraph(
+            storagePaths: paths,
+            nativeCore: FakeNativeCoreBridge(),
+            locationSession: SpyLocationSessionPort(),
+            healthKit: SpyHealthKitPort(),
+            entitlements: StubOfflineRevenueCatPort(),
+            redactor: StubRedactorPort(),
+            screens: makeSpyScreenBundle().bundle,
+            observability: obsBundle
+        )
+
+        hook.dispatchSyntheticUnhandledCrashForTesting(
+            ScrubbedFatalCrashReport(
+                exceptionType: "IllegalStateException <- RuntimeException",
+                stackFrames: decoded
+            )
+        )
+
+        let diagFiles = try FileManager.default.contentsOfDirectory(at: paths.diagnosticsDirectoryURL, includingPropertiesForKeys: nil)
+        let fatalFile = try XCTUnwrap(
+            diagFiles.first { $0.lastPathComponent.hasPrefix("sentry-fatal-") && $0.lastPathComponent.hasSuffix(".envelope") }
+        )
+        let wireText = try String(contentsOf: fatalFile, encoding: .utf8)
+        let lines = wireText.trimmingCharacters(in: .newlines).components(separatedBy: "\n")
+        XCTAssertEqual(lines.count, 3)
+        XCTAssertTrue(lines[1].contains("\"length\":\(Data(lines[2].utf8).count)"))
+        let eventJson = lines[2]
+        XCTAssertTrue(eventJson.contains("\"stacktrace\":{\"frames\":["), eventJson)
+        XCTAssertTrue(eventJson.contains("\"module\":\"com.traverse.domain.RideEngine\""), eventJson)
+        XCTAssertTrue(eventJson.contains("\"function\":\"commitFix\""), eventJson)
+        XCTAssertTrue(eventJson.contains("\"filename\":\"RideEngine.kt\""), eventJson)
+        XCTAssertTrue(eventJson.contains("\"lineno\":128"), eventJson)
+        XCTAssertTrue(eventJson.contains("\"in_app\":true"), eventJson)
+        // Oldest caller first, crash site (commitFix) last in Sentry Stack Trace Interface.
+        let stdlibIdx = try XCTUnwrap(eventJson.range(of: "checkNotNull")?.lowerBound)
+        let crashIdx = try XCTUnwrap(eventJson.range(of: "commitFix")?.lowerBound)
+        XCTAssertLessThan(stdlibIdx, crashIdx, "Expected oldest-caller-first frame ordering in \(eventJson)")
+        XCTAssertFalse(eventJson.contains("HomeSecret.kt"), eventJson)
+        XCTAssertFalse(eventJson.contains("52.516275"), eventJson)
+
+        graph.close()
+    }
 }

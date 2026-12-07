@@ -45,9 +45,9 @@ public final class TraVerseAppGraph: @unchecked Sendable {
 
         let fatalSink = resolvedObs.fatalEnvelopeSink
         let observerCallback = onUnhandledKmpException
-        resolvedObs.unhandledExceptionHook.install { scrubbedFatal in
-            fatalSink.recordUnhandledFatal(exceptionType: scrubbedFatal)
-            observerCallback?(scrubbedFatal)
+        resolvedObs.unhandledExceptionHook.installCrashHandler { crashReport in
+            fatalSink.recordUnhandledFatal(crashReport)
+            observerCallback?(crashReport.exceptionType)
         }
         // INVARIANT: ADR-006 §4.1 & §7.1 — recover persisted crash spool on background queue so app init never blocks on network I/O.
         fatalSink.scheduleAsyncFlushPersistedFatals()

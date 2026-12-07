@@ -47,6 +47,7 @@ class ObservabilityHub(
     private val signalLock = createPlatformLock()
     private var drainScheduled: Boolean = false
     private var pendingRemoteFlush: Boolean = false
+    private var pendingNativeDrain: Boolean = false
     private var lastNativeBatchFull: Boolean = false
     private var seqCounter: Long = 0L
     private var lastNativeDropped: Long = 0L
@@ -59,7 +60,7 @@ class ObservabilityHub(
         enforceDiagnosticRetention()
         rotatedFileIndex = resolveInitialRotationSlot(diagnosticStorageGuard)
         syncNativeChannelLevels()
-        nativeBridge?.registerDrainListener { signalAsyncDrain() }
+        nativeBridge?.registerDrainListener { notifyNativeDrainAvailable() }
     }
 
     val currentProfile: ObservabilityProfile
@@ -108,6 +109,9 @@ class ObservabilityHub(
     }
 
     fun notifyNativeDrainAvailable() {
+        signalLock.withLock {
+            pendingNativeDrain = true
+        }
         signalAsyncDrain()
     }
 
@@ -193,6 +197,7 @@ class ObservabilityHub(
                             if (flightRecorder.currentOccupancy() > 0 ||
                                 diagnosticMode.isPurgePending() ||
                                 pendingRemoteFlush ||
+                                pendingNativeDrain ||
                                 lastNativeBatchFull
                             ) {
                                 true
@@ -311,6 +316,7 @@ class ObservabilityHub(
     fun drainNow(): Int = stateLock.withLock {
         diagnosticMode.flushPendingExpirationCleanup()
         if (nativeBridge != null) {
+            signalLock.withLock { pendingNativeDrain = false }
             val batch = nativeBridge.drainBatch(NATIVE_DRAIN_BATCH_SIZE)
             signalLock.withLock { lastNativeBatchFull = batch.size >= NATIVE_DRAIN_BATCH_SIZE }
             lastNativeDropped = nativeBridge.totalDroppedCount()

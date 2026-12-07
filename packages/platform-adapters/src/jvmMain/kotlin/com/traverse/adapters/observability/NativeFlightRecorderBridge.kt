@@ -120,6 +120,7 @@ object NativeFlightRecorderBridge : NativeFlightRecorderPort {
         drainListener = null
     }
 
+    // INVARIANT: Ready JNI upcall seam for native set_drain_callback() (packages/platform-adapters/native/ is owned by #85, outside #86 boundaries).
     @JvmStatic
     fun onNativeBatchDrainedFromJni() {
         drainListener?.invoke()

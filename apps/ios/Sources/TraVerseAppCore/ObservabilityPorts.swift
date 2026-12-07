@@ -305,10 +305,54 @@ extension MetricKitDiagnosticSubscriber: MXMetricManagerSubscriber {
 }
 #endif
 
+public struct IosStructuredStackFrame: Equatable, Sendable {
+    public let module: String
+    public let function: String
+    public let fileName: String?
+    public let lineNumber: Int?
+    public let instructionAddress: String?
+    public let inApp: Bool
+
+    public init(
+        module: String,
+        function: String,
+        fileName: String? = nil,
+        lineNumber: Int? = nil,
+        instructionAddress: String? = nil,
+        inApp: Bool = false
+    ) {
+        self.module = module
+        self.function = function
+        self.fileName = fileName
+        self.lineNumber = lineNumber
+        self.instructionAddress = instructionAddress
+        self.inApp = inApp
+    }
+}
+
+public struct ScrubbedFatalCrashReport: Equatable, Sendable {
+    public let exceptionType: String
+    public let stackFrames: [IosStructuredStackFrame]
+
+    public init(exceptionType: String, stackFrames: [IosStructuredStackFrame] = []) {
+        self.exceptionType = exceptionType
+        self.stackFrames = stackFrames
+    }
+}
+
 public protocol UnhandledExceptionHookInstalling: Sendable {
     var isInstalled: Bool { get }
     func install(onScrubbedFatal: @escaping @Sendable (String) -> Void)
+    func installCrashHandler(onScrubbedCrash: @escaping @Sendable (ScrubbedFatalCrashReport) -> Void)
     func uninstall()
+}
+
+public extension UnhandledExceptionHookInstalling {
+    func installCrashHandler(onScrubbedCrash: @escaping @Sendable (ScrubbedFatalCrashReport) -> Void) {
+        install { scrubbedType in
+            onScrubbedCrash(ScrubbedFatalCrashReport(exceptionType: scrubbedType, stackFrames: []))
+        }
+    }
 }
 
 private func traverseFoundationUncaughtExceptionTrampoline(_ exception: NSException) {
@@ -320,10 +364,10 @@ private final class FoundationUncaughtExceptionDispatcher: @unchecked Sendable {
 
     private let lock = NSLock()
     private var previousHandler: (@convention(c) (NSException) -> Void)?
-    private var activeHandler: (@Sendable (String) -> Void)?
+    private var activeHandler: (@Sendable (ScrubbedFatalCrashReport) -> Void)?
     private var installed = false
 
-    func install(handler: @escaping @Sendable (String) -> Void) {
+    func install(handler: @escaping @Sendable (ScrubbedFatalCrashReport) -> Void) {
         lock.lock()
         if !installed {
             previousHandler = NSGetUncaughtExceptionHandler()
@@ -354,37 +398,58 @@ private final class FoundationUncaughtExceptionDispatcher: @unchecked Sendable {
         let prev = previousHandler
         lock.unlock()
 
-        // INVARIANT: ADR-006 §5.1 & §6.4 — emit structural exception type name only; drop free-text reason/userInfo.
-        callback?(exception.name.rawValue)
+        // INVARIANT: ADR-006 §5.1 & §6.4 — emit structural exception type + instruction pointers only; drop free-text reason/userInfo.
+        let frames: [IosStructuredStackFrame] = exception.callStackReturnAddresses.prefix(64).map { addr in
+            IosStructuredStackFrame(
+                module: "darwin.foundation",
+                function: "frame",
+                instructionAddress: String(format: "0x%llx", addr.uint64Value),
+                inApp: false
+            )
+        }
+        callback?(ScrubbedFatalCrashReport(exceptionType: exception.name.rawValue, stackFrames: frames))
         prev?(exception)
     }
 }
 
 public final class KmpUnhandledExceptionHookBridge: UnhandledExceptionHookInstalling, @unchecked Sendable {
     public typealias NativeHookRegistrar = @Sendable (@escaping @Sendable (String) -> Void) -> (@Sendable () -> Void)
+    public typealias NativeCrashHookRegistrar = @Sendable (@escaping @Sendable (ScrubbedFatalCrashReport) -> Void) -> (@Sendable () -> Void)
 
     private let lock = NSLock()
     private let redactor: RedactorPort
-    private let registerNativeHook: NativeHookRegistrar
+    private let registerNativeCrashHook: NativeCrashHookRegistrar
     private var installed = false
-    private var activeCallback: (@Sendable (String) -> Void)?
+    private var activeCrashCallback: (@Sendable (ScrubbedFatalCrashReport) -> Void)?
     private var nativeTeardown: (@Sendable () -> Void)?
 
     public init(
         redactor: RedactorPort,
-        registerNativeHook: @escaping NativeHookRegistrar = KmpUnhandledExceptionHookBridge.productionNativeHookRegistrar
+        registerNativeHook: NativeHookRegistrar? = nil,
+        registerNativeCrashHook: NativeCrashHookRegistrar? = nil
     ) {
         self.redactor = redactor
-        self.registerNativeHook = registerNativeHook
+        if let crashRegistrar = registerNativeCrashHook {
+            self.registerNativeCrashHook = crashRegistrar
+        } else if let legacyRegistrar = registerNativeHook {
+            self.registerNativeCrashHook = { crashHandler in
+                legacyRegistrar { summary in
+                    crashHandler(ScrubbedFatalCrashReport(exceptionType: summary, stackFrames: []))
+                }
+            }
+        } else {
+            self.registerNativeCrashHook = KmpUnhandledExceptionHookBridge.productionNativeCrashHookRegistrar
+        }
     }
 
-    // INVARIANT: ADR-006 §6.4 — bind real Kotlin/Native setUnhandledExceptionHook (when TraVerseShared is linked) + Darwin NSUncaughtExceptionHandler.
-    public static func productionNativeHookRegistrar(
-        _ handler: @escaping @Sendable (String) -> Void
+    // INVARIANT: ADR-006 §6.4 — bind real Kotlin/Native setUnhandledExceptionHook with structured frames + Darwin NSUncaughtExceptionHandler.
+    public static func productionNativeCrashHookRegistrar(
+        _ handler: @escaping @Sendable (ScrubbedFatalCrashReport) -> Void
     ) -> (@Sendable () -> Void) {
         #if canImport(TraVerseShared)
-        IosKmpUnhandledExceptionBridge.shared.installWithSummaryCallback { summary in
-            handler(summary)
+        IosKmpUnhandledExceptionBridge.shared.installWithStructuredCrashCallback { summary, encodedFrames in
+            let frames = decodeAllowlistedFrames(encodedFrames)
+            handler(ScrubbedFatalCrashReport(exceptionType: summary, stackFrames: frames))
         }
         #else
         bindDynamicKmpBridgeIfLoaded(handler)
@@ -395,27 +460,73 @@ public final class KmpUnhandledExceptionHookBridge: UnhandledExceptionHookInstal
         }
     }
 
-    private static func bindDynamicKmpBridgeIfLoaded(_ handler: @escaping @Sendable (String) -> Void) {
+    public static func productionNativeHookRegistrar(
+        _ handler: @escaping @Sendable (String) -> Void
+    ) -> (@Sendable () -> Void) {
+        productionNativeCrashHookRegistrar { report in
+            handler(report.exceptionType)
+        }
+    }
+
+    public static func decodeAllowlistedFrames(_ encodedFrames: [String]) -> [IosStructuredStackFrame] {
+        var result: [IosStructuredStackFrame] = []
+        result.reserveCapacity(min(encodedFrames.count, 64))
+        for raw in encodedFrames {
+            if result.count >= 64 { break }
+            let parts = raw.split(separator: "|", omittingEmptySubsequences: false)
+            guard parts.count >= 5 else { continue }
+            let module = String(parts[0])
+            let function = String(parts[1])
+            let fileName = parts[2].isEmpty ? nil : String(parts[2])
+            let lineNumber = Int(parts[3])
+            let inApp = parts[4] == "1"
+            if let sanitized = ProductionFatalEnvelopeSink.sanitizeAllowlistedFrame(
+                IosStructuredStackFrame(
+                    module: module,
+                    function: function,
+                    fileName: fileName,
+                    lineNumber: lineNumber,
+                    inApp: inApp
+                )
+            ) {
+                result.append(sanitized)
+            }
+        }
+        return result
+    }
+
+    private static func bindDynamicKmpBridgeIfLoaded(_ handler: @escaping @Sendable (ScrubbedFatalCrashReport) -> Void) {
         #if canImport(ObjectiveC)
         let candidateNames = [
             "TraVerseSharedIosKmpUnhandledExceptionBridge",
             "PlatformAdaptersIosKmpUnhandledExceptionBridge",
             "IosKmpUnhandledExceptionBridge",
         ]
+        let sharedSel = NSSelectorFromString("shared")
+        let structuredSel = NSSelectorFromString("installWithStructuredCrashCallbackOnScrubbedCrash:")
+        let legacySel = NSSelectorFromString("installWithSummaryCallbackOnScrubbedSummary:")
         for className in candidateNames {
-            guard let bridgeClass = NSClassFromString(className) as? NSObject.Type else { continue }
-            let sharedSel = NSSelectorFromString("shared")
-            let installSel = NSSelectorFromString("installWithSummaryCallbackOnScrubbedSummary:")
-            guard bridgeClass.responds(to: sharedSel),
-                  let sharedObj = bridgeClass.perform(sharedSel)?.takeUnretainedValue() as? NSObject,
-                  sharedObj.responds(to: installSel) else {
+            guard let bridgeClass = NSClassFromString(className) as? NSObject.Type,
+                  bridgeClass.responds(to: sharedSel),
+                  let sharedObj = bridgeClass.perform(sharedSel)?.takeUnretainedValue() as? NSObject else {
                 continue
             }
-            let block: @convention(block) (NSString) -> Void = { rawSummary in
-                handler(rawSummary as String)
+            if sharedObj.responds(to: structuredSel) {
+                let block: @convention(block) (NSString, NSArray) -> Void = { rawSummary, rawFrames in
+                    let lines = rawFrames.compactMap { $0 as? String }
+                    let frames = decodeAllowlistedFrames(lines)
+                    handler(ScrubbedFatalCrashReport(exceptionType: rawSummary as String, stackFrames: frames))
+                }
+                _ = sharedObj.perform(structuredSel, with: block)
+                return
             }
-            _ = sharedObj.perform(installSel, with: block)
-            return
+            if sharedObj.responds(to: legacySel) {
+                let block: @convention(block) (NSString) -> Void = { rawSummary in
+                    handler(ScrubbedFatalCrashReport(exceptionType: rawSummary as String, stackFrames: []))
+                }
+                _ = sharedObj.perform(legacySel, with: block)
+                return
+            }
         }
         #endif
     }
@@ -427,19 +538,26 @@ public final class KmpUnhandledExceptionHookBridge: UnhandledExceptionHookInstal
     }
 
     public func install(onScrubbedFatal: @escaping @Sendable (String) -> Void) {
+        installCrashHandler { report in
+            onScrubbedFatal(report.exceptionType)
+        }
+    }
+
+    public func installCrashHandler(onScrubbedCrash: @escaping @Sendable (ScrubbedFatalCrashReport) -> Void) {
         lock.lock()
         if installed {
             lock.unlock()
             return
         }
         installed = true
-        activeCallback = onScrubbedFatal
+        activeCrashCallback = onScrubbedCrash
         lock.unlock()
 
         let redactorRef = self.redactor
-        let teardown = registerNativeHook { rawMessage in
-            let scrubbed = redactorRef.redactMessage(rawMessage)
-            onScrubbedFatal(scrubbed)
+        let teardown = registerNativeCrashHook { rawReport in
+            let scrubbedType = redactorRef.redactMessage(rawReport.exceptionType)
+            let safeFrames = ProductionFatalEnvelopeSink.sanitizeAllowlistedFrames(rawReport.stackFrames)
+            onScrubbedCrash(ScrubbedFatalCrashReport(exceptionType: scrubbedType, stackFrames: safeFrames))
         }
 
         lock.lock()
@@ -453,19 +571,25 @@ public final class KmpUnhandledExceptionHookBridge: UnhandledExceptionHookInstal
     }
 
     public func dispatchSyntheticUnhandledExceptionForTesting(_ rawMessage: String) {
+        dispatchSyntheticUnhandledCrashForTesting(ScrubbedFatalCrashReport(exceptionType: rawMessage, stackFrames: []))
+    }
+
+    public func dispatchSyntheticUnhandledCrashForTesting(_ rawReport: ScrubbedFatalCrashReport) {
         lock.lock()
-        let cb = activeCallback
+        let cb = activeCrashCallback
         let active = installed
         lock.unlock()
         guard active, let cb else { return }
-        cb(redactor.redactMessage(rawMessage))
+        let scrubbedType = redactor.redactMessage(rawReport.exceptionType)
+        let safeFrames = ProductionFatalEnvelopeSink.sanitizeAllowlistedFrames(rawReport.stackFrames)
+        cb(ScrubbedFatalCrashReport(exceptionType: scrubbedType, stackFrames: safeFrames))
     }
 
     public func uninstall() {
         lock.lock()
         let teardown = nativeTeardown
         installed = false
-        activeCallback = nil
+        activeCrashCallback = nil
         nativeTeardown = nil
         lock.unlock()
         teardown?()
@@ -663,12 +787,17 @@ public final class ProductionMetricKitDiagnosticSink: MetricKitDiagnosticSink, @
 public protocol FatalEnvelopeRecording: Sendable {
     func setRiderOptOut(_ optOut: Bool)
     func recordUnhandledFatal(exceptionType: String)
+    func recordUnhandledFatal(_ report: ScrubbedFatalCrashReport)
     @discardableResult
     func flushPersistedFatals() -> Int
     func scheduleAsyncFlushPersistedFatals()
 }
 
 public extension FatalEnvelopeRecording {
+    func recordUnhandledFatal(_ report: ScrubbedFatalCrashReport) {
+        recordUnhandledFatal(exceptionType: report.exceptionType)
+    }
+
     func scheduleAsyncFlushPersistedFatals() {
         DispatchQueue.global(qos: .utility).async {
             _ = self.flushPersistedFatals()
@@ -713,8 +842,12 @@ public final class ProductionFatalEnvelopeSink: FatalEnvelopeRecording, @uncheck
         lock.unlock()
     }
 
-    // INVARIANT: ADR-006 §4.4, §6.4 & §7.1 — persist strictly structural exception type in a 3-line Sentry Envelope bounded by IosDiagnosticStorageGuard.
+    // INVARIANT: ADR-006 §4.4, §6.4 & §7.1 — persist strictly structural exception type + allowlisted symbolic frames in a 3-line Sentry Envelope bounded by IosDiagnosticStorageGuard.
     public func recordUnhandledFatal(exceptionType: String) {
+        recordUnhandledFatal(ScrubbedFatalCrashReport(exceptionType: exceptionType, stackFrames: []))
+    }
+
+    public func recordUnhandledFatal(_ report: ScrubbedFatalCrashReport) {
         lock.lock()
         let optedOut = riderOptedOut
         seqCounter += 1
@@ -722,8 +855,11 @@ public final class ProductionFatalEnvelopeSink: FatalEnvelopeRecording, @uncheck
         lock.unlock()
         guard !optedOut, let guardRef = storageGuard else { return }
 
-        let safeType = sanitizeStructuralExceptionType(exceptionType)
-        guard let envelopeData = encodeFatalWireEnvelope(exceptionType: safeType) else { return }
+        let safeType = sanitizeStructuralExceptionType(report.exceptionType)
+        let safeFrames = Self.sanitizeAllowlistedFrames(report.stackFrames)
+        guard let envelopeData = encodeFatalWireEnvelope(
+            report: ScrubbedFatalCrashReport(exceptionType: safeType, stackFrames: safeFrames)
+        ) else { return }
         let tsMs = Int64(Date().timeIntervalSince1970 * 1000.0)
         _ = guardRef.writeSafely(filename: "sentry-fatal-\(tsMs)-\(seq).envelope", data: envelopeData)
     }
@@ -787,8 +923,85 @@ public final class ProductionFatalEnvelopeSink: FatalEnvelopeRecording, @uncheck
         return "UnhandledException"
     }
 
-    private func encodeFatalWireEnvelope(exceptionType: String) -> Data? {
+    public static func sanitizeAllowlistedFrames(_ frames: [IosStructuredStackFrame]) -> [IosStructuredStackFrame] {
+        var out: [IosStructuredStackFrame] = []
+        out.reserveCapacity(min(frames.count, 64))
+        for frame in frames {
+            if out.count >= 64 { break }
+            if let safe = sanitizeAllowlistedFrame(frame) {
+                out.append(safe)
+            }
+        }
+        return out
+    }
+
+    public static func sanitizeAllowlistedFrame(_ frame: IosStructuredStackFrame) -> IosStructuredStackFrame? {
+        let mod = frame.module.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fn = frame.function.trimmingCharacters(in: .whitespacesAndNewlines)
+        let modAllowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_.$-"))
+        let fnAllowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_.$<>-"))
+        guard !mod.isEmpty, mod.count <= 160, mod.unicodeScalars.allSatisfy({ modAllowed.contains($0) }),
+              !fn.isEmpty, fn.count <= 128, fn.unicodeScalars.allSatisfy({ fnAllowed.contains($0) }) else {
+            return nil
+        }
+
+        var safeFile: String? = nil
+        if let candidate = frame.fileName?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !candidate.isEmpty, candidate.count <= 96, !candidate.contains("..") {
+            if candidate == "SourceFile" {
+                safeFile = candidate
+            } else if (candidate.hasSuffix(".kt") || candidate.hasSuffix(".java") || candidate.hasSuffix(".swift")),
+                      candidate.unicodeScalars.allSatisfy({ modAllowed.contains($0) }) {
+                safeFile = candidate
+            }
+        }
+        let safeLine = frame.lineNumber.flatMap { ($0 >= 1 && $0 <= 1_000_000) ? $0 : nil }
+        let hexAllowed = CharacterSet(charactersIn: "0123456789abcdefABCDEF")
+        var safeAddr: String? = nil
+        if let candidate = frame.instructionAddress?.trimmingCharacters(in: .whitespacesAndNewlines),
+           candidate.hasPrefix("0x"), candidate.count >= 3, candidate.count <= 18 {
+            let digits = candidate.dropFirst(2)
+            if digits.unicodeScalars.allSatisfy({ hexAllowed.contains($0) }) {
+                safeAddr = candidate.lowercased()
+            }
+        }
+        return IosStructuredStackFrame(
+            module: mod,
+            function: fn,
+            fileName: safeFile,
+            lineNumber: safeLine,
+            instructionAddress: safeAddr,
+            inApp: frame.inApp || mod.hasPrefix("com.traverse.") || mod.hasPrefix("TraVerse")
+        )
+    }
+
+    private func encodeFatalWireEnvelope(report: ScrubbedFatalCrashReport) -> Data? {
         let eventId = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        var exceptionEntry: [String: Any] = [
+            "type": report.exceptionType,
+            "mechanism": ["type": "generic", "handled": false],
+        ]
+        if !report.stackFrames.isEmpty {
+            // INVARIANT: Sentry Stack Trace Interface expects oldest-caller-first ordering; strictly symbolic fields only.
+            let encodedFrames: [[String: Any]] = report.stackFrames.reversed().map { frame in
+                var item: [String: Any] = [
+                    "module": frame.module,
+                    "function": frame.function,
+                    "in_app": frame.inApp,
+                ]
+                if let fileName = frame.fileName {
+                    item["filename"] = fileName
+                }
+                if let lineNumber = frame.lineNumber {
+                    item["lineno"] = lineNumber
+                }
+                if let instructionAddress = frame.instructionAddress {
+                    item["instruction_addr"] = instructionAddress
+                }
+                return item
+            }
+            exceptionEntry["stacktrace"] = ["frames": encodedFrames]
+        }
         let eventObj: [String: Any] = [
             "event_id": eventId,
             "platform": "cocoa",
@@ -798,12 +1011,7 @@ public final class ProductionFatalEnvelopeSink: FatalEnvelopeRecording, @uncheck
             "message": ["formatted": "KMP_UNHANDLED_EXCEPTION"],
             "tags": ["channel": "app.ios.lifecycle", "event": "KMP_UNHANDLED_EXCEPTION"],
             "exception": [
-                "values": [
-                    [
-                        "type": exceptionType,
-                        "mechanism": ["type": "generic", "handled": false],
-                    ],
-                ],
+                "values": [exceptionEntry],
             ],
         ]
         var envHeaderObj: [String: Any] = [
@@ -889,7 +1097,7 @@ public struct TraVerseObservabilityBundle: Sendable {
         diagnosticsDirectoryURL: URL? = nil,
         sentryEuDsn: String? = nil,
         onMetricKitSummary: @escaping @Sendable (MetricKitAllowlistedSummary) -> Void = { _ in },
-        registerNativeHook: @escaping KmpUnhandledExceptionHookBridge.NativeHookRegistrar = KmpUnhandledExceptionHookBridge.productionNativeHookRegistrar
+        registerNativeHook: KmpUnhandledExceptionHookBridge.NativeHookRegistrar? = nil
     ) -> TraVerseObservabilityBundle {
         let sharedGuard = diagnosticsDirectoryURL.map { IosDiagnosticStorageGuard(directoryURL: $0) }
         let metricKitSink = ProductionMetricKitDiagnosticSink(
