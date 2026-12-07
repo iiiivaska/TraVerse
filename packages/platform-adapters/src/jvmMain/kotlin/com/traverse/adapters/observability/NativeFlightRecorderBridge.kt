@@ -10,6 +10,9 @@ object NativeFlightRecorderBridge : NativeFlightRecorderPort {
     private const val SDK_ROUTE: Int = 2
     private const val SDK_FOG: Int = 3
 
+    @Volatile
+    private var drainListener: (() -> Unit)? = null
+
     private val CHANNEL_MAP: Map<String, Pair<Int, Int>> = mapOf(
         LogChannel.SDK_REC_WAL.wireName to (SDK_REC to 0),
         LogChannel.SDK_REC_PARSER.wireName to (SDK_REC to 1),
@@ -107,6 +110,19 @@ object NativeFlightRecorderBridge : NativeFlightRecorderPort {
 
     override fun onMemoryPressure(targetSlots: Int) {
         runCatching { onMemoryWarningNative(targetSlots.coerceAtLeast(0)) }
+    }
+
+    override fun registerDrainListener(listener: () -> Unit) {
+        drainListener = listener
+    }
+
+    override fun unregisterDrainListener() {
+        drainListener = null
+    }
+
+    @JvmStatic
+    fun onNativeBatchDrainedFromJni() {
+        drainListener?.invoke()
     }
 
     internal fun toNativeProfileCode(environment: RuntimeEnvironment, diagnosticModeActive: Boolean): Int =

@@ -32,6 +32,10 @@ interface NativeFlightRecorderPort {
     fun setRuntimeProfile(environment: RuntimeEnvironment, diagnosticModeActive: Boolean) = Unit
 
     fun onMemoryPressure(targetSlots: Int = 0) = Unit
+
+    fun registerDrainListener(listener: () -> Unit) = Unit
+
+    fun unregisterDrainListener() = Unit
 }
 
 class InMemoryFlightRecorder(

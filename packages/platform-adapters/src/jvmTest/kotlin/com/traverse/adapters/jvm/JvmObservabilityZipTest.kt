@@ -451,6 +451,175 @@ class JvmObservabilityZipTest {
         assertEquals(1, fs.listDiagnosticFiles().count { it.name.endsWith(".envelope") })
     }
 
+    @Test
+    fun newEnvelopeRespectsOptOutAndRideStartedDuringSpoolFlush() {
+        val euDsn = "https://publickey@o123456.ingest.de.sentry.io/42"
+
+        // Case A: Ride starts while spool flush is in-flight -> new envelope MUST be deferred, NOT sent
+        run {
+            val fs = com.traverse.adapters.observability.InMemoryDiagnosticFileSystem()
+            val guard = DiagnosticStorageGuard(fs)
+            fs.writeFile("sentry-fatal-1000-1.envelope", "{}\n{\"type\":\"event\"}\n{}\n".encodeToByteArray())
+            val enteredSpool = java.util.concurrent.CountDownLatch(1)
+            val releaseSpool = java.util.concurrent.CountDownLatch(1)
+            val postedBodies = java.util.concurrent.CopyOnWriteArrayList<String>()
+
+            val transport = com.traverse.adapters.observability.JvmDiskBackedSentryEuTransport(
+                dsn = euDsn,
+                storageGuard = guard,
+                httpPoster = com.traverse.adapters.observability.SentryEuHttpPoster { _, _, _, body ->
+                    postedBodies.add(body)
+                    if (postedBodies.size == 1) {
+                        enteredSpool.countDown()
+                        releaseSpool.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                    }
+                    true
+                },
+            )
+            val adapter = com.traverse.adapters.observability.SentryEuAllowlistAdapter(
+                options = com.traverse.adapters.observability.SentryEuOptions(
+                    dsn = euDsn,
+                    environment = RuntimeEnvironment.PRODUCTION,
+                    releaseBuild = "0.1.0+12-release",
+                ),
+                firewall = com.traverse.adapters.observability.AllowlistPrivacyFirewall(),
+                transport = transport,
+            )
+
+            var captureResult = false
+            val captureThread = Thread {
+                captureResult = adapter.captureEvent(
+                    LogRecord(LogChannel.SDK_REC_WAL, "WAL_APPEND_ERR", LogLevel.ERROR, statusCode = 7, monoNs = 9_000L),
+                )
+            }.apply { start() }
+
+            assertTrue(enteredSpool.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            adapter.setRideActive(true)
+            releaseSpool.countDown()
+            captureThread.join(5_000L)
+
+            assertTrue(captureResult)
+            assertEquals(1, postedBodies.size, "New envelope must NOT be sent after Ride became active during spool flush")
+            adapter.setRideActive(false)
+            assertEquals(1, adapter.flushDeferredNonFatals(), "Deferred new envelope must flush once Ride finishes")
+            assertEquals(2, postedBodies.size)
+            assertTrue(postedBodies.last().contains("\"event\":\"WAL_APPEND_ERR\""))
+        }
+
+        // Case B: Rider opts out while spool flush is in-flight -> new envelope MUST be dropped
+        run {
+            val fs = com.traverse.adapters.observability.InMemoryDiagnosticFileSystem()
+            val guard = DiagnosticStorageGuard(fs)
+            fs.writeFile("sentry-fatal-1000-1.envelope", "{}\n{\"type\":\"event\"}\n{}\n".encodeToByteArray())
+            val enteredSpool = java.util.concurrent.CountDownLatch(1)
+            val releaseSpool = java.util.concurrent.CountDownLatch(1)
+            val postedCount = java.util.concurrent.atomic.AtomicInteger(0)
+
+            val transport = com.traverse.adapters.observability.JvmDiskBackedSentryEuTransport(
+                dsn = euDsn,
+                storageGuard = guard,
+                httpPoster = com.traverse.adapters.observability.SentryEuHttpPoster { _, _, _, _ ->
+                    if (postedCount.incrementAndGet() == 1) {
+                        enteredSpool.countDown()
+                        releaseSpool.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                    }
+                    true
+                },
+            )
+            val adapter = com.traverse.adapters.observability.SentryEuAllowlistAdapter(
+                options = com.traverse.adapters.observability.SentryEuOptions(
+                    dsn = euDsn,
+                    environment = RuntimeEnvironment.PRODUCTION,
+                    releaseBuild = "0.1.0+12-release",
+                ),
+                firewall = com.traverse.adapters.observability.AllowlistPrivacyFirewall(),
+                transport = transport,
+            )
+
+            var captureResult = true
+            val captureThread = Thread {
+                captureResult = adapter.captureEvent(
+                    LogRecord(LogChannel.SDK_REC_WAL, "WAL_APPEND_ERR", LogLevel.ERROR, statusCode = 7, monoNs = 9_000L),
+                )
+            }.apply { start() }
+
+            assertTrue(enteredSpool.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            adapter.setRiderOptOut(true)
+            releaseSpool.countDown()
+            captureThread.join(5_000L)
+
+            assertFalse(captureResult, "New envelope must be rejected after Rider opted out during spool flush")
+            assertEquals(1, postedCount.get(), "Must NOT send new envelope after opt-out")
+        }
+    }
+
+    @Test
+    fun nativeDrainListenerWakesConsumerAndDrainsBacklogExceeding256Records() {
+        val backlog = java.util.ArrayDeque<com.traverse.adapters.observability.NativeFlightRecorderRecord>()
+        repeat(300) { idx ->
+            backlog.addLast(
+                com.traverse.adapters.observability.NativeFlightRecorderRecord(
+                    channelWireName = "sdk.rec.wal",
+                    eventName = "WAL_APPEND_ERR",
+                    levelCode = LogLevel.WARN.code,
+                    statusCode = 5,
+                    tidHash = 100L + idx,
+                    monoNs = (idx + 1L) * 20_000_000_000L,
+                    dictVersion = 1,
+                    droppedCount = 0L,
+                    kvs = listOf(LogKv("format_ver", KvValue.I64(1L))),
+                ),
+            )
+        }
+        val drainedAllLatch = java.util.concurrent.CountDownLatch(1)
+        val drainCalls = java.util.concurrent.atomic.AtomicInteger(0)
+        var listener: (() -> Unit)? = null
+        val nativePort = object : com.traverse.adapters.observability.NativeFlightRecorderPort {
+            override fun drainBatch(maxRecords: Int): List<com.traverse.adapters.observability.NativeFlightRecorderRecord> {
+                drainCalls.incrementAndGet()
+                val out = ArrayList<com.traverse.adapters.observability.NativeFlightRecorderRecord>()
+                synchronized(backlog) {
+                    repeat(minOf(maxRecords, backlog.size)) {
+                        out.add(backlog.removeFirst())
+                    }
+                    if (backlog.isEmpty()) {
+                        drainedAllLatch.countDown()
+                    }
+                }
+                return out
+            }
+
+            override fun totalDroppedCount(): Long = 0L
+
+            override fun setChannelMinLevel(channelWireName: String, level: LogLevel) = Unit
+
+            override fun registerDrainListener(l: () -> Unit) {
+                listener = l
+            }
+        }
+
+        val hub = ObservabilityHub(
+            buildVersion = "0.1.0+12",
+            environmentResolver = RuntimeEnvironmentResolver(isDebugBuild = true),
+            clock = Clock { 1_770_000_000_000L },
+            monotonicClock = JvmMonotonicClock,
+            uuidGenerator = UuidV7Generator(Clock { 1_770_000_000_000L }, Random(909)),
+            nativeBridge = nativePort,
+        )
+
+        assertTrue(listener != null, "ObservabilityHub must register native drain listener in init")
+        listener!!.invoke()
+
+        assertTrue(drainedAllLatch.await(5, java.util.concurrent.TimeUnit.SECONDS), "Consumer did not drain full 300-record native backlog")
+        // Wait briefly for the final drain loop iteration to finish committing retained records
+        val deadline = System.currentTimeMillis() + 3_000L
+        while (hub.retainedJsonlRecords().size < 300 && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10L)
+        }
+        assertEquals(300, hub.retainedJsonlRecords().size, "All 300 native records across >256 batches must be drained without sleeping early")
+        assertTrue(drainCalls.get() >= 2, "Expected >= 2 batch pulls for 300 records, got ${drainCalls.get()}")
+    }
+
     private fun readZipEntries(zipBytes: ByteArray): Map<String, ByteArray> {
         val out = LinkedHashMap<String, ByteArray>()
         ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->

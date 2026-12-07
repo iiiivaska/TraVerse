@@ -330,14 +330,32 @@ class SentryEuAllowlistAdapter(
                     if (canUpload()) {
                         transport.flushPersistedEnvelopes(shouldContinue = canUpload)
                     }
-                }
-                val ok = transport.sendEvent(action.envelope)
-                if (!ok) {
-                    lock.withLock {
-                        nonFatalSentCount = (nonFatalSentCount - 1).coerceAtLeast(0)
+                    // INVARIANT: ADR-006 §4.3 & §7.1 — re-verify opt-out and Ride state after spool flush before sending new envelope.
+                    val postFlushDecision = lock.withLock {
+                        when {
+                            riderOptedOut -> {
+                                nonFatalSentCount = (nonFatalSentCount - 1).coerceAtLeast(0)
+                                0
+                            }
+                            rideActive -> {
+                                nonFatalSentCount = (nonFatalSentCount - 1).coerceAtLeast(0)
+                                deferredNonFatals.addLast(action.envelope)
+                                1
+                            }
+                            else -> 2
+                        }
                     }
+                    if (postFlushDecision == 0) return@withLock false
+                    if (postFlushDecision == 1) return@withLock true
+
+                    val ok = transport.sendEvent(action.envelope)
+                    if (!ok) {
+                        lock.withLock {
+                            nonFatalSentCount = (nonFatalSentCount - 1).coerceAtLeast(0)
+                        }
+                    }
+                    ok
                 }
-                ok
             }
         }
 

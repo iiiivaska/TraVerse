@@ -47,6 +47,7 @@ class ObservabilityHub(
     private val signalLock = createPlatformLock()
     private var drainScheduled: Boolean = false
     private var pendingRemoteFlush: Boolean = false
+    private var lastNativeBatchFull: Boolean = false
     private var seqCounter: Long = 0L
     private var lastNativeDropped: Long = 0L
     private var rotatedFileIndex: Int = 0
@@ -58,6 +59,7 @@ class ObservabilityHub(
         enforceDiagnosticRetention()
         rotatedFileIndex = resolveInitialRotationSlot(diagnosticStorageGuard)
         syncNativeChannelLevels()
+        nativeBridge?.registerDrainListener { signalAsyncDrain() }
     }
 
     val currentProfile: ObservabilityProfile
@@ -102,6 +104,10 @@ class ObservabilityHub(
         signalLock.withLock {
             pendingRemoteFlush = true
         }
+        signalAsyncDrain()
+    }
+
+    fun notifyNativeDrainAvailable() {
         signalAsyncDrain()
     }
 
@@ -184,7 +190,11 @@ class ObservabilityHub(
                             flushPendingRemoteEnvelopes()
                         }
                         val morePending = signalLock.withLock {
-                            if (flightRecorder.currentOccupancy() > 0 || diagnosticMode.isPurgePending() || pendingRemoteFlush) {
+                            if (flightRecorder.currentOccupancy() > 0 ||
+                                diagnosticMode.isPurgePending() ||
+                                pendingRemoteFlush ||
+                                lastNativeBatchFull
+                            ) {
                                 true
                             } else {
                                 drainScheduled = false
@@ -302,6 +312,7 @@ class ObservabilityHub(
         diagnosticMode.flushPendingExpirationCleanup()
         if (nativeBridge != null) {
             val batch = nativeBridge.drainBatch(NATIVE_DRAIN_BATCH_SIZE)
+            signalLock.withLock { lastNativeBatchFull = batch.size >= NATIVE_DRAIN_BATCH_SIZE }
             lastNativeDropped = nativeBridge.totalDroppedCount()
             for (nativeRec in batch) {
                 val channel = LogChannel.fromWireName(nativeRec.channelWireName) ?: continue

@@ -412,12 +412,17 @@ class TraVerseAppGraph private constructor(
             val entitlementEngine = EntitlementEngine(clock)
             val deduplicator = MultiSourceDeduplicator()
 
+            val diagnosticHook: (String) -> Unit = { message ->
+                resolvedObsHub.notifyNativeDrainAvailable()
+                onDiagnostic?.invoke(message)
+            }
+
             val recordingAdapter = NativeRecordingAdapter(
                 bridge = nativeBridges.recording,
                 walDirectory = storageHandle.paths.walDirectory.absolutePath,
                 uuidGenerator = idGenerator,
                 redactor = redactor,
-                onDiagnostic = onDiagnostic,
+                onDiagnostic = diagnosticHook,
             )
             // INVARIANT: ADR-006 §4.3 — bind Ride start/finish/discard transitions to ObservabilityHub remote deferral.
             val lifecycleRecordingPort = ObservabilityLifecycleRecordingPort(
@@ -433,7 +438,7 @@ class TraVerseAppGraph private constructor(
                 clock = clock,
                 uuidGenerator = idGenerator,
                 redactor = redactor,
-                onDiagnostic = onDiagnostic,
+                onDiagnostic = diagnosticHook,
             )
             val fogPrepAdapter = NativeFogPrepAdapter(
                 bridge = nativeBridges.fogPrep,
@@ -581,8 +586,13 @@ private class ObservabilityLifecycleRecordingPort(
         return started
     }
 
-    override suspend fun appendFix(rideId: UuidV7, point: TrackPoint): Boolean =
-        delegate.appendFix(rideId, point)
+    override suspend fun appendFix(rideId: UuidV7, point: TrackPoint): Boolean {
+        val ok = delegate.appendFix(rideId, point)
+        if (!ok) {
+            observabilityHub.notifyNativeDrainAvailable()
+        }
+        return ok
+    }
 
     override suspend fun finalizeRide(rideId: UuidV7): Track? =
         try {
