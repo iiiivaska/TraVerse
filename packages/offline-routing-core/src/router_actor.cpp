@@ -29,9 +29,9 @@
 #include <vector>
 
 #if defined(TV_ROUTE_WITH_VALHALLA) && TV_ROUTE_WITH_VALHALLA
+#include <boost/property_tree/json_parser.hpp>
 #include <boost/property_tree/ptree.hpp>
-#include <valhalla/baldr/rapidjson_utils.h>
-#include <valhalla/midgard/encoded.h>
+#include <sstream>
 #include <valhalla/tyr/actor.h>
 #include <valhalla/valhalla.h>
 #endif
@@ -370,13 +370,10 @@ private:
 
 #if defined(TV_ROUTE_WITH_VALHALLA) && TV_ROUTE_WITH_VALHALLA
         try {
+            const std::string cfg_json = build_valhalla_config_json(tar_path_);
+            std::istringstream cfg_stream(cfg_json);
             boost::property_tree::ptree pt;
-            pt.put("mjolnir.tile_extract", tar_path_);
-            pt.put("mjolnir.tile_dir", "");
-            pt.put("mjolnir.use_lru_mem_cache", false);
-            pt.put("loki.actions", "locate,route,trace_attributes");
-            pt.put("service_limits.bicycle.max_distance", 500000);
-            pt.put("service_limits.bicycle.max_locations", 50);
+            boost::property_tree::read_json(cfg_stream, pt);
             valhalla_actor_ = std::make_unique<valhalla::tyr::actor_t>(pt, true);
         } catch (...) {
             init_st = TV_ROUTE_ERR_INTERNAL;

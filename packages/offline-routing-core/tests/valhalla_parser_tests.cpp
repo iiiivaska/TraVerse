@@ -149,6 +149,42 @@ void test_parse_valhalla_trace_attributes() {
     REQUIRE(parse_valhalla_trace_json(unmatched_trace, &res) == TV_ROUTE_ERR_NO_SUITABLE_EDGES);
 }
 
+void test_build_valhalla_config_json_complete() {
+    // Regression test for PR #53 Round 2 P1 finding:
+    // Valhalla 3.9 loki_worker_t / thor_worker_t require loki.actions as a JSON array,
+    // 8-element mvt_min_zoom_road_class, mvt_cache_min_zoom, meili.default.breakage_distance,
+    // and full service_limits (isochrone, trace, pedestrian, skadi, bicycle, etc.).
+    const std::string cfg = build_valhalla_config_json("/tmp/dir with \"quotes\"/active_tiles_1234567890ab.tar");
+    REQUIRE(cfg.find("\"tile_extract\":\"/tmp/dir with \\\"quotes\\\"/active_tiles_1234567890ab.tar\"") !=
+            std::string::npos);
+    REQUIRE(cfg.find("\"tile_dir\":\"\"") != std::string::npos);
+    REQUIRE(cfg.find("\"use_lru_mem_cache\":false") != std::string::npos);
+    REQUIRE(cfg.find("\"actions\":[\"locate\",\"route\",\"trace_attributes\"]") != std::string::npos);
+    REQUIRE(cfg.find("\"mvt_min_zoom_road_class\":[7,7,8,11,11,12,13,14]") != std::string::npos);
+    REQUIRE(cfg.find("\"mvt_cache_min_zoom\":11") != std::string::npos);
+    REQUIRE(cfg.find("\"search_cutoff\":500") != std::string::npos);
+    REQUIRE(cfg.find("\"breakage_distance\":2000") != std::string::npos);
+    REQUIRE(cfg.find("\"max_contours\":4") != std::string::npos);
+    REQUIRE(cfg.find("\"max_time_contour\":120") != std::string::npos);
+    REQUIRE(cfg.find("\"max_distance_contour\":200") != std::string::npos);
+    REQUIRE(cfg.find("\"max_shape\":16000") != std::string::npos);
+    REQUIRE(cfg.find("\"max_shape\":750000") != std::string::npos);
+    REQUIRE(cfg.find("\"min_resample\":10") != std::string::npos);
+    REQUIRE(cfg.find("\"min_multimodal_walking_distance\":1") != std::string::npos);
+    REQUIRE(cfg.find("\"max_multimodal_walking_distance\":10000") != std::string::npos);
+    REQUIRE(cfg.find("\"max_exclude_locations\":50") != std::string::npos);
+    REQUIRE(cfg.find("\"max_exclude_polygons_length\":10000") != std::string::npos);
+    REQUIRE(cfg.find("\"max_reachability\":100") != std::string::npos);
+    REQUIRE(cfg.find("\"max_radius\":500") != std::string::npos);
+    REQUIRE(cfg.find("\"max_alternates\":2") != std::string::npos);
+
+    // Ensure generated JSON is strictly valid JSON by parsing it through parse_valhalla_trace_json
+    // (which parses via JsonParser; non-matching schema returns TV_ROUTE_ERR_NO_SUITABLE_EDGES,
+    // whereas invalid JSON returns TV_ROUTE_ERR_INTERNAL).
+    tv_route_trace_result_t dummy{};
+    REQUIRE(parse_valhalla_trace_json(cfg, &dummy) == TV_ROUTE_ERR_NO_SUITABLE_EDGES);
+}
+
 } // namespace
 
 int main() {
@@ -156,6 +192,7 @@ int main() {
     test_parse_valhalla_route_preserves_detour_distance_and_duration();
     test_parse_valhalla_locate_and_171_empty_edges();
     test_parse_valhalla_trace_attributes();
+    test_build_valhalla_config_json_complete();
     std::printf("offline-routing-core Valhalla JSON parser regression tests: PASS\n");
     return EXIT_SUCCESS;
 }

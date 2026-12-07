@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -397,7 +398,152 @@ double unit_length_to_meters(const JsonValue& container) noexcept {
     return 1000.0; // Valhalla defaults to kilometers
 }
 
+std::string escape_json_string(std::string_view input) {
+    std::string out;
+    out.reserve(input.size() + 8u);
+    for (unsigned char c : input) {
+        switch (c) {
+            case '"':
+                out += "\\\"";
+                break;
+            case '\\':
+                out += "\\\\";
+                break;
+            case '\b':
+                out += "\\b";
+                break;
+            case '\f':
+                out += "\\f";
+                break;
+            case '\n':
+                out += "\\n";
+                break;
+            case '\r':
+                out += "\\r";
+                break;
+            case '\t':
+                out += "\\t";
+                break;
+            default:
+                if (c < 0x20u) {
+                    char buf[8]{};
+                    std::snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned>(c));
+                    out += buf;
+                } else {
+                    out.push_back(static_cast<char>(c));
+                }
+                break;
+        }
+    }
+    return out;
+}
+
 } // namespace
+
+std::string build_valhalla_config_json(std::string_view tiles_tar_path) {
+    const std::string escaped_tar = escape_json_string(tiles_tar_path);
+    std::string cfg;
+    cfg.reserve(2600u);
+    cfg += "{";
+    cfg += "\"additional_data\":{\"elevation\":\"\"},";
+    cfg += "\"mjolnir\":{";
+    cfg += "\"tile_extract\":\"" + escaped_tar + "\",";
+    cfg += "\"tile_dir\":\"\",";
+    cfg += "\"traffic_extract\":\"\",";
+    cfg += "\"admin\":\"\",";
+    cfg += "\"timezone\":\"\",";
+    cfg += "\"landmarks\":\"\",";
+    cfg += "\"use_lru_mem_cache\":false,";
+    cfg += "\"lru_mem_cache_hard_control\":false,";
+    cfg += "\"max_cache_size\":67108864,";
+    cfg += "\"logging\":{\"type\":\"\"}";
+    cfg += "},";
+    cfg += "\"loki\":{";
+    cfg += "\"actions\":[\"locate\",\"route\",\"trace_attributes\"],";
+    cfg += "\"use_connectivity\":true,";
+    cfg += "\"logging\":{\"type\":\"\"},";
+    cfg += "\"service_defaults\":{";
+    cfg += "\"minimum_reachability\":50,";
+    cfg += "\"radius\":0,";
+    cfg += "\"search_cutoff\":500,";
+    cfg += "\"node_snap_tolerance\":5,";
+    cfg += "\"street_side_tolerance\":5,";
+    cfg += "\"street_side_max_distance\":1000,";
+    cfg += "\"heading_tolerance\":60,";
+    cfg += "\"mvt_min_zoom_road_class\":[7,7,8,11,11,12,13,14],";
+    cfg += "\"mvt_cache_dir\":\"\",";
+    cfg += "\"mvt_cache_min_zoom\":11,";
+    cfg += "\"mvt_max_age\":\"1800\"";
+    cfg += "}";
+    cfg += "},";
+    cfg += "\"thor\":{";
+    cfg += "\"logging\":{\"type\":\"\"},";
+    cfg += "\"source_to_target_algorithm\":\"select_optimal\",";
+    cfg += "\"clear_reserved_memory\":false,";
+    cfg += "\"extended_search\":false,";
+    cfg += "\"max_reserved_labels_count_astar\":2000000,";
+    cfg += "\"max_reserved_labels_count_bidir_astar\":1000000,";
+    cfg += "\"max_reserved_labels_count_dijkstras\":4000000,";
+    cfg += "\"max_reserved_labels_count_bidir_dijkstras\":2000000,";
+    cfg += "\"costmatrix\":{\"allow_second_pass\":false}";
+    cfg += "},";
+    cfg += "\"odin\":{";
+    cfg += "\"logging\":{\"type\":\"\"},";
+    cfg += "\"markup_formatter\":{\"markup_enabled\":false}";
+    cfg += "},";
+    cfg += "\"meili\":{";
+    cfg += "\"mode\":\"bicycle\",";
+    cfg += "\"customizable\":[\"mode\",\"search_radius\",\"turn_penalty_factor\","
+           "\"gps_accuracy\",\"interpolation_distance\",\"sigma_z\",\"beta\","
+           "\"max_route_distance_factor\",\"max_route_time_factor\"],";
+    cfg += "\"verbose\":false,";
+    cfg += "\"default\":{";
+    cfg += "\"sigma_z\":4.07,";
+    cfg += "\"gps_accuracy\":5.0,";
+    cfg += "\"beta\":3,";
+    cfg += "\"max_route_distance_factor\":5,";
+    cfg += "\"max_route_time_factor\":5,";
+    cfg += "\"max_search_radius\":500,";
+    cfg += "\"breakage_distance\":2000,";
+    cfg += "\"interpolation_distance\":10,";
+    cfg += "\"search_radius\":50,";
+    cfg += "\"geometry\":false,";
+    cfg += "\"route\":true,";
+    cfg += "\"turn_penalty_factor\":0";
+    cfg += "},";
+    cfg += "\"bicycle\":{\"turn_penalty_factor\":140}";
+    cfg += "},";
+    cfg += "\"service_limits\":{";
+    cfg += "\"auto\":{\"max_distance\":5000000,\"max_locations\":20,"
+           "\"max_matrix_distance\":400000,\"max_matrix_location_pairs\":2500},";
+    cfg += "\"bicycle\":{\"max_distance\":500000,\"max_locations\":50,"
+           "\"max_matrix_distance\":200000,\"max_matrix_location_pairs\":2500},";
+    cfg += "\"pedestrian\":{\"max_distance\":250000,\"max_locations\":50,"
+           "\"max_matrix_distance\":200000,\"max_matrix_location_pairs\":2500,"
+           "\"min_multimodal_walking_distance\":1,\"max_multimodal_walking_distance\":10000,"
+           "\"min_transit_walking_distance\":1,\"max_transit_walking_distance\":10000},";
+    cfg += "\"isochrone\":{\"max_contours\":4,\"max_time_contour\":120,"
+           "\"max_distance\":25000,\"max_locations\":1,\"max_distance_contour\":200},";
+    cfg += "\"trace\":{\"max_distance\":200000,\"max_gps_accuracy\":100,"
+           "\"max_search_radius\":500,\"max_shape\":16000,"
+           "\"max_alternates\":3,\"max_alternates_shape\":100},";
+    cfg += "\"centroid\":{\"max_distance\":200000,\"max_locations\":5},";
+    cfg += "\"skadi\":{\"max_shape\":750000,\"min_resample\":10},";
+    cfg += "\"status\":{\"allow_verbose\":false},";
+    cfg += "\"max_alternates\":2,";
+    cfg += "\"max_exclude_locations\":50,";
+    cfg += "\"max_exclude_polygons_length\":10000,";
+    cfg += "\"max_exclude_polygons_vertices\":100,";
+    cfg += "\"max_radius\":500,";
+    cfg += "\"max_reachability\":100,";
+    cfg += "\"max_timedep_distance\":500000,";
+    cfg += "\"max_timedep_distance_matrix\":0,";
+    cfg += "\"max_distance_disable_hierarchy_culling\":0,";
+    cfg += "\"allow_hard_exclusions\":false";
+    cfg += "}";
+    cfg += "}";
+    return cfg;
+}
 
 bool decode_polyline6(std::string_view encoded, std::vector<tv_route_coord_t>& out_points) {
     out_points.clear();

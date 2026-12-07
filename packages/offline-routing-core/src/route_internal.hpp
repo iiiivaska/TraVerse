@@ -99,6 +99,7 @@ uint32_t decode_le_u32(const uint8_t in[4]) noexcept;
 double haversine_m(double lat1, double lon1, double lat2, double lon2) noexcept;
 std::string encode_polyline6(const std::vector<tv_route_coord_t>& points);
 bool decode_polyline6(std::string_view encoded, std::vector<tv_route_coord_t>& out_points);
+std::string build_valhalla_config_json(std::string_view tiles_tar_path);
 
 tv_route_status_t parse_valhalla_route_json(
     std::string_view json,
