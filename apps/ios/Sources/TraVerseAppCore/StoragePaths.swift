@@ -1,0 +1,64 @@
+import Foundation
+
+public enum TraVerseStoragePathError: Error, Equatable, Sendable {
+    case overlappingDatabasePaths
+    case healthKitNotIsolatedInDedicatedDirectory
+    case emptyPathComponent
+}
+
+public struct TraVerseStoragePaths: Equatable, Sendable {
+    public let mainSqliteURL: URL
+    public let healthKitDirectoryURL: URL
+    public let healthKitSqliteURL: URL
+    public let unlockedHexCacheURL: URL
+    public let walDirectoryURL: URL
+
+    public init(
+        mainSqliteURL: URL,
+        healthKitDirectoryURL: URL,
+        healthKitSqliteURL: URL,
+        unlockedHexCacheURL: URL,
+        walDirectoryURL: URL
+    ) throws {
+        let mainNorm = mainSqliteURL.standardizedFileURL
+        let hkDirNorm = healthKitDirectoryURL.standardizedFileURL
+        let hkNorm = healthKitSqliteURL.standardizedFileURL
+        let cacheNorm = unlockedHexCacheURL.standardizedFileURL
+        let walNorm = walDirectoryURL.standardizedFileURL
+
+        if mainNorm.path.isEmpty || hkNorm.path.isEmpty || cacheNorm.path.isEmpty || walNorm.path.isEmpty {
+            throw TraVerseStoragePathError.emptyPathComponent
+        }
+        // INVARIANT: Apple 5.1.3 & ADR-003 §2.1 — main.sqlite, healthkit_dir/hk.sqlite, and cache MUST stay physically isolated.
+        if mainNorm == hkNorm || mainNorm == cacheNorm || hkNorm == cacheNorm {
+            throw TraVerseStoragePathError.overlappingDatabasePaths
+        }
+        if hkNorm.deletingLastPathComponent() != hkDirNorm {
+            throw TraVerseStoragePathError.healthKitNotIsolatedInDedicatedDirectory
+        }
+        if mainNorm.deletingLastPathComponent() == hkDirNorm {
+            throw TraVerseStoragePathError.healthKitNotIsolatedInDedicatedDirectory
+        }
+
+        self.mainSqliteURL = mainNorm
+        self.healthKitDirectoryURL = hkDirNorm
+        self.healthKitSqliteURL = hkNorm
+        self.unlockedHexCacheURL = cacheNorm
+        self.walDirectoryURL = walNorm
+    }
+
+    public static func defaultContainer(baseDirectory: URL) throws -> TraVerseStoragePaths {
+        let storageDir = baseDirectory.appendingPathComponent("storage", isDirectory: true)
+        let healthKitDir = baseDirectory.appendingPathComponent("healthkit_dir", isDirectory: true)
+        let cacheDir = baseDirectory.appendingPathComponent("cache", isDirectory: true)
+        let walDir = baseDirectory.appendingPathComponent("wal", isDirectory: true)
+
+        return try TraVerseStoragePaths(
+            mainSqliteURL: storageDir.appendingPathComponent("main.sqlite", isDirectory: false),
+            healthKitDirectoryURL: healthKitDir,
+            healthKitSqliteURL: healthKitDir.appendingPathComponent("hk.sqlite", isDirectory: false),
+            unlockedHexCacheURL: cacheDir.appendingPathComponent("unlocked_hexes.sqlite", isDirectory: false),
+            walDirectoryURL: walDir
+        )
+    }
+}

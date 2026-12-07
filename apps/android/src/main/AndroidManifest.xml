@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- INVARIANT: D-60 B — non-UI shell (0 Activity screens); extractNativeLibs=false for 16 KB zipalign; allowBackup=false per ADR-003. -->
+    <application
+        android:name=".TraVerseApplication"
+        android:allowBackup="false"
+        android:extractNativeLibs="false"
+        android:label="TraVerse" />
+</manifest>

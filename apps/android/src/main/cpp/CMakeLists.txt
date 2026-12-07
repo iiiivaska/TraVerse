@@ -1,0 +1,70 @@
+cmake_minimum_required(VERSION 3.22)
+
+project(TraVerseAndroidNativeCore
+    VERSION 0.1.0
+    DESCRIPTION "Unified Android NDK r28 libtraverse_native_core.so (L0 OBJECT libs + JNI bridge)"
+    LANGUAGES C CXX
+)
+
+get_filename_component(TRAVERSE_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../../.." ABSOLUTE)
+if(NOT EXISTS "${TRAVERSE_REPO_ROOT}/cmake/deps.lock.cmake")
+    message(FATAL_ERROR "Failed to resolve TraVerse repo root from ${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
+
+# INVARIANT: ADR-005 §3.1 — load canonical dependency lock and unified C++20 toolchain before L0 SDKs.
+include("${TRAVERSE_REPO_ROOT}/cmake/deps.lock.cmake")
+include("${TRAVERSE_REPO_ROOT}/cmake/traverse-unified-toolchain.cmake")
+
+set(TRAVERSE_UNIFIED_BUILD ON CACHE BOOL "" FORCE)
+set(TV_REC_BUILD_DEMO OFF CACHE BOOL "" FORCE)
+set(TV_REC_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(TV_ROUTE_BUILD_DEMO OFF CACHE BOOL "" FORCE)
+set(TV_ROUTE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(TV_FOG_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+
+find_package(Threads REQUIRED)
+if(NOT ANDROID)
+    find_package(JNI REQUIRED)
+endif()
+
+add_subdirectory("${TRAVERSE_REPO_ROOT}/packages/ride-recording-core" "${CMAKE_CURRENT_BINARY_DIR}/l0_rec")
+add_subdirectory("${TRAVERSE_REPO_ROOT}/packages/offline-routing-core" "${CMAKE_CURRENT_BINARY_DIR}/l0_route")
+add_subdirectory("${TRAVERSE_REPO_ROOT}/packages/map-fog-engine/fog-prep" "${CMAKE_CURRENT_BINARY_DIR}/l0_fog")
+
+add_library(traverse_android_jni_obj OBJECT
+    "${TRAVERSE_REPO_ROOT}/packages/platform-adapters/native/src/traverse_jni_bridge.cpp"
+)
+
+target_include_directories(traverse_android_jni_obj
+    PRIVATE
+        "${TRAVERSE_REPO_ROOT}/packages/ride-recording-core/include"
+        "${TRAVERSE_REPO_ROOT}/packages/offline-routing-core/include"
+        "${TRAVERSE_REPO_ROOT}/packages/map-fog-engine/fog-prep/include"
+)
+if(NOT ANDROID)
+    target_include_directories(traverse_android_jni_obj PRIVATE ${JNI_INCLUDE_DIRS})
+endif()
+traverse_apply_unified_cpp_options(traverse_android_jni_obj)
+
+add_library(traverse_native_core SHARED
+    $<TARGET_OBJECTS:traverse_ride_recording_obj>
+    $<TARGET_OBJECTS:traverse_offline_routing_obj>
+    $<TARGET_OBJECTS:traverse_fog_prep_obj>
+    $<TARGET_OBJECTS:traverse_android_jni_obj>
+)
+
+target_link_libraries(traverse_native_core PRIVATE Threads::Threads)
+
+set(ELF_VERSION_SCRIPT "${TRAVERSE_REPO_ROOT}/apps/native-core/exports/elf_exports.map")
+set(TRAVERSE_LINKER_MAP_PATH "${CMAKE_CURRENT_BINARY_DIR}/libtraverse_native_core.map")
+
+# INVARIANT: 16 KB ELF PT_LOAD alignment + strict export allowlist + NDK r28 c++_static (ADR-005 §3.1, Gate 3).
+target_link_options(traverse_native_core PRIVATE
+    "-Wl,--version-script=${ELF_VERSION_SCRIPT}"
+    "-Wl,--gc-sections"
+    "-Wl,-z,max-page-size=16384"
+    "-Wl,-Map=${TRAVERSE_LINKER_MAP_PATH}"
+)
+set_target_properties(traverse_native_core PROPERTIES
+    LINK_DEPENDS "${ELF_VERSION_SCRIPT}"
+)

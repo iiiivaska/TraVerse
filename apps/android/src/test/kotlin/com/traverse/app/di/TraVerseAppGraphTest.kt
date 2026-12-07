@@ -1,0 +1,459 @@
+package com.traverse.app.di
+
+import com.traverse.adapters.healthkit.HealthKitFetchResult
+import com.traverse.adapters.healthkit.HealthKitImportOutcome
+import com.traverse.adapters.healthkit.HealthKitSourceClient
+import com.traverse.adapters.healthkit.HealthKitWorkoutRecord
+import com.traverse.adapters.nativebridge.NativeClipCircle
+import com.traverse.adapters.nativebridge.NativeClipResult
+import com.traverse.adapters.nativebridge.NativeFogCellInput
+import com.traverse.adapters.nativebridge.NativeFogCorridorPoint
+import com.traverse.adapters.nativebridge.NativeFogGeometry
+import com.traverse.adapters.nativebridge.NativeFogPrepBridge
+import com.traverse.adapters.nativebridge.NativeFogViewport
+import com.traverse.adapters.nativebridge.NativeGpsFix
+import com.traverse.adapters.nativebridge.NativeLoaderConfig
+import com.traverse.adapters.nativebridge.NativeRecordingBridge
+import com.traverse.adapters.nativebridge.NativeRouteResponse
+import com.traverse.adapters.nativebridge.NativeRoutingBridge
+import com.traverse.adapters.nativebridge.NativeWalRecovery
+import com.traverse.adapters.nativebridge.TvFogStatus
+import com.traverse.adapters.nativebridge.TvRecStatus
+import com.traverse.adapters.nativebridge.TvRouteStatus
+import com.traverse.domain.entitlements.AccessState
+import com.traverse.domain.entitlements.PersistedEntitlementState
+import com.traverse.domain.entitlements.PlanType
+import com.traverse.domain.model.GeoCoordinate
+import com.traverse.domain.model.HexId
+import com.traverse.domain.model.PrivacyZoneKind
+import com.traverse.domain.model.Ride
+import com.traverse.domain.model.RideProvenance
+import com.traverse.domain.model.SourceProvider
+import com.traverse.domain.model.TrackPoint
+import com.traverse.domain.model.UuidV7
+import com.traverse.domain.model.UuidV7Generator
+import com.traverse.domain.ports.Clock
+import com.traverse.presentation.atlas.AtlasMapIntent
+import com.traverse.presentation.garage.BikeGarageIntent
+import com.traverse.presentation.imports.BulkImportIntent
+import com.traverse.presentation.imports.BulkImportPhase
+import com.traverse.presentation.imports.ImportCandidate
+import com.traverse.presentation.imports.ImportEntryOutcome
+import com.traverse.presentation.paywall.PaywallIntent
+import com.traverse.presentation.privacy.PrivacyZoneIntent
+import com.traverse.presentation.ride.ActiveRideHudIntent
+import com.traverse.presentation.ride.RideRecordingPhase
+import com.traverse.presentation.summary.PostRideSummaryIntent
+import com.traverse.storage.JvmStorageFactory
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import java.io.File
+import java.nio.file.Files
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class TraVerseAppGraphTest {
+
+    @Test
+    fun wiresAllSevenViewModelsAcrossL2AndL3() = runTest {
+        val tempRoot = Files.createTempDirectory("traverse-app-graph-test").toFile()
+        try {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val clock = Clock { 1_770_000_000_000L }
+            val idGen = UuidV7Generator(clock, Random(42))
+            val riderId = idGen.next()
+            val startRes8 = HexId(0x881f1d4881fffffL)
+            val hexA = HexId(0x8a1f1d488007fffL)
+            val hexB = HexId(0x8a1f1d48800ffffL)
+
+            val fakeRec = InMemoryRecordingBridge()
+            val fakeRoute = InMemoryRoutingBridge()
+            val fakeFog = InMemoryFogPrepBridge()
+            val paths = testStoragePaths(tempRoot)
+            val bundle = JvmStorageFactory.create(
+                mainUrl = "jdbc:sqlite:${paths.mainDbFile.absolutePath}",
+                hkUrl = "jdbc:sqlite:${paths.healthKitDbFile.absolutePath}",
+                cacheUrl = "jdbc:sqlite:${paths.cacheDbFile.absolutePath}",
+            )
+            val handle = TraVerseStorageHandle(bundle.repository, paths) { bundle.close() }
+
+            val graph = TraVerseAppGraph.create(
+                riderId = riderId,
+                storageHandle = handle,
+                nativeBridges = TraVerseNativeBridges(fakeRec, fakeRoute, fakeFog),
+                clock = clock,
+                idGenerator = idGen,
+                random = Random(7),
+                parentScope = CoroutineScope(dispatcher),
+                ownsScope = false,
+                startCellResolver = { startRes8 },
+                hexCenterResolver = { hex ->
+                    when (hex) {
+                        hexA -> GeoCoordinate(52.5145, 13.3501)
+                        hexB -> GeoCoordinate(52.5200, 13.3600)
+                        else -> null
+                    }
+                },
+            )
+
+            // 1. BikeGarageViewModel (L3 -> L2 storage)
+            graph.bikeGarageViewModel.onIntent(BikeGarageIntent.AddBike(name = "Gravel Explorer", brand = "Canyon"))
+            advanceUntilIdle()
+            assertEquals(1, graph.bikeGarageViewModel.uiState.value.bikes.size)
+            val bikeId = graph.bikeGarageViewModel.uiState.value.bikes.single().bike.id
+
+            // 2. ActiveRideHudViewModel -> NativeRecordingAdapter -> StorageRepository
+            graph.activeRideHudViewModel.onIntent(
+                ActiveRideHudIntent.StartRide(riderId = riderId, bikeId = bikeId, title = "Tiergarten Loop"),
+            )
+            advanceUntilIdle()
+            assertEquals(RideRecordingPhase.RECORDING, graph.activeRideHudViewModel.uiState.value.phase)
+
+            graph.activeRideHudViewModel.onIntent(
+                ActiveRideHudIntent.RecordFix(
+                    point = TrackPoint(52.5145, 13.3501, 1_770_000_001_000L, 34.0, 5.0, 6.0),
+                    discoveredHexId = hexA,
+                    startH3Res8 = startRes8,
+                ),
+            )
+            graph.activeRideHudViewModel.onIntent(
+                ActiveRideHudIntent.RecordFix(
+                    point = TrackPoint(52.5200, 13.3600, 1_770_000_061_000L, 35.0, 5.0, 6.5),
+                    discoveredHexId = hexB,
+                ),
+            )
+            advanceUntilIdle()
+
+            graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.FinishRide)
+            advanceUntilIdle()
+            assertEquals(RideRecordingPhase.SUMMARY, graph.activeRideHudViewModel.uiState.value.phase)
+            val completedRide = assertNotNull(graph.activeRideHudViewModel.uiState.value.completedRide)
+
+            // 3. AtlasMapViewModel reads unlocked Hexes from StorageRepository + routes via NativeRoutingAdapter
+            assertTrue(graph.routingAdapter.open("/synthetic/active_tiles.tar"))
+            graph.atlasMapViewModel.onIntent(AtlasMapIntent.Load)
+            graph.atlasMapViewModel.onIntent(
+                AtlasMapIntent.CalculateRoute(
+                    listOf(GeoCoordinate(52.5145, 13.3501), GeoCoordinate(52.5200, 13.3600)),
+                ),
+            )
+            advanceUntilIdle()
+            assertEquals(2, graph.atlasMapViewModel.uiState.value.territory.unlockedHexes.size)
+            assertNotNull(graph.atlasMapViewModel.uiState.value.plannedRoute)
+
+            // 4. PrivacyZoneViewModel creates a zone persisted in main.sqlite
+            graph.privacyZoneViewModel.onIntent(
+                PrivacyZoneIntent.CreateZone(
+                    name = "Home",
+                    kind = PrivacyZoneKind.HOME,
+                    centerLatDeg = 52.5145,
+                    centerLonDeg = 13.3501,
+                    radiusMeters = 500.0,
+                ),
+            )
+            advanceUntilIdle()
+            assertEquals(1, graph.privacyZoneViewModel.uiState.value.zones.size)
+
+            // 5. PostRideSummaryViewModel loads finalized Ride and runs NativeCircleClipperAdapter
+            graph.postRideSummaryViewModel.onIntent(PostRideSummaryIntent.LoadRide(completedRide.id))
+            advanceUntilIdle()
+            assertEquals(completedRide.id, graph.postRideSummaryViewModel.uiState.value.ride?.id)
+            assertEquals(1, graph.postRideSummaryViewModel.uiState.value.activePrivacyZoneCount)
+            graph.postRideSummaryViewModel.onIntent(PostRideSummaryIntent.PrepareExportPreview(seed = 123L))
+            advanceUntilIdle()
+            assertNotNull(graph.postRideSummaryViewModel.uiState.value.exportPreview)
+
+            // 6. BulkImportViewModel imports a distinct GPX Ride through deduplicator into StorageRepository
+            val importedRideId = idGen.next()
+            val candidate = ImportCandidate(
+                entryPath = "rides/tiergarten.gpx",
+                sourceProvider = SourceProvider.FILE_IMPORT_GPX,
+                archiveHash = "sha256-synthetic-01",
+                parse = {
+                    ImportEntryOutcome.Parsed(
+                        Ride(
+                            id = importedRideId,
+                            riderId = riderId,
+                            startedAtMs = 1_770_010_000_000L,
+                            endedAtMs = 1_770_011_000_000L,
+                            distanceMeters = 4_200.0,
+                            startH3Res8 = startRes8,
+                            unlockedHexIds = setOf(hexB),
+                            provenance = RideProvenance(sourceProvider = SourceProvider.FILE_IMPORT_GPX),
+                        ),
+                    )
+                },
+            )
+            graph.bulkImportViewModel.onIntent(BulkImportIntent.StartImport(listOf(candidate)))
+            advanceUntilIdle()
+            assertEquals(BulkImportPhase.COMPLETED, graph.bulkImportViewModel.uiState.value.phase)
+            assertEquals(1, graph.bulkImportViewModel.uiState.value.acceptedCount)
+
+            // 7. PaywallViewModel evaluates offline 14d grace via RevenueCatEntitlementAdapter
+            graph.storage.saveEntitlementState(
+                PersistedEntitlementState(
+                    planType = PlanType.PRO_ANNUAL,
+                    paidThroughEpochMs = 1_770_000_000_000L + 5L * 86_400_000L,
+                    lastVerifiedOnlineEpochMs = 1_770_000_000_000L - 86_400_000L,
+                    maxSeenWallClockMs = 1_770_000_000_000L,
+                    activeAccountId = "anon-rider-01",
+                ),
+            )
+            graph.paywallViewModel.onIntent(PaywallIntent.RefreshEntitlement(isRideActive = false))
+            advanceUntilIdle()
+            assertEquals(AccessState.PRO_OFFLINE_GRACE, graph.paywallViewModel.uiState.value.accessState)
+
+            // Verify unified native library naming invariant
+            assertEquals("traverse_native_core", NativeLoaderConfig.UNIFIED_LIBRARY_NAME)
+
+            // Clean idempotent teardown releases native handles and SQLite drivers
+            assertTrue(graph.fogPrepAdapter.open())
+            graph.close()
+            assertTrue(graph.isClosed)
+            assertFalse(graph.routingAdapter.isOpen())
+            assertEquals(1, fakeRoute.closedActorCount)
+            assertEquals(1, fakeFog.destroyedCount)
+            graph.close()
+            assertEquals(1, fakeRoute.closedActorCount)
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun enforcesPhysicalMainAndHealthKitSqliteIsolation() = runTest {
+        val tempRoot = Files.createTempDirectory("traverse-hk-isolation-test").toFile()
+        try {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val clock = Clock { 1_770_000_000_000L }
+            val idGen = UuidV7Generator(clock, Random(99))
+            val riderId = idGen.next()
+            val startRes8 = HexId(0x881f1d4881fffffL)
+            val mainHex = HexId(0x8a1f1d488017fffL)
+            val hkHex = HexId(0x8a1f1d48801ffffL)
+
+            val paths = testStoragePaths(tempRoot)
+            val bundle = JvmStorageFactory.create(
+                mainUrl = "jdbc:sqlite:${paths.mainDbFile.absolutePath}",
+                hkUrl = "jdbc:sqlite:${paths.healthKitDbFile.absolutePath}",
+                cacheUrl = "jdbc:sqlite:${paths.cacheDbFile.absolutePath}",
+            )
+            val handle = TraVerseStorageHandle(bundle.repository, paths) { bundle.close() }
+            val hkClient = object : HealthKitSourceClient {
+                override suspend fun fetchCyclingWorkouts(sinceEpochMs: Long?): HealthKitFetchResult =
+                    HealthKitFetchResult.Success(
+                        listOf(
+                            HealthKitWorkoutRecord(
+                                externalWorkoutId = "hk-synthetic-01",
+                                sourceBundleId = "com.apple.workout",
+                                startedAtMs = 1_770_020_000_000L,
+                                endedAtMs = 1_770_023_000_000L,
+                                distanceMeters = 9_500.0,
+                                startH3Res8 = startRes8,
+                                unlockedHexIds = setOf(hkHex),
+                            ),
+                        ),
+                    )
+            }
+
+            val graph = TraVerseAppGraph.create(
+                riderId = riderId,
+                storageHandle = handle,
+                nativeBridges = TraVerseNativeBridges(
+                    InMemoryRecordingBridge(),
+                    InMemoryRoutingBridge(),
+                    InMemoryFogPrepBridge(),
+                ),
+                healthKitClient = hkClient,
+                clock = clock,
+                idGenerator = idGen,
+                parentScope = CoroutineScope(dispatcher),
+                ownsScope = false,
+            )
+
+            graph.storage.saveRide(
+                Ride(
+                    id = idGen.next(),
+                    riderId = riderId,
+                    startedAtMs = 1_770_000_000_000L,
+                    endedAtMs = 1_770_001_000_000L,
+                    distanceMeters = 3_100.0,
+                    startH3Res8 = startRes8,
+                    unlockedHexIds = setOf(mainHex),
+                    provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
+                ),
+            )
+
+            val outcome = graph.healthKitAdapter.importCyclingWorkouts(riderId)
+            assertTrue(outcome is HealthKitImportOutcome.Completed)
+            assertEquals(1, outcome.importedCount)
+            assertTrue(paths.mainDbFile.exists())
+            assertTrue(paths.healthKitDbFile.exists())
+            assertEquals(1, graph.storage.getMainRidesOnly().size)
+            assertEquals(1, graph.storage.getHealthKitRidesOnly().size)
+            assertEquals(2, graph.storage.getLiveUnlockedHexes().size)
+
+            graph.healthKitAdapter.purgeLocalHealthKitData()
+            assertEquals(1, graph.storage.getMainRidesOnly().size)
+            assertEquals(0, graph.storage.getHealthKitRidesOnly().size)
+            assertEquals(setOf(mainHex), graph.storage.getLiveUnlockedHexes().map { it.id }.toSet())
+
+            graph.close()
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun rejectsOverlappingMainAndHealthKitDirectories() {
+        val tempRoot = Files.createTempDirectory("traverse-paths-test").toFile()
+        try {
+            val sharedDir = File(tempRoot, "shared")
+            assertFailsWith<IllegalArgumentException> {
+                TraVerseStoragePaths(
+                    mainDbFile = File(sharedDir, "main.sqlite"),
+                    healthKitDbFile = File(sharedDir, "hk.sqlite"),
+                    cacheDbFile = File(tempRoot, "cache/unlocked_hexes.sqlite"),
+                    walDirectory = File(tempRoot, "wal"),
+                )
+            }
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    private fun testStoragePaths(root: File): TraVerseStoragePaths {
+        val mainDir = File(root, "storage").apply { mkdirs() }
+        val hkDir = File(root, "healthkit").apply { mkdirs() }
+        val cacheDir = File(root, "cache").apply { mkdirs() }
+        val walDir = File(root, "wal").apply { mkdirs() }
+        return TraVerseStoragePaths(
+            mainDbFile = File(mainDir, "main.sqlite"),
+            healthKitDbFile = File(hkDir, "hk.sqlite"),
+            cacheDbFile = File(cacheDir, "unlocked_hexes.sqlite"),
+            walDirectory = walDir,
+        )
+    }
+}
+
+private class InMemoryRecordingBridge : NativeRecordingBridge {
+    private var nextHandle = 1L
+    private val pathByHandle = linkedMapOf<Long, String>()
+    private val fixesByPath = linkedMapOf<String, MutableList<NativeGpsFix>>()
+
+    override fun abiVersion(): Int = NativeLoaderConfig.EXPECTED_REC_ABI_VERSION
+
+    override fun h3PinMajor(): Int = NativeLoaderConfig.EXPECTED_H3_PIN_MAJOR
+
+    override fun openWal(path: String): Long {
+        val handle = nextHandle++
+        pathByHandle[handle] = path
+        fixesByPath.getOrPut(path) { mutableListOf() }
+        return handle
+    }
+
+    override fun appendFix(walHandle: Long, fix: NativeGpsFix): TvRecStatus {
+        val path = pathByHandle[walHandle] ?: return TvRecStatus.ERR_INVALID_ARG
+        fixesByPath.getValue(path).add(fix)
+        return TvRecStatus.OK
+    }
+
+    override fun recoverWal(path: String, gapBreakMs: Long): NativeWalRecovery {
+        val fixes = fixesByPath[path]?.toList() ?: return NativeWalRecovery(TvRecStatus.ERR_IO)
+        return NativeWalRecovery(
+            status = TvRecStatus.OK,
+            fixes = fixes,
+            formatVersion = 1,
+            segmentCount = if (fixes.isEmpty()) 0 else 1,
+        )
+    }
+
+    override fun closeWal(walHandle: Long): TvRecStatus =
+        if (pathByHandle.remove(walHandle) != null) TvRecStatus.OK else TvRecStatus.ERR_INVALID_ARG
+
+    override fun clipCircles(
+        points: List<NativeGpsFix>,
+        circles: List<NativeClipCircle>,
+        minTrimMeters: Double,
+        maxTrimMeters: Double,
+        seed: Long,
+    ): NativeClipResult =
+        NativeClipResult(
+            status = TvRecStatus.OK,
+            points = points.drop(1),
+            segmentCount = if (points.size > 1) 1 else 0,
+            appliedTrimMeters = minTrimMeters,
+        )
+}
+
+private class InMemoryRoutingBridge : NativeRoutingBridge {
+    private var nextHandle = 1L
+    var closedActorCount: Int = 0
+        private set
+
+    override fun abiVersion(): Int = NativeLoaderConfig.EXPECTED_ROUTE_ABI_VERSION
+
+    override fun openActor(tilesTarPath: String): Long = nextHandle++
+
+    override fun closeActor(actorHandle: Long) {
+        if (actorHandle > 0L) closedActorCount++
+    }
+
+    override fun workerStackSize(actorHandle: Long): Long = NativeLoaderConfig.MIN_ROUTER_STACK_BYTES
+
+    override fun route(
+        actorHandle: Long,
+        waypoints: List<GeoCoordinate>,
+        searchCutoffMeters: Double,
+        stepsFactor: Double,
+    ): NativeRouteResponse =
+        NativeRouteResponse(
+            status = TvRouteStatus.OK,
+            distanceMeters = 1_250.0,
+            durationSeconds = 250.0,
+            maxSnapDistanceMeters = 4.0,
+            tilesTraversed = 1,
+            polyline6 = "synthetic_poly6",
+        )
+}
+
+private class InMemoryFogPrepBridge : NativeFogPrepBridge {
+    private var nextHandle = 1L
+    var destroyedCount: Int = 0
+        private set
+
+    override fun abiVersion(): Int = NativeLoaderConfig.EXPECTED_FOG_ABI_VERSION
+
+    override fun h3PinMajor(): Int = NativeLoaderConfig.EXPECTED_H3_PIN_MAJOR
+
+    override fun create(): Long = nextHandle++
+
+    override fun destroy(handle: Long) {
+        if (handle > 0L) destroyedCount++
+    }
+
+    override fun setExploredCells(handle: Long, cells: List<NativeFogCellInput>): TvFogStatus = TvFogStatus.OK
+
+    override fun setCorridors(handle: Long, points: List<NativeFogCorridorPoint>): TvFogStatus = TvFogStatus.OK
+
+    override fun submitViewport(handle: Long, viewport: NativeFogViewport): TvFogStatus = TvFogStatus.OK
+
+    override fun acquireLatest(handle: Long): NativeFogGeometry = NativeFogGeometry(status = TvFogStatus.OK)
+
+    override fun waitLatest(handle: Long, minGenerationId: Long, timeoutMs: Int): NativeFogGeometry =
+        NativeFogGeometry(status = TvFogStatus.OK)
+
+    override fun prepareSync(handle: Long, viewport: NativeFogViewport): NativeFogGeometry =
+        NativeFogGeometry(status = TvFogStatus.OK, generationId = viewport.generationId)
+
+    override fun releaseBuffer(handle: Long, slotIndex: Int) = Unit
+}

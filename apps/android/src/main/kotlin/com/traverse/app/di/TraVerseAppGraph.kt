@@ -1,0 +1,428 @@
+package com.traverse.app.di
+
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.sqlite.db.SupportSQLiteDatabase
+import app.cash.sqldelight.db.QueryResult
+import app.cash.sqldelight.db.SqlDriver
+import app.cash.sqldelight.db.SqlSchema
+import app.cash.sqldelight.driver.android.AndroidSqliteDriver
+import com.traverse.adapters.billing.RevenueCatClient
+import com.traverse.adapters.billing.RevenueCatCustomerSnapshot
+import com.traverse.adapters.billing.RevenueCatEntitlementAdapter
+import com.traverse.adapters.healthkit.HealthKitAdapter
+import com.traverse.adapters.healthkit.HealthKitFetchResult
+import com.traverse.adapters.healthkit.HealthKitSourceClient
+import com.traverse.adapters.location.LocationSessionAdapter
+import com.traverse.adapters.nativebridge.JvmJniNativeBridge
+import com.traverse.adapters.nativebridge.NativeCircleClipperAdapter
+import com.traverse.adapters.nativebridge.NativeFogPrepAdapter
+import com.traverse.adapters.nativebridge.NativeFogPrepBridge
+import com.traverse.adapters.nativebridge.NativeLoaderConfig
+import com.traverse.adapters.nativebridge.NativeRecordingAdapter
+import com.traverse.adapters.nativebridge.NativeRecordingBridge
+import com.traverse.adapters.nativebridge.NativeRoutingAdapter
+import com.traverse.adapters.nativebridge.NativeRoutingBridge
+import com.traverse.adapters.redactor.TraVerseRedactor
+import com.traverse.domain.dedup.MultiSourceDeduplicator
+import com.traverse.domain.entitlements.EntitlementEngine
+import com.traverse.domain.entitlements.ProductSku
+import com.traverse.domain.model.GeoCoordinate
+import com.traverse.domain.model.HexId
+import com.traverse.domain.model.UuidV7
+import com.traverse.domain.model.UuidV7Generator
+import com.traverse.domain.ports.Clock
+import com.traverse.presentation.atlas.AtlasMapViewModel
+import com.traverse.presentation.atlas.RegionPackHexIndexPort
+import com.traverse.presentation.garage.BikeGarageViewModel
+import com.traverse.presentation.garage.InMemoryMaintenanceScheduleStore
+import com.traverse.presentation.garage.MaintenanceScheduleStore
+import com.traverse.presentation.imports.BulkImportViewModel
+import com.traverse.presentation.imports.ImportCheckpointStore
+import com.traverse.presentation.imports.InMemoryImportCheckpointStore
+import com.traverse.presentation.paywall.BillingActionPort
+import com.traverse.presentation.paywall.BillingActionResult
+import com.traverse.presentation.paywall.PaywallViewModel
+import com.traverse.presentation.privacy.PrivacyZoneViewModel
+import com.traverse.presentation.ride.ActiveRideHudViewModel
+import com.traverse.presentation.ride.StartCellResolverPort
+import com.traverse.presentation.summary.PostRideSummaryViewModel
+import com.traverse.presentation.summary.TrackHexResolverPort
+import com.traverse.storage.StorageRepository
+import com.traverse.storage.db.cache.UnlockedHexCacheDatabase
+import com.traverse.storage.db.hk.HealthKitDatabase
+import com.traverse.storage.db.main.MainDatabase
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.random.Random
+
+data class TraVerseStoragePaths(
+    val mainDbFile: File,
+    val healthKitDbFile: File,
+    val cacheDbFile: File,
+    val walDirectory: File,
+) {
+    init {
+        val mainCanonical = mainDbFile.canonicalFile
+        val hkCanonical = healthKitDbFile.canonicalFile
+        val cacheCanonical = cacheDbFile.canonicalFile
+        // INVARIANT: ADR-003 §2.1 & Apple 5.1.3 — main.sqlite, hk.sqlite, and cache MUST stay physically isolated.
+        require(mainCanonical != hkCanonical) { "main.sqlite and hk.sqlite paths must be distinct" }
+        require(mainCanonical != cacheCanonical) { "main.sqlite and cache DB paths must be distinct" }
+        require(hkCanonical != cacheCanonical) { "hk.sqlite and cache DB paths must be distinct" }
+        require(mainCanonical.parentFile != hkCanonical.parentFile) {
+            "hk.sqlite must live in a dedicated isolated directory separate from main.sqlite"
+        }
+    }
+
+    companion object {
+        fun forAndroid(context: Context): TraVerseStoragePaths =
+            TraVerseStoragePaths(
+                mainDbFile = File(File(context.filesDir, "storage"), "main.sqlite"),
+                healthKitDbFile = File(File(context.noBackupFilesDir, "healthkit"), "hk.sqlite"),
+                cacheDbFile = File(File(context.cacheDir, "storage"), "unlocked_hexes.sqlite"),
+                walDirectory = File(context.filesDir, "wal"),
+            )
+    }
+}
+
+data class TraVerseStorageHandle(
+    val repository: StorageRepository,
+    val paths: TraVerseStoragePaths,
+    private val closeDrivers: () -> Unit,
+) : AutoCloseable {
+    private val closed = AtomicBoolean(false)
+
+    override fun close() {
+        if (closed.compareAndSet(false, true)) {
+            closeDrivers()
+        }
+    }
+}
+
+data class TraVerseNativeBridges(
+    val recording: NativeRecordingBridge,
+    val routing: NativeRoutingBridge,
+    val fogPrep: NativeFogPrepBridge,
+)
+
+class TraVerseAppGraph private constructor(
+    val riderId: UuidV7,
+    val storagePaths: TraVerseStoragePaths,
+    private val storageHandle: TraVerseStorageHandle,
+    val redactor: TraVerseRedactor,
+    val clock: Clock,
+    val idGenerator: UuidV7Generator,
+    val entitlementEngine: EntitlementEngine,
+    val deduplicator: MultiSourceDeduplicator,
+    val recordingAdapter: NativeRecordingAdapter,
+    val circleClipperAdapter: NativeCircleClipperAdapter,
+    val routingAdapter: NativeRoutingAdapter,
+    val fogPrepAdapter: NativeFogPrepAdapter,
+    val entitlementAdapter: RevenueCatEntitlementAdapter,
+    val locationSessionAdapter: LocationSessionAdapter,
+    val healthKitAdapter: HealthKitAdapter,
+    val atlasMapViewModel: AtlasMapViewModel,
+    val activeRideHudViewModel: ActiveRideHudViewModel,
+    val postRideSummaryViewModel: PostRideSummaryViewModel,
+    val bulkImportViewModel: BulkImportViewModel,
+    val privacyZoneViewModel: PrivacyZoneViewModel,
+    val bikeGarageViewModel: BikeGarageViewModel,
+    val paywallViewModel: PaywallViewModel,
+    private val appScope: CoroutineScope,
+    private val ownsScope: Boolean,
+) : AutoCloseable {
+    private val closed = AtomicBoolean(false)
+
+    val storage: StorageRepository
+        get() = storageHandle.repository
+
+    val isClosed: Boolean
+        get() = closed.get()
+
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        if (ownsScope) {
+            appScope.cancel()
+        }
+        runBlocking {
+            recordingAdapter.closeAllActiveSessions()
+            routingAdapter.close()
+            fogPrepAdapter.close()
+        }
+        storageHandle.close()
+    }
+
+    companion object {
+        fun createForAndroid(
+            context: Context,
+            riderId: UuidV7? = null,
+            revenueCatClient: RevenueCatClient = FailOpenOfflineRevenueCatClient,
+            healthKitClient: HealthKitSourceClient = UnavailableHealthKitClient,
+            billingActions: BillingActionPort = UnconfiguredBillingActionPort,
+            clock: Clock = Clock { System.currentTimeMillis() },
+            dispatcher: CoroutineDispatcher = Dispatchers.Default,
+            onDiagnostic: ((String) -> Unit)? = null,
+        ): TraVerseAppGraph {
+            val paths = TraVerseStoragePaths.forAndroid(context)
+            paths.walDirectory.mkdirs()
+
+            val mainDriver = createAndroidDriver(context, paths.mainDbFile, MainDatabase.Schema)
+            val hkDriver = createAndroidDriver(context, paths.healthKitDbFile, HealthKitDatabase.Schema)
+            val cacheDriver = createAndroidDriver(context, paths.cacheDbFile, UnlockedHexCacheDatabase.Schema)
+
+            val repository = StorageRepository(
+                mainDb = MainDatabase(mainDriver),
+                hkDb = HealthKitDatabase(hkDriver),
+                cacheDb = UnlockedHexCacheDatabase(cacheDriver),
+            )
+            val storageHandle = TraVerseStorageHandle(
+                repository = repository,
+                paths = paths,
+                closeDrivers = {
+                    mainDriver.close()
+                    hkDriver.close()
+                    cacheDriver.close()
+                },
+            )
+
+            // INVARIANT: ADR-005 §3.1 — load unified libtraverse_native_core.so once via NativeLoaderConfig.
+            val jniBridge = JvmJniNativeBridge.load(NativeLoaderConfig.UNIFIED_LIBRARY_NAME)
+            val nativeBridges = TraVerseNativeBridges(
+                recording = jniBridge.recording,
+                routing = jniBridge.routing,
+                fogPrep = jniBridge.fogPrep,
+            )
+
+            val idGen = UuidV7Generator(clock)
+            return create(
+                riderId = riderId ?: idGen.next(),
+                storageHandle = storageHandle,
+                nativeBridges = nativeBridges,
+                revenueCatClient = revenueCatClient,
+                healthKitClient = healthKitClient,
+                billingActions = billingActions,
+                clock = clock,
+                idGenerator = idGen,
+                parentScope = CoroutineScope(SupervisorJob() + dispatcher),
+                ownsScope = true,
+                onDiagnostic = onDiagnostic,
+            )
+        }
+
+        fun create(
+            riderId: UuidV7,
+            storageHandle: TraVerseStorageHandle,
+            nativeBridges: TraVerseNativeBridges,
+            revenueCatClient: RevenueCatClient = FailOpenOfflineRevenueCatClient,
+            healthKitClient: HealthKitSourceClient = UnavailableHealthKitClient,
+            billingActions: BillingActionPort = UnconfiguredBillingActionPort,
+            clock: Clock = Clock { System.currentTimeMillis() },
+            idGenerator: UuidV7Generator = UuidV7Generator(clock),
+            random: Random = Random.Default,
+            parentScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+            ownsScope: Boolean = true,
+            regionPackHexIndex: RegionPackHexIndexPort = RegionPackHexIndexPort { _, _ -> null },
+            startCellResolver: StartCellResolverPort = StartCellResolverPort { null },
+            trackHexResolver: TrackHexResolverPort = TrackHexResolverPort { emptySet() },
+            hexCenterResolver: ((HexId) -> GeoCoordinate?)? = null,
+            checkpointStore: ImportCheckpointStore = InMemoryImportCheckpointStore(),
+            scheduleStore: MaintenanceScheduleStore = InMemoryMaintenanceScheduleStore(),
+            onDiagnostic: ((String) -> Unit)? = null,
+        ): TraVerseAppGraph {
+            val redactor = TraVerseRedactor()
+            val entitlementEngine = EntitlementEngine(clock)
+            val deduplicator = MultiSourceDeduplicator()
+
+            val recordingAdapter = NativeRecordingAdapter(
+                bridge = nativeBridges.recording,
+                walDirectory = storageHandle.paths.walDirectory.absolutePath,
+                uuidGenerator = idGenerator,
+                redactor = redactor,
+                onDiagnostic = onDiagnostic,
+            )
+            val circleClipperAdapter = NativeCircleClipperAdapter(
+                bridge = nativeBridges.recording,
+                hexCenterResolver = hexCenterResolver,
+            )
+            val routingAdapter = NativeRoutingAdapter(
+                bridge = nativeBridges.routing,
+                clock = clock,
+                uuidGenerator = idGenerator,
+                redactor = redactor,
+                onDiagnostic = onDiagnostic,
+            )
+            val fogPrepAdapter = NativeFogPrepAdapter(
+                bridge = nativeBridges.fogPrep,
+            )
+            val entitlementAdapter = RevenueCatEntitlementAdapter(
+                client = revenueCatClient,
+                redactor = redactor,
+                onDiagnostic = onDiagnostic,
+            )
+            val locationSessionAdapter = LocationSessionAdapter(
+                recordingPort = recordingAdapter,
+                redactor = redactor,
+                onDiagnostic = onDiagnostic,
+            )
+            val healthKitAdapter = HealthKitAdapter(
+                client = healthKitClient,
+                storagePort = storageHandle.repository,
+                clock = clock,
+                uuidGenerator = idGenerator,
+                redactor = redactor,
+                deduplicator = deduplicator,
+                onDiagnostic = onDiagnostic,
+            )
+
+            val vmScope = CoroutineScope(parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[kotlinx.coroutines.Job]))
+
+            val atlasMapViewModel = AtlasMapViewModel(
+                riderId = riderId,
+                storagePort = storageHandle.repository,
+                routingEngine = routingAdapter,
+                redactor = redactor,
+                scope = vmScope,
+                regionPackHexIndex = regionPackHexIndex,
+            )
+            val activeRideHudViewModel = ActiveRideHudViewModel(
+                recordingPort = recordingAdapter,
+                storagePort = storageHandle.repository,
+                entitlementEngine = entitlementEngine,
+                clock = clock,
+                idGenerator = idGenerator,
+                redactor = redactor,
+                scope = vmScope,
+                startCellResolver = startCellResolver,
+            )
+            val postRideSummaryViewModel = PostRideSummaryViewModel(
+                storagePort = storageHandle.repository,
+                circleClipper = circleClipperAdapter,
+                redactor = redactor,
+                scope = vmScope,
+                trackHexResolver = trackHexResolver,
+            )
+            val bulkImportViewModel = BulkImportViewModel(
+                storagePort = storageHandle.repository,
+                deduplicator = deduplicator,
+                clock = clock,
+                idGenerator = idGenerator,
+                redactor = redactor,
+                scope = vmScope,
+                checkpointStore = checkpointStore,
+            )
+            val privacyZoneViewModel = PrivacyZoneViewModel(
+                storagePort = storageHandle.repository,
+                entitlementEngine = entitlementEngine,
+                clock = clock,
+                idGenerator = idGenerator,
+                redactor = redactor,
+                scope = vmScope,
+                random = random,
+                diagnosticSink = onDiagnostic,
+            )
+            val bikeGarageViewModel = BikeGarageViewModel(
+                storagePort = storageHandle.repository,
+                scheduleStore = scheduleStore,
+                entitlementEngine = entitlementEngine,
+                clock = clock,
+                idGenerator = idGenerator,
+                redactor = redactor,
+                scope = vmScope,
+            )
+            val paywallViewModel = PaywallViewModel(
+                storagePort = storageHandle.repository,
+                entitlementProvider = entitlementAdapter,
+                billingActions = billingActions,
+                entitlementEngine = entitlementEngine,
+                redactor = redactor,
+                scope = vmScope,
+            )
+
+            return TraVerseAppGraph(
+                riderId = riderId,
+                storagePaths = storageHandle.paths,
+                storageHandle = storageHandle,
+                redactor = redactor,
+                clock = clock,
+                idGenerator = idGenerator,
+                entitlementEngine = entitlementEngine,
+                deduplicator = deduplicator,
+                recordingAdapter = recordingAdapter,
+                circleClipperAdapter = circleClipperAdapter,
+                routingAdapter = routingAdapter,
+                fogPrepAdapter = fogPrepAdapter,
+                entitlementAdapter = entitlementAdapter,
+                locationSessionAdapter = locationSessionAdapter,
+                healthKitAdapter = healthKitAdapter,
+                atlasMapViewModel = atlasMapViewModel,
+                activeRideHudViewModel = activeRideHudViewModel,
+                postRideSummaryViewModel = postRideSummaryViewModel,
+                bulkImportViewModel = bulkImportViewModel,
+                privacyZoneViewModel = privacyZoneViewModel,
+                bikeGarageViewModel = bikeGarageViewModel,
+                paywallViewModel = paywallViewModel,
+                appScope = if (ownsScope) parentScope else vmScope,
+                ownsScope = true,
+            )
+        }
+
+        private fun createAndroidDriver(
+            context: Context,
+            dbFile: File,
+            schema: SqlSchema<QueryResult.Value<Unit>>,
+        ): SqlDriver {
+            val targetDir = requireNotNull(dbFile.parentFile) { "Database parent directory required" }
+            targetDir.mkdirs()
+            return AndroidSqliteDriver(
+                schema = schema,
+                context = IsolatedDatabaseContext(context, targetDir),
+                name = dbFile.name,
+                callback = ForeignKeysEnabledCallback(schema),
+            )
+        }
+    }
+}
+
+private class IsolatedDatabaseContext(
+    base: Context,
+    private val directory: File,
+) : ContextWrapper(base) {
+    override fun getDatabasePath(name: String): File {
+        directory.mkdirs()
+        return File(directory, name)
+    }
+}
+
+private class ForeignKeysEnabledCallback(
+    schema: SqlSchema<QueryResult.Value<Unit>>,
+) : AndroidSqliteDriver.Callback(schema) {
+    override fun onConfigure(db: SupportSQLiteDatabase) {
+        super.onConfigure(db)
+        db.setForeignKeyConstraintsEnabled(true)
+    }
+}
+
+private object FailOpenOfflineRevenueCatClient : RevenueCatClient {
+    // INVARIANT: ADR-004 14d offline grace — fail-open when billing SDK is unconfigured or offline.
+    override suspend fun fetchCustomerSnapshot(): RevenueCatCustomerSnapshot? = null
+}
+
+private object UnavailableHealthKitClient : HealthKitSourceClient {
+    override suspend fun fetchCyclingWorkouts(sinceEpochMs: Long?): HealthKitFetchResult =
+        HealthKitFetchResult.AuthorizationUnavailable
+}
+
+private object UnconfiguredBillingActionPort : BillingActionPort {
+    override suspend fun purchase(sku: ProductSku): BillingActionResult =
+        BillingActionResult.Failure("Billing SDK not configured")
+
+    override suspend fun restorePurchases(): BillingActionResult =
+        BillingActionResult.Failure("Billing SDK not configured")
+}
