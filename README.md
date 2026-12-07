@@ -32,7 +32,7 @@
 - **4 автономных Split-Push Layer-0 SDK (`ADR-005`)**:
   - [`packages/map-fog-engine`](packages/map-fog-engine/README.md) — `B1-split`: C++20/C11 `fog-prep` (CPU-каллинг 40K/500K) + `MapLibre Native` Metal (iOS) / изолированный GLESv3 `libtraverse_mapfog_gl.so` на `android-sdk-opengl:13.8.0` (`#34`).
   - [`packages/offline-routing-core`](packages/offline-routing-core/README.md) — C++20/C11 `Valhalla` (16 MB pthread actor) + `#35` multi-pack POSIX `ustar` tar assembler с `active_version` swap и `0 SIGBUS`.
-  - [`packages/ride-recording-core`](packages/ride-recording-core/README.md) — C++20/C11 1Hz WAL (`N-1`), DEM-античит, clean-room парсер FIT/GPX/TCX/ZIP, H3 v4 `cellset` и геометрический `circle clip`.
+  - [`packages/ride-recording-core`](packages/ride-recording-core/README.md) — C++20/C11 1Hz `fsync` binary WAL (`N-1` + `flock`), DEM-античит, clean-room парсер FIT/GPX/TCX/streaming ZIP (RFC 1951 + `libFuzzer`/`ASan`), delta-varint `cellset` и сферический `circle clip`.
   - [`packages/design-system`](packages/design-system/README.md) — W3C DTCG Token SSOT (`147` переменных Figma `01`), детерминированный кодоген SwiftUI / Compose / `map-tokens.json`, AST zero-hardcode Gate 6 и `catalog-app`.
 - **Единый нативный бинарник приложения**: [`apps/native-core`](apps/native-core) (`TraVerseNativeCore` — CMake `OBJECT`-линковка `ride-recording-core` + `offline-routing-core` + `fog-prep`, 0 дублированных `.so`/символов, 16 KB ELF alignment).
 - **Монетизация**: `RevenueCat` + чистый KMP `EntitlementEngine` с 14-дневным fail-open офлайн-грейсом (`ADR-004`).
@@ -50,7 +50,7 @@
 | **ADRs `001`–`005` (`#28`, `#43`)** | [`ADR-001`](docs/adr/001-mobile-stack-and-modular-workspace.md) · [`ADR-002`](docs/adr/002-map-fog-engine-and-region-pack-pipeline.md) · [`ADR-003`](docs/adr/003-local-storage-wal-gps-provenance-and-imports.md) · [`ADR-004`](docs/adr/004-billing-entitlements-and-offline-grace.md) · [`ADR-005`](docs/adr/005-split-push-sdk-repos-and-design-system.md) | **Принято (Accepted)** |
 | **Design-First в Figma (`#26`, `#29`)** | [`docs/design/README.md`](docs/design/README.md), [`moodboard-v2.md`](docs/design/moodboard-v2.md), [`design-system-and-prototype.md`](docs/design/design-system-and-prototype.md), [`docs/design/CHANGELOG.md`](docs/design/CHANGELOG.md) | **Этап A на ревью (`01`/`02`/`20`); Stage B `[READY FOR DEV]` ждёт апрува / квоты Starter** |
 | **Этап 3 (`v0.1.0`): Монорепо, CI Gates и Token SSOT (`#45`, `#46`)** | [`CMakeLists.txt`](CMakeLists.txt), [`settings.gradle.kts`](settings.gradle.kts), [`packages/design-system`](packages/design-system/README.md) | **Завершено** |
-| **Walking Skeleton L1–L2 & Layer-0 SDK (`#49`–`#52`)** | `domain-core` + `storage` (`#49`), `offline-routing-core` (`#51`), `map-fog-engine` (`#52`) — в `main`; `ride-recording-core` (`#50`) — в PR `#56` | **В работе (`v0.1.0`)** |
+| **Walking Skeleton L1–L2 & Layer-0 SDK (`#49`–`#52`)** | `domain-core` + `storage` (`#49`), `ride-recording-core` (`#50`), `offline-routing-core` (`#51`), `map-fog-engine` (`#52`) | **Завершено (`v0.1.0`)** |
 | **Конвейер `Region Pack` и нативные оболочки L3–L4** | [`pipelines/region-pack-builder`](pipelines/region-pack-builder/README.md), `presentation-core`, `platform-adapters`, [`apps/ios`](apps/ios/README.md), [`apps/android`](apps/android/README.md) | **Каркас готов; UI-экраны ждут `[READY FOR DEV]`** |
 
 ---
