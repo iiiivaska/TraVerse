@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = REPO_ROOT / "scripts" / "check-consumer-contract.py"
@@ -166,10 +167,46 @@ class TestConsumerContract(unittest.TestCase):
             errors = mod.verify_r8_rules(root)
             self.assertTrue(any("UnprotectedBridge" in e for e in errors), errors)
 
-    def test_work_dir_inside_monorepo_is_rejected(self) -> None:
+    def test_work_dir_inside_or_ancestor_of_monorepo_is_rejected(self) -> None:
         mod = _load_module()
         with self.assertRaises(ValueError):
+            mod._ensure_outside_monorepo(REPO_ROOT, REPO_ROOT)
+        with self.assertRaises(ValueError):
             mod._ensure_outside_monorepo(REPO_ROOT / "tmp-consumer", REPO_ROOT)
+        with self.assertRaises(ValueError):
+            mod._ensure_outside_monorepo(REPO_ROOT.parent, REPO_ROOT)
+
+    def test_runners_preserve_existing_files_in_caller_work_dir(self) -> None:
+        mod = _load_module()
+        with tempfile.TemporaryDirectory() as td:
+            work_dir = Path(td)
+            sentinel = work_dir / "keep-unrelated-file.txt"
+            sentinel.write_text("do-not-delete", encoding="utf-8")
+
+            with mock.patch.object(mod, "_run") as mock_run:
+                mod.run_swiftpm_all_sdks(REPO_ROOT, "v0.1.0", work_dir)
+                self.assertEqual(mock_run.call_count, 1)
+                self.assertEqual(mock_run.call_args.args[0], ["swift", "test"])
+
+            self.assertTrue(sentinel.is_file())
+            self.assertEqual(sentinel.read_text(encoding="utf-8"), "do-not-delete")
+            self.assertEqual(list(work_dir.iterdir()), [sentinel])
+
+            with (
+                mock.patch.object(mod, "_run"),
+                mock.patch.object(mod, "_find_shared_lib", return_value=Path("/tmp/fake.so")),
+            ):
+                mod.run_cmake_dual_sdk(
+                    REPO_ROOT,
+                    "v0.1.0",
+                    work_dir,
+                    rec_sdk_dir=Path("/tmp/fake-rec"),
+                    route_sdk_dir=Path("/tmp/fake-route"),
+                )
+
+            self.assertTrue(sentinel.is_file())
+            self.assertEqual(sentinel.read_text(encoding="utf-8"), "do-not-delete")
+            self.assertEqual(list(work_dir.iterdir()), [sentinel])
 
     def test_invalid_sdk_tag_is_rejected(self) -> None:
         mod = _load_module()

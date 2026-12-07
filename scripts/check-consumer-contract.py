@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
@@ -356,13 +357,28 @@ def _validate_sdk_tag(sdk_tag: str) -> str:
 def _ensure_outside_monorepo(work_dir: Path, root: Path) -> Path:
     resolved_work = work_dir.expanduser().resolve()
     resolved_root = root.expanduser().resolve()
+    is_inside_root = False
     try:
         resolved_work.relative_to(resolved_root)
+        is_inside_root = True
     except ValueError:
-        return resolved_work
-    raise ValueError(
-        f"Consumer test work_dir '{resolved_work}' must be outside monorepo '{resolved_root}'"
-    )
+        pass
+    if is_inside_root:
+        raise ValueError(
+            f"Consumer test work_dir '{resolved_work}' must be outside monorepo '{resolved_root}'"
+        )
+
+    is_ancestor_of_root = False
+    try:
+        resolved_root.relative_to(resolved_work)
+        is_ancestor_of_root = True
+    except ValueError:
+        pass
+    if is_ancestor_of_root:
+        raise ValueError(
+            f"Consumer test work_dir '{resolved_work}' must not be an ancestor of monorepo '{resolved_root}'"
+        )
+    return resolved_work
 
 
 def _run(cmd: Sequence[str], cwd: Optional[Path] = None) -> None:
@@ -386,126 +402,127 @@ def run_cmake_dual_sdk(
     route_sdk_dir: Optional[Path] = None,
 ) -> None:
     _validate_sdk_tag(sdk_tag)
-    isolated = _ensure_outside_monorepo(work_dir, root)
+    base_dir = _ensure_outside_monorepo(work_dir, root)
+    base_dir.mkdir(parents=True, exist_ok=True)
 
-    if isolated.exists():
-        shutil.rmtree(isolated)
-    isolated.mkdir(parents=True, exist_ok=True)
+    # INVARIANT: Never rmtree caller-owned work_dir; isolate inside a dedicated ephemeral subdir.
+    with tempfile.TemporaryDirectory(prefix="traverse-cmake-dual-sdk-", dir=str(base_dir)) as run_tmp:
+        isolated = Path(run_tmp)
+        project_dst = isolated / "project"
+        shutil.copytree(
+            root / "tests" / "consumer-contract" / "cmake-dual-sdk",
+            project_dst,
+            ignore=shutil.ignore_patterns("build", "_deps"),
+        )
 
-    project_dst = isolated / "project"
-    shutil.copytree(
-        root / "tests" / "consumer-contract" / "cmake-dual-sdk",
-        project_dst,
-        ignore=shutil.ignore_patterns("build", "_deps"),
-    )
+        sdks_dir = isolated / "sdks"
+        sdks_dir.mkdir(parents=True, exist_ok=True)
 
-    sdks_dir = isolated / "sdks"
-    sdks_dir.mkdir(parents=True, exist_ok=True)
+        if rec_sdk_dir is None:
+            resolved_rec_dir = sdks_dir / "traverse-ride-recording-core"
+            _run(
+                [
+                    "git",
+                    "clone",
+                    "--depth",
+                    "1",
+                    "--branch",
+                    sdk_tag,
+                    PUBLISHED_SDK_REPOS["ride-recording-core"],
+                    str(resolved_rec_dir),
+                ]
+            )
+        else:
+            resolved_rec_dir = rec_sdk_dir.expanduser().resolve()
 
-    if rec_sdk_dir is None:
-        rec_sdk_dir = sdks_dir / "traverse-ride-recording-core"
+        if route_sdk_dir is None:
+            resolved_route_dir = sdks_dir / "traverse-offline-routing-core"
+            _run(
+                [
+                    "git",
+                    "clone",
+                    "--depth",
+                    "1",
+                    "--branch",
+                    sdk_tag,
+                    PUBLISHED_SDK_REPOS["offline-routing-core"],
+                    str(resolved_route_dir),
+                ]
+            )
+        else:
+            resolved_route_dir = route_sdk_dir.expanduser().resolve()
+
+        build_dir = isolated / "build"
         _run(
             [
-                "git",
-                "clone",
-                "--depth",
-                "1",
-                "--branch",
-                sdk_tag,
-                PUBLISHED_SDK_REPOS["ride-recording-core"],
-                str(rec_sdk_dir),
+                "cmake",
+                "-S",
+                str(project_dst),
+                "-B",
+                str(build_dir),
+                f"-DTRAVERSE_REC_SDK_DIR={resolved_rec_dir}",
+                f"-DTRAVERSE_ROUTE_SDK_DIR={resolved_route_dir}",
             ]
         )
-    else:
-        rec_sdk_dir = rec_sdk_dir.expanduser().resolve()
+        _run(["cmake", "--build", str(build_dir)])
+        _run(["ctest", "--test-dir", str(build_dir), "--output-on-failure", "-V"])
 
-    if route_sdk_dir is None:
-        route_sdk_dir = sdks_dir / "traverse-offline-routing-core"
+        rec_lib = _find_shared_lib(build_dir, "libtraverse_ride_recording_core")
+        route_lib = _find_shared_lib(build_dir, "libtraverse_offline_routing_core")
+
+        hygiene_script = root / "scripts" / "check-symbol-hygiene.py"
         _run(
             [
-                "git",
-                "clone",
-                "--depth",
-                "1",
-                "--branch",
-                sdk_tag,
-                PUBLISHED_SDK_REPOS["offline-routing-core"],
-                str(route_sdk_dir),
+                sys.executable,
+                str(hygiene_script),
+                str(rec_lib),
+                "--require-symbol",
+                "tv_rec_abi_version",
+                "--require-symbol",
+                "tv_rec_h3_pin_major",
+                "--require-symbol",
+                "tv_rec_buffer_free",
             ]
         )
-    else:
-        route_sdk_dir = route_sdk_dir.expanduser().resolve()
+        _run(
+            [
+                sys.executable,
+                str(hygiene_script),
+                str(route_lib),
+                "--require-symbol",
+                "tv_route_abi_version",
+                "--require-symbol",
+                "tv_route_buffer_free",
+            ]
+        )
 
-    build_dir = isolated / "build"
-    _run(
-        [
-            "cmake",
-            "-S",
-            str(project_dst),
-            "-B",
-            str(build_dir),
-            f"-DTRAVERSE_REC_SDK_DIR={rec_sdk_dir}",
-            f"-DTRAVERSE_ROUTE_SDK_DIR={route_sdk_dir}",
-        ]
-    )
-    _run(["cmake", "--build", str(build_dir)])
-    _run(["ctest", "--test-dir", str(build_dir), "--output-on-failure", "-V"])
-
-    rec_lib = _find_shared_lib(build_dir, "libtraverse_ride_recording_core")
-    route_lib = _find_shared_lib(build_dir, "libtraverse_offline_routing_core")
-
-    hygiene_script = root / "scripts" / "check-symbol-hygiene.py"
-    _run(
-        [
-            sys.executable,
-            str(hygiene_script),
-            str(rec_lib),
-            "--require-symbol",
-            "tv_rec_abi_version",
-            "--require-symbol",
-            "tv_rec_h3_pin_major",
-            "--require-symbol",
-            "tv_rec_buffer_free",
-        ]
-    )
-    _run(
-        [
-            sys.executable,
-            str(hygiene_script),
-            str(route_lib),
-            "--require-symbol",
-            "tv_route_abi_version",
-            "--require-symbol",
-            "tv_route_buffer_free",
-        ]
-    )
-
-    if platform.system() == "Linux":
-        elf_script = root / "scripts" / "check-elf-16kb.py"
-        _run([sys.executable, str(elf_script), str(rec_lib)])
-        _run([sys.executable, str(elf_script), str(route_lib)])
+        if platform.system() == "Linux":
+            elf_script = root / "scripts" / "check-elf-16kb.py"
+            _run([sys.executable, str(elf_script), str(rec_lib)])
+            _run([sys.executable, str(elf_script), str(route_lib)])
 
 
 def run_swiftpm_all_sdks(root: Path, sdk_tag: str, work_dir: Path) -> None:
     _validate_sdk_tag(sdk_tag)
-    isolated = _ensure_outside_monorepo(work_dir, root)
+    base_dir = _ensure_outside_monorepo(work_dir, root)
+    base_dir.mkdir(parents=True, exist_ok=True)
 
-    if isolated.exists():
-        shutil.rmtree(isolated)
-    shutil.copytree(
-        root / "tests" / "consumer-contract" / "swiftpm-all-sdks",
-        isolated,
-        ignore=shutil.ignore_patterns(".build", ".swiftpm", "Package.resolved"),
-    )
+    with tempfile.TemporaryDirectory(prefix="traverse-swiftpm-all-sdks-", dir=str(base_dir)) as run_tmp:
+        isolated = Path(run_tmp) / "swiftpm-all-sdks"
+        shutil.copytree(
+            root / "tests" / "consumer-contract" / "swiftpm-all-sdks",
+            isolated,
+            ignore=shutil.ignore_patterns(".build", ".swiftpm", "Package.resolved"),
+        )
 
-    semver = sdk_tag.lstrip("v")
-    pkg_manifest = isolated / "Package.swift"
-    original = pkg_manifest.read_text(encoding="utf-8")
-    updated = re.sub(r'exact:\s*"\d+\.\d+\.\d+"', f'exact: "{semver}"', original)
-    if updated != original:
-        pkg_manifest.write_text(updated, encoding="utf-8")
+        semver = sdk_tag.lstrip("v")
+        pkg_manifest = isolated / "Package.swift"
+        original = pkg_manifest.read_text(encoding="utf-8")
+        updated = re.sub(r'exact:\s*"\d+\.\d+\.\d+"', f'exact: "{semver}"', original)
+        if updated != original:
+            pkg_manifest.write_text(updated, encoding="utf-8")
 
-    _run(["swift", "test"], cwd=isolated)
+        _run(["swift", "test"], cwd=isolated)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
