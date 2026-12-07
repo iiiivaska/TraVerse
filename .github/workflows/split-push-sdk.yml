@@ -121,7 +121,7 @@ jobs:
 
       - name: Mint short-lived GitHub App token scoped strictly to target SDK repo
         id: app-token
-        uses: actions/create-github-app-token@v1
+        uses: actions/create-github-app-token@v3
         with:
           app-id: ${{ vars.SPLIT_PUSH_APP_ID }}
           private-key: ${{ secrets.SPLIT_PUSH_APP_PRIVATE_KEY }}
