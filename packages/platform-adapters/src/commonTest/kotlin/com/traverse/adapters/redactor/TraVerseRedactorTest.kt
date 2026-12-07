@@ -201,4 +201,14 @@ class TraVerseRedactorTest {
         assertFalse(redacted.contains(tokenPayload), "Leaked Token credentials: $redacted")
         assertTrue(redacted.contains(TraVerseRedactor.REDACTED_SECRET), "Missing secret marker: $redacted")
     }
+
+    @Test
+    fun scrubsEscapedQuotesInsideJsonSecretAndPrivacyZoneValues() {
+        val raw = """{"password":"prefix\"stillSecretSuffix","access_token":"tok\"tail\\val","privacy_zone_name":"Home \"Apt 4\""}"""
+
+        val redacted = redactor.redactMessage(raw)
+        assertFalse(redacted.contains("stillSecretSuffix"), "Leaked escaped password suffix: $redacted")
+        assertFalse(redacted.contains("tail"), "Leaked escaped token suffix: $redacted")
+        assertFalse(redacted.contains("Apt 4"), "Leaked escaped privacy zone suffix: $redacted")
+    }
 }

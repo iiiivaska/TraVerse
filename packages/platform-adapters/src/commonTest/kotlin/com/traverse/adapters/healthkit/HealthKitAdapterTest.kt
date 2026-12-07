@@ -17,6 +17,9 @@ import com.traverse.domain.model.UuidV7
 import com.traverse.domain.model.UuidV7Generator
 import com.traverse.domain.ports.Clock
 import com.traverse.domain.ports.StoragePort
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -180,11 +183,47 @@ class HealthKitAdapterTest {
         assertEquals(initialRideId, storage.hkRides.single().id)
     }
 
+    @Test
+    fun serializesConcurrentHealthKitImportsWithoutDuplicatingEmptyHexWorkout() = runTest {
+        val storage = InMemoryTestStoragePort(delayOnHealthKitReadMs = 25L)
+        val workout = HealthKitWorkoutRecord(
+            externalWorkoutId = "hk-concurrent-empty-hex-1",
+            sourceBundleId = "com.apple.health",
+            startedAtMs = 500_000L,
+            endedAtMs = 900_000L,
+            distanceMeters = 2_000.0,
+            startH3Res8 = HexId(0x881f1d48a3fffffL),
+            unlockedHexIds = emptySet(),
+            points = emptyList(),
+        )
+        val adapter = HealthKitAdapter(
+            client = FakeHealthKitClient(HealthKitFetchResult.Success(listOf(workout))),
+            storagePort = storage,
+            clock = clock,
+            uuidGenerator = uuidGen,
+            redactor = redactor,
+        )
+
+        val outcomes = listOf(
+            async { adapter.importCyclingWorkouts(riderId = riderId) },
+            async { adapter.importCyclingWorkouts(riderId = riderId) },
+        ).awaitAll()
+
+        assertTrue(outcomes.all { it is HealthKitImportOutcome.Completed })
+        assertEquals(1, storage.hkRides.size)
+        val totalImported = outcomes.sumOf { (it as HealthKitImportOutcome.Completed).importedCount }
+        val totalMerged = outcomes.sumOf { (it as HealthKitImportOutcome.Completed).mergedDuplicateCount }
+        assertEquals(1, totalImported)
+        assertEquals(1, totalMerged)
+    }
+
     private class FakeHealthKitClient(private val result: HealthKitFetchResult) : HealthKitSourceClient {
         override suspend fun fetchCyclingWorkouts(sinceEpochMs: Long?): HealthKitFetchResult = result
     }
 
-    private class InMemoryTestStoragePort : StoragePort {
+    private class InMemoryTestStoragePort(
+        private val delayOnHealthKitReadMs: Long = 0L,
+    ) : StoragePort {
         val mainRides = ArrayList<Ride>()
         val hkRides = ArrayList<Ride>()
         var purgedHealthKit = false
@@ -211,7 +250,10 @@ class HealthKitAdapterTest {
         override suspend fun getRideById(rideId: UuidV7): Ride? = (mainRides + hkRides).firstOrNull { it.id == rideId }
         override suspend fun getAllRides(): List<Ride> = mainRides + hkRides
         override suspend fun getMainRidesOnly(): List<Ride> = mainRides.toList()
-        override suspend fun getHealthKitRidesOnly(): List<Ride> = hkRides.toList()
+        override suspend fun getHealthKitRidesOnly(): List<Ride> {
+            if (delayOnHealthKitReadMs > 0L) delay(delayOnHealthKitReadMs)
+            return hkRides.toList()
+        }
         override suspend fun deleteRide(rideId: UuidV7): Boolean = false
         override suspend fun saveBike(bike: Bike) {}
         override suspend fun getBikeById(bikeId: UuidV7): Bike? = null

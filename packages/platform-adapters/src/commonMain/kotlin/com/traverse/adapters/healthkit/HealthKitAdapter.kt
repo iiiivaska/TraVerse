@@ -15,6 +15,8 @@ import com.traverse.domain.ports.Clock
 import com.traverse.domain.ports.RedactorPort
 import com.traverse.domain.ports.StoragePort
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 data class HealthKitWorkoutRecord(
     val externalWorkoutId: String,
@@ -68,6 +70,8 @@ class HealthKitAdapter(
     private val deduplicator: MultiSourceDeduplicator = MultiSourceDeduplicator(),
     private val onDiagnostic: ((String) -> Unit)? = null,
 ) {
+    private val ingestMutex = Mutex()
+
     suspend fun importCyclingWorkouts(
         riderId: UuidV7,
         sinceEpochMs: Long? = null,
@@ -104,7 +108,7 @@ class HealthKitAdapter(
         }
     }
 
-    suspend fun purgeLocalHealthKitData() {
+    suspend fun purgeLocalHealthKitData() = ingestMutex.withLock {
         storagePort.deleteAllHealthKitData()
         emitDiagnostic("Local health store purged and cache rebuilt")
     }
@@ -112,13 +116,13 @@ class HealthKitAdapter(
     private suspend fun ingestWorkouts(
         riderId: UuidV7,
         workouts: List<HealthKitWorkoutRecord>,
-    ): HealthKitImportOutcome.Completed {
+    ): HealthKitImportOutcome.Completed = ingestMutex.withLock {
         var imported = 0
         var merged = 0
         var skippedSelf = 0
         var skippedInvalid = 0
 
-        // INVARIANT: preserve stable Ride.id by (riderId, externalWorkoutId) so re-imports stay idempotent even with empty Hex sets.
+        // INVARIANT: serialize externalWorkoutId lookup + ingest so concurrent imports cannot duplicate empty-Hex rides.
         val existingRideIdsByExternalId = LinkedHashMap<String, UuidV7>()
         for (existing in storagePort.getHealthKitRidesOnly()) {
             val extId = existing.provenance.externalSourceId
@@ -152,7 +156,7 @@ class HealthKitAdapter(
                 is DeduplicationDecision.SkipSelfWrite -> skippedSelf += 1
             }
         }
-        return HealthKitImportOutcome.Completed(
+        HealthKitImportOutcome.Completed(
             importedCount = imported,
             mergedDuplicateCount = merged,
             skippedSelfWriteCount = skippedSelf,
