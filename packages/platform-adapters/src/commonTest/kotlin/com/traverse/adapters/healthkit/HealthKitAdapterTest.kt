@@ -17,6 +17,7 @@ import com.traverse.domain.model.UuidV7
 import com.traverse.domain.model.UuidV7Generator
 import com.traverse.domain.ports.Clock
 import com.traverse.domain.ports.StoragePort
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
@@ -253,6 +254,46 @@ class HealthKitAdapterTest {
         assertEquals(bikeId, updated.bikeId)
         assertEquals(questId, updated.questId)
         assertEquals("Morning Gravel", updated.title)
+    }
+
+    @Test
+    fun discardsInFlightHealthKitFetchWhenPurgeRunsBeforeFetchCompletes() = runTest {
+        val storage = InMemoryTestStoragePort()
+        val fetchStarted = CompletableDeferred<Unit>()
+        val releaseFetch = CompletableDeferred<Unit>()
+        val workout = HealthKitWorkoutRecord(
+            externalWorkoutId = "hk-inflight-purge-1",
+            sourceBundleId = "com.apple.health",
+            startedAtMs = 500_000L,
+            endedAtMs = 900_000L,
+            distanceMeters = 8_000.0,
+            startH3Res8 = HexId(0x881f1d48a3fffffL),
+            unlockedHexIds = setOf(HexId(0x8a1f1d48a25ffffL)),
+        )
+        val adapter = HealthKitAdapter(
+            client = object : HealthKitSourceClient {
+                override suspend fun fetchCyclingWorkouts(sinceEpochMs: Long?): HealthKitFetchResult {
+                    fetchStarted.complete(Unit)
+                    releaseFetch.await()
+                    return HealthKitFetchResult.Success(listOf(workout))
+                }
+            },
+            storagePort = storage,
+            clock = clock,
+            uuidGenerator = uuidGen,
+            redactor = redactor,
+        )
+
+        val inFlight = async { adapter.importCyclingWorkouts(riderId = riderId) }
+        fetchStarted.await()
+        adapter.purgeLocalHealthKitData()
+        releaseFetch.complete(Unit)
+
+        val outcome = inFlight.await()
+        assertIs<HealthKitImportOutcome.Completed>(outcome)
+        assertEquals(0, outcome.importedCount)
+        assertTrue(storage.purgedHealthKit)
+        assertTrue(storage.hkRides.isEmpty())
     }
 
     private class FakeHealthKitClient(private val result: HealthKitFetchResult) : HealthKitSourceClient {

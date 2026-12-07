@@ -72,11 +72,13 @@ class HealthKitAdapter(
     private val onDiagnostic: ((String) -> Unit)? = null,
 ) {
     private val ingestMutex = Mutex()
+    private var purgeGeneration: Long = 0L
 
     suspend fun importCyclingWorkouts(
         riderId: UuidV7,
         sinceEpochMs: Long? = null,
     ): HealthKitImportOutcome {
+        val startPurgeGen = ingestMutex.withLock { purgeGeneration }
         val fetched = try {
             client.fetchCyclingWorkouts(sinceEpochMs)
         } catch (cancel: CancellationException) {
@@ -105,11 +107,12 @@ class HealthKitAdapter(
                 HealthKitImportOutcome.Failed(safeCode)
             }
 
-            is HealthKitFetchResult.Success -> ingestWorkouts(riderId, fetched.workouts)
+            is HealthKitFetchResult.Success -> ingestWorkouts(riderId, fetched.workouts, startPurgeGen)
         }
     }
 
     suspend fun purgeLocalHealthKitData() = ingestMutex.withLock {
+        purgeGeneration += 1L
         storagePort.deleteAllHealthKitData()
         emitDiagnostic("Local health store purged and cache rebuilt")
     }
@@ -117,7 +120,13 @@ class HealthKitAdapter(
     private suspend fun ingestWorkouts(
         riderId: UuidV7,
         workouts: List<HealthKitWorkoutRecord>,
+        startPurgeGen: Long,
     ): HealthKitImportOutcome.Completed = ingestMutex.withLock {
+        // INVARIANT: ADR-003 §2.4 — discard in-flight HealthKit fetches superseded by an explicit purge.
+        if (purgeGeneration != startPurgeGen) {
+            emitDiagnostic("Health import discarded: superseded by local health store purge")
+            return@withLock HealthKitImportOutcome.Completed(0, 0, 0, 0)
+        }
         var imported = 0
         var merged = 0
         var skippedSelf = 0
