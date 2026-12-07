@@ -342,4 +342,51 @@ final class ObservabilityTests: XCTestCase {
         let filesAfterBreach = try FileManager.default.contentsOfDirectory(at: diagDir, includingPropertiesForKeys: nil)
         XCTAssertTrue(filesAfterBreach.isEmpty, "Breaching 150 MiB WAL safety reserve must prune diagnostics and refuse write")
     }
+
+    func testIosFatalSpoolFlushStopsImmediatelyWhenRiderOptsOutMidLoop() throws {
+        let diagDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("traverse-ios-optout-loop-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: diagDir) }
+
+        let guardRef = IosDiagnosticStorageGuard(
+            directoryURL: diagDir,
+            freeSpaceProvider: { _ in 500 * 1024 * 1024 }
+        )
+        let writerSink = ProductionFatalEnvelopeSink(storageGuard: guardRef)
+        writerSink.recordUnhandledFatal(exceptionType: "FirstCrash")
+        writerSink.recordUnhandledFatal(exceptionType: "SecondCrash")
+
+        final class CounterBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var count = 0
+            func increment() -> Int { lock.lock(); defer { lock.unlock() }; count += 1; return count }
+            var value: Int { lock.lock(); defer { lock.unlock() }; return count }
+        }
+        let postedCount = CounterBox()
+        final class SinkRef: @unchecked Sendable {
+            private let lock = NSLock()
+            private var ref: ProductionFatalEnvelopeSink?
+            func set(_ s: ProductionFatalEnvelopeSink) { lock.lock(); ref = s; lock.unlock() }
+            func optOut() { lock.lock(); let s = ref; lock.unlock(); s?.setRiderOptOut(true) }
+        }
+        let sinkRef = SinkRef()
+
+        let flushSink = ProductionFatalEnvelopeSink(
+            storageGuard: guardRef,
+            sentryEuDsn: "https://publickey@o123456.ingest.de.sentry.io/42",
+            envelopePoster: { _, _, _, _ in
+                if postedCount.increment() == 1 {
+                    sinkRef.optOut()
+                }
+                return true
+            }
+        )
+        sinkRef.set(flushSink)
+
+        let delivered = flushSink.flushPersistedFatals()
+        XCTAssertEqual(delivered, 1, "Opting out during first upload must halt remaining fatal envelopes")
+        XCTAssertEqual(postedCount.value, 1)
+        let remaining = try FileManager.default.contentsOfDirectory(at: diagDir, includingPropertiesForKeys: nil)
+        XCTAssertEqual(remaining.count, 1, "Second fatal envelope must remain unsent after opt-out")
+    }
 }

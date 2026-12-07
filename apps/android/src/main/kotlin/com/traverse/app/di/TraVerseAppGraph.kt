@@ -315,11 +315,13 @@ class TraVerseAppGraph private constructor(
                 dsn = effectiveDsn,
                 storageGuard = storageGuard,
             )
+            // INVARIANT: ADR-006 §4.4 bans custom POSIX SIGSEGV/SIGABRT handlers; native inproc capture activates when vendor Sentry NDK transport is bound.
             return SentryEuAllowlistAdapter(
                 options = SentryEuOptions(
                     dsn = effectiveDsn,
                     environment = env,
                     releaseBuild = "$buildVersion-${env.buildSuffix}",
+                    ndkInprocEnabled = resolvedTransport.supportsNativeInprocCrashCapture,
                 ),
                 firewall = firewall,
                 transport = resolvedTransport,

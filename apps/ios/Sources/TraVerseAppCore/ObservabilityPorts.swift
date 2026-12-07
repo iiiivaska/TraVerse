@@ -739,6 +739,12 @@ public final class ProductionFatalEnvelopeSink: FatalEnvelopeRecording, @uncheck
 
         var delivered = 0
         for fileURL in pending {
+            // INVARIANT: ADR-006 §7.1 — re-check Rider opt-out before every envelope upload outside lock.
+            lock.lock()
+            let optedOutNow = riderOptedOut
+            lock.unlock()
+            if optedOutNow { break }
+
             guard let data = try? Data(contentsOf: fileURL) else { continue }
             if envelopePoster(endpoint.url, endpoint.authHeader, "application/x-sentry-envelope", data) {
                 try? FileManager.default.removeItem(at: fileURL)

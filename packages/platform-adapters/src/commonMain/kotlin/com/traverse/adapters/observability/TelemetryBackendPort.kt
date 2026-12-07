@@ -81,6 +81,9 @@ data class TelemetryEnvelope(
 )
 
 interface TelemetryTransport {
+    val supportsNativeInprocCrashCapture: Boolean
+        get() = false
+
     fun setNdkScopeTag(key: String, value: String)
 
     fun addBreadcrumb(breadcrumb: TelemetryBreadcrumb)
