@@ -1,0 +1,142 @@
+from __future__ import annotations
+
+import json
+import math
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+_PIPELINE_ROOT = str(Path(__file__).resolve().parents[1])
+if _PIPELINE_ROOT not in sys.path:
+    sys.path.insert(0, _PIPELINE_ROOT)
+
+from region_pack_builder.epoch import (
+    BBox,
+    DEFAULT_GRAPH_LUA_PATH,
+    EpochConfig,
+    EpochConfigError,
+    compute_graph_epoch_id,
+    generate_valhalla_config,
+)
+
+
+class TestBBoxValidation(unittest.TestCase):
+    def test_valid_bbox_parses_and_serializes(self) -> None:
+        bbox = BBox.from_values(13.0, 52.25, 13.75, 52.5)
+        self.assertEqual(bbox.as_dict(), {
+            "min_lon": 13.0,
+            "min_lat": 52.25,
+            "max_lon": 13.75,
+            "max_lat": 52.5,
+        })
+
+    def test_rejects_inverted_empty_or_out_of_range_bbox(self) -> None:
+        invalid_cases = [
+            (13.0, 52.5, 13.75, 52.25),
+            (13.0, 52.5, 13.75, 52.5),
+            (13.75, 52.25, 13.0, 52.5),
+            (13.0, 52.25, 13.0, 52.5),
+            (-181.0, 10.0, 10.0, 20.0),
+            (10.0, 10.0, 181.0, 20.0),
+            (10.0, -91.0, 20.0, 20.0),
+            (10.0, 10.0, 20.0, 91.0),
+            (math.nan, 10.0, 20.0, 20.0),
+            (10.0, math.inf, 20.0, 20.0),
+        ]
+        for coords in invalid_cases:
+            with self.subTest(coords=coords):
+                with self.assertRaises(EpochConfigError):
+                    BBox.from_values(*coords)
+
+    def test_rejects_boolean_bbox_coordinates(self) -> None:
+        with self.assertRaises(EpochConfigError):
+            BBox.from_values(False, 0.0, True, 1.0)  # type: ignore[arg-type]
+
+
+class TestEpochAndValhallaConfig(unittest.TestCase):
+    def test_canonical_graph_lua_blocks_motorways_unprotected_trunks_and_impassable_trails(self) -> None:
+        self.assertTrue(DEFAULT_GRAPH_LUA_PATH.is_file())
+        lua_text = DEFAULT_GRAPH_LUA_PATH.read_text(encoding="utf-8")
+        self.assertIn("motorway", lua_text)
+        self.assertIn("trunk", lua_text)
+        self.assertIn("cycleway", lua_text)
+        self.assertIn("sac_scale", lua_text)
+        self.assertIn("function way_function", lua_text)
+
+    def test_graph_epoch_id_is_deterministic_and_sensitive_to_graph_lua_and_params(self) -> None:
+        base_cfg = EpochConfig(
+            epoch_name="2026-12-01-eu-bicycle-v1",
+            osm_snapshot_timestamp="2026-12-01T00:00:00Z",
+            osm_snapshot_sha256="a" * 64,
+            valhalla_version="3.9.3",
+            valhalla_graph_schema_version="3.9",
+            h3_library_version="4.5.1",
+            hex_denominator_version="2026.12.01",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            lua_a = Path(tmp) / "graph_a.lua"
+            lua_b = Path(tmp) / "graph_b.lua"
+            lua_a.write_text(DEFAULT_GRAPH_LUA_PATH.read_text(encoding="utf-8"), encoding="utf-8")
+            lua_b.write_text(DEFAULT_GRAPH_LUA_PATH.read_text(encoding="utf-8") + "\n-- drift\n", encoding="utf-8")
+
+            epoch_1, fp_1, lua_hash_1 = compute_graph_epoch_id(base_cfg, lua_a)
+            epoch_2, fp_2, lua_hash_2 = compute_graph_epoch_id(base_cfg, lua_a)
+            self.assertEqual(epoch_1, epoch_2)
+            self.assertEqual(fp_1, fp_2)
+            self.assertEqual(lua_hash_1, lua_hash_2)
+            self.assertTrue(epoch_1.startswith("2026-12-01-eu-bicycle-v1-"))
+
+            epoch_mut, fp_mut, lua_hash_mut = compute_graph_epoch_id(base_cfg, lua_b)
+            self.assertNotEqual(lua_hash_1, lua_hash_mut)
+            self.assertNotEqual(fp_1, fp_mut)
+            self.assertNotEqual(epoch_1, epoch_mut)
+
+            changed_osm = EpochConfig(
+                epoch_name=base_cfg.epoch_name,
+                osm_snapshot_timestamp="2026-12-02T00:00:00Z",
+                osm_snapshot_sha256=base_cfg.osm_snapshot_sha256,
+                valhalla_version=base_cfg.valhalla_version,
+                valhalla_graph_schema_version=base_cfg.valhalla_graph_schema_version,
+                h3_library_version=base_cfg.h3_library_version,
+                hex_denominator_version=base_cfg.hex_denominator_version,
+            )
+            epoch_osm, _, _ = compute_graph_epoch_id(changed_osm, lua_a)
+            self.assertNotEqual(epoch_1, epoch_osm)
+
+    def test_generate_valhalla_config_enforces_bicycle_only_and_safety_guardrails(self) -> None:
+        cfg = generate_valhalla_config(
+            tile_dir="/data/tiles",
+            tile_extract="/data/tiles.tar",
+            graph_lua_path=DEFAULT_GRAPH_LUA_PATH,
+        )
+        mjolnir = cfg["mjolnir"]
+        self.assertTrue(mjolnir["include_bicycle"])
+        self.assertFalse(mjolnir["include_driving"])
+        self.assertFalse(mjolnir["include_pedestrian"])
+        self.assertFalse(mjolnir["include_driveways"])
+        self.assertFalse(mjolnir["shortcuts"])
+        self.assertFalse(mjolnir["use_lru_mem_cache"])
+        self.assertEqual(mjolnir["admin"], "")
+        self.assertEqual(mjolnir["timezone"], "")
+        self.assertEqual(mjolnir["landmarks"], "")
+        self.assertEqual(cfg["traverse"]["search_cutoff_m"], 500)
+        self.assertEqual(cfg["traverse"]["steps_factor"], 50.0)
+        self.assertIn("city", cfg["traverse"]["costing_profiles"])
+        self.assertIn("road", cfg["traverse"]["costing_profiles"])
+        self.assertIn("gravel", cfg["traverse"]["costing_profiles"])
+        self.assertEqual(len(cfg["traverse"]["graph_lua_sha256"]), 64)
+
+        example_path = DEFAULT_GRAPH_LUA_PATH.parent / "epoch_config.example.json"
+        loaded = EpochConfig.from_json_file(example_path)
+        self.assertEqual(loaded.valhalla_graph_schema_version, "3.9")
+        self.assertEqual(json.loads(example_path.read_text(encoding="utf-8"))["epoch_name"], loaded.epoch_name)
+
+        bad_abi_raw = json.loads(example_path.read_text(encoding="utf-8"))
+        bad_abi_raw["min_compatible_abi_version"] = True
+        with self.assertRaises(EpochConfigError):
+            EpochConfig.from_dict(bad_abi_raw)
+
+
+if __name__ == "__main__":
+    unittest.main()

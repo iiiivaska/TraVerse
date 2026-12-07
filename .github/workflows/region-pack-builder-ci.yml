@@ -1,0 +1,83 @@
+name: Region Pack Builder CI
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "pipelines/region-pack-builder/**"
+      - "packages/offline-routing-core/**"
+      - ".github/workflows/region-pack-builder-ci.yml"
+  pull_request:
+    paths:
+      - "pipelines/region-pack-builder/**"
+      - "packages/offline-routing-core/**"
+      - ".github/workflows/region-pack-builder-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: region-pack-builder-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  region-pack-builder-tests:
+    name: Python Unit, CLI E2E & C++20 offline-routing-core Compatibility
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Ensure zstd CLI is available
+        run: |
+          if ! command -v zstd >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y zstd
+          fi
+          zstd --version
+          python3 --version
+          cmake --version
+
+      - name: Run unit, CLI E2E, and C++20 offline-routing-core integration tests
+        run: python3 -m unittest discover -s pipelines/region-pack-builder/tests -v
+
+      - name: End-to-end CLI smoke test (positive and negative verify-epoch)
+        run: |
+          set -euo pipefail
+          WORK="/tmp/rpb-ci-smoke"
+          rm -rf "$WORK" && mkdir -p "$WORK"
+
+          python3 pipelines/region-pack-builder/cli.py build \
+            --synthetic-fixture \
+            --pack-id eu-de-berlin-south \
+            --pack-version 2026.12.01 \
+            --bbox 13.0,52.25,13.75,52.5 \
+            --seam-side south \
+            --output-dir "$WORK/pack_a"
+
+          python3 pipelines/region-pack-builder/cli.py build \
+            --synthetic-fixture \
+            --pack-id eu-de-berlin-north \
+            --pack-version 2026.12.01 \
+            --bbox 13.0,52.5,13.75,52.75 \
+            --seam-side north \
+            --output-dir "$WORK/pack_b"
+
+          python3 pipelines/region-pack-builder/cli.py validate --pack-dir "$WORK/pack_a"
+          python3 pipelines/region-pack-builder/cli.py validate --pack-dir "$WORK/pack_b"
+          python3 pipelines/region-pack-builder/cli.py verify-epoch --pack-dirs "$WORK/pack_a" "$WORK/pack_b"
+
+          python3 pipelines/region-pack-builder/cli.py build \
+            --synthetic-fixture \
+            --pack-id eu-de-berlin-north \
+            --pack-version 2026.12.01 \
+            --bbox 13.0,52.5,13.75,52.75 \
+            --seam-side north \
+            --mutate-shared-l1-byte \
+            --output-dir "$WORK/pack_b_bad"
+
+          if python3 pipelines/region-pack-builder/cli.py verify-epoch --pack-dirs "$WORK/pack_a" "$WORK/pack_b_bad"; then
+            echo "ERROR: verify-epoch unexpectedly succeeded on mutated shared L1 tile" >&2
+            exit 1
+          fi
+          rm -rf "$WORK"

@@ -1,0 +1,451 @@
+from __future__ import annotations
+
+import hashlib
+import math
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Sequence
+
+TAR_BLOCK_SIZE = 512
+INDEX_FILE_NAME = "index.bin"
+MAX_USTAR_FILE_SIZE = 0o77777777777
+
+TILE_SIZES_DEG: dict[int, float] = {0: 4.0, 1: 1.0, 2: 0.25}
+TILE_COLS: dict[int, int] = {0: 90, 1: 360, 2: 1440}
+TILE_ROWS: dict[int, int] = {0: 45, 1: 180, 2: 720}
+
+
+class RoutingTarError(ValueError):
+    pass
+
+
+@dataclass(frozen=True, order=True)
+class CanonicalTile:
+    level: int
+    tile_id: int
+
+    def __post_init__(self) -> None:
+        if self.level not in TILE_COLS:
+            raise RoutingTarError(f"Unsupported Valhalla hierarchy level: {self.level}")
+        max_tiles = TILE_COLS[self.level] * TILE_ROWS[self.level]
+        if self.tile_id < 0 or self.tile_id >= max_tiles:
+            raise RoutingTarError(f"tile_id {self.tile_id} out of range for level {self.level} (max {max_tiles - 1})")
+
+    @property
+    def packed_graph_id(self) -> int:
+        return (self.tile_id << 3) | (self.level & 0x7)
+
+    @property
+    def rel_path(self) -> str:
+        if self.level in (0, 1):
+            return f"{self.level}/{self.tile_id // 1000:03d}/{self.tile_id % 1000:03d}.gph"
+        return f"2/{self.tile_id // 1000000:03d}/{(self.tile_id // 1000) % 1000:03d}/{self.tile_id % 1000:03d}.gph"
+
+    @property
+    def stem_id(self) -> str:
+        return self.rel_path[:-4]
+
+    @property
+    def bbox(self) -> tuple[float, float, float, float]:
+        sz = TILE_SIZES_DEG[self.level]
+        ncols = TILE_COLS[self.level]
+        row = self.tile_id // ncols
+        col = self.tile_id % ncols
+        min_lon = -180.0 + col * sz
+        min_lat = -90.0 + row * sz
+        return (min_lat, min_lon, min_lat + sz, min_lon + sz)
+
+    @property
+    def center(self) -> tuple[float, float]:
+        min_lat, min_lon, max_lat, max_lon = self.bbox
+        return ((min_lat + max_lat) * 0.5, (min_lon + max_lon) * 0.5)
+
+    def ancestor(self, target_level: int) -> "CanonicalTile":
+        if target_level >= self.level or target_level not in TILE_COLS:
+            raise RoutingTarError(f"target_level {target_level} must be < {self.level}")
+        lat, lon = self.center
+        return tile_for_lat_lon(lat, lon, target_level)
+
+    @classmethod
+    def from_rel_path(cls, raw_path: str) -> "CanonicalTile":
+        if not raw_path or raw_path.startswith(("/", "\\")) or ".." in raw_path.split("/") or ".." in raw_path.split("\\"):
+            raise RoutingTarError(f"Forbidden non-canonical or traversal tile path: {raw_path!r}")
+        if "\\" in raw_path or raw_path.startswith("./"):
+            raise RoutingTarError(f"Non-canonical tile path separator/prefix: {raw_path!r}")
+        if not raw_path.endswith(".gph"):
+            raise RoutingTarError(f"Not a .gph tile path: {raw_path!r}")
+        parts = raw_path[:-4].split("/")
+        if len(parts) < 2 or len(parts[0]) != 1 or parts[0] not in ("0", "1", "2"):
+            raise RoutingTarError(f"Invalid Valhalla tile path: {raw_path!r}")
+        level = int(parts[0])
+        expected_parts = 3 if level in (0, 1) else 4
+        if len(parts) != expected_parts:
+            raise RoutingTarError(f"Invalid Valhalla tile path depth for level {level}: {raw_path!r}")
+        if any(len(seg) != 3 or not seg.isdigit() for seg in parts[1:]):
+            raise RoutingTarError(f"Tile path segments must be 3 zero-padded digits: {raw_path!r}")
+        tile_id = int("".join(parts[1:]))
+        ct = cls(level=level, tile_id=tile_id)
+        if ct.rel_path != raw_path:
+            raise RoutingTarError(f"Non-canonical tile path {raw_path!r} != {ct.rel_path!r}")
+        return ct
+
+
+def tile_for_lat_lon(lat: float, lon: float, level: int) -> CanonicalTile:
+    if not math.isfinite(lat) or not math.isfinite(lon):
+        raise RoutingTarError("Coordinates must be finite")
+    if lat < -90.0 or lat > 90.0 or lon < -180.0 or lon > 180.0:
+        raise RoutingTarError(f"Coordinates out of WGS84 bounds: ({lat}, {lon})")
+    if level not in TILE_COLS:
+        raise RoutingTarError(f"Unsupported level: {level}")
+    sz = TILE_SIZES_DEG[level]
+    ncols = TILE_COLS[level]
+    nrows = TILE_ROWS[level]
+    col = max(0, min(ncols - 1, int(math.floor((lon + 180.0) / sz))))
+    row = max(0, min(nrows - 1, int(math.floor((lat + 90.0) / sz))))
+    return CanonicalTile(level=level, tile_id=row * ncols + col)
+
+
+def _pad_to_512(size: int) -> int:
+    rem = size % TAR_BLOCK_SIZE
+    return 0 if rem == 0 else (TAR_BLOCK_SIZE - rem)
+
+
+def _is_index_bin_path(raw_name: str) -> bool:
+    norm = raw_name.replace("\\", "/").lstrip("/")
+    while norm.startswith("./"):
+        norm = norm[2:]
+    base = norm.rsplit("/", 1)[-1].lower()
+    return base == INDEX_FILE_NAME
+
+
+def build_ustar_header(name: str, size: int) -> bytes:
+    name_bytes = name.encode("ascii")
+    if not name_bytes or len(name_bytes) >= 100:
+        raise RoutingTarError(f"Invalid POSIX ustar member name: {name!r}")
+    if size < 0 or size > MAX_USTAR_FILE_SIZE:
+        raise RoutingTarError(f"Invalid POSIX ustar member size: {size}")
+
+    # INVARIANT (#35 / offline-routing-core): deterministic POSIX ustar header with mtime=0, uid=0, gid=0
+    block = bytearray(TAR_BLOCK_SIZE)
+    block[0 : len(name_bytes)] = name_bytes
+    block[100:108] = f"{0o644:07o}\x00".encode("ascii")
+    block[108:116] = f"{0:07o}\x00".encode("ascii")
+    block[116:124] = f"{0:07o}\x00".encode("ascii")
+    block[124:136] = f"{size:011o}\x00".encode("ascii")
+    block[136:148] = f"{0:011o}\x00".encode("ascii")
+    block[148:156] = b"        "
+    block[156:157] = b"0"
+    block[257:263] = b"ustar\x00"
+    block[263:265] = b"00"
+
+    chksum = sum(block)
+    block[148:156] = f"{chksum:06o}\x00 ".encode("ascii")
+    return bytes(block)
+
+
+def _parse_octal_field(field: bytes, label: str) -> int:
+    stripped = field.strip(b"\x00 ")
+    if not stripped:
+        raise RoutingTarError(f"Empty octal field {label} in ustar header")
+    if any(b < ord("0") or b > ord("7") for b in stripped):
+        raise RoutingTarError(f"Invalid octal bytes in ustar {label}: {field!r}")
+    return int(stripped.decode("ascii"), 8)
+
+
+def _extract_cstr(field: bytes) -> str:
+    nul = field.find(b"\x00")
+    raw = field if nul < 0 else field[:nul]
+    try:
+        return raw.decode("ascii")
+    except UnicodeDecodeError as exc:
+        raise RoutingTarError(f"Non-ASCII ustar header field: {raw!r}") from exc
+
+
+@dataclass(frozen=True)
+class RoutingTarSummary:
+    tar_path: Path
+    tar_bytes: int
+    tar_sha256: str
+    tile_count: int
+    owned_l2_tile_ids: list[int]
+    ancestor_l0_l1_tile_ids: list[str]
+    ancestor_sha256: dict[str, str]
+    all_tile_sha256: dict[str, str]
+    tiles_by_level: dict[str, int]
+
+
+def _check_covering_ancestors(tiles: set[CanonicalTile]) -> None:
+    missing: list[str] = []
+    for ct in sorted(tiles):
+        if ct.level != 2:
+            continue
+        for anc_level in (1, 0):
+            anc = ct.ancestor(anc_level)
+            if anc not in tiles:
+                missing.append(f"{anc.rel_path} (for {ct.rel_path})")
+    if missing:
+        raise RoutingTarError("Missing covering L0/L1 ancestor tiles: " + ", ".join(missing[:5]))
+
+
+def _scan_tile_dir(tile_dir: Path) -> list[tuple[CanonicalTile, Path]]:
+    if not tile_dir.is_dir() or tile_dir.is_symlink():
+        raise RoutingTarError(f"Tile directory must be a real directory: {tile_dir}")
+
+    resolved_root = tile_dir.resolve()
+    discovered: dict[CanonicalTile, Path] = {}
+
+    for root, dirs, files in os.walk(tile_dir, followlinks=False):
+        dirs.sort()
+        files.sort()
+        root_path = Path(root)
+        for d in dirs:
+            dpath = root_path / d
+            if dpath.is_symlink():
+                raise RoutingTarError(f"Symlink directory forbidden in routing tile source: {dpath}")
+        for fname in files:
+            fpath = root_path / fname
+            if fpath.is_symlink():
+                raise RoutingTarError(f"Symlink file forbidden in routing tile source: {fpath}")
+            rel = fpath.relative_to(tile_dir).as_posix()
+            if _is_index_bin_path(rel):
+                raise RoutingTarError(f"index.bin is forbidden in single-pack routing.tar (#35 invariant #2): {rel}")
+            if not fpath.is_file():
+                raise RoutingTarError(f"Non-regular file forbidden in routing tile source: {fpath}")
+            try:
+                fpath.resolve().relative_to(resolved_root)
+            except ValueError as exc:
+                raise RoutingTarError(f"Tile path escapes source root: {fpath}") from exc
+            ct = CanonicalTile.from_rel_path(rel)
+            if ct in discovered:
+                raise RoutingTarError(f"Duplicate canonical tile in source directory: {rel}")
+            discovered[ct] = fpath
+
+    return sorted(discovered.items(), key=lambda item: item[0])
+
+
+def build_routing_tar(
+    tile_dir: Path,
+    out_tar: Path,
+    *,
+    tiles: Sequence[CanonicalTile] | None = None,
+    require_covering_ancestors: bool = True,
+) -> RoutingTarSummary:
+    if tiles is not None:
+        if not tile_dir.is_dir() or tile_dir.is_symlink():
+            raise RoutingTarError(f"Tile directory must be a real directory: {tile_dir}")
+        resolved_root = tile_dir.resolve()
+        records: list[tuple[CanonicalTile, Path]] = []
+        for ct in sorted(set(tiles)):
+            rel = ct.rel_path
+            fp = tile_dir / rel
+            cur = tile_dir
+            for part in Path(rel).parts:
+                cur = cur / part
+                if cur.is_symlink():
+                    raise RoutingTarError(f"Symlink forbidden in routing tile source: {cur}")
+            if not fp.is_file():
+                raise RoutingTarError(f"Missing tile file: {fp}")
+            try:
+                fp.resolve().relative_to(resolved_root)
+            except ValueError as exc:
+                raise RoutingTarError(f"Tile path escapes source root: {fp}") from exc
+            records.append((ct, fp))
+    else:
+        records = _scan_tile_dir(tile_dir)
+
+    if not records:
+        raise RoutingTarError(f"No canonical .gph tiles found in {tile_dir}")
+
+    tile_set = {ct for ct, _ in records}
+    if require_covering_ancestors:
+        _check_covering_ancestors(tile_set)
+
+    out_tar.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = out_tar.with_suffix(out_tar.suffix + ".tmp")
+
+    tar_hasher = hashlib.sha256()
+    all_tile_sha256: dict[str, str] = {}
+    ancestor_sha256: dict[str, str] = {}
+    owned_l2: list[int] = []
+    ancestor_ids: list[str] = []
+    level_counts = {"0": 0, "1": 0, "2": 0}
+    total_bytes = 0
+
+    try:
+        with open(tmp_path, "wb") as out_f:
+            for ct, fp in records:
+                payload = fp.read_bytes()
+                if not payload:
+                    raise RoutingTarError(f"Empty 0-byte tile is forbidden: {ct.rel_path}")
+                header = build_ustar_header(ct.rel_path, len(payload))
+                out_f.write(header)
+                tar_hasher.update(header)
+                out_f.write(payload)
+                tar_hasher.update(payload)
+                total_bytes += TAR_BLOCK_SIZE + len(payload)
+
+                pad = _pad_to_512(len(payload))
+                if pad:
+                    zeros = b"\x00" * pad
+                    out_f.write(zeros)
+                    tar_hasher.update(zeros)
+                    total_bytes += pad
+
+                tile_digest = hashlib.sha256(payload).hexdigest()
+                all_tile_sha256[ct.rel_path] = tile_digest
+                level_counts[str(ct.level)] += 1
+                if ct.level == 2:
+                    owned_l2.append(ct.tile_id)
+                else:
+                    ancestor_ids.append(ct.stem_id)
+                    ancestor_sha256[ct.rel_path] = tile_digest
+
+            eof_trailer = b"\x00" * (2 * TAR_BLOCK_SIZE)
+            out_f.write(eof_trailer)
+            tar_hasher.update(eof_trailer)
+            total_bytes += len(eof_trailer)
+            out_f.flush()
+            os.fsync(out_f.fileno())
+        os.replace(tmp_path, out_tar)
+    except Exception:
+        if tmp_path.exists():
+            tmp_path.unlink()
+        raise
+
+    return RoutingTarSummary(
+        tar_path=out_tar,
+        tar_bytes=total_bytes,
+        tar_sha256=tar_hasher.hexdigest(),
+        tile_count=len(records),
+        owned_l2_tile_ids=owned_l2,
+        ancestor_l0_l1_tile_ids=ancestor_ids,
+        ancestor_sha256=ancestor_sha256,
+        all_tile_sha256=all_tile_sha256,
+        tiles_by_level=level_counts,
+    )
+
+
+def validate_routing_tar(
+    tar_path: Path,
+    *,
+    require_covering_ancestors: bool = True,
+) -> RoutingTarSummary:
+    if not tar_path.is_file() or tar_path.is_symlink():
+        raise RoutingTarError(f"routing.tar must be a regular file: {tar_path}")
+
+    raw = tar_path.read_bytes()
+    file_size = len(raw)
+    if file_size < 2 * TAR_BLOCK_SIZE or (file_size % TAR_BLOCK_SIZE) != 0:
+        raise RoutingTarError(
+            f"routing.tar size {file_size} must be >= 1024 and 512-byte aligned"
+        )
+
+    offset = 0
+    seen_eof = False
+    prev_tile: CanonicalTile | None = None
+    seen_tiles: set[CanonicalTile] = set()
+    all_tile_sha256: dict[str, str] = {}
+    ancestor_sha256: dict[str, str] = {}
+    owned_l2: list[int] = []
+    ancestor_ids: list[str] = []
+    level_counts = {"0": 0, "1": 0, "2": 0}
+
+    while offset < file_size:
+        hdr = raw[offset : offset + TAR_BLOCK_SIZE]
+        if hdr == b"\x00" * TAR_BLOCK_SIZE:
+            remaining = raw[offset:]
+            if len(remaining) < 2 * TAR_BLOCK_SIZE:
+                raise RoutingTarError("routing.tar missing 1024-byte zero EOF trailer")
+            if any(b != 0 for b in remaining):
+                raise RoutingTarError("Non-zero trailing bytes after tar EOF zero block")
+            seen_eof = True
+            break
+
+        # INVARIANT (#35): strict POSIX ustar only (no PAX extended headers, no GNU extensions)
+        if hdr[257:263] != b"ustar\x00" or hdr[263:265] != b"00":
+            raise RoutingTarError(f"Non-POSIX ustar magic/version at offset {offset}: {hdr[257:265]!r}")
+
+        expected_chk = _parse_octal_field(hdr[148:156], "checksum")
+        computed_chk = sum(hdr[:148]) + (8 * ord(" ")) + sum(hdr[156:])
+        if computed_chk != expected_chk:
+            raise RoutingTarError(
+                f"Invalid ustar header checksum at offset {offset}: expected {expected_chk}, computed {computed_chk}"
+            )
+
+        typeflag = hdr[156:157]
+        if typeflag != b"0":
+            raise RoutingTarError(
+                f"Forbidden non-regular tar member typeflag {typeflag!r} at offset {offset}"
+            )
+
+        mode = _parse_octal_field(hdr[100:108], "mode")
+        uid = _parse_octal_field(hdr[108:116], "uid")
+        gid = _parse_octal_field(hdr[116:124], "gid")
+        mtime = _parse_octal_field(hdr[136:148], "mtime")
+        uname = _extract_cstr(hdr[265:297])
+        gname = _extract_cstr(hdr[297:329])
+        if mode != 0o644 or uid != 0 or gid != 0 or mtime != 0 or uname != "" or gname != "":
+            raise RoutingTarError(
+                f"Non-deterministic ustar metadata at offset {offset}: "
+                f"mode={oct(mode)}, uid={uid}, gid={gid}, mtime={mtime}, uname={uname!r}, gname={gname!r}"
+            )
+
+        base_name = _extract_cstr(hdr[0:100])
+        prefix = _extract_cstr(hdr[345:500])
+        member_name = f"{prefix}/{base_name}" if prefix else base_name
+        if not member_name:
+            raise RoutingTarError(f"Empty ustar member name at offset {offset}")
+        if _is_index_bin_path(member_name):
+            raise RoutingTarError(f"index.bin is forbidden in single-pack routing.tar (#35 invariant #2): {member_name}")
+
+        ct = CanonicalTile.from_rel_path(member_name)
+        if ct in seen_tiles:
+            raise RoutingTarError(f"Duplicate tile in routing.tar: {member_name}")
+        if prev_tile is not None and ct < prev_tile:
+            raise RoutingTarError(f"Unsorted tiles in routing.tar: {ct.rel_path} follows {prev_tile.rel_path}")
+        prev_tile = ct
+        seen_tiles.add(ct)
+
+        size = _parse_octal_field(hdr[124:136], "size")
+        if size == 0:
+            raise RoutingTarError(f"Empty 0-byte tile payload in routing.tar: {member_name}")
+        data_offset = offset + TAR_BLOCK_SIZE
+        padded_size = size + _pad_to_512(size)
+        if data_offset + padded_size > file_size:
+            raise RoutingTarError(f"Truncated tile payload for {member_name}")
+
+        payload = raw[data_offset : data_offset + size]
+        pad_slice = raw[data_offset + size : data_offset + padded_size]
+        if any(b != 0 for b in pad_slice):
+            raise RoutingTarError(f"Non-zero padding bytes after tile {member_name}")
+
+        digest = hashlib.sha256(payload).hexdigest()
+        all_tile_sha256[ct.rel_path] = digest
+        level_counts[str(ct.level)] += 1
+        if ct.level == 2:
+            owned_l2.append(ct.tile_id)
+        else:
+            ancestor_ids.append(ct.stem_id)
+            ancestor_sha256[ct.rel_path] = digest
+
+        offset = data_offset + padded_size
+
+    if not seen_eof:
+        raise RoutingTarError("routing.tar missing standard 1024-byte zero EOF trailer")
+    if not seen_tiles:
+        raise RoutingTarError("routing.tar contains zero .gph tiles")
+    if require_covering_ancestors:
+        _check_covering_ancestors(seen_tiles)
+
+    return RoutingTarSummary(
+        tar_path=tar_path,
+        tar_bytes=file_size,
+        tar_sha256=hashlib.sha256(raw).hexdigest(),
+        tile_count=len(seen_tiles),
+        owned_l2_tile_ids=owned_l2,
+        ancestor_l0_l1_tile_ids=ancestor_ids,
+        ancestor_sha256=ancestor_sha256,
+        all_tile_sha256=all_tile_sha256,
+        tiles_by_level=level_counts,
+    )
