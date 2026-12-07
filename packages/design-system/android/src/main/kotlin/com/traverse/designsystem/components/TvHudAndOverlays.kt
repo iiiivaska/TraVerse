@@ -17,6 +17,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -108,6 +112,14 @@ enum class TvMetricAccent {
     Red,
 }
 
+internal const val TV_METRIC_MIN_SCALE: Float = 0.55f
+internal const val TV_METRIC_SCALE_STEP: Float = 0.90f
+
+internal fun nextMetricScaleFactor(current: Float, hasOverflow: Boolean): Float {
+    if (!hasOverflow || current <= TV_METRIC_MIN_SCALE) return current
+    return (current * TV_METRIC_SCALE_STEP).coerceAtLeast(TV_METRIC_MIN_SCALE)
+}
+
 @Composable
 fun TvMetricCell(
     value: String,
@@ -119,6 +131,16 @@ fun TvMetricCell(
     val theme = LocalTvTheme.current
     val sizing = TvComponentSizing(theme)
     val fontScale = LocalDensity.current.fontScale
+    val baseValueStyle = theme.typography.monoMetricXl.resolvedForFontScale(fontScale)
+    var scaleFactor by remember(value, unit, fontScale) { mutableFloatStateOf(1f) }
+    val scaledValueStyle = if (scaleFactor < 1f) {
+        baseValueStyle.copy(
+            fontSize = baseValueStyle.fontSize * scaleFactor,
+            lineHeight = baseValueStyle.lineHeight * scaleFactor,
+        )
+    } else {
+        baseValueStyle
+    }
 
     val valueColor = when (accent) {
         TvMetricAccent.Primary -> theme.colors.inkPrimary
@@ -132,20 +154,31 @@ fun TvMetricCell(
         verticalArrangement = Arrangement.spacedBy(sizing.spacingTight),
     ) {
         Row(
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
             verticalAlignment = Alignment.Bottom,
         ) {
             Text(
                 text = value,
-                style = theme.typography.monoMetricXl.resolvedForFontScale(fontScale),
+                style = scaledValueStyle,
                 color = valueColor,
                 maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.weight(1f, fill = false),
+                onTextLayout = { result ->
+                    val next = nextMetricScaleFactor(scaleFactor, result.hasVisualOverflow)
+                    if (next < scaleFactor) {
+                        scaleFactor = next
+                    }
+                },
             )
             if (!unit.isNullOrEmpty()) {
                 Text(
                     text = unit,
                     style = theme.typography.monoCapsule.textStyle,
                     color = theme.colors.inkMuted,
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier.padding(bottom = theme.metrics.spacingXs),
                 )
             }

@@ -1,5 +1,6 @@
 package com.traverse.designsystem
 
+import com.traverse.designsystem.components.TV_METRIC_MIN_SCALE
 import com.traverse.designsystem.components.TvComponentSizing
 import com.traverse.designsystem.components.TvDownloadRowState
 import com.traverse.designsystem.components.TvIcon
@@ -16,6 +17,7 @@ import com.traverse.designsystem.components.TvStatusBannerTone
 import com.traverse.designsystem.components.TvStatusChipState
 import com.traverse.designsystem.components.TvTierBadgeTone
 import com.traverse.designsystem.components.TvToastTone
+import com.traverse.designsystem.components.nextMetricScaleFactor
 import com.traverse.designsystem.components.resolveLeaderRowValueColor
 import com.traverse.designsystem.components.resolveMediaSummaryEyebrowColor
 import com.traverse.designsystem.components.resolveProfileMetricTextColor
@@ -114,6 +116,13 @@ class DesignSystemComponentsUnitTest {
 
         val unscaledBody = typo.bodyRegular.resolvedForFontScale(2.0f)
         assertEquals(14f, unscaledBody.fontSize.value, 0.01f)
+
+        var factor = 1.0f
+        assertEquals(1.0f, nextMetricScaleFactor(factor, hasOverflow = false), 0.001f)
+        repeat(10) {
+            factor = nextMetricScaleFactor(factor, hasOverflow = true)
+        }
+        assertEquals(TV_METRIC_MIN_SCALE, factor, 0.001f)
     }
 
     @Test

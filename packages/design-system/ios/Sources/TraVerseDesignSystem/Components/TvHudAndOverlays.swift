@@ -115,7 +115,7 @@ public struct TvMetricCell: View {
                     .tvTextStyle(theme.typography.monoMetricXl)
                     .foregroundStyle(valueColor)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                    .minimumScaleFactor(0.55)
 
                 if let unit, !unit.isEmpty {
                     Text(unit)
