@@ -88,6 +88,29 @@ class TestObservabilityGate9(unittest.TestCase):
             errs = GATE9.check_android_logcat_lint_and_r8(root)
             self.assertTrue(any("android.permission.INTERNET" in e for e in errs), errs)
 
+    def test_detects_custom_posix_signal_handlers_and_ignores_comments_and_semaphore_signal(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            bad_cpp = root / "packages/platform-adapters/native/src/bad_sig.cpp"
+            bad_cpp.parent.mkdir(parents=True)
+            bad_cpp.write_text(
+                "// INVARIANT: ADR-006 §4.4 bans SIGSEGV/SIGBUS/SIGABRT handlers\n"
+                "/* Block comment mentioning sigaction(SIGSEGV, ...) */\n"
+                "void install() { sigaction(SIGSEGV, nullptr, nullptr); std::signal(SIGBUS, nullptr); }\n",
+                encoding="utf-8",
+            )
+            bad_swift = root / "apps/ios/Sources/TraVerseAppCore/BadSig.swift"
+            bad_swift.parent.mkdir(parents=True)
+            bad_swift.write_text(
+                "func ok(sem: DispatchSemaphore) { sem.signal() }\n"
+                "func bad() { Darwin.signal(SIGABRT, SIG_IGN) }\n",
+                encoding="utf-8",
+            )
+            errs = GATE9.check_no_custom_posix_signal_handlers(root)
+            self.assertEqual(len(errs), 2, f"Expected exactly 2 real violations (1 C++ + 1 Swift), got: {errs}")
+            self.assertTrue(any("bad_sig.cpp:3" in e for e in errs), errs)
+            self.assertTrue(any("BadSig.swift:2" in e for e in errs), errs)
+
 
 if __name__ == "__main__":
     unittest.main()

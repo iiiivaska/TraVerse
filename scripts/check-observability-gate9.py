@@ -97,6 +97,19 @@ KOTLIN_DIRECT_LOG_RE = re.compile(
     r"^\s*import\s+android\.util\.Log\b|\bandroid\.util\.Log\.(?:v|d|i|w|e|wtf)\s*\(|(?<![A-Za-z0-9_.])(?:println|print)\s*\("
 )
 
+POSIX_SIGNAL_HANDLER_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
+    ("sigaction/bsd_signal/sigset", re.compile(r"(?<![A-Za-z0-9_.>])(?:(?:Darwin|Glibc)\.|(?:std)?::)?(?:sigaction|bsd_signal|sigset)\s*\(")),
+    ("signal(SIG*)", re.compile(r"(?<![A-Za-z0-9_.>])(?:(?:Darwin|Glibc)\.|(?:std)?::)?signal\s*\(\s*SIG(?:SEGV|BUS|ABRT)\b")),
+    ("POSIX fatal signal constant (SIGSEGV/SIGBUS/SIGABRT)", re.compile(r"\b(?:SIGSEGV|SIGBUS|SIGABRT)\b")),
+)
+
+
+def _strip_block_comments_preserve_lines(text: str) -> str:
+    def _replace(match: re.Match[str]) -> str:
+        return "\n" * match.group(0).count("\n")
+
+    return re.sub(r"/\*.*?\*/", _replace, text, flags=re.DOTALL)
+
 
 def _strip_line_comments(line: str) -> str:
     match = re.search(r"(?<!:)//", line)
@@ -264,6 +277,35 @@ def check_android_logcat_lint_and_r8(root: Path) -> List[str]:
     return errors
 
 
+def check_no_custom_posix_signal_handlers(root: Path) -> List[str]:
+    # INVARIANT: ADR-006 §4.4 — strictly 0 custom POSIX signal handlers (SIGSEGV/SIGBUS/SIGABRT) in native/app production code.
+    errors: List[str] = []
+    scan_roots = (
+        root / "packages" / "platform-adapters" / "native" / "include",
+        root / "packages" / "platform-adapters" / "native" / "src",
+        root / "apps" / "ios" / "Sources",
+        root / "apps" / "android" / "src" / "main",
+    )
+    allowed_suffixes = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".m", ".mm", ".swift", ".kt", ".java"}
+    for base in scan_roots:
+        if not base.is_dir():
+            continue
+        for path in sorted(base.rglob("*")):
+            if not path.is_file() or path.suffix not in allowed_suffixes:
+                continue
+            rel = path.relative_to(root).as_posix()
+            stripped = _strip_block_comments_preserve_lines(path.read_text(encoding="utf-8", errors="replace"))
+            for lineno, raw_line in enumerate(stripped.splitlines(), start=1):
+                line = _strip_line_comments(raw_line)
+                for label, pattern in POSIX_SIGNAL_HANDLER_PATTERNS:
+                    if pattern.search(line):
+                        errors.append(
+                            f"[SignalBan] {rel}:{lineno}: forbidden custom POSIX signal handler or fatal signal '{label}'"
+                        )
+                        break
+    return errors
+
+
 def check_apk_observability(apk_path: Path, max_size_mb: float = 55.0) -> List[str]:
     spec = importlib.util.spec_from_file_location("traverse_gate3_for_gate9", SCRIPTS_DIR / "check-apk-gate3.py")
     if spec is None or spec.loader is None:
@@ -281,6 +323,7 @@ def run_all_checks(root: Path, apk_path: Optional[Path] = None, max_size_mb: flo
     errors.extend(check_sentry_and_crashpad_hygiene(root))
     errors.extend(check_swift_privacy_lint(root))
     errors.extend(check_android_logcat_lint_and_r8(root))
+    errors.extend(check_no_custom_posix_signal_handlers(root))
     if apk_path is not None:
         errors.extend(check_apk_observability(apk_path, max_size_mb=max_size_mb))
     return errors

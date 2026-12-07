@@ -115,6 +115,9 @@ data class TraVerseStoragePaths(
         }
     }
 
+    val blackBoxFile: File
+        get() = File(diagnosticsDirectory, DiagnosticStorageGuard.BLACKBOX_FILE_NAME)
+
     companion object {
         fun forAndroid(context: Context): TraVerseStoragePaths =
             TraVerseStoragePaths(
@@ -220,6 +223,7 @@ class TraVerseAppGraph private constructor(
         ): TraVerseAppGraph {
             val paths = TraVerseStoragePaths.forAndroid(context)
             paths.walDirectory.mkdirs()
+            paths.diagnosticsDirectory.mkdirs()
 
             val mainDriver = createAndroidDriver(context, paths.mainDbFile, MainDatabase.Schema)
             val hkDriver = createAndroidDriver(context, paths.healthKitDbFile, HealthKitDatabase.Schema)
@@ -272,6 +276,7 @@ class TraVerseAppGraph private constructor(
                 zipCodec = JvmDiagnosticZipCodec,
                 telemetryBackend = resolvedBackend,
                 nativeBridge = NativeFlightRecorderBridge,
+                blackBoxFilePath = paths.blackBoxFile.absolutePath,
             )
             AndroidApplicationExitInfoCollector.forAndroidContext(context, paths.walDirectory)
                 .collectAndRecord(obsHub)
@@ -395,19 +400,28 @@ class TraVerseAppGraph private constructor(
                 sentryEuDsn = sentryEuDsn,
                 transport = telemetryTransport,
             )
-            val resolvedObsHub = observabilityHub ?: ObservabilityHub(
-                buildVersion = "0.1.0+1",
-                environmentResolver = envResolver,
-                clock = clock,
-                monotonicClock = monotonicClock,
-                uuidGenerator = idGenerator,
-                redactor = redactor,
-                firewall = firewall,
-                diagnosticStorageGuard = storageGuard,
-                zipCodec = JvmDiagnosticZipCodec,
-                telemetryBackend = resolvedBackend,
-                nativeBridge = nativeFlightRecorder,
-            )
+            val resolvedObsHub = observabilityHub ?: run {
+                val blackBoxPath = if (nativeFlightRecorder != null) {
+                    storageHandle.paths.diagnosticsDirectory.mkdirs()
+                    storageHandle.paths.blackBoxFile.absolutePath
+                } else {
+                    null
+                }
+                ObservabilityHub(
+                    buildVersion = "0.1.0+1",
+                    environmentResolver = envResolver,
+                    clock = clock,
+                    monotonicClock = monotonicClock,
+                    uuidGenerator = idGenerator,
+                    redactor = redactor,
+                    firewall = firewall,
+                    diagnosticStorageGuard = storageGuard,
+                    zipCodec = JvmDiagnosticZipCodec,
+                    telemetryBackend = resolvedBackend,
+                    nativeBridge = nativeFlightRecorder,
+                    blackBoxFilePath = blackBoxPath,
+                )
+            }
             resolvedObsHub.scheduleAsyncRemoteFlush()
             val uncaughtExceptionBridge = AndroidUncaughtExceptionHandlerBridge().apply {
                 install(resolvedObsHub)

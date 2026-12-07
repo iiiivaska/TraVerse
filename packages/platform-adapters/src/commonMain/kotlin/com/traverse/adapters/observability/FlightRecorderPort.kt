@@ -36,6 +36,18 @@ interface NativeFlightRecorderPort {
     fun registerDrainListener(listener: () -> Unit) = Unit
 
     fun unregisterDrainListener() = Unit
+
+    fun configureBlackBox(
+        filePath: String,
+        slotCount: Int = BlackBoxStatus.DEFAULT_SLOT_COUNT,
+        allowSmallForTests: Boolean = false,
+    ): Boolean = false
+
+    fun disableBlackBox() = Unit
+
+    fun blackBoxStatus(): BlackBoxStatus = BlackBoxStatus()
+
+    fun drainRecoveredBlackBoxBatch(maxRecords: Int = 256): List<NativeFlightRecorderRecord> = emptyList()
 }
 
 class InMemoryFlightRecorder(

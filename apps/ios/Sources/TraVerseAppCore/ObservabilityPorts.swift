@@ -624,6 +624,11 @@ public final class KmpUnhandledExceptionHookBridge: UnhandledExceptionHookInstal
 public final class IosDiagnosticStorageGuard: @unchecked Sendable {
     public static let maxDiagnosticDiskBytes: Int64 = 20 * 1024 * 1024
     public static let walSafetyReserveBytes: Int64 = 150 * 1024 * 1024
+    public static let blackBoxFileName: String = "blackbox.bin"
+    public static let blackBoxMinBytes: Int64 = 1 * 1024 * 1024
+    public static let blackBoxMaxBytes: Int64 = 2 * 1024 * 1024 + 4096
+    public static let blackBoxDefaultBytes: Int64 = 1 * 1024 * 1024 + 4096
+    public static let requiredBlackBoxFileProtection: FileProtectionType = .completeUntilFirstUserAuthentication
 
     public typealias FreeSpaceProvider = @Sendable (URL) -> Int64?
 
@@ -645,13 +650,76 @@ public final class IosDiagnosticStorageGuard: @unchecked Sendable {
         self.freeSpaceProvider = freeSpaceProvider
     }
 
-    // INVARIANT: ADR-006 §4.4 — ensure TraVerseDiagnostics exists and is excluded from system backup prior to every write.
+    // INVARIANT: ADR-006 §4.4 — ensure TraVerseDiagnostics exists, is excluded from backup, and survives locked-screen recording.
     public func ensureExcludedDirectory() throws {
         var dir = directoryURL
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try dir.setResourceValues(values)
+        try? FileManager.default.setAttributes(
+            [.protectionKey: Self.requiredBlackBoxFileProtection],
+            ofItemAtPath: dir.path
+        )
+    }
+
+    // INVARIANT: ADR-006 §4.4 — protect TraVerseDiagnostics/blackbox.bin with completeUntilFirstUserAuthentication + isExcludedFromBackup while honoring 150 MiB WAL reserve & 20 MiB cap.
+    @discardableResult
+    public func prepareProtectedBlackBoxFile(
+        targetSizeBytes: Int64 = IosDiagnosticStorageGuard.blackBoxDefaultBytes,
+        allowSmallSizeForTests: Bool = false
+    ) -> URL? {
+        let minAllowed: Int64 = allowSmallSizeForTests ? 1 : Self.blackBoxMinBytes
+        guard targetSizeBytes >= minAllowed,
+              targetSizeBytes <= Self.blackBoxMaxBytes,
+              targetSizeBytes <= maxDiagnosticBytes else {
+            return nil
+        }
+        return lock.withLock {
+            guard (try? ensureExcludedDirectory()) != nil else { return nil }
+            guard let freeBytes = freeSpaceProvider(directoryURL),
+                  freeBytes - targetSizeBytes >= walSafetyReserveBytes else {
+                return nil
+            }
+
+            let otherEntries = listFileEntriesLocked().filter { $0.name != Self.blackBoxFileName }
+            var totalUsed = otherEntries.reduce(Int64(0)) { $0 + $1.sizeBytes }
+            if totalUsed + targetSizeBytes > maxDiagnosticBytes {
+                let oldestFirst = otherEntries.sorted { lhs, rhs in
+                    if lhs.modifiedAt != rhs.modifiedAt {
+                        return lhs.modifiedAt < rhs.modifiedAt
+                    }
+                    return lhs.name < rhs.name
+                }
+                for candidate in oldestFirst {
+                    if totalUsed + targetSizeBytes <= maxDiagnosticBytes { break }
+                    if (try? FileManager.default.removeItem(at: candidate.url)) != nil {
+                        totalUsed -= candidate.sizeBytes
+                    }
+                }
+            }
+            guard totalUsed + targetSizeBytes <= maxDiagnosticBytes else { return nil }
+
+            var target = directoryURL.appendingPathComponent(Self.blackBoxFileName, isDirectory: false)
+            if !FileManager.default.fileExists(atPath: target.path) {
+                guard FileManager.default.createFile(
+                    atPath: target.path,
+                    contents: Data(),
+                    attributes: [.protectionKey: Self.requiredBlackBoxFileProtection]
+                ) else {
+                    return nil
+                }
+            } else {
+                try? FileManager.default.setAttributes(
+                    [.protectionKey: Self.requiredBlackBoxFileProtection],
+                    ofItemAtPath: target.path
+                )
+            }
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            guard (try? target.setResourceValues(values)) != nil else { return nil }
+            return target
+        }
     }
 
     // INVARIANT: ADR-002 §2.3 & ADR-006 §4.4 — enforce <= 20 MiB diagnostic disk cap and 150 MiB WAL safety reserve.
@@ -674,12 +742,14 @@ public final class IosDiagnosticStorageGuard: @unchecked Sendable {
             let entries = listFileEntriesLocked().filter { $0.name != filename }
             var totalUsed = entries.reduce(Int64(0)) { $0 + $1.sizeBytes }
             if totalUsed + needed > maxDiagnosticBytes {
-                let oldestFirst = entries.sorted { lhs, rhs in
-                    if lhs.modifiedAt != rhs.modifiedAt {
-                        return lhs.modifiedAt < rhs.modifiedAt
+                let oldestFirst = entries
+                    .filter { $0.name != Self.blackBoxFileName }
+                    .sorted { lhs, rhs in
+                        if lhs.modifiedAt != rhs.modifiedAt {
+                            return lhs.modifiedAt < rhs.modifiedAt
+                        }
+                        return lhs.name < rhs.name
                     }
-                    return lhs.name < rhs.name
-                }
                 for candidate in oldestFirst {
                     if totalUsed + needed <= maxDiagnosticBytes { break }
                     if (try? FileManager.default.removeItem(at: candidate.url)) != nil {
@@ -1139,17 +1209,20 @@ public struct TraVerseObservabilityBundle: Sendable {
     public let metricKitSubscriber: MetricKitDiagnosticSubscriber
     public let unhandledExceptionHook: UnhandledExceptionHookInstalling
     public let fatalEnvelopeSink: FatalEnvelopeRecording
+    public let diagnosticStorageGuard: IosDiagnosticStorageGuard?
 
     public init(
         environmentProvider: AppTransactionEnvironmentProvider,
         metricKitSubscriber: MetricKitDiagnosticSubscriber,
         unhandledExceptionHook: UnhandledExceptionHookInstalling,
-        fatalEnvelopeSink: FatalEnvelopeRecording = ProductionFatalEnvelopeSink()
+        fatalEnvelopeSink: FatalEnvelopeRecording = ProductionFatalEnvelopeSink(),
+        diagnosticStorageGuard: IosDiagnosticStorageGuard? = nil
     ) {
         self.environmentProvider = environmentProvider
         self.metricKitSubscriber = metricKitSubscriber
         self.unhandledExceptionHook = unhandledExceptionHook
         self.fatalEnvelopeSink = fatalEnvelopeSink
+        self.diagnosticStorageGuard = diagnosticStorageGuard
     }
 
     public static func defaultProduction(
@@ -1180,7 +1253,8 @@ public struct TraVerseObservabilityBundle: Sendable {
                 redactor: redactor,
                 registerNativeHook: registerNativeHook
             ),
-            fatalEnvelopeSink: fatalSink
+            fatalEnvelopeSink: fatalSink,
+            diagnosticStorageGuard: sharedGuard
         )
     }
 }

@@ -11,12 +11,17 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <type_traits>
 #include <vector>
 
 namespace traverse::adapters::obs {
+
+struct BlackBoxConfig;
+struct BlackBoxStats;
+class MmapWarnBlackBox;
 
 inline constexpr size_t kReleaseDefaultSlots = 16384u; // 16384 * 192 B = 3.0 MiB (ADR-006 §4.4: 2-4 MiB)
 inline constexpr size_t kDebugDefaultSlots = 65536u;   // 65536 * 192 B = 12.0 MiB (ADR-006 §4.4: 8-16 MiB)
@@ -152,6 +157,12 @@ public:
     // Pulls drained records stored in the bounded output queue (for JNI / managed consumers).
     std::vector<DrainedRecord> poll_drained(size_t max_records);
 
+    // Phase 2 optional circular mmap WARN+ black box (ADR-006 §4.4).
+    bool configure_blackbox(const BlackBoxConfig& config) noexcept;
+    void disable_blackbox() noexcept;
+    BlackBoxStats blackbox_stats() const noexcept;
+    std::vector<DrainedRecord> poll_recovered_blackbox(size_t max_records);
+
     FlightRecorderStats stats() const noexcept;
 
 private:
@@ -224,6 +235,8 @@ private:
     DrainCallback drain_cb_;
     std::deque<DrainedRecord> drained_queue_;
     uint64_t next_drained_seq_{1u};
+
+    std::unique_ptr<MmapWarnBlackBox> blackbox_;
 };
 
 // Process-wide singleton Flight Recorder wired to all 3 Layer-0 SDK sinks.
