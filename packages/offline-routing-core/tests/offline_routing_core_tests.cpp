@@ -637,6 +637,65 @@ void test_hypothesis_4_live_unlink_v1_concurrent_dual_actor_zero_sigbus() {
     REQUIRE(::close(fd_probe_after) == 0);
 }
 
+void test_concurrent_assemble_same_output_dir() {
+    // Regression test for PR #53 P1 finding:
+    // 4 concurrent calls to tv_route_assemble_packs targeting the same output_dir MUST use
+    // isolated unique temp files (tar + active_version) with zero O_TRUNC/ENOENT races.
+    TempDir tmp("tv-route-concurrent-asm");
+    const auto l0 = make_synthetic_tile_payload(8001u, 16384u);
+    const auto l2_a = make_synthetic_tile_payload(8002u, 16384u);
+    const auto l2_b = make_synthetic_tile_payload(8003u, 16384u);
+
+    const fs::path pack_a = tmp.path / "pack_a.tar";
+    const fs::path pack_b = tmp.path / "pack_b.tar";
+    const fs::path out_dir = tmp.path / "active";
+    write_synthetic_tar(pack_a, {{"0/003/198.gph", l0}, {"2/000/820/133.gph", l2_a}});
+    write_synthetic_tar(pack_b, {{"0/003/198.gph", l0}, {"2/000/821/573.gph", l2_b}});
+
+    const std::string a_str = pack_a.string();
+    const std::string b_str = pack_b.string();
+    const std::string out_str = out_dir.string();
+
+    std::atomic<bool> failed{false};
+    std::vector<std::thread> workers;
+    workers.reserve(4u);
+    for (int t = 0; t < 4; ++t) {
+        workers.emplace_back([&, t]() {
+            for (int iter = 0; iter < 10; ++iter) {
+                tv_route_pack_input_t inputs[2]{
+                    {a_str.c_str(), "epoch-concurrent"},
+                    {b_str.c_str(), "epoch-concurrent"},
+                };
+                const size_t count = ((t + iter) % 2 == 0) ? 2u : 1u;
+                tv_route_assembly_result_t res{};
+                if (tv_route_assemble_packs(inputs, count, out_str.c_str(), 0u, 0u, &res) !=
+                    TV_ROUTE_OK) {
+                    failed.store(true);
+                    return;
+                }
+                char active_name[64]{};
+                size_t active_len = 0u;
+                if (tv_route_read_active_version(out_str.c_str(), active_name, sizeof(active_name),
+                                                 &active_len) != TV_ROUTE_OK ||
+                    active_len == 0u) {
+                    failed.store(true);
+                    return;
+                }
+            }
+        });
+    }
+    for (auto& w : workers) {
+        w.join();
+    }
+    REQUIRE(!failed.load());
+
+    // Zero leftover .tmp* files after all concurrent assemblies finish
+    for (const auto& entry : fs::directory_iterator(out_dir)) {
+        const std::string fname = entry.path().filename().string();
+        REQUIRE(fname.find(".tmp") == std::string::npos);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -647,7 +706,8 @@ int main() {
     test_hypothesis_3_enospc_and_150mib_reserve();
     test_actor_stack_cutoff_171_routing_and_trace();
     test_hypothesis_4_live_unlink_v1_concurrent_dual_actor_zero_sigbus();
+    test_concurrent_assemble_same_output_dir();
 
-    std::printf("offline-routing-core C++20 TDD suite: ALL 7 SUITES PASS\n");
+    std::printf("offline-routing-core C++20 TDD suite: ALL 8 SUITES PASS\n");
     return EXIT_SUCCESS;
 }

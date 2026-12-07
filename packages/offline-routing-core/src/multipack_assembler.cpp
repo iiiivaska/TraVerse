@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -220,15 +221,21 @@ tv_route_status_t hash_tile_region(
     return TV_ROUTE_OK;
 }
 
+std::string unique_tmp_suffix() {
+    static std::atomic<uint64_t> seq{0u};
+    return ".tmp." + std::to_string(static_cast<long long>(::getpid())) + "." +
+           std::to_string(seq.fetch_add(1u, std::memory_order_relaxed));
+}
+
 tv_route_status_t atomic_write_active_version(
     const std::string& output_dir,
     const std::string& active_filename
 ) {
     const std::string final_ptr = output_dir + "/" + std::string(kActiveVersionFile);
-    const std::string tmp_ptr = final_ptr + ".tmp";
+    const std::string tmp_ptr = final_ptr + unique_tmp_suffix();
     ScopedTempFile guard(tmp_ptr);
 
-    UniqueFd fd(::open(tmp_ptr.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644));
+    UniqueFd fd(::open(tmp_ptr.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0644));
     if (!fd.valid()) {
         return (errno == ENOSPC || errno == EDQUOT) ? TV_ROUTE_ERR_NO_SPACE : TV_ROUTE_ERR_IO;
     }
@@ -464,15 +471,15 @@ tv_route_status_t assemble_packs_impl(
     }
 
     const std::string final_tar_path = output_dir + "/" + active_filename;
-    const std::string tmp_tar_path = final_tar_path + ".tmp";
+    const std::string tmp_tar_path = final_tar_path + unique_tmp_suffix();
     if (final_tar_path.size() >= sizeof(out_result->combined_tar_path) ||
         active_filename.size() >= sizeof(out_result->active_filename)) {
         return TV_ROUTE_ERR_INVALID_ARG;
     }
 
-    // 5. Write member #0 index.bin + sorted deduplicated .gph tiles + 1024-byte EOF to .tmp.
+    // 5. Write member #0 index.bin + sorted deduplicated .gph tiles + 1024-byte EOF to unique .tmp.
     ScopedTempFile tmp_guard(tmp_tar_path);
-    UniqueFd out_fd(::open(tmp_tar_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644));
+    UniqueFd out_fd(::open(tmp_tar_path.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0644));
     if (!out_fd.valid()) {
         return (errno == ENOSPC || errno == EDQUOT) ? TV_ROUTE_ERR_NO_SPACE : TV_ROUTE_ERR_IO;
     }
