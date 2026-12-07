@@ -284,4 +284,51 @@ class PaywallViewModelTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun pendingUpgradePurchaseDoesNotRevokeExistingActiveProEntitlement() = runTest {
+        val t0 = 1_700_000_000_000L
+        val clock = FakeClock(t0)
+        val paidThrough = t0 + 30L * EntitlementEngine.DAY_MS
+        val storage = FakeStoragePort().apply {
+            entitlementState = PersistedEntitlementState(
+                planType = PlanType.PRO_MONTHLY,
+                paidThroughEpochMs = paidThrough,
+                lastVerifiedOnlineEpochMs = t0,
+                maxSeenWallClockMs = t0,
+                activeAccountId = "acct-pro",
+            )
+        }
+        val billing = FakeBillingActionPort().apply {
+            purchaseHandler = { BillingActionResult.Pending }
+        }
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = PaywallViewModel(
+                storagePort = storage,
+                entitlementProvider = FakeEntitlementProvider(),
+                billingActions = billing,
+                entitlementEngine = EntitlementEngine(clock),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+
+            vm.onIntent(PaywallIntent.Load(isRideActive = true))
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.accessState.hasProAccess)
+
+            val pendingEffect = async { vm.effects.first() }
+            vm.onIntent(PaywallIntent.PurchaseSelectedSku)
+            advanceUntilIdle()
+
+            assertEquals(PaywallEffect.PurchasePending, pendingEffect.await())
+            assertTrue(vm.uiState.value.isPurchasePending)
+            assertTrue(vm.uiState.value.accessState.hasProAccess)
+            assertEquals(PlanType.PRO_MONTHLY, storage.entitlementState.planType)
+            assertEquals(paidThrough, storage.entitlementState.paidThroughEpochMs)
+            assertFalse(storage.entitlementState.isPendingPurchase)
+        } finally {
+            scope.cancel()
+        }
+    }
 }

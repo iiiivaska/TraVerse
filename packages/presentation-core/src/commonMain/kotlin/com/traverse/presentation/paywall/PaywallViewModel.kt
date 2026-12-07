@@ -44,6 +44,7 @@ public data class PaywallUiState(
     val isLoading: Boolean = false,
     val isPurchaseInProgress: Boolean = false,
     val isRestoreInProgress: Boolean = false,
+    val isPurchasePending: Boolean = false,
     val accessState: AccessState = AccessState.FREE,
     val planType: PlanType = PlanType.NONE,
     val isOfflineGraceExpired: Boolean = false,
@@ -277,24 +278,35 @@ public class PaywallViewModel(
                 val pendingResult = runCancellableCatching {
                     val persisted = storagePort.getEntitlementState()
                     val quota = storagePort.getQuotaState()
-                    val pendingSnapshot = RemoteEntitlementSnapshot(
-                        accountId = persisted.activeAccountId ?: "pending",
-                        isOnlineVerification = true,
-                        planType = PlanType.NONE,
-                        isPending = true,
-                    )
-                    // INVARIANT: PENDING store transactions never grant Pro prematurely (ADR-004 §2.2).
-                    val evaluation = entitlementEngine.reconcile(
+                    val liveRideActive = currentState.isRideActive
+                    val existingEval = entitlementEngine.reconcile(
                         persisted = persisted,
-                        remote = pendingSnapshot,
-                        isRideActive = currentState.isRideActive,
+                        remote = null,
+                        isRideActive = liveRideActive,
                     )
-                    storagePort.saveEntitlementState(evaluation.updatedState)
+                    // INVARIANT: a PENDING new purchase/upgrade never revokes an already-active Pro entitlement and never grants Pro prematurely to a Free user (ADR-004 §2.2).
+                    val evaluation = if (existingEval.accessState.hasProAccess) {
+                        existingEval
+                    } else {
+                        val pendingSnapshot = RemoteEntitlementSnapshot(
+                            accountId = persisted.activeAccountId ?: "pending",
+                            isOnlineVerification = true,
+                            planType = PlanType.NONE,
+                            isPending = true,
+                        )
+                        val eval = entitlementEngine.reconcile(
+                            persisted = persisted,
+                            remote = pendingSnapshot,
+                            isRideActive = liveRideActive,
+                        )
+                        storagePort.saveEntitlementState(eval.updatedState)
+                        eval
+                    }
                     evaluation to entitlementEngine.remainingFreeSmartQuests(quota)
                 }
                 pendingResult.fold(
                     onSuccess = { (evaluation, remainingQuests) ->
-                        applyEvaluation(evaluation, remainingQuests)
+                        applyEvaluation(evaluation, remainingQuests, pendingOverride = true)
                         emitEffect(PaywallEffect.PurchasePending)
                     },
                     onFailure = { error ->
@@ -324,6 +336,7 @@ public class PaywallViewModel(
     private fun applyEvaluation(
         evaluation: EntitlementEvaluation,
         remainingFreeQuests: Int,
+        pendingOverride: Boolean? = null,
     ) {
         val skus = buildList {
             add(ProductSku.PRO_ANNUAL)
@@ -335,6 +348,7 @@ public class PaywallViewModel(
         updateState { current ->
             val resolvedSelectedSku = if (current.selectedSku in skus) current.selectedSku else ProductSku.PRO_ANNUAL
             current.copy(
+                isPurchasePending = pendingOverride ?: (evaluation.accessState == AccessState.PENDING_UI),
                 accessState = evaluation.accessState,
                 planType = evaluation.updatedState.planType,
                 isOfflineGraceExpired = evaluation.showOfflineRecheckBanner,
