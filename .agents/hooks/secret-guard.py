@@ -355,6 +355,290 @@ def should_check_readme_sync(cmd: str) -> tuple[bool, str | None]:
     return False, None
 
 
+def _current_git_branch(repo_dir: Path) -> str | None:
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(repo_dir), "rev-parse", "--abbrev-ref", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+        if proc.returncode == 0:
+            return proc.stdout.strip() or None
+    except Exception:
+        pass
+    return None
+
+
+def _refspec_targets_main(refspec: str, current_branch: str | None) -> bool:
+    clean = refspec.lstrip("+")
+    if clean == ":":
+        return True  # matching push updates all matching branches including main
+    if ":" in clean:
+        _, dst = clean.split(":", 1)
+        return dst in ("main", "refs/heads/main") or "*" in dst
+    if clean in ("main", "refs/heads/main") or "*" in clean:
+        return True
+    if clean == "HEAD":
+        return current_branch == "main"
+    return False
+
+
+def _split_shell_segments(cmd: str) -> list[list[str]]:
+    """Split a shell command string into quote-aware command token lists.
+
+    Handles single quotes, double quotes, backslash escapes, and splits segments
+    on unquoted newlines (`\\n`), `;`, `&&`, `||`, `|`, and `&` even when adjacent
+    to tokens without spaces (e.g. `git status;git push origin main`).
+    """
+    segments: list[list[str]] = []
+    cur_seg: list[str] = []
+    cur_tok: list[str] = []
+    in_single = False
+    in_double = False
+    has_tok = False
+    i = 0
+    n = len(cmd)
+
+    def flush_tok() -> None:
+        nonlocal has_tok
+        if has_tok:
+            cur_seg.append("".join(cur_tok))
+            cur_tok.clear()
+            has_tok = False
+
+    def flush_seg() -> None:
+        flush_tok()
+        if cur_seg:
+            segments.append(list(cur_seg))
+            cur_seg.clear()
+
+    while i < n:
+        ch = cmd[i]
+        if in_single:
+            if ch == "'":
+                in_single = False
+            else:
+                cur_tok.append(ch)
+            i += 1
+            continue
+
+        if in_double:
+            if ch == "\\":
+                if i + 1 < n and cmd[i + 1] in ('"', "\\", "$", "`", "\n"):
+                    if cmd[i + 1] != "\n":
+                        cur_tok.append(cmd[i + 1])
+                    i += 2
+                else:
+                    cur_tok.append(ch)
+                    i += 1
+                continue
+            if ch == '"':
+                in_double = False
+            else:
+                cur_tok.append(ch)
+            i += 1
+            continue
+
+        # Outside quotes
+        if ch == "\\":
+            if i + 1 < n:
+                if cmd[i + 1] != "\n":
+                    cur_tok.append(cmd[i + 1])
+                    has_tok = True
+                i += 2
+            else:
+                i += 1
+            continue
+        if ch == "'":
+            in_single = True
+            has_tok = True
+            i += 1
+            continue
+        if ch == '"':
+            in_double = True
+            has_tok = True
+            i += 1
+            continue
+        if ch in ("\n", ";"):
+            flush_seg()
+            i += 1
+            continue
+        if ch in ("&", "|"):
+            flush_seg()
+            if i + 1 < n and cmd[i + 1] == ch:
+                i += 2
+            else:
+                i += 1
+            continue
+        if ch in (" ", "\t", "\r"):
+            flush_tok()
+            i += 1
+            continue
+
+        cur_tok.append(ch)
+        has_tok = True
+        i += 1
+
+    flush_seg()
+    return segments
+
+
+def _configured_push_targets_main(repo_dir: Path, remote: str, cur_branch: str | None) -> bool:
+    """Check git config (`remote.<remote>.push`, `push.default`, `branch.<cur>.merge`) for implicit pushes to `main`."""
+    try:
+        # 1. Explicit `remote.<remote>.push` refspecs override default branch push
+        res = subprocess.run(
+            ["git", "-C", str(repo_dir), "config", "--get-all", f"remote.{remote}.push"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            for line in res.stdout.splitlines():
+                spec = line.strip()
+                if spec and _refspec_targets_main(spec, cur_branch):
+                    return True
+            return False
+
+        # 2. Check `push.default` (e.g. `matching` pushes all matching branches including main;
+        #    `upstream`/`tracking` pushes to `branch.<cur>.merge`)
+        pd = subprocess.run(
+            ["git", "-C", str(repo_dir), "config", "--get", "push.default"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+        push_default = pd.stdout.strip().lower() if pd.returncode == 0 else "simple"
+        if push_default == "matching":
+            return True
+        if cur_branch and push_default in ("upstream", "tracking", "simple"):
+            merge_ref = subprocess.run(
+                ["git", "-C", str(repo_dir), "config", "--get", f"branch.{cur_branch}.merge"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+                check=False,
+            )
+            if merge_ref.returncode == 0 and merge_ref.stdout.strip() in ("main", "refs/heads/main"):
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def is_direct_push_to_main(cmd: str, base_cwd: Path, *, branch_override: str | None = None) -> bool:
+    """Return True if any shell command segment attempts to push directly to remote `main`."""
+    segments = _split_shell_segments(cmd)
+
+    git_global_value_flags = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
+    push_value_flags = {"-o", "--push-option", "--receive-pack", "--exec", "--repo"}
+
+    for seg in segments:
+        # Check if this segment invokes `git` (skipping leading VAR=val assignments and `env ...`)
+        git_idx = -1
+        idx = 0
+        while idx < len(seg):
+            tok = seg[idx]
+            if "=" in tok and not tok.startswith("-"):
+                idx += 1
+                continue
+            if Path(tok).name == "env":
+                idx += 1
+                while idx < len(seg):
+                    et = seg[idx]
+                    if et in ("-u", "--unset", "-C", "--chdir") and idx + 1 < len(seg):
+                        idx += 2
+                    elif et.startswith("-") or ("=" in et and not et.startswith("-")):
+                        idx += 1
+                    else:
+                        break
+                continue
+            if Path(tok).name == "git":
+                git_idx = idx
+            break
+        if git_idx == -1:
+            continue
+
+        repo_dir = base_cwd
+        i = git_idx + 1
+        push_idx = -1
+        while i < len(seg):
+            tok = seg[i]
+            if tok == "push":
+                push_idx = i
+                break
+            if tok in git_global_value_flags:
+                if tok == "-C" and i + 1 < len(seg):
+                    p = Path(seg[i + 1]).expanduser()
+                    repo_dir = p.resolve() if p.is_absolute() else (base_cwd / p).resolve()
+                i += 2
+                continue
+            if tok.startswith("-"):
+                i += 1
+                continue
+            break  # another git subcommand (commit, status, etc.)
+        if push_idx == -1:
+            continue
+
+        push_args = seg[push_idx + 1 :]
+        if any(t in ("-h", "--help", "-n", "--dry-run") for t in push_args):
+            continue
+
+        has_tags_only = "--tags" in push_args
+        positionals: list[str] = []
+        j = 0
+        while j < len(push_args):
+            tok = push_args[j]
+            if tok == "--":
+                positionals.extend(push_args[j + 1 :])
+                break
+            if tok in ("--all", "--branches", "--mirror"):
+                return True
+            if tok in push_value_flags:
+                j += 2
+                continue
+            if tok.startswith("-"):
+                j += 1
+                continue
+            positionals.append(tok)
+            j += 1
+
+        cur_branch = branch_override if branch_override is not None else _current_git_branch(repo_dir)
+
+        if len(positionals) >= 2:
+            for refspec in positionals[1:]:
+                if _refspec_targets_main(refspec, cur_branch):
+                    return True
+        else:
+            if len(positionals) == 1 and _refspec_targets_main(positionals[0], cur_branch):
+                return True
+            if not has_tags_only:
+                if cur_branch == "main":
+                    return True
+                if len(positionals) == 1:
+                    remote_name = positionals[0]
+                else:
+                    remote_name = "origin"
+                    if cur_branch:
+                        r_proc = subprocess.run(
+                            ["git", "-C", str(repo_dir), "config", "--get", f"branch.{cur_branch}.remote"],
+                            capture_output=True,
+                            text=True,
+                            timeout=3,
+                            check=False,
+                        )
+                        if r_proc.returncode == 0 and r_proc.stdout.strip():
+                            remote_name = r_proc.stdout.strip()
+                if branch_override is None and _configured_push_targets_main(repo_dir, remote_name, cur_branch):
+                    return True
+
+    return False
+
+
 def inspect_pr_readme_sync(cmd: str, base_cwd: Path) -> tuple[str, str | None]:
     should_run, diff_base = should_check_readme_sync(cmd)
     if not should_run or not diff_base:
@@ -415,6 +699,8 @@ def inspect_shell_command(scanner: Any, cmd: str, base_cwd: Path) -> tuple[str, 
     if not cmd.strip():
         return "pass", None
 
+    ask_reasons: list[str] = []
+
     # 1. Hard-block obvious secret literals anywhere in shell commands (git/gh/echo/curl/etc.)
     hits = scanner.scan_text(cmd, source_label="shell_command")
     if hits:
@@ -433,23 +719,45 @@ def inspect_shell_command(scanner: Any, cmd: str, base_cwd: Path) -> tuple[str, 
         if forbidden:
             base = Path(rel).name
             if base == ".env" or base.startswith(".env."):
-                return "ask", f"Writing local environment file '{rel}' via shell requires explicit confirmation."
-            return "deny", f"Blocked by secret guard: {forbidden}. See SECURITY.md."
+                ask_reasons.append(f"Writing local environment file '{rel}' via shell requires explicit confirmation.")
+            else:
+                return "deny", f"Blocked by secret guard: {forbidden}. See SECURITY.md."
 
-    # 3. Enforce Code Review + CI merge gate before any `gh pr merge`
+    # 3a. Block direct `git push` to remote `main` — runs before PR helpers so compound commands
+    # like `git push origin main && gh pr create --draft` can never bypass it.
+    if re.search(r"\bgit\b", cmd) and re.search(r"\bpush\b", cmd) and is_direct_push_to_main(cmd, base_cwd):
+        return (
+            "deny",
+            "Blocked by PR-only main guard: direct `git push` to GitHub `main` is not allowed. "
+            "Push to a short-lived branch (e.g. `feat/issue-<N>-<slug>` or `chore/<slug>`), "
+            "open a Pull Request, wait for CI + Codex Code Review Gate, and merge via "
+            "`gh pr merge <PR> --squash --delete-branch`.",
+        )
+
+    # 3b. Enforce Code Review + CI merge gate before any `gh pr merge` (deny > ask > pass)
     if re.search(r"\bgh\s+pr\s+merge\b", cmd):
-        return inspect_pr_merge_gate(cmd, base_cwd)
+        dec, rsn = inspect_pr_merge_gate(cmd, base_cwd)
+        if dec == "deny":
+            return dec, rsn
+        if dec == "ask" and rsn:
+            ask_reasons.append(rsn)
 
-    # 3b. Enforce root README.md freshness before non-draft `gh pr create` or `gh pr ready`
+    # 3c. Enforce root README.md freshness before non-draft `gh pr create` or `gh pr ready`
     if re.search(r"\bgh\s+pr\s+(?:create|ready)\b", cmd):
-        return inspect_pr_readme_sync(cmd, base_cwd)
+        dec, rsn = inspect_pr_readme_sync(cmd, base_cwd)
+        if dec == "deny":
+            return dec, rsn
+        if dec == "ask" and rsn:
+            ask_reasons.append(rsn)
 
     # 4. Ask confirmation before bypassing git hooks or force-pushing
     if re.search(r"\bgit\b.*\s--no-verify\b", cmd):
-        return "ask", "Bypassing git hooks (--no-verify) requires explicit user confirmation."
+        ask_reasons.append("Bypassing git hooks (--no-verify) requires explicit user confirmation.")
     if re.search(r"\bgit\s+push\b.*(?:\s--force(?:-with-lease)?\b|\s-f\b)", cmd):
-        return "ask", "Force-pushing requires explicit user confirmation."
+        ask_reasons.append("Force-pushing requires explicit user confirmation.")
 
+    if ask_reasons:
+        return "ask", "\n".join(ask_reasons)
     return "pass", None
 
 
@@ -556,7 +864,59 @@ def run_self_test() -> int:
     assert should_check_readme_sync("gh pr ready 56 --undo") == (False, None)
     assert should_check_readme_sync("gh pr create --base release/v1.0 --title 'fix: x'") == (True, "origin/release/v1.0")
 
-    print(f"secret-guard self-test: PASS ({len(cases)} cross-agent cases + 4 merge-gate + 7 readme-sync parser cases)")
+    # Verify direct git push to main blocker (including --all/--mirror/--branches/wildcards & compound cmds)
+    assert is_direct_push_to_main("git push origin main", REPO_ROOT, branch_override="feat/x") is True
+    assert is_direct_push_to_main("git push origin +HEAD:main", REPO_ROOT, branch_override="feat/x") is True
+    assert is_direct_push_to_main("git push origin HEAD:refs/heads/main", REPO_ROOT, branch_override="feat/x") is True
+    assert is_direct_push_to_main("git push --all origin", REPO_ROOT, branch_override="feat/x") is True
+    assert is_direct_push_to_main("git push --mirror origin", REPO_ROOT, branch_override="feat/x") is True
+    assert is_direct_push_to_main("git push --branches origin", REPO_ROOT, branch_override="feat/x") is True
+    assert is_direct_push_to_main("git push origin 'refs/heads/*:refs/heads/*'", REPO_ROOT, branch_override="feat/x") is True
+    assert is_direct_push_to_main("git push origin :", REPO_ROOT, branch_override="feat/x") is True
+    assert is_direct_push_to_main("git push", REPO_ROOT, branch_override="main") is True
+    assert is_direct_push_to_main("git push origin HEAD", REPO_ROOT, branch_override="main") is True
+    assert is_direct_push_to_main("git push -u origin feat/issue-50-wal", REPO_ROOT, branch_override="feat/issue-50-wal") is False
+    assert is_direct_push_to_main("git push origin HEAD:chore/fix-ci", REPO_ROOT, branch_override="main") is False
+    assert is_direct_push_to_main("git push", REPO_ROOT, branch_override="chore/fix-ci") is False
+    assert is_direct_push_to_main("git push origin v0.1.0", REPO_ROOT, branch_override="main") is False
+    assert is_direct_push_to_main("git push --dry-run origin main", REPO_ROOT, branch_override="main") is False
+    assert is_direct_push_to_main("git status\ngit push origin main", REPO_ROOT, branch_override="feat/x") is True
+    assert is_direct_push_to_main("git status;git push origin main", REPO_ROOT, branch_override="feat/x") is True
+    assert is_direct_push_to_main("git status&&git push origin main", REPO_ROOT, branch_override="feat/x") is True
+    assert is_direct_push_to_main("FOO=1 BAR=2 env -u X git push origin main", REPO_ROOT, branch_override="feat/x") is True
+    assert is_direct_push_to_main("echo 'git push origin main'", REPO_ROOT, branch_override="main") is False
+    assert (
+        is_direct_push_to_main("git commit -m 'explain git push origin main'\ngit push -u origin feat/x", REPO_ROOT, branch_override="feat/x")
+        is False
+    )
+
+    # Verify compound shell commands respect deny > ask > pass precedence (never bypassed by draft pass)
+    dec_compound, _ = inspect_shell_command(scanner, "git push origin main && gh pr create --draft", REPO_ROOT)
+    assert dec_compound == "deny", f"Expected deny on compound push-to-main + draft PR, got {dec_compound!r}"
+    dec_multiline, _ = inspect_shell_command(scanner, "git status\ngit push origin main", REPO_ROOT)
+    assert dec_multiline == "deny", f"Expected deny on multiline push-to-main, got {dec_multiline!r}"
+    dec_semi, _ = inspect_shell_command(scanner, "git status;git push origin main", REPO_ROOT)
+    assert dec_semi == "deny", f"Expected deny on semicolon push-to-main, got {dec_semi!r}"
+    dec_nv, _ = inspect_shell_command(scanner, "git commit --no-verify -m 'x' && gh pr create --draft", REPO_ROOT)
+    assert dec_nv == "ask", f"Expected ask on compound --no-verify + draft PR, got {dec_nv!r}"
+
+    # Verify configured `remote.<name>.push` targeting `main` is caught even from a feature branch
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix="secret-guard-push-cfg-") as tmp:
+        tmp_repo = Path(tmp)
+        subprocess.run(["git", "-C", str(tmp_repo), "init", "-b", "feat/demo"], check=True, capture_output=True)
+        subprocess.run(
+            ["git", "-C", str(tmp_repo), "config", "remote.origin.push", "HEAD:refs/heads/main"],
+            check=True,
+            capture_output=True,
+        )
+        assert is_direct_push_to_main("git push origin", tmp_repo) is True
+        assert is_direct_push_to_main("git push", tmp_repo) is True
+
+    print(
+        f"secret-guard self-test: PASS ({len(cases)} cross-agent cases + 4 merge-gate + "
+        f"7 readme-sync + 26 pr-only-main/compound/git-config cases)"
+    )
     return 0
 
 
