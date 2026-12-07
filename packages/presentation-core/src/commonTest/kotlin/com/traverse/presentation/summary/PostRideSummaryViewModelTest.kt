@@ -15,6 +15,7 @@ import com.traverse.presentation.testsupport.FakeCircleClipperPort
 import com.traverse.presentation.testsupport.FakeRedactorPort
 import com.traverse.presentation.testsupport.FakeStoragePort
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
@@ -187,6 +188,63 @@ class PostRideSummaryViewModelTest {
 
             assertNull(vm.uiState.value.errorMessage)
             assertFalse(vm.uiState.value.isLoading)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun loadingAnotherRideOrClearingPreviewDiscardsInFlightExportPreview() = runTest {
+        val rideBId = UuidV7.generate(1_700_000_099_000L)
+        val rideA = sampleRide()
+        val rideB = sampleRide().copy(
+            id = rideBId,
+            track = sampleRide().track!!.copy(rideId = rideBId),
+        )
+        val zonesGate = CompletableDeferred<Unit>()
+        var blockNextZonesRead = false
+        val storage = FakeStoragePort().apply {
+            onGetAllPrivacyZones = {
+                if (blockNextZonesRead) {
+                    blockNextZonesRead = false
+                    zonesGate.await()
+                }
+            }
+        }
+        storage.saveRide(rideA)
+        storage.saveRide(rideB)
+
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = PostRideSummaryViewModel(storage, FakeCircleClipperPort(), FakeRedactorPort(), scope)
+            vm.onIntent(PostRideSummaryIntent.LoadRide(rideA.id))
+            advanceUntilIdle()
+
+            blockNextZonesRead = true
+            vm.onIntent(PostRideSummaryIntent.PrepareExportPreview(seed = 11L, forSocialShare = true))
+            testScheduler.runCurrent()
+            assertTrue(vm.uiState.value.isPreparingExport)
+
+            vm.onIntent(PostRideSummaryIntent.LoadRide(rideB.id))
+            zonesGate.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(rideB.id, vm.uiState.value.ride?.id)
+            assertNull(vm.uiState.value.exportPreview)
+            assertFalse(vm.uiState.value.isPreparingExport)
+
+            val clearGate = CompletableDeferred<Unit>()
+            storage.onGetAllPrivacyZones = { clearGate.await() }
+            vm.onIntent(PostRideSummaryIntent.PrepareExportPreview(seed = 22L, forSocialShare = true))
+            testScheduler.runCurrent()
+            assertTrue(vm.uiState.value.isPreparingExport)
+
+            vm.onIntent(PostRideSummaryIntent.ClearExportPreview)
+            clearGate.complete(Unit)
+            advanceUntilIdle()
+
+            assertNull(vm.uiState.value.exportPreview)
+            assertFalse(vm.uiState.value.isPreparingExport)
         } finally {
             scope.cancel()
         }

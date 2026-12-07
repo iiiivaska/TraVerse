@@ -117,8 +117,10 @@ public class ActiveRideHudViewModel(
     private var baselineUnlockedHexIds: Set<HexId> = emptySet()
     private var lastConfirmedPoint: TrackPoint? = null
     private var capturedStartH3Res8: HexId? = null
-    private var gapPending: Boolean = false
+    private var startRequested: Boolean = false
     private var finalizeRequested: Boolean = false
+    private var dispatchSegmentEpoch: Long = 0L
+    private var lastConfirmedSegmentEpoch: Long? = null
     private val gapRestartPoints: MutableList<TrackPoint> = mutableListOf()
 
     public fun onIntent(intent: ActiveRideHudIntent) {
@@ -141,6 +143,7 @@ public class ActiveRideHudViewModel(
         }
         if (!transitionGate.tryAcquire()) return
 
+        startRequested = true
         viewModelScope.launch {
             try {
                 fixMutex.withLock {
@@ -166,8 +169,9 @@ public class ActiveRideHudViewModel(
                             baselineUnlockedHexIds = baseline
                             lastConfirmedPoint = null
                             capturedStartH3Res8 = null
-                            gapPending = false
                             finalizeRequested = false
+                            dispatchSegmentEpoch = 0L
+                            lastConfirmedSegmentEpoch = null
                             gapRestartPoints.clear()
                             updateState {
                                 ActiveRideHudUiState(
@@ -192,6 +196,7 @@ public class ActiveRideHudViewModel(
                     )
                 }
             } finally {
+                startRequested = false
                 transitionGate.release()
             }
         }
@@ -199,12 +204,17 @@ public class ActiveRideHudViewModel(
 
     private fun recordFix(intent: ActiveRideHudIntent.RecordFix) {
         if (finalizeRequested) return
+        if (currentState.phase != RideRecordingPhase.RECORDING && !startRequested) return
 
+        // INVARIANT: bind fix to its dispatch segment epoch so Pause/Resume during an in-flight WAL append cannot shift the gap boundary (ADR-003 §2.3).
+        val fixSegmentEpoch = dispatchSegmentEpoch
         viewModelScope.launch {
             fixMutex.withLock {
                 val state = currentState
                 val rideId = state.activeRideId ?: return@withLock
-                if (state.phase != RideRecordingPhase.RECORDING) return@withLock
+                if (state.phase != RideRecordingPhase.RECORDING && state.phase != RideRecordingPhase.PAUSED) {
+                    return@withLock
+                }
 
                 val result = runCancellableCatching {
                     recordingPort.appendFix(rideId, intent.point)
@@ -216,8 +226,10 @@ public class ActiveRideHudViewModel(
                             return@fold
                         }
                         val previous = lastConfirmedPoint
-                        val isContinuous = previous != null && !gapPending
-                        if (previous != null && gapPending) {
+                        val previousEpoch = lastConfirmedSegmentEpoch
+                        val crossedGap = previous != null && previousEpoch != null && fixSegmentEpoch != previousEpoch
+                        val isContinuous = previous != null && !crossedGap
+                        if (crossedGap) {
                             gapRestartPoints += intent.point
                         }
                         val deltaMeters = if (isContinuous) {
@@ -237,7 +249,7 @@ public class ActiveRideHudViewModel(
                         }
 
                         lastConfirmedPoint = intent.point
-                        gapPending = false
+                        lastConfirmedSegmentEpoch = fixSegmentEpoch
                         if (capturedStartH3Res8 == null && intent.startH3Res8 != null) {
                             capturedStartH3Res8 = intent.startH3Res8
                         }
@@ -252,7 +264,7 @@ public class ActiveRideHudViewModel(
                             current.copy(
                                 distanceMeters = current.distanceMeters + deltaMeters,
                                 elapsedActiveMs = current.elapsedActiveMs + deltaMs,
-                                currentSpeedMps = speedMps,
+                                currentSpeedMps = if (current.phase == RideRecordingPhase.RECORDING) speedMps else 0.0,
                                 confirmedFixCount = current.confirmedFixCount + 1,
                                 sessionHexIds = updatedHexes,
                                 newHexCount = newlyUnlocked,
@@ -272,14 +284,13 @@ public class ActiveRideHudViewModel(
 
     private fun pauseRide() {
         if (currentState.phase != RideRecordingPhase.RECORDING) return
-        // INVARIANT: mark gap boundary so resuming never adds straight-line distance across a pause (ADR-003 §2.3).
-        gapPending = true
+        // INVARIANT: advance segment epoch so post-resume fixes split into a new TrackSegment without straight-line distance (ADR-003 §2.3).
+        dispatchSegmentEpoch++
         updateState { it.copy(phase = RideRecordingPhase.PAUSED, currentSpeedMps = 0.0) }
     }
 
     private fun resumeRide() {
         if (currentState.phase != RideRecordingPhase.PAUSED) return
-        gapPending = true
         updateState { it.copy(phase = RideRecordingPhase.RECORDING, errorMessage = null) }
     }
 
@@ -287,8 +298,8 @@ public class ActiveRideHudViewModel(
         if (currentState.phase != RideRecordingPhase.RECORDING && currentState.phase != RideRecordingPhase.PAUSED) {
             return
         }
-        // INVARIANT: preserve confirmed WAL fixes as a clean gap rather than discarding the active Track (ADR-003 §2.3).
-        gapPending = true
+        // INVARIANT: advance segment epoch and preserve confirmed WAL fixes as a clean gap rather than discarding the active Track (ADR-003 §2.3).
+        dispatchSegmentEpoch++
         updateState {
             it.copy(
                 phase = RideRecordingPhase.PAUSED,
@@ -484,8 +495,10 @@ public class ActiveRideHudViewModel(
         baselineUnlockedHexIds = emptySet()
         lastConfirmedPoint = null
         capturedStartH3Res8 = null
-        gapPending = false
+        startRequested = false
         finalizeRequested = false
+        dispatchSegmentEpoch = 0L
+        lastConfirmedSegmentEpoch = null
         gapRestartPoints.clear()
         updateState { current ->
             ActiveRideHudUiState(accessState = current.accessState)

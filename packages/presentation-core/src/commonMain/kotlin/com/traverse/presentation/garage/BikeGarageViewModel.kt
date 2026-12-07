@@ -522,33 +522,40 @@ public class BikeGarageViewModel(
 
     private suspend fun buildSnapshot(persistRecomputedDistance: Boolean): GarageSnapshot {
         val bikes = storagePort.getAllBikes()
-        val rides = storagePort.getAllRides()
+        val allRides = storagePort.getAllRides()
+        val mainRides = storagePort.getMainRidesOnly()
         val schedules = scheduleStore.getAll()
         val access = resolveAccessState()
         val nowMs = clock.nowEpochMs().coerceAtLeast(0L)
 
-        val ridesByBike: Map<UuidV7, List<Ride>> = rides
+        val allRidesByBike: Map<UuidV7, List<Ride>> = allRides
+            .filter { it.bikeId != null }
+            .groupBy { it.bikeId!! }
+        val mainRidesByBike: Map<UuidV7, List<Ride>> = mainRides
             .filter { it.bikeId != null }
             .groupBy { it.bikeId!! }
         val schedulesByBike = schedules.groupBy { it.bikeId }
 
         val items = bikes.map { bike ->
-            val bikeRides = ridesByBike[bike.id].orEmpty()
-            val computedDistance = bikeRides.sumOf { it.distanceMeters }
-            val syncedBike = if (persistRecomputedDistance && bike.cumulativeDistanceMeters != computedDistance) {
-                val updated = bike.copy(cumulativeDistanceMeters = computedDistance)
+            val bikeAllRides = allRidesByBike[bike.id].orEmpty()
+            val bikeMainRides = mainRidesByBike[bike.id].orEmpty()
+            val displayedDistance = bikeAllRides.sumOf { it.distanceMeters }
+            // INVARIANT: Apple 5.1.3 / ADR-003 §2.1 forbids persisting HealthKit-derived mileage into main.sqlite / backup-eligible Bike records.
+            val backupEligibleDistance = bikeMainRides.sumOf { it.distanceMeters }
+            val syncedBike = if (persistRecomputedDistance && bike.cumulativeDistanceMeters != backupEligibleDistance) {
+                val updated = bike.copy(cumulativeDistanceMeters = backupEligibleDistance)
                 storagePort.saveBike(updated)
                 updated
             } else {
-                bike.copy(cumulativeDistanceMeters = computedDistance)
+                bike.copy(cumulativeDistanceMeters = backupEligibleDistance)
             }
             val statuses = schedulesByBike[bike.id].orEmpty().map { schedule ->
-                evaluateSchedule(schedule, computedDistance, nowMs)
+                evaluateSchedule(schedule, displayedDistance, nowMs)
             }
             BikeGarageItem(
                 bike = syncedBike,
-                rideCount = bikeRides.size,
-                computedDistanceMeters = computedDistance,
+                rideCount = bikeAllRides.size,
+                computedDistanceMeters = displayedDistance,
                 maintenanceStatuses = statuses,
             )
         }

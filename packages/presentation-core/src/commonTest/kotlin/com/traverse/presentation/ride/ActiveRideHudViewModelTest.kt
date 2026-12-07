@@ -431,4 +431,56 @@ class ActiveRideHudViewModelTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun pauseAndResumeDuringSuspendedWalAppendKeepsGapOnFirstPostResumeFix() = runTest {
+        val walGate = CompletableDeferred<Boolean>()
+        val clock = FakeClock(1_700_000_000_000L)
+        val storage = FakeStoragePort()
+        var appendCount = 0
+        val recording = FakeRecordingPort().apply {
+            onAppendFix = { _, _ ->
+                if (appendCount++ == 0) walGate.await() else true
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = ActiveRideHudViewModel(
+                recordingPort = recording,
+                storagePort = storage,
+                entitlementEngine = EntitlementEngine(clock),
+                clock = clock,
+                idGenerator = UuidV7Generator(clock, Random(39)),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+
+            vm.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId))
+            advanceUntilIdle()
+
+            val p1 = TrackPoint(47.3769, 8.5417, timestampMs = clock.currentMs, speedMps = 6.0)
+            val p2 = TrackPoint(47.4100, 8.5417, timestampMs = clock.currentMs + 60_000L, speedMps = 6.0)
+
+            vm.onIntent(ActiveRideHudIntent.RecordFix(point = p1, discoveredHexId = hexA, startH3Res8 = startRes8))
+            testScheduler.runCurrent()
+
+            vm.onIntent(ActiveRideHudIntent.PauseRide)
+            vm.onIntent(ActiveRideHudIntent.ResumeRide)
+            vm.onIntent(ActiveRideHudIntent.RecordFix(point = p2, discoveredHexId = hexB))
+
+            walGate.complete(true)
+            advanceUntilIdle()
+
+            vm.onIntent(ActiveRideHudIntent.FinishRide)
+            advanceUntilIdle()
+
+            val segments = assertNotNull(vm.uiState.value.completedRide?.track?.segments)
+            assertEquals(2, segments.size)
+            assertEquals(listOf(p1), segments[0].points)
+            assertEquals(listOf(p2), segments[1].points)
+            assertEquals(0.0, vm.uiState.value.distanceMeters, 1e-6)
+        } finally {
+            scope.cancel()
+        }
+    }
 }

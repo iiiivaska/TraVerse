@@ -66,9 +66,10 @@ public class PostRideSummaryViewModel(
     scope = scope,
 ) {
     private val exportOrchestrator = UnifiedExportSnapshotOrchestrator(circleClipper)
-    private val exportGate = InFlightGate()
     private val overrideGate = InFlightGate()
     private var loadJob: Job? = null
+    private var exportJob: Job? = null
+    private var latestExportRequestId: Long = 0L
 
     public fun onIntent(intent: PostRideSummaryIntent) {
         when (intent) {
@@ -76,12 +77,13 @@ public class PostRideSummaryViewModel(
             PostRideSummaryIntent.OverrideQuarantinedDescent -> overrideQuarantinedDescent()
             is PostRideSummaryIntent.PrepareExportPreview -> prepareExportPreview(intent.seed, intent.forSocialShare)
             PostRideSummaryIntent.ConfirmExport -> confirmExport()
-            PostRideSummaryIntent.ClearExportPreview -> updateState { it.copy(exportPreview = null) }
+            PostRideSummaryIntent.ClearExportPreview -> invalidateExportPreview()
             PostRideSummaryIntent.DismissError -> updateState { it.copy(errorMessage = null) }
         }
     }
 
     private fun loadRide(rideId: UuidV7) {
+        invalidateExportPreview()
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             updateState { it.copy(isLoading = true, errorMessage = null, exportPreview = null) }
@@ -135,6 +137,7 @@ public class PostRideSummaryViewModel(
         if (!currentState.canOverrideDescent) return
         if (!overrideGate.tryAcquire()) return
 
+        invalidateExportPreview()
         viewModelScope.launch {
             try {
                 val result = runCancellableCatching {
@@ -192,9 +195,11 @@ public class PostRideSummaryViewModel(
             updateState { it.copy(errorMessage = "Ride has no Track to export") }
             return
         }
-        if (!exportGate.tryAcquire()) return
+        if (exportJob?.isActive == true) return
 
-        viewModelScope.launch {
+        val requestId = ++latestExportRequestId
+        val targetRideId = ride.id
+        exportJob = viewModelScope.launch {
             updateState { it.copy(isPreparingExport = true, errorMessage = null) }
             try {
                 val result = runCancellableCatching {
@@ -208,6 +213,7 @@ public class PostRideSummaryViewModel(
                     )
                     latestZones to snapshot
                 }
+                if (requestId != latestExportRequestId || currentState.ride?.id != targetRideId) return@launch
                 result.fold(
                     onSuccess = { (latestZones, snapshot) ->
                         updateState {
@@ -228,10 +234,19 @@ public class PostRideSummaryViewModel(
                     },
                 )
             } finally {
-                updateState { it.copy(isPreparingExport = false) }
-                exportGate.release()
+                if (requestId == latestExportRequestId) {
+                    updateState { it.copy(isPreparingExport = false) }
+                }
             }
         }
+    }
+
+    private fun invalidateExportPreview() {
+        // WHY: bump requestId before cancelling so an in-flight preview from another Ride cannot overwrite current state.
+        latestExportRequestId++
+        exportJob?.cancel()
+        exportJob = null
+        updateState { it.copy(isPreparingExport = false, exportPreview = null) }
     }
 
     private fun confirmExport() {
