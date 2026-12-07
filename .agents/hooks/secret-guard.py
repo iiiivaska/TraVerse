@@ -355,6 +355,124 @@ def should_check_readme_sync(cmd: str) -> tuple[bool, str | None]:
     return False, None
 
 
+def _current_git_branch(repo_dir: Path) -> str | None:
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(repo_dir), "rev-parse", "--abbrev-ref", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+        if proc.returncode == 0:
+            return proc.stdout.strip() or None
+    except Exception:
+        pass
+    return None
+
+
+def _refspec_targets_main(refspec: str, current_branch: str | None) -> bool:
+    clean = refspec.lstrip("+")
+    if ":" in clean:
+        _, dst = clean.split(":", 1)
+        return dst in ("main", "refs/heads/main")
+    if clean in ("main", "refs/heads/main"):
+        return True
+    if clean == "HEAD":
+        return current_branch == "main"
+    return False
+
+
+def is_direct_push_to_main(cmd: str, base_cwd: Path, *, branch_override: str | None = None) -> bool:
+    """Return True if a shell command attempts to push directly to remote `main`."""
+    try:
+        tokens = shlex.split(cmd)
+    except ValueError:
+        tokens = cmd.split()
+
+    # Split into simple command segments on shell operators
+    segments: list[list[str]] = []
+    cur: list[str] = []
+    for tok in tokens:
+        if tok in ("&&", "||", ";", "|"):
+            if cur:
+                segments.append(cur)
+                cur = []
+        else:
+            cur.append(tok)
+    if cur:
+        segments.append(cur)
+
+    git_global_value_flags = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
+    push_value_flags = {"-o", "--push-option", "--receive-pack", "--exec", "--repo"}
+
+    for seg in segments:
+        # Find `git` binary in segment (skipping leading env assignments or `env`)
+        git_idx = -1
+        for idx, tok in enumerate(seg):
+            if Path(tok).name == "git":
+                git_idx = idx
+                break
+        if git_idx == -1:
+            continue
+
+        repo_dir = base_cwd
+        i = git_idx + 1
+        push_idx = -1
+        while i < len(seg):
+            tok = seg[i]
+            if tok == "push":
+                push_idx = i
+                break
+            if tok in git_global_value_flags:
+                if tok == "-C" and i + 1 < len(seg):
+                    p = Path(seg[i + 1]).expanduser()
+                    repo_dir = p.resolve() if p.is_absolute() else (base_cwd / p).resolve()
+                i += 2
+                continue
+            if tok.startswith("-"):
+                i += 1
+                continue
+            break  # another git subcommand (commit, status, etc.)
+        if push_idx == -1:
+            continue
+
+        push_args = seg[push_idx + 1 :]
+        if any(t in ("-h", "--help", "-n", "--dry-run") for t in push_args):
+            continue
+
+        has_tags_only = "--tags" in push_args
+        positionals: list[str] = []
+        j = 0
+        while j < len(push_args):
+            tok = push_args[j]
+            if tok == "--":
+                positionals.extend(push_args[j + 1 :])
+                break
+            if tok in push_value_flags:
+                j += 2
+                continue
+            if tok.startswith("-"):
+                j += 1
+                continue
+            positionals.append(tok)
+            j += 1
+
+        cur_branch = branch_override if branch_override is not None else _current_git_branch(repo_dir)
+
+        if len(positionals) >= 2:
+            for refspec in positionals[1:]:
+                if _refspec_targets_main(refspec, cur_branch):
+                    return True
+        else:
+            if len(positionals) == 1 and _refspec_targets_main(positionals[0], cur_branch):
+                return True
+            if not has_tags_only and cur_branch == "main":
+                return True
+
+    return False
+
+
 def inspect_pr_readme_sync(cmd: str, base_cwd: Path) -> tuple[str, str | None]:
     should_run, diff_base = should_check_readme_sync(cmd)
     if not should_run or not diff_base:
@@ -443,6 +561,16 @@ def inspect_shell_command(scanner: Any, cmd: str, base_cwd: Path) -> tuple[str, 
     # 3b. Enforce root README.md freshness before non-draft `gh pr create` or `gh pr ready`
     if re.search(r"\bgh\s+pr\s+(?:create|ready)\b", cmd):
         return inspect_pr_readme_sync(cmd, base_cwd)
+
+    # 3c. Block direct `git push` to remote `main` — all GitHub main changes go through Pull Requests
+    if re.search(r"\bgit\b.*\bpush\b", cmd) and is_direct_push_to_main(cmd, base_cwd):
+        return (
+            "deny",
+            "Blocked by PR-only main guard: direct `git push` to GitHub `main` is not allowed. "
+            "Push to a short-lived branch (e.g. `feat/issue-<N>-<slug>` or `chore/<slug>`), "
+            "open a Pull Request, wait for CI + Codex Code Review Gate, and merge via "
+            "`gh pr merge <PR> --squash --delete-branch`.",
+        )
 
     # 4. Ask confirmation before bypassing git hooks or force-pushing
     if re.search(r"\bgit\b.*\s--no-verify\b", cmd):
@@ -556,7 +684,22 @@ def run_self_test() -> int:
     assert should_check_readme_sync("gh pr ready 56 --undo") == (False, None)
     assert should_check_readme_sync("gh pr create --base release/v1.0 --title 'fix: x'") == (True, "origin/release/v1.0")
 
-    print(f"secret-guard self-test: PASS ({len(cases)} cross-agent cases + 4 merge-gate + 7 readme-sync parser cases)")
+    # Verify direct git push to main blocker
+    assert is_direct_push_to_main("git push origin main", REPO_ROOT, branch_override="feat/x") is True
+    assert is_direct_push_to_main("git push origin +HEAD:main", REPO_ROOT, branch_override="feat/x") is True
+    assert is_direct_push_to_main("git push origin HEAD:refs/heads/main", REPO_ROOT, branch_override="feat/x") is True
+    assert is_direct_push_to_main("git push", REPO_ROOT, branch_override="main") is True
+    assert is_direct_push_to_main("git push origin HEAD", REPO_ROOT, branch_override="main") is True
+    assert is_direct_push_to_main("git push -u origin feat/issue-50-wal", REPO_ROOT, branch_override="feat/issue-50-wal") is False
+    assert is_direct_push_to_main("git push origin HEAD:chore/fix-ci", REPO_ROOT, branch_override="main") is False
+    assert is_direct_push_to_main("git push", REPO_ROOT, branch_override="chore/fix-ci") is False
+    assert is_direct_push_to_main("git push origin v0.1.0", REPO_ROOT, branch_override="main") is False
+    assert is_direct_push_to_main("git push --dry-run origin main", REPO_ROOT, branch_override="main") is False
+
+    print(
+        f"secret-guard self-test: PASS ({len(cases)} cross-agent cases + 4 merge-gate + "
+        f"7 readme-sync + 10 pr-only-main cases)"
+    )
     return 0
 
 

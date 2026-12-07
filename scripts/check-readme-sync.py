@@ -1,24 +1,24 @@
 #!/usr/bin/env python3
-"""Verify root README.md stays synchronized with the live repository structure and PR changes.
+"""Lightweight, merge-conflict-free README & ADR-index freshness check for TraVerse.
 
-Two complementary checks (zero external dependencies):
-  1. Structural audit (`--check-structure`, always on):
-     - Every top-level module in `packages/*`, `apps/*`, `pipelines/*` is referenced in `README.md`.
-     - Every numbered ADR (`docs/adr/00*.md`) is referenced in `README.md`.
-     - Every script in `scripts/*.{py,sh}` is referenced in `README.md`.
-     - Every GitHub Actions workflow in `.github/workflows/*.yml` is referenced in `README.md`.
-     - Every cross-agent hook in `.agents/hooks/*.py` is referenced in `README.md`.
-     - Every local relative Markdown link in `README.md` resolves to an existing file/directory.
-  2. PR / branch diff audit (`--diff-base <git-ref>`):
-     - Detects README-impacting changes on the current branch vs `<git-ref>` (new/deleted/renamed
-       packages/apps/pipelines, package README/CHANGELOG milestone updates, ADRs, product specs,
-       GTM/research/design docs, root build files, scripts, workflows, hooks, or skills).
-     - Fails if any README-impacting file changed without a corresponding update to `README.md`.
+Design philosophy (agent-first monorepo):
+  - Root `README.md` is a slim, durable human overview — NOT a per-file ASCII tree,
+    NOT a live issue tracker, and NEVER a source of truth.
+  - Detailed module docs live co-located inside each package (`packages/<pkg>/README.md`,
+    `API.md`, `CHANGELOG.md`) so parallel Orca workers never conflict on root `README.md`.
 
-Used by:
-  - Cross-agent PreToolUse guard (`.agents/hooks/secret-guard.py`) before `gh pr create` / `gh pr ready`
-  - GitHub Actions (`.github/workflows/pr-checks.yml` & `.github/workflows/security.yml`)
-  - Manual runs (`python3 scripts/check-readme-sync.py --diff-base origin/main`)
+What this script enforces (zero false-positive churn on scripts/workflows/hooks/internal code):
+  1. Structural integrity (`--check-structure`, always on):
+     - Every top-level module directory under `packages/*`, `apps/*`, and `pipelines/*`
+       is listed in root `README.md`.
+     - Every numbered ADR (`docs/adr/00*.md`) is indexed in `docs/adr/README.md`.
+     - Zero broken local relative Markdown links in `README.md` and `docs/adr/README.md`.
+  2. Branch diff check (`--diff-base <git-ref>`):
+     - Only requires touching `README.md` when root workspace topology changes
+       (`CMakeLists.txt` or `settings.gradle.kts` changed, or a top-level module
+       folder under `packages/*`, `apps/*`, `pipelines/*` is added/removed).
+     - Routine scripts, CI workflows, hooks, skills, internal code, and package-local
+       docs NEVER force root `README.md` edits.
 """
 
 from __future__ import annotations
@@ -29,37 +29,39 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 MD_LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
 ADR_FILE_RE = re.compile(r"^\d{3}-.+\.md$")
-
-# Paths whose addition/deletion/modification signals a meaningful repo state change
-# that should be reflected (or consciously checked) in root README.md before opening a PR.
-DIFF_IMPACT_PATTERNS: list[tuple[re.Pattern[str], str]] = [
-    (re.compile(r"^PRODUCT\.md$"), "product brief"),
-    (re.compile(r"^CONTEXT\.md$"), "domain glossary"),
-    (re.compile(r"^CHANGELOG\.md$"), "release changelog"),
-    (re.compile(r"^CMakeLists\.txt$|^settings\.gradle\.kts$|^build\.gradle\.kts$"), "root build topology"),
-    (re.compile(r"^packages/[^/]+/(?:README|CHANGELOG|API)\.md$"), "package milestone / API doc"),
-    (re.compile(r"^apps/[^/]+/README\.md$"), "app shell doc"),
-    (re.compile(r"^pipelines/[^/]+/README\.md$"), "pipeline doc"),
-    (re.compile(r"^docs/adr/\d{3}-.+\.md$|^docs/adr/README\.md$"), "ADR decision"),
-    (re.compile(r"^docs/product/(?:0\d-[^/]+|README)\.md$"), "product spec"),
-    (re.compile(r"^docs/product/gtm/[^/]+\.md$"), "GTM / ASO doc"),
-    (re.compile(r"^docs/research/(?:market|tech)/[^/]+\.md$"), "research / tech spike"),
-    (re.compile(r"^docs/design/(?:README|CHANGELOG|[^/]+)\.md$"), "Figma design-first doc"),
-    (re.compile(r"^scripts/[^/]+\.(?:py|sh)$"), "repo script"),
-    (re.compile(r"^\.github/workflows/[^/]+\.ya?ml$"), "GitHub Actions workflow"),
-    (re.compile(r"^\.agents/hooks/[^/]+\.py$"), "cross-agent hook"),
-    (re.compile(r"^\.agents/skills/[^/]+/SKILL\.md$"), "agent skill"),
-]
+ROOT_TOPOLOGY_RE = re.compile(r"^(?:CMakeLists\.txt|settings\.gradle\.kts)$")
 
 
-def _is_mentioned(readme_text: str, candidates: list[str]) -> bool:
-    return any(c in readme_text for c in candidates)
+def _is_mentioned(text: str, candidates: list[str]) -> bool:
+    return any(c in text for c in candidates)
+
+
+def _check_broken_links(doc_path: Path, repo_root: Path) -> list[str]:
+    issues: list[str] = []
+    if not doc_path.is_file():
+        return issues
+    text = doc_path.read_text(encoding="utf-8", errors="replace")
+    rel_doc = doc_path.relative_to(repo_root).as_posix()
+    for m in MD_LINK_RE.finditer(text):
+        raw_target = m.group(1).strip()
+        if not raw_target or raw_target.startswith(("#", "http://", "https://", "mailto:", "file://")):
+            continue
+        target = raw_target.split()[0].split("#", 1)[0]
+        if not target:
+            continue
+        resolved = (doc_path.parent / target).resolve()
+        try:
+            resolved.relative_to(repo_root.resolve())
+        except ValueError:
+            continue
+        if not resolved.exists():
+            issues.append(f"Broken relative link in `{rel_doc}`: `{target}` (does not exist)")
+    return issues
 
 
 def check_structure(repo_root: Path) -> list[str]:
@@ -70,7 +72,7 @@ def check_structure(repo_root: Path) -> list[str]:
 
     readme_text = readme_path.read_text(encoding="utf-8", errors="replace")
 
-    # 1. packages/*, apps/*, pipelines/* directories
+    # 1. Every top-level module directory under packages/*, apps/*, pipelines/* in README.md
     for group in ("packages", "apps", "pipelines"):
         group_dir = repo_root / group
         if not group_dir.is_dir():
@@ -79,65 +81,38 @@ def check_structure(repo_root: Path) -> list[str]:
             if not entry.is_dir() or entry.name.startswith("."):
                 continue
             rel = f"{group}/{entry.name}"
-            # Accept either exact `group/name` or tree line `entry.name/` (or `entry.name `)
             if not _is_mentioned(readme_text, [rel, f"{entry.name}/", f"`{entry.name}`"]):
                 issues.append(f"Undocumented {group} module in README.md: `{rel}`")
 
-    # 2. Numbered ADRs in docs/adr/
+    # 2. Every numbered ADR (docs/adr/00*.md) indexed in docs/adr/README.md
     adr_dir = repo_root / "docs" / "adr"
+    adr_index = adr_dir / "README.md"
     if adr_dir.is_dir():
-        for entry in sorted(adr_dir.iterdir()):
-            if entry.is_file() and ADR_FILE_RE.match(entry.name):
-                adr_num = entry.name[:3]
-                if not _is_mentioned(readme_text, [entry.name, f"ADR-{adr_num}"]):
-                    issues.append(f"Undocumented ADR in README.md: `docs/adr/{entry.name}`")
+        adr_files = sorted(
+            e for e in adr_dir.iterdir() if e.is_file() and ADR_FILE_RE.match(e.name)
+        )
+        if adr_files:
+            if not adr_index.is_file():
+                issues.append("`docs/adr/README.md` index is missing.")
+            else:
+                adr_index_text = adr_index.read_text(encoding="utf-8", errors="replace")
+                for entry in adr_files:
+                    adr_num = entry.name[:3]
+                    if not _is_mentioned(adr_index_text, [entry.name, f"ADR-{adr_num}"]):
+                        issues.append(
+                            f"Undocumented ADR in `docs/adr/README.md`: `docs/adr/{entry.name}`"
+                        )
 
-    # 3. Top-level scripts in scripts/
-    scripts_dir = repo_root / "scripts"
-    if scripts_dir.is_dir():
-        for entry in sorted(scripts_dir.iterdir()):
-            if entry.is_file() and entry.suffix in (".py", ".sh") and not entry.name.startswith("_"):
-                if not _is_mentioned(readme_text, [entry.name]):
-                    issues.append(f"Undocumented script in README.md: `scripts/{entry.name}`")
-
-    # 4. GitHub Actions workflows
-    wf_dir = repo_root / ".github" / "workflows"
-    if wf_dir.is_dir():
-        for entry in sorted(wf_dir.iterdir()):
-            if entry.is_file() and entry.suffix in (".yml", ".yaml"):
-                if not _is_mentioned(readme_text, [entry.name]):
-                    issues.append(f"Undocumented workflow in README.md: `.github/workflows/{entry.name}`")
-
-    # 5. Cross-agent hooks
-    hooks_dir = repo_root / ".agents" / "hooks"
-    if hooks_dir.is_dir():
-        for entry in sorted(hooks_dir.iterdir()):
-            if entry.is_file() and entry.suffix == ".py" and not entry.name.startswith("_"):
-                if not _is_mentioned(readme_text, [entry.name]):
-                    issues.append(f"Undocumented cross-agent hook in README.md: `.agents/hooks/{entry.name}`")
-
-    # 6. Broken local relative Markdown links in README.md
-    for m in MD_LINK_RE.finditer(readme_text):
-        raw_target = m.group(1).strip()
-        if not raw_target or raw_target.startswith(("#", "http://", "https://", "mailto:", "file://")):
-            continue
-        # Strip optional title (`path "title"`) and `#anchor`
-        target = raw_target.split()[0].split("#", 1)[0]
-        if not target:
-            continue
-        resolved = (repo_root / target).resolve()
-        try:
-            resolved.relative_to(repo_root.resolve())
-        except ValueError:
-            continue
-        if not resolved.exists():
-            issues.append(f"Broken relative link in README.md: `{target}` (does not exist)")
+    # 3. Broken relative links in README.md and docs/adr/README.md
+    issues.extend(_check_broken_links(readme_path, repo_root))
+    if adr_index.is_file():
+        issues.extend(_check_broken_links(adr_index, repo_root))
 
     return issues
 
 
 def collect_changed_files(repo_root: Path, diff_base: str) -> list[tuple[str, str]]:
-    """Collect `(status, path)` pairs vs `diff_base` (committed + staged + unstaged)."""
+    """Collect `(status, path)` pairs vs `diff_base` (committed + staged + unstaged + untracked)."""
     seen: dict[str, str] = {}
 
     def _run_diff(args: list[str]) -> None:
@@ -155,20 +130,16 @@ def collect_changed_files(repo_root: Path, diff_base: str) -> list[tuple[str, st
             if len(parts) < 2:
                 continue
             status = parts[0].strip()
-            # For renames (`R100 old new`), inspect the destination path (and old path)
             if status.startswith("R") and len(parts) >= 3:
                 seen[parts[1].strip()] = "D"
                 seen[parts[2].strip()] = "A"
             else:
                 seen[parts[1].strip()] = status[:1]
 
-    # Branch diff against merge-base (`diff_base...HEAD`)
     _run_diff(["diff", "--name-status", f"{diff_base}...HEAD"])
-    # Include uncommitted local changes (staged + unstaged)
     _run_diff(["diff", "--name-status", "--cached"])
     _run_diff(["diff", "--name-status"])
 
-    # Also include untracked files (excluding ignored)
     untracked = subprocess.run(
         ["git", "-C", str(repo_root), "ls-files", "--others", "--exclude-standard"],
         capture_output=True,
@@ -186,23 +157,13 @@ def collect_changed_files(repo_root: Path, diff_base: str) -> list[tuple[str, st
 
 
 def check_diff_impact(changed_files: list[tuple[str, str]]) -> tuple[bool, list[str]]:
-    """Return `(readme_touched, impacted_reasons)` for a set of `(status, path)` changes."""
+    """Return `(readme_touched, topology_impacts)` for root workspace topology changes only."""
     readme_touched = any(path == "README.md" for _, path in changed_files)
-    impacted: list[str] = []
-
-    for status, path in changed_files:
-        if path == "README.md":
-            continue
-        # Any newly added or deleted top-level directory entry inside packages/apps/pipelines
-        if status in ("A", "D") and re.match(r"^(?:packages|apps|pipelines)/[^/]+/[^/]+$", path):
-            impacted.append(f"{path} ({status}: module structure)")
-            continue
-        for pat, label in DIFF_IMPACT_PATTERNS:
-            if pat.match(path):
-                impacted.append(f"{path} ({label})")
-                break
-
-    return readme_touched, impacted
+    impacts: list[str] = []
+    for _, path in changed_files:
+        if ROOT_TOPOLOGY_RE.match(path):
+            impacts.append(f"{path} (root workspace topology)")
+    return readme_touched, impacts
 
 
 def run_self_test() -> int:
@@ -213,47 +174,56 @@ def run_self_test() -> int:
         (root / "pipelines" / "region-pack-builder").mkdir(parents=True)
         (root / "docs" / "adr").mkdir(parents=True)
         (root / "docs" / "adr" / "001-mobile-stack.md").write_text("# ADR-001\n", encoding="utf-8")
+        (root / "docs" / "adr" / "README.md").write_text("# ADRs\n", encoding="utf-8")
+        # Scripts, workflows, hooks intentionally NOT required in slim README.md
         (root / "scripts").mkdir(parents=True)
-        (root / "scripts" / "check-readme-sync.py").write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+        (root / "scripts" / "some-new-helper.py").write_text("#!/usr/bin/env python3\n", encoding="utf-8")
         (root / ".github" / "workflows").mkdir(parents=True)
-        (root / ".github" / "workflows" / "security.yml").write_text("name: Sec\n", encoding="utf-8")
-        (root / ".agents" / "hooks").mkdir(parents=True)
-        (root / ".agents/hooks/secret-guard.py").write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+        (root / ".github" / "workflows" / "extra.yml").write_text("name: Extra\n", encoding="utf-8")
 
-        # 1. Incomplete README -> flags every missing item + broken link
+        # 1. Missing module, missing ADR in docs/adr/README.md, broken link -> all caught
         (root / "README.md").write_text(
-            "# Demo\nSee [Broken](docs/does-not-exist.md) and `packages/map-fog-engine`.\n",
+            "# Demo\nSee [Broken](docs/missing.md) and `packages/map-fog-engine`.\n",
             encoding="utf-8",
         )
         errs = check_structure(root)
         assert any("apps/ios" in e for e in errs), errs
         assert any("pipelines/region-pack-builder" in e for e in errs), errs
         assert any("001-mobile-stack.md" in e for e in errs), errs
-        assert any("check-readme-sync.py" in e for e in errs), errs
-        assert any("security.yml" in e for e in errs), errs
-        assert any("secret-guard.py" in e for e in errs), errs
-        assert any("docs/does-not-exist.md" in e for e in errs), errs
+        assert any("docs/missing.md" in e for e in errs), errs
+        # Scripts & workflows do NOT trigger noisy failures
+        assert not any("some-new-helper.py" in e for e in errs), errs
+        assert not any("extra.yml" in e for e in errs), errs
 
-        # 2. Complete README -> 0 errors
+        # 2. Slim README + complete docs/adr/README.md -> 0 errors
+        (root / "docs" / "adr" / "README.md").write_text(
+            "# ADRs\n- [`ADR-001`](./001-mobile-stack.md)\n",
+            encoding="utf-8",
+        )
         (root / "README.md").write_text(
-            "# Demo\n"
-            "- `packages/map-fog-engine`, `apps/ios`, `pipelines/region-pack-builder`\n"
-            "- [`ADR-001`](docs/adr/001-mobile-stack.md)\n"
-            "- `check-readme-sync.py`, `security.yml`, `secret-guard.py`\n",
+            "# Demo\n- [`packages/map-fog-engine`](packages/map-fog-engine)\n"
+            "- [`apps/ios`](apps/ios)\n- [`pipelines/region-pack-builder`](pipelines/region-pack-builder)\n"
+            "- [`docs/adr/README.md`](docs/adr/README.md)\n",
             encoding="utf-8",
         )
         assert check_structure(root) == []
 
-    # 3. Diff impact detection: internal code edit -> no README requirement
-    touched, imp = check_diff_impact([("M", "packages/map-fog-engine/fog-prep/src/cull.cpp")])
-    assert not touched and imp == []
+    # 3. Routine edits (scripts, workflows, hooks, skills, package README/code) -> zero README churn!
+    touched, imp = check_diff_impact([
+        ("A", "scripts/new-tool.py"),
+        ("M", ".github/workflows/ci-gates.yml"),
+        ("M", "packages/map-fog-engine/README.md"),
+        ("M", "packages/map-fog-engine/fog-prep/src/cull.cpp"),
+        ("A", ".agents/skills/new-skill/SKILL.md"),
+    ])
+    assert not touched and imp == [], imp
 
-    # 4. Diff impact detection: new ADR without README.md -> triggers
-    touched, imp = check_diff_impact([("A", "docs/adr/006-sync.md")])
+    # 4. Root build topology change (settings.gradle.kts) without README.md -> triggers
+    touched, imp = check_diff_impact([("M", "settings.gradle.kts")])
     assert not touched and len(imp) == 1
 
-    # 5. Diff impact detection: new script WITH README.md updated -> clean
-    touched, imp = check_diff_impact([("A", "scripts/new-tool.py"), ("M", "README.md")])
+    # 5. Root build topology change WITH README.md -> clean
+    touched, imp = check_diff_impact([("M", "CMakeLists.txt"), ("M", "README.md")])
     assert touched and len(imp) == 1
 
     print("check-readme-sync self-test: PASS (5 cases)")
@@ -261,10 +231,19 @@ def run_self_test() -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Check that root README.md is synchronized with repository state")
+    parser = argparse.ArgumentParser(
+        description="Lightweight README & ADR-index integrity check (modules, ADR index, links)"
+    )
     parser.add_argument("--repo-root", default=str(REPO_ROOT), help="Repository root path")
-    parser.add_argument("--check-structure", action="store_true", help="Verify README covers all live repo modules/ADRs/scripts/workflows/hooks and has no broken links")
-    parser.add_argument("--diff-base", help="Also verify PR/branch diff against this git ref (e.g. origin/main) updated README.md when README-impacting files changed")
+    parser.add_argument(
+        "--check-structure",
+        action="store_true",
+        help="Verify README covers all top-level modules, docs/adr/README.md covers all ADRs, and links are valid",
+    )
+    parser.add_argument(
+        "--diff-base",
+        help="Also verify root workspace topology changes vs <git-ref> updated README.md",
+    )
     parser.add_argument("--self-test", action="store_true", help="Run built-in unit tests")
     args = parser.parse_args()
 
@@ -272,23 +251,15 @@ def main() -> int:
         return run_self_test()
 
     repo_root = Path(args.repo_root).expanduser().resolve()
-    run_structure = args.check_structure or not args.diff_base
-
-    failures: list[str] = []
-
-    if run_structure or args.diff_base:
-        failures.extend(check_structure(repo_root))
+    failures: list[str] = check_structure(repo_root)
 
     if args.diff_base:
         changed = collect_changed_files(repo_root, args.diff_base)
-        readme_touched, impacted = check_diff_impact(changed)
-        if impacted and not readme_touched:
-            preview = ", ".join(impacted[:8])
-            if len(impacted) > 8:
-                preview += f" (+{len(impacted) - 8} more)"
+        readme_touched, impacts = check_diff_impact(changed)
+        if impacts and not readme_touched:
             failures.append(
-                "Branch modifies README-impacting files without updating root README.md: "
-                f"{preview}. Sync README.md (status tables, tree, links) before opening/readying this PR."
+                "Root workspace topology changed without checking/updating README.md: "
+                + ", ".join(impacts)
             )
 
     if failures:
