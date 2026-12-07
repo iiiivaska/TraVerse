@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <limits>
 #include <string>
+#include <type_traits>
 #include <unistd.h>
 #include <unordered_set>
 #include <vector>
@@ -59,8 +60,9 @@ struct MockObj {
 };
 
 struct MockJniState {
+    using JniTableT = std::remove_const_t<std::remove_pointer_t<decltype(JNIEnv::functions)>>;
     JNIEnv env{};
-    JNINativeInterface_ table{};
+    JniTableT table{};
     std::unordered_set<MockObj*> live_refs;
     int active_utf_pins = 0;
     bool exception_pending = false;

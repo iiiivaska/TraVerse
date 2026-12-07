@@ -18,6 +18,7 @@ endif()
 
 add_library(traverse_ride_recording_obj OBJECT
     src/rec_core.cpp
+    src/rec_log.cpp
     src/wal.cpp
     src/anticheat.cpp
     src/inflate.cpp
