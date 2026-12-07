@@ -38,6 +38,7 @@ jobs:
           python3 scripts/check-readme-sync.py --self-test
           python3 scripts/check-readme-sync.py --check-structure
           python3 scripts/check-pr-merge-gate.py --self-test
+          bash scripts/check-store-compliance.sh --self-test
 
       - name: Scan all tracked files with built-in scanner
         run: python3 scripts/check-secrets.py --all

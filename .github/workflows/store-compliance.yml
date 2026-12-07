@@ -1,0 +1,85 @@
+name: Store Pre-Submission Compliance (iOS & Android)
+
+on:
+  pull_request:
+    branches:
+      - "release/v*"
+    paths:
+      - "apps/ios/**"
+      - "apps/android/**"
+      - "packages/design-system/**"
+      - "scripts/check-store-compliance.sh"
+      - ".github/workflows/store-compliance.yml"
+  push:
+    branches:
+      - "release/v*"
+    paths:
+      - "apps/ios/**"
+      - "apps/android/**"
+      - "packages/design-system/**"
+      - "scripts/check-store-compliance.sh"
+      - ".github/workflows/store-compliance.yml"
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: "Platform to scan (ios, android, or both)"
+        required: true
+        default: "ios"
+        type: choice
+        options:
+          - ios
+          - android
+          - both
+      allow_unchecked:
+        description: "Allow NOT CHECKED while native project shell is still scaffold-only"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: store-compliance-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  store-compliance:
+    name: App Store & Google Play Compliance Guard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout TraVerse
+        uses: actions/checkout@v7
+
+      - name: Checkout pinned mjmirza/app-store-compliance (v2.5.7)
+        uses: actions/checkout@v7
+        with:
+          repository: mjmirza/app-store-compliance
+          # Pinned immutable commit SHA (v2.5.7, 2026-12-07) for supply-chain safety
+          ref: ad37ccff08d6aeb3d0eb7eeb8ab4e8145412eade
+          path: .tmp-app-store-compliance
+          persist-credentials: false
+
+      - name: Run pre-submission compliance scan
+        env:
+          APP_STORE_COMPLIANCE_DIR: ${{ github.workspace }}/.tmp-app-store-compliance
+          TARGET_PLATFORM: ${{ inputs.platform || 'both' }}
+          ALLOW_UNCHECKED: ${{ inputs.allow_unchecked == true && '1' || '0' }}
+        run: |
+          ARGS=(--platform "$TARGET_PLATFORM")
+          if [ "$ALLOW_UNCHECKED" = "1" ]; then
+            ARGS+=(--allow-unchecked)
+          fi
+          set +e
+          REPORT=$(./scripts/check-store-compliance.sh "${ARGS[@]}" 2>&1)
+          RC=$?
+          set -e
+          printf '%s\n' "$REPORT"
+          {
+            echo "## Store Pre-Submission Compliance (\`$TARGET_PLATFORM\`)"
+            echo ""
+            echo '```text'
+            printf '%s\n' "$REPORT"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$RC"

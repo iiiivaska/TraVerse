@@ -44,7 +44,7 @@ Repo-local skills live in `.agents/skills/` (symlinked at `.claude/skills/` and 
 | **Engineering, verification & QA** | `wayfinder`, `codebase-design`, `kotlin-api-design`, `kotlin-concurrency-and-flow`, `android-jni-security`, `swift-concurrency` *(global)*, `implement`, `tdd`, `verification-before-completion`, `code-review`, `diagnosing-bugs` | `context7` (verified IDs in `docs/agents/toolbox.md`), `playwright` / Stage 2 simulator MCPs, `gh` CLI |
 | **High-stakes architecture / ADR / deep-bug council** | `architecture-council` *(selective — saves weekly Claude quota)* | `scripts/arch-council.py` (`agy` Claude Opus `medium` + `codex` Astra `high`, read-only) |
 | **Orchestrator context hygiene & handoff** | `orchestrator-handoff`, `decisions-inbox` | `scripts/context-budget.py`, `scripts/orchestrator-handoff.py`, `orca`, `orca-decisions` |
-| **Store release, TestFlight & Play tracks** | `apple-appstore-reviewer`, `aso` + Stage 2 `asc-*` & `gplay-*` skills (`docs/agents/toolbox.md`) | Stage 2 `asc` CLI (App Store Connect/TestFlight) & `gplay` CLI (Google Play tracks) |
+| **Store release, TestFlight & Play tracks** | `apple-appstore-reviewer`, `aso` + Stage 2 `asc-*` & `gplay-*` skills (`docs/agents/toolbox.md`) | `./scripts/check-store-compliance.sh` (`mjmirza/app-store-compliance`, auto-enforced before store submits & on `release/v*`), Stage 2 `asc` CLI & `gplay` CLI |
 
 ## Delivery, Verification & PR Gate
 

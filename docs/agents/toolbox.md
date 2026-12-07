@@ -98,7 +98,12 @@ Use **CLI + cherry-picked skills** instead of bloated 200+ tool store MCP server
       -s gplay-cli-usage gplay-testers-orchestration gplay-release-flow gplay-metadata-sync \
       -a codex -y
     ```
-- **Pre-submission compliance** (already active): `apple-appstore-reviewer` + `aso`.
+- **Pre-submission compliance (iOS & Android)**:
+  - `apple-appstore-reviewer` + `aso` (already active in `.agents/skills/`).
+  - **[`mjmirza/app-store-compliance`](https://github.com/mjmirza/app-store-compliance)** (OpenRoots ORA 2.3 — free root tier ≤ `$20M` revenue; kept external in `~/repositories/app-store-compliance`, never vendored into repo/SDKs):
+    - Wrapper & bootstrap: `./scripts/check-store-compliance.sh --bootstrap --platform ios` (or `android` / `both`)
+    - Automated enforcement: `.agents/hooks/secret-guard.py` (pre-submit guard across all 5 agents) + `.github/workflows/store-compliance.yml` (`release/v*` + `workflow_dispatch`)
+    - Manual checklists & templates: `~/repositories/app-store-compliance/docs/PRE-SUBMISSION-CHECKLIST.md` & `templates/REVIEW-NOTES-TEMPLATE.md`.
 
 ### Subscriptions & Telemetry (Activate When Billing / Crash Reporting Integrates)
 - **Subscriptions (RevenueCat)**: RevenueCat MCP `https://mcp.revenuecat.ai/mcp`

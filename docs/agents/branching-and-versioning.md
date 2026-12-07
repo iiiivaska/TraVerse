@@ -47,3 +47,19 @@ TraVerse follows **Semantic Versioning 2.0.0** (`vMAJOR.MINOR.PATCH`), anchored 
   - Monotonic build number (`CFBundleVersion` on iOS, `versionCode` on Android) = strictly increasing integer (e.g., CI build counter or `YYYYMMDDNN`), never reused across uploads to TestFlight / Google Play.
 - **Release Notes & Changelog**:
   - Update root [`CHANGELOG.md`](../../CHANGELOG.md) *(Russian, Keep a Changelog format)* under `[Unreleased]` as notable user-facing work merges, and cut a versioned section + GitHub Release (`gh release create vX.Y.Z`) on every tagged release.
+
+## 5. Store Pre-Submission Compliance Gate (`release/vX.Y` — iOS & Android)
+
+Every iOS (TestFlight external beta / App Store) and Android (Google Play) release candidate on `release/vX.Y` MUST pass the automated + manual compliance gate powered by **[`mjmirza/app-store-compliance`](https://github.com/mjmirza/app-store-compliance)** (128 rejection patterns, `PrivacyInfo.xcprivacy` / Data safety checks, and 117 tracked regulatory deadlines; kept outside the repo in `~/repositories/app-store-compliance` to preserve license boundaries):
+
+1. **Automated code/manifest scan (local + CI + cross-agent pre-submit hook)**:
+   - Run locally before uploading any build:
+     ```bash
+     ./scripts/check-store-compliance.sh --bootstrap --platform ios     # iOS (or --platform both)
+     ```
+   - `.agents/hooks/secret-guard.py` automatically runs this guard across all 5 agents before any store upload/submit command (`asc`, `fastlane`, `xcrun altool/notarytool`, `xcodebuild -exportArchive`, `gplay`, `gradle publishReleaseBundle`, `eas submit`), hard-blocking (`deny`) on exit code `2` (`[CRITICAL]` rejection risks).
+   - `.github/workflows/store-compliance.yml` runs the pinned playbook commit on every `release/v*` push/PR (and on manual `workflow_dispatch`) and posts the report to `$GITHUB_STEP_SUMMARY`.
+2. **Manual reviewer readiness & qualitative audit**:
+   - Pair the automated scan with the `apple-appstore-reviewer` skill (codebase review for Apple 5.1.3 HealthKit `hk.sqlite` isolation, `Privacy Zone`, StoreKit 2 / RevenueCat restore flows, Location Always/WhenInUse strings, and zero-login core loop).
+   - Walk `~/repositories/app-store-compliance/docs/PRE-SUBMISSION-CHECKLIST.md`, check all upcoming regulatory deadlines surfaced by the guard, and fill App Review Notes using `~/repositories/app-store-compliance/templates/REVIEW-NOTES-TEMPLATE.md`.
+   - Refresh the local playbook rules periodically before a release with `./scripts/check-store-compliance.sh --update` (and update the pinned SHA in `scripts/check-store-compliance.sh` & `.github/workflows/store-compliance.yml` after auditing upstream diffs).
