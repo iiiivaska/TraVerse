@@ -147,6 +147,54 @@ class JvmObservabilityZipTest {
         assertTrue(finalBundle.exportedRecordCount > 0)
     }
 
+    @Test
+    fun numericTidAndHighPrecisionMetricsPreserveValidJsonInDiskAndZipJsonl() {
+        val tempDir = Files.createTempDirectory("traverse-jsonl-valid-test").toFile()
+        try {
+            val clock = Clock { 1_770_000_000_000L }
+            val fs = JvmDiagnosticFileSystem(tempDir)
+            val hub = ObservabilityHub(
+                buildVersion = "0.1.0+12",
+                environmentResolver = RuntimeEnvironmentResolver(isDebugBuild = true),
+                clock = clock,
+                monotonicClock = JvmMonotonicClock,
+                uuidGenerator = UuidV7Generator(clock, Random(123)),
+                diagnosticStorageGuard = DiagnosticStorageGuard(fs, walSafetyReserveBytes = 0L),
+                zipCodec = JvmDiagnosticZipCodec,
+            )
+
+            hub.emit(
+                LogRecord(
+                    channel = LogChannel.SDK_ROUTE_ACTOR,
+                    eventName = "ROUTE_ERR",
+                    level = LogLevel.WARN,
+                    statusCode = 171,
+                    tidHash = 123_456_789L,
+                    kvs = listOf(
+                        LogKv("status_code", KvValue.I64(171L)),
+                        LogKv("elapsed_ms", KvValue.F64(18.123456)),
+                    ),
+                ),
+            )
+
+            val diskFiles = fs.listDiagnosticFiles().filter { it.name.endsWith(".jsonl") }
+            assertTrue(diskFiles.isNotEmpty())
+            val diskLine = fs.readFile(diskFiles.first().name)!!.decodeToString().trim()
+            assertTrue(diskLine.contains("\"tid\":123456789"), "Corrupted tid in disk JSONL: $diskLine")
+            assertTrue(diskLine.contains("\"elapsed_ms\":18.123456"), "Corrupted elapsed_ms in disk JSONL: $diskLine")
+            assertFalse(diskLine.contains("[REDACTED_COORD]"), "Corrupted numeric JSON field: $diskLine")
+
+            val bundle = hub.exportDiagnosticZip()
+            val zipEntries = readZipEntries(bundle.zipBytes)
+            val zipLine = zipEntries.getValue(DiagnosticZipExporter.ENTRY_LOGS).decodeToString().trim()
+            assertTrue(zipLine.contains("\"tid\":123456789"), "Corrupted tid in zip JSONL: $zipLine")
+            assertTrue(zipLine.contains("\"elapsed_ms\":18.123456"), "Corrupted elapsed_ms in zip JSONL: $zipLine")
+            assertFalse(zipLine.contains("[REDACTED_COORD]"), "Corrupted numeric JSON field in zip: $zipLine")
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
     private fun readZipEntries(zipBytes: ByteArray): Map<String, ByteArray> {
         val out = LinkedHashMap<String, ByteArray>()
         ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->

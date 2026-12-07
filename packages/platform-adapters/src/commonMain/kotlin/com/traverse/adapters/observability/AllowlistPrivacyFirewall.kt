@@ -112,11 +112,52 @@ class AllowlistPrivacyFirewall(
         return key to scrubbed
     }
 
-    fun sanitizeThrowableSummary(throwable: Throwable): String =
-        redactor.redactThrowable(throwable)
+    // INVARIANT: ADR-006 §5.1 — NEVER transmit Throwable.message or filenames; emit structural exception type chain only.
+    fun sanitizeThrowableSummary(throwable: Throwable): String {
+        val types = ArrayList<String>(4)
+        var current: Throwable? = throwable
+        var depth = 0
+        while (current != null && depth < MAX_THROWABLE_CHAIN_DEPTH) {
+            val rawName = current::class.simpleName ?: "Throwable"
+            val safeName = if (SAFE_EXCEPTION_TYPE_RE.matches(rawName)) rawName else "Throwable"
+            types.add(safeName)
+            val next = current.cause
+            if (next === current) break
+            current = next
+            depth += 1
+        }
+        return types.joinToString(separator = " <- ")
+    }
 
-    fun scrubLine(line: String): String =
-        redactor.redactMessage(line)
+    fun scrubStringValue(raw: String): String = redactor.redactMessage(raw)
+
+    // INVARIANT: ADR-006 §6.2 — redact typed string fields BEFORE JSON encoding so numeric JSON fields remain valid JSON.
+    fun sanitizeJsonlRecord(record: JsonlV1Record): JsonlV1Record {
+        val safeKv = LinkedHashMap<String, KvValue>(record.kv.size)
+        for ((k, v) in record.kv) {
+            when (v) {
+                is KvValue.EnumCode -> {
+                    val scrubbed = redactor.redactMessage(v.name)
+                    if (scrubbed == v.name && SAFE_ENUM_TAG_RE.matches(scrubbed)) {
+                        safeKv[k] = KvValue.EnumCode(scrubbed)
+                    }
+                }
+
+                is KvValue.I64 -> if (v.value <= 0L || !isH3CellValue(v.value.toULong())) safeKv[k] = v
+                is KvValue.U64 -> if (!isH3CellValue(v.value)) safeKv[k] = v
+                is KvValue.F64 -> if (v.value.isFinite()) safeKv[k] = v
+                is KvValue.Bool -> safeKv[k] = v
+            }
+        }
+        return record.copy(
+            ts = redactor.redactMessage(record.ts),
+            ch = redactor.redactMessage(record.ch),
+            ev = redactor.redactMessage(record.ev),
+            sess = redactor.redactMessage(record.sess),
+            build = redactor.redactMessage(record.build),
+            kv = safeKv,
+        )
+    }
 
     private fun sanitizeWithRule(record: LogRecord, rule: AllowlistRule): SanitizedTelemetryRecord {
         val safeKv = LinkedHashMap<String, KvValue>()
@@ -206,7 +247,9 @@ class AllowlistPrivacyFirewall(
             normalized.contains("heartrate")
 
     companion object {
+        private const val MAX_THROWABLE_CHAIN_DEPTH: Int = 8
         private val SAFE_ENUM_TAG_RE = Regex("""^[A-Za-z0-9._+-]{1,64}$""")
+        private val SAFE_EXCEPTION_TYPE_RE = Regex("""^[A-Za-z0-9_.$]{1,64}$""")
 
         private val ALLOWED_SCOPE_TAG_KEYS = setOf(
             "env",

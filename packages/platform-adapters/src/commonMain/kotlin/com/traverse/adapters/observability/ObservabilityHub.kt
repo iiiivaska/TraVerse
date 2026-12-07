@@ -225,26 +225,28 @@ class ObservabilityHub(
             val sanitizedForZip = firewall.filterForDiagnosticZip(rec)
             if (sanitizedForZip != null) {
                 val seq = ++seqCounter
-                val jsonlRecord = JsonlV1Record(
-                    seq = seq,
-                    droppedCount = cumulativeDrops,
-                    monoNs = sanitizedForZip.monoNs,
-                    ts = IsoUtcFormatter.formatIsoMillis(clock.nowEpochMs()),
-                    lvl = sanitizedForZip.level,
-                    ch = sanitizedForZip.channel.wireName,
-                    ev = sanitizedForZip.eventName,
-                    tid = sanitizedForZip.tidHash,
-                    sess = sessionId,
-                    build = buildTag,
-                    dictV = sanitizedForZip.dictVersion,
-                    kv = sanitizedForZip.kv,
+                val jsonlRecord = firewall.sanitizeJsonlRecord(
+                    JsonlV1Record(
+                        seq = seq,
+                        droppedCount = cumulativeDrops,
+                        monoNs = sanitizedForZip.monoNs,
+                        ts = IsoUtcFormatter.formatIsoMillis(clock.nowEpochMs()),
+                        lvl = sanitizedForZip.level,
+                        ch = sanitizedForZip.channel.wireName,
+                        ev = sanitizedForZip.eventName,
+                        tid = sanitizedForZip.tidHash,
+                        sess = sessionId,
+                        build = buildTag,
+                        dictV = sanitizedForZip.dictVersion,
+                        kv = sanitizedForZip.kv,
+                    ),
                 )
                 if (retainedRecords.size >= maxRetainedJsonlRecords) {
                     retainedRecords.removeFirst()
                 }
                 retainedRecords.addLast(jsonlRecord)
                 if (profile.localDiskJsonlEnabled) {
-                    diskLines.add(firewall.scrubLine(JsonlV1Serializer.encode(jsonlRecord)))
+                    diskLines.add(JsonlV1Serializer.encode(jsonlRecord))
                 }
             }
 

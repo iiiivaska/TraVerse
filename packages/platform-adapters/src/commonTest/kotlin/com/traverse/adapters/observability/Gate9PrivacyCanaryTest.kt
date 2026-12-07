@@ -205,6 +205,32 @@ class Gate9PrivacyCanaryTest {
         }
     }
 
+    @Test
+    fun unhandledExceptionSummaryEmitsClassChainOnlyWithZeroFreeTextOrFilenames() {
+        val transport = RecordingFakeTransport()
+        val adapter = SentryEuAllowlistAdapter(
+            options = SentryEuOptions(
+                dsn = "https://canarykey@o999.ingest.de.sentry.io/42",
+                environment = RuntimeEnvironment.PRODUCTION,
+                releaseBuild = "0.1.0+99-release",
+            ),
+            firewall = AllowlistPrivacyFirewall(),
+            transport = transport,
+        )
+
+        val err = RuntimeException(
+            "Cannot open imported file MorningRide.gpx",
+            IllegalArgumentException("Nested note for HomeRoute.fit"),
+        )
+        assertTrue(adapter.captureUnhandledException(err, LogChannel.APP_IOS_LIFECYCLE, monoNs = 42L, isFatal = true))
+
+        val env = transport.persistedFatals.single()
+        assertEquals("RuntimeException <- IllegalArgumentException", env.exceptionSummary)
+        assertFalse(env.exceptionSummary.orEmpty().contains("MorningRide.gpx"))
+        assertFalse(env.exceptionSummary.orEmpty().contains("HomeRoute.fit"))
+        assertFalse(env.exceptionSummary.orEmpty().contains("Cannot open"))
+    }
+
     companion object {
         private const val CANARY_WGS84_LAT = "52.516275"
         private const val CANARY_WGS84_LON = "13.377704"

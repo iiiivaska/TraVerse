@@ -269,29 +269,28 @@ class DiagnosticZipExporter(
                 kvs = rec.kv.entries.map { (k, v) -> LogKv(k, v, KvSensitivity.NONE) },
             )
             val sanitized = firewall.filterForDiagnosticZip(reconstructed) ?: continue
-            val safeRecord = rec.copy(
-                ch = sanitized.channel.wireName,
-                ev = sanitized.eventName,
-                kv = sanitized.kv,
+            val safeRecord = firewall.sanitizeJsonlRecord(
+                rec.copy(
+                    ch = sanitized.channel.wireName,
+                    ev = sanitized.eventName,
+                    kv = sanitized.kv,
+                ),
             )
-            val encoded = JsonlV1Serializer.encode(safeRecord)
-            scrubbedLines.add(firewall.scrubLine(encoded))
+            scrubbedLines.add(JsonlV1Serializer.encode(safeRecord))
         }
 
-        val manifestJson = firewall.scrubLine(
-            JsonlV1Serializer.encodeFlatJsonObject(
-                mapOf(
-                    "format_version" to 1,
-                    "kind" to "traverse-diagnostics",
-                    "build" to build,
-                    "environment" to environment.buildSuffix,
-                    "exported_at_utc" to IsoUtcFormatter.formatIsoMillis(exportedAtEpochMs),
-                    "record_count" to scrubbedLines.size,
-                    "dropped_count" to droppedCount,
-                    "includes_user_databases" to false,
-                    "includes_healthkit_data" to false,
-                    "includes_atlas_backup" to false,
-                ),
+        val manifestJson = JsonlV1Serializer.encodeFlatJsonObject(
+            mapOf(
+                "format_version" to 1,
+                "kind" to "traverse-diagnostics",
+                "build" to firewall.scrubStringValue(build),
+                "environment" to firewall.scrubStringValue(environment.buildSuffix),
+                "exported_at_utc" to firewall.scrubStringValue(IsoUtcFormatter.formatIsoMillis(exportedAtEpochMs)),
+                "record_count" to scrubbedLines.size,
+                "dropped_count" to droppedCount,
+                "includes_user_databases" to false,
+                "includes_healthkit_data" to false,
+                "includes_atlas_backup" to false,
             ),
         )
 
@@ -312,7 +311,7 @@ class DiagnosticZipExporter(
                     ),
                 )
             }
-            entries[ENTRY_EXIT_INFO] = firewall.scrubLine(exitLines).encodeToByteArray()
+            entries[ENTRY_EXIT_INFO] = exitLines.encodeToByteArray()
         }
 
         if (metricKitSummaries.isNotEmpty()) {
@@ -327,7 +326,7 @@ class DiagnosticZipExporter(
                     ),
                 )
             }
-            entries[ENTRY_METRICKIT] = firewall.scrubLine(mkLines).encodeToByteArray()
+            entries[ENTRY_METRICKIT] = mkLines.encodeToByteArray()
         }
 
         for (entryName in entries.keys) {
