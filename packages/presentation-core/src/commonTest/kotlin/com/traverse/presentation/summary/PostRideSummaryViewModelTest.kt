@@ -269,7 +269,7 @@ class PostRideSummaryViewModelTest {
         val saveGate = CompletableDeferred<Unit>()
         var blockNextSave = false
         val storage = FakeStoragePort().apply {
-            onSaveRide = {
+            onIngestRide = {
                 if (blockNextSave) {
                     blockNextSave = false
                     saveGate.await()

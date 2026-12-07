@@ -57,6 +57,7 @@ internal open class FakeStoragePort : StoragePort {
     var quotaState: QuotaState = QuotaState()
 
     var saveRideCalls: Int = 0
+    var ingestRideCalls: Int = 0
     var savePrivacyZoneCalls: Int = 0
     var onSaveRide: (suspend (Ride) -> Unit)? = null
     var onSavePrivacyZone: (suspend (PrivacyZone) -> Unit)? = null
@@ -78,19 +79,47 @@ internal open class FakeStoragePort : StoragePort {
         deduplicator: MultiSourceDeduplicator,
     ): DeduplicationDecision {
         onIngestRide?.invoke(incoming)
+        ingestRideCalls++
         val decision = deduplicator.evaluate(incoming, rides.values.toList())
         when (decision) {
-            is DeduplicationDecision.KeepAsDistinct -> rides[decision.incomingRide.id] = decision.incomingRide
-            is DeduplicationDecision.IdempotentUpdate -> rides[decision.incomingRide.id] = decision.incomingRide
+            is DeduplicationDecision.KeepAsDistinct -> {
+                rides[decision.incomingRide.id] = decision.incomingRide
+                if (!decision.incomingRide.provenance.sourceProvider.isHealthKit) {
+                    adjustBikeDistance(decision.incomingRide.bikeId, decision.incomingRide.distanceMeters)
+                }
+            }
+            is DeduplicationDecision.IdempotentUpdate -> {
+                rides[decision.incomingRide.id] = decision.incomingRide
+                if (!decision.existingRide.provenance.sourceProvider.isHealthKit &&
+                    !decision.incomingRide.provenance.sourceProvider.isHealthKit
+                ) {
+                    adjustBikeDistance(decision.existingRide.bikeId, -decision.existingRide.distanceMeters)
+                    adjustBikeDistance(decision.incomingRide.bikeId, decision.incomingRide.distanceMeters)
+                }
+            }
             is DeduplicationDecision.MergeDuplicate -> {
                 if (decision.upgradedExistingRide) {
                     rides.remove(decision.loser.id)
                     rides[decision.winner.id] = decision.winner
+                    if (!decision.loser.provenance.sourceProvider.isHealthKit) {
+                        adjustBikeDistance(decision.loser.bikeId, -decision.loser.distanceMeters)
+                    }
+                    if (!decision.winner.provenance.sourceProvider.isHealthKit) {
+                        adjustBikeDistance(decision.winner.bikeId, decision.winner.distanceMeters)
+                    }
                 }
             }
             is DeduplicationDecision.SkipSelfWrite -> Unit
         }
         return decision
+    }
+
+    private fun adjustBikeDistance(bikeId: UuidV7?, deltaMeters: Double) {
+        val id = bikeId ?: return
+        val existing = bikes[id] ?: return
+        bikes[id] = existing.copy(
+            cumulativeDistanceMeters = (existing.cumulativeDistanceMeters + deltaMeters).coerceAtLeast(0.0),
+        )
     }
 
     override suspend fun getRideById(rideId: UuidV7): Ride? {

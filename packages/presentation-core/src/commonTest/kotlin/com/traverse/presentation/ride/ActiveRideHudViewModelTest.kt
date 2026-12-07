@@ -5,6 +5,7 @@ import com.traverse.domain.entitlements.EntitlementEngine
 import com.traverse.domain.entitlements.PersistedEntitlementState
 import com.traverse.domain.entitlements.PlanType
 import com.traverse.domain.entitlements.RemoteEntitlementSnapshot
+import com.traverse.domain.model.Bike
 import com.traverse.domain.model.HexId
 import com.traverse.domain.model.IntegrityFlag
 import com.traverse.domain.model.Track
@@ -173,7 +174,7 @@ class ActiveRideHudViewModelTest {
             advanceUntilIdle()
 
             assertEquals(1, recording.finalizeRideCalls)
-            assertEquals(1, storage.saveRideCalls)
+            assertEquals(1, storage.ingestRideCalls)
             assertEquals(RideRecordingPhase.SUMMARY, vm.uiState.value.phase)
         } finally {
             scope.cancel()
@@ -787,6 +788,65 @@ class ActiveRideHudViewModelTest {
             assertEquals(listOf(p1), segments[0].points)
             assertEquals(listOf(p3Surviving), segments[1].points)
             assertEquals(0.0, ride.distanceMeters, 1e-6)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun finalizeExcludesHexesFromDroppedLowAccuracyPointsAndUpdatesRestoredBikeOdometer() = runTest {
+        val clock = FakeClock(1_700_000_000_000L)
+        val idGen = UuidV7Generator(clock, Random(48))
+        val bikeId = idGen.next()
+        val storage = FakeStoragePort().apply {
+            saveBike(
+                Bike(
+                    id = bikeId,
+                    name = "Restored Gravel",
+                    isPrimary = true,
+                    cumulativeDistanceMeters = 20_000.0,
+                    createdAtMs = clock.currentMs - 10_000L,
+                ),
+            )
+        }
+        val p1 = TrackPoint(47.3769, 8.5417, timestampMs = clock.currentMs, speedMps = 6.0)
+        val p2 = TrackPoint(47.3819, 8.5417, timestampMs = clock.currentMs + 30_000L, speedMps = 6.0)
+        val pDropped = TrackPoint(47.3950, 8.5417, timestampMs = clock.currentMs + 35_000L, horizontalAccuracyMeters = 85.0)
+        val hexDropped = HexId(0x8a2830828117fffL)
+        val recording = FakeRecordingPort().apply {
+            onFinalizeRide = { rideId ->
+                Track(
+                    id = UuidV7.generate(clock.currentMs),
+                    rideId = rideId,
+                    segments = listOf(TrackSegment(index = 0, points = listOf(p1, p2), suspectedMotorized = false)),
+                )
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = ActiveRideHudViewModel(
+                recordingPort = recording,
+                storagePort = storage,
+                entitlementEngine = EntitlementEngine(clock),
+                clock = clock,
+                idGenerator = idGen,
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+
+            vm.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId, bikeId = bikeId))
+            vm.onIntent(ActiveRideHudIntent.RecordFix(point = p1, discoveredHexId = hexA, startH3Res8 = startRes8))
+            vm.onIntent(ActiveRideHudIntent.RecordFix(point = p2, discoveredHexId = hexB))
+            vm.onIntent(ActiveRideHudIntent.RecordFix(point = pDropped, discoveredHexId = hexDropped))
+            advanceUntilIdle()
+
+            vm.onIntent(ActiveRideHudIntent.FinishRide)
+            advanceUntilIdle()
+
+            val ride = assertNotNull(vm.uiState.value.completedRide)
+            assertEquals(IntegrityFlag.CLEAN, ride.provenance.integrityFlag)
+            assertEquals(setOf(hexA, hexB), ride.unlockedHexIds)
+            assertEquals(20_000.0 + ride.distanceMeters, storage.getBikeById(bikeId)?.cumulativeDistanceMeters ?: 0.0, 1e-6)
         } finally {
             scope.cancel()
         }

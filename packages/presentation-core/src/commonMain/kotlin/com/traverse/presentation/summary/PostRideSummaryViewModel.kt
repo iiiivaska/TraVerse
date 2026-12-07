@@ -193,7 +193,7 @@ public class PostRideSummaryViewModel(
                             integrityFlag = IntegrityFlag.USER_OVERRIDDEN_DESCENT,
                         ),
                     )
-                    storagePort.saveRide(updatedRide)
+                    storagePort.ingestRideWithDeduplication(updatedRide)
                     updatedRide
                 }
                 // WHY: discard UI update if Rider switched to another Ride while saveRide() was suspended.

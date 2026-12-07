@@ -388,17 +388,13 @@ public class ActiveRideHudViewModel(
                         } else {
                             IntegrityFlag.CLEAN
                         }
-                        // INVARIANT: ADR-003 §2.4 prohibits revealing Hexes from suspected_motorized segments before user override.
-                        val eligibleHexIds = if (hasMotorizedSegments) {
-                            track.segments
-                                .asSequence()
-                                .filterNot { it.suspectedMotorized }
-                                .flatMap { it.points.asSequence() }
-                                .mapNotNull { hexByConfirmedPoint[it] }
-                                .toCollection(LinkedHashSet())
-                        } else {
-                            snapshot.sessionHexIds
-                        }
+                        // INVARIANT: ADR-003 §2.4 prohibits revealing Hexes from suspected_motorized segments or anti-cheat dropped GPS points.
+                        val eligibleHexIds = track.segments
+                            .asSequence()
+                            .filterNot { it.suspectedMotorized }
+                            .flatMap { it.points.asSequence() }
+                            .mapNotNull { hexByConfirmedPoint[it] }
+                            .toCollection(LinkedHashSet())
                         // INVARIANT: compute persisted Ride distance strictly within final non-motorized TrackSegments so GPS-jump splits never add straight-line distance (ADR-003 §2.3 & §2.4).
                         val finalDistanceMeters = GeoMath.trackDistanceMeters(track)
                         val ride = Ride(
@@ -418,7 +414,8 @@ public class ActiveRideHudViewModel(
                                 integrityFlag = integrityFlag,
                             ),
                         )
-                        storagePort.saveRide(ride)
+                        // INVARIANT: ingestRideWithDeduplication atomically and idempotently updates Bike.cumulativeDistanceMeters alongside persisting the Ride.
+                        storagePort.ingestRideWithDeduplication(ride)
 
                         val persistedEntitlement = storagePort.getEntitlementState()
                         val postRideEval = if (
