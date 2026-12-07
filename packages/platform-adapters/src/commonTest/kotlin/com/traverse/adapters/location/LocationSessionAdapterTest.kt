@@ -1,0 +1,80 @@
+package com.traverse.adapters.location
+
+import com.traverse.adapters.nativebridge.FakeNativeRecordingBridge
+import com.traverse.adapters.nativebridge.NativeRecordingAdapter
+import com.traverse.adapters.redactor.TraVerseRedactor
+import com.traverse.domain.model.UuidV7Generator
+import com.traverse.domain.ports.Clock
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+class LocationSessionAdapterTest {
+    private val clock = Clock { 1_730_000_000_000L }
+    private val uuidGen = UuidV7Generator(clock)
+    private val redactor = TraVerseRedactor()
+
+    @Test
+    fun deniesSessionStartWhenPermissionDeniedOrRestricted() = runTest {
+        val recording = NativeRecordingAdapter(FakeNativeRecordingBridge(), "/var/tmp/wal", uuidGen, redactor)
+        val adapter = LocationSessionAdapter(recordingPort = recording, redactor = redactor)
+        val rideId = uuidGen.next()
+
+        adapter.onAuthorizationChanged(LocationAuthorizationState.DENIED)
+        assertFalse(adapter.startSession(rideId))
+        assertEquals(LocationSessionState.PERMISSION_DENIED, adapter.state.value.sessionState)
+
+        adapter.onAuthorizationChanged(LocationAuthorizationState.RESTRICTED)
+        assertFalse(adapter.startSession(rideId))
+        assertEquals(LocationSessionState.PERMISSION_RESTRICTED, adapter.state.value.sessionState)
+    }
+
+    @Test
+    fun filtersNanZeroAccuracyNoisyDriftAndHandlesReducedAccuracyAndResume() = runTest {
+        val recording = NativeRecordingAdapter(FakeNativeRecordingBridge(), "/var/tmp/wal", uuidGen, redactor)
+        val adapter = LocationSessionAdapter(recordingPort = recording, redactor = redactor)
+        val rideId = uuidGen.next()
+
+        adapter.onAuthorizationChanged(LocationAuthorizationState.AUTHORIZED_ALWAYS)
+        adapter.onAccuracyChanged(LocationAccuracyState.REDUCED)
+        assertTrue(adapter.startSession(rideId))
+        assertTrue(adapter.state.value.reducedAccuracyWarning)
+
+        assertIs<LocationFixDecision.Rejected>(
+            adapter.onRawFix(RawLocationFix(Double.NaN, 13.3501, 1_000L, horizontalAccuracyMeters = 5.0)),
+        ).also { assertEquals(LocationFixRejection.INVALID_COORDINATE, it.reason) }
+
+        assertIs<LocationFixDecision.Rejected>(
+            adapter.onRawFix(RawLocationFix(52.5145, 13.3501, 1_000L, horizontalAccuracyMeters = 0.0)),
+        ).also { assertEquals(LocationFixRejection.INVALID_ACCURACY, it.reason) }
+
+        assertIs<LocationFixDecision.Rejected>(
+            adapter.onRawFix(RawLocationFix(52.5145, 13.3501, 1_000L, horizontalAccuracyMeters = 85.0)),
+        ).also { assertEquals(LocationFixRejection.LOW_ACCURACY_DRIFT, it.reason) }
+
+        assertIs<LocationFixDecision.Accepted>(
+            adapter.onRawFix(RawLocationFix(52.5145, 13.3501, 1_000L, altitudeMeters = 35.0, horizontalAccuracyMeters = 6.0, speedMps = 6.5)),
+        )
+
+        adapter.onBackgroundKillDetected()
+        assertEquals(LocationSessionState.INTERRUPTED_OS_KILL, adapter.state.value.sessionState)
+        assertTrue(adapter.resumeSession())
+        assertTrue(adapter.state.value.resumedAfterBackgroundKill)
+        assertEquals(LocationSessionState.RECORDING, adapter.state.value.sessionState)
+
+        assertIs<LocationFixDecision.Accepted>(
+            adapter.onRawFix(RawLocationFix(52.5160, 13.3520, 45_000L, altitudeMeters = 36.0, horizontalAccuracyMeters = 5.0, speedMps = 6.0)),
+        )
+
+        val track = adapter.stopAndFinalize()
+        assertNotNull(track)
+        assertEquals(2, track.segments.size)
+        assertEquals(2, adapter.state.value.acceptedFixCount)
+        assertEquals(3, adapter.state.value.rejectedFixCount)
+        assertEquals(LocationSessionState.IDLE, adapter.state.value.sessionState)
+    }
+}

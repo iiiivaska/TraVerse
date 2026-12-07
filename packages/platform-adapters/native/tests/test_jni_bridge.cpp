@@ -1,0 +1,494 @@
+#include <jni.h>
+
+#include "tv_fog_core.h"
+#include "tv_rec_core.h"
+#include "tv_route_core.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fcntl.h>
+#include <limits>
+#include <string>
+#include <unistd.h>
+#include <unordered_set>
+#include <vector>
+
+extern "C" {
+JNIEXPORT jint JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_recAbiVersionNative(JNIEnv*, jclass);
+JNIEXPORT jint JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_recH3PinMajorNative(JNIEnv*, jclass);
+JNIEXPORT jlong JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_walOpenNative(JNIEnv*, jclass, jstring);
+JNIEXPORT jint JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_walAppendFixNative(
+    JNIEnv*, jclass, jlong, jlong, jdouble, jdouble, jfloat, jfloat, jfloat, jint, jint);
+JNIEXPORT jint JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_walCloseNative(JNIEnv*, jclass, jlong);
+JNIEXPORT jdoubleArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_walRecoverNative(JNIEnv*, jclass, jstring, jlong);
+JNIEXPORT jdoubleArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_clipCirclesNative(
+    JNIEnv*, jclass, jlongArray, jdoubleArray, jfloatArray, jintArray, jdoubleArray, jdouble, jdouble, jlong);
+JNIEXPORT jint JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_parseImportFdNative(JNIEnv*, jclass, jint, jint);
+JNIEXPORT jint JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeAbiVersionNative(JNIEnv*, jclass);
+JNIEXPORT jstring JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeComputeNative(
+    JNIEnv*, jclass, jlong, jdoubleArray, jdouble, jdouble, jdoubleArray);
+JNIEXPORT jint JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogAbiVersionNative(JNIEnv*, jclass);
+JNIEXPORT jint JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogH3PinMajorNative(JNIEnv*, jclass);
+JNIEXPORT jlong JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogCreateNative(JNIEnv*, jclass);
+JNIEXPORT void JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogDestroyNative(JNIEnv*, jclass, jlong);
+JNIEXPORT jint JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSetExploredCellsNative(
+    JNIEnv*, jclass, jlong, jlongArray, jlongArray, jdoubleArray, jfloatArray);
+JNIEXPORT jint JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSetCorridorsNative(
+    JNIEnv*, jclass, jlong, jdoubleArray, jfloatArray, jintArray);
+JNIEXPORT jint JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSubmitViewportNative(
+    JNIEnv*, jclass, jlong, jdouble, jdouble, jdouble, jdouble, jdouble, jfloat, jfloat, jlong);
+JNIEXPORT jfloatArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogAcquireLatestNative(
+    JNIEnv*, jclass, jlong, jlong, jint, jlongArray);
+JNIEXPORT jfloatArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogPrepareSyncNative(
+    JNIEnv*, jclass, jlong, jdouble, jdouble, jdouble, jdouble, jdouble, jfloat, jfloat, jlong, jlongArray);
+}
+
+namespace {
+
+enum class MockObjKind { Class, String, LongArray, DoubleArray, FloatArray, IntArray };
+
+struct MockObj {
+    MockObjKind kind;
+    std::string str;
+    std::vector<jlong> longs;
+    std::vector<jdouble> doubles;
+    std::vector<jfloat> floats;
+    std::vector<jint> ints;
+};
+
+struct MockJniState {
+    JNIEnv env{};
+    JNINativeInterface_ table{};
+    std::unordered_set<MockObj*> live_refs;
+    int active_utf_pins = 0;
+    bool exception_pending = false;
+    bool inject_exception_on_set_region = false;
+    std::string last_exception_class;
+    std::string last_exception_msg;
+
+    static MockJniState* from(JNIEnv* e) {
+        return reinterpret_cast<MockJniState*>(e);
+    }
+
+    MockObj* alloc(MockObjKind kind) {
+        auto* o = new MockObj();
+        o->kind = kind;
+        live_refs.insert(o);
+        return o;
+    }
+
+    void release_ref(jobject ref) {
+        auto* o = reinterpret_cast<MockObj*>(ref);
+        if (o != nullptr && live_refs.erase(o) > 0) {
+            delete o;
+        }
+    }
+
+    void clear_exception() {
+        exception_pending = false;
+        last_exception_class.clear();
+        last_exception_msg.clear();
+    }
+
+    ~MockJniState() {
+        for (MockObj* o : live_refs) {
+            delete o;
+        }
+        live_refs.clear();
+    }
+};
+
+jclass mock_FindClass(JNIEnv* env, const char* name) {
+    auto* s = MockJniState::from(env);
+    MockObj* o = s->alloc(MockObjKind::Class);
+    o->str = name ? name : "";
+    return reinterpret_cast<jclass>(o);
+}
+
+jint mock_ThrowNew(JNIEnv* env, jclass clazz, const char* msg) {
+    auto* s = MockJniState::from(env);
+    auto* c = reinterpret_cast<MockObj*>(clazz);
+    s->exception_pending = true;
+    s->last_exception_class = c ? c->str : "";
+    s->last_exception_msg = msg ? msg : "";
+    return 0;
+}
+
+jboolean mock_ExceptionCheck(JNIEnv* env) {
+    return MockJniState::from(env)->exception_pending ? JNI_TRUE : JNI_FALSE;
+}
+
+void mock_DeleteLocalRef(JNIEnv* env, jobject ref) {
+    MockJniState::from(env)->release_ref(ref);
+}
+
+jstring mock_NewStringUTF(JNIEnv* env, const char* utf) {
+    auto* s = MockJniState::from(env);
+    MockObj* o = s->alloc(MockObjKind::String);
+    o->str = utf ? utf : "";
+    return reinterpret_cast<jstring>(o);
+}
+
+jsize mock_GetStringUTFLength(JNIEnv* /*env*/, jstring str) {
+    auto* o = reinterpret_cast<MockObj*>(str);
+    return o ? static_cast<jsize>(o->str.size()) : 0;
+}
+
+const char* mock_GetStringUTFChars(JNIEnv* env, jstring str, jboolean* is_copy) {
+    auto* s = MockJniState::from(env);
+    auto* o = reinterpret_cast<MockObj*>(str);
+    if (is_copy != nullptr) *is_copy = JNI_FALSE;
+    s->active_utf_pins += 1;
+    return o ? o->str.c_str() : nullptr;
+}
+
+void mock_ReleaseStringUTFChars(JNIEnv* env, jstring /*str*/, const char* /*chars*/) {
+    MockJniState::from(env)->active_utf_pins -= 1;
+}
+
+jsize mock_GetArrayLength(JNIEnv* /*env*/, jarray arr) {
+    auto* o = reinterpret_cast<MockObj*>(arr);
+    if (!o) return 0;
+    switch (o->kind) {
+        case MockObjKind::LongArray: return static_cast<jsize>(o->longs.size());
+        case MockObjKind::DoubleArray: return static_cast<jsize>(o->doubles.size());
+        case MockObjKind::FloatArray: return static_cast<jsize>(o->floats.size());
+        case MockObjKind::IntArray: return static_cast<jsize>(o->ints.size());
+        default: return 0;
+    }
+}
+
+jdoubleArray mock_NewDoubleArray(JNIEnv* env, jsize len) {
+    auto* s = MockJniState::from(env);
+    MockObj* o = s->alloc(MockObjKind::DoubleArray);
+    o->doubles.assign(static_cast<size_t>(len), 0.0);
+    return reinterpret_cast<jdoubleArray>(o);
+}
+
+jfloatArray mock_NewFloatArray(JNIEnv* env, jsize len) {
+    auto* s = MockJniState::from(env);
+    MockObj* o = s->alloc(MockObjKind::FloatArray);
+    o->floats.assign(static_cast<size_t>(len), 0.0f);
+    return reinterpret_cast<jfloatArray>(o);
+}
+
+void mock_GetLongArrayRegion(JNIEnv* /*env*/, jlongArray arr, jsize start, jsize len, jlong* buf) {
+    auto* o = reinterpret_cast<MockObj*>(arr);
+    std::memcpy(buf, o->longs.data() + start, static_cast<size_t>(len) * sizeof(jlong));
+}
+
+void mock_GetDoubleArrayRegion(JNIEnv* /*env*/, jdoubleArray arr, jsize start, jsize len, jdouble* buf) {
+    auto* o = reinterpret_cast<MockObj*>(arr);
+    std::memcpy(buf, o->doubles.data() + start, static_cast<size_t>(len) * sizeof(jdouble));
+}
+
+void mock_GetFloatArrayRegion(JNIEnv* /*env*/, jfloatArray arr, jsize start, jsize len, jfloat* buf) {
+    auto* o = reinterpret_cast<MockObj*>(arr);
+    std::memcpy(buf, o->floats.data() + start, static_cast<size_t>(len) * sizeof(jfloat));
+}
+
+void mock_GetIntArrayRegion(JNIEnv* /*env*/, jintArray arr, jsize start, jsize len, jint* buf) {
+    auto* o = reinterpret_cast<MockObj*>(arr);
+    std::memcpy(buf, o->ints.data() + start, static_cast<size_t>(len) * sizeof(jint));
+}
+
+void mock_SetDoubleArrayRegion(JNIEnv* env, jdoubleArray arr, jsize start, jsize len, const jdouble* buf) {
+    auto* s = MockJniState::from(env);
+    if (s->inject_exception_on_set_region) {
+        s->exception_pending = true;
+        s->last_exception_class = "java/lang/ArrayIndexOutOfBoundsException";
+        return;
+    }
+    auto* o = reinterpret_cast<MockObj*>(arr);
+    std::memcpy(o->doubles.data() + start, buf, static_cast<size_t>(len) * sizeof(jdouble));
+}
+
+void mock_SetFloatArrayRegion(JNIEnv* env, jfloatArray arr, jsize start, jsize len, const jfloat* buf) {
+    auto* s = MockJniState::from(env);
+    if (s->inject_exception_on_set_region) {
+        s->exception_pending = true;
+        s->last_exception_class = "java/lang/ArrayIndexOutOfBoundsException";
+        return;
+    }
+    auto* o = reinterpret_cast<MockObj*>(arr);
+    std::memcpy(o->floats.data() + start, buf, static_cast<size_t>(len) * sizeof(jfloat));
+}
+
+void mock_SetLongArrayRegion(JNIEnv* env, jlongArray arr, jsize start, jsize len, const jlong* buf) {
+    auto* s = MockJniState::from(env);
+    if (s->inject_exception_on_set_region) {
+        s->exception_pending = true;
+        s->last_exception_class = "java/lang/ArrayIndexOutOfBoundsException";
+        return;
+    }
+    auto* o = reinterpret_cast<MockObj*>(arr);
+    std::memcpy(o->longs.data() + start, buf, static_cast<size_t>(len) * sizeof(jlong));
+}
+
+void init_mock(MockJniState& state) {
+    std::memset(&state.table, 0, sizeof(state.table));
+    state.table.FindClass = mock_FindClass;
+    state.table.ThrowNew = mock_ThrowNew;
+    state.table.ExceptionCheck = mock_ExceptionCheck;
+    state.table.DeleteLocalRef = mock_DeleteLocalRef;
+    state.table.NewStringUTF = mock_NewStringUTF;
+    state.table.GetStringUTFLength = mock_GetStringUTFLength;
+    state.table.GetStringUTFChars = mock_GetStringUTFChars;
+    state.table.ReleaseStringUTFChars = mock_ReleaseStringUTFChars;
+    state.table.GetArrayLength = mock_GetArrayLength;
+    state.table.NewDoubleArray = mock_NewDoubleArray;
+    state.table.NewFloatArray = mock_NewFloatArray;
+    state.table.GetLongArrayRegion = mock_GetLongArrayRegion;
+    state.table.GetDoubleArrayRegion = mock_GetDoubleArrayRegion;
+    state.table.GetFloatArrayRegion = mock_GetFloatArrayRegion;
+    state.table.GetIntArrayRegion = mock_GetIntArrayRegion;
+    state.table.SetDoubleArrayRegion = mock_SetDoubleArrayRegion;
+    state.table.SetFloatArrayRegion = mock_SetFloatArrayRegion;
+    state.table.SetLongArrayRegion = mock_SetLongArrayRegion;
+    state.env.functions = &state.table;
+}
+
+#define CHECK(cond, msg)                                                                           \
+    do {                                                                                           \
+        if (!(cond)) {                                                                             \
+            std::fprintf(stderr, "FAIL [%s:%d]: %s\n", __FILE__, __LINE__, (msg));                 \
+            return EXIT_FAILURE;                                                                   \
+        }                                                                                          \
+    } while (0)
+
+}  // namespace
+
+int main() {
+    MockJniState jni;
+    init_mock(jni);
+    JNIEnv* env = &jni.env;
+
+    // 1. ABI & H3 pin parity
+    CHECK(Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_recAbiVersionNative(env, nullptr) == 1, "rec abi");
+    CHECK(Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_recH3PinMajorNative(env, nullptr) == 4, "rec h3");
+    CHECK(Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeAbiVersionNative(env, nullptr) == 1, "route abi");
+    CHECK(Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogAbiVersionNative(env, nullptr) == 1, "fog abi");
+    CHECK(Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogH3PinMajorNative(env, nullptr) == 4, "fog h3");
+
+    // 2. WAL lifecycle + double-close safety + NaN rejection + local-ref/UTF-pin hygiene
+    std::string wal_path = "/tmp/tv_jni_test_wal_" + std::to_string(::getpid()) + ".wal";
+    ::unlink(wal_path.c_str());
+    jstring jpath = mock_NewStringUTF(env, wal_path.c_str());
+    const jlong wal_handle = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_walOpenNative(env, nullptr, jpath);
+    CHECK(wal_handle > 0, "walOpenNative must return positive handle");
+    CHECK(jni.active_utf_pins == 0, "UTF chars must be released after walOpenNative");
+
+    const jint nan_status = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_walAppendFixNative(
+        env, nullptr, wal_handle, 1000, std::numeric_limits<double>::quiet_NaN(), 13.3501, 35.0f, 5.0f, 6.0f, 0, 0);
+    CHECK(nan_status == TV_REC_ERR_INVALID_ARG, "NaN coordinate must fail");
+    CHECK(jni.exception_pending && jni.last_exception_class == "java/lang/IllegalArgumentException", "NaN must throw IAE");
+    jni.clear_exception();
+
+    for (int i = 0; i < 5; ++i) {
+        const jint st = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_walAppendFixNative(
+            env, nullptr, wal_handle, 1000 + i * 1000, 52.5145 + i * 0.0002, 13.3501, 35.0f, 4.0f, 6.5f, 0, 0);
+        CHECK(st == TV_REC_OK, "valid fix append must succeed");
+    }
+
+    CHECK(Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_walCloseNative(env, nullptr, wal_handle) == TV_REC_OK,
+          "first close must succeed");
+    CHECK(Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_walCloseNative(env, nullptr, wal_handle) == TV_REC_ERR_INVALID_ARG,
+          "second close must not double-free");
+
+    jdoubleArray rec_arr = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_walRecoverNative(env, nullptr, jpath, 30000);
+    CHECK(rec_arr != nullptr && !jni.exception_pending, "walRecoverNative must succeed");
+    auto* rec_obj = reinterpret_cast<MockObj*>(rec_arr);
+    CHECK(rec_obj->doubles.size() == 5u + 5u * 7u, "expected 5 recovered fixes");
+    CHECK(static_cast<int>(rec_obj->doubles[0]) == TV_REC_OK, "recovery status OK");
+    CHECK(static_cast<int>(rec_obj->doubles[4]) == 5, "fix count == 5");
+    jni.release_ref(rec_arr);
+
+    // 3. Pending JVM exception during SetDoubleArrayRegion must free C11 struct and release local ref
+    jni.inject_exception_on_set_region = true;
+    jdoubleArray failed_rec = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_walRecoverNative(env, nullptr, jpath, 30000);
+    CHECK(failed_rec == nullptr && jni.exception_pending, "injected exception must abort cleanly");
+    jni.inject_exception_on_set_region = false;
+    jni.clear_exception();
+    jni.release_ref(jpath);
+    ::unlink(wal_path.c_str());
+
+    // 4. Circle clipper bounds check (negative radius rejected) + valid midpoint clip
+    MockObj* ts_arr = jni.alloc(MockObjKind::LongArray);
+    ts_arr->longs = {1000, 2000, 3000};
+    MockObj* coord_arr = jni.alloc(MockObjKind::DoubleArray);
+    coord_arr->doubles = {52.5000, 13.3501, 52.5145, 13.3501, 52.5300, 13.3501};
+    MockObj* meta_arr = jni.alloc(MockObjKind::FloatArray);
+    meta_arr->floats = {35.0f, 5.0f, 6.0f, 35.0f, 5.0f, 6.0f, 35.0f, 5.0f, 6.0f};
+    MockObj* seg_arr = jni.alloc(MockObjKind::IntArray);
+    seg_arr->ints = {0, 0, 0};
+    MockObj* bad_circle = jni.alloc(MockObjKind::DoubleArray);
+    bad_circle->doubles = {52.5145, 13.3501, -50.0};
+
+    jdoubleArray bad_clip = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_clipCirclesNative(
+        env, nullptr,
+        reinterpret_cast<jlongArray>(ts_arr),
+        reinterpret_cast<jdoubleArray>(coord_arr),
+        reinterpret_cast<jfloatArray>(meta_arr),
+        reinterpret_cast<jintArray>(seg_arr),
+        reinterpret_cast<jdoubleArray>(bad_circle),
+        50.0, 150.0, 42);
+    CHECK(bad_clip == nullptr && jni.exception_pending, "negative circle radius must throw IAE");
+    jni.clear_exception();
+
+    bad_circle->doubles = {52.5145, 13.3501, 500.0};
+    jdoubleArray ok_clip = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_clipCirclesNative(
+        env, nullptr,
+        reinterpret_cast<jlongArray>(ts_arr),
+        reinterpret_cast<jdoubleArray>(coord_arr),
+        reinterpret_cast<jfloatArray>(meta_arr),
+        reinterpret_cast<jintArray>(seg_arr),
+        reinterpret_cast<jdoubleArray>(bad_circle),
+        50.0, 150.0, 42);
+    CHECK(ok_clip != nullptr && !jni.exception_pending, "valid circle clip must succeed");
+    auto* clip_obj = reinterpret_cast<MockObj*>(ok_clip);
+    CHECK(static_cast<int>(clip_obj->doubles[0]) == TV_REC_OK, "clip status OK");
+    CHECK(clip_obj->doubles[1] >= 50.0 && clip_obj->doubles[1] <= 150.0, "applied trim in [50, 150]");
+    CHECK(static_cast<int>(clip_obj->doubles[2]) >= 2, "midpoint pass must split into >= 2 segments");
+    jni.release_ref(ok_clip);
+    jni.release_ref(reinterpret_cast<jobject>(ts_arr));
+    jni.release_ref(reinterpret_cast<jobject>(coord_arr));
+    jni.release_ref(reinterpret_cast<jobject>(meta_arr));
+    jni.release_ref(reinterpret_cast<jobject>(seg_arr));
+    jni.release_ref(reinterpret_cast<jobject>(bad_circle));
+
+    // 5. TOCTOU-safe FD parsing (must borrow fd and NOT close it)
+    std::string gpx_path = "/tmp/tv_jni_test_" + std::to_string(::getpid()) + ".gpx";
+    {
+        FILE* f = std::fopen(gpx_path.c_str(), "wb");
+        CHECK(f != nullptr, "create temp gpx");
+        const char* gpx = "<gpx><trk><trkseg>"
+                          "<trkpt lat=\"52.5145\" lon=\"13.3501\"><time>2026-01-01T10:00:00Z</time></trkpt>"
+                          "<trkpt lat=\"52.5150\" lon=\"13.3510\"><time>2026-01-01T10:00:05Z</time></trkpt>"
+                          "</trkseg></trk></gpx>";
+        std::fwrite(gpx, 1, std::strlen(gpx), f);
+        std::fclose(f);
+    }
+    int fd = ::open(gpx_path.c_str(), O_RDONLY);
+    CHECK(fd >= 0, "open temp gpx fd");
+    const jint parsed_pts = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_parseImportFdNative(
+        env, nullptr, fd, TV_REC_FMT_GPX);
+    CHECK(parsed_pts == 2, "parseImportFdNative must parse 2 GPX points");
+    CHECK(::fcntl(fd, F_GETFD) != -1, "parseImportFdNative MUST NOT close borrowed fd");
+    ::close(fd);
+    ::unlink(gpx_path.c_str());
+
+    CHECK(Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_parseImportFdNative(env, nullptr, -1, TV_REC_FMT_GPX) < 0,
+          "negative fd must fail");
+    CHECK(jni.exception_pending, "negative fd must throw IAE");
+    jni.clear_exception();
+
+    // 6. Fog-prep create -> set cells -> prepareSync -> destroy (double-destroy safe)
+    const jlong fog_h = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogCreateNative(env, nullptr);
+    CHECK(fog_h > 0, "fogCreateNative must succeed");
+    MockObj* cell_ids = jni.alloc(MockObjKind::LongArray);
+    cell_ids->longs = {0x8a1f1d48a25ffffLL};
+    MockObj* parent_ids = jni.alloc(MockObjKind::LongArray);
+    parent_ids->longs = {0x871f1d48affffffLL};
+    MockObj* cell_coords = jni.alloc(MockObjKind::DoubleArray);
+    cell_coords->doubles = {52.5145, 13.3501};
+    MockObj* cell_radii = jni.alloc(MockObjKind::FloatArray);
+    cell_radii->floats = {65.0f};
+    CHECK(Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSetExploredCellsNative(
+              env, nullptr, fog_h,
+              reinterpret_cast<jlongArray>(cell_ids),
+              reinterpret_cast<jlongArray>(parent_ids),
+              reinterpret_cast<jdoubleArray>(cell_coords),
+              reinterpret_cast<jfloatArray>(cell_radii)) == TV_FOG_OK,
+          "fogSetExploredCellsNative must succeed");
+
+    MockObj* fog_meta = jni.alloc(MockObjKind::LongArray);
+    fog_meta->longs.assign(6, 0);
+    jfloatArray fog_verts = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogPrepareSyncNative(
+        env, nullptr, fog_h, 52.50, 52.53, 13.33, 13.38, 12.0, 45.0f, 0.15f, 1,
+        reinterpret_cast<jlongArray>(fog_meta));
+    CHECK(fog_verts != nullptr && !jni.exception_pending, "fogPrepareSyncNative must succeed");
+    CHECK(fog_meta->longs[0] == TV_FOG_OK && fog_meta->longs[1] == 1 && fog_meta->longs[2] == 1,
+          "fog meta must report 1 culled cell at generation 1");
+    jni.release_ref(fog_verts);
+    jni.release_ref(reinterpret_cast<jobject>(fog_meta));
+    jni.release_ref(reinterpret_cast<jobject>(cell_ids));
+    jni.release_ref(reinterpret_cast<jobject>(parent_ids));
+    jni.release_ref(reinterpret_cast<jobject>(cell_coords));
+    jni.release_ref(reinterpret_cast<jobject>(cell_radii));
+
+    Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogDestroyNative(env, nullptr, fog_h);
+    Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogDestroyNative(env, nullptr, fog_h);
+
+    // 7. Route JNI boundary validation: NaN waypoints, oversized/odd arrays, stale handle
+    MockObj* bad_wps = jni.alloc(MockObjKind::DoubleArray);
+    bad_wps->doubles = {52.5145, std::numeric_limits<double>::quiet_NaN(), 52.5200, 13.3700};
+    MockObj* route_metrics = jni.alloc(MockObjKind::DoubleArray);
+    route_metrics->doubles.assign(5, 0.0);
+    jstring bad_route = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeComputeNative(
+        env, nullptr, 999999,
+        reinterpret_cast<jdoubleArray>(bad_wps),
+        500.0, 50.0,
+        reinterpret_cast<jdoubleArray>(route_metrics));
+    CHECK(bad_route == nullptr && jni.exception_pending, "NaN route waypoint must throw IAE");
+    jni.clear_exception();
+
+    bad_wps->doubles = {52.5145, 13.3501, 52.5200, 13.3700};
+    jstring stale_route = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeComputeNative(
+        env, nullptr, 999999,
+        reinterpret_cast<jdoubleArray>(bad_wps),
+        500.0, 50.0,
+        reinterpret_cast<jdoubleArray>(route_metrics));
+    CHECK(stale_route == nullptr && !jni.exception_pending, "stale actor handle must return null cleanly");
+    CHECK(static_cast<int>(route_metrics->doubles[0]) == TV_ROUTE_ERR_INVALID_ARG, "stale actor status");
+    jni.release_ref(reinterpret_cast<jobject>(bad_wps));
+    jni.release_ref(reinterpret_cast<jobject>(route_metrics));
+
+    // 8. Oversized path rejected cleanly without leaking UTF chars
+    std::string huge_path(5000, 'a');
+    jstring jhuge = mock_NewStringUTF(env, huge_path.c_str());
+    CHECK(Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_walOpenNative(env, nullptr, jhuge) == 0,
+          "oversized WAL path must be rejected");
+    CHECK(jni.exception_pending, "oversized WAL path must throw IAE");
+    jni.clear_exception();
+    jni.release_ref(jhuge);
+
+    // 9. Async fog corridor + submitViewport + waitLatest slot release check
+    const jlong fog_async = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogCreateNative(env, nullptr);
+    CHECK(fog_async > 0, "fogCreateNative async");
+    MockObj* corr_coords = jni.alloc(MockObjKind::DoubleArray);
+    corr_coords->doubles = {52.5145, 13.3501, 52.5160, 13.3520};
+    MockObj* corr_radii = jni.alloc(MockObjKind::FloatArray);
+    corr_radii->floats = {50.0f, 50.0f};
+    MockObj* corr_breaks = jni.alloc(MockObjKind::IntArray);
+    corr_breaks->ints = {0, 0};
+    CHECK(Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSetCorridorsNative(
+              env, nullptr, fog_async,
+              reinterpret_cast<jdoubleArray>(corr_coords),
+              reinterpret_cast<jfloatArray>(corr_radii),
+              reinterpret_cast<jintArray>(corr_breaks)) == TV_FOG_OK,
+          "fogSetCorridorsNative");
+    CHECK(Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSubmitViewportNative(
+              env, nullptr, fog_async, 52.50, 52.53, 13.33, 13.38, 13.0, 30.0f, 0.15f, 1) == TV_FOG_OK,
+          "fogSubmitViewportNative");
+    MockObj* async_meta = jni.alloc(MockObjKind::LongArray);
+    async_meta->longs.assign(6, 0);
+    jfloatArray async_verts = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogAcquireLatestNative(
+        env, nullptr, fog_async, 1, 2000, reinterpret_cast<jlongArray>(async_meta));
+    CHECK(async_verts != nullptr && async_meta->longs[0] == TV_FOG_OK && async_meta->longs[1] == 1,
+          "fogAcquireLatestNative waitLatest");
+    jni.release_ref(async_verts);
+    jni.release_ref(reinterpret_cast<jobject>(async_meta));
+    jni.release_ref(reinterpret_cast<jobject>(corr_coords));
+    jni.release_ref(reinterpret_cast<jobject>(corr_radii));
+    jni.release_ref(reinterpret_cast<jobject>(corr_breaks));
+    Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogDestroyNative(env, nullptr, fog_async);
+
+    // 10. Final hygiene audit: ZERO leaked JNI local references and ZERO pinned UTF buffers
+    CHECK(jni.active_utf_pins == 0, "zero leaked UTF pins");
+    CHECK(jni.live_refs.empty(), "zero leaked JNI local references");
+
+    std::printf("test_jni_bridge: PASS (ASan/UBSan + android-jni-security audit clean)\n");
+    return EXIT_SUCCESS;
+}

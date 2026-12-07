@@ -1,0 +1,226 @@
+package com.traverse.adapters.nativebridge
+
+import com.traverse.domain.model.GeoCoordinate
+
+object NativeLoaderConfig {
+    const val UNIFIED_LIBRARY_NAME: String = "traverse_native_core"
+    const val RECORDING_STANDALONE_NAME: String = "traverse_ride_recording_core"
+    const val ROUTING_STANDALONE_NAME: String = "traverse_offline_routing_core"
+    const val FOG_PREP_STANDALONE_NAME: String = "traverse_fog_prep"
+
+    const val EXPECTED_REC_ABI_VERSION: Int = 1
+    const val EXPECTED_ROUTE_ABI_VERSION: Int = 1
+    const val EXPECTED_FOG_ABI_VERSION: Int = 1
+    const val EXPECTED_H3_PIN_MAJOR: Int = 4
+    const val MIN_ROUTER_STACK_BYTES: Long = 16L * 1024L * 1024L
+
+    fun libraryNameFor(unifiedNative: Boolean, standaloneName: String): String =
+        if (unifiedNative) UNIFIED_LIBRARY_NAME else standaloneName
+}
+
+enum class TvRecStatus(val code: Int) {
+    OK(0),
+    ERR_INVALID_ARG(1),
+    ERR_OUT_OF_MEMORY(2),
+    ERR_IO(3),
+    ERR_CORRUPT_DATA(4),
+    ERR_UNSUPPORTED_VERSION(5);
+
+    companion object {
+        fun fromCode(code: Int): TvRecStatus =
+            entries.firstOrNull { it.code == code } ?: ERR_INVALID_ARG
+    }
+}
+
+enum class TvRouteStatus(val code: Int) {
+    OK(0),
+    ERR_INVALID_ARG(1),
+    ERR_OUT_OF_MEMORY(2),
+    ERR_IO(3),
+    ERR_NO_PATH(4),
+    ERR_EPOCH_MISMATCH(5),
+    ERR_ENOSPC(6),
+    ERR_CORRUPT_ARCHIVE(7),
+    ERR_NOT_FOUND(8),
+    ERR_INTERNAL(9),
+    ERR_NO_SUITABLE_EDGES(171);
+
+    companion object {
+        fun fromCode(code: Int): TvRouteStatus =
+            entries.firstOrNull { it.code == code } ?: ERR_INTERNAL
+    }
+}
+
+enum class TvFogStatus(val code: Int) {
+    OK(0),
+    ERR_INVALID_ARG(1),
+    ERR_OUT_OF_MEMORY(2),
+    ERR_STALE_GENERATION(3),
+    ERR_NO_BUFFER_READY(4),
+    ERR_BUSY(5);
+
+    companion object {
+        fun fromCode(code: Int): TvFogStatus =
+            entries.firstOrNull { it.code == code } ?: ERR_INVALID_ARG
+    }
+}
+
+enum class TvFogLodMode(val code: Int) {
+    CLUSTERS(0),
+    DETAIL(1);
+
+    companion object {
+        fun fromCode(code: Int): TvFogLodMode =
+            if (code == DETAIL.code) DETAIL else CLUSTERS
+    }
+}
+
+data class NativeGpsFix(
+    val timestampMs: Long,
+    val latDeg: Double,
+    val lonDeg: Double,
+    val altitudeM: Float = Float.NaN,
+    val horizontalAccuracyM: Float = 0f,
+    val speedMps: Float = Float.NaN,
+    val segmentIndex: Int = 0,
+    val flags: Int = 0,
+)
+
+data class NativeWalRecovery(
+    val status: TvRecStatus,
+    val fixes: List<NativeGpsFix> = emptyList(),
+    val formatVersion: Int = 1,
+    val droppedCorruptTail: Boolean = false,
+    val segmentCount: Int = 0,
+    val gapBreakCount: Int = 0,
+    val truncatedTailBytes: Long = 0L,
+)
+
+data class NativeClipCircle(
+    val centerLatDeg: Double,
+    val centerLonDeg: Double,
+    val radiusMeters: Double,
+)
+
+data class NativeClipResult(
+    val status: TvRecStatus,
+    val points: List<NativeGpsFix> = emptyList(),
+    val segmentCount: Int = 0,
+    val appliedTrimMeters: Double = 0.0,
+)
+
+data class NativeRouteResponse(
+    val status: TvRouteStatus,
+    val distanceMeters: Double = 0.0,
+    val durationSeconds: Double = 0.0,
+    val maxSnapDistanceMeters: Double = 0.0,
+    val tilesTraversed: Int = 0,
+    val polyline6: String = "",
+)
+
+data class NativeFogCellInput(
+    val cellId: Long,
+    val parentBucketId: Long,
+    val centerLat: Double,
+    val centerLon: Double,
+    val radiusMeters: Float,
+)
+
+data class NativeFogCorridorPoint(
+    val lat: Double,
+    val lon: Double,
+    val radiusMeters: Float,
+    val segmentBreak: Boolean = false,
+)
+
+data class NativeFogViewport(
+    val minLat: Double,
+    val maxLat: Double,
+    val minLon: Double,
+    val maxLon: Double,
+    val zoom: Double,
+    val pitchDeg: Float,
+    val padRatio: Float,
+    val generationId: Long,
+)
+
+data class NativeFogGeometry(
+    val status: TvFogStatus,
+    val generationId: Long = 0L,
+    val anchorMercatorX: Double = 0.0,
+    val anchorMercatorY: Double = 0.0,
+    val zoom: Double = 0.0,
+    val cellVerticesXyr: FloatArray = FloatArray(0),
+    val capsuleVertices: FloatArray = FloatArray(0),
+    val culledCellCount: Int = 0,
+    val culledCapsuleCount: Int = 0,
+    val lodMode: TvFogLodMode = TvFogLodMode.CLUSTERS,
+    val dirty: Boolean = false,
+    val slotIndex: Int = -1,
+    val staleDiscardedCount: Int = 0,
+    val dataVersion: Long = 0L,
+    val prepTimeUs: Long = 0L,
+)
+
+interface NativeRecordingBridge {
+    fun abiVersion(): Int
+
+    fun h3PinMajor(): Int
+
+    fun openWal(path: String): Long
+
+    fun appendFix(walHandle: Long, fix: NativeGpsFix): TvRecStatus
+
+    fun recoverWal(path: String, gapBreakMs: Long): NativeWalRecovery
+
+    fun closeWal(walHandle: Long): TvRecStatus
+
+    fun clipCircles(
+        points: List<NativeGpsFix>,
+        circles: List<NativeClipCircle>,
+        minTrimMeters: Double,
+        maxTrimMeters: Double,
+        seed: Long,
+    ): NativeClipResult
+}
+
+interface NativeRoutingBridge {
+    fun abiVersion(): Int
+
+    fun openActor(tilesTarPath: String): Long
+
+    fun closeActor(actorHandle: Long)
+
+    fun workerStackSize(actorHandle: Long): Long
+
+    fun route(
+        actorHandle: Long,
+        waypoints: List<GeoCoordinate>,
+        searchCutoffMeters: Double,
+        stepsFactor: Double,
+    ): NativeRouteResponse
+}
+
+interface NativeFogPrepBridge {
+    fun abiVersion(): Int
+
+    fun h3PinMajor(): Int
+
+    fun create(): Long
+
+    fun destroy(handle: Long)
+
+    fun setExploredCells(handle: Long, cells: List<NativeFogCellInput>): TvFogStatus
+
+    fun setCorridors(handle: Long, points: List<NativeFogCorridorPoint>): TvFogStatus
+
+    fun submitViewport(handle: Long, viewport: NativeFogViewport): TvFogStatus
+
+    fun acquireLatest(handle: Long): NativeFogGeometry
+
+    fun waitLatest(handle: Long, minGenerationId: Long, timeoutMs: Int): NativeFogGeometry
+
+    fun prepareSync(handle: Long, viewport: NativeFogViewport): NativeFogGeometry
+
+    fun releaseBuffer(handle: Long, slotIndex: Int)
+}

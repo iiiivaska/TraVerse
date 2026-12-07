@@ -1,0 +1,492 @@
+package com.traverse.adapters.nativebridge
+
+import com.traverse.domain.model.GeoCoordinate
+
+class JvmJniNativeBridge private constructor() {
+    val recording: NativeRecordingBridge = object : NativeRecordingBridge {
+        override fun abiVersion(): Int = recAbiVersionNative()
+
+        override fun h3PinMajor(): Int = recH3PinMajorNative()
+
+        override fun openWal(path: String): Long {
+            require(path.isNotBlank() && path.length <= MAX_PATH_CHARS) { "WAL path out of bounds" }
+            return walOpenNative(path)
+        }
+
+        override fun appendFix(walHandle: Long, fix: NativeGpsFix): TvRecStatus {
+            if (walHandle <= 0L || fix.timestampMs < 0L || fix.segmentIndex < 0) return TvRecStatus.ERR_INVALID_ARG
+            if (!isValidLatLon(fix.latDeg, fix.lonDeg)) return TvRecStatus.ERR_INVALID_ARG
+            if (fix.horizontalAccuracyM.isFinite() && fix.horizontalAccuracyM < 0f) return TvRecStatus.ERR_INVALID_ARG
+            if (fix.speedMps.isFinite() && fix.speedMps < 0f) return TvRecStatus.ERR_INVALID_ARG
+            return TvRecStatus.fromCode(
+                walAppendFixNative(
+                    handle = walHandle,
+                    timestampMs = fix.timestampMs,
+                    latDeg = fix.latDeg,
+                    lonDeg = fix.lonDeg,
+                    altitudeM = fix.altitudeM,
+                    accuracyM = fix.horizontalAccuracyM,
+                    speedMps = fix.speedMps,
+                    segmentIndex = fix.segmentIndex,
+                    flags = fix.flags,
+                ),
+            )
+        }
+
+        override fun recoverWal(path: String, gapBreakMs: Long): NativeWalRecovery {
+            require(path.isNotBlank() && path.length <= MAX_PATH_CHARS) { "WAL path out of bounds" }
+            require(gapBreakMs >= 0L) { "gapBreakMs must be non-negative" }
+            val packed = walRecoverNative(path, gapBreakMs)
+                ?: return NativeWalRecovery(status = TvRecStatus.ERR_IO)
+            if (packed.size < 5) return NativeWalRecovery(status = TvRecStatus.ERR_CORRUPT_DATA)
+            val status = TvRecStatus.fromCode(packed[0].toInt())
+            val formatVersion = packed[1].toInt()
+            val segmentCount = packed[2].toInt()
+            val gapBreaks = packed[3].toInt()
+            val fixCount = packed[4].toInt().coerceAtLeast(0)
+            if (packed.size < 5 + fixCount * 7) return NativeWalRecovery(status = TvRecStatus.ERR_CORRUPT_DATA)
+            val fixes = ArrayList<NativeGpsFix>(fixCount)
+            for (i in 0 until fixCount) {
+                val base = 5 + i * 7
+                fixes.add(
+                    NativeGpsFix(
+                        timestampMs = packed[base].toLong(),
+                        latDeg = packed[base + 1],
+                        lonDeg = packed[base + 2],
+                        altitudeM = packed[base + 3].toFloat(),
+                        horizontalAccuracyM = packed[base + 4].toFloat(),
+                        speedMps = packed[base + 5].toFloat(),
+                        segmentIndex = packed[base + 6].toInt(),
+                    ),
+                )
+            }
+            return NativeWalRecovery(
+                status = status,
+                fixes = fixes,
+                formatVersion = formatVersion,
+                segmentCount = segmentCount,
+                gapBreakCount = gapBreaks,
+            )
+        }
+
+        override fun closeWal(walHandle: Long): TvRecStatus =
+            if (walHandle <= 0L) TvRecStatus.ERR_INVALID_ARG else TvRecStatus.fromCode(walCloseNative(walHandle))
+
+        override fun clipCircles(
+            points: List<NativeGpsFix>,
+            circles: List<NativeClipCircle>,
+            minTrimMeters: Double,
+            maxTrimMeters: Double,
+            seed: Long,
+        ): NativeClipResult {
+            require(points.isNotEmpty() && points.size <= MAX_TRACK_POINTS) { "Track point count out of bounds" }
+            require(circles.isNotEmpty() && circles.size <= MAX_CIRCLES) { "Circle count out of bounds" }
+            require(minTrimMeters.isFinite() && maxTrimMeters.isFinite() && minTrimMeters >= 0.0 && maxTrimMeters >= minTrimMeters) {
+                "Invalid trim bounds"
+            }
+
+            val timestamps = LongArray(points.size)
+            val coords = DoubleArray(points.size * 2)
+            val meta = FloatArray(points.size * 3)
+            val segments = IntArray(points.size)
+            for (i in points.indices) {
+                val p = points[i]
+                require(p.timestampMs >= 0L && isValidLatLon(p.latDeg, p.lonDeg) && p.segmentIndex >= 0) {
+                    "Invalid GPS fix at index $i"
+                }
+                timestamps[i] = p.timestampMs
+                coords[i * 2] = p.latDeg
+                coords[i * 2 + 1] = p.lonDeg
+                meta[i * 3] = p.altitudeM
+                meta[i * 3 + 1] = p.horizontalAccuracyM
+                meta[i * 3 + 2] = p.speedMps
+                segments[i] = p.segmentIndex
+            }
+
+            val circleData = DoubleArray(circles.size * 3)
+            for (c in circles.indices) {
+                val circle = circles[c]
+                require(isValidLatLon(circle.centerLatDeg, circle.centerLonDeg) && circle.radiusMeters.isFinite() && circle.radiusMeters > 0.0) {
+                    "Invalid circle at index $c"
+                }
+                circleData[c * 3] = circle.centerLatDeg
+                circleData[c * 3 + 1] = circle.centerLonDeg
+                circleData[c * 3 + 2] = circle.radiusMeters
+            }
+
+            val packed = clipCirclesNative(timestamps, coords, meta, segments, circleData, minTrimMeters, maxTrimMeters, seed)
+                ?: return NativeClipResult(status = TvRecStatus.ERR_INVALID_ARG)
+            if (packed.size < 4) return NativeClipResult(status = TvRecStatus.ERR_CORRUPT_DATA)
+            val status = TvRecStatus.fromCode(packed[0].toInt())
+            val appliedTrim = packed[1]
+            val segCount = packed[2].toInt()
+            val outCount = packed[3].toInt().coerceAtLeast(0)
+            if (packed.size < 4 + outCount * 7) return NativeClipResult(status = TvRecStatus.ERR_CORRUPT_DATA)
+            val outPoints = ArrayList<NativeGpsFix>(outCount)
+            for (i in 0 until outCount) {
+                val base = 4 + i * 7
+                outPoints.add(
+                    NativeGpsFix(
+                        timestampMs = packed[base].toLong(),
+                        latDeg = packed[base + 1],
+                        lonDeg = packed[base + 2],
+                        altitudeM = packed[base + 3].toFloat(),
+                        horizontalAccuracyM = packed[base + 4].toFloat(),
+                        speedMps = packed[base + 5].toFloat(),
+                        segmentIndex = packed[base + 6].toInt(),
+                    ),
+                )
+            }
+            return NativeClipResult(
+                status = status,
+                points = outPoints,
+                segmentCount = segCount,
+                appliedTrimMeters = appliedTrim,
+            )
+        }
+    }
+
+    val routing: NativeRoutingBridge = object : NativeRoutingBridge {
+        override fun abiVersion(): Int = routeAbiVersionNative()
+
+        override fun openActor(tilesTarPath: String): Long {
+            require(tilesTarPath.isNotBlank() && tilesTarPath.length <= MAX_PATH_CHARS) { "tiles.tar path out of bounds" }
+            return routeOpenActorNative(tilesTarPath)
+        }
+
+        override fun closeActor(actorHandle: Long) {
+            if (actorHandle > 0L) routeCloseActorNative(actorHandle)
+        }
+
+        override fun workerStackSize(actorHandle: Long): Long =
+            if (actorHandle > 0L) routeWorkerStackSizeNative(actorHandle) else 0L
+
+        override fun route(
+            actorHandle: Long,
+            waypoints: List<GeoCoordinate>,
+            searchCutoffMeters: Double,
+            stepsFactor: Double,
+        ): NativeRouteResponse {
+            if (actorHandle <= 0L || waypoints.size < 2 || waypoints.size > MAX_WAYPOINTS) {
+                return NativeRouteResponse(status = TvRouteStatus.ERR_INVALID_ARG)
+            }
+            val flatWaypoints = DoubleArray(waypoints.size * 2)
+            for (i in waypoints.indices) {
+                flatWaypoints[i * 2] = waypoints[i].latDeg
+                flatWaypoints[i * 2 + 1] = waypoints[i].lonDeg
+            }
+            val outMetrics = DoubleArray(5)
+            val polyline = routeComputeNative(actorHandle, flatWaypoints, searchCutoffMeters, stepsFactor, outMetrics)
+            return NativeRouteResponse(
+                status = TvRouteStatus.fromCode(outMetrics[0].toInt()),
+                distanceMeters = outMetrics[1],
+                durationSeconds = outMetrics[2],
+                maxSnapDistanceMeters = outMetrics[3],
+                tilesTraversed = outMetrics[4].toInt(),
+                polyline6 = polyline.orEmpty(),
+            )
+        }
+    }
+
+    val fogPrep: NativeFogPrepBridge = object : NativeFogPrepBridge {
+        override fun abiVersion(): Int = fogAbiVersionNative()
+
+        override fun h3PinMajor(): Int = fogH3PinMajorNative()
+
+        override fun create(): Long = fogCreateNative()
+
+        override fun destroy(handle: Long) {
+            if (handle > 0L) fogDestroyNative(handle)
+        }
+
+        override fun setExploredCells(handle: Long, cells: List<NativeFogCellInput>): TvFogStatus {
+            if (handle <= 0L || cells.size > MAX_FOG_CELLS) return TvFogStatus.ERR_INVALID_ARG
+            val ids = LongArray(cells.size)
+            val parents = LongArray(cells.size)
+            val coords = DoubleArray(cells.size * 2)
+            val radii = FloatArray(cells.size)
+            for (i in cells.indices) {
+                val cell = cells[i]
+                if (!isValidLatLon(cell.centerLat, cell.centerLon) || !cell.radiusMeters.isFinite() || cell.radiusMeters <= 0f) {
+                    return TvFogStatus.ERR_INVALID_ARG
+                }
+                ids[i] = cell.cellId
+                parents[i] = cell.parentBucketId
+                coords[i * 2] = cell.centerLat
+                coords[i * 2 + 1] = cell.centerLon
+                radii[i] = cell.radiusMeters
+            }
+            return TvFogStatus.fromCode(fogSetExploredCellsNative(handle, ids, parents, coords, radii))
+        }
+
+        override fun setCorridors(handle: Long, points: List<NativeFogCorridorPoint>): TvFogStatus {
+            if (handle <= 0L || points.size > MAX_TRACK_POINTS) return TvFogStatus.ERR_INVALID_ARG
+            val coords = DoubleArray(points.size * 2)
+            val radii = FloatArray(points.size)
+            val breaks = IntArray(points.size)
+            for (i in points.indices) {
+                val pt = points[i]
+                if (!isValidLatLon(pt.lat, pt.lon) || !pt.radiusMeters.isFinite() || pt.radiusMeters <= 0f) {
+                    return TvFogStatus.ERR_INVALID_ARG
+                }
+                coords[i * 2] = pt.lat
+                coords[i * 2 + 1] = pt.lon
+                radii[i] = pt.radiusMeters
+                breaks[i] = if (pt.segmentBreak) 1 else 0
+            }
+            return TvFogStatus.fromCode(fogSetCorridorsNative(handle, coords, radii, breaks))
+        }
+
+        override fun submitViewport(handle: Long, viewport: NativeFogViewport): TvFogStatus {
+            if (handle <= 0L || viewport.generationId <= 0L) return TvFogStatus.ERR_INVALID_ARG
+            return TvFogStatus.fromCode(
+                fogSubmitViewportNative(
+                    handle = handle,
+                    minLat = viewport.minLat,
+                    maxLat = viewport.maxLat,
+                    minLon = viewport.minLon,
+                    maxLon = viewport.maxLon,
+                    zoom = viewport.zoom,
+                    pitchDeg = viewport.pitchDeg,
+                    padRatio = viewport.padRatio,
+                    generationId = viewport.generationId,
+                ),
+            )
+        }
+
+        override fun acquireLatest(handle: Long): NativeFogGeometry =
+            unpackFogGeometry(handle, minGenerationId = 0L, timeoutMs = 0, zoom = 0.0)
+
+        override fun waitLatest(handle: Long, minGenerationId: Long, timeoutMs: Int): NativeFogGeometry =
+            if (minGenerationId <= 0L || timeoutMs < 0) {
+                NativeFogGeometry(status = TvFogStatus.ERR_INVALID_ARG)
+            } else {
+                unpackFogGeometry(handle, minGenerationId = minGenerationId, timeoutMs = timeoutMs, zoom = 0.0)
+            }
+
+        override fun prepareSync(handle: Long, viewport: NativeFogViewport): NativeFogGeometry {
+            if (handle <= 0L || viewport.generationId <= 0L) {
+                return NativeFogGeometry(status = TvFogStatus.ERR_INVALID_ARG)
+            }
+            val outMeta = LongArray(6)
+            val packedVerts = fogPrepareSyncNative(
+                handle = handle,
+                minLat = viewport.minLat,
+                maxLat = viewport.maxLat,
+                minLon = viewport.minLon,
+                maxLon = viewport.maxLon,
+                zoom = viewport.zoom,
+                pitchDeg = viewport.pitchDeg,
+                padRatio = viewport.padRatio,
+                generationId = viewport.generationId,
+                outMeta = outMeta,
+            )
+            return decodeFogResult(outMeta, packedVerts, viewport.zoom)
+        }
+
+        override fun releaseBuffer(handle: Long, slotIndex: Int) {
+            // INVARIANT: JNI copies POD vertices and releases the native slot before returning to JVM.
+        }
+
+        private fun unpackFogGeometry(
+            handle: Long,
+            minGenerationId: Long,
+            timeoutMs: Int,
+            zoom: Double,
+        ): NativeFogGeometry {
+            if (handle <= 0L) return NativeFogGeometry(status = TvFogStatus.ERR_INVALID_ARG)
+            val outMeta = LongArray(6)
+            val packedVerts = fogAcquireLatestNative(handle, minGenerationId, timeoutMs, outMeta)
+            return decodeFogResult(outMeta, packedVerts, zoom)
+        }
+
+        private fun decodeFogResult(
+            outMeta: LongArray,
+            packedVerts: FloatArray?,
+            zoom: Double,
+        ): NativeFogGeometry {
+            val status = TvFogStatus.fromCode(outMeta[0].toInt())
+            if (status != TvFogStatus.OK || packedVerts == null) {
+                return NativeFogGeometry(status = status)
+            }
+            val cellCount = outMeta[2].toInt().coerceAtLeast(0)
+            val capCount = outMeta[3].toInt().coerceAtLeast(0)
+            val cellFloatCount = (cellCount * 3).coerceAtMost(packedVerts.size)
+            val capFloatCount = (capCount * 5).coerceAtMost((packedVerts.size - cellFloatCount).coerceAtLeast(0))
+            return NativeFogGeometry(
+                status = TvFogStatus.OK,
+                generationId = outMeta[1],
+                zoom = zoom,
+                cellVerticesXyr = packedVerts.copyOfRange(0, cellFloatCount),
+                capsuleVertices = packedVerts.copyOfRange(cellFloatCount, cellFloatCount + capFloatCount),
+                culledCellCount = cellCount,
+                culledCapsuleCount = capCount,
+                lodMode = TvFogLodMode.fromCode(outMeta[4].toInt()),
+                dirty = true,
+                slotIndex = -1,
+            )
+        }
+    }
+
+    fun parseImportDescriptor(fd: Int, formatCode: Int): Int {
+        require(fd >= 0) { "Descriptor fd must be non-negative" }
+        require(formatCode in 1..3) { "Unsupported import format code" }
+        return parseImportFdNative(fd, formatCode)
+    }
+
+    private fun isValidLatLon(lat: Double, lon: Double): Boolean =
+        lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0
+
+    companion object {
+        private const val MAX_PATH_CHARS: Int = 4096
+        private const val MAX_TRACK_POINTS: Int = 250_000
+        private const val MAX_CIRCLES: Int = 32
+        private const val MAX_WAYPOINTS: Int = 64
+        private const val MAX_FOG_CELLS: Int = 200_000
+
+        fun load(unifiedNative: Boolean = true): JvmJniNativeBridge {
+            System.loadLibrary(
+                NativeLoaderConfig.libraryNameFor(
+                    unifiedNative = unifiedNative,
+                    standaloneName = NativeLoaderConfig.RECORDING_STANDALONE_NAME,
+                ),
+            )
+            return JvmJniNativeBridge()
+        }
+
+        fun loadFromAbsolutePath(libraryPath: String): JvmJniNativeBridge {
+            require(libraryPath.isNotBlank()) { "libraryPath must not be blank" }
+            System.load(libraryPath)
+            return JvmJniNativeBridge()
+        }
+
+        // INVARIANT: android-jni-security — keep all raw external JNI declarations private.
+        @JvmStatic
+        private external fun recAbiVersionNative(): Int
+
+        @JvmStatic
+        private external fun recH3PinMajorNative(): Int
+
+        @JvmStatic
+        private external fun walOpenNative(path: String): Long
+
+        @JvmStatic
+        private external fun walAppendFixNative(
+            handle: Long,
+            timestampMs: Long,
+            latDeg: Double,
+            lonDeg: Double,
+            altitudeM: Float,
+            accuracyM: Float,
+            speedMps: Float,
+            segmentIndex: Int,
+            flags: Int,
+        ): Int
+
+        @JvmStatic
+        private external fun walCloseNative(handle: Long): Int
+
+        @JvmStatic
+        private external fun walRecoverNative(path: String, gapBreakMs: Long): DoubleArray?
+
+        @JvmStatic
+        private external fun clipCirclesNative(
+            pointTimestamps: LongArray,
+            pointCoords: DoubleArray,
+            pointMeta: FloatArray,
+            pointSegments: IntArray,
+            circles: DoubleArray,
+            minTrimM: Double,
+            maxTrimM: Double,
+            seed: Long,
+        ): DoubleArray?
+
+        @JvmStatic
+        private external fun parseImportFdNative(fd: Int, formatCode: Int): Int
+
+        @JvmStatic
+        private external fun routeAbiVersionNative(): Int
+
+        @JvmStatic
+        private external fun routeOpenActorNative(tilesTarPath: String): Long
+
+        @JvmStatic
+        private external fun routeCloseActorNative(handle: Long)
+
+        @JvmStatic
+        private external fun routeWorkerStackSizeNative(handle: Long): Long
+
+        @JvmStatic
+        private external fun routeComputeNative(
+            handle: Long,
+            waypointLatLons: DoubleArray,
+            searchCutoffM: Double,
+            stepsFactor: Double,
+            outMetrics: DoubleArray,
+        ): String?
+
+        @JvmStatic
+        private external fun fogAbiVersionNative(): Int
+
+        @JvmStatic
+        private external fun fogH3PinMajorNative(): Int
+
+        @JvmStatic
+        private external fun fogCreateNative(): Long
+
+        @JvmStatic
+        private external fun fogDestroyNative(handle: Long)
+
+        @JvmStatic
+        private external fun fogSetExploredCellsNative(
+            handle: Long,
+            cellIds: LongArray,
+            parentIds: LongArray,
+            centerLatLons: DoubleArray,
+            radiiM: FloatArray,
+        ): Int
+
+        @JvmStatic
+        private external fun fogSetCorridorsNative(
+            handle: Long,
+            latLons: DoubleArray,
+            radiiM: FloatArray,
+            segmentBreaks: IntArray,
+        ): Int
+
+        @JvmStatic
+        private external fun fogSubmitViewportNative(
+            handle: Long,
+            minLat: Double,
+            maxLat: Double,
+            minLon: Double,
+            maxLon: Double,
+            zoom: Double,
+            pitchDeg: Float,
+            padRatio: Float,
+            generationId: Long,
+        ): Int
+
+        @JvmStatic
+        private external fun fogAcquireLatestNative(
+            handle: Long,
+            minGenerationId: Long,
+            timeoutMs: Int,
+            outMeta: LongArray,
+        ): FloatArray?
+
+        @JvmStatic
+        private external fun fogPrepareSyncNative(
+            handle: Long,
+            minLat: Double,
+            maxLat: Double,
+            minLon: Double,
+            maxLon: Double,
+            zoom: Double,
+            pitchDeg: Float,
+            padRatio: Float,
+            generationId: Long,
+            outMeta: LongArray,
+        ): FloatArray?
+    }
+}
