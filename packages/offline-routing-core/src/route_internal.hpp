@@ -98,6 +98,28 @@ uint32_t decode_le_u32(const uint8_t in[4]) noexcept;
 
 double haversine_m(double lat1, double lon1, double lat2, double lon2) noexcept;
 std::string encode_polyline6(const std::vector<tv_route_coord_t>& points);
+bool decode_polyline6(std::string_view encoded, std::vector<tv_route_coord_t>& out_points);
+
+tv_route_status_t parse_valhalla_route_json(
+    std::string_view json,
+    const std::vector<tv_route_coord_t>& req_waypoints,
+    tv_route_response_t* out_resp
+);
+
+tv_route_status_t parse_valhalla_locate_json(
+    std::string_view json,
+    double query_lat,
+    double query_lon,
+    double cutoff_m,
+    uint32_t (*tile_size_lookup)(uint32_t packed_tile_id, void* ctx),
+    void* lookup_ctx,
+    tv_route_locate_result_t* out_loc
+);
+
+tv_route_status_t parse_valhalla_trace_json(
+    std::string_view json,
+    tv_route_trace_result_t* out_res
+);
 
 } // namespace traverse::route::detail
 

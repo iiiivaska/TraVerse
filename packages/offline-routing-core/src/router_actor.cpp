@@ -324,6 +324,7 @@ private:
         return tiles_.empty() ? TV_ROUTE_ERR_CORRUPT_ARCHIVE : TV_ROUTE_OK;
     }
 
+#if !(defined(TV_ROUTE_WITH_VALHALLA) && TV_ROUTE_WITH_VALHALLA)
     uint64_t touch_tile_mmap_pages(const MappedTileInfo& tile) const noexcept {
         // Actively fault and read across every 4 KiB page of the pinned mmap region
         // (guarantees live SIGBUS safety verification after unlink(v1)).
@@ -339,6 +340,7 @@ private:
         }
         return acc;
     }
+#endif
 
     tv_route_status_t submit(std::function<tv_route_status_t()> fn) {
         auto item = std::make_shared<WorkItem>();
@@ -426,6 +428,7 @@ private:
 #endif
     }
 
+#if !(defined(TV_ROUTE_WITH_VALHALLA) && TV_ROUTE_WITH_VALHALLA)
     // Strict Level 2 spatial lookup (matching Valhalla loki::Search — zero L0/L1 snap leakage).
     tv_route_status_t locate_l2_builtin(
         double lat,
@@ -599,6 +602,18 @@ private:
         }
         return tv_route_coord_t{seam_lat, seam_lon};
     }
+#endif
+
+#if defined(TV_ROUTE_WITH_VALHALLA) && TV_ROUTE_WITH_VALHALLA
+    static uint32_t lookup_tile_byte_size_cb(uint32_t packed_tile_id, void* ctx) noexcept {
+        const auto* self = static_cast<const RouterActorImpl*>(ctx);
+        if (self == nullptr) {
+            return 0u;
+        }
+        auto it = self->tiles_.find(packed_tile_id);
+        return it != self->tiles_.end() ? it->second.size : 0u;
+    }
+#endif
 
     tv_route_status_t locate_on_worker(
         double lat,
@@ -607,23 +622,37 @@ private:
         tv_route_locate_result_t* out_loc
     ) {
 #if defined(TV_ROUTE_WITH_VALHALLA) && TV_ROUTE_WITH_VALHALLA
-        if (valhalla_actor_) {
-            try {
-                const std::string req_json =
-                    std::string("{\"locations\":[{\"lat\":") + std::to_string(lat) +
-                    ",\"lon\":" + std::to_string(lon) +
-                    ",\"search_cutoff\":" + std::to_string(cutoff_m) +
-                    "}],\"costing\":\"bicycle\",\"costing_options\":{\"bicycle\":{\"steps_factor\":50.0}}}";
-                (void)valhalla_actor_->locate(req_json);
-            } catch (const valhalla::valhalla_exception_t& ex) {
-                if (ex.code == 171u) {
-                    return TV_ROUTE_ERR_NO_SUITABLE_EDGES;
-                }
-                return TV_ROUTE_ERR_NO_PATH;
-            }
+        if (!valhalla_actor_) {
+            return TV_ROUTE_ERR_INTERNAL;
         }
-#endif
+        try {
+            char req_buf[256]{};
+            std::snprintf(
+                req_buf,
+                sizeof(req_buf),
+                "{\"locations\":[{\"lat\":%.6f,\"lon\":%.6f,\"search_cutoff\":%.1f}],"
+                "\"costing\":\"bicycle\",\"costing_options\":{\"bicycle\":{\"steps_factor\":50.0}}}",
+                lat,
+                lon,
+                cutoff_m);
+            const std::string raw_json = valhalla_actor_->locate(req_buf);
+            return parse_valhalla_locate_json(
+                raw_json,
+                lat,
+                lon,
+                cutoff_m,
+                &RouterActorImpl::lookup_tile_byte_size_cb,
+                this,
+                out_loc);
+        } catch (const valhalla::valhalla_exception_t& ex) {
+            if (ex.code == 171u) {
+                return TV_ROUTE_ERR_NO_SUITABLE_EDGES;
+            }
+            return TV_ROUTE_ERR_NO_PATH;
+        }
+#else
         return locate_l2_builtin(lat, lon, cutoff_m, out_loc);
+#endif
     }
 
     tv_route_status_t route_on_worker(
@@ -633,28 +662,42 @@ private:
         tv_route_response_t* out_resp
     ) {
 #if defined(TV_ROUTE_WITH_VALHALLA) && TV_ROUTE_WITH_VALHALLA
-        if (valhalla_actor_) {
-            try {
-                std::string req_json = "{\"locations\":[";
-                for (size_t i = 0; i < waypoints.size(); ++i) {
-                    if (i > 0u) {
-                        req_json += ",";
-                    }
-                    req_json += "{\"lat\":" + std::to_string(waypoints[i].lat) +
-                                ",\"lon\":" + std::to_string(waypoints[i].lon) +
-                                ",\"search_cutoff\":" + std::to_string(cutoff_m) + "}";
-                }
-                req_json += "],\"costing\":\"bicycle\",\"costing_options\":{\"bicycle\":{\"steps_factor\":" +
-                            std::to_string(steps_factor) + "}}}";
-                (void)valhalla_actor_->route(req_json);
-            } catch (const valhalla::valhalla_exception_t& ex) {
-                if (ex.code == 171u) {
-                    return TV_ROUTE_ERR_NO_SUITABLE_EDGES;
-                }
-                return TV_ROUTE_ERR_NO_PATH;
-            }
+        if (!valhalla_actor_) {
+            return TV_ROUTE_ERR_INTERNAL;
         }
-#endif
+        try {
+            std::string req_json = "{\"locations\":[";
+            for (size_t i = 0; i < waypoints.size(); ++i) {
+                if (i > 0u) {
+                    req_json += ",";
+                }
+                char loc_buf[128]{};
+                std::snprintf(
+                    loc_buf,
+                    sizeof(loc_buf),
+                    "{\"lat\":%.6f,\"lon\":%.6f,\"search_cutoff\":%.1f}",
+                    waypoints[i].lat,
+                    waypoints[i].lon,
+                    cutoff_m);
+                req_json += loc_buf;
+            }
+            char tail_buf[128]{};
+            std::snprintf(
+                tail_buf,
+                sizeof(tail_buf),
+                "],\"costing\":\"bicycle\",\"units\":\"kilometers\","
+                "\"costing_options\":{\"bicycle\":{\"steps_factor\":%.2f}}}",
+                steps_factor);
+            req_json += tail_buf;
+            const std::string raw_json = valhalla_actor_->route(req_json);
+            return parse_valhalla_route_json(raw_json, waypoints, out_resp);
+        } catch (const valhalla::valhalla_exception_t& ex) {
+            if (ex.code == 171u) {
+                return TV_ROUTE_ERR_NO_SUITABLE_EDGES;
+            }
+            return TV_ROUTE_ERR_NO_PATH;
+        }
+#else
         (void)steps_factor;
 
         // 1. Locate all waypoints strictly on installed Level 2 tiles within search_cutoff_m.
@@ -745,6 +788,7 @@ private:
         out_resp->geometry_points = pts_copy;
         out_resp->polyline6 = poly_copy;
         return TV_ROUTE_OK;
+#endif
     }
 
     tv_route_status_t trace_on_worker(
@@ -753,32 +797,37 @@ private:
         tv_route_trace_result_t* out_res
     ) {
 #if defined(TV_ROUTE_WITH_VALHALLA) && TV_ROUTE_WITH_VALHALLA
-        if (valhalla_actor_) {
-            try {
-                std::string req_json = "{\"shape\":[";
-                for (size_t i = 0; i < shape.size(); ++i) {
-                    if (i > 0u) {
-                        req_json += ",";
-                    }
-                    char coord_buf[96]{};
-                    std::snprintf(coord_buf, sizeof(coord_buf), "{\"lat\":%.6f,\"lon\":%.6f}",
-                                  shape[i].lat, shape[i].lon);
-                    req_json += coord_buf;
-                }
-                req_json += "],\"costing\":\"bicycle\",\"shape_match\":\"map_snap\",\"search_radius\":";
-                char radius_buf[32]{};
-                std::snprintf(radius_buf, sizeof(radius_buf), "%.1f", cutoff_m);
-                req_json += radius_buf;
-                req_json += ",\"costing_options\":{\"bicycle\":{\"steps_factor\":50.0}}}";
-                (void)valhalla_actor_->trace_attributes(req_json);
-            } catch (const valhalla::valhalla_exception_t& ex) {
-                if (ex.code == 171u) {
-                    return TV_ROUTE_ERR_NO_SUITABLE_EDGES;
-                }
-                return TV_ROUTE_ERR_NO_PATH;
-            }
+        if (!valhalla_actor_) {
+            return TV_ROUTE_ERR_INTERNAL;
         }
-#endif
+        try {
+            std::string req_json = "{\"shape\":[";
+            for (size_t i = 0; i < shape.size(); ++i) {
+                if (i > 0u) {
+                    req_json += ",";
+                }
+                char coord_buf[96]{};
+                std::snprintf(coord_buf, sizeof(coord_buf), "{\"lat\":%.6f,\"lon\":%.6f}",
+                              shape[i].lat, shape[i].lon);
+                req_json += coord_buf;
+            }
+            char tail_buf[160]{};
+            std::snprintf(
+                tail_buf,
+                sizeof(tail_buf),
+                "],\"costing\":\"bicycle\",\"shape_match\":\"map_snap\",\"units\":\"kilometers\","
+                "\"search_radius\":%.1f,\"costing_options\":{\"bicycle\":{\"steps_factor\":50.0}}}",
+                cutoff_m);
+            req_json += tail_buf;
+            const std::string raw_json = valhalla_actor_->trace_attributes(req_json);
+            return parse_valhalla_trace_json(raw_json, out_res);
+        } catch (const valhalla::valhalla_exception_t& ex) {
+            if (ex.code == 171u) {
+                return TV_ROUTE_ERR_NO_SUITABLE_EDGES;
+            }
+            return TV_ROUTE_ERR_NO_PATH;
+        }
+#else
         std::vector<tv_route_coord_t> snapped_pts;
         snapped_pts.reserve(shape.size());
         std::set<uint32_t> distinct_tiles;
@@ -816,6 +865,7 @@ private:
         out_res->tiles_touched = static_cast<uint32_t>(distinct_tiles.size());
         out_res->tile_ids = ids_copy;
         return TV_ROUTE_OK;
+#endif
     }
 
     std::string tar_path_;

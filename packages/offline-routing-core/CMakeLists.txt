@@ -17,6 +17,7 @@ add_library(traverse_offline_routing_obj OBJECT
     src/route_core.cpp
     src/multipack_assembler.cpp
     src/router_actor.cpp
+    src/valhalla_json.cpp
 )
 
 target_include_directories(traverse_offline_routing_obj
