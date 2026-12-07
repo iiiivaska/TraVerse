@@ -14,6 +14,10 @@ public struct TraVerseStoragePaths: Equatable, Sendable {
     public let walDirectoryURL: URL
     public let diagnosticsDirectoryURL: URL
 
+    public var blackBoxFileURL: URL {
+        diagnosticsDirectoryURL.appendingPathComponent("blackbox.bin", isDirectory: false)
+    }
+
     public init(
         mainSqliteURL: URL,
         healthKitDirectoryURL: URL,
@@ -58,11 +62,15 @@ public struct TraVerseStoragePaths: Equatable, Sendable {
         let walDir = baseDirectory.appendingPathComponent("wal", isDirectory: true)
         var diagnosticsDir = baseDirectory.appendingPathComponent("TraVerseDiagnostics", isDirectory: true)
 
-        // INVARIANT: ADR-006 §4.4 — exclude TraVerseDiagnostics directory from iCloud/iTunes system backup.
+        // INVARIANT: ADR-006 §4.4 — exclude TraVerseDiagnostics directory from iCloud/iTunes backup and protect until first unlock.
         try? FileManager.default.createDirectory(at: diagnosticsDir, withIntermediateDirectories: true)
         var backupValues = URLResourceValues()
         backupValues.isExcludedFromBackup = true
         try? diagnosticsDir.setResourceValues(backupValues)
+        try? FileManager.default.setAttributes(
+            [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+            ofItemAtPath: diagnosticsDir.path
+        )
 
         return try TraVerseStoragePaths(
             mainSqliteURL: storageDir.appendingPathComponent("main.sqlite", isDirectory: false),

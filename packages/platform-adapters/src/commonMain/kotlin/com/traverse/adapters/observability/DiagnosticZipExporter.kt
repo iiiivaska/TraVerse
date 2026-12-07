@@ -65,6 +65,11 @@ class DiagnosticStorageGuard(
 
     // INVARIANT: ADR-006 §4.4 — serialize check-budget -> evict -> write & prune across concurrent JSONL consumer and crash threads.
     private val ioLock = createPlatformLock()
+    private var beforeBlackBoxUnlink: (() -> Unit)? = null
+
+    fun setBeforeBlackBoxUnlink(callback: (() -> Unit)?) = ioLock.withLock {
+        beforeBlackBoxUnlink = callback
+    }
 
     // INVARIANT: ADR-002 §2.3 & ADR-006 §4.4 — 1Hz GPS WAL always holds priority over diagnostic storage.
     fun writeSafely(name: String, bytes: ByteArray, effectiveMaxBytes: Long = maxDiagnosticBytes): Boolean = ioLock.withLock {
@@ -84,7 +89,11 @@ class DiagnosticStorageGuard(
             .sumOf { it.sizeBytes }
         if (totalUsed + needed > cap) {
             val oldestFirst = currentFiles
-                .filter { it.name != name && it.name != DIAGNOSTIC_DEADLINE_META_FILE }
+                .filter {
+                    it.name != name &&
+                        it.name != DIAGNOSTIC_DEADLINE_META_FILE &&
+                        it.name != BLACKBOX_FILE_NAME
+                }
                 .sortedWith(compareBy<DiagnosticFileEntry> { it.modifiedAtEpochMs }.thenBy { it.name })
             for (candidate in oldestFirst) {
                 if (totalUsed + needed <= cap) break
@@ -105,6 +114,10 @@ class DiagnosticStorageGuard(
         val files = runCatching { fileSystem.listDiagnosticFiles() }.getOrElse { return@withLock 0 }
         var deleted = 0
         for (entry in files) {
+            if (entry.name == BLACKBOX_FILE_NAME) {
+                // INVARIANT: ADR-006 §4.4 — unmap active blackbox.bin strictly before unlink so OS reclaims blocks immediately for WAL.
+                runCatching { beforeBlackBoxUnlink?.invoke() }
+            }
             if (runCatching { fileSystem.deleteFile(entry.name) }.getOrDefault(false)) {
                 deleted += 1
             }
@@ -156,6 +169,7 @@ class DiagnosticStorageGuard(
 
     companion object {
         const val DIAGNOSTIC_DEADLINE_META_FILE: String = ".diagnostic-mode-deadline.txt"
+        const val BLACKBOX_FILE_NAME: String = "blackbox.bin"
         const val MAX_DIAGNOSTIC_DISK_BYTES: Long = 20L * 1024L * 1024L
         const val WAL_SAFETY_RESERVE_BYTES: Long = 150L * 1024L * 1024L
     }
@@ -296,6 +310,7 @@ class DiagnosticZipExporter(
         droppedCount: Long,
         exitSummaries: List<ApplicationExitSummary> = emptyList(),
         metricKitSummaries: List<MetricKitSummary> = emptyList(),
+        blackBoxStatus: BlackBoxStatus? = null,
         persistToDisk: Boolean = false,
     ): DiagnosticExportBundle {
         val fileName = buildFileName(exportedAtEpochMs)
@@ -329,20 +344,25 @@ class DiagnosticZipExporter(
             scrubbedLines.add(JsonlV1Serializer.encode(safeRecord))
         }
 
-        val manifestJson = JsonlV1Serializer.encodeFlatJsonObject(
-            mapOf(
-                "format_version" to 1,
-                "kind" to "traverse-diagnostics",
-                "build" to firewall.scrubStringValue(build),
-                "environment" to firewall.scrubStringValue(environment.buildSuffix),
-                "exported_at_utc" to firewall.scrubStringValue(IsoUtcFormatter.formatIsoMillis(exportedAtEpochMs)),
-                "record_count" to scrubbedLines.size,
-                "dropped_count" to droppedCount,
-                "includes_user_databases" to false,
-                "includes_healthkit_data" to false,
-                "includes_atlas_backup" to false,
-            ),
-        )
+        val manifestFields = LinkedHashMap<String, Any?>(16).apply {
+            put("format_version", 1)
+            put("kind", "traverse-diagnostics")
+            put("build", firewall.scrubStringValue(build))
+            put("environment", firewall.scrubStringValue(environment.buildSuffix))
+            put("exported_at_utc", firewall.scrubStringValue(IsoUtcFormatter.formatIsoMillis(exportedAtEpochMs)))
+            put("record_count", scrubbedLines.size)
+            put("dropped_count", droppedCount)
+            put("includes_user_databases", false)
+            put("includes_healthkit_data", false)
+            put("includes_atlas_backup", false)
+            if (blackBoxStatus != null) {
+                put("blackbox_active", blackBoxStatus.active)
+                put("blackbox_fallback_to_ram", blackBoxStatus.fallbackToRam)
+                put("blackbox_recovered_count", blackBoxStatus.recoveredCount)
+                put("blackbox_corrupt_slots_skipped", blackBoxStatus.corruptSlotsSkipped)
+            }
+        }
+        val manifestJson = JsonlV1Serializer.encodeFlatJsonObject(manifestFields)
 
         val entries = LinkedHashMap<String, ByteArray>()
         entries[ENTRY_MANIFEST] = manifestJson.encodeToByteArray()

@@ -49,6 +49,7 @@ public final class TraVerseAppGraph: @unchecked Sendable {
         self.observability = resolvedObs
 
         let fatalSink = resolvedObs.fatalEnvelopeSink
+        _ = resolvedObs.diagnosticStorageGuard?.prepareProtectedBlackBoxFile()
         let observerCallback = onUnhandledKmpException
         resolvedObs.unhandledExceptionHook.installCrashHandler { crashReport in
             fatalSink.recordUnhandledFatal(crashReport)

@@ -25,6 +25,9 @@ class ObservabilityHub(
     private val maxRetainedJsonlRecords: Int = DEFAULT_RETAINED_RECORDS,
     private val diagnosticModeDeadlineStore: DiagnosticModeDeadlineStore? =
         diagnosticStorageGuard?.let { StorageBackedDiagnosticModeDeadlineStore(it) },
+    private val blackBoxFilePath: String? = null,
+    private val blackBoxSlotCount: Int = BlackBoxStatus.DEFAULT_SLOT_COUNT,
+    private val allowSmallBlackBoxForTests: Boolean = false,
 ) {
     val sessionId: String = uuidGenerator.next().value
 
@@ -53,6 +56,9 @@ class ObservabilityHub(
     private var lastNativeDropped: Long = 0L
     private var rotatedFileIndex: Int = 0
     private val retainedRecords = ArrayDeque<JsonlV1Record>(minOf(maxRetainedJsonlRecords, 512))
+    private val recoveredBlackBoxRecords = ArrayDeque<JsonlV1Record>()
+    private var recoveredBlackBoxSeq: Long = 0L
+    private var lastBlackBoxStatus: BlackBoxStatus = BlackBoxStatus()
     private val exitSummaries = ArrayDeque<ApplicationExitSummary>()
     private val metricKitSummaries = ArrayDeque<MetricKitSummary>()
 
@@ -61,6 +67,16 @@ class ObservabilityHub(
         rotatedFileIndex = resolveInitialRotationSlot(diagnosticStorageGuard)
         syncNativeChannelLevels()
         nativeBridge?.registerDrainListener { notifyNativeDrainAvailable() }
+        if (nativeBridge != null) {
+            diagnosticStorageGuard?.setBeforeBlackBoxUnlink { nativeBridge.evictBlackBoxForLowDisk() }
+        }
+        if (blackBoxFilePath != null && nativeBridge != null) {
+            initializeBlackBox(
+                filePath = blackBoxFilePath,
+                slotCount = blackBoxSlotCount,
+                allowSmallForTests = allowSmallBlackBoxForTests,
+            )
+        }
     }
 
     val currentProfile: ObservabilityProfile
@@ -132,6 +148,95 @@ class ObservabilityHub(
         while (retainedRecords.size > MEMORY_PRESSURE_RETAINED_CAP) {
             retainedRecords.removeFirst()
         }
+        while (recoveredBlackBoxRecords.size > MEMORY_PRESSURE_RETAINED_CAP) {
+            recoveredBlackBoxRecords.removeFirst()
+        }
+    }
+
+    // INVARIANT: ADR-006 §4.4 — cold-launch open recovers prior WARN+ slots through Echelon 1+2 Privacy Firewall before overwriting.
+    fun initializeBlackBox(
+        filePath: String,
+        slotCount: Int = BlackBoxStatus.DEFAULT_SLOT_COUNT,
+        allowSmallForTests: Boolean = false,
+    ): BlackBoxStatus {
+        val bridge = nativeBridge ?: return BlackBoxStatus(active = false, fallbackToRam = true)
+        diagnosticStorageGuard?.setBeforeBlackBoxUnlink { bridge.evictBlackBoxForLowDisk() }
+        bridge.configureBlackBox(
+            filePath = filePath,
+            slotCount = slotCount,
+            allowSmallForTests = allowSmallForTests,
+        )
+        ingestRecoveredBlackBoxRecords()
+        return blackBoxStatus()
+    }
+
+    fun blackBoxStatus(): BlackBoxStatus =
+        nativeBridge?.blackBoxStatus() ?: stateLock.withLock { lastBlackBoxStatus }
+
+    fun recoveredBlackBoxJsonlRecords(): List<JsonlV1Record> =
+        stateLock.withLock { recoveredBlackBoxRecords.toList() }
+
+    fun ingestRecoveredBlackBoxRecords(): Int = stateLock.withLock {
+        val bridge = nativeBridge ?: return@withLock 0
+        val status = bridge.blackBoxStatus()
+        lastBlackBoxStatus = status
+
+        val rawRecovered = ArrayList<NativeFlightRecorderRecord>()
+        while (rawRecovered.size < MAX_BLACKBOX_RECOVERY_RECORDS) {
+            val batch = bridge.drainRecoveredBlackBoxBatch(NATIVE_DRAIN_BATCH_SIZE)
+            if (batch.isEmpty()) break
+            rawRecovered.addAll(batch)
+        }
+        if (rawRecovered.isEmpty()) return@withLock 0
+
+        val profile = environmentResolver.resolveProfile(diagnosticMode.checkActiveStateOnly())
+        val buildTag = "$buildVersion-${profile.environment.buildSuffix}"
+        val recoverySessionTag = "blackbox-recovered-gen-${status.sessionGen}"
+        val ordered = rawRecovered.sortedBy { it.monoNs }
+        var ingested = 0
+        for (nativeRec in ordered) {
+            val channel = LogChannel.fromWireName(nativeRec.channelWireName) ?: continue
+            val level = LogLevel.fromCode(nativeRec.levelCode)
+            if (!level.isAtLeast(LogLevel.WARN)) continue
+            val candidate = LogRecord(
+                channel = channel,
+                eventName = nativeRec.eventName,
+                level = level,
+                statusCode = nativeRec.statusCode,
+                tidHash = nativeRec.tidHash,
+                monoNs = nativeRec.monoNs,
+                dictVersion = nativeRec.dictVersion,
+                kvs = nativeRec.kvs,
+            )
+            // INVARIANT: ADR-006 §4.4 & §5.1 — every recovered blackbox record passes AllowlistPrivacyFirewall + TraVerseRedactor.
+            val sanitized = firewall.filterForDiagnosticZip(candidate) ?: continue
+            val jsonl = firewall.sanitizeJsonlRecord(
+                JsonlV1Record(
+                    seq = ++recoveredBlackBoxSeq,
+                    droppedCount = 0L,
+                    monoNs = sanitized.monoNs,
+                    ts = IsoUtcFormatter.formatIsoMillis(clock.nowEpochMs()),
+                    lvl = sanitized.level,
+                    ch = sanitized.channel.wireName,
+                    ev = sanitized.eventName,
+                    tid = sanitized.tidHash,
+                    sess = recoverySessionTag,
+                    build = buildTag,
+                    dictV = sanitized.dictVersion,
+                    kv = sanitized.kv,
+                ),
+            )
+            if (recoveredBlackBoxRecords.size >= MAX_RETAINED_BLACKBOX_RECORDS) {
+                recoveredBlackBoxRecords.removeFirst()
+            }
+            recoveredBlackBoxRecords.addLast(jsonl)
+            if (retainedRecords.size >= maxRetainedJsonlRecords) {
+                retainedRecords.removeFirst()
+            }
+            retainedRecords.addLast(jsonl)
+            ingested += 1
+        }
+        ingested
     }
 
     fun emit(record: LogRecord): Boolean = emitInternal(record, skipRemoteDispatch = false, triggerAsyncDrain = true)
@@ -443,6 +548,9 @@ class ObservabilityHub(
                 }
             }
         }
+        for (rec in recoveredBlackBoxRecords) {
+            mergedByKey[rec.sess to rec.seq] = rec
+        }
         for (rec in retainedRecords) {
             mergedByKey[rec.sess to rec.seq] = rec
         }
@@ -454,6 +562,7 @@ class ObservabilityHub(
             droppedCount = flightRecorder.droppedCount + lastNativeDropped,
             exitSummaries = exitSummaries.toList(),
             metricKitSummaries = metricKitSummaries.toList(),
+            blackBoxStatus = nativeBridge?.blackBoxStatus(),
             persistToDisk = persistToDisk,
         )
     }
@@ -491,6 +600,8 @@ class ObservabilityHub(
     companion object {
         private const val NATIVE_DRAIN_BATCH_SIZE: Int = 256
         private const val DEFAULT_RETAINED_RECORDS: Int = 4_096
+        private const val MAX_RETAINED_BLACKBOX_RECORDS: Int = 1_024
+        private const val MAX_BLACKBOX_RECOVERY_RECORDS: Int = 8_192
         private const val MEMORY_PRESSURE_RETAINED_CAP: Int = 256
         private const val MAX_ROTATED_FILES: Int = 5
         private const val MAX_SUMMARY_ENTRIES: Int = 64

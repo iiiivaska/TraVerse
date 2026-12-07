@@ -74,6 +74,21 @@ object NativeFlightRecorderBridge : NativeFlightRecorderPort {
     @JvmStatic
     external fun dictVersionNative(sdkCode: Int): Int
 
+    @JvmStatic
+    external fun configureBlackBoxNative(filePath: String, slotCount: Int, allowSmallForTests: Boolean): Boolean
+
+    @JvmStatic
+    external fun disableBlackBoxNative()
+
+    @JvmStatic
+    external fun evictBlackBoxForLowDiskNative()
+
+    @JvmStatic
+    external fun getBlackBoxStatsNative(): LongArray?
+
+    @JvmStatic
+    external fun pollRecoveredBlackBoxBatchNative(maxRecords: Int): LongArray?
+
     // INVARIANT: ADR-006 §3.1 — must run strictly after System.loadLibrary("traverse_native_core") and before any L0 handles are created.
     fun initAndAttachForProfile(environment: RuntimeEnvironment, diagnosticModeActive: Boolean = false): Boolean {
         val isDebug = environment == RuntimeEnvironment.DEBUG
@@ -118,6 +133,54 @@ object NativeFlightRecorderBridge : NativeFlightRecorderPort {
 
     override fun unregisterDrainListener() {
         drainListener = null
+    }
+
+    override fun configureBlackBox(
+        filePath: String,
+        slotCount: Int,
+        allowSmallForTests: Boolean,
+    ): Boolean {
+        if (filePath.isBlank() || slotCount <= 0) return false
+        return runCatching { configureBlackBoxNative(filePath, slotCount, allowSmallForTests) }.getOrDefault(false)
+    }
+
+    override fun disableBlackBox() {
+        runCatching { disableBlackBoxNative() }
+    }
+
+    override fun evictBlackBoxForLowDisk() {
+        runCatching { evictBlackBoxForLowDiskNative() }
+    }
+
+    override fun blackBoxStatus(): BlackBoxStatus {
+        val raw = runCatching { getBlackBoxStatsNative() }.getOrNull() ?: return BlackBoxStatus()
+        return unpackBlackBoxStatus(raw)
+    }
+
+    override fun drainRecoveredBlackBoxBatch(maxRecords: Int): List<NativeFlightRecorderRecord> {
+        if (maxRecords <= 0) return emptyList()
+        val packed = runCatching { pollRecoveredBlackBoxBatchNative(maxRecords) }.getOrNull() ?: return emptyList()
+        return unpackDrainedBatch(
+            packed = packed,
+            decodeChannel = { sdk, chId -> runCatching { decodeChannelNameNative(sdk, chId) }.getOrNull() ?: "core.unknown" },
+            decodeEvent = { sdk, evId -> runCatching { decodeEventNameNative(sdk, evId) }.getOrNull() ?: "UNKNOWN_EVENT" },
+            decodeKey = { sdk, keyId -> runCatching { decodeKeyNameNative(sdk, keyId) }.getOrNull() ?: "unknown_key" },
+        )
+    }
+
+    internal fun unpackBlackBoxStatus(raw: LongArray): BlackBoxStatus {
+        if (raw.size < 9) return BlackBoxStatus()
+        return BlackBoxStatus(
+            active = raw[0] != 0L,
+            fallbackToRam = raw[1] != 0L,
+            writtenSlots = raw[2].coerceAtLeast(0L),
+            droppedSlots = raw[3].coerceAtLeast(0L),
+            recoveredCount = raw[4].coerceAtLeast(0L),
+            corruptSlotsSkipped = raw[5].coerceAtLeast(0L),
+            sessionGen = raw[6].coerceAtLeast(0L),
+            fileSizeBytes = raw[7].coerceAtLeast(0L),
+            slotCount = raw[8].coerceAtLeast(0L).toInt(),
+        )
     }
 
     // INVARIANT: Ready JNI upcall seam for native set_drain_callback() (packages/platform-adapters/native/ is owned by #85, outside #86 boundaries).

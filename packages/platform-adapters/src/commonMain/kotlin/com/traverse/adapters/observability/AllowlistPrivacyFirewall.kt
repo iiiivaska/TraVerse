@@ -97,6 +97,7 @@ object AllowlistEventCatalog {
         AllowlistRule(LogChannel.CORE_ADAPTER_BILLING, "BILLING_FETCH_FAILOPEN", LogLevel.WARN, setOf("status_code", "timeout_ms")),
         AllowlistRule(LogChannel.CORE_ADAPTER_OBSERVABILITY, "OBS_RING_DROPPED", LogLevel.WARN, setOf("dropped_count", "free_mib", "status_code")),
         AllowlistRule(LogChannel.CORE_ADAPTER_OBSERVABILITY, "OBS_DISK_PRUNED", LogLevel.WARN, setOf("pruned_files", "free_mib", "status_code")),
+        AllowlistRule(LogChannel.CORE_ADAPTER_OBSERVABILITY, "OBS_BLACKBOX_RECOVERED", LogLevel.WARN, setOf("recovered_count", "corrupt_slots_skipped", "fallback_to_ram", "status_code")),
 
         // L3: presentation-core
         AllowlistRule(LogChannel.CORE_VM, "VM_STATE_ANOMALY", LogLevel.ERROR, setOf("screen_code", "status_code")),

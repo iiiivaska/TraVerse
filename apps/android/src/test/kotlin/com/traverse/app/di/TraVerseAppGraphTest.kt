@@ -1035,6 +1035,94 @@ class TraVerseAppGraphTest {
         }
     }
 
+    @Test
+    fun wiresBlackBoxPathIntoObservabilityHubAndRecoversSanitizedWarnRecords() = runTest {
+        val tempRoot = Files.createTempDirectory("traverse-app-graph-blackbox-").toFile()
+        try {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val clock = Clock { 1_770_000_000_000L }
+            val idGen = UuidV7Generator(clock, Random(91))
+            val paths = testStoragePaths(tempRoot)
+            val bundle = JvmStorageFactory.create(
+                mainUrl = "jdbc:sqlite:${paths.mainDbFile.absolutePath}",
+                hkUrl = "jdbc:sqlite:${paths.healthKitDbFile.absolutePath}",
+                cacheUrl = "jdbc:sqlite:${paths.cacheDbFile.absolutePath}",
+            )
+            val handle = TraVerseStorageHandle(bundle.repository, paths) { bundle.close() }
+
+            var configuredPath: String? = null
+            var drainedOnce = false
+            val fakeNativeFr = object : com.traverse.adapters.observability.NativeFlightRecorderPort {
+                override fun drainBatch(maxRecords: Int) = emptyList<com.traverse.adapters.observability.NativeFlightRecorderRecord>()
+                override fun totalDroppedCount(): Long = 0L
+                override fun setChannelMinLevel(channelWireName: String, level: com.traverse.adapters.observability.LogLevel) = Unit
+                override fun configureBlackBox(filePath: String, slotCount: Int, allowSmallForTests: Boolean): Boolean {
+                    configuredPath = filePath
+                    return true
+                }
+                override fun blackBoxStatus() = com.traverse.adapters.observability.BlackBoxStatus(
+                    active = true,
+                    fallbackToRam = false,
+                    recoveredCount = 1L,
+                    sessionGen = 2L,
+                    slotCount = 4_096,
+                )
+                override fun drainRecoveredBlackBoxBatch(maxRecords: Int): List<com.traverse.adapters.observability.NativeFlightRecorderRecord> {
+                    if (drainedOnce) return emptyList()
+                    drainedOnce = true
+                    return listOf(
+                        com.traverse.adapters.observability.NativeFlightRecorderRecord(
+                            channelWireName = com.traverse.adapters.observability.LogChannel.SDK_REC_WAL.wireName,
+                            eventName = "WAL_CORRUPT_TAIL",
+                            levelCode = com.traverse.adapters.observability.LogLevel.WARN.code,
+                            statusCode = 4,
+                            tidHash = 7L,
+                            monoNs = 123_456L,
+                            dictVersion = 1,
+                            droppedCount = 0L,
+                            kvs = listOf(
+                                com.traverse.adapters.observability.LogKv(
+                                    "trunc_bytes",
+                                    com.traverse.adapters.observability.KvValue.U64(9uL),
+                                ),
+                                com.traverse.adapters.observability.LogKv(
+                                    "path_hash",
+                                    com.traverse.adapters.observability.KvValue.U64(999L.toULong()),
+                                    com.traverse.adapters.observability.KvSensitivity.PATH,
+                                ),
+                            ),
+                        ),
+                    )
+                }
+            }
+
+            val graph = TraVerseAppGraph.create(
+                riderId = idGen.next(),
+                storageHandle = handle,
+                nativeBridges = TraVerseNativeBridges(
+                    InMemoryRecordingBridge(),
+                    InMemoryRoutingBridge(),
+                    InMemoryFogPrepBridge(),
+                ),
+                clock = clock,
+                idGenerator = idGen,
+                parentScope = CoroutineScope(dispatcher),
+                ownsScope = false,
+                nativeFlightRecorder = fakeNativeFr,
+            )
+
+            assertEquals(paths.blackBoxFile.absolutePath, configuredPath)
+            assertTrue(graph.observabilityHub.blackBoxStatus().active)
+            val recovered = graph.observabilityHub.recoveredBlackBoxJsonlRecords()
+            assertEquals(1, recovered.size)
+            assertEquals("WAL_CORRUPT_TAIL", recovered.single().ev)
+            assertFalse("path_hash" in recovered.single().kv)
+            graph.close()
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
     private fun testStoragePaths(root: File): TraVerseStoragePaths {
         val mainDir = File(root, "storage").apply { mkdirs() }
         val hkDir = File(root, "healthkit").apply { mkdirs() }

@@ -854,6 +854,207 @@ class JvmObservabilityZipTest {
         )
     }
 
+    @Test
+    fun blackBoxRecoveryFiltersThroughTwoEchelonFirewallExportsToZipAndProtectsFileDuringRotation() {
+        val fs = com.traverse.adapters.observability.InMemoryDiagnosticFileSystem(
+            simulatedFreeSpaceBytes = 500L * 1024L * 1024L,
+        )
+        // Seed active blackbox.bin (1 MiB) in TraVerseDiagnostics and verify rotation counts its size without deleting it.
+        fs.writeFile(DiagnosticStorageGuard.BLACKBOX_FILE_NAME, ByteArray(1_052_672))
+        val guard = DiagnosticStorageGuard(
+            fileSystem = fs,
+            maxDiagnosticBytes = 2L * 1024L * 1024L,
+            walSafetyReserveBytes = 150L * 1024L * 1024L,
+        )
+        assertTrue(guard.writeSafely("traverse-log-0000.jsonl", ByteArray(600_000) { 0x41 }))
+        assertTrue(guard.writeSafely("traverse-log-0001.jsonl", ByteArray(600_000) { 0x42 }))
+        assertTrue(
+            fs.readFile(DiagnosticStorageGuard.BLACKBOX_FILE_NAME) != null,
+            "Active blackbox.bin must never be evicted during JSONL rotation",
+        )
+        assertTrue(
+            fs.listDiagnosticFiles().sumOf { it.sizeBytes } <= 2L * 1024L * 1024L,
+            "Combined diagnostics including blackbox.bin must stay within cap",
+        )
+
+        val unpacked = com.traverse.adapters.observability.NativeFlightRecorderBridge.unpackBlackBoxStatus(
+            longArrayOf(1L, 0L, 12L, 0L, 3L, 1L, 4L, 1_052_672L, 4_096L),
+        )
+        assertTrue(unpacked.active && !unpacked.fallbackToRam)
+        assertEquals(12L, unpacked.writtenSlots)
+        assertEquals(3L, unpacked.recoveredCount)
+        assertEquals(1L, unpacked.corruptSlotsSkipped)
+        assertEquals(4L, unpacked.sessionGen)
+        assertEquals(4_096, unpacked.slotCount)
+
+        var configuredPath: String? = null
+        val recoveredQueue = java.util.ArrayDeque<com.traverse.adapters.observability.NativeFlightRecorderRecord>().apply {
+            // Deliberately out of mono_ns order, mixed with an INFO record (must be ignored) and GEO/PHI/PATH canaries.
+            addLast(
+                com.traverse.adapters.observability.NativeFlightRecorderRecord(
+                    channelWireName = LogChannel.SDK_REC_WAL.wireName,
+                    eventName = "WAL_OPEN",
+                    levelCode = LogLevel.INFO.code,
+                    statusCode = 0,
+                    tidHash = 1L,
+                    monoNs = 1_000L,
+                    dictVersion = 1,
+                    droppedCount = 0L,
+                ),
+            )
+            addLast(
+                com.traverse.adapters.observability.NativeFlightRecorderRecord(
+                    channelWireName = LogChannel.CORE_STORAGE_HK.wireName,
+                    eventName = "HK_READ_DEFERRED",
+                    levelCode = LogLevel.WARN.code,
+                    statusCode = 6,
+                    tidHash = 2L,
+                    monoNs = 5_000L,
+                    dictVersion = 1,
+                    droppedCount = 0L,
+                    kvs = listOf(
+                        LogKv("status_code", KvValue.I64(6L), com.traverse.adapters.observability.KvSensitivity.NONE),
+                        LogKv("heart_rate", KvValue.I64(172L), com.traverse.adapters.observability.KvSensitivity.PHI),
+                        LogKv("workout_count", KvValue.I64(88_999L), com.traverse.adapters.observability.KvSensitivity.NONE),
+                    ),
+                ),
+            )
+            addLast(
+                com.traverse.adapters.observability.NativeFlightRecorderRecord(
+                    channelWireName = LogChannel.SDK_REC_WAL.wireName,
+                    eventName = "WAL_CORRUPT_TAIL",
+                    levelCode = LogLevel.ERROR.code,
+                    statusCode = 4,
+                    tidHash = 3L,
+                    monoNs = 2_000L,
+                    dictVersion = 1,
+                    droppedCount = 0L,
+                    kvs = listOf(
+                        LogKv("trunc_bytes", KvValue.U64(12uL), com.traverse.adapters.observability.KvSensitivity.NONE),
+                        LogKv("lat_deg", KvValue.F64(52.516275), com.traverse.adapters.observability.KvSensitivity.GEO),
+                        LogKv("path_hash", KvValue.U64(999_888uL), com.traverse.adapters.observability.KvSensitivity.PATH),
+                    ),
+                ),
+            )
+        }
+
+        val fakeNativePort = object : com.traverse.adapters.observability.NativeFlightRecorderPort {
+            override fun drainBatch(maxRecords: Int) = emptyList<com.traverse.adapters.observability.NativeFlightRecorderRecord>()
+            override fun totalDroppedCount(): Long = 0L
+            override fun setChannelMinLevel(channelWireName: String, level: LogLevel) = Unit
+            override fun configureBlackBox(filePath: String, slotCount: Int, allowSmallForTests: Boolean): Boolean {
+                configuredPath = filePath
+                return true
+            }
+            override fun blackBoxStatus(): com.traverse.adapters.observability.BlackBoxStatus = unpacked
+            override fun drainRecoveredBlackBoxBatch(maxRecords: Int): List<com.traverse.adapters.observability.NativeFlightRecorderRecord> {
+                val out = ArrayList<com.traverse.adapters.observability.NativeFlightRecorderRecord>()
+                repeat(minOf(maxRecords, recoveredQueue.size)) {
+                    out.add(recoveredQueue.removeFirst())
+                }
+                return out
+            }
+        }
+
+        val clock = Clock { 1_770_000_000_000L }
+        val hub = ObservabilityHub(
+            buildVersion = "0.1.0+91",
+            environmentResolver = RuntimeEnvironmentResolver(isDebugBuild = false) { RuntimeEnvironment.PRODUCTION },
+            clock = clock,
+            monotonicClock = JvmMonotonicClock,
+            uuidGenerator = UuidV7Generator(clock, Random(91)),
+            diagnosticStorageGuard = guard,
+            zipCodec = JvmDiagnosticZipCodec,
+            nativeBridge = fakeNativePort,
+            drainDispatcher = com.traverse.adapters.observability.DrainDispatcher {},
+            blackBoxFilePath = "/tmp/synthetic/TraVerseDiagnostics/blackbox.bin",
+        )
+
+        assertEquals("/tmp/synthetic/TraVerseDiagnostics/blackbox.bin", configuredPath)
+        assertEquals(unpacked, hub.blackBoxStatus())
+
+        val recovered = hub.recoveredBlackBoxJsonlRecords()
+        assertEquals(2, recovered.size, "Only WARN+ recovered records should be ingested (INFO dropped)")
+        assertEquals("WAL_CORRUPT_TAIL", recovered[0].ev)
+        assertEquals(2_000L, recovered[0].monoNs)
+        assertEquals("HK_READ_DEFERRED", recovered[1].ev)
+        assertEquals(5_000L, recovered[1].monoNs)
+        assertEquals(setOf("status_code"), recovered[1].kv.keys, "Apple 5.1.3(i): HK allows strictly status_code")
+
+        val bundle = hub.exportDiagnosticZip(persistToDisk = false)
+        val entries = readZipEntries(bundle.zipBytes)
+        val manifest = entries.getValue(DiagnosticZipExporter.ENTRY_MANIFEST).decodeToString()
+        val logs = entries.getValue(DiagnosticZipExporter.ENTRY_LOGS).decodeToString()
+        assertTrue(manifest.contains("\"blackbox_active\":true"), manifest)
+        assertTrue(manifest.contains("\"blackbox_recovered_count\":3"), manifest)
+        assertTrue(manifest.contains("\"blackbox_corrupt_slots_skipped\":1"), manifest)
+        assertTrue(logs.contains("\"ev\":\"WAL_CORRUPT_TAIL\""), logs)
+        assertTrue(logs.contains("\"ev\":\"HK_READ_DEFERRED\""), logs)
+        assertFalse(logs.contains("WAL_OPEN"), logs)
+        assertFalse(logs.contains("52.516275"), logs)
+        assertFalse(logs.contains("heart_rate"), logs)
+        assertFalse(logs.contains("88999"), logs)
+        assertFalse(logs.contains("path_hash"), logs)
+    }
+
+    @Test
+    fun walReserveBreachUnmapsBlackBoxStrictlyBeforeUnlinkingFile() {
+        val events = ArrayList<String>()
+        val backingFs = com.traverse.adapters.observability.InMemoryDiagnosticFileSystem(
+            simulatedFreeSpaceBytes = 500L * 1024L * 1024L,
+        )
+        backingFs.writeFile(DiagnosticStorageGuard.BLACKBOX_FILE_NAME, ByteArray(1_052_672))
+        val spyFs = object : com.traverse.adapters.observability.DiagnosticFileSystem by backingFs {
+            override fun deleteFile(name: String): Boolean {
+                events.add("delete:$name")
+                return backingFs.deleteFile(name)
+            }
+        }
+        val guard = DiagnosticStorageGuard(
+            fileSystem = spyFs,
+            maxDiagnosticBytes = 20L * 1024L * 1024L,
+            walSafetyReserveBytes = 150L * 1024L * 1024L,
+        )
+        var evicted = false
+        val nativePort = object : com.traverse.adapters.observability.NativeFlightRecorderPort {
+            override fun drainBatch(maxRecords: Int) = emptyList<com.traverse.adapters.observability.NativeFlightRecorderRecord>()
+            override fun totalDroppedCount(): Long = 0L
+            override fun setChannelMinLevel(channelWireName: String, level: LogLevel) = Unit
+            override fun configureBlackBox(filePath: String, slotCount: Int, allowSmallForTests: Boolean): Boolean = true
+            override fun evictBlackBoxForLowDisk() {
+                evicted = true
+                events.add("evict:blackbox")
+            }
+            override fun blackBoxStatus() = com.traverse.adapters.observability.BlackBoxStatus(
+                active = !evicted,
+                fallbackToRam = evicted,
+            )
+        }
+        val clock = Clock { 1_770_000_000_000L }
+        val hub = ObservabilityHub(
+            buildVersion = "0.1.0+91",
+            environmentResolver = RuntimeEnvironmentResolver(isDebugBuild = false),
+            clock = clock,
+            monotonicClock = JvmMonotonicClock,
+            uuidGenerator = UuidV7Generator(clock, Random(91)),
+            diagnosticStorageGuard = guard,
+            zipCodec = JvmDiagnosticZipCodec,
+            nativeBridge = nativePort,
+            drainDispatcher = com.traverse.adapters.observability.DrainDispatcher {},
+            blackBoxFilePath = "/tmp/synthetic/TraVerseDiagnostics/blackbox.bin",
+        )
+        assertTrue(hub.blackBoxStatus().active)
+
+        // Drop free space below 150 MiB WAL reserve -> writeSafely must evict/unmap BEFORE unlinking blackbox.bin.
+        backingFs.simulatedFreeSpaceBytes = 100L * 1024L * 1024L
+        assertFalse(guard.writeSafely("traverse-log-0000.jsonl", ByteArray(4_096)))
+        assertTrue(evicted)
+        assertFalse(hub.blackBoxStatus().active)
+        assertTrue(hub.blackBoxStatus().fallbackToRam)
+        assertEquals(listOf("evict:blackbox", "delete:blackbox.bin"), events)
+        assertTrue(backingFs.readFile(DiagnosticStorageGuard.BLACKBOX_FILE_NAME) == null)
+    }
+
     private fun readZipEntries(zipBytes: ByteArray): Map<String, ByteArray> {
         val out = LinkedHashMap<String, ByteArray>()
         ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->

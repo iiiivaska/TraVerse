@@ -8,6 +8,7 @@ import com.traverse.adapters.nativebridge.TvFogStatus
 import com.traverse.adapters.nativebridge.TvRecStatus
 import com.traverse.adapters.nativebridge.TvRouteStatus
 import com.traverse.adapters.observability.AllowlistPrivacyFirewall
+import com.traverse.adapters.observability.BlackBoxStatus
 import com.traverse.adapters.observability.DiagnosticStorageGuard
 import com.traverse.adapters.observability.DiagnosticZipExporter
 import com.traverse.adapters.observability.DrainDispatcher
@@ -383,6 +384,214 @@ class E2E5NativeObservabilityL0ToGate9Test {
                 )
             }
         } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun liveMmapWarnBlackBoxSurvivesAbruptKillSkipsTornSlotAndScrubsCanariesInDiagnosticZip() {
+        val bridge = JniTestBridge.instance
+        val tempRoot = Files.createTempDirectory("tv_e2e5_blackbox_").toFile()
+        try {
+            val canaryDir = File(tempRoot, "$CANARY_PRIVACY_ZONE/$CANARY_REGION_PACK").apply { mkdirs() }
+            val diagDir = File(tempRoot, "TraVerseDiagnostics").apply { mkdirs() }
+            val liveBlackBoxFile = File(diagDir, DiagnosticStorageGuard.BLACKBOX_FILE_NAME)
+            val crashedSnapshotFile = File(diagDir, "blackbox_crashed_snapshot.bin")
+
+            NativeFlightRecorderBridge.setChannelMinLevel(LogChannel.SDK_REC_WAL.wireName, LogLevel.DEBUG)
+            NativeFlightRecorderBridge.setChannelMinLevel(LogChannel.SDK_ROUTE_ACTOR.wireName, LogLevel.DEBUG)
+            NativeFlightRecorderBridge.setChannelMinLevel(LogChannel.SDK_FOG_PREP.wireName, LogLevel.DEBUG)
+
+            // 1. Open full production 1 MiB (4096 * 256 B + 4096 B header) preallocated mmap blackbox via live JNI.
+            assertTrue(
+                NativeFlightRecorderBridge.configureBlackBox(
+                    filePath = liveBlackBoxFile.absolutePath,
+                    slotCount = BlackBoxStatus.DEFAULT_SLOT_COUNT,
+                    allowSmallForTests = false,
+                ),
+                "Production 1 MiB mmap blackbox must initialize cleanly",
+            )
+            assertEquals(4_096L + 4_096L * 256L, liveBlackBoxFile.length(), "blackbox.bin must be preallocated to 4096 + 1 MiB")
+            assertTrue(NativeFlightRecorderBridge.blackBoxStatus().active)
+
+            // 2. Emit L0 INFO events (WAL_OPEN / PREP_CREATE) -> MUST NOT be written into blackbox.bin.
+            val walFile = File(canaryDir, CANARY_WAL_NAME)
+            val walHandle = bridge.recording.openWal(walFile.absolutePath)
+            assertTrue(walHandle > 0L)
+            assertEquals(TvRecStatus.OK, bridge.recording.closeWal(walHandle))
+            val fogHandle = bridge.fogPrep.create()
+            assertTrue(fogHandle > 0L)
+            bridge.fogPrep.destroy(fogHandle)
+            assertEquals(0L, NativeFlightRecorderBridge.blackBoxStatus().writtenSlots, "INFO events must never touch blackbox.bin")
+
+            // 3. Emit 4 WARN/ERROR/FATAL records carrying sensitive GEO/PHI/PATH canaries.
+            // Slot 0: L0 WARN (WAL_CORRUPT_TAIL with PATH canary hash).
+            walFile.appendBytes(byteArrayOf(0xDE.toByte(), 0xAD.toByte(), 0x42))
+            val walRec = bridge.recording.recoverWal(walFile.absolutePath, gapBreakMs = 60_000L)
+            assertEquals(TvRecStatus.OK, walRec.status)
+
+            // Slot 1: L0 ERROR (ACTOR_OPEN_ERR with missing canary tar path) — will be torn/corrupted below.
+            val missingTar = File(canaryDir, CANARY_MISSING_TAR_NAME)
+            assertEquals(0L, bridge.routing.openActor(missingTar.absolutePath))
+
+            // Slot 2: Managed WARN on core.storage.hk (HK_READ_DEFERRED with PHI canaries).
+            assertTrue(
+                NativeFlightRecorderBridge.enqueueManagedEventNative(
+                    channelId = 2, // core.storage.hk
+                    eventId = 2,   // HK_READ_DEFERRED
+                    level = LogLevel.WARN.code,
+                    statusCode = 7,
+                    kvMeta = intArrayOf(
+                        1, 1, 0, // status_code, I64, NONE
+                        3, 1, 2, // heart_rate, I64, PHI
+                        4, 1, 0, // workout_count, I64, NONE (must be stripped by Apple 5.1.3(i) rule!)
+                    ),
+                    kvValues = longArrayOf(7L, 168L, 42_195L),
+                ),
+            )
+
+            // Slot 3: Managed FATAL on app.android.lifecycle (KMP_UNHANDLED_EXCEPTION with GEO/PATH canaries).
+            assertTrue(
+                NativeFlightRecorderBridge.enqueueManagedEventNative(
+                    channelId = 3, // app.android.lifecycle
+                    eventId = 3,   // KMP_UNHANDLED_EXCEPTION
+                    level = LogLevel.FATAL.code,
+                    statusCode = 1,
+                    kvMeta = intArrayOf(
+                        2, 4, 0, // fatal, BOOL, NONE
+                        5, 3, 1, // lat_deg, F64, GEO
+                        6, 2, 3, // path_hash, U64, PATH
+                    ),
+                    kvValues = longArrayOf(1L, CANARY_LAT.toBits(), 0x8a1f1d48a4b7fffL),
+                ),
+            )
+
+            assertEquals(4L, NativeFlightRecorderBridge.blackBoxStatus().writtenSlots, "Expected 4 WARN+ slots written")
+
+            // 4. Snapshot blackbox.bin WHILE STILL MAPPED (exact SIGKILL / Jetsam simulation: 0 munmap/msync/fsync)
+            // and corrupt 1 byte inside slot #1 to simulate a mid-write torn slot!
+            val rawBytes = liveBlackBoxFile.readBytes()
+            val tornSlotPayloadOffset = 4_096 + 1 * 256 + 80
+            rawBytes[tornSlotPayloadOffset] = (rawBytes[tornSlotPayloadOffset].toInt() xor 0xFF).toByte()
+            crashedSnapshotFile.writeBytes(rawBytes)
+
+            // 5. Cold-launch recovery via ObservabilityHub pointing at the crashed/torn blackbox file.
+            val clock = MutableClock(1_770_000_050_000L)
+            val redactor = TraVerseRedactor()
+            val firewall = AllowlistPrivacyFirewall(redactor)
+            val storageGuard = DiagnosticStorageGuard(
+                fileSystem = JvmDiagnosticFileSystem(diagDir),
+                walSafetyReserveBytes = 0L,
+            )
+            val recoveredHub = ObservabilityHub(
+                buildVersion = "0.1.0+91",
+                environmentResolver = RuntimeEnvironmentResolver(isDebugBuild = false) { RuntimeEnvironment.PRODUCTION },
+                clock = clock,
+                monotonicClock = JvmMonotonicClock,
+                uuidGenerator = UuidV7Generator(clock, Random(91)),
+                redactor = redactor,
+                firewall = firewall,
+                diagnosticStorageGuard = storageGuard,
+                zipCodec = JvmDiagnosticZipCodec,
+                nativeBridge = NativeFlightRecorderBridge,
+                drainDispatcher = DrainDispatcher {},
+                blackBoxFilePath = crashedSnapshotFile.absolutePath,
+            )
+
+            val status = recoveredHub.blackBoxStatus()
+            assertTrue(status.active && !status.fallbackToRam, "Recovered blackbox must be active: $status")
+            assertEquals(3L, status.recoveredCount, "Expected 3 intact WARN+ slots recovered (4 written - 1 torn)")
+            assertEquals(1L, status.corruptSlotsSkipped, "Expected 1 torn/corrupted slot silently skipped")
+            assertEquals(2L, status.sessionGen, "session_gen must advance on cold-launch recovery")
+
+            val recovered = recoveredHub.recoveredBlackBoxJsonlRecords()
+            assertEquals(3, recovered.size, "Expected 3 sanitized recovered records, got: $recovered")
+            assertTrue(
+                recovered.zipWithNext().all { (a, b) -> a.monoNs <= b.monoNs },
+                "Recovered blackbox records must be ordered by mono_ns: ${recovered.map { it.monoNs }}",
+            )
+            assertEquals(listOf("WAL_CORRUPT_TAIL", "HK_READ_DEFERRED", "KMP_UNHANDLED_EXCEPTION"), recovered.map { it.ev })
+            assertEquals(listOf(LogLevel.WARN, LogLevel.WARN, LogLevel.FATAL), recovered.map { it.lvl })
+            assertEquals(setOf("status_code"), recovered[1].kv.keys, "Apple 5.1.3(i): HK allows strictly status_code")
+            assertFalse("path_hash" in recovered[0].kv)
+            assertFalse("lat_deg" in recovered[2].kv)
+            assertFalse("path_hash" in recovered[2].kv)
+
+            // 6. Export Diagnostic .zip and verify with scripts/inspect-logs.py + 0 Gate 9 canary leaks.
+            val bundle = recoveredHub.exportDiagnosticZip(persistToDisk = true)
+            assertTrue(bundle.persistedToDisk)
+            val zipEntries = readZipEntries(bundle.zipBytes)
+            val manifestText = zipEntries.getValue(DiagnosticZipExporter.ENTRY_MANIFEST).decodeToString()
+            val logsText = zipEntries.getValue(DiagnosticZipExporter.ENTRY_LOGS).decodeToString()
+            assertTrue(manifestText.contains("\"blackbox_active\":true"), manifestText)
+            assertTrue(manifestText.contains("\"blackbox_recovered_count\":3"), manifestText)
+            assertTrue(manifestText.contains("\"blackbox_corrupt_slots_skipped\":1"), manifestText)
+            assertTrue(logsText.contains("\"ev\":\"WAL_CORRUPT_TAIL\""), logsText)
+            assertTrue(logsText.contains("\"ev\":\"HK_READ_DEFERRED\""), logsText)
+            assertTrue(logsText.contains("\"ev\":\"KMP_UNHANDLED_EXCEPTION\""), logsText)
+            assertFalse(logsText.contains("WAL_OPEN"), logsText)
+            assertFalse(logsText.contains("PREP_CREATE"), logsText)
+
+            val allOutbound = manifestText + "\n" + logsText + "\n" + bundle.zipBytes.decodeToString()
+            for (forbidden in FORBIDDEN_LEAK_TOKENS) {
+                assertFalse(
+                    allOutbound.contains(forbidden, ignoreCase = true),
+                    "GATE 9 BLACKBOX LEAK: token '$forbidden' found in Diagnostic .zip!",
+                )
+            }
+
+            val inspectScript = File(GoldenFixtureSupport.repoRoot(), "scripts/inspect-logs.py")
+            val exportedZipFile = File(diagDir, bundle.fileName)
+            val proc = ProcessBuilder(
+                "python3",
+                inspectScript.absolutePath,
+                "--source",
+                "zip",
+                exportedZipFile.absolutePath,
+                "--format",
+                "jsonl",
+            ).redirectErrorStream(true).start()
+            assertTrue(proc.waitFor(20, TimeUnit.SECONDS), "scripts/inspect-logs.py timed out")
+            val cliOutput = proc.inputStream.bufferedReader().readText()
+            assertEquals(0, proc.exitValue(), "inspect-logs.py failed:\n$cliOutput")
+            assertTrue(cliOutput.contains("\"ev\":\"KMP_UNHANDLED_EXCEPTION\""), cliOutput)
+            for (forbidden in FORBIDDEN_LEAK_TOKENS) {
+                assertFalse(cliOutput.contains(forbidden, ignoreCase = true), "inspect-logs.py leaked '$forbidden'")
+            }
+
+            // 7. Regression for WAL reserve breach: pruning diagnostics unmaps live native mmap blackbox BEFORE unlinking blackbox.bin.
+            val lowDiskDir = File(tempRoot, "LowDiskDiagnostics").apply { mkdirs() }
+            val lowDiskBlackBox = File(lowDiskDir, DiagnosticStorageGuard.BLACKBOX_FILE_NAME)
+            val realFs = JvmDiagnosticFileSystem(lowDiskDir)
+            var simulatedLowFreeSpace = false
+            val lowDiskFs = object : com.traverse.adapters.observability.DiagnosticFileSystem by realFs {
+                override fun freeSpaceBytes(): Long =
+                    if (simulatedLowFreeSpace) 100L * 1024L * 1024L else realFs.freeSpaceBytes()
+            }
+            val lowDiskGuard = DiagnosticStorageGuard(
+                fileSystem = lowDiskFs,
+                walSafetyReserveBytes = DiagnosticStorageGuard.WAL_SAFETY_RESERVE_BYTES,
+            )
+            val lowDiskHub = ObservabilityHub(
+                buildVersion = "0.1.0+91",
+                environmentResolver = RuntimeEnvironmentResolver(isDebugBuild = false) { RuntimeEnvironment.PRODUCTION },
+                clock = clock,
+                monotonicClock = JvmMonotonicClock,
+                uuidGenerator = UuidV7Generator(clock, Random(92)),
+                diagnosticStorageGuard = lowDiskGuard,
+                zipCodec = JvmDiagnosticZipCodec,
+                nativeBridge = NativeFlightRecorderBridge,
+                drainDispatcher = DrainDispatcher {},
+                blackBoxFilePath = lowDiskBlackBox.absolutePath,
+            )
+            assertTrue(lowDiskHub.blackBoxStatus().active && lowDiskBlackBox.isFile)
+            simulatedLowFreeSpace = true
+            assertFalse(lowDiskGuard.writeSafely("low-disk-probe.jsonl", ByteArray(4_096)))
+            assertFalse(lowDiskHub.blackBoxStatus().active, "Emergency WAL-reserve prune must unmap active native blackbox")
+            assertTrue(lowDiskHub.blackBoxStatus().fallbackToRam, "Emergency WAL-reserve prune must transition to RAM fallback")
+            assertFalse(lowDiskBlackBox.exists(), "blackbox.bin must be unlinked after unmap to reclaim blocks for WAL")
+        } finally {
+            NativeFlightRecorderBridge.disableBlackBox()
             tempRoot.deleteRecursively()
         }
     }

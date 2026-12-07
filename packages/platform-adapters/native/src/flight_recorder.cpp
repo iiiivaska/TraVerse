@@ -1,4 +1,5 @@
 #include "tv_flight_recorder.hpp"
+#include "tv_mmap_blackbox.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -130,7 +131,8 @@ size_t FlightRecorder::normalize_power_of_two(size_t n) noexcept {
     return p;
 }
 
-FlightRecorder::FlightRecorder(FlightRecorderConfig config) : config_(config) {
+FlightRecorder::FlightRecorder(FlightRecorderConfig config)
+    : config_(config), blackbox_(std::make_unique<MmapWarnBlackBox>()) {
     config_.capacity_slots = normalize_power_of_two(config_.capacity_slots);
     configured_capacity_atomic_.store(config_.capacity_slots, std::memory_order_relaxed);
     if (config_.max_retained_drained_records == 0u) {
@@ -189,6 +191,10 @@ FlightRecorder::~FlightRecorder() {
     if (wake_pipe_rd_ >= 0) {
         ::close(wake_pipe_rd_);
         wake_pipe_rd_ = -1;
+    }
+
+    if (blackbox_) {
+        blackbox_->close();
     }
 }
 
@@ -375,6 +381,11 @@ EnqueueStatus FlightRecorder::enqueue(SourceSdk source, const CanonicalLogPayloa
             source, payload.channel_id, payload.event_id, payload.level, payload.mono_ns, suppressed_rollover)) {
         rate_suppressed_count_.fetch_add(1u, std::memory_order_relaxed);
         return EnqueueStatus::RateLimited;
+    }
+
+    // INVARIANT: ADR-006 §4.4 — mirror WARN/ERROR/FATAL into lock-free circular mmap black box (0 msync/fsync/mutexes/heap).
+    if (payload.level >= 3u && payload.level <= 5u && blackbox_) {
+        (void)blackbox_->record_warn_plus(source, payload, suppressed_rollover);
     }
 
     if ((ctrl_.load(std::memory_order_relaxed) & kLiveBit) == 0u) {
@@ -661,6 +672,24 @@ std::vector<DrainedRecord> FlightRecorder::poll_drained(size_t max_records) {
         drained_queue_.pop_front();
     }
     return out;
+}
+
+bool FlightRecorder::configure_blackbox(const BlackBoxConfig& config) noexcept {
+    return blackbox_ ? blackbox_->open(config) : false;
+}
+
+void FlightRecorder::disable_blackbox(bool mark_fallback) noexcept {
+    if (blackbox_) {
+        blackbox_->close(mark_fallback);
+    }
+}
+
+BlackBoxStats FlightRecorder::blackbox_stats() const noexcept {
+    return blackbox_ ? blackbox_->stats() : BlackBoxStats{};
+}
+
+std::vector<DrainedRecord> FlightRecorder::poll_recovered_blackbox(size_t max_records) {
+    return blackbox_ ? blackbox_->poll_recovered_records(max_records) : std::vector<DrainedRecord>{};
 }
 
 FlightRecorderStats FlightRecorder::stats() const noexcept {

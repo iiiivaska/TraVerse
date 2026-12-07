@@ -38,6 +38,7 @@ add_subdirectory("${TRAVERSE_REPO_ROOT}/packages/map-fog-engine/fog-prep" "${CMA
 
 add_library(traverse_flight_recorder_obj OBJECT
     src/flight_recorder.cpp
+    src/mmap_blackbox.cpp
 )
 
 target_include_directories(traverse_flight_recorder_obj
@@ -198,4 +199,29 @@ if(TV_JNI_BUILD_TESTS)
         endif()
     endif()
     add_test(NAME test_flight_recorder COMMAND test_flight_recorder)
+
+    add_executable(test_mmap_blackbox
+        tests/test_mmap_blackbox.cpp
+        $<TARGET_OBJECTS:traverse_flight_recorder_obj>
+        $<TARGET_OBJECTS:traverse_jni_bridge_obj>
+        $<TARGET_OBJECTS:traverse_ride_recording_obj>
+        $<TARGET_OBJECTS:traverse_offline_routing_obj>
+        $<TARGET_OBJECTS:traverse_fog_prep_obj>
+    )
+    target_include_directories(test_mmap_blackbox PRIVATE
+        ${TV_RESOLVED_JNI_INCLUDES}
+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
+        "${TRAVERSE_REPO_ROOT}/packages/ride-recording-core/include"
+        "${TRAVERSE_REPO_ROOT}/packages/offline-routing-core/include"
+        "${TRAVERSE_REPO_ROOT}/packages/map-fog-engine/fog-prep/include"
+    )
+    target_compile_features(test_mmap_blackbox PRIVATE cxx_std_20)
+    target_link_libraries(test_mmap_blackbox PRIVATE Threads::Threads)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|AppleClang|GNU")
+        target_compile_options(test_mmap_blackbox PRIVATE -Wall -Wextra -Wpedantic ${TV_JNI_SAN_FLAGS})
+        if(TV_JNI_SAN_FLAGS)
+            target_link_options(test_mmap_blackbox PRIVATE ${TV_JNI_SAN_FLAGS})
+        endif()
+    endif()
+    add_test(NAME test_mmap_blackbox COMMAND test_mmap_blackbox)
 endif()

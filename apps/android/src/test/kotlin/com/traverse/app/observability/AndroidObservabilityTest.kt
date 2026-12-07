@@ -446,4 +446,41 @@ class AndroidObservabilityTest {
         assertFalse(concurrentCaptureResult.get(), "Concurrent captureEvent during full-budget spool recovery must be rejected")
         assertEquals(10, postedCount.get(), "Total non-fatal deliveries must strictly stay <= 10/launch under concurrency")
     }
+
+    @Test
+    fun androidBackupRulesExcludeDiagnosticsDirectoryAndBlackBoxPathResolvesInsideIt() {
+        val tempRoot = java.nio.file.Files.createTempDirectory("traverse-android-bb-path-").toFile()
+        try {
+            val paths = com.traverse.app.di.TraVerseStoragePaths(
+                mainDbFile = java.io.File(java.io.File(tempRoot, "storage"), "main.sqlite"),
+                healthKitDbFile = java.io.File(java.io.File(tempRoot, "healthkit"), "hk.sqlite"),
+                cacheDbFile = java.io.File(java.io.File(tempRoot, "cache"), "unlocked_hexes.sqlite"),
+                walDirectory = java.io.File(tempRoot, "wal"),
+                diagnosticsDirectory = java.io.File(java.io.File(tempRoot, "no_backup"), "TraVerseDiagnostics"),
+            )
+            assertEquals("blackbox.bin", paths.blackBoxFile.name)
+            assertEquals(paths.diagnosticsDirectory.canonicalFile, paths.blackBoxFile.parentFile?.canonicalFile)
+
+            for (rel in listOf("src/main/res/xml/backup_rules.xml", "src/main/res/xml/data_extraction_rules.xml")) {
+                val xmlFile = listOf(java.io.File(rel), java.io.File("apps/android/$rel")).firstOrNull { it.isFile }
+                    ?: error("Missing $rel")
+                val xml = xmlFile.readText()
+                assertTrue(xml.contains("""domain="no_backup"""") && xml.contains("TraVerseDiagnostics/"), xml)
+            }
+
+            val cmakeFile = listOf(
+                java.io.File("src/main/cpp/CMakeLists.txt"),
+                java.io.File("apps/android/src/main/cpp/CMakeLists.txt"),
+            ).firstOrNull { it.isFile } ?: error("Missing apps/android/src/main/cpp/CMakeLists.txt")
+            val cmake = cmakeFile.readText()
+            assertTrue(cmake.contains("flight_recorder.cpp"), "Android unified native core must compile flight_recorder.cpp")
+            assertTrue(cmake.contains("mmap_blackbox.cpp"), "Android unified native core must compile mmap_blackbox.cpp")
+            assertTrue(
+                cmake.contains("observability_jni_bridge.cpp"),
+                "Android unified native core must compile observability_jni_bridge.cpp",
+            )
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
 }

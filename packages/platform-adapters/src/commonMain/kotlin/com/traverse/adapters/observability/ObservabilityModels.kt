@@ -120,6 +120,24 @@ data class NativeFlightRecorderRecord(
     val kvs: List<LogKv> = emptyList(),
 )
 
+data class BlackBoxStatus(
+    val active: Boolean = false,
+    val fallbackToRam: Boolean = false,
+    val writtenSlots: Long = 0L,
+    val droppedSlots: Long = 0L,
+    val recoveredCount: Long = 0L,
+    val corruptSlotsSkipped: Long = 0L,
+    val sessionGen: Long = 0L,
+    val fileSizeBytes: Long = 0L,
+    val slotCount: Int = 0,
+) {
+    companion object {
+        const val DEFAULT_SLOT_COUNT: Int = 4_096
+        const val MIN_PROD_SLOT_COUNT: Int = 4_096
+        const val MAX_PROD_SLOT_COUNT: Int = 8_192
+    }
+}
+
 data class JsonlV1Record(
     val v: Int = SCHEMA_VERSION,
     val seq: Long,
