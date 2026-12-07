@@ -585,10 +585,10 @@ public class BikeGarageViewModel(
     ): BikeDistances {
         val mainRidesDistance = bikeMainRides.sumOf { it.distanceMeters }
         val deduplicatedAllRidesDistance = bikeAllRides.sumOf { it.distanceMeters }
-        // INVARIANT: preserve pre-existing base odometer (AtlasBackupService), keep HealthKit out of main.sqlite (ADR-003 §2.1), and rely on deduplicated getAllRides() so HK-superseded main rides are never double-counted.
-        val baseOdometer = baseOdometerByBikeId.getOrPut(bike.id) {
-            (bike.cumulativeDistanceMeters - mainRidesDistance).coerceAtLeast(0.0)
-        }
+        // INVARIANT: preserve pre-existing or backup-restored base odometer (AtlasBackupService), keep HealthKit out of main.sqlite (ADR-003 §2.1), and rely on deduplicated getAllRides() so HK-superseded main rides are never double-counted.
+        val observedBase = (bike.cumulativeDistanceMeters - mainRidesDistance).coerceAtLeast(0.0)
+        val baseOdometer = maxOf(baseOdometerByBikeId[bike.id] ?: 0.0, observedBase)
+        baseOdometerByBikeId[bike.id] = baseOdometer
         return BikeDistances(
             backupEligibleDistanceMeters = baseOdometer + mainRidesDistance,
             displayedDistanceMeters = baseOdometer + deduplicatedAllRidesDistance,

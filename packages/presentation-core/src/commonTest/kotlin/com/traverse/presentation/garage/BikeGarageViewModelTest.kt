@@ -418,4 +418,53 @@ class BikeGarageViewModelTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun backupRestoreRaisingBikeBaseOdometerAfterInitialLoadIsPreservedOnReloadAndRecalculate() = runTest {
+        val clock = FakeClock(1_700_000_000_000L)
+        val storage = FakeStoragePort()
+        val idGen = UuidV7Generator(clock, Random(91))
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = BikeGarageViewModel(
+                storagePort = storage,
+                scheduleStore = InMemoryMaintenanceScheduleStore(),
+                entitlementEngine = EntitlementEngine(clock),
+                clock = clock,
+                idGenerator = idGen,
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+
+            vm.onIntent(BikeGarageIntent.AddBike("Touring"))
+            advanceUntilIdle()
+            val bike = vm.uiState.value.bikes.single().bike
+            assertEquals(0.0, bike.cumulativeDistanceMeters, 1e-6)
+
+            storage.saveRide(
+                Ride(
+                    id = idGen.next(),
+                    riderId = riderId,
+                    bikeId = bike.id,
+                    startedAtMs = clock.currentMs,
+                    endedAtMs = clock.currentMs + 1_800_000L,
+                    distanceMeters = 5_000.0,
+                    startH3Res8 = startRes8,
+                    unlockedHexIds = setOf(hex1),
+                    provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
+                ),
+            )
+            storage.saveBike(bike.copy(cumulativeDistanceMeters = 25_000.0))
+
+            vm.onIntent(BikeGarageIntent.Load)
+            advanceUntilIdle()
+            assertEquals(25_000.0, vm.uiState.value.bikes.single().computedDistanceMeters, 1e-6)
+
+            vm.onIntent(BikeGarageIntent.RecalculateMileage)
+            advanceUntilIdle()
+            assertEquals(25_000.0, storage.getBikeById(bike.id)?.cumulativeDistanceMeters ?: -1.0, 1e-6)
+        } finally {
+            scope.cancel()
+        }
+    }
 }
