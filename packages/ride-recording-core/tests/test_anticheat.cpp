@@ -240,6 +240,42 @@ void test_descent_followed_by_car_tail_splits_cleanly() {
     tv_rec_anticheat_result_free(&res);
 }
 
+void test_single_point_segments_preserve_breaks() {
+    // Codex P1 regression: 3 single-point segments (segment_index = 0, 1, 2) separated by gaps
+    // MUST remain 3 distinct segments with distinct output_segment_ids, never merged into [0, 3).
+    tv_rec_gps_fix_t pts[3]{};
+    pts[0].timestamp_ms = 1767254400000LL;
+    pts[0].lat_deg = 52.502;
+    pts[0].lon_deg = 13.350;
+    pts[0].horizontal_accuracy_m = 4.0f;
+    pts[0].segment_index = 0u;
+
+    pts[1].timestamp_ms = 1767254600000LL;
+    pts[1].lat_deg = 52.512;
+    pts[1].lon_deg = 13.360;
+    pts[1].horizontal_accuracy_m = 4.0f;
+    pts[1].segment_index = 1u;
+
+    pts[2].timestamp_ms = 1767254900000LL;
+    pts[2].lat_deg = 52.522;
+    pts[2].lon_deg = 13.370;
+    pts[2].horizontal_accuracy_m = 4.0f;
+    pts[2].segment_index = 2u;
+
+    tv_rec_anticheat_result_t res{};
+    EXPECT_EQ(tv_rec_classify_segments(pts, 3u, nullptr, nullptr, &res), TV_REC_OK);
+    EXPECT_EQ(res.segment_count, 3u);
+    if (res.segment_count == 3u) {
+        for (size_t i = 0; i < 3u; ++i) {
+            EXPECT_EQ(res.segments[i].start_index, i);
+            EXPECT_EQ(res.segments[i].end_index, i + 1u);
+            EXPECT_EQ(res.segments[i].output_segment_id, static_cast<uint32_t>(i));
+            EXPECT_EQ(res.segments[i].classification, TV_REC_SEG_CLEAN);
+        }
+    }
+    tv_rec_anticheat_result_free(&res);
+}
+
 } // namespace
 
 int main() {
@@ -249,6 +285,7 @@ int main() {
     test_short_gap_interpolation_and_teleport_break();
     test_drift_filtering_accuracy_and_stationary_cluster();
     test_descent_followed_by_car_tail_splits_cleanly();
+    test_single_point_segments_preserve_breaks();
 
     if (g_failures != 0) {
         std::fprintf(stderr, "test_anticheat: %d failure(s)\n", g_failures);

@@ -331,6 +331,11 @@ tv_rec_status_t parse_fit_impl(
                     uint8_t event_type = 0xFFu;
 
                     for (const auto& f : def.fields) {
+                        if (is_compressed_ts && f.num == 253u) {
+                            // Per FIT protocol, field 253 (timestamp) is omitted from the payload
+                            // when reusing a Definition with a compressed-timestamp header.
+                            continue;
+                        }
                         if (static_cast<size_t>(f.size) > data_end - cur) {
                             return TV_REC_ERR_CORRUPT_DATA;
                         }

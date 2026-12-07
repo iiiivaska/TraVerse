@@ -169,20 +169,17 @@ std::vector<uint8_t> build_synthetic_fit(bool include_dev_data, bool use_compres
     }
 
     if (use_compressed_ts) {
-        // Definition local 3 -> global 20 (record without explicit timestamp field)
-        body.push_back(0x43u);
-        body.push_back(0x00u);
-        body.push_back(0x00u);
-        push_u16_le(body, 20u);
-        body.push_back(2u);
-        body.insert(body.end(), {0u, 4u, 0x85u});
-        body.insert(body.end(), {1u, 4u, 0x85u});
-
-        // Compressed timestamp header: bit7=1, local_type=3 (bits 6..5 = 0b11), offset5 = (ts0 + 5) & 0x1F
+        // Codex P1 regression: reuse the EXACT same local Definition 2 (which declares field 253
+        // timestamp + lat + lon + alt + dev data); field 253 is omitted in the compressed payload!
+        // Compressed timestamp header: bit7=1, local_type=2 (bits 6..5 = 0b10), offset5 = (ts0 + 5) & 0x1F
         const uint8_t off5 = static_cast<uint8_t>((ts0 + 5u) & 0x1Fu);
-        body.push_back(static_cast<uint8_t>(0x80u | (3u << 5) | off5));
+        body.push_back(static_cast<uint8_t>(0x80u | (2u << 5) | off5));
         push_s32_le(body, deg_to_semicircles(52.51500));
         push_s32_le(body, deg_to_semicircles(13.35100));
+        push_u16_le(body, static_cast<uint16_t>((36.0 + 500.0) * 5.0));
+        if (include_dev_data) {
+            body.insert(body.end(), {0x11u, 0x22u, 0x33u});
+        }
     }
 
     // Build 14-byte FIT header + body + 2-byte file CRC

@@ -135,203 +135,217 @@ TV_REC_API tv_rec_status_t tv_rec_classify_segments(
             accepted.push_back(i);
         }
 
-        std::vector<traverse::rec::detail::ClassifiedEdge> edges;
-        edges.reserve(accepted.size());
-
-        uint32_t current_out_seg = 0u;
-        bool in_suspect_run = false;
-        size_t suspect_start_edge = 0u;
-        int64_t suspect_accum_ms = 0;
-
-        auto reset_suspect = [&]() {
-            in_suspect_run = false;
-            suspect_start_edge = 0u;
-            suspect_accum_ms = 0;
-        };
-
-        for (size_t k = 1; k < accepted.size(); ++k) {
-            const size_t idx_a = accepted[k - 1u];
-            const size_t idx_b = accepted[k];
-            const auto& a = fixes[idx_a];
-            const auto& b = fixes[idx_b];
-
-            if (b.segment_index != a.segment_index || b.timestamp_ms < a.timestamp_ms) {
-                reset_suspect();
-                ++current_out_seg;
-                continue;
-            }
-            if (b.timestamp_ms == a.timestamp_ms) {
-                continue; // Ignore duplicate-timestamp fix without breaking segment
-            }
-            const uint64_t dt_u64 =
-                static_cast<uint64_t>(b.timestamp_ms) - static_cast<uint64_t>(a.timestamp_ms);
-            const int64_t dt_ms =
-                (dt_u64 > static_cast<uint64_t>(INT64_MAX)) ? INT64_MAX : static_cast<int64_t>(dt_u64);
-
-            const double dt_s = static_cast<double>(dt_ms) / 1000.0;
-            const double dist_m = traverse::rec::detail::haversine_distance_m(
-                a.lat_deg, a.lon_deg, b.lat_deg, b.lon_deg);
-            const double speed_kmh = (dist_m / dt_s) * 3.6;
-            const double grade_pct = traverse::rec::detail::query_dem_grade_pct(
-                a, b, dist_m, elevation_fn, elevation_ctx);
-
-            // Rule 1: Jumps > 300 m or > 90 km/h break segment without interpolation
-            if (dist_m > traverse::rec::detail::kTeleportMaxJumpM ||
-                speed_kmh > traverse::rec::detail::kTeleportMaxSpeedKmh) {
-                reset_suspect();
-                ++current_out_seg;
-                edges.push_back(traverse::rec::detail::ClassifiedEdge{
-                    idx_a,
-                    idx_b,
-                    current_out_seg,
-                    TV_REC_SEG_BREAK_TELEPORT,
-                    speed_kmh,
-                    grade_pct,
-                    dist_m,
-                    dt_ms,
-                    0u,
-                });
-                ++current_out_seg;
-                continue;
-            }
-
-            // Rule 2: Short gap (< 300 m at <= 45 km/h over > 5 s dropout) -> mark for interpolation
-            if (dt_s > traverse::rec::detail::kInterpMinGapSec &&
-                dist_m >= traverse::rec::detail::kStationaryClusterRadiusM &&
-                dist_m < traverse::rec::detail::kTeleportMaxJumpM &&
-                speed_kmh <= traverse::rec::detail::kInterpMaxSpeedKmh) {
-                reset_suspect();
-                edges.push_back(traverse::rec::detail::ClassifiedEdge{
-                    idx_a,
-                    idx_b,
-                    current_out_seg,
-                    TV_REC_SEG_INTERPOLATED_GAP,
-                    speed_kmh,
-                    grade_pct,
-                    dist_m,
-                    dt_ms,
-                    1u,
-                });
-                continue;
-            }
-
-            // Rule 3: Extreme speed > 75 km/h anywhere -> immediate suspected motorized
-            if (speed_kmh > traverse::rec::detail::kExtremeSpeedAnywhereKmh) {
-                reset_suspect();
-                edges.push_back(traverse::rec::detail::ClassifiedEdge{
-                    idx_a,
-                    idx_b,
-                    current_out_seg,
-                    TV_REC_SEG_SUSPECTED_MOTORIZED,
-                    speed_kmh,
-                    grade_pct,
-                    dist_m,
-                    dt_ms,
-                    0u,
-                });
-                continue;
-            }
-
-            // Rule 4: Flat/uphill (grade >= -3%) speed > 45.5 km/h sustained > 25 s
-            const bool is_fast_non_descent =
-                (speed_kmh > traverse::rec::detail::kFlatUphillSuspectSpeedKmh) &&
-                (grade_pct >= traverse::rec::detail::kDownhillSafeGradePct);
-
-            tv_rec_segment_class_t edge_cls = TV_REC_SEG_CLEAN;
-            if (is_fast_non_descent) {
-                if (!in_suspect_run) {
-                    in_suspect_run = true;
-                    suspect_start_edge = edges.size();
-                    suspect_accum_ms = 0;
-                }
-                suspect_accum_ms += dt_ms;
-                if (suspect_accum_ms > traverse::rec::detail::kSustainedMotorizedMs) {
-                    edge_cls = TV_REC_SEG_SUSPECTED_MOTORIZED;
-                    for (size_t e = suspect_start_edge; e < edges.size(); ++e) {
-                        edges[e].classification = TV_REC_SEG_SUSPECTED_MOTORIZED;
-                    }
-                }
-            } else {
-                reset_suspect();
-            }
-
-            edges.push_back(traverse::rec::detail::ClassifiedEdge{
-                idx_a,
-                idx_b,
-                current_out_seg,
-                edge_cls,
-                speed_kmh,
-                grade_pct,
-                dist_m,
-                dt_ms,
-                0u,
-            });
-        }
-
-        // Coalesce consecutive edges sharing (output_segment_id, classification)
         std::vector<tv_rec_classified_segment_t> segments;
         uint32_t motorized_count = 0u;
         uint32_t teleport_count = 0u;
         uint32_t interp_count = 0u;
+        uint32_t current_out_seg = 0u;
 
-        if (edges.empty() && !accepted.empty()) {
-            tv_rec_classified_segment_t single{};
-            single.start_index = accepted.front();
-            single.end_index = accepted.back() + 1u;
-            single.output_segment_id = 0u;
-            single.classification = TV_REC_SEG_CLEAN;
-            segments.push_back(single);
-        } else {
-            size_t e = 0u;
-            while (e < edges.size()) {
-                const uint32_t seg_id = edges[e].output_segment_id;
-                const tv_rec_segment_class_t cls = edges[e].classification;
-                size_t end_e = e + 1u;
-                while (end_e < edges.size() &&
-                       edges[end_e].output_segment_id == seg_id &&
-                       edges[end_e].classification == cls &&
-                       cls != TV_REC_SEG_BREAK_TELEPORT &&
-                       cls != TV_REC_SEG_INTERPOLATED_GAP) {
-                    ++end_e;
+        // Partition accepted points into contiguous input segments (preserving single-point segments
+        // and explicit downtime/OEM-kill breaks).
+        size_t run_start = 0u;
+        while (run_start < accepted.size()) {
+            size_t run_end = run_start + 1u;
+            while (run_end < accepted.size()) {
+                const auto& prev_f = fixes[accepted[run_end - 1u]];
+                const auto& curr_f = fixes[accepted[run_end]];
+                if (curr_f.segment_index != prev_f.segment_index ||
+                    curr_f.timestamp_ms < prev_f.timestamp_ms) {
+                    break;
                 }
-
-                tv_rec_classified_segment_t seg{};
-                seg.start_index = edges[e].from_idx;
-                seg.end_index = edges[end_e - 1u].to_idx + 1u;
-                seg.output_segment_id = seg_id;
-                seg.classification = cls;
-                seg.needs_interpolation = (cls == TV_REC_SEG_INTERPOLATED_GAP) ? 1u : 0u;
-
-                double total_dist = 0.0;
-                double weighted_grade = 0.0;
-                double max_spd = 0.0;
-                int64_t total_ms = 0;
-
-                for (size_t j = e; j < end_e; ++j) {
-                    total_dist += edges[j].distance_m;
-                    weighted_grade += edges[j].grade_pct * edges[j].distance_m;
-                    if (edges[j].speed_kmh > max_spd) {
-                        max_spd = edges[j].speed_kmh;
-                    }
-                    total_ms += edges[j].duration_ms;
-                }
-
-                seg.distance_m = total_dist;
-                seg.avg_grade_pct = (total_dist > 0.0) ? (weighted_grade / total_dist) : 0.0;
-                seg.max_speed_kmh = max_spd;
-                seg.duration_ms = total_ms;
-
-                if (cls == TV_REC_SEG_SUSPECTED_MOTORIZED) {
-                    ++motorized_count;
-                } else if (cls == TV_REC_SEG_BREAK_TELEPORT) {
-                    ++teleport_count;
-                } else if (cls == TV_REC_SEG_INTERPOLATED_GAP) {
-                    ++interp_count;
-                }
-
-                segments.push_back(seg);
-                e = end_e;
+                ++run_end;
             }
+
+            std::vector<traverse::rec::detail::ClassifiedEdge> edges;
+            edges.reserve(run_end - run_start);
+
+            bool in_suspect_run = false;
+            size_t suspect_start_edge = 0u;
+            int64_t suspect_accum_ms = 0;
+
+            auto reset_suspect = [&]() {
+                in_suspect_run = false;
+                suspect_start_edge = 0u;
+                suspect_accum_ms = 0;
+            };
+
+            for (size_t k = run_start + 1u; k < run_end; ++k) {
+                const size_t idx_a = accepted[k - 1u];
+                const size_t idx_b = accepted[k];
+                const auto& a = fixes[idx_a];
+                const auto& b = fixes[idx_b];
+
+                if (b.timestamp_ms == a.timestamp_ms) {
+                    continue; // Ignore duplicate-timestamp fix without breaking segment
+                }
+                const uint64_t dt_u64 =
+                    static_cast<uint64_t>(b.timestamp_ms) - static_cast<uint64_t>(a.timestamp_ms);
+                const int64_t dt_ms =
+                    (dt_u64 > static_cast<uint64_t>(INT64_MAX)) ? INT64_MAX : static_cast<int64_t>(dt_u64);
+
+                const double dt_s = static_cast<double>(dt_ms) / 1000.0;
+                const double dist_m = traverse::rec::detail::haversine_distance_m(
+                    a.lat_deg, a.lon_deg, b.lat_deg, b.lon_deg);
+                const double speed_kmh = (dist_m / dt_s) * 3.6;
+                const double grade_pct = traverse::rec::detail::query_dem_grade_pct(
+                    a, b, dist_m, elevation_fn, elevation_ctx);
+
+                // Rule 1: Jumps > 300 m or > 90 km/h break segment without interpolation
+                if (dist_m > traverse::rec::detail::kTeleportMaxJumpM ||
+                    speed_kmh > traverse::rec::detail::kTeleportMaxSpeedKmh) {
+                    reset_suspect();
+                    ++current_out_seg;
+                    edges.push_back(traverse::rec::detail::ClassifiedEdge{
+                        idx_a,
+                        idx_b,
+                        current_out_seg,
+                        TV_REC_SEG_BREAK_TELEPORT,
+                        speed_kmh,
+                        grade_pct,
+                        dist_m,
+                        dt_ms,
+                        0u,
+                    });
+                    ++current_out_seg;
+                    continue;
+                }
+
+                // Rule 2: Short gap (< 300 m at <= 45 km/h over > 5 s dropout) -> mark for interpolation
+                if (dt_s > traverse::rec::detail::kInterpMinGapSec &&
+                    dist_m >= traverse::rec::detail::kStationaryClusterRadiusM &&
+                    dist_m < traverse::rec::detail::kTeleportMaxJumpM &&
+                    speed_kmh <= traverse::rec::detail::kInterpMaxSpeedKmh) {
+                    reset_suspect();
+                    edges.push_back(traverse::rec::detail::ClassifiedEdge{
+                        idx_a,
+                        idx_b,
+                        current_out_seg,
+                        TV_REC_SEG_INTERPOLATED_GAP,
+                        speed_kmh,
+                        grade_pct,
+                        dist_m,
+                        dt_ms,
+                        1u,
+                    });
+                    continue;
+                }
+
+                // Rule 3: Extreme speed > 75 km/h anywhere -> immediate suspected motorized
+                if (speed_kmh > traverse::rec::detail::kExtremeSpeedAnywhereKmh) {
+                    reset_suspect();
+                    edges.push_back(traverse::rec::detail::ClassifiedEdge{
+                        idx_a,
+                        idx_b,
+                        current_out_seg,
+                        TV_REC_SEG_SUSPECTED_MOTORIZED,
+                        speed_kmh,
+                        grade_pct,
+                        dist_m,
+                        dt_ms,
+                        0u,
+                    });
+                    continue;
+                }
+
+                // Rule 4: Flat/uphill (grade >= -3%) speed > 45.5 km/h sustained > 25 s
+                const bool is_fast_non_descent =
+                    (speed_kmh > traverse::rec::detail::kFlatUphillSuspectSpeedKmh) &&
+                    (grade_pct >= traverse::rec::detail::kDownhillSafeGradePct);
+
+                tv_rec_segment_class_t edge_cls = TV_REC_SEG_CLEAN;
+                if (is_fast_non_descent) {
+                    if (!in_suspect_run) {
+                        in_suspect_run = true;
+                        suspect_start_edge = edges.size();
+                        suspect_accum_ms = 0;
+                    }
+                    suspect_accum_ms += dt_ms;
+                    if (suspect_accum_ms > traverse::rec::detail::kSustainedMotorizedMs) {
+                        edge_cls = TV_REC_SEG_SUSPECTED_MOTORIZED;
+                        for (size_t e = suspect_start_edge; e < edges.size(); ++e) {
+                            edges[e].classification = TV_REC_SEG_SUSPECTED_MOTORIZED;
+                        }
+                    }
+                } else {
+                    reset_suspect();
+                }
+
+                edges.push_back(traverse::rec::detail::ClassifiedEdge{
+                    idx_a,
+                    idx_b,
+                    current_out_seg,
+                    edge_cls,
+                    speed_kmh,
+                    grade_pct,
+                    dist_m,
+                    dt_ms,
+                    0u,
+                });
+            }
+
+            if (edges.empty()) {
+                // Single-point (or duplicate-timestamp) segment preserved with its own segment id
+                tv_rec_classified_segment_t single{};
+                single.start_index = accepted[run_start];
+                single.end_index = accepted[run_end - 1u] + 1u;
+                single.output_segment_id = current_out_seg;
+                single.classification = TV_REC_SEG_CLEAN;
+                segments.push_back(single);
+            } else {
+                size_t e = 0u;
+                while (e < edges.size()) {
+                    const uint32_t seg_id = edges[e].output_segment_id;
+                    const tv_rec_segment_class_t cls = edges[e].classification;
+                    size_t end_e = e + 1u;
+                    while (end_e < edges.size() &&
+                           edges[end_e].output_segment_id == seg_id &&
+                           edges[end_e].classification == cls &&
+                           cls != TV_REC_SEG_BREAK_TELEPORT &&
+                           cls != TV_REC_SEG_INTERPOLATED_GAP) {
+                        ++end_e;
+                    }
+
+                    tv_rec_classified_segment_t seg{};
+                    seg.start_index = edges[e].from_idx;
+                    seg.end_index = edges[end_e - 1u].to_idx + 1u;
+                    seg.output_segment_id = seg_id;
+                    seg.classification = cls;
+                    seg.needs_interpolation = (cls == TV_REC_SEG_INTERPOLATED_GAP) ? 1u : 0u;
+
+                    double total_dist = 0.0;
+                    double weighted_grade = 0.0;
+                    double max_spd = 0.0;
+                    int64_t total_ms = 0;
+
+                    for (size_t j = e; j < end_e; ++j) {
+                        total_dist += edges[j].distance_m;
+                        weighted_grade += edges[j].grade_pct * edges[j].distance_m;
+                        if (edges[j].speed_kmh > max_spd) {
+                            max_spd = edges[j].speed_kmh;
+                        }
+                        total_ms += edges[j].duration_ms;
+                    }
+
+                    seg.distance_m = total_dist;
+                    seg.avg_grade_pct = (total_dist > 0.0) ? (weighted_grade / total_dist) : 0.0;
+                    seg.max_speed_kmh = max_spd;
+                    seg.duration_ms = total_ms;
+
+                    if (cls == TV_REC_SEG_SUSPECTED_MOTORIZED) {
+                        ++motorized_count;
+                    } else if (cls == TV_REC_SEG_BREAK_TELEPORT) {
+                        ++teleport_count;
+                    } else if (cls == TV_REC_SEG_INTERPOLATED_GAP) {
+                        ++interp_count;
+                    }
+
+                    segments.push_back(seg);
+                    e = end_e;
+                }
+            }
+
+            ++current_out_seg;
+            run_start = run_end;
         }
 
         auto* discarded_out = static_cast<uint8_t*>(std::calloc(fix_count, sizeof(uint8_t)));
