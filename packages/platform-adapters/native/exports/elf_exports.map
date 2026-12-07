@@ -1,0 +1,10 @@
+TRAVERSE_PLATFORM_JNI_1 {
+  global:
+    tv_rec_*;
+    tv_route_*;
+    tv_fog_*;
+    JNI_OnLoad;
+    Java_com_traverse_*;
+  local:
+    *;
+};

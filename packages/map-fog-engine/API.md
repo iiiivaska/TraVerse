@@ -38,3 +38,9 @@
 
 - 1:1 semantic parity with Swift: `MapEngineController` (implements `FogVisibilityProducer`, `AutoCloseable`, defaults to `SurfaceView` via `MapLibreMapOptions().textureMode(false)` on `org.maplibre.gl:android-sdk-opengl:13.8.0`), `FogVisualConfig`, `RenderBudgetMode`, `CameraPose`, `StyledPolyline`, `GeoMarker`, `OffscreenFogSnapshotRenderer`.
 - Isolated `libtraverse_mapfog_gl.so` (`android/src/main/cpp/mapfog_gl_adapter.cpp` + `shaders/fog_of_war_gles3.glsl`): GLSL ES 3.00 Pass 1 (`GL_R8` FBO with `GL_MIN` blending + explicit TBDR clear) + Pass 2 fullscreen triangle blend, bounds-checked `DirectByteBuffer` JNI POD handoff, and full lifecycle recovery across `initialize -> contextLost/surfaceRecreate -> styleReload -> deinitialize`.
+
+## 4. Zero-Coupling Typed C11 Logging, MapLibre Clamp & Numeric GLES Diagnostics (`ADR-006`)
+
+- `fog-prep` (`tv_fog_log_*`): independent `128 B` POD `tv_fog_log_record_t`, per-channel atomic level table, one-time immutable `tv_fog_log_register_sink`, static non-NULL decoders (`event_name`/`channel_name`/`key_name`/`dict_version`), and `tv_fog_log_set_runtime_profile` / `tv_fog_maplibre_ingest_event` (Release hard-clamped to `ERROR`).
+- iOS `MapLibreLogClamp` (`MLNLoggingConfiguration`) & Android `MapLibreLogClamp` (`Logger.setLoggerDefinition`): discard raw URLs, tile `z/x/y` coordinates, and free text; clamp Release to `ERROR`.
+- Isolated Android GLES (`libtraverse_mapfog_gl.so`): one-time immutable numeric-only POD `tv_fog_gl_register_log_sink` + `tv_fog_gl_get_diag_stats` (`0` C++ strings, `0` `const char*`, `0` heap allocations on 60fps GL thread).

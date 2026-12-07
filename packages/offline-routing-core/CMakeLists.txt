@@ -15,6 +15,7 @@ find_package(Threads REQUIRED)
 
 add_library(traverse_offline_routing_obj OBJECT
     src/route_core.cpp
+    src/route_log.cpp
     src/multipack_assembler.cpp
     src/router_actor.cpp
     src/valhalla_json.cpp
