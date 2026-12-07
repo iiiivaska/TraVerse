@@ -21,6 +21,9 @@ TEXT_SUFFIXES = {
     ".swift", ".kt", ".kts", ".java", ".json", ".yml", ".yaml", ".pro", ".md",
 }
 
+DEFAULT_NATIVE_SDK_TAG = "v0.1.0"
+DEFAULT_DESIGN_SYSTEM_TAG = "v0.1.0"
+
 PUBLISHED_SDK_REPOS: Dict[str, str] = {
     "design-system": "https://github.com/iiiivaska/traverse-design-system.git",
     "ride-recording-core": "https://github.com/iiiivaska/traverse-ride-recording-core.git",
@@ -348,10 +351,55 @@ def verify_consumer_manifests(root: Path) -> List[str]:
     return errors
 
 
-def _validate_sdk_tag(sdk_tag: str) -> str:
+def _validate_sdk_tag(sdk_tag: str, flag_name: str = "--sdk-tag") -> str:
     if not SEMVER_TAG_RE.match(sdk_tag):
-        raise ValueError(f"Invalid --sdk-tag '{sdk_tag}': expected SemVer tag vX.Y.Z")
+        raise ValueError(f"Invalid {flag_name} '{sdk_tag}': expected SemVer tag vX.Y.Z")
     return sdk_tag
+
+
+def resolve_sdk_tags(
+    sdk_tag: Optional[str] = None,
+    native_sdk_tag: Optional[str] = None,
+    design_system_tag: Optional[str] = None,
+) -> Tuple[str, str]:
+    fallback = _validate_sdk_tag(sdk_tag, "--sdk-tag") if sdk_tag is not None else None
+    resolved_native = _validate_sdk_tag(
+        native_sdk_tag
+        if native_sdk_tag is not None
+        else (fallback if fallback is not None else DEFAULT_NATIVE_SDK_TAG),
+        "--native-sdk-tag",
+    )
+    resolved_design_system = _validate_sdk_tag(
+        design_system_tag
+        if design_system_tag is not None
+        else (fallback if fallback is not None else DEFAULT_DESIGN_SYSTEM_TAG),
+        "--design-system-tag",
+    )
+    return resolved_native, resolved_design_system
+
+
+def rewrite_swiftpm_package_manifest(
+    manifest_text: str,
+    native_sdk_tag: str,
+    design_system_tag: str,
+) -> str:
+    native_semver = _validate_sdk_tag(native_sdk_tag, "--native-sdk-tag").lstrip("v")
+    design_system_semver = _validate_sdk_tag(design_system_tag, "--design-system-tag").lstrip("v")
+
+    updated = manifest_text
+    for sdk_key, repo_url in PUBLISHED_SDK_REPOS.items():
+        target_semver = design_system_semver if sdk_key == "design-system" else native_semver
+        dep_pattern = re.compile(
+            r'(\.package\(\s*url:\s*"'
+            + re.escape(repo_url)
+            + r'"\s*,\s*exact:\s*")(\d+\.\d+\.\d+)("\s*\))'
+        )
+        updated, count = dep_pattern.subn(rf"\g<1>{target_semver}\g<3>", updated)
+        if count != 1:
+            raise ValueError(
+                f"Expected exactly 1 exact-pinned dependency for '{repo_url}' in Package.swift, found {count}"
+            )
+    return updated
 
 
 def _ensure_outside_monorepo(work_dir: Path, root: Path) -> Path:
@@ -502,8 +550,19 @@ def run_cmake_dual_sdk(
             _run([sys.executable, str(elf_script), str(route_lib)])
 
 
-def run_swiftpm_all_sdks(root: Path, sdk_tag: str, work_dir: Path) -> None:
-    _validate_sdk_tag(sdk_tag)
+def run_swiftpm_all_sdks(
+    root: Path,
+    sdk_tag: Optional[str],
+    work_dir: Path,
+    *,
+    native_sdk_tag: Optional[str] = None,
+    design_system_tag: Optional[str] = None,
+) -> None:
+    resolved_native, resolved_design_system = resolve_sdk_tags(
+        sdk_tag=sdk_tag,
+        native_sdk_tag=native_sdk_tag,
+        design_system_tag=design_system_tag,
+    )
     base_dir = _ensure_outside_monorepo(work_dir, root)
     base_dir.mkdir(parents=True, exist_ok=True)
 
@@ -515,10 +574,13 @@ def run_swiftpm_all_sdks(root: Path, sdk_tag: str, work_dir: Path) -> None:
             ignore=shutil.ignore_patterns(".build", ".swiftpm", "Package.resolved"),
         )
 
-        semver = sdk_tag.lstrip("v")
         pkg_manifest = isolated / "Package.swift"
         original = pkg_manifest.read_text(encoding="utf-8")
-        updated = re.sub(r'exact:\s*"\d+\.\d+\.\d+"', f'exact: "{semver}"', original)
+        updated = rewrite_swiftpm_package_manifest(
+            original,
+            native_sdk_tag=resolved_native,
+            design_system_tag=resolved_design_system,
+        )
         if updated != original:
             pkg_manifest.write_text(updated, encoding="utf-8")
 
@@ -556,8 +618,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     )
     parser.add_argument(
         "--sdk-tag",
-        default="v0.1.0",
-        help="Published SemVer tag to verify (default: v0.1.0)",
+        default=None,
+        help="Legacy unified SemVer tag fallback/override for all 4 SDKs when per-SDK flags are omitted",
+    )
+    parser.add_argument(
+        "--native-sdk-tag",
+        default=None,
+        help=f"Published SemVer tag for the 3 native SDKs (default: {DEFAULT_NATIVE_SDK_TAG})",
+    )
+    parser.add_argument(
+        "--design-system-tag",
+        default=None,
+        help=f"Published SemVer tag for traverse-design-system (default: {DEFAULT_DESIGN_SYSTEM_TAG})",
     )
     parser.add_argument(
         "--work-dir",
@@ -604,21 +676,35 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print("Consumer manifest autonomy check: PASS")
 
     try:
+        resolved_native, resolved_design_system = resolve_sdk_tags(
+            sdk_tag=args.sdk_tag,
+            native_sdk_tag=args.native_sdk_tag,
+            design_system_tag=args.design_system_tag,
+        )
         if args.run_cmake_dual_sdk:
             work_dir = Path(args.work_dir) if args.work_dir else Path("/tmp/consumer-check")
             run_cmake_dual_sdk(
                 root=root,
-                sdk_tag=args.sdk_tag,
+                sdk_tag=resolved_native,
                 work_dir=work_dir,
                 rec_sdk_dir=Path(args.rec_sdk_dir) if args.rec_sdk_dir else None,
                 route_sdk_dir=Path(args.route_sdk_dir) if args.route_sdk_dir else None,
             )
-            print(f"CMake dual-SDK consumer check ({args.sdk_tag}): PASS")
+            print(f"CMake dual-SDK consumer check ({resolved_native}): PASS")
 
         if args.run_swiftpm_all_sdks:
             work_dir = Path(args.work_dir) if args.work_dir else Path("/tmp/consumer-swiftpm")
-            run_swiftpm_all_sdks(root=root, sdk_tag=args.sdk_tag, work_dir=work_dir)
-            print(f"SwiftPM all-4-SDK consumer check ({args.sdk_tag}): PASS")
+            run_swiftpm_all_sdks(
+                root=root,
+                sdk_tag=None,
+                work_dir=work_dir,
+                native_sdk_tag=resolved_native,
+                design_system_tag=resolved_design_system,
+            )
+            print(
+                f"SwiftPM all-4-SDK consumer check "
+                f"(native={resolved_native}, design-system={resolved_design_system}): PASS"
+            )
     except (ValueError, FileNotFoundError, subprocess.CalledProcessError) as exc:
         print(f"CONSUMER CONTRACT EXECUTION FAILED: {exc}", file=sys.stderr)
         return 1

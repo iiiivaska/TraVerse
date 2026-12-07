@@ -19,10 +19,20 @@ on:
       - ".github/workflows/consumer-contract-gate.yml"
   workflow_dispatch:
     inputs:
-      sdk_tag:
-        description: "Published SemVer tag across all 4 iiiivaska/traverse-* SDK repos"
+      native_sdk_tag:
+        description: "Published SemVer tag for the 3 native SDKs (ride-recording-core, offline-routing-core, map-fog-engine)"
         required: false
         default: "v0.1.0"
+        type: string
+      design_system_tag:
+        description: "Published SemVer tag for traverse-design-system"
+        required: false
+        default: "v0.1.0"
+        type: string
+      sdk_tag:
+        description: "Legacy unified override: if non-empty, applies this SemVer tag to all 4 SDKs"
+        required: false
+        default: ""
         type: string
   schedule:
     - cron: "0 4 * * 1"
@@ -50,12 +60,20 @@ jobs:
 
       - name: Clone published C++ SDK tags outside monorepo & run dual-SDK CMake + CTest + symbol hygiene
         env:
-          SDK_TAG: ${{ inputs.sdk_tag || 'v0.1.0' }}
+          SDK_TAG: ${{ inputs.sdk_tag }}
+          NATIVE_SDK_TAG: ${{ inputs.native_sdk_tag || 'v0.1.0' }}
         run: |
-          python3 scripts/check-consumer-contract.py \
-            --run-cmake-dual-sdk \
-            --sdk-tag "$SDK_TAG" \
-            --work-dir /tmp/consumer-check
+          if [ -n "$SDK_TAG" ]; then
+            python3 scripts/check-consumer-contract.py \
+              --run-cmake-dual-sdk \
+              --sdk-tag "$SDK_TAG" \
+              --work-dir /tmp/consumer-check
+          else
+            python3 scripts/check-consumer-contract.py \
+              --run-cmake-dual-sdk \
+              --native-sdk-tag "$NATIVE_SDK_TAG" \
+              --work-dir /tmp/consumer-check
+          fi
 
   macos-swiftpm-consumer-contract:
     name: Gate 8 (macOS) — Published 4-SDK SwiftPM Consumer Contract
@@ -67,9 +85,19 @@ jobs:
 
       - name: Copy SwiftPM consumer outside monorepo & run swift test against 4 published SDK tags
         env:
-          SDK_TAG: ${{ inputs.sdk_tag || 'v0.1.0' }}
+          SDK_TAG: ${{ inputs.sdk_tag }}
+          NATIVE_SDK_TAG: ${{ inputs.native_sdk_tag || 'v0.1.0' }}
+          DESIGN_SYSTEM_TAG: ${{ inputs.design_system_tag || 'v0.1.0' }}
         run: |
-          python3 scripts/check-consumer-contract.py \
-            --run-swiftpm-all-sdks \
-            --sdk-tag "$SDK_TAG" \
-            --work-dir /tmp/consumer-swiftpm
+          if [ -n "$SDK_TAG" ]; then
+            python3 scripts/check-consumer-contract.py \
+              --run-swiftpm-all-sdks \
+              --sdk-tag "$SDK_TAG" \
+              --work-dir /tmp/consumer-swiftpm
+          else
+            python3 scripts/check-consumer-contract.py \
+              --run-swiftpm-all-sdks \
+              --native-sdk-tag "$NATIVE_SDK_TAG" \
+              --design-system-tag "$DESIGN_SYSTEM_TAG" \
+              --work-dir /tmp/consumer-swiftpm
+          fi
