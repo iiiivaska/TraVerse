@@ -3,6 +3,7 @@
 
 #include <unistd.h>
 
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -84,6 +85,37 @@ std::vector<uint8_t> synthetic_tile_bytes(uint32_t seed, size_t len) {
     return buf;
 }
 
+struct LogSinkCounter {
+    std::atomic<uint32_t> count{0u};
+    std::atomic<uint32_t> bad_layout{0u};
+};
+
+void rec_log_sink(const tv_rec_log_record_t* record, void* ctx) {
+    auto* counter = static_cast<LogSinkCounter*>(ctx);
+    if (record == nullptr || counter == nullptr) {
+        return;
+    }
+    if (record->struct_size != sizeof(tv_rec_log_record_t) ||
+        record->abi_version != TV_REC_LOG_ABI_VERSION ||
+        record->dict_version != TV_REC_LOG_DICT_VERSION) {
+        counter->bad_layout.fetch_add(1u, std::memory_order_relaxed);
+    }
+    counter->count.fetch_add(1u, std::memory_order_relaxed);
+}
+
+void route_log_sink(const tv_route_log_record_t* record, void* ctx) {
+    auto* counter = static_cast<LogSinkCounter*>(ctx);
+    if (record == nullptr || counter == nullptr) {
+        return;
+    }
+    if (record->struct_size != sizeof(tv_route_log_record_t) ||
+        record->abi_version != TV_ROUTE_LOG_ABI_VERSION ||
+        record->dict_version != TV_ROUTE_LOG_DICT_VERSION) {
+        counter->bad_layout.fetch_add(1u, std::memory_order_relaxed);
+    }
+    counter->count.fetch_add(1u, std::memory_order_relaxed);
+}
+
 }  // namespace
 
 int main() {
@@ -93,6 +125,45 @@ int main() {
     }
     if (tv_route_abi_version() != TV_ROUTE_CORE_ABI_VERSION) {
         std::fprintf(stderr, "offline-routing-core ABI mismatch\n");
+        return EXIT_FAILURE;
+    }
+
+    // INVARIANT (ADR-006 §3.1): register immutable process-lifetime sinks before any SDK handle.
+    static LogSinkCounter rec_sink_counter{};
+    static LogSinkCounter route_sink_counter{};
+    if (tv_rec_log_register_sink(&rec_log_sink, &rec_sink_counter) != TV_REC_OK ||
+        tv_rec_log_register_sink(&rec_log_sink, &rec_sink_counter) != TV_REC_ERR_INVALID_ARG) {
+        std::fprintf(stderr, "tv_rec_log_register_sink one-time contract failed\n");
+        return EXIT_FAILURE;
+    }
+    if (tv_route_log_register_sink(&route_log_sink, &route_sink_counter) != TV_ROUTE_OK ||
+        tv_route_log_register_sink(&route_log_sink, &route_sink_counter) != TV_ROUTE_ERR_INVALID_ARG) {
+        std::fprintf(stderr, "tv_route_log_register_sink one-time contract failed\n");
+        return EXIT_FAILURE;
+    }
+    const char* rec_ev_name = tv_rec_log_event_name(TV_REC_EV_WAL_OPEN);
+    const char* route_ev_name = tv_route_log_event_name(TV_ROUTE_EV_ACTOR_OPEN);
+    if (rec_ev_name == nullptr || rec_ev_name[0] == '\0' ||
+        route_ev_name == nullptr || route_ev_name[0] == '\0' ||
+        tv_rec_log_dict_version() != TV_REC_LOG_DICT_VERSION ||
+        tv_route_log_dict_version() != TV_ROUTE_LOG_DICT_VERSION) {
+        std::fprintf(stderr, "C11 log dictionary decoders failed\n");
+        return EXIT_FAILURE;
+    }
+    tv_rec_log_set_channel_level(TV_REC_LOG_CH_WAL, TV_REC_LOG_INFO);
+    tv_route_log_set_channel_level(TV_ROUTE_LOG_CH_ACTOR, TV_ROUTE_LOG_INFO);
+    tv_route_log_set_runtime_profile(TV_ROUTE_PROFILE_RELEASE);
+    if (tv_route_log_get_channel_level(TV_ROUTE_LOG_CH_MIDGARD) < TV_ROUTE_LOG_ERROR) {
+        std::fprintf(stderr, "Valhalla midgard Release ERROR clamp failed\n");
+        return EXIT_FAILURE;
+    }
+    tv_route_midgard_ingest_message(TV_ROUTE_LOG_WARN, "drop-in-release", 0);
+    const uint32_t after_clamped_warn = route_sink_counter.count.load(std::memory_order_relaxed);
+    tv_route_midgard_ingest_message(TV_ROUTE_LOG_ERROR, "no suitable edges", 171);
+    const uint32_t after_error = route_sink_counter.count.load(std::memory_order_relaxed);
+    if (after_clamped_warn != 0u || after_error < 1u) {
+        std::fprintf(stderr, "midgard Release clamp mismatch (warn=%u, err=%u)\n",
+                     after_clamped_warn, after_error);
         return EXIT_FAILURE;
     }
 
@@ -274,9 +345,25 @@ int main() {
         return EXIT_FAILURE;
     }
 
+    const uint32_t rec_logs = rec_sink_counter.count.load(std::memory_order_relaxed);
+    const uint32_t route_logs = route_sink_counter.count.load(std::memory_order_relaxed);
+    if (rec_logs == 0u || route_logs < 2u ||
+        rec_sink_counter.bad_layout.load(std::memory_order_relaxed) != 0u ||
+        route_sink_counter.bad_layout.load(std::memory_order_relaxed) != 0u) {
+        std::fprintf(stderr, "C11 log sink capture check failed (rec=%u, route=%u)\n",
+                     rec_logs, route_logs);
+        tv_rec_cellset_free(decoded_cells);
+        tv_rec_buffer_free(&cell_buf);
+        tv_rec_clipped_track_free(&clipped);
+        tv_rec_wal_recovery_free(&recovery);
+        cleanup();
+        return EXIT_FAILURE;
+    }
+
     std::printf(
         "dual-sdk consumer contract: PASS (rec_abi=%u, rec_h3=%u, route_abi=%u, "
-        "wal_fixes=%zu, clipped_segs=%u, cells=%zu, route_m=%.1f, stack=%zu, tile=%u)\n",
+        "wal_fixes=%zu, clipped_segs=%u, cells=%zu, route_m=%.1f, stack=%zu, tile=%u, "
+        "rec_logs=%u, route_logs=%u)\n",
         tv_rec_abi_version(),
         tv_rec_h3_pin_major(),
         tv_route_abi_version(),
@@ -285,7 +372,9 @@ int main() {
         decoded_count,
         routed_distance_m,
         stack_bytes,
-        tile_index);
+        tile_index,
+        rec_logs,
+        route_logs);
 
     tv_rec_cellset_free(decoded_cells);
     tv_rec_buffer_free(&cell_buf);

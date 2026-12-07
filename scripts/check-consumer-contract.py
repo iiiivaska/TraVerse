@@ -21,7 +21,7 @@ TEXT_SUFFIXES = {
     ".swift", ".kt", ".kts", ".java", ".json", ".yml", ".yaml", ".pro", ".md",
 }
 
-DEFAULT_NATIVE_SDK_TAG = "v0.1.0"
+DEFAULT_NATIVE_SDK_TAG = "v0.2.0"
 DEFAULT_DESIGN_SYSTEM_TAG = "v0.1.0"
 
 PUBLISHED_SDK_REPOS: Dict[str, str] = {
@@ -530,6 +530,8 @@ def run_cmake_dual_sdk(
                 "tv_rec_h3_pin_major",
                 "--require-symbol",
                 "tv_rec_buffer_free",
+                "--require-symbol",
+                "tv_rec_log_register_sink",
             ]
         )
         _run(
@@ -541,6 +543,8 @@ def run_cmake_dual_sdk(
                 "tv_route_abi_version",
                 "--require-symbol",
                 "tv_route_buffer_free",
+                "--require-symbol",
+                "tv_route_log_register_sink",
             ]
         )
 

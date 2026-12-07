@@ -7,6 +7,11 @@ import TraVerseDesignSystem
 import XCTest
 
 final class ConsumerContractTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        NativeLogSinkBootstrap.ensureRegistered()
+    }
+
     func testAllFourPublishedSDKsCoexistAndBridgeTokens() throws {
         let summary = try PublishedSDKContractProbe.runProbe()
 
@@ -88,5 +93,51 @@ final class ConsumerContractTests: XCTestCase {
 
         let controller = try MapFogEngineController()
         XCTAssertEqual(controller.effectiveTargetFps, 60)
+    }
+
+    func testNativeV020C11LogSinksAcrossAllThreeNativeSDKs() throws {
+        let report = NativeLogSinkBootstrap.ensureRegistered()
+
+        XCTAssertEqual(report.recFirstStatus, 0)
+        XCTAssertEqual(report.recRepeatStatus, 1)
+        XCTAssertEqual(report.routeFirstStatus, 0)
+        XCTAssertEqual(report.routeRepeatStatus, 1)
+        XCTAssertEqual(report.fogFirstStatus, 0)
+        XCTAssertEqual(report.fogRepeatStatus, 1)
+
+        XCTAssertEqual(report.recDictVersion, 1)
+        XCTAssertEqual(report.routeDictVersion, 1)
+        XCTAssertEqual(report.fogDictVersion, 1)
+        XCTAssertFalse(report.recEventName.isEmpty)
+        XCTAssertFalse(report.routeEventName.isEmpty)
+        XCTAssertFalse(report.fogEventName.isEmpty)
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tv-swiftpm-logs-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let recBefore = NativeLogSinkBootstrap.recCounts().count
+        let wal = try DurableWAL(path: tempDir.appendingPathComponent("smoke.wal").path)
+        try wal.close()
+        let recAfter = NativeLogSinkBootstrap.recCounts()
+        XCTAssertGreaterThan(recAfter.count, recBefore)
+        XCTAssertEqual(recAfter.badLayout, 0)
+
+        let clamps = NativeLogSinkBootstrap.verifyReleaseClamps()
+        XCTAssertTrue(clamps.routeWarnDropped)
+        XCTAssertTrue(clamps.routeErrorEmitted)
+        XCTAssertTrue(clamps.fogWarnDropped)
+        XCTAssertTrue(clamps.fogErrorEmitted)
+
+        let fogBefore = NativeLogSinkBootstrap.fogCounts().count
+        _ = try MapFogEngineController()
+        let fogAfter = NativeLogSinkBootstrap.fogCounts()
+        XCTAssertGreaterThan(fogAfter.count, fogBefore)
+        XCTAssertEqual(fogAfter.badLayout, 0)
+
+        let routeAfter = NativeLogSinkBootstrap.routeCounts()
+        XCTAssertGreaterThan(routeAfter.count, 0)
+        XCTAssertEqual(routeAfter.badLayout, 0)
     }
 }
