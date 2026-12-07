@@ -101,7 +101,7 @@ class LocationSessionAdapter(
                 if (current.sessionState == LocationSessionState.PERMISSION_DENIED ||
                     current.sessionState == LocationSessionState.PERMISSION_RESTRICTED
                 ) {
-                    LocationSessionState.IDLE
+                    if (current.activeRideId != null) LocationSessionState.PAUSED else LocationSessionState.IDLE
                 } else {
                     current.sessionState
                 }

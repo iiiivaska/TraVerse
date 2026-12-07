@@ -77,4 +77,36 @@ class LocationSessionAdapterTest {
         assertEquals(3, adapter.state.value.rejectedFixCount)
         assertEquals(LocationSessionState.IDLE, adapter.state.value.sessionState)
     }
+
+    @Test
+    fun preservesResumableRideAcrossMidRidePermissionRevocationAndRestore() = runTest {
+        val recording = NativeRecordingAdapter(FakeNativeRecordingBridge(), "/var/tmp/wal", uuidGen, redactor)
+        val adapter = LocationSessionAdapter(recordingPort = recording, redactor = redactor)
+        val rideId = uuidGen.next()
+
+        adapter.onAuthorizationChanged(LocationAuthorizationState.AUTHORIZED_ALWAYS)
+        assertTrue(adapter.startSession(rideId))
+        assertIs<LocationFixDecision.Accepted>(
+            adapter.onRawFix(RawLocationFix(52.5145, 13.3501, 1_000L, horizontalAccuracyMeters = 5.0)),
+        )
+
+        adapter.onAuthorizationChanged(LocationAuthorizationState.DENIED)
+        assertEquals(LocationSessionState.PERMISSION_DENIED, adapter.state.value.sessionState)
+        assertIs<LocationFixDecision.Rejected>(
+            adapter.onRawFix(RawLocationFix(52.5150, 13.3505, 2_000L, horizontalAccuracyMeters = 5.0)),
+        ).also { assertEquals(LocationFixRejection.SESSION_NOT_RECORDING, it.reason) }
+
+        adapter.onAuthorizationChanged(LocationAuthorizationState.AUTHORIZED_WHEN_IN_USE)
+        assertEquals(LocationSessionState.PAUSED, adapter.state.value.sessionState)
+        assertTrue(adapter.resumeSession())
+        assertEquals(LocationSessionState.RECORDING, adapter.state.value.sessionState)
+        assertIs<LocationFixDecision.Accepted>(
+            adapter.onRawFix(RawLocationFix(52.5160, 13.3515, 3_000L, horizontalAccuracyMeters = 5.0)),
+        )
+
+        val track = adapter.stopAndFinalize()
+        assertNotNull(track)
+        assertEquals(2, track.allPoints.size)
+        assertEquals(LocationSessionState.IDLE, adapter.state.value.sessionState)
+    }
 }

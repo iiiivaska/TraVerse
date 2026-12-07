@@ -153,7 +153,7 @@ class TraVerseRedactor : RedactorPort {
             RegexOption.IGNORE_CASE,
         )
         private val HEALTHKIT_KV_RE = Regex(
-            """\b(?:heart_?rate|resting_?heart_?rate|active_?energy_?burned|vo2_?max|hk_?workout(?:_?uuid)?|health_?kit(?:_?[a-z0-9_]+)?)\s*[:=]\s*[^\s,;)}\]]+""",
+            """["']?(?:heart_?rate|resting_?heart_?rate|active_?energy_?burned|vo2_?max|hk_?workout(?:_?uuid)?|health_?kit(?:_?[a-z0-9_]+)?)["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;)}\]]+)""",
             RegexOption.IGNORE_CASE,
         )
         private val HEALTHKIT_BPM_RE = Regex(
@@ -166,7 +166,7 @@ class TraVerseRedactor : RedactorPort {
         )
 
         private val PRIVACY_ZONE_FIELD_RE = Regex(
-            """(?:PrivacyZone\([^)]*\)|\bprivacy_?zone(?:_?name)?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;)}\]]+))""",
+            """(?:PrivacyZone\([^)]*\)|["']?privacy_?zone(?:_?name)?["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;)}\]]+))""",
             RegexOption.IGNORE_CASE,
         )
         private val LOCAL_PATH_RE = Regex(
@@ -184,7 +184,7 @@ class TraVerseRedactor : RedactorPort {
             """\b(?:rc_|appl_|goog_|sk_|sk-|pk_|rk_|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|AIza|AKIA|ASIA|xox[baprs]-|fc-)[A-Za-z0-9._-]{8,}\b""",
         )
         private val KEYED_SECRET_RE = Regex(
-            """(\b(?:api_?key|api_?secret|access_?token|refresh_?token|client_?secret|secret_?key|private_?key|password|authorization)\b)(\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;)}\]]+)""",
+            """(["']?(?:api_?key|api_?secret|access_?token|refresh_?token|client_?secret|secret_?key|private_?key|password|authorization)["']?)(\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;)}\]]+)""",
             RegexOption.IGNORE_CASE,
         )
 

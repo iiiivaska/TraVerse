@@ -173,4 +173,20 @@ class TraVerseRedactorTest {
         assertFalse(redacted.contains("-3.4e1"), "Leaked sci pair: $redacted")
         assertFalse(redacted.contains("1.5e2"), "Leaked sci pair: $redacted")
     }
+
+    @Test
+    fun scrubsJsonQuotedSecretsHealthKitAndPrivacyZoneKeys() {
+        val opaqueTok = "opaque" + "CredentialValue98765"
+        val secretPwd = "super" + "SecretPassphrase42"
+        val raw = """{"access_token":"$opaqueTok","password":"$secretPwd","heartRate":168,"privacy_zone_name":"MyHomeSpot"}"""
+
+        val redacted = redactor.redactMessage(raw)
+        assertFalse(redacted.contains(opaqueTok), "Leaked JSON access_token: $redacted")
+        assertFalse(redacted.contains(secretPwd), "Leaked JSON password: $redacted")
+        assertFalse(redacted.contains("168"), "Leaked JSON heartRate: $redacted")
+        assertFalse(redacted.contains("MyHomeSpot"), "Leaked JSON privacy_zone_name: $redacted")
+        assertTrue(redacted.contains(TraVerseRedactor.REDACTED_SECRET), "Missing secret marker: $redacted")
+        assertTrue(redacted.contains(TraVerseRedactor.REDACTED_HEALTHKIT), "Missing HK marker: $redacted")
+        assertTrue(redacted.contains(TraVerseRedactor.REDACTED_PRIVACY_ZONE), "Missing PZ marker: $redacted")
+    }
 }
