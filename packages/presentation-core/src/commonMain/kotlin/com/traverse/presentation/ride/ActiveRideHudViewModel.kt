@@ -5,6 +5,7 @@ import com.traverse.domain.entitlements.AccessState
 import com.traverse.domain.entitlements.EntitlementEngine
 import com.traverse.domain.entitlements.RemoteEntitlementSnapshot
 import com.traverse.domain.model.HexId
+import com.traverse.domain.model.IntegrityFlag
 import com.traverse.domain.model.Ride
 import com.traverse.domain.model.RideProvenance
 import com.traverse.domain.model.SourceProvider
@@ -100,6 +101,10 @@ public sealed interface ActiveRideHudEffect {
     public data class PostRideDowngradeApplied(val showOfflineRecheckBanner: Boolean) : ActiveRideHudEffect
 }
 
+public fun interface StartCellResolverPort {
+    public suspend fun resolveStartH3Res8(firstPoint: TrackPoint): HexId?
+}
+
 public class ActiveRideHudViewModel(
     private val recordingPort: RecordingPort,
     private val storagePort: StoragePort,
@@ -108,6 +113,7 @@ public class ActiveRideHudViewModel(
     private val idGenerator: UuidV7Generator,
     private val redactor: RedactorPort,
     scope: CoroutineScope,
+    private val startCellResolver: StartCellResolverPort = StartCellResolverPort { null },
 ) : StateViewModel<ActiveRideHudUiState, ActiveRideHudEffect>(
     initialState = ActiveRideHudUiState(),
     scope = scope,
@@ -115,6 +121,7 @@ public class ActiveRideHudViewModel(
     private val transitionGate = InFlightGate()
     private val fixMutex = Mutex()
     private var baselineUnlockedHexIds: Set<HexId> = emptySet()
+    private var firstConfirmedPoint: TrackPoint? = null
     private var lastConfirmedPoint: TrackPoint? = null
     private var capturedStartH3Res8: HexId? = null
     private var startRequested: Boolean = false
@@ -122,6 +129,7 @@ public class ActiveRideHudViewModel(
     private var dispatchSegmentEpoch: Long = 0L
     private var lastConfirmedSegmentEpoch: Long? = null
     private val gapRestartPoints: MutableList<TrackPoint> = mutableListOf()
+    private val hexByConfirmedPoint: MutableMap<TrackPoint, HexId> = linkedMapOf()
 
     public fun onIntent(intent: ActiveRideHudIntent) {
         when (intent) {
@@ -167,12 +175,14 @@ public class ActiveRideHudViewModel(
                         onSuccess = { (idAndStart, baseline, eval) ->
                             val (rideId, startedAtMs) = idAndStart
                             baselineUnlockedHexIds = baseline
+                            firstConfirmedPoint = null
                             lastConfirmedPoint = null
                             capturedStartH3Res8 = null
                             finalizeRequested = false
                             dispatchSegmentEpoch = 0L
                             lastConfirmedSegmentEpoch = null
                             gapRestartPoints.clear()
+                            hexByConfirmedPoint.clear()
                             updateState {
                                 ActiveRideHudUiState(
                                     phase = RideRecordingPhase.RECORDING,
@@ -248,10 +258,16 @@ public class ActiveRideHudViewModel(
                             0.0
                         }
 
+                        if (firstConfirmedPoint == null) {
+                            firstConfirmedPoint = intent.point
+                        }
                         lastConfirmedPoint = intent.point
                         lastConfirmedSegmentEpoch = fixSegmentEpoch
                         if (capturedStartH3Res8 == null && intent.startH3Res8 != null) {
                             capturedStartH3Res8 = intent.startH3Res8
+                        }
+                        if (intent.discoveredHexId != null) {
+                            hexByConfirmedPoint[intent.point] = intent.discoveredHexId
                         }
 
                         updateState { current ->
@@ -332,11 +348,33 @@ public class ActiveRideHudViewModel(
 
                     val result = runCancellableCatching {
                         val rawTrack = recordingPort.finalizeRide(rideId)
+                        // INVARIANT: never finalize confirmed GPS fixes without a persisted Track (ADR-003 §2.3).
+                        if (snapshot.confirmedFixCount > 0 && (rawTrack == null || rawTrack.allPoints.isEmpty())) {
+                            error("Recording WAL finalization returned no Track")
+                        }
                         val track = rawTrack?.let { splitTrackAtGapBoundaries(it, gapRestartPoints) }
                         val endedAtMs = maxOf(startedAtMs, clock.nowEpochMs().coerceAtLeast(0L))
+                        // INVARIANT: startH3Res8 must be a genuine H3 Res 8 cell for MultiSourceDeduplicator — never a Res 10 hex or placeholder.
                         val startCell = capturedStartH3Res8
-                            ?: snapshot.sessionHexIds.firstOrNull()
-                            ?: DEFAULT_START_H3_RES8
+                            ?: firstConfirmedPoint?.let { startCellResolver.resolveStartH3Res8(it) }
+                            ?: error("Missing H3 Res 8 start cell for Ride")
+                        val hasMotorizedSegments = track?.segments?.any { it.suspectedMotorized } == true
+                        val integrityFlag = if (hasMotorizedSegments) {
+                            IntegrityFlag.TRIMMED_MOTORIZED
+                        } else {
+                            IntegrityFlag.CLEAN
+                        }
+                        // INVARIANT: ADR-003 §2.4 prohibits revealing Hexes from suspected_motorized segments before user override.
+                        val eligibleHexIds = if (hasMotorizedSegments) {
+                            track?.segments.orEmpty()
+                                .asSequence()
+                                .filterNot { it.suspectedMotorized }
+                                .flatMap { it.points.asSequence() }
+                                .mapNotNull { hexByConfirmedPoint[it] }
+                                .toCollection(LinkedHashSet())
+                        } else {
+                            snapshot.sessionHexIds
+                        }
                         val ride = Ride(
                             id = rideId,
                             riderId = riderId,
@@ -347,9 +385,12 @@ public class ActiveRideHudViewModel(
                             endedAtMs = endedAtMs,
                             distanceMeters = snapshot.distanceMeters,
                             startH3Res8 = startCell,
-                            unlockedHexIds = snapshot.sessionHexIds,
+                            unlockedHexIds = eligibleHexIds,
                             track = track,
-                            provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
+                            provenance = RideProvenance(
+                                sourceProvider = SourceProvider.NATIVE_GPS,
+                                integrityFlag = integrityFlag,
+                            ),
                         )
                         storagePort.saveRide(ride)
 
@@ -493,6 +534,7 @@ public class ActiveRideHudViewModel(
             return
         }
         baselineUnlockedHexIds = emptySet()
+        firstConfirmedPoint = null
         lastConfirmedPoint = null
         capturedStartH3Res8 = null
         startRequested = false
@@ -500,12 +542,9 @@ public class ActiveRideHudViewModel(
         dispatchSegmentEpoch = 0L
         lastConfirmedSegmentEpoch = null
         gapRestartPoints.clear()
+        hexByConfirmedPoint.clear()
         updateState { current ->
             ActiveRideHudUiState(accessState = current.accessState)
         }
-    }
-
-    private companion object {
-        val DEFAULT_START_H3_RES8: HexId = HexId(0x8828308281fffffL)
     }
 }

@@ -249,4 +249,56 @@ class PostRideSummaryViewModelTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun overrideQuarantinedDescentDiscardsUiUpdateAfterSwitchingToAnotherRide() = runTest {
+        val rideBId = UuidV7.generate(1_700_000_099_000L)
+        val rideA = sampleRide(
+            source = SourceProvider.NATIVE_GPS,
+            integrity = IntegrityFlag.TRIMMED_MOTORIZED,
+            quarantinedSegment = true,
+        )
+        val rideB = sampleRide(
+            source = SourceProvider.APPLE_HEALTHKIT,
+            integrity = IntegrityFlag.CLEAN,
+            quarantinedSegment = false,
+        ).copy(
+            id = rideBId,
+            track = sampleRide().track!!.copy(rideId = rideBId),
+        )
+        val saveGate = CompletableDeferred<Unit>()
+        var blockNextSave = false
+        val storage = FakeStoragePort().apply {
+            onSaveRide = {
+                if (blockNextSave) {
+                    blockNextSave = false
+                    saveGate.await()
+                }
+            }
+        }
+        storage.saveRide(rideA)
+        storage.saveRide(rideB)
+
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = PostRideSummaryViewModel(storage, FakeCircleClipperPort(), FakeRedactorPort(), scope)
+            vm.onIntent(PostRideSummaryIntent.LoadRide(rideA.id))
+            advanceUntilIdle()
+
+            blockNextSave = true
+            vm.onIntent(PostRideSummaryIntent.OverrideQuarantinedDescent)
+            testScheduler.runCurrent()
+
+            vm.onIntent(PostRideSummaryIntent.LoadRide(rideB.id))
+            saveGate.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(rideB.id, vm.uiState.value.ride?.id)
+            assertFalse(vm.uiState.value.isSocialShareEligible)
+            assertEquals(IntegrityFlag.CLEAN, vm.uiState.value.integrityFlag)
+            assertEquals(IntegrityFlag.USER_OVERRIDDEN_DESCENT, storage.getRideById(rideA.id)?.provenance?.integrityFlag)
+        } finally {
+            scope.cancel()
+        }
+    }
 }

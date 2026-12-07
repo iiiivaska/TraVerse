@@ -69,6 +69,7 @@ public class PostRideSummaryViewModel(
     private val overrideGate = InFlightGate()
     private var loadJob: Job? = null
     private var exportJob: Job? = null
+    private var rideLoadGeneration: Long = 0L
     private var latestExportRequestId: Long = 0L
 
     public fun onIntent(intent: PostRideSummaryIntent) {
@@ -83,6 +84,7 @@ public class PostRideSummaryViewModel(
     }
 
     private fun loadRide(rideId: UuidV7) {
+        val loadGeneration = ++rideLoadGeneration
         invalidateExportPreview()
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
@@ -93,6 +95,7 @@ public class PostRideSummaryViewModel(
                     val zones = storagePort.getAllPrivacyZones()
                     ride to zones
                 }
+                if (loadGeneration != rideLoadGeneration) return@launch
                 result.fold(
                     onSuccess = { (ride, zones) ->
                         if (ride == null) {
@@ -127,7 +130,9 @@ public class PostRideSummaryViewModel(
                     },
                 )
             } finally {
-                updateState { it.copy(isLoading = false) }
+                if (loadGeneration == rideLoadGeneration) {
+                    updateState { it.copy(isLoading = false) }
+                }
             }
         }
     }
@@ -137,6 +142,8 @@ public class PostRideSummaryViewModel(
         if (!currentState.canOverrideDescent) return
         if (!overrideGate.tryAcquire()) return
 
+        val expectedGeneration = rideLoadGeneration
+        val targetRideId = currentRide.id
         invalidateExportPreview()
         viewModelScope.launch {
             try {
@@ -153,6 +160,8 @@ public class PostRideSummaryViewModel(
                     storagePort.saveRide(updatedRide)
                     updatedRide
                 }
+                // WHY: discard UI update if Rider switched to another Ride while saveRide() was suspended.
+                if (rideLoadGeneration != expectedGeneration || currentState.ride?.id != targetRideId) return@launch
                 result.fold(
                     onSuccess = { updatedRide ->
                         updateState {

@@ -6,7 +6,10 @@ import com.traverse.domain.entitlements.PersistedEntitlementState
 import com.traverse.domain.entitlements.PlanType
 import com.traverse.domain.entitlements.RemoteEntitlementSnapshot
 import com.traverse.domain.model.HexId
+import com.traverse.domain.model.IntegrityFlag
+import com.traverse.domain.model.Track
 import com.traverse.domain.model.TrackPoint
+import com.traverse.domain.model.TrackSegment
 import com.traverse.domain.model.UuidV7
 import com.traverse.domain.model.UuidV7Generator
 import com.traverse.presentation.testsupport.FakeClock
@@ -144,12 +147,22 @@ class ActiveRideHudViewModelTest {
             assertEquals(1, recording.startRideCalls)
             assertEquals(RideRecordingPhase.RECORDING, vm.uiState.value.phase)
 
+            val recordedFix = TrackPoint(47.3769, 8.5417, timestampMs = clock.currentMs, speedMps = 5.0)
+            vm.onIntent(
+                ActiveRideHudIntent.RecordFix(
+                    point = recordedFix,
+                    discoveredHexId = hexA,
+                    startH3Res8 = startRes8,
+                ),
+            )
+            advanceUntilIdle()
+
             recording.onFinalizeRide = { id ->
                 finalizeGate.await()
-                com.traverse.domain.model.Track(
+                Track(
                     id = UuidV7.generate(clock.currentMs),
                     rideId = id,
-                    segments = emptyList(),
+                    segments = listOf(TrackSegment(index = 0, points = listOf(recordedFix))),
                 )
             }
             vm.onIntent(ActiveRideHudIntent.FinishRide)
@@ -479,6 +492,155 @@ class ActiveRideHudViewModelTest {
             assertEquals(listOf(p1), segments[0].points)
             assertEquals(listOf(p2), segments[1].points)
             assertEquals(0.0, vm.uiState.value.distanceMeters, 1e-6)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun finalizeReturningNullTrackWithConfirmedFixesKeepsRidePausedForRecovery() = runTest {
+        val clock = FakeClock(1_700_000_000_000L)
+        val storage = FakeStoragePort()
+        val recording = FakeRecordingPort().apply {
+            onFinalizeRide = { null }
+        }
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = ActiveRideHudViewModel(
+                recordingPort = recording,
+                storagePort = storage,
+                entitlementEngine = EntitlementEngine(clock),
+                clock = clock,
+                idGenerator = UuidV7Generator(clock, Random(41)),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+
+            vm.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId))
+            vm.onIntent(
+                ActiveRideHudIntent.RecordFix(
+                    point = TrackPoint(47.3769, 8.5417, timestampMs = clock.currentMs, speedMps = 5.0),
+                    discoveredHexId = hexA,
+                    startH3Res8 = startRes8,
+                ),
+            )
+            advanceUntilIdle()
+
+            vm.onIntent(ActiveRideHudIntent.FinishRide)
+            advanceUntilIdle()
+
+            assertEquals(RideRecordingPhase.PAUSED, vm.uiState.value.phase)
+            assertNull(vm.uiState.value.completedRide)
+            assertNotNull(vm.uiState.value.errorMessage)
+            assertEquals(0, storage.rides.size)
+            assertEquals(1, vm.uiState.value.confirmedFixCount)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun finalizeExcludesMotorizedSegmentHexesAndSetsTrimmedMotorizedFlag() = runTest {
+        val clock = FakeClock(1_700_000_000_000L)
+        val storage = FakeStoragePort()
+        val pClean = TrackPoint(47.3769, 8.5417, timestampMs = clock.currentMs, speedMps = 6.0)
+        val pMotorized = TrackPoint(47.3900, 8.5417, timestampMs = clock.currentMs + 10_000L, speedMps = 25.0)
+        val recording = FakeRecordingPort().apply {
+            onFinalizeRide = { rideId ->
+                Track(
+                    id = UuidV7.generate(clock.currentMs),
+                    rideId = rideId,
+                    segments = listOf(
+                        TrackSegment(index = 0, points = listOf(pClean), suspectedMotorized = false),
+                        TrackSegment(index = 1, points = listOf(pMotorized), suspectedMotorized = true),
+                    ),
+                )
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = ActiveRideHudViewModel(
+                recordingPort = recording,
+                storagePort = storage,
+                entitlementEngine = EntitlementEngine(clock),
+                clock = clock,
+                idGenerator = UuidV7Generator(clock, Random(42)),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+
+            vm.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId))
+            vm.onIntent(ActiveRideHudIntent.RecordFix(point = pClean, discoveredHexId = hexA, startH3Res8 = startRes8))
+            vm.onIntent(ActiveRideHudIntent.RecordFix(point = pMotorized, discoveredHexId = hexB))
+            advanceUntilIdle()
+
+            vm.onIntent(ActiveRideHudIntent.FinishRide)
+            advanceUntilIdle()
+
+            val ride = assertNotNull(vm.uiState.value.completedRide)
+            assertEquals(IntegrityFlag.TRIMMED_MOTORIZED, ride.provenance.integrityFlag)
+            assertEquals(setOf(hexA), ride.unlockedHexIds)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun finalizeResolvesStartH3Res8ViaResolverAndRejectsMissingStartCell() = runTest {
+        val clock = FakeClock(1_700_000_000_000L)
+        val storage = FakeStoragePort()
+        val recording = FakeRecordingPort()
+        val resolvedRes8 = HexId(0x8828308283fffffL)
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vmWithoutResolver = ActiveRideHudViewModel(
+                recordingPort = recording,
+                storagePort = storage,
+                entitlementEngine = EntitlementEngine(clock),
+                clock = clock,
+                idGenerator = UuidV7Generator(clock, Random(43)),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+            vmWithoutResolver.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId))
+            vmWithoutResolver.onIntent(
+                ActiveRideHudIntent.RecordFix(
+                    point = TrackPoint(47.3769, 8.5417, timestampMs = clock.currentMs),
+                    discoveredHexId = hexA,
+                    startH3Res8 = null,
+                ),
+            )
+            advanceUntilIdle()
+
+            vmWithoutResolver.onIntent(ActiveRideHudIntent.FinishRide)
+            advanceUntilIdle()
+            assertEquals(RideRecordingPhase.PAUSED, vmWithoutResolver.uiState.value.phase)
+            assertEquals(0, storage.rides.size)
+
+            val vmWithResolver = ActiveRideHudViewModel(
+                recordingPort = FakeRecordingPort(),
+                storagePort = storage,
+                entitlementEngine = EntitlementEngine(clock),
+                clock = clock,
+                idGenerator = UuidV7Generator(clock, Random(44)),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+                startCellResolver = StartCellResolverPort { resolvedRes8 },
+            )
+            vmWithResolver.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId))
+            vmWithResolver.onIntent(
+                ActiveRideHudIntent.RecordFix(
+                    point = TrackPoint(47.3769, 8.5417, timestampMs = clock.currentMs),
+                    discoveredHexId = hexA,
+                    startH3Res8 = null,
+                ),
+            )
+            advanceUntilIdle()
+
+            vmWithResolver.onIntent(ActiveRideHudIntent.FinishRide)
+            advanceUntilIdle()
+            val ride = assertNotNull(vmWithResolver.uiState.value.completedRide)
+            assertEquals(resolvedRes8, ride.startH3Res8)
         } finally {
             scope.cancel()
         }
