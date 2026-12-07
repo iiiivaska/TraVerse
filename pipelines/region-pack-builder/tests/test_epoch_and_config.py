@@ -113,7 +113,10 @@ local f10, kv10 = ways_proc({{highway="cycleway", ["oneway:bicycle"]="yes"}}, 2)
 assert(f10 == 0 and kv10.bike_forward == "true" and kv10.bike_backward == "false")
 
 local f11, kv11 = ways_proc({{highway="cycleway", ["oneway:bicycle"]="-1"}}, 2)
-assert(f11 == 0 and kv11.bike_forward == "false" and kv11.bike_backward == "true")
+assert(f11 == 0 and kv11.bike_forward == "false" and kv11.bike_backward == "true" and kv11.oneway == "false" and kv11.oneway_reverse == "true")
+
+local f12, kv12 = ways_proc({{highway="track", oneway="yes", ["mtb:scale"]="1"}}, 3)
+assert(f12 == 0 and kv12.bike_forward == "true" and kv12.bike_backward == "false" and kv12.oneway == "true" and kv12.oneway_reverse == "false")
 
 local nf1, nkv1 = nodes_proc({{barrier="wall"}}, 1)
 assert(nf1 == 0 and nkv1.access_mask == 0 and nkv1.tagged_access == 1)

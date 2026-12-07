@@ -284,6 +284,18 @@ function ways_proc(kv, nokeys)
   kv["bike_forward"] = bike_forward
   kv["bike_backward"] = bike_backward
 
+  -- INVARIANT (Valhalla pbfgraphparser.cc): normalize oneway/oneway_reverse to "true"/"false" so mtb:scale never re-enables blocked directions
+  if bike_forward == "true" and bike_backward == "false" then
+    kv["oneway"] = "true"
+    kv["oneway_reverse"] = "false"
+  elseif bike_forward == "false" and bike_backward == "true" then
+    kv["oneway"] = "false"
+    kv["oneway_reverse"] = "true"
+  else
+    kv["oneway"] = "false"
+    kv["oneway_reverse"] = "false"
+  end
+
   local rc = ROAD_CLASS[highway] or 7
   kv["road_class"] = rc
   kv["default_speed"] = DEFAULT_SPEED[rc]
