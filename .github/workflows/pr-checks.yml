@@ -19,6 +19,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Validate Conventional PR title
         env:
@@ -67,6 +69,11 @@ jobs:
           print("PR template sections OK")
           PY
 
+      - name: Verify root README.md sync (on non-draft, non-Dependabot PRs)
+        if: ${{ !github.event.pull_request.draft && github.event.pull_request.user.login != 'dependabot[bot]' }}
+        run: |
+          python3 scripts/check-readme-sync.py --check-structure --diff-base "origin/${{ github.event.pull_request.base.ref }}"
+
       - name: Validate JSON configs, cross-agent hooks, and shell scripts
         run: |
           python3 -c '
@@ -89,6 +96,7 @@ jobs:
           python3 scripts/context-budget.py --self-test
           python3 scripts/orchestrator-handoff.py --self-test
           python3 scripts/arch-council.py --self-test
+          python3 scripts/check-readme-sync.py --self-test
           python3 scripts/check-pr-merge-gate.py --self-test
           bash -n scripts/pr-screenshot.sh scripts/setup-hooks.sh scripts/codex-pr-review.sh scripts/sync-main.sh .githooks/pre-commit .githooks/commit-msg .githooks/pre-push
           echo "Shell syntax OK"

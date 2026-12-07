@@ -49,3 +49,4 @@ Closes #<!-- номер тикета -->
 
 - [ ] Терминология соответствует `CONTEXT.md` (или `CONTEXT.md` обновлён в этом PR)
 - [ ] Учтены существующие решения из `docs/adr/` (или добавлен новый ADR для критичного компромисса)
+- [ ] Корневой `README.md` синхронизирован с изменениями PR (`python3 scripts/check-readme-sync.py --diff-base origin/main` → PASS)

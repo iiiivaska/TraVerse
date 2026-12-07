@@ -35,6 +35,8 @@ jobs:
           python3 scripts/context-budget.py --self-test
           python3 scripts/orchestrator-handoff.py --self-test
           python3 scripts/arch-council.py --self-test
+          python3 scripts/check-readme-sync.py --self-test
+          python3 scripts/check-readme-sync.py --check-structure
           python3 scripts/check-pr-merge-gate.py --self-test
 
       - name: Scan all tracked files with built-in scanner
