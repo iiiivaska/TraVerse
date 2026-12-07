@@ -32,8 +32,19 @@ add_test(
     COMMAND test_cellset_and_clip "${CMAKE_SOURCE_DIR}/fixtures/hexset_v1_golden.bin"
 )
 
-add_executable(fuzz_parsers_smoke "${CMAKE_SOURCE_DIR}/fuzz/fuzz_parsers.cpp")
-target_link_libraries(fuzz_parsers_smoke PRIVATE traverse_ride_recording_core)
+if(TV_REC_ENABLE_LIBFUZZER)
+    # Link coverage-instrumented OBJECT files directly with libFuzzer runtime so
+    # every branch inside FIT/GPX/TCX/ZIP/DEFLATE parsers reports coverage feedback.
+    add_executable(fuzz_parsers_smoke
+        "${CMAKE_SOURCE_DIR}/fuzz/fuzz_parsers.cpp"
+        $<TARGET_OBJECTS:traverse_ride_recording_obj>
+    )
+    target_include_directories(fuzz_parsers_smoke PRIVATE "${CMAKE_SOURCE_DIR}/include")
+    target_compile_definitions(fuzz_parsers_smoke PRIVATE TV_REC_HAS_LIBFUZZER=1)
+else()
+    add_executable(fuzz_parsers_smoke "${CMAKE_SOURCE_DIR}/fuzz/fuzz_parsers.cpp")
+    target_link_libraries(fuzz_parsers_smoke PRIVATE traverse_ride_recording_core)
+endif()
 target_compile_features(fuzz_parsers_smoke PRIVATE cxx_std_20)
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|AppleClang|GNU")
     target_compile_options(fuzz_parsers_smoke PRIVATE -Wall -Wextra -Wpedantic)
@@ -42,7 +53,6 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|AppleClang|GNU")
         target_link_options(fuzz_parsers_smoke PRIVATE -fsanitize=address,undefined)
     endif()
     if(TV_REC_ENABLE_LIBFUZZER)
-        target_compile_definitions(fuzz_parsers_smoke PRIVATE TV_REC_HAS_LIBFUZZER=1)
         target_compile_options(fuzz_parsers_smoke PRIVATE -fsanitize=fuzzer)
         target_link_options(fuzz_parsers_smoke PRIVATE -fsanitize=fuzzer)
     endif()

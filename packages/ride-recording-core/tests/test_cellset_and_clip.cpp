@@ -251,6 +251,63 @@ void test_circle_clip_start_and_end_inside_circle() {
     tv_rec_clipped_track_free(&exact_out);
 }
 
+void test_circle_clip_antimeridian_wrap() {
+    // Codex P1 regression: circle at (0, 179.999) radius 500 m; track starts at (0, -179.999)
+    // which is ~222 m away across ±180°, ending at (0, -179.990) (~1223 m away).
+    tv_rec_gps_fix_t pts[2]{};
+    pts[0].timestamp_ms = 1767254400000LL;
+    pts[0].lat_deg = 0.0;
+    pts[0].lon_deg = -179.999;
+    pts[0].segment_index = 0u;
+
+    pts[1].timestamp_ms = 1767254500000LL;
+    pts[1].lat_deg = 0.0;
+    pts[1].lon_deg = -179.990;
+    pts[1].segment_index = 0u;
+
+    tv_rec_circle_t circle{0.0, 179.999, 500.0};
+    tv_rec_clip_config_t cfg{12345ULL, 50.0, 150.0};
+
+    tv_rec_clipped_track_t out{};
+    EXPECT_EQ(tv_rec_clip_circles(pts, 2u, &circle, 1u, &cfg, &out), TV_REC_OK);
+    EXPECT_EQ(out.segment_count, 1u);
+    EXPECT_EQ(out.point_count, 2u);
+    if (out.point_count == 2u) {
+        const double d_start = haversine_m(out.points[0].lat_deg, out.points[0].lon_deg,
+                                           circle.center_lat_deg, circle.center_lon_deg);
+        EXPECT_NEAR(d_start, 500.0 + out.applied_trim_m, 3.0);
+        // Ensure interpolated longitude stays near -180° and never wraps toward 0°
+        EXPECT_TRUE(out.points[0].lon_deg < -179.90);
+    }
+    tv_rec_clipped_track_free(&out);
+
+    // Also test pass-through directly across ±180° from 179.992 to -179.992 through circle at (0, 179.999)
+    tv_rec_gps_fix_t cross[2]{};
+    cross[0].timestamp_ms = 1767254400000LL;
+    cross[0].lat_deg = 0.0;
+    cross[0].lon_deg = 179.992;
+    cross[0].segment_index = 0u;
+
+    cross[1].timestamp_ms = 1767254500000LL;
+    cross[1].lat_deg = 0.0;
+    cross[1].lon_deg = -179.992;
+    cross[1].segment_index = 0u;
+
+    tv_rec_clipped_track_t cross_out{};
+    EXPECT_EQ(tv_rec_clip_circles(cross, 2u, &circle, 1u, &cfg, &cross_out), TV_REC_OK);
+    EXPECT_EQ(cross_out.segment_count, 2u);
+    EXPECT_EQ(cross_out.point_count, 4u);
+    if (cross_out.point_count == 4u) {
+        for (size_t i = 0; i < 4u; ++i) {
+            const double d = haversine_m(cross_out.points[i].lat_deg, cross_out.points[i].lon_deg,
+                                         circle.center_lat_deg, circle.center_lon_deg);
+            EXPECT_TRUE(d >= 500.0 + cross_out.applied_trim_m - 3.0);
+            EXPECT_TRUE(std::fabs(cross_out.points[i].lon_deg) > 179.90);
+        }
+    }
+    tv_rec_clipped_track_free(&cross_out);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -262,6 +319,7 @@ int main(int argc, char** argv) {
     }
     test_hypothesis3_circle_clip_pass_through_and_seeded_trim();
     test_circle_clip_start_and_end_inside_circle();
+    test_circle_clip_antimeridian_wrap();
 
     if (g_failures != 0) {
         std::fprintf(stderr, "test_cellset_and_clip: %d failure(s)\n", g_failures);

@@ -25,6 +25,105 @@ constexpr double kFitSemicirclesToDeg = 180.0 / 2147483648.0;
 constexpr int32_t kFitSint32Invalid = 0x7FFFFFFF;
 constexpr uint32_t kFitUint32Invalid = 0xFFFFFFFFu;
 constexpr uint16_t kFitUint16Invalid = 0xFFFFu;
+constexpr size_t kMaxXmlTextBytes = 4096u;
+constexpr size_t kPointChunkCapacity = 1024u;
+
+// Chunked point storage that avoids std::vector 2x reallocation spikes and enforces the
+// ADR-003 §2.4 <= 32 MiB per-file peak memory budget (raw input + chunk staging + final C array).
+class BoundedPointCollector {
+public:
+    explicit BoundedPointCollector(size_t input_bytes) noexcept {
+        if (input_bytes >= TV_REC_PARSER_MAX_FILE_BYTES) {
+            max_points_ = 0u;
+        } else {
+            const size_t remaining = TV_REC_PARSER_MAX_FILE_BYTES - input_bytes;
+            // Reserve 2x per-point budget so chunk storage + final C output array stay <= 32 MiB.
+            max_points_ = remaining / (2u * sizeof(tv_rec_gps_fix_t));
+        }
+    }
+
+    tv_rec_status_t push(const tv_rec_gps_fix_t& fix) noexcept {
+        if (count_ >= max_points_) {
+            return TV_REC_ERR_CORRUPT_DATA;
+        }
+        try {
+            if (chunks_.empty() || chunk_used_ == kPointChunkCapacity) {
+                auto* raw_chunk = static_cast<tv_rec_gps_fix_t*>(
+                    std::malloc(kPointChunkCapacity * sizeof(tv_rec_gps_fix_t)));
+                if (raw_chunk == nullptr) {
+                    return TV_REC_ERR_OUT_OF_MEMORY;
+                }
+                chunks_.push_back(raw_chunk);
+                chunk_used_ = 0u;
+            }
+            chunks_.back()[chunk_used_++] = fix;
+            ++count_;
+            return TV_REC_OK;
+        } catch (const std::bad_alloc&) {
+            return TV_REC_ERR_OUT_OF_MEMORY;
+        } catch (...) {
+            return TV_REC_ERR_CORRUPT_DATA;
+        }
+    }
+
+    tv_rec_status_t finalize(tv_rec_gps_fix_t** out_points, size_t* out_count) noexcept {
+        *out_points = nullptr;
+        *out_count = 0u;
+        if (count_ == 0u) {
+            clear();
+            return TV_REC_OK;
+        }
+        auto* arr = static_cast<tv_rec_gps_fix_t*>(std::calloc(count_, sizeof(tv_rec_gps_fix_t)));
+        if (arr == nullptr) {
+            clear();
+            return TV_REC_ERR_OUT_OF_MEMORY;
+        }
+        size_t dst_offset = 0u;
+        for (size_t c = 0; c < chunks_.size(); ++c) {
+            const size_t n = (c + 1u == chunks_.size()) ? chunk_used_ : kPointChunkCapacity;
+            std::memcpy(arr + dst_offset, chunks_[c], n * sizeof(tv_rec_gps_fix_t));
+            dst_offset += n;
+            std::free(chunks_[c]);
+            chunks_[c] = nullptr;
+        }
+        chunks_.clear();
+        chunk_used_ = 0u;
+        *out_points = arr;
+        *out_count = count_;
+        count_ = 0u;
+        return TV_REC_OK;
+    }
+
+    ~BoundedPointCollector() noexcept {
+        clear();
+    }
+
+    BoundedPointCollector(const BoundedPointCollector&) = delete;
+    BoundedPointCollector& operator=(const BoundedPointCollector&) = delete;
+
+private:
+    void clear() noexcept {
+        for (auto* p : chunks_) {
+            std::free(p);
+        }
+        chunks_.clear();
+        chunk_used_ = 0u;
+        count_ = 0u;
+    }
+
+    std::vector<tv_rec_gps_fix_t*> chunks_;
+    size_t chunk_used_ = 0u;
+    size_t count_ = 0u;
+    size_t max_points_ = 0u;
+};
+
+void append_text_bounded(std::string& dst, const char* data, size_t len) {
+    if (dst.size() >= kMaxXmlTextBytes) {
+        return;
+    }
+    const size_t take = std::min(len, kMaxXmlTextBytes - dst.size());
+    dst.append(data, take);
+}
 
 void copy_cstr_bounded(char* dst, size_t dst_cap, std::string_view src) noexcept {
     if (dst == nullptr || dst_cap == 0u) {
@@ -97,7 +196,7 @@ tv_rec_status_t parse_fit_impl(
     }
 
     try {
-        std::vector<tv_rec_gps_fix_t> points;
+        BoundedPointCollector points(len);
         uint16_t sport_type = 0u;
         uint16_t manufacturer_id = 0u;
         uint16_t product_id = 0u;
@@ -346,7 +445,10 @@ tv_rec_status_t parse_fit_impl(
                         fix.horizontal_accuracy_m = 0.0f;
                         fix.speed_mps = speed_mps;
                         fix.segment_index = current_segment;
-                        points.push_back(fix);
+                        const tv_rec_status_t push_st = points.push(fix);
+                        if (push_st != TV_REC_OK) {
+                            return push_st;
+                        }
                         segment_has_points = true;
                     }
                 }
@@ -355,15 +457,9 @@ tv_rec_status_t parse_fit_impl(
             pos = data_end + 2u;
         }
 
-        if (!points.empty()) {
-            auto* arr = static_cast<tv_rec_gps_fix_t*>(
-                std::calloc(points.size(), sizeof(tv_rec_gps_fix_t)));
-            if (arr == nullptr) {
-                return TV_REC_ERR_OUT_OF_MEMORY;
-            }
-            std::memcpy(arr, points.data(), points.size() * sizeof(tv_rec_gps_fix_t));
-            out_track->points = arr;
-            out_track->point_count = points.size();
+        const tv_rec_status_t fin_st = points.finalize(&out_track->points, &out_track->point_count);
+        if (fin_st != TV_REC_OK) {
+            return fin_st;
         }
         out_track->format = TV_REC_FMT_FIT;
         out_track->sport_type = sport_type;
@@ -577,7 +673,7 @@ tv_rec_status_t parse_gpx_impl(
 
     try {
         const std::string_view xml(reinterpret_cast<const char*>(data), len);
-        std::vector<tv_rec_gps_fix_t> points;
+        BoundedPointCollector points(len);
         bool saw_gpx_root = false;
         bool in_trk = false;
         bool in_trkseg = false;
@@ -599,7 +695,7 @@ tv_rec_status_t parse_gpx_impl(
                 break;
             }
             if (lt > pos && (in_ele || in_time || in_trk_name)) {
-                text_buf.append(xml.data() + pos, lt - pos);
+                append_text_bounded(text_buf, xml.data() + pos, lt - pos);
             }
 
             if (lt + 4u <= xml.size() && xml.substr(lt, 4u) == "<!--") {
@@ -616,7 +712,7 @@ tv_rec_status_t parse_gpx_impl(
                     return TV_REC_ERR_CORRUPT_DATA;
                 }
                 if (in_trk_name) {
-                    text_buf.append(xml.data() + lt + 9u, end_cd - (lt + 9u));
+                    append_text_bounded(text_buf, xml.data() + lt + 9u, end_cd - (lt + 9u));
                 }
                 pos = end_cd + 3u;
                 continue;
@@ -685,7 +781,10 @@ tv_rec_status_t parse_gpx_impl(
                     cur_pt.speed_mps = std::numeric_limits<float>::quiet_NaN();
                     cur_pt.segment_index = seg_idx;
                     if (is_self_closing) {
-                        points.push_back(cur_pt);
+                        const tv_rec_status_t push_st = points.push(cur_pt);
+                        if (push_st != TV_REC_OK) {
+                            return push_st;
+                        }
                     } else {
                         in_trkpt = true;
                     }
@@ -715,7 +814,10 @@ tv_rec_status_t parse_gpx_impl(
                     cur_pt.timestamp_ms = parse_iso8601_ms(text_buf);
                     in_time = false;
                 } else if (eq_ignore_case(local_name, "trkpt") && in_trkpt) {
-                    points.push_back(cur_pt);
+                    const tv_rec_status_t push_st = points.push(cur_pt);
+                    if (push_st != TV_REC_OK) {
+                        return push_st;
+                    }
                     in_trkpt = false;
                 }
             }
@@ -725,15 +827,9 @@ tv_rec_status_t parse_gpx_impl(
             return TV_REC_ERR_CORRUPT_DATA;
         }
 
-        if (!points.empty()) {
-            auto* arr = static_cast<tv_rec_gps_fix_t*>(
-                std::calloc(points.size(), sizeof(tv_rec_gps_fix_t)));
-            if (arr == nullptr) {
-                return TV_REC_ERR_OUT_OF_MEMORY;
-            }
-            std::memcpy(arr, points.data(), points.size() * sizeof(tv_rec_gps_fix_t));
-            out_track->points = arr;
-            out_track->point_count = points.size();
+        const tv_rec_status_t fin_st = points.finalize(&out_track->points, &out_track->point_count);
+        if (fin_st != TV_REC_OK) {
+            return fin_st;
         }
         out_track->format = TV_REC_FMT_GPX;
         return TV_REC_OK;
@@ -763,7 +859,7 @@ tv_rec_status_t parse_tcx_impl(
 
     try {
         const std::string_view xml(reinterpret_cast<const char*>(data), len);
-        std::vector<tv_rec_gps_fix_t> points;
+        BoundedPointCollector points(len);
 
         bool saw_tcx_root = false;
         bool in_trackpoint = false;
@@ -790,7 +886,7 @@ tv_rec_status_t parse_tcx_impl(
                 break;
             }
             if (lt > pos && (in_time || in_lat || in_lon || in_alt || in_creator_name)) {
-                text_buf.append(xml.data() + pos, lt - pos);
+                append_text_bounded(text_buf, xml.data() + pos, lt - pos);
             }
 
             if (lt + 4u <= xml.size() && xml.substr(lt, 4u) == "<!--") {
@@ -913,7 +1009,10 @@ tv_rec_status_t parse_tcx_impl(
                         if (!is_valid_lat_lon(cur_pt.lat_deg, cur_pt.lon_deg)) {
                             return TV_REC_ERR_CORRUPT_DATA;
                         }
-                        points.push_back(cur_pt);
+                        const tv_rec_status_t push_st = points.push(cur_pt);
+                        if (push_st != TV_REC_OK) {
+                            return push_st;
+                        }
                     }
                     in_trackpoint = false;
                 }
@@ -924,15 +1023,9 @@ tv_rec_status_t parse_tcx_impl(
             return TV_REC_ERR_CORRUPT_DATA;
         }
 
-        if (!points.empty()) {
-            auto* arr = static_cast<tv_rec_gps_fix_t*>(
-                std::calloc(points.size(), sizeof(tv_rec_gps_fix_t)));
-            if (arr == nullptr) {
-                return TV_REC_ERR_OUT_OF_MEMORY;
-            }
-            std::memcpy(arr, points.data(), points.size() * sizeof(tv_rec_gps_fix_t));
-            out_track->points = arr;
-            out_track->point_count = points.size();
+        const tv_rec_status_t fin_st = points.finalize(&out_track->points, &out_track->point_count);
+        if (fin_st != TV_REC_OK) {
+            return fin_st;
         }
         out_track->format = TV_REC_FMT_TCX;
         return TV_REC_OK;

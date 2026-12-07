@@ -74,6 +74,17 @@ if(TV_REC_ENABLE_ASAN AND NOT TRAVERSE_UNIFIED_BUILD)
     endif()
 endif()
 
+if(TV_REC_ENABLE_LIBFUZZER AND NOT TRAVERSE_UNIFIED_BUILD)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|AppleClang")
+        target_compile_options(traverse_ride_recording_obj PRIVATE
+            -fsanitize=fuzzer-no-link
+            -fno-omit-frame-pointer
+        )
+    else()
+        message(FATAL_ERROR "TV_REC_ENABLE_LIBFUZZER=ON requires Clang")
+    endif()
+endif()
+
 if(NOT TRAVERSE_UNIFIED_BUILD)
     add_library(traverse_ride_recording_core SHARED
         $<TARGET_OBJECTS:traverse_ride_recording_obj>
@@ -86,6 +97,12 @@ if(NOT TRAVERSE_UNIFIED_BUILD)
     if(TV_REC_ENABLE_ASAN AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|AppleClang|GNU")
         target_link_options(traverse_ride_recording_core PRIVATE
             -fsanitize=address,undefined
+        )
+    endif()
+
+    if(TV_REC_ENABLE_LIBFUZZER AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|AppleClang")
+        target_link_options(traverse_ride_recording_core PRIVATE
+            -fsanitize=fuzzer-no-link
         )
     endif()
 

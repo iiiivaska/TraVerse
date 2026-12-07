@@ -34,10 +34,30 @@ double deterministic_trim_distance_m(uint64_t seed, double min_trim_m, double ma
     return min_trim_m + u * (max_trim_m - min_trim_m);
 }
 
+double wrap_delta_lon_deg(double dlon) noexcept {
+    while (dlon > 180.0) {
+        dlon -= 360.0;
+    }
+    while (dlon < -180.0) {
+        dlon += 360.0;
+    }
+    return dlon;
+}
+
+double normalize_lon_deg(double lon) noexcept {
+    while (lon > 180.0) {
+        lon -= 360.0;
+    }
+    while (lon < -180.0) {
+        lon += 360.0;
+    }
+    return lon;
+}
+
 tv_rec_gps_fix_t lerp_fix(const tv_rec_gps_fix_t& a, const tv_rec_gps_fix_t& b, double t) noexcept {
     tv_rec_gps_fix_t out = a;
     out.lat_deg = a.lat_deg + (b.lat_deg - a.lat_deg) * t;
-    out.lon_deg = a.lon_deg + (b.lon_deg - a.lon_deg) * t;
+    out.lon_deg = normalize_lon_deg(a.lon_deg + wrap_delta_lon_deg(b.lon_deg - a.lon_deg) * t);
     out.timestamp_ms = a.timestamp_ms +
                        static_cast<int64_t>(std::llround(
                            (static_cast<double>(b.timestamp_ms) -
@@ -83,9 +103,13 @@ bool segment_circle_forbidden_interval(
     const double scale_x = kDegToRad * kEarthRadiusMeters * cos_lat;
     const double scale_y = kDegToRad * kEarthRadiusMeters;
 
-    const double ax = (a.lon_deg - c.center_lon_deg) * scale_x;
+    // Normalize longitudes across the antimeridian (±180°) relative to circle center and segment arc.
+    const double dlon_a = wrap_delta_lon_deg(a.lon_deg - c.center_lon_deg);
+    const double dlon_ab = wrap_delta_lon_deg(b.lon_deg - a.lon_deg);
+
+    const double ax = dlon_a * scale_x;
     const double ay = (a.lat_deg - c.center_lat_deg) * scale_y;
-    const double bx = (b.lon_deg - c.center_lon_deg) * scale_x;
+    const double bx = (dlon_a + dlon_ab) * scale_x;
     const double by = (b.lat_deg - c.center_lat_deg) * scale_y;
 
     const double dx = bx - ax;

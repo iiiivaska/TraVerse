@@ -356,6 +356,28 @@ void test_gpx_and_tcx_parsers(const char* gpx_fixture_path) {
         EXPECT_NEAR(tcx.points[1].lat_deg, 52.5160, 1e-6);
     }
     tv_rec_parsed_track_free(&tcx);
+
+    // Codex P1 regression: GPX memory amplification bomb (<trkpt lat='0' lon='0'/> x 450,000)
+    // Raw input is ~10.8 MB (< 32 MiB), but 450,000 * 48 B * 2 > 43 MiB (> 32 MiB cap).
+    // Parser MUST abort cleanly with TV_REC_ERR_CORRUPT_DATA before exceeding 32 MiB budget.
+    {
+        const std::string elem = "<trkpt lat='0' lon='0'/>";
+        std::string gpx_bomb;
+        gpx_bomb.reserve(elem.size() * 450000u + 64u);
+        gpx_bomb.append("<gpx><trk><trkseg>");
+        for (size_t i = 0; i < 450000u; ++i) {
+            gpx_bomb.append(elem);
+        }
+        gpx_bomb.append("</trkseg></trk></gpx>");
+
+        tv_rec_parsed_track_t bomb_track{};
+        EXPECT_EQ(tv_rec_parse_gpx_bytes(reinterpret_cast<const uint8_t*>(gpx_bomb.data()),
+                                         gpx_bomb.size(), &bomb_track),
+                  TV_REC_ERR_CORRUPT_DATA);
+        EXPECT_EQ(bomb_track.point_count, 0u);
+        EXPECT_TRUE(bomb_track.points == nullptr);
+        tv_rec_parsed_track_free(&bomb_track);
+    }
 }
 
 void test_zip_streaming_and_hypothesis2_security() {
