@@ -1,7 +1,7 @@
 // swift-tools-version: 5.9
 import PackageDescription
 
-// Scaffold source target for Track 1 verification.
+// Autonomous Layer-0 source package for host/iOS Walking Skeleton verification.
 // On SemVer binary releases linking full Valhalla (ADR-005 §4.3), the release pipeline
 // commits a .binaryTarget pointing to TraVerseOfflineRoutingCore.xcframework.zip + SHA-256.
 let package = Package(
@@ -26,6 +26,7 @@ let package = Package(
                 "examples",
                 "exports",
                 "fixtures",
+                "tests",
                 ".github",
                 "CMakeLists.txt",
                 "settings.gradle.kts",
@@ -37,10 +38,20 @@ let package = Package(
                 "LICENSE",
                 "THIRD_PARTY_NOTICES.md",
             ],
-            sources: ["src/route_core.cpp"],
+            sources: [
+                "src/route_core.cpp",
+                "src/multipack_assembler.cpp",
+                "src/router_actor.cpp",
+                "src/valhalla_json.cpp",
+            ],
             publicHeadersPath: "include",
             cxxSettings: [
                 .headerSearchPath("include"),
+                .headerSearchPath("src"),
+                .define("TV_ROUTE_WITH_VALHALLA", to: "0"),
+            ],
+            linkerSettings: [
+                .linkedLibrary("pthread", .when(platforms: [.linux])),
             ]
         ),
         .target(

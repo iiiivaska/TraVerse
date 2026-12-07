@@ -1,0 +1,210 @@
+-- Main backup-eligible database (Application Support/TraVerseMain/main.sqlite, ADR-003 §2.1).
+-- Strictly excludes APPLE_HEALTHKIT PHI via schema CHECK constraint.
+
+CREATE TABLE rides (
+    id TEXT NOT NULL PRIMARY KEY,
+    rider_id TEXT NOT NULL,
+    bike_id TEXT,
+    quest_id TEXT,
+    title TEXT,
+    started_at_ms INTEGER NOT NULL,
+    ended_at_ms INTEGER NOT NULL,
+    distance_meters REAL NOT NULL,
+    start_h3_res8 INTEGER NOT NULL,
+    h3_library_version INTEGER NOT NULL,
+    hex_set_format_version INTEGER NOT NULL,
+    track_json TEXT,
+    source_provider TEXT NOT NULL CHECK (source_provider != 'APPLE_HEALTHKIT'),
+    device_manufacturer TEXT,
+    device_model TEXT,
+    external_source_id TEXT,
+    external_source_bundle_id TEXT,
+    integrity_flag TEXT NOT NULL,
+    social_visibility_eligible INTEGER NOT NULL,
+    imported_at_ms INTEGER
+);
+
+CREATE INDEX idx_rides_started_at ON rides(started_at_ms);
+
+CREATE TABLE ride_hex_witness (
+    ride_id TEXT NOT NULL,
+    h3_res10 INTEGER NOT NULL,
+    provenance_bit INTEGER NOT NULL,
+    unlocked_at_ms INTEGER NOT NULL,
+    PRIMARY KEY (ride_id, h3_res10),
+    FOREIGN KEY (ride_id) REFERENCES rides(id) ON DELETE CASCADE
+);
+
+CREATE INDEX idx_ride_hex_witness_h3 ON ride_hex_witness(h3_res10);
+
+CREATE TABLE ride_res7_index (
+    ride_id TEXT NOT NULL,
+    h3_res7 INTEGER NOT NULL,
+    PRIMARY KEY (ride_id, h3_res7),
+    FOREIGN KEY (ride_id) REFERENCES rides(id) ON DELETE CASCADE
+);
+
+CREATE INDEX idx_ride_res7_index_h3 ON ride_res7_index(h3_res7);
+
+CREATE TABLE bikes (
+    id TEXT NOT NULL PRIMARY KEY,
+    name TEXT NOT NULL,
+    brand TEXT,
+    model TEXT,
+    is_primary INTEGER NOT NULL,
+    cumulative_distance_meters REAL NOT NULL,
+    created_at_ms INTEGER NOT NULL
+);
+
+CREATE TABLE privacy_zones (
+    id TEXT NOT NULL PRIMARY KEY,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    center_lat_deg REAL NOT NULL,
+    center_lon_deg REAL NOT NULL,
+    radius_meters REAL NOT NULL CHECK (kind != 'HOME' OR radius_meters >= 500.0),
+    jitter_lat_deg REAL NOT NULL,
+    jitter_lon_deg REAL NOT NULL,
+    created_at_ms INTEGER NOT NULL,
+    active INTEGER NOT NULL
+);
+
+CREATE TABLE region_packs (
+    pack_id TEXT NOT NULL PRIMARY KEY,
+    name TEXT NOT NULL,
+    pack_version TEXT NOT NULL,
+    graph_epoch_id TEXT NOT NULL,
+    hex_denominator_version INTEGER NOT NULL,
+    valhalla_tile_ids_json TEXT NOT NULL,
+    total_rideable_hex_count INTEGER NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    is_downloaded INTEGER NOT NULL,
+    is_home_pack INTEGER NOT NULL,
+    downloaded_at_ms INTEGER
+);
+
+CREATE TABLE entitlement_state (
+    id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+    plan_type TEXT NOT NULL,
+    paid_through_epoch_ms INTEGER,
+    last_verified_online_epoch_ms INTEGER,
+    trial_ends_at_epoch_ms INTEGER,
+    is_pending_purchase INTEGER NOT NULL,
+    deferred_downgrade_pending INTEGER NOT NULL DEFAULT 0,
+    downgrade_applied_while_idle INTEGER NOT NULL DEFAULT 0,
+    max_seen_wall_clock_ms INTEGER NOT NULL,
+    active_account_id TEXT
+);
+
+CREATE TABLE quota_state (
+    id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+    onboarding_first_quest_used INTEGER NOT NULL,
+    smart_quest_usage_json TEXT NOT NULL,
+    home_region_pack_id TEXT,
+    last_home_pack_switch_epoch_ms INTEGER,
+    max_seen_wall_clock_ms INTEGER NOT NULL
+);
+
+-- Ride queries
+upsertRide:
+INSERT OR REPLACE INTO rides(
+    id, rider_id, bike_id, quest_id, title, started_at_ms, ended_at_ms, distance_meters,
+    start_h3_res8, h3_library_version, hex_set_format_version, track_json, source_provider,
+    device_manufacturer, device_model, external_source_id, external_source_bundle_id,
+    integrity_flag, social_visibility_eligible, imported_at_ms
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+selectRideById:
+SELECT * FROM rides WHERE id = ?;
+
+selectAllRides:
+SELECT * FROM rides ORDER BY started_at_ms ASC, id ASC;
+
+deleteRideById:
+DELETE FROM rides WHERE id = ?;
+
+-- Ride hex witness & Res7 queries
+insertRideHexWitness:
+INSERT OR REPLACE INTO ride_hex_witness(ride_id, h3_res10, provenance_bit, unlocked_at_ms)
+VALUES (?, ?, ?, ?);
+
+deleteRideHexWitnessesByRideId:
+DELETE FROM ride_hex_witness WHERE ride_id = ?;
+
+selectHexIdsByRideId:
+SELECT h3_res10 FROM ride_hex_witness WHERE ride_id = ? ORDER BY h3_res10 ASC;
+
+selectWitnessesByHexId:
+SELECT provenance_bit, unlocked_at_ms FROM ride_hex_witness WHERE h3_res10 = ?;
+
+selectAllWitnesses:
+SELECT h3_res10, provenance_bit, unlocked_at_ms FROM ride_hex_witness;
+
+insertRideRes7Index:
+INSERT OR REPLACE INTO ride_res7_index(ride_id, h3_res7) VALUES (?, ?);
+
+deleteRideRes7ByRideId:
+DELETE FROM ride_res7_index WHERE ride_id = ?;
+
+selectRes7ByRideId:
+SELECT h3_res7 FROM ride_res7_index WHERE ride_id = ? ORDER BY h3_res7 ASC;
+
+-- Bike queries
+upsertBike:
+INSERT OR REPLACE INTO bikes(
+    id, name, brand, model, is_primary, cumulative_distance_meters, created_at_ms
+) VALUES (?, ?, ?, ?, ?, ?, ?);
+
+selectBikeById:
+SELECT * FROM bikes WHERE id = ?;
+
+selectAllBikes:
+SELECT * FROM bikes ORDER BY created_at_ms ASC, id ASC;
+
+deleteBikeById:
+DELETE FROM bikes WHERE id = ?;
+
+-- PrivacyZone queries
+upsertPrivacyZone:
+INSERT OR REPLACE INTO privacy_zones(
+    id, name, kind, center_lat_deg, center_lon_deg, radius_meters,
+    jitter_lat_deg, jitter_lon_deg, created_at_ms, active
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+selectAllPrivacyZones:
+SELECT * FROM privacy_zones ORDER BY created_at_ms ASC, id ASC;
+
+deletePrivacyZoneById:
+DELETE FROM privacy_zones WHERE id = ?;
+
+-- RegionPack queries
+upsertRegionPack:
+INSERT OR REPLACE INTO region_packs(
+    pack_id, name, pack_version, graph_epoch_id, hex_denominator_version,
+    valhalla_tile_ids_json, total_rideable_hex_count, size_bytes,
+    is_downloaded, is_home_pack, downloaded_at_ms
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+selectAllRegionPacks:
+SELECT * FROM region_packs ORDER BY pack_id ASC;
+
+-- Entitlement state queries
+upsertEntitlementState:
+INSERT OR REPLACE INTO entitlement_state(
+    id, plan_type, paid_through_epoch_ms, last_verified_online_epoch_ms,
+    trial_ends_at_epoch_ms, is_pending_purchase, deferred_downgrade_pending,
+    downgrade_applied_while_idle, max_seen_wall_clock_ms, active_account_id
+) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+selectEntitlementState:
+SELECT * FROM entitlement_state WHERE id = 1;
+
+-- Quota state queries
+upsertQuotaState:
+INSERT OR REPLACE INTO quota_state(
+    id, onboarding_first_quest_used, smart_quest_usage_json,
+    home_region_pack_id, last_home_pack_switch_epoch_ms, max_seen_wall_clock_ms
+) VALUES (1, ?, ?, ?, ?, ?);
+
+selectQuotaState:
+SELECT * FROM quota_state WHERE id = 1;

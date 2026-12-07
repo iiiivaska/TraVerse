@@ -29,6 +29,7 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCANNER_PATH = REPO_ROOT / "scripts" / "check-secrets.py"
 MERGE_GATE_PATH = REPO_ROOT / "scripts" / "check-pr-merge-gate.py"
+README_SYNC_PATH = REPO_ROOT / "scripts" / "check-readme-sync.py"
 
 SHELL_TOOLS = {
     "run_command",
@@ -317,6 +318,99 @@ def inspect_pr_merge_gate(cmd: str, base_cwd: Path) -> tuple[str, str | None]:
     return "ask", f"Code Review merge gate returned an error for PR #{pr_num} (verify manually):\n{details}"
 
 
+def should_check_readme_sync(cmd: str) -> tuple[bool, str | None]:
+    """Detect non-draft `gh pr create` or `gh pr ready` invocations and extract diff base."""
+    try:
+        tokens = shlex.split(cmd)
+    except ValueError:
+        tokens = cmd.split()
+
+    for i in range(len(tokens) - 2):
+        if Path(tokens[i]).name != "gh" or tokens[i + 1] != "pr":
+            continue
+        sub = tokens[i + 2]
+        if sub not in ("create", "ready"):
+            continue
+        # Collect tokens belonging to this subcommand until next shell operator
+        sub_tokens: list[str] = []
+        for tok in tokens[i + 3 :]:
+            if tok in ("&&", "||", ";", "|"):
+                break
+            sub_tokens.append(tok)
+        if any(t in ("-h", "--help") for t in sub_tokens):
+            return False, None
+        if sub == "create" and any(t in ("-d", "--draft") for t in sub_tokens):
+            return False, None
+        if sub == "ready" and "--undo" in sub_tokens:
+            return False, None
+
+        base_branch = "main"
+        for idx, tok in enumerate(sub_tokens):
+            if tok in ("-B", "--base") and idx + 1 < len(sub_tokens):
+                base_branch = sub_tokens[idx + 1]
+            elif tok.startswith("--base="):
+                base_branch = tok.split("=", 1)[1]
+        diff_base = base_branch if base_branch.startswith("origin/") else f"origin/{base_branch}"
+        return True, diff_base
+    return False, None
+
+
+def inspect_pr_readme_sync(cmd: str, base_cwd: Path) -> tuple[str, str | None]:
+    should_run, diff_base = should_check_readme_sync(cmd)
+    if not should_run or not diff_base:
+        return "pass", None
+
+    # Resolve worktree root from base_cwd so Orca child worktrees check their own README.md & diff
+    wt_root = base_cwd
+    try:
+        top = subprocess.run(
+            ["git", "-C", str(base_cwd), "rev-parse", "--show-toplevel"],
+            capture_output=True,
+            text=True,
+            timeout=4,
+            check=False,
+        )
+        if top.returncode == 0 and top.stdout.strip():
+            wt_root = Path(top.stdout.strip()).resolve()
+    except Exception:
+        pass
+
+    script = wt_root / "scripts" / "check-readme-sync.py"
+    if not script.is_file():
+        script = README_SYNC_PATH
+    if not script.is_file():
+        return "pass", None
+
+    try:
+        proc = subprocess.run(
+            [
+                "python3",
+                str(script),
+                "--repo-root",
+                str(wt_root),
+                "--check-structure",
+                "--diff-base",
+                diff_base,
+            ],
+            cwd=str(wt_root),
+            capture_output=True,
+            text=True,
+            timeout=8,
+            check=False,
+        )
+    except Exception:
+        return "pass", None
+
+    if proc.returncode == 0:
+        return "pass", None
+    details = (proc.stderr or proc.stdout).strip()
+    return (
+        "deny",
+        "Blocked by README sync guard — update root README.md to reflect repository/PR changes before "
+        f"opening or readying this PR (run `python3 scripts/check-readme-sync.py --diff-base {diff_base}`):\n{details}",
+    )
+
+
 def inspect_shell_command(scanner: Any, cmd: str, base_cwd: Path) -> tuple[str, str | None]:
     if not cmd.strip():
         return "pass", None
@@ -345,6 +439,10 @@ def inspect_shell_command(scanner: Any, cmd: str, base_cwd: Path) -> tuple[str, 
     # 3. Enforce Code Review + CI merge gate before any `gh pr merge`
     if re.search(r"\bgh\s+pr\s+merge\b", cmd):
         return inspect_pr_merge_gate(cmd, base_cwd)
+
+    # 3b. Enforce root README.md freshness before non-draft `gh pr create` or `gh pr ready`
+    if re.search(r"\bgh\s+pr\s+(?:create|ready)\b", cmd):
+        return inspect_pr_readme_sync(cmd, base_cwd)
 
     # 4. Ask confirmation before bypassing git hooks or force-pushing
     if re.search(r"\bgit\b.*\s--no-verify\b", cmd):
@@ -449,7 +547,16 @@ def run_self_test() -> int:
     assert extract_pr_number_from_merge_cmd("gh pr merge --help") == -1
     assert extract_pr_number_from_merge_cmd("gh pr merge --squash") is None
 
-    print(f"secret-guard self-test: PASS ({len(cases)} cross-agent cases + 4 merge-gate parser cases)")
+    # Verify pre-PR README sync command detector
+    assert should_check_readme_sync("gh pr create --title 'feat: x' --body 'y'") == (True, "origin/main")
+    assert should_check_readme_sync("gh pr create --draft --title 'feat: x'") == (False, None)
+    assert should_check_readme_sync("gh pr create -d --title 'feat: x'") == (False, None)
+    assert should_check_readme_sync("gh pr create --help") == (False, None)
+    assert should_check_readme_sync("gh pr ready 56") == (True, "origin/main")
+    assert should_check_readme_sync("gh pr ready 56 --undo") == (False, None)
+    assert should_check_readme_sync("gh pr create --base release/v1.0 --title 'fix: x'") == (True, "origin/release/v1.0")
+
+    print(f"secret-guard self-test: PASS ({len(cases)} cross-agent cases + 4 merge-gate + 7 readme-sync parser cases)")
     return 0
 
 
