@@ -1,0 +1,143 @@
+import Foundation
+import XCTest
+@testable import TraVerseAppCore
+
+final class TraVerseAppGraphTests: XCTestCase {
+    func testStoragePathsEnforceHealthKitPhysicalIsolation() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
+        XCTAssertNotEqual(paths.mainSqliteURL, paths.healthKitSqliteURL)
+        XCTAssertNotEqual(
+            paths.mainSqliteURL.deletingLastPathComponent(),
+            paths.healthKitSqliteURL.deletingLastPathComponent()
+        )
+        XCTAssertEqual(paths.healthKitSqliteURL.lastPathComponent, "hk.sqlite")
+        XCTAssertEqual(paths.healthKitDirectoryURL.lastPathComponent, "healthkit_dir")
+
+        let sharedDir = base.appendingPathComponent("shared", isDirectory: true)
+        XCTAssertThrowsError(
+            try TraVerseStoragePaths(
+                mainSqliteURL: sharedDir.appendingPathComponent("main.sqlite"),
+                healthKitDirectoryURL: sharedDir,
+                healthKitSqliteURL: sharedDir.appendingPathComponent("hk.sqlite"),
+                unlockedHexCacheURL: base.appendingPathComponent("cache/unlocked_hexes.sqlite"),
+                walDirectoryURL: base.appendingPathComponent("wal")
+            )
+        ) { error in
+            XCTAssertEqual(error as? TraVerseStoragePathError, .healthKitNotIsolatedInDedicatedDirectory)
+        }
+    }
+
+    func testAppGraphWiresAllSevenScreenPortsAndTearsDownCleanly() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
+        let native = FakeNativeCoreBridge()
+        let location = SpyLocationSessionPort()
+        let hkPort = SpyHealthKitPort()
+        let spies = makeSpyScreenBundle()
+
+        let graph = try TraVerseAppGraph(
+            storagePaths: paths,
+            nativeCore: native,
+            locationSession: location,
+            healthKit: hkPort,
+            entitlements: StubOfflineRevenueCatPort(),
+            redactor: StubRedactorPort(),
+            screens: spies.bundle
+        )
+
+        XCTAssertEqual(graph.allScreenPorts.count, 7)
+        XCTAssertEqual(
+            Set(graph.allScreenPorts.map(\.screenIdentifier)),
+            Set([
+                "AtlasMapViewModel",
+                "ActiveRideHudViewModel",
+                "PostRideSummaryViewModel",
+                "BulkImportViewModel",
+                "PrivacyZoneViewModel",
+                "BikeGarageViewModel",
+                "PaywallViewModel",
+            ])
+        )
+
+        graph.atlasMap.loadAtlas()
+        graph.activeRideHud.finishRide()
+        graph.postRideSummary.confirmExport()
+        graph.bulkImport.cancelImport()
+        graph.privacyZone.loadZones()
+        graph.bikeGarage.loadGarage()
+        graph.paywall.refreshEntitlement(isRideActive: false)
+
+        XCTAssertEqual(spies.atlas.loadCalls, 1)
+        XCTAssertEqual(spies.ride.finishCalls, 1)
+        XCTAssertEqual(spies.summary.confirmCalls, 1)
+        XCTAssertEqual(spies.imports.cancelCalls, 1)
+        XCTAssertEqual(spies.privacy.loadCalls, 1)
+        XCTAssertEqual(spies.garage.loadCalls, 1)
+        XCTAssertEqual(spies.paywall.refreshCalls, 1)
+
+        graph.healthKit.purgeAllHealthKitData()
+        XCTAssertTrue(hkPort.didPurge)
+        let remoteId = await graph.entitlements.fetchRemoteCustomerIdIfOnline()
+        XCTAssertNil(remoteId)
+        XCTAssertEqual(
+            graph.redactor.redactMessage("failed to open hk.sqlite"),
+            "failed to open [REDACTED_HEALTHKIT_PHI]"
+        )
+
+        graph.close()
+        XCTAssertTrue(graph.isClosed)
+        XCTAssertTrue(native.isClosed)
+        XCTAssertEqual(location.stopCallCount, 1)
+        XCTAssertTrue(graph.allScreenPorts.allSatisfy(\.isCleared))
+        graph.close()
+        XCTAssertEqual(location.stopCallCount, 1)
+    }
+
+    func testRejectsIncompatibleNativeCoreABI() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
+        let badNative = FakeNativeCoreBridge(
+            snapshot: NativeCoreABISnapshot(
+                recAbiVersion: 99,
+                recH3PinMajor: 4,
+                routeAbiVersion: 1,
+                fogAbiVersion: 1,
+                fogH3PinMajor: 4
+            )
+        )
+        let spies = makeSpyScreenBundle()
+        XCTAssertThrowsError(
+            try TraVerseAppGraph(
+                storagePaths: paths,
+                nativeCore: badNative,
+                locationSession: SpyLocationSessionPort(),
+                healthKit: SpyHealthKitPort(),
+                entitlements: StubOfflineRevenueCatPort(),
+                redactor: StubRedactorPort(),
+                screens: spies.bundle
+            )
+        ) { error in
+            guard case NativeCoreBridgeError.incompatibleABI = error else {
+                return XCTFail("Expected incompatibleABI, got \(error)")
+            }
+        }
+    }
+
+    func testDlopenNativeCoreBridgeWhenDylibProvidedOrMissing() throws {
+        XCTAssertThrowsError(try DlopenNativeCoreBridge(libraryPath: "/nonexistent/libtraverse_native_core.dylib"))
+
+        guard let dylibPath = ProcessInfo.processInfo.environment["TRAVERSE_NATIVE_CORE_DYLIB"], !dylibPath.isEmpty else {
+            return
+        }
+        let liveBridge = try DlopenNativeCoreBridge(libraryPath: dylibPath)
+        defer { liveBridge.close() }
+        let snap = try liveBridge.abiSnapshot()
+        XCTAssertTrue(snap.isCompatible)
+        XCTAssertEqual(snap.recAbiVersion, 1)
+        XCTAssertEqual(snap.recH3PinMajor, 4)
+        XCTAssertEqual(snap.routeAbiVersion, 1)
+        XCTAssertEqual(snap.fogAbiVersion, 1)
+        XCTAssertEqual(snap.fogH3PinMajor, 4)
+    }
+}

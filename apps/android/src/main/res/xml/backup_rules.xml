@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- INVARIANT: ADR-003 §2.1 — API 28–30 allowlist mirroring data_extraction_rules.xml (main.sqlite only). -->
+<full-backup-content>
+    <include domain="file" path="storage/" />
+</full-backup-content>

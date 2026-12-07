@@ -1,0 +1,191 @@
+name: App Shells Non-UI Wiring & Gate 3 CI
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "apps/android/**"
+      - "apps/ios/**"
+      - "apps/native-core/**"
+      - "packages/domain-core/**"
+      - "packages/storage/**"
+      - "packages/platform-adapters/**"
+      - "packages/presentation-core/**"
+      - "packages/ride-recording-core/**"
+      - "packages/offline-routing-core/**"
+      - "packages/map-fog-engine/fog-prep/**"
+      - "cmake/**"
+      - "CMakeLists.txt"
+      - "settings.gradle.kts"
+      - "gradle.properties"
+      - "gradle/**"
+      - "scripts/check-apk-gate3.py"
+      - "scripts/check-elf-16kb.py"
+      - "scripts/check-symbol-hygiene.py"
+      - "tests/test_apk_gate3.py"
+      - ".github/workflows/app-shells-ci.yml"
+  pull_request:
+    paths:
+      - "apps/android/**"
+      - "apps/ios/**"
+      - "apps/native-core/**"
+      - "packages/domain-core/**"
+      - "packages/storage/**"
+      - "packages/platform-adapters/**"
+      - "packages/presentation-core/**"
+      - "packages/ride-recording-core/**"
+      - "packages/offline-routing-core/**"
+      - "packages/map-fog-engine/fog-prep/**"
+      - "cmake/**"
+      - "CMakeLists.txt"
+      - "settings.gradle.kts"
+      - "gradle.properties"
+      - "gradle/**"
+      - "scripts/check-apk-gate3.py"
+      - "scripts/check-elf-16kb.py"
+      - "scripts/check-symbol-hygiene.py"
+      - "tests/test_apk_gate3.py"
+      - ".github/workflows/app-shells-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-shells-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  android-non-ui-shell-gate3:
+    name: Android Non-UI Shell, DI Tests & Gate 3 APK (16 KB + zipalign)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Gate 1 — Static DAG & boundary check
+        run: python3 scripts/check-dag-and-boundaries.py
+
+      - name: Gate 6 — Zero-hardcode AST check on apps/android and apps/ios
+        run: python3 packages/design-system/tools/check_zero_hardcode.py apps/android apps/ios
+
+      - name: Verify D-60 B non-UI invariant (0 Composables, 0 SwiftUI Views)
+        run: |
+          python3 - <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          violations = []
+          for kt in sorted(Path("apps/android").rglob("*.kt")):
+              text = kt.read_text(encoding="utf-8")
+              if re.search(r"@Composable\b|import\s+androidx\.compose\.", text):
+                  violations.append(f"{kt}: forbidden Compose UI symbol under D-60 B")
+          for sw in sorted(Path("apps/ios").rglob("*.swift")):
+              if ".build" in sw.parts:
+                  continue
+              text = sw.read_text(encoding="utf-8")
+              if re.search(r"\bimport\s+SwiftUI\b|:\s*View\b", text):
+                  violations.append(f"{sw}: forbidden SwiftUI View under D-60 B")
+          if violations:
+              print("D-60 B NON-UI CHECK FAILED:", file=sys.stderr)
+              for v in violations:
+                  print(f"  - {v}", file=sys.stderr)
+              raise SystemExit(1)
+          print("D-60 B non-UI check: PASS (0 Compose UI / 0 SwiftUI Views)")
+          PY
+
+      - name: Run Gate 3 verifier unit tests
+        run: python3 -m unittest tests/test_apk_gate3.py -v
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Android NDK 28.0.13004108, build-tools 35.0.0 & CMake 3.22.1
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          test -x "${SDKMANAGER}"
+          yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses >/dev/null 2>&1 || true
+          "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --install \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;28.0.13004108" \
+            "cmake;3.22.1"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "${GITHUB_ENV}"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "${GITHUB_ENV}"
+          echo "${SDK_ROOT}/build-tools/35.0.0" >> "${GITHUB_PATH}"
+
+      - name: Set up Gradle 8.13
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+
+      - name: Run Android DI unit tests and assemble non-UI debug APK
+        run: |
+          gradle \
+            :apps:android:testDebugUnitTest \
+            :apps:android:assembleDebug \
+            --no-daemon \
+            --no-configuration-cache \
+            --stacktrace
+
+      - name: Gate 3 — Audit APK (16 KB PT_LOAD, zipalign -c -P 16, symbol hygiene, <= 55 MiB)
+        run: |
+          python3 scripts/check-apk-gate3.py \
+            apps/android/build/outputs/apk/debug/android-debug.apk \
+            --require-zipalign \
+            --max-size-mb 55
+
+  ios-non-ui-shell-and-skie:
+    name: iOS Non-UI AppCore, Unified Native Core & KMP SKIE Framework
+    needs: [android-non-ui-shell-gate3]
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle 8.13
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+
+      - name: Link KMP TraVersePresentationCore.framework (iosSimulatorArm64 + SKIE 0.10.16)
+        run: |
+          gradle \
+            :packages:presentation-core:linkDebugFrameworkIosSimulatorArm64 \
+            --no-daemon \
+            --no-configuration-cache \
+            --stacktrace
+          test -d packages/presentation-core/build/bin/iosSimulatorArm64/debugFramework/TraVersePresentationCore.framework
+
+      - name: Typecheck iOS TraVerseAppCore against linked KMP TraVersePresentationCore.framework (SKIE 0.10.16)
+        run: |
+          xcrun --sdk iphonesimulator swiftc -typecheck \
+            -target arm64-apple-ios16.4-simulator \
+            -F packages/presentation-core/build/bin/iosSimulatorArm64/debugFramework \
+            apps/ios/Sources/TraVerseAppCore/*.swift
+
+      - name: Build unified apps/native-core (TRAVERSE_UNIFIED_BUILD=ON)
+        run: |
+          cmake -S . -B /tmp/build-unified-macos -DTRAVERSE_UNIFIED_BUILD=ON
+          cmake --build /tmp/build-unified-macos -j
+          ctest --test-dir /tmp/build-unified-macos --output-on-failure
+
+      - name: Run iOS non-UI TraVerseAppCore SwiftPM tests (with live libtraverse_native_core.dylib)
+        env:
+          TRAVERSE_NATIVE_CORE_DYLIB: /tmp/build-unified-macos/apps/native-core/libtraverse_native_core.dylib
+        run: swift test --package-path apps/ios
+
+      - name: Gate 6 — Zero-hardcode AST check on apps/android and apps/ios
+        run: python3 packages/design-system/tools/check_zero_hardcode.py apps/android apps/ios

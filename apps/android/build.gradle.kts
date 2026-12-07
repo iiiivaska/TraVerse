@@ -1,15 +1,9 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
-    alias(libs.plugins.kotlin.compose)
 }
 
-// Layer 4 (ADR-001 / ADR-005): Thin Native Jetpack Compose App & Composition Root.
-// DAG Invariant: L4 -> {L3, L2, L0}
-//
-// GATE #29 Stage B [READY FOR DEV]:
-// NO production UI screens or Composables may be created in apps/android until
-// corresponding Figma sections reach [READY FOR DEV] on page "03 · Готово к разработке".
+// INVARIANT: D-60 B (#29 Stage B) — 0 production Compose UI screens/Composables; DAG L4 -> {L3, L2, L0}.
 android {
     namespace = "com.traverse.app"
     compileSdk = libs.versions.android.compile.sdk.get().toInt()
@@ -21,10 +15,33 @@ android {
         targetSdk = libs.versions.android.target.sdk.get().toInt()
         versionCode = 1
         versionName = "0.1.0"
+
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
+
+        externalNativeBuild {
+            cmake {
+                // INVARIANT: NDK r28 c++_static + 16 KB ELF flexible page sizes (ADR-005 §3.1, Gate 3).
+                arguments(
+                    "-DANDROID_STL=c++_static",
+                    "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
+                )
+            }
+        }
     }
 
-    buildFeatures {
-        compose = true
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+        }
+    }
+
+    packaging {
+        jniLibs {
+            // INVARIANT: uncompressed 16 KB aligned .so storage required for zipalign -c -P 16.
+            useLegacyPackaging = false
+        }
     }
 
     compileOptions {
@@ -35,16 +52,25 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 dependencies {
     implementation(project(":packages:presentation-core"))
-    implementation(project(":packages:storage"))
+    implementation(project(":packages:storage")) {
+        // WHY: Android runtime uses sqldelight-android-driver; exclude desktop sqlite-jdbc native JAR from APK budget.
+        exclude(group = "org.xerial", module = "sqlite-jdbc")
+    }
     implementation(project(":packages:platform-adapters"))
 
-    implementation(platform(libs.compose.bom))
-    implementation(libs.compose.ui)
-    implementation(libs.compose.material3)
-    implementation(libs.androidx.activity.compose)
-    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.sqldelight.android.driver)
+    implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.kotlinx.serialization.json)
+
+    testImplementation(kotlin("test-junit"))
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.sqldelight.sqlite.driver)
 }
