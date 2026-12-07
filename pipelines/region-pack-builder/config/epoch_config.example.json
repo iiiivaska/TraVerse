@@ -1,0 +1,20 @@
+{
+  "epoch_name": "2026-12-01-eu-bicycle-v1",
+  "osm_snapshot_timestamp": "2026-12-01T00:00:00Z",
+  "osm_snapshot_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "valhalla_version": "3.9.3",
+  "valhalla_graph_schema_version": "3.9",
+  "h3_library_version": "4.5.1",
+  "hex_denominator_version": "2026.12.01",
+  "min_compatible_abi_version": 1,
+  "build_params": {
+    "include_bicycle": true,
+    "include_driving": false,
+    "include_pedestrian": false,
+    "include_driveways": false,
+    "shortcuts": false,
+    "use_elevation": true,
+    "search_cutoff_m": 500,
+    "steps_factor": 50.0
+  }
+}

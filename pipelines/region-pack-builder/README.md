@@ -1,9 +1,54 @@
 # `pipelines/region-pack-builder`
 
-Offline build pipeline (Cloudflare R2 artifact generator per `ADR-002` & `#35`) producing versioned `Region Pack` bundles combining:
+Deterministic offline build pipeline (Cloudflare R2 artifact generator per `ADR-002`, `#25`, `#35`, and `#60`) producing versioned `Region Pack` bundles compatible with `packages/offline-routing-core` (`tv_route_assemble_packs`).
 
-1. Offline vector map data (`Protomaps PMTiles` + `z0–z6` overview extract).
-2. Unified `Valhalla` routing tiles (`tiles.tar` stamped with deterministic `graph_epoch_id` and shared L0/L1 tile SHA-256 manifest for `#35` multi-pack assembly).
-3. Precomputed rideable `Hex` index (`hex_index.bin.zst`) + elevation tiles.
+## Artifacts in a `Region Pack`
 
-Implementation begins in Track 2 after the Track 1 monorepo scaffold (`#45`) and Design System Token SSOT (`#46`) land.
+1. `routing.tar` (+ `routing.tar.zst`) — deterministic POSIX `ustar` archive (`mtime=0`, `uid=0`, `gid=0`, sorted `(level, tile_id)` order, **strictly zero `index.bin`**, zero symlinks or path traversal), containing disjoint Level 2 (`0.25°`) tiles plus covering Level 0 (`4°`) / Level 1 (`1°`) ancestors from a single unified Valhalla build epoch (`graph_epoch_id`).
+2. `basemap.pmtiles` — regional vector tiles validated against the 127-byte PMTiles v3 magic header, section bounds, zoom range, and pack `bbox` (plus `z0–z6` overview metadata).
+3. `hex_index.bin.zst` — deterministic `TVHX` v1 binary index of rideable Uber H3 Res 10 `Hex` cells with per-hex SRTM/DEM elevation (`elevation_m`), DEM summary stats, CRC32 payload checksum, and Zstandard compression (`zstd -T1`, with explicit `TVZ1` zlib fallback when `zstd` is unavailable).
+4. `manifest.json` — canonical R2 manifest (`schema_version=1`, `pack_id`, `pack_version`, `graph_epoch_id`, `epoch_fingerprint_sha256`, `graph_lua_sha256`, `bbox`, `owned_l2_tile_ids`, `ancestor_l0_l1_tile_ids`, `ancestor_sha256`, `min_compatible_abi_version`, and per-artifact byte sizes + SHA-256 digests).
+
+## Canonical Configs
+
+- `config/graph.lua` — TraVerse cycling-only Valhalla Lua profile (`#25` / `ADR-002`: blocks motorways, unprotected `highway=trunk`, steps, and impassable `sac_scale` trails; flags high-speed unprotected primary arterials). Its SHA-256 is bound into `graph_epoch_id`.
+- `config/epoch_config.example.json` — canonical epoch configuration template.
+
+## CLI Usage (Python 3.9+ stdlib)
+
+```bash
+# Build a Region Pack from real inputs
+python3 pipelines/region-pack-builder/cli.py build \
+  --pack-id eu-de-berlin-south \
+  --pack-version 2026.12.01 \
+  --bbox 13.0,52.25,13.75,52.5 \
+  --epoch-config pipelines/region-pack-builder/config/epoch_config.example.json \
+  --graph-lua pipelines/region-pack-builder/config/graph.lua \
+  --tiles-dir /path/to/valhalla/tiles \
+  --basemap-pmtiles /path/to/basemap.pmtiles \
+  --hex-input-json /path/to/hexes.json \
+  --output-dir /tmp/packs/eu-de-berlin-south
+
+# Build synthetic bordering packs for local/CI verification
+python3 pipelines/region-pack-builder/cli.py build \
+  --synthetic-fixture \
+  --pack-id eu-de-berlin-south --pack-version 2026.12.01 \
+  --bbox 13.0,52.25,13.75,52.5 --seam-side south \
+  --output-dir /tmp/packs/pack_a
+
+# Validate a single Region Pack
+python3 pipelines/region-pack-builder/cli.py validate --pack-dir /tmp/packs/pack_a
+
+# Cross-verify 2+ Region Packs for unified graph_epoch_id, disjoint L2 ownership & shared L0/L1 SHA-256
+python3 pipelines/region-pack-builder/cli.py verify-epoch --pack-dirs /tmp/packs/pack_a /tmp/packs/pack_b
+
+# Emit canonical bicycle-only valhalla.json config
+python3 pipelines/region-pack-builder/cli.py valhalla-config \
+  --tile-dir /data/tiles --tile-extract /data/tiles.tar --output /tmp/valhalla.json
+```
+
+## Tests
+
+```bash
+python3 -m unittest discover -s pipelines/region-pack-builder/tests -v
+```
