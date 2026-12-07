@@ -780,6 +780,80 @@ class JvmObservabilityZipTest {
         assertTrue(restarted.isActive(), "Restarted DiagnosticModeController must restore re-enabled 24h mode")
     }
 
+    @Test
+    fun disablingDiagnosticModeWhileDrainIsInRemoteNetworkCallLeavesZeroJsonlFilesOnDisk() {
+        val clock = Clock { 1_770_000_000_000L }
+        val fs = com.traverse.adapters.observability.InMemoryDiagnosticFileSystem()
+        val guard = DiagnosticStorageGuard(fs)
+
+        val enteredNetworkLatch = java.util.concurrent.CountDownLatch(1)
+        val disableFinishedLatch = java.util.concurrent.CountDownLatch(1)
+        val drainFinishedLatch = java.util.concurrent.CountDownLatch(1)
+
+        val blockingBackend = object : com.traverse.adapters.observability.TelemetryBackendPort {
+            override fun setRiderOptOut(optOut: Boolean) = Unit
+            override fun isRiderOptedOut(): Boolean = false
+            override fun setRideActive(active: Boolean) = Unit
+            override fun isRideActive(): Boolean = false
+            override fun setScopeTag(key: String, value: String): Boolean = true
+            override fun recordBreadcrumb(record: LogRecord): Boolean = true
+            override fun captureEvent(record: LogRecord): Boolean {
+                enteredNetworkLatch.countDown()
+                // Wait until disableDiagnosticMode() completes on the UI/caller thread — proving disable never blocks on network.
+                disableFinishedLatch.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                return true
+            }
+
+            override fun captureUnhandledException(
+                throwable: Throwable,
+                channel: LogChannel,
+                monoNs: Long,
+                isFatal: Boolean,
+            ): Boolean = true
+
+            override fun flushDeferredNonFatals(): Int = 0
+        }
+
+        val hub = ObservabilityHub(
+            buildVersion = "0.1.0+12",
+            environmentResolver = RuntimeEnvironmentResolver(isDebugBuild = false),
+            clock = clock,
+            monotonicClock = JvmMonotonicClock,
+            uuidGenerator = UuidV7Generator(clock, Random(717)),
+            diagnosticStorageGuard = guard,
+            zipCodec = JvmDiagnosticZipCodec,
+            telemetryBackend = blockingBackend,
+            drainDispatcher = com.traverse.adapters.observability.DrainDispatcher { task ->
+                Thread {
+                    task()
+                    drainFinishedLatch.countDown()
+                }.start()
+            },
+        )
+
+        hub.enableDiagnosticMode24h()
+        hub.emit(
+            LogRecord(
+                channel = LogChannel.SDK_REC_WAL,
+                eventName = "WAL_APPEND_ERR",
+                level = LogLevel.WARN,
+                statusCode = 7,
+            ),
+        )
+
+        assertTrue(enteredNetworkLatch.await(5, java.util.concurrent.TimeUnit.SECONDS), "Consumer did not enter remote backend call")
+        // Rider disables Diagnostic Mode while consumer is blocked in network call
+        hub.disableDiagnosticMode()
+        disableFinishedLatch.countDown()
+        assertTrue(drainFinishedLatch.await(5, java.util.concurrent.TimeUnit.SECONDS), "Consumer drain did not finish")
+
+        val lingeringJsonl = fs.listDiagnosticFiles().filter { it.name.endsWith(".jsonl") }
+        assertTrue(
+            lingeringJsonl.isEmpty(),
+            "Disabled Production Diagnostic Mode must leave 0 JSONL files on disk after in-flight drain completes, found $lingeringJsonl",
+        )
+    }
+
     private fun readZipEntries(zipBytes: ByteArray): Map<String, ByteArray> {
         val out = LinkedHashMap<String, ByteArray>()
         ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->

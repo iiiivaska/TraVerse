@@ -341,6 +341,7 @@ class ObservabilityHub(
         val drained = flightRecorder.drain()
         if (drained.isEmpty()) return@withLock 0
 
+        val modeGenBeforeDrain = diagnosticMode.currentGeneration()
         val profile = environmentResolver.resolveProfile(diagnosticMode.checkActiveStateOnly())
         val buildTag = "$buildVersion-${profile.environment.buildSuffix}"
         val currentRingDropped = flightRecorder.droppedCount
@@ -385,9 +386,18 @@ class ObservabilityHub(
             }
         }
 
-        if (profile.localDiskJsonlEnabled && diskLines.isNotEmpty() && diagnosticStorageGuard != null) {
-            val payload = (diskLines.joinToString("\n") + "\n").encodeToByteArray()
-            writeWithSizeRotationLocked(diagnosticStorageGuard, payload, profile.localDiskMaxBytes)
+        if (diskLines.isNotEmpty() && diagnosticStorageGuard != null) {
+            // INVARIANT: ADR-006 §4.4 & §6.3 — re-verify mode generation and live profile atomically under cleanupLock right before disk write without holding cleanupLock during remote network I/O.
+            diagnosticMode.withCleanupLock {
+                val liveProfile = environmentResolver.resolveProfile(diagnosticMode.checkActiveStateOnly())
+                val sameDiagnosticGeneration = diagnosticMode.currentGeneration() == modeGenBeforeDrain
+                if (liveProfile.localDiskJsonlEnabled &&
+                    (sameDiagnosticGeneration || liveProfile.environment == RuntimeEnvironment.DEBUG)
+                ) {
+                    val payload = (diskLines.joinToString("\n") + "\n").encodeToByteArray()
+                    writeWithSizeRotationLocked(diagnosticStorageGuard, payload, liveProfile.localDiskMaxBytes)
+                }
+            }
         }
         drained.size
     }
@@ -446,13 +456,13 @@ class ObservabilityHub(
         )
     }
 
-    private fun enforceDiagnosticRetention(): ObservabilityProfile {
+    private fun enforceDiagnosticRetention(): ObservabilityProfile = diagnosticMode.withCleanupLock {
         diagnosticMode.flushPendingExpirationCleanup()
         val profile = environmentResolver.resolveProfile(diagnosticMode.checkActiveStateOnly())
         if (!profile.localDiskJsonlEnabled && diagnosticStorageGuard != null) {
             diagnosticStorageGuard.pruneDiagnosticJsonl()
         }
-        return profile
+        profile
     }
 
     private fun rotatedChunkName(index: Int): String =

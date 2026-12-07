@@ -134,6 +134,11 @@ class DiagnosticModeController(
     // INVARIANT: ADR-006 §6.3 — persist 24h Diagnostic Mode deadline across restarts so expired temp JSONL is purged.
     private var expiresAtEpochMs: Long? = deadlineStore?.readDeadlineEpochMs()
     private var purgePending: Boolean = false
+    private var modeGeneration: Long = 0L
+
+    fun currentGeneration(): Long = lock.withLock { modeGeneration }
+
+    fun <T> withCleanupLock(block: () -> T): T = cleanupLock.withLock(block)
 
     // INVARIANT: ADR-006 §6.3 — serialize enable/disable/cleanup on cleanupLock (lock order: cleanupLock -> lock) so background expiration purge can never erase a concurrent re-enable.
     fun enable() = cleanupLock.withLock {
@@ -141,6 +146,7 @@ class DiagnosticModeController(
         lock.withLock {
             expiresAtEpochMs = deadline
             purgePending = false
+            modeGeneration += 1L
         }
         deadlineStore?.writeDeadlineEpochMs(deadline)
     }
@@ -150,6 +156,7 @@ class DiagnosticModeController(
             val active = expiresAtEpochMs != null
             expiresAtEpochMs = null
             purgePending = false
+            modeGeneration += 1L
             active
         }
         val hadPersisted = deadlineStore?.readDeadlineEpochMs() != null
@@ -165,6 +172,7 @@ class DiagnosticModeController(
         if (clock.nowEpochMs() >= expiry) {
             expiresAtEpochMs = null
             purgePending = true
+            modeGeneration += 1L
             false
         } else {
             true
@@ -179,6 +187,7 @@ class DiagnosticModeController(
             if (expiry != null && clock.nowEpochMs() >= expiry) {
                 expiresAtEpochMs = null
                 purgePending = true
+                modeGeneration += 1L
             }
             val pending = purgePending
             purgePending = false
@@ -207,6 +216,7 @@ class DiagnosticModeController(
             if (diff <= 0L) {
                 expiresAtEpochMs = null
                 purgePending = true
+                modeGeneration += 1L
                 expiredNow = true
                 0L
             } else {
