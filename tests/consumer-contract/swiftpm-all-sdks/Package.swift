@@ -16,9 +16,9 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/iiiivaska/traverse-design-system.git", exact: "0.1.0"),
-        .package(url: "https://github.com/iiiivaska/traverse-ride-recording-core.git", exact: "0.1.0"),
-        .package(url: "https://github.com/iiiivaska/traverse-offline-routing-core.git", exact: "0.1.0"),
-        .package(url: "https://github.com/iiiivaska/traverse-map-fog-engine.git", exact: "0.1.0"),
+        .package(url: "https://github.com/iiiivaska/traverse-ride-recording-core.git", exact: "0.2.0"),
+        .package(url: "https://github.com/iiiivaska/traverse-offline-routing-core.git", exact: "0.2.0"),
+        .package(url: "https://github.com/iiiivaska/traverse-map-fog-engine.git", exact: "0.2.0"),
     ],
     targets: [
         .target(

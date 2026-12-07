@@ -22,7 +22,7 @@ on:
       native_sdk_tag:
         description: "Published SemVer tag for the 3 native SDKs (ride-recording-core, offline-routing-core, map-fog-engine)"
         required: false
-        default: "v0.1.0"
+        default: "v0.2.0"
         type: string
       design_system_tag:
         description: "Published SemVer tag for traverse-design-system"
@@ -61,7 +61,7 @@ jobs:
       - name: Clone published C++ SDK tags outside monorepo & run dual-SDK CMake + CTest + symbol hygiene
         env:
           SDK_TAG: ${{ inputs.sdk_tag }}
-          NATIVE_SDK_TAG: ${{ inputs.native_sdk_tag || 'v0.1.0' }}
+          NATIVE_SDK_TAG: ${{ inputs.native_sdk_tag || 'v0.2.0' }}
         run: |
           if [ -n "$SDK_TAG" ]; then
             python3 scripts/check-consumer-contract.py \
@@ -86,7 +86,7 @@ jobs:
       - name: Copy SwiftPM consumer outside monorepo & run swift test against 4 published SDK tags
         env:
           SDK_TAG: ${{ inputs.sdk_tag }}
-          NATIVE_SDK_TAG: ${{ inputs.native_sdk_tag || 'v0.1.0' }}
+          NATIVE_SDK_TAG: ${{ inputs.native_sdk_tag || 'v0.2.0' }}
           DESIGN_SYSTEM_TAG: ${{ inputs.design_system_tag || 'v0.1.0' }}
         run: |
           if [ -n "$SDK_TAG" ]; then

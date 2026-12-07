@@ -4,7 +4,7 @@ project(TraVerseDualSdkConsumerContract LANGUAGES C CXX)
 
 include(FetchContent)
 
-set(TRAVERSE_SDK_TAG "v0.1.0" CACHE STRING "Published SemVer tag for FetchContent fallback")
+set(TRAVERSE_SDK_TAG "v0.2.0" CACHE STRING "Published SemVer tag for FetchContent fallback")
 set(TRAVERSE_REC_SDK_DIR "" CACHE PATH "External checkout path for traverse-ride-recording-core")
 set(TRAVERSE_ROUTE_SDK_DIR "" CACHE PATH "External checkout path for traverse-offline-routing-core")
 

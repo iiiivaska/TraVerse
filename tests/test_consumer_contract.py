@@ -193,16 +193,24 @@ class TestConsumerContract(unittest.TestCase):
             self.assertEqual(list(work_dir.iterdir()), [sentinel])
 
             with (
-                mock.patch.object(mod, "_run"),
+                mock.patch.object(mod, "_run") as mock_cmake_run,
                 mock.patch.object(mod, "_find_shared_lib", return_value=Path("/tmp/fake.so")),
             ):
                 mod.run_cmake_dual_sdk(
                     REPO_ROOT,
-                    "v0.1.0",
+                    "v0.2.0",
                     work_dir,
                     rec_sdk_dir=Path("/tmp/fake-rec"),
                     route_sdk_dir=Path("/tmp/fake-route"),
                 )
+                hygiene_cmds = [
+                    call.args[0]
+                    for call in mock_cmake_run.call_args_list
+                    if any("check-symbol-hygiene.py" in str(arg) for arg in call.args[0])
+                ]
+                flattened = [arg for cmd in hygiene_cmds for arg in cmd]
+                self.assertIn("tv_rec_log_register_sink", flattened)
+                self.assertIn("tv_route_log_register_sink", flattened)
 
             self.assertTrue(sentinel.is_file())
             self.assertEqual(sentinel.read_text(encoding="utf-8"), "do-not-delete")
@@ -222,6 +230,10 @@ class TestConsumerContract(unittest.TestCase):
 
     def test_resolve_sdk_tags_per_sdk_and_legacy_fallback(self) -> None:
         mod = _load_module()
+        self.assertEqual(
+            mod.resolve_sdk_tags(),
+            ("v0.2.0", "v0.1.0"),
+        )
         self.assertEqual(
             mod.resolve_sdk_tags(),
             (mod.DEFAULT_NATIVE_SDK_TAG, mod.DEFAULT_DESIGN_SYSTEM_TAG),
