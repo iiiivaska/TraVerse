@@ -1,5 +1,6 @@
 package com.traverse.app.di
 
+import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.traverse.adapters.healthkit.HealthKitFetchResult
 import com.traverse.adapters.healthkit.HealthKitImportOutcome
 import com.traverse.adapters.healthkit.HealthKitSourceClient
@@ -45,6 +46,7 @@ import com.traverse.presentation.ride.ActiveRideHudIntent
 import com.traverse.presentation.ride.RideRecordingPhase
 import com.traverse.presentation.summary.PostRideSummaryIntent
 import com.traverse.storage.JvmStorageFactory
+import com.traverse.storage.db.cache.UnlockedHexCacheDatabase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -52,6 +54,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import java.io.File
 import java.nio.file.Files
+import java.util.Properties
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -387,6 +390,117 @@ class TraVerseAppGraphTest {
             assertEquals(1, restartedGraph.bulkImportViewModel.uiState.value.skippedCount)
             assertEquals(1, parseCalls)
             restartedGraph.close()
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun rebuildsUnlockedHexCacheOnOpenAfterCacheEviction() = runTest {
+        val tempRoot = Files.createTempDirectory("traverse-cache-eviction-test").toFile()
+        try {
+            val clock = Clock { 1_770_000_000_000L }
+            val idGen = UuidV7Generator(clock, Random(55))
+            val riderId = idGen.next()
+            val startRes8 = HexId(0x881f1d4881fffffL)
+            val savedHex = HexId(0x8a1f1d488037fffL)
+            val paths = testStoragePaths(tempRoot)
+
+            val initialBundle = JvmStorageFactory.create(
+                mainUrl = "jdbc:sqlite:${paths.mainDbFile.absolutePath}",
+                hkUrl = "jdbc:sqlite:${paths.healthKitDbFile.absolutePath}",
+                cacheUrl = "jdbc:sqlite:${paths.cacheDbFile.absolutePath}",
+            )
+            initialBundle.repository.saveRide(
+                Ride(
+                    id = idGen.next(),
+                    riderId = riderId,
+                    startedAtMs = 1_770_000_000_000L,
+                    endedAtMs = 1_770_001_000_000L,
+                    distanceMeters = 2_500.0,
+                    startH3Res8 = startRes8,
+                    unlockedHexIds = setOf(savedHex),
+                    provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
+                ),
+            )
+            assertEquals(setOf(savedHex), initialBundle.repository.getLiveUnlockedHexes().map { it.id }.toSet())
+            initialBundle.close()
+
+            // Simulate OS clearing cacheDir or Android backup restore (main.sqlite survives, cache DB is missing/empty)
+            assertTrue(paths.cacheDbFile.delete())
+
+            val props = Properties().apply { put("foreign_keys", "true") }
+            val mainDriver = JdbcSqliteDriver("jdbc:sqlite:${paths.mainDbFile.absolutePath}", props)
+            val hkDriver = JdbcSqliteDriver("jdbc:sqlite:${paths.healthKitDbFile.absolutePath}", props)
+            val freshCacheDriver = JdbcSqliteDriver("jdbc:sqlite:${paths.cacheDbFile.absolutePath}", props)
+            UnlockedHexCacheDatabase.Schema.create(freshCacheDriver)
+
+            val reopened = TraVerseAppGraph.openStorageHandle(
+                paths = paths,
+                mainDriver = mainDriver,
+                hkDriver = hkDriver,
+                cacheDriver = freshCacheDriver,
+            )
+            assertEquals(setOf(savedHex), reopened.repository.getLiveUnlockedHexes().map { it.id }.toSet())
+            reopened.close()
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun finalizesRideUsingStartCellResolverWhenFixOmitsStartH3Hint() = runTest {
+        val tempRoot = Files.createTempDirectory("traverse-start-cell-resolver-test").toFile()
+        try {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val clock = Clock { 1_770_000_000_000L }
+            val idGen = UuidV7Generator(clock, Random(77))
+            val riderId = idGen.next()
+            val expectedRes8 = HexId(0x881f1d4881fffffL)
+            val hexA = HexId(0x8a1f1d488047fffL)
+            val paths = testStoragePaths(tempRoot)
+            val bundle = JvmStorageFactory.create(
+                mainUrl = "jdbc:sqlite:${paths.mainDbFile.absolutePath}",
+                hkUrl = "jdbc:sqlite:${paths.healthKitDbFile.absolutePath}",
+                cacheUrl = "jdbc:sqlite:${paths.cacheDbFile.absolutePath}",
+            )
+            val handle = TraVerseStorageHandle(bundle.repository, paths) { bundle.close() }
+            var resolverCalls = 0
+            val graph = TraVerseAppGraph.create(
+                riderId = riderId,
+                storageHandle = handle,
+                nativeBridges = TraVerseNativeBridges(
+                    InMemoryRecordingBridge(),
+                    InMemoryRoutingBridge(),
+                    InMemoryFogPrepBridge(),
+                ),
+                clock = clock,
+                idGenerator = idGen,
+                parentScope = CoroutineScope(dispatcher),
+                ownsScope = false,
+                startCellResolver = {
+                    resolverCalls += 1
+                    expectedRes8
+                },
+            )
+
+            graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId))
+            advanceUntilIdle()
+            graph.activeRideHudViewModel.onIntent(
+                ActiveRideHudIntent.RecordFix(
+                    point = TrackPoint(52.5145, 13.3501, 1_770_000_001_000L, 34.0, 5.0, 6.0),
+                    discoveredHexId = hexA,
+                    startH3Res8 = null,
+                ),
+            )
+            advanceUntilIdle()
+            graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.FinishRide)
+            advanceUntilIdle()
+
+            assertEquals(RideRecordingPhase.SUMMARY, graph.activeRideHudViewModel.uiState.value.phase)
+            assertEquals(expectedRes8, graph.activeRideHudViewModel.uiState.value.completedRide?.startH3Res8)
+            assertEquals(1, resolverCalls)
+            graph.close()
         } finally {
             tempRoot.deleteRecursively()
         }

@@ -172,6 +172,11 @@ class TraVerseAppGraph private constructor(
             billingActions: BillingActionPort = UnconfiguredBillingActionPort,
             clock: Clock = Clock { System.currentTimeMillis() },
             dispatcher: CoroutineDispatcher = Dispatchers.Default,
+            regionPackHexIndex: RegionPackHexIndexPort = RegionPackHexIndexPort { _, _ -> null },
+            // WHY: ADR-001 §5 forbids Kotlin H3 libraries; callers inject the L0-backed resolver until latLngToCell JNI binds.
+            startCellResolver: StartCellResolverPort = StartCellResolverPort { null },
+            trackHexResolver: TrackHexResolverPort = TrackHexResolverPort { emptySet() },
+            hexCenterResolver: ((HexId) -> GeoCoordinate?)? = null,
             onDiagnostic: ((String) -> Unit)? = null,
         ): TraVerseAppGraph {
             val paths = TraVerseStoragePaths.forAndroid(context)
@@ -180,20 +185,11 @@ class TraVerseAppGraph private constructor(
             val mainDriver = createAndroidDriver(context, paths.mainDbFile, MainDatabase.Schema)
             val hkDriver = createAndroidDriver(context, paths.healthKitDbFile, HealthKitDatabase.Schema)
             val cacheDriver = createAndroidDriver(context, paths.cacheDbFile, UnlockedHexCacheDatabase.Schema)
-
-            val repository = StorageRepository(
-                mainDb = MainDatabase(mainDriver),
-                hkDb = HealthKitDatabase(hkDriver),
-                cacheDb = UnlockedHexCacheDatabase(cacheDriver),
-            )
-            val storageHandle = TraVerseStorageHandle(
-                repository = repository,
+            val storageHandle = openStorageHandle(
                 paths = paths,
-                closeDrivers = {
-                    mainDriver.close()
-                    hkDriver.close()
-                    cacheDriver.close()
-                },
+                mainDriver = mainDriver,
+                hkDriver = hkDriver,
+                cacheDriver = cacheDriver,
             )
 
             // INVARIANT: ADR-005 §3.1 — load unified libtraverse_native_core.so once via NativeLoaderConfig.
@@ -216,8 +212,38 @@ class TraVerseAppGraph private constructor(
                 idGenerator = idGen,
                 parentScope = CoroutineScope(SupervisorJob() + dispatcher),
                 ownsScope = true,
+                regionPackHexIndex = regionPackHexIndex,
+                startCellResolver = startCellResolver,
+                trackHexResolver = trackHexResolver,
+                hexCenterResolver = hexCenterResolver,
                 checkpointStore = FileImportCheckpointStore(paths.importCheckpointsFile),
                 onDiagnostic = onDiagnostic,
+            )
+        }
+
+        internal fun openStorageHandle(
+            paths: TraVerseStoragePaths,
+            mainDriver: SqlDriver,
+            hkDriver: SqlDriver,
+            cacheDriver: SqlDriver,
+        ): TraVerseStorageHandle {
+            val repository = StorageRepository(
+                mainDb = MainDatabase(mainDriver),
+                hkDb = HealthKitDatabase(hkDriver),
+                cacheDb = UnlockedHexCacheDatabase(cacheDriver),
+            )
+            // INVARIANT: ADR-003 §2.1–2.2 — rebuild unlocked_hexes from witnesses on open in case cacheDir was evicted or restored from backup.
+            runBlocking {
+                repository.rebuildUnlockedHexes()
+            }
+            return TraVerseStorageHandle(
+                repository = repository,
+                paths = paths,
+                closeDrivers = {
+                    mainDriver.close()
+                    hkDriver.close()
+                    cacheDriver.close()
+                },
             )
         }
 
