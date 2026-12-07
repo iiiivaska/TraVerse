@@ -176,6 +176,7 @@ class JvmObservabilityZipTest {
                     ),
                 ),
             )
+            hub.drainNow()
 
             val diskFiles = fs.listDiagnosticFiles().filter { it.name.endsWith(".jsonl") }
             assertTrue(diskFiles.isNotEmpty())
@@ -190,6 +191,50 @@ class JvmObservabilityZipTest {
             assertTrue(zipLine.contains("\"tid\":123456789"), "Corrupted tid in zip JSONL: $zipLine")
             assertTrue(zipLine.contains("\"elapsed_ms\":18.123456"), "Corrupted elapsed_ms in zip JSONL: $zipLine")
             assertFalse(zipLine.contains("[REDACTED_COORD]"), "Corrupted numeric JSON field in zip: $zipLine")
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun defaultAsyncConsumerThreadDrainsOffProducerThread() {
+        val tempDir = Files.createTempDirectory("traverse-async-drain-test").toFile()
+        try {
+            val producerThreadName = Thread.currentThread().name
+            val writeThreads = java.util.concurrent.CopyOnWriteArrayList<String>()
+            val latch = java.util.concurrent.CountDownLatch(1)
+            val delegateFs = JvmDiagnosticFileSystem(tempDir)
+            val spyFs = object : com.traverse.adapters.observability.DiagnosticFileSystem by delegateFs {
+                override fun writeFile(name: String, bytes: ByteArray): Boolean {
+                    writeThreads.add(Thread.currentThread().name)
+                    val ok = delegateFs.writeFile(name, bytes)
+                    latch.countDown()
+                    return ok
+                }
+            }
+            val clock = Clock { 1_770_000_000_000L }
+            val hub = ObservabilityHub(
+                buildVersion = "0.1.0+12",
+                environmentResolver = RuntimeEnvironmentResolver(isDebugBuild = true),
+                clock = clock,
+                monotonicClock = JvmMonotonicClock,
+                uuidGenerator = UuidV7Generator(clock, Random(321)),
+                diagnosticStorageGuard = DiagnosticStorageGuard(spyFs, walSafetyReserveBytes = 0L),
+                zipCodec = JvmDiagnosticZipCodec,
+            )
+
+            hub.emit(
+                LogRecord(
+                    channel = LogChannel.SDK_REC_WAL,
+                    eventName = "WAL_APPEND_ERR",
+                    level = LogLevel.FATAL,
+                    statusCode = 3,
+                ),
+            )
+
+            assertTrue(latch.await(5, java.util.concurrent.TimeUnit.SECONDS), "Async consumer drainer did not run")
+            assertTrue(writeThreads.isNotEmpty())
+            assertTrue(writeThreads.all { it != producerThreadName && it == "traverse-obs-drainer" }, "Disk write ran on unexpected thread: $writeThreads")
         } finally {
             tempDir.deleteRecursively()
         }

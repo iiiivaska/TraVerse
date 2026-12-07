@@ -83,6 +83,7 @@ class ObservabilityHubTest {
                 kvs = listOf(LogKv("fsync_us", KvValue.I64(18_420L))),
             ),
         )
+        hub.drainNow()
         assertTrue(fs.listDiagnosticFiles().isNotEmpty())
 
         nowMs += DiagnosticModeController.DEFAULT_TTL_MS + 1L
@@ -288,6 +289,7 @@ class ObservabilityHubTest {
         )
 
         assertEquals(1, hub.ingestNativeBridgeBatch())
+        hub.drainNow()
         val rec = hub.retainedJsonlRecords().single()
         val line = JsonlV1Serializer.encode(rec)
         for (field in listOf("\"v\":1", "\"seq\":1", "\"dropped_count\":2", "\"mono_ns\":8429104421000", "\"ts\":\"", "\"lvl\":\"WARN\"", "\"ch\":\"sdk.rec.wal\"", "\"ev\":\"WAL_FSYNC_SLOW\"", "\"tid\":4019", "\"sess\":\"", "\"build\":\"0.1.0+42-testflight\"", "\"dict_v\":1", "\"kv\":{")) {
@@ -321,6 +323,115 @@ class ObservabilityHubTest {
         for (secret in listOf("hk-secret-999", "52.516", "13.377", "k~faI_~dq@", "52.4", "13.2")) {
             assertFalse(combined.contains(secret), "Platform model toString() leaked '$secret': $combined")
         }
+    }
+
+    @Test
+    fun emitNeverRunsSyncDrainOnProducerThreadAndCoalescesConsumerSignals() {
+        val nowMs = 1_770_000_000_000L
+        val fs = InMemoryDiagnosticFileSystem(nowEpochMsProvider = { nowMs })
+        val transport = RecordingFakeTransport()
+        val pendingTasks = ArrayDeque<() -> Unit>()
+        val manualDispatcher = DrainDispatcher { task -> pendingTasks.addLast(task) }
+
+        val hub = ObservabilityHub(
+            buildVersion = "0.1.0+42",
+            environmentResolver = RuntimeEnvironmentResolver(isDebugBuild = true),
+            clock = Clock { nowMs },
+            monotonicClock = MonotonicClock { 5_000_000L },
+            uuidGenerator = UuidV7Generator(Clock { nowMs }, Random(71)),
+            diagnosticStorageGuard = DiagnosticStorageGuard(fs),
+            telemetryBackend = SentryEuAllowlistAdapter(
+                options = SentryEuOptions(
+                    dsn = "https://key@o1.ingest.de.sentry.io/1",
+                    environment = RuntimeEnvironment.PRODUCTION,
+                    releaseBuild = "0.1.0+42-release",
+                ),
+                firewall = AllowlistPrivacyFirewall(),
+                transport = transport,
+            ),
+            drainDispatcher = manualDispatcher,
+        )
+
+        // Emit burst of WARN and FATAL on producer thread
+        repeat(4) { i ->
+            hub.emit(
+                LogRecord(
+                    channel = LogChannel.SDK_REC_WAL,
+                    eventName = "WAL_FSYNC_SLOW",
+                    level = LogLevel.WARN,
+                    monoNs = 1_000L + i,
+                    kvs = listOf(LogKv("fsync_us", KvValue.I64(15_000L + i))),
+                ),
+            )
+        }
+        hub.emit(
+            LogRecord(
+                channel = LogChannel.SDK_REC_WAL,
+                eventName = "WAL_APPEND_ERR",
+                level = LogLevel.FATAL,
+                statusCode = 3,
+                monoNs = 9_000L,
+            ),
+        )
+
+        // Zero sync disk writes on producer thread; burst coalesced into 1 consumer signal
+        assertTrue(fs.listDiagnosticFiles().isEmpty(), "Producer emit() must never write disk synchronously")
+        assertEquals(1, pendingTasks.size, "Burst of WARN/FATAL must coalesce into 1 consumer dispatch")
+
+        // Consumer thread runs coalesced task -> all 5 records drained & persisted
+        pendingTasks.removeFirst().invoke()
+        assertEquals(5, hub.retainedJsonlRecords().size)
+        assertTrue(fs.listDiagnosticFiles().isNotEmpty())
+    }
+
+    @Test
+    fun captureUnhandledExceptionDispatchesRemotelyExactlyOnceForFatalAndNonFatal() {
+        val nowMs = 1_770_000_000_000L
+        val transport = RecordingFakeTransport()
+        val sentryAdapter = SentryEuAllowlistAdapter(
+            options = SentryEuOptions(
+                dsn = "https://key@o1.ingest.de.sentry.io/1",
+                environment = RuntimeEnvironment.PRODUCTION,
+                releaseBuild = "0.1.0+42-release",
+            ),
+            firewall = AllowlistPrivacyFirewall(),
+            transport = transport,
+        )
+        val pendingTasks = ArrayDeque<() -> Unit>()
+        val hub = ObservabilityHub(
+            buildVersion = "0.1.0+42",
+            environmentResolver = RuntimeEnvironmentResolver(isDebugBuild = false) { RuntimeEnvironment.PRODUCTION },
+            clock = Clock { nowMs },
+            monotonicClock = MonotonicClock { 5_000_000L },
+            uuidGenerator = UuidV7Generator(Clock { nowMs }, Random(72)),
+            telemetryBackend = sentryAdapter,
+            drainDispatcher = DrainDispatcher { task -> pendingTasks.addLast(task) },
+        )
+
+        assertTrue(
+            hub.captureUnhandledException(
+                throwable = IllegalStateException("fatal boom"),
+                channel = LogChannel.APP_IOS_LIFECYCLE,
+                isFatal = true,
+            ),
+        )
+        assertTrue(
+            hub.captureUnhandledException(
+                throwable = IllegalArgumentException("non-fatal boom"),
+                channel = LogChannel.APP_IOS_LIFECYCLE,
+                isFatal = false,
+            ),
+        )
+        // Drain local flight recorder to verify local JSONL kept both entries without duplicating remote envelopes
+        while (pendingTasks.isNotEmpty()) {
+            pendingTasks.removeFirst().invoke()
+        }
+
+        assertEquals(1, transport.persistedFatals.size, "Must persist strictly 1 fatal envelope per crash (ADR-006 §7.1)")
+        assertEquals("IllegalStateException", transport.persistedFatals.single().exceptionSummary)
+        assertEquals(1, transport.sentEvents.size, "Must consume strictly 1 non-fatal slot per exception")
+        assertEquals("IllegalArgumentException", transport.sentEvents.single().exceptionSummary)
+        assertEquals(2, hub.retainedJsonlRecords().size, "Local JSONL must retain both exception events")
     }
 }
 

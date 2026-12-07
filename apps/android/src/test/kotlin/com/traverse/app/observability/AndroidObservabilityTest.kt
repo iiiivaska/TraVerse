@@ -50,6 +50,7 @@ class AndroidObservabilityTest {
         )
 
         val summaries = collector.collectAndRecord(hub)
+        hub.drainNow()
         assertEquals(1, summaries.size)
         assertEquals(3, summaries.single().reason)
         assertTrue(summaries.single().activeWalFound)

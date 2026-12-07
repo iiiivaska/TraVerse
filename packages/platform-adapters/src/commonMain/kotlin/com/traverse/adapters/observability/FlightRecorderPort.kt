@@ -3,13 +3,14 @@ package com.traverse.adapters.observability
 data class EnqueuedFlightRecord(
     val record: LogRecord,
     val droppedCountSnapshot: Long,
+    val skipRemoteDispatch: Boolean = false,
 )
 
 interface FlightRecorderPort {
     val capacity: Int
     val droppedCount: Long
 
-    fun enqueue(record: LogRecord): Boolean
+    fun enqueue(record: LogRecord, skipRemoteDispatch: Boolean = false): Boolean
 
     fun drain(maxRecords: Int = Int.MAX_VALUE): List<EnqueuedFlightRecord>
 
@@ -48,13 +49,19 @@ class InMemoryFlightRecorder(
         get() = lock.withLock { ring != null }
 
     // INVARIANT: ADR-006 §4.1 — drop-and-count on overflow; never block or allocate beyond capacity.
-    override fun enqueue(record: LogRecord): Boolean = lock.withLock {
+    override fun enqueue(record: LogRecord, skipRemoteDispatch: Boolean): Boolean = lock.withLock {
         val buffer = ring ?: ArrayDeque<EnqueuedFlightRecord>(minOf(capacity, 64)).also { ring = it }
         if (buffer.size >= capacity) {
             totalDropped += 1L
             return@withLock false
         }
-        buffer.addLast(EnqueuedFlightRecord(record = record, droppedCountSnapshot = totalDropped))
+        buffer.addLast(
+            EnqueuedFlightRecord(
+                record = record,
+                droppedCountSnapshot = totalDropped,
+                skipRemoteDispatch = skipRemoteDispatch,
+            ),
+        )
         true
     }
 

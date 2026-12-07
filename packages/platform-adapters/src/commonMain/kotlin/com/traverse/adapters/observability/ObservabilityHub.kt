@@ -21,6 +21,7 @@ class ObservabilityHub(
     private val zipCodec: DiagnosticZipCodec = PureKotlinStoredZipCodec,
     private val telemetryBackend: TelemetryBackendPort = NoOpTelemetryBackend,
     private val nativeBridge: NativeFlightRecorderBridge? = null,
+    private val drainDispatcher: DrainDispatcher = createDefaultDrainDispatcher(),
     private val maxRetainedJsonlRecords: Int = DEFAULT_RETAINED_RECORDS,
 ) {
     val sessionId: String = uuidGenerator.next().value
@@ -40,6 +41,8 @@ class ObservabilityHub(
     )
 
     private val stateLock = createPlatformLock()
+    private val signalLock = createPlatformLock()
+    private var drainScheduled: Boolean = false
     private var seqCounter: Long = 0L
     private var lastNativeDropped: Long = 0L
     private var rotatedFileIndex: Int = 0
@@ -89,7 +92,9 @@ class ObservabilityHub(
         }
     }
 
-    fun emit(record: LogRecord): Boolean {
+    fun emit(record: LogRecord): Boolean = emitInternal(record, skipRemoteDispatch = false)
+
+    private fun emitInternal(record: LogRecord, skipRemoteDispatch: Boolean): Boolean {
         val profile = currentProfile
         val minLevel = profile.defaultLocalLevel
         if (!record.level.isAtLeast(minLevel) && !record.level.isAtLeast(LogLevel.WARN)) {
@@ -109,15 +114,49 @@ class ObservabilityHub(
             record.kvs
         }
         val stamped = record.copy(monoNs = monoNs, kvs = enrichedKvs)
-        val enqueued = flightRecorder.enqueue(stamped)
+        val enqueued = flightRecorder.enqueue(stamped, skipRemoteDispatch = skipRemoteDispatch)
 
-        // INVARIANT: ADR-006 §4.3 — zero periodic idle timers; drain only on watermark >= 75% or WARN+ escalation.
+        // INVARIANT: ADR-006 §4.1–§4.3 — zero sync disk/network I/O on producer threads (even on FATAL); coalesce consumer signal.
         if (flightRecorder.fillRatio() >= InMemoryFlightRecorder.HIGH_WATERMARK_RATIO ||
             stamped.level.isAtLeast(LogLevel.WARN)
         ) {
-            drainNow()
+            signalAsyncDrain()
         }
         return enqueued
+    }
+
+    private fun signalAsyncDrain() {
+        val shouldDispatch = signalLock.withLock {
+            if (drainScheduled) {
+                false
+            } else {
+                drainScheduled = true
+                true
+            }
+        }
+        if (!shouldDispatch) return
+        try {
+            drainDispatcher.dispatch {
+                try {
+                    while (true) {
+                        drainNow()
+                        val morePending = signalLock.withLock {
+                            if (flightRecorder.currentOccupancy() > 0) {
+                                true
+                            } else {
+                                drainScheduled = false
+                                false
+                            }
+                        }
+                        if (!morePending) break
+                    }
+                } catch (_: Throwable) {
+                    signalLock.withLock { drainScheduled = false }
+                }
+            }
+        } catch (_: Throwable) {
+            signalLock.withLock { drainScheduled = false }
+        }
     }
 
     fun ingestNativeBridgeBatch(maxRecords: Int = 256): Int {
@@ -194,8 +233,9 @@ class ObservabilityHub(
         } else {
             listOf(LogKv("fatal", KvValue.Bool(isFatal)))
         }
-        emit(
-            LogRecord(
+        // INVARIANT: ADR-006 §7.1 — keep local JSONL entry, but dispatch remotely strictly once (1 fatal envelope / crash).
+        emitInternal(
+            record = LogRecord(
                 channel = channel,
                 eventName = eventName,
                 level = if (isFatal) LogLevel.FATAL else LogLevel.ERROR,
@@ -203,6 +243,7 @@ class ObservabilityHub(
                 monoNs = monoNs,
                 kvs = kvs,
             ),
+            skipRemoteDispatch = true,
         )
         return if (currentProfile.remoteSentryEnabled) {
             telemetryBackend.captureUnhandledException(throwable, channel, monoNs, isFatal)
@@ -250,7 +291,7 @@ class ObservabilityHub(
                 }
             }
 
-            if (profile.remoteSentryEnabled) {
+            if (profile.remoteSentryEnabled && !item.skipRemoteDispatch) {
                 telemetryBackend.recordBreadcrumb(rec)
                 if (rec.level.isAtLeast(LogLevel.WARN)) {
                     telemetryBackend.captureEvent(rec)
