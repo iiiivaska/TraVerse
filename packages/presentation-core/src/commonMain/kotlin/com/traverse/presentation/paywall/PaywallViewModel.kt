@@ -129,8 +129,8 @@ public class PaywallViewModel(
     private fun reconcileFromStorage(fetchRemote: Boolean, isRideActive: Boolean) {
         val generation = ++reconcileGeneration
         loadJob?.cancel()
+        updateState { it.copy(isLoading = true, isRideActive = isRideActive, errorMessage = null) }
         loadJob = viewModelScope.launch {
-            updateState { it.copy(isLoading = true, isRideActive = isRideActive, errorMessage = null) }
             try {
                 val result = runCancellableCatching {
                     val persisted = storagePort.getEntitlementState()
@@ -143,10 +143,11 @@ public class PaywallViewModel(
                     }
                     // WHY: discard stale refresh before writing storage so a concurrent purchase/restore cannot be overwritten by an older FREE snapshot.
                     if (generation != reconcileGeneration) return@runCancellableCatching null
+                    val liveRideActive = currentState.isRideActive
                     val evaluation = entitlementEngine.reconcile(
                         persisted = persisted,
                         remote = remote,
-                        isRideActive = isRideActive,
+                        isRideActive = liveRideActive,
                     )
                     storagePort.saveEntitlementState(evaluation.updatedState)
                     evaluation to entitlementEngine.remainingFreeSmartQuests(quota)
@@ -156,7 +157,7 @@ public class PaywallViewModel(
                     onSuccess = { evaluated ->
                         if (evaluated != null) {
                             val (evaluation, remainingQuests) = evaluated
-                            applyEvaluation(evaluation, remainingQuests, isRideActive)
+                            applyEvaluation(evaluation, remainingQuests)
                         }
                     },
                     onFailure = { error ->
@@ -190,7 +191,6 @@ public class PaywallViewModel(
         if (!billingGate.tryAcquire()) return
 
         invalidateInFlightReconcile()
-        val isRideActive = currentState.isRideActive
         viewModelScope.launch {
             updateState { it.copy(isPurchaseInProgress = true, errorMessage = null) }
             try {
@@ -199,7 +199,7 @@ public class PaywallViewModel(
                     updateState { it.copy(errorMessage = scrubError(redactor, error, "Purchase failed")) }
                     return@launch
                 }
-                handleBillingOutcome(outcome = outcome, isRideActive = isRideActive, isRestore = false)
+                handleBillingOutcome(outcome = outcome, isRestore = false)
             } finally {
                 updateState { it.copy(isPurchaseInProgress = false) }
                 billingGate.release()
@@ -211,7 +211,6 @@ public class PaywallViewModel(
         if (!billingGate.tryAcquire()) return
 
         invalidateInFlightReconcile()
-        val isRideActive = currentState.isRideActive
         viewModelScope.launch {
             updateState { it.copy(isRestoreInProgress = true, errorMessage = null) }
             try {
@@ -220,7 +219,7 @@ public class PaywallViewModel(
                     updateState { it.copy(errorMessage = scrubError(redactor, error, "Restore Purchases failed")) }
                     return@launch
                 }
-                handleBillingOutcome(outcome = outcome, isRideActive = isRideActive, isRestore = true)
+                handleBillingOutcome(outcome = outcome, isRestore = true)
             } finally {
                 updateState { it.copy(isRestoreInProgress = false) }
                 billingGate.release()
@@ -230,7 +229,6 @@ public class PaywallViewModel(
 
     private suspend fun handleBillingOutcome(
         outcome: BillingActionResult,
-        isRideActive: Boolean,
         isRestore: Boolean,
     ) {
         when (outcome) {
@@ -239,17 +237,19 @@ public class PaywallViewModel(
                 val reconcileResult = runCancellableCatching {
                     val persisted = storagePort.getEntitlementState()
                     val quota = storagePort.getQuotaState()
+                    // INVARIANT: read live isRideActive at reconciliation time so ADR-004 mid-ride protection holds if a Ride started while billing was in flight.
+                    val liveRideActive = currentState.isRideActive
                     val evaluation = entitlementEngine.reconcile(
                         persisted = persisted,
                         remote = outcome.snapshot,
-                        isRideActive = isRideActive,
+                        isRideActive = liveRideActive,
                     )
                     storagePort.saveEntitlementState(evaluation.updatedState)
                     evaluation to entitlementEngine.remainingFreeSmartQuests(quota)
                 }
                 reconcileResult.fold(
                     onSuccess = { (evaluation, remainingQuests) ->
-                        applyEvaluation(evaluation, remainingQuests, isRideActive)
+                        applyEvaluation(evaluation, remainingQuests)
                         evaluation.trialReminderAtEpochMs?.let { reminderAt ->
                             emitEffect(PaywallEffect.TrialReminderScheduled(reminderAt))
                         }
@@ -287,14 +287,14 @@ public class PaywallViewModel(
                     val evaluation = entitlementEngine.reconcile(
                         persisted = persisted,
                         remote = pendingSnapshot,
-                        isRideActive = isRideActive,
+                        isRideActive = currentState.isRideActive,
                     )
                     storagePort.saveEntitlementState(evaluation.updatedState)
                     evaluation to entitlementEngine.remainingFreeSmartQuests(quota)
                 }
                 pendingResult.fold(
                     onSuccess = { (evaluation, remainingQuests) ->
-                        applyEvaluation(evaluation, remainingQuests, isRideActive)
+                        applyEvaluation(evaluation, remainingQuests)
                         emitEffect(PaywallEffect.PurchasePending)
                     },
                     onFailure = { error ->
@@ -324,7 +324,6 @@ public class PaywallViewModel(
     private fun applyEvaluation(
         evaluation: EntitlementEvaluation,
         remainingFreeQuests: Int,
-        isRideActive: Boolean,
     ) {
         val skus = buildList {
             add(ProductSku.PRO_ANNUAL)
@@ -341,7 +340,6 @@ public class PaywallViewModel(
                 isOfflineGraceExpired = evaluation.showOfflineRecheckBanner,
                 graceUntilEpochMs = evaluation.graceUntilEpochMs,
                 trialReminderAtEpochMs = evaluation.trialReminderAtEpochMs,
-                isRideActive = isRideActive,
                 activeRideDowngradeDeferred = evaluation.activeRideDowngradeDeferred,
                 showOfflineRecheckBanner = evaluation.showOfflineRecheckBanner,
                 showFoundingLifetimeOffer = evaluation.showFoundingLifetimeOffer,

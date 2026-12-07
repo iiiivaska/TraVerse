@@ -132,7 +132,7 @@ public class ActiveRideHudViewModel(
     private var finalizeRequested: Boolean = false
     private var dispatchSegmentEpoch: Long = 0L
     private var lastConfirmedSegmentEpoch: Long? = null
-    private val gapRestartPoints: MutableList<TrackPoint> = mutableListOf()
+    private val gapBoundaryTimestampsMs: MutableList<Long> = mutableListOf()
     private val hexByConfirmedPoint: MutableMap<TrackPoint, HexId> = linkedMapOf()
 
     public fun onIntent(intent: ActiveRideHudIntent) {
@@ -186,7 +186,7 @@ public class ActiveRideHudViewModel(
                             finalizeRequested = false
                             dispatchSegmentEpoch = 0L
                             lastConfirmedSegmentEpoch = null
-                            gapRestartPoints.clear()
+                            gapBoundaryTimestampsMs.clear()
                             hexByConfirmedPoint.clear()
                             updateState {
                                 ActiveRideHudUiState(
@@ -245,7 +245,7 @@ public class ActiveRideHudViewModel(
                         val crossedGap = previous != null && previousEpoch != null && fixSegmentEpoch != previousEpoch
                         val isContinuous = previous != null && !crossedGap
                         if (crossedGap) {
-                            gapRestartPoints += intent.point
+                            gapBoundaryTimestampsMs += intent.point.timestampMs
                         }
                         val deltaMeters = if (isContinuous) {
                             GeoMath.haversineMeters(previous!!, intent.point)
@@ -376,7 +376,7 @@ public class ActiveRideHudViewModel(
                         if (rawTrack == null || rawTrack.allPoints.isEmpty()) {
                             error("Recording WAL finalization returned no Track")
                         }
-                        val track = splitTrackAtGapBoundaries(rawTrack, gapRestartPoints)
+                        val track = splitTrackAtGapBoundaries(rawTrack, gapBoundaryTimestampsMs)
                         val endedAtMs = maxOf(startedAtMs, clock.nowEpochMs().coerceAtLeast(0L))
                         // INVARIANT: startH3Res8 must be a genuine H3 Res 8 cell for MultiSourceDeduplicator — never a Res 10 hex or placeholder.
                         val startCell = capturedStartH3Res8
@@ -507,10 +507,11 @@ public class ActiveRideHudViewModel(
         }
     }
 
-    private fun splitTrackAtGapBoundaries(track: Track, restartPoints: List<TrackPoint>): Track {
-        if (restartPoints.isEmpty() || track.segments.isEmpty()) return track
+    private fun splitTrackAtGapBoundaries(track: Track, boundaryTimestampsMs: List<Long>): Track {
+        if (boundaryTimestampsMs.isEmpty() || track.segments.isEmpty()) return track
 
-        // INVARIANT: ADR-003 §2.3 requires a distinct TrackSegment after every pause or system interruption gap.
+        // INVARIANT: match gap boundaries by timestamp >= boundary rather than exact TrackPoint equality so anti-cheat dropping the first post-resume fix never merges segments across a gap (ADR-003 §2.3).
+        val sortedBoundaries = boundaryTimestampsMs.sorted()
         val resultSegments = mutableListOf<TrackSegment>()
         var nextBreakIdx = 0
         var nextSegmentIndex = 0
@@ -522,17 +523,18 @@ public class ActiveRideHudViewModel(
             }
             var currentPoints = mutableListOf<TrackPoint>()
             for (point in segment.points) {
-                val matchesBreak = nextBreakIdx < restartPoints.size && point == restartPoints[nextBreakIdx]
-                if (matchesBreak) {
+                var crossedBoundary = false
+                while (nextBreakIdx < sortedBoundaries.size && point.timestampMs >= sortedBoundaries[nextBreakIdx]) {
                     nextBreakIdx++
-                    if (currentPoints.isNotEmpty()) {
-                        resultSegments += TrackSegment(
-                            index = nextSegmentIndex++,
-                            points = currentPoints,
-                            suspectedMotorized = segment.suspectedMotorized,
-                        )
-                        currentPoints = mutableListOf()
-                    }
+                    crossedBoundary = true
+                }
+                if (crossedBoundary && currentPoints.isNotEmpty()) {
+                    resultSegments += TrackSegment(
+                        index = nextSegmentIndex++,
+                        points = currentPoints,
+                        suspectedMotorized = segment.suspectedMotorized,
+                    )
+                    currentPoints = mutableListOf()
                 }
                 currentPoints += point
             }
@@ -605,7 +607,7 @@ public class ActiveRideHudViewModel(
         finalizeRequested = false
         dispatchSegmentEpoch = 0L
         lastConfirmedSegmentEpoch = null
-        gapRestartPoints.clear()
+        gapBoundaryTimestampsMs.clear()
         hexByConfirmedPoint.clear()
     }
 

@@ -225,4 +225,63 @@ class PaywallViewModelTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun restorePurchasesUsesLiveRideStatusWhenRideStartsDuringBilling() = runTest {
+        val t0 = 1_700_000_000_000L
+        val clock = FakeClock(t0)
+        val storage = FakeStoragePort().apply {
+            entitlementState = PersistedEntitlementState(
+                planType = PlanType.PRO_ANNUAL,
+                paidThroughEpochMs = t0 + 10L * EntitlementEngine.DAY_MS,
+                lastVerifiedOnlineEpochMs = t0,
+                maxSeenWallClockMs = t0,
+                activeAccountId = "acct-1",
+            )
+        }
+        val restoreGate = CompletableDeferred<BillingActionResult>()
+        val billing = FakeBillingActionPort().apply {
+            restoreHandler = { restoreGate.await() }
+        }
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = PaywallViewModel(
+                storagePort = storage,
+                entitlementProvider = FakeEntitlementProvider(),
+                billingActions = billing,
+                entitlementEngine = EntitlementEngine(clock),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+
+            vm.onIntent(PaywallIntent.Load(isRideActive = false))
+            advanceUntilIdle()
+
+            vm.onIntent(PaywallIntent.RestorePurchases)
+            testScheduler.runCurrent()
+
+            vm.onIntent(PaywallIntent.SetActiveRideStatus(isRideActive = true))
+            testScheduler.runCurrent()
+            assertTrue(vm.uiState.value.isRideActive)
+
+            restoreGate.complete(
+                BillingActionResult.Success(
+                    RemoteEntitlementSnapshot(
+                        accountId = "acct-1",
+                        isOnlineVerification = true,
+                        planType = PlanType.NONE,
+                        isRevokedOrRefunded = true,
+                    ),
+                ),
+            )
+            advanceUntilIdle()
+
+            assertTrue(vm.uiState.value.isRideActive)
+            assertTrue(vm.uiState.value.activeRideDowngradeDeferred)
+            assertEquals(AccessState.PRO_OFFLINE_GRACE, vm.uiState.value.accessState)
+            assertTrue(storage.entitlementState.deferredDowngradePending)
+        } finally {
+            scope.cancel()
+        }
+    }
 }
