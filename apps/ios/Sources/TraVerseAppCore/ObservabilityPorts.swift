@@ -5,6 +5,9 @@ import StoreKit
 #if canImport(MetricKit) && os(iOS)
 import MetricKit
 #endif
+#if canImport(TraVerseShared)
+import TraVerseShared
+#endif
 
 // INVARIANT: ADR-006 §5.2 — CustomStringConvertible & CustomDebugStringConvertible static redaction helpers.
 public struct RedactedGeoPoint: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
@@ -308,19 +311,113 @@ public protocol UnhandledExceptionHookInstalling: Sendable {
     func uninstall()
 }
 
+private func traverseFoundationUncaughtExceptionTrampoline(_ exception: NSException) {
+    FoundationUncaughtExceptionDispatcher.shared.handle(exception)
+}
+
+private final class FoundationUncaughtExceptionDispatcher: @unchecked Sendable {
+    static let shared = FoundationUncaughtExceptionDispatcher()
+
+    private let lock = NSLock()
+    private var previousHandler: (@convention(c) (NSException) -> Void)?
+    private var activeHandler: (@Sendable (String) -> Void)?
+    private var installed = false
+
+    func install(handler: @escaping @Sendable (String) -> Void) {
+        lock.lock()
+        if !installed {
+            previousHandler = NSGetUncaughtExceptionHandler()
+            installed = true
+        }
+        activeHandler = handler
+        lock.unlock()
+        NSSetUncaughtExceptionHandler(traverseFoundationUncaughtExceptionTrampoline)
+    }
+
+    func uninstall() {
+        lock.lock()
+        guard installed else {
+            lock.unlock()
+            return
+        }
+        let prev = previousHandler
+        previousHandler = nil
+        activeHandler = nil
+        installed = false
+        lock.unlock()
+        NSSetUncaughtExceptionHandler(prev)
+    }
+
+    func handle(_ exception: NSException) {
+        lock.lock()
+        let callback = activeHandler
+        let prev = previousHandler
+        lock.unlock()
+
+        // INVARIANT: ADR-006 §5.1 & §6.4 — emit structural exception type name only; drop free-text reason/userInfo.
+        callback?(exception.name.rawValue)
+        prev?(exception)
+    }
+}
+
 public final class KmpUnhandledExceptionHookBridge: UnhandledExceptionHookInstalling, @unchecked Sendable {
+    public typealias NativeHookRegistrar = @Sendable (@escaping @Sendable (String) -> Void) -> (@Sendable () -> Void)
+
     private let lock = NSLock()
     private let redactor: RedactorPort
-    private let registerNativeHook: @Sendable (@escaping @Sendable (String) -> Void) -> Void
+    private let registerNativeHook: NativeHookRegistrar
     private var installed = false
     private var activeCallback: (@Sendable (String) -> Void)?
+    private var nativeTeardown: (@Sendable () -> Void)?
 
     public init(
         redactor: RedactorPort,
-        registerNativeHook: @escaping @Sendable (@escaping @Sendable (String) -> Void) -> Void = { _ in }
+        registerNativeHook: @escaping NativeHookRegistrar = KmpUnhandledExceptionHookBridge.productionNativeHookRegistrar
     ) {
         self.redactor = redactor
         self.registerNativeHook = registerNativeHook
+    }
+
+    // INVARIANT: ADR-006 §6.4 — bind real Kotlin/Native setUnhandledExceptionHook (when TraVerseShared is linked) + Darwin NSUncaughtExceptionHandler.
+    public static func productionNativeHookRegistrar(
+        _ handler: @escaping @Sendable (String) -> Void
+    ) -> (@Sendable () -> Void) {
+        #if canImport(TraVerseShared)
+        IosKmpUnhandledExceptionBridge.shared.installWithSummaryCallback { summary in
+            handler(summary)
+        }
+        #else
+        bindDynamicKmpBridgeIfLoaded(handler)
+        #endif
+        FoundationUncaughtExceptionDispatcher.shared.install(handler: handler)
+        return {
+            FoundationUncaughtExceptionDispatcher.shared.uninstall()
+        }
+    }
+
+    private static func bindDynamicKmpBridgeIfLoaded(_ handler: @escaping @Sendable (String) -> Void) {
+        #if canImport(ObjectiveC)
+        let candidateNames = [
+            "TraVerseSharedIosKmpUnhandledExceptionBridge",
+            "PlatformAdaptersIosKmpUnhandledExceptionBridge",
+            "IosKmpUnhandledExceptionBridge",
+        ]
+        for className in candidateNames {
+            guard let bridgeClass = NSClassFromString(className) as? NSObject.Type else { continue }
+            let sharedSel = NSSelectorFromString("shared")
+            let installSel = NSSelectorFromString("installWithSummaryCallbackOnScrubbedSummary:")
+            guard bridgeClass.responds(to: sharedSel),
+                  let sharedObj = bridgeClass.perform(sharedSel)?.takeUnretainedValue() as? NSObject,
+                  sharedObj.responds(to: installSel) else {
+                continue
+            }
+            let block: @convention(block) (NSString) -> Void = { rawSummary in
+                handler(rawSummary as String)
+            }
+            _ = sharedObj.perform(installSel, with: block)
+            return
+        }
+        #endif
     }
 
     public var isInstalled: Bool {
@@ -340,9 +437,18 @@ public final class KmpUnhandledExceptionHookBridge: UnhandledExceptionHookInstal
         lock.unlock()
 
         let redactorRef = self.redactor
-        registerNativeHook { rawMessage in
+        let teardown = registerNativeHook { rawMessage in
             let scrubbed = redactorRef.redactMessage(rawMessage)
             onScrubbedFatal(scrubbed)
+        }
+
+        lock.lock()
+        if installed {
+            nativeTeardown = teardown
+            lock.unlock()
+        } else {
+            lock.unlock()
+            teardown()
         }
     }
 
@@ -357,9 +463,12 @@ public final class KmpUnhandledExceptionHookBridge: UnhandledExceptionHookInstal
 
     public func uninstall() {
         lock.lock()
+        let teardown = nativeTeardown
         installed = false
         activeCallback = nil
+        nativeTeardown = nil
         lock.unlock()
+        teardown?()
     }
 }
 
@@ -383,11 +492,17 @@ public struct TraVerseObservabilityBundle: Sendable {
         self.unhandledExceptionHook = unhandledExceptionHook
     }
 
-    public static func defaultProduction(redactor: RedactorPort) -> TraVerseObservabilityBundle {
+    public static func defaultProduction(
+        redactor: RedactorPort,
+        registerNativeHook: @escaping KmpUnhandledExceptionHookBridge.NativeHookRegistrar = KmpUnhandledExceptionHookBridge.productionNativeHookRegistrar
+    ) -> TraVerseObservabilityBundle {
         TraVerseObservabilityBundle(
             environmentProvider: StoreKitAppTransactionEnvironmentProvider(),
             metricKitSubscriber: MetricKitDiagnosticSubscriber(sink: NoOpMetricKitSink()),
-            unhandledExceptionHook: KmpUnhandledExceptionHookBridge(redactor: redactor)
+            unhandledExceptionHook: KmpUnhandledExceptionHookBridge(
+                redactor: redactor,
+                registerNativeHook: registerNativeHook
+            )
         )
     }
 }

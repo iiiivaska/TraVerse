@@ -48,4 +48,12 @@ object IosKmpUnhandledExceptionBridge {
             hub.drainNow()
         }
     }
+
+    @OptIn(ExperimentalNativeApi::class)
+    fun installWithSummaryCallback(onScrubbedSummary: (String) -> Unit) {
+        val firewall = AllowlistPrivacyFirewall()
+        kotlin.native.setUnhandledExceptionHook { throwable ->
+            onScrubbedSummary(firewall.sanitizeThrowableSummary(throwable))
+        }
+    }
 }

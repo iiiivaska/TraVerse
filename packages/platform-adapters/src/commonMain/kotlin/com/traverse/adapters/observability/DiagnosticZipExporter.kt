@@ -24,30 +24,32 @@ class InMemoryDiagnosticFileSystem(
 ) : DiagnosticFileSystem {
     private data class StoredFile(val bytes: ByteArray, val modifiedAtMs: Long)
 
+    private val lock = createPlatformLock()
     private val files = LinkedHashMap<String, StoredFile>()
 
-    override fun freeSpaceBytes(): Long = simulatedFreeSpaceBytes
+    override fun freeSpaceBytes(): Long = lock.withLock { simulatedFreeSpaceBytes }
 
-    override fun listDiagnosticFiles(): List<DiagnosticFileEntry> =
+    override fun listDiagnosticFiles(): List<DiagnosticFileEntry> = lock.withLock {
         files.entries.map { (name, stored) ->
             DiagnosticFileEntry(name = name, sizeBytes = stored.bytes.size.toLong(), modifiedAtEpochMs = stored.modifiedAtMs)
         }
-
-    override fun writeFile(name: String, bytes: ByteArray): Boolean {
-        val prevSize = files[name]?.bytes?.size?.toLong() ?: 0L
-        val delta = bytes.size.toLong() - prevSize
-        if (delta > 0L && simulatedFreeSpaceBytes < delta) return false
-        files[name] = StoredFile(bytes.copyOf(), nowEpochMsProvider())
-        simulatedFreeSpaceBytes -= delta
-        return true
     }
 
-    override fun readFile(name: String): ByteArray? = files[name]?.bytes?.copyOf()
+    override fun writeFile(name: String, bytes: ByteArray): Boolean = lock.withLock {
+        val prevSize = files[name]?.bytes?.size?.toLong() ?: 0L
+        val delta = bytes.size.toLong() - prevSize
+        if (delta > 0L && simulatedFreeSpaceBytes < delta) return@withLock false
+        files[name] = StoredFile(bytes.copyOf(), nowEpochMsProvider())
+        simulatedFreeSpaceBytes -= delta
+        true
+    }
 
-    override fun deleteFile(name: String): Boolean {
-        val removed = files.remove(name) ?: return false
+    override fun readFile(name: String): ByteArray? = lock.withLock { files[name]?.bytes?.copyOf() }
+
+    override fun deleteFile(name: String): Boolean = lock.withLock {
+        val removed = files.remove(name) ?: return@withLock false
         simulatedFreeSpaceBytes += removed.bytes.size.toLong()
-        return true
+        true
     }
 }
 

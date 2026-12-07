@@ -152,4 +152,51 @@ final class ObservabilityTests: XCTestCase {
         graph.close()
         XCTAssertFalse(hook.isInstalled)
     }
+
+    func testDefaultProductionAppGraphRegistersRealUncaughtExceptionHandlerAndRestoresOnClose() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
+
+        final class CaptureBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var messages: [String] = []
+            func append(_ m: String) { lock.lock(); messages.append(m); lock.unlock() }
+            var all: [String] { lock.lock(); defer { lock.unlock() }; return messages }
+        }
+        let captured = CaptureBox()
+        let spies = makeSpyScreenBundle()
+
+        let previousHandler = NSGetUncaughtExceptionHandler()
+        let graph = try TraVerseAppGraph(
+            storagePaths: paths,
+            nativeCore: FakeNativeCoreBridge(),
+            locationSession: SpyLocationSessionPort(),
+            healthKit: SpyHealthKitPort(),
+            entitlements: StubOfflineRevenueCatPort(),
+            redactor: StubRedactorPort(),
+            screens: spies.bundle,
+            observability: nil,
+            onUnhandledKmpException: { msg in captured.append(msg) }
+        )
+
+        XCTAssertTrue(graph.observability.unhandledExceptionHook.isInstalled)
+        let registeredHandler = try XCTUnwrap(
+            NSGetUncaughtExceptionHandler(),
+            "Default production TraVerseAppGraph must register a real uncaught exception handler"
+        )
+
+        let uncaught = NSException(
+            name: NSExceptionName("KotlinIllegalStateException"),
+            reason: "/Users/alice/home.fit 52.516275,13.377704 hk.sqlite",
+            userInfo: ["path": "/var/mobile/Containers/Data"]
+        )
+        registeredHandler(uncaught)
+        XCTAssertEqual(captured.all, ["KotlinIllegalStateException"])
+
+        graph.close()
+        XCTAssertFalse(graph.observability.unhandledExceptionHook.isInstalled)
+        let restoredPtr = NSGetUncaughtExceptionHandler().map { unsafeBitCast($0, to: UnsafeRawPointer.self) }
+        let previousPtr = previousHandler.map { unsafeBitCast($0, to: UnsafeRawPointer.self) }
+        XCTAssertEqual(restoredPtr, previousPtr, "Closing TraVerseAppGraph must restore prior NSUncaughtExceptionHandler")
+    }
 }

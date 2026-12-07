@@ -130,13 +130,16 @@ class DiagnosticModeController(
     }
 
     private val lock = createPlatformLock()
+    private val cleanupLock = createPlatformLock()
     // INVARIANT: ADR-006 §6.3 — persist 24h Diagnostic Mode deadline across restarts so expired temp JSONL is purged.
     private var expiresAtEpochMs: Long? = deadlineStore?.readDeadlineEpochMs()
+    private var purgePending: Boolean = false
 
     fun enable() {
         val deadline = clock.nowEpochMs() + ttlMs
         lock.withLock {
             expiresAtEpochMs = deadline
+            purgePending = false
         }
         deadlineStore?.writeDeadlineEpochMs(deadline)
     }
@@ -145,6 +148,7 @@ class DiagnosticModeController(
         val hadActive = lock.withLock {
             val active = expiresAtEpochMs != null
             expiresAtEpochMs = null
+            purgePending = false
             active
         }
         val hadPersisted = deadlineStore?.readDeadlineEpochMs() != null
@@ -154,20 +158,42 @@ class DiagnosticModeController(
         }
     }
 
-    fun isActive(): Boolean {
-        val (active, expiredNow) = lock.withLock {
-            val expiry = expiresAtEpochMs ?: return@withLock (false to false)
-            if (clock.nowEpochMs() >= expiry) {
-                expiresAtEpochMs = null
-                false to true
-            } else {
-                true to false
-            }
+    // INVARIANT: ADR-006 §4.1–§4.3 — pure state check (0 disk I/O) safe for producer threads; consumer performs actual purge.
+    fun checkActiveStateOnly(): Boolean = lock.withLock {
+        val expiry = expiresAtEpochMs ?: return@withLock false
+        if (clock.nowEpochMs() >= expiry) {
+            expiresAtEpochMs = null
+            purgePending = true
+            false
+        } else {
+            true
         }
-        if (expiredNow) {
+    }
+
+    fun isPurgePending(): Boolean = lock.withLock { purgePending }
+
+    fun flushPendingExpirationCleanup(): Boolean = cleanupLock.withLock {
+        val shouldClean = lock.withLock {
+            val expiry = expiresAtEpochMs
+            if (expiry != null && clock.nowEpochMs() >= expiry) {
+                expiresAtEpochMs = null
+                purgePending = true
+            }
+            val pending = purgePending
+            purgePending = false
+            pending
+        }
+        if (shouldClean) {
             deadlineStore?.clearDeadline()
             onExpired?.invoke()
-            return false
+        }
+        shouldClean
+    }
+
+    fun isActive(): Boolean {
+        val active = checkActiveStateOnly()
+        if (!active) {
+            flushPendingExpirationCleanup()
         }
         return active
     }
@@ -179,6 +205,7 @@ class DiagnosticModeController(
             val diff = expiry - clock.nowEpochMs()
             if (diff <= 0L) {
                 expiresAtEpochMs = null
+                purgePending = true
                 expiredNow = true
                 0L
             } else {
@@ -186,8 +213,7 @@ class DiagnosticModeController(
             }
         }
         if (expiredNow) {
-            deadlineStore?.clearDeadline()
-            onExpired?.invoke()
+            flushPendingExpirationCleanup()
         }
         return remaining
     }

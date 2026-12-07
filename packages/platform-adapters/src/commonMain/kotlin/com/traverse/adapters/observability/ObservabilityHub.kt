@@ -59,7 +59,13 @@ class ObservabilityHub(
     }
 
     val currentProfile: ObservabilityProfile
-        get() = environmentResolver.resolveProfile(diagnosticMode.isActive())
+        get() {
+            val active = diagnosticMode.checkActiveStateOnly()
+            if (diagnosticMode.isPurgePending()) {
+                signalAsyncDrain()
+            }
+            return environmentResolver.resolveProfile(active)
+        }
 
     val fullBuildTag: String
         get() = "$buildVersion-${currentProfile.environment.buildSuffix}"
@@ -150,7 +156,7 @@ class ObservabilityHub(
                     while (true) {
                         drainNow()
                         val morePending = signalLock.withLock {
-                            if (flightRecorder.currentOccupancy() > 0) {
+                            if (flightRecorder.currentOccupancy() > 0 || diagnosticMode.isPurgePending()) {
                                 true
                             } else {
                                 drainScheduled = false
@@ -262,11 +268,12 @@ class ObservabilityHub(
     }
 
     fun drainNow(): Int = stateLock.withLock {
+        diagnosticMode.flushPendingExpirationCleanup()
         val drained = flightRecorder.drain()
         if (drained.isEmpty()) return@withLock 0
 
-        val profile = currentProfile
-        val buildTag = fullBuildTag
+        val profile = environmentResolver.resolveProfile(diagnosticMode.checkActiveStateOnly())
+        val buildTag = "$buildVersion-${profile.environment.buildSuffix}"
         val currentRingDropped = flightRecorder.droppedCount
         val diskLines = ArrayList<String>()
 
@@ -371,7 +378,8 @@ class ObservabilityHub(
     }
 
     private fun enforceDiagnosticRetention(): ObservabilityProfile {
-        val profile = currentProfile
+        diagnosticMode.flushPendingExpirationCleanup()
+        val profile = environmentResolver.resolveProfile(diagnosticMode.checkActiveStateOnly())
         if (!profile.localDiskJsonlEnabled && diagnosticStorageGuard != null) {
             diagnosticStorageGuard.pruneDiagnosticJsonl()
         }

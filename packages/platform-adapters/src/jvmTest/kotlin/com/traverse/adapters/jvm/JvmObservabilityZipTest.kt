@@ -241,6 +241,70 @@ class JvmObservabilityZipTest {
     }
 
     @Test
+    fun expiredDiagnosticModePurgesOnConsumerThreadNeverProducerThread() {
+        val tempDir = Files.createTempDirectory("traverse-diag-expiry-async-test").toFile()
+        try {
+            var nowMs = 1_770_000_000_000L
+            val producerThreadName = Thread.currentThread().name
+            val deleteThreads = java.util.concurrent.CopyOnWriteArrayList<String>()
+            val purgeLatch = java.util.concurrent.CountDownLatch(1)
+            val delegateFs = JvmDiagnosticFileSystem(tempDir)
+            val spyFs = object : com.traverse.adapters.observability.DiagnosticFileSystem by delegateFs {
+                override fun deleteFile(name: String): Boolean {
+                    deleteThreads.add(Thread.currentThread().name)
+                    val ok = delegateFs.deleteFile(name)
+                    if (name.endsWith(".jsonl")) {
+                        purgeLatch.countDown()
+                    }
+                    return ok
+                }
+            }
+            val hub = ObservabilityHub(
+                buildVersion = "0.1.0+12",
+                environmentResolver = RuntimeEnvironmentResolver(isDebugBuild = false) { RuntimeEnvironment.PRODUCTION },
+                clock = Clock { nowMs },
+                monotonicClock = JvmMonotonicClock,
+                uuidGenerator = UuidV7Generator(Clock { nowMs }, Random(777)),
+                diagnosticStorageGuard = DiagnosticStorageGuard(spyFs, walSafetyReserveBytes = 0L),
+                zipCodec = JvmDiagnosticZipCodec,
+            )
+
+            hub.enableDiagnosticMode24h()
+            hub.emit(
+                LogRecord(
+                    channel = LogChannel.SDK_REC_WAL,
+                    eventName = "WAL_FSYNC_SLOW",
+                    level = LogLevel.WARN,
+                    kvs = listOf(LogKv("fsync_us", KvValue.I64(25_000L))),
+                ),
+            )
+            hub.drainNow()
+            assertTrue(delegateFs.listDiagnosticFiles().any { it.name.endsWith(".jsonl") })
+            deleteThreads.clear()
+
+            // Advance clock past 24h TTL and emit on producer thread: producer must do ZERO disk deletes
+            nowMs += com.traverse.adapters.observability.DiagnosticModeController.DEFAULT_TTL_MS + 1L
+            hub.emit(
+                LogRecord(
+                    channel = LogChannel.SDK_REC_WAL,
+                    eventName = "WAL_FSYNC_SLOW",
+                    level = LogLevel.DEBUG,
+                ),
+            )
+
+            assertTrue(purgeLatch.await(5, java.util.concurrent.TimeUnit.SECONDS), "Consumer thread did not purge expired diagnostic JSONL")
+            assertTrue(deleteThreads.isNotEmpty())
+            assertTrue(
+                deleteThreads.all { it != producerThreadName && it == "traverse-obs-drainer" },
+                "Expired diagnostic disk purge ran on unexpected thread: $deleteThreads",
+            )
+            assertTrue(delegateFs.listDiagnosticFiles().none { it.name.endsWith(".jsonl") })
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun allowlistCatalogCoversEveryRealL0StaticDecoderEvent() {
         val repoRoot = generateSequence(java.io.File(System.getProperty("user.dir")).canonicalFile) { it.parentFile }
             .firstOrNull { java.io.File(it, "packages/ride-recording-core/src/rec_log.cpp").isFile }

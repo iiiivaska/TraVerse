@@ -70,6 +70,7 @@ class ObservabilityHubTest {
             monotonicClock = MonotonicClock { nowMs * 1_000_000L },
             uuidGenerator = UuidV7Generator(Clock { nowMs }, Random(11)),
             diagnosticStorageGuard = guard,
+            drainDispatcher = DrainDispatcher {},
         )
 
         assertFalse(hub.diagnosticMode.isActive())
