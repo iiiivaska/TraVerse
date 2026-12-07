@@ -159,4 +159,19 @@ class MultiSourceDeduplicatorTest {
         val nativeVsFit = deduplicator.evaluate(native, listOf(fit)) as DeduplicationDecision.MergeDuplicate
         assertEquals(native.id, nativeVsFit.winner.id)
     }
+
+    @Test
+    fun reImportingSameRideIdReturnsIdempotentUpdate() {
+        val ride = makeRide(
+            provider = SourceProvider.FILE_IMPORT_FIT,
+            startMs = 30_000_000L,
+            endMs = 31_000_000L,
+            distanceMeters = 12_000.0,
+            hexes = hexRange(9_500L, 8),
+        )
+        val decision = deduplicator.evaluate(ride, listOf(ride))
+        assertTrue(decision is DeduplicationDecision.IdempotentUpdate)
+        assertEquals(ride.id, decision.existingRide.id)
+        assertEquals(ride.id, decision.incomingRide.id)
+    }
 }

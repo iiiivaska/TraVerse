@@ -153,34 +153,140 @@ class StorageRepository(
     }
 
     /**
-     * Ingests an incoming [Ride] through [MultiSourceDeduplicator] while preserving Bike cumulative
-     * mileage accuracy (no double-counting duplicates) and keeping live `unlocked_hexes` exact.
+     * Ingests an incoming [Ride] through [MultiSourceDeduplicator] with strict Apple 5.1.3 &
+     * ADR-003 §2.2/§2.4 invariants:
+     * - Re-importing an identical `Ride.id` is 100% idempotent (zero Bike mileage double-count).
+     * - `APPLE_HEALTHKIT` Ride distance is NEVER written into `main.sqlite` (`Bike.cumulativeDistanceMeters`);
+     *   query [getBikeDisplayDistanceMeters] to view combined mileage without leaking HK PHI into backups.
+     * - Cross-DB merges between `APPLE_HEALTHKIT` and lower-priority `FILE_IMPORT_GPX`/`TCX` preserve
+     *   the non-HK Ride and its witnesses in `main.sqlite` (HealthKit Graduation Rule) while recording
+     *   visual supersession exclusively in `hk.sqlite` so `deleteAllHealthKitData()` restores the GPX/TCX Ride cleanly.
      */
     suspend fun ingestRideWithDeduplication(
         incoming: Ride,
         deduplicator: MultiSourceDeduplicator = MultiSourceDeduplicator(),
     ): DeduplicationDecision {
+        // Check exact ID across ALL stored rides (including visually superseded rides) for strict idempotency.
+        val existingSameId = getRideById(incoming.id)
+        if (existingSameId != null) {
+            if (existingSameId != incoming) {
+                if (!existingSameId.provenance.sourceProvider.isHealthKit) {
+                    adjustMainBikeDistance(existingSameId.bikeId, -existingSameId.distanceMeters)
+                }
+                saveRide(incoming)
+                if (!incoming.provenance.sourceProvider.isHealthKit) {
+                    adjustMainBikeDistance(incoming.bikeId, incoming.distanceMeters)
+                }
+            }
+            return DeduplicationDecision.IdempotentUpdate(
+                existingRide = existingSameId,
+                incomingRide = incoming,
+            )
+        }
+
         val existingRides = getAllRides()
         val decision = deduplicator.evaluate(incoming, existingRides)
 
         when (decision) {
             is DeduplicationDecision.SkipSelfWrite -> Unit
+            is DeduplicationDecision.IdempotentUpdate -> Unit
             is DeduplicationDecision.KeepAsDistinct -> {
                 saveRide(decision.incomingRide)
-                adjustBikeDistance(decision.incomingRide.bikeId, decision.incomingRide.distanceMeters)
+                if (!decision.incomingRide.provenance.sourceProvider.isHealthKit) {
+                    adjustMainBikeDistance(decision.incomingRide.bikeId, decision.incomingRide.distanceMeters)
+                }
             }
 
             is DeduplicationDecision.MergeDuplicate -> {
+                val winnerIsHk = decision.winner.provenance.sourceProvider.isHealthKit
+                val loserIsHk = decision.loser.provenance.sourceProvider.isHealthKit
+
                 if (decision.upgradedExistingRide) {
-                    // Replace lower-priority duplicate with higher-priority winner without double-counting mileage.
-                    deleteRide(decision.loser.id)
-                    adjustBikeDistance(decision.loser.bikeId, -decision.loser.distanceMeters)
-                    saveRide(decision.winner)
-                    adjustBikeDistance(decision.winner.bikeId, decision.winner.distanceMeters)
+                    when {
+                        // HK upgrades a lower-priority main ride (GPX/TCX): keep main ride & its non-HK
+                        // witnesses intact in main.sqlite (Graduation Rule), record visual supersession in hk.sqlite only.
+                        winnerIsHk && !loserIsHk -> {
+                            saveRide(decision.winner)
+                            hkDb.healthKitDatabaseQueries.insertHkSupersedesMainRide(
+                                hk_ride_id = decision.winner.id.value,
+                                main_ride_id = decision.loser.id.value,
+                            )
+                        }
+
+                        // Non-HK (NATIVE_GPS / FIT) upgrades an existing HK ride: remove HK duplicate
+                        // (plus any lower-priority main rides that HK visually superseded) and save main winner.
+                        !winnerIsHk && loserIsHk -> {
+                            val previouslySupersededMainIds = hkDb.healthKitDatabaseQueries
+                                .selectSupersededMainRideIdsByHkRideId(decision.loser.id.value)
+                                .executeAsList()
+                            deleteRide(decision.loser.id)
+                            for (supersededMainId in previouslySupersededMainIds) {
+                                val supersededRide = getRideById(UuidV7(supersededMainId))
+                                if (supersededRide != null && !supersededRide.provenance.sourceProvider.isHealthKit) {
+                                    deleteRide(supersededRide.id)
+                                    adjustMainBikeDistance(supersededRide.bikeId, -supersededRide.distanceMeters)
+                                }
+                            }
+                            saveRide(decision.winner)
+                            adjustMainBikeDistance(decision.winner.bikeId, decision.winner.distanceMeters)
+                        }
+
+                        // Both in main.sqlite (e.g., FIT upgrades GPX): replace loser & adjust Bike distance by delta.
+                        !winnerIsHk && !loserIsHk -> {
+                            deleteRide(decision.loser.id)
+                            adjustMainBikeDistance(decision.loser.bikeId, -decision.loser.distanceMeters)
+                            saveRide(decision.winner)
+                            adjustMainBikeDistance(decision.winner.bikeId, decision.winner.distanceMeters)
+                        }
+
+                        // Both in hk.sqlite
+                        else -> {
+                            deleteRide(decision.loser.id)
+                            saveRide(decision.winner)
+                        }
+                    }
+                } else {
+                    // Existing winner stays canonical. If existing is HK and incoming is non-HK (GPX/TCX),
+                    // persist incoming in main.sqlite so its non-HK witnesses graduate Hexes per ADR-003 §2.2
+                    // while marking it visually superseded in hk.sqlite (without duplicating an already-stored main witness).
+                    if (winnerIsHk && !loserIsHk) {
+                        val existingSupersededMainIds = hkDb.healthKitDatabaseQueries
+                            .selectSupersededMainRideIdsByHkRideId(decision.winner.id.value)
+                            .executeAsList()
+                        if (existingSupersededMainIds.isEmpty()) {
+                            saveRide(decision.loser)
+                            adjustMainBikeDistance(decision.loser.bikeId, decision.loser.distanceMeters)
+                            hkDb.healthKitDatabaseQueries.insertHkSupersedesMainRide(
+                                hk_ride_id = decision.winner.id.value,
+                                main_ride_id = decision.loser.id.value,
+                            )
+                        }
+                    }
                 }
             }
         }
         return decision
+    }
+
+    /**
+     * Computes display cumulative distance for a [Bike] combining backup-eligible `main.sqlite`
+     * distance with non-duplicate `APPLE_HEALTHKIT` rides from `hk.sqlite` on the fly — without
+     * ever storing HealthKit-derived mileage inside `main.sqlite` or `.zip` Atlas Backups (ADR-003 §2.1).
+     */
+    suspend fun getBikeDisplayDistanceMeters(bikeId: UuidV7): Double {
+        val mainBike = getBikeById(bikeId) ?: return 0.0
+        val hkRidesForBike = getHealthKitRidesOnly().filter { it.bikeId == bikeId }
+        val hkAdditionalMeters = hkRidesForBike.sumOf { hkRide ->
+            val supersededMainIds = hkDb.healthKitDatabaseQueries
+                .selectSupersededMainRideIdsByHkRideId(hkRide.id.value)
+                .executeAsList()
+            val supersededMainMetersOnSameBike = supersededMainIds.sumOf { mainId ->
+                val mainRide = mainDb.mainDatabaseQueries.selectRideById(mainId).executeAsOneOrNull()
+                if (mainRide != null && mainRide.bike_id == bikeId.value) mainRide.distance_meters else 0.0
+            }
+            (hkRide.distanceMeters - supersededMainMetersOnSameBike).coerceAtLeast(0.0)
+        }
+        return mainBike.cumulativeDistanceMeters + hkAdditionalMeters
     }
 
     override suspend fun getRideById(rideId: UuidV7): Ride? {
@@ -192,10 +298,16 @@ class StorageRepository(
         return hkRow?.let { mapHkRide(it) }
     }
 
-    override suspend fun getAllRides(): List<Ride> =
-        (getMainRidesOnly() + getHealthKitRidesOnly()).sortedWith(
+    override suspend fun getAllRides(): List<Ride> {
+        val supersededMainIds = hkDb.healthKitDatabaseQueries
+            .selectAllSupersededMainRideIds()
+            .executeAsList()
+            .toHashSet()
+        val visibleMainRides = getMainRidesOnly().filterNot { it.id.value in supersededMainIds }
+        return (visibleMainRides + getHealthKitRidesOnly()).sortedWith(
             compareBy<Ride> { it.startedAtMs }.thenBy { it.id },
         )
+    }
 
     override suspend fun getMainRidesOnly(): List<Ride> =
         mainDb.mainDatabaseQueries.selectAllRides().executeAsList().map { mapMainRide(it) }
@@ -212,6 +324,7 @@ class StorageRepository(
         val affectedHexes = LinkedHashSet<Long>()
         if (inMain) {
             affectedHexes.addAll(mainDb.mainDatabaseQueries.selectHexIdsByRideId(rideIdStr).executeAsList())
+            hkDb.healthKitDatabaseQueries.deleteHkSupersedesByMainRideId(rideIdStr)
             mainDb.transaction {
                 mainDb.mainDatabaseQueries.deleteRideHexWitnessesByRideId(rideIdStr)
                 mainDb.mainDatabaseQueries.deleteRideRes7ByRideId(rideIdStr)
@@ -221,6 +334,7 @@ class StorageRepository(
         if (inHk) {
             affectedHexes.addAll(hkDb.healthKitDatabaseQueries.selectHkHexIdsByRideId(rideIdStr).executeAsList())
             hkDb.transaction {
+                hkDb.healthKitDatabaseQueries.deleteHkSupersedesByHkRideId(rideIdStr)
                 hkDb.healthKitDatabaseQueries.deleteHkHexWitnessesByRideId(rideIdStr)
                 hkDb.healthKitDatabaseQueries.deleteHkRes7ByRideId(rideIdStr)
                 hkDb.healthKitDatabaseQueries.deleteHkRideById(rideIdStr)
@@ -459,6 +573,7 @@ class StorageRepository(
 
     override suspend fun deleteAllHealthKitData() {
         hkDb.transaction {
+            hkDb.healthKitDatabaseQueries.deleteAllHkSupersedes()
             hkDb.healthKitDatabaseQueries.deleteAllHkHexWitnesses()
             hkDb.healthKitDatabaseQueries.deleteAllHkRes7()
             hkDb.healthKitDatabaseQueries.deleteAllHkRides()
@@ -495,7 +610,7 @@ class StorageRepository(
         }
     }
 
-    private suspend fun adjustBikeDistance(bikeId: UuidV7?, deltaMeters: Double) {
+    private suspend fun adjustMainBikeDistance(bikeId: UuidV7?, deltaMeters: Double) {
         if (bikeId == null || deltaMeters == 0.0) return
         val bike = getBikeById(bikeId) ?: return
         val updatedDistance = (bike.cumulativeDistanceMeters + deltaMeters).coerceAtLeast(0.0)

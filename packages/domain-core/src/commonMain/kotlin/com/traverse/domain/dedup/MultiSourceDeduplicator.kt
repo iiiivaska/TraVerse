@@ -20,6 +20,12 @@ sealed interface DeduplicationDecision {
         val incomingRide: Ride,
     ) : DeduplicationDecision
 
+    /** Re-import of an already-stored Ride with identical [Ride.id] (idempotent replay). */
+    data class IdempotentUpdate(
+        val existingRide: Ride,
+        val incomingRide: Ride,
+    ) : DeduplicationDecision
+
     /**
      * Confirmed duplicate (>= 60% H3 Res 10 Hex overlap).
      * [winner] is retained per source priority (`NATIVE_GPS > FILE_IMPORT_FIT > APPLE_HEALTHKIT > FILE_IMPORT_GPX/TCX`),
@@ -59,12 +65,20 @@ class MultiSourceDeduplicator(
             )
         }
 
+        // Idempotent replay check: same Ride.id must never be treated as a brand-new Ride.
+        val sameIdExisting = existingRides.firstOrNull { it.id == incoming.id }
+        if (sameIdExisting != null) {
+            return DeduplicationDecision.IdempotentUpdate(
+                existingRide = sameIdExisting,
+                incomingRide = incoming,
+            )
+        }
+
         // Step 2 & 3: Find best confirmed duplicate candidate by highest H3 Res 10 overlap.
         var bestCandidate: Ride? = null
         var bestOverlap = 0.0
 
         for (existing in existingRides) {
-            if (existing.id == incoming.id) continue
             if (!isCandidate(incoming, existing)) continue
 
             val hexOverlap = computeHexOverlapRatio(incoming, existing)

@@ -606,8 +606,10 @@ class EntitlementEngine(
         if (state.deferredDowngradePending) return true
         if (state.planType == PlanType.FOUNDING_LIFETIME) return true
         if (!state.planType.isRecurringOrTrial) return false
-        val graceUntil = computeGraceUntil(state.paidThroughEpochMs, state.lastVerifiedOnlineEpochMs)
-        return graceUntil != null && now <= graceUntil
+        val graceUntil = computeGraceUntil(state.paidThroughEpochMs, state.lastVerifiedOnlineEpochMs) ?: return false
+        // Preserve mid-Ride continuity when an active Ride crosses the grace boundary and the first
+        // post-grace check arrives online (unless downgrade was already finalized while idle).
+        return now <= graceUntil || !state.downgradeAppliedWhileIdle
     }
 
     private fun countActiveQuestUsages(usages: List<Long>, now: Long): Int {

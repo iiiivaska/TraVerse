@@ -345,4 +345,147 @@ class StorageRepositoryAndHealthKitTest {
             assertNotNull(repo.getAllRegionPacks().single().downloadedAtMs)
         }
     }
+
+    @Test
+    fun codexP0HealthKitBikeMileageIsolatedFromMainDbBackupAndClearedOnHkDelete() = runTest {
+        JvmStorageFactory.createInMemory().use { bundle ->
+            val repo = bundle.repository
+            val bike = Bike(
+                id = id(500L),
+                name = "Commuter",
+                isPrimary = true,
+                cumulativeDistanceMeters = 0.0,
+                createdAtMs = 500L,
+            )
+            repo.saveBike(bike)
+
+            val hkRide = ride(
+                provider = SourceProvider.APPLE_HEALTHKIT,
+                startMs = 50_000_000L,
+                endMs = 51_800_000L,
+                distanceMeters = 8_000.0,
+                hexes = setOf(HexId(70_001L), HexId(70_002L)),
+                bikeId = bike.id,
+                bundleId = "com.apple.health",
+            )
+            val d1 = repo.ingestRideWithDeduplication(hkRide)
+            assertTrue(d1 is DeduplicationDecision.KeepAsDistinct)
+
+            // main.sqlite Bike MUST have 0 HK-derived km (backup-eligible clean), while display distance shows 8 km.
+            assertEquals(0.0, repo.getBikeById(bike.id)!!.cumulativeDistanceMeters, 1e-6)
+            assertEquals(8_000.0, repo.getBikeDisplayDistanceMeters(bike.id), 1e-6)
+
+            // Backup .zip must export 0 km for Bike and 0 rides!
+            val codec = com.traverse.storage.backup.JvmZipArchiveCodec()
+            val backupZip = com.traverse.storage.backup.AtlasBackupService(repo, codec).exportBackupZip(60_000_000L)
+            val bikesJson = codec.decode(backupZip).getValue("bikes.json").decodeToString()
+            assertFalse("8000" in bikesJson, "HealthKit mileage leaked into bikes.json backup: $bikesJson")
+
+            // Deleting HK data clears display distance back to 0 km as well.
+            repo.deleteAllHealthKitData()
+            assertEquals(0.0, repo.getBikeById(bike.id)!!.cumulativeDistanceMeters, 1e-6)
+            assertEquals(0.0, repo.getBikeDisplayDistanceMeters(bike.id), 1e-6)
+        }
+    }
+
+    @Test
+    fun codexP0CrossDbDedupPreservesNonHkWitnessesInBothImportOrders() = runTest {
+        val sharedHexes = (1L..10L).mapTo(LinkedHashSet()) { HexId(80_000L + it) }
+
+        // Order A: GPX first, then matching HealthKit (HK has higher display priority 2 > 1).
+        JvmStorageFactory.createInMemory().use { bundle ->
+            val repo = bundle.repository
+            val gpx = ride(SourceProvider.FILE_IMPORT_GPX, 60_000_000L, distanceMeters = 10_000.0, hexes = sharedHexes)
+            val hk = ride(
+                SourceProvider.APPLE_HEALTHKIT,
+                60_010_000L,
+                distanceMeters = 10_050.0,
+                hexes = sharedHexes,
+                bundleId = "com.apple.health",
+            )
+
+            assertTrue(repo.ingestRideWithDeduplication(gpx) is DeduplicationDecision.KeepAsDistinct)
+            val merge = repo.ingestRideWithDeduplication(hk)
+            assertTrue(merge is DeduplicationDecision.MergeDuplicate && merge.upgradedExistingRide)
+
+            // 1 canonical display ride (HK), yet GPX non-HK witnesses remain in main.sqlite -> all hexes graduated!
+            assertEquals(listOf(hk.id), repo.getAllRides().map { it.id })
+            assertEquals(listOf(gpx.id), repo.getMainRidesOnly().map { it.id })
+            assertTrue(repo.getLiveUnlockedHexes().all { it.hasNativeOrFileWitness && it.isSocialAndBackupEligible })
+            assertEquals(repo.computeExpectedUnlockedHexesFromWitnesses(), repo.getLiveUnlockedHexes())
+
+            // Deleting HealthKit restores GPX as visible and keeps 100% of GPX hexes intact!
+            repo.deleteAllHealthKitData()
+            assertEquals(listOf(gpx.id), repo.getAllRides().map { it.id })
+            assertEquals(sharedHexes, repo.getLiveUnlockedHexes().map { it.id }.toSet())
+            assertEquals(repo.computeExpectedUnlockedHexesFromWitnesses(), repo.getLiveUnlockedHexes())
+        }
+
+        // Order B: HealthKit first, then matching GPX -> GPX still records non-HK witnesses (Graduation Rule!).
+        JvmStorageFactory.createInMemory().use { bundle ->
+            val repo = bundle.repository
+            val hk = ride(
+                SourceProvider.APPLE_HEALTHKIT,
+                70_000_000L,
+                distanceMeters = 10_050.0,
+                hexes = sharedHexes,
+                bundleId = "com.apple.health",
+            )
+            val gpx = ride(SourceProvider.FILE_IMPORT_GPX, 70_010_000L, distanceMeters = 10_000.0, hexes = sharedHexes)
+
+            assertTrue(repo.ingestRideWithDeduplication(hk) is DeduplicationDecision.KeepAsDistinct)
+            assertTrue(repo.getLiveUnlockedHexes().all { it.isHealthKitOnly })
+
+            val merge = repo.ingestRideWithDeduplication(gpx)
+            assertTrue(merge is DeduplicationDecision.MergeDuplicate && !merge.upgradedExistingRide)
+
+            // Canonical display stays HK, while all hexes graduated via GPX witness in main.sqlite!
+            assertEquals(listOf(hk.id), repo.getAllRides().map { it.id })
+            assertTrue(repo.getLiveUnlockedHexes().all { it.hasNativeOrFileWitness && !it.isHealthKitOnly })
+            assertEquals(repo.computeExpectedUnlockedHexesFromWitnesses(), repo.getLiveUnlockedHexes())
+
+            repo.deleteAllHealthKitData()
+            assertEquals(listOf(gpx.id), repo.getAllRides().map { it.id })
+            assertEquals(sharedHexes, repo.getLiveUnlockedHexes().map { it.id }.toSet())
+            assertEquals(repo.computeExpectedUnlockedHexesFromWitnesses(), repo.getLiveUnlockedHexes())
+        }
+    }
+
+    @Test
+    fun codexP1ReImportingSameRideIdIsIdempotentAndDoesNotDoubleCountBikeDistance() = runTest {
+        JvmStorageFactory.createInMemory().use { bundle ->
+            val repo = bundle.repository
+            val bike = Bike(
+                id = id(900L),
+                name = "Gravel",
+                isPrimary = true,
+                cumulativeDistanceMeters = 0.0,
+                createdAtMs = 900L,
+            )
+            repo.saveBike(bike)
+
+            val fitRide = ride(
+                provider = SourceProvider.FILE_IMPORT_FIT,
+                startMs = 90_000_000L,
+                distanceMeters = 10_000.0,
+                hexes = setOf(HexId(90_001L), HexId(90_002L)),
+                bikeId = bike.id,
+            )
+            val first = repo.ingestRideWithDeduplication(fitRide)
+            assertTrue(first is DeduplicationDecision.KeepAsDistinct)
+            assertEquals(10_000.0, repo.getBikeById(bike.id)!!.cumulativeDistanceMeters, 1e-6)
+
+            // Re-importing the exact same Ride.id must be a clean idempotent no-op!
+            val replay = repo.ingestRideWithDeduplication(fitRide)
+            assertTrue(replay is DeduplicationDecision.IdempotentUpdate)
+            assertEquals(1, repo.getMainRidesOnly().size)
+            assertEquals(10_000.0, repo.getBikeById(bike.id)!!.cumulativeDistanceMeters, 1e-6)
+
+            // Updating the same Ride.id with corrected distance adjusts by delta (+500 m -> 10.5 km).
+            val updated = fitRide.copy(distanceMeters = 10_500.0)
+            val updateDecision = repo.ingestRideWithDeduplication(updated)
+            assertTrue(updateDecision is DeduplicationDecision.IdempotentUpdate)
+            assertEquals(10_500.0, repo.getBikeById(bike.id)!!.cumulativeDistanceMeters, 1e-6)
+        }
+    }
 }

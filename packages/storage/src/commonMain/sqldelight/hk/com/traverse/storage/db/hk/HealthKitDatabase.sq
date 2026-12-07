@@ -45,6 +45,18 @@ CREATE TABLE hk_res7_index (
 
 CREATE INDEX idx_hk_res7_index_h3 ON hk_res7_index(h3_res7);
 
+-- Tracks main.sqlite rides (e.g., GPX/TCX) visually superseded by a higher-priority HealthKit ride
+-- while preserving their independent non-HK witnesses in main.sqlite (Apple 5.1.3 & Graduation Rule).
+-- Purged automatically when local HealthKit data is deleted.
+CREATE TABLE hk_supersedes_main_ride (
+    hk_ride_id TEXT NOT NULL,
+    main_ride_id TEXT NOT NULL,
+    PRIMARY KEY (hk_ride_id, main_ride_id),
+    FOREIGN KEY (hk_ride_id) REFERENCES hk_rides(id) ON DELETE CASCADE
+);
+
+CREATE INDEX idx_hk_supersedes_main ON hk_supersedes_main_ride(main_ride_id);
+
 upsertHkRide:
 INSERT OR REPLACE INTO hk_rides(
     id, rider_id, bike_id, quest_id, title, started_at_ms, ended_at_ms, distance_meters,
@@ -94,3 +106,21 @@ DELETE FROM hk_res7_index;
 
 selectHkRes7ByRideId:
 SELECT h3_res7 FROM hk_res7_index WHERE ride_id = ? ORDER BY h3_res7 ASC;
+
+insertHkSupersedesMainRide:
+INSERT OR REPLACE INTO hk_supersedes_main_ride(hk_ride_id, main_ride_id) VALUES (?, ?);
+
+deleteHkSupersedesByHkRideId:
+DELETE FROM hk_supersedes_main_ride WHERE hk_ride_id = ?;
+
+deleteHkSupersedesByMainRideId:
+DELETE FROM hk_supersedes_main_ride WHERE main_ride_id = ?;
+
+deleteAllHkSupersedes:
+DELETE FROM hk_supersedes_main_ride;
+
+selectAllSupersededMainRideIds:
+SELECT DISTINCT main_ride_id FROM hk_supersedes_main_ride;
+
+selectSupersededMainRideIdsByHkRideId:
+SELECT main_ride_id FROM hk_supersedes_main_ride WHERE hk_ride_id = ?;

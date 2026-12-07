@@ -306,6 +306,54 @@ class EntitlementEngineTest {
         )
         assertEquals(AccessState.FREE, canceledAfterRide.accessState)
         assertFalse(canceledAfterRide.activeRideDowngradeDeferred)
+
+        // Codex P0 regression: Ride started before grace expired; first check AFTER grace boundary arrives ONLINE
+        // with planType = NONE -> must STILL defer downgrade while isRideActive = true (ADR-004 §2.2)!
+        now = t0
+        val proBeforeBoundary = engine.reconcile(
+            persisted = PersistedEntitlementState(),
+            remote = RemoteEntitlementSnapshot(
+                accountId = "acct-3",
+                isOnlineVerification = true,
+                planType = PlanType.PRO_MONTHLY,
+                paidThroughEpochMs = t0 + 2L * dayMs,
+            ),
+        )
+        // Cross 14d grace boundary (Day 15) while Ride is active, and connectivity returns with online NONE
+        now = t0 + 15L * dayMs
+        val onlinePostGraceDuringRide = engine.reconcile(
+            persisted = proBeforeBoundary.updatedState,
+            remote = RemoteEntitlementSnapshot(
+                accountId = "acct-3",
+                isOnlineVerification = true,
+                planType = PlanType.NONE,
+            ),
+            isRideActive = true,
+        )
+        assertEquals(AccessState.PRO_OFFLINE_GRACE, onlinePostGraceDuringRide.accessState)
+        assertTrue(onlinePostGraceDuringRide.accessState.hasProAccess)
+        assertTrue(onlinePostGraceDuringRide.activeRideDowngradeDeferred)
+
+        // Once the active Ride finishes, transition cleanly to FREE (and subsequent new Ride stays FREE)
+        val onlinePostGraceAfterRide = engine.reconcile(
+            persisted = onlinePostGraceDuringRide.updatedState,
+            remote = null,
+            isRideActive = false,
+        )
+        assertEquals(AccessState.FREE, onlinePostGraceAfterRide.accessState)
+        assertFalse(onlinePostGraceAfterRide.activeRideDowngradeDeferred)
+
+        val nextRideOnlineAfterIdleDowngrade = engine.reconcile(
+            persisted = onlinePostGraceAfterRide.updatedState,
+            remote = RemoteEntitlementSnapshot(
+                accountId = "acct-3",
+                isOnlineVerification = true,
+                planType = PlanType.NONE,
+            ),
+            isRideActive = true,
+        )
+        assertEquals(AccessState.FREE, nextRideOnlineAfterIdleDowngrade.accessState)
+        assertFalse(nextRideOnlineAfterIdleDowngrade.accessState.hasProAccess)
     }
 
     @Test
