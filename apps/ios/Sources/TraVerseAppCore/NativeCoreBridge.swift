@@ -52,45 +52,6 @@ public protocol NativeCoreBridging: Sendable {
     func close()
 }
 
-public final class InMemoryNativeCoreBridge: NativeCoreBridging, @unchecked Sendable {
-    private let lock = NSLock()
-    private let snapshot: NativeCoreABISnapshot
-    private var closed: Bool = false
-
-    public init(
-        snapshot: NativeCoreABISnapshot = NativeCoreABISnapshot(
-            recAbiVersion: NativeCoreABISnapshot.expectedRecAbiVersion,
-            recH3PinMajor: NativeCoreABISnapshot.expectedH3PinMajor,
-            routeAbiVersion: NativeCoreABISnapshot.expectedRouteAbiVersion,
-            fogAbiVersion: NativeCoreABISnapshot.expectedFogAbiVersion,
-            fogH3PinMajor: NativeCoreABISnapshot.expectedH3PinMajor
-        )
-    ) {
-        self.snapshot = snapshot
-    }
-
-    public var isClosed: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return closed
-    }
-
-    public func abiSnapshot() throws -> NativeCoreABISnapshot {
-        lock.lock()
-        defer { lock.unlock() }
-        if closed {
-            throw NativeCoreBridgeError.bridgeClosed
-        }
-        return snapshot
-    }
-
-    public func close() {
-        lock.lock()
-        closed = true
-        lock.unlock()
-    }
-}
-
 public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendable {
     private typealias Uint32Fn = @convention(c) () -> UInt32
 

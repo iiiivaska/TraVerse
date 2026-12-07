@@ -68,6 +68,7 @@ dependencies {
 
     implementation(libs.sqldelight.android.driver)
     implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.kotlinx.serialization.json)
 
     testImplementation(kotlin("test-junit"))
     testImplementation(libs.kotlinx.coroutines.test)

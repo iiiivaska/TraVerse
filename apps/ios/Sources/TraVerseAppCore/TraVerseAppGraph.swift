@@ -3,38 +3,23 @@ import Foundation
 public final class TraVerseAppGraph: @unchecked Sendable {
     public let storagePaths: TraVerseStoragePaths
     public let nativeCore: NativeCoreBridging
-    public let mainStore: InMemoryMainAtlasStore
     public let locationSession: LocationSessionPort
     public let healthKit: HealthKitPort
     public let entitlements: RevenueCatEntitlementPort
     public let redactor: RedactorPort
-
-    public let atlasMap: AtlasMapScreenPort
-    public let activeRideHud: ActiveRideHudScreenPort
-    public let postRideSummary: PostRideSummaryScreenPort
-    public let bulkImport: BulkImportScreenPort
-    public let privacyZone: PrivacyZoneScreenPort
-    public let bikeGarage: BikeGarageScreenPort
-    public let paywall: PaywallScreenPort
+    public let screens: PresentationScreenBundle
 
     private let lock = NSLock()
     private var closed = false
 
     public init(
         storagePaths: TraVerseStoragePaths,
-        nativeCore: NativeCoreBridging = InMemoryNativeCoreBridge(),
-        mainStore: InMemoryMainAtlasStore = InMemoryMainAtlasStore(),
-        locationSession: LocationSessionPort = DefaultLocationSessionPort(),
-        healthKit: HealthKitPort = IsolatedHealthKitPort(),
-        entitlements: RevenueCatEntitlementPort = FailOpenRevenueCatPort(),
-        redactor: RedactorPort = DefaultRedactorPort(),
-        atlasMap: AtlasMapScreenPort? = nil,
-        activeRideHud: ActiveRideHudScreenPort? = nil,
-        postRideSummary: PostRideSummaryScreenPort? = nil,
-        bulkImport: BulkImportScreenPort? = nil,
-        privacyZone: PrivacyZoneScreenPort? = nil,
-        bikeGarage: BikeGarageScreenPort? = nil,
-        paywall: PaywallScreenPort? = nil
+        nativeCore: NativeCoreBridging,
+        locationSession: LocationSessionPort,
+        healthKit: HealthKitPort,
+        entitlements: RevenueCatEntitlementPort,
+        redactor: RedactorPort,
+        screens: PresentationScreenBundle
     ) throws {
         let abi = try nativeCore.abiSnapshot()
         guard abi.isCompatible else {
@@ -42,31 +27,23 @@ public final class TraVerseAppGraph: @unchecked Sendable {
         }
         self.storagePaths = storagePaths
         self.nativeCore = nativeCore
-        self.mainStore = mainStore
         self.locationSession = locationSession
         self.healthKit = healthKit
         self.entitlements = entitlements
         self.redactor = redactor
-
-        self.atlasMap = atlasMap ?? AtlasMapCoordinator()
-        self.activeRideHud = activeRideHud ?? ActiveRideHudCoordinator(locationSession: locationSession)
-        self.postRideSummary = postRideSummary ?? PostRideSummaryCoordinator()
-        self.bulkImport = bulkImport ?? BulkImportCoordinator()
-        self.privacyZone = privacyZone ?? PrivacyZoneCoordinator()
-        self.bikeGarage = bikeGarage ?? BikeGarageCoordinator()
-        self.paywall = paywall ?? PaywallCoordinator(entitlements: entitlements)
+        self.screens = screens
     }
 
+    public var atlasMap: AtlasMapScreenPort { screens.atlasMap }
+    public var activeRideHud: ActiveRideHudScreenPort { screens.activeRideHud }
+    public var postRideSummary: PostRideSummaryScreenPort { screens.postRideSummary }
+    public var bulkImport: BulkImportScreenPort { screens.bulkImport }
+    public var privacyZone: PrivacyZoneScreenPort { screens.privacyZone }
+    public var bikeGarage: BikeGarageScreenPort { screens.bikeGarage }
+    public var paywall: PaywallScreenPort { screens.paywall }
+
     public var allScreenPorts: [ClearableViewModelPort] {
-        [
-            atlasMap,
-            activeRideHud,
-            postRideSummary,
-            bulkImport,
-            privacyZone,
-            bikeGarage,
-            paywall,
-        ]
+        screens.allPorts
     }
 
     public var isClosed: Bool {

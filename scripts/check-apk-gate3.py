@@ -105,8 +105,9 @@ def find_zipalign(
 
 
 def _default_zipalign_runner(zipalign_bin: Path, apk_path: Path) -> Tuple[int, str]:
+    # INVARIANT: zipalign requires positional alignment=4 alongside -P 16 for 16 KB .so page alignment.
     proc = subprocess.run(
-        [str(zipalign_bin), "-c", "-P", "16", str(apk_path)],
+        [str(zipalign_bin), "-c", "-P", "16", "4", str(apk_path)],
         capture_output=True,
         text=True,
         check=False,

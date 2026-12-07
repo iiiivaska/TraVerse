@@ -275,6 +275,24 @@ class TestApkGate3(unittest.TestCase):
 
             self.assertEqual(found, new_tool)
 
+    def test_default_zipalign_runner_passes_alignment_4_arg(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            apk = root / "sample.apk"
+            apk.write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+            args_log = root / "zipalign-args.txt"
+            stub = root / "zipalign"
+            stub.write_text(
+                f"#!/bin/sh\nprintf '%s\\n' \"$@\" > '{args_log}'\nexit 0\n",
+                encoding="utf-8",
+            )
+            stub.chmod(0o755)
+
+            rc, _ = GATE3._default_zipalign_runner(stub, apk)
+            self.assertEqual(rc, 0)
+            recorded = args_log.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(recorded, ["-c", "-P", "16", "4", str(apk)])
+
 
 if __name__ == "__main__":
     unittest.main()

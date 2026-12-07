@@ -169,6 +169,13 @@ jobs:
             --stacktrace
           test -d packages/presentation-core/build/bin/iosSimulatorArm64/debugFramework/TraVersePresentationCore.framework
 
+      - name: Typecheck iOS TraVerseAppCore against linked KMP TraVersePresentationCore.framework (SKIE 0.10.16)
+        run: |
+          xcrun --sdk iphonesimulator swiftc -typecheck \
+            -target arm64-apple-ios16.4-simulator \
+            -F packages/presentation-core/build/bin/iosSimulatorArm64/debugFramework \
+            apps/ios/Sources/TraVerseAppCore/*.swift
+
       - name: Build unified apps/native-core (TRAVERSE_UNIFIED_BUILD=ON)
         run: |
           cmake -S . -B /tmp/build-unified-macos -DTRAVERSE_UNIFIED_BUILD=ON

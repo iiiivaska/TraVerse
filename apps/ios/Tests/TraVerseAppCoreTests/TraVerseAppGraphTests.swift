@@ -28,22 +28,22 @@ final class TraVerseAppGraphTests: XCTestCase {
         }
     }
 
-    func testAppGraphWiresAllSevenScreenPortsAndTearsDownCleanly() throws {
+    func testAppGraphWiresAllSevenScreenPortsAndTearsDownCleanly() async throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
-        let native = InMemoryNativeCoreBridge()
-        let hkPort = IsolatedHealthKitPort()
-        let nowMs: Int64 = 1_770_000_000_000
-        let revenueCat = FailOpenRevenueCatPort(
-            lastVerifiedOnlineEpochMs: nowMs - 86_400_000,
-            paidThroughEpochMs: nowMs + 5 * 86_400_000
-        )
+        let native = FakeNativeCoreBridge()
+        let location = SpyLocationSessionPort()
+        let hkPort = SpyHealthKitPort()
+        let spies = makeSpyScreenBundle()
 
         let graph = try TraVerseAppGraph(
             storagePaths: paths,
             nativeCore: native,
+            locationSession: location,
             healthKit: hkPort,
-            entitlements: revenueCat
+            entitlements: StubOfflineRevenueCatPort(),
+            redactor: StubRedactorPort(),
+            screens: spies.bundle
         )
 
         XCTAssertEqual(graph.allScreenPorts.count, 7)
@@ -60,47 +60,26 @@ final class TraVerseAppGraphTests: XCTestCase {
             ])
         )
 
-        try graph.activeRideHud.startRide(rideId: "ride-01")
-        XCTAssertTrue(graph.activeRideHud.isRecording)
-        XCTAssertEqual(graph.activeRideHud.finishRide(), "ride-01")
+        graph.atlasMap.loadAtlas()
+        graph.activeRideHud.finishRide()
+        graph.postRideSummary.confirmExport()
+        graph.bulkImport.cancelImport()
+        graph.privacyZone.loadZones()
+        graph.bikeGarage.loadGarage()
+        graph.paywall.refreshEntitlement(isRideActive: false)
 
-        graph.mainStore.saveMainRide(rideId: "ride-01", hexes: [0x8a1f1d488007fff])
-        hkPort.importCyclingWorkout(externalId: "hk-01", unlockedHexes: [0x8a1f1d48800ffff])
-        graph.atlasMap.refreshTerritory(
-            mainHexes: graph.mainStore.unlockedMainHexes,
-            healthKitHexes: hkPort.unlockedHealthKitHexes
-        )
-        XCTAssertEqual(graph.atlasMap.unlockedHexCount, 2)
+        XCTAssertEqual(spies.atlas.loadCalls, 1)
+        XCTAssertEqual(spies.ride.finishCalls, 1)
+        XCTAssertEqual(spies.summary.confirmCalls, 1)
+        XCTAssertEqual(spies.imports.cancelCalls, 1)
+        XCTAssertEqual(spies.privacy.loadCalls, 1)
+        XCTAssertEqual(spies.garage.loadCalls, 1)
+        XCTAssertEqual(spies.paywall.refreshCalls, 1)
 
-        hkPort.purgeAllHealthKitData()
-        XCTAssertEqual(hkPort.storedHealthKitRideCount, 0)
-        XCTAssertEqual(graph.mainStore.mainRideCount, 1)
-        graph.atlasMap.refreshTerritory(
-            mainHexes: graph.mainStore.unlockedMainHexes,
-            healthKitHexes: hkPort.unlockedHealthKitHexes
-        )
-        XCTAssertEqual(graph.atlasMap.unlockedHexCount, 1)
-
-        graph.postRideSummary.loadRide(rideId: "hk-01", isHealthKitOrigin: true)
-        XCTAssertFalse(graph.postRideSummary.isSocialShareAllowed)
-        graph.postRideSummary.loadRide(rideId: "ride-01", isHealthKitOrigin: false)
-        XCTAssertTrue(graph.postRideSummary.isSocialShareAllowed)
-
-        graph.bulkImport.recordImportedRide(rideId: "gpx-01")
-        XCTAssertEqual(graph.bulkImport.importedRideCount, 1)
-
-        XCTAssertFalse(graph.privacyZone.addPrivacyZone(name: "TooSmall", radiusMeters: 200.0))
-        XCTAssertTrue(graph.privacyZone.addPrivacyZone(name: "Home", radiusMeters: 500.0))
-        XCTAssertEqual(graph.privacyZone.zoneCount, 1)
-
-        graph.bikeGarage.addBike(name: "Gravel Explorer")
-        XCTAssertEqual(graph.bikeGarage.bikeNames, ["Gravel Explorer"])
-
-        XCTAssertEqual(
-            graph.paywall.refreshEntitlement(nowEpochMs: nowMs, isRideActive: false),
-            .proOfflineGrace
-        )
-
+        graph.healthKit.purgeAllHealthKitData()
+        XCTAssertTrue(hkPort.didPurge)
+        let remoteId = await graph.entitlements.fetchRemoteCustomerIdIfOnline()
+        XCTAssertNil(remoteId)
         XCTAssertEqual(
             graph.redactor.redactMessage("failed to open hk.sqlite"),
             "failed to open [REDACTED_HEALTHKIT_PHI]"
@@ -109,15 +88,16 @@ final class TraVerseAppGraphTests: XCTestCase {
         graph.close()
         XCTAssertTrue(graph.isClosed)
         XCTAssertTrue(native.isClosed)
+        XCTAssertEqual(location.stopCallCount, 1)
         XCTAssertTrue(graph.allScreenPorts.allSatisfy(\.isCleared))
         graph.close()
-        XCTAssertTrue(graph.isClosed)
+        XCTAssertEqual(location.stopCallCount, 1)
     }
 
     func testRejectsIncompatibleNativeCoreABI() throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
-        let badNative = InMemoryNativeCoreBridge(
+        let badNative = FakeNativeCoreBridge(
             snapshot: NativeCoreABISnapshot(
                 recAbiVersion: 99,
                 recH3PinMajor: 4,
@@ -126,7 +106,18 @@ final class TraVerseAppGraphTests: XCTestCase {
                 fogH3PinMajor: 4
             )
         )
-        XCTAssertThrowsError(try TraVerseAppGraph(storagePaths: paths, nativeCore: badNative)) { error in
+        let spies = makeSpyScreenBundle()
+        XCTAssertThrowsError(
+            try TraVerseAppGraph(
+                storagePaths: paths,
+                nativeCore: badNative,
+                locationSession: SpyLocationSessionPort(),
+                healthKit: SpyHealthKitPort(),
+                entitlements: StubOfflineRevenueCatPort(),
+                redactor: StubRedactorPort(),
+                screens: spies.bundle
+            )
+        ) { error in
             guard case NativeCoreBridgeError.incompatibleABI = error else {
                 return XCTFail("Expected incompatibleABI, got \(error)")
             }
