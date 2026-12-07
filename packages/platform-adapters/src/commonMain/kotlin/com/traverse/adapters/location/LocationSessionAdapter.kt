@@ -123,6 +123,16 @@ class LocationSessionAdapter(
 
     suspend fun startSession(rideId: UuidV7): Boolean = mutex.withLock {
         val current = _state.value
+        val existingRideId = current.activeRideId
+        if (existingRideId != null) {
+            if (existingRideId != rideId) {
+                emitDiagnostic("Location session start rejected: another ride is active")
+                return@withLock false
+            }
+            if (current.sessionState == LocationSessionState.RECORDING) {
+                return@withLock true
+            }
+        }
         when (current.authorization) {
             LocationAuthorizationState.DENIED -> {
                 _state.value = current.copy(sessionState = LocationSessionState.PERMISSION_DENIED)
@@ -150,12 +160,13 @@ class LocationSessionAdapter(
             emitDiagnostic("Location session failed to start WAL for ride $rideId")
             return@withLock false
         }
+        val sameRide = existingRideId == rideId
         _state.value = current.copy(
             sessionState = LocationSessionState.RECORDING,
             activeRideId = rideId,
-            acceptedFixCount = 0,
-            rejectedFixCount = 0,
-            resumedAfterBackgroundKill = false,
+            acceptedFixCount = if (sameRide) current.acceptedFixCount else 0,
+            rejectedFixCount = if (sameRide) current.rejectedFixCount else 0,
+            resumedAfterBackgroundKill = if (sameRide) current.resumedAfterBackgroundKill else false,
         )
         true
     }
@@ -246,6 +257,11 @@ class LocationSessionAdapter(
         val current = _state.value
         val rideId = current.activeRideId ?: return@withLock null
         val track = recordingPort.finalizeRide(rideId)
+        if (track == null) {
+            // INVARIANT: preserve activeRideId when finalizeRide fails transiently so caller can retry recovery.
+            _state.value = current.copy(sessionState = LocationSessionState.PAUSED)
+            return@withLock null
+        }
         _state.value = current.copy(
             sessionState = LocationSessionState.IDLE,
             activeRideId = null,

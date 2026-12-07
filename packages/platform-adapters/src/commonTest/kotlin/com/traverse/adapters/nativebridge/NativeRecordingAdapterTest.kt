@@ -117,4 +117,28 @@ class NativeRecordingAdapterTest {
         assertFalse(adapter.appendFix(rideId, TrackPoint(52.5145, 13.3501, 1_000L)))
         assertNull(adapter.finalizeRide(rideId))
     }
+
+    @Test
+    fun allowsRetryingFinalizeAfterTransientWalRecoveryErrorWithoutDoubleClose() = runTest {
+        val bridge = FakeNativeRecordingBridge()
+        val adapter = NativeRecordingAdapter(
+            bridge = bridge,
+            walDirectory = "/var/tmp/wal",
+            uuidGenerator = uuidGen,
+            redactor = redactor,
+        )
+        val rideId = uuidGen.next()
+        assertTrue(adapter.startRide(rideId))
+        assertTrue(adapter.appendFix(rideId, TrackPoint(52.5145, 13.3501, 1_000L)))
+
+        bridge.failNextRecoverWith = TvRecStatus.ERR_IO
+        assertNull(adapter.finalizeRide(rideId))
+        assertEquals(1, bridge.closeCountByHandle.values.sum())
+        assertFalse(adapter.startRide(rideId))
+
+        val recovered = adapter.finalizeRide(rideId)
+        assertNotNull(recovered)
+        assertEquals(1, recovered.allPoints.size)
+        assertEquals(1, bridge.closeCountByHandle.values.sum())
+    }
 }

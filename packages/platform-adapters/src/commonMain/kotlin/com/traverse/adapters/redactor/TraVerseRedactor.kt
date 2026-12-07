@@ -16,7 +16,9 @@ class TraVerseRedactor : RedactorPort {
         out = LOCAL_PATH_RE.replace(out, REDACTED_PATH)
 
         out = JWT_RE.replace(out, REDACTED_SECRET)
-        out = BEARER_RE.replace(out, "Bearer $REDACTED_SECRET")
+        out = AUTH_SCHEME_RE.replace(out) { match ->
+            "${match.groupValues[1]} $REDACTED_SECRET"
+        }
         out = PREFIXED_SECRET_RE.replace(out, REDACTED_SECRET)
         out = KEYED_SECRET_RE.replace(out) { match ->
             "${match.groupValues[1]}${match.groupValues[2]}$REDACTED_SECRET"
@@ -176,8 +178,8 @@ class TraVerseRedactor : RedactorPort {
         private val JWT_RE = Regex(
             """\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b""",
         )
-        private val BEARER_RE = Regex(
-            """\bBearer\s+[A-Za-z0-9._~+/=-]{8,}\b""",
+        private val AUTH_SCHEME_RE = Regex(
+            """\b(Bearer|Basic|Token|ApiKey|Digest)\s+[A-Za-z0-9._~+/=-]{4,}""",
             RegexOption.IGNORE_CASE,
         )
         private val PREFIXED_SECRET_RE = Regex(

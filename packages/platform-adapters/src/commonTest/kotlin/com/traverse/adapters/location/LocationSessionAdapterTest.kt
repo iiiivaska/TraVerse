@@ -109,4 +109,38 @@ class LocationSessionAdapterTest {
         assertEquals(2, track.allPoints.size)
         assertEquals(LocationSessionState.IDLE, adapter.state.value.sessionState)
     }
+
+    @Test
+    fun rejectsStartingDifferentRideWhileActiveAndPreservesActiveRideOnTransientFinalizeFailure() = runTest {
+        val bridge = FakeNativeRecordingBridge()
+        val recording = NativeRecordingAdapter(bridge, "/var/tmp/wal", uuidGen, redactor)
+        val adapter = LocationSessionAdapter(recordingPort = recording, redactor = redactor)
+        val ride1 = uuidGen.next()
+        val ride2 = uuidGen.next()
+
+        adapter.onAuthorizationChanged(LocationAuthorizationState.AUTHORIZED_ALWAYS)
+        assertTrue(adapter.startSession(ride1))
+        assertIs<LocationFixDecision.Accepted>(
+            adapter.onRawFix(RawLocationFix(52.5145, 13.3501, 1_000L, horizontalAccuracyMeters = 5.0)),
+        )
+
+        assertFalse(adapter.startSession(ride2))
+        assertEquals(1, bridge.activeOpenHandleCount())
+        assertEquals(ride1, adapter.state.value.activeRideId)
+
+        assertTrue(adapter.startSession(ride1))
+        assertEquals(1, adapter.state.value.acceptedFixCount)
+
+        bridge.failNextRecoverWith = com.traverse.adapters.nativebridge.TvRecStatus.ERR_IO
+        assertEquals(null, adapter.stopAndFinalize())
+        assertEquals(ride1, adapter.state.value.activeRideId)
+        assertEquals(LocationSessionState.PAUSED, adapter.state.value.sessionState)
+
+        val retried = adapter.stopAndFinalize()
+        assertNotNull(retried)
+        assertEquals(ride1, retried.rideId)
+        assertEquals(1, retried.allPoints.size)
+        assertEquals(LocationSessionState.IDLE, adapter.state.value.sessionState)
+        assertEquals(null, adapter.state.value.activeRideId)
+    }
 }

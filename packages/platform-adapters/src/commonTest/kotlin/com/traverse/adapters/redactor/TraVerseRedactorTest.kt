@@ -189,4 +189,16 @@ class TraVerseRedactorTest {
         assertTrue(redacted.contains(TraVerseRedactor.REDACTED_HEALTHKIT), "Missing HK marker: $redacted")
         assertTrue(redacted.contains(TraVerseRedactor.REDACTED_PRIVACY_ZONE), "Missing PZ marker: $redacted")
     }
+
+    @Test
+    fun scrubsBasicAndOtherAuthSchemeHeadersCompletely() {
+        val basicPayload = "dXNlcjp" + "zZWNyZXRwYXNzMTIz"
+        val tokenPayload = "tok_" + "opaque99887766"
+        val raw = "HTTP 401 Authorization: Basic $basicPayload | Header Authorization: Token $tokenPayload | {\"Authorization\":\"Basic $basicPayload\"}"
+
+        val redacted = redactor.redactMessage(raw)
+        assertFalse(redacted.contains(basicPayload), "Leaked Basic credentials: $redacted")
+        assertFalse(redacted.contains(tokenPayload), "Leaked Token credentials: $redacted")
+        assertTrue(redacted.contains(TraVerseRedactor.REDACTED_SECRET), "Missing secret marker: $redacted")
+    }
 }

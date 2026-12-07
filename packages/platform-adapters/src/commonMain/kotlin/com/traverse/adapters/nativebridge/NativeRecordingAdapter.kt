@@ -20,6 +20,7 @@ class NativeRecordingAdapter(
 ) : RecordingPort {
     private val mutex = Mutex()
     private val activeSessions = LinkedHashMap<UuidV7, ActiveWalSession>()
+    private val pendingFinalizationPaths = LinkedHashMap<UuidV7, String>()
     private val finalizedTracks = LinkedHashMap<UuidV7, Track>()
 
     private data class ActiveWalSession(
@@ -38,8 +39,8 @@ class NativeRecordingAdapter(
             emitDiagnostic("WAL start rejected: blank directory")
             return@withLock false
         }
-        if (rideId in finalizedTracks) {
-            emitDiagnostic("WAL start rejected: ride $rideId already finalized")
+        if (rideId in finalizedTracks || rideId in pendingFinalizationPaths) {
+            emitDiagnostic("WAL start rejected: ride $rideId already finalizing or finalized")
             return@withLock false
         }
         if (rideId in activeSessions) {
@@ -77,13 +78,20 @@ class NativeRecordingAdapter(
 
     override suspend fun finalizeRide(rideId: UuidV7): Track? = mutex.withLock {
         finalizedTracks[rideId]?.let { return@withLock it }
-        val session = activeSessions.remove(rideId) ?: return@withLock null
-        // INVARIANT: remove session before closeWal so concurrent/duplicate finalizeRide never double-closes native handle.
-        val closeStatus = bridge.closeWal(session.walHandle)
-        if (closeStatus != TvRecStatus.OK) {
-            emitDiagnostic("WAL close warning for ride $rideId status=$closeStatus")
+        val active = activeSessions.remove(rideId)
+        val walPath = if (active != null) {
+            // INVARIANT: remove session before closeWal so retry/concurrent finalizeRide never double-closes native handle.
+            val closeStatus = bridge.closeWal(active.walHandle)
+            if (closeStatus != TvRecStatus.OK) {
+                emitDiagnostic("WAL close warning for ride $rideId status=$closeStatus")
+            }
+            pendingFinalizationPaths[rideId] = active.walPath
+            active.walPath
+        } else {
+            pendingFinalizationPaths[rideId] ?: return@withLock null
         }
-        val track = recoverFromWalPath(rideId, session.walPath) ?: return@withLock null
+        val track = recoverFromWalPath(rideId, walPath) ?: return@withLock null
+        pendingFinalizationPaths.remove(rideId)
         finalizedTracks[rideId] = track
         track
     }

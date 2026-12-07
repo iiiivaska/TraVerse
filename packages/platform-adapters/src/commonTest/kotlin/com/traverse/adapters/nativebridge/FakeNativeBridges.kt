@@ -11,6 +11,7 @@ class FakeNativeRecordingBridge : NativeRecordingBridge {
     var recAbiVersion: Int = NativeLoaderConfig.EXPECTED_REC_ABI_VERSION
     var h3Major: Int = NativeLoaderConfig.EXPECTED_H3_PIN_MAJOR
     var failNextAppendWith: TvRecStatus? = null
+    var failNextRecoverWith: TvRecStatus? = null
     var failNextOpen: Boolean = false
     var failClipWith: TvRecStatus? = null
     var closeCountByHandle: MutableMap<Long, Int> = LinkedHashMap()
@@ -43,6 +44,10 @@ class FakeNativeRecordingBridge : NativeRecordingBridge {
     }
 
     override fun recoverWal(path: String, gapBreakMs: Long): NativeWalRecovery {
+        failNextRecoverWith?.let { err ->
+            failNextRecoverWith = null
+            return NativeWalRecovery(status = err)
+        }
         val raw = walStorageByPath[path] ?: return NativeWalRecovery(status = TvRecStatus.ERR_IO)
         val effectiveGap = if (gapBreakMs <= 0L) 30_000L else gapBreakMs
         val out = ArrayList<NativeGpsFix>(raw.size)
