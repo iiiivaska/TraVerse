@@ -318,5 +318,18 @@ final class MapFogEngineTests: XCTestCase {
         )
         XCTAssertTrue(controller.updateFogGeometry(buffer: cleanGeom, viewportPixels: (1000, 2000), projectionMatrix: proj180, projectionZoom: 14.0))
         XCTAssertEqual(controller.latestVisibilityMaskDescriptor?.pass1RenderCount, 2)
+
+        // Regression: viewport moves A -> B with SAME dataVersion, worker emits dirty then clean
+        // before controller consumes a frame -> Pass 1 MUST run on viewport B's clean buffer.
+        let bboxB = GeoBoundingBox(minLat: 52.505, maxLat: 52.525, minLon: 13.345, maxLon: 13.385)
+        let genB1 = try controller.submitViewport(bbox: bboxB, zoom: 14.0, pitchDeg: 0.0)
+        _ = try XCTUnwrap(controller.waitLatestGeometry(minGenerationId: genB1, timeoutMs: 2000))
+        let genB2 = try controller.submitViewport(bbox: bboxB, zoom: 14.0, pitchDeg: 0.0)
+        let cleanGeomB = try XCTUnwrap(controller.waitLatestGeometry(minGenerationId: genB2, timeoutMs: 2000))
+        XCTAssertFalse(cleanGeomB.isDirty)
+        XCTAssertEqual(cleanGeomB.dataVersion, cleanGeom.dataVersion)
+
+        XCTAssertTrue(controller.updateFogGeometry(buffer: cleanGeomB, viewportPixels: (1000, 2000), projectionMatrix: proj180, projectionZoom: 14.0))
+        XCTAssertEqual(controller.latestVisibilityMaskDescriptor?.pass1RenderCount, 3)
     }
 }

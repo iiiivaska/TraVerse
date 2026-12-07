@@ -57,15 +57,29 @@ class MapEngineControllerTest {
             assertTrue(controller.updateFogGeometry(geom3CleanHigherDataVersion, viewportWidthPx = 1080, viewportHeightPx = 2400))
             assertEquals(2L, controller.latestVisibilityMaskDescriptor?.pass1RenderCount)
 
+            // Regression: viewport moved A -> B with SAME dataVersion=2, dirty gen missed, clean gen delivered
+            // (different anchor & culled cell set, isDirty=false) -> Pass 1 MUST upload and run!
+            val geom4ViewportBCleanSameDataVersion = geom3CleanHigherDataVersion.copy(
+                generationId = 4L,
+                anchorMercatorX = 0.5385,
+                anchorMercatorY = 0.3275,
+                cellVerticesXYR = floatArrayOf(0f, 0f, 0.0001f, 0.0001f, 0.0001f, 0.0001f),
+                culledCellCount = 2,
+                isDirty = false,
+                dataVersion = 2L,
+            )
+            assertTrue(controller.updateFogGeometry(geom4ViewportBCleanSameDataVersion, viewportWidthPx = 1080, viewportHeightPx = 2400))
+            assertEquals(3L, controller.latestVisibilityMaskDescriptor?.pass1RenderCount)
+
             // Gate 8: style reload forces Pass 1 redraw even on clean geometry.
             controller.onStyleReloaded()
-            assertTrue(controller.updateFogGeometry(geom3CleanHigherDataVersion, viewportWidthPx = 1080, viewportHeightPx = 2400))
-            assertEquals(3L, controller.latestVisibilityMaskDescriptor?.pass1RenderCount)
+            assertTrue(controller.updateFogGeometry(geom4ViewportBCleanSameDataVersion, viewportWidthPx = 1080, viewportHeightPx = 2400))
+            assertEquals(4L, controller.latestVisibilityMaskDescriptor?.pass1RenderCount)
 
             // Gate 8: surface recreate forces Pass 1 redraw & half-res FBO regeneration.
             controller.onSurfaceRecreated()
-            assertTrue(controller.updateFogGeometry(geom3CleanHigherDataVersion, viewportWidthPx = 1080, viewportHeightPx = 2400))
-            assertEquals(4L, controller.latestVisibilityMaskDescriptor?.pass1RenderCount)
+            assertTrue(controller.updateFogGeometry(geom4ViewportBCleanSameDataVersion, viewportWidthPx = 1080, viewportHeightPx = 2400))
+            assertEquals(5L, controller.latestVisibilityMaskDescriptor?.pass1RenderCount)
             assertEquals(1L to 1L, controller.lifecycleCounts)
         }
     }

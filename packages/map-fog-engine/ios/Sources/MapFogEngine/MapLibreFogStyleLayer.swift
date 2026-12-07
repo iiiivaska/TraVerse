@@ -46,7 +46,6 @@ public final class FogOfWarStyleLayer: MLNCustomStyleLayer {
             )
         }
 
-        #if MLN_RENDER_BACKEND_METAL
         if let encoder = self.renderEncoder {
             let elapsed = Float(CFAbsoluteTimeGetCurrent() - shimmerStartTimestamp)
             controller.metalPipeline.encodePass2(
@@ -56,7 +55,6 @@ public final class FogOfWarStyleLayer: MLNCustomStyleLayer {
                 shimmerTimeSeconds: elapsed
             )
         }
-        #endif
     }
 
     private func convertProjectionMatrix(_ m: MLNMatrix4) -> simd_double4x4 {

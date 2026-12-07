@@ -132,10 +132,30 @@ public final class MetalFogPipeline {
         return try String(contentsOf: url, encoding: .utf8)
     }
 
+    private struct RenderedGeometrySignature: Equatable {
+        let anchorMercatorX: Double
+        let anchorMercatorY: Double
+        let zoom: Double
+        let lodMode: FogLodMode
+        let culledCellCount: Int
+        let culledCapsuleCount: Int
+        let dataVersion: UInt64
+
+        init(_ g: FogGeometryBuffer) {
+            self.anchorMercatorX = g.anchorMercatorX
+            self.anchorMercatorY = g.anchorMercatorY
+            self.zoom = g.zoom
+            self.lodMode = g.lodMode
+            self.culledCellCount = g.culledCellCount
+            self.culledCapsuleCount = g.culledCapsuleCount
+            self.dataVersion = g.dataVersion
+        }
+    }
+
     private var lastMaskWidth: Int = 0
     private var lastMaskHeight: Int = 0
     private var lastRenderedGeneration: UInt64 = 0
-    private var lastRenderedDataVersion: UInt64 = UInt64.max
+    private var lastRenderedSignature: RenderedGeometrySignature?
     private var lastRenderedAnchoredMvp: simd_float4x4?
     private var hasRenderedOnce: Bool = false
 
@@ -265,7 +285,8 @@ public final class MetalFogPipeline {
         let halfW = max(1, viewportPixels.width / 2)
         let halfH = max(1, viewportPixels.height / 2)
         let sizeChanged = (halfW != lastMaskWidth || halfH != lastMaskHeight)
-        let dataChanged = (geometry.dataVersion != lastRenderedDataVersion)
+        let signature = RenderedGeometrySignature(geometry)
+        let contentChanged = (lastRenderedSignature != signature)
         let newDirtyGeometry = geometry.isDirty && (!hasRenderedOnce || geometry.generationId != lastRenderedGeneration)
         let mvpChanged: Bool
         if let prevMvp = lastRenderedAnchoredMvp {
@@ -274,7 +295,7 @@ public final class MetalFogPipeline {
             mvpChanged = true
         }
 
-        let needsRender = forceRedraw || !hasRenderedOnce || sizeChanged || mvpChanged || newDirtyGeometry || dataChanged
+        let needsRender = forceRedraw || !hasRenderedOnce || sizeChanged || mvpChanged || newDirtyGeometry || contentChanged
         if !needsRender {
             lastPass1Skipped = true
             latestDescriptor = FogVisibilityMaskDescriptor(
@@ -314,7 +335,7 @@ public final class MetalFogPipeline {
         lastMaskWidth = halfW
         lastMaskHeight = halfH
         lastRenderedGeneration = geometry.generationId
-        lastRenderedDataVersion = geometry.dataVersion
+        lastRenderedSignature = signature
         lastRenderedAnchoredMvp = anchoredMvp
         hasRenderedOnce = true
         pass1RenderCount += 1
@@ -431,6 +452,7 @@ public final class MetalFogPipeline {
     /// Marks the offscreen R8 mask dirty so the next frame forces a Pass 1 redraw (e.g. style reload).
     public func invalidateMask() {
         hasRenderedOnce = false
+        lastRenderedSignature = nil
         lastRenderedAnchoredMvp = nil
     }
 }

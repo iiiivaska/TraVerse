@@ -141,6 +141,38 @@ inline std::array<float, 16> make_anchored_mvp_f32(
     return out;
 }
 
+struct GeometryContentSignature {
+    double anchor_mercator_x{0.0};
+    double anchor_mercator_y{0.0};
+    double zoom{0.0};
+    uint32_t lod_mode{0u};
+    uint32_t culled_cell_count{0u};
+    uint32_t culled_capsule_count{0u};
+    uint64_t data_version{0u};
+
+    static GeometryContentSignature from(const GeometrySnapshot& snap) noexcept {
+        return GeometryContentSignature{
+            snap.anchor_mercator_x,
+            snap.anchor_mercator_y,
+            snap.zoom,
+            snap.lod_mode,
+            snap.culled_cell_count,
+            snap.culled_capsule_count,
+            snap.data_version
+        };
+    }
+
+    bool differs_from(const GeometryContentSignature& other) const noexcept {
+        return std::abs(anchor_mercator_x - other.anchor_mercator_x) > 1e-12 ||
+               std::abs(anchor_mercator_y - other.anchor_mercator_y) > 1e-12 ||
+               std::abs(zoom - other.zoom) > 1e-9 ||
+               lod_mode != other.lod_mode ||
+               culled_cell_count != other.culled_cell_count ||
+               culled_capsule_count != other.culled_capsule_count ||
+               data_version != other.data_version;
+    }
+};
+
 // UAF-safe ref-counted state shared between Kotlin controller (via JNI handle)
 // and MapLibre's render-thread CustomLayerHost (std::shared_ptr).
 struct FogSharedState {
@@ -160,7 +192,7 @@ struct FogSharedState {
     bool has_rendered_once{false};
     bool has_rendered_mvp{false};
     uint64_t last_rendered_generation{0u};
-    uint64_t last_rendered_data_version{0u};
+    GeometryContentSignature last_rendered_signature{};
     std::array<float, 16> last_rendered_mvp{};
     uint32_t mask_width{0u};
     uint32_t mask_height{0u};
@@ -263,8 +295,9 @@ struct FogSharedState {
         const bool resized = (half_w != mask_width || half_h != mask_height);
 
         const auto& snap = double_buffer[active_read_index];
-        const bool data_version_changed =
-            has_geometry && (!has_rendered_once || snap.data_version != last_rendered_data_version);
+        const auto current_sig = GeometryContentSignature::from(snap);
+        const bool content_changed =
+            has_geometry && (!has_rendered_once || current_sig.differs_from(last_rendered_signature));
         const bool new_dirty_geom =
             has_geometry && snap.dirty &&
             (!has_rendered_once || snap.generation_id != last_rendered_generation);
@@ -273,7 +306,7 @@ struct FogSharedState {
             (!has_rendered_mvp || mvp_matrices_differ(last_rendered_mvp, *anchored_mvp));
 
         const bool needs_pass1 = !has_rendered_once || force_pass1_redraw || resized ||
-                                 mvp_changed || data_version_changed || new_dirty_geom;
+                                 mvp_changed || content_changed || new_dirty_geom;
 
         if (!needs_pass1) {
             ++pass1_skip_count;
@@ -286,7 +319,7 @@ struct FogSharedState {
         has_rendered_once = true;
         if (has_geometry) {
             last_rendered_generation = snap.generation_id;
-            last_rendered_data_version = snap.data_version;
+            last_rendered_signature = current_sig;
         }
         if (anchored_mvp != nullptr) {
             last_rendered_mvp = *anchored_mvp;
@@ -440,14 +473,15 @@ public:
             const bool mvp_changed =
                 !state_->has_rendered_mvp ||
                 mvp_matrices_differ(state_->last_rendered_mvp, anchored_mvp);
-            const bool data_version_changed =
+            const auto current_sig = GeometryContentSignature::from(active);
+            const bool content_changed =
                 state_->has_geometry &&
-                (!state_->has_rendered_once || active.data_version != state_->last_rendered_data_version);
+                (!state_->has_rendered_once || current_sig.differs_from(state_->last_rendered_signature));
             const bool new_dirty_geom =
                 state_->has_geometry && active.dirty &&
                 (!state_->has_rendered_once || active.generation_id != state_->last_rendered_generation);
             run_pass1 = !state_->has_rendered_once || state_->force_pass1_redraw || resized ||
-                        mvp_changed || data_version_changed || new_dirty_geom;
+                        mvp_changed || content_changed || new_dirty_geom;
 
             if (run_pass1) {
                 geom_copy = active;
@@ -459,7 +493,7 @@ public:
                 state_->mask_height = half_h;
                 if (state_->has_geometry) {
                     state_->last_rendered_generation = active.generation_id;
-                    state_->last_rendered_data_version = active.data_version;
+                    state_->last_rendered_signature = current_sig;
                 }
                 ++state_->pass1_render_count;
             } else {

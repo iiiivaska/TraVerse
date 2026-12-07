@@ -149,6 +149,20 @@ int main() {
     REQUIRE(tv_fog_gl_evaluate_pass1_mvp(state, 1080u, 2400u, mvp0.data()) == 0u,
             "Second evaluation at same data_version and MVP must skip Pass 1");
 
+    // Regression: viewport moves A -> B with SAME data_version=2, worker emits dirty then clean
+    // before GPU frame renders (new anchor + cell count, dirty=0) -> Pass 1 MUST run!
+    const std::array<float, 6> two_cells_xyr = {0.0f, 0.0f, 0.00001f, 0.0001f, 0.0001f, 0.00001f};
+    tv_fog_gl_geometry_view_t vp_b_clean = v2_clean;
+    vp_b_clean.generation_id = 5u;
+    vp_b_clean.anchor_mercator_x = anchor_x + 0.001;
+    vp_b_clean.anchor_mercator_y = anchor_y - 0.001;
+    vp_b_clean.cell_vertices_xyr = two_cells_xyr.data();
+    vp_b_clean.culled_cell_count = 2u;
+    vp_b_clean.dirty = 0u;
+    REQUIRE(tv_fog_gl_upload_geometry(state, &vp_b_clean) == 1u, "upload vp_b_clean failed");
+    REQUIRE(tv_fog_gl_evaluate_pass1_mvp(state, 1080u, 2400u, mvp0.data()) == 1u,
+            "Viewport B clean generation with same data_version must trigger Pass 1");
+
     // Regression: camera rotates 180 deg (bearing change) with unchanged clean geometry -> Pass 1 MUST run.
     const std::array<double, 16> proj180 = {
         -1.0 / half_span, 0.0, 0.0, 0.0,
@@ -172,7 +186,7 @@ int main() {
 
     tv_fog_gl_lifecycle_stats_t stats{};
     tv_fog_gl_get_stats(state, &stats);
-    REQUIRE(stats.pass1_render_count == 5u, "Expected exactly 5 Pass 1 renders");
+    REQUIRE(stats.pass1_render_count == 6u, "Expected exactly 6 Pass 1 renders");
     REQUIRE(stats.pass1_skip_count == 2u, "Expected exactly 2 Pass 1 skips");
     REQUIRE(stats.style_reload_count == 1u && stats.context_lost_count == 1u,
             "Lifecycle counters mismatch");

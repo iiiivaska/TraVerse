@@ -42,10 +42,20 @@ public class MapEngineController(
     private var polylinesValue: List<StyledPolyline> = emptyList()
     private var markersValue: List<GeoMarker> = emptyList()
 
+    private data class GeometryContentSignature(
+        val anchorMercatorX: Double,
+        val anchorMercatorY: Double,
+        val zoom: Double,
+        val lodMode: FogLodMode,
+        val culledCellCount: Int,
+        val culledCapsuleCount: Int,
+        val dataVersion: Long,
+    )
+
     private var lastMaskWidth: Int = 0
     private var lastMaskHeight: Int = 0
     private var lastRenderedGeneration: Long = Long.MIN_VALUE
-    private var lastRenderedDataVersion: Long = Long.MIN_VALUE
+    private var lastUploadedSignature: GeometryContentSignature? = null
     private var forceNextPass1: Boolean = true
     private var pass1RenderCount: Long = 0L
     private var styleReloadCount: Long = 0L
@@ -166,9 +176,18 @@ public class MapEngineController(
             val halfW = (viewportWidthPx / 2).coerceAtLeast(1)
             val halfH = (viewportHeightPx / 2).coerceAtLeast(1)
             val sizeChanged = (halfW != lastMaskWidth || halfH != lastMaskHeight)
-            val dataChanged = (buffer.dataVersion != lastRenderedDataVersion)
+            val signature = GeometryContentSignature(
+                anchorMercatorX = buffer.anchorMercatorX,
+                anchorMercatorY = buffer.anchorMercatorY,
+                zoom = buffer.zoom,
+                lodMode = buffer.lodMode,
+                culledCellCount = buffer.culledCellCount,
+                culledCapsuleCount = buffer.culledCapsuleCount,
+                dataVersion = buffer.dataVersion,
+            )
+            val contentChanged = (lastUploadedSignature != signature)
             val newDirtyGeometry = buffer.isDirty && (buffer.generationId != lastRenderedGeneration)
-            val needsPass1 = forceNextPass1 || sizeChanged || newDirtyGeometry || dataChanged
+            val needsPass1 = forceNextPass1 || sizeChanged || contentChanged || newDirtyGeometry
 
             if (!needsPass1) {
                 latestDescriptorValue = FogVisibilityMaskDescriptor(
@@ -189,7 +208,7 @@ public class MapEngineController(
             lastMaskWidth = halfW
             lastMaskHeight = halfH
             lastRenderedGeneration = buffer.generationId
-            lastRenderedDataVersion = buffer.dataVersion
+            lastUploadedSignature = signature
             forceNextPass1 = false
             pass1RenderCount += 1L
 
