@@ -97,7 +97,7 @@ internal fun offlineStyle(tiles: File, theme: TvTheme, relief: Boolean): String 
             ),
             """{"id":"planned-route","type":"line","source":"route","paint":{"line-color":"${theme.mapFog.routeHighlight.css()}","line-width":5}}""",
         )
-    return """{"version":8,"sources":{"moscow":{"type":"vector","url":"pmtiles://file://${tiles.absolutePath}","attribution":"© OpenStreetMap contributors"},"route":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}},"layers":[${layers.joinToString()}]}"""
+    return """{"version":8,"sources":{"moscow":{"type":"vector","url":"pmtiles://file://${tiles.absolutePath}","attribution":"$OSM_ATTRIBUTION"},"route":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}},"layers":[${layers.joinToString()}]}"""
 }
 
 @Composable

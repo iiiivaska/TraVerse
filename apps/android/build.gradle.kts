@@ -12,6 +12,7 @@ android {
 
     defaultConfig {
         applicationId = "com.traverse.app"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = libs.versions.android.min.sdk.get().toInt()
         targetSdk = libs.versions.android.target.sdk.get().toInt()
         versionCode = 1
@@ -74,17 +75,15 @@ android {
 }
 
 val hostJniDir = layout.buildDirectory.dir("test-jni").get().asFile
-val cmakeBin = androidComponents.sdkComponents.sdkDirectory.map { it.dir("cmake/3.22.1/bin").asFile }
 val hostNativeSource = rootProject.file("packages/platform-adapters/native")
 val configureTestJni by tasks.registering(Exec::class) {
-    commandLine(cmakeBin.get().resolve("cmake"), "-S", hostNativeSource, "-B", hostJniDir,
-        "-G", "Ninja", "-DCMAKE_MAKE_PROGRAM=${cmakeBin.get().resolve("ninja")}",
+    commandLine("cmake", "-S", hostNativeSource, "-B", hostJniDir,
         "-DTV_JNI_ENABLE_ASAN=OFF", "-DTV_JNI_BUILD_TESTS=OFF")
     environment("JAVA_HOME", System.getProperty("java.home"))
 }
 val buildTestJni by tasks.registering(Exec::class) {
     dependsOn(configureTestJni)
-    commandLine(cmakeBin.get().resolve("cmake"), "--build", hostJniDir, "--target", "traverse_platform_jni")
+    commandLine("cmake", "--build", hostJniDir, "--target", "traverse_platform_jni", "--parallel", "3")
 }
 tasks.withType<Test>().configureEach {
     dependsOn(buildTestJni)
@@ -113,6 +112,9 @@ dependencies {
     implementation(libs.sqldelight.android.driver)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)
+
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
 
     testImplementation(kotlin("test-junit"))
     testImplementation(libs.kotlinx.coroutines.test)

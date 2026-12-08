@@ -37,7 +37,6 @@ import com.traverse.designsystem.components.TvLeaderRow
 import com.traverse.designsystem.components.TvLeaderRowAccent
 import com.traverse.designsystem.components.TvMediaSummaryCard
 import com.traverse.designsystem.components.TvMediaSummaryStatus
-import com.traverse.designsystem.components.TvOverlayBadge
 import com.traverse.designsystem.components.TvPillSelection
 import com.traverse.designsystem.components.TvPillSwitcher
 import com.traverse.designsystem.components.TvPrimaryButton
@@ -76,7 +75,7 @@ fun MapHomeDefaultScreen(
                 .fillMaxWidth()
                 .weight(1f),
         ) {
-            AtlasMapBackdrop(style = AtlasBackdropStyle.STANDARD_QUEST)
+            AtlasMapBackdrop(style = AtlasBackdropStyle.STANDARD_QUEST, overlayLabel = "Privacy Zone скрыта")
 
             Column(
                 modifier = Modifier
@@ -116,13 +115,6 @@ fun MapHomeDefaultScreen(
                 }
             }
 
-            TvOverlayBadge(
-                leadingText = "Privacy Zone скрыта",
-                trailingText = "© OpenStreetMap contributors",
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(horizontal = theme.metrics.safeAreaSide, vertical = theme.metrics.spacingMd),
-            )
         }
 
         TvTactileDock(
@@ -184,7 +176,7 @@ fun MapHomeDarkScreen(
                 .fillMaxWidth()
                 .weight(1f),
         ) {
-            AtlasMapBackdrop(style = AtlasBackdropStyle.STANDARD_QUEST)
+            AtlasMapBackdrop(style = AtlasBackdropStyle.STANDARD_QUEST, overlayLabel = "Privacy Zone скрыта")
 
             Column(
                 modifier = Modifier
@@ -224,13 +216,6 @@ fun MapHomeDarkScreen(
                 }
             }
 
-            TvOverlayBadge(
-                leadingText = "Privacy Zone скрыта",
-                trailingText = "© OpenStreetMap contributors",
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(horizontal = theme.metrics.safeAreaSide, vertical = theme.metrics.spacingMd),
-            )
         }
 
         TvTactileDock(
@@ -288,7 +273,7 @@ fun MapHomeOfflineScreen(
                 .fillMaxWidth()
                 .weight(1f),
         ) {
-            AtlasMapBackdrop(style = AtlasBackdropStyle.STANDARD_QUEST)
+            AtlasMapBackdrop(style = AtlasBackdropStyle.STANDARD_QUEST, overlayLabel = "Privacy Zone скрыта")
 
             Column(
                 modifier = Modifier
@@ -313,13 +298,6 @@ fun MapHomeOfflineScreen(
                 )
             }
 
-            TvOverlayBadge(
-                leadingText = "Privacy Zone скрыта",
-                trailingText = "© OpenStreetMap contributors",
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(horizontal = theme.metrics.safeAreaSide, vertical = theme.metrics.spacingMd),
-            )
         }
 
         TvTactileDock(
@@ -441,7 +419,7 @@ fun MapReliefModeToggleScreen(
                 .fillMaxWidth()
                 .weight(1f),
         ) {
-            AtlasMapBackdrop(style = AtlasBackdropStyle.RELIEF_HILLSHADE)
+            AtlasMapBackdrop(style = AtlasBackdropStyle.RELIEF_HILLSHADE, overlayLabel = "relief.pmtiles · SRTM")
 
             Column(
                 modifier = Modifier
@@ -475,13 +453,6 @@ fun MapReliefModeToggleScreen(
                 }
             }
 
-            TvOverlayBadge(
-                leadingText = "relief.pmtiles · SRTM",
-                trailingText = "© OpenStreetMap contributors",
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(horizontal = theme.metrics.safeAreaSide, vertical = theme.metrics.spacingMd),
-            )
         }
 
         TvTactileDock(
