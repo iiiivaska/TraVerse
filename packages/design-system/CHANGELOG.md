@@ -2,6 +2,10 @@
 
 All notable changes to `TraVerseDesignSystem` (`packages/design-system`) are documented in this file.
 
+## [0.2.1] - 2026-12-08
+
+- Aligned Android Gradle Plugin 8.8.2 and Kotlin/Compose plugins 2.1.20 with the consuming Android build.
+
 ## [0.2.0] - 2026-12-07
 
 ### Added
