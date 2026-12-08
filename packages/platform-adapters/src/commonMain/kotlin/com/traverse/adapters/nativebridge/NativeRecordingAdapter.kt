@@ -58,16 +58,7 @@ class NativeRecordingAdapter(
 
     override suspend fun appendFix(rideId: UuidV7, point: TrackPoint): Boolean = mutex.withLock {
         val session = activeSessions[rideId] ?: return@withLock false
-        val nativeFix = NativeGpsFix(
-            timestampMs = point.timestampMs,
-            latDeg = point.latDeg,
-            lonDeg = point.lonDeg,
-            altitudeM = point.altitudeMeters?.toFloat() ?: Float.NaN,
-            horizontalAccuracyM = point.horizontalAccuracyMeters?.toFloat() ?: 0f,
-            speedMps = point.speedMps?.toFloat() ?: Float.NaN,
-            segmentIndex = 0,
-            flags = 0,
-        )
+        val nativeFix = point.toNativeGpsFix(0)
         val status = bridge.appendFix(session.walHandle, nativeFix)
         if (status != TvRecStatus.OK) {
             emitDiagnostic("WAL append failed for ride $rideId status=$status")
@@ -95,6 +86,11 @@ class NativeRecordingAdapter(
         finalizedTracks[rideId] = track
         track
     }
+
+    fun parseImportTrackFd(fd: Int, format: NativeImportFormat): NativeParsedTrack =
+        bridge.parseImportTrackFd(fd, format)
+
+    fun streamImportZipFd(fd: Int): NativeZipImportResult = bridge.streamImportZipFd(fd)
 
     suspend fun recoverRideFromWal(rideId: UuidV7): Track? = mutex.withLock {
         finalizedTracks[rideId]?.let { return@withLock it }
@@ -161,3 +157,8 @@ class NativeRecordingAdapter(
         const val DEFAULT_GAP_BREAK_MS: Long = 30_000L
     }
 }
+
+internal fun TrackPoint.toNativeGpsFix(segmentIndex: Int) = NativeGpsFix(
+    timestampMs, latDeg, lonDeg, altitudeMeters?.toFloat() ?: Float.NaN,
+    horizontalAccuracyMeters?.toFloat() ?: 0f, speedMps?.toFloat() ?: Float.NaN, segmentIndex,
+)

@@ -132,6 +132,53 @@ final class TraVerseAppGraphTests: XCTestCase {
         }
         let liveBridge = try DlopenNativeCoreBridge(libraryPath: dylibPath)
         defer { liveBridge.close() }
+        let cell = try liveBridge.latLngToCell(lat: 55.7539, lon: 37.6208, resolution: 10)
+        let center = try liveBridge.cellToLatLng(cell)
+        XCTAssertEqual(center.lat, 55.7539, accuracy: 0.0007)
+        XCTAssertNotEqual(try liveBridge.cellToParent(cell, resolution: 6), cell)
+        let fix = NativeTrackPoint(timestampMs: 1, lat: 55.7539, lon: 37.6208)
+        XCTAssertEqual(try liveBridge.trackToCells([fix], resolution: 10), [cell])
+        XCTAssertThrowsError(try liveBridge.cellToParent(0, resolution: 6))
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data("<gpx><trk><trkseg><trkpt lat=\"55.7539\" lon=\"37.6208\"/></trkseg></trk></gpx>".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let input = try FileHandle(forReadingFrom: file)
+        defer { try? input.close() }
+        XCTAssertEqual(try liveBridge.parseImportTrack(fd: input.fileDescriptor, format: .gpx).points.first?.lat, fix.lat)
+        XCTAssertThrowsError(try liveBridge.streamImportZip(fd: input.fileDescriptor))
+        XCTAssertEqual(try input.offset(), 0)
+        #if os(macOS)
+        let archive = file.appendingPathExtension("zip")
+        let activity = file.appendingPathExtension("GPX")
+        let compressed = activity.appendingPathExtension("gz")
+        try FileManager.default.copyItem(at: file, to: activity)
+        defer {
+            try? FileManager.default.removeItem(at: activity)
+            try? FileManager.default.removeItem(at: compressed)
+            try? FileManager.default.removeItem(at: archive)
+        }
+        let gzip = Process()
+        gzip.executableURL = URL(fileURLWithPath: "/usr/bin/gzip")
+        gzip.arguments = ["-k", activity.path]
+        try gzip.run()
+        gzip.waitUntilExit()
+        XCTAssertEqual(gzip.terminationStatus, 0)
+        let zip = Process()
+        zip.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+        zip.arguments = ["-qj", archive.path, activity.path, compressed.path]
+        try zip.run()
+        zip.waitUntilExit()
+        XCTAssertEqual(zip.terminationStatus, 0)
+        let archiveInput = try FileHandle(forReadingFrom: archive)
+        defer { try? archiveInput.close() }
+        let tracks = try liveBridge.streamImportZip(fd: archiveInput.fileDescriptor)
+        XCTAssertEqual(tracks.count, 2)
+        for track in tracks {
+            XCTAssertEqual(track.format, .gpx)
+            XCTAssertEqual(track.points.first?.lon, fix.lon)
+        }
+        XCTAssertEqual(try archiveInput.offset(), 0)
+        #endif
         let snap = try liveBridge.abiSnapshot()
         XCTAssertTrue(snap.isCompatible)
         XCTAssertEqual(snap.recAbiVersion, 1)

@@ -179,7 +179,23 @@ data class NativeFogGeometry(
     val prepTimeUs: Long = 0L,
 )
 
+enum class NativeImportFormat(val code: Int) { FIT(1), GPX(2), TCX(3) }
+
+data class NativeParsedTrack(val format: NativeImportFormat, val points: List<NativeGpsFix>) {
+    override fun toString(): String = "NativeParsedTrack(format=$format, count=${points.size})"
+}
+
+data class NativeZipImportResult(val tracks: List<NativeParsedTrack>)
+
 interface NativeRecordingBridge {
+    fun latLngToCell(lat: Double, lon: Double, resolution: Int): Long = error("H3 unavailable")
+    fun cellToLatLng(cell: Long): GeoCoordinate = error("H3 unavailable")
+    fun cellToParent(cell: Long, resolution: Int): Long = error("H3 unavailable")
+    fun trackToCells(points: List<NativeGpsFix>, resolution: Int): LongArray = error("H3 unavailable")
+    fun confirmedDescentToCells(points: List<NativeGpsFix>, resolution: Int): LongArray = error("H3 unavailable")
+    fun parseImportTrackFd(fd: Int, format: NativeImportFormat): NativeParsedTrack = error("Import unavailable")
+    fun streamImportZipFd(fd: Int): NativeZipImportResult = error("Import unavailable")
+
     fun abiVersion(): Int
 
     fun h3PinMajor(): Int

@@ -8,6 +8,51 @@ class JvmJniNativeBridge private constructor() {
 
         override fun h3PinMajor(): Int = recH3PinMajorNative()
 
+        override fun latLngToCell(lat: Double, lon: Double, resolution: Int): Long {
+            require(isValidLatLon(lat, lon) && resolution in 0..15)
+            return latLngToCellNative(lat, lon, resolution)
+        }
+
+        override fun cellToLatLng(cell: Long): GeoCoordinate {
+            val center = cellToLatLngNative(cell)
+            return GeoCoordinate(center[0], center[1])
+        }
+
+        override fun cellToParent(cell: Long, resolution: Int): Long = cellToParentNative(cell, resolution)
+
+        override fun trackToCells(points: List<NativeGpsFix>, resolution: Int): LongArray =
+            indexPoints(points, resolution, false)
+
+        override fun confirmedDescentToCells(points: List<NativeGpsFix>, resolution: Int): LongArray =
+            indexPoints(points, resolution, true)
+
+        private fun indexPoints(points: List<NativeGpsFix>, resolution: Int, confirmedDescent: Boolean): LongArray {
+            require(points.size <= MAX_TRACK_POINTS && resolution in 0..15)
+            val words = LongArray(points.size * FIX_WORDS)
+            points.forEachIndexed { index, p ->
+                val i = index * FIX_WORDS
+                words[i] = p.timestampMs
+                words[i + 1] = p.latDeg.toRawBits()
+                words[i + 2] = p.lonDeg.toRawBits()
+                words[i + 3] = p.altitudeM.toRawBits().toLong()
+                words[i + 4] = p.horizontalAccuracyM.toRawBits().toLong()
+                words[i + 5] = p.speedMps.toRawBits().toLong()
+                words[i + 6] = p.segmentIndex.toLong()
+                words[i + 7] = p.flags.toLong()
+            }
+            return trackToCellsNative(words, resolution, confirmedDescent)
+        }
+
+        override fun parseImportTrackFd(fd: Int, format: NativeImportFormat): NativeParsedTrack {
+            require(fd >= 0)
+            return decodeTracks(parseImportTrackFdNative(fd, format.code)).single()
+        }
+
+        override fun streamImportZipFd(fd: Int): NativeZipImportResult {
+            require(fd >= 0)
+            return NativeZipImportResult(decodeTracks(streamImportArchiveFdNative(fd)))
+        }
+
         override fun openWal(path: String): Long {
             require(path.isNotBlank() && path.length <= MAX_PATH_CHARS) { "WAL path out of bounds" }
             return walOpenNative(path)
@@ -364,6 +409,35 @@ class JvmJniNativeBridge private constructor() {
         }
 
         // INVARIANT: android-jni-security — keep all raw external JNI declarations private.
+        private const val FIX_WORDS = 8
+
+        private fun decodeTracks(words: LongArray): List<NativeParsedTrack> {
+            check(words.isNotEmpty() && words[0] == 0L) { "Native import failed (status=${words.firstOrNull()})" }
+            var i = 1
+            return buildList {
+                while (i < words.size) {
+                    check(words.size - i >= 2)
+                    val formatCode = words[i++].toInt()
+                    val format = NativeImportFormat.entries.single { it.code == formatCode }
+                    val count = words[i++]
+                    check(count in 0L..((words.size - i) / FIX_WORDS).toLong())
+                    val points = List(count.toInt()) {
+                        NativeGpsFix(words[i++], Double.fromBits(words[i++]), Double.fromBits(words[i++]),
+                            Float.fromBits(words[i++].toInt()), Float.fromBits(words[i++].toInt()),
+                            Float.fromBits(words[i++].toInt()), words[i++].toInt(), words[i++].toInt())
+                    }
+                    add(NativeParsedTrack(format, points))
+                }
+            }
+        }
+
+        @JvmStatic private external fun latLngToCellNative(lat: Double, lon: Double, resolution: Int): Long
+        @JvmStatic private external fun cellToLatLngNative(cell: Long): DoubleArray
+        @JvmStatic private external fun cellToParentNative(cell: Long, resolution: Int): Long
+        @JvmStatic private external fun trackToCellsNative(points: LongArray, resolution: Int, confirmedDescent: Boolean): LongArray
+        @JvmStatic private external fun parseImportTrackFdNative(fd: Int, format: Int): LongArray
+        @JvmStatic private external fun streamImportArchiveFdNative(fd: Int): LongArray
+
         @JvmStatic
         private external fun recAbiVersionNative(): Int
 

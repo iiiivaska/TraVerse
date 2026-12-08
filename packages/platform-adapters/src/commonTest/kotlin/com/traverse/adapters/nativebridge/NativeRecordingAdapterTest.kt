@@ -21,6 +21,26 @@ class NativeRecordingAdapterTest {
     private val redactor = TraVerseRedactor()
 
     @Test
+    fun importsPointsThroughTheGraphRecordingAdapter() {
+        val track = NativeParsedTrack(NativeImportFormat.GPX, listOf(NativeGpsFix(1000, 52.51, 13.35)))
+        val recording = object : NativeRecordingBridge by FakeNativeRecordingBridge() {
+            override fun parseImportTrackFd(fd: Int, format: NativeImportFormat): NativeParsedTrack {
+                assertEquals(7, fd)
+                assertEquals(track.format, format)
+                return track
+            }
+
+            override fun streamImportZipFd(fd: Int): NativeZipImportResult {
+                assertEquals(8, fd)
+                return NativeZipImportResult(listOf(track))
+            }
+        }
+        val adapter = NativeRecordingAdapter(recording, "/var/tmp/wal", uuidGen, redactor)
+        assertEquals(track, adapter.parseImportTrackFd(7, NativeImportFormat.GPX))
+        assertEquals(listOf(track), adapter.streamImportZipFd(8).tracks)
+    }
+
+    @Test
     fun recordsFixesAndFinalizesTrackWithGapSplitting() = runTest {
         val bridge = FakeNativeRecordingBridge()
         val adapter = NativeRecordingAdapter(

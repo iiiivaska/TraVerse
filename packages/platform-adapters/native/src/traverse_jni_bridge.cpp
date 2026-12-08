@@ -2,6 +2,7 @@
 
 #include "tv_fog_core.h"
 #include "tv_rec_core.h"
+#include "tv_rec_mobile.h"
 #include "tv_route_core.h"
 
 #include <algorithm>
@@ -36,8 +37,9 @@ void throw_java_exception(JNIEnv* env, const char* class_name, const char* messa
         return;
     }
     jclass ex_class = env->FindClass(class_name);
-    if (ex_class != nullptr) {
+    if (!env->ExceptionCheck() && ex_class != nullptr) {
         env->ThrowNew(ex_class, message);
+        (void)env->ExceptionCheck();
         env->DeleteLocalRef(ex_class);
     }
 }
@@ -194,6 +196,39 @@ jstring new_sanitized_ascii_jstring(JNIEnv* env, const char* raw) {
     }
     // INVARIANT: NewStringUTF receives strictly valid 7-bit ASCII so ART never aborts on invalid Modified UTF-8.
     return env->NewStringUTF(sanitized.c_str());
+}
+
+jlongArray new_long_array(JNIEnv* env, const std::vector<jlong>& words) {
+    auto result = env->NewLongArray(static_cast<jsize>(words.size()));
+    if (env->ExceptionCheck() || !result) return nullptr;
+    if (!words.empty()) {
+        env->SetLongArrayRegion(result, 0, static_cast<jsize>(words.size()), words.data());
+        if (env->ExceptionCheck()) {
+            env->DeleteLocalRef(result);
+            return nullptr;
+        }
+    }
+    return result;
+}
+
+tv_rec_status_t collect_track(int format, const int64_t* words, size_t count, void* ctx) {
+    auto& output = *static_cast<std::vector<jlong>*>(ctx);
+    output.push_back(format);
+    output.push_back(static_cast<jlong>(count / TV_REC_FIX_WORDS));
+    if (count) output.insert(output.end(), words, words + count);
+    return TV_REC_OK;
+}
+
+jlongArray import_tracks(JNIEnv* env, jint fd, int format) {
+    try {
+        std::vector<jlong> output{TV_REC_OK};
+        const auto status = tv_rec_import_track_words_fd(fd, format, collect_track, &output);
+        if (status != TV_REC_OK) output.assign(1, status);
+        return new_long_array(env, output);
+    } catch (const std::bad_alloc&) {
+        throw_java_exception(env, "java/lang/OutOfMemoryError", "Import allocation failed");
+        return nullptr;
+    }
 }
 
 }  // namespace traverse::adapters::jni_detail
@@ -524,6 +559,86 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_clipCirclesNative(
         throw_java_exception(env, "java/lang/RuntimeException", "Native circle clip failure");
         return nullptr;
     }
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_latLngToCellNative(
+    JNIEnv* env, jclass, jdouble lat, jdouble lon, jint resolution) {
+    uint64_t cell = 0;
+    if (tv_rec_lat_lng_to_cell(lat, lon, resolution, &cell) != TV_REC_OK)
+        throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid H3 coordinate or resolution");
+    return static_cast<jlong>(cell);
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_cellToParentNative(
+    JNIEnv* env, jclass, jlong cell, jint resolution) {
+    uint64_t parent = 0;
+    if (tv_rec_cell_to_parent(cell, resolution, &parent) != TV_REC_OK)
+        throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid H3 cell or parent resolution");
+    return static_cast<jlong>(parent);
+}
+
+JNIEXPORT jdoubleArray JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_cellToLatLngNative(JNIEnv* env, jclass, jlong cell) {
+    jdouble coords[2];
+    if (tv_rec_cell_to_lat_lng(cell, &coords[0], &coords[1]) != TV_REC_OK) {
+        throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid H3 cell");
+        return nullptr;
+    }
+    auto result = env->NewDoubleArray(2);
+    if (env->ExceptionCheck() || !result) return nullptr;
+    env->SetDoubleArrayRegion(result, 0, 2, coords);
+    return env->ExceptionCheck() ? nullptr : result;
+}
+
+JNIEXPORT jlongArray JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_trackToCellsNative(
+    JNIEnv* env, jclass, jlongArray input, jint resolution, jboolean confirmed_descent) {
+    try {
+        if (!input) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Missing track array");
+            return nullptr;
+        }
+        const auto n = env->GetArrayLength(input);
+        if (env->ExceptionCheck()) return nullptr;
+        if (n < 0 || n % TV_REC_FIX_WORDS || n / TV_REC_FIX_WORDS > TV_REC_MOBILE_POINT_LIMIT) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid track length");
+            return nullptr;
+        }
+        std::vector<jlong> words(n);
+        if (n) {
+            env->GetLongArrayRegion(input, 0, n, words.data());
+            if (env->ExceptionCheck()) return nullptr;
+        }
+        std::vector<int64_t> native_words(words.begin(), words.end());
+        uint64_t* cells = nullptr;
+        size_t count = 0;
+        auto status = tv_rec_track_words_to_cells(native_words.data(), n, resolution, confirmed_descent == JNI_TRUE, &cells, &count);
+        std::unique_ptr<uint64_t, decltype(&tv_rec_cellset_free)> cleanup(cells, tv_rec_cellset_free);
+        if (status != TV_REC_OK) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Track indexing failed");
+            return nullptr;
+        }
+        std::vector<jlong> result;
+        if (count) result.assign(cells, cells + count);
+        return new_long_array(env, result);
+    } catch (const std::bad_alloc&) {
+        throw_java_exception(env, "java/lang/OutOfMemoryError", "Track indexing allocation failed");
+        return nullptr;
+    }
+}
+
+JNIEXPORT jlongArray JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_parseImportTrackFdNative(
+    JNIEnv* env, jclass, jint fd, jint format) {
+    return import_tracks(env, fd, format);
+}
+
+JNIEXPORT jlongArray JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_streamImportArchiveFdNative(
+    JNIEnv* env, jclass, jint fd) {
+    return import_tracks(env, fd, TV_REC_FMT_UNKNOWN);
 }
 
 JNIEXPORT jint JNICALL

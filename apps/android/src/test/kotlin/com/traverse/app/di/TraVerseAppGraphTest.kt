@@ -452,7 +452,7 @@ class TraVerseAppGraphTest {
     }
 
     @Test
-    fun finalizesRideUsingStartCellResolverWhenFixOmitsStartH3Hint() = runTest {
+    fun finalizesRideUsingNativeStartCellResolverWhenFixOmitsStartH3Hint() = runTest {
         val tempRoot = Files.createTempDirectory("traverse-start-cell-resolver-test").toFile()
         try {
             val dispatcher = StandardTestDispatcher(testScheduler)
@@ -469,11 +469,20 @@ class TraVerseAppGraphTest {
             )
             val handle = TraVerseStorageHandle(bundle.repository, paths) { bundle.close() }
             var resolverCalls = 0
+            val recording = object : NativeRecordingBridge by InMemoryRecordingBridge() {
+                override fun latLngToCell(lat: Double, lon: Double, resolution: Int): Long {
+                    assertEquals(52.5145, lat)
+                    assertEquals(13.3501, lon)
+                    assertEquals(8, resolution)
+                    resolverCalls++
+                    return expectedRes8.raw
+                }
+            }
             val graph = TraVerseAppGraph.create(
                 riderId = riderId,
                 storageHandle = handle,
                 nativeBridges = TraVerseNativeBridges(
-                    InMemoryRecordingBridge(),
+                    recording,
                     InMemoryRoutingBridge(),
                     InMemoryFogPrepBridge(),
                 ),
@@ -481,10 +490,6 @@ class TraVerseAppGraphTest {
                 idGenerator = idGen,
                 parentScope = CoroutineScope(dispatcher),
                 ownsScope = false,
-                startCellResolver = {
-                    resolverCalls += 1
-                    expectedRes8
-                },
             )
 
             graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId))

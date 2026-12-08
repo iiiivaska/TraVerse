@@ -65,6 +65,11 @@ if(TRAVERSE_BUILD_TESTS)
     target_compile_features(traverse_native_core_smoke PRIVATE cxx_std_20)
     add_test(NAME traverse_native_core_smoke COMMAND traverse_native_core_smoke)
 
+    add_executable(traverse_native_core_h3
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/ride-recording-core/tests/test_h3.cpp")
+    target_link_libraries(traverse_native_core_h3 PRIVATE traverse_native_core)
+    add_test(NAME traverse_native_core_h3 COMMAND traverse_native_core_h3)
+
     add_executable(traverse_native_core_gate4
         tests/gate4_integration_test.cpp
     )

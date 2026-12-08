@@ -43,6 +43,14 @@
 | `tv_rec_stream_zip_fd` / `tv_rec_stream_zip_bytes` | `tv_rec_status_t tv_rec_stream_zip_fd(int fd, tv_rec_zip_entry_fn on_entry, void* user_ctx)` | Hardened streaming ZIP reader (`STORED` + clean-room RFC 1951 `DEFLATE`) enforcing `ratio <= 100:1`, `entry <= 64 MiB`, `entries <= 25000`, `total <= 2 GiB`, and rejecting `..`, leading `/`, `\`, and symlinks. |
 | `tv_rec_parsed_track_free` | `void tv_rec_parsed_track_free(tv_rec_parsed_track_t* track)` | Frees parsed point array and resets metadata. |
 
+### H3 v4.2.1
+
+`tv_rec_lat_lng_to_cell` accepts WGS84 degrees and resolution 0–15. `tv_rec_cell_to_lat_lng` returns the cell center in degrees. `tv_rec_cell_to_parent` accepts resolutions up to the input cell resolution. Invalid coordinates, cells, resolutions or output pointers return `TV_REC_ERR_INVALID_ARG`.
+
+`tv_rec_track_to_cells` samples clean edges and interpolated gaps after GPS classification, returning sorted unique cell IDs. Release the array with `tv_rec_cellset_free`.
+
+The mobile FFI shim in `tv_rec_mobile.h` preserves timestamps and coordinate bits in fixed-width point records. FD import borrows the descriptor for the synchronous call and limits each request to 250,000 points and 1,024 tracks. ZIP imports accept FIT, GPX and TCX entries with optional RFC 1952 gzip compression. Each gzip member is checked for CRC32, original size and expansion ratio. ZIP imports skip unrelated file extensions and fail atomically at the Kotlin and Swift boundaries.
+
 ### Spatial Cellset Codec & Geometric Circle Clipper
 
 | Symbol | Signature | Semantics |
