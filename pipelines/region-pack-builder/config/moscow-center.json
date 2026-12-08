@@ -1,0 +1,16 @@
+{
+  "pack_id": "ru-mow-moscow-center",
+  "epoch_name": "moscow-center",
+  "bbox": [37.52, 55.70, 37.68, 55.79],
+  "checkpoints_lat_lon": {
+    "gorky_park": [55.7298, 37.6014],
+    "luzhniki": [55.7158, 37.5537],
+    "sparrow_hills": [55.7103, 37.5428],
+    "kremlin": [55.7517, 37.6177]
+  },
+  "fixture_osm_sha256": "90f119197aaf7f41d08ce651fc5c17e1b3a514af27bb119a9f7817cdd94a224c",
+  "fixture_graph_lua_sha256": "78e9a0ba023c6e1a036ee587fce0a5958f1cff929995b5346582c3e85283f437",
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.bbbike.org/osm/bbbike/Moscow/Moscow.osm.pbf",
+  "dem_source": "https://s3.amazonaws.com/elevation-tiles-prod/skadi/N55/N55E037.hgt.gz"
+}

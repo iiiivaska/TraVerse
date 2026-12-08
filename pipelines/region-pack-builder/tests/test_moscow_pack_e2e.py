@@ -1,0 +1,141 @@
+import gzip
+import json
+import shutil
+import struct
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+
+from test_offline_routing_core_compat import _build_routing_core_shared_lib
+
+PIPELINE = Path(__file__).resolve().parents[1]
+ROOT = PIPELINE.parents[1]
+SCRIPT = ROOT / "scripts/build-moscow-region-pack.py"
+
+
+def varints(data):
+    value = shift = 0
+    for byte in data:
+        value |= (byte & 127) << shift
+        if byte < 128:
+            yield value
+            value = shift = 0
+        else:
+            shift += 7
+
+
+class MoscowPackTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.work = Path(tmp.name)
+        cls.pack = cls.work / "pack"
+        subprocess.run(
+            [sys.executable, SCRIPT, "--offline-fixture", "--output-dir", cls.pack],
+            check=True,
+        )
+
+    def test_validate_fixture_and_routing_members(self):
+        subprocess.run(
+            [sys.executable, PIPELINE / "cli.py", "validate", "--pack-dir", self.pack],
+            check=True,
+        )
+        manifest = json.loads((self.pack / "manifest.json").read_text())
+        self.assertEqual(manifest["pack_id"], "ru-mow-moscow-center")
+        self.assertEqual(manifest["owned_l2_tile_ids"], [838950, 840390])
+        with tarfile.open(self.pack / "routing.tar") as archive:
+            members = archive.getmembers()
+            self.assertEqual(len(members), 4)
+            self.assertEqual(archive.getnames(), sorted(archive.getnames()))
+            for member in members:
+                self.assertRegex(member.name, r"^[012]/(?:\d{3}/){1,2}\d{3}\.gph$")
+                self.assertTrue(member.isfile())
+                self.assertEqual((member.uid, member.gid, member.mtime), (0, 0, 0))
+
+    def test_kremlin_xyz_tiles_contain_vector_layers(self):
+        data = (self.pack / "basemap.pmtiles").read_bytes()
+        header = struct.unpack_from("<7sB11Q6B4iB2i", data)
+        self.assertEqual(header[:2], (b"PMTiles", 3))
+        self.assertEqual(header[14:19], (2, 2, 1, 0, 14))
+        directory = iter(
+            varints(gzip.decompress(data[header[2] : header[2] + header[3]]))
+        )
+        count = next(directory)
+        ids = []
+        tile_id = 0
+        for _ in range(count):
+            tile_id += next(directory)
+            ids.append(tile_id)
+        runs = [next(directory) for _ in ids]
+        sizes = [next(directory) for _ in ids]
+        pos = 0
+        found = set()
+        # Independent Hilbert IDs for XYZ 12/2476/1280, 13/4952/2561 and 14/9904/5122.
+        targets = {19774383, 79097536, 316390145}
+        for start, run, size, offset in zip(ids, runs, sizes, directory):
+            if offset:
+                pos = offset - 1
+            hits = targets.intersection(range(start, start + run))
+            if hits:
+                tile = gzip.decompress(data[header[8] + pos : header[8] + pos + size])
+                self.assertEqual(tile[:1], b"\x1a")
+                self.assertIn(b"transportation", tile)
+                if 316390145 in hits:
+                    self.assertIn(b"building", tile)
+                found.update(hits)
+            pos += size
+        self.assertEqual(found, targets)
+
+    @unittest.skipUnless(
+        shutil.which("cmake") and shutil.which("c++"), "CMake/C++ toolchain unavailable"
+    )
+    def test_cpp_assemble_open_route(self):
+        library = _build_routing_core_shared_lib(self.work / "native")
+        smoke = self.work / "route-smoke"
+        subprocess.run(
+            [
+                "c++",
+                "-std=c++20",
+                "-I",
+                ROOT / "packages/offline-routing-core/include",
+                PIPELINE / "tests/moscow_route_smoke.cpp",
+                library,
+                f"-Wl,-rpath,{library.parent}",
+                "-o",
+                smoke,
+            ],
+            check=True,
+        )
+        epoch = json.loads((self.pack / "manifest.json").read_text())["graph_epoch_id"]
+        subprocess.run(
+            [smoke, self.pack / "routing.tar", epoch, self.work / "runtime"], check=True
+        )
+
+
+class MoscowRoadExtractTest(unittest.TestCase):
+    def test_parking_gate_retains_gate_type_and_access(self):
+        try:
+            from region_pack_builder.moscow_live import clip_roads
+            import osmium
+        except ModuleNotFoundError as exc:
+            self.skipTest(f"Live OSM input dependencies unavailable ({exc.name})")
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "entrance.osm"
+            dest = Path(tmp) / "roads.osm.pbf"
+            source.write_text("""<osm version="0.6">
+              <node id="1" lat="55.73" lon="37.64">
+                <tag k="barrier" v="gate"/><tag k="amenity" v="parking"/><tag k="access" v="customers"/>
+              </node>
+              <node id="2" lat="55.731" lon="37.641"><tag k="amenity" v="parking"/></node>
+              <way id="1"><nd ref="1"/><nd ref="2"/><tag k="highway" v="service"/></way>
+            </osm>""")
+            clip_roads(source, [37.52, 55.70, 37.68, 55.79], dest)
+            nodes = {
+                n.id: dict(n.tags) for n in osmium.FileProcessor(dest) if n.is_node()
+            }
+            self.assertEqual(nodes[1], {"barrier": "gate", "access": "customers"})
+            self.assertEqual(nodes[2], {"amenity": "parking"})
