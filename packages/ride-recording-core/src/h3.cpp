@@ -26,8 +26,49 @@ tv_rec_status_t tv_rec_cell_to_parent(uint64_t cell, int res, uint64_t* parent) 
     return cellToParent(cell, res, parent) == E_SUCCESS ? TV_REC_OK : TV_REC_ERR_INVALID_ARG;
 }
 
-tv_rec_status_t tv_rec_track_to_cells(const tv_rec_gps_fix_t* fixes, size_t count, int res,
-                                      uint64_t** output, size_t* size) {
+namespace {
+
+struct CellPoint {
+    double lat;
+    double lon;
+    uint64_t cell;
+};
+
+tv_rec_status_t append_path(const CellPoint& a, const CellPoint& b, int res,
+                            std::vector<uint64_t>& cells, unsigned depth = 0) {
+    if (a.cell == b.cell) return TV_REC_OK;
+    int64_t length = 0;
+    if (gridPathCellsSize(a.cell, b.cell, &length) == E_SUCCESS && length >= 2) {
+        const auto offset = cells.size();
+        cells.resize(offset + static_cast<size_t>(length) - 1);
+        // H3 writes both endpoints; the previous cell already occupies offset - 1.
+        if (gridPathCells(a.cell, b.cell, cells.data() + offset - 1) == E_SUCCESS) return TV_REC_OK;
+        cells.resize(offset);
+        cells.back() = a.cell;
+    }
+
+    // H3 local IJ paths can fail across pentagon distortion. Split the short arc on the sphere.
+    int neighbors = 0;
+    if (areNeighborCells(a.cell, b.cell, &neighbors) == E_SUCCESS && neighbors) {
+        cells.push_back(b.cell);
+        return TV_REC_OK;
+    }
+    if (depth == 20) return TV_REC_ERR_INVALID_ARG;
+    const auto lat_a = degsToRads(a.lat), lat_b = degsToRads(b.lat);
+    const auto lon_a = degsToRads(a.lon), lon_b = degsToRads(b.lon);
+    const double x = std::cos(lat_a) * std::cos(lon_a) + std::cos(lat_b) * std::cos(lon_b);
+    const double y = std::cos(lat_a) * std::sin(lon_a) + std::cos(lat_b) * std::sin(lon_b);
+    CellPoint mid{radsToDegs(std::atan2(std::sin(lat_a) + std::sin(lat_b), std::hypot(x, y))),
+                  radsToDegs(std::atan2(y, x)), 0};
+    auto status = tv_rec_lat_lng_to_cell(mid.lat, mid.lon, res, &mid.cell);
+    if (status == TV_REC_OK) status = append_path(a, mid, res, cells, depth + 1);
+    if (status == TV_REC_OK) status = append_path(mid, b, res, cells, depth + 1);
+    return status;
+}
+}
+
+tv_rec_status_t traverse::rec::detail::classified_track_cells(const tv_rec_gps_fix_t* fixes, size_t count,
+    int res, bool confirmed_descent, uint64_t** output, size_t* size) {
     if (!output || !size) return TV_REC_ERR_INVALID_ARG;
     *output = nullptr;
     *size = 0;
@@ -41,26 +82,23 @@ tv_rec_status_t tv_rec_track_to_cells(const tv_rec_gps_fix_t* fixes, size_t coun
         std::vector<uint64_t> cells;
         for (size_t s = 0; s < result.segment_count; ++s) {
             const auto& segment = result.segments[s];
-            if (segment.classification != TV_REC_SEG_CLEAN &&
+            const bool observed_only = segment.classification == TV_REC_SEG_UNVERIFIED_NO_TIMESTAMP;
+            const bool restored = confirmed_descent && segment.classification == TV_REC_SEG_SUSPECTED_MOTORIZED;
+            if (!observed_only && !restored && segment.classification != TV_REC_SEG_CLEAN &&
                 segment.classification != TV_REC_SEG_INTERPOLATED_GAP) continue;
-            const tv_rec_gps_fix_t* previous = nullptr;
+            CellPoint previous{};
             for (size_t i = segment.start_index; i < segment.end_index; ++i) {
                 if (result.point_discarded[i]) continue;
-                const auto& next = fixes[i];
-                const auto& start = previous ? *previous : next;
-                const auto distance = traverse::rec::detail::haversine_distance_m(
-                    start.lat_deg, start.lon_deg, next.lat_deg, next.lon_deg);
-                const int steps = std::max(1, static_cast<int>(std::ceil(distance / 25.0)));
-                const double delta = std::remainder(next.lon_deg - start.lon_deg, 360.0);
-                for (int step = 1; step <= steps; ++step) {
-                    const double t = static_cast<double>(step) / steps;
-                    uint64_t cell;
-                    const auto converted = tv_rec_lat_lng_to_cell(std::lerp(start.lat_deg, next.lat_deg, t),
-                        std::remainder(start.lon_deg + t * delta, 360.0), res, &cell);
+                CellPoint next{fixes[i].lat_deg, fixes[i].lon_deg, 0};
+                auto converted = tv_rec_lat_lng_to_cell(next.lat, next.lon, res, &next.cell);
+                if (converted != TV_REC_OK) return converted;
+                if (observed_only || previous.cell == 0) {
+                    if (cells.empty() || cells.back() != next.cell) cells.push_back(next.cell);
+                } else {
+                    converted = append_path(previous, next, res, cells);
                     if (converted != TV_REC_OK) return converted;
-                    if (cells.empty() || cells.back() != cell) cells.push_back(cell);
                 }
-                previous = &next;
+                previous = next;
             }
         }
         if (cells.empty()) return TV_REC_OK;
@@ -75,4 +113,9 @@ tv_rec_status_t tv_rec_track_to_cells(const tv_rec_gps_fix_t* fixes, size_t coun
     } catch (const std::exception&) {
         return TV_REC_ERR_OUT_OF_MEMORY;
     }
+}
+
+tv_rec_status_t tv_rec_track_to_cells(const tv_rec_gps_fix_t* fixes, size_t count, int res,
+                                      uint64_t** output, size_t* size) {
+    return traverse::rec::detail::classified_track_cells(fixes, count, res, false, output, size);
 }

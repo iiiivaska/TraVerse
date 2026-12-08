@@ -201,7 +201,7 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
     }
 
     public func trackToCells(_ points: [NativeTrackPoint], resolution: Int32) throws -> [UInt64] {
-        typealias Fn = @convention(c) (UnsafePointer<Int64>?, Int, Int32,
+        typealias Fn = @convention(c) (UnsafePointer<Int64>?, Int, Int32, Int32,
             UnsafeMutablePointer<UnsafeMutablePointer<UInt64>?>, UnsafeMutablePointer<Int>) -> Int32
         typealias Free = @convention(c) (UnsafeMutablePointer<UInt64>?) -> Void
         guard points.count <= 250_000 else { throw NativeCoreBridgeError.nativeStatus(1) }
@@ -213,7 +213,7 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
             let free = try symbol(lib, "tv_rec_cellset_free", as: Free.self)
             var cells: UnsafeMutablePointer<UInt64>?
             var count = 0
-            try check(convert(words, words.count, resolution, &cells, &count))
+            try check(convert(words, words.count, resolution, 0, &cells, &count))
             defer { free(cells) }
             return Array(UnsafeBufferPointer(start: cells, count: count))
         }

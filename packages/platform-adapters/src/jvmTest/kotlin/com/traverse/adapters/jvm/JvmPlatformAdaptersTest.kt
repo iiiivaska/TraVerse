@@ -86,6 +86,12 @@ class JvmPlatformAdaptersTest {
         assertTrue(bridge.recording.cellToParent(cell, 6) != cell)
         assertEquals(listOf(cell), bridge.recording.trackToCells(listOf(NativeGpsFix(1000, 55.7539, 37.6208)), 10).toList())
 
+        val descent = listOf(NativeGpsFix(1000, 55.7539, 37.620), NativeGpsFix(9500, 55.7539, 37.623))
+        assertTrue(bridge.recording.trackToCells(descent, 10).isEmpty())
+        val confirmed = bridge.recording.confirmedDescentToCells(descent + NativeGpsFix(10000, 55.7539, 38.0), 10)
+        assertTrue(confirmed.size >= 2)
+        assertTrue(bridge.recording.latLngToCell(55.7539, 38.0, 10) !in confirmed)
+
         val tempWal = File.createTempFile("tv_live_jni_", ".wal")
         tempWal.delete()
         try {

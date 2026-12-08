@@ -538,7 +538,7 @@ class TraVerseAppGraph private constructor(
                 circleClipper = circleClipperAdapter,
                 redactor = redactor,
                 scope = vmScope,
-                trackHexResolver = trackHexResolver ?: TrackHexResolverPort { h3.trackCells(it) },
+                trackHexResolver = trackHexResolver ?: TrackHexResolverPort { h3.confirmedDescentCells(it) },
             )
             val bulkImportViewModel = BulkImportViewModel(
                 storagePort = storageHandle.repository,

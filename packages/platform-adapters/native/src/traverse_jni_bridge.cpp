@@ -594,7 +594,7 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_cellToLatLngNative(JN
 
 JNIEXPORT jlongArray JNICALL
 Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_trackToCellsNative(
-    JNIEnv* env, jclass, jlongArray input, jint resolution) {
+    JNIEnv* env, jclass, jlongArray input, jint resolution, jboolean confirmed_descent) {
     try {
         if (!input) {
             throw_java_exception(env, "java/lang/IllegalArgumentException", "Missing track array");
@@ -614,7 +614,7 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_trackToCellsNative(
         std::vector<int64_t> native_words(words.begin(), words.end());
         uint64_t* cells = nullptr;
         size_t count = 0;
-        auto status = tv_rec_track_words_to_cells(native_words.data(), n, resolution, &cells, &count);
+        auto status = tv_rec_track_words_to_cells(native_words.data(), n, resolution, confirmed_descent == JNI_TRUE, &cells, &count);
         std::unique_ptr<uint64_t, decltype(&tv_rec_cellset_free)> cleanup(cells, tv_rec_cellset_free);
         if (status != TV_REC_OK) {
             throw_java_exception(env, "java/lang/IllegalArgumentException", "Track indexing failed");

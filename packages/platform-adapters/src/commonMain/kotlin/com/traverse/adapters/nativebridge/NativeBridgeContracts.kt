@@ -192,6 +192,7 @@ interface NativeRecordingBridge {
     fun cellToLatLng(cell: Long): GeoCoordinate = error("H3 unavailable")
     fun cellToParent(cell: Long, resolution: Int): Long = error("H3 unavailable")
     fun trackToCells(points: List<NativeGpsFix>, resolution: Int): LongArray = error("H3 unavailable")
+    fun confirmedDescentToCells(points: List<NativeGpsFix>, resolution: Int): LongArray = error("H3 unavailable")
     fun parseImportTrackFd(fd: Int, format: NativeImportFormat): NativeParsedTrack = error("Import unavailable")
     fun streamImportZipFd(fd: Int): NativeZipImportResult = error("Import unavailable")
 

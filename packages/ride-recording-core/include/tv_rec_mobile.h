@@ -12,8 +12,9 @@ extern "C" {
  * segment index and flags. Float bits and uint32 fields occupy the low 32 bits. */
 #define TV_REC_FIX_WORDS 8u
 
+/* confirmed_descent=1 restores motorized-class edges only after explicit user confirmation. */
 TV_REC_API tv_rec_status_t tv_rec_track_words_to_cells(const int64_t* words, size_t word_count,
-    int resolution, uint64_t** cells, size_t* count);
+    int resolution, int confirmed_descent, uint64_t** cells, size_t* count);
 
 typedef tv_rec_status_t (*tv_rec_track_words_fn)(int format, const int64_t* words, size_t word_count, void* ctx);
 /* Format UNKNOWN selects a ZIP archive. Callback storage is valid only during the call.

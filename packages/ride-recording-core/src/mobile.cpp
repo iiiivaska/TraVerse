@@ -1,4 +1,5 @@
 #include "tv_rec_mobile.h"
+#include "rec_internal.h"
 #include <bit>
 #include <memory>
 #include <string_view>
@@ -70,7 +71,7 @@ tv_rec_status_t tv_rec_import_track_words_fd(int fd, int format, tv_rec_track_wo
     }
 }
 
-tv_rec_status_t tv_rec_track_words_to_cells(const int64_t* words, size_t n, int res,
+tv_rec_status_t tv_rec_track_words_to_cells(const int64_t* words, size_t n, int res, int confirmed_descent,
                                             uint64_t** cells, size_t* count) {
     if (!cells || !count || res < 0 || res > 15 || (n && !words) ||
         n % TV_REC_FIX_WORDS || n / TV_REC_FIX_WORDS > TV_REC_MOBILE_POINT_LIMIT)
@@ -87,7 +88,7 @@ tv_rec_status_t tv_rec_track_words_to_cells(const int64_t* words, size_t n, int 
                 std::bit_cast<float>(static_cast<uint32_t>(p[3])), std::bit_cast<float>(static_cast<uint32_t>(p[4])),
                 std::bit_cast<float>(static_cast<uint32_t>(p[5])), static_cast<uint32_t>(p[6]), static_cast<uint32_t>(p[7])});
         }
-        return tv_rec_track_to_cells(fixes.data(), fixes.size(), res, cells, count);
+        return traverse::rec::detail::classified_track_cells(fixes.data(), fixes.size(), res, confirmed_descent == 1, cells, count);
     } catch (const std::bad_alloc&) {
         return TV_REC_ERR_OUT_OF_MEMORY;
     }

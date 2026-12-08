@@ -87,6 +87,11 @@ class NativeRecordingAdapter(
         track
     }
 
+    fun parseImportTrackFd(fd: Int, format: NativeImportFormat): NativeParsedTrack =
+        bridge.parseImportTrackFd(fd, format)
+
+    fun streamImportZipFd(fd: Int): NativeZipImportResult = bridge.streamImportZipFd(fd)
+
     suspend fun recoverRideFromWal(rideId: UuidV7): Track? = mutex.withLock {
         finalizedTracks[rideId]?.let { return@withLock it }
         if (walDirectory.isBlank()) return@withLock null

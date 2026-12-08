@@ -20,7 +20,13 @@ class JvmJniNativeBridge private constructor() {
 
         override fun cellToParent(cell: Long, resolution: Int): Long = cellToParentNative(cell, resolution)
 
-        override fun trackToCells(points: List<NativeGpsFix>, resolution: Int): LongArray {
+        override fun trackToCells(points: List<NativeGpsFix>, resolution: Int): LongArray =
+            indexPoints(points, resolution, false)
+
+        override fun confirmedDescentToCells(points: List<NativeGpsFix>, resolution: Int): LongArray =
+            indexPoints(points, resolution, true)
+
+        private fun indexPoints(points: List<NativeGpsFix>, resolution: Int, confirmedDescent: Boolean): LongArray {
             require(points.size <= MAX_TRACK_POINTS && resolution in 0..15)
             val words = LongArray(points.size * FIX_WORDS)
             points.forEachIndexed { index, p ->
@@ -34,7 +40,7 @@ class JvmJniNativeBridge private constructor() {
                 words[i + 6] = p.segmentIndex.toLong()
                 words[i + 7] = p.flags.toLong()
             }
-            return trackToCellsNative(words, resolution)
+            return trackToCellsNative(words, resolution, confirmedDescent)
         }
 
         override fun parseImportTrackFd(fd: Int, format: NativeImportFormat): NativeParsedTrack {
@@ -428,7 +434,7 @@ class JvmJniNativeBridge private constructor() {
         @JvmStatic private external fun latLngToCellNative(lat: Double, lon: Double, resolution: Int): Long
         @JvmStatic private external fun cellToLatLngNative(cell: Long): DoubleArray
         @JvmStatic private external fun cellToParentNative(cell: Long, resolution: Int): Long
-        @JvmStatic private external fun trackToCellsNative(points: LongArray, resolution: Int): LongArray
+        @JvmStatic private external fun trackToCellsNative(points: LongArray, resolution: Int, confirmedDescent: Boolean): LongArray
         @JvmStatic private external fun parseImportTrackFdNative(fd: Int, format: Int): LongArray
         @JvmStatic private external fun streamImportArchiveFdNative(fd: Int): LongArray
 
