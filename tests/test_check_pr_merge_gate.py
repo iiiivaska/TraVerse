@@ -461,6 +461,108 @@ class TestCheckPrMergeGate(unittest.TestCase):
         with self.assertRaises(ValueError):
             GATE.format_antigravity_review_comment(HEAD_SHA, "claude-opus-5-5", "MAYBE", "x")
 
+    def test_ignores_markers_in_blockquotes_code_fences_and_inline_code(self) -> None:
+        marker = f"<!-- ai-review:antigravity head={HEAD_SHA} reviewer=claude-opus-5-5 verdict=APPROVE -->"
+        non_authoritative_bodies = [
+            f"> {marker}",
+            f"   > > {marker}",
+            f"> <!-- ai-review:antigravity\n> head={HEAD_SHA} reviewer=claude-opus-5-5 verdict=APPROVE -->",
+            f"```\n{marker}\n```",
+            f"```markdown\n{marker}\n```",
+            f"````html\n```\n{marker}\n```\n````",
+            f"~~~\n{marker}\n~~~",
+            f"~~~~text\n{marker}\n~~~~",
+            f"    {marker}",
+            f"\t{marker}",
+            f"Template: `{marker}`",
+            f"Double ticks: ``{marker}``",
+            f"Unclosed fence:\n```\n{marker}",
+        ]
+        for body in non_authoritative_bodies:
+            self.assertIsNone(
+                GATE.parse_antigravity_review(body),
+                f"Marker inside quote/code must be ignored: {body!r}",
+            )
+            snap = _base_snapshot([], comments=[{"author": "iiiivaska", "body": body}])
+            res = GATE.evaluate_pr_snapshot(snap)
+            self.assertFalse(res["allowed"], f"Quoted/fenced marker must not pass gate: {body!r}")
+            self.assertEqual(res["state"], "pending")
+
+    def test_top_level_marker_wins_over_quoted_or_fenced_marker_in_same_comment(self) -> None:
+        # Real REQUEST_CHANGES followed by a fenced APPROVE template must stay REQUEST_CHANGES.
+        body_rc = (
+            f"<!-- ai-review:antigravity head={HEAD_SHA} reviewer=claude-opus-5-5 verdict=REQUEST_CHANGES -->\n\n"
+            "После правок нужно опубликовать:\n"
+            "```markdown\n"
+            f"<!-- ai-review:antigravity head={HEAD_SHA} reviewer=claude-opus-5-5 verdict=APPROVE -->\n"
+            "```\n"
+        )
+        parsed_rc = GATE.parse_antigravity_review(body_rc)
+        self.assertEqual(parsed_rc, {"head": HEAD_SHA, "reviewer": "claude-opus-5-5", "verdict": "REQUEST_CHANGES"})
+        res_rc = GATE.evaluate_pr_snapshot(_base_snapshot([], comments=[{"author": "iiiivaska", "body": body_rc}]))
+        self.assertFalse(res_rc["allowed"])
+        self.assertEqual(res_rc["state"], "failure")
+
+        # Quoted old REQUEST_CHANGES followed by real top-level APPROVE (even with stray backtick) must pass.
+        body_ok = (
+            f"> <!-- ai-review:antigravity head={HEAD_SHA} reviewer=claude-opus-5-5 verdict=REQUEST_CHANGES -->\n\n"
+            "It`s fixed now.\n\n"
+            f"<!-- ai-review:antigravity head={HEAD_SHA} reviewer=claude-opus-5-5 verdict=APPROVE -->\n"
+        )
+        parsed_ok = GATE.parse_antigravity_review(body_ok)
+        self.assertEqual(parsed_ok, {"head": HEAD_SHA, "reviewer": "claude-opus-5-5", "verdict": "APPROVE"})
+        res_ok = GATE.evaluate_pr_snapshot(_base_snapshot([], comments=[{"author": "iiiivaska", "body": body_ok}]))
+        self.assertTrue(res_ok["allowed"])
+        self.assertEqual(res_ok["state"], "success")
+
+    def test_same_sha_verdicts_sorted_strictly_by_submitted_at_and_created_at(self) -> None:
+        # Review started early (createdAt 09:00) but submitted late (submittedAt 10:30) beats comment at 10:00.
+        comment_rc = _antigravity_comment(
+            HEAD_SHA,
+            reviewer="claude-opus-5-5",
+            verdict="REQUEST_CHANGES",
+            created_at="2026-12-08T10:00:00Z",
+        )
+        review_approve = {
+            "author": "iiiivaska",
+            "createdAt": "2026-12-08T09:00:00Z",
+            "submittedAt": "2026-12-08T10:30:00Z",
+            "body": f"<!-- ai-review:antigravity head={HEAD_SHA} reviewer=claude-opus-5-5 verdict=APPROVE -->",
+        }
+        for comments_list, reviews_list in (
+            ([comment_rc], [review_approve]),
+            ([review_approve, comment_rc], []),
+            ([comment_rc, review_approve], []),
+        ):
+            res = GATE.evaluate_pr_snapshot(_base_snapshot([], comments=comments_list, reviews=reviews_list))
+            self.assertTrue(res["allowed"], f"Latest submittedAt APPROVE must win regardless of ordering: {res}")
+            self.assertEqual(res["state"], "success")
+
+        # Conversely, later REQUEST_CHANGES overrides earlier APPROVE even when placed first in list.
+        earlier_approve = _antigravity_comment(
+            HEAD_SHA,
+            reviewer="claude-opus-5-5",
+            verdict="APPROVE",
+            created_at="2026-12-08T10:00:00Z",
+        )
+        later_rc = {
+            "author": "iiiivaska",
+            "submittedAt": "2026-12-08T10:45:00Z",
+            "body": f"<!-- ai-review:antigravity head={HEAD_SHA} reviewer=claude-opus-5-5 verdict=REQUEST_CHANGES -->",
+        }
+        res_block = GATE.evaluate_pr_snapshot(_base_snapshot([], comments=[later_rc, earlier_approve]))
+        self.assertFalse(res_block["allowed"])
+        self.assertEqual(res_block["state"], "failure")
+
+        # Late stale-SHA review does not shadow a valid review pinned to HEAD_SHA,
+        # and an untimestamped entry does not wipe out timestamp sorting.
+        untimestamped_old = _antigravity_comment(OLD_SHA, verdict="REQUEST_CHANGES")
+        late_stale = _antigravity_comment(OLD_SHA, verdict="REQUEST_CHANGES", created_at="2026-12-08T11:00:00Z")
+        res_head = GATE.evaluate_pr_snapshot(
+            _base_snapshot([], comments=[earlier_approve, late_stale, untimestamped_old])
+        )
+        self.assertTrue(res_head["allowed"], f"Review pinned to HEAD_SHA must not be shadowed by stale SHA: {res_head}")
+
 
 if __name__ == "__main__":
     unittest.main()

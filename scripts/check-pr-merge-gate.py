@@ -49,9 +49,98 @@ REVIEWER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]*$")
 VALID_VERDICTS = {"APPROVE", "REQUEST_CHANGES"}
 
 
+FENCE_OPEN_RE = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})(.*)$")
+BLOCKQUOTE_LINE_RE = re.compile(r"^[ ]{0,3}>")
+INDENTED_CODE_LINE_RE = re.compile(r"^(?: {4}|\t)")
+
+
+def _strip_inline_code_spans(text: str) -> str:
+    """Replace CommonMark inline backtick code spans with spaces while preserving unmatched backticks."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and i + 1 < n and text[i + 1] == "`":
+            out.append(text[i : i + 2])
+            i += 2
+            continue
+        if ch != "`":
+            out.append(ch)
+            i += 1
+            continue
+        j = i
+        while j < n and text[j] == "`":
+            j += 1
+        tick_len = j - i
+        # Search for matching closing run of exact length tick_len
+        k = j
+        found_end = -1
+        while k < n:
+            if text[k] == "`":
+                m = k
+                while m < n and text[m] == "`":
+                    m += 1
+                if m - k == tick_len:
+                    found_end = m
+                    break
+                k = m
+            else:
+                k += 1
+        if found_end != -1:
+            out.append(" ")
+            i = found_end
+        else:
+            out.append(text[i:j])
+            i = j
+    return "".join(out)
+
+
+def _strip_markdown_quotes_and_code(comment_body: str) -> str:
+    """Remove blockquotes, fenced/indented code blocks, and inline code spans before marker parsing."""
+    kept_lines: list[str] = []
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+
+    for line in (comment_body or "").splitlines():
+        if in_fence:
+            stripped_leading = line.lstrip(" ")
+            leading_spaces = len(line) - len(stripped_leading)
+            if leading_spaces <= 3:
+                rest = stripped_leading.rstrip(" \t")
+                if len(rest) >= fence_len and set(rest) == {fence_char}:
+                    in_fence = False
+                    fence_char = ""
+                    fence_len = 0
+            continue
+
+        if BLOCKQUOTE_LINE_RE.match(line):
+            continue
+
+        if INDENTED_CODE_LINE_RE.match(line):
+            continue
+
+        fence_match = FENCE_OPEN_RE.match(line)
+        if fence_match:
+            delim = fence_match.group(1)
+            info = fence_match.group(2)
+            # CommonMark: backtick fence info strings cannot contain backticks.
+            if delim[0] == "~" or "`" not in info:
+                in_fence = True
+                fence_char = delim[0]
+                fence_len = len(delim)
+                continue
+
+        kept_lines.append(line)
+
+    return _strip_inline_code_spans("\n".join(kept_lines))
+
+
 def parse_antigravity_review(comment_body: str) -> dict[str, str] | None:
-    """Return the last valid Antigravity review marker in comment_body, or None."""
-    matches = list(ANTIGRAVITY_MARKER_RE.finditer(comment_body or ""))
+    """Return the last valid top-level Antigravity review marker in comment_body, or None."""
+    cleaned = _strip_markdown_quotes_and_code(comment_body or "")
+    matches = list(ANTIGRAVITY_MARKER_RE.finditer(cleaned))
     for match in reversed(matches):
         tokens = match.group(1).split()
         if len(tokens) != 3:
@@ -196,22 +285,27 @@ def _deduplicate_checks(checks: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def _find_latest_antigravity_review(
     comments: list[dict[str, Any]],
     reviews: list[dict[str, Any]] | None = None,
+    *,
+    head_sha: str = "",
 ) -> dict[str, str] | None:
-    candidates: list[tuple[float | None, int, dict[str, str]]] = []
+    candidates: list[tuple[tuple[int, float, int], dict[str, str]]] = []
     combined = list(comments) + list(reviews or [])
     for idx, entry in enumerate(combined):
         body = str(entry.get("body") or "")
         parsed = parse_antigravity_review(body)
         if parsed is None:
             continue
-        ts = _parse_iso_ts(entry.get("createdAt") or entry.get("submittedAt"))
-        candidates.append((ts, idx, parsed))
+        # Prefer submittedAt (when PR review was actually published) over createdAt (draft/comment creation).
+        ts = _parse_iso_ts(entry.get("submittedAt") or entry.get("createdAt"))
+        rank = (1 if ts is not None else 0, ts if ts is not None else float("-inf"), idx)
+        candidates.append((rank, parsed))
     if not candidates:
         return None
-    if all(ts is not None for ts, _, _ in candidates):
-        _, _, latest = max(candidates, key=lambda item: (item[0], item[1]))
-        return latest
-    return candidates[-1][2]
+    if head_sha:
+        matching = [item for item in candidates if _sha_matches(head_sha, item[1]["head"])]
+        if matching:
+            return max(matching, key=lambda item: item[0])[1]
+    return max(candidates, key=lambda item: item[0])[1]
 
 
 def evaluate_pr_snapshot(snapshot: dict[str, Any], *, review_only: bool = False) -> dict[str, Any]:
@@ -256,7 +350,7 @@ def evaluate_pr_snapshot(snapshot: dict[str, Any], *, review_only: bool = False)
                     failures.append(f"CI check '{name}' failed ({conclusion.lower()}).")
 
     # 2. Evaluate latest valid Antigravity AI Code Review marker
-    latest_review = _find_latest_antigravity_review(comments, reviews)
+    latest_review = _find_latest_antigravity_review(comments, reviews, head_sha=head_sha)
     approved_reviewer = ""
 
     if latest_review is None:
@@ -375,6 +469,7 @@ def fetch_pr_snapshot(pr_num: int, repo: str | None = None) -> dict[str, Any]:
               author { login }
               body
               submittedAt
+              createdAt
             }
           }
           reviewThreads(first: 100) {
@@ -432,6 +527,7 @@ def fetch_pr_snapshot(pr_num: int, repo: str | None = None) -> dict[str, Any]:
             "author": (r.get("author") or {}).get("login") or "",
             "body": r.get("body") or "",
             "submittedAt": r.get("submittedAt") or "",
+            "createdAt": r.get("createdAt") or "",
         }
         for r in ((pr.get("reviews") or {}).get("nodes") or [])
     ]
@@ -708,7 +804,41 @@ def run_self_test() -> int:
         "verdict": "APPROVE",
     }
 
-    print("check-pr-merge-gate self-test: PASS (16 cases)")
+    # 17. Markers inside blockquotes, fenced code blocks (``` / ~~~), indented code, or inline backticks are ignored
+    quoted_only = {
+        "author": "iiiivaska",
+        "body": (
+            f"> <!-- ai-review:antigravity head={sha} reviewer=claude-opus-5-5 verdict=APPROVE -->\n\n"
+            "```markdown\n"
+            f"<!-- ai-review:antigravity head={sha} reviewer=claude-opus-5-5 verdict=APPROVE -->\n"
+            "```\n\n"
+            "~~~\n"
+            f"<!-- ai-review:antigravity head={sha} reviewer=claude-opus-5-5 verdict=APPROVE -->\n"
+            "~~~\n\n"
+            f"Inline: `<!-- ai-review:antigravity head={sha} reviewer=claude-opus-5-5 verdict=APPROVE -->`\n"
+        ),
+    }
+    r17 = evaluate_pr_snapshot({**base, "issue_comments": [quoted_only]})
+    assert r17["allowed"] is False and r17["state"] == "pending", f"Expected quoted/fenced markers ignored, got {r17}"
+
+    # 18. Multiple verdicts on same SHA strictly pick latest by submittedAt / createdAt regardless of list order
+    early_rc = {
+        "author": "iiiivaska",
+        "createdAt": "2026-12-08T10:00:00Z",
+        "body": f"<!-- ai-review:antigravity head={sha} reviewer=claude-opus-5-5 verdict=REQUEST_CHANGES -->",
+    }
+    late_approve = {
+        "author": "iiiivaska",
+        "submittedAt": "2026-12-08T10:15:00Z",
+        "createdAt": "2026-12-08T09:50:00Z",
+        "body": f"<!-- ai-review:antigravity head={sha} reviewer=claude-opus-5-5 verdict=APPROVE -->",
+    }
+    r18_approve = evaluate_pr_snapshot({**base, "issue_comments": [early_rc], "reviews": [late_approve]})
+    assert r18_approve["allowed"] is True and r18_approve["state"] == "success", f"Expected latest submittedAt APPROVE, got {r18_approve}"
+    r18_reversed = evaluate_pr_snapshot({**base, "issue_comments": [late_approve, early_rc], "reviews": []})
+    assert r18_reversed["allowed"] is True and r18_reversed["state"] == "success", f"Expected timestamp order independent of list order, got {r18_reversed}"
+
+    print("check-pr-merge-gate self-test: PASS (18 cases)")
     return 0
 
 

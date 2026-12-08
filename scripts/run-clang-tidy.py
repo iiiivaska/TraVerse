@@ -104,6 +104,30 @@ def collect_targets(build_dbs: list[Path]) -> list[tuple[Path, Path]]:
     return sorted(targets, key=lambda item: str(item[1]))
 
 
+def supports_exclude_header_filter(clang_tidy: str) -> bool:
+    proc = subprocess.run(
+        [clang_tidy, "--dump-config", "--config={}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return proc.returncode == 0 and "ExcludeHeaderFilterRegex:" in proc.stdout
+
+
+def resolve_effective_config(clang_tidy: str, config_file: Path, work_root: Path) -> Path:
+    if supports_exclude_header_filter(clang_tidy):
+        return config_file
+    # INVARIANT: ExcludeHeaderFilterRegex requires LLVM 20+; Android NDK r28 ships LLVM 19.
+    filtered = [
+        line
+        for line in config_file.read_text(encoding="utf-8").splitlines(keepends=True)
+        if not line.lstrip().startswith("ExcludeHeaderFilterRegex:")
+    ]
+    compat_cfg = work_root / ".clang-tidy.compat"
+    compat_cfg.write_text("".join(filtered), encoding="utf-8")
+    return compat_cfg
+
+
 def run_one(clang_tidy: str, config_file: Path, db_dir: Path, src: Path, extra_args: list[str]) -> tuple[Path, int, str, str]:
     cmd = [
         clang_tidy,
@@ -164,11 +188,12 @@ def main(argv: list[str] | None = None) -> int:
             sys.stderr.write("No C++ files discovered for clang-tidy.\n")
             return 1
 
+        effective_config = resolve_effective_config(clang_tidy, config_file, work_root)
         print(f"Running {clang_tidy} across {len(targets)} C++ files (jobs={args.jobs})...")
         failures: list[tuple[Path, int, str, str]] = []
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
             futs = [
-                pool.submit(run_one, clang_tidy, config_file, db, src, extra_tidy_args)
+                pool.submit(run_one, clang_tidy, effective_config, db, src, extra_tidy_args)
                 for db, src in targets
             ]
             for fut in as_completed(futs):
