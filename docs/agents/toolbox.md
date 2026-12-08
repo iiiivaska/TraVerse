@@ -15,7 +15,7 @@ All repo-local skills are tracked in [`skills-lock.json`](../../skills-lock.json
 - **Market, Pricing & Growth** (`coreyhaines31/marketingskills`): `competitor-profiling`, `pricing`, `paywalls`, `onboarding`, `aso`, `marketing-loops`
 - **UX & Mobile UI** (`anthropics/skills`, `wshobson/agents`): `frontend-design`, `webapp-testing`, `mobile-ios-design`, `mobile-android-design`
 - **Verification & Store Review** (`obra/superpowers`, `github/awesome-copilot`): `verification-before-completion`, `apple-appstore-reviewer` *(paired with global `tdd`, `implement`, `code-review`, `diagnosing-bugs`, `codebase-design`, `domain-modeling`)*
-- **TraVerse Domain Custom**: `geo-tech-spike`, `architecture-council`, `orchestrator-handoff`
+- **TraVerse Domain Custom**: `geo-tech-spike`, `architecture-council`, `orchestrator-handoff`, `github-milestones-hygiene`
 
 ### Stage 2 — Locked Mobile Stack (Active as of `2026-12-06`, `#28`)
 - **Kotlin Multiplatform & Shared Presentation** (`chrisbanes/skills`, installed in `.agents/skills/`):
