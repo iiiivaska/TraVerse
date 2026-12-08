@@ -95,13 +95,13 @@ tasks.withType<Test>().configureEach {
 
 dependencies {
     implementation(project(":packages:presentation-core"))
-    implementation("com.traverse.sdk:android:0.2.0-SNAPSHOT")
+    implementation("com.traverse.sdk:android:0.2.1-SNAPSHOT")
     implementation(project(":packages:storage")) {
         // WHY: Android runtime uses sqldelight-android-driver; exclude desktop sqlite-jdbc native JAR from APK budget.
         exclude(group = "org.xerial", module = "sqlite-jdbc")
     }
     implementation(project(":packages:platform-adapters"))
-    implementation("com.traverse.designsystem:traverse-design-system:0.2.0")
+    implementation("com.traverse.designsystem:traverse-design-system:0.2.1")
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)

@@ -29,6 +29,7 @@ targets:
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: org.traverse.AtlasSimulator
       GENERATE_INFOPLIST_FILE: YES
+      INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
       INFOPLIST_KEY_UILaunchScreen_Generation: YES
       INFOPLIST_KEY_NSHealthShareUsageDescription: Импорт велосипедных тренировок в личный атлас.
       OTHER_SWIFT_FLAGS: $(inherited) -Xcc -DMLN_RENDER_BACKEND_METAL=1
