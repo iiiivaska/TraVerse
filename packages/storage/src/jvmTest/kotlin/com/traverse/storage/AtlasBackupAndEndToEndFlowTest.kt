@@ -1,5 +1,6 @@
 package com.traverse.storage
 
+import com.traverse.domain.entitlements.EntitlementEngine
 import com.traverse.domain.entitlements.PersistedEntitlementState
 import com.traverse.domain.entitlements.PlanType
 import com.traverse.domain.entitlements.QuotaState
@@ -15,6 +16,7 @@ import com.traverse.domain.model.Track
 import com.traverse.domain.model.TrackPoint
 import com.traverse.domain.model.TrackSegment
 import com.traverse.domain.model.UuidV7
+import com.traverse.domain.ports.Clock
 import com.traverse.domain.privacy.PrivacyZonePolicy
 import com.traverse.storage.backup.AtlasBackupSecurityException
 import com.traverse.storage.backup.AtlasBackupService
@@ -36,6 +38,33 @@ class AtlasBackupAndEndToEndFlowTest {
     private val codec = JvmZipArchiveCodec()
 
     private fun id(ts: Long): UuidV7 = UuidV7.generate(ts, rng)
+
+    @Test
+    fun restorePreservesThreeQuestUsesAtSameTimestampAfterClockRollback() = runTest {
+        val highWaterMark = 1_765_000_000_000L
+        val engine = EntitlementEngine(Clock { highWaterMark - 60_000L })
+        JvmStorageFactory.createInMemory().use { bundle ->
+            val repo = bundle.repository
+            val service = AtlasBackupService(repo, codec)
+            var quota = QuotaState(maxSeenWallClockMs = highWaterMark)
+            quota = engine.recordQuestGenerationResult(quota, isOnboardingFirstQuest = false, succeeded = true)
+            repo.saveQuotaState(quota)
+            val oneUseBackup = service.exportBackupZip(exportedAtMs = highWaterMark)
+            val oneUse = quota
+            repeat(2) {
+                quota = engine.recordQuestGenerationResult(quota, isOnboardingFirstQuest = false, succeeded = true)
+            }
+            repo.saveQuotaState(quota)
+            val threeUseBackup = service.exportBackupZip(exportedAtMs = highWaterMark)
+            repo.saveQuotaState(oneUse)
+            for (backup in listOf(threeUseBackup, threeUseBackup, oneUseBackup)) {
+                service.restoreBackupZip(backup)
+                val restored = repo.getQuotaState()
+                assertEquals(List(3) { highWaterMark }, restored.smartQuestUsageEpochMs)
+                assertEquals(0, engine.remainingFreeSmartQuests(restored))
+            }
+        }
+    }
 
     @Test
     fun restoringOlderQuotaPreservesLaterUsageAndHomePackSwitch() = runTest {

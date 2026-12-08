@@ -319,6 +319,17 @@ class AtlasBackupService(
     }
 
     companion object {
+        private fun mergeQuestUsage(local: List<Long>, archive: List<Long>): List<Long> {
+            val localCounts = local.groupingBy { it }.eachCount()
+            val archiveCounts = archive.groupingBy { it }.eachCount()
+            return buildList {
+                for (timestamp in (localCounts.keys + archiveCounts.keys).sorted()) {
+                    val uses = maxOf(localCounts[timestamp] ?: 0, archiveCounts[timestamp] ?: 0)
+                    repeat(uses) { add(timestamp) }
+                }
+            }
+        }
+
         private suspend fun mergeEntities(
             storage: StoragePort,
             deduplicator: MultiSourceDeduplicator,
@@ -408,7 +419,7 @@ class AtlasBackupService(
                 storage.saveQuotaState(
                     QuotaState(
                         onboardingFirstQuestUsed = local.onboardingFirstQuestUsed || archive.onboardingFirstQuestUsed,
-                        smartQuestUsageEpochMs = (local.smartQuestUsageEpochMs + archive.smartQuestUsageEpochMs).distinct().sorted(),
+                        smartQuestUsageEpochMs = mergeQuestUsage(local.smartQuestUsageEpochMs, archive.smartQuestUsageEpochMs),
                         maxSeenWallClockMs = maxOf(local.maxSeenWallClockMs, archive.maxSeenWallClockMs),
                         lastHomePackSwitchEpochMs = if (switchOrder < 0) archive.lastHomePackSwitchEpochMs else local.lastHomePackSwitchEpochMs,
                         homeRegionPackId = when {
