@@ -14,7 +14,10 @@ public struct OnboardingWelcomeZeroLoginView: View {
 
         ZStack(alignment: .bottom) {
             VStack(spacing: 0) {
-                TraVerseMapViewportBackdrop(style: .atlasCorridor)
+                TraVerseMapViewportBackdrop(
+                    context: store.makeMapViewportContext(for: .atlasCorridor),
+                    provider: store.mapViewportProvider
+                )
                     .frame(maxWidth: .infinity, minHeight: sizing.mapHeroHeight)
                     .overlay(alignment: .top) {
                         TvOverlayBadge(

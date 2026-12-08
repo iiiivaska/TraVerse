@@ -25,7 +25,10 @@ public final class TraVerseUiStore: ObservableObject {
     @Published public var lastHealthKitPromptCount: Int = 0
 
     public let appGraph: TraVerseAppGraph?
-    private let intentForwarder: TraVerseKmpIntentForwarding?
+    public let mapViewportProvider: (any TraVerseMapViewportProviding)?
+    private let backupPort: (any TraVerseAtlasBackupPort)?
+    private let activityImportPort: (any TraVerseActivityImportPort)?
+    private let intentForwarder: (any TraVerseKmpIntentForwarding)?
 
     public init(
         appGraph: TraVerseAppGraph? = nil,
@@ -33,6 +36,10 @@ public final class TraVerseUiStore: ObservableObject {
         themeModeOverride: TvThemeMode? = nil,
         surfaceGlassPreference: TvSurfaceGlassPreference = .ios26Glass,
         overrideReduceTransparency: Bool? = nil,
+        mapViewportProvider: (any TraVerseMapViewportProviding)? = nil,
+        backupPort: (any TraVerseAtlasBackupPort)? = nil,
+        activityImportPort: (any TraVerseActivityImportPort)? = nil,
+        intentForwarder: (any TraVerseKmpIntentForwarding)? = nil,
         atlasMap: AtlasMapUiSnapshot = .previewDefault,
         activeRide: ActiveRideHudUiSnapshot = .previewDefault,
         postRide: PostRideSummaryUiSnapshot = .previewDefault,
@@ -47,6 +54,9 @@ public final class TraVerseUiStore: ObservableObject {
         self.themeModeOverride = themeModeOverride
         self.surfaceGlassPreference = surfaceGlassPreference
         self.overrideReduceTransparency = overrideReduceTransparency
+        self.mapViewportProvider = mapViewportProvider
+        self.backupPort = backupPort ?? (appGraph != nil ? LocalFileAtlasBackupPort() : nil)
+        self.activityImportPort = activityImportPort
 
         var initialAtlas = atlasMap
         if let graph = appGraph {
@@ -60,7 +70,7 @@ public final class TraVerseUiStore: ObservableObject {
         self.bikeGarage = bikeGarage
         self.manualBackup = manualBackup
         self.paywall = paywall
-        self.intentForwarder = Self.makeKmpIntentForwarder(graph: appGraph)
+        self.intentForwarder = intentForwarder ?? Self.makeKmpIntentForwarder(graph: appGraph)
     }
 
     public var resolvedThemeMode: TvThemeMode {
@@ -69,6 +79,23 @@ public final class TraVerseUiStore: ObservableObject {
 
     public var resolvedTheme: TvTheme {
         TvTheme.resolve(resolvedThemeMode)
+    }
+
+    public func makeMapViewportContext(for style: TraVerseMapBackdropStyle) -> TraVerseMapViewportContext {
+        TraVerseMapViewportContext(
+            style: style,
+            regionPackName: atlasMap.activePackName,
+            unlockedPercent: atlasMap.unlockedPercent,
+            unlockedHexCount: atlasMap.unlockedHexCount,
+            isFogOverlayVisible: atlasMap.isFogOverlayVisible,
+            isOffline: atlasMap.isOffline,
+            isReliefMode: atlasMap.isReliefMode,
+            privacyZoneMasked: atlasMap.privacyZoneMasked,
+            privacyRadiusMeters: privacyZone.radiusMeters,
+            privacyRadiusFraction: privacyZone.normalizedRadius,
+            isGpsSignalLost: activeRide.isGpsSignalLost,
+            mapFogTokens: resolvedTheme.mapFog
+        )
     }
 
     public func navigate(to route: TraVerseScreenRoute) {
@@ -114,7 +141,30 @@ public final class TraVerseUiStore: ObservableObject {
         }
     }
 
-    public func startQuestRide() {
+    // INVARIANT: ADR-001 §2 — Never enter active recording HUD without dispatching StartRide and starting background GPS session when appGraph is wired.
+    public func startQuestRide(questTitle: String? = nil) {
+        atlasMap.errorMessage = nil
+        activeRide.errorMessage = nil
+
+        if let graph = appGraph {
+            let rideId = UUID().uuidString
+            do {
+                try graph.locationSession.startBackgroundSession(rideId: rideId)
+            } catch {
+                atlasMap.errorMessage = "Не удалось запустить фоновую запись GPS: проверьте разрешение геолокации."
+                return
+            }
+
+            if let forwarder = intentForwarder {
+                let dispatched = forwarder.startRide(title: questTitle ?? atlasMap.questTitleLight)
+                guard dispatched else {
+                    graph.locationSession.stopBackgroundSession()
+                    atlasMap.errorMessage = "Не удалось запустить WAL-запись заезда в ядре."
+                    return
+                }
+            }
+        }
+
         activeRide.phase = .recording
         activeRide.isGpsSignalLost = false
         navigate(to: .rideHudActiveSunlight)
@@ -150,6 +200,7 @@ public final class TraVerseUiStore: ObservableObject {
     public func finishActiveRide() {
         activeRide.phase = .summary
         appGraph?.activeRideHud.finishRide()
+        appGraph?.locationSession.stopBackgroundSession()
         navigate(to: .postRideAntiCheat)
     }
 
@@ -164,6 +215,7 @@ public final class TraVerseUiStore: ObservableObject {
     }
 
     public func confirmPostcardShare() {
+        guard postRide.isSocialShareEligible else { return }
         postRide.exportConfirmed = true
         appGraph?.postRideSummary.confirmExport()
     }
@@ -173,9 +225,49 @@ public final class TraVerseUiStore: ObservableObject {
         navigate(to: .mapHomeDefault)
     }
 
-    public func triggerSingleFileImport() {
-        appGraph?.bulkImport.reset()
-        bulkImport.phase = .idle
+    public func handleImportedActivityFiles(_ urls: [URL]) async {
+        bulkImport.errorMessage = nil
+        guard !urls.isEmpty else {
+            bulkImport.errorMessage = "Не выбран файл .fit, .gpx, .tcx или .zip."
+            return
+        }
+
+        if let importPort = activityImportPort {
+            do {
+                let result = try await importPort.startImport(fileURLs: urls)
+                bulkImport.archiveName = result.archiveName
+                bulkImport.totalCount = max(1, result.queuedFileCount)
+                bulkImport.processedCount = 0
+                bulkImport.phase = .running
+                return
+            } catch {
+                bulkImport.errorMessage = "Не удалось запустить импорт выбранных файлов."
+                return
+            }
+        }
+
+        if let forwarder = intentForwarder {
+            let dispatched = forwarder.startActivityImport(fileURLs: urls)
+            if dispatched {
+                bulkImport.archiveName = urls.first?.lastPathComponent ?? bulkImport.archiveName
+                bulkImport.totalCount = urls.count
+                bulkImport.processedCount = 0
+                bulkImport.phase = .running
+            } else {
+                bulkImport.errorMessage = "Не удалось передать файлы в BulkImportViewModel."
+            }
+            return
+        }
+
+        if appGraph != nil {
+            bulkImport.errorMessage = "Модуль локального импорта не подключён к графу."
+            return
+        }
+
+        bulkImport.archiveName = urls.first?.lastPathComponent ?? bulkImport.archiveName
+        bulkImport.totalCount = urls.count
+        bulkImport.processedCount = 0
+        bulkImport.phase = .running
     }
 
     public func cancelBulkImport() {
@@ -195,7 +287,28 @@ public final class TraVerseUiStore: ObservableObject {
     }
 
     public func savePrivacyZoneAndOpenGarage() {
-        appGraph?.privacyZone.loadZones()
+        privacyZone.errorMessage = nil
+        privacyZone.isSaving = true
+        defer { privacyZone.isSaving = false }
+
+        if let forwarder = intentForwarder {
+            let saved = forwarder.savePrivacyZone(
+                name: privacyZone.zoneName,
+                radiusMeters: Double(privacyZone.radiusMeters)
+            )
+            guard saved else {
+                privacyZone.errorMessage = "Не удалось сохранить Privacy Zone."
+                return
+            }
+            navigate(to: .garageBikeDetail)
+            return
+        }
+
+        if appGraph != nil {
+            privacyZone.errorMessage = "Адаптер сохранения Privacy Zone не подключён."
+            return
+        }
+
         navigate(to: .garageBikeDetail)
     }
 
@@ -212,16 +325,51 @@ public final class TraVerseUiStore: ObservableObject {
         appGraph?.bikeGarage.recalculateMileage()
     }
 
-    public func exportManualAtlasZip() {
+    public func exportManualAtlasZip(destinationDirectoryURL: URL? = nil) async {
+        manualBackup.errorMessage = nil
+        guard let backupPort, let storagePaths = appGraph?.storagePaths else {
+            manualBackup.errorMessage = "Сервис локального бэкапа main.sqlite не подключён."
+            return
+        }
+
         manualBackup.isExporting = true
-        manualBackup.lastSnapshotTimestamp = "ТОЛЬКО ЧТО · SHA-256 OK"
-        manualBackup.isExporting = false
+        defer { manualBackup.isExporting = false }
+
+        let targetDir = destinationDirectoryURL ?? storagePaths.mainSqliteURL.deletingLastPathComponent().appendingPathComponent("exports", isDirectory: true)
+        do {
+            let result = try await backupPort.exportAtlasZip(
+                mainSqliteURL: storagePaths.mainSqliteURL,
+                destinationDirectoryURL: targetDir
+            )
+            let shortHash = String(result.sha256Hex.prefix(12)).uppercased()
+            manualBackup.lastExportedArchiveURL = result.archiveURL
+            manualBackup.lastSnapshotTimestamp = "SHA-256 \(shortHash)"
+            manualBackup.checksumVerifiedMessage = "Архив создан (\(result.byteCount) Б) · SHA-256 \(shortHash)"
+        } catch {
+            manualBackup.errorMessage = "Не удалось создать .zip бэкап main.sqlite."
+        }
     }
 
-    public func restoreManualAtlasZip() {
+    public func restoreManualAtlasZip(from archiveURL: URL) async {
+        manualBackup.errorMessage = nil
+        guard let backupPort, let storagePaths = appGraph?.storagePaths else {
+            manualBackup.errorMessage = "Сервис восстановления main.sqlite не подключён."
+            return
+        }
+
         manualBackup.isRestoring = true
-        manualBackup.checksumVerifiedMessage = "SHA-256 чексумма архива подтверждена · main.sqlite готов"
-        manualBackup.isRestoring = false
+        defer { manualBackup.isRestoring = false }
+
+        do {
+            let result = try await backupPort.restoreAtlasZip(
+                archiveURL: archiveURL,
+                mainSqliteURL: storagePaths.mainSqliteURL
+            )
+            let shortHash = String(result.sha256Hex.prefix(12)).uppercased()
+            manualBackup.checksumVerifiedMessage = "SHA-256 \(shortHash) подтверждён · main.sqlite восстановлен"
+        } catch {
+            manualBackup.errorMessage = "Ошибка проверки SHA-256 или чтения архива .zip."
+        }
     }
 
     public func selectPaywallSku(_ sku: TraVersePaywallSku) {
@@ -253,6 +401,9 @@ public final class TraVerseUiStore: ObservableObject {
 }
 
 public protocol TraVerseKmpIntentForwarding: AnyObject, Sendable {
+    func startRide(title: String?) -> Bool
+    func savePrivacyZone(name: String, radiusMeters: Double) -> Bool
+    func startActivityImport(fileURLs: [URL]) -> Bool
     func overrideQuarantinedDescent()
     func selectPaywallSku(_ sku: TraVersePaywallSku)
     func purchaseSelectedSku()

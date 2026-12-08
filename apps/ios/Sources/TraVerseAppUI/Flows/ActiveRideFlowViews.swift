@@ -15,7 +15,10 @@ public struct RideHudActiveSunlightView: View {
 
         ZStack(alignment: .bottom) {
             VStack(spacing: 0) {
-                TraVerseMapViewportBackdrop(style: .sunlightActiveRide)
+                TraVerseMapViewportBackdrop(
+                    context: store.makeMapViewportContext(for: .sunlightActiveRide),
+                    provider: store.mapViewportProvider
+                )
                     .frame(maxWidth: .infinity, minHeight: sizing.mapShortHeroHeight)
                     .overlay(alignment: .top) {
                         TvManeuverBanner(
@@ -141,7 +144,10 @@ public struct RideHudGpsLostTunnelView: View {
 
         ZStack(alignment: .bottom) {
             VStack(spacing: 0) {
-                TraVerseMapViewportBackdrop(style: .tunnelGpsLost)
+                TraVerseMapViewportBackdrop(
+                    context: store.makeMapViewportContext(for: .tunnelGpsLost),
+                    provider: store.mapViewportProvider
+                )
                     .frame(maxWidth: .infinity, minHeight: sizing.mapShortHeroHeight)
                     .overlay(alignment: .top) {
                         TvAlertBanner(
@@ -218,7 +224,10 @@ public struct PostRideAntiCheatView: View {
 
         ZStack(alignment: .bottom) {
             VStack(spacing: 0) {
-                TraVerseMapViewportBackdrop(style: .antiCheatQuarantine)
+                TraVerseMapViewportBackdrop(
+                    context: store.makeMapViewportContext(for: .antiCheatQuarantine),
+                    provider: store.mapViewportProvider
+                )
                     .frame(maxWidth: .infinity, minHeight: sizing.mapShortHeroHeight)
                     .overlay(alignment: .top) {
                         TvTopFloatingBar(
@@ -301,7 +310,10 @@ public struct PostRideShareCardView: View {
 
                 VStack(spacing: 0) {
                     ZStack(alignment: .bottom) {
-                        TraVerseMapViewportBackdrop(style: .sharePostcard)
+                        TraVerseMapViewportBackdrop(
+                            context: store.makeMapViewportContext(for: .sharePostcard),
+                            provider: store.mapViewportProvider
+                        )
                             .frame(maxWidth: .infinity, minHeight: sizing.postcardMapHeight, maxHeight: sizing.postcardMapHeight)
                             .overlay(alignment: .bottomLeading) {
                                 Text("PRIVACY ZONE")

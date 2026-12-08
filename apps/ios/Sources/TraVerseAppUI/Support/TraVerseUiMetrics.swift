@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 import TraVerseDesignSystem
 
@@ -71,7 +72,7 @@ struct TraVerseUiLayoutMetrics {
     var compactPillMinWidth: TvDimension { metrics.touchMin + metrics.spacing2xl }
 }
 
-enum TraVerseMapBackdropStyle: Sendable, Equatable {
+public enum TraVerseMapBackdropStyle: Sendable, Equatable {
     case atlasCorridor
     case coldStartFog
     case reliefHillshade
@@ -82,56 +83,116 @@ enum TraVerseMapBackdropStyle: Sendable, Equatable {
     case sharePostcard
 }
 
+public struct TraVerseMapViewportContext: Sendable, Equatable {
+    public let style: TraVerseMapBackdropStyle
+    public let regionPackName: String
+    public let unlockedPercent: Int
+    public let unlockedHexCount: Int
+    public let isFogOverlayVisible: Bool
+    public let isOffline: Bool
+    public let isReliefMode: Bool
+    public let privacyZoneMasked: Bool
+    public let privacyRadiusMeters: Int
+    public let privacyRadiusFraction: Double
+    public let isGpsSignalLost: Bool
+    public let mapFogTokens: TvMapFogTokens
+
+    public init(
+        style: TraVerseMapBackdropStyle,
+        regionPackName: String,
+        unlockedPercent: Int,
+        unlockedHexCount: Int,
+        isFogOverlayVisible: Bool,
+        isOffline: Bool,
+        isReliefMode: Bool,
+        privacyZoneMasked: Bool,
+        privacyRadiusMeters: Int,
+        privacyRadiusFraction: Double,
+        isGpsSignalLost: Bool,
+        mapFogTokens: TvMapFogTokens
+    ) {
+        self.style = style
+        self.regionPackName = regionPackName
+        self.unlockedPercent = unlockedPercent
+        self.unlockedHexCount = unlockedHexCount
+        self.isFogOverlayVisible = isFogOverlayVisible
+        self.isOffline = isOffline
+        self.isReliefMode = isReliefMode
+        self.privacyZoneMasked = privacyZoneMasked
+        self.privacyRadiusMeters = privacyRadiusMeters
+        self.privacyRadiusFraction = privacyRadiusFraction
+        self.isGpsSignalLost = isGpsSignalLost
+        self.mapFogTokens = mapFogTokens
+    }
+}
+
+@MainActor
+public protocol TraVerseMapViewportProviding: AnyObject {
+    func makeMapViewport(context: TraVerseMapViewportContext) -> AnyView
+}
+
 struct TraVerseMapViewportBackdrop: View {
     @Environment(\.tvTheme) private var theme
 
-    let style: TraVerseMapBackdropStyle
-    var privacyRadiusFraction: Double = 0.0
+    let context: TraVerseMapViewportContext
+    var provider: (any TraVerseMapViewportProviding)?
 
     var body: some View {
+        if let provider {
+            provider.makeMapViewport(context: context)
+        } else {
+            fallbackCanvas
+        }
+    }
+
+    private var fallbackCanvas: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
         let isDark = theme.mode == .atlasDark
         let isSunlight = theme.isOpaqueSurfaceRequired
+        let unlockRatio = CGFloat(min(max(Double(context.unlockedPercent) / 100.0, 0.15), 0.90))
 
-        Canvas { context, size in
+        return Canvas { graphics, size in
             let w = size.width
             let h = size.height
             let baseRect = CGRect(origin: .zero, size: size)
 
-            context.fill(Path(baseRect), with: .color(backdropBaseColor(isDark: isDark)))
-            drawStreetBlocks(context: &context, size: size, isDark: isDark)
+            graphics.fill(Path(baseRect), with: .color(backdropBaseColor(isDark: isDark)))
+            drawStreetBlocks(context: &graphics, size: size, isDark: isDark)
 
-            switch style {
+            switch context.style {
             case .atlasCorridor:
-                drawFogLayer(context: &context, size: size, opacity: 0.72, revealCenter: CGPoint(x: w * 0.52, y: h * 0.36), revealRadius: min(w, h) * 0.34)
-                drawHexGridAccent(context: &context, size: size, strokeColor: theme.colors.mapCorridorStroke.opacity(0.28))
-                drawCorridorAndQuestRoute(context: &context, size: size, strokeWidth: sizing.borderStrong * 2.5)
+                if context.isFogOverlayVisible {
+                    let revealR = min(w, h) * (0.20 + unlockRatio * 0.28)
+                    drawFogLayer(context: &graphics, size: size, opacity: 0.72, revealCenter: CGPoint(x: w * 0.52, y: h * 0.36), revealRadius: revealR)
+                }
+                drawHexGridAccent(context: &graphics, size: size, strokeColor: theme.colors.mapCorridorStroke.opacity(0.28))
+                drawCorridorAndQuestRoute(context: &graphics, size: size, strokeWidth: sizing.borderStrong * 2.5)
             case .coldStartFog:
-                context.fill(Path(baseRect), with: .color(theme.colors.mapFog))
-                drawColdStartSpark(context: &context, size: size, borderWidth: sizing.borderStrong)
+                graphics.fill(Path(baseRect), with: .color(theme.colors.mapFog))
+                drawColdStartSpark(context: &graphics, size: size, borderWidth: sizing.borderStrong)
             case .reliefHillshade:
-                drawReliefContours(context: &context, size: size, strokeWidth: sizing.hairline)
-                drawCorridorAndQuestRoute(context: &context, size: size, strokeWidth: sizing.borderStrong * 2.5)
+                drawReliefContours(context: &graphics, size: size, strokeWidth: sizing.hairline)
+                drawCorridorAndQuestRoute(context: &graphics, size: size, strokeWidth: sizing.borderStrong * 2.5)
             case .sunlightActiveRide:
-                drawHexGridAccent(context: &context, size: size, strokeColor: theme.colors.borderSubtle.opacity(0.65))
-                drawSunlightRideVector(context: &context, size: size, strokeWidth: sizing.borderStrong * 3, isSunlight: isSunlight)
+                drawHexGridAccent(context: &graphics, size: size, strokeColor: theme.colors.borderSubtle.opacity(0.65))
+                drawSunlightRideVector(context: &graphics, size: size, strokeWidth: sizing.borderStrong * 3, isSunlight: isSunlight)
             case .tunnelGpsLost:
-                drawFogLayer(context: &context, size: size, opacity: 0.45, revealCenter: CGPoint(x: w * 0.5, y: h * 0.38), revealRadius: min(w, h) * 0.25)
-                drawTunnelSegment(context: &context, size: size, strokeWidth: sizing.borderStrong * 2.5)
+                drawFogLayer(context: &graphics, size: size, opacity: 0.45, revealCenter: CGPoint(x: w * 0.5, y: h * 0.38), revealRadius: min(w, h) * 0.25)
+                drawTunnelSegment(context: &graphics, size: size, strokeWidth: sizing.borderStrong * 2.5)
             case .antiCheatQuarantine:
-                drawQuarantineTrack(context: &context, size: size, strokeWidth: sizing.borderStrong * 2.5)
+                drawQuarantineTrack(context: &graphics, size: size, strokeWidth: sizing.borderStrong * 2.5)
             case .privacyZoneEditor:
-                drawPrivacyZoneCircle(context: &context, size: size, radiusFraction: privacyRadiusFraction, strokeWidth: sizing.borderStrong)
+                drawPrivacyZoneCircle(context: &graphics, size: size, radiusFraction: context.privacyRadiusFraction, strokeWidth: sizing.borderStrong)
             case .sharePostcard:
-                drawFogLayer(context: &context, size: size, opacity: 0.76, revealCenter: CGPoint(x: w * 0.56, y: h * 0.44), revealRadius: min(w, h) * 0.36)
-                drawSharePostcardTrackAndPrivacy(context: &context, size: size, strokeWidth: sizing.borderStrong * 2.5)
+                drawFogLayer(context: &graphics, size: size, opacity: 0.76, revealCenter: CGPoint(x: w * 0.56, y: h * 0.44), revealRadius: min(w, h) * 0.36)
+                drawSharePostcardTrackAndPrivacy(context: &graphics, size: size, strokeWidth: sizing.borderStrong * 2.5)
             }
         }
         .accessibilityHidden(true)
     }
 
     private func backdropBaseColor(isDark: Bool) -> Color {
-        switch style {
+        switch context.style {
         case .reliefHillshade:
             return theme.colors.accentRecordGreenTint
         case .sharePostcard:
@@ -198,7 +259,10 @@ struct TraVerseMapViewportBackdrop: View {
             var hex = Path()
             for idx in 0..<6 {
                 let angle = (Double(idx) * 60.0 - 30.0) * .pi / 180.0
-                let pt = CGPoint(x: center.x + r * cos(angle), y: center.y + r * sin(angle))
+                let pt = CGPoint(
+                    x: center.x + r * CGFloat(Foundation.cos(angle)),
+                    y: center.y + r * CGFloat(Foundation.sin(angle))
+                )
                 if idx == 0 { hex.move(to: pt) } else { hex.addLine(to: pt) }
             }
             hex.closeSubpath()

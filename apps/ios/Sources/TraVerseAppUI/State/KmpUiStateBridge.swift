@@ -6,12 +6,83 @@ import TraVersePresentationCore
 
 // INVARIANT: ADR-001 §2 — Observe SKIE AsyncSequence streams under structured cancellation on @MainActor.
 final class LiveKmpIntentForwarder: TraVerseKmpIntentForwarding, @unchecked Sendable {
+    private let activeRide: KmpActiveRideHudAdapter?
     private let summary: KmpPostRideSummaryAdapter?
+    private let bulkImport: KmpBulkImportAdapter?
+    private let privacyZone: KmpPrivacyZoneAdapter?
+    private let garage: KmpBikeGarageAdapter?
     private let paywall: KmpPaywallAdapter?
 
     init(graph: TraVerseAppGraph) {
+        self.activeRide = graph.activeRideHud as? KmpActiveRideHudAdapter
         self.summary = graph.postRideSummary as? KmpPostRideSummaryAdapter
+        self.bulkImport = graph.bulkImport as? KmpBulkImportAdapter
+        self.privacyZone = graph.privacyZone as? KmpPrivacyZoneAdapter
+        self.garage = graph.bikeGarage as? KmpBikeGarageAdapter
         self.paywall = graph.paywall as? KmpPaywallAdapter
+    }
+
+    func startRide(title: String?) -> Bool {
+        guard let activeRide else { return false }
+        let riderId = activeRide.currentState?.riderId ?? UuidV7(value: UUID().uuidString.lowercased())
+        let bikeId = garage?.currentState?.activeBikeId
+        activeRide.dispatch(
+            ActiveRideHudIntentStartRide(
+                riderId: riderId,
+                bikeId: bikeId,
+                questId: nil,
+                title: title
+            )
+        )
+        return true
+    }
+
+    func savePrivacyZone(name: String, radiusMeters: Double) -> Bool {
+        guard let privacyZone else { return false }
+        let clampedRadius = max(Double(PrivacyZoneUiSnapshot.minHomeRadiusMeters), radiusMeters)
+        if let existing = privacyZone.currentState?.zones.first {
+            privacyZone.dispatch(
+                PrivacyZoneIntentUpdateZone(
+                    zoneId: existing.id,
+                    name: name,
+                    radiusMeters: clampedRadius,
+                    active: existing.active
+                )
+            )
+        } else {
+            privacyZone.dispatch(
+                PrivacyZoneIntentCreateZone(
+                    name: name,
+                    kind: .home,
+                    centerLatDeg: 0.0,
+                    centerLonDeg: 0.0,
+                    radiusMeters: clampedRadius
+                )
+            )
+        }
+        return true
+    }
+
+    func startActivityImport(fileURLs: [URL]) -> Bool {
+        guard let bulkImport, !fileURLs.isEmpty else { return false }
+        let candidates: [ImportCandidate] = fileURLs.map { url in
+            let ext = url.pathExtension.lowercased()
+            let provider: SourceProvider
+            switch ext {
+            case "fit": provider = .fileFit
+            case "tcx": provider = .fileTcx
+            case "zip": provider = .bulkZip
+            default: provider = .fileGpx
+            }
+            return ImportCandidate(
+                entryPath: url.lastPathComponent,
+                sourceProvider: provider,
+                archiveHash: nil,
+                parse: { ImportEntryOutcomeFailed(reason: "Local native parser binding required") }
+            )
+        }
+        bulkImport.dispatch(BulkImportIntentStartImport(candidates: candidates))
+        return true
     }
 
     func overrideQuarantinedDescent() {
@@ -38,7 +109,7 @@ final class LiveKmpIntentForwarder: TraVerseKmpIntentForwarding, @unchecked Send
 }
 
 extension TraVerseUiStore {
-    static func makeKmpIntentForwarder(graph: TraVerseAppGraph?) -> TraVerseKmpIntentForwarding? {
+    static func makeKmpIntentForwarder(graph: TraVerseAppGraph?) -> (any TraVerseKmpIntentForwarding)? {
         guard let graph else { return nil }
         return LiveKmpIntentForwarder(graph: graph)
     }
@@ -210,7 +281,7 @@ extension TraVerseUiStore {
 }
 #else
 extension TraVerseUiStore {
-    static func makeKmpIntentForwarder(graph: TraVerseAppGraph?) -> TraVerseKmpIntentForwarding? {
+    static func makeKmpIntentForwarder(graph: TraVerseAppGraph?) -> (any TraVerseKmpIntentForwarding)? {
         nil
     }
 

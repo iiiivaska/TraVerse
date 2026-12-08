@@ -492,6 +492,8 @@ public struct ManualBackupUiSnapshot: Sendable, Equatable {
     public var checksumVerifiedMessage: String
     public var isExporting: Bool
     public var isRestoring: Bool
+    public var lastExportedArchiveURL: URL?
+    public var errorMessage: String?
 
     public init(
         mainSqliteRidesSummary: String = "48 RIDE · 1.9 МБ",
@@ -500,7 +502,9 @@ public struct ManualBackupUiSnapshot: Sendable, Equatable {
         lastSnapshotTimestamp: String = "СЕГОДНЯ · 00:42",
         checksumVerifiedMessage: String = "SHA-256 чексумма архива проверяется при восстановлении",
         isExporting: Bool = false,
-        isRestoring: Bool = false
+        isRestoring: Bool = false,
+        lastExportedArchiveURL: URL? = nil,
+        errorMessage: String? = nil
     ) {
         self.mainSqliteRidesSummary = mainSqliteRidesSummary
         self.unlockedHexSummary = unlockedHexSummary
@@ -509,6 +513,8 @@ public struct ManualBackupUiSnapshot: Sendable, Equatable {
         self.checksumVerifiedMessage = checksumVerifiedMessage
         self.isExporting = isExporting
         self.isRestoring = isRestoring
+        self.lastExportedArchiveURL = lastExportedArchiveURL
+        self.errorMessage = errorMessage
     }
 
     public static let previewDefault = ManualBackupUiSnapshot()

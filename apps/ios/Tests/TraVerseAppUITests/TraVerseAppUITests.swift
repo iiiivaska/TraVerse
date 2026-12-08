@@ -26,13 +26,76 @@ private final class UiSpyNativeCore: NativeCoreBridging, @unchecked Sendable {
 
 private final class UiSpyLocationPort: LocationSessionPort, @unchecked Sendable {
     let authorizationStatus: LocationAuthorizationStatus
+    private let lock = NSLock()
+    private let shouldFailStart: Bool
+    private(set) var startCalls = 0
+    private(set) var stopCalls = 0
 
-    init(status: LocationAuthorizationStatus = .authorizedAlways) {
+    init(status: LocationAuthorizationStatus = .authorizedAlways, shouldFailStart: Bool = false) {
         self.authorizationStatus = status
+        self.shouldFailStart = shouldFailStart
     }
 
-    func startBackgroundSession(rideId: String) throws {}
-    func stopBackgroundSession() {}
+    func startBackgroundSession(rideId: String) throws {
+        lock.withLock { startCalls += 1 }
+        if shouldFailStart {
+            throw NSError(domain: "TraVerseTest", code: 1)
+        }
+    }
+
+    func stopBackgroundSession() {
+        lock.withLock { stopCalls += 1 }
+    }
+}
+
+private final class UiSpyIntentForwarder: TraVerseKmpIntentForwarding, @unchecked Sendable {
+    private let lock = NSLock()
+    var allowStartRide = true
+    var allowSavePrivacyZone = true
+    var allowStartImport = true
+    private(set) var startRideTitles: [String?] = []
+    private(set) var savedPrivacyZones: [(String, Double)] = []
+    private(set) var importedURLs: [[URL]] = []
+    private(set) var overrideDescentCalls = 0
+    private(set) var selectedSkus: [TraVersePaywallSku] = []
+    private(set) var purchaseCalls = 0
+    private(set) var continueFreeCalls = 0
+
+    func startRide(title: String?) -> Bool {
+        lock.withLock {
+            startRideTitles.append(title)
+            return allowStartRide
+        }
+    }
+
+    func savePrivacyZone(name: String, radiusMeters: Double) -> Bool {
+        lock.withLock {
+            savedPrivacyZones.append((name, radiusMeters))
+            return allowSavePrivacyZone
+        }
+    }
+
+    func startActivityImport(fileURLs: [URL]) -> Bool {
+        lock.withLock {
+            importedURLs.append(fileURLs)
+            return allowStartImport
+        }
+    }
+
+    func overrideQuarantinedDescent() { lock.withLock { overrideDescentCalls += 1 } }
+    func selectPaywallSku(_ sku: TraVersePaywallSku) { lock.withLock { selectedSkus.append(sku) } }
+    func purchaseSelectedSku() { lock.withLock { purchaseCalls += 1 } }
+    func continueFree() { lock.withLock { continueFreeCalls += 1 } }
+}
+
+@MainActor
+private final class UiSpyMapViewportProvider: TraVerseMapViewportProviding {
+    private(set) var capturedContexts: [TraVerseMapViewportContext] = []
+
+    func makeMapViewport(context: TraVerseMapViewportContext) -> AnyView {
+        capturedContexts.append(context)
+        return AnyView(EmptyView())
+    }
 }
 
 private final class UiSpyHealthKitPort: HealthKitPort, @unchecked Sendable {
@@ -144,9 +207,11 @@ private final class UiSpyPaywallPort: PaywallScreenPort, @unchecked Sendable {
 @MainActor
 final class TraVerseAppUITests: XCTestCase {
     private func makeTestGraph(
-        locationStatus: LocationAuthorizationStatus = .authorizedAlways
+        locationStatus: LocationAuthorizationStatus = .authorizedAlways,
+        shouldFailLocationStart: Bool = false
     ) throws -> (
         graph: TraVerseAppGraph,
+        location: UiSpyLocationPort,
         atlas: UiSpyAtlasPort,
         ride: UiSpyActiveRidePort,
         summary: UiSpyPostRidePort,
@@ -157,6 +222,7 @@ final class TraVerseAppUITests: XCTestCase {
     ) {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
+        let location = UiSpyLocationPort(status: locationStatus, shouldFailStart: shouldFailLocationStart)
         let atlas = UiSpyAtlasPort()
         let ride = UiSpyActiveRidePort()
         let summary = UiSpyPostRidePort()
@@ -176,13 +242,13 @@ final class TraVerseAppUITests: XCTestCase {
         let graph = try TraVerseAppGraph(
             storagePaths: paths,
             nativeCore: UiSpyNativeCore(),
-            locationSession: UiSpyLocationPort(status: locationStatus),
+            locationSession: location,
             healthKit: UiSpyHealthKitPort(),
             entitlements: UiStubRevenueCatPort(),
             redactor: UiStubRedactorPort(),
             screens: bundle
         )
-        return (graph, atlas, ride, summary, imports, privacy, garage, paywall)
+        return (graph, location, atlas, ride, summary, imports, privacy, garage, paywall)
     }
 
     func testAllNineteenFigmaScreensCoverFiveFlowsAndInstantiateAcrossAllThemes() {
@@ -217,11 +283,16 @@ final class TraVerseAppUITests: XCTestCase {
         XCTAssertEqual(TraVerseScreenRoute.paywallProOffer.defaultThemeMode, .atlasLight)
     }
 
-    func testUiStoreRoutesAllUserIntentsThroughTraVerseAppGraphPorts() throws {
+    func testUiStoreRoutesAllUserIntentsThroughTraVerseAppGraphPorts() async throws {
         let env = try makeTestGraph()
         defer { env.graph.close() }
 
-        let store = TraVerseUiStore(appGraph: env.graph, initialRoute: .onboardingWelcome)
+        let forwarder = UiSpyIntentForwarder()
+        let store = TraVerseUiStore(
+            appGraph: env.graph,
+            initialRoute: .onboardingWelcome,
+            intentForwarder: forwarder
+        )
 
         store.navigate(to: .onboardingRegionPack)
         store.retryRegionPackDownload()
@@ -235,6 +306,7 @@ final class TraVerseAppUITests: XCTestCase {
         store.continueFreeFromPaywall()
         XCTAssertEqual(store.currentRoute, .mapHomeDefault)
         XCTAssertEqual(env.atlas.loadCalls, 2)
+        XCTAssertEqual(forwarder.continueFreeCalls, 1)
 
         store.refreshTerritory()
         XCTAssertEqual(env.atlas.refreshCalls, 1)
@@ -248,9 +320,11 @@ final class TraVerseAppUITests: XCTestCase {
         store.exportQuestGpx()
         XCTAssertEqual(env.summary.confirmCalls, 1)
 
-        store.startQuestRide()
+        store.startQuestRide(questTitle: "Ботанический квартал")
         XCTAssertEqual(store.currentRoute, .rideHudActiveSunlight)
         XCTAssertEqual(store.activeRide.phase, .recording)
+        XCTAssertEqual(env.location.startCalls, 1)
+        XCTAssertEqual(forwarder.startRideTitles.count, 1)
 
         store.toggleRidePause()
         XCTAssertEqual(store.activeRide.phase, .paused)
@@ -263,9 +337,11 @@ final class TraVerseAppUITests: XCTestCase {
         store.finishActiveRide()
         XCTAssertEqual(store.currentRoute, .postRideAntiCheat)
         XCTAssertEqual(env.ride.finishCalls, 1)
+        XCTAssertEqual(env.location.stopCalls, 1)
 
         store.overrideQuarantinedDescent()
         XCTAssertEqual(store.postRide.integrity, .userOverriddenDescent)
+        XCTAssertEqual(forwarder.overrideDescentCalls, 1)
 
         store.keepQuarantinedTrim()
         XCTAssertEqual(store.currentRoute, .postRideShareCard)
@@ -280,13 +356,18 @@ final class TraVerseAppUITests: XCTestCase {
         store.navigate(to: .importLocalBulkZip)
         store.cancelBulkImport()
         XCTAssertEqual(env.imports.cancelCalls, 1)
-        store.triggerSingleFileImport()
-        XCTAssertEqual(env.imports.resetCalls, 1)
+        let sampleFit = URL(fileURLWithPath: "/tmp/sample-ride.fit")
+        await store.handleImportedActivityFiles([sampleFit])
+        XCTAssertEqual(forwarder.importedURLs.count, 1)
+        XCTAssertEqual(store.bulkImport.phase, .running)
+        XCTAssertEqual(store.bulkImport.archiveName, "sample-ride.fit")
 
         store.navigate(to: .settingsPrivacyZoneEdit)
         XCTAssertEqual(env.privacy.loadCalls, 1)
+        store.updatePrivacyZoneRadius(normalizedValue: 0.5)
         store.savePrivacyZoneAndOpenGarage()
-        XCTAssertEqual(env.privacy.loadCalls, 2)
+        XCTAssertEqual(forwarder.savedPrivacyZones.count, 1)
+        XCTAssertEqual(forwarder.savedPrivacyZones.first?.1, 1000.0)
         XCTAssertEqual(store.currentRoute, .garageBikeDetail)
         XCTAssertEqual(env.garage.loadCalls, 1)
 
@@ -299,8 +380,102 @@ final class TraVerseAppUITests: XCTestCase {
         XCTAssertEqual(store.paywall.primaryCtaTitle, "КУПИТЬ FOUNDING LIFETIME · $79.99")
         store.startSelectedPaywallPurchase()
         XCTAssertEqual(env.paywall.refreshCalls, 1)
+        XCTAssertEqual(forwarder.purchaseCalls, 1)
         store.restorePaywallPurchases()
         XCTAssertEqual(env.paywall.restoreCalls, 1)
+    }
+
+    func testStartRideFailureAndPrivacyZoneSaveFailureDoNotNavigateFalsely() throws {
+        let env = try makeTestGraph(locationStatus: .denied, shouldFailLocationStart: true)
+        defer { env.graph.close() }
+
+        let forwarder = UiSpyIntentForwarder()
+        forwarder.allowSavePrivacyZone = false
+        let store = TraVerseUiStore(
+            appGraph: env.graph,
+            initialRoute: .mapHomeDefault,
+            intentForwarder: forwarder
+        )
+
+        store.startQuestRide()
+        XCTAssertEqual(store.currentRoute, .mapHomeDefault)
+        XCTAssertNotNil(store.atlasMap.errorMessage)
+        XCTAssertEqual(forwarder.startRideTitles.count, 0)
+
+        store.navigate(to: .settingsPrivacyZoneEdit)
+        store.savePrivacyZoneAndOpenGarage()
+        XCTAssertEqual(store.currentRoute, .settingsPrivacyZoneEdit)
+        XCTAssertNotNil(store.privacyZone.errorMessage)
+    }
+
+    func testManualBackupPerformsRealSha256ExportRestoreAndRejectsHealthKitPhi() async throws {
+        let env = try makeTestGraph()
+        defer { env.graph.close() }
+
+        let store = TraVerseUiStore(appGraph: env.graph, initialRoute: .settingsBackupManualZip)
+
+        // Missing main.sqlite must NOT fabricate SHA-256 OK
+        await store.exportManualAtlasZip()
+        XCTAssertNotNil(store.manualBackup.errorMessage)
+        XCTAssertNil(store.manualBackup.lastExportedArchiveURL)
+
+        // Create real main.sqlite payload and verify real SHA-256 export + restore roundtrip
+        let mainDbURL = env.graph.storagePaths.mainSqliteURL
+        try FileManager.default.createDirectory(
+            at: mainDbURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        let originalBytes = Data("SQLite-main-atlas-snapshot-v1".utf8)
+        try originalBytes.write(to: mainDbURL)
+
+        await store.exportManualAtlasZip()
+        XCTAssertNil(store.manualBackup.errorMessage)
+        let archiveURL = try XCTUnwrap(store.manualBackup.lastExportedArchiveURL)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: archiveURL.path))
+        XCTAssertTrue(store.manualBackup.checksumVerifiedMessage.contains("SHA-256"))
+
+        // Tamper checksum sidecar -> restore must fail honestly
+        let sidecarURL = archiveURL.appendingPathExtension("sha256")
+        try Data("0000deadbeef".utf8).write(to: sidecarURL)
+        await store.restoreManualAtlasZip(from: archiveURL)
+        XCTAssertNotNil(store.manualBackup.errorMessage)
+
+        // Apple 5.1.3 invariant: hk.sqlite must be rejected by LocalFileAtlasBackupPort
+        let port = LocalFileAtlasBackupPort()
+        do {
+            _ = try await port.exportAtlasZip(
+                mainSqliteURL: env.graph.storagePaths.healthKitSqliteURL,
+                destinationDirectoryURL: mainDbURL.deletingLastPathComponent()
+            )
+            XCTFail("Expected healthKitPhiPathForbidden")
+        } catch let error as TraVerseAtlasBackupError {
+            XCTAssertEqual(error, .healthKitPhiPathForbidden)
+        }
+    }
+
+    func testInjectableMapViewportProviderReceivesLiveStateContext() {
+        let provider = UiSpyMapViewportProvider()
+        let store = TraVerseUiStore(
+            initialRoute: .mapHomeDefault,
+            mapViewportProvider: provider
+        )
+        store.atlasMap.unlockedPercent = 77
+        store.atlasMap.unlockedHexCount = 912
+        store.privacyZone.radiusMeters = 1200
+
+        let context = store.makeMapViewportContext(for: .atlasCorridor)
+        XCTAssertEqual(context.unlockedPercent, 77)
+        XCTAssertEqual(context.unlockedHexCount, 912)
+        XCTAssertEqual(context.privacyRadiusMeters, 1200)
+
+        let root = TraVerseRootView(store: store)
+        #if os(macOS)
+        let renderer = ImageRenderer(content: root)
+        renderer.proposedSize = ProposedViewSize(width: CGFloat(390), height: CGFloat(844))
+        XCTAssertNotNil(renderer.cgImage)
+        XCTAssertFalse(provider.capturedContexts.isEmpty)
+        XCTAssertEqual(provider.capturedContexts.last?.unlockedPercent, 77)
+        #endif
     }
 
     func testCyclingEdgeCasesPrivacyRadiusClampLocationDeniedAndSunlightOpacity() throws {
@@ -335,12 +510,6 @@ final class TraVerseAppUITests: XCTestCase {
         renderer.proposedSize = ProposedViewSize(width: CGFloat(390), height: CGFloat(844))
         XCTAssertNotNil(renderer.cgImage)
         #endif
-
-        store.navigate(to: .settingsBackupManualZip)
-        store.exportManualAtlasZip()
-        XCTAssertEqual(store.manualBackup.lastSnapshotTimestamp, "ТОЛЬКО ЧТО · SHA-256 OK")
-        store.restoreManualAtlasZip()
-        XCTAssertTrue(store.manualBackup.checksumVerifiedMessage.contains("SHA-256"))
     }
 
     func testDynamicType200PercentStressRendersKeyScreensCleanly() {

@@ -72,7 +72,10 @@ public struct MapHomeDefaultView: View {
 
         ZStack(alignment: .bottom) {
             VStack(spacing: 0) {
-                TraVerseMapViewportBackdrop(style: .atlasCorridor)
+                TraVerseMapViewportBackdrop(
+                    context: store.makeMapViewportContext(for: .atlasCorridor),
+                    provider: store.mapViewportProvider
+                )
                     .frame(maxWidth: .infinity, minHeight: sizing.mapHeroHeight)
                     .overlay(alignment: .top) {
                         VStack(spacing: theme.metrics.spacingSm) {
@@ -162,8 +165,12 @@ public struct MapHomeDefaultView: View {
                             .buttonStyle(.plain)
                         }
 
+                        if let error = store.atlasMap.errorMessage {
+                            TvToast(message: error, tone: .error)
+                        }
+
                         TvPrimaryButton(title: "НАЧАТЬ КВЕСТ · 20 МИН") {
-                            store.startQuestRide()
+                            store.startQuestRide(questTitle: store.atlasMap.questTitleLight)
                         }
 
                         quickActionGrid(
@@ -214,7 +221,10 @@ public struct MapHomeDarkView: View {
 
         ZStack(alignment: .bottom) {
             VStack(spacing: 0) {
-                TraVerseMapViewportBackdrop(style: .atlasCorridor)
+                TraVerseMapViewportBackdrop(
+                    context: store.makeMapViewportContext(for: .atlasCorridor),
+                    provider: store.mapViewportProvider
+                )
                     .frame(maxWidth: .infinity, minHeight: sizing.mapHeroHeight)
                     .overlay(alignment: .top) {
                         VStack(spacing: theme.metrics.spacingSm) {
@@ -329,7 +339,10 @@ public struct MapHomeOfflineView: View {
 
         ZStack(alignment: .bottom) {
             VStack(spacing: 0) {
-                TraVerseMapViewportBackdrop(style: .atlasCorridor)
+                TraVerseMapViewportBackdrop(
+                    context: store.makeMapViewportContext(for: .atlasCorridor),
+                    provider: store.mapViewportProvider
+                )
                     .frame(maxWidth: .infinity, minHeight: sizing.mapShortHeroHeight)
                     .overlay(alignment: .top) {
                         VStack(spacing: theme.metrics.spacingSm) {
@@ -419,7 +432,10 @@ public struct MapHomeColdStartFogView: View {
 
         ZStack(alignment: .bottom) {
             VStack(spacing: 0) {
-                TraVerseMapViewportBackdrop(style: .coldStartFog)
+                TraVerseMapViewportBackdrop(
+                    context: store.makeMapViewportContext(for: .coldStartFog),
+                    provider: store.mapViewportProvider
+                )
                     .frame(maxWidth: .infinity, minHeight: sizing.mapHeroHeight)
                     .overlay(alignment: .top) {
                         TvTopFloatingBar(
@@ -482,7 +498,10 @@ public struct MapReliefModeToggleView: View {
 
         ZStack(alignment: .bottom) {
             VStack(spacing: 0) {
-                TraVerseMapViewportBackdrop(style: .reliefHillshade)
+                TraVerseMapViewportBackdrop(
+                    context: store.makeMapViewportContext(for: .reliefHillshade),
+                    provider: store.mapViewportProvider
+                )
                     .frame(maxWidth: .infinity, minHeight: sizing.mapHeroHeight)
                     .overlay(alignment: .top) {
                         VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {

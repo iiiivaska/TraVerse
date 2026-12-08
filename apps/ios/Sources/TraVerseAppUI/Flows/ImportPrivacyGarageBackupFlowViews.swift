@@ -1,9 +1,11 @@
 import SwiftUI
 import TraVerseDesignSystem
+import UniformTypeIdentifiers
 
 public struct ImportLocalBulkZipView: View {
     @Environment(\.tvTheme) private var theme
     @ObservedObject private var store: TraVerseUiStore
+    @State private var isFileImporterPresented = false
 
     public init(store: TraVerseUiStore) {
         self.store = store
@@ -78,12 +80,30 @@ public struct ImportLocalBulkZipView: View {
                 .background(theme.colors.surfaceCard, in: cardShape)
                 .overlay(cardShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
 
+                if let errorMessage = store.bulkImport.errorMessage {
+                    TvToast(message: errorMessage, tone: .error)
+                }
+
                 TvPrimaryButton(title: "НАСТРОИТЬ PRIVACY ZONE") {
                     store.navigate(to: .settingsPrivacyZoneEdit)
                 }
 
-            TvSecondaryButton(title: "ДОБАВИТЬ .FIT / .GPX / .TCX") {
-                store.triggerSingleFileImport()
+                TvSecondaryButton(title: "ДОБАВИТЬ .FIT / .GPX / .TCX") {
+                    isFileImporterPresented = true
+                }
+        }
+        .fileImporter(
+            isPresented: $isFileImporterPresented,
+            allowedContentTypes: [.zip, .xml, .data],
+            allowsMultipleSelection: true
+        ) { result in
+            switch result {
+            case .success(let urls):
+                Task {
+                    await store.handleImportedActivityFiles(urls)
+                }
+            case .failure:
+                store.bulkImport.errorMessage = "Не удалось открыть выбранный файл трека."
             }
         }
     }
@@ -113,8 +133,8 @@ public struct SettingsPrivacyZoneEditView: View {
         ZStack(alignment: .bottom) {
             VStack(spacing: 0) {
                 TraVerseMapViewportBackdrop(
-                    style: .privacyZoneEditor,
-                    privacyRadiusFraction: store.privacyZone.normalizedRadius
+                    context: store.makeMapViewportContext(for: .privacyZoneEditor),
+                    provider: store.mapViewportProvider
                 )
                 .frame(maxWidth: .infinity, minHeight: sizing.mapShortHeroHeight)
                 .overlay(alignment: .top) {
@@ -162,7 +182,14 @@ public struct SettingsPrivacyZoneEditView: View {
                     TvLeaderRow(label: "ОТКРЫТКИ И ЭКСПОРТ .GPX", value: "АВТО-МАСКИРОВКА ВКЛ")
                     TvLeaderRow(label: "ZERO DATA LOCK-IN", value: "АКТИВНА ДАЖЕ НА FREE")
 
-                    TvPrimaryButton(title: "СОХРАНИТЬ PRIVACY ZONE") {
+                    if let errorMessage = store.privacyZone.errorMessage {
+                        TvToast(message: errorMessage, tone: .error)
+                    }
+
+                    TvPrimaryButton(
+                        title: "СОХРАНИТЬ PRIVACY ZONE",
+                        state: store.privacyZone.isSaving ? .loading : .default
+                    ) {
                         store.savePrivacyZoneAndOpenGarage()
                     }
 
@@ -296,6 +323,7 @@ public struct GarageBikeDetailView: View {
 public struct SettingsBackupManualZipView: View {
     @Environment(\.tvTheme) private var theme
     @ObservedObject private var store: TraVerseUiStore
+    @State private var isRestoreImporterPresented = false
 
     public init(store: TraVerseUiStore) {
         self.store = store
@@ -327,21 +355,42 @@ public struct SettingsBackupManualZipView: View {
                 TvLeaderRow(label: "ВЕЛОСИПЕДЫ И PRIVACY ZONE", value: store.manualBackup.garageAndPrivacySummary)
                 TvLeaderRow(label: "ПОСЛЕДНИЙ СНИМОК", value: store.manualBackup.lastSnapshotTimestamp)
 
-                TvToast(
-                    message: store.manualBackup.checksumVerifiedMessage,
-                    tone: .success,
-                    showIcon: false
-                )
+                if let errorMessage = store.manualBackup.errorMessage {
+                    TvToast(message: errorMessage, tone: .error)
+                } else {
+                    TvToast(
+                        message: store.manualBackup.checksumVerifiedMessage,
+                        tone: .success,
+                        showIcon: false
+                    )
+                }
 
                 TvPrimaryButton(
                     title: "ЭКСПОРТИРОВАТЬ АТЛАС (.ZIP)",
                     state: store.manualBackup.isExporting ? .loading : .default
                 ) {
-                    store.exportManualAtlasZip()
+                    Task {
+                        await store.exportManualAtlasZip()
+                    }
                 }
 
-            TvSecondaryButton(title: "ВОССТАНОВИТЬ ИЗ .ZIP АРХИВА") {
-                store.restoreManualAtlasZip()
+                TvSecondaryButton(title: "ВОССТАНОВИТЬ ИЗ .ZIP АРХИВА") {
+                    isRestoreImporterPresented = true
+                }
+        }
+        .fileImporter(
+            isPresented: $isRestoreImporterPresented,
+            allowedContentTypes: [.zip, .data],
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                guard let url = urls.first else { return }
+                Task {
+                    await store.restoreManualAtlasZip(from: url)
+                }
+            case .failure:
+                store.manualBackup.errorMessage = "Не удалось выбрать .zip архив для восстановления."
             }
         }
     }
