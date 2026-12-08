@@ -969,12 +969,44 @@ def detect_missing_issue_milestone(cmd: str) -> bool:
                 continue
             break
 
-        if override or idx + 2 >= len(seg):
-            continue
-        if Path(seg[idx]).name != "gh" or seg[idx + 1] != "issue" or seg[idx + 2] != "create":
+        if override or idx >= len(seg) or Path(seg[idx]).name != "gh":
             continue
 
-        args = seg[idx + 3 :]
+        # Locate `issue` then `create`, skipping inherited global flags (e.g. `-R` / `--repo`).
+        gh_global_value_flags = {"-R", "--repo"}
+        cur = idx + 1
+        found_issue = False
+        found_create = False
+        early_help = False
+        while cur < len(seg):
+            tok = seg[cur]
+            if tok == "--":
+                break
+            if tok in ("-h", "--help"):
+                early_help = True
+                break
+            if tok in gh_global_value_flags:
+                cur += 2
+                continue
+            if tok.startswith("-"):
+                cur += 1
+                continue
+            if not found_issue:
+                if tok != "issue":
+                    break
+                found_issue = True
+                cur += 1
+                continue
+            if tok != "create":
+                break
+            found_create = True
+            cur += 1
+            break
+
+        if early_help or not found_create:
+            continue
+
+        args = seg[cur:]
         is_help_or_dry_run = False
         has_milestone = False
         i = 0
@@ -1338,6 +1370,15 @@ def run_self_test() -> int:
     assert detect_missing_issue_milestone('ALLOW_NO_MILESTONE=1 gh issue create --title x') is False
     assert detect_missing_issue_milestone('env ALLOW_NO_MILESTONE=1 gh issue create --title x') is False
     assert detect_missing_issue_milestone("echo 'gh issue create --title x'") is False
+    assert detect_missing_issue_milestone('gh --repo iiiivaska/TraVerse issue create --title x --body y') is True
+    assert detect_missing_issue_milestone('gh -R iiiivaska/TraVerse issue create --title x') is True
+    assert detect_missing_issue_milestone('gh --repo=iiiivaska/TraVerse issue create --title x') is True
+    assert detect_missing_issue_milestone('gh issue --repo iiiivaska/TraVerse create --title x') is True
+    assert detect_missing_issue_milestone('gh issue -R iiiivaska/TraVerse create --title x') is True
+    assert detect_missing_issue_milestone('gh --repo iiiivaska/TraVerse issue create --title x --milestone "v0.1.0 — Internal Alpha"') is False
+    assert detect_missing_issue_milestone('gh -R iiiivaska/TraVerse issue create --title x -m "v0.1.0 — Internal Alpha"') is False
+    assert detect_missing_issue_milestone('gh --repo iiiivaska/TraVerse issue create --help') is False
+    assert detect_missing_issue_milestone('gh --repo iiiivaska/TraVerse pr create --title x') is False
     assert detect_missing_issue_milestone('gh issue list --state open') is False
 
     # Verify cross-agent shell evaluation denies missing milestone and passes valid milestone
@@ -1357,7 +1398,7 @@ def run_self_test() -> int:
 
     print(
         f"secret-guard self-test: PASS ({len(cases)} cross-agent cases + 4 merge-gate + "
-        f"7 readme-sync + 26 pr-only-main + 31 store-compliance + 26 issue-milestone cases)"
+        f"7 readme-sync + 26 pr-only-main + 31 store-compliance + 35 issue-milestone cases)"
     )
     return 0
 
