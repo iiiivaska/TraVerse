@@ -36,6 +36,7 @@ import com.traverse.domain.ports.Clock
 import com.traverse.domain.privacy.UnifiedExportSnapshot
 import com.traverse.presentation.imports.BulkImportIntent
 import com.traverse.presentation.imports.BulkImportPhase
+import com.traverse.presentation.imports.ImportEntryOutcome
 import com.traverse.presentation.ride.ActiveRideHudIntent
 import com.traverse.presentation.ride.RideRecordingPhase
 import com.traverse.presentation.ride.StartCellResolverPort
@@ -406,6 +407,40 @@ class AndroidDocumentGatewaysTest {
             assertTrue(artifact.summaryText.contains("+2 гекс"))
             assertTrue(artifact.summaryText.contains("112 м"))
             assertTrue(!artifact.summaryText.contains("48.145"))
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun zipImportRejectsHighRatioSkippedEntryBomb() = runTest {
+        val tempRoot = Files.createTempDirectory("traverse-zip-bomb").toFile()
+        try {
+            val clock = Clock { 1_760_000_000_000L }
+            val idGen = UuidV7Generator(clock)
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val graph = createTestGraph(File(tempRoot, "bomb"), idGen.next(), clock, idGen, dispatcher) { null }
+
+            // Create a small ZIP (~68 KB) containing a 66 MiB skipped payload.bin (>64 MiB cap & >100:1 ratio)
+            val zipOut = ByteArrayOutputStream()
+            ZipOutputStream(zipOut).use { zos ->
+                zos.setLevel(9)
+                zos.putNextEntry(ZipEntry("payload.bin"))
+                val zeros = ByteArray(64 * 1024)
+                repeat(1_056) { zos.write(zeros) }
+                zos.closeEntry()
+            }
+            val bombBytes = zipOut.toByteArray()
+            assertTrue(bombBytes.size < 256 * 1024)
+
+            val candidates = AndroidActivityImportBuilder.buildCandidates(
+                documents = listOf(RawImportDocument("bomb.zip", bombBytes)),
+                appGraph = graph,
+            )
+            assertEquals(1, candidates.size)
+            val outcome = candidates.single().parse()
+            assertTrue(outcome is ImportEntryOutcome.Failed)
+            graph.close()
         } finally {
             tempRoot.deleteRecursively()
         }

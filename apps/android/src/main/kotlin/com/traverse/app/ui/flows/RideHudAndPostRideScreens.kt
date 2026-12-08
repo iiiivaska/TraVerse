@@ -117,6 +117,13 @@ fun RideHudActiveSunlightScreen(
                 )
             }
 
+            if (!hud.errorMessage.isNullOrBlank()) {
+                TvToast(
+                    message = hud.errorMessage,
+                    tone = TvToastTone.Error,
+                )
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingLg),
@@ -250,6 +257,13 @@ fun RideHudGpsLostTunnelScreen(
                 title = "WAL 1 ГЦ · ТОННЕЛЬ 140 М",
                 value = hud.elapsedText,
             )
+
+            if (!hud.errorMessage.isNullOrBlank()) {
+                TvToast(
+                    message = hud.errorMessage,
+                    tone = TvToastTone.Error,
+                )
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

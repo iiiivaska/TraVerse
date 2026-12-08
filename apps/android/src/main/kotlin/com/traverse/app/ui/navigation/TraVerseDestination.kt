@@ -2,6 +2,7 @@ package com.traverse.app.ui.navigation
 
 import androidx.compose.runtime.Immutable
 import com.traverse.designsystem.generated.TvThemeMode
+import com.traverse.presentation.ride.ActiveRideHudEffect
 
 enum class TraVerseFlow(val figmaSectionId: String) {
     ONBOARDING("18:126"),
@@ -180,6 +181,13 @@ data class TraVerseNavigationState(
         if (!canGoBack) return this
         return copy(backStack = backStack.dropLast(1))
     }
+
+    fun applyActiveRideEffect(effect: ActiveRideHudEffect): TraVerseNavigationState =
+        when (effect) {
+            is ActiveRideHudEffect.RideFinalized -> navigateTo(TraVerseDestination.PostRideAntiCheatQuarantine)
+            is ActiveRideHudEffect.EmptyRideDiscarded -> resetTo(TraVerseDestination.MapHomeDefault)
+            else -> this
+        }
 
     fun resolveThemeMode(overrideMode: TvThemeMode? = null): TvThemeMode {
         // INVARIANT: SunlightHUD handlebar screens strictly enforce opaque high-contrast mode (ADR-002 / Design System).

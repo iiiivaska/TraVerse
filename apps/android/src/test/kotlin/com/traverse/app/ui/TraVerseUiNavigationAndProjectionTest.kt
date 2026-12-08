@@ -33,6 +33,7 @@ import com.traverse.presentation.imports.BulkImportPhase
 import com.traverse.presentation.imports.BulkImportUiState
 import com.traverse.presentation.paywall.PaywallUiState
 import com.traverse.presentation.privacy.PrivacyZoneUiState
+import com.traverse.presentation.ride.ActiveRideHudEffect
 import com.traverse.presentation.ride.ActiveRideHudUiState
 import com.traverse.presentation.ride.RideRecordingPhase
 import com.traverse.presentation.summary.PostRideSummaryUiState
@@ -327,6 +328,40 @@ class TraVerseUiNavigationAndProjectionTest {
         assertTrue(quarantinedProjection.quarantinedMessage.contains("1.1 км"))
         assertFalse(quarantinedProjection.quarantinedMessage.contains("4.2 км"))
         assertTrue(quarantinedProjection.quarantinedTailValue.contains("1.1 КМ"))
+    }
+
+    @Test
+    fun activeRideEffectsDrivePostRideOrAtlasNavigationWithoutEagerFinish() {
+        val rideId = idGen.next()
+        val ride = Ride(
+            id = rideId,
+            riderId = idGen.next(),
+            bikeId = null,
+            questId = null,
+            title = "Finished Ride",
+            startedAtMs = 1_760_000_000_000L,
+            endedAtMs = 1_760_000_600_000L,
+            distanceMeters = 5_000.0,
+            startH3Res8 = HexId(0x881f1d4a89fffffL),
+            unlockedHexIds = emptySet(),
+            track = null,
+            provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS, integrityFlag = IntegrityFlag.CLEAN),
+        )
+        val inHud = TraVerseNavigationState(
+            backStack = listOf(TraVerseDestination.MapHomeDefault, TraVerseDestination.RideHudActiveSunlight),
+        )
+        assertEquals(
+            TraVerseDestination.PostRideAntiCheatQuarantine,
+            inHud.applyActiveRideEffect(ActiveRideHudEffect.RideFinalized(ride)).current,
+        )
+        assertEquals(
+            TraVerseDestination.MapHomeDefault,
+            inHud.applyActiveRideEffect(ActiveRideHudEffect.EmptyRideDiscarded(rideId)).current,
+        )
+        assertEquals(
+            TraVerseDestination.RideHudActiveSunlight,
+            inHud.applyActiveRideEffect(ActiveRideHudEffect.WalAppendRejected(1_760_000_000_000L)).current,
+        )
     }
 
     @Test

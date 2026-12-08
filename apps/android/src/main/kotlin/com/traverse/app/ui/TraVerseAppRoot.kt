@@ -241,10 +241,19 @@ fun TraVerseAppRoot(
 
         launch {
             appGraph.activeRideHudViewModel.effects.collect { effect ->
-                if (effect is ActiveRideHudEffect.RideFinalized) {
-                    appGraph.postRideSummaryViewModel.onIntent(PostRideSummaryIntent.LoadRide(effect.ride.id))
-                    appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory)
-                    appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
+                when (effect) {
+                    is ActiveRideHudEffect.RideFinalized -> {
+                        appGraph.postRideSummaryViewModel.onIntent(PostRideSummaryIntent.LoadRide(effect.ride.id))
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory)
+                        appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
+                        navState = navState.applyActiveRideEffect(effect)
+                    }
+
+                    is ActiveRideHudEffect.EmptyRideDiscarded -> {
+                        navState = navState.applyActiveRideEffect(effect)
+                    }
+
+                    else -> Unit
                 }
             }
         }
@@ -518,13 +527,12 @@ fun TraVerseAppRoot(
                     },
                     onFinishRide = {
                         appGraph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.FinishRide)
-                        navigateTo(TraVerseDestination.PostRideAntiCheatQuarantine)
                     },
                 )
             }
 
             TraVerseDestination.RideHudGpsLostTunnel -> {
-                val hudState by appGraph.activeRideHudViewModel.uiState.collectAsStateWithLifecycle()
+                val hudState = activeHudState
                 val hud = remember(hudState, usePreviewFixtures) {
                     TraVerseUiProjector.projectRideHud(hudState, usePreviewFixtures)
                 }
@@ -532,7 +540,6 @@ fun TraVerseAppRoot(
                     hud = hud,
                     onFinishRide = {
                         appGraph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.FinishRide)
-                        navigateTo(TraVerseDestination.PostRideAntiCheatQuarantine)
                     },
                     onReturnToActiveHud = {
                         appGraph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.ResumeRide)

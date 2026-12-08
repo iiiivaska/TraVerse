@@ -125,6 +125,9 @@ object AndroidActivityImportBuilder {
         return candidates
     }
 
+    private const val MAX_ZIP_COMPRESSION_RATIO: Long = 100L
+    private const val RATIO_CHECK_MIN_BYTES: Long = 1024L * 1024L
+
     private fun expandZipCandidates(
         doc: RawImportDocument,
         appGraph: TraVerseAppGraph,
@@ -138,24 +141,26 @@ object AndroidActivityImportBuilder {
         try {
             ZipInputStream(ByteArrayInputStream(doc.bytes)).use { zis ->
                 while (true) {
+                    if (Thread.currentThread().isInterrupted) {
+                        throw CancellationException("ZIP expansion cancelled")
+                    }
                     val entry = zis.nextEntry ?: break
                     entryCount++
                     if (entryCount > ZipEntryValidator.MAX_ENTRY_COUNT) {
                         throw AtlasBackupSecurityException("ZIP archive exceeds maximum entry count")
                     }
                     ZipEntryValidator.validateEntryPath(entry.name)
-                    if (entry.isDirectory) {
-                        zis.closeEntry()
-                        continue
-                    }
                     val lowerName = entry.name.lowercase(Locale.US)
-                    if (!lowerName.endsWith(".gpx") && !lowerName.endsWith(".tcx") && !lowerName.endsWith(".fit")) {
-                        zis.closeEntry()
-                        continue
-                    }
-                    val entryOut = ByteArrayOutputStream()
+                    val isSupportedTrack = !entry.isDirectory &&
+                        (lowerName.endsWith(".gpx") || lowerName.endsWith(".tcx") || lowerName.endsWith(".fit"))
+                    val entryOut = if (isSupportedTrack) ByteArrayOutputStream() else null
                     var entrySize = 0L
+                    val declaredCompressed = entry.compressedSize
+                    // INVARIANT: ADR-003 §2.4 — drain ALL entries (including skipped non-track entries) through bounded caps; never call closeEntry() on an unread stream.
                     while (true) {
+                        if (Thread.currentThread().isInterrupted) {
+                            throw CancellationException("ZIP expansion cancelled")
+                        }
                         val read = zis.read(buffer)
                         if (read <= 0) break
                         entrySize += read
@@ -165,24 +170,36 @@ object AndroidActivityImportBuilder {
                         ) {
                             throw AtlasBackupSecurityException("ZIP entry exceeds decompression size cap")
                         }
-                        entryOut.write(buffer, 0, read)
+                        if (declaredCompressed > 0L &&
+                            entrySize >= RATIO_CHECK_MIN_BYTES &&
+                            entrySize > declaredCompressed * MAX_ZIP_COMPRESSION_RATIO
+                        ) {
+                            throw AtlasBackupSecurityException("ZIP entry exceeds maximum compression ratio (100:1)")
+                        }
+                        entryOut?.write(buffer, 0, read)
                     }
                     zis.closeEntry()
-                    results += singleFileCandidate(
-                        entryPath = entry.name,
-                        bytes = entryOut.toByteArray(),
-                        archiveHash = archiveHash,
-                        appGraph = appGraph,
-                    )
+                    if (entryOut != null) {
+                        results += singleFileCandidate(
+                            entryPath = entry.name,
+                            bytes = entryOut.toByteArray(),
+                            archiveHash = archiveHash,
+                            appGraph = appGraph,
+                        )
+                    }
                 }
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (err: Exception) {
             val safeReason = appGraph.redactor.redactMessage(err.message ?: "Invalid ZIP archive")
-            results += ImportCandidate(
-                entryPath = doc.displayName,
-                sourceProvider = SourceProvider.FILE_IMPORT_GPX,
-                archiveHash = archiveHash,
-                parse = { ImportEntryOutcome.Failed(safeReason) },
+            return listOf(
+                ImportCandidate(
+                    entryPath = doc.displayName,
+                    sourceProvider = SourceProvider.FILE_IMPORT_GPX,
+                    archiveHash = archiveHash,
+                    parse = { ImportEntryOutcome.Failed(safeReason) },
+                ),
             )
         }
         return results
