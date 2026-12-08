@@ -38,8 +38,8 @@ public struct PaywallProOfferView: View {
 
                 TvSelectableTierCard(
                     title: "TraVerse Pro · Годовой",
-                    priceText: "$29.99 / год",
-                    subtitle: "~$2.50 / мес · Автопродление, отмена в любой момент",
+                    priceText: "\(store.paywall.annualPriceDisplay) / год",
+                    subtitle: "Автопродление, отмена в любой момент · 14 дней бесплатно",
                     badgeText: "14 ДНЕЙ БЕСПЛАТНО · ЛУЧШИЙ ВЫБОР",
                     badgeTone: .highlighted,
                     isSelected: store.paywall.selectedSku == .proAnnual
@@ -49,7 +49,7 @@ public struct PaywallProOfferView: View {
 
                 TvSelectableTierCard(
                     title: "TraVerse Pro · Месячный",
-                    priceText: "$4.99 / мес",
+                    priceText: "\(store.paywall.monthlyPriceDisplay) / мес",
                     subtitle: "Помесячное продление · Без долгой привязки",
                     badgeText: "ГИБКИЙ СЕЗОННЫЙ",
                     badgeTone: .subtle,
@@ -61,7 +61,7 @@ public struct PaywallProOfferView: View {
                 if store.paywall.showFoundingLifetimeOffer {
                     TvSelectableTierCard(
                         title: "Founding Lifetime",
-                        priceText: "$79.99 разово",
+                        priceText: "\(store.paywall.lifetimePriceDisplay) разово",
                         subtitle: "Разовая покупка · Весь Solo Pro + базовый Post-MVP",
                         badgeText: "ОКНО ЗАПУСКА v1.0",
                         badgeTone: .accent,
@@ -82,7 +82,7 @@ public struct PaywallProOfferView: View {
                     store.navigate(to: .paywallProFreeComparison)
                 }
 
-            Text("14 дней бесплатно, затем автопродление $29.99/год (~$2.50/мес).\nОтмена в настройках Apple ID / Google Play за 24 ч до продления.")
+            Text("14 дней бесплатно, затем автопродление \(store.paywall.annualPriceDisplay)/год.\nОтмена в настройках Apple ID / Google Play за 24 ч до продления.")
                 .tvTextStyle(theme.typography.bodyCaption)
                 .foregroundStyle(theme.colors.inkMuted)
                 .multilineTextAlignment(.center)

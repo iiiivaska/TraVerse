@@ -305,6 +305,14 @@ extension TraVerseUiStore {
         paywall.isPurchaseInProgress = state.isPurchaseInProgress
         paywall.isRestoreInProgress = state.isRestoreInProgress
         paywall.isPurchasePending = state.isPurchasePending
+        switch state.accessState {
+        case .free: paywall.accessTier = .free
+        case .proTrial: paywall.accessTier = .proTrial
+        case .proActive: paywall.accessTier = .proActive
+        case .proOfflineGrace: paywall.accessTier = .proOfflineGrace
+        case .proLifetime: paywall.accessTier = .proLifetime
+        case .pendingUi: paywall.accessTier = .pendingUi
+        }
         paywall.showFoundingLifetimeOffer = state.showFoundingLifetimeOffer
         paywall.showOfflineRecheckBanner = state.showOfflineRecheckBanner
         paywall.activeRideDowngradeDeferred = state.activeRideDowngradeDeferred

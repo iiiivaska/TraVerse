@@ -1,7 +1,9 @@
 package com.traverse.app.di
 
+import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
+import com.traverse.app.BuildConfig
 import androidx.sqlite.db.SupportSQLiteDatabase
 import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlDriver
@@ -176,6 +178,8 @@ class TraVerseAppGraph private constructor(
     val routingAdapter: NativeRoutingAdapter,
     val fogPrepAdapter: NativeFogPrepAdapter,
     val entitlementAdapter: RevenueCatEntitlementAdapter,
+    val billingClient: AndroidRevenueCatClient?,
+    val trialReminderScheduler: AndroidTrialReminderScheduler?,
     val locationSessionAdapter: LocationSessionAdapter,
     val healthKitAdapter: HealthKitAdapter,
     val atlasMapViewModel: AtlasMapViewModel,
@@ -188,6 +192,7 @@ class TraVerseAppGraph private constructor(
     val regionPacksRoot: File,
     val regionPackCatalogClient: RegionPackCatalogClient,
     val regionPackDownloader: AndroidRegionPackDownloadAdapter,
+    private val activityTracker: CurrentActivityTracker?,
     private val uncaughtExceptionBridge: AndroidUncaughtExceptionHandlerBridge,
     private val appScope: CoroutineScope,
     private val ownsScope: Boolean,
@@ -210,6 +215,7 @@ class TraVerseAppGraph private constructor(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        activityTracker?.close()
         uncaughtExceptionBridge.uninstall()
         observabilityHub.onAppBackgrounded()
         if (ownsScope) {
@@ -227,9 +233,11 @@ class TraVerseAppGraph private constructor(
         fun createForAndroid(
             context: Context,
             riderId: UuidV7? = null,
-            revenueCatClient: RevenueCatClient = FailOpenOfflineRevenueCatClient,
+            revenueCatApiKey: String = BuildConfig.TRAVERSE_REVENUECAT_ANDROID_KEY,
+            revenueCatClient: RevenueCatClient? = null,
             healthKitClient: HealthKitSourceClient = UnavailableHealthKitClient,
-            billingActions: BillingActionPort = UnconfiguredBillingActionPort,
+            billingActions: BillingActionPort? = null,
+            trialReminderScheduler: AndroidTrialReminderScheduler? = null,
             clock: Clock = Clock { System.currentTimeMillis() },
             dispatcher: CoroutineDispatcher = Dispatchers.Default,
             regionPackHexIndex: RegionPackHexIndexPort = RegionPackHexIndexPort { _, _ -> null },
@@ -317,13 +325,33 @@ class TraVerseAppGraph private constructor(
                 metadataUrl = metadataCdnUrl,
             )
 
+            val activityTracker = CurrentActivityTracker(context.applicationContext as? Application)
+            val liveBillingClient = if (revenueCatClient == null || billingActions == null) {
+                AndroidRevenueCatClient(
+                    apiKey = revenueCatApiKey,
+                    identityStore = SharedPrefsBillingIdentityStore(context, idGen),
+                    backend = LiveAndroidRevenueCatBackend(context, activityTracker::current),
+                    redactor = redactor,
+                    onDiagnostic = onDiagnostic,
+                )
+            } else {
+                revenueCatClient as? AndroidRevenueCatClient
+            }
+            val resolvedTrialReminder = trialReminderScheduler ?: AndroidTrialReminderScheduler(
+                gateway = AndroidAlarmManagerTrialReminderGateway(context),
+                clock = clock,
+                redactor = redactor,
+            )
+
             return create(
                 riderId = riderId ?: idGen.next(),
                 storageHandle = storageHandle,
                 nativeBridges = nativeBridges,
-                revenueCatClient = revenueCatClient,
+                revenueCatClient = revenueCatClient ?: liveBillingClient ?: FailOpenOfflineRevenueCatClient,
                 healthKitClient = healthKitClient,
-                billingActions = billingActions,
+                billingActions = billingActions ?: liveBillingClient ?: UnconfiguredBillingActionPort,
+                trialReminderScheduler = resolvedTrialReminder,
+                activityTracker = activityTracker,
                 clock = clock,
                 idGenerator = idGen,
                 parentScope = CoroutineScope(SupervisorJob() + dispatcher),
@@ -405,6 +433,8 @@ class TraVerseAppGraph private constructor(
             revenueCatClient: RevenueCatClient = FailOpenOfflineRevenueCatClient,
             healthKitClient: HealthKitSourceClient = UnavailableHealthKitClient,
             billingActions: BillingActionPort = UnconfiguredBillingActionPort,
+            trialReminderScheduler: AndroidTrialReminderScheduler? = null,
+            activityTracker: CurrentActivityTracker? = null,
             clock: Clock = Clock { System.currentTimeMillis() },
             idGenerator: UuidV7Generator = UuidV7Generator(clock),
             random: Random = Random.Default,
@@ -635,6 +665,17 @@ class TraVerseAppGraph private constructor(
                 redactor = redactor,
                 scope = vmScope,
             )
+            if (trialReminderScheduler != null) {
+                // INVARIANT: ADR-004 §3 — keep Day-11 local trial reminder synced with trial start/conversion/cancellation.
+                vmScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                    paywallViewModel.uiState.collect { paywallState ->
+                        trialReminderScheduler.syncWithEntitlementState(
+                            accessState = paywallState.accessState,
+                            trialReminderAtEpochMs = paywallState.trialReminderAtEpochMs,
+                        )
+                    }
+                }
+            }
 
             return TraVerseAppGraph(
                 riderId = riderId,
@@ -656,6 +697,8 @@ class TraVerseAppGraph private constructor(
                 routingAdapter = routingAdapter,
                 fogPrepAdapter = fogPrepAdapter,
                 entitlementAdapter = entitlementAdapter,
+                billingClient = revenueCatClient as? AndroidRevenueCatClient,
+                trialReminderScheduler = trialReminderScheduler,
                 locationSessionAdapter = locationSessionAdapter,
                 healthKitAdapter = healthKitAdapter,
                 atlasMapViewModel = atlasMapViewModel,
@@ -668,6 +711,7 @@ class TraVerseAppGraph private constructor(
                 regionPacksRoot = regionPacksRoot,
                 regionPackCatalogClient = regionPackCatalogClient,
                 regionPackDownloader = regionPackDownloader,
+                activityTracker = activityTracker,
                 uncaughtExceptionBridge = uncaughtExceptionBridge,
                 appScope = if (ownsScope) parentScope else vmScope,
                 ownsScope = true,

@@ -99,8 +99,8 @@ fun PaywallProOfferScreen(
 
         TvSelectableTierCard(
             title = "TraVerse Pro · Годовой",
-            priceText = "$29.99 / год",
-            subtitle = "~$2.50 / мес · Автопродление, отмена в любой момент",
+            priceText = paywall.annualPriceLabel,
+            subtitle = "Автопродление, отмена в любой момент · 14 дней бесплатно",
             isSelected = paywall.selectedSku == ProductSku.PRO_ANNUAL,
             onSelect = { onSelectSku(ProductSku.PRO_ANNUAL) },
             badgeText = "14 ДНЕЙ БЕСПЛАТНО · ЛУЧШИЙ ВЫБОР",
@@ -109,7 +109,7 @@ fun PaywallProOfferScreen(
 
         TvSelectableTierCard(
             title = "TraVerse Pro · Месячный",
-            priceText = "$4.99 / мес",
+            priceText = paywall.monthlyPriceLabel,
             subtitle = "Помесячное продление · Без долгой привязки",
             isSelected = paywall.selectedSku == ProductSku.PRO_MONTHLY,
             onSelect = { onSelectSku(ProductSku.PRO_MONTHLY) },
@@ -117,15 +117,17 @@ fun PaywallProOfferScreen(
             badgeTone = TvTierBadgeTone.Subtle,
         )
 
-        TvSelectableTierCard(
-            title = "Founding Lifetime",
-            priceText = "$79.99 разово",
-            subtitle = "Разовая покупка · Весь Solo Pro + базовый Post-MVP",
-            isSelected = paywall.selectedSku == ProductSku.FOUNDING_LIFETIME,
-            onSelect = { onSelectSku(ProductSku.FOUNDING_LIFETIME) },
-            badgeText = "ОКНО ЗАПУСКА V1.0",
-            badgeTone = TvTierBadgeTone.Accent,
-        )
+        if (paywall.showFoundingLifetimeOffer) {
+            TvSelectableTierCard(
+                title = "Founding Lifetime",
+                priceText = paywall.lifetimePriceLabel,
+                subtitle = "Разовая покупка · Весь Solo Pro + базовый Post-MVP",
+                isSelected = paywall.selectedSku == ProductSku.FOUNDING_LIFETIME,
+                onSelect = { onSelectSku(ProductSku.FOUNDING_LIFETIME) },
+                badgeText = "ОКНО ЗАПУСКА V1.0",
+                badgeTone = TvTierBadgeTone.Accent,
+            )
+        }
 
         if (!paywall.errorMessage.isNullOrBlank()) {
             TvToast(message = paywall.errorMessage, tone = TvToastTone.Info)
@@ -147,7 +149,7 @@ fun PaywallProOfferScreen(
         )
 
         Text(
-            text = "14 дней бесплатно, затем автопродление $29.99/год (~$2.50/мес).\nОтмена в настройках Google Play за 24 ч до продления.",
+            text = "14 дней бесплатно, затем автопродление ${paywall.legalDisclosurePrice}.\nОтмена в настройках Google Play за 24 ч до продления.",
             style = theme.typography.bodyCaption.textStyle,
             color = theme.colors.inkMuted,
             textAlign = TextAlign.Center,

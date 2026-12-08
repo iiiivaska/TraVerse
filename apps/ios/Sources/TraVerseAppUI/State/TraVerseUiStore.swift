@@ -35,6 +35,7 @@ public final class TraVerseUiStore: ObservableObject {
     private let healthKitImportPort: (any TraVerseHealthKitImportPort)?
     private let routeGpxExportPort: (any TraVerseRouteGpxExportPort)?
     private let regionPackDownloadPort: (any TraVerseRegionPackDownloadPort)?
+    private let billingPort: (any TraVerseBillingPort)?
     private let intentForwarder: (any TraVerseKmpIntentForwarding)?
 
     public init(
@@ -50,6 +51,7 @@ public final class TraVerseUiStore: ObservableObject {
         healthKitImportPort: (any TraVerseHealthKitImportPort)? = nil,
         routeGpxExportPort: (any TraVerseRouteGpxExportPort)? = nil,
         regionPackDownloadPort: (any TraVerseRegionPackDownloadPort)? = nil,
+        billingPort: (any TraVerseBillingPort)? = nil,
         intentForwarder: (any TraVerseKmpIntentForwarding)? = nil,
         atlasMap: AtlasMapUiSnapshot = .previewDefault,
         activeRide: ActiveRideHudUiSnapshot = .previewDefault,
@@ -73,6 +75,7 @@ public final class TraVerseUiStore: ObservableObject {
         self.healthKitImportPort = healthKitImportPort
         self.routeGpxExportPort = routeGpxExportPort
         self.regionPackDownloadPort = regionPackDownloadPort
+        self.billingPort = billingPort ?? (appGraph?.entitlements as? any TraVerseBillingPort)
 
         var initialAtlas = atlasMap
         if let graph = appGraph {
@@ -130,6 +133,9 @@ public final class TraVerseUiStore: ObservableObject {
             appGraph?.bikeGarage.loadGarage()
         case .paywallProOffer, .paywallProFreeComparison:
             appGraph?.paywall.load(isRideActive: activeRide.isRideActive)
+            if billingPort != nil {
+                Task { await refreshPaywallStorefront() }
+            }
         default:
             break
         }
@@ -661,6 +667,18 @@ public final class TraVerseUiStore: ObservableObject {
     public func selectPaywallSku(_ sku: TraVersePaywallSku) {
         paywall.selectedSku = sku
         intentForwarder?.selectPaywallSku(sku)
+    }
+
+    public func refreshPaywallStorefront() async {
+        guard let billingPort else { return }
+        let storefront = await billingPort.fetchStorefront()
+        paywall.annualPriceDisplay = storefront.formattedPrice(for: .proAnnual, fallback: "$29.99")
+        paywall.monthlyPriceDisplay = storefront.formattedPrice(for: .proMonthly, fallback: "$4.99")
+        paywall.lifetimePriceDisplay = storefront.formattedPrice(for: .foundingLifetime, fallback: "$79.99")
+        paywall.showFoundingLifetimeOffer = storefront.effectiveFoundingLifetimeOfferEnabled
+        if !paywall.showFoundingLifetimeOffer && paywall.selectedSku == .foundingLifetime {
+            paywall.selectedSku = .proAnnual
+        }
     }
 
     public func startSelectedPaywallPurchase() {

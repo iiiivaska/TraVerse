@@ -1,6 +1,7 @@
 package com.traverse.app.ui.model
 
 import androidx.compose.runtime.Immutable
+import com.traverse.app.di.BillingStorefrontCatalog
 import com.traverse.domain.entitlements.ProductSku
 import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.IntegrityFlag
@@ -216,6 +217,10 @@ data class PaywallDisplayProjection(
     val remainingFreeSmartQuests: Int,
     val primaryCtaLabel: String,
     val errorMessage: String?,
+    val annualPriceLabel: String = "$29.99 / год",
+    val monthlyPriceLabel: String = "$4.99 / мес",
+    val lifetimePriceLabel: String = "$79.99 разово",
+    val legalDisclosurePrice: String = "$29.99/год",
 )
 
 object TraVerseUiProjector {
@@ -582,13 +587,28 @@ object TraVerseUiProjector {
         )
     }
 
-    fun projectPaywall(state: PaywallUiState): PaywallDisplayProjection {
+    fun projectPaywall(
+        state: PaywallUiState,
+        catalog: BillingStorefrontCatalog = BillingStorefrontCatalog.offlineDefault(),
+    ): PaywallDisplayProjection {
+        val annualFormatted = catalog.products[ProductSku.PRO_ANNUAL]?.formattedPrice?.takeIf { it.isNotBlank() }
+        val monthlyFormatted = catalog.products[ProductSku.PRO_MONTHLY]?.formattedPrice?.takeIf { it.isNotBlank() }
+        val lifetimeFormatted = catalog.products[ProductSku.FOUNDING_LIFETIME]?.formattedPrice?.takeIf { it.isNotBlank() }
+
+        val annualCardPrice = annualFormatted?.let { "$it / год" } ?: "$29.99 / год"
+        val monthlyCardPrice = monthlyFormatted?.let { "$it / мес" } ?: "$4.99 / мес"
+        val lifetimeCardPrice = lifetimeFormatted?.let { "$it разово" } ?: "$79.99 разово"
+        val annualInline = annualFormatted?.let { "$it/ГОД" } ?: "$29.99/ГОД"
+        val monthlyInline = monthlyFormatted?.let { "$it/МЕС" } ?: "$4.99/МЕС"
+        val lifetimeInline = lifetimeFormatted ?: "$79.99"
+        val legalAnnual = annualFormatted?.let { "$it/год" } ?: "$29.99/год"
+
         val ctaLabel = when {
             state.accessState.hasProAccess -> "TRAVERSE PRO АКТИВЕН"
             state.isPurchasePending -> "ОЖИДАНИЕ ПОДТВЕРЖДЕНИЯ…"
-            state.selectedSku == ProductSku.PRO_MONTHLY -> "НАЧАТЬ PRO · $4.99/МЕС"
-            state.selectedSku == ProductSku.FOUNDING_LIFETIME -> "FOUNDING LIFETIME · $79.99"
-            else -> "14 ДНЕЙ БЕСПЛАТНО · $29.99/ГОД"
+            state.selectedSku == ProductSku.PRO_MONTHLY -> "НАЧАТЬ PRO · $monthlyInline"
+            state.selectedSku == ProductSku.FOUNDING_LIFETIME -> "FOUNDING LIFETIME · $lifetimeInline"
+            else -> "14 ДНЕЙ БЕСПЛАТНО · $annualInline"
         }
 
         return PaywallDisplayProjection(
@@ -602,6 +622,10 @@ object TraVerseUiProjector {
             remainingFreeSmartQuests = state.remainingFreeSmartQuests,
             primaryCtaLabel = ctaLabel,
             errorMessage = state.errorMessage,
+            annualPriceLabel = annualCardPrice,
+            monthlyPriceLabel = monthlyCardPrice,
+            lifetimePriceLabel = lifetimeCardPrice,
+            legalDisclosurePrice = legalAnnual,
         )
     }
 

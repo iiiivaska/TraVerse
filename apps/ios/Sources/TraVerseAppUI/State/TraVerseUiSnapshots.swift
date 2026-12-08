@@ -578,16 +578,25 @@ public struct PaywallUiSnapshot: Sendable, Equatable {
     public var activeRideDowngradeDeferred: Bool
     public var remainingFreeSmartQuests: Int
     public var zeroDataLockInGuaranteed: Bool
+    public var annualPriceDisplay: String
+    public var monthlyPriceDisplay: String
+    public var lifetimePriceDisplay: String
     public var errorMessage: String?
 
     public var primaryCtaTitle: String {
+        if accessTier.hasProAccess {
+            return "TRAVERSE PRO АКТИВЕН"
+        }
+        if isPurchasePending {
+            return "ОЖИДАНИЕ ПОДТВЕРЖДЕНИЯ…"
+        }
         switch selectedSku {
         case .proAnnual:
-            return "14 ДНЕЙ БЕСПЛАТНО · $29.99/ГОД"
+            return "14 ДНЕЙ БЕСПЛАТНО · \(annualPriceDisplay)/ГОД"
         case .proMonthly:
-            return "ОФОРМИТЬ PRO · $4.99/МЕС"
+            return "ОФОРМИТЬ PRO · \(monthlyPriceDisplay)/МЕС"
         case .foundingLifetime:
-            return "КУПИТЬ FOUNDING LIFETIME · $79.99"
+            return "КУПИТЬ FOUNDING LIFETIME · \(lifetimePriceDisplay)"
         }
     }
 
@@ -603,6 +612,9 @@ public struct PaywallUiSnapshot: Sendable, Equatable {
         activeRideDowngradeDeferred: Bool = false,
         remainingFreeSmartQuests: Int = 3,
         zeroDataLockInGuaranteed: Bool = true,
+        annualPriceDisplay: String = "$29.99",
+        monthlyPriceDisplay: String = "$4.99",
+        lifetimePriceDisplay: String = "$79.99",
         errorMessage: String? = nil
     ) {
         self.isLoading = isLoading
@@ -616,6 +628,9 @@ public struct PaywallUiSnapshot: Sendable, Equatable {
         self.activeRideDowngradeDeferred = activeRideDowngradeDeferred
         self.remainingFreeSmartQuests = remainingFreeSmartQuests
         self.zeroDataLockInGuaranteed = zeroDataLockInGuaranteed
+        self.annualPriceDisplay = annualPriceDisplay
+        self.monthlyPriceDisplay = monthlyPriceDisplay
+        self.lifetimePriceDisplay = lifetimePriceDisplay
         self.errorMessage = errorMessage
     }
 

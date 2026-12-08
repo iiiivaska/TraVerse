@@ -35,6 +35,11 @@
             android:exported="false"
             android:foregroundServiceType="location" />
 
+        <!-- INVARIANT: ADR-004 §3 & Gate 9 — non-exported Day-11 trial reminder receiver (zero PII/coordinates). -->
+        <receiver
+            android:name=".di.TrialReminderReceiver"
+            android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
