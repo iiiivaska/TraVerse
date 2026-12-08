@@ -166,7 +166,7 @@ fun TvDesignSystemCatalogScreen(
 private fun CatalogHeader() {
     val theme = LocalTvTheme.current
     Column(verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm)) {
-        TvInverseHeaderPill(title = "DESIGN SYSTEM · V0.2.1", value = "147 TOKENS · 23 TV*")
+        TvInverseHeaderPill(title = "DESIGN SYSTEM · V1.0.0", value = "147 TOKENS · 23 TV*")
         Text(
             text = "TraVerse Design System Catalog",
             style = theme.typography.headingH1.textStyle,

@@ -89,7 +89,7 @@ public struct TvDesignSystemCatalogView: View {
     private func headerSection(theme: TvTheme) -> some View {
         VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
             TvInverseHeaderPill(
-                title: "DESIGN SYSTEM · V0.2.1",
+                title: "DESIGN SYSTEM · V1.0.0",
                 value: "147 TOKENS · 23 TV*"
             )
 

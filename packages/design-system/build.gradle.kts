@@ -6,7 +6,7 @@ plugins {
 }
 
 group = "com.traverse.designsystem"
-version = "0.2.1"
+version = "1.0.0"
 
 android {
     namespace = "com.traverse.designsystem"
