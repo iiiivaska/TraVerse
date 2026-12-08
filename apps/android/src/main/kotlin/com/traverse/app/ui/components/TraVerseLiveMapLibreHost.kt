@@ -11,11 +11,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.traverse.adapters.nativebridge.*
-import com.traverse.app.di.RegionPackRouting
 import com.traverse.app.di.TraVerseAppGraph
 import com.traverse.designsystem.generated.LocalTvTheme
 import com.traverse.designsystem.generated.TvTheme
@@ -23,6 +24,7 @@ import com.traverse.domain.model.GeoCoordinate
 import com.traverse.mapfog.*
 import com.traverse.presentation.atlas.FogDisplayMode
 import java.io.File
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.maplibre.android.camera.CameraPosition
@@ -39,12 +41,7 @@ import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
 
 internal class LiveMapHost(val graph: TraVerseAppGraph, val preview: Boolean) {
-    val directory =
-        File(
-            graph.storagePaths.mainDbFile.parentFile?.parentFile,
-            "region_packs/ru-mow-moscow-center",
-        )
-    val tiles = File(directory, "basemap.pmtiles")
+    val tiles = File(graph.regionPackDirectory, "basemap.pmtiles")
     val packAvailable = tiles.isFile
 }
 
@@ -277,21 +274,19 @@ internal fun TraVerseLiveMapLibreHost(
         }
     }
     var previewLine by remember(host) { mutableStateOf<LineString?>(null) }
-    LaunchedEffect(host) {
-        previewLine =
-            withContext(Dispatchers.IO) {
-                if (
-                    !RegionPackRouting.open(
-                        host.directory,
-                        context.cacheDir,
-                        graph.routingAdapter,
-                    ) || !host.preview
-                )
-                    return@withContext null
-                graph.routingAdapter.computeRoute(previewWaypoints)?.let {
-                    LineString.fromPolyline(it.encodedPolyline, it.polylinePrecision)
+    LaunchedEffect(host, owner) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            graph.foregroundRouting.whileInUse {
+                if (host.preview && previewLine == null) {
+                    previewLine = withContext(Dispatchers.IO) {
+                        graph.routingAdapter.computeRoute(previewWaypoints)?.let {
+                            LineString.fromPolyline(it.encodedPolyline, it.polylinePrecision)
+                        }
+                    }
                 }
+                awaitCancellation()
             }
+        }
     }
     val route =
         remember(atlas.plannedRoute, previewLine) {

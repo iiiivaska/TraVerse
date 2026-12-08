@@ -188,6 +188,14 @@ class TraVerseAppGraph private constructor(
 ) : AutoCloseable {
     private val closed = AtomicBoolean(false)
 
+    internal val regionPackDirectory =
+        File(storagePaths.mainDbFile.parentFile?.parentFile, "region_packs/ru-mow-moscow-center")
+
+    private val regionPackRouting = RegionPackRouting(
+        regionPackDirectory, storagePaths.cacheDbFile.absoluteFile.parentFile.let { it.parentFile ?: it }, routingAdapter,
+    )
+    internal val foregroundRouting = ForegroundRoutingSession(regionPackRouting::open, routingAdapter::close)
+
     val storage: StorageRepository
         get() = storageHandle.repository
 
