@@ -90,18 +90,21 @@ final class LivePortsTests: XCTestCase {
         let bridge = ThreadCheckingBridge(verifyEligiblePoints: { points in
             XCTAssertEqual(points.map(\.lat), [0.0, 0.001])
         }, core: core)
-        let adapter = NativeActivityImportAdapter(nativeCore: bridge) { tracks in
-            let cells = Set(try XCTUnwrap(tracks.first).cells)
-            XCTAssertTrue(cells.isSuperset(of: expected))
-            XCTAssertTrue(cells.isDisjoint(with: rejected))
-            XCTAssertEqual(tracks.first?.track.points.count, 6)
+        let descending: NativeElevationProvider = { lat, _ in 500 - lat * 111_200 * 0.05 }
+        for provider in [nil, descending] {
+            let adapter = NativeActivityImportAdapter(nativeCore: bridge, elevationProvider: provider) { tracks in
+                let cells = Set(try XCTUnwrap(tracks.first).cells)
+                XCTAssertTrue(cells.isSuperset(of: expected))
+                XCTAssertTrue(cells.isDisjoint(with: rejected))
+                XCTAssertEqual(tracks.first?.track.points.count, 6)
+            }
+            let result = try await adapter.startImport(fileURLs: [file])
+            XCTAssertGreaterThan(try XCTUnwrap(result.completedHexCount), 0)
         }
-        let result = try await adapter.startImport(fileURLs: [file])
-        XCTAssertGreaterThan(try XCTUnwrap(result.completedHexCount), 0)
     }
 
-    func testImportPreservesSustainedDescentWithoutDEM() async throws {
-        try await checkSustainedImport(elevationProvider: nil, shouldUnlock: true)
+    func testImportRejectsSustainedFastTrackWithoutDEM() async throws {
+        try await checkSustainedImport(elevationProvider: nil, shouldUnlock: false)
     }
 
     func testImportUsesDEMToDistinguishFlatRoadFromDescent() async throws {

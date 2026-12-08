@@ -317,21 +317,17 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
             var batch = [NativeTrackPoint]()
             var previousIndex: Int?
             for segment in UnsafeBufferPointer(start: output.segments, count: output.segment_count) {
-                switch segment.classification {
-                case TV_REC_SEG_CLEAN, TV_REC_SEG_INTERPOLATED_GAP, TV_REC_SEG_UNVERIFIED_NO_TIMESTAMP:
-                    break
-                case TV_REC_SEG_SUSPECTED_MOTORIZED where elevationProvider == nil && segment.max_speed_kmh <= 75:
-                    break
-                default: continue
-                }
+                guard segment.classification == TV_REC_SEG_CLEAN ||
+                        segment.classification == TV_REC_SEG_INTERPOLATED_GAP ||
+                        segment.classification == TV_REC_SEG_UNVERIFIED_NO_TIMESTAMP else { continue }
                 if previousIndex != segment.start_index, !batch.isEmpty {
                     batches.append(batch)
                     batch = []
                 }
                 for i in segment.start_index..<segment.end_index where output.point_discarded[i] == 0 && i != previousIndex {
                     let point = points[i]
-                    // The H3 converter reclassifies without DEM. Keep eligible paths within its 25 s sustained-speed window.
-                    if batch.count >= 2, let first = batch.first, let last = batch.last,
+                    // H3 reclassifies without DEM; keep DEM-classified clean edges within its sustained-speed window.
+                    if elevationProvider != nil, segment.classification == TV_REC_SEG_CLEAN, batch.count >= 2, let first = batch.first, let last = batch.last,
                        Double(point.timestampMs) - Double(first.timestampMs) > 25_000 {
                         batches.append(batch)
                         batch = [last]
