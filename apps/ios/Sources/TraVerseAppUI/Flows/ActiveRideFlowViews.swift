@@ -1,0 +1,398 @@
+import SwiftUI
+import TraVerseDesignSystem
+
+public struct RideHudActiveSunlightView: View {
+    @Environment(\.tvTheme) private var theme
+    @ObservedObject private var store: TraVerseUiStore
+
+    public init(store: TraVerseUiStore) {
+        self.store = store
+    }
+
+    public var body: some View {
+        let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        let isPaused = store.activeRide.phase == .paused
+
+        ZStack(alignment: .bottom) {
+            VStack(spacing: 0) {
+                TraVerseMapViewportBackdrop(style: .sunlightActiveRide)
+                    .frame(maxWidth: .infinity, minHeight: sizing.mapShortHeroHeight)
+                    .overlay(alignment: .top) {
+                        TvManeuverBanner(
+                            distanceText: store.activeRide.maneuverDistanceText,
+                            instructionText: store.activeRide.maneuverInstructionText,
+                            icon: store.activeRide.maneuverIcon
+                        )
+                        .padding(.horizontal, theme.metrics.safeAreaSide)
+                        .padding(.top, theme.metrics.spacingMd)
+                    }
+                Spacer(minLength: 0)
+            }
+
+            VStack(spacing: theme.metrics.spacingSm) {
+                Button(action: { store.navigate(to: .rideHudGpsLostTunnel) }) {
+                    TvStatusChip(
+                        label: isPaused ? "ПАУЗА · WAL 1 ГЦ СОХРАНЁН" : "ЗАПИСЬ · ОФЛАЙН · WAL 1 ГЦ",
+                        state: isPaused ? .paused : .active
+                    )
+                }
+                .buttonStyle(.plain)
+
+                // INVARIANT: SunlightHUD dock is strictly opaque (no blur/glass) for outdoor direct sunlight contrast.
+                TvTactileDock(
+                    showGrabHandle: false,
+                    surfacePreference: store.surfaceGlassPreference,
+                    overrideReduceTransparency: store.overrideReduceTransparency
+                ) {
+                    VStack(spacing: theme.metrics.spacingMd) {
+                        TvInverseHeaderPill(
+                            title: isPaused ? "ЗАЕЗД НА ПАУЗЕ · ОФЛАЙН" : "АКТИВНЫЙ ЗАЕЗД · ОФЛАЙН",
+                            value: store.activeRide.elapsedFormatted
+                        )
+
+                        HStack(spacing: theme.metrics.spacingLg) {
+                            TvMetricCell(
+                                value: store.activeRide.distanceKmFormatted,
+                                unit: "КМ",
+                                label: "ДИСТАНЦИЯ",
+                                accent: .primary
+                            )
+                            TvMetricCell(
+                                value: store.activeRide.avgSpeedKmhFormatted,
+                                unit: "КМ/Ч",
+                                label: "СРЕДНЯЯ",
+                                accent: .primary
+                            )
+                        }
+
+                        HStack(spacing: theme.metrics.spacingLg) {
+                            TvMetricCell(
+                                value: store.activeRide.newHexesFormatted,
+                                unit: "H3",
+                                label: "НОВЫХ ГЕКСОВ",
+                                accent: .cobalt
+                            )
+                            TvMetricCell(
+                                value: store.activeRide.toQuestGoalKmFormatted,
+                                unit: "КМ",
+                                label: "ДО ЦЕЛИ КВЕСТА",
+                                accent: .red
+                            )
+                        }
+
+                        TvTactileScrubber(
+                            value: store.activeRide.progressFraction,
+                            valueLabel: store.activeRide.targetDurationLabel,
+                            accessibilityLabel: "Прогресс заезда",
+                            onValueChange: { store.updateRideProgressScrubber($0) }
+                        )
+
+                        HStack(spacing: theme.metrics.spacing3xl) {
+                            TvRoundHudButton(
+                                icon: .lock,
+                                role: .secondary,
+                                accessibilityLabel: store.activeRide.isScreenLocked ? "Разблокировать экран" : "Блокировка экрана"
+                            ) {
+                                store.toggleRideScreenLock()
+                            }
+
+                            TvRoundHudButton(
+                                icon: isPaused ? .play : .pause,
+                                role: .primary,
+                                accessibilityLabel: isPaused ? "Продолжить запись" : "Пауза записи"
+                            ) {
+                                store.toggleRidePause()
+                            }
+
+                            TvRoundHudButton(
+                                icon: .voice,
+                                role: .secondary,
+                                accessibilityLabel: store.activeRide.isVoiceGuidanceEnabled ? "Выключить голос" : "Включить голос"
+                            ) {
+                                store.toggleRideVoiceGuidance()
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+
+                        if isPaused {
+                            TvPrimaryButton(title: "ЗАВЕРШИТЬ ЗАЕЗД") {
+                                store.finishActiveRide()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .background(theme.colors.surfaceBase)
+    }
+}
+
+public struct RideHudGpsLostTunnelView: View {
+    @Environment(\.tvTheme) private var theme
+    @ObservedObject private var store: TraVerseUiStore
+
+    public init(store: TraVerseUiStore) {
+        self.store = store
+    }
+
+    public var body: some View {
+        let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        let formattedWalPoints = Self.formatRussianInteger(store.activeRide.walSavedPointsCount)
+
+        ZStack(alignment: .bottom) {
+            VStack(spacing: 0) {
+                TraVerseMapViewportBackdrop(style: .tunnelGpsLost)
+                    .frame(maxWidth: .infinity, minHeight: sizing.mapShortHeroHeight)
+                    .overlay(alignment: .top) {
+                        TvAlertBanner(
+                            title: "СЛАБЫЙ GPS · ТОННЕЛЬ (< 300 М)",
+                            message: "WAL-журнал сохранён. Трек восстановится автоматически на выезде без телепортаций.",
+                            icon: .signalLost
+                        )
+                        .padding(.horizontal, theme.metrics.safeAreaSide)
+                        .padding(.top, theme.metrics.spacingMd)
+                    }
+                Spacer(minLength: 0)
+            }
+
+            VStack(spacing: theme.metrics.spacingSm) {
+                TvStatusChip(label: "НЕТ GPS · ТОННЕЛЬ · WAL OK", state: .signalLost)
+
+                TvTactileDock(
+                    showGrabHandle: false,
+                    surfacePreference: store.surfaceGlassPreference,
+                    overrideReduceTransparency: store.overrideReduceTransparency
+                ) {
+                    VStack(spacing: theme.metrics.spacingMd) {
+                        TvInverseHeaderPill(
+                            title: "WAL 1 ГЦ · ТОННЕЛЬ \(store.activeRide.tunnelLengthMeters) М",
+                            value: store.activeRide.tunnelElapsedFormatted
+                        )
+
+                        HStack(spacing: theme.metrics.spacingLg) {
+                            TvMetricCell(
+                                value: store.activeRide.tunnelDistanceKmFormatted,
+                                unit: "КМ",
+                                label: "ДИСТАНЦИЯ",
+                                accent: .primary
+                            )
+                            TvMetricCell(
+                                value: store.activeRide.filteredDriftMetersText,
+                                unit: "М",
+                                label: "ДРЕЙФ ОТСЕЯН",
+                                accent: .red
+                            )
+                        }
+
+                        TvLeaderRow(label: "СОХРАНЕНО НА ДИСК", value: "\(formattedWalPoints) ТОЧЕК · FSYNC OK")
+                        TvLeaderRow(label: "АВТО-ВОССТАНОВЛЕНИЕ", value: "GRIDPATH < 300 М", accent: .cobalt)
+
+                        TvPrimaryButton(title: "ЗАВЕРШИТЬ ЗАЕЗД") {
+                            store.finishActiveRide()
+                        }
+                    }
+                }
+            }
+        }
+        .background(theme.colors.surfaceBase)
+    }
+
+    private static func formatRussianInteger(_ value: Int) -> String {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.groupingSeparator = " "
+        return formatter.string(from: NSNumber(value: value)) ?? "\(value)"
+    }
+}
+
+public struct PostRideAntiCheatView: View {
+    @Environment(\.tvTheme) private var theme
+    @ObservedObject private var store: TraVerseUiStore
+
+    public init(store: TraVerseUiStore) {
+        self.store = store
+    }
+
+    public var body: some View {
+        let sizing = TraVerseUiLayoutMetrics(theme: theme)
+
+        ZStack(alignment: .bottom) {
+            VStack(spacing: 0) {
+                TraVerseMapViewportBackdrop(style: .antiCheatQuarantine)
+                    .frame(maxWidth: .infinity, minHeight: sizing.mapShortHeroHeight)
+                    .overlay(alignment: .top) {
+                        TvTopFloatingBar(
+                            title: "ФИНИШ · ПРОВЕРКА ТРЕКА",
+                            leadingIcon: .hexagon,
+                            actions: [
+                                TvFloatingBarAction(id: "layers", icon: .layers, accessibilityLabel: "Слои") {},
+                                TvFloatingBarAction(id: "recenter", icon: .recenter, accessibilityLabel: "Центрировать") {},
+                            ],
+                            surfacePreference: store.surfaceGlassPreference,
+                            overrideReduceTransparency: store.overrideReduceTransparency
+                        )
+                        .padding(.top, theme.metrics.spacingMd)
+                    }
+                Spacer(minLength: 0)
+            }
+
+            TvTactileDock(
+                showGrabHandle: false,
+                surfacePreference: store.surfaceGlassPreference,
+                overrideReduceTransparency: store.overrideReduceTransparency
+            ) {
+                VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
+                    TvInverseHeaderPill(
+                        title: "ЗАСЧИТАНО В АТЛАС",
+                        value: "\(store.postRide.acceptedDistanceKm) КМ · +\(store.postRide.acceptedHexCount) ГЕКС"
+                    )
+
+                    TvWarningActionCard(
+                        title: "КАРАНТИН СЕГМЕНТА · SUSPECTED_MOTORIZED",
+                        message: "Последние \(store.postRide.quarantinedTailKm) км (ср. \(store.postRide.quarantinedSpeedKmh) км/ч по ровному профилю SRTM) исключены из Fog of War. Основной заезд (\(store.postRide.acceptedDistanceKm) км · +\(store.postRide.acceptedHexCount) гекс) полностью сохранён.",
+                        primaryActionLabel: "Оставить обрезку",
+                        secondaryActionLabel: "Это был спуск",
+                        onPrimaryAction: { store.keepQuarantinedTrim() },
+                        onSecondaryAction: { store.overrideQuarantinedDescent() }
+                    )
+
+                    if store.postRide.integrity == .userOverriddenDescent {
+                        TvToast(message: "Спуск подтверждён райдером · хвост возвращён в трек", tone: .info)
+                    }
+
+                    TvLeaderRow(
+                        label: "ОТКРЫТО НОВЫХ ГЕКСОВ",
+                        value: "+\(store.postRide.acceptedHexCount) H3 RES 10",
+                        accent: .cobalt
+                    )
+
+                    TvLeaderRow(
+                        label: "ХВОСТ В КАРАНТИНЕ",
+                        value: "\(store.postRide.quarantinedTailKm) КМ · \(store.postRide.quarantinedSpeedKmh) КМ/Ч",
+                        accent: .red
+                    )
+
+                    TvPrimaryButton(title: "СОХРАНИТЬ И ОТКРЫТКА 9:16") {
+                        store.navigate(to: .postRideShareCard)
+                    }
+                }
+            }
+        }
+        .background(theme.colors.surfaceBase)
+    }
+}
+
+public struct PostRideShareCardView: View {
+    @Environment(\.tvTheme) private var theme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ObservedObject private var store: TraVerseUiStore
+
+    public init(store: TraVerseUiStore) {
+        self.store = store
+    }
+
+    public var body: some View {
+        let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusXl, style: .continuous)
+        let pillShape = RoundedRectangle(cornerRadius: theme.metrics.radiusPill, style: .continuous)
+
+        TraVerseScrollableColumn {
+            TvInverseHeaderPill(title: "ОТКРЫТКА ФИНИША · 9:16", value: "ДОМ СКРЫТ")
+
+                VStack(spacing: 0) {
+                    ZStack(alignment: .bottom) {
+                        TraVerseMapViewportBackdrop(style: .sharePostcard)
+                            .frame(maxWidth: .infinity, minHeight: sizing.postcardMapHeight, maxHeight: sizing.postcardMapHeight)
+                            .overlay(alignment: .bottomLeading) {
+                                Text("PRIVACY ZONE")
+                                    .tvTextStyle(theme.typography.monoCapsule)
+                                    .foregroundStyle(theme.colors.inkPrimary)
+                                    .padding(.horizontal, theme.metrics.spacingSm)
+                                    .padding(.vertical, theme.metrics.spacingXs)
+                                    .background(theme.colors.surfaceDock, in: pillShape)
+                                    .overlay(pillShape.strokeBorder(theme.colors.borderFocus, lineWidth: sizing.hairline))
+                                    .padding(.leading, theme.metrics.spacing3xl)
+                                    .padding(.bottom, theme.metrics.spacing3xl + theme.metrics.spacing2xl)
+                            }
+
+                        TvOverlayBadge(
+                            leadingText: "Privacy Zone скрыта",
+                            trailingText: "© OpenStreetMap contributors",
+                            icon: .shield,
+                            surfacePreference: store.surfaceGlassPreference,
+                            overrideReduceTransparency: store.overrideReduceTransparency
+                        )
+                        .padding(.horizontal, theme.metrics.spacingMd)
+                        .padding(.bottom, theme.metrics.spacingMd)
+                    }
+
+                    VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
+                        Text("+\(store.postRide.postcardHeroHexes) ГЕКСА · \(store.postRide.acceptedDistanceKm) КМ")
+                            .tvTextStyle(theme.typography.displayHero)
+                            .foregroundStyle(theme.colors.accentAmber)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        Text(store.postRide.districtSummaryTitle)
+                            .tvTextStyle(theme.typography.headingH2)
+                            .foregroundStyle(theme.colors.inkPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        HStack(spacing: theme.metrics.spacingSm) {
+                            Text("TRAVERSE · TRAVERSE.BIKE")
+                                .tvTextStyle(theme.typography.monoCapsule)
+                                .foregroundStyle(theme.colors.inkMuted)
+                            Spacer(minLength: theme.metrics.spacingSm)
+                            Text("H3 RES 10 ATLAS")
+                                .tvTextStyle(theme.typography.monoCapsule)
+                                .foregroundStyle(theme.colors.accentCorridor)
+                        }
+
+                        Text("Зона «\(store.postRide.privacyZoneName)» скрыта (jitter 50–150 м) · 100% локально")
+                            .tvTextStyle(theme.typography.bodyCaption)
+                            .foregroundStyle(theme.colors.inkMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(theme.metrics.spacingLg)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(theme.colors.surfaceDock)
+                }
+                .clipShape(cardShape)
+                .overlay(cardShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
+
+                if !store.postRide.isSocialShareEligible {
+                    TvStatusBanner(
+                        title: "APPLE 5.1.3 · HEALTHKIT ОГРАНИЧЕНИЕ",
+                        message: "Треки, импортированные из Apple HealthKit, нельзя публиковать во внешние соцсети.",
+                        tone: .info
+                    )
+                }
+
+                if dynamicTypeSize.isAccessibilitySize {
+                    VStack(spacing: theme.metrics.spacingSm) {
+                        TvPrimaryButton(
+                            title: "ПОДЕЛИТЬСЯ",
+                            state: store.postRide.isSocialShareEligible ? .default : .disabled
+                        ) {
+                            store.confirmPostcardShare()
+                        }
+                        TvSecondaryButton(title: "В АТЛАС") {
+                            store.dismissPostcardToAtlas()
+                        }
+                    }
+                } else {
+                    HStack(spacing: theme.metrics.spacingSm) {
+                        TvPrimaryButton(
+                            title: "ПОДЕЛИТЬСЯ",
+                            state: store.postRide.isSocialShareEligible ? .default : .disabled
+                        ) {
+                            store.confirmPostcardShare()
+                        }
+                    TvSecondaryButton(title: "В АТЛАС") {
+                        store.dismissPostcardToAtlas()
+                    }
+                    .frame(maxWidth: sizing.compactPillMinWidth * 2)
+                }
+            }
+        }
+    }
+}

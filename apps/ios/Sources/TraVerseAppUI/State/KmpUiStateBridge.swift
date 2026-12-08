@@ -1,0 +1,219 @@
+import Foundation
+import TraVerseAppCore
+
+#if canImport(TraVersePresentationCore)
+import TraVersePresentationCore
+
+// INVARIANT: ADR-001 §2 — Observe SKIE AsyncSequence streams under structured cancellation on @MainActor.
+final class LiveKmpIntentForwarder: TraVerseKmpIntentForwarding, @unchecked Sendable {
+    private let summary: KmpPostRideSummaryAdapter?
+    private let paywall: KmpPaywallAdapter?
+
+    init(graph: TraVerseAppGraph) {
+        self.summary = graph.postRideSummary as? KmpPostRideSummaryAdapter
+        self.paywall = graph.paywall as? KmpPaywallAdapter
+    }
+
+    func overrideQuarantinedDescent() {
+        summary?.dispatch(PostRideSummaryIntentOverrideQuarantinedDescent.shared)
+    }
+
+    func selectPaywallSku(_ sku: TraVersePaywallSku) {
+        let kmpSku: ProductSku
+        switch sku {
+        case .proAnnual: kmpSku = .proAnnual
+        case .proMonthly: kmpSku = .proMonthly
+        case .foundingLifetime: kmpSku = .foundingLifetime
+        }
+        paywall?.dispatch(PaywallIntentSelectSku(sku: kmpSku))
+    }
+
+    func purchaseSelectedSku() {
+        paywall?.dispatch(PaywallIntentPurchaseSelectedSku.shared)
+    }
+
+    func continueFree() {
+        paywall?.dispatch(PaywallIntentContinueFree.shared)
+    }
+}
+
+extension TraVerseUiStore {
+    static func makeKmpIntentForwarder(graph: TraVerseAppGraph?) -> TraVerseKmpIntentForwarding? {
+        guard let graph else { return nil }
+        return LiveKmpIntentForwarder(graph: graph)
+    }
+
+    func runKmpStateObservationIfAvailable() async {
+        guard let graph = appGraph else { return }
+        await withTaskGroup(of: Void.self) { group in
+            if let adapter = graph.atlasMap as? KmpAtlasMapAdapter {
+                group.addTask { @MainActor [weak self] in
+                    for await state in adapter.uiStateStream {
+                        guard !Task.isCancelled, let self, let state else { break }
+                        self.applyKmpAtlasState(state)
+                    }
+                }
+            }
+            if let adapter = graph.activeRideHud as? KmpActiveRideHudAdapter {
+                group.addTask { @MainActor [weak self] in
+                    for await state in adapter.uiStateStream {
+                        guard !Task.isCancelled, let self, let state else { break }
+                        self.applyKmpActiveRideState(state)
+                    }
+                }
+            }
+            if let adapter = graph.postRideSummary as? KmpPostRideSummaryAdapter {
+                group.addTask { @MainActor [weak self] in
+                    for await state in adapter.uiStateStream {
+                        guard !Task.isCancelled, let self, let state else { break }
+                        self.applyKmpPostRideState(state)
+                    }
+                }
+            }
+            if let adapter = graph.bulkImport as? KmpBulkImportAdapter {
+                group.addTask { @MainActor [weak self] in
+                    for await state in adapter.uiStateStream {
+                        guard !Task.isCancelled, let self, let state else { break }
+                        self.applyKmpBulkImportState(state)
+                    }
+                }
+            }
+            if let adapter = graph.privacyZone as? KmpPrivacyZoneAdapter {
+                group.addTask { @MainActor [weak self] in
+                    for await state in adapter.uiStateStream {
+                        guard !Task.isCancelled, let self, let state else { break }
+                        self.applyKmpPrivacyZoneState(state)
+                    }
+                }
+            }
+            if let adapter = graph.bikeGarage as? KmpBikeGarageAdapter {
+                group.addTask { @MainActor [weak self] in
+                    for await state in adapter.uiStateStream {
+                        guard !Task.isCancelled, let self, let state else { break }
+                        self.applyKmpBikeGarageState(state)
+                    }
+                }
+            }
+            if let adapter = graph.paywall as? KmpPaywallAdapter {
+                group.addTask { @MainActor [weak self] in
+                    for await state in adapter.uiStateStream {
+                        guard !Task.isCancelled, let self, let state else { break }
+                        self.applyKmpPaywallState(state)
+                    }
+                }
+            }
+        }
+    }
+
+    private func applyKmpAtlasState(_ state: AtlasMapUiState) {
+        atlasMap.isLoading = state.isLoading
+        atlasMap.isOffline = state.isOffline
+        atlasMap.isFogOverlayVisible = state.isFogOverlayVisible
+        atlasMap.isRoutingInProgress = state.isRoutingInProgress
+        atlasMap.unlockedHexCount = Int(state.activeRegionPackUnlockedHexCount)
+        atlasMap.unlockedPercent = Int((state.explorationProgressFraction * 100.0).rounded())
+        if let activePack = state.activeRegionPack {
+            atlasMap.activePackName = activePack.name
+            atlasMap.activePackVersion = activePack.packVersion
+        }
+        atlasMap.errorMessage = state.errorMessage
+    }
+
+    private func applyKmpActiveRideState(_ state: ActiveRideHudUiState) {
+        switch state.phase {
+        case .idle: activeRide.phase = .idle
+        case .recording: activeRide.phase = .recording
+        case .paused: activeRide.phase = .paused
+        case .finalizing: activeRide.phase = .finalizing
+        case .summary: activeRide.phase = .summary
+        }
+        activeRide.distanceKmFormatted = String(format: "%.2f", state.distanceMeters / 1000.0)
+        activeRide.avgSpeedKmhFormatted = String(format: "%.1f", state.currentSpeedMps * 3.6)
+        activeRide.newHexesFormatted = String(format: "%03d", Int(state.newHexCount))
+        activeRide.walSavedPointsCount = Int(state.confirmedFixCount)
+        activeRide.isMidRideEntitlementProtected = state.isMidRideEntitlementProtected
+        activeRide.errorMessage = state.errorMessage
+    }
+
+    private func applyKmpPostRideState(_ state: PostRideSummaryUiState) {
+        postRide.isLoading = state.isLoading
+        postRide.isPreparingExport = state.isPreparingExport
+        postRide.isSocialShareEligible = state.isSocialShareEligible
+        postRide.activePrivacyZoneCount = Int(state.activePrivacyZoneCount)
+        switch state.integrityFlag {
+        case .clean: postRide.integrity = .clean
+        case .trimmedMotorized: postRide.integrity = .trimmedMotorized
+        case .userOverriddenDescent: postRide.integrity = .userOverriddenDescent
+        }
+        if let ride = state.ride {
+            postRide.acceptedDistanceKm = String(format: "%.1f", ride.distanceMeters / 1000.0)
+            postRide.acceptedHexCount = ride.unlockedHexIds.count
+        }
+        postRide.errorMessage = state.errorMessage
+    }
+
+    private func applyKmpBulkImportState(_ state: BulkImportUiState) {
+        switch state.phase {
+        case .idle: bulkImport.phase = .idle
+        case .running: bulkImport.phase = .running
+        case .completed: bulkImport.phase = .completed
+        case .cancelled: bulkImport.phase = .cancelled
+        }
+        bulkImport.processedCount = Int(state.processedCount)
+        bulkImport.totalCount = Int(state.totalCount)
+        bulkImport.duplicateCount = Int(state.duplicateCount)
+        bulkImport.errorMessage = state.errorMessage
+    }
+
+    private func applyKmpPrivacyZoneState(_ state: PrivacyZoneUiState) {
+        privacyZone.isLoading = state.isLoading
+        privacyZone.isSaving = state.isSaving
+        privacyZone.activeZoneCount = state.zones.count
+        privacyZone.canCreateMore = state.canCreateMore
+        if let first = state.zones.first {
+            privacyZone.zoneName = first.name
+            privacyZone.radiusMeters = max(PrivacyZoneUiSnapshot.minHomeRadiusMeters, Int(first.radiusMeters.rounded()))
+        }
+        privacyZone.errorMessage = state.errorMessage
+    }
+
+    private func applyKmpBikeGarageState(_ state: BikeGarageUiState) {
+        bikeGarage.isLoading = state.isLoading
+        bikeGarage.isSaving = state.isSaving
+        bikeGarage.bikeCount = state.bikes.count
+        if let primary = state.bikes.first {
+            bikeGarage.bikeName = primary.bike.name
+            bikeGarage.rideCount = Int(primary.rideCount)
+            let km = Int((primary.computedDistanceMeters / 1000.0).rounded())
+            bikeGarage.totalDistanceLabel = "\(km) КМ"
+        }
+        bikeGarage.errorMessage = state.errorMessage
+    }
+
+    private func applyKmpPaywallState(_ state: PaywallUiState) {
+        paywall.isLoading = state.isLoading
+        paywall.isPurchaseInProgress = state.isPurchaseInProgress
+        paywall.isRestoreInProgress = state.isRestoreInProgress
+        paywall.isPurchasePending = state.isPurchasePending
+        paywall.showFoundingLifetimeOffer = state.showFoundingLifetimeOffer
+        paywall.showOfflineRecheckBanner = state.showOfflineRecheckBanner
+        paywall.activeRideDowngradeDeferred = state.activeRideDowngradeDeferred
+        paywall.remainingFreeSmartQuests = Int(state.remainingFreeSmartQuests)
+        paywall.zeroDataLockInGuaranteed = state.zeroDataLockInGuaranteed
+        switch state.selectedSku {
+        case .proAnnual: paywall.selectedSku = .proAnnual
+        case .proMonthly: paywall.selectedSku = .proMonthly
+        case .foundingLifetime: paywall.selectedSku = .foundingLifetime
+        }
+        paywall.errorMessage = state.errorMessage
+    }
+}
+#else
+extension TraVerseUiStore {
+    static func makeKmpIntentForwarder(graph: TraVerseAppGraph?) -> TraVerseKmpIntentForwarding? {
+        nil
+    }
+
+    func runKmpStateObservationIfAvailable() async {}
+}
+#endif

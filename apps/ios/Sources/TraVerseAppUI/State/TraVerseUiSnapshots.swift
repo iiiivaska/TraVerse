@@ -1,0 +1,571 @@
+import Foundation
+import TraVerseAppCore
+import TraVerseDesignSystem
+
+public enum TraVerseFogMode: String, CaseIterable, Sendable, Equatable, Hashable {
+    case fogOfWar
+    case hexGrid
+    case cleanMap
+}
+
+public enum TraVerseRidePhase: String, CaseIterable, Sendable, Equatable, Hashable {
+    case idle
+    case recording
+    case paused
+    case finalizing
+    case summary
+}
+
+public enum TraVerseIntegrityClassification: String, CaseIterable, Sendable, Equatable, Hashable {
+    case clean
+    case trimmedMotorized
+    case userOverriddenDescent
+}
+
+public enum TraVerseBulkImportPhase: String, CaseIterable, Sendable, Equatable, Hashable {
+    case idle
+    case running
+    case completed
+    case cancelled
+}
+
+public enum TraVerseAccessTier: String, CaseIterable, Sendable, Equatable, Hashable {
+    case free
+    case proTrial
+    case proActive
+    case proOfflineGrace
+    case proLifetime
+    case pendingUi
+
+    public var hasProAccess: Bool {
+        switch self {
+        case .proTrial, .proActive, .proOfflineGrace, .proLifetime:
+            return true
+        case .free, .pendingUi:
+            return false
+        }
+    }
+}
+
+public enum TraVersePaywallSku: String, CaseIterable, Sendable, Equatable, Hashable, Identifiable {
+    case proAnnual = "traverse_pro_annual"
+    case proMonthly = "traverse_pro_monthly"
+    case foundingLifetime = "traverse_founding_lifetime"
+
+    public var id: String { rawValue }
+}
+
+public enum TraVerseGarageTab: String, CaseIterable, Sendable, Equatable, Hashable {
+    case maintenance
+    case rides
+}
+
+public struct RegionPackRowSnapshot: Sendable, Equatable, Hashable, Identifiable {
+    public let id: String
+    public let name: String
+    public let subtitle: String
+    public let actionLabel: String
+    public let state: TvDownloadRowState
+    public let progress: Double
+
+    public init(
+        id: String,
+        name: String,
+        subtitle: String,
+        actionLabel: String,
+        state: TvDownloadRowState,
+        progress: Double
+    ) {
+        self.id = id
+        self.name = name
+        self.subtitle = subtitle
+        self.actionLabel = actionLabel
+        self.state = state
+        self.progress = progress
+    }
+}
+
+public struct AtlasMapUiSnapshot: Sendable, Equatable {
+    public var isLoading: Bool
+    public var locationTitle: String
+    public var unlockedPercent: Int
+    public var unlockedHexCount: Int
+    public var fogMode: TraVerseFogMode
+    public var isFogOverlayVisible: Bool
+    public var isOffline: Bool
+    public var isReliefMode: Bool
+    public var isRoutingInProgress: Bool
+    public var privacyZoneMasked: Bool
+    public var locationAuthorization: LocationAuthorizationStatus
+    public var activePackName: String
+    public var activePackSizeLabel: String
+    public var activePackVersion: String
+    public var activeDownloadProgress: Double
+    public var hasOfflineDownloadInterruption: Bool
+    public var questEyebrowLight: String
+    public var questTitleLight: String
+    public var questSubtitleLight: String
+    public var questPrimaryMetaLight: String
+    public var questSecondaryMetaLight: String
+    public var questEyebrowDark: String
+    public var questTitleDark: String
+    public var questSubtitleDark: String
+    public var questPrimaryMetaDark: String
+    public var questSecondaryMetaDark: String
+    public var reliefElevationGainText: String
+    public var reliefMaxGradeText: String
+    public var reliefPeakLabel: String
+    public var reliefSurfaceText: String
+    public var errorMessage: String?
+
+    public init(
+        isLoading: Bool = false,
+        locationTitle: String = "TRAVERSE · ЦЕНТР",
+        unlockedPercent: Int = 49,
+        unlockedHexCount: Int = 538,
+        fogMode: TraVerseFogMode = .fogOfWar,
+        isFogOverlayVisible: Bool = true,
+        isOffline: Bool = false,
+        isReliefMode: Bool = false,
+        isRoutingInProgress: Bool = false,
+        privacyZoneMasked: Bool = true,
+        locationAuthorization: LocationAuthorizationStatus = .authorizedAlways,
+        activePackName: String = "Амстердам и окрестности",
+        activePackSizeLabel: String = "68 МБ",
+        activePackVersion: String = "v2026.12",
+        activeDownloadProgress: Double = 0.68,
+        hasOfflineDownloadInterruption: Bool = true,
+        questEyebrowLight: String = "ВЕЛОКВЕСТ · 20 МИН · ОФЛАЙН ОК",
+        questTitleLight: String = "Ботанический квартал",
+        questSubtitleLight: String = "Утренний коридор к кромке тумана",
+        questPrimaryMetaLight: String = "6.8 КМ · +15 ГЕКСОВ H3",
+        questSecondaryMetaLight: String = "VALHALLA · ГОРОД",
+        questEyebrowDark: String = "ВЕЧЕРНИЙ · 30 МИН",
+        questTitleDark: String = "Набережная и старый шлюз",
+        questSubtitleDark: String = "Освещённые велодорожки в туман",
+        questPrimaryMetaDark: String = "10.4 КМ · +24 ГЕКСА H3",
+        questSecondaryMetaDark: String = "VALHALLA · ГОРОД",
+        reliefElevationGainText: String = "+142 М",
+        reliefMaxGradeText: String = "МАКС 5.4%",
+        reliefPeakLabel: String = "118 М · ПИК",
+        reliefSurfaceText: String = "+142 М · 82% АСФАЛЬТ",
+        errorMessage: String? = nil
+    ) {
+        self.isLoading = isLoading
+        self.locationTitle = locationTitle
+        self.unlockedPercent = unlockedPercent
+        self.unlockedHexCount = unlockedHexCount
+        self.fogMode = fogMode
+        self.isFogOverlayVisible = isFogOverlayVisible
+        self.isOffline = isOffline
+        self.isReliefMode = isReliefMode
+        self.isRoutingInProgress = isRoutingInProgress
+        self.privacyZoneMasked = privacyZoneMasked
+        self.locationAuthorization = locationAuthorization
+        self.activePackName = activePackName
+        self.activePackSizeLabel = activePackSizeLabel
+        self.activePackVersion = activePackVersion
+        self.activeDownloadProgress = activeDownloadProgress
+        self.hasOfflineDownloadInterruption = hasOfflineDownloadInterruption
+        self.questEyebrowLight = questEyebrowLight
+        self.questTitleLight = questTitleLight
+        self.questSubtitleLight = questSubtitleLight
+        self.questPrimaryMetaLight = questPrimaryMetaLight
+        self.questSecondaryMetaLight = questSecondaryMetaLight
+        self.questEyebrowDark = questEyebrowDark
+        self.questTitleDark = questTitleDark
+        self.questSubtitleDark = questSubtitleDark
+        self.questPrimaryMetaDark = questPrimaryMetaDark
+        self.questSecondaryMetaDark = questSecondaryMetaDark
+        self.reliefElevationGainText = reliefElevationGainText
+        self.reliefMaxGradeText = reliefMaxGradeText
+        self.reliefPeakLabel = reliefPeakLabel
+        self.reliefSurfaceText = reliefSurfaceText
+        self.errorMessage = errorMessage
+    }
+
+    public static let previewDefault = AtlasMapUiSnapshot()
+}
+
+public struct ActiveRideHudUiSnapshot: Sendable, Equatable {
+    public var phase: TraVerseRidePhase
+    public var elapsedFormatted: String
+    public var distanceKmFormatted: String
+    public var avgSpeedKmhFormatted: String
+    public var newHexesFormatted: String
+    public var toQuestGoalKmFormatted: String
+    public var progressFraction: Double
+    public var targetDurationLabel: String
+    public var maneuverDistanceText: String
+    public var maneuverInstructionText: String
+    public var maneuverIcon: TvIcon
+    public var isScreenLocked: Bool
+    public var isVoiceGuidanceEnabled: Bool
+    public var isGpsSignalLost: Bool
+    public var tunnelElapsedFormatted: String
+    public var tunnelDistanceKmFormatted: String
+    public var tunnelLengthMeters: Int
+    public var filteredDriftMetersText: String
+    public var walSavedPointsCount: Int
+    public var isMidRideEntitlementProtected: Bool
+    public var errorMessage: String?
+
+    public var isRideActive: Bool {
+        phase == .recording || phase == .paused || phase == .finalizing
+    }
+
+    public init(
+        phase: TraVerseRidePhase = .recording,
+        elapsedFormatted: String = "38:04",
+        distanceKmFormatted: String = "14.20",
+        avgSpeedKmhFormatted: String = "23.8",
+        newHexesFormatted: String = "018",
+        toQuestGoalKmFormatted: String = "2.1",
+        progressFraction: Double = 0.63,
+        targetDurationLabel: String = "60 МИН",
+        maneuverDistanceText: String = "150 M",
+        maneuverInstructionText: String = "НАПРАВО · НАБЕРЕЖНАЯ",
+        maneuverIcon: TvIcon = .turnRight,
+        isScreenLocked: Bool = false,
+        isVoiceGuidanceEnabled: Bool = true,
+        isGpsSignalLost: Bool = false,
+        tunnelElapsedFormatted: String = "39:18",
+        tunnelDistanceKmFormatted: String = "14.48",
+        tunnelLengthMeters: Int = 140,
+        filteredDriftMetersText: String = ">40",
+        walSavedPointsCount: Int = 2358,
+        isMidRideEntitlementProtected: Bool = false,
+        errorMessage: String? = nil
+    ) {
+        self.phase = phase
+        self.elapsedFormatted = elapsedFormatted
+        self.distanceKmFormatted = distanceKmFormatted
+        self.avgSpeedKmhFormatted = avgSpeedKmhFormatted
+        self.newHexesFormatted = newHexesFormatted
+        self.toQuestGoalKmFormatted = toQuestGoalKmFormatted
+        self.progressFraction = progressFraction
+        self.targetDurationLabel = targetDurationLabel
+        self.maneuverDistanceText = maneuverDistanceText
+        self.maneuverInstructionText = maneuverInstructionText
+        self.maneuverIcon = maneuverIcon
+        self.isScreenLocked = isScreenLocked
+        self.isVoiceGuidanceEnabled = isVoiceGuidanceEnabled
+        self.isGpsSignalLost = isGpsSignalLost
+        self.tunnelElapsedFormatted = tunnelElapsedFormatted
+        self.tunnelDistanceKmFormatted = tunnelDistanceKmFormatted
+        self.tunnelLengthMeters = tunnelLengthMeters
+        self.filteredDriftMetersText = filteredDriftMetersText
+        self.walSavedPointsCount = walSavedPointsCount
+        self.isMidRideEntitlementProtected = isMidRideEntitlementProtected
+        self.errorMessage = errorMessage
+    }
+
+    public static let previewDefault = ActiveRideHudUiSnapshot()
+}
+
+public struct PostRideSummaryUiSnapshot: Sendable, Equatable {
+    public var isLoading: Bool
+    public var isPreparingExport: Bool
+    public var acceptedDistanceKm: String
+    public var acceptedHexCount: Int
+    public var quarantinedTailKm: String
+    public var quarantinedSpeedKmh: Int
+    public var integrity: TraVerseIntegrityClassification
+    public var isSocialShareEligible: Bool
+    public var activePrivacyZoneCount: Int
+    public var districtSummaryTitle: String
+    public var postcardHeroHexes: Int
+    public var privacyZoneName: String
+    public var exportConfirmed: Bool
+    public var errorMessage: String?
+
+    public init(
+        isLoading: Bool = false,
+        isPreparingExport: Bool = false,
+        acceptedDistanceKm: String = "18.4",
+        acceptedHexCount: Int = 21,
+        quarantinedTailKm: String = "4.2",
+        quarantinedSpeedKmh: Int = 64,
+        integrity: TraVerseIntegrityClassification = .trimmedMotorized,
+        isSocialShareEligible: Bool = true,
+        activePrivacyZoneCount: Int = 1,
+        districtSummaryTitle: String = "Ботанический квартал · Район открыт на 52%",
+        postcardHeroHexes: Int = 24,
+        privacyZoneName: String = "Дом",
+        exportConfirmed: Bool = false,
+        errorMessage: String? = nil
+    ) {
+        self.isLoading = isLoading
+        self.isPreparingExport = isPreparingExport
+        self.acceptedDistanceKm = acceptedDistanceKm
+        self.acceptedHexCount = acceptedHexCount
+        self.quarantinedTailKm = quarantinedTailKm
+        self.quarantinedSpeedKmh = quarantinedSpeedKmh
+        self.integrity = integrity
+        self.isSocialShareEligible = isSocialShareEligible
+        self.activePrivacyZoneCount = activePrivacyZoneCount
+        self.districtSummaryTitle = districtSummaryTitle
+        self.postcardHeroHexes = postcardHeroHexes
+        self.privacyZoneName = privacyZoneName
+        self.exportConfirmed = exportConfirmed
+        self.errorMessage = errorMessage
+    }
+
+    public static let previewDefault = PostRideSummaryUiSnapshot()
+}
+
+public struct BulkImportUiSnapshot: Sendable, Equatable {
+    public var phase: TraVerseBulkImportPhase
+    public var archiveName: String
+    public var processedCount: Int
+    public var totalCount: Int
+    public var duplicateCount: Int
+    public var unlockedHexCount: Int
+    public var matchedBikeName: String
+    public var quarantinedTrackCount: Int
+    public var storageFootprintLabel: String
+    public var errorMessage: String?
+
+    public var progressFraction: Double {
+        guard totalCount > 0 else { return 0.0 }
+        return min(max(Double(processedCount) / Double(totalCount), 0.0), 1.0)
+    }
+
+    public init(
+        phase: TraVerseBulkImportPhase = .running,
+        archiveName: String = "export_strava_2026.zip (activities/*)",
+        processedCount: Int = 142,
+        totalCount: Int = 210,
+        duplicateCount: Int = 14,
+        unlockedHexCount: Int = 1284,
+        matchedBikeName: String = "Canyon Grizl CF 7",
+        quarantinedTrackCount: Int = 2,
+        storageFootprintLabel: String = "5.2 МБ (ИСХОДНИК УДАЛЁН)",
+        errorMessage: String? = nil
+    ) {
+        self.phase = phase
+        self.archiveName = archiveName
+        self.processedCount = processedCount
+        self.totalCount = totalCount
+        self.duplicateCount = duplicateCount
+        self.unlockedHexCount = unlockedHexCount
+        self.matchedBikeName = matchedBikeName
+        self.quarantinedTrackCount = quarantinedTrackCount
+        self.storageFootprintLabel = storageFootprintLabel
+        self.errorMessage = errorMessage
+    }
+
+    public static let previewDefault = BulkImportUiSnapshot()
+}
+
+public struct PrivacyZoneUiSnapshot: Sendable, Equatable {
+    public var isLoading: Bool
+    public var isSaving: Bool
+    public var zoneName: String
+    public var radiusMeters: Int
+    public var activeZoneCount: Int
+    public var accessTier: TraVerseAccessTier
+    public var canCreateMore: Bool
+    public var errorMessage: String?
+
+    public static let minHomeRadiusMeters: Int = 500
+    public static let maxRadiusMeters: Int = 1500
+
+    public var normalizedRadius: Double {
+        let span = Double(Self.maxRadiusMeters - Self.minHomeRadiusMeters)
+        guard span > 0 else { return 0 }
+        return min(max(Double(radiusMeters - Self.minHomeRadiusMeters) / span, 0.0), 1.0)
+    }
+
+    public var formattedRadiusLower: String {
+        if radiusMeters >= 1000 {
+            let km = Double(radiusMeters) / 1000.0
+            return String(format: "%.1f км", km)
+        }
+        return "\(radiusMeters) м"
+    }
+
+    public var formattedRadiusUpper: String {
+        if radiusMeters >= 1000 {
+            let km = Double(radiusMeters) / 1000.0
+            return String(format: "%.1f КМ", km)
+        }
+        return "\(radiusMeters) М"
+    }
+
+    public init(
+        isLoading: Bool = false,
+        isSaving: Bool = false,
+        zoneName: String = "Дом",
+        radiusMeters: Int = 500,
+        activeZoneCount: Int = 1,
+        accessTier: TraVerseAccessTier = .free,
+        canCreateMore: Bool = false,
+        errorMessage: String? = nil
+    ) {
+        self.isLoading = isLoading
+        self.isSaving = isSaving
+        self.zoneName = zoneName
+        self.radiusMeters = max(Self.minHomeRadiusMeters, min(radiusMeters, Self.maxRadiusMeters))
+        self.activeZoneCount = activeZoneCount
+        self.accessTier = accessTier
+        self.canCreateMore = canCreateMore
+        self.errorMessage = errorMessage
+    }
+
+    public static let previewDefault = PrivacyZoneUiSnapshot()
+}
+
+public struct BikeGarageUiSnapshot: Sendable, Equatable {
+    public var isLoading: Bool
+    public var isSaving: Bool
+    public var selectedTab: TraVerseGarageTab
+    public var bikeName: String
+    public var valhallaProfileSubtitle: String
+    public var valhallaProfileTag: String
+    public var totalDistanceLabel: String
+    public var rideCount: Int
+    public var chainKmCurrent: Int
+    public var chainKmLimit: Int
+    public var padsKmCurrent: Int
+    public var padsKmLimit: Int
+    public var bikeCount: Int
+    public var accessTier: TraVerseAccessTier
+    public var errorMessage: String?
+
+    public var chainWearFraction: Double {
+        guard chainKmLimit > 0 else { return 0 }
+        return min(max(Double(chainKmCurrent) / Double(chainKmLimit), 0.0), 1.0)
+    }
+
+    public var padsWearFraction: Double {
+        guard padsKmLimit > 0 else { return 0 }
+        return min(max(Double(padsKmCurrent) / Double(padsKmLimit), 0.0), 1.0)
+    }
+
+    public var chainRemainingKm: Int {
+        max(0, chainKmLimit - chainKmCurrent)
+    }
+
+    public init(
+        isLoading: Bool = false,
+        isSaving: Bool = false,
+        selectedTab: TraVerseGarageTab = .maintenance,
+        bikeName: String = "Canyon Grizl CF 7",
+        valhallaProfileSubtitle: String = "Valhalla: Лёгкий гревел · По умолч.",
+        valhallaProfileTag: String = "ЛЁГКИЙ ГРЕВЕЛ",
+        totalDistanceLabel: String = "1 428 КМ",
+        rideCount: Int = 34,
+        chainKmCurrent: Int = 240,
+        chainKmLimit: Int = 300,
+        padsKmCurrent: Int = 1100,
+        padsKmLimit: Int = 1500,
+        bikeCount: Int = 1,
+        accessTier: TraVerseAccessTier = .free,
+        errorMessage: String? = nil
+    ) {
+        self.isLoading = isLoading
+        self.isSaving = isSaving
+        self.selectedTab = selectedTab
+        self.bikeName = bikeName
+        self.valhallaProfileSubtitle = valhallaProfileSubtitle
+        self.valhallaProfileTag = valhallaProfileTag
+        self.totalDistanceLabel = totalDistanceLabel
+        self.rideCount = rideCount
+        self.chainKmCurrent = chainKmCurrent
+        self.chainKmLimit = chainKmLimit
+        self.padsKmCurrent = padsKmCurrent
+        self.padsKmLimit = padsKmLimit
+        self.bikeCount = bikeCount
+        self.accessTier = accessTier
+        self.errorMessage = errorMessage
+    }
+
+    public static let previewDefault = BikeGarageUiSnapshot()
+}
+
+public struct ManualBackupUiSnapshot: Sendable, Equatable {
+    public var mainSqliteRidesSummary: String
+    public var unlockedHexSummary: String
+    public var garageAndPrivacySummary: String
+    public var lastSnapshotTimestamp: String
+    public var checksumVerifiedMessage: String
+    public var isExporting: Bool
+    public var isRestoring: Bool
+
+    public init(
+        mainSqliteRidesSummary: String = "48 RIDE · 1.9 МБ",
+        unlockedHexSummary: String = "1 822 ГЕКСА",
+        garageAndPrivacySummary: String = "1 BIKE · 1 ЗОНА",
+        lastSnapshotTimestamp: String = "СЕГОДНЯ · 00:42",
+        checksumVerifiedMessage: String = "SHA-256 чексумма архива проверяется при восстановлении",
+        isExporting: Bool = false,
+        isRestoring: Bool = false
+    ) {
+        self.mainSqliteRidesSummary = mainSqliteRidesSummary
+        self.unlockedHexSummary = unlockedHexSummary
+        self.garageAndPrivacySummary = garageAndPrivacySummary
+        self.lastSnapshotTimestamp = lastSnapshotTimestamp
+        self.checksumVerifiedMessage = checksumVerifiedMessage
+        self.isExporting = isExporting
+        self.isRestoring = isRestoring
+    }
+
+    public static let previewDefault = ManualBackupUiSnapshot()
+}
+
+public struct PaywallUiSnapshot: Sendable, Equatable {
+    public var isLoading: Bool
+    public var isPurchaseInProgress: Bool
+    public var isRestoreInProgress: Bool
+    public var isPurchasePending: Bool
+    public var accessTier: TraVerseAccessTier
+    public var selectedSku: TraVersePaywallSku
+    public var showFoundingLifetimeOffer: Bool
+    public var showOfflineRecheckBanner: Bool
+    public var activeRideDowngradeDeferred: Bool
+    public var remainingFreeSmartQuests: Int
+    public var zeroDataLockInGuaranteed: Bool
+    public var errorMessage: String?
+
+    public var primaryCtaTitle: String {
+        switch selectedSku {
+        case .proAnnual:
+            return "14 ДНЕЙ БЕСПЛАТНО · $29.99/ГОД"
+        case .proMonthly:
+            return "ОФОРМИТЬ PRO · $4.99/МЕС"
+        case .foundingLifetime:
+            return "КУПИТЬ FOUNDING LIFETIME · $79.99"
+        }
+    }
+
+    public init(
+        isLoading: Bool = false,
+        isPurchaseInProgress: Bool = false,
+        isRestoreInProgress: Bool = false,
+        isPurchasePending: Bool = false,
+        accessTier: TraVerseAccessTier = .free,
+        selectedSku: TraVersePaywallSku = .proAnnual,
+        showFoundingLifetimeOffer: Bool = true,
+        showOfflineRecheckBanner: Bool = false,
+        activeRideDowngradeDeferred: Bool = false,
+        remainingFreeSmartQuests: Int = 3,
+        zeroDataLockInGuaranteed: Bool = true,
+        errorMessage: String? = nil
+    ) {
+        self.isLoading = isLoading
+        self.isPurchaseInProgress = isPurchaseInProgress
+        self.isRestoreInProgress = isRestoreInProgress
+        self.isPurchasePending = isPurchasePending
+        self.accessTier = accessTier
+        self.selectedSku = selectedSku
+        self.showFoundingLifetimeOffer = showFoundingLifetimeOffer
+        self.showOfflineRecheckBanner = showOfflineRecheckBanner
+        self.activeRideDowngradeDeferred = activeRideDowngradeDeferred
+        self.remainingFreeSmartQuests = remainingFreeSmartQuests
+        self.zeroDataLockInGuaranteed = zeroDataLockInGuaranteed
+        self.errorMessage = errorMessage
+    }
+
+    public static let previewDefault = PaywallUiSnapshot()
+}

@@ -1,0 +1,432 @@
+import Foundation
+import SwiftUI
+import TraVerseAppCore
+import TraVerseDesignSystem
+import XCTest
+@testable import TraVerseAppUI
+
+#if canImport(AppKit) && canImport(ImageIO)
+import AppKit
+import ImageIO
+#endif
+
+private final class UiSpyNativeCore: NativeCoreBridging, @unchecked Sendable {
+    func abiSnapshot() throws -> NativeCoreABISnapshot {
+        NativeCoreABISnapshot(
+            recAbiVersion: NativeCoreABISnapshot.expectedRecAbiVersion,
+            recH3PinMajor: NativeCoreABISnapshot.expectedH3PinMajor,
+            routeAbiVersion: NativeCoreABISnapshot.expectedRouteAbiVersion,
+            fogAbiVersion: NativeCoreABISnapshot.expectedFogAbiVersion,
+            fogH3PinMajor: NativeCoreABISnapshot.expectedH3PinMajor
+        )
+    }
+
+    func close() {}
+}
+
+private final class UiSpyLocationPort: LocationSessionPort, @unchecked Sendable {
+    let authorizationStatus: LocationAuthorizationStatus
+
+    init(status: LocationAuthorizationStatus = .authorizedAlways) {
+        self.authorizationStatus = status
+    }
+
+    func startBackgroundSession(rideId: String) throws {}
+    func stopBackgroundSession() {}
+}
+
+private final class UiSpyHealthKitPort: HealthKitPort, @unchecked Sendable {
+    func purgeAllHealthKitData() {}
+}
+
+private struct UiStubRevenueCatPort: RevenueCatEntitlementPort {
+    func fetchRemoteCustomerIdIfOnline() async -> String? { nil }
+}
+
+private struct UiStubRedactorPort: RedactorPort {
+    func redactMessage(_ raw: String) -> String { raw }
+}
+
+private final class UiSpyAtlasPort: AtlasMapScreenPort, @unchecked Sendable {
+    let screenIdentifier = "AtlasMapViewModel"
+    private let lock = NSLock()
+    private(set) var loadCalls = 0
+    private(set) var refreshCalls = 0
+    private(set) var clearRouteCalls = 0
+    private var cleared = false
+    var isCleared: Bool { lock.withLock { cleared } }
+    func loadAtlas() { lock.withLock { loadCalls += 1 } }
+    func refreshTerritory() { lock.withLock { refreshCalls += 1 } }
+    func clearRoute() { lock.withLock { clearRouteCalls += 1 } }
+    func clear() { lock.withLock { cleared = true } }
+}
+
+private final class UiSpyActiveRidePort: ActiveRideHudScreenPort, @unchecked Sendable {
+    let screenIdentifier = "ActiveRideHudViewModel"
+    private let lock = NSLock()
+    private(set) var pauseCalls = 0
+    private(set) var resumeCalls = 0
+    private(set) var finishCalls = 0
+    private var cleared = false
+    var isCleared: Bool { lock.withLock { cleared } }
+    func pauseRide() { lock.withLock { pauseCalls += 1 } }
+    func resumeRide() { lock.withLock { resumeCalls += 1 } }
+    func finishRide() { lock.withLock { finishCalls += 1 } }
+    func clear() { lock.withLock { cleared = true } }
+}
+
+private final class UiSpyPostRidePort: PostRideSummaryScreenPort, @unchecked Sendable {
+    let screenIdentifier = "PostRideSummaryViewModel"
+    private let lock = NSLock()
+    private(set) var confirmCalls = 0
+    private(set) var clearPreviewCalls = 0
+    private var cleared = false
+    var isCleared: Bool { lock.withLock { cleared } }
+    func confirmExport() { lock.withLock { confirmCalls += 1 } }
+    func clearExportPreview() { lock.withLock { clearPreviewCalls += 1 } }
+    func clear() { lock.withLock { cleared = true } }
+}
+
+private final class UiSpyBulkImportPort: BulkImportScreenPort, @unchecked Sendable {
+    let screenIdentifier = "BulkImportViewModel"
+    private let lock = NSLock()
+    private(set) var cancelCalls = 0
+    private(set) var resetCalls = 0
+    private var cleared = false
+    var isCleared: Bool { lock.withLock { cleared } }
+    func cancelImport() { lock.withLock { cancelCalls += 1 } }
+    func reset() { lock.withLock { resetCalls += 1 } }
+    func clear() { lock.withLock { cleared = true } }
+}
+
+private final class UiSpyPrivacyPort: PrivacyZoneScreenPort, @unchecked Sendable {
+    let screenIdentifier = "PrivacyZoneViewModel"
+    private let lock = NSLock()
+    private(set) var loadCalls = 0
+    private var cleared = false
+    var isCleared: Bool { lock.withLock { cleared } }
+    func loadZones() { lock.withLock { loadCalls += 1 } }
+    func clear() { lock.withLock { cleared = true } }
+}
+
+private final class UiSpyGaragePort: BikeGarageScreenPort, @unchecked Sendable {
+    let screenIdentifier = "BikeGarageViewModel"
+    private let lock = NSLock()
+    private(set) var loadCalls = 0
+    private(set) var recalculateCalls = 0
+    private var cleared = false
+    var isCleared: Bool { lock.withLock { cleared } }
+    func loadGarage() { lock.withLock { loadCalls += 1 } }
+    func recalculateMileage() { lock.withLock { recalculateCalls += 1 } }
+    func clear() { lock.withLock { cleared = true } }
+}
+
+private final class UiSpyPaywallPort: PaywallScreenPort, @unchecked Sendable {
+    let screenIdentifier = "PaywallViewModel"
+    private let lock = NSLock()
+    private(set) var loadCalls = 0
+    private(set) var refreshCalls = 0
+    private(set) var restoreCalls = 0
+    private(set) var lastLoadRideActive: Bool?
+    private var cleared = false
+    var isCleared: Bool { lock.withLock { cleared } }
+    func load(isRideActive: Bool) {
+        lock.withLock {
+            loadCalls += 1
+            lastLoadRideActive = isRideActive
+        }
+    }
+    func refreshEntitlement(isRideActive: Bool) { lock.withLock { refreshCalls += 1 } }
+    func restorePurchases() { lock.withLock { restoreCalls += 1 } }
+    func clear() { lock.withLock { cleared = true } }
+}
+
+@MainActor
+final class TraVerseAppUITests: XCTestCase {
+    private func makeTestGraph(
+        locationStatus: LocationAuthorizationStatus = .authorizedAlways
+    ) throws -> (
+        graph: TraVerseAppGraph,
+        atlas: UiSpyAtlasPort,
+        ride: UiSpyActiveRidePort,
+        summary: UiSpyPostRidePort,
+        imports: UiSpyBulkImportPort,
+        privacy: UiSpyPrivacyPort,
+        garage: UiSpyGaragePort,
+        paywall: UiSpyPaywallPort
+    ) {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
+        let atlas = UiSpyAtlasPort()
+        let ride = UiSpyActiveRidePort()
+        let summary = UiSpyPostRidePort()
+        let imports = UiSpyBulkImportPort()
+        let privacy = UiSpyPrivacyPort()
+        let garage = UiSpyGaragePort()
+        let paywall = UiSpyPaywallPort()
+        let bundle = PresentationScreenBundle(
+            atlasMap: atlas,
+            activeRideHud: ride,
+            postRideSummary: summary,
+            bulkImport: imports,
+            privacyZone: privacy,
+            bikeGarage: garage,
+            paywall: paywall
+        )
+        let graph = try TraVerseAppGraph(
+            storagePaths: paths,
+            nativeCore: UiSpyNativeCore(),
+            locationSession: UiSpyLocationPort(status: locationStatus),
+            healthKit: UiSpyHealthKitPort(),
+            entitlements: UiStubRevenueCatPort(),
+            redactor: UiStubRedactorPort(),
+            screens: bundle
+        )
+        return (graph, atlas, ride, summary, imports, privacy, garage, paywall)
+    }
+
+    func testAllNineteenFigmaScreensCoverFiveFlowsAndInstantiateAcrossAllThemes() {
+        XCTAssertEqual(TraVerseFlow.allCases.count, 5)
+        XCTAssertEqual(TraVerseScreenRoute.allCases.count, 19)
+
+        let byFlow = Dictionary(grouping: TraVerseScreenRoute.allCases, by: \.flow)
+        XCTAssertEqual(byFlow[.onboarding]?.count, 4)
+        XCTAssertEqual(byFlow[.atlasMap]?.count, 5)
+        XCTAssertEqual(byFlow[.activeRide]?.count, 4)
+        XCTAssertEqual(byFlow[.importPrivacyGarageBackup]?.count, 4)
+        XCTAssertEqual(byFlow[.paywall]?.count, 2)
+
+        for route in TraVerseScreenRoute.allCases {
+            XCTAssertFalse(route.figmaNodeId.isEmpty)
+            for mode in TvThemeMode.allCases {
+                let store = TraVerseUiStore(initialRoute: route, themeModeOverride: mode)
+                let root = TraVerseRootView(store: store)
+                XCTAssertEqual(store.resolvedThemeMode, mode)
+                XCTAssertNotNil(root.body)
+            }
+        }
+    }
+
+    func testDefaultThemesMatchFigmaSpecifications() {
+        XCTAssertEqual(TraVerseScreenRoute.onboardingWelcome.defaultThemeMode, .atlasLight)
+        XCTAssertEqual(TraVerseScreenRoute.mapHomeDefault.defaultThemeMode, .atlasLight)
+        XCTAssertEqual(TraVerseScreenRoute.mapHomeDark.defaultThemeMode, .atlasDark)
+        XCTAssertEqual(TraVerseScreenRoute.rideHudActiveSunlight.defaultThemeMode, .sunlightHud)
+        XCTAssertEqual(TraVerseScreenRoute.rideHudGpsLostTunnel.defaultThemeMode, .sunlightHud)
+        XCTAssertEqual(TraVerseScreenRoute.postRideShareCard.defaultThemeMode, .atlasDark)
+        XCTAssertEqual(TraVerseScreenRoute.paywallProOffer.defaultThemeMode, .atlasLight)
+    }
+
+    func testUiStoreRoutesAllUserIntentsThroughTraVerseAppGraphPorts() throws {
+        let env = try makeTestGraph()
+        defer { env.graph.close() }
+
+        let store = TraVerseUiStore(appGraph: env.graph, initialRoute: .onboardingWelcome)
+
+        store.navigate(to: .onboardingRegionPack)
+        store.retryRegionPackDownload()
+        XCTAssertFalse(store.atlasMap.hasOfflineDownloadInterruption)
+        XCTAssertEqual(env.atlas.loadCalls, 1)
+
+        store.requestHealthKitImport()
+        XCTAssertEqual(store.currentRoute, .onboardingTrialSoftSkip)
+        XCTAssertEqual(store.lastHealthKitPromptCount, 1)
+
+        store.continueFreeFromPaywall()
+        XCTAssertEqual(store.currentRoute, .mapHomeDefault)
+        XCTAssertEqual(env.atlas.loadCalls, 2)
+
+        store.refreshTerritory()
+        XCTAssertEqual(env.atlas.refreshCalls, 1)
+
+        store.toggleAtlasRelief(selection: .right)
+        XCTAssertEqual(store.currentRoute, .mapReliefModeToggle)
+        XCTAssertTrue(store.atlasMap.isReliefMode)
+
+        store.navigate(to: .mapHomeOffline)
+        XCTAssertTrue(store.atlasMap.isOffline)
+        store.exportQuestGpx()
+        XCTAssertEqual(env.summary.confirmCalls, 1)
+
+        store.startQuestRide()
+        XCTAssertEqual(store.currentRoute, .rideHudActiveSunlight)
+        XCTAssertEqual(store.activeRide.phase, .recording)
+
+        store.toggleRidePause()
+        XCTAssertEqual(store.activeRide.phase, .paused)
+        XCTAssertEqual(env.ride.pauseCalls, 1)
+
+        store.toggleRidePause()
+        XCTAssertEqual(store.activeRide.phase, .recording)
+        XCTAssertEqual(env.ride.resumeCalls, 1)
+
+        store.finishActiveRide()
+        XCTAssertEqual(store.currentRoute, .postRideAntiCheat)
+        XCTAssertEqual(env.ride.finishCalls, 1)
+
+        store.overrideQuarantinedDescent()
+        XCTAssertEqual(store.postRide.integrity, .userOverriddenDescent)
+
+        store.keepQuarantinedTrim()
+        XCTAssertEqual(store.currentRoute, .postRideShareCard)
+        store.confirmPostcardShare()
+        XCTAssertTrue(store.postRide.exportConfirmed)
+        XCTAssertEqual(env.summary.confirmCalls, 2)
+
+        store.dismissPostcardToAtlas()
+        XCTAssertEqual(env.summary.clearPreviewCalls, 1)
+        XCTAssertEqual(store.currentRoute, .mapHomeDefault)
+
+        store.navigate(to: .importLocalBulkZip)
+        store.cancelBulkImport()
+        XCTAssertEqual(env.imports.cancelCalls, 1)
+        store.triggerSingleFileImport()
+        XCTAssertEqual(env.imports.resetCalls, 1)
+
+        store.navigate(to: .settingsPrivacyZoneEdit)
+        XCTAssertEqual(env.privacy.loadCalls, 1)
+        store.savePrivacyZoneAndOpenGarage()
+        XCTAssertEqual(env.privacy.loadCalls, 2)
+        XCTAssertEqual(store.currentRoute, .garageBikeDetail)
+        XCTAssertEqual(env.garage.loadCalls, 1)
+
+        store.recalculateGarageMileage()
+        XCTAssertEqual(env.garage.recalculateCalls, 1)
+
+        store.navigate(to: .paywallProOffer)
+        XCTAssertEqual(env.paywall.loadCalls, 1)
+        store.selectPaywallSku(.foundingLifetime)
+        XCTAssertEqual(store.paywall.primaryCtaTitle, "КУПИТЬ FOUNDING LIFETIME · $79.99")
+        store.startSelectedPaywallPurchase()
+        XCTAssertEqual(env.paywall.refreshCalls, 1)
+        store.restorePaywallPurchases()
+        XCTAssertEqual(env.paywall.restoreCalls, 1)
+    }
+
+    func testCyclingEdgeCasesPrivacyRadiusClampLocationDeniedAndSunlightOpacity() throws {
+        let env = try makeTestGraph(locationStatus: .denied)
+        defer { env.graph.close() }
+
+        let store = TraVerseUiStore(appGraph: env.graph, initialRoute: .mapHomeDefault)
+        XCTAssertEqual(store.atlasMap.locationAuthorization, .denied)
+
+        store.updatePrivacyZoneRadius(normalizedValue: -0.5)
+        XCTAssertEqual(store.privacyZone.radiusMeters, 500)
+        XCTAssertEqual(store.privacyZone.formattedRadiusLower, "500 м")
+
+        store.updatePrivacyZoneRadius(normalizedValue: 1.5)
+        XCTAssertEqual(store.privacyZone.radiusMeters, 1500)
+        XCTAssertEqual(store.privacyZone.formattedRadiusLower, "1.5 км")
+
+        let sunlightRecipe = TvGlassSurfaceRecipe.resolve(
+            themeMode: TraVerseScreenRoute.rideHudActiveSunlight.defaultThemeMode,
+            preference: .ios26Glass,
+            reduceTransparency: false
+        )
+        XCTAssertTrue(sunlightRecipe.requiresOpaqueBacking)
+        XCTAssertEqual(sunlightRecipe.tintOpacity, 1.0, accuracy: 0.001)
+
+        store.postRide.isSocialShareEligible = false
+        store.currentRoute = .postRideShareCard
+        let postcardRoot = TraVerseRootView(store: store)
+        XCTAssertNotNil(postcardRoot.body)
+        #if os(macOS)
+        let renderer = ImageRenderer(content: postcardRoot.environment(\.tvSnapshotDisableScroll, true))
+        renderer.proposedSize = ProposedViewSize(width: CGFloat(390), height: CGFloat(844))
+        XCTAssertNotNil(renderer.cgImage)
+        #endif
+
+        store.navigate(to: .settingsBackupManualZip)
+        store.exportManualAtlasZip()
+        XCTAssertEqual(store.manualBackup.lastSnapshotTimestamp, "ТОЛЬКО ЧТО · SHA-256 OK")
+        store.restoreManualAtlasZip()
+        XCTAssertTrue(store.manualBackup.checksumVerifiedMessage.contains("SHA-256"))
+    }
+
+    func testDynamicType200PercentStressRendersKeyScreensCleanly() {
+        let store = TraVerseUiStore(initialRoute: .rideHudActiveSunlight)
+        for route in [
+            TraVerseScreenRoute.onboardingTrialSoftSkip,
+            .mapHomeDefault,
+            .rideHudActiveSunlight,
+            .settingsBackupManualZip,
+            .paywallProFreeComparison,
+        ] {
+            store.currentRoute = route
+            let view = TraVerseRootView(store: store)
+            XCTAssertNotNil(view.body)
+            #if os(macOS)
+            let renderer = ImageRenderer(content: view.dynamicTypeSize(.accessibility3))
+            renderer.proposedSize = ProposedViewSize(width: CGFloat(390), height: CGFloat(844))
+            XCTAssertNotNil(renderer.cgImage, "Failed to render 200% Dynamic Type for \(route.rawValue)")
+            #endif
+        }
+    }
+
+    #if os(macOS) && canImport(AppKit) && canImport(ImageIO)
+    func testExportIosUiScreenSnapshotsWhenEnabled() throws {
+        guard let dirPath = ProcessInfo.processInfo.environment["TV_EXPORT_IOS_UI_SNAPSHOTS_DIR"],
+              !dirPath.isEmpty else {
+            return
+        }
+
+        let outputDir = URL(fileURLWithPath: dirPath, isDirectory: true)
+        try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
+
+        let presets: [(String, TraVerseScreenRoute, TvThemeMode?, DynamicTypeSize)] = [
+            ("01-flow1-onboarding-welcome.png", .onboardingWelcome, nil, .large),
+            ("02-flow1-onboarding-trial.png", .onboardingTrialSoftSkip, nil, .large),
+            ("03-flow2-map-home-light.png", .mapHomeDefault, .atlasLight, .large),
+            ("04-flow2-map-home-dark.png", .mapHomeDark, .atlasDark, .large),
+            ("05-flow2-map-relief.png", .mapReliefModeToggle, .atlasLight, .large),
+            ("06-flow3-ride-hud-sunlight.png", .rideHudActiveSunlight, .sunlightHud, .large),
+            ("07-flow3-postride-sharecard.png", .postRideShareCard, .atlasDark, .large),
+            ("08-flow4-garage-bike.png", .garageBikeDetail, .atlasLight, .large),
+            ("09-flow4-backup-manual-zip.png", .settingsBackupManualZip, .atlasLight, .large),
+            ("10-flow5-paywall-offer.png", .paywallProOffer, .atlasLight, .large),
+            ("11-flow5-paywall-comparison.png", .paywallProFreeComparison, .atlasLight, .large),
+            ("12-stress-sunlight-200pct.png", .rideHudActiveSunlight, .sunlightHud, .accessibility3),
+        ]
+
+        let viewportWidth = CGFloat(390)
+        let viewportHeight = CGFloat(844)
+
+        for (filename, route, modeOverride, dynamicType) in presets {
+            let store = TraVerseUiStore(
+                initialRoute: route,
+                themeModeOverride: modeOverride,
+                surfaceGlassPreference: .opaqueFallback,
+                overrideReduceTransparency: true
+            )
+            let content = TraVerseRootView(store: store)
+                .environment(\.tvSnapshotDisableScroll, true)
+                .dynamicTypeSize(dynamicType)
+                .transaction { transaction in
+                    transaction.disablesAnimations = true
+                }
+
+            let renderer = ImageRenderer(content: content)
+            renderer.proposedSize = ProposedViewSize(width: viewportWidth, height: viewportHeight)
+            renderer.scale = 2.0
+
+            guard let cgImage = renderer.cgImage else {
+                XCTFail("Failed to render snapshot \(filename)")
+                continue
+            }
+
+            let destinationURL = outputDir.appendingPathComponent(filename)
+            guard let destination = CGImageDestinationCreateWithURL(
+                destinationURL as CFURL,
+                "public.png" as CFString,
+                1,
+                nil
+            ) else {
+                XCTFail("Failed to create PNG destination for \(filename)")
+                continue
+            }
+            CGImageDestinationAddImage(destination, cgImage, nil)
+            XCTAssertTrue(CGImageDestinationFinalize(destination), "Failed to finalize PNG \(filename)")
+        }
+    }
+    #endif
+}

@@ -1,0 +1,348 @@
+import SwiftUI
+import TraVerseDesignSystem
+
+public struct ImportLocalBulkZipView: View {
+    @Environment(\.tvTheme) private var theme
+    @ObservedObject private var store: TraVerseUiStore
+
+    public init(store: TraVerseUiStore) {
+        self.store = store
+    }
+
+    public var body: some View {
+        let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
+        let progressPct = Int((store.bulkImport.progressFraction * 100.0).rounded())
+        let rowState: TvDownloadRowState = {
+            switch store.bulkImport.phase {
+            case .idle: return .default
+            case .running: return .downloading
+            case .completed: return .installed
+            case .cancelled: return .offlineError
+            }
+        }()
+
+        TraVerseScrollableColumn {
+            TvInverseHeaderPill(title: "ACTIVITY IMPORT · 100% ЛОКАЛЬНО", value: "CLEAN-ROOM C++")
+
+                Text("Импорт треков и архивов")
+                    .tvTextStyle(theme.typography.headingH1)
+                    .foregroundStyle(theme.colors.inkPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Text("Потоковая распаковка .fit / .gpx / .tcx и Strava/Garmin Bulk ZIP прямо на устройстве — без сервера, без Strava OAuth и без скрейпинга.")
+                    .tvTextStyle(theme.typography.bodyRegular)
+                    .foregroundStyle(theme.colors.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                TvDownloadRowCard(
+                    title: store.bulkImport.archiveName,
+                    subtitle: "\(store.bulkImport.processedCount) из \(store.bulkImport.totalCount) поездок · activities.csv → Bike привязан",
+                    actionLabel: "\(progressPct)%",
+                    state: rowState,
+                    progress: store.bulkImport.progressFraction
+                )
+
+                TvToast(
+                    message: "Дедупликация: \(store.bulkImport.duplicateCount) дублей пропущено (H3 ≥ 60% match)",
+                    tone: .info,
+                    showIcon: false
+                )
+
+                TvLeaderRow(
+                    label: "НОВЫХ ГЕКСОВ РАСКРЫТО",
+                    value: "+\(Self.formatInt(store.bulkImport.unlockedHexCount)) H3",
+                    accent: .cobalt
+                )
+                TvLeaderRow(label: "НАЙДЕН ВЕЛОСИПЕД", value: store.bulkImport.matchedBikeName)
+                TvLeaderRow(
+                    label: "КАРАНТИН АВТО-СЕГМЕНТОВ",
+                    value: "\(store.bulkImport.quarantinedTrackCount) ТРЕКА НА ПРОВЕРКЕ",
+                    accent: .amber
+                )
+                TvLeaderRow(label: "ХРАНЕНИЕ ТРЕКОВ (1 ГЦ)", value: store.bulkImport.storageFootprintLabel)
+
+                VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
+                    Text("ГАЙД BULK ZIP (STRAVA / GARMIN / WAHOO)")
+                        .tvTextStyle(theme.typography.monoCapsule)
+                        .foregroundStyle(theme.colors.inkPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Text("1. Запроси личный архив в настройках сервиса.\n2. Открой скачанный .zip через Share Sheet / Файлы.\n3. Можно свернуть — чекпоинт резюме сохранит прогресс.")
+                        .tvTextStyle(theme.typography.bodyCaption)
+                        .foregroundStyle(theme.colors.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(theme.metrics.spacingLg)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(theme.colors.surfaceCard, in: cardShape)
+                .overlay(cardShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
+
+                TvPrimaryButton(title: "НАСТРОИТЬ PRIVACY ZONE") {
+                    store.navigate(to: .settingsPrivacyZoneEdit)
+                }
+
+            TvSecondaryButton(title: "ДОБАВИТЬ .FIT / .GPX / .TCX") {
+                store.triggerSingleFileImport()
+            }
+        }
+    }
+
+    private static func formatInt(_ value: Int) -> String {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.groupingSeparator = " "
+        return formatter.string(from: NSNumber(value: value)) ?? "\(value)"
+    }
+}
+
+public struct SettingsPrivacyZoneEditView: View {
+    @Environment(\.tvTheme) private var theme
+    @ObservedObject private var store: TraVerseUiStore
+
+    public init(store: TraVerseUiStore) {
+        self.store = store
+    }
+
+    public var body: some View {
+        let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        let tierBadge = store.privacyZone.accessTier.hasProAccess
+            ? "\(store.privacyZone.activeZoneCount) ЗОНА (PRO)"
+            : "\(store.privacyZone.activeZoneCount) ЗОНА (FREE)"
+
+        ZStack(alignment: .bottom) {
+            VStack(spacing: 0) {
+                TraVerseMapViewportBackdrop(
+                    style: .privacyZoneEditor,
+                    privacyRadiusFraction: store.privacyZone.normalizedRadius
+                )
+                .frame(maxWidth: .infinity, minHeight: sizing.mapShortHeroHeight)
+                .overlay(alignment: .top) {
+                    TvTopFloatingBar(
+                        title: "PRIVACY ZONE · \(store.privacyZone.zoneName.uppercased())",
+                        leadingIcon: .hexagon,
+                        actions: [
+                            TvFloatingBarAction(id: "layers", icon: .layers, accessibilityLabel: "Слои") {},
+                            TvFloatingBarAction(id: "recenter", icon: .recenter, accessibilityLabel: "Центрировать") {},
+                        ],
+                        surfacePreference: store.surfaceGlassPreference,
+                        overrideReduceTransparency: store.overrideReduceTransparency
+                    )
+                    .padding(.top, theme.metrics.spacingMd)
+                }
+                Spacer(minLength: 0)
+            }
+
+            TvTactileDock(
+                showGrabHandle: false,
+                surfacePreference: store.surfaceGlassPreference,
+                overrideReduceTransparency: store.overrideReduceTransparency
+            ) {
+                VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
+                    TvInverseHeaderPill(title: "ЗАЩИТА АДРЕСА · JITTER", value: tierBadge)
+
+                    Text("Зона «\(store.privacyZone.zoneName)» · Радиус \(store.privacyZone.formattedRadiusLower)")
+                        .tvTextStyle(theme.typography.headingH1)
+                        .foregroundStyle(theme.colors.inkPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Text("Центр круга смещён случайно (persisted jitter), а при каждом экспорте .gpx и открытке добавляется сдвиг 50–150 м и разрыв <trkseg>.")
+                        .tvTextStyle(theme.typography.bodyRegular)
+                        .foregroundStyle(theme.colors.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    TvTactileScrubber(
+                        value: store.privacyZone.normalizedRadius,
+                        valueLabel: store.privacyZone.formattedRadiusUpper,
+                        accessibilityLabel: "Радиус Privacy Zone",
+                        onValueChange: { store.updatePrivacyZoneRadius(normalizedValue: $0) }
+                    )
+
+                    TvLeaderRow(label: "ЛИЧНЫЙ АТЛАС НА ТЕЛЕФОНЕ", value: "ВИДНО НА 100%", accent: .cobalt)
+                    TvLeaderRow(label: "ОТКРЫТКИ И ЭКСПОРТ .GPX", value: "АВТО-МАСКИРОВКА ВКЛ")
+                    TvLeaderRow(label: "ZERO DATA LOCK-IN", value: "АКТИВНА ДАЖЕ НА FREE")
+
+                    TvPrimaryButton(title: "СОХРАНИТЬ PRIVACY ZONE") {
+                        store.savePrivacyZoneAndOpenGarage()
+                    }
+
+                    TvSecondaryButton(title: "ПЕРЕЙТИ К .ZIP БЭКАПУ АТЛАСА") {
+                        store.navigate(to: .settingsBackupManualZip)
+                    }
+                }
+            }
+        }
+        .background(theme.colors.surfaceBase)
+    }
+}
+
+public struct GarageBikeDetailView: View {
+    @Environment(\.tvTheme) private var theme
+    @ObservedObject private var store: TraVerseUiStore
+
+    public init(store: TraVerseUiStore) {
+        self.store = store
+    }
+
+    public var body: some View {
+        let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        let chainPct = Int((store.bikeGarage.chainWearFraction * 100.0).rounded())
+        let padsPct = Int((store.bikeGarage.padsWearFraction * 100.0).rounded())
+        let tierSuffix = store.bikeGarage.accessTier.hasProAccess ? "PRO" : "FREE"
+
+        ZStack(alignment: .bottom) {
+            VStack(spacing: 0) {
+                TraVerseGarageDioramaBackdrop()
+                    .frame(maxWidth: .infinity, minHeight: sizing.garageBackdropHeight)
+                    .overlay(alignment: .top) {
+                        TvTopFloatingBar(
+                            title: "3D-ГАРАЖ · \(store.bikeGarage.bikeCount) BIKE (\(tierSuffix))",
+                            leadingIcon: .hexagon,
+                            actions: [
+                                TvFloatingBarAction(id: "layers", icon: .layers, accessibilityLabel: "Атлас") {
+                                    store.navigate(to: .mapHomeDefault)
+                                },
+                                TvFloatingBarAction(id: "recenter", icon: .recenter, accessibilityLabel: "Пересчитать пробег") {
+                                    store.recalculateGarageMileage()
+                                },
+                            ],
+                            surfacePreference: store.surfaceGlassPreference,
+                            overrideReduceTransparency: store.overrideReduceTransparency
+                        )
+                        .padding(.top, theme.metrics.spacingMd)
+                    }
+                Spacer(minLength: 0)
+            }
+
+            TvTactileDock(
+                showGrabHandle: false,
+                surfacePreference: store.surfaceGlassPreference,
+                overrideReduceTransparency: store.overrideReduceTransparency
+            ) {
+                VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
+                    TvInverseHeaderPill(
+                        title: store.bikeGarage.bikeName.uppercased(),
+                        value: store.bikeGarage.totalDistanceLabel
+                    )
+
+                    TvPillSwitcher(
+                        leftTitle: "ОБСЛУЖИВАНИЕ",
+                        rightTitle: "ЗАЕЗДЫ (\(store.bikeGarage.rideCount))",
+                        selection: store.bikeGarage.selectedTab == .maintenance ? .left : .right,
+                        onSelect: { store.selectGarageTab($0) }
+                    )
+
+                    if store.bikeGarage.isLoading {
+                        TvLoadingSkeleton(lineCount: 4)
+                    } else if store.bikeGarage.selectedTab == .maintenance {
+                        TvProfileSummaryCard(
+                            title: store.bikeGarage.bikeName,
+                            subtitle: store.bikeGarage.valhallaProfileSubtitle,
+                            badgeText: store.bikeGarage.totalDistanceLabel,
+                            metrics: [
+                                TvProfileMetricItem(
+                                    id: "chain",
+                                    label: "ЦЕПЬ: \(store.bikeGarage.chainKmCurrent) / \(store.bikeGarage.chainKmLimit) КМ",
+                                    value: "\(chainPct)%",
+                                    progress: store.bikeGarage.chainWearFraction,
+                                    tone: .amber
+                                ),
+                                TvProfileMetricItem(
+                                    id: "pads",
+                                    label: "КОЛОДКИ: \(store.bikeGarage.padsKmCurrent)/\(store.bikeGarage.padsKmLimit) КМ",
+                                    value: "\(padsPct)%",
+                                    progress: store.bikeGarage.padsWearFraction,
+                                    tone: .green
+                                ),
+                            ]
+                        )
+
+                        TvLeaderRow(
+                            label: "СМАЗКА ЦЕПИ (v1.1)",
+                            value: "ОСТАЛОСЬ \(store.bikeGarage.chainRemainingKm) КМ",
+                            accent: .amber
+                        )
+
+                        TvLeaderRow(
+                            label: "ПРОФИЛЬ VALHALLA",
+                            value: store.bikeGarage.valhallaProfileTag,
+                            accent: .cobalt
+                        )
+
+                        TvTactileScrubber(
+                            value: store.bikeGarage.chainWearFraction,
+                            valueLabel: "\(store.bikeGarage.chainKmCurrent) КМ",
+                            accessibilityLabel: "Пробег цепи с последней смазки",
+                            onValueChange: { store.updateChainWearScrubber($0) }
+                        )
+                    } else {
+                        TvLeaderRow(label: "ВСЕГО ЗАЕЗДОВ", value: "\(store.bikeGarage.rideCount) RIDE", accent: .cobalt)
+                        TvLeaderRow(label: "ПРОБЕГ ПО БАЙКУ", value: store.bikeGarage.totalDistanceLabel)
+                        TvSecondaryButton(title: "ПЕРЕСЧИТАТЬ ПРОБЕГ ИЗ ЗАЕЗДОВ") {
+                            store.recalculateGarageMileage()
+                        }
+                    }
+
+                    TvPrimaryButton(title: "БЭКАП АТЛАСА (.ZIP)") {
+                        store.navigate(to: .settingsBackupManualZip)
+                    }
+                }
+            }
+        }
+        .background(theme.colors.surfaceBase)
+    }
+}
+
+public struct SettingsBackupManualZipView: View {
+    @Environment(\.tvTheme) private var theme
+    @ObservedObject private var store: TraVerseUiStore
+
+    public init(store: TraVerseUiStore) {
+        self.store = store
+    }
+
+    public var body: some View {
+        TraVerseScrollableColumn {
+            TvInverseHeaderPill(title: "АТЛАС-БЭКАП · D-47 A", value: "100% ЛОКАЛЬНО")
+
+                Text("Ручной бэкап и перенос\nАтласа (.zip)")
+                    .tvTextStyle(theme.typography.headingH1)
+                    .foregroundStyle(theme.colors.inkPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Text("Сохрани свой многолетний Атлас на новый телефон через Файлы (iOS) или SAF (Android) — всегда бесплатно и без облачных подписок.")
+                    .tvTextStyle(theme.typography.bodyRegular)
+                    .foregroundStyle(theme.colors.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                // INVARIANT: Apple 5.1.3(i) & D-47 A — hk.sqlite is physically excluded from manual .zip backups and iCloud.
+                TvStatusBanner(
+                    title: "БЕЗ HEALTHKIT PHI · 100% ЛОКАЛЬНО (APPLE 5.1.3)",
+                    message: "Архив собирается строго из main.sqlite (нативные GPS-треки, импорты файлов, Bike, Privacy Zone). Записи Apple HealthKit (hk.sqlite) не попадают в .zip и iCloud — на новом iPhone они подтянутся за 1 тап из Apple Health.",
+                    tone: .info
+                )
+
+                TvLeaderRow(label: "ЗАЕЗДЫ MAIN.SQLITE", value: store.manualBackup.mainSqliteRidesSummary)
+                TvLeaderRow(label: "ОТКРЫТЫЕ ГЕКСЫ H3", value: store.manualBackup.unlockedHexSummary, accent: .cobalt)
+                TvLeaderRow(label: "ВЕЛОСИПЕДЫ И PRIVACY ZONE", value: store.manualBackup.garageAndPrivacySummary)
+                TvLeaderRow(label: "ПОСЛЕДНИЙ СНИМОК", value: store.manualBackup.lastSnapshotTimestamp)
+
+                TvToast(
+                    message: store.manualBackup.checksumVerifiedMessage,
+                    tone: .success,
+                    showIcon: false
+                )
+
+                TvPrimaryButton(
+                    title: "ЭКСПОРТИРОВАТЬ АТЛАС (.ZIP)",
+                    state: store.manualBackup.isExporting ? .loading : .default
+                ) {
+                    store.exportManualAtlasZip()
+                }
+
+            TvSecondaryButton(title: "ВОССТАНОВИТЬ ИЗ .ZIP АРХИВА") {
+                store.restoreManualAtlasZip()
+            }
+        }
+    }
+}
