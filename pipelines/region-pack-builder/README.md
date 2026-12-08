@@ -45,7 +45,38 @@ python3 pipelines/region-pack-builder/cli.py verify-epoch --pack-dirs /tmp/packs
 # Emit canonical bicycle-only valhalla.json config
 python3 pipelines/region-pack-builder/cli.py valhalla-config \
   --tile-dir /data/tiles --tile-extract /data/tiles.tar --output /tmp/valhalla.json
+
+# Build and validate catalog.json (schema_version=1) from one or more Region Packs
+python3 pipelines/region-pack-builder/cli.py catalog \
+  --packs-dir /tmp/packs \
+  --display-name ru-mow-moscow-center="Moscow Center" \
+  --output /tmp/packs/catalog.json
+
+python3 pipelines/region-pack-builder/cli.py catalog --validate-only /tmp/packs/catalog.json
+
+# Dry-run or publish validated Region Packs to Cloudflare R2 (credentials strictly via env)
+python3 pipelines/region-pack-builder/cli.py publish-r2 \
+  --packs-dir /tmp/packs \
+  --dry-run
 ```
+
+## Distribution Catalog (`catalog.json`, `schema_version = 1`) & Cloudflare R2 Publisher
+
+`catalog.json` is the root static index served from Cloudflare R2 (`$0` egress):
+
+- `schema_version`: integer `1`
+- `generated_at`: UTC ISO-8601 timestamp
+- `packs[]`: sorted by `pack_id`, each entry containing:
+  - `pack_id`: strict identifier matching `^[a-z0-9][a-z0-9_-]*$` (rejects path traversal and dots)
+  - `display_name`: rider-facing pack label
+  - `bbox`: `{ min_lon, min_lat, max_lon, max_lat }`
+  - `total_bytes`: total byte size of required downloadable artifacts (`basemap.pmtiles`, `routing.tar`, `hex_index.bin.zst`, `manifest.json`)
+  - `hex_count`: rideable H3 Res 10 `Hex` count from `hex_index.bin.zst`
+  - `manifest_path`: safe relative path without leading `/` or `..` (e.g. `packs/ru-mow-moscow-center/2026.12.01/manifest.json`)
+  - `manifest_sha256`: 64-character lowercase SHA-256 hex digest of `manifest.json`
+  - `epoch`: `graph_epoch_id`
+
+`publish-r2` reads `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, and `R2_SECRET_ACCESS_KEY` strictly from environment variables (optional `boto3` dependency for live uploads; `--dry-run` works with stdlib only), sets `Cache-Control: public, max-age=31536000, immutable` on versioned artifacts and `manifest.json` and `public, max-age=300` on `catalog.json`, skips unchanged objects by SHA-256 metadata, and enforces strict atomic upload ordering: **artifacts → `manifest.json` → `catalog.json` last**.
 
 ## Tests
 

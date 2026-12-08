@@ -185,6 +185,9 @@ class TraVerseAppGraph private constructor(
     val privacyZoneViewModel: PrivacyZoneViewModel,
     val bikeGarageViewModel: BikeGarageViewModel,
     val paywallViewModel: PaywallViewModel,
+    val regionPacksRoot: File,
+    val regionPackCatalogClient: RegionPackCatalogClient,
+    val regionPackDownloader: AndroidRegionPackDownloadAdapter,
     private val uncaughtExceptionBridge: AndroidUncaughtExceptionHandlerBridge,
     private val appScope: CoroutineScope,
     private val ownsScope: Boolean,
@@ -192,7 +195,7 @@ class TraVerseAppGraph private constructor(
     private val closed = AtomicBoolean(false)
 
     internal val regionPackDirectory =
-        File(storagePaths.mainDbFile.parentFile?.parentFile, "region_packs/ru-mow-moscow-center")
+        File(regionPacksRoot, "ru-mow-moscow-center")
 
     private val regionPackRouting = RegionPackRouting(
         regionPackDirectory, storagePaths.cacheDbFile.absoluteFile.parentFile?.let { it.parentFile ?: it } ?: storagePaths.cacheDbFile.absoluteFile, routingAdapter,
@@ -237,6 +240,8 @@ class TraVerseAppGraph private constructor(
             sentryEuDsn: String = SentryEuOptions.UNCONFIGURED_LOCAL_SPOOL_DSN,
             telemetryTransport: TelemetryTransport? = null,
             telemetryBackend: TelemetryBackendPort? = null,
+            regionPackCdnBaseUrl: String? = null,
+            regionPackHttpTransport: RegionPackHttpTransport? = null,
             onDiagnostic: ((String) -> Unit)? = null,
         ): TraVerseAppGraph {
             val paths = TraVerseStoragePaths.forAndroid(context)
@@ -300,6 +305,18 @@ class TraVerseAppGraph private constructor(
                 .collectAndRecord(obsHub)
             obsHub.scheduleAsyncRemoteFlush()
 
+            val metadataCdnUrl = runCatching {
+                val appInfo = context.packageManager.getApplicationInfo(
+                    context.packageName,
+                    android.content.pm.PackageManager.GET_META_DATA,
+                )
+                appInfo.metaData?.getString(RegionPackCatalogClient.CDN_URL_ENV_KEY)
+            }.getOrNull()
+            val resolvedCdnUrl = RegionPackCatalogClient.resolveConfiguredBaseUrl(
+                explicitUrl = regionPackCdnBaseUrl,
+                metadataUrl = metadataCdnUrl,
+            )
+
             return create(
                 riderId = riderId ?: idGen.next(),
                 storageHandle = storageHandle,
@@ -318,6 +335,8 @@ class TraVerseAppGraph private constructor(
                 hexCenterResolver = hexCenterResolver,
                 checkpointStore = FileImportCheckpointStore(paths.importCheckpointsFile),
                 observabilityHub = obsHub,
+                regionPackCdnBaseUrl = resolvedCdnUrl,
+                regionPackHttpTransport = regionPackHttpTransport,
                 onDiagnostic = onDiagnostic,
             )
         }
@@ -404,6 +423,8 @@ class TraVerseAppGraph private constructor(
             telemetryTransport: TelemetryTransport? = null,
             telemetryBackend: TelemetryBackendPort? = null,
             monotonicClock: MonotonicClock = JvmMonotonicClock,
+            regionPackCdnBaseUrl: String? = RegionPackCatalogClient.resolveConfiguredBaseUrl(),
+            regionPackHttpTransport: RegionPackHttpTransport? = null,
             onDiagnostic: ((String) -> Unit)? = null,
         ): TraVerseAppGraph {
             val redactor = TraVerseRedactor()
@@ -465,6 +486,17 @@ class TraVerseAppGraph private constructor(
             val regionPacksRoot = File(
                 storageHandle.paths.mainDbFile.parentFile?.parentFile ?: storageHandle.paths.mainDbFile.parentFile,
                 "region_packs",
+            )
+            val resolvedRegionPackTransport = regionPackHttpTransport ?: HttpUrlConnectionRegionPackTransport()
+            val regionPackCatalogClient = RegionPackCatalogClient(
+                baseUrl = regionPackCdnBaseUrl,
+                cacheFile = File(regionPacksRoot, ".catalog-cache.json"),
+                transport = resolvedRegionPackTransport,
+            )
+            val regionPackDownloader = AndroidRegionPackDownloadAdapter(
+                root = regionPacksRoot,
+                catalogClient = regionPackCatalogClient,
+                transport = resolvedRegionPackTransport,
             )
             val resolvedDemProvider = demElevationProvider ?: RegionPackDemProvider(
                 regionPacksRoot = regionPacksRoot,
@@ -633,6 +665,9 @@ class TraVerseAppGraph private constructor(
                 privacyZoneViewModel = privacyZoneViewModel,
                 bikeGarageViewModel = bikeGarageViewModel,
                 paywallViewModel = paywallViewModel,
+                regionPacksRoot = regionPacksRoot,
+                regionPackCatalogClient = regionPackCatalogClient,
+                regionPackDownloader = regionPackDownloader,
                 uncaughtExceptionBridge = uncaughtExceptionBridge,
                 appScope = if (ownsScope) parentScope else vmScope,
                 ownsScope = true,

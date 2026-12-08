@@ -15,37 +15,81 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
         let sha256: String
     }
 
+    private struct ResolvedSource: Sendable {
+        let baseURL: URL
+        let expectedPackId: String?
+        let expectedManifestSha256: String?
+    }
+
     private static let walReserveBytes: Int64 = 150 * 1024 * 1024
+    private static let maxManifestBytes = 4 * 1024 * 1024
+    private static let streamBufferBytes = 64 * 1024
+
     private let availableCapacity: @Sendable (URL) throws -> Int64
     private let root: URL
     private let sources: [String: URL]
+    private let catalogClient: RegionPackCatalogClient?
+    private let session: URLSession
+    private let allowInsecureLoopbackForTesting: Bool
     private let progress: @Sendable (Double) -> Void
     private var jobs: [String: Task<RegionPackDownloadResult, Error>] = [:]
-
     private var lastInstall: Task<RegionPackDownloadResult, Error>?
 
-    public init(root: URL, sources: [String: URL], availableCapacity: @escaping @Sendable (URL) throws -> Int64 = { volume in
-        let url = URL(fileURLWithPath: volume.path, isDirectory: true)
-        let values = try url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
-        if let capacity = values.volumeAvailableCapacityForImportantUsage { return capacity }
-        guard let capacity = values.volumeAvailableCapacity else { throw CocoaError(.fileReadUnknown) }
-        return Int64(capacity)
-    }, progress: @escaping @Sendable (Double) -> Void = { _ in }) {
+    public init(
+        root: URL,
+        sources: [String: URL] = [:],
+        catalogClient: RegionPackCatalogClient? = nil,
+        session: URLSession = .shared,
+        allowInsecureLoopbackForTesting: Bool = false,
+        availableCapacity: @escaping @Sendable (URL) throws -> Int64 = { volume in
+            let url = URL(fileURLWithPath: volume.path, isDirectory: true)
+            let values = try url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
+            if let capacity = values.volumeAvailableCapacityForImportantUsage { return capacity }
+            guard let capacity = values.volumeAvailableCapacity else { throw CocoaError(.fileReadUnknown) }
+            return Int64(capacity)
+        },
+        progress: @escaping @Sendable (Double) -> Void = { _ in }
+    ) {
         self.availableCapacity = availableCapacity
         self.root = root
         self.sources = sources
+        self.catalogClient = catalogClient
+        self.session = session
+        self.allowInsecureLoopbackForTesting = allowInsecureLoopbackForTesting
         self.progress = progress
     }
 
     public func resumeDownload(packName: String) async throws -> RegionPackDownloadResult {
+        guard RegionPackPathValidator.isSafeLookupKey(packName) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
         if let job = jobs[packName] { return try await job.value }
-        guard let source = sources[packName] else { throw CocoaError(.fileReadNoSuchFile) }
+
+        let resolved: ResolvedSource
+        if let direct = sources[packName] {
+            resolved = ResolvedSource(baseURL: direct, expectedPackId: nil, expectedManifestSha256: nil)
+        } else if let catalogClient {
+            let entry = try await catalogClient.entry(for: packName)
+            let baseURL = try await catalogClient.packSourceBaseURL(for: entry)
+            resolved = ResolvedSource(
+                baseURL: baseURL,
+                expectedPackId: entry.packId,
+                expectedManifestSha256: entry.manifestSha256
+            )
+        } else {
+            throw CocoaError(.fileReadNoSuchFile)
+        }
+
         // An asynchronous download must not let a second install budget the same free space.
         let previous = lastInstall
         let job = Task {
             _ = await previous?.result
-            return try await SecurityScopedFileAccess.withSecurityScopedAccess(to: source) { url in
-                try await self.install(source: url)
+            return try await SecurityScopedFileAccess.withSecurityScopedAccess(to: resolved.baseURL) { url in
+                try await self.install(
+                    source: url,
+                    expectedPackId: resolved.expectedPackId,
+                    expectedManifestSha256: resolved.expectedManifestSha256
+                )
             }
         }
         jobs[packName] = job
@@ -57,37 +101,75 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
         return try await job.value
     }
 
-    private func install(source: URL) async throws -> RegionPackDownloadResult {
-        let fm = FileManager.default
-        var root = self.root
-        try fm.createDirectory(at: root, withIntermediateDirectories: true)
-        var attributes = URLResourceValues()
-        attributes.isExcludedFromBackup = true
-        try root.setResourceValues(attributes)
+    private func install(
+        source: URL,
+        expectedPackId: String?,
+        expectedManifestSha256: String?
+    ) async throws -> RegionPackDownloadResult {
         let manifestURL = source.appendingPathComponent("manifest.json")
         let bytes: Data
         if source.isFileURL {
             bytes = try Data(contentsOf: manifestURL)
         } else {
-            guard source.scheme == "https" else { throw URLError(.unsupportedURL) }
-            let (data, response) = try await URLSession.shared.data(from: manifestURL)
-            try Self.validate(response)
+            guard RegionPackPathValidator.isAllowedRemoteURL(
+                source,
+                allowInsecureLoopbackForTesting: allowInsecureLoopbackForTesting
+            ) else {
+                throw URLError(.unsupportedURL)
+            }
+            let (data, response) = try await session.data(from: manifestURL)
+            try Self.validate(response, allowedStatusCodes: [200], allowInsecureLoopbackForTesting: allowInsecureLoopbackForTesting)
+            guard data.count <= Self.maxManifestBytes else { throw CocoaError(.fileReadTooLarge) }
             bytes = data
         }
-        let metadata = try JSONDecoder().decode(Manifest.self, from: bytes)
-        guard metadata.schema_version == 1, metadata.pack_id.range(of: "^[a-z0-9][a-z0-9_-]*$", options: .regularExpression) != nil else {
+
+        let digest = AtlasBackupPreconditionValidator.sha256Hex(of: bytes)
+        if let expectedManifestSha256, digest != expectedManifestSha256 {
             throw CocoaError(.fileReadCorruptFile)
         }
-        let digest = AtlasBackupPreconditionValidator.sha256Hex(of: bytes)
-        let destination = root.appendingPathComponent(metadata.pack_id)
-        let staging = root.appendingPathComponent(".partial-" + digest)
-        let required = [("basemap_pmtiles", "basemap.pmtiles"), ("routing_tar", "routing.tar"), ("hex_index_bin_zst", "hex_index.bin.zst")]
+
+        let metadata = try JSONDecoder().decode(Manifest.self, from: bytes)
+        guard metadata.schema_version == 1,
+              RegionPackPathValidator.isValidPackID(metadata.pack_id),
+              (expectedPackId == nil || metadata.pack_id == expectedPackId)
+        else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+
+        let required = [
+            ("basemap_pmtiles", "basemap.pmtiles"),
+            ("routing_tar", "routing.tar"),
+            ("hex_index_bin_zst", "hex_index.bin.zst"),
+        ]
         let artifacts = try required.map { key, filename in
-            guard let artifact = metadata.artifacts[key], artifact.filename == filename, artifact.bytes > 0 else {
+            guard let artifact = metadata.artifacts[key],
+                  artifact.filename == filename,
+                  RegionPackPathValidator.isValidRelativePath(artifact.filename, requiredBasename: filename),
+                  !artifact.filename.contains("/"),
+                  artifact.bytes > 0,
+                  RegionPackPathValidator.isValidHex64(artifact.sha256)
+            else {
                 throw CocoaError(.fileReadCorruptFile)
             }
             return artifact
         }
+
+        let fm = FileManager.default
+        var root = self.root
+        let destination = root.appendingPathComponent(metadata.pack_id)
+        let staging = root.appendingPathComponent(".partial-" + digest)
+        let canonicalRootPath = root.standardizedFileURL.path
+        guard destination.standardizedFileURL.deletingLastPathComponent().path == canonicalRootPath,
+              staging.standardizedFileURL.deletingLastPathComponent().path == canonicalRootPath
+        else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        var attributes = URLResourceValues()
+        attributes.isExcludedFromBackup = true
+        try root.setResourceValues(attributes)
+
         let missing = try artifacts.filter { try !matches(staging.appendingPathComponent($0.filename), $0) }
         guard let routing = metadata.artifacts["routing_tar"] else { throw CocoaError(.fileReadCorruptFile) }
         // The assembled tar adds a 512-byte header and a padded 16-byte index entry per member (ADR-002 §2.3).
@@ -96,33 +178,37 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
         var pending = missing[...]
         func checkSpace() throws {
             var capacity = try availableCapacity(root)
-            for cost in stagingCosts + pending.map({ Int64($0.bytes) }) {
+            let pendingBytes = pending.map { artifact -> Int64 in
+                let part = staging.appendingPathComponent(artifact.filename + ".part")
+                let existing = Self.existingRegularFileSize(at: part)
+                return max(0, Int64(artifact.bytes) - existing)
+            }
+            for cost in stagingCosts + pendingBytes {
                 guard capacity >= cost else { throw POSIXError(.ENOSPC) }
                 capacity -= cost
             }
         }
         try checkSpace()
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+
         for (index, artifact) in artifacts.enumerated() {
             if pending.first?.filename == artifact.filename {
                 try checkSpace()
                 let target = staging.appendingPathComponent(artifact.filename)
                 let input = source.appendingPathComponent(artifact.filename)
-                let temporary = staging.appendingPathComponent(UUID().uuidString)
-                defer { try? fm.removeItem(at: temporary) }
                 if input.isFileURL {
+                    let temporary = staging.appendingPathComponent(UUID().uuidString)
+                    defer { try? fm.removeItem(at: temporary) }
                     let file = input.resolvingSymlinksInPath()
                     guard try file.resourceValues(forKeys: [.fileSizeKey]).fileSize == artifact.bytes else {
                         throw CocoaError(.fileReadCorruptFile)
                     }
                     try fm.copyItem(at: file, to: temporary)
+                    guard try matches(temporary, artifact) else { throw CocoaError(.fileReadCorruptFile) }
+                    guard rename(temporary.path, target.path) == 0 else { throw POSIXError(.EIO) }
                 } else {
-                    let (file, response) = try await URLSession.shared.download(from: input)
-                    try Self.validate(response)
-                    try fm.moveItem(at: file, to: temporary)
+                    try await downloadRemoteArtifact(from: input, artifact: artifact, staging: staging, target: target)
                 }
-                guard try matches(temporary, artifact) else { throw CocoaError(.fileReadCorruptFile) }
-                guard rename(temporary.path, target.path) == 0 else { throw POSIXError(.EIO) }
                 pending = pending.dropFirst()
             }
             progress(Double(index + 1) / Double(required.count))
@@ -140,19 +226,150 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
         return RegionPackDownloadResult(progressFraction: 1, isComplete: true)
     }
 
+    private func downloadRemoteArtifact(from input: URL, artifact: Artifact, staging: URL, target: URL) async throws {
+        let fm = FileManager.default
+        let partURL = staging.appendingPathComponent(artifact.filename + ".part")
+
+        var attempt = 0
+        while attempt < 2 {
+            attempt += 1
+            var existingOffset = Self.existingRegularFileSize(at: partURL)
+            if existingOffset >= Int64(artifact.bytes) {
+                if try matches(partURL, artifact) {
+                    guard rename(partURL.path, target.path) == 0 else { throw POSIXError(.EIO) }
+                    return
+                }
+                try? fm.removeItem(at: partURL)
+                existingOffset = 0
+            }
+
+            var request = URLRequest(url: input)
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            if existingOffset > 0 {
+                request.setValue("bytes=\(existingOffset)-", forHTTPHeaderField: "Range")
+            }
+
+            let (asyncBytes, response) = try await session.bytes(for: request)
+            guard let http = response as? HTTPURLResponse,
+                  let responseURL = http.url,
+                  RegionPackPathValidator.isAllowedRemoteURL(
+                      responseURL,
+                      allowInsecureLoopbackForTesting: allowInsecureLoopbackForTesting
+                  )
+            else {
+                throw URLError(.badServerResponse)
+            }
+
+            if http.statusCode == 416 && existingOffset > 0 && attempt == 1 {
+                try? fm.removeItem(at: partURL)
+                continue
+            }
+
+            let appendMode: Bool
+            if http.statusCode == 206 && existingOffset > 0 {
+                if let contentRange = http.value(forHTTPHeaderField: "Content-Range"),
+                   !contentRange.lowercased().hasPrefix("bytes \(existingOffset)-") {
+                    throw URLError(.badServerResponse)
+                }
+                appendMode = true
+            } else if http.statusCode == 200 {
+                appendMode = false
+                existingOffset = 0
+            } else {
+                throw URLError(.badServerResponse)
+            }
+
+            if !appendMode || !fm.fileExists(atPath: partURL.path) {
+                fm.createFile(atPath: partURL.path, contents: nil)
+            }
+            let handle = try FileHandle(forWritingTo: partURL)
+            var exceededLimit = false
+            var buffer = Data()
+            buffer.reserveCapacity(Self.streamBufferBytes)
+            do {
+                if appendMode {
+                    try handle.seekToEnd()
+                } else {
+                    try handle.truncate(atOffset: 0)
+                }
+                var totalBytes = existingOffset
+                for try await byte in asyncBytes {
+                    totalBytes += 1
+                    if totalBytes > Int64(artifact.bytes) {
+                        exceededLimit = true
+                        throw CocoaError(.fileReadCorruptFile)
+                    }
+                    buffer.append(byte)
+                    if buffer.count >= Self.streamBufferBytes {
+                        try handle.write(contentsOf: buffer)
+                        buffer.removeAll(keepingCapacity: true)
+                    }
+                }
+                if !buffer.isEmpty {
+                    try handle.write(contentsOf: buffer)
+                    buffer.removeAll(keepingCapacity: true)
+                }
+                try handle.synchronize()
+                try handle.close()
+            } catch {
+                if !exceededLimit && !buffer.isEmpty {
+                    try? handle.write(contentsOf: buffer)
+                    try? handle.synchronize()
+                }
+                try? handle.close()
+                if exceededLimit {
+                    try? fm.removeItem(at: partURL)
+                }
+                throw error
+            }
+
+            guard try matches(partURL, artifact) else {
+                try? fm.removeItem(at: partURL)
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            guard rename(partURL.path, target.path) == 0 else { throw POSIXError(.EIO) }
+            return
+        }
+        throw URLError(.badServerResponse)
+    }
+
+    private static func existingRegularFileSize(at url: URL) -> Int64 {
+        var freshURL = url
+        freshURL.removeAllCachedResourceValues()
+        guard FileManager.default.fileExists(atPath: freshURL.path),
+              let values = try? freshURL.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
+              values.isRegularFile == true,
+              let size = values.fileSize,
+              size > 0
+        else {
+            return 0
+        }
+        return Int64(size)
+    }
+
     private func matches(_ url: URL, _ artifact: Artifact) throws -> Bool {
-        guard FileManager.default.fileExists(atPath: url.path) else { return false }
-        let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+        var freshURL = url
+        freshURL.removeAllCachedResourceValues()
+        guard FileManager.default.fileExists(atPath: freshURL.path) else { return false }
+        let values = try freshURL.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
         guard values.isRegularFile == true, values.fileSize == artifact.bytes else { return false }
-        let handle = try FileHandle(forReadingFrom: url)
+        let handle = try FileHandle(forReadingFrom: freshURL)
         defer { try? handle.close() }
         var hash = SHA256()
         while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty { hash.update(data: chunk) }
         return hash.finalize().map { String(format: "%02x", $0) }.joined() == artifact.sha256
     }
 
-    private static func validate(_ response: URLResponse) throws {
-        guard let http = response as? HTTPURLResponse, http.url?.scheme == "https", http.statusCode == 200 else {
+    private static func validate(
+        _ response: URLResponse,
+        allowedStatusCodes: Set<Int>,
+        allowInsecureLoopbackForTesting: Bool
+    ) throws {
+        guard let http = response as? HTTPURLResponse,
+              let url = http.url,
+              RegionPackPathValidator.isAllowedRemoteURL(url, allowInsecureLoopbackForTesting: allowInsecureLoopbackForTesting),
+              allowedStatusCodes.contains(http.statusCode)
+        else {
             throw URLError(.badServerResponse)
         }
     }
