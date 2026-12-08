@@ -380,6 +380,10 @@ public struct SettingsBackupManualZipView: View {
                 TvSecondaryButton(title: "ВОССТАНОВИТЬ ИЗ .ZIP АРХИВА") {
                     isRestoreImporterPresented = true
                 }
+
+                TvSecondaryButton(title: "ВЕРНУТЬСЯ В АТЛАС") {
+                    store.navigate(to: .mapHomeDefault)
+                }
         }
         .fileImporter(
             isPresented: $isRestoreImporterPresented,

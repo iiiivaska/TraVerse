@@ -1006,6 +1006,40 @@ final class TraVerseAppUITests: XCTestCase {
         XCTAssertEqual(env.atlas.loadCalls, 0)
     }
 
+    func testAsyncRideStartFailureStopsGpsReturnsToAtlasAndBackupViewExitsToAtlas() throws {
+        let env = try makeTestGraph()
+        defer { env.graph.close() }
+
+        let forwarder = UiSpyIntentForwarder()
+        let store = TraVerseUiStore(
+            appGraph: env.graph,
+            initialRoute: .mapHomeDefault,
+            intentForwarder: forwarder
+        )
+
+        store.startQuestRide(questTitle: "Тест отказа старта")
+        XCTAssertEqual(store.currentRoute, .rideHudActiveSunlight)
+        XCTAssertEqual(env.location.startCalls, 1)
+        XCTAssertEqual(env.location.stopCalls, 0)
+
+        store.notifyRideStartFailed(message: "Не удалось открыть WAL-файл заезда")
+        XCTAssertEqual(store.activeRide.phase, .idle)
+        XCTAssertEqual(env.location.stopCalls, 1)
+        XCTAssertEqual(store.currentRoute, .mapHomeDefault)
+        XCTAssertEqual(store.atlasMap.errorMessage, "Не удалось открыть WAL-файл заезда")
+
+        store.navigate(to: .settingsBackupManualZip)
+        XCTAssertEqual(store.currentRoute, .settingsBackupManualZip)
+        let backupRoot = TraVerseRootView(store: store)
+        #if os(macOS)
+        let renderer = ImageRenderer(content: backupRoot.environment(\.tvSnapshotDisableScroll, true))
+        renderer.proposedSize = ProposedViewSize(width: CGFloat(390), height: CGFloat(844))
+        XCTAssertNotNil(renderer.cgImage)
+        #endif
+        store.navigate(to: .mapHomeDefault)
+        XCTAssertEqual(store.currentRoute, .mapHomeDefault)
+    }
+
     func testCyclingEdgeCasesPrivacyRadiusClampLocationDeniedAndSunlightOpacity() throws {
         let env = try makeTestGraph(locationStatus: .denied)
         defer { env.graph.close() }

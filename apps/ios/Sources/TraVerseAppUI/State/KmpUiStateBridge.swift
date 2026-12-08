@@ -228,6 +228,11 @@ extension TraVerseUiStore {
             if activeRide.completedRideId != newId {
                 notifyCompletedRideAvailable(rideId: newId)
             }
+        } else if state.phase == .idle,
+                  let startError = state.errorMessage,
+                  !startError.isEmpty,
+                  (currentRoute == .rideHudActiveSunlight || currentRoute == .rideHudGpsLostTunnel) {
+            notifyRideStartFailed(message: startError)
         } else if previousPhase == .finalizing && state.phase == .idle {
             notifyRideDiscardedEmpty()
         }

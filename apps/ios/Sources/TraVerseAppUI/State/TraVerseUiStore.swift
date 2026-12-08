@@ -329,6 +329,17 @@ public final class TraVerseUiStore: ObservableObject {
         }
     }
 
+    public func notifyRideStartFailed(message: String) {
+        activeRide.phase = .idle
+        activeRide.completedRideId = nil
+        activeRide.errorMessage = message
+        appGraph?.locationSession.stopBackgroundSession()
+        if currentRoute == .rideHudActiveSunlight || currentRoute == .rideHudGpsLostTunnel {
+            navigate(to: .mapHomeDefault)
+        }
+        atlasMap.errorMessage = message
+    }
+
     public func keepQuarantinedTrim() {
         postRide.integrity = .trimmedMotorized
         navigate(to: .postRideShareCard)
