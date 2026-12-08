@@ -7,6 +7,12 @@ from pathlib import Path
 from typing import Sequence
 
 from region_pack_builder.basemap import PMTilesError
+from region_pack_builder.catalog import (
+    CatalogError,
+    build_catalog_from_packs_dir,
+    parse_display_name_args,
+    validate_catalog_file,
+)
 from region_pack_builder.epoch import (
     BBox,
     DEFAULT_EPOCH_CONFIG_PATH,
@@ -18,6 +24,12 @@ from region_pack_builder.epoch import (
 from region_pack_builder.hex_index import HexIndexError
 from region_pack_builder.manifest import ManifestError, validate_region_pack, verify_epoch_packs
 from region_pack_builder.pipeline import build_region_pack, build_synthetic_region_pack
+from region_pack_builder.publish_r2 import (
+    DEFAULT_CATALOG_TTL_SECONDS,
+    R2ConfigError,
+    R2PublishError,
+    publish_region_packs_to_r2,
+)
 from region_pack_builder.routing_tar import RoutingTarError
 
 
@@ -59,6 +71,40 @@ def _build_parser() -> argparse.ArgumentParser:
     p_vcfg.add_argument("--concurrency", type=int, default=8)
     p_vcfg.add_argument("--elevation-dir", default="")
     p_vcfg.add_argument("--output", default=None, help="Write JSON to file instead of stdout")
+
+    p_cat = sub.add_parser("catalog", help="Build or validate catalog.json for one or more Region Packs")
+    p_cat.add_argument("--packs-dir", default=None, help="Directory containing one or more Region Pack folders")
+    p_cat.add_argument("--output", default=None, help="Output catalog.json path (writes to stdout if omitted)")
+    p_cat.add_argument("--path-prefix", default="packs", help="Relative CDN prefix for pack paths (default: packs)")
+    p_cat.add_argument(
+        "--display-name",
+        action="append",
+        default=[],
+        help="Optional pack_id=Display Name override (repeatable)",
+    )
+    p_cat.add_argument("--generated-at", default=None, help="Optional UTC ISO-8601 timestamp override")
+    p_cat.add_argument("--validate-only", default=None, help="Validate an existing catalog.json file")
+
+    p_pub = sub.add_parser("publish-r2", help="Publish validated Region Packs and catalog.json to Cloudflare R2")
+    p_pub.add_argument("--packs-dir", required=True, help="Directory containing one or more Region Pack folders")
+    p_pub.add_argument("--bucket", default=None, help="Optional R2 bucket override (defaults to R2_BUCKET env var)")
+    p_pub.add_argument("--path-prefix", default="packs", help="Relative R2 key prefix for packs (default: packs)")
+    p_pub.add_argument("--catalog-key", default="catalog.json", help="R2 object key for catalog.json")
+    p_pub.add_argument("--catalog-out", default=None, help="Optional local path to also write catalog.json")
+    p_pub.add_argument(
+        "--display-name",
+        action="append",
+        default=[],
+        help="Optional pack_id=Display Name override (repeatable)",
+    )
+    p_pub.add_argument("--generated-at", default=None, help="Optional UTC ISO-8601 timestamp override")
+    p_pub.add_argument(
+        "--catalog-ttl",
+        type=int,
+        default=DEFAULT_CATALOG_TTL_SECONDS,
+        help=f"Cache-Control max-age seconds for catalog.json (default: {DEFAULT_CATALOG_TTL_SECONDS})",
+    )
+    p_pub.add_argument("--dry-run", action="store_true", help="Validate and print ordered upload plan without network calls")
 
     return parser
 
@@ -141,8 +187,52 @@ def main(argv: Sequence[str] | None = None) -> int:
                 sys.stdout.write(rendered)
             return 0
 
+        if args.command == "catalog":
+            if args.validate_only:
+                report = validate_catalog_file(Path(args.validate_only))
+                sys.stdout.write(json.dumps(report, indent=2, sort_keys=True) + "\n")
+                return 0
+            if not args.packs_dir:
+                raise ValueError("--packs-dir is required unless --validate-only is set")
+            display_names = parse_display_name_args(args.display_name)
+            catalog = build_catalog_from_packs_dir(
+                Path(args.packs_dir),
+                output_path=Path(args.output) if args.output else None,
+                path_prefix=args.path_prefix,
+                display_names=display_names,
+                generated_at=args.generated_at,
+            )
+            sys.stdout.write(json.dumps(catalog, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+            return 0
+
+        if args.command == "publish-r2":
+            display_names = parse_display_name_args(args.display_name)
+            report = publish_region_packs_to_r2(
+                packs_dir=Path(args.packs_dir),
+                bucket=args.bucket,
+                dry_run=args.dry_run,
+                path_prefix=args.path_prefix,
+                catalog_key=args.catalog_key,
+                catalog_out=Path(args.catalog_out) if args.catalog_out else None,
+                display_names=display_names,
+                generated_at=args.generated_at,
+                catalog_ttl_seconds=args.catalog_ttl,
+            )
+            sys.stdout.write(json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+            return 0
+
         parser.error(f"Unknown command: {args.command}")
         return 2
-    except (EpochConfigError, RoutingTarError, PMTilesError, HexIndexError, ManifestError, ValueError) as exc:
+    except (
+        EpochConfigError,
+        RoutingTarError,
+        PMTilesError,
+        HexIndexError,
+        ManifestError,
+        CatalogError,
+        R2ConfigError,
+        R2PublishError,
+        ValueError,
+    ) as exc:
         sys.stderr.write(f"ERROR: {exc}\n")
         return 1
