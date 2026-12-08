@@ -155,3 +155,65 @@ public enum SecurityScopedFileAccess {
         return try await operation(url)
     }
 }
+
+// INVARIANT: ADR-003 §2.2 — Match packages/domain-core UuidV7.isValid (lowercase RFC 9562 v7, variant [89ab]).
+public enum TraVerseUuidV7Generator {
+    private static let maxTimestampMs: UInt64 = (1 << 48) - 1
+    private static let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
+
+    public static func generate(timestampMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000.0)) -> String {
+        let clampedMs = UInt64(min(max(timestampMs, 0), Int64(maxTimestampMs)))
+        var bytes = [UInt8](repeating: 0, count: 16)
+        bytes[0] = UInt8((clampedMs >> 40) & 0xFF)
+        bytes[1] = UInt8((clampedMs >> 32) & 0xFF)
+        bytes[2] = UInt8((clampedMs >> 24) & 0xFF)
+        bytes[3] = UInt8((clampedMs >> 16) & 0xFF)
+        bytes[4] = UInt8((clampedMs >> 8) & 0xFF)
+        bytes[5] = UInt8(clampedMs & 0xFF)
+
+        var generator = SystemRandomNumberGenerator()
+        let randA = UInt16.random(in: 0...0x0FFF, using: &generator)
+        bytes[6] = 0x70 | UInt8((randA >> 8) & 0x0F)
+        bytes[7] = UInt8(randA & 0xFF)
+
+        for idx in 8..<16 {
+            bytes[idx] = UInt8.random(in: 0...UInt8.max, using: &generator)
+        }
+        bytes[8] = (bytes[8] & 0x3F) | 0x80
+
+        var out = [UInt8]()
+        out.reserveCapacity(36)
+        for idx in 0..<16 {
+            if idx == 4 || idx == 6 || idx == 8 || idx == 10 {
+                out.append(UInt8(ascii: "-"))
+            }
+            let b = bytes[idx]
+            out.append(hexDigits[Int(b >> 4)])
+            out.append(hexDigits[Int(b & 0x0F)])
+        }
+        return String(decoding: out, as: UTF8.self)
+    }
+
+    public static func isValid(_ raw: String) -> Bool {
+        let utf8 = Array(raw.utf8)
+        guard utf8.count == 36 else { return false }
+        let dash = UInt8(ascii: "-")
+        guard utf8[8] == dash, utf8[13] == dash, utf8[18] == dash, utf8[23] == dash else {
+            return false
+        }
+        for i in 0..<36 where i != 8 && i != 13 && i != 18 && i != 23 {
+            let c = utf8[i]
+            let isLowerHex = (c >= UInt8(ascii: "0") && c <= UInt8(ascii: "9"))
+                || (c >= UInt8(ascii: "a") && c <= UInt8(ascii: "f"))
+            if !isLowerHex {
+                return false
+            }
+        }
+        guard utf8[14] == UInt8(ascii: "7") else { return false }
+        let variant = utf8[19]
+        return variant == UInt8(ascii: "8")
+            || variant == UInt8(ascii: "9")
+            || variant == UInt8(ascii: "a")
+            || variant == UInt8(ascii: "b")
+    }
+}

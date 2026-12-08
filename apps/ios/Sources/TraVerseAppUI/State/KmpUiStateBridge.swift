@@ -8,23 +8,23 @@ import TraVersePresentationCore
 final class LiveKmpIntentForwarder: TraVerseKmpIntentForwarding, @unchecked Sendable {
     private let activeRide: KmpActiveRideHudAdapter?
     private let summary: KmpPostRideSummaryAdapter?
-    private let bulkImport: KmpBulkImportAdapter?
     private let privacyZone: KmpPrivacyZoneAdapter?
     private let garage: KmpBikeGarageAdapter?
     private let paywall: KmpPaywallAdapter?
+    private let fallbackRiderId: UuidV7
 
     init(graph: TraVerseAppGraph) {
         self.activeRide = graph.activeRideHud as? KmpActiveRideHudAdapter
         self.summary = graph.postRideSummary as? KmpPostRideSummaryAdapter
-        self.bulkImport = graph.bulkImport as? KmpBulkImportAdapter
         self.privacyZone = graph.privacyZone as? KmpPrivacyZoneAdapter
         self.garage = graph.bikeGarage as? KmpBikeGarageAdapter
         self.paywall = graph.paywall as? KmpPaywallAdapter
+        self.fallbackRiderId = UuidV7(value: TraVerseUuidV7Generator.generate())
     }
 
     func startRide(title: String?) -> Bool {
         guard let activeRide else { return false }
-        let riderId = activeRide.currentState?.riderId ?? UuidV7(value: UUID().uuidString.lowercased())
+        let riderId = activeRide.currentState?.riderId ?? fallbackRiderId
         let bikeId = garage?.currentState?.activeBikeId
         activeRide.dispatch(
             ActiveRideHudIntentStartRide(
@@ -38,8 +38,9 @@ final class LiveKmpIntentForwarder: TraVerseKmpIntentForwarding, @unchecked Send
     }
 
     func loadPostRideSummary(rideId: String) {
-        guard let summary, !rideId.isEmpty else { return }
-        summary.dispatch(PostRideSummaryIntentLoadRide(rideId: UuidV7(value: rideId)))
+        let normalized = rideId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard let summary, TraVerseUuidV7Generator.isValid(normalized) else { return }
+        summary.dispatch(PostRideSummaryIntentLoadRide(rideId: UuidV7(value: normalized)))
     }
 
     func loadCompletedRideSummaryIfAvailable() {
@@ -84,26 +85,10 @@ final class LiveKmpIntentForwarder: TraVerseKmpIntentForwarding, @unchecked Send
         return true
     }
 
+    // INVARIANT: Fail closed when no native TraVerseActivityImportPort parser binding is injected;
+    // never enqueue guaranteed-failing ImportCandidates into BulkImportViewModel.
     func startActivityImport(fileURLs: [URL]) -> Bool {
-        guard let bulkImport, !fileURLs.isEmpty else { return false }
-        let candidates: [ImportCandidate] = fileURLs.map { url in
-            let ext = url.pathExtension.lowercased()
-            let provider: SourceProvider
-            switch ext {
-            case "fit": provider = .fileFit
-            case "tcx": provider = .fileTcx
-            case "zip": provider = .bulkZip
-            default: provider = .fileGpx
-            }
-            return ImportCandidate(
-                entryPath: url.lastPathComponent,
-                sourceProvider: provider,
-                archiveHash: nil,
-                parse: { ImportEntryOutcomeFailed(reason: "Local native parser binding required") }
-            )
-        }
-        bulkImport.dispatch(BulkImportIntentStartImport(candidates: candidates))
-        return true
+        false
     }
 
     func overrideQuarantinedDescent() {

@@ -703,6 +703,43 @@ final class TraVerseAppUITests: XCTestCase {
         )
     }
 
+    func testUuidV7GeneratorProducesValidRfc9562AndRejectsUuidV4() {
+        let earlier = TraVerseUuidV7Generator.generate(timestampMs: 1_700_000_000_000)
+        let later = TraVerseUuidV7Generator.generate(timestampMs: 1_700_000_060_000)
+
+        XCTAssertTrue(TraVerseUuidV7Generator.isValid(earlier), "Generated UUIDv7 must pass RFC 9562 validation: \(earlier)")
+        XCTAssertTrue(TraVerseUuidV7Generator.isValid(later), "Generated UUIDv7 must pass RFC 9562 validation: \(later)")
+        XCTAssertLessThan(earlier, later)
+        XCTAssertEqual(Array(earlier)[14], "7")
+        XCTAssertTrue(["8", "9", "a", "b"].contains(Array(earlier)[19]))
+
+        let uuidV4 = UUID().uuidString.lowercased()
+        XCTAssertFalse(TraVerseUuidV7Generator.isValid(uuidV4), "Foundation UUIDv4 must be rejected by UUIDv7 validator")
+        XCTAssertFalse(TraVerseUuidV7Generator.isValid(earlier.uppercased()))
+        XCTAssertFalse(TraVerseUuidV7Generator.isValid("018bc6d0-0000-7000-c000-000000000000"))
+        XCTAssertFalse(TraVerseUuidV7Generator.isValid(""))
+    }
+
+    func testLocalImportFailsClosedWithoutNativeParserInsteadOfFakingRunning() async throws {
+        let env = try makeTestGraph()
+        defer { env.graph.close() }
+
+        let forwarder = UiSpyIntentForwarder()
+        forwarder.allowStartImport = false
+        let store = TraVerseUiStore(
+            appGraph: env.graph,
+            initialRoute: .importLocalBulkZip,
+            intentForwarder: forwarder
+        )
+        store.bulkImport.phase = .idle
+
+        let sampleFit = URL(fileURLWithPath: "/tmp/sunday-gravel.fit")
+        await store.handleImportedActivityFiles([sampleFit])
+
+        XCTAssertEqual(store.bulkImport.phase, .idle)
+        XCTAssertNotNil(store.bulkImport.errorMessage)
+    }
+
     func testCyclingEdgeCasesPrivacyRadiusClampLocationDeniedAndSunlightOpacity() throws {
         let env = try makeTestGraph(locationStatus: .denied)
         defer { env.graph.close() }

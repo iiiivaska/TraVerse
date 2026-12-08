@@ -180,7 +180,7 @@ public final class TraVerseUiStore: ObservableObject {
         activeRide.errorMessage = nil
 
         if let graph = appGraph {
-            let rideId = UUID().uuidString
+            let rideId = TraVerseUuidV7Generator.generate()
             do {
                 try graph.locationSession.startBackgroundSession(rideId: rideId)
             } catch {
@@ -334,7 +334,7 @@ public final class TraVerseUiStore: ObservableObject {
                 bulkImport.processedCount = 0
                 bulkImport.phase = .running
             } else {
-                bulkImport.errorMessage = "Не удалось передать файлы в BulkImportViewModel."
+                bulkImport.errorMessage = "Модуль локального парсера треков не подключён — импорт не запущен."
             }
             return
         }
