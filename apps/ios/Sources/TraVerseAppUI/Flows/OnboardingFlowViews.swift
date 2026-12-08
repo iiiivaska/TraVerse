@@ -1,7 +1,7 @@
 import SwiftUI
 import TraVerseDesignSystem
 
-public struct OnboardingWelcomeZeroLoginView: View {
+public struct OnboardingWelcomeView: View {
     @Environment(\.tvTheme) private var theme
     @ObservedObject private var store: TraVerseUiStore
 

@@ -46,9 +46,14 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import java.io.File
 import java.nio.file.Files
+import java.util.Base64
+import javax.crypto.AEADBadTagException
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
@@ -664,6 +669,181 @@ class RevenueCatBillingAndGraceE2ETest {
         assertTrue(TrialReminderReceiver.canPostTrialNotification(sdkInt = 33, hasPostNotificationsPermission = true, areNotificationsEnabled = true))
         assertFalse(TrialReminderReceiver.canPostTrialNotification(sdkInt = 33, hasPostNotificationsPermission = true, areNotificationsEnabled = false))
         assertTrue(TrialReminderReceiver.canPostTrialNotification(sdkInt = 32, hasPostNotificationsPermission = false, areNotificationsEnabled = true))
+    }
+
+    private class InMemoryBackingStore(
+        initial: Map<String, String> = emptyMap(),
+    ) : BillingIdentityBackingStore {
+        val values = initial.toMutableMap()
+        override fun getString(key: String): String? = values[key]
+        override fun putString(key: String, value: String) {
+            values[key] = value
+        }
+        override fun remove(key: String) {
+            values.remove(key)
+        }
+    }
+
+    private class JvmAesKeyProvider : BillingIdentityKeyProvider {
+        private var key: SecretKey = generateAes256Key()
+        var recreateCalls: Int = 0
+
+        override fun getOrCreateKey(): SecretKey = key
+
+        override fun recreateKey(): SecretKey {
+            recreateCalls++
+            key = generateAes256Key()
+            return key
+        }
+
+        private fun generateAes256Key(): SecretKey =
+            KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+    }
+
+    @Test
+    fun aesGcmCipherUsesUnique12ByteIvPerWriteAndDetectsTampering() {
+        val keyProvider = JvmAesKeyProvider()
+        val cipher = AesGcmBillingIdentityCipher(keyProvider)
+        val plaintext = "01945f2c-1234-7abc-8def-0123456789ab"
+
+        val enc1 = cipher.encrypt(plaintext)
+        val enc2 = cipher.encrypt(plaintext)
+
+        assertTrue(enc1.startsWith(AesGcmBillingIdentityCipher.FORMAT_PREFIX))
+        assertTrue(enc2.startsWith(AesGcmBillingIdentityCipher.FORMAT_PREFIX))
+        assertNotEquals(enc1, enc2, "Each AES-GCM write must produce a fresh ciphertext")
+        assertFalse(enc1.contains(plaintext))
+
+        val raw1 = Base64.getDecoder().decode(enc1.removePrefix(AesGcmBillingIdentityCipher.FORMAT_PREFIX))
+        val raw2 = Base64.getDecoder().decode(enc2.removePrefix(AesGcmBillingIdentityCipher.FORMAT_PREFIX))
+        val iv1 = raw1.copyOfRange(0, AesGcmBillingIdentityCipher.GCM_IV_BYTES)
+        val iv2 = raw2.copyOfRange(0, AesGcmBillingIdentityCipher.GCM_IV_BYTES)
+        assertFalse(iv1.contentEquals(iv2), "Each AES-GCM write must generate a unique 12-byte IV")
+
+        assertEquals(plaintext, cipher.decrypt(enc1))
+        assertEquals(plaintext, cipher.decrypt(enc2))
+
+        val tamperedBytes = raw1.copyOf()
+        tamperedBytes[tamperedBytes.lastIndex] = (tamperedBytes[tamperedBytes.lastIndex].toInt() xor 0xFF).toByte()
+        val tampered = AesGcmBillingIdentityCipher.FORMAT_PREFIX + Base64.getEncoder().encodeToString(tamperedBytes)
+        assertFailsWith<AEADBadTagException> {
+            cipher.decrypt(tampered)
+        }
+    }
+
+    @Test
+    fun keystoreBillingIdentityStoreEncryptsMigratesAndRecoversSafely() {
+        val clock = MutableClock(1_770_000_000_000L)
+        val idGen = UuidV7Generator(clock, Random(55))
+        val keyProvider = JvmAesKeyProvider()
+        val cipher = AesGcmBillingIdentityCipher(keyProvider)
+
+        // 1. Fresh creation persists encrypted v1 blob (never plaintext) and reloads identically
+        val backing = InMemoryBackingStore()
+        val store = KeystoreBillingIdentityStore(backing, idGen, cipher)
+        val created = store.getOrCreateAnonymousUserId()
+        assertTrue(RevenueCatApiKeyPolicy.isValidAnonymousAppUserId(created))
+        val rawStored = assertNotNull(backing.getString(KeystoreBillingIdentityStore.KEY_ANON_USER_ID))
+        assertTrue(rawStored.startsWith(AesGcmBillingIdentityCipher.FORMAT_PREFIX))
+        assertFalse(rawStored.contains(created))
+        assertEquals(created, store.getOrCreateAnonymousUserId())
+
+        // 2. Reset rotates anonymous ID and re-encrypts with a new blob
+        val rotated = store.resetAnonymousUserId()
+        assertNotEquals(created, rotated)
+        val rawRotated = assertNotNull(backing.getString(KeystoreBillingIdentityStore.KEY_ANON_USER_ID))
+        assertTrue(rawRotated.startsWith(AesGcmBillingIdentityCipher.FORMAT_PREFIX))
+        assertNotEquals(rawStored, rawRotated)
+        assertEquals(rotated, store.getOrCreateAnonymousUserId())
+
+        // 3. Corrupted GCM ciphertext, bad Base64, and truncated payload recover cleanly without throwing
+        val rawBytes = Base64.getDecoder().decode(rawRotated.removePrefix(AesGcmBillingIdentityCipher.FORMAT_PREFIX))
+        rawBytes[rawBytes.lastIndex] = (rawBytes[rawBytes.lastIndex].toInt() xor 0x5A).toByte()
+        val corruptBlobs = listOf(
+            AesGcmBillingIdentityCipher.FORMAT_PREFIX + Base64.getEncoder().encodeToString(rawBytes),
+            AesGcmBillingIdentityCipher.FORMAT_PREFIX + "!!!not-valid-base64!!!",
+            AesGcmBillingIdentityCipher.FORMAT_PREFIX + Base64.getEncoder().encodeToString(ByteArray(8)),
+        )
+        for (corrupt in corruptBlobs) {
+            backing.putString(KeystoreBillingIdentityStore.KEY_ANON_USER_ID, corrupt)
+            val recovered = store.getOrCreateAnonymousUserId()
+            assertTrue(RevenueCatApiKeyPolicy.isValidAnonymousAppUserId(recovered))
+            val persisted = assertNotNull(backing.getString(KeystoreBillingIdentityStore.KEY_ANON_USER_ID))
+            assertTrue(persisted.startsWith(AesGcmBillingIdentityCipher.FORMAT_PREFIX))
+            assertNotEquals(corrupt, persisted)
+            assertEquals(recovered, store.getOrCreateAnonymousUserId())
+        }
+
+        // 4. Externally lost/replaced KeyStore key triggers AEADBadTagException internally and recovers cleanly
+        val beforeKeyLoss = store.getOrCreateAnonymousUserId()
+        keyProvider.recreateKey()
+        val afterKeyLoss = store.getOrCreateAnonymousUserId()
+        assertNotEquals(beforeKeyLoss, afterKeyLoss)
+        assertTrue(RevenueCatApiKeyPolicy.isValidAnonymousAppUserId(afterKeyLoss))
+        assertEquals(afterKeyLoss, store.getOrCreateAnonymousUserId())
+
+        // 5. Legacy plaintext anonymous_app_user_id migrates transparently to encrypted v1 storage
+        val legacyId = "01945f2c-aaaa-7bbb-8ccc-0123456789ab"
+        val legacyBacking = InMemoryBackingStore(mapOf(KeystoreBillingIdentityStore.KEY_ANON_USER_ID to legacyId))
+        val legacyStore = KeystoreBillingIdentityStore(legacyBacking, idGen, cipher)
+        assertEquals(legacyId, legacyStore.getOrCreateAnonymousUserId())
+        val migratedRaw = assertNotNull(legacyBacking.getString(KeystoreBillingIdentityStore.KEY_ANON_USER_ID))
+        assertTrue(migratedRaw.startsWith(AesGcmBillingIdentityCipher.FORMAT_PREFIX))
+        assertFalse(migratedRaw.contains(legacyId))
+        assertEquals(legacyId, legacyStore.getOrCreateAnonymousUserId())
+
+        // 6. Legacy invalid PII value is rejected and replaced with an encrypted anonymous UUIDv7
+        val invalidBacking = InMemoryBackingStore(mapOf(KeystoreBillingIdentityStore.KEY_ANON_USER_ID to "rider@example.invalid"))
+        val invalidStore = KeystoreBillingIdentityStore(invalidBacking, idGen, cipher)
+        val sanitized = invalidStore.getOrCreateAnonymousUserId()
+        assertNotEquals("rider@example.invalid", sanitized)
+        assertTrue(RevenueCatApiKeyPolicy.isValidAnonymousAppUserId(sanitized))
+        val sanitizedRaw = assertNotNull(invalidBacking.getString(KeystoreBillingIdentityStore.KEY_ANON_USER_ID))
+        assertTrue(sanitizedRaw.startsWith(AesGcmBillingIdentityCipher.FORMAT_PREFIX))
+    }
+
+    @Test
+    fun keystoreBillingIdentityStoreHandlesTransientAndPermanentCipherFailuresWithoutPlaintextLeak() {
+        val clock = MutableClock(1_770_000_000_000L)
+        val idGen = UuidV7Generator(clock, Random(66))
+        val realCipher = AesGcmBillingIdentityCipher(JvmAesKeyProvider())
+
+        // Transient encrypt failure recovers via key rotation
+        var failOnce = true
+        val flakyCipher = object : BillingIdentityCipher {
+            var rotateCount = 0
+            override fun encrypt(plaintext: String): String {
+                if (failOnce) {
+                    failOnce = false
+                    throw IllegalStateException("Simulated KeyPermanentlyInvalidatedException")
+                }
+                return realCipher.encrypt(plaintext)
+            }
+            override fun decrypt(encoded: String): String = realCipher.decrypt(encoded)
+            override fun rotateKey() {
+                rotateCount++
+                realCipher.rotateKey()
+            }
+        }
+        val retryBacking = InMemoryBackingStore()
+        val retryStore = KeystoreBillingIdentityStore(retryBacking, idGen, flakyCipher)
+        val retryId = retryStore.getOrCreateAnonymousUserId()
+        assertEquals(1, flakyCipher.rotateCount)
+        assertEquals(retryId, retryStore.getOrCreateAnonymousUserId())
+        assertTrue(retryBacking.getString(KeystoreBillingIdentityStore.KEY_ANON_USER_ID)!!.startsWith(AesGcmBillingIdentityCipher.FORMAT_PREFIX))
+
+        // Permanent KeyStore failure never falls back to plaintext SharedPreferences and keeps stable session ID
+        val brokenCipher = object : BillingIdentityCipher {
+            override fun encrypt(plaintext: String): String = throw IllegalStateException("KeyStore unavailable")
+            override fun decrypt(encoded: String): String = throw IllegalStateException("KeyStore unavailable")
+            override fun rotateKey() = throw IllegalStateException("KeyStore unavailable")
+        }
+        val brokenBacking = InMemoryBackingStore(mapOf(KeystoreBillingIdentityStore.KEY_ANON_USER_ID to "01945f2c-1111-7222-8333-0123456789ab"))
+        val brokenStore = KeystoreBillingIdentityStore(brokenBacking, idGen, brokenCipher)
+        val sessionId = brokenStore.getOrCreateAnonymousUserId()
+        assertEquals("01945f2c-1111-7222-8333-0123456789ab", sessionId)
+        assertNull(brokenBacking.getString(KeystoreBillingIdentityStore.KEY_ANON_USER_ID), "Must never leave plaintext in SharedPreferences when KeyStore fails")
+        assertEquals(sessionId, brokenStore.getOrCreateAnonymousUserId())
     }
 
     private fun createGraph(

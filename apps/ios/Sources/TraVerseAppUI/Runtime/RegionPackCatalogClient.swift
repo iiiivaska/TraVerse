@@ -150,9 +150,12 @@ public enum RegionPackPathValidator {
         if scheme == "https" {
             return true
         }
+        // INVARIANT: Apple 2.1 — never compile plaintext loopback HTTP allowances into Release builds.
+        #if DEBUG
         if allowInsecureLoopbackForTesting && scheme == "http" {
             return host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]"
         }
+        #endif
         return false
     }
 

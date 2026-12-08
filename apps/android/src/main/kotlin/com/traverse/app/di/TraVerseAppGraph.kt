@@ -329,7 +329,7 @@ class TraVerseAppGraph private constructor(
             val liveBillingClient = if (revenueCatClient == null || billingActions == null) {
                 AndroidRevenueCatClient(
                     apiKey = revenueCatApiKey,
-                    identityStore = SharedPrefsBillingIdentityStore(context, idGen),
+                    identityStore = KeystoreBillingIdentityStore(context, idGen),
                     backend = LiveAndroidRevenueCatBackend(context, activityTracker::current),
                     redactor = redactor,
                     onDiagnostic = onDiagnostic,

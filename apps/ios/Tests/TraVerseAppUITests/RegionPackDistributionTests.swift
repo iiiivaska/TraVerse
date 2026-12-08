@@ -830,6 +830,48 @@ final class RegionPackDistributionTests: XCTestCase {
             // Expected
         }
     }
+
+    func testIsAllowedRemoteURLStrictHttpsAndDebugOnlyLoopback() throws {
+        let httpsURL = try XCTUnwrap(URL(string: "https://cdn.traverse.bike/catalog.json"))
+        XCTAssertTrue(RegionPackPathValidator.isAllowedRemoteURL(httpsURL, allowInsecureLoopbackForTesting: false))
+        XCTAssertTrue(RegionPackPathValidator.isAllowedRemoteURL(httpsURL, allowInsecureLoopbackForTesting: true))
+
+        let httpRemote = try XCTUnwrap(URL(string: "http://cdn.traverse.bike/catalog.json"))
+        XCTAssertFalse(RegionPackPathValidator.isAllowedRemoteURL(httpRemote, allowInsecureLoopbackForTesting: false))
+        XCTAssertFalse(RegionPackPathValidator.isAllowedRemoteURL(httpRemote, allowInsecureLoopbackForTesting: true))
+
+        let nonHttpSchemes = [
+            try XCTUnwrap(URL(string: "ftp://cdn.traverse.bike/catalog.json")),
+            try XCTUnwrap(URL(string: "file:///tmp/catalog.json")),
+        ]
+        for url in nonHttpSchemes {
+            XCTAssertFalse(RegionPackPathValidator.isAllowedRemoteURL(url, allowInsecureLoopbackForTesting: false))
+            XCTAssertFalse(RegionPackPathValidator.isAllowedRemoteURL(url, allowInsecureLoopbackForTesting: true))
+        }
+
+        let loopbackURLs = [
+            try XCTUnwrap(URL(string: "http://127.0.0.1:8080/catalog.json")),
+            try XCTUnwrap(URL(string: "http://localhost:8080/catalog.json")),
+            try XCTUnwrap(URL(string: "http://[::1]:8080/catalog.json")),
+        ]
+        for loopbackURL in loopbackURLs {
+            XCTAssertFalse(
+                RegionPackPathValidator.isAllowedRemoteURL(loopbackURL, allowInsecureLoopbackForTesting: false),
+                "Loopback HTTP must be rejected when allowInsecureLoopbackForTesting is false: \(loopbackURL)"
+            )
+            #if DEBUG
+            XCTAssertTrue(
+                RegionPackPathValidator.isAllowedRemoteURL(loopbackURL, allowInsecureLoopbackForTesting: true),
+                "Loopback HTTP should be allowed in DEBUG tests when explicitly opted in: \(loopbackURL)"
+            )
+            #else
+            XCTAssertFalse(
+                RegionPackPathValidator.isAllowedRemoteURL(loopbackURL, allowInsecureLoopbackForTesting: true),
+                "Release builds must never allow plaintext loopback HTTP: \(loopbackURL)"
+            )
+            #endif
+        }
+    }
 }
 
 private final class LocalLoopbackHttpServer: @unchecked Sendable {

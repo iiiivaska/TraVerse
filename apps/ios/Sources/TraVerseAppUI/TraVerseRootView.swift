@@ -22,7 +22,7 @@ public struct TraVerseRootView: View {
     private var screenContent: some View {
         switch store.currentRoute {
         case .onboardingWelcome:
-            OnboardingWelcomeZeroLoginView(store: store)
+            OnboardingWelcomeView(store: store)
         case .onboardingRegionPack:
             OnboardingRegionPackDownloadingView(store: store)
         case .onboardingImportHealthKit:
