@@ -24,6 +24,36 @@
 
 ---
 
+## [2026-12-08] · rev-007 — Финализация `[IMPLEMENTED]` всех 5 флоу и выделение Team Library `TraVerse · Design System` (3 нативных режима, Figma Professional)
+- **Автор / Агент**: Design-агент (Antigravity)
+- **Тикет / PR**: #106 (фиксация мерджа `#101 · PR #104` iOS SwiftUI и `#102 · PR #105` Android Jetpack Compose)
+- **Страница(ы) Figma**:
+  - Файл `TraVerse` (`qUk9Mi2T6aDBg2O11pd6We`): `00 · Обложка и Changelog` (`0:1`), `03 · Готово к разработке` (`14:3`)
+  - Новый файл Team Library `TraVerse · Design System` (`XjgJuYVYMwClpgDdE9EhT1`): `00 · Обложка и Changelog` (`0:1`), `01 · Дизайн-токены` (`1:2`), `02 · Библиотека компонентов` (`1:3`)
+- **Ссылки на узлы**:
+  - **Файл `TraVerse` (`qUk9Mi2T6aDBg2O11pd6We`)**:
+    - Визуальный Changelog (`00`, строка `rev-007`): https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=18-77 (`rev-007`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=111-865)
+    - Страница `03 · Готово к разработке` (5 секций `[IMPLEMENTED]` · 19 экранов · 177 живых инстансов): https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=14-3
+      1. `[IMPLEMENTED] Флоу 1 · Онбординг и холодный старт (#101 · PR #104 / #102 · PR #105)`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=18-126
+      2. `[IMPLEMENTED] Флоу 2 · Главная карта, Туман войны и офлайн-паки (#101 · PR #104 / #102 · PR #105)`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=88-226
+      3. `[IMPLEMENTED] Флоу 3 · Активный заезд, Sunlight HUD и Пост-райд (#101 · PR #104 / #102 · PR #105)`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=88-611
+      4. `[IMPLEMENTED] Флоу 4 · Импорт, Privacy Zone, Гараж и Ручной .zip бэкап (#101 · PR #104 / #102 · PR #105)`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=88-890
+      5. `[IMPLEMENTED] Флоу 5 · Этический Paywall Pro и Free vs Pro (#101 · PR #104 / #102 · PR #105)`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=88-1172
+  - **Новый библиотечный файл `TraVerse · Design System` (`XjgJuYVYMwClpgDdE9EhT1`, Team Library)**:
+    - Корневой URL: https://www.figma.com/design/XjgJuYVYMwClpgDdE9EhT1
+    - `00 · Обложка и Changelog` (обложка `1:115`, changelog `1:135`): https://www.figma.com/design/XjgJuYVYMwClpgDdE9EhT1?node-id=0-1
+    - `01 · Дизайн-токены` (3 нативных Variable Modes `Theme`: `2:6`, типографика `2:460`, метрики/тени `2:522`): https://www.figma.com/design/XjgJuYVYMwClpgDdE9EhT1?node-id=1-2
+    - `02 · Библиотека компонентов` (все 25 `COMPONENT_SET` в 4 секциях `[SYSTEM]`: `3:6`, `4:2`, `5:2`, `5:86`): https://www.figma.com/design/XjgJuYVYMwClpgDdE9EhT1?node-id=1-3
+- **Смена статуса**: `READY FOR DEV → IMPLEMENTED` + `Выделена Team Library (Figma Professional · 3 native Variable Modes)`
+- **Ломающие изменения токенов / компонентов**: `Нет` *(все 37 примитивов, 27×3 режимов `Theme`, 18 `Metrics`, 11 `Typography`, 11 Text Styles и 3 Effect Styles программно сверены 1:1 с `packages/design-system/tokens/` — 0 расхождений; на `03` сохранены все 19 экранов и 177/177 живых `INSTANCE`)*
+- **Что изменилось**:
+  - В файле `TraVerse` (`qUk9Mi2T6aDBg2O11pd6We`) все 5 секций на `03 · Готово к разработке` (`14:3`) и их визуальные бейджи заголовков переведены в статус `[IMPLEMENTED]` со ссылками на `#101 · PR #104` (iOS SwiftUI) и `#102 · PR #105` (Android Jetpack Compose); сверху в визуальный Changelog (`18:77`) добавлена строка `rev-007` (`111:865`).
+  - В команде `TraVerse` (`team::1711867256022457934`, план Figma Professional, `200 MCP/day`) создан выделенный библиотечный файл **`TraVerse · Design System`** (`XjgJuYVYMwClpgDdE9EhT1`) с единой коллекцией `Theme` на **3 нативных Variable Modes** (`AtlasLight` / `AtlasDark` / `SunlightHUD`, без прежнего обходного разделения на 3 коллекции), полными `scopes` и `codeSyntax` (`WEB`/`iOS`/`ANDROID`), 11 Text Styles, 3 Effect Styles и всеми 25 `COMPONENT_SET`.
+  - **1-кликовый шаг в Figma UI для основателя**: переместить `TraVerse · Design System` (`XjgJuYVYMwClpgDdE9EhT1`) в папку `01 · Design System (Library)` и нажать `Publish library`.
+  - Документация `docs/design/README.md` и `AGENTS.md` синхронизирована под Figma Professional (`200 MCP/day`) и Team Library.
+
+---
+
 ## [2026-12-07] · rev-006 — Промоушен всех 5 флоу (19 экранов) в `[READY FOR DEV]` на `03 · Готово к разработке` (апрув основателя `D-60 B`)
 - **Автор / Агент**: Design-агент (Antigravity) + апрув Фаундера (`D-60 B`: «По фигме ок»)
 - **Тикет / PR**: #29 (финальное закрытие; разблокирован Трек 3: `packages/design-system` Фаза 2 + экраны `apps/ios` & `apps/android`)
