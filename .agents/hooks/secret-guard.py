@@ -997,7 +997,7 @@ def detect_missing_issue_milestone(cmd: str) -> bool:
                 found_issue = True
                 cur += 1
                 continue
-            if tok != "create":
+            if tok not in ("create", "new"):
                 break
             found_create = True
             cur += 1
@@ -1106,11 +1106,11 @@ def inspect_shell_command(scanner: Any, cmd: str, base_cwd: Path) -> tuple[str, 
         if dec == "ask" and rsn:
             ask_reasons.append(rsn)
 
-    # 3e. Enforce mandatory --milestone on `gh issue create`
+    # 3e. Enforce mandatory --milestone on `gh issue create` / `gh issue new`
     if (
         re.search(r"\bgh\b", cmd)
         and re.search(r"\bissue\b", cmd)
-        and re.search(r"\bcreate\b", cmd)
+        and re.search(r"\b(?:create|new)\b", cmd)
         and detect_missing_issue_milestone(cmd)
     ):
         return (
@@ -1379,11 +1379,15 @@ def run_self_test() -> int:
     assert detect_missing_issue_milestone('gh -R iiiivaska/TraVerse issue create --title x -m "v0.1.0 — Internal Alpha"') is False
     assert detect_missing_issue_milestone('gh --repo iiiivaska/TraVerse issue create --help') is False
     assert detect_missing_issue_milestone('gh --repo iiiivaska/TraVerse pr create --title x') is False
+    assert detect_missing_issue_milestone('gh issue new --title x --body y') is True
+    assert detect_missing_issue_milestone('gh --repo iiiivaska/TraVerse issue new --title x') is True
+    assert detect_missing_issue_milestone('gh issue new --title x --milestone "v0.1.0 — Internal Alpha"') is False
     assert detect_missing_issue_milestone('gh issue list --state open') is False
 
     # Verify cross-agent shell evaluation denies missing milestone and passes valid milestone
     for proto_payload in (
         {"toolCall": {"name": "run_command", "args": {"CommandLine": 'gh issue create --title "x"'}}},
+        {"toolCall": {"name": "run_command", "args": {"CommandLine": 'gh issue new --title "x"'}}},
         {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": 'echo ok && gh issue create --title "x --milestone fake"'}, "cwd": repo},
         {"hook_event_name": "BeforeTool", "tool_name": "run_shell_command", "tool_input": {"command": 'gh issue create --title "x"'}, "cwd": repo},
         {"command": 'gh issue create --title "x"', "cwd": repo},
@@ -1398,7 +1402,7 @@ def run_self_test() -> int:
 
     print(
         f"secret-guard self-test: PASS ({len(cases)} cross-agent cases + 4 merge-gate + "
-        f"7 readme-sync + 26 pr-only-main + 31 store-compliance + 35 issue-milestone cases)"
+        f"7 readme-sync + 26 pr-only-main + 31 store-compliance + 39 issue-milestone cases)"
     )
     return 0
 
