@@ -1,0 +1,94 @@
+name: Android Static Valhalla SDK (NDK r28 c++_static)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "scripts/build-android-valhalla-sdk.sh"
+      - "cmake/deps.lock.cmake"
+      - "tests/test_android_valhalla_sdk.py"
+      - ".github/workflows/android-valhalla-sdk.yml"
+  pull_request:
+    paths:
+      - "scripts/build-android-valhalla-sdk.sh"
+      - "cmake/deps.lock.cmake"
+      - "tests/test_android_valhalla_sdk.py"
+      - ".github/workflows/android-valhalla-sdk.yml"
+  schedule:
+    # Keep GitHub Actions Cache warm on main (eviction window is 7 days; Decision D-85 Option A).
+    - cron: "0 4 */5 * *"
+  workflow_dispatch:
+    inputs:
+      force_rebuild:
+        description: "Rebuild static Android Valhalla SDK from scratch even if cached"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-valhalla-sdk-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  build-android-valhalla-sdk:
+    name: Build & Cache Static Android Valhalla 3.9.3 SDK (arm64-v8a, NDK r28)
+    runs-on: ubuntu-latest
+    env:
+      TRAVERSE_ANDROID_VALHALLA_SDK_DIR: ${{ runner.temp }}/traverse-android-valhalla-sdk/3.9.3-ndk28-arm64-v8a
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Run SDK script unit tests
+        run: python3 -m unittest tests/test_android_valhalla_sdk.py -v
+
+      - name: Compute deterministic SDK cache key
+        id: sdk-key
+        run: |
+          KEY="$(./scripts/build-android-valhalla-sdk.sh --print-cache-key)"
+          echo "cache_key=${KEY}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved cache key: ${KEY}"
+
+      - name: Restore or save Android Static Valhalla SDK cache
+        id: sdk-cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ env.TRAVERSE_ANDROID_VALHALLA_SDK_DIR }}
+          key: ${{ steps.sdk-key.outputs.cache_key }}
+
+      - name: Install Android NDK 28.0.13004108 & CMake 3.22.1 (on cache miss or force rebuild)
+        if: steps.sdk-cache.outputs.cache-hit != 'true' || inputs.force_rebuild == true
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          test -x "${SDKMANAGER}"
+          yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses >/dev/null 2>&1 || true
+          "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --install \
+            "ndk;28.0.13004108" \
+            "cmake;3.22.1"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "${GITHUB_ENV}"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "${GITHUB_ENV}"
+
+      - name: Build Android Static Valhalla 3.9.3 SDK (arm64-v8a, NDK r28, c++_static)
+        if: steps.sdk-cache.outputs.cache-hit != 'true' || inputs.force_rebuild == true
+        run: |
+          EXTRA_ARGS=()
+          if [[ "${{ inputs.force_rebuild }}" == "true" ]]; then
+            EXTRA_ARGS+=(--force)
+          fi
+          ./scripts/build-android-valhalla-sdk.sh \
+            --output-dir "${TRAVERSE_ANDROID_VALHALLA_SDK_DIR}" \
+            --work-dir "${RUNNER_TEMP}/valhalla-sdk-work" \
+            --clean-work-dir \
+            "${EXTRA_ARGS[@]}"
+
+      - name: Verify Android Static Valhalla SDK manifest & archives
+        run: |
+          ./scripts/build-android-valhalla-sdk.sh \
+            --verify-only \
+            --output-dir "${TRAVERSE_ANDROID_VALHALLA_SDK_DIR}"
+          cat "${TRAVERSE_ANDROID_VALHALLA_SDK_DIR}/SDK_MANIFEST.json"

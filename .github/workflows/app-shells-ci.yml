@@ -20,9 +20,11 @@ on:
       - "settings.gradle.kts"
       - "gradle.properties"
       - "gradle/**"
+      - "scripts/build-android-valhalla-sdk.sh"
       - "scripts/check-apk-gate3.py"
       - "scripts/check-elf-16kb.py"
       - "scripts/check-symbol-hygiene.py"
+      - "tests/test_android_valhalla_sdk.py"
       - "tests/test_apk_gate3.py"
       - ".github/workflows/app-shells-ci.yml"
   pull_request:
@@ -42,9 +44,11 @@ on:
       - "settings.gradle.kts"
       - "gradle.properties"
       - "gradle/**"
+      - "scripts/build-android-valhalla-sdk.sh"
       - "scripts/check-apk-gate3.py"
       - "scripts/check-elf-16kb.py"
       - "scripts/check-symbol-hygiene.py"
+      - "tests/test_android_valhalla_sdk.py"
       - "tests/test_apk_gate3.py"
       - ".github/workflows/app-shells-ci.yml"
   workflow_dispatch:
@@ -70,8 +74,8 @@ jobs:
       - name: Gate 6 — Zero-hardcode AST check on apps/android and apps/ios
         run: python3 packages/design-system/tools/check_zero_hardcode.py apps/android apps/ios
 
-      - name: Run Gate 3 verifier unit tests
-        run: python3 -m unittest tests/test_apk_gate3.py -v
+      - name: Run Gate 3 & Android Valhalla SDK verifier unit tests
+        run: python3 -m unittest tests/test_apk_gate3.py tests/test_android_valhalla_sdk.py -v
 
       - name: Set up JDK 21 (Temurin)
         uses: actions/setup-java@v6
@@ -94,26 +98,74 @@ jobs:
           echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "${GITHUB_ENV}"
           echo "${SDK_ROOT}/build-tools/35.0.0" >> "${GITHUB_PATH}"
 
+      - name: Compute Android Static Valhalla SDK cache key
+        id: valhalla-sdk-key
+        run: |
+          SDK_DIR="${RUNNER_TEMP}/traverse-android-valhalla-sdk/3.9.3-ndk28-arm64-v8a"
+          KEY="$(./scripts/build-android-valhalla-sdk.sh --print-cache-key)"
+          echo "cache_key=${KEY}" >> "${GITHUB_OUTPUT}"
+          echo "TRAVERSE_ANDROID_VALHALLA_SDK_DIR=${SDK_DIR}" >> "${GITHUB_ENV}"
+
+      - name: Restore Android Static Valhalla 3.9.3 SDK from GitHub Actions Cache
+        id: valhalla-sdk-cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ env.TRAVERSE_ANDROID_VALHALLA_SDK_DIR }}
+          key: ${{ steps.valhalla-sdk-key.outputs.cache_key }}
+
+      - name: Build Android Static Valhalla 3.9.3 SDK (fallback on cache miss)
+        if: steps.valhalla-sdk-cache.outputs.cache-hit != 'true'
+        run: |
+          ./scripts/build-android-valhalla-sdk.sh \
+            --output-dir "${TRAVERSE_ANDROID_VALHALLA_SDK_DIR}" \
+            --work-dir "${RUNNER_TEMP}/valhalla-sdk-work" \
+            --clean-work-dir
+
+      - name: Verify Android Static Valhalla 3.9.3 SDK
+        run: |
+          ./scripts/build-android-valhalla-sdk.sh \
+            --verify-only \
+            --output-dir "${TRAVERSE_ANDROID_VALHALLA_SDK_DIR}"
+
       - name: Set up Gradle 8.13
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.13"
 
-      - name: Run Android DI/UI unit tests and assemble debug APK
+      - name: Run Android DI/UI unit tests and assemble debug + release APKs (TV_ROUTE_WITH_VALHALLA=ON)
         run: |
           gradle \
             :apps:android:testDebugUnitTest \
             :apps:android:assembleDebug \
+            :apps:android:assembleRelease \
             --no-daemon \
             --no-configuration-cache \
             --stacktrace
 
-      - name: Gate 3 — Audit APK (16 KB PT_LOAD, zipalign -c -P 16, symbol hygiene, <= 55 MiB)
+      - name: Gate 3 — Audit Debug & Release APKs (16 KB PT_LOAD, zipalign -c -P 16, symbol hygiene, <= 55 MiB, Valhalla linked)
         run: |
           python3 scripts/check-apk-gate3.py \
             apps/android/build/outputs/apk/debug/android-debug.apk \
             --require-zipalign \
             --max-size-mb 55
+          python3 scripts/check-apk-gate3.py \
+            apps/android/build/outputs/apk/release/android-release-unsigned.apk \
+            --require-zipalign \
+            --max-size-mb 55
+          RELEASE_MAP="$(find apps/android/.cxx/RelWithDebInfo -name 'libtraverse_native_core.map' | head -1)"
+          test -f "${RELEASE_MAP}"
+          grep -q "libvalhalla.a" "${RELEASE_MAP}"
+          TMPD="$(mktemp -d)"
+          unzip -q -o apps/android/build/outputs/apk/release/android-release-unsigned.apk \
+            'lib/arm64-v8a/libtraverse_native_core.so' -d "${TMPD}"
+          python3 scripts/check-symbol-hygiene.py \
+            "${TMPD}/lib/arm64-v8a/libtraverse_native_core.so" \
+            --link-map "${RELEASE_MAP}" \
+            --require-symbol tv_rec_abi_version \
+            --require-symbol tv_route_abi_version \
+            --require-symbol tv_fog_abi_version \
+            --require-symbol JNI_OnLoad
+          rm -rf "${TMPD}"
 
   ios-app-shell-and-skie:
     name: iOS App Shell, Unified Native Core & KMP SKIE Framework

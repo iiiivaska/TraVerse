@@ -16,11 +16,21 @@ include("${TRAVERSE_REPO_ROOT}/cmake/deps.lock.cmake")
 include("${TRAVERSE_REPO_ROOT}/cmake/traverse-unified-toolchain.cmake")
 
 set(TRAVERSE_UNIFIED_BUILD ON CACHE BOOL "" FORCE)
+option(TV_ROUTE_WITH_VALHALLA "Compile Android native core with static Valhalla 3.9.x SDK" ON)
 set(TV_REC_BUILD_DEMO OFF CACHE BOOL "" FORCE)
 set(TV_REC_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(TV_ROUTE_BUILD_DEMO OFF CACHE BOOL "" FORCE)
 set(TV_ROUTE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(TV_FOG_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+
+if(TV_ROUTE_WITH_VALHALLA)
+    if(NOT Valhalla_DIR OR NOT EXISTS "${Valhalla_DIR}/ValhallaConfig.cmake")
+        message(FATAL_ERROR
+            "TV_ROUTE_WITH_VALHALLA=ON requires Android Static Valhalla SDK (ValhallaConfig.cmake not found in '${Valhalla_DIR}'). "
+            "Build it with ./scripts/build-android-valhalla-sdk.sh or set TRAVERSE_ANDROID_VALHALLA_SDK_DIR.")
+    endif()
+    find_package(Valhalla CONFIG REQUIRED)
+endif()
 
 find_package(Threads REQUIRED)
 if(NOT ANDROID)
@@ -60,6 +70,17 @@ add_library(traverse_native_core SHARED
 )
 
 target_link_libraries(traverse_native_core PRIVATE Threads::Threads)
+if(TV_ROUTE_WITH_VALHALLA)
+    target_link_libraries(traverse_native_core PRIVATE Valhalla::valhalla)
+    # INVARIANT: ADR-005 §3.1 — apply --exclude-libs strictly to third-party static archives, never internal OBJECT libs.
+    traverse_exclude_third_party_libs(traverse_native_core
+        libvalhalla.a
+        libprotobuf-lite.a
+        liblz4.a
+        libc++_static.a
+        libc++abi.a
+    )
+endif()
 
 set(ELF_VERSION_SCRIPT "${TRAVERSE_REPO_ROOT}/apps/native-core/exports/elf_exports.map")
 set(TRAVERSE_LINKER_MAP_PATH "${CMAKE_CURRENT_BINARY_DIR}/libtraverse_native_core.map")
