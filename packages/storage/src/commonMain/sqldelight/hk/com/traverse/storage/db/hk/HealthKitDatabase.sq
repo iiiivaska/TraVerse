@@ -124,3 +124,6 @@ SELECT DISTINCT main_ride_id FROM hk_supersedes_main_ride;
 
 selectSupersededMainRideIdsByHkRideId:
 SELECT main_ride_id FROM hk_supersedes_main_ride WHERE hk_ride_id = ?;
+
+hasExternalWorkout:
+SELECT EXISTS(SELECT 1 FROM hk_rides WHERE external_source_id = ?);

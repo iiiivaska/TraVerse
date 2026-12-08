@@ -22,12 +22,14 @@ public final class TraVerseUiStore: ObservableObject {
     @Published public var paywall: PaywallUiSnapshot
     @Published public var healthKitOnboarding: HealthKitOnboardingUiSnapshot
 
+    @Published public private(set) var lastSharedGpxFileURL: URL?
     @Published public var lastGpxExportStatus: String?
     @Published public var lastGpxExportError: String?
     @Published public var lastHealthKitPromptCount: Int = 0
 
     public let appGraph: TraVerseAppGraph?
     public let mapViewportProvider: (any TraVerseMapViewportProviding)?
+    private let refreshMapCells: (@MainActor () async throws -> Void)?
     private let backupPort: (any TraVerseAtlasBackupPort)?
     private let activityImportPort: (any TraVerseActivityImportPort)?
     private let healthKitImportPort: (any TraVerseHealthKitImportPort)?
@@ -42,6 +44,7 @@ public final class TraVerseUiStore: ObservableObject {
         surfaceGlassPreference: TvSurfaceGlassPreference = .ios26Glass,
         overrideReduceTransparency: Bool? = nil,
         mapViewportProvider: (any TraVerseMapViewportProviding)? = nil,
+        refreshMapCells: (@MainActor () async throws -> Void)? = nil,
         backupPort: (any TraVerseAtlasBackupPort)? = nil,
         activityImportPort: (any TraVerseActivityImportPort)? = nil,
         healthKitImportPort: (any TraVerseHealthKitImportPort)? = nil,
@@ -64,6 +67,7 @@ public final class TraVerseUiStore: ObservableObject {
         self.surfaceGlassPreference = surfaceGlassPreference
         self.overrideReduceTransparency = overrideReduceTransparency
         self.mapViewportProvider = mapViewportProvider
+        self.refreshMapCells = refreshMapCells
         self.backupPort = backupPort
         self.activityImportPort = activityImportPort
         self.healthKitImportPort = healthKitImportPort
@@ -133,6 +137,12 @@ public final class TraVerseUiStore: ObservableObject {
 
     public func refreshTerritory() {
         appGraph?.atlasMap.refreshTerritory()
+        if refreshMapCells != nil { Task { await reloadMapCells() } }
+    }
+
+    private func reloadMapCells() async {
+        do { try await refreshMapCells?() }
+        catch { atlasMap.errorMessage = "Не удалось обновить открытые гексы на карте." }
     }
 
     public func retryRegionPackDownload() async {
@@ -145,6 +155,9 @@ public final class TraVerseUiStore: ObservableObject {
                 if result.isComplete {
                     appGraph?.atlasMap.loadAtlas()
                 }
+            } catch let error as POSIXError where error.code == .ENOSPC {
+                atlasMap.hasOfflineDownloadInterruption = true
+                atlasMap.errorMessage = "Недостаточно места для Region Pack. Освободите место и повторите загрузку."
             } catch {
                 atlasMap.hasOfflineDownloadInterruption = true
                 atlasMap.errorMessage = "Не удалось возобновить загрузку Region Pack — проверьте сеть и повторите."
@@ -171,6 +184,7 @@ public final class TraVerseUiStore: ObservableObject {
             defer { healthKitOnboarding.isImporting = false }
             do {
                 let result = try await importPort.requestAuthorizationAndImportRides()
+                await reloadMapCells()
                 healthKitOnboarding.importedRideCount = result.importedRideCount
                 healthKitOnboarding.unlockedHexCount = result.unlockedHexCount
                 healthKitOnboarding.statusMessage = "Импортировано \(result.importedRideCount) Ride · +\(result.unlockedHexCount) гексов (hk.sqlite)"
@@ -241,18 +255,28 @@ public final class TraVerseUiStore: ObservableObject {
         navigate(to: .rideHudActiveSunlight)
     }
 
-    public func exportQuestGpx() async {
+    @discardableResult
+    public func exportQuestGpx(forSharing: Bool = false) async -> URL? {
+        lastSharedGpxFileURL = nil
         lastGpxExportError = nil
         lastGpxExportStatus = nil
         guard let exportPort = routeGpxExportPort else {
             lastGpxExportError = "Экспорт маршрута .gpx недоступен: сервис маршрута не подключён."
-            return
+            return nil
         }
         do {
-            let result = try await exportPort.exportPlannedRouteGpx(routeTitle: atlasMap.questTitleLight)
+            let result: RouteGpxExportResult
+            if forSharing {
+                result = try await exportPort.exportSharedGpx(title: atlasMap.questTitleLight, source: .plannedRoute)
+                lastSharedGpxFileURL = result.fileURL
+            } else {
+                result = try await exportPort.exportPlannedRouteGpx(routeTitle: atlasMap.questTitleLight)
+            }
             lastGpxExportStatus = "Маршрут экспортирован: \(result.fileURL.lastPathComponent) (\(result.byteCount) Б)"
+            return result.fileURL
         } catch {
             lastGpxExportError = "Не удалось экспортировать маршрут .gpx."
+            return nil
         }
     }
 
@@ -414,8 +438,15 @@ public final class TraVerseUiStore: ObservableObject {
                 let result = try await importPort.startImport(fileURLs: urls)
                 bulkImport.archiveName = result.archiveName
                 bulkImport.totalCount = max(1, result.queuedFileCount)
-                bulkImport.processedCount = 0
-                bulkImport.phase = .running
+                if let opened = result.completedHexCount {
+                    bulkImport.processedCount = result.queuedFileCount
+                    bulkImport.unlockedHexCount = opened
+                    bulkImport.phase = .completed
+                    await reloadMapCells()
+                } else {
+                    bulkImport.processedCount = 0
+                    bulkImport.phase = .running
+                }
                 return
             } catch {
                 bulkImport.errorMessage = "Не удалось запустить импорт выбранных файлов."
@@ -551,16 +582,17 @@ public final class TraVerseUiStore: ObservableObject {
         defer { manualBackup.isRestoring = false }
 
         do {
-            _ = try AtlasBackupPreconditionValidator.validateZipArchiveForRestore(
-                at: archiveURL,
-                mainSqliteURL: storagePaths.mainSqliteURL
-            )
+            _ = try await Task.detached(priority: .userInitiated) {
+                try AtlasBackupPreconditionValidator.validateZipArchiveForRestore(at: archiveURL, mainSqliteURL: storagePaths.mainSqliteURL)
+            }.value
             let result = try await backupPort.restoreAtlasZip(
                 archiveURL: archiveURL,
                 mainSqliteURL: storagePaths.mainSqliteURL
             )
+            await reloadMapCells()
             let shortHash = String(result.sha256Hex.prefix(12)).uppercased()
-            manualBackup.checksumVerifiedMessage = "SHA-256 \(shortHash) подтверждён · восстановлено \(result.restoredRideCount) Ride"
+            let digestStatus = result.sidecarVerified ? "подтверждён" : "вычислен"
+            manualBackup.checksumVerifiedMessage = "SHA-256 \(shortHash) \(digestStatus) · восстановлено \(result.restoredRideCount) Ride"
         } catch {
             manualBackup.errorMessage = "Некорректный .zip архив или ошибка SHA-256 — база main.sqlite не изменена."
         }

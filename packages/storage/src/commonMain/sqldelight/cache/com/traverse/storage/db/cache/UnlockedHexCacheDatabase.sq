@@ -26,3 +26,6 @@ DELETE FROM unlocked_hexes WHERE h3_res10 = ?;
 
 deleteAllUnlockedHexes:
 DELETE FROM unlocked_hexes;
+
+selectUnlockedCellIds:
+SELECT h3_res10 FROM unlocked_hexes ORDER BY h3_res10;

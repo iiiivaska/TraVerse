@@ -1,5 +1,7 @@
 package com.traverse.storage
 
+import com.traverse.storage.backup.AtlasBackupService
+import com.traverse.storage.backup.JvmZipArchiveCodec
 import com.traverse.domain.dedup.DeduplicationDecision
 import com.traverse.domain.dedup.MultiSourceDeduplicator
 import com.traverse.domain.entitlements.PersistedEntitlementState
@@ -74,6 +76,66 @@ class StorageRepositoryAndHealthKitTest {
                 externalSourceBundleId = bundleId,
             ),
         )
+    }
+
+    @Test
+    fun androidRestoresArchiveWrittenByIosSimulator() = runTest {
+        val zip = requireNotNull(javaClass.getResourceAsStream("/atlas/ios.zip")).use { it.readBytes() }
+        JvmStorageFactory.createInMemory().use { android ->
+            val summary = AtlasBackupService(android.repository, JvmZipArchiveCodec()).restoreBackupZip(zip)
+            assertEquals(1, summary.restoredRides)
+            val ride = android.repository.getMainRidesOnly().single()
+            assertEquals(SourceProvider.FILE_IMPORT_GPX, ride.provenance.sourceProvider)
+            assertEquals(1, ride.unlockedHexIds.size)
+            assertTrue(android.repository.getHealthKitRidesOnly().isEmpty())
+        }
+    }
+
+    @Test
+    fun portableArchivePreservesNewRideAndLocalEditsAcrossCodecs() = runTest {
+        JvmStorageFactory.createInMemory().use { archive ->
+            JvmStorageFactory.createInMemory().use { live ->
+                val old = ride(SourceProvider.FILE_IMPORT_GPX, 1000, hexes = setOf(startCell))
+                val later = ride(SourceProvider.NATIVE_GPS, 9_000_000, hexes = setOf(res7Cell))
+                val missing = ride(SourceProvider.FILE_IMPORT_TCX, 18_000_000, hexes = setOf(startCell))
+                archive.repository.saveRide(old)
+                archive.repository.saveRide(missing)
+                live.repository.saveRide(old.copy(title = "Edited locally"))
+                live.repository.saveRide(later)
+                archive.repository.saveQuotaState(QuotaState(maxSeenWallClockMs = 1000))
+                val codec = JvmZipArchiveCodec()
+                val androidArchive = AtlasBackupService(archive.repository, codec).exportBackupZip(2000)
+                val entries = codec.decode(androidArchive)
+                live.repository.restoreAtlasEntries(entries)
+                assertEquals(1000L, live.repository.getQuotaState().maxSeenWallClockMs)
+                live.repository.saveQuotaState(QuotaState(maxSeenWallClockMs = 2000))
+                live.repository.restoreAtlasEntries(entries)
+                JvmStorageFactory.createInMemory().use { android ->
+                    val iosArchive = codec.encode(live.repository.exportAtlasEntries(3000))
+                    AtlasBackupService(android.repository, codec).restoreBackupZip(iosArchive)
+                    assertEquals(setOf(old.id, later.id, missing.id), android.repository.getMainRidesOnly().map { it.id }.toSet())
+                }
+                assertEquals(2000L, live.repository.getQuotaState().maxSeenWallClockMs)
+                assertEquals(setOf(old.id, later.id, missing.id), live.repository.getMainRidesOnly().map { it.id }.toSet())
+                assertEquals("Edited locally", live.repository.getRideById(old.id)?.title)
+                assertEquals(live.repository.computeExpectedUnlockedHexesFromWitnesses(), live.repository.getLiveUnlockedHexes())
+            }
+        }
+    }
+
+    @Test
+    fun healthKitImportSupersedesGpxWithoutDisclosingItsWitnesses() = runTest {
+        JvmStorageFactory.createInMemory().use { live ->
+            val gpx = ride(SourceProvider.FILE_IMPORT_GPX, 1000, hexes = setOf(startCell))
+            live.repository.saveRide(gpx)
+            val hk = ride(SourceProvider.APPLE_HEALTHKIT, 1001, hexes = setOf(startCell, res7Cell))
+                .let { it.copy(provenance = it.provenance.copy(externalSourceId = "workout-id")) }
+            assertEquals(1, live.repository.importHealthKitRide(hk)?.size)
+            assertEquals(null, live.repository.importHealthKitRide(hk))
+            assertEquals(listOf(hk.id), live.repository.getAllRides().map { it.id })
+            assertEquals(listOf(gpx), live.repository.getMainRidesOnly())
+            assertEquals(live.repository.computeExpectedUnlockedHexesFromWitnesses(), live.repository.getLiveUnlockedHexes())
+        }
     }
 
     @Test

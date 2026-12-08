@@ -12,7 +12,7 @@ final class TraVerseAppGraphTests: XCTestCase {
             paths.healthKitSqliteURL.deletingLastPathComponent()
         )
         XCTAssertEqual(paths.healthKitSqliteURL.lastPathComponent, "hk.sqlite")
-        XCTAssertEqual(paths.healthKitDirectoryURL.lastPathComponent, "healthkit_dir")
+        XCTAssertEqual(paths.healthKitDirectoryURL.lastPathComponent, "TraVerseHealthKit")
 
         let sharedDir = base.appendingPathComponent("shared", isDirectory: true)
         XCTAssertThrowsError(
@@ -26,6 +26,20 @@ final class TraVerseAppGraphTests: XCTestCase {
         ) { error in
             XCTAssertEqual(error as? TraVerseStoragePathError, .healthKitNotIsolatedInDedicatedDirectory)
         }
+    }
+
+    func testLegacyHealthKitDirectoryMovesTogetherWithWAL() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let legacy = base.appendingPathComponent("healthkit_dir")
+        try FileManager.default.createDirectory(at: legacy, withIntermediateDirectories: true)
+        try Data([1]).write(to: legacy.appendingPathComponent("hk.sqlite"))
+        try Data([2]).write(to: legacy.appendingPathComponent("hk.sqlite-wal"))
+        let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
+        XCTAssertEqual(paths.healthKitDirectoryURL.lastPathComponent, "TraVerseHealthKit")
+        XCTAssertEqual(paths.unlockedHexCacheURL.deletingLastPathComponent().lastPathComponent, "TraVerseCaches")
+        XCTAssertEqual(try Data(contentsOf: paths.healthKitDirectoryURL.appendingPathComponent("hk.sqlite-wal")), Data([2]))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.path))
     }
 
     func testAppGraphWiresAllSevenScreenPortsAndTearsDownCleanly() async throws {

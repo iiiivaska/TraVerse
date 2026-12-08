@@ -377,6 +377,9 @@ public struct SettingsBackupManualZipView: View {
                     }
                 }
 
+                if let archive = store.manualBackup.lastExportedArchiveURL {
+                    ShareLink("Сохранить архив и SHA-256", items: [archive, archive.appendingPathExtension("sha256")])
+                }
                 TvSecondaryButton(title: "ВОССТАНОВИТЬ ИЗ .ZIP АРХИВА") {
                     isRestoreImporterPresented = true
                 }
@@ -388,14 +391,14 @@ public struct SettingsBackupManualZipView: View {
         .fileImporter(
             isPresented: $isRestoreImporterPresented,
             allowedContentTypes: [.zip, .data],
-            allowsMultipleSelection: false
+            allowsMultipleSelection: true
         ) { result in
             switch result {
             case .success(let urls):
-                guard let url = urls.first else { return }
+                guard let url = urls.first(where: { $0.pathExtension.lowercased() == "zip" }) else { return }
                 Task {
-                    await SecurityScopedFileAccess.withSecurityScopedAccess(to: url) { scopedURL in
-                        await store.restoreManualAtlasZip(from: scopedURL)
+                    await SecurityScopedFileAccess.withSecurityScopedAccess(to: urls) { _ in
+                        await store.restoreManualAtlasZip(from: url)
                     }
                 }
             case .failure:

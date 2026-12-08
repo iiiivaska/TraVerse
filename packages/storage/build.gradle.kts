@@ -9,8 +9,12 @@ plugins {
 // DAG Invariant: L2 -> {L1, L0}
 kotlin {
     jvm()
-    iosArm64()
-    iosSimulatorArm64()
+    listOf(iosArm64(), iosSimulatorArm64()).forEach {
+        it.binaries.framework {
+            baseName = "TraVerseStorage"
+            isStatic = true
+        }
+    }
 
     sourceSets {
         commonMain.dependencies {
@@ -20,6 +24,7 @@ kotlin {
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.json)
         }
+        iosMain.dependencies { implementation(libs.sqldelight.native.driver) }
         jvmMain.dependencies {
             implementation(libs.sqldelight.sqlite.driver)
         }

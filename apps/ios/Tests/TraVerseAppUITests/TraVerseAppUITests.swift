@@ -176,6 +176,8 @@ private final class UiSpyRouteGpxExportPort: TraVerseRouteGpxExportPort, @unchec
         self.result = result
     }
 
+    func exportSharedGpx(title: String, source: SharedGpxSource) async throws -> RouteGpxExportResult { try result.get() }
+
     func exportPlannedRouteGpx(routeTitle: String) async throws -> RouteGpxExportResult {
         lock.withLock { exportedTitles.append(routeTitle) }
         return try result.get()
@@ -564,10 +566,12 @@ final class TraVerseAppUITests: XCTestCase {
         XCTAssertNil(unwiredStore.manualBackup.lastExportedArchiveURL)
 
         // With an AtlasBackupService-backed port, valid ZIP export + restore succeeds
+        var fogRefreshes = 0
         let spyBackup = UiSpyAtlasBackupPort()
         let store = TraVerseUiStore(
             appGraph: env.graph,
             initialRoute: .settingsBackupManualZip,
+            refreshMapCells: { fogRefreshes += 1 },
             backupPort: spyBackup
         )
 
@@ -597,6 +601,7 @@ final class TraVerseAppUITests: XCTestCase {
         await store.restoreManualAtlasZip(from: archiveURL)
         XCTAssertNil(store.manualBackup.errorMessage)
         XCTAssertEqual(spyBackup.restoreCalls, 1)
+        XCTAssertEqual(fogRefreshes, 1)
 
         // Apple 5.1.3 invariant: hk.sqlite must be rejected by AtlasBackupPreconditionValidator
         XCTAssertThrowsError(

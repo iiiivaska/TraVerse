@@ -1,0 +1,33 @@
+import Foundation
+import TraVerseAppCore
+
+#if canImport(HealthKit) && canImport(TraVerseStorage) && os(iOS)
+@MainActor
+public extension TraVerseUiStore {
+    convenience init(
+        liveGraph graph: TraVerseAppGraph,
+        riderID: String,
+        map: LiveMapLibreViewportProvider,
+        regionPackSources: [String: URL],
+        persistImportedActivities: @escaping @Sendable ([ImportedActivity]) throws -> Void,
+        plannedRoute: @escaping @Sendable () throws -> [NativeTrackPoint],
+        activeZones: @escaping @Sendable () throws -> [NativeCircle]
+    ) {
+        let storage = LiveAtlasRideStorage(paths: graph.storagePaths)
+        self.init(
+            appGraph: graph,
+            mapViewportProvider: map,
+            refreshMapCells: {
+                try await map.reloadExploredCells(nativeCore: graph.nativeCore) { try await storage.unlockedCellIDs() }
+            },
+            backupPort: LiveAtlasBackupAdapter(storage: storage),
+            activityImportPort: NativeActivityImportAdapter(nativeCore: graph.nativeCore, save: persistImportedActivities),
+            healthKitImportPort: LiveHealthKitImportAdapter(store: HealthKitCyclingStore(), storage: storage,
+                nativeCore: graph.nativeCore, riderID: riderID),
+            routeGpxExportPort: LiveRouteGpxExportAdapter(nativeCore: graph.nativeCore, plannedRoute: plannedRoute, activeZones: activeZones),
+            regionPackDownloadPort: LiveRegionPackDownloadAdapter(root: graph.storagePaths.regionPacksDirectoryURL, sources: regionPackSources)
+        )
+        refreshTerritory()
+    }
+}
+#endif

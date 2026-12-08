@@ -23,6 +23,8 @@ import com.traverse.storage.db.hk.HealthKitDatabase
 import com.traverse.storage.db.hk.Hk_rides
 import com.traverse.storage.db.main.MainDatabase
 import com.traverse.storage.db.main.Rides
+import com.traverse.storage.backup.AtlasBackupService
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -41,6 +43,42 @@ class StorageRepository(
     private val cacheDb: UnlockedHexCacheDatabase,
     private val json: Json = DEFAULT_JSON,
 ) : StoragePort {
+
+    internal fun exportAtlasEntries(exportedAtMs: Long): Map<String, ByteArray> = mainDb.transactionWithResult {
+        runBlocking { AtlasBackupService.Contents(this@StorageRepository).exportEntries(exportedAtMs) }
+    }
+
+    internal fun restoreAtlasEntries(entries: Map<String, ByteArray>): Int = storageTransaction {
+        AtlasBackupService.Contents(this@StorageRepository).restoreEntries(
+            entries, preserveLocal = true,
+            hasLocalEntitlement = mainDb.mainDatabaseQueries.selectEntitlementState().executeAsOneOrNull() != null,
+            hasLocalQuota = mainDb.mainDatabaseQueries.selectQuotaState().executeAsOneOrNull() != null,
+        ).restoredRides
+    }
+
+    internal fun hasExternalWorkout(externalId: String): Boolean =
+        hkDb.healthKitDatabaseQueries.hasExternalWorkout(externalId).executeAsOne()
+
+    internal fun importHealthKitRide(ride: Ride): Set<HexId>? = storageTransaction {
+        require(ride.provenance.sourceProvider == SourceProvider.APPLE_HEALTHKIT)
+        val externalId = requireNotNull(ride.provenance.externalSourceId)
+        if (hasExternalWorkout(externalId)) return@storageTransaction null
+
+        val newlyOpened = ride.unlockedHexIds.filterTo(mutableSetOf()) {
+            cacheDb.unlockedHexCacheDatabaseQueries.selectUnlockedHexById(it.raw).executeAsOneOrNull() == null
+        }
+        when (val result = ingestRideWithDeduplication(ride, MultiSourceDeduplicator())) {
+            is DeduplicationDecision.KeepAsDistinct -> newlyOpened
+            is DeduplicationDecision.MergeDuplicate -> newlyOpened.takeIf { result.upgradedExistingRide }
+            else -> null
+        }
+    }
+
+    private fun <T> storageTransaction(block: suspend () -> T): T = mainDb.transactionWithResult {
+        hkDb.transactionWithResult {
+            cacheDb.transactionWithResult { runBlocking { block() } }
+        }
+    }
 
     override suspend fun saveRide(ride: Ride) {
         val rideIdStr = ride.id.value

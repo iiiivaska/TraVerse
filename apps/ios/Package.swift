@@ -19,19 +19,26 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../../packages/design-system"),
+        .package(path: "../../packages/map-fog-engine"),
+        .package(url: "https://github.com/weichsel/ZIPFoundation.git", exact: "0.9.20"),
     ],
     targets: [
+        .systemLibrary(name: "RecABI"),
         .target(
             name: "TraVerseAppCore",
+            dependencies: ["RecABI"],
             path: "Sources/TraVerseAppCore"
         ),
         .target(
             name: "TraVerseAppUI",
             dependencies: [
                 "TraVerseAppCore",
+                .product(name: "MapFogEngine", package: "map-fog-engine"),
+                .product(name: "ZIPFoundation", package: "ZIPFoundation"),
                 .product(name: "TraVerseDesignSystem", package: "design-system"),
             ],
-            path: "Sources/TraVerseAppUI"
+            path: "Sources/TraVerseAppUI",
+            resources: [.copy("PrivacyInfo.xcprivacy")]
         ),
         .testTarget(
             name: "TraVerseAppCoreTests",
@@ -43,6 +50,8 @@ let package = Package(
             dependencies: [
                 "TraVerseAppUI",
                 "TraVerseAppCore",
+                .product(name: "MapFogEngine", package: "map-fog-engine"),
+                .product(name: "ZIPFoundation", package: "ZIPFoundation"),
                 .product(name: "TraVerseDesignSystem", package: "design-system"),
             ],
             path: "Tests/TraVerseAppUITests"

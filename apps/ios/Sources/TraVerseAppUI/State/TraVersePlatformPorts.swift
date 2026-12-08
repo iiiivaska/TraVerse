@@ -18,11 +18,13 @@ public struct AtlasBackupRestoreResult: Sendable, Equatable {
     public let sha256Hex: String
     public let byteCount: Int
     public let restoredRideCount: Int
+    public let sidecarVerified: Bool
 
-    public init(sha256Hex: String, byteCount: Int, restoredRideCount: Int) {
+    public init(sha256Hex: String, byteCount: Int, restoredRideCount: Int, sidecarVerified: Bool = true) {
         self.sha256Hex = sha256Hex
         self.byteCount = byteCount
         self.restoredRideCount = restoredRideCount
+        self.sidecarVerified = sidecarVerified
     }
 }
 
@@ -46,8 +48,8 @@ public enum AtlasBackupPreconditionValidator {
     private static let zipLocalFileHeader: [UInt8] = [0x50, 0x4B, 0x03, 0x04]
 
     public static func assertNotHealthKitPath(_ url: URL) throws {
-        let lowerPath = url.path.lowercased()
-        if lowerPath.contains("hk.sqlite") || lowerPath.contains("healthkit_dir") {
+        let lowerPath = url.path.lowercased() + "/" + url.resolvingSymlinksInPath().standardizedFileURL.path.lowercased()
+        if lowerPath.contains("hk.sqlite") || lowerPath.contains("healthkit_dir") || lowerPath.contains("traversehealthkit") {
             throw TraVerseAtlasBackupError.healthKitPhiPathForbidden
         }
     }
@@ -57,13 +59,28 @@ public enum AtlasBackupPreconditionValidator {
     }
 
     public static func validateZipArchiveForRestore(at archiveURL: URL, mainSqliteURL: URL) throws -> (sha256Hex: String, byteCount: Int) {
+        let archive = try verifiedArchive(at: archiveURL, mainSqliteURL: mainSqliteURL)
+        return (archive.sha256Hex, archive.payload.count)
+    }
+
+    static let maxArchiveBytes = 256 * 1024 * 1024
+
+    static func verifiedArchive(at archiveURL: URL, mainSqliteURL: URL) throws -> (sha256Hex: String, payload: Data, sidecarVerified: Bool) {
         try assertNotHealthKitPath(archiveURL)
         try assertNotHealthKitPath(mainSqliteURL)
 
         guard FileManager.default.fileExists(atPath: archiveURL.path) else {
             throw TraVerseAtlasBackupError.archiveMissingOrEmpty
         }
-        let payload = try Data(contentsOf: archiveURL)
+        let handle = try FileHandle(forReadingFrom: archiveURL)
+        defer { try? handle.close() }
+        guard try handle.seekToEnd() <= maxArchiveBytes else { throw CocoaError(.fileReadTooLarge) }
+        try handle.seek(toOffset: 0)
+        var payload = Data()
+        while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty {
+            guard payload.count + chunk.count <= maxArchiveBytes else { throw CocoaError(.fileReadTooLarge) }
+            payload.append(chunk)
+        }
         guard payload.count >= zipLocalFileHeader.count else {
             throw TraVerseAtlasBackupError.archiveMissingOrEmpty
         }
@@ -74,14 +91,18 @@ public enum AtlasBackupPreconditionValidator {
 
         let digest = sha256Hex(of: payload)
         let sidecarURL = archiveURL.appendingPathExtension("sha256")
-        if FileManager.default.fileExists(atPath: sidecarURL.path),
-           let expectedRaw = try? String(contentsOf: sidecarURL, encoding: .utf8) {
+        let hasSidecar = FileManager.default.fileExists(atPath: sidecarURL.path)
+        if hasSidecar {
+            guard try sidecarURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0 <= 128 else {
+                throw TraVerseAtlasBackupError.checksumMismatch
+            }
+            let expectedRaw = try String(contentsOf: sidecarURL, encoding: .utf8)
             let expected = expectedRaw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if !expected.isEmpty && expected != digest {
+            if expected != digest {
                 throw TraVerseAtlasBackupError.checksumMismatch
             }
         }
-        return (digest, payload.count)
+        return (digest, payload, hasSidecar)
     }
 }
 
@@ -89,9 +110,12 @@ public struct ActivityImportDispatchResult: Sendable, Equatable {
     public let archiveName: String
     public let queuedFileCount: Int
 
-    public init(archiveName: String, queuedFileCount: Int) {
+    public let completedHexCount: Int?
+
+    public init(archiveName: String, queuedFileCount: Int, completedHexCount: Int? = nil) {
         self.archiveName = archiveName
         self.queuedFileCount = queuedFileCount
+        self.completedHexCount = completedHexCount
     }
 }
 
@@ -130,8 +154,14 @@ public struct RouteGpxExportResult: Sendable, Equatable {
     }
 }
 
+public enum SharedGpxSource: Sendable {
+    case plannedRoute
+    case completedRide([NativeTrackPoint])
+}
+
 public protocol TraVerseRouteGpxExportPort: Sendable {
     func exportPlannedRouteGpx(routeTitle: String) async throws -> RouteGpxExportResult
+    func exportSharedGpx(title: String, source: SharedGpxSource) async throws -> RouteGpxExportResult
 }
 
 public struct RegionPackDownloadResult: Sendable, Equatable {

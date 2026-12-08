@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import TraVerseAppCore
 import TraVerseDesignSystem
 
@@ -326,7 +327,20 @@ public struct MapHomeDarkView: View {
     }
 }
 
+private struct PersonalRouteDocument: FileDocument {
+    static let contentType = UTType(filenameExtension: "gpx") ?? .xml
+    static var readableContentTypes: [UTType] { [contentType] }
+    let file: FileWrapper
+
+    init(url: URL) throws { file = try FileWrapper(url: url, options: .immediate) }
+    init(configuration: ReadConfiguration) { file = configuration.file }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { file }
+}
+
 public struct MapHomeOfflineView: View {
+    @State private var document: PersonalRouteDocument?
+    @State private var savingPersonalRoute = false
+    @State private var choosingGpxPurpose = false
     @Environment(\.tvTheme) private var theme
     @ObservedObject private var store: TraVerseUiStore
 
@@ -412,16 +426,33 @@ public struct MapHomeOfflineView: View {
                             TvToast(message: gpxError, tone: .error)
                         } else if let gpxStatus = store.lastGpxExportStatus {
                             TvToast(message: gpxStatus, tone: .success)
-                        }
-
-                        TvSecondaryButton(title: "ЭКСПОРТ КВЕСТА В .GPX (GARMIN / WAHOO)") {
-                            Task {
-                                await store.exportQuestGpx()
+                            if let file = store.lastSharedGpxFileURL {
+                                ShareLink("Поделиться GPX с учётом зон приватности", item: file)
                             }
                         }
+
+                        TvSecondaryButton(title: "ЭКСПОРТ КВЕСТА В .GPX") { choosingGpxPurpose = true }
+                            .confirmationDialog("Кому предназначен GPX?", isPresented: $choosingGpxPurpose, titleVisibility: .visible) {
+                                Button("На свой велокомпьютер · полный маршрут") {
+                                    Task {
+                                        guard let url = await store.exportQuestGpx() else { return }
+                                        do {
+                                            document = try PersonalRouteDocument(url: url)
+                                            savingPersonalRoute = true
+                                        } catch { store.lastGpxExportError = "Не удалось открыть личный GPX." }
+                                    }
+                                }
+                                Button("Для других · скрыть зоны приватности") {
+                                    Task { await store.exportQuestGpx(forSharing: true) }
+                                }
+                            }
                     }
                 }
             }
+        }
+        .fileExporter(isPresented: $savingPersonalRoute, document: document, contentType: PersonalRouteDocument.contentType,
+            defaultFilename: "route.gpx") { result in
+            if case .failure = result { store.lastGpxExportError = "Не удалось сохранить личный GPX." }
         }
         .background(theme.colors.surfaceBase)
     }
@@ -514,7 +545,7 @@ public struct MapReliefModeToggleView: View {
                     .overlay(alignment: .top) {
                         VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
                             TvTopFloatingBar(
-                                title: "СЛОЙ РЕЛЬЕФА · HILLSHADE",
+                                title: store.mapViewportProvider is LiveMapLibreViewportProvider ? "РЕЛЬЕФ · 3D" : "СЛОЙ РЕЛЬЕФА · HILLSHADE",
                                 leadingIcon: .hexagon,
                                 actions: [
                                     TvFloatingBarAction(id: "layers", icon: .layers, accessibilityLabel: "Атлас") {
@@ -544,7 +575,7 @@ public struct MapReliefModeToggleView: View {
 
             VStack(spacing: theme.metrics.spacingSm) {
                 TvOverlayBadge(
-                    leadingText: "relief.pmtiles · SRTM",
+                    leadingText: store.mapViewportProvider is LiveMapLibreViewportProvider ? "Здания · OSM" : "relief.pmtiles · SRTM",
                     trailingText: "© OpenStreetMap contributors",
                     icon: .shield,
                     surfacePreference: store.surfaceGlassPreference,
