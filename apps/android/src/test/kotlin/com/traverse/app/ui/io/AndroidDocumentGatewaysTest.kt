@@ -1,5 +1,7 @@
 package com.traverse.app.ui.io
 
+import com.traverse.adapters.location.LocationAccuracyState
+import com.traverse.adapters.location.LocationAuthorizationState
 import com.traverse.adapters.nativebridge.NativeClipCircle
 import com.traverse.adapters.nativebridge.NativeClipResult
 import com.traverse.adapters.nativebridge.NativeFogCellInput
@@ -31,8 +33,12 @@ import com.traverse.domain.model.UuidV7Generator
 import com.traverse.domain.ports.Clock
 import com.traverse.presentation.imports.BulkImportIntent
 import com.traverse.presentation.imports.BulkImportPhase
+import com.traverse.presentation.ride.ActiveRideHudIntent
+import com.traverse.presentation.ride.RideRecordingPhase
 import com.traverse.presentation.ride.StartCellResolverPort
 import com.traverse.storage.JvmStorageFactory
+import com.traverse.storage.backup.AtlasBackupSecurityException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -209,6 +215,114 @@ class AndroidDocumentGatewaysTest {
             assertEquals(0, failClosedGraph.bulkImportViewModel.uiState.value.acceptedCount)
             assertEquals(1, failClosedGraph.bulkImportViewModel.uiState.value.failedCount)
             failClosedGraph.close()
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun prepareCandidatesSafelyHandlesOversizedReadAndPreservesCancellation() = runTest {
+        val tempRoot = Files.createTempDirectory("traverse-saf-err").toFile()
+        try {
+            val clock = Clock { 1_760_000_000_000L }
+            val idGen = UuidV7Generator(clock)
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val graph = createTestGraph(File(tempRoot, "err"), idGen.next(), clock, idGen, dispatcher) { null }
+
+            val oversized = AndroidActivityImportBuilder.prepareCandidatesSafely(
+                readDocuments = {
+                    throw AtlasBackupSecurityException("Selected file exceeds maximum allowed size")
+                },
+                appGraph = graph,
+            )
+            assertTrue(oversized.isFailure)
+            assertTrue(oversized.exceptionOrNull() is AtlasBackupSecurityException)
+
+            var rethrownCancellation = false
+            try {
+                AndroidActivityImportBuilder.prepareCandidatesSafely(
+                    readDocuments = { throw CancellationException("cancelled") },
+                    appGraph = graph,
+                )
+            } catch (_: CancellationException) {
+                rethrownCancellation = true
+            }
+            assertTrue(rethrownCancellation)
+            graph.close()
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun locationFeedMapperValidatesFixesAndFeedsActiveRideHud() = runTest {
+        val deniedSnapshot = AndroidLocationFeedMapper.permissionSnapshot(
+            hasFineLocation = false,
+            hasCoarseLocation = false,
+        )
+        assertEquals(LocationAuthorizationState.DENIED, AndroidLocationFeedMapper.mapAuthorization(deniedSnapshot))
+        assertEquals(LocationAccuracyState.REDUCED, AndroidLocationFeedMapper.mapAccuracy(deniedSnapshot))
+
+        val fineSnapshot = AndroidLocationFeedMapper.permissionSnapshot(
+            hasFineLocation = true,
+            hasCoarseLocation = true,
+        )
+        assertEquals(LocationAuthorizationState.AUTHORIZED_WHEN_IN_USE, AndroidLocationFeedMapper.mapAuthorization(fineSnapshot))
+        assertEquals(LocationAccuracyState.FULL, AndroidLocationFeedMapper.mapAccuracy(fineSnapshot))
+
+        assertTrue(
+            AndroidLocationFeedMapper.toTrackPoint(
+                latDeg = 48.1372,
+                lonDeg = 11.5756,
+                timestampMs = 1_760_000_000_000L,
+                altitudeMeters = 520.0,
+                horizontalAccuracyMeters = 5.0,
+                speedMps = 6.5,
+                isMockLocation = true,
+            ) == null,
+        )
+        assertTrue(
+            AndroidLocationFeedMapper.toTrackPoint(
+                latDeg = 48.1372,
+                lonDeg = 11.5756,
+                timestampMs = 1_760_000_000_000L,
+                altitudeMeters = 520.0,
+                horizontalAccuracyMeters = 85.0,
+                speedMps = 6.5,
+                isMockLocation = false,
+            ) == null,
+        )
+
+        val validPoint = AndroidLocationFeedMapper.toTrackPoint(
+            latDeg = 48.1372,
+            lonDeg = 11.5756,
+            timestampMs = 1_760_000_000_000L,
+            altitudeMeters = 520.0,
+            horizontalAccuracyMeters = 6.0,
+            speedMps = 6.5,
+            isMockLocation = false,
+        )
+        assertTrue(validPoint != null)
+
+        val tempRoot = Files.createTempDirectory("traverse-gps-feed").toFile()
+        try {
+            val clock = Clock { 1_760_000_000_000L }
+            val idGen = UuidV7Generator(clock)
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val startRes8 = HexId(0x881f1d4a89fffffL)
+            val riderId = idGen.next()
+            val graph = createTestGraph(File(tempRoot, "gps"), riderId, clock, idGen, dispatcher) { startRes8 }
+
+            graph.activeRideHudViewModel.onIntent(
+                ActiveRideHudIntent.StartRide(riderId = riderId, bikeId = null, title = "GPS Ride"),
+            )
+            advanceUntilIdle()
+            assertEquals(RideRecordingPhase.RECORDING, graph.activeRideHudViewModel.uiState.value.phase)
+
+            graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.RecordFix(validPoint!!))
+            advanceUntilIdle()
+            assertEquals(1, graph.activeRideHudViewModel.uiState.value.confirmedFixCount)
+            graph.close()
         } finally {
             tempRoot.deleteRecursively()
         }

@@ -16,6 +16,7 @@ import com.traverse.presentation.imports.ImportEntryOutcome
 import com.traverse.storage.backup.AtlasBackupSecurityException
 import com.traverse.storage.backup.AtlasRestoreSummary
 import com.traverse.storage.backup.ZipEntryValidator
+import kotlinx.coroutines.CancellationException
 import org.w3c.dom.Element
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -79,6 +80,19 @@ object AndroidAtlasBackupGateway {
 }
 
 object AndroidActivityImportBuilder {
+    fun prepareCandidatesSafely(
+        readDocuments: () -> List<RawImportDocument>,
+        appGraph: TraVerseAppGraph,
+    ): Result<List<ImportCandidate>> =
+        try {
+            val rawDocs = readDocuments()
+            Result.success(buildCandidates(rawDocs, appGraph))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (err: Throwable) {
+            Result.failure(err)
+        }
+
     fun readDocumentsFromUris(
         contentResolver: ContentResolver,
         uris: List<Uri>,

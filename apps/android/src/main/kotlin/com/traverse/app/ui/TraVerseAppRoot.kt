@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,6 +36,8 @@ import com.traverse.app.ui.flows.SettingsBackupManualZipScreen
 import com.traverse.app.ui.flows.SettingsPrivacyZoneEditScreen
 import com.traverse.app.ui.io.AndroidActivityImportBuilder
 import com.traverse.app.ui.io.AndroidAtlasBackupGateway
+import com.traverse.app.ui.io.AndroidLocationFeedController
+import com.traverse.app.ui.io.AndroidLocationFeedMapper
 import com.traverse.app.ui.model.TraVerseUiProjector
 import com.traverse.app.ui.navigation.TraVerseDestination
 import com.traverse.app.ui.navigation.TraVerseNavigationState
@@ -56,6 +59,7 @@ import com.traverse.presentation.ride.ActiveRideHudEffect
 import com.traverse.presentation.ride.ActiveRideHudIntent
 import com.traverse.presentation.ride.RideRecordingPhase
 import com.traverse.presentation.summary.PostRideSummaryIntent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -81,7 +85,70 @@ fun TraVerseAppRoot(
     var backupStatusMessage by remember { mutableStateOf<String?>(null) }
     var backupStatusTone by remember { mutableStateOf(TvToastTone.Info) }
     var isBackupBusy by remember { mutableStateOf(false) }
+    var importReadErrorMessage by remember { mutableStateOf<String?>(null) }
+    val locationController = remember(context) { AndroidLocationFeedController(context) }
+    var hasLocationPermission by remember(locationController) {
+        mutableStateOf(locationController.hasAnyLocationPermission())
+    }
+    var locationPermissionDenied by remember { mutableStateOf(false) }
+    var pendingRideTitle by remember { mutableStateOf<String?>(null) }
+    val activeHudState by appGraph.activeRideHudViewModel.uiState.collectAsStateWithLifecycle()
     val uiScope = rememberCoroutineScope()
+
+    val syncLocationAuthorization: () -> Unit = {
+        val snapshot = locationController.readPermissionSnapshot(isAppInForeground = true)
+        hasLocationPermission = snapshot.hasFineLocation || snapshot.hasCoarseLocation
+        uiScope.launch {
+            appGraph.locationSessionAdapter.onAuthorizationChanged(AndroidLocationFeedMapper.mapAuthorization(snapshot))
+            appGraph.locationSessionAdapter.onAccuracyChanged(AndroidLocationFeedMapper.mapAccuracy(snapshot))
+        }
+    }
+
+    val beginRideAndEnterHud: (String) -> Unit = { title ->
+        val activeBikeId = appGraph.bikeGarageViewModel.uiState.value.activeBikeId
+        val hudPhase = appGraph.activeRideHudViewModel.uiState.value.phase
+        if (hudPhase == RideRecordingPhase.IDLE || hudPhase == RideRecordingPhase.SUMMARY) {
+            appGraph.activeRideHudViewModel.onIntent(
+                ActiveRideHudIntent.StartRide(
+                    riderId = appGraph.riderId,
+                    bikeId = activeBikeId,
+                    title = title,
+                ),
+            )
+        }
+        navState = navState.navigateTo(TraVerseDestination.RideHudActiveSunlight)
+    }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) {
+        syncLocationAuthorization()
+        val granted = locationController.hasAnyLocationPermission()
+        hasLocationPermission = granted
+        locationPermissionDenied = !granted
+        val requestedTitle = pendingRideTitle
+        pendingRideTitle = null
+        if (requestedTitle != null) {
+            if (granted) {
+                beginRideAndEnterHud(requestedTitle)
+            } else {
+                navState = navState.navigateTo(TraVerseDestination.RideHudActiveSunlight)
+            }
+        }
+    }
+
+    DisposableEffect(appGraph, locationController, activeHudState.phase, hasLocationPermission) {
+        if (activeHudState.phase == RideRecordingPhase.RECORDING && hasLocationPermission) {
+            locationController.startListening { point ->
+                appGraph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.RecordFix(point))
+            }
+        } else {
+            locationController.stopListening()
+        }
+        onDispose {
+            locationController.stopListening()
+        }
+    }
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/zip"),
@@ -89,26 +156,24 @@ fun TraVerseAppRoot(
         if (uri == null) return@rememberLauncherForActivityResult
         uiScope.launch {
             isBackupBusy = true
-            val result = runCatching {
-                withContext(Dispatchers.IO) {
-                    val exported = AndroidAtlasBackupGateway.exportBackup(appGraph)
+            try {
+                val exported = withContext(Dispatchers.IO) {
+                    val result = AndroidAtlasBackupGateway.exportBackup(appGraph)
                     val stream = context.contentResolver.openOutputStream(uri)
                         ?: error("Unable to open SAF destination for writing")
-                    stream.use { it.write(exported.zipBytes) }
-                    exported
+                    stream.use { it.write(result.zipBytes) }
+                    result
                 }
+                backupStatusTone = TvToastTone.Success
+                backupStatusMessage = "Атлас сохранён (${exported.byteCount} Б, SHA-256: ${exported.sha256Hex.take(12)}…)"
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                backupStatusTone = TvToastTone.Error
+                backupStatusMessage = appGraph.redactor.redactMessage(err.message ?: "Ошибка экспорта .zip бэкапа")
+            } finally {
+                isBackupBusy = false
             }
-            result.fold(
-                onSuccess = { exported ->
-                    backupStatusTone = TvToastTone.Success
-                    backupStatusMessage = "Атлас сохранён (${exported.byteCount} Б, SHA-256: ${exported.sha256Hex.take(12)}…)"
-                },
-                onFailure = { err ->
-                    backupStatusTone = TvToastTone.Error
-                    backupStatusMessage = appGraph.redactor.redactMessage(err.message ?: "Ошибка экспорта .zip бэкапа")
-                },
-            )
-            isBackupBusy = false
         }
     }
 
@@ -118,30 +183,28 @@ fun TraVerseAppRoot(
         if (uri == null) return@rememberLauncherForActivityResult
         uiScope.launch {
             isBackupBusy = true
-            val result = runCatching {
-                withContext(Dispatchers.IO) {
+            try {
+                val summary = withContext(Dispatchers.IO) {
                     val stream = context.contentResolver.openInputStream(uri)
                         ?: error("Unable to open SAF archive for reading")
                     val bytes = stream.use { AndroidAtlasBackupGateway.readBoundedBytes(it) }
                     AndroidAtlasBackupGateway.restoreBackup(appGraph, bytes)
                 }
+                backupStatusTone = TvToastTone.Success
+                backupStatusMessage =
+                    "Восстановлено: ${summary.restoredRides} Ride, ${summary.restoredBikes} Bike, ${summary.rebuiltUnlockedHexCount} Hex"
+                appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.Load)
+                appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
+                appGraph.privacyZoneViewModel.onIntent(PrivacyZoneIntent.Load)
+                appGraph.paywallViewModel.onIntent(PaywallIntent.Load(isRideActive = false))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                backupStatusTone = TvToastTone.Error
+                backupStatusMessage = appGraph.redactor.redactMessage(err.message ?: "Ошибка восстановления .zip бэкапа")
+            } finally {
+                isBackupBusy = false
             }
-            result.fold(
-                onSuccess = { summary ->
-                    backupStatusTone = TvToastTone.Success
-                    backupStatusMessage =
-                        "Восстановлено: ${summary.restoredRides} Ride, ${summary.restoredBikes} Bike, ${summary.rebuiltUnlockedHexCount} Hex"
-                    appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.Load)
-                    appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
-                    appGraph.privacyZoneViewModel.onIntent(PrivacyZoneIntent.Load)
-                    appGraph.paywallViewModel.onIntent(PaywallIntent.Load(isRideActive = false))
-                },
-                onFailure = { err ->
-                    backupStatusTone = TvToastTone.Error
-                    backupStatusMessage = appGraph.redactor.redactMessage(err.message ?: "Ошибка восстановления .zip бэкапа")
-                },
-            )
-            isBackupBusy = false
         }
     }
 
@@ -150,11 +213,23 @@ fun TraVerseAppRoot(
     ) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         uiScope.launch {
-            val candidates = withContext(Dispatchers.IO) {
-                val rawDocs = AndroidActivityImportBuilder.readDocumentsFromUris(context.contentResolver, uris)
-                AndroidActivityImportBuilder.buildCandidates(rawDocs, appGraph)
+            importReadErrorMessage = null
+            val prepared = withContext(Dispatchers.IO) {
+                AndroidActivityImportBuilder.prepareCandidatesSafely(
+                    readDocuments = { AndroidActivityImportBuilder.readDocumentsFromUris(context.contentResolver, uris) },
+                    appGraph = appGraph,
+                )
             }
-            appGraph.bulkImportViewModel.onIntent(BulkImportIntent.StartImport(candidates))
+            prepared.fold(
+                onSuccess = { candidates ->
+                    appGraph.bulkImportViewModel.onIntent(BulkImportIntent.StartImport(candidates))
+                },
+                onFailure = { err ->
+                    importReadErrorMessage = appGraph.redactor.redactMessage(
+                        err.message ?: "Не удалось прочитать выбранные файлы для импорта",
+                    )
+                },
+            )
         }
     }
 
@@ -213,18 +288,14 @@ fun TraVerseAppRoot(
     }
 
     val startQuestAndEnterHud: (String) -> Unit = { title ->
-        val activeBikeId = appGraph.bikeGarageViewModel.uiState.value.activeBikeId
-        val hudPhase = appGraph.activeRideHudViewModel.uiState.value.phase
-        if (hudPhase == RideRecordingPhase.IDLE || hudPhase == RideRecordingPhase.SUMMARY) {
-            appGraph.activeRideHudViewModel.onIntent(
-                ActiveRideHudIntent.StartRide(
-                    riderId = appGraph.riderId,
-                    bikeId = activeBikeId,
-                    title = title,
-                ),
-            )
+        syncLocationAuthorization()
+        if (locationController.hasAnyLocationPermission()) {
+            locationPermissionDenied = false
+            beginRideAndEnterHud(title)
+        } else {
+            pendingRideTitle = title
+            locationPermissionLauncher.launch(AndroidLocationFeedController.REQUIRED_PERMISSIONS)
         }
-        navState = navState.navigateTo(TraVerseDestination.RideHudActiveSunlight)
     }
 
     TvThemeProvider(mode = activeThemeMode) {
@@ -372,19 +443,32 @@ fun TraVerseAppRoot(
             }
 
             TraVerseDestination.RideHudActiveSunlight -> {
-                val hudState by appGraph.activeRideHudViewModel.uiState.collectAsStateWithLifecycle()
-                val hud = remember(hudState, usePreviewFixtures) {
-                    TraVerseUiProjector.projectRideHud(hudState, usePreviewFixtures)
+                val hudState = activeHudState
+                val projectedHud = remember(hudState, usePreviewFixtures, locationPermissionDenied, hasLocationPermission) {
+                    val base = TraVerseUiProjector.projectRideHud(hudState, usePreviewFixtures)
+                    if (locationPermissionDenied && !hasLocationPermission) {
+                        base.copy(statusChipLabel = "НЕТ ДОСТУПА К GPS · РАЗРЕШИТЕ ГЕОЛОКАЦИЮ")
+                    } else {
+                        base
+                    }
                 }
                 RideHudActiveSunlightScreen(
-                    hud = hud,
+                    hud = projectedHud,
                     onTogglePauseResume = {
-                        val intent = if (hudState.phase == RideRecordingPhase.PAUSED) {
-                            ActiveRideHudIntent.ResumeRide
+                        val fallbackTitle = hudState.rideTitle.orEmpty().ifBlank { "Заезд" }
+                        if (!hasLocationPermission) {
+                            pendingRideTitle = fallbackTitle
+                            locationPermissionLauncher.launch(AndroidLocationFeedController.REQUIRED_PERMISSIONS)
+                        } else if (hudState.phase == RideRecordingPhase.IDLE || hudState.phase == RideRecordingPhase.SUMMARY) {
+                            beginRideAndEnterHud(fallbackTitle)
                         } else {
-                            ActiveRideHudIntent.PauseRide
+                            val intent = if (hudState.phase == RideRecordingPhase.PAUSED) {
+                                ActiveRideHudIntent.ResumeRide
+                            } else {
+                                ActiveRideHudIntent.PauseRide
+                            }
+                            appGraph.activeRideHudViewModel.onIntent(intent)
                         }
-                        appGraph.activeRideHudViewModel.onIntent(intent)
                     },
                     onOpenGpsLostTunnel = {
                         appGraph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.MarkSystemInterruption)
@@ -463,13 +547,19 @@ fun TraVerseAppRoot(
 
             TraVerseDestination.ImportLocalBulkZip -> {
                 val importState by appGraph.bulkImportViewModel.uiState.collectAsStateWithLifecycle()
-                val bulkImport = remember(importState, usePreviewFixtures) {
-                    TraVerseUiProjector.projectBulkImport(importState, usePreviewFixtures)
+                val bulkImport = remember(importState, usePreviewFixtures, importReadErrorMessage) {
+                    val base = TraVerseUiProjector.projectBulkImport(importState, usePreviewFixtures)
+                    if (!importReadErrorMessage.isNullOrBlank()) {
+                        base.copy(errorMessage = importReadErrorMessage)
+                    } else {
+                        base
+                    }
                 }
                 ImportLocalBulkZipScreen(
                     bulkImport = bulkImport,
                     onOpenPrivacyZone = { navigateTo(TraVerseDestination.SettingsPrivacyZoneEdit) },
                     onPickSingleFile = {
+                        importReadErrorMessage = null
                         activityImportLauncher.launch(arrayOf("*/*"))
                     },
                 )
