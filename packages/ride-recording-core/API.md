@@ -49,7 +49,7 @@
 
 `tv_rec_track_to_cells` samples clean edges and interpolated gaps after GPS classification, returning sorted unique cell IDs. Release the array with `tv_rec_cellset_free`.
 
-The mobile FFI shim in `tv_rec_mobile.h` preserves timestamps and coordinate bits in fixed-width point records. FD import borrows the descriptor for the synchronous call and limits each request to 250,000 points and 1,024 tracks. ZIP imports skip unrelated file extensions and fail atomically at the Kotlin and Swift boundaries.
+The mobile FFI shim in `tv_rec_mobile.h` preserves timestamps and coordinate bits in fixed-width point records. FD import borrows the descriptor for the synchronous call and limits each request to 250,000 points and 1,024 tracks. ZIP imports accept FIT, GPX and TCX entries with optional RFC 1952 gzip compression. Each gzip member is checked for CRC32, original size and expansion ratio. ZIP imports skip unrelated file extensions and fail atomically at the Kotlin and Swift boundaries.
 
 ### Spatial Cellset Codec & Geometric Circle Clipper
 

@@ -150,23 +150,33 @@ final class TraVerseAppGraphTests: XCTestCase {
         #if os(macOS)
         let archive = file.appendingPathExtension("zip")
         let activity = file.appendingPathExtension("GPX")
+        let compressed = activity.appendingPathExtension("gz")
         try FileManager.default.copyItem(at: file, to: activity)
         defer {
             try? FileManager.default.removeItem(at: activity)
+            try? FileManager.default.removeItem(at: compressed)
             try? FileManager.default.removeItem(at: archive)
         }
+        let gzip = Process()
+        gzip.executableURL = URL(fileURLWithPath: "/usr/bin/gzip")
+        gzip.arguments = ["-k", activity.path]
+        try gzip.run()
+        gzip.waitUntilExit()
+        XCTAssertEqual(gzip.terminationStatus, 0)
         let zip = Process()
         zip.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
-        zip.arguments = ["-qj", archive.path, activity.path]
+        zip.arguments = ["-qj", archive.path, activity.path, compressed.path]
         try zip.run()
         zip.waitUntilExit()
         XCTAssertEqual(zip.terminationStatus, 0)
         let archiveInput = try FileHandle(forReadingFrom: archive)
         defer { try? archiveInput.close() }
         let tracks = try liveBridge.streamImportZip(fd: archiveInput.fileDescriptor)
-        XCTAssertEqual(tracks.count, 1)
-        XCTAssertEqual(tracks.first?.format, .gpx)
-        XCTAssertEqual(tracks.first?.points.first?.lon, fix.lon)
+        XCTAssertEqual(tracks.count, 2)
+        for track in tracks {
+            XCTAssertEqual(track.format, .gpx)
+            XCTAssertEqual(track.points.first?.lon, fix.lon)
+        }
         XCTAssertEqual(try archiveInput.offset(), 0)
         #endif
         let snap = try liveBridge.abiSnapshot()

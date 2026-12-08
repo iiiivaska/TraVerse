@@ -130,6 +130,9 @@ tv_rec_status_t inflate_raw_deflate(
     std::vector<uint8_t>& out
 ) noexcept;
 
+tv_rec_status_t inflate_gzip(const uint8_t* bytes, size_t length, size_t max_output,
+                             std::vector<uint8_t>& out) noexcept;
+
 extern std::atomic<uint8_t> g_channel_levels[TV_REC_LOG_CH_COUNT];
 extern std::atomic<uint8_t> g_sink_state;
 

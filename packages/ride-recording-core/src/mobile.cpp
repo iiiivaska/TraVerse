@@ -1,5 +1,6 @@
 #include "tv_rec_mobile.h"
 #include "rec_internal.h"
+#include <algorithm>
 #include <bit>
 #include <memory>
 #include <string_view>
@@ -11,6 +12,7 @@ struct ImportContext {
     void* ctx;
     size_t tracks = 0;
     size_t points = 0;
+    uint64_t expanded_bytes = 0;
 };
 
 struct ParsedTrack {
@@ -35,23 +37,43 @@ tv_rec_status_t emit_track(const tv_rec_parsed_track_t& track, ImportContext& co
     return context.emit(track.format, words.data(), words.size(), context.ctx);
 }
 
+bool ends_with_extension(std::string_view path, std::string_view suffix) {
+    if (path.size() < suffix.size()) return false;
+    const auto tail = path.substr(path.size() - suffix.size());
+    return std::equal(tail.begin(), tail.end(), suffix.begin(), [](char a, char b) {
+        return (a >= 'A' && a <= 'Z' ? a + ('a' - 'A') : a) == b;
+    });
+}
+
 tv_rec_status_t archive_entry(const tv_rec_zip_entry_info_t* info, const uint8_t* bytes,
                               size_t length, void* raw) {
+    auto& context = *static_cast<ImportContext*>(raw);
+    const auto remaining = TV_REC_ZIP_MAX_TOTAL_BYTES - context.expanded_bytes;
+    if (length > remaining) return TV_REC_ERR_CORRUPT_DATA;
+    context.expanded_bytes += length;
+
     std::string_view path(info->path);
-    const auto dot = path.rfind('.');
-    if (dot == path.npos || path.size() - dot != 4) return TV_REC_OK;
-    char extension[3];
-    for (size_t i = 0; i < 3; ++i) {
-        const char c = path[dot + 1 + i];
-        extension[i] = c >= 'A' && c <= 'Z' ? static_cast<char>(c + 'a' - 'A') : c;
-    }
-    const std::string_view ext(extension, 3);
-    ParsedTrack track;
-    const auto parser = ext == "gpx" ? tv_rec_parse_gpx_bytes : ext == "tcx" ? tv_rec_parse_tcx_bytes :
-                        ext == "fit" ? tv_rec_parse_fit_bytes : nullptr;
+    const bool gzip = ends_with_extension(path, ".gz");
+    if (gzip) path.remove_suffix(3);
+    const auto parser = ends_with_extension(path, ".gpx") ? tv_rec_parse_gpx_bytes :
+                        ends_with_extension(path, ".tcx") ? tv_rec_parse_tcx_bytes :
+                        ends_with_extension(path, ".fit") ? tv_rec_parse_fit_bytes : nullptr;
     if (!parser) return TV_REC_OK;
+    std::vector<uint8_t> expanded;
+    if (gzip) {
+        const auto retained = length + (info->compression_method == 0 ? 0 : info->compressed_size);
+        if (retained >= TV_REC_PARSER_MAX_FILE_BYTES) return TV_REC_ERR_CORRUPT_DATA;
+        const auto limit = std::min<uint64_t>({remaining, TV_REC_PARSER_MAX_FILE_BYTES - retained,
+            TV_REC_ZIP_MAX_COMPRESSION_RATIO * std::min<uint64_t>(length, info->compressed_size)});
+        const auto status = traverse::rec::detail::inflate_gzip(bytes, length, limit, expanded);
+        if (status != TV_REC_OK) return status;
+        if (expanded.size() > length) context.expanded_bytes += expanded.size() - length;
+        bytes = expanded.data();
+        length = expanded.size();
+    }
+    ParsedTrack track;
     const auto status = parser(bytes, length, &track.value);
-    return status == TV_REC_OK ? emit_track(track.value, *static_cast<ImportContext*>(raw)) : status;
+    return status == TV_REC_OK ? emit_track(track.value, context) : status;
 }
 }
 
