@@ -19,6 +19,7 @@ import com.traverse.adapters.nativebridge.NativeCircleClipperAdapter
 import com.traverse.adapters.nativebridge.NativeFogPrepAdapter
 import com.traverse.adapters.nativebridge.NativeFogPrepBridge
 import com.traverse.adapters.nativebridge.NativeLoaderConfig
+import com.traverse.adapters.nativebridge.NativeH3Resolver
 import com.traverse.adapters.nativebridge.NativeRecordingAdapter
 import com.traverse.adapters.nativebridge.NativeRecordingBridge
 import com.traverse.adapters.nativebridge.NativeRoutingAdapter
@@ -216,9 +217,8 @@ class TraVerseAppGraph private constructor(
             clock: Clock = Clock { System.currentTimeMillis() },
             dispatcher: CoroutineDispatcher = Dispatchers.Default,
             regionPackHexIndex: RegionPackHexIndexPort = RegionPackHexIndexPort { _, _ -> null },
-            // WHY: ADR-001 §5 forbids Kotlin H3 libraries; callers inject L0-backed resolvers until latLngToCell JNI binds.
-            startCellResolver: StartCellResolverPort = StartCellResolverPort { null },
-            trackHexResolver: TrackHexResolverPort = FailClosedTrackHexResolver,
+            startCellResolver: StartCellResolverPort? = null,
+            trackHexResolver: TrackHexResolverPort? = null,
             hexCenterResolver: ((HexId) -> GeoCoordinate?)? = null,
             sentryEuDsn: String = SentryEuOptions.UNCONFIGURED_LOCAL_SPOOL_DSN,
             telemetryTransport: TelemetryTransport? = null,
@@ -377,8 +377,8 @@ class TraVerseAppGraph private constructor(
             parentScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
             ownsScope: Boolean = true,
             regionPackHexIndex: RegionPackHexIndexPort = RegionPackHexIndexPort { _, _ -> null },
-            startCellResolver: StartCellResolverPort = StartCellResolverPort { null },
-            trackHexResolver: TrackHexResolverPort = FailClosedTrackHexResolver,
+            startCellResolver: StartCellResolverPort? = null,
+            trackHexResolver: TrackHexResolverPort? = null,
             hexCenterResolver: ((HexId) -> GeoCoordinate?)? = null,
             checkpointStore: ImportCheckpointStore = FileImportCheckpointStore(storageHandle.paths.importCheckpointsFile),
             scheduleStore: MaintenanceScheduleStore = InMemoryMaintenanceScheduleStore(),
@@ -446,6 +446,10 @@ class TraVerseAppGraph private constructor(
                 onDiagnostic?.invoke(message)
             }
             val observedRecordingBridge = ObservabilityNotifyingRecordingBridge(nativeBridges.recording, notifyNativeDrain)
+            val h3 = NativeH3Resolver(observedRecordingBridge)
+            val resolvedStart = startCellResolver ?: StartCellResolverPort { point ->
+                h3.cell(GeoCoordinate(point.latDeg, point.lonDeg), 8)
+            }
             val observedRoutingBridge = ObservabilityNotifyingRoutingBridge(nativeBridges.routing, notifyNativeDrain)
             val observedFogPrepBridge = ObservabilityNotifyingFogPrepBridge(nativeBridges.fogPrep, notifyNativeDrain)
 
@@ -463,7 +467,7 @@ class TraVerseAppGraph private constructor(
             )
             val circleClipperAdapter = NativeCircleClipperAdapter(
                 bridge = observedRecordingBridge,
-                hexCenterResolver = hexCenterResolver,
+                hexCenterResolver = hexCenterResolver ?: h3::center,
             )
             val routingAdapter = NativeRoutingAdapter(
                 bridge = observedRoutingBridge,
@@ -513,7 +517,7 @@ class TraVerseAppGraph private constructor(
                 idGenerator = idGenerator,
                 redactor = redactor,
                 scope = vmScope,
-                startCellResolver = startCellResolver,
+                startCellResolver = resolvedStart,
             )
             // INVARIANT: ADR-006 §4.3 — mirror canonical HUD active-ride phase (RECORDING/PAUSED/FINALIZING -> IDLE/SUMMARY) so failed finalize/resume never unblocks non-fatal network I/O during an active Ride.
             var wasRideActive = false
@@ -534,7 +538,7 @@ class TraVerseAppGraph private constructor(
                 circleClipper = circleClipperAdapter,
                 redactor = redactor,
                 scope = vmScope,
-                trackHexResolver = trackHexResolver,
+                trackHexResolver = trackHexResolver ?: TrackHexResolverPort { h3.trackCells(it) },
             )
             val bulkImportViewModel = BulkImportViewModel(
                 storagePort = storageHandle.repository,
@@ -583,7 +587,7 @@ class TraVerseAppGraph private constructor(
                 idGenerator = idGenerator,
                 entitlementEngine = entitlementEngine,
                 deduplicator = deduplicator,
-                startCellResolver = startCellResolver,
+                startCellResolver = resolvedStart,
                 atlasBackupService = atlasBackupService,
                 recordingAdapter = recordingAdapter,
                 circleClipperAdapter = circleClipperAdapter,
@@ -814,13 +818,4 @@ private object UnconfiguredBillingActionPort : BillingActionPort {
 
     override suspend fun restorePurchases(): BillingActionResult =
         BillingActionResult.Failure("Billing SDK not configured")
-}
-
-// INVARIANT: ADR-003 §2.4 fail-closed — never clear suspectedMotorized without restoring Hexes via L0 H3 indexing.
-private val FailClosedTrackHexResolver = TrackHexResolverPort { segments ->
-    if (segments.isEmpty()) {
-        emptySet()
-    } else {
-        throw IllegalStateException("TrackHexResolver requires L0 ride-recording-core H3 binding")
-    }
 }

@@ -16,7 +16,15 @@ if(COMMAND traverse_verify_h3_pin)
     traverse_verify_h3_pin("ride-recording-core" 4)
 endif()
 
+file(STRINGS "vendor/h3/VERSION" vendor_h3_version LIMIT_COUNT 1)
+if(DEFINED TRAVERSE_DEP_H3_VERSION AND NOT vendor_h3_version STREQUAL TRAVERSE_DEP_H3_VERSION)
+    message(FATAL_ERROR "Vendored H3 version differs from the unified dependency lock")
+endif()
+file(GLOB h3_sources CONFIGURE_DEPENDS "vendor/h3/lib/*.c")
 add_library(traverse_ride_recording_obj OBJECT
+    ${h3_sources}
+    src/h3.cpp
+    src/mobile.cpp
     src/rec_core.cpp
     src/rec_log.cpp
     src/wal.cpp
@@ -31,6 +39,7 @@ target_include_directories(traverse_ride_recording_obj
     PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/include"
     PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/vendor/h3/include"
         "${CMAKE_CURRENT_SOURCE_DIR}/src"
 )
 

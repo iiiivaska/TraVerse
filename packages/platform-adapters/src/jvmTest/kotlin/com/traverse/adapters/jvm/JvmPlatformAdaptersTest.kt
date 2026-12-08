@@ -80,6 +80,12 @@ class JvmPlatformAdaptersTest {
         assertEquals(1, bridge.fogPrep.abiVersion())
         assertEquals(4, bridge.fogPrep.h3PinMajor())
 
+        val cell = bridge.recording.latLngToCell(55.7539, 37.6208, 10)
+        val center = bridge.recording.cellToLatLng(cell)
+        assertTrue(kotlin.math.abs(center.latDeg - 55.7539) < 0.0007)
+        assertTrue(bridge.recording.cellToParent(cell, 6) != cell)
+        assertEquals(listOf(cell), bridge.recording.trackToCells(listOf(NativeGpsFix(1000, 55.7539, 37.6208)), 10).toList())
+
         val tempWal = File.createTempFile("tv_live_jni_", ".wal")
         tempWal.delete()
         try {

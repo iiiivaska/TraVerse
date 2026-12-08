@@ -1,4 +1,5 @@
 #include "tv_rec_core.h"
+#include "tv_rec_mobile.h"
 
 #include <cmath>
 #include <cstdio>
@@ -517,6 +518,14 @@ void test_zip_streaming_and_hypothesis2_security() {
     };
 
     EXPECT_EQ(tv_rec_stream_zip_fd(zfd, cb, &cap), TV_REC_OK);
+    std::vector<size_t> point_counts;
+    const auto on_track = [](int format, const int64_t* words, size_t count, void* context) {
+        if (format != TV_REC_FMT_GPX || !words) return TV_REC_ERR_CORRUPT_DATA;
+        static_cast<std::vector<size_t>*>(context)->push_back(count / TV_REC_FIX_WORDS);
+        return TV_REC_OK;
+    };
+    EXPECT_EQ(tv_rec_import_track_words_fd(zfd, 0, on_track, &point_counts), TV_REC_OK);
+    EXPECT_TRUE((point_counts == std::vector<size_t>{1, 4}));
     ::close(zfd);
     EXPECT_EQ(cap.count, 4);
     EXPECT_EQ(cap.gpx_pts, 1u);

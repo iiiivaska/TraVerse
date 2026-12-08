@@ -4,6 +4,7 @@
 #include "tv_rec_core.h"
 #include "tv_route_core.h"
 
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -17,6 +18,8 @@
 #include <vector>
 
 extern "C" {
+JNIEXPORT jlongArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_parseImportTrackFdNative(JNIEnv*, jclass, jint, jint);
+JNIEXPORT jlongArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_streamImportArchiveFdNative(JNIEnv*, jclass, jint);
 JNIEXPORT jint JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_recAbiVersionNative(JNIEnv*, jclass);
 JNIEXPORT jint JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_recH3PinMajorNative(JNIEnv*, jclass);
 JNIEXPORT jlong JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_walOpenNative(JNIEnv*, jclass, jstring);
@@ -241,6 +244,11 @@ void init_mock(MockJniState& state) {
     state.table.ReleaseStringUTFChars = mock_ReleaseStringUTFChars;
     state.table.GetArrayLength = mock_GetArrayLength;
     state.table.NewDoubleArray = mock_NewDoubleArray;
+    state.table.NewLongArray = [](JNIEnv* env, jsize len) -> jlongArray {
+        auto* obj = MockJniState::from(env)->alloc(MockObjKind::LongArray);
+        obj->longs.resize(len);
+        return reinterpret_cast<jlongArray>(obj);
+    };
     state.table.NewFloatArray = mock_NewFloatArray;
     state.table.GetLongArrayRegion = mock_GetLongArrayRegion;
     state.table.GetDoubleArrayRegion = mock_GetDoubleArrayRegion;
@@ -376,6 +384,16 @@ int main() {
     CHECK(fd >= 0, "open temp gpx fd");
     const jint parsed_pts = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_parseImportFdNative(
         env, nullptr, fd, TV_REC_FMT_GPX);
+    auto packed = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_parseImportTrackFdNative(
+        env, nullptr, fd, TV_REC_FMT_GPX);
+    CHECK(packed != nullptr && !jni.exception_pending, "full GPX import");
+    const auto& words = reinterpret_cast<MockObj*>(packed)->longs;
+    CHECK(words.size() == 19 && words[0] == TV_REC_OK && words[1] == TV_REC_FMT_GPX && words[2] == 2, "GPX track header");
+    CHECK(std::bit_cast<double>(words[4]) == 52.5145, "GPX latitude preserved");
+    jni.release_ref(packed);
+    auto rejected = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_streamImportArchiveFdNative(env, nullptr, fd);
+    CHECK(rejected && reinterpret_cast<MockObj*>(rejected)->longs[0] != TV_REC_OK, "non-archive rejected");
+    jni.release_ref(rejected);
     CHECK(parsed_pts == 2, "parseImportFdNative must parse 2 GPX points");
     CHECK(::fcntl(fd, F_GETFD) != -1, "parseImportFdNative MUST NOT close borrowed fd");
     ::close(fd);
