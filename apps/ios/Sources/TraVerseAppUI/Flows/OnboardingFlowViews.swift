@@ -172,10 +172,21 @@ public struct OnboardingImportHealthKitView: View {
                         .foregroundStyle(theme.colors.inkSecondary)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    TvPrimaryButton(title: "РАСКРЫТЬ ИЗ APPLE HEALTH") {
-                        store.requestHealthKitImport()
+                    TvPrimaryButton(
+                        title: "РАСКРЫТЬ ИЗ APPLE HEALTH",
+                        state: store.healthKitOnboarding.isImporting ? .loading : .default
+                    ) {
+                        Task {
+                            await store.requestHealthKitImport()
+                        }
                     }
                     .padding(.top, theme.metrics.spacingXs)
+
+                    if let errorMessage = store.healthKitOnboarding.errorMessage {
+                        TvToast(message: errorMessage, tone: .error)
+                    } else if let statusMessage = store.healthKitOnboarding.statusMessage {
+                        TvToast(message: statusMessage, tone: .success)
+                    }
                 }
                 .padding(theme.metrics.spacingLg)
                 .frame(maxWidth: .infinity, alignment: .leading)

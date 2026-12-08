@@ -269,6 +269,7 @@ public struct ActiveRideHudUiSnapshot: Sendable, Equatable {
 public struct PostRideSummaryUiSnapshot: Sendable, Equatable {
     public var isLoading: Bool
     public var isPreparingExport: Bool
+    public var isExportPreviewReady: Bool
     public var acceptedDistanceKm: String
     public var acceptedHexCount: Int
     public var quarantinedTailKm: String
@@ -285,6 +286,7 @@ public struct PostRideSummaryUiSnapshot: Sendable, Equatable {
     public init(
         isLoading: Bool = false,
         isPreparingExport: Bool = false,
+        isExportPreviewReady: Bool = false,
         acceptedDistanceKm: String = "18.4",
         acceptedHexCount: Int = 21,
         quarantinedTailKm: String = "4.2",
@@ -300,6 +302,7 @@ public struct PostRideSummaryUiSnapshot: Sendable, Equatable {
     ) {
         self.isLoading = isLoading
         self.isPreparingExport = isPreparingExport
+        self.isExportPreviewReady = isExportPreviewReady
         self.acceptedDistanceKm = acceptedDistanceKm
         self.acceptedHexCount = acceptedHexCount
         self.quarantinedTailKm = quarantinedTailKm
@@ -315,6 +318,30 @@ public struct PostRideSummaryUiSnapshot: Sendable, Equatable {
     }
 
     public static let previewDefault = PostRideSummaryUiSnapshot()
+}
+
+public struct HealthKitOnboardingUiSnapshot: Sendable, Equatable {
+    public var isImporting: Bool
+    public var importedRideCount: Int?
+    public var unlockedHexCount: Int?
+    public var statusMessage: String?
+    public var errorMessage: String?
+
+    public init(
+        isImporting: Bool = false,
+        importedRideCount: Int? = nil,
+        unlockedHexCount: Int? = nil,
+        statusMessage: String? = nil,
+        errorMessage: String? = nil
+    ) {
+        self.isImporting = isImporting
+        self.importedRideCount = importedRideCount
+        self.unlockedHexCount = unlockedHexCount
+        self.statusMessage = statusMessage
+        self.errorMessage = errorMessage
+    }
+
+    public static let previewDefault = HealthKitOnboardingUiSnapshot()
 }
 
 public struct BulkImportUiSnapshot: Sendable, Equatable {

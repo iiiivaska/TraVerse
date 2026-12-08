@@ -57,6 +57,7 @@ private final class UiSpyIntentForwarder: TraVerseKmpIntentForwarding, @unchecke
     private(set) var startRideTitles: [String?] = []
     private(set) var loadedSummaryRideIds: [String] = []
     private(set) var loadCompletedSummaryCalls = 0
+    private(set) var prepareExportSeeds: [(Int64, Bool)] = []
     private(set) var savedPrivacyZones: [(String, Double, RedactedGeoPoint?)] = []
     private(set) var importedURLs: [[URL]] = []
     private(set) var overrideDescentCalls = 0
@@ -77,6 +78,10 @@ private final class UiSpyIntentForwarder: TraVerseKmpIntentForwarding, @unchecke
 
     func loadCompletedRideSummaryIfAvailable() {
         lock.withLock { loadCompletedSummaryCalls += 1 }
+    }
+
+    func prepareExportPreview(seed: Int64, forSocialShare: Bool) {
+        lock.withLock { prepareExportSeeds.append((seed, forSocialShare)) }
     }
 
     func savePrivacyZone(name: String, radiusMeters: Double, center: RedactedGeoPoint?) -> Bool {
@@ -135,10 +140,30 @@ private final class UiSpyAtlasBackupPort: TraVerseAtlasBackupPort, @unchecked Se
 @MainActor
 private final class UiSpyMapViewportProvider: TraVerseMapViewportProviding {
     private(set) var capturedContexts: [TraVerseMapViewportContext] = []
+    private(set) var lastSelectCallback: ((RedactedGeoPoint) -> Void)?
 
-    func makeMapViewport(context: TraVerseMapViewportContext) -> AnyView {
+    func makeMapViewport(
+        context: TraVerseMapViewportContext,
+        onSelectCoordinate: ((RedactedGeoPoint) -> Void)?
+    ) -> AnyView {
         capturedContexts.append(context)
+        lastSelectCallback = onSelectCoordinate
         return AnyView(EmptyView())
+    }
+}
+
+private final class UiSpyHealthKitImportPort: TraVerseHealthKitImportPort, @unchecked Sendable {
+    private let lock = NSLock()
+    private let result: Result<HealthKitImportResult, Error>
+    private(set) var calls = 0
+
+    init(result: Result<HealthKitImportResult, Error>) {
+        self.result = result
+    }
+
+    func requestAuthorizationAndImportRides() async throws -> HealthKitImportResult {
+        lock.withLock { calls += 1 }
+        return try result.get()
     }
 }
 
@@ -332,9 +357,11 @@ final class TraVerseAppUITests: XCTestCase {
         defer { env.graph.close() }
 
         let forwarder = UiSpyIntentForwarder()
+        let hkImport = UiSpyHealthKitImportPort(result: .success(HealthKitImportResult(importedRideCount: 12, unlockedHexCount: 184)))
         let store = TraVerseUiStore(
             appGraph: env.graph,
             initialRoute: .onboardingWelcome,
+            healthKitImportPort: hkImport,
             intentForwarder: forwarder
         )
 
@@ -343,7 +370,9 @@ final class TraVerseAppUITests: XCTestCase {
         XCTAssertFalse(store.atlasMap.hasOfflineDownloadInterruption)
         XCTAssertEqual(env.atlas.loadCalls, 1)
 
-        store.requestHealthKitImport()
+        await store.requestHealthKitImport()
+        XCTAssertEqual(hkImport.calls, 1)
+        XCTAssertEqual(store.healthKitOnboarding.importedRideCount, 12)
         XCTAssertEqual(store.currentRoute, .onboardingTrialSoftSkip)
         XCTAssertEqual(store.lastHealthKitPromptCount, 1)
 
@@ -394,6 +423,16 @@ final class TraVerseAppUITests: XCTestCase {
 
         store.keepQuarantinedTrim()
         XCTAssertEqual(store.currentRoute, .postRideShareCard)
+        XCTAssertEqual(forwarder.prepareExportSeeds.count, 1)
+        XCTAssertFalse(store.postRide.isExportPreviewReady)
+
+        // Attempting to confirm before export preview is ready must NOT prematurely mark exportConfirmed or call confirmExport
+        store.confirmPostcardShare()
+        XCTAssertFalse(store.postRide.exportConfirmed)
+        XCTAssertEqual(env.summary.confirmCalls, 1)
+
+        // Once export preview becomes ready, confirmPostcardShare dispatches confirmExport cleanly
+        store.notifyExportPreviewReady()
         store.confirmPostcardShare()
         XCTAssertTrue(store.postRide.exportConfirmed)
         XCTAssertEqual(env.summary.confirmCalls, 2)
@@ -521,10 +560,10 @@ final class TraVerseAppUITests: XCTestCase {
         }
     }
 
-    func testInjectableMapViewportProviderReceivesLiveStateContext() {
+    func testInjectableMapViewportProviderReceivesLiveStateContextAndCenterCallback() {
         let provider = UiSpyMapViewportProvider()
         let store = TraVerseUiStore(
-            initialRoute: .mapHomeDefault,
+            initialRoute: .settingsPrivacyZoneEdit,
             mapViewportProvider: provider
         )
         store.atlasMap.unlockedPercent = 77
@@ -543,7 +582,31 @@ final class TraVerseAppUITests: XCTestCase {
         XCTAssertNotNil(renderer.cgImage)
         XCTAssertFalse(provider.capturedContexts.isEmpty)
         XCTAssertEqual(provider.capturedContexts.last?.unlockedPercent, 77)
+        XCTAssertNotNil(provider.lastSelectCallback)
+        provider.lastSelectCallback?(RedactedGeoPoint(latDeg: 52.3702, lonDeg: 4.8952))
+        XCTAssertEqual(store.privacyZone.selectedCenter, RedactedGeoPoint(latDeg: 52.3702, lonDeg: 4.8952))
         #endif
+    }
+
+    func testHealthKitImportHandlesDeniedAndUnavailableWithoutSilentlyAdvancing() async throws {
+        let env = try makeTestGraph()
+        defer { env.graph.close() }
+
+        let unwiredStore = TraVerseUiStore(appGraph: env.graph, initialRoute: .onboardingImportHealthKit)
+        await unwiredStore.requestHealthKitImport()
+        XCTAssertEqual(unwiredStore.currentRoute, .onboardingImportHealthKit)
+        XCTAssertNotNil(unwiredStore.healthKitOnboarding.errorMessage)
+
+        let deniedPort = UiSpyHealthKitImportPort(result: .failure(TraVerseHealthKitImportError.authorizationDenied))
+        let deniedStore = TraVerseUiStore(
+            appGraph: env.graph,
+            initialRoute: .onboardingImportHealthKit,
+            healthKitImportPort: deniedPort
+        )
+        await deniedStore.requestHealthKitImport()
+        XCTAssertEqual(deniedPort.calls, 1)
+        XCTAssertEqual(deniedStore.currentRoute, .onboardingImportHealthKit)
+        XCTAssertNotNil(deniedStore.healthKitOnboarding.errorMessage)
     }
 
     func testCyclingEdgeCasesPrivacyRadiusClampLocationDeniedAndSunlightOpacity() throws {

@@ -20,6 +20,7 @@ public final class TraVerseUiStore: ObservableObject {
     @Published public var bikeGarage: BikeGarageUiSnapshot
     @Published public var manualBackup: ManualBackupUiSnapshot
     @Published public var paywall: PaywallUiSnapshot
+    @Published public var healthKitOnboarding: HealthKitOnboardingUiSnapshot
 
     @Published public var lastGpxExportStatus: String?
     @Published public var lastHealthKitPromptCount: Int = 0
@@ -28,6 +29,7 @@ public final class TraVerseUiStore: ObservableObject {
     public let mapViewportProvider: (any TraVerseMapViewportProviding)?
     private let backupPort: (any TraVerseAtlasBackupPort)?
     private let activityImportPort: (any TraVerseActivityImportPort)?
+    private let healthKitImportPort: (any TraVerseHealthKitImportPort)?
     private let intentForwarder: (any TraVerseKmpIntentForwarding)?
 
     public init(
@@ -39,6 +41,7 @@ public final class TraVerseUiStore: ObservableObject {
         mapViewportProvider: (any TraVerseMapViewportProviding)? = nil,
         backupPort: (any TraVerseAtlasBackupPort)? = nil,
         activityImportPort: (any TraVerseActivityImportPort)? = nil,
+        healthKitImportPort: (any TraVerseHealthKitImportPort)? = nil,
         intentForwarder: (any TraVerseKmpIntentForwarding)? = nil,
         atlasMap: AtlasMapUiSnapshot = .previewDefault,
         activeRide: ActiveRideHudUiSnapshot = .previewDefault,
@@ -47,7 +50,8 @@ public final class TraVerseUiStore: ObservableObject {
         privacyZone: PrivacyZoneUiSnapshot = .previewDefault,
         bikeGarage: BikeGarageUiSnapshot = .previewDefault,
         manualBackup: ManualBackupUiSnapshot = .previewDefault,
-        paywall: PaywallUiSnapshot = .previewDefault
+        paywall: PaywallUiSnapshot = .previewDefault,
+        healthKitOnboarding: HealthKitOnboardingUiSnapshot = .previewDefault
     ) {
         self.appGraph = appGraph
         self.currentRoute = initialRoute
@@ -57,6 +61,7 @@ public final class TraVerseUiStore: ObservableObject {
         self.mapViewportProvider = mapViewportProvider
         self.backupPort = backupPort
         self.activityImportPort = activityImportPort
+        self.healthKitImportPort = healthKitImportPort
 
         var initialAtlas = atlasMap
         if let graph = appGraph {
@@ -70,6 +75,7 @@ public final class TraVerseUiStore: ObservableObject {
         self.bikeGarage = bikeGarage
         self.manualBackup = manualBackup
         self.paywall = paywall
+        self.healthKitOnboarding = healthKitOnboarding
         self.intentForwarder = intentForwarder ?? Self.makeKmpIntentForwarder(graph: appGraph)
     }
 
@@ -105,6 +111,8 @@ public final class TraVerseUiStore: ObservableObject {
             atlasMap.isOffline = (route == .mapHomeOffline)
             atlasMap.isReliefMode = (route == .mapReliefModeToggle)
             appGraph?.atlasMap.loadAtlas()
+        case .postRideShareCard:
+            preparePostcardExportPreview()
         case .settingsPrivacyZoneEdit:
             appGraph?.privacyZone.loadZones()
         case .garageBikeDetail:
@@ -125,8 +133,33 @@ public final class TraVerseUiStore: ObservableObject {
         appGraph?.atlasMap.loadAtlas()
     }
 
-    public func requestHealthKitImport() {
+    public func requestHealthKitImport() async {
         lastHealthKitPromptCount += 1
+        healthKitOnboarding.errorMessage = nil
+        healthKitOnboarding.statusMessage = nil
+
+        if let importPort = healthKitImportPort {
+            healthKitOnboarding.isImporting = true
+            defer { healthKitOnboarding.isImporting = false }
+            do {
+                let result = try await importPort.requestAuthorizationAndImportRides()
+                healthKitOnboarding.importedRideCount = result.importedRideCount
+                healthKitOnboarding.unlockedHexCount = result.unlockedHexCount
+                healthKitOnboarding.statusMessage = "Импортировано \(result.importedRideCount) Ride · +\(result.unlockedHexCount) гексов (hk.sqlite)"
+                navigate(to: .onboardingTrialSoftSkip)
+            } catch TraVerseHealthKitImportError.authorizationDenied {
+                healthKitOnboarding.errorMessage = "Доступ к Apple Health отклонён — вы можете начать с Первого квеста или импорта .zip."
+            } catch {
+                healthKitOnboarding.errorMessage = "Не удалось прочитать тренировки Apple HealthKit (hk.sqlite)."
+            }
+            return
+        }
+
+        if appGraph != nil {
+            healthKitOnboarding.errorMessage = "Модуль чтения Apple HealthKit (hk.sqlite) не подключён — продолжите с Первого квеста или импорта .zip."
+            return
+        }
+
         navigate(to: .onboardingTrialSoftSkip)
     }
 
@@ -228,13 +261,46 @@ public final class TraVerseUiStore: ObservableObject {
         intentForwarder?.overrideQuarantinedDescent()
     }
 
+    public func preparePostcardExportPreview() {
+        guard postRide.isSocialShareEligible else { return }
+        postRide.errorMessage = nil
+        postRide.exportConfirmed = false
+        if let forwarder = intentForwarder {
+            postRide.isPreparingExport = true
+            let seed = Int64.random(in: 1...Int64.max)
+            forwarder.prepareExportPreview(seed: seed, forSocialShare: true)
+            return
+        }
+        if appGraph == nil {
+            postRide.isExportPreviewReady = true
+        }
+    }
+
+    public func notifyExportPreviewReady() {
+        postRide.isPreparingExport = false
+        postRide.isExportPreviewReady = true
+        postRide.errorMessage = nil
+    }
+
     public func confirmPostcardShare() {
         guard postRide.isSocialShareEligible else { return }
-        postRide.exportConfirmed = true
+        postRide.errorMessage = nil
+
+        if appGraph != nil && !postRide.isExportPreviewReady {
+            preparePostcardExportPreview()
+            postRide.errorMessage = "Готовим предпросмотр с маскировкой Privacy Zone перед экспортом."
+            return
+        }
+
         appGraph?.postRideSummary.confirmExport()
+        if appGraph == nil || postRide.isExportPreviewReady {
+            postRide.exportConfirmed = true
+        }
     }
 
     public func dismissPostcardToAtlas() {
+        postRide.isExportPreviewReady = false
+        postRide.exportConfirmed = false
         appGraph?.postRideSummary.clearExportPreview()
         navigate(to: .mapHomeDefault)
     }
@@ -431,6 +497,7 @@ public protocol TraVerseKmpIntentForwarding: AnyObject, Sendable {
     func startRide(title: String?) -> Bool
     func loadPostRideSummary(rideId: String)
     func loadCompletedRideSummaryIfAvailable()
+    func prepareExportPreview(seed: Int64, forSocialShare: Bool)
     func savePrivacyZone(name: String, radiusMeters: Double, center: RedactedGeoPoint?) -> Bool
     func startActivityImport(fileURLs: [URL]) -> Bool
     func overrideQuarantinedDescent()

@@ -47,6 +47,10 @@ final class LiveKmpIntentForwarder: TraVerseKmpIntentForwarding, @unchecked Send
         summary.dispatch(PostRideSummaryIntentLoadRide(rideId: completed.id))
     }
 
+    func prepareExportPreview(seed: Int64, forSocialShare: Bool) {
+        summary?.dispatch(PostRideSummaryIntentPrepareExportPreview(seed: seed, forSocialShare: forSocialShare))
+    }
+
     // INVARIANT: ADR-003 §2.5 — Never fabricate (0, 0) center for a new Privacy Zone; require an explicit center coordinate.
     func savePrivacyZone(name: String, radiusMeters: Double, center: RedactedGeoPoint?) -> Bool {
         guard let privacyZone else { return false }
@@ -232,6 +236,7 @@ extension TraVerseUiStore {
     private func applyKmpPostRideState(_ state: PostRideSummaryUiState) {
         postRide.isLoading = state.isLoading
         postRide.isPreparingExport = state.isPreparingExport
+        postRide.isExportPreviewReady = (state.exportPreview != nil)
         postRide.isSocialShareEligible = state.isSocialShareEligible
         postRide.activePrivacyZoneCount = Int(state.activePrivacyZoneCount)
         switch state.integrityFlag {
@@ -267,6 +272,7 @@ extension TraVerseUiStore {
         if let first = state.zones.first {
             privacyZone.zoneName = first.name
             privacyZone.radiusMeters = max(PrivacyZoneUiSnapshot.minHomeRadiusMeters, Int(first.radiusMeters.rounded()))
+            privacyZone.selectedCenter = RedactedGeoPoint(latDeg: first.centerLatDeg, lonDeg: first.centerLonDeg)
         }
         privacyZone.errorMessage = state.errorMessage
     }

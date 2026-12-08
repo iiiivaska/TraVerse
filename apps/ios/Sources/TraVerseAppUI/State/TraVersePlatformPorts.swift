@@ -98,3 +98,24 @@ public struct ActivityImportDispatchResult: Sendable, Equatable {
 public protocol TraVerseActivityImportPort: Sendable {
     func startImport(fileURLs: [URL]) async throws -> ActivityImportDispatchResult
 }
+
+public struct HealthKitImportResult: Sendable, Equatable {
+    public let importedRideCount: Int
+    public let unlockedHexCount: Int
+
+    public init(importedRideCount: Int, unlockedHexCount: Int) {
+        self.importedRideCount = max(0, importedRideCount)
+        self.unlockedHexCount = max(0, unlockedHexCount)
+    }
+}
+
+public enum TraVerseHealthKitImportError: Error, Equatable, Sendable {
+    case authorizationDenied
+    case importServiceUnavailable
+    case readFailed
+}
+
+// INVARIANT: Apple 5.1.3(i) — HealthKit read-only import persists strictly into isolated hk.sqlite.
+public protocol TraVerseHealthKitImportPort: Sendable {
+    func requestAuthorizationAndImportRides() async throws -> HealthKitImportResult
+}

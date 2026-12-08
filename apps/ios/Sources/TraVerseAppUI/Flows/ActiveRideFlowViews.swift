@@ -377,13 +377,21 @@ public struct PostRideShareCardView: View {
                         message: "Треки, импортированные из Apple HealthKit, нельзя публиковать во внешние соцсети.",
                         tone: .info
                     )
+                } else if let errorMessage = store.postRide.errorMessage {
+                    TvToast(message: errorMessage, tone: .info)
                 }
+
+                let shareButtonState: TvPrimaryButtonState = {
+                    if !store.postRide.isSocialShareEligible { return .disabled }
+                    if store.postRide.isPreparingExport { return .loading }
+                    return .default
+                }()
 
                 if dynamicTypeSize.isAccessibilitySize {
                     VStack(spacing: theme.metrics.spacingSm) {
                         TvPrimaryButton(
                             title: "ПОДЕЛИТЬСЯ",
-                            state: store.postRide.isSocialShareEligible ? .default : .disabled
+                            state: shareButtonState
                         ) {
                             store.confirmPostcardShare()
                         }
@@ -395,16 +403,16 @@ public struct PostRideShareCardView: View {
                     HStack(spacing: theme.metrics.spacingSm) {
                         TvPrimaryButton(
                             title: "ПОДЕЛИТЬСЯ",
-                            state: store.postRide.isSocialShareEligible ? .default : .disabled
+                            state: shareButtonState
                         ) {
                             store.confirmPostcardShare()
                         }
-                    TvSecondaryButton(title: "В АТЛАС") {
-                        store.dismissPostcardToAtlas()
+                        TvSecondaryButton(title: "В АТЛАС") {
+                            store.dismissPostcardToAtlas()
+                        }
+                        .frame(maxWidth: sizing.compactPillMinWidth * 2)
                     }
-                    .frame(maxWidth: sizing.compactPillMinWidth * 2)
                 }
-            }
         }
     }
 }
