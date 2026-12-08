@@ -202,6 +202,10 @@ public final class TraVerseUiStore: ObservableObject {
             }
             activeRide.completedRideId = nil
             activeRide.elapsedFormatted = TraVerseUiFormatters.formatElapsed(milliseconds: 0)
+            activeRide.distanceKmFormatted = "0.00"
+            activeRide.avgSpeedKmhFormatted = "0.0"
+            activeRide.newHexesFormatted = "000"
+            activeRide.walSavedPointsCount = 0
         }
 
         activeRide.phase = .recording
@@ -273,6 +277,16 @@ public final class TraVerseUiStore: ObservableObject {
         intentForwarder?.loadPostRideSummary(rideId: rideId)
         if currentRoute == .rideHudActiveSunlight || currentRoute == .rideHudGpsLostTunnel {
             navigate(to: .postRideAntiCheat)
+        }
+    }
+
+    public func notifyRideDiscardedEmpty() {
+        activeRide.phase = .idle
+        activeRide.completedRideId = nil
+        activeRide.errorMessage = nil
+        appGraph?.locationSession.stopBackgroundSession()
+        if currentRoute == .rideHudActiveSunlight || currentRoute == .rideHudGpsLostTunnel {
+            navigate(to: .mapHomeDefault)
         }
     }
 

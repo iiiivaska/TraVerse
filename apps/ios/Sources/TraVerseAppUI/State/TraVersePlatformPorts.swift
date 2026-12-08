@@ -145,6 +145,16 @@ public enum TraVerseUiFormatters {
         }
         return String(format: "%02d:%02d", minutes, seconds)
     }
+
+    public static func formatAverageSpeedKmh(distanceMeters: Double, elapsedActiveMs: Int64) -> String {
+        guard distanceMeters.isFinite, distanceMeters > 0, elapsedActiveMs > 0 else {
+            return "0.0"
+        }
+        let elapsedSeconds = Double(elapsedActiveMs) / 1000.0
+        guard elapsedSeconds > 0 else { return "0.0" }
+        let kmh = (distanceMeters / elapsedSeconds) * 3.6
+        return String(format: "%.1f", max(0.0, kmh))
+    }
 }
 
 public enum SecurityScopedFileAccess {

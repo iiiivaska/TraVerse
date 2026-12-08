@@ -197,6 +197,7 @@ extension TraVerseUiStore {
     }
 
     private func applyKmpActiveRideState(_ state: ActiveRideHudUiState) {
+        let previousPhase = activeRide.phase
         switch state.phase {
         case .idle: activeRide.phase = .idle
         case .recording: activeRide.phase = .recording
@@ -206,7 +207,10 @@ extension TraVerseUiStore {
         }
         activeRide.elapsedFormatted = TraVerseUiFormatters.formatElapsed(milliseconds: state.elapsedActiveMs)
         activeRide.distanceKmFormatted = String(format: "%.2f", state.distanceMeters / 1000.0)
-        activeRide.avgSpeedKmhFormatted = String(format: "%.1f", state.currentSpeedMps * 3.6)
+        activeRide.avgSpeedKmhFormatted = TraVerseUiFormatters.formatAverageSpeedKmh(
+            distanceMeters: state.distanceMeters,
+            elapsedActiveMs: state.elapsedActiveMs
+        )
         activeRide.newHexesFormatted = String(format: "%03d", Int(state.newHexCount))
         activeRide.walSavedPointsCount = Int(state.confirmedFixCount)
         activeRide.isMidRideEntitlementProtected = state.isMidRideEntitlementProtected
@@ -216,6 +220,8 @@ extension TraVerseUiStore {
             if activeRide.completedRideId != newId {
                 notifyCompletedRideAvailable(rideId: newId)
             }
+        } else if previousPhase == .finalizing && state.phase == .idle {
+            notifyRideDiscardedEmpty()
         }
     }
 

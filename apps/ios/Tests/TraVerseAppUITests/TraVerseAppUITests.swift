@@ -806,6 +806,41 @@ final class TraVerseAppUITests: XCTestCase {
         XCTAssertEqual(TraVerseUiFormatters.formatElapsed(milliseconds: 3_661_000), "1:01:01")
     }
 
+    func testEmptyRideDiscardedStopsLocationAndAverageSpeedHandlesZeroDuration() throws {
+        let env = try makeTestGraph()
+        defer { env.graph.close() }
+
+        let forwarder = UiSpyIntentForwarder()
+        let store = TraVerseUiStore(
+            appGraph: env.graph,
+            initialRoute: .mapHomeDefault,
+            intentForwarder: forwarder
+        )
+
+        store.startQuestRide(questTitle: "Короткий выезд")
+        XCTAssertEqual(store.currentRoute, .rideHudActiveSunlight)
+        XCTAssertEqual(store.activeRide.elapsedFormatted, "00:00")
+        XCTAssertEqual(store.activeRide.distanceKmFormatted, "0.00")
+        XCTAssertEqual(store.activeRide.avgSpeedKmhFormatted, "0.0")
+        XCTAssertEqual(store.activeRide.newHexesFormatted, "000")
+        XCTAssertEqual(store.activeRide.walSavedPointsCount, 0)
+
+        store.finishActiveRide()
+        XCTAssertEqual(store.activeRide.phase, .finalizing)
+        XCTAssertEqual(env.location.stopCalls, 0)
+
+        store.notifyRideDiscardedEmpty()
+        XCTAssertEqual(store.activeRide.phase, .idle)
+        XCTAssertEqual(env.location.stopCalls, 1)
+        XCTAssertEqual(store.currentRoute, .mapHomeDefault)
+
+        XCTAssertEqual(TraVerseUiFormatters.formatAverageSpeedKmh(distanceMeters: 0, elapsedActiveMs: 0), "0.0")
+        XCTAssertEqual(TraVerseUiFormatters.formatAverageSpeedKmh(distanceMeters: 5000, elapsedActiveMs: 0), "0.0")
+        XCTAssertEqual(TraVerseUiFormatters.formatAverageSpeedKmh(distanceMeters: .nan, elapsedActiveMs: 60_000), "0.0")
+        XCTAssertEqual(TraVerseUiFormatters.formatAverageSpeedKmh(distanceMeters: 10_000, elapsedActiveMs: 1_800_000), "20.0")
+        XCTAssertEqual(TraVerseUiFormatters.formatAverageSpeedKmh(distanceMeters: 14_200, elapsedActiveMs: 2_148_000), "23.8")
+    }
+
     func testCyclingEdgeCasesPrivacyRadiusClampLocationDeniedAndSunlightOpacity() throws {
         let env = try makeTestGraph(locationStatus: .denied)
         defer { env.graph.close() }
