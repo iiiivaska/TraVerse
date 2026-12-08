@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
-"""Enforce Code Review + CI merge gate for TraVerse Pull Requests.
+"""Enforce Antigravity AI Code Review + CI merge gate for TraVerse Pull Requests.
 
 Evaluates whether a Pull Request is eligible to merge:
   1. PR is OPEN, non-draft, and not merge-conflicting.
-  2. All CI checks/statuses on headRefOid (excluding 'Codex Code Review Gate') passed.
-  3. OpenAI Codex GitHub App (`chatgpt-codex-connector[bot]`) completed review on
-     the exact latest `headRefOid` with zero unresolved findings (`codex-review-state:v1`).
+  2. All CI checks/statuses on headRefOid (excluding 'AI Code Review Gate' and
+     legacy 'Codex Code Review Gate') passed.
+  3. Antigravity AI Code Review (Claude Opus 5.5 / Gemini 4 Neon) posted a valid
+     marker matching headRefOid with verdict=APPROVE:
+     `<!-- ai-review:antigravity head=<SHA> reviewer=<model> verdict=<APPROVE|REQUEST_CHANGES> -->`
   4. Zero unresolved GitHub PR review threads (`reviewThreads` with `isResolved == false`).
-  5. No unresolved local `codex-pr-review.sh` (`gpt-6.2-sol`) P0/P1 block on the latest SHA.
 
 Modes:
   check-pr-merge-gate.py <PR_NUM>               Check once (exit 0=allowed, 1=blocked, 2=error)
   check-pr-merge-gate.py <PR_NUM> --wait        Poll until green or hard failure/timeout
   check-pr-merge-gate.py <PR_NUM> --github-status  Emit JSON for GitHub Commit Status API
+  check-pr-merge-gate.py <PR_NUM> --post-review --reviewer <model> --verdict <APPROVE|REQUEST_CHANGES>
   check-pr-merge-gate.py --self-test            Run built-in unit tests
 """
 
@@ -25,24 +27,96 @@ import subprocess
 import sys
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
-GATE_STATUS_CONTEXT = "Codex Code Review Gate"
-GATE_WORKFLOW_JOB_NAME = "Update Codex Code Review Gate Status"
-CODEX_BOT_LOGINS = {"chatgpt-codex-connector", "chatgpt-codex-connector[bot]"}
-CODEX_STATE_RE = re.compile(r"<!--\s*codex-review-state:v1\s+(\{.*?\})\s*-->", re.DOTALL)
-LOCAL_CODEX_RE = re.compile(r"<!--\s*ai-review:codex-local\s+head=([0-9a-fA-F]+)\s*-->")
+GATE_STATUS_CONTEXT = "AI Code Review Gate"
+GATE_WORKFLOW_JOB_NAME = "Update AI Code Review Gate Status"
+LEGACY_GATE_STATUS_CONTEXT = "Codex Code Review Gate"
+LEGACY_GATE_WORKFLOW_JOB_NAME = "Update Codex Code Review Gate Status"
+
+IGNORED_GATE_PAIRS = (
+    (GATE_STATUS_CONTEXT, GATE_WORKFLOW_JOB_NAME),
+    (LEGACY_GATE_STATUS_CONTEXT, LEGACY_GATE_WORKFLOW_JOB_NAME),
+)
+
+ANTIGRAVITY_MARKER_RE = re.compile(
+    r"<!--\s*ai-review:antigravity\s+(.*?)\s*-->",
+    re.IGNORECASE | re.DOTALL,
+)
+SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
+REVIEWER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]*$")
+VALID_VERDICTS = {"APPROVE", "REQUEST_CHANGES"}
 
 
-def parse_codex_state(comment_body: str) -> dict[str, Any] | None:
-    m = CODEX_STATE_RE.search(comment_body or "")
-    if not m:
-        return None
-    try:
-        data = json.loads(m.group(1))
-        return data if isinstance(data, dict) else None
-    except json.JSONDecodeError:
-        return None
+def parse_antigravity_review(comment_body: str) -> dict[str, str] | None:
+    """Return the last valid Antigravity review marker in comment_body, or None."""
+    matches = list(ANTIGRAVITY_MARKER_RE.finditer(comment_body or ""))
+    for match in reversed(matches):
+        tokens = match.group(1).split()
+        if len(tokens) != 3:
+            continue
+        attrs: dict[str, str] = {}
+        malformed = False
+        for tok in tokens:
+            if "=" not in tok:
+                malformed = True
+                break
+            key, val = tok.split("=", 1)
+            key_l = key.lower()
+            if key_l in attrs:
+                malformed = True
+                break
+            attrs[key_l] = val
+        if malformed or set(attrs.keys()) != {"head", "reviewer", "verdict"}:
+            continue
+        head = attrs["head"]
+        reviewer = attrs["reviewer"]
+        verdict = attrs["verdict"].upper()
+        if not SHA_RE.fullmatch(head):
+            continue
+        if not REVIEWER_RE.fullmatch(reviewer):
+            continue
+        if verdict not in VALID_VERDICTS:
+            continue
+        return {"head": head, "reviewer": reviewer, "verdict": verdict}
+    return None
+
+
+def format_antigravity_review_comment(
+    head_sha: str,
+    reviewer: str,
+    verdict: str,
+    body: str,
+) -> str:
+    clean_sha = (head_sha or "").strip()
+    clean_reviewer = (reviewer or "").strip()
+    clean_verdict = (verdict or "").strip().upper()
+    if not SHA_RE.fullmatch(clean_sha):
+        raise ValueError(f"Invalid commit SHA for review marker: {head_sha!r}")
+    if not REVIEWER_RE.fullmatch(clean_reviewer):
+        raise ValueError(f"Invalid reviewer model slug: {reviewer!r}")
+    if clean_verdict not in VALID_VERDICTS:
+        raise ValueError(f"Invalid verdict {verdict!r}; expected APPROVE or REQUEST_CHANGES.")
+    marker = (
+        f"<!-- ai-review:antigravity head={clean_sha} reviewer={clean_reviewer} verdict={clean_verdict} -->"
+    )
+    clean_body = (body or "").strip()
+    if not clean_body:
+        clean_body = (
+            "Проверено: критичных проблем (P0/P1) не обнаружено."
+            if clean_verdict == "APPROVE"
+            else "Требуются правки по замечаниям P0/P1."
+        )
+    return f"## AI Code Review (`Antigravity · {clean_reviewer}`)\n\n{marker}\n\n{clean_body}\n"
+
+
+def _sha_matches(head_sha: str, review_sha: str) -> bool:
+    if not head_sha or not review_sha:
+        return False
+    h = head_sha.lower()
+    r = review_sha.lower()
+    return h.startswith(r) or r.startswith(h)
 
 
 def _parse_iso_ts(raw: Any) -> float | None:
@@ -79,10 +153,11 @@ def _extract_workflow_name(chk: dict[str, Any]) -> str:
 
 
 def _is_ignored_self_check(name: str, workflow: str, is_status_context: bool) -> bool:
-    if name == GATE_STATUS_CONTEXT:
-        return True
-    if not is_status_context and name == GATE_WORKFLOW_JOB_NAME:
-        return workflow in ("", GATE_STATUS_CONTEXT)
+    for status_ctx, job_name in IGNORED_GATE_PAIRS:
+        if name == status_ctx:
+            return True
+        if not is_status_context and name == job_name and workflow in ("", status_ctx):
+            return True
     return False
 
 
@@ -118,8 +193,29 @@ def _deduplicate_checks(checks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [entry[1] for entry in freshest.values()]
 
 
+def _find_latest_antigravity_review(
+    comments: list[dict[str, Any]],
+    reviews: list[dict[str, Any]] | None = None,
+) -> dict[str, str] | None:
+    candidates: list[tuple[float | None, int, dict[str, str]]] = []
+    combined = list(comments) + list(reviews or [])
+    for idx, entry in enumerate(combined):
+        body = str(entry.get("body") or "")
+        parsed = parse_antigravity_review(body)
+        if parsed is None:
+            continue
+        ts = _parse_iso_ts(entry.get("createdAt") or entry.get("submittedAt"))
+        candidates.append((ts, idx, parsed))
+    if not candidates:
+        return None
+    if all(ts is not None for ts, _, _ in candidates):
+        _, _, latest = max(candidates, key=lambda item: (item[0], item[1]))
+        return latest
+    return candidates[-1][2]
+
+
 def evaluate_pr_snapshot(snapshot: dict[str, Any], *, review_only: bool = False) -> dict[str, Any]:
-    """Pure evaluation logic returning {allowed, state, reasons, head_sha}."""
+    """Pure evaluation logic returning {allowed, state, reasons, description, head_sha}."""
     head_sha = str(snapshot.get("head_sha") or "")
     short_sha = head_sha[:7] if head_sha else "unknown"
     pr_state = str(snapshot.get("pr_state") or "OPEN").upper()
@@ -127,6 +223,7 @@ def evaluate_pr_snapshot(snapshot: dict[str, Any], *, review_only: bool = False)
     mergeable = str(snapshot.get("mergeable") or "UNKNOWN").upper()
     checks = snapshot.get("checks") or []
     comments = snapshot.get("issue_comments") or []
+    reviews = snapshot.get("reviews") or []
     threads = snapshot.get("review_threads") or []
 
     failures: list[str] = []
@@ -135,11 +232,11 @@ def evaluate_pr_snapshot(snapshot: dict[str, Any], *, review_only: bool = False)
     if pr_state != "OPEN":
         failures.append(f"PR state is {pr_state}, not OPEN.")
     if is_draft:
-        pendings.append("PR is still a Draft (mark Ready for Review and wait for checks + Codex review).")
+        pendings.append("PR is still a Draft (mark Ready for Review and wait for checks + Antigravity AI Code Review).")
     if not review_only and mergeable == "CONFLICTING":
         failures.append("PR has merge conflicts with base branch.")
 
-    # 1. Evaluate CI checks & commit statuses (excluding our own Codex Review Gate status & job)
+    # 1. Evaluate CI checks & commit statuses (excluding current & legacy AI Code Review Gate)
     if not review_only:
         for chk in _deduplicate_checks(checks):
             name = str(chk.get("name") or chk.get("context") or "unknown-check")
@@ -158,51 +255,30 @@ def evaluate_pr_snapshot(snapshot: dict[str, Any], *, review_only: bool = False)
                 elif conclusion and conclusion not in ("SUCCESS", "NEUTRAL", "SKIPPED"):
                     failures.append(f"CI check '{name}' failed ({conclusion.lower()}).")
 
-    # 2. Evaluate OpenAI Codex GitHub App state comment
-    codex_state: dict[str, Any] | None = None
-    for c in reversed(comments):
-        author = str(c.get("author") or "").lower()
-        body = str(c.get("body") or "")
-        if author in CODEX_BOT_LOGINS or "codex-review-state:v1" in body:
-            parsed = parse_codex_state(body)
-            if parsed is not None:
-                codex_state = parsed
-                break
+    # 2. Evaluate latest valid Antigravity AI Code Review marker
+    latest_review = _find_latest_antigravity_review(comments, reviews)
+    approved_reviewer = ""
 
-    if codex_state is None:
+    if latest_review is None:
         pendings.append(
-            f"Waiting for OpenAI Codex Code Review on commit {short_sha} (no codex-review-state comment yet; comment '@codex review' if needed)."
+            f"Waiting for Antigravity AI Code Review on commit {short_sha} (no ai-review:antigravity marker yet)."
         )
     else:
-        cr = codex_state.get("code_review") or {}
-        cr_status = str(cr.get("status") or "").lower()
-        cr_sha = str(cr.get("commit_sha") or "")
-        cr_unresolved = cr.get("has_unresolved_findings")
-
-        if not cr_status or cr_status in ("queued", "pending", "running", "in_progress"):
-            pendings.append(f"OpenAI Codex Code Review is still '{cr_status or 'pending'}' on commit {short_sha}.")
-        elif cr_sha and head_sha and not (head_sha.startswith(cr_sha) or cr_sha.startswith(head_sha)):
+        rev_sha = latest_review["head"]
+        reviewer = latest_review["reviewer"]
+        verdict = latest_review["verdict"]
+        if not _sha_matches(head_sha, rev_sha):
             pendings.append(
-                f"OpenAI Codex reviewed older commit {cr_sha[:7]}, not latest {short_sha} (waiting for re-review or comment '@codex review')."
+                f"Waiting for Antigravity AI Code Review on commit {short_sha} (latest review by {reviewer} is for {rev_sha[:7]})."
             )
-        elif cr_status != "completed":
-            failures.append(f"OpenAI Codex Code Review ended with status '{cr_status}'.")
-        elif cr_unresolved is True:
-            failures.append("OpenAI Codex Code Review reported unresolved findings (fix P0/P1 or resolve threads).")
+        elif verdict == "REQUEST_CHANGES":
+            failures.append(
+                f"Antigravity AI Code Review ({reviewer}) requested changes on {short_sha} (fix P0/P1 findings and re-review)."
+            )
+        elif verdict == "APPROVE":
+            approved_reviewer = reviewer
 
-        # If a Codex security review was also triggered on this PR, enforce it too
-        sr = codex_state.get("security_review") or {}
-        sr_status = sr.get("status")
-        if sr_status:
-            sr_status_l = str(sr_status).lower()
-            if sr_status_l in ("queued", "pending", "running", "in_progress"):
-                pendings.append(f"OpenAI Codex Security Review is still '{sr_status_l}'.")
-            elif sr_status_l != "completed":
-                failures.append(f"OpenAI Codex Security Review ended with status '{sr_status_l}'.")
-            elif sr.get("has_unresolved_findings") is True:
-                failures.append("OpenAI Codex Security Review reported unresolved security findings.")
-
-    # 3. Evaluate unresolved GitHub PR review threads (Codex inline comments OR human review threads)
+    # 3. Evaluate unresolved GitHub PR review threads (non-outdated)
     unresolved_threads = [t for t in threads if not t.get("isResolved", False) and not t.get("isOutdated", False)]
     if unresolved_threads:
         sample = ", ".join(
@@ -211,20 +287,6 @@ def evaluate_pr_snapshot(snapshot: dict[str, Any], *, review_only: bool = False)
         failures.append(
             f"{len(unresolved_threads)} unresolved PR review thread(s) remain ({sample}). Fix/reply and resolve before merging."
         )
-
-    # 4. Evaluate latest local gpt-6.2-sol review comment if present for current head_sha
-    for c in reversed(comments):
-        body = str(c.get("body") or "")
-        m = LOCAL_CODEX_RE.search(body)
-        if not m:
-            continue
-        rev_sha = m.group(1)
-        if head_sha and (head_sha.startswith(rev_sha) or rev_sha.startswith(head_sha)):
-            if "Нужны правки по P0/P1" in body:
-                failures.append(
-                    f"Local Codex (gpt-6.2-sol) review on {short_sha} flagged blocking P0/P1 issues — fix and re-run review."
-                )
-        break
 
     if failures:
         return {
@@ -242,11 +304,12 @@ def evaluate_pr_snapshot(snapshot: dict[str, Any], *, review_only: bool = False)
             "description": pendings[0][:140],
             "head_sha": head_sha,
         }
+    scope = "passed" if review_only else "& CI passed"
     return {
         "allowed": True,
         "state": "success",
         "reasons": [],
-        "description": f"Codex Code Review & CI passed on {short_sha} (0 unresolved findings).",
+        "description": f"Antigravity AI Code Review ({approved_reviewer}) {scope} on {short_sha} (0 unresolved threads)."[:140],
         "head_sha": head_sha,
     }
 
@@ -304,6 +367,14 @@ def fetch_pr_snapshot(pr_num: int, repo: str | None = None) -> dict[str, Any]:
             nodes {
               author { login }
               body
+              createdAt
+            }
+          }
+          reviews(last: 50) {
+            nodes {
+              author { login }
+              body
+              submittedAt
             }
           }
           reviewThreads(first: 100) {
@@ -349,8 +420,20 @@ def fetch_pr_snapshot(pr_num: int, repo: str | None = None) -> dict[str, Any]:
     checks = ((rollup.get("contexts") or {}).get("nodes")) or []
 
     comments = [
-        {"author": (c.get("author") or {}).get("login") or "", "body": c.get("body") or ""}
+        {
+            "author": (c.get("author") or {}).get("login") or "",
+            "body": c.get("body") or "",
+            "createdAt": c.get("createdAt") or "",
+        }
         for c in ((pr.get("comments") or {}).get("nodes") or [])
+    ]
+    reviews = [
+        {
+            "author": (r.get("author") or {}).get("login") or "",
+            "body": r.get("body") or "",
+            "submittedAt": r.get("submittedAt") or "",
+        }
+        for r in ((pr.get("reviews") or {}).get("nodes") or [])
     ]
     threads = (pr.get("reviewThreads") or {}).get("nodes") or []
 
@@ -361,25 +444,71 @@ def fetch_pr_snapshot(pr_num: int, repo: str | None = None) -> dict[str, Any]:
         "mergeable": pr.get("mergeable") or "UNKNOWN",
         "checks": checks,
         "issue_comments": comments,
+        "reviews": reviews,
         "review_threads": threads,
     }
+
+
+def post_antigravity_review(
+    pr_num: int,
+    *,
+    reviewer: str,
+    verdict: str,
+    body: str,
+    repo: str | None = None,
+    head_override: str | None = None,
+    dry_run: bool = False,
+) -> int:
+    head_sha = (head_override or "").strip()
+    if not head_sha:
+        head_sha = str(fetch_pr_snapshot(pr_num, repo=repo).get("head_sha") or "").strip()
+    if not head_sha:
+        raise RuntimeError(f"Unable to determine headRefOid for PR #{pr_num}.")
+
+    comment_text = format_antigravity_review_comment(head_sha, reviewer, verdict, body)
+
+    scanner = Path(__file__).resolve().parent / "check-secrets.py"
+    if scanner.is_file():
+        scan = subprocess.run(
+            ["python3", str(scanner), "--text-stdin"],
+            input=comment_text,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if scan.returncode != 0:
+            raise RuntimeError(
+                f"Secret scan blocked posting review comment:\n{(scan.stderr or scan.stdout).strip()}"
+            )
+
+    if dry_run:
+        sys.stdout.write(comment_text)
+        return 0
+
+    cmd = ["gh", "pr", "comment", str(pr_num), "--body-file", "-"]
+    if repo:
+        cmd.extend(["--repo", repo])
+    post = subprocess.run(cmd, input=comment_text, capture_output=True, text=True, check=False)
+    if post.returncode != 0:
+        raise RuntimeError(post.stderr.strip() or f"Failed to post Antigravity AI review to PR #{pr_num}.")
+    print(f"Posted Antigravity AI Code Review ({reviewer}, {verdict.upper()}) for {head_sha[:7]} on PR #{pr_num}.")
+    return 0
 
 
 def run_self_test() -> int:
     sha = "a789a5ad5702c0c74644ce3f1315bf34dc16c6e4"
     old_sha = "1111111111111111111111111111111111111111"
 
-    def codex_comment(status: str, commit_sha: str, unresolved: Any) -> dict[str, str]:
-        state = {
-            "code_review": {
-                "commit_sha": commit_sha,
-                "has_any_findings": unresolved,
-                "has_unresolved_findings": unresolved,
-                "status": status,
-            },
-            "security_review": {"commit_sha": None, "has_any_findings": None, "has_unresolved_findings": None, "status": None},
+    def review_comment(
+        commit_sha: str,
+        *,
+        reviewer: str = "claude-opus-5-5",
+        verdict: str = "APPROVE",
+    ) -> dict[str, str]:
+        return {
+            "author": "iiiivaska",
+            "body": f"<!-- ai-review:antigravity head={commit_sha} reviewer={reviewer} verdict={verdict} -->\nИтого: OK.",
         }
-        return {"author": "chatgpt-codex-connector", "body": f"<!-- codex-review-state:v1 {json.dumps(state)} -->"}
 
     base = {
         "head_sha": sha,
@@ -388,80 +517,96 @@ def run_self_test() -> int:
         "mergeable": "MERGEABLE",
         "checks": [
             {"name": "Secret & Forbidden File Scan", "status": "COMPLETED", "conclusion": "SUCCESS"},
-            {"context": GATE_STATUS_CONTEXT, "state": "PENDING"},  # ignored to avoid circularity
+            {"context": GATE_STATUS_CONTEXT, "state": "PENDING"},
         ],
-        "issue_comments": [codex_comment("completed", sha, False)],
+        "issue_comments": [review_comment(sha)],
         "review_threads": [],
     }
 
-    # 1. Clean pass
-    r = evaluate_pr_snapshot(base)
-    assert r["allowed"] is True and r["state"] == "success", f"Expected clean pass, got {r}"
+    # 1. Clean APPROVE pass
+    r1 = evaluate_pr_snapshot(base)
+    assert r1["allowed"] is True and r1["state"] == "success", f"Expected clean pass, got {r1}"
 
-    # 2. Codex still running -> pending / blocked
-    s2 = {**base, "issue_comments": [codex_comment("running", sha, None)]}
-    r2 = evaluate_pr_snapshot(s2)
-    assert r2["allowed"] is False and r2["state"] == "pending", f"Expected pending while running, got {r2}"
+    # 2. Missing comment -> pending / blocked
+    r2 = evaluate_pr_snapshot({**base, "issue_comments": []})
+    assert r2["allowed"] is False and r2["state"] == "pending", f"Expected pending on missing review, got {r2}"
 
-    # 3. Codex reviewed stale older commit -> pending / blocked
-    s3 = {**base, "issue_comments": [codex_comment("completed", old_sha, False)]}
-    r3 = evaluate_pr_snapshot(s3)
+    # 3. Stale SHA -> pending / blocked
+    r3 = evaluate_pr_snapshot({**base, "issue_comments": [review_comment(old_sha, verdict="APPROVE")]})
     assert r3["allowed"] is False and r3["state"] == "pending", f"Expected pending on stale sha, got {r3}"
 
-    # 4. Codex found unresolved issues -> failure / blocked
-    s4 = {**base, "issue_comments": [codex_comment("completed", sha, True)]}
-    r4 = evaluate_pr_snapshot(s4)
-    assert r4["allowed"] is False and r4["state"] == "failure", f"Expected failure on findings, got {r4}"
+    # 4. REQUEST_CHANGES -> failure / blocked
+    r4 = evaluate_pr_snapshot({**base, "issue_comments": [review_comment(sha, verdict="REQUEST_CHANGES")]})
+    assert r4["allowed"] is False and r4["state"] == "failure", f"Expected failure on REQUEST_CHANGES, got {r4}"
 
-    # 5. Unresolved inline thread -> failure / blocked
-    s5 = {**base, "review_threads": [{"isResolved": False, "isOutdated": False, "path": "src/a.ts", "line": 42}]}
-    r5 = evaluate_pr_snapshot(s5)
-    assert r5["allowed"] is False and r5["state"] == "failure", f"Expected failure on unresolved thread, got {r5}"
+    # 5. Round 2 APPROVE overrides Round 1 REQUEST_CHANGES
+    r5 = evaluate_pr_snapshot(
+        {
+            **base,
+            "issue_comments": [
+                review_comment(sha, reviewer="claude-opus-5-5", verdict="REQUEST_CHANGES"),
+                review_comment(sha[:7], reviewer="claude-opus-5-5", verdict="approve"),
+            ],
+        }
+    )
+    assert r5["allowed"] is True and r5["state"] == "success", f"Expected Round 2 APPROVE override, got {r5}"
 
-    # 6. Resolved inline thread -> pass
-    s6 = {**base, "review_threads": [{"isResolved": True, "isOutdated": False, "path": "src/a.ts", "line": 42}]}
-    r6 = evaluate_pr_snapshot(s6)
-    assert r6["allowed"] is True and r6["state"] == "success", f"Expected pass on resolved thread, got {r6}"
+    # 6. Short 7-char SHA matches full 40-char SHA (case-insensitive)
+    r6 = evaluate_pr_snapshot(
+        {**base, "issue_comments": [review_comment(sha[:7].upper(), reviewer="gemini-4-neon", verdict="APPROVE")]}
+    )
+    assert r6["allowed"] is True and r6["state"] == "success", f"Expected short SHA match, got {r6}"
 
-    # 7. Failing CI check -> failure / blocked
-    s7 = {**base, "checks": [{"name": "PR Hygiene", "status": "COMPLETED", "conclusion": "FAILURE"}]}
-    r7 = evaluate_pr_snapshot(s7)
-    assert r7["allowed"] is False and r7["state"] == "failure", f"Expected failure on red CI, got {r7}"
-
-    # 8. Draft PR -> pending / blocked
-    s8 = {**base, "is_draft": True}
-    r8 = evaluate_pr_snapshot(s8)
-    assert r8["allowed"] is False and r8["state"] == "pending", f"Expected pending on draft PR, got {r8}"
-
-    # 9. Local gpt-6.2-sol P0/P1 block on current SHA -> failure / blocked
-    local_fail = {
+    # 7. Malformed markers are ignored (solo -> pending; after valid APPROVE -> still pass)
+    malformed = {
         "author": "iiiivaska",
-        "body": f"<!-- ai-review:codex-local head={sha[:7]} -->\nИтого: P0: 0, P1: 1, P2: 0 — Нужны правки по P0/P1.",
+        "body": "<!-- ai-review:antigravity head=abc123 reviewer=claude-opus-5-5 verdict=MAYBE -->",
     }
-    s9 = {**base, "issue_comments": [codex_comment("completed", sha, False), local_fail]}
-    r9 = evaluate_pr_snapshot(s9)
-    assert r9["allowed"] is False and r9["state"] == "failure", f"Expected failure on local P0/P1, got {r9}"
+    r7_only = evaluate_pr_snapshot({**base, "issue_comments": [malformed]})
+    assert r7_only["allowed"] is False and r7_only["state"] == "pending", f"Expected pending on malformed marker, got {r7_only}"
+    r7_after = evaluate_pr_snapshot({**base, "issue_comments": [review_comment(sha), malformed]})
+    assert r7_after["allowed"] is True and r7_after["state"] == "success", f"Expected malformed marker ignored, got {r7_after}"
 
-    # 10. review_only ignores pending CI checks and passes when Codex review is clean
-    s10 = {**base, "checks": [{"name": "Security & Secret Scan", "status": "IN_PROGRESS", "conclusion": ""}]}
-    r10_full = evaluate_pr_snapshot(s10, review_only=False)
-    r10_rev = evaluate_pr_snapshot(s10, review_only=True)
-    assert r10_full["allowed"] is False and r10_rev["allowed"] is True, f"review_only mismatch: {r10_full} vs {r10_rev}"
+    # 8. Unresolved inline thread -> failure / blocked; resolved -> pass
+    r8_open = evaluate_pr_snapshot(
+        {**base, "review_threads": [{"isResolved": False, "isOutdated": False, "path": "src/a.ts", "line": 42}]}
+    )
+    assert r8_open["allowed"] is False and r8_open["state"] == "failure", f"Expected failure on unresolved thread, got {r8_open}"
+    r8_closed = evaluate_pr_snapshot(
+        {**base, "review_threads": [{"isResolved": True, "isOutdated": False, "path": "src/a.ts", "line": 42}]}
+    )
+    assert r8_closed["allowed"] is True and r8_closed["state"] == "success", f"Expected pass on resolved thread, got {r8_closed}"
 
-    # 11. Cancelled service job 'Update Codex Code Review Gate Status' is ignored
-    s11 = {
+    # 9. Failing CI check -> failure / blocked
+    r9 = evaluate_pr_snapshot({**base, "checks": [{"name": "PR Hygiene", "status": "COMPLETED", "conclusion": "FAILURE"}]})
+    assert r9["allowed"] is False and r9["state"] == "failure", f"Expected failure on red CI, got {r9}"
+
+    # 10. Draft PR -> pending / blocked
+    r10 = evaluate_pr_snapshot({**base, "is_draft": True})
+    assert r10["allowed"] is False and r10["state"] == "pending", f"Expected pending on draft PR, got {r10}"
+
+    # 11. review_only ignores pending CI checks and passes when Antigravity review is clean
+    s11 = {**base, "checks": [{"name": "Security & Secret Scan", "status": "IN_PROGRESS", "conclusion": ""}]}
+    assert evaluate_pr_snapshot(s11, review_only=False)["allowed"] is False
+    assert evaluate_pr_snapshot(s11, review_only=True)["allowed"] is True
+
+    # 12. Current & legacy gate jobs/statuses (failure/pending/cancelled) are ignored
+    s12 = {
         **base,
         "checks": [
             {"name": "Secret & Forbidden File Scan", "status": "COMPLETED", "conclusion": "SUCCESS"},
             {"name": GATE_WORKFLOW_JOB_NAME, "status": "COMPLETED", "conclusion": "CANCELLED"},
-            {"context": GATE_STATUS_CONTEXT, "state": "SUCCESS"},
+            {"context": GATE_STATUS_CONTEXT, "state": "FAILURE"},
+            {"name": LEGACY_GATE_WORKFLOW_JOB_NAME, "status": "COMPLETED", "conclusion": "FAILURE"},
+            {"context": LEGACY_GATE_STATUS_CONTEXT, "state": "FAILURE"},
+            {"context": LEGACY_GATE_STATUS_CONTEXT, "state": "PENDING"},
         ],
     }
-    r11 = evaluate_pr_snapshot(s11)
-    assert r11["allowed"] is True and r11["state"] == "success", f"Expected gate job ignore, got {r11}"
+    r12 = evaluate_pr_snapshot(s12)
+    assert r12["allowed"] is True and r12["state"] == "success", f"Expected current + legacy gate ignore, got {r12}"
 
-    # 12. Rerun product CI check CANCELLED -> SUCCESS passes via freshest-run dedup
-    s12 = {
+    # 13. Rerun product CI check CANCELLED -> SUCCESS passes via freshest-run dedup
+    s13 = {
         **base,
         "checks": [
             {
@@ -482,11 +627,11 @@ def run_self_test() -> int:
             },
         ],
     }
-    r12 = evaluate_pr_snapshot(s12)
-    assert r12["allowed"] is True and r12["state"] == "success", f"Expected rerun SUCCESS pass, got {r12}"
+    r13 = evaluate_pr_snapshot(s13)
+    assert r13["allowed"] is True and r13["state"] == "success", f"Expected rerun SUCCESS pass, got {r13}"
 
-    # 13. Regression SUCCESS -> FAILURE and SUCCESS -> IN_PROGRESS stay strictly BLOCKED
-    s13_fail = {
+    # 14. Regression SUCCESS -> FAILURE and SUCCESS -> IN_PROGRESS stay strictly BLOCKED
+    s14_fail = {
         **base,
         "checks": [
             {
@@ -505,10 +650,10 @@ def run_self_test() -> int:
             },
         ],
     }
-    r13_fail = evaluate_pr_snapshot(s13_fail)
-    assert r13_fail["allowed"] is False and r13_fail["state"] == "failure", f"Expected regression fail, got {r13_fail}"
+    r14_fail = evaluate_pr_snapshot(s14_fail)
+    assert r14_fail["allowed"] is False and r14_fail["state"] == "failure", f"Expected regression fail, got {r14_fail}"
 
-    s13_run = {
+    s14_run = {
         **base,
         "checks": [
             {
@@ -527,11 +672,11 @@ def run_self_test() -> int:
             },
         ],
     }
-    r13_run = evaluate_pr_snapshot(s13_run)
-    assert r13_run["allowed"] is False and r13_run["state"] == "pending", f"Expected in_progress block, got {r13_run}"
+    r14_run = evaluate_pr_snapshot(s14_run)
+    assert r14_run["allowed"] is False and r14_run["state"] == "pending", f"Expected in_progress block, got {r14_run}"
 
-    # 14. Same check name in different workflows never masks failure
-    s14 = {
+    # 15. Same check name in different workflows never masks failure
+    s15 = {
         **base,
         "checks": [
             {
@@ -552,22 +697,37 @@ def run_self_test() -> int:
             },
         ],
     }
-    r14 = evaluate_pr_snapshot(s14)
-    assert r14["allowed"] is False and r14["state"] == "failure", f"Expected cross-workflow isolation, got {r14}"
+    r15 = evaluate_pr_snapshot(s15)
+    assert r15["allowed"] is False and r15["state"] == "failure", f"Expected cross-workflow isolation, got {r15}"
 
-    print("check-pr-merge-gate self-test: PASS (14 cases)")
+    # 16. Review comment formatting helper round-trips through parser
+    formatted = format_antigravity_review_comment(sha, "claude-opus-5-5", "APPROVE", "")
+    assert parse_antigravity_review(formatted) == {
+        "head": sha,
+        "reviewer": "claude-opus-5-5",
+        "verdict": "APPROVE",
+    }
+
+    print("check-pr-merge-gate self-test: PASS (16 cases)")
     return 0
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="TraVerse Code Review & CI PR Merge Gate")
+    parser = argparse.ArgumentParser(description="TraVerse Antigravity AI Code Review & CI PR Merge Gate")
     parser.add_argument("pr", nargs="?", type=int, help="GitHub Pull Request number")
     parser.add_argument("--repo", help="GitHub repo in owner/name format (default: inferred via gh)")
-    parser.add_argument("--wait", action="store_true", help="Wait for pending CI and Codex review to complete")
+    parser.add_argument("--wait", action="store_true", help="Wait for pending CI and Antigravity AI Code Review")
     parser.add_argument("--timeout", type=int, default=300, help="Max wait seconds with --wait (default: 300)")
     parser.add_argument("--interval", type=int, default=15, help="Poll interval seconds with --wait (default: 15)")
-    parser.add_argument("--review-only", action="store_true", help="Check only Code Review / threads (ignore other CI checks)")
+    parser.add_argument("--review-only", action="store_true", help="Check only AI Code Review / threads (ignore other CI checks)")
     parser.add_argument("--github-status", action="store_true", help="Output JSON for GitHub Commit Status API")
+    parser.add_argument("--post-review", action="store_true", help="Post a structured Antigravity AI Code Review comment to the PR")
+    parser.add_argument("--reviewer", help="Reviewer model slug for --post-review (e.g. claude-opus-5-5 or gemini-4-neon)")
+    parser.add_argument("--verdict", choices=["APPROVE", "REQUEST_CHANGES", "approve", "request_changes"], help="Verdict for --post-review")
+    parser.add_argument("--body", default="", help="Review markdown body for --post-review")
+    parser.add_argument("--body-file", help="Path to markdown file with review body for --post-review")
+    parser.add_argument("--head", help="Optional commit SHA override for --post-review (default: PR headRefOid)")
+    parser.add_argument("--dry-run", action="store_true", help="Print formatted --post-review comment without posting to GitHub")
     parser.add_argument("--self-test", action="store_true", help="Run built-in unit tests")
     args = parser.parse_args()
 
@@ -576,6 +736,26 @@ def main() -> int:
 
     if args.pr is None:
         parser.error("PR number is required unless --self-test is passed.")
+
+    if args.post_review:
+        if not args.reviewer or not args.verdict:
+            parser.error("--post-review requires --reviewer and --verdict.")
+        body = args.body
+        if args.body_file:
+            body = Path(args.body_file).read_text(encoding="utf-8")
+        try:
+            return post_antigravity_review(
+                args.pr,
+                reviewer=args.reviewer,
+                verdict=args.verdict,
+                body=body,
+                repo=args.repo,
+                head_override=args.head,
+                dry_run=args.dry_run,
+            )
+        except Exception as exc:
+            print(f"POST AI REVIEW ERROR: {exc}", file=sys.stderr)
+            return 2
 
     deadline = time.monotonic() + max(0, args.timeout)
     while True:

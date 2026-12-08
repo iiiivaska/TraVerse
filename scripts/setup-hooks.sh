@@ -10,7 +10,6 @@ chmod +x "$REPO_ROOT/.githooks/pre-commit" \
          "$REPO_ROOT/scripts/check-secrets.py" \
          "$REPO_ROOT/scripts/check-store-compliance.sh" \
          "$REPO_ROOT/scripts/check-pr-merge-gate.py" \
-         "$REPO_ROOT/scripts/codex-pr-review.sh" \
          "$REPO_ROOT/scripts/context-budget.py" \
          "$REPO_ROOT/scripts/orchestrator-handoff.py" \
          "$REPO_ROOT/scripts/pr-screenshot.sh" \

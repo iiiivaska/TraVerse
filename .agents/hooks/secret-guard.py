@@ -293,7 +293,7 @@ def inspect_pr_merge_gate(cmd: str, base_cwd: Path) -> tuple[str, str | None]:
             pr_num = None
 
     if pr_num is None:
-        return "ask", "Could not resolve PR number for 'gh pr merge' to verify Code Review & CI merge gate."
+        return "ask", "Could not resolve PR number for 'gh pr merge' to verify AI Code Review Gate (Antigravity) & CI merge gate."
 
     try:
         gate = subprocess.run(
@@ -305,7 +305,7 @@ def inspect_pr_merge_gate(cmd: str, base_cwd: Path) -> tuple[str, str | None]:
             check=False,
         )
     except Exception as exc:
-        return "ask", f"Code Review merge gate check could not complete ({exc}); explicit confirmation required."
+        return "ask", f"AI Code Review Gate (Antigravity) check could not complete ({exc}); explicit confirmation required."
 
     if gate.returncode == 0:
         return "pass", None
@@ -313,10 +313,10 @@ def inspect_pr_merge_gate(cmd: str, base_cwd: Path) -> tuple[str, str | None]:
         details = (gate.stderr or gate.stdout).strip()
         return (
             "deny",
-            f"Blocked by Code Review & CI merge gate — wait for Codex review and resolve all issues before merging PR #{pr_num}:\n{details}",
+            f"Blocked by AI Code Review Gate (Antigravity) & CI merge gate — wait for Antigravity AI Code Review and resolve all issues before merging PR #{pr_num}:\n{details}",
         )
     details = (gate.stderr or gate.stdout).strip()
-    return "ask", f"Code Review merge gate returned an error for PR #{pr_num} (verify manually):\n{details}"
+    return "ask", f"AI Code Review Gate (Antigravity) returned an error for PR #{pr_num} (verify manually):\n{details}"
 
 
 def should_check_readme_sync(cmd: str) -> tuple[bool, str | None]:
@@ -1078,7 +1078,7 @@ def inspect_shell_command(scanner: Any, cmd: str, base_cwd: Path) -> tuple[str, 
             "deny",
             "Blocked by PR-only main guard: direct `git push` to GitHub `main` is not allowed. "
             "Push to a short-lived branch (e.g. `feat/issue-<N>-<slug>` or `chore/<slug>`), "
-            "open a Pull Request, wait for CI + Codex Code Review Gate, and merge via "
+            "open a Pull Request, wait for CI + AI Code Review Gate (Antigravity), and merge via "
             "`gh pr merge <PR> --squash --delete-branch`.",
         )
 

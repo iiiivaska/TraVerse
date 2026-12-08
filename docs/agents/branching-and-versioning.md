@@ -28,7 +28,7 @@ Parallel AI agents running in isolated Orca worktrees suffer severe merge-confli
    - GitHub repository setting `delete_branch_on_merge` is enabled (automatically deletes merged remote task branches).
    - After a PR is merged, delete the local task branch and close/remove its Orca worktree once no longer needed.
    - Never leave abandoned branches or duplicate branches for the same issue.
-4. **All changes to GitHub `origin/main` go through a Pull Request**: NEVER run direct `git push origin main` (blocked across all agents by `.agents/hooks/secret-guard.py`). Even small harness, CI, or docs maintenance must be pushed on a short-lived branch (`chore/<slug>` / `docs/<slug>`), reviewed via PR + CI + `Codex Code Review Gate`, and landed via `gh pr merge <PR> --squash --delete-branch` (local `main` only fast-forwards from `origin/main` via `./scripts/sync-main.sh`).
+4. **All changes to GitHub `origin/main` go through a Pull Request**: NEVER run direct `git push origin main` (blocked across all agents by `.agents/hooks/secret-guard.py`). Even small harness, CI, or docs maintenance must be pushed on a short-lived branch (`chore/<slug>` / `docs/<slug>`), reviewed via PR + CI + `AI Code Review Gate` (Antigravity `claude-opus-5-5` / `gemini-4-neon`; Codex GitHub App and local Codex are not used per D-86 A), and landed via `gh pr merge <PR> --squash --delete-branch` (local `main` only fast-forwards from `origin/main` via `./scripts/sync-main.sh`).
 
 ## 4. Semantic Versioning (`SemVer`) & Mobile Store Build Numbers
 
