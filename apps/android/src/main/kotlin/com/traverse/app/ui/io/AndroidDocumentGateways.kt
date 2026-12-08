@@ -20,10 +20,14 @@ import kotlinx.coroutines.CancellationException
 import org.w3c.dom.Element
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.InputStream
 import java.security.MessageDigest
 import java.time.Instant
 import java.util.Locale
+import java.util.UUID
 import java.util.zip.ZipInputStream
 import javax.xml.XMLConstants
 import javax.xml.parsers.DocumentBuilderFactory
@@ -79,67 +83,239 @@ object AndroidAtlasBackupGateway {
     }
 }
 
+data class StagedImportBatch(
+    val batchDir: File,
+    val candidates: List<ImportCandidate>,
+)
+
 object AndroidActivityImportBuilder {
+    private const val MAX_ZIP_COMPRESSION_RATIO: Long = 100L
+    private const val RATIO_CHECK_MIN_BYTES: Long = 1024L * 1024L
+    private const val IMPORT_STAGING_DIR_NAME: String = "import_staging"
+
+    fun prepareCandidatesFromUrisSafely(
+        contentResolver: ContentResolver,
+        uris: List<Uri>,
+        cacheDir: File,
+        appGraph: TraVerseAppGraph,
+        maxSingleEntryBytes: Long = ZipEntryValidator.MAX_SINGLE_ENTRY_BYTES,
+        maxTotalBytes: Long = ZipEntryValidator.MAX_TOTAL_UNCOMPRESSED_BYTES,
+    ): Result<StagedImportBatch> {
+        val batchDir = createBatchDir(cacheDir)
+        return try {
+            val budget = SharedByteBudget(maxSingleEntryBytes, maxTotalBytes)
+            val candidates = ArrayList<ImportCandidate>()
+            var fileCounter = 0
+            for (uri in uris) {
+                if (Thread.currentThread().isInterrupted) {
+                    throw CancellationException("Import staging cancelled")
+                }
+                val displayName = resolveDisplayName(contentResolver, uri) ?: uri.lastPathSegment ?: "import.gpx"
+                val lower = displayName.lowercase(Locale.US)
+                val stream = contentResolver.openInputStream(uri)
+                    ?: throw AtlasBackupSecurityException("Unable to open selected import URI")
+                stream.use { input ->
+                    if (lower.endsWith(".zip")) {
+                        candidates += stageAndExpandZipStream(
+                            displayName = displayName,
+                            input = input,
+                            batchDir = batchDir,
+                            budget = budget,
+                            nextFileId = { ++fileCounter },
+                            appGraph = appGraph,
+                        )
+                    } else {
+                        val staged = stageSingleStream(
+                            input = input,
+                            batchDir = batchDir,
+                            fileId = ++fileCounter,
+                            budget = budget,
+                        )
+                        candidates += stagedFileCandidate(
+                            entryPath = displayName,
+                            stagedFile = staged,
+                            batchDir = batchDir,
+                            archiveHash = null,
+                            appGraph = appGraph,
+                        )
+                    }
+                }
+            }
+            Result.success(StagedImportBatch(batchDir = batchDir, candidates = candidates))
+        } catch (cancelled: CancellationException) {
+            batchDir.deleteRecursively()
+            throw cancelled
+        } catch (err: Throwable) {
+            batchDir.deleteRecursively()
+            Result.failure(err)
+        }
+    }
+
     fun prepareCandidatesSafely(
         readDocuments: () -> List<RawImportDocument>,
         appGraph: TraVerseAppGraph,
+        stagingRootDir: File = defaultStagingRoot(appGraph),
+        maxSingleEntryBytes: Long = ZipEntryValidator.MAX_SINGLE_ENTRY_BYTES,
+        maxTotalBytes: Long = ZipEntryValidator.MAX_TOTAL_UNCOMPRESSED_BYTES,
     ): Result<List<ImportCandidate>> =
         try {
             val rawDocs = readDocuments()
-            Result.success(buildCandidates(rawDocs, appGraph))
+            Result.success(
+                buildCandidates(
+                    documents = rawDocs,
+                    appGraph = appGraph,
+                    stagingRootDir = stagingRootDir,
+                    maxSingleEntryBytes = maxSingleEntryBytes,
+                    maxTotalBytes = maxTotalBytes,
+                ),
+            )
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (err: Throwable) {
             Result.failure(err)
         }
 
-    fun readDocumentsFromUris(
-        contentResolver: ContentResolver,
-        uris: List<Uri>,
-    ): List<RawImportDocument> = uris.mapNotNull { uri ->
-        val name = resolveDisplayName(contentResolver, uri) ?: uri.lastPathSegment ?: "import.gpx"
-        val bytes = contentResolver.openInputStream(uri)?.use { stream ->
-            AndroidAtlasBackupGateway.readBoundedBytes(stream, ZipEntryValidator.MAX_SINGLE_ENTRY_BYTES)
-        } ?: return@mapNotNull null
-        RawImportDocument(displayName = name, bytes = bytes)
-    }
-
     fun buildCandidates(
         documents: List<RawImportDocument>,
         appGraph: TraVerseAppGraph,
+        stagingRootDir: File = defaultStagingRoot(appGraph),
+        maxSingleEntryBytes: Long = ZipEntryValidator.MAX_SINGLE_ENTRY_BYTES,
+        maxTotalBytes: Long = ZipEntryValidator.MAX_TOTAL_UNCOMPRESSED_BYTES,
     ): List<ImportCandidate> {
+        val batchDir = createBatchDir(stagingRootDir)
+        val budget = SharedByteBudget(maxSingleEntryBytes, maxTotalBytes)
         val candidates = ArrayList<ImportCandidate>()
-        for (doc in documents) {
-            val lower = doc.displayName.lowercase(Locale.US)
-            if (lower.endsWith(".zip")) {
-                candidates += expandZipCandidates(doc, appGraph)
-            } else {
-                candidates += singleFileCandidate(
-                    entryPath = doc.displayName,
-                    bytes = doc.bytes,
-                    archiveHash = null,
-                    appGraph = appGraph,
-                )
+        var fileCounter = 0
+        try {
+            for (doc in documents) {
+                val lower = doc.displayName.lowercase(Locale.US)
+                if (lower.endsWith(".zip")) {
+                    ByteArrayInputStream(doc.bytes).use { input ->
+                        candidates += stageAndExpandZipStream(
+                            displayName = doc.displayName,
+                            input = input,
+                            batchDir = batchDir,
+                            budget = budget,
+                            nextFileId = { ++fileCounter },
+                            appGraph = appGraph,
+                        )
+                    }
+                } else {
+                    ByteArrayInputStream(doc.bytes).use { input ->
+                        val staged = stageSingleStream(
+                            input = input,
+                            batchDir = batchDir,
+                            fileId = ++fileCounter,
+                            budget = budget,
+                        )
+                        candidates += stagedFileCandidate(
+                            entryPath = doc.displayName,
+                            stagedFile = staged,
+                            batchDir = batchDir,
+                            archiveHash = null,
+                            appGraph = appGraph,
+                        )
+                    }
+                }
             }
+            if (candidates.isEmpty()) {
+                batchDir.deleteRecursively()
+            }
+            return candidates
+        } catch (cancelled: CancellationException) {
+            batchDir.deleteRecursively()
+            throw cancelled
+        } catch (err: Throwable) {
+            batchDir.deleteRecursively()
+            throw err
         }
-        return candidates
     }
 
-    private const val MAX_ZIP_COMPRESSION_RATIO: Long = 100L
-    private const val RATIO_CHECK_MIN_BYTES: Long = 1024L * 1024L
+    private class SharedByteBudget(
+        val maxSingleEntryBytes: Long,
+        val maxTotalBytes: Long,
+    ) {
+        var totalBytes: Long = 0L
 
-    private fun expandZipCandidates(
-        doc: RawImportDocument,
+        fun accountTotal(bytes: Long) {
+            totalBytes += bytes
+            if (totalBytes > maxTotalBytes) {
+                throw AtlasBackupSecurityException("Selected import files exceed shared size cap ($maxTotalBytes bytes)")
+            }
+        }
+    }
+
+    private fun defaultStagingRoot(appGraph: TraVerseAppGraph): File =
+        File(appGraph.storagePaths.cacheDbFile.parentFile ?: File(System.getProperty("java.io.tmpdir")), IMPORT_STAGING_DIR_NAME)
+
+    private fun createBatchDir(stagingRoot: File): File {
+        val root = File(stagingRoot, IMPORT_STAGING_DIR_NAME)
+        val batch = File(root, "batch-${UUID.randomUUID()}")
+        batch.mkdirs()
+        return batch
+    }
+
+    private fun stageSingleStream(
+        input: InputStream,
+        batchDir: File,
+        fileId: Int,
+        budget: SharedByteBudget,
+    ): File {
+        val target = File(batchDir, "entry-$fileId.bin")
+        val buffer = ByteArray(8_192)
+        var entrySize = 0L
+        FileOutputStream(target).use { out ->
+            while (true) {
+                if (Thread.currentThread().isInterrupted) {
+                    throw CancellationException("Import staging cancelled")
+                }
+                val read = input.read(buffer)
+                if (read <= 0) break
+                entrySize += read
+                if (entrySize > budget.maxSingleEntryBytes) {
+                    throw AtlasBackupSecurityException("Selected file exceeds maximum allowed size (${budget.maxSingleEntryBytes} bytes)")
+                }
+                budget.accountTotal(read.toLong())
+                out.write(buffer, 0, read)
+            }
+        }
+        return target
+    }
+
+    private fun stageAndExpandZipStream(
+        displayName: String,
+        input: InputStream,
+        batchDir: File,
+        budget: SharedByteBudget,
+        nextFileId: () -> Int,
         appGraph: TraVerseAppGraph,
     ): List<ImportCandidate> {
-        val archiveHash = AndroidAtlasBackupGateway.sha256Hex(doc.bytes)
-        val results = ArrayList<ImportCandidate>()
-        var entryCount = 0
-        var totalUncompressed = 0L
+        val archiveFile = File(batchDir, "archive-${nextFileId()}.zip")
+        val digest = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(8_192)
-
+        var compressedBytes = 0L
+        val stagedFiles = ArrayList<File>()
         try {
-            ZipInputStream(ByteArrayInputStream(doc.bytes)).use { zis ->
+            FileOutputStream(archiveFile).use { out ->
+                while (true) {
+                    if (Thread.currentThread().isInterrupted) {
+                        throw CancellationException("ZIP staging cancelled")
+                    }
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    compressedBytes += read
+                    if (compressedBytes > budget.maxTotalBytes) {
+                        throw AtlasBackupSecurityException("ZIP archive exceeds maximum allowed size")
+                    }
+                    digest.update(buffer, 0, read)
+                    out.write(buffer, 0, read)
+                }
+            }
+            val archiveHash = digest.digest().joinToString("") { String.format(Locale.US, "%02x", it) }
+            val results = ArrayList<ImportCandidate>()
+            var entryCount = 0
+
+            ZipInputStream(FileInputStream(archiveFile)).use { zis ->
                 while (true) {
                     if (Thread.currentThread().isInterrupted) {
                         throw CancellationException("ZIP expansion cancelled")
@@ -153,61 +329,74 @@ object AndroidActivityImportBuilder {
                     val lowerName = entry.name.lowercase(Locale.US)
                     val isSupportedTrack = !entry.isDirectory &&
                         (lowerName.endsWith(".gpx") || lowerName.endsWith(".tcx") || lowerName.endsWith(".fit"))
-                    val entryOut = if (isSupportedTrack) ByteArrayOutputStream() else null
+                    val stagedTarget = if (isSupportedTrack) {
+                        File(batchDir, "entry-${nextFileId()}.bin").also { stagedFiles += it }
+                    } else {
+                        null
+                    }
                     var entrySize = 0L
                     val declaredCompressed = entry.compressedSize
-                    // INVARIANT: ADR-003 §2.4 — drain ALL entries (including skipped non-track entries) through bounded caps; never call closeEntry() on an unread stream.
-                    while (true) {
-                        if (Thread.currentThread().isInterrupted) {
-                            throw CancellationException("ZIP expansion cancelled")
+                    // INVARIANT: ADR-003 §2.4 — stream entries to disk staging under shared caps and drain skipped entries before closeEntry() so zero ByteArrays accumulate on heap.
+                    val outStream = stagedTarget?.let { FileOutputStream(it) }
+                    try {
+                        while (true) {
+                            if (Thread.currentThread().isInterrupted) {
+                                throw CancellationException("ZIP expansion cancelled")
+                            }
+                            val read = zis.read(buffer)
+                            if (read <= 0) break
+                            entrySize += read
+                            if (entrySize > budget.maxSingleEntryBytes) {
+                                throw AtlasBackupSecurityException("ZIP entry exceeds decompression size cap")
+                            }
+                            budget.accountTotal(read.toLong())
+                            if (declaredCompressed > 0L &&
+                                entrySize >= RATIO_CHECK_MIN_BYTES &&
+                                entrySize > declaredCompressed * MAX_ZIP_COMPRESSION_RATIO
+                            ) {
+                                throw AtlasBackupSecurityException("ZIP entry exceeds maximum compression ratio (100:1)")
+                            }
+                            outStream?.write(buffer, 0, read)
                         }
-                        val read = zis.read(buffer)
-                        if (read <= 0) break
-                        entrySize += read
-                        totalUncompressed += read
-                        if (entrySize > ZipEntryValidator.MAX_SINGLE_ENTRY_BYTES ||
-                            totalUncompressed > ZipEntryValidator.MAX_TOTAL_UNCOMPRESSED_BYTES
-                        ) {
-                            throw AtlasBackupSecurityException("ZIP entry exceeds decompression size cap")
-                        }
-                        if (declaredCompressed > 0L &&
-                            entrySize >= RATIO_CHECK_MIN_BYTES &&
-                            entrySize > declaredCompressed * MAX_ZIP_COMPRESSION_RATIO
-                        ) {
-                            throw AtlasBackupSecurityException("ZIP entry exceeds maximum compression ratio (100:1)")
-                        }
-                        entryOut?.write(buffer, 0, read)
+                    } finally {
+                        outStream?.close()
                     }
                     zis.closeEntry()
-                    if (entryOut != null) {
-                        results += singleFileCandidate(
+                    if (stagedTarget != null) {
+                        results += stagedFileCandidate(
                             entryPath = entry.name,
-                            bytes = entryOut.toByteArray(),
+                            stagedFile = stagedTarget,
+                            batchDir = batchDir,
                             archiveHash = archiveHash,
                             appGraph = appGraph,
                         )
                     }
                 }
             }
+            return results
         } catch (cancelled: CancellationException) {
+            stagedFiles.forEach { it.delete() }
             throw cancelled
         } catch (err: Exception) {
+            stagedFiles.forEach { it.delete() }
             val safeReason = appGraph.redactor.redactMessage(err.message ?: "Invalid ZIP archive")
             return listOf(
                 ImportCandidate(
-                    entryPath = doc.displayName,
+                    entryPath = displayName,
                     sourceProvider = SourceProvider.FILE_IMPORT_GPX,
-                    archiveHash = archiveHash,
+                    archiveHash = null,
                     parse = { ImportEntryOutcome.Failed(safeReason) },
                 ),
             )
+        } finally {
+            archiveFile.delete()
         }
-        return results
     }
 
-    private fun singleFileCandidate(
+    private fun stagedFileCandidate(
         entryPath: String,
-        bytes: ByteArray,
+        stagedFile: File,
+        batchDir: File,
         archiveHash: String?,
         appGraph: TraVerseAppGraph,
     ): ImportCandidate {
@@ -221,7 +410,21 @@ object AndroidActivityImportBuilder {
             entryPath = entryPath,
             sourceProvider = provider,
             archiveHash = archiveHash,
-            parse = { parseActivityBytes(entryPath, provider, bytes, appGraph) },
+            parse = {
+                try {
+                    if (!stagedFile.exists()) {
+                        ImportEntryOutcome.Failed("Staged import file unavailable")
+                    } else {
+                        val bytes = stagedFile.readBytes()
+                        parseActivityBytes(entryPath, provider, bytes, appGraph)
+                    }
+                } finally {
+                    stagedFile.delete()
+                    if (batchDir.listFiles().isNullOrEmpty()) {
+                        batchDir.delete()
+                    }
+                }
+            },
         )
     }
 

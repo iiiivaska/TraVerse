@@ -446,6 +446,75 @@ class AndroidDocumentGatewaysTest {
         }
     }
 
+    @Test
+    fun stagedImportDeletesTempFilesAfterParseAndEnforcesSharedMultiDocumentCap() = runTest {
+        val tempRoot = Files.createTempDirectory("traverse-staged-cleanup").toFile()
+        try {
+            val clock = Clock { 1_760_000_000_000L }
+            val idGen = UuidV7Generator(clock)
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val startRes8 = HexId(0x881f1d4a89fffffL)
+            val stagingRoot = File(tempRoot, "staging")
+            val graph = createTestGraph(File(tempRoot, "graph"), idGen.next(), clock, idGen, dispatcher) { startRes8 }
+
+            val gpxBytes = """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <gpx version="1.1">
+                  <trk><name>Staged Loop</name><trkseg>
+                    <trkpt lat="48.1372" lon="11.5756"><time>2026-12-07T08:00:00Z</time></trkpt>
+                    <trkpt lat="48.1410" lon="11.5820"><time>2026-12-07T08:05:00Z</time></trkpt>
+                  </trkseg></trk>
+                </gpx>
+            """.trimIndent().encodeToByteArray()
+
+            val zipOut = ByteArrayOutputStream()
+            ZipOutputStream(zipOut).use { zos ->
+                zos.putNextEntry(ZipEntry("activities/loop1.gpx"))
+                zos.write(gpxBytes)
+                zos.closeEntry()
+                zos.putNextEntry(ZipEntry("activities/loop2.gpx"))
+                zos.write(gpxBytes)
+                zos.closeEntry()
+            }
+
+            val candidates = AndroidActivityImportBuilder.buildCandidates(
+                documents = listOf(RawImportDocument("export.zip", zipOut.toByteArray())),
+                appGraph = graph,
+                stagingRootDir = stagingRoot,
+            )
+            assertEquals(2, candidates.size)
+            val stagedBefore = stagingRoot.walkTopDown().filter { it.isFile }.toList()
+            assertEquals(2, stagedBefore.size)
+
+            for (candidate in candidates) {
+                val outcome = candidate.parse()
+                assertTrue(outcome is ImportEntryOutcome.Parsed)
+            }
+            val stagedAfter = stagingRoot.walkTopDown().filter { it.isFile }.toList()
+            assertEquals(0, stagedAfter.size)
+
+            // Enforce shared total byte cap across multiple selected documents and verify zero leaked staged files
+            val capFailure = AndroidActivityImportBuilder.prepareCandidatesSafely(
+                readDocuments = {
+                    listOf(
+                        RawImportDocument("a.gpx", gpxBytes),
+                        RawImportDocument("b.gpx", gpxBytes),
+                    )
+                },
+                appGraph = graph,
+                stagingRootDir = stagingRoot,
+                maxSingleEntryBytes = gpxBytes.size.toLong() + 16L,
+                maxTotalBytes = gpxBytes.size.toLong() + 32L,
+            )
+            assertTrue(capFailure.isFailure)
+            assertTrue(capFailure.exceptionOrNull() is AtlasBackupSecurityException)
+            assertEquals(0, stagingRoot.walkTopDown().filter { it.isFile }.toList().size)
+            graph.close()
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
     private fun createTestGraph(
         rootDir: File,
         riderId: com.traverse.domain.model.UuidV7,

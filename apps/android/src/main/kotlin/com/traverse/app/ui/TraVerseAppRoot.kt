@@ -51,7 +51,9 @@ import com.traverse.domain.model.PrivacyZoneKind
 import com.traverse.presentation.atlas.AtlasMapIntent
 import com.traverse.presentation.garage.BikeGarageEffect
 import com.traverse.presentation.garage.BikeGarageIntent
+import com.traverse.presentation.imports.BulkImportEffect
 import com.traverse.presentation.imports.BulkImportIntent
+import java.io.File
 import com.traverse.presentation.paywall.PaywallEffect
 import com.traverse.presentation.paywall.PaywallIntent
 import com.traverse.presentation.privacy.PrivacyZoneEffect
@@ -90,6 +92,7 @@ fun TraVerseAppRoot(
     var shareStatusMessage by remember { mutableStateOf<String?>(null) }
     var shareStatusTone by remember { mutableStateOf(TvToastTone.Info) }
     var importReadErrorMessage by remember { mutableStateOf<String?>(null) }
+    var activeImportStagingDir by remember { mutableStateOf<File?>(null) }
     val locationController = remember(context) { AndroidLocationFeedController(context) }
     var hasLocationPermission by remember(locationController) {
         mutableStateOf(locationController.hasAnyLocationPermission())
@@ -214,15 +217,21 @@ fun TraVerseAppRoot(
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         uiScope.launch {
             importReadErrorMessage = null
+            val previousDir = activeImportStagingDir
+            activeImportStagingDir = null
             val prepared = withContext(Dispatchers.IO) {
-                AndroidActivityImportBuilder.prepareCandidatesSafely(
-                    readDocuments = { AndroidActivityImportBuilder.readDocumentsFromUris(context.contentResolver, uris) },
+                previousDir?.deleteRecursively()
+                AndroidActivityImportBuilder.prepareCandidatesFromUrisSafely(
+                    contentResolver = context.contentResolver,
+                    uris = uris,
+                    cacheDir = context.cacheDir,
                     appGraph = appGraph,
                 )
             }
             prepared.fold(
-                onSuccess = { candidates ->
-                    appGraph.bulkImportViewModel.onIntent(BulkImportIntent.StartImport(candidates))
+                onSuccess = { batch ->
+                    activeImportStagingDir = batch.batchDir
+                    appGraph.bulkImportViewModel.onIntent(BulkImportIntent.StartImport(batch.candidates))
                 },
                 onFailure = { err ->
                     importReadErrorMessage = appGraph.redactor.redactMessage(
@@ -279,6 +288,17 @@ fun TraVerseAppRoot(
             appGraph.bikeGarageViewModel.effects.collect { effect ->
                 if (effect is BikeGarageEffect.PaywallRequired) {
                     navState = navState.navigateTo(TraVerseDestination.PaywallProOffer)
+                }
+            }
+        }
+        launch {
+            appGraph.bulkImportViewModel.effects.collect { effect ->
+                if (effect is BulkImportEffect.BatchCompleted || effect is BulkImportEffect.BatchCancelled) {
+                    val dir = activeImportStagingDir
+                    activeImportStagingDir = null
+                    if (dir != null) {
+                        withContext(Dispatchers.IO) { dir.deleteRecursively() }
+                    }
                 }
             }
         }
