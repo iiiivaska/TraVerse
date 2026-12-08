@@ -239,6 +239,10 @@ extension TraVerseUiStore {
         postRide.isExportPreviewReady = (state.exportPreview != nil)
         postRide.isSocialShareEligible = state.isSocialShareEligible
         postRide.activePrivacyZoneCount = Int(state.activePrivacyZoneCount)
+        postRide.quarantinedSegmentCount = Int(state.quarantinedSegmentCount)
+        postRide.canOverrideDescent = state.canOverrideDescent
+        postRide.quarantinedTailKm = nil
+        postRide.quarantinedSpeedKmh = nil
         switch state.integrityFlag {
         case .clean: postRide.integrity = .clean
         case .trimmedMotorized: postRide.integrity = .trimmedMotorized

@@ -868,6 +868,47 @@ final class TraVerseAppUITests: XCTestCase {
         XCTAssertNotNil(store.privacyZone.errorMessage)
     }
 
+    func testGpsLostHudAllowsReturnToActiveHudAndCleanPostRideHidesQuarantine() {
+        let store = TraVerseUiStore(
+            initialRoute: .rideHudGpsLostTunnel,
+            postRide: PostRideSummaryUiSnapshot(
+                quarantinedSegmentCount: 0,
+                canOverrideDescent: false,
+                quarantinedTailKm: nil,
+                quarantinedSpeedKmh: nil,
+                integrity: .clean
+            )
+        )
+
+        XCTAssertFalse(store.postRide.hasQuarantinedSegments)
+        let tunnelRoot = TraVerseRootView(store: store)
+        #if os(macOS)
+        let tunnelRenderer = ImageRenderer(content: tunnelRoot)
+        tunnelRenderer.proposedSize = ProposedViewSize(width: CGFloat(390), height: CGFloat(844))
+        XCTAssertNotNil(tunnelRenderer.cgImage)
+        #endif
+
+        store.navigate(to: .rideHudActiveSunlight)
+        XCTAssertEqual(store.currentRoute, .rideHudActiveSunlight)
+
+        store.navigate(to: .postRideAntiCheat)
+        let cleanPostRideRoot = TraVerseRootView(store: store)
+        #if os(macOS)
+        let postRideRenderer = ImageRenderer(content: cleanPostRideRoot)
+        postRideRenderer.proposedSize = ProposedViewSize(width: CGFloat(390), height: CGFloat(844))
+        XCTAssertNotNil(postRideRenderer.cgImage)
+        #endif
+
+        let quarantinedSnapshot = PostRideSummaryUiSnapshot(
+            quarantinedSegmentCount: 2,
+            canOverrideDescent: true,
+            quarantinedTailKm: nil,
+            quarantinedSpeedKmh: nil,
+            integrity: .trimmedMotorized
+        )
+        XCTAssertTrue(quarantinedSnapshot.hasQuarantinedSegments)
+    }
+
     func testCyclingEdgeCasesPrivacyRadiusClampLocationDeniedAndSunlightOpacity() throws {
         let env = try makeTestGraph(locationStatus: .denied)
         defer { env.graph.close() }

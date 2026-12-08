@@ -33,13 +33,10 @@ public struct RideHudActiveSunlightView: View {
             }
 
             VStack(spacing: theme.metrics.spacingSm) {
-                Button(action: { store.navigate(to: .rideHudGpsLostTunnel) }) {
-                    TvStatusChip(
-                        label: isPaused ? "ПАУЗА · WAL 1 ГЦ СОХРАНЁН" : "ЗАПИСЬ · ОФЛАЙН · WAL 1 ГЦ",
-                        state: isPaused ? .paused : .active
-                    )
-                }
-                .buttonStyle(.plain)
+                TvStatusChip(
+                    label: isPaused ? "ПАУЗА · WAL 1 ГЦ СОХРАНЁН" : "ЗАПИСЬ · ОФЛАЙН · WAL 1 ГЦ",
+                    state: isPaused ? .paused : .active
+                )
 
                 // INVARIANT: SunlightHUD dock is strictly opaque (no blur/glass) for outdoor direct sunlight contrast.
                 TvTactileDock(
@@ -200,8 +197,19 @@ public struct RideHudGpsLostTunnelView: View {
                         TvLeaderRow(label: "СОХРАНЕНО НА ДИСК", value: "\(formattedWalPoints) ТОЧЕК · FSYNC OK")
                         TvLeaderRow(label: "АВТО-ВОССТАНОВЛЕНИЕ", value: "GRIDPATH < 300 М", accent: .cobalt)
 
-                        TvPrimaryButton(title: "ЗАВЕРШИТЬ ЗАЕЗД") {
+                        if let errorMessage = store.activeRide.errorMessage {
+                            TvToast(message: errorMessage, tone: .error)
+                        }
+
+                        TvPrimaryButton(
+                            title: "ЗАВЕРШИТЬ ЗАЕЗД",
+                            state: store.activeRide.phase == .finalizing ? .loading : .default
+                        ) {
                             store.finishActiveRide()
+                        }
+
+                        TvSecondaryButton(title: "ВЕРНУТЬСЯ В HUD") {
+                            store.navigate(to: .rideHudActiveSunlight)
                         }
                     }
                 }
@@ -263,30 +271,59 @@ public struct PostRideAntiCheatView: View {
                         value: "\(store.postRide.acceptedDistanceKm) КМ · +\(store.postRide.acceptedHexCount) ГЕКС"
                     )
 
-                    TvWarningActionCard(
-                        title: "КАРАНТИН СЕГМЕНТА · SUSPECTED_MOTORIZED",
-                        message: "Последние \(store.postRide.quarantinedTailKm) км (ср. \(store.postRide.quarantinedSpeedKmh) км/ч по ровному профилю SRTM) исключены из Fog of War. Основной заезд (\(store.postRide.acceptedDistanceKm) км · +\(store.postRide.acceptedHexCount) гекс) полностью сохранён.",
-                        primaryActionLabel: "Оставить обрезку",
-                        secondaryActionLabel: "Это был спуск",
-                        onPrimaryAction: { store.keepQuarantinedTrim() },
-                        onSecondaryAction: { store.overrideQuarantinedDescent() }
-                    )
+                    if store.postRide.hasQuarantinedSegments {
+                        let quarantineMessage: String = {
+                            if let tailKm = store.postRide.quarantinedTailKm,
+                               let speedKmh = store.postRide.quarantinedSpeedKmh {
+                                return "Последние \(tailKm) км (ср. \(speedKmh) км/ч по ровному профилю SRTM) исключены из Fog of War. Основной заезд (\(store.postRide.acceptedDistanceKm) км · +\(store.postRide.acceptedHexCount) гекс) полностью сохранён."
+                            }
+                            return "Исключено подозрительных сегментов: \(max(1, store.postRide.quarantinedSegmentCount)). Основной заезд (\(store.postRide.acceptedDistanceKm) км · +\(store.postRide.acceptedHexCount) гекс) полностью сохранён."
+                        }()
+                        let quarantineValue: String = {
+                            if let tailKm = store.postRide.quarantinedTailKm,
+                               let speedKmh = store.postRide.quarantinedSpeedKmh {
+                                return "\(tailKm) КМ · \(speedKmh) КМ/Ч"
+                            }
+                            return "\(max(1, store.postRide.quarantinedSegmentCount)) СЕГМ."
+                        }()
 
-                    if store.postRide.integrity == .userOverriddenDescent {
-                        TvToast(message: "Спуск подтверждён райдером · хвост возвращён в трек", tone: .info)
+                        TvWarningActionCard(
+                            title: "КАРАНТИН СЕГМЕНТА · SUSPECTED_MOTORIZED",
+                            message: quarantineMessage,
+                            primaryActionLabel: "Оставить обрезку",
+                            secondaryActionLabel: "Это был спуск",
+                            onPrimaryAction: { store.keepQuarantinedTrim() },
+                            onSecondaryAction: { store.overrideQuarantinedDescent() }
+                        )
+
+                        TvLeaderRow(
+                            label: "ОТКРЫТО НОВЫХ ГЕКСОВ",
+                            value: "+\(store.postRide.acceptedHexCount) H3 RES 10",
+                            accent: .cobalt
+                        )
+
+                        TvLeaderRow(
+                            label: "ХВОСТ В КАРАНТИНЕ",
+                            value: quarantineValue,
+                            accent: .red
+                        )
+                    } else {
+                        TvStatusBanner(
+                            title: "ТРЕК ПРОВЕРЕН · 100% ЧИСТЫЙ ЗАЕЗД",
+                            message: "Подозрительных авто-сегментов не обнаружено. Все открытые гексы (\(store.postRide.acceptedDistanceKm) км · +\(store.postRide.acceptedHexCount) H3) полностью засчитаны в Атлас.",
+                            tone: .success
+                        )
+
+                        if store.postRide.integrity == .userOverriddenDescent {
+                            TvToast(message: "Спуск подтверждён райдером · хвост возвращён в трек", tone: .info)
+                        }
+
+                        TvLeaderRow(
+                            label: "ОТКРЫТО НОВЫХ ГЕКСОВ",
+                            value: "+\(store.postRide.acceptedHexCount) H3 RES 10",
+                            accent: .cobalt
+                        )
                     }
-
-                    TvLeaderRow(
-                        label: "ОТКРЫТО НОВЫХ ГЕКСОВ",
-                        value: "+\(store.postRide.acceptedHexCount) H3 RES 10",
-                        accent: .cobalt
-                    )
-
-                    TvLeaderRow(
-                        label: "ХВОСТ В КАРАНТИНЕ",
-                        value: "\(store.postRide.quarantinedTailKm) КМ · \(store.postRide.quarantinedSpeedKmh) КМ/Ч",
-                        accent: .red
-                    )
 
                     TvPrimaryButton(title: "СОХРАНИТЬ И ОТКРЫТКА 9:16") {
                         store.navigate(to: .postRideShareCard)

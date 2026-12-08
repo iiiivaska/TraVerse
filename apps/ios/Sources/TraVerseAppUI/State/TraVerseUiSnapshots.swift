@@ -272,8 +272,10 @@ public struct PostRideSummaryUiSnapshot: Sendable, Equatable {
     public var isExportPreviewReady: Bool
     public var acceptedDistanceKm: String
     public var acceptedHexCount: Int
-    public var quarantinedTailKm: String
-    public var quarantinedSpeedKmh: Int
+    public var quarantinedSegmentCount: Int
+    public var canOverrideDescent: Bool
+    public var quarantinedTailKm: String?
+    public var quarantinedSpeedKmh: Int?
     public var integrity: TraVerseIntegrityClassification
     public var isSocialShareEligible: Bool
     public var activePrivacyZoneCount: Int
@@ -283,14 +285,20 @@ public struct PostRideSummaryUiSnapshot: Sendable, Equatable {
     public var exportConfirmed: Bool
     public var errorMessage: String?
 
+    public var hasQuarantinedSegments: Bool {
+        quarantinedSegmentCount > 0 || canOverrideDescent
+    }
+
     public init(
         isLoading: Bool = false,
         isPreparingExport: Bool = false,
         isExportPreviewReady: Bool = false,
         acceptedDistanceKm: String = "18.4",
         acceptedHexCount: Int = 21,
-        quarantinedTailKm: String = "4.2",
-        quarantinedSpeedKmh: Int = 64,
+        quarantinedSegmentCount: Int = 1,
+        canOverrideDescent: Bool = true,
+        quarantinedTailKm: String? = "4.2",
+        quarantinedSpeedKmh: Int? = 64,
         integrity: TraVerseIntegrityClassification = .trimmedMotorized,
         isSocialShareEligible: Bool = true,
         activePrivacyZoneCount: Int = 1,
@@ -305,6 +313,8 @@ public struct PostRideSummaryUiSnapshot: Sendable, Equatable {
         self.isExportPreviewReady = isExportPreviewReady
         self.acceptedDistanceKm = acceptedDistanceKm
         self.acceptedHexCount = acceptedHexCount
+        self.quarantinedSegmentCount = max(0, quarantinedSegmentCount)
+        self.canOverrideDescent = canOverrideDescent
         self.quarantinedTailKm = quarantinedTailKm
         self.quarantinedSpeedKmh = quarantinedSpeedKmh
         self.integrity = integrity

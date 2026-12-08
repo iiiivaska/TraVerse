@@ -273,6 +273,13 @@ public final class TraVerseUiStore: ObservableObject {
         activeRide.completedRideId = rideId
         activeRide.phase = .summary
         activeRide.errorMessage = nil
+        if appGraph != nil {
+            postRide.quarantinedSegmentCount = 0
+            postRide.canOverrideDescent = false
+            postRide.quarantinedTailKm = nil
+            postRide.quarantinedSpeedKmh = nil
+            postRide.integrity = .clean
+        }
         appGraph?.locationSession.stopBackgroundSession()
         intentForwarder?.loadPostRideSummary(rideId: rideId)
         if currentRoute == .rideHudActiveSunlight || currentRoute == .rideHudGpsLostTunnel {
@@ -297,6 +304,10 @@ public final class TraVerseUiStore: ObservableObject {
 
     public func overrideQuarantinedDescent() {
         postRide.integrity = .userOverriddenDescent
+        if appGraph == nil {
+            postRide.quarantinedSegmentCount = 0
+            postRide.canOverrideDescent = false
+        }
         intentForwarder?.overrideQuarantinedDescent()
     }
 
