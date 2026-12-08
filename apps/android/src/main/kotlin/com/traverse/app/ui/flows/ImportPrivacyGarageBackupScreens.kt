@@ -158,6 +158,7 @@ fun ImportLocalBulkZipScreen(
 @Composable
 fun SettingsPrivacyZoneEditScreen(
     privacy: PrivacyZoneDisplayProjection,
+    center: com.traverse.domain.model.GeoCoordinate? = null,
     latInput: String,
     lonInput: String,
     onLatInputChange: (String) -> Unit,
@@ -183,6 +184,8 @@ fun SettingsPrivacyZoneEditScreen(
             AtlasMapBackdrop(
                 style = AtlasBackdropStyle.PRIVACY_ZONE_EDIT,
                 privacyRadiusFraction = privacy.radiusSliderFraction,
+                privacyCenter = center,
+                privacyRadiusMeters = privacy.radiusMeters,
             )
 
             TvTopFloatingBar(

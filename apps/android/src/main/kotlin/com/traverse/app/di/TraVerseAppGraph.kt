@@ -166,6 +166,8 @@ class TraVerseAppGraph private constructor(
     val deduplicator: MultiSourceDeduplicator,
     val startCellResolver: StartCellResolverPort,
     val atlasBackupService: AtlasBackupService,
+    val nativeRecording: NativeRecordingBridge,
+    val h3: NativeH3Resolver,
     val recordingAdapter: NativeRecordingAdapter,
     val circleClipperAdapter: NativeCircleClipperAdapter,
     val routingAdapter: NativeRoutingAdapter,
@@ -185,6 +187,14 @@ class TraVerseAppGraph private constructor(
     private val ownsScope: Boolean,
 ) : AutoCloseable {
     private val closed = AtomicBoolean(false)
+
+    internal val regionPackDirectory =
+        File(storagePaths.mainDbFile.parentFile?.parentFile, "region_packs/ru-mow-moscow-center")
+
+    private val regionPackRouting = RegionPackRouting(
+        regionPackDirectory, storagePaths.cacheDbFile.absoluteFile.parentFile.let { it.parentFile ?: it }, routingAdapter,
+    )
+    internal val foregroundRouting = ForegroundRoutingSession(regionPackRouting::open, routingAdapter::close)
 
     val storage: StorageRepository
         get() = storageHandle.repository
@@ -589,6 +599,8 @@ class TraVerseAppGraph private constructor(
                 deduplicator = deduplicator,
                 startCellResolver = resolvedStart,
                 atlasBackupService = atlasBackupService,
+                nativeRecording = observedRecordingBridge,
+                h3 = h3,
                 recordingAdapter = recordingAdapter,
                 circleClipperAdapter = circleClipperAdapter,
                 routingAdapter = routingAdapter,

@@ -8,6 +8,13 @@ class TraVerseApplication : Application() {
         TraVerseAppGraph.createForAndroid(context = applicationContext)
     }
 
+    override fun onCreate() {
+        super.onCreate()
+        com.traverse.mapfog.MapLibreLogClamp.configure(com.traverse.mapfog.MapLibreLogProfile.RELEASE)
+        com.traverse.mapfog.NativeLoader.configure(unifiedNative = true)
+        org.maplibre.android.MapLibre.getInstance(this)
+    }
+
     override fun onTerminate() {
         appGraph.close()
         super.onTerminate()

@@ -682,6 +682,9 @@ fun TraVerseAppRoot(
                 }
                 SettingsPrivacyZoneEditScreen(
                     privacy = privacy,
+                    center = privacyState.zones.firstOrNull()?.let {
+                        com.traverse.domain.model.GeoCoordinate(it.effectiveCenterLatDeg, it.effectiveCenterLonDeg)
+                    } ?: selectedCenter,
                     latInput = privacyLatInput,
                     lonInput = privacyLonInput,
                     onLatInputChange = { privacyLatInput = it },

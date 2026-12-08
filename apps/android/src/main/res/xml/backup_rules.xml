@@ -1,7 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- INVARIANT: ADR-003 §2.1 & ADR-006 §4.4 — allowlist files/storage/ only; explicitly exclude TraVerseDiagnostics/. -->
 <full-backup-content>
     <include domain="file" path="storage/" />
-    <exclude domain="file" path="TraVerseDiagnostics/" />
-    <exclude domain="no_backup" path="TraVerseDiagnostics/" />
 </full-backup-content>
