@@ -9,3 +9,7 @@
 
 - **Слой DAG (`L4 → {L3, L2, L0}`)**: потребляет `packages/presentation-core` (через Touchlab SKIE `AsyncSequence`), `packages/design-system`, `packages/storage`, `packages/platform-adapters` и `packages/map-fog-engine`.
 - **Единый нативный фреймворк**: линкует `TraVerseNativeCore.xcframework` ровно один раз (собирается из `apps/native-core` через `OBJECT`-библиотеки `ride-recording-core`, `offline-routing-core`, `map-fog-engine/fog-prep`).
+
+## Живой Атлас в iOS Simulator
+
+На Apple Silicon нужны Xcode с iOS Simulator, CMake, XcodeGen и заголовки Boost (Homebrew или переменная `BOOST_HEADERS`). Из корня репозитория запустите `apps/ios/SimulatorHost/run.sh /путь/к/ru-mow-moscow-center`. Второй аргумент задаёт UDID симулятора, третий — экран, например `Map/Home/Dark`. При первой сборке скрипт получает Valhalla Mobile 0.6.6 и базу часовых поясов. Локальный Region Pack остаётся в контейнере приложения. Приложение вычисляет велосипедный маршрут через C11 Valhalla и H3 Res 10 на симуляторе.

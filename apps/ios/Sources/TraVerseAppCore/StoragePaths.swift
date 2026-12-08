@@ -14,6 +14,10 @@ public struct TraVerseStoragePaths: Equatable, Sendable {
     public let walDirectoryURL: URL
     public let diagnosticsDirectoryURL: URL
 
+    public var regionPacksDirectoryURL: URL {
+        walDirectoryURL.deletingLastPathComponent().appendingPathComponent("region_packs", isDirectory: true)
+    }
+
     public var blackBoxFileURL: URL {
         diagnosticsDirectoryURL.appendingPathComponent("blackbox.bin", isDirectory: false)
     }

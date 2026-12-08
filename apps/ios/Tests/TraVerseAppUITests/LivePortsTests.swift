@@ -1,0 +1,215 @@
+import Foundation
+import TraVerseDesignSystem
+import MapFogEngine
+import SQLite3
+import ZIPFoundation
+import XCTest
+import TraVerseAppCore
+@testable import TraVerseAppUI
+
+private struct ThreadCheckingBridge: NativeCoreBridging {
+    let core: DlopenNativeCoreBridge
+    func abiSnapshot() throws -> NativeCoreABISnapshot { try core.abiSnapshot() }
+    func close() { core.close() }
+    func parseImportTrack(fd: Int32, format: NativeImportFormat) throws -> NativeParsedTrack {
+        XCTAssertFalse(Thread.isMainThread)
+        return try core.parseImportTrack(fd: fd, format: format)
+    }
+    func streamImportZip(fd: Int32) throws -> [NativeParsedTrack] {
+        XCTAssertFalse(Thread.isMainThread)
+        return try core.streamImportZip(fd: fd)
+    }
+    func trackToCells(_ points: [NativeTrackPoint], resolution: Int32) throws -> [UInt64] {
+        XCTAssertFalse(Thread.isMainThread)
+        return try core.trackToCells(points, resolution: resolution)
+    }
+}
+
+final class LivePortsTests: XCTestCase {
+    private func schema(_ relativePath: String, firstQuery: String) throws -> String {
+        var repo = URL(fileURLWithPath: #filePath)
+        for _ in 0..<5 { repo.deleteLastPathComponent() }
+        let url = repo.appendingPathComponent("packages/storage/src/commonMain/sqldelight/" + relativePath)
+        return try String(contentsOf: url).components(separatedBy: firstQuery)[0]
+    }
+
+    func bridge() throws -> DlopenNativeCoreBridge {
+        guard let path = ProcessInfo.processInfo.environment["TRAVERSE_NATIVE_CORE_DYLIB"] else {
+            throw XCTSkip("Set TRAVERSE_NATIVE_CORE_DYLIB to run native integration tests")
+        }
+        return try DlopenNativeCoreBridge(libraryPath: path)
+    }
+
+    @MainActor
+    func testImportComputesResolutionTenCellsOffMainThread() async throws {
+        let core = try bridge()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".gpx")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data("<gpx><trk><trkseg><trkpt lat=\"55.75\" lon=\"37.62\"/></trkseg></trk></gpx>".utf8).write(to: file)
+        let expected = try core.latLngToCell(lat: 55.75, lon: 37.62, resolution: 10)
+        let adapter = NativeActivityImportAdapter(nativeCore: ThreadCheckingBridge(core: core)) { tracks in
+            XCTAssertFalse(Thread.isMainThread)
+            XCTAssertEqual(tracks.first?.cells, [expected])
+        }
+        let result = try await adapter.startImport(fileURLs: [file])
+        XCTAssertEqual(result.queuedFileCount, 1)
+    }
+    func testRegionPackRejectsDamagedArtifactThenResumes() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let source = base.appendingPathComponent("source")
+        let destination = base.appendingPathComponent("region_packs")
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        let data = Data("region".utf8)
+        let sha = AtlasBackupPreconditionValidator.sha256Hex(of: data)
+        var artifacts: [String: Any] = [:]
+        for (key, name) in [("basemap_pmtiles", "basemap.pmtiles"), ("routing_tar", "routing.tar"), ("hex_index_bin_zst", "hex_index.bin.zst")] {
+            artifacts[key] = ["filename": name, "bytes": data.count, "sha256": sha]
+            try data.write(to: source.appendingPathComponent(name))
+        }
+        let manifest: [String: Any] = ["schema_version": 1, "pack_id": "moscow", "artifacts": artifacts]
+        try JSONSerialization.data(withJSONObject: manifest).write(to: source.appendingPathComponent("manifest.json"))
+        let routing = source.appendingPathComponent("routing.tar")
+        try Data("broken".utf8).write(to: routing)
+        let adapter = LiveRegionPackDownloadAdapter(root: destination, sources: ["moscow": source])
+        do {
+            _ = try await adapter.resumeDownload(packName: "moscow")
+            XCTFail("Accepted corrupted routing data")
+        } catch { }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.appendingPathComponent("moscow").path))
+        try data.write(to: routing)
+        let installed = try await adapter.resumeDownload(packName: "moscow")
+        XCTAssertTrue(installed.isComplete)
+        XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent("moscow/routing.tar")), data)
+    }
+    func testExportSplitsAtZoneAndEscapesRouteTitle() async throws {
+        let adapter = LiveRouteGpxExportAdapter(nativeCore: try bridge()) {
+            ([NativeTrackPoint(timestampMs: 1, lat: 0, lon: -0.02),
+              NativeTrackPoint(timestampMs: 2, lat: 0, lon: 0.02)], [NativeCircle(lat: 0, lon: 0, radiusMeters: 500)])
+        }
+        let result = try await adapter.exportPlannedRouteGpx(routeTitle: "A & B")
+        defer { try? FileManager.default.removeItem(at: result.fileURL) }
+        let xml = try String(contentsOf: result.fileURL)
+        XCTAssertTrue(xml.contains("A &amp; B"))
+        XCTAssertEqual(xml.components(separatedBy: "<trkseg>").count - 1, 2)
+    }
+    func testBackupIncludesCommittedWALAndRestoresWithoutHealthKit() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
+        defer { try? FileManager.default.removeItem(at: base) }
+        try FileManager.default.createDirectory(at: paths.mainSqliteURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(paths.mainSqliteURL.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        let ddl = try schema("main/com/traverse/storage/db/main/MainDatabase.sq", firstQuery: "upsertRide:")
+        XCTAssertEqual(sqlite3_exec(db, "PRAGMA journal_mode=WAL;" + ddl, nil, nil, nil), SQLITE_OK)
+        let insert = """
+            INSERT INTO rides(id,rider_id,started_at_ms,ended_at_ms,distance_meters,start_h3_res8,h3_library_version,
+                hex_set_format_version,source_provider,integrity_flag,social_visibility_eligible)
+            VALUES ('ride','rider',0,1,1,1,4,1,'FILE_IMPORT_GPX','CLEAN',1)
+            """
+        XCTAssertEqual(sqlite3_exec(db, insert, nil, nil, nil), SQLITE_OK)
+        let adapter = LiveAtlasBackupAdapter()
+        let backup = try await adapter.exportAtlasZip(mainSqliteURL: paths.mainSqliteURL, destinationDirectoryURL: base)
+        let archive = try Archive(url: backup.archiveURL, accessMode: .read)
+        XCTAssertEqual(Set(archive.map(\.path)), ["manifest.json", "main.sqlite"])
+        XCTAssertEqual(sqlite3_exec(db, "DELETE FROM rides", nil, nil, nil), SQLITE_OK)
+        let restore = try await adapter.restoreAtlasZip(archiveURL: backup.archiveURL, mainSqliteURL: paths.mainSqliteURL)
+        XCTAssertEqual(restore.restoredRideCount, 1)
+        do {
+            _ = try await adapter.exportAtlasZip(mainSqliteURL: paths.healthKitSqliteURL, destinationDirectoryURL: base)
+            XCTFail("Accepted HealthKit database")
+        } catch { XCTAssertEqual(error as? TraVerseAtlasBackupError, .healthKitPhiPathForbidden) }
+    }
+    func testHealthKitImportIsIsolatedAndRepeatable() async throws {
+        struct Store: CyclingWorkoutReading {
+            func authorizedCyclingWorkouts() async throws -> [CyclingWorkout] {
+                [CyclingWorkout(id: UUID(uuidString: "ba24b7dc-e11c-44e1-b75c-ed766d693be6")!, startMs: 1, endMs: 2,
+                    distance: 0, points: [NativeTrackPoint(timestampMs: 1, lat: 55.75, lon: 37.62)])]
+            }
+        }
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
+        defer { try? FileManager.default.removeItem(at: base) }
+        try FileManager.default.createDirectory(at: paths.healthKitDirectoryURL, withIntermediateDirectories: true)
+        let db = try AtlasSQLite(paths.healthKitSqliteURL)
+        let adapter = LiveHealthKitImportAdapter(store: Store(), paths: paths, nativeCore: try bridge(), riderID: TraVerseUuidV7Generator.generate())
+        let result = try await adapter.requestAuthorizationAndImportRides()
+        XCTAssertEqual(result, HealthKitImportResult(importedRideCount: 1, unlockedHexCount: 1))
+        let repeatImport = try await adapter.requestAuthorizationAndImportRides()
+        XCTAssertEqual(repeatImport.importedRideCount, 0)
+        XCTAssertEqual(try db.integer("SELECT COUNT(*) FROM hk_hex_witness"), 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: paths.mainSqliteURL.path))
+    }
+    func testStyleUsesInstalledMoscowTilesAndThemePalette() throws {
+        for mode in TvThemeMode.allCases {
+            let theme = TvTheme.resolve(mode)
+            let url = URL(fileURLWithPath: "/tmp/region_packs/moscow/basemap.pmtiles")
+            let json = try OfflineAtlasStyle.json(basemap: url, theme: theme, relief: true)
+            let style = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+            let sources = try XCTUnwrap(style["sources"] as? [String: [String: String]])
+            XCTAssertEqual(sources["basemap"]?["url"], "pmtiles://" + url.absoluteString)
+            XCTAssertTrue(json.contains("© OpenStreetMap contributors"))
+            let layers = try XCTUnwrap(style["layers"] as? [[String: Any]])
+            XCTAssertEqual(layers.first { $0["id"] as? String == "buildings-3d" }?["type"] as? String, "fill-extrusion")
+            XCTAssertTrue(json.contains(theme.rawColors.surfaceBase.hex))
+        }
+    }
+    func testStandaloneGzipAndZipUseNativeFITParser() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let compressed = base.appendingPathComponent("activity.fit.gz")
+        // Gzipped output of the SDK's build_synthetic_fit(true, true) fixture.
+        let fixture = "H4sIAAAAAAAC/+NTMOGIZWBg0HPzDKk75QBkMTAzMrUwMbVwcLAzKDCc4A+uzCvJcA8IdmRgEGJgZGVkYGRKYmAQYWD5y9LGwNLKyNIKVMzIwMzA1HB3h7Poz3DVg/51nMVcq3afOZokEKG6qbKOs4JLUMk4fyoA/o0/O20AAAA="
+        try XCTUnwrap(Data(base64Encoded: fixture)).write(to: compressed)
+        let archive = base.appendingPathComponent("activities.zip")
+        try Archive(url: archive, accessMode: .create).addEntry(with: compressed.lastPathComponent, relativeTo: base)
+        let adapter = NativeActivityImportAdapter(nativeCore: ThreadCheckingBridge(core: try bridge())) { activities in
+            XCTAssertEqual(activities.map { $0.track.points.count }, [2, 2])
+            XCTAssertTrue(activities.allSatisfy { !$0.cells.isEmpty })
+        }
+        let result = try await adapter.startImport(fileURLs: [compressed, archive])
+        XCTAssertEqual(result.queuedFileCount, 2)
+    }
+    @MainActor
+    func testViewportRejectsExternalTilePathAndRecreatesMaskAfterResize() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let installed = root.appendingPathComponent("moscow")
+        try FileManager.default.createDirectory(at: installed, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data().write(to: installed.appendingPathComponent("basemap.pmtiles"))
+        let center = RedactedGeoPoint(latDeg: 55.75, lonDeg: 37.62)
+        XCTAssertThrowsError(try LiveMapLibreViewportProvider(installedPack: installed, regionPacksRoot: root.appendingPathComponent("other"),
+            route: [], cells: [], center: center))
+        let provider = try LiveMapLibreViewportProvider(installedPack: installed, regionPacksRoot: root, route: [], cells: [], center: center)
+        let controller = try provider.makeController()
+        let box = GeoBoundingBox(minLat: 55.74, maxLat: 55.76, minLon: 37.61, maxLon: 37.63)
+        let cells = [FogCellInput(cellId: 1, parentBucketId: 1, centerLat: center.latDeg, centerLon: center.lonDeg)]
+        let snapshot = try OffscreenFogSnapshotRenderer().renderSnapshot(maskedCells: cells, maskedCorridors: [], viewport: box, zoom: 14)
+        XCTAssertTrue(controller.updateFogGeometry(buffer: snapshot.geometry, dirtyRegion: box, viewportPixels: (100, 200)))
+        controller.invalidateVisibilityMask()
+        XCTAssertTrue(controller.updateFogGeometry(buffer: snapshot.geometry, dirtyRegion: box, viewportPixels: (200, 300)))
+        XCTAssertEqual(controller.latestVisibilityMaskDescriptor?.width, 100)
+    }
+
+    func testRestoreRejectsHealthKitEntryEvenWithValidChecksum() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("main.sqlite")
+        let original = Data("existing".utf8)
+        try original.write(to: file)
+        let zip = root.appendingPathComponent("archive.zip")
+        let writer = try Archive(url: zip, accessMode: .create)
+        try writer.addEntry(with: "main.sqlite", relativeTo: root)
+        try writer.addEntry(with: "hk.sqlite", fileURL: file)
+        let digest = AtlasBackupPreconditionValidator.sha256Hex(of: try Data(contentsOf: zip))
+        try Data(digest.utf8).write(to: zip.appendingPathExtension("sha256"))
+        do {
+            _ = try await LiveAtlasBackupAdapter().restoreAtlasZip(archiveURL: zip, mainSqliteURL: file)
+            XCTFail("Accepted archive containing hk.sqlite")
+        } catch { }
+        XCTAssertEqual(try Data(contentsOf: file), original)
+    }
+}

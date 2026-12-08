@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(RecABI)
+import RecABI
+#endif
 #if canImport(Darwin)
 import Darwin
 #elseif canImport(Glibc)
@@ -65,6 +68,18 @@ public struct NativeTrackPoint: Sendable, CustomStringConvertible {
     }
 }
 
+public struct NativeCircle: Sendable {
+    public let lat: Double
+    public let lon: Double
+    public let radiusMeters: Double
+
+    public init(lat: Double, lon: Double, radiusMeters: Double) {
+        self.lat = lat
+        self.lon = lon
+        self.radiusMeters = radiusMeters
+    }
+}
+
 public enum NativeImportFormat: Int32, Sendable {
     case fit = 1, gpx, tcx
 }
@@ -91,10 +106,14 @@ public protocol NativeCoreBridging: Sendable {
     func trackToCells(_ points: [NativeTrackPoint], resolution: Int32) throws -> [UInt64]
     func parseImportTrack(fd: Int32, format: NativeImportFormat) throws -> NativeParsedTrack
     func streamImportZip(fd: Int32) throws -> [NativeParsedTrack]
+    func clipCircles(_ points: [NativeTrackPoint], circles: [NativeCircle]) throws -> [NativeTrackPoint]
+    func bicycleRoute(packDirectory: URL, waypoints: [RedactedGeoPoint]) throws -> [RedactedGeoPoint]
     func close()
 }
 
 public extension NativeCoreBridging {
+    func bicycleRoute(packDirectory: URL, waypoints: [RedactedGeoPoint]) throws -> [RedactedGeoPoint] { throw NativeCoreBridgeError.unavailable }
+    func clipCircles(_ points: [NativeTrackPoint], circles: [NativeCircle]) throws -> [NativeTrackPoint] { throw NativeCoreBridgeError.unavailable }
     func latLngToCell(lat: Double, lon: Double, resolution: Int32) throws -> UInt64 { throw NativeCoreBridgeError.unavailable }
     func cellToLatLng(_ cell: UInt64) throws -> (lat: Double, lon: Double) { throw NativeCoreBridgeError.unavailable }
     func cellToParent(_ cell: UInt64, resolution: Int32) throws -> UInt64 { throw NativeCoreBridgeError.unavailable }
@@ -257,6 +276,75 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
     public func streamImportZip(fd: Int32) throws -> [NativeParsedTrack] {
         try importTracks(fd: fd, format: 0)
     }
+
+    #if canImport(RecABI)
+    public func bicycleRoute(packDirectory: URL, waypoints: [RedactedGeoPoint]) throws -> [RedactedGeoPoint] {
+        struct Metadata: Decodable { let graph_epoch_id: String }
+        let metadata = try JSONDecoder().decode(Metadata.self, from: Data(contentsOf: packDirectory.appendingPathComponent("manifest.json")))
+        let destination = packDirectory.appendingPathComponent("routing")
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        return try withLibrary { lib in
+            typealias Assemble = @convention(c) (UnsafePointer<tv_route_pack_input_t>, Int, UnsafePointer<CChar>, UInt64, UInt64,
+                UnsafeMutablePointer<tv_route_assembly_result_t>) -> tv_route_status_t
+            typealias Open = @convention(c) (UnsafePointer<CChar>, UnsafeMutablePointer<OpaquePointer?>) -> tv_route_status_t
+            typealias Close = @convention(c) (OpaquePointer) -> Void
+            typealias Route = @convention(c) (OpaquePointer, UnsafePointer<tv_route_request_t>, UnsafeMutablePointer<tv_route_response_t>) -> tv_route_status_t
+            typealias Free = @convention(c) (UnsafeMutablePointer<tv_route_response_t>) -> Void
+            let assemble = try symbol(lib, "tv_route_assemble_packs", as: Assemble.self)
+            let open = try symbol(lib, "tv_route_actor_open", as: Open.self)
+            let close = try symbol(lib, "tv_route_actor_close", as: Close.self)
+            let route = try symbol(lib, "tv_route_actor_route", as: Route.self)
+            let free = try symbol(lib, "tv_route_response_free", as: Free.self)
+            var output = tv_route_assembly_result_t()
+            try packDirectory.appendingPathComponent("routing.tar").path.withCString { path in
+                try metadata.graph_epoch_id.withCString { epoch in
+                    var pack = tv_route_pack_input_t(tar_path: path, graph_epoch_id: epoch)
+                    try check(Int32(assemble(&pack, 1, destination.path, 0, 0, &output).rawValue))
+                }
+            }
+            var actor: OpaquePointer?
+            try withUnsafeBytes(of: &output.combined_tar_path) {
+                try check(Int32(open($0.bindMemory(to: CChar.self).baseAddress!, &actor).rawValue))
+            }
+            guard let actor else { throw NativeCoreBridgeError.unavailable }
+            defer { close(actor) }
+            let coords = waypoints.map { tv_route_coord_t(lat: $0.latDeg, lon: $0.lonDeg) }
+            var result = tv_route_response_t()
+            defer { free(&result) }
+            try coords.withUnsafeBufferPointer {
+                var request = tv_route_request_t(waypoints: $0.baseAddress, waypoint_count: $0.count, costing: TV_ROUTE_COSTING_BICYCLE,
+                    search_cutoff_m: 500, steps_factor: 50)
+                try check(Int32(route(actor, &request, &result).rawValue))
+            }
+            return UnsafeBufferPointer(start: result.geometry_points, count: Int(result.point_count)).map {
+                RedactedGeoPoint(latDeg: $0.lat, lonDeg: $0.lon)
+            }
+        }
+    }
+
+    public func clipCircles(_ points: [NativeTrackPoint], circles: [NativeCircle]) throws -> [NativeTrackPoint] {
+        typealias Clip = @convention(c) (UnsafePointer<tv_rec_gps_fix_t>?, Int, UnsafePointer<tv_rec_circle_t>?, Int,
+            UnsafePointer<tv_rec_clip_config_t>?, UnsafeMutablePointer<tv_rec_clipped_track_t>) -> tv_rec_status_t
+        typealias Free = @convention(c) (UnsafeMutablePointer<tv_rec_clipped_track_t>) -> Void
+        return try withLibrary { lib in
+            let clip = try symbol(lib, "tv_rec_clip_circles", as: Clip.self)
+            let free = try symbol(lib, "tv_rec_clipped_track_free", as: Free.self)
+            let fixes = points.map { tv_rec_gps_fix_t(timestamp_ms: $0.timestampMs, lat_deg: $0.lat, lon_deg: $0.lon,
+                altitude_m: $0.altitude, horizontal_accuracy_m: $0.accuracy, speed_mps: $0.speed, segment_index: $0.segment, flags: $0.flags) }
+            let zones = circles.map { tv_rec_circle_t(center_lat_deg: $0.lat, center_lon_deg: $0.lon, radius_m: $0.radiusMeters) }
+            guard zones.allSatisfy({ $0.radius_m.isFinite && $0.radius_m > 0 && (-90...90).contains($0.center_lat_deg)
+                && (-180...180).contains($0.center_lon_deg) }) else { throw NativeCoreBridgeError.nativeStatus(1) }
+            var config = tv_rec_clip_config_t(seed: UInt64.random(in: 1...UInt64.max), min_trim_m: 50, max_trim_m: 150)
+            var output = tv_rec_clipped_track_t()
+            defer { free(&output) }
+            try check(Int32(clip(fixes, fixes.count, zones, zones.count, &config, &output).rawValue))
+            return UnsafeBufferPointer(start: output.points, count: output.point_count).map {
+                NativeTrackPoint(timestampMs: $0.timestamp_ms, lat: $0.lat_deg, lon: $0.lon_deg, altitude: $0.altitude_m,
+                    accuracy: $0.horizontal_accuracy_m, speed: $0.speed_mps, segment: $0.segment_index, flags: $0.flags)
+            }
+        }
+    }
+    #endif
 
     public func close() {
         lock.lock()

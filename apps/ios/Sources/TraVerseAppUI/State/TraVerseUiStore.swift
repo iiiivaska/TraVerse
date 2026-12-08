@@ -22,6 +22,7 @@ public final class TraVerseUiStore: ObservableObject {
     @Published public var paywall: PaywallUiSnapshot
     @Published public var healthKitOnboarding: HealthKitOnboardingUiSnapshot
 
+    @Published public private(set) var lastGpxFileURL: URL?
     @Published public var lastGpxExportStatus: String?
     @Published public var lastGpxExportError: String?
     @Published public var lastHealthKitPromptCount: Int = 0
@@ -242,6 +243,7 @@ public final class TraVerseUiStore: ObservableObject {
     }
 
     public func exportQuestGpx() async {
+        lastGpxFileURL = nil
         lastGpxExportError = nil
         lastGpxExportStatus = nil
         guard let exportPort = routeGpxExportPort else {
@@ -250,6 +252,7 @@ public final class TraVerseUiStore: ObservableObject {
         }
         do {
             let result = try await exportPort.exportPlannedRouteGpx(routeTitle: atlasMap.questTitleLight)
+            lastGpxFileURL = result.fileURL
             lastGpxExportStatus = "Маршрут экспортирован: \(result.fileURL.lastPathComponent) (\(result.byteCount) Б)"
         } catch {
             lastGpxExportError = "Не удалось экспортировать маршрут .gpx."
@@ -414,8 +417,14 @@ public final class TraVerseUiStore: ObservableObject {
                 let result = try await importPort.startImport(fileURLs: urls)
                 bulkImport.archiveName = result.archiveName
                 bulkImport.totalCount = max(1, result.queuedFileCount)
-                bulkImport.processedCount = 0
-                bulkImport.phase = .running
+                if let opened = result.completedHexCount {
+                    bulkImport.processedCount = result.queuedFileCount
+                    bulkImport.unlockedHexCount = opened
+                    bulkImport.phase = .completed
+                } else {
+                    bulkImport.processedCount = 0
+                    bulkImport.phase = .running
+                }
                 return
             } catch {
                 bulkImport.errorMessage = "Не удалось запустить импорт выбранных файлов."
@@ -551,10 +560,9 @@ public final class TraVerseUiStore: ObservableObject {
         defer { manualBackup.isRestoring = false }
 
         do {
-            _ = try AtlasBackupPreconditionValidator.validateZipArchiveForRestore(
-                at: archiveURL,
-                mainSqliteURL: storagePaths.mainSqliteURL
-            )
+            _ = try await Task.detached(priority: .userInitiated) {
+                try AtlasBackupPreconditionValidator.validateZipArchiveForRestore(at: archiveURL, mainSqliteURL: storagePaths.mainSqliteURL)
+            }.value
             let result = try await backupPort.restoreAtlasZip(
                 archiveURL: archiveURL,
                 mainSqliteURL: storagePaths.mainSqliteURL

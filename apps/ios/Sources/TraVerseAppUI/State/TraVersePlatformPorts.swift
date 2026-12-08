@@ -46,7 +46,7 @@ public enum AtlasBackupPreconditionValidator {
     private static let zipLocalFileHeader: [UInt8] = [0x50, 0x4B, 0x03, 0x04]
 
     public static func assertNotHealthKitPath(_ url: URL) throws {
-        let lowerPath = url.path.lowercased()
+        let lowerPath = url.path.lowercased() + "/" + url.resolvingSymlinksInPath().standardizedFileURL.path.lowercased()
         if lowerPath.contains("hk.sqlite") || lowerPath.contains("healthkit_dir") {
             throw TraVerseAtlasBackupError.healthKitPhiPathForbidden
         }
@@ -89,9 +89,12 @@ public struct ActivityImportDispatchResult: Sendable, Equatable {
     public let archiveName: String
     public let queuedFileCount: Int
 
-    public init(archiveName: String, queuedFileCount: Int) {
+    public let completedHexCount: Int?
+
+    public init(archiveName: String, queuedFileCount: Int, completedHexCount: Int? = nil) {
         self.archiveName = archiveName
         self.queuedFileCount = queuedFileCount
+        self.completedHexCount = completedHexCount
     }
 }
 

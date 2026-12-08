@@ -1,0 +1,54 @@
+name: AtlasSimulator
+options:
+  deploymentTarget:
+    iOS: "16.4"
+packages:
+  Shell:
+    path: ..
+  MapLibre:
+    url: https://github.com/maplibre/maplibre-gl-native-distribution
+    exactVersion: 6.28.0
+  Design:
+    path: ../../../packages/design-system
+  Fog:
+    path: ../../../packages/map-fog-engine
+  ZIP:
+    url: https://github.com/weichsel/ZIPFoundation.git
+    exactVersion: 0.9.20
+targets:
+  AtlasSimulator:
+    type: application
+    platform: iOS
+    sources:
+      - SimulatorApp.swift
+      - ../Sources/TraVerseAppUI
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: org.traverse.AtlasSimulator
+      GENERATE_INFOPLIST_FILE: YES
+      INFOPLIST_KEY_UILaunchScreen_Generation: YES
+      INFOPLIST_KEY_NSHealthShareUsageDescription: Импорт велосипедных тренировок в личный атлас.
+      OTHER_SWIFT_FLAGS: $(inherited) -Xcc -DMLN_RENDER_BACKEND_METAL=1
+      TARGETED_DEVICE_FAMILY: 1
+    dependencies:
+      - package: Shell
+        product: TraVerseAppCore
+      - package: MapLibre
+        product: MapLibre
+      - package: Design
+        product: TraVerseDesignSystem
+      - package: Fog
+        product: MapFogEngine
+      - package: ZIP
+        product: ZIPFoundation
+    postBuildScripts:
+      - name: Embed simulator native core
+        script: |
+          set -eu
+          target="$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH"
+          mkdir -p "$target"
+          cp "$TRAVERSE_SIM_NATIVE_CORE" "$target/libtraverse_native_core.dylib"
+          codesign --force --sign - "$target/libtraverse_native_core.dylib"
+        inputFiles:
+          - $(TRAVERSE_SIM_NATIVE_CORE)
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/libtraverse_native_core.dylib

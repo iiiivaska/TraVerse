@@ -1,0 +1,5 @@
+module RecABI [system] {
+    header "../../../../packages/ride-recording-core/include/tv_rec_core.h"
+    header "../../../../packages/offline-routing-core/include/tv_route_core.h"
+    export *
+}

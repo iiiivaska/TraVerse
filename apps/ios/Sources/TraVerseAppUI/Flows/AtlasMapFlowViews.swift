@@ -412,6 +412,9 @@ public struct MapHomeOfflineView: View {
                             TvToast(message: gpxError, tone: .error)
                         } else if let gpxStatus = store.lastGpxExportStatus {
                             TvToast(message: gpxStatus, tone: .success)
+                            if let file = store.lastGpxFileURL {
+                                ShareLink("Поделиться GPX", item: file)
+                            }
                         }
 
                         TvSecondaryButton(title: "ЭКСПОРТ КВЕСТА В .GPX (GARMIN / WAHOO)") {
@@ -514,7 +517,7 @@ public struct MapReliefModeToggleView: View {
                     .overlay(alignment: .top) {
                         VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
                             TvTopFloatingBar(
-                                title: "СЛОЙ РЕЛЬЕФА · HILLSHADE",
+                                title: store.mapViewportProvider is LiveMapLibreViewportProvider ? "РЕЛЬЕФ · 3D" : "СЛОЙ РЕЛЬЕФА · HILLSHADE",
                                 leadingIcon: .hexagon,
                                 actions: [
                                     TvFloatingBarAction(id: "layers", icon: .layers, accessibilityLabel: "Атлас") {
@@ -544,7 +547,7 @@ public struct MapReliefModeToggleView: View {
 
             VStack(spacing: theme.metrics.spacingSm) {
                 TvOverlayBadge(
-                    leadingText: "relief.pmtiles · SRTM",
+                    leadingText: store.mapViewportProvider is LiveMapLibreViewportProvider ? "Здания · OSM" : "relief.pmtiles · SRTM",
                     trailingText: "© OpenStreetMap contributors",
                     icon: .shield,
                     surfacePreference: store.surfaceGlassPreference,
