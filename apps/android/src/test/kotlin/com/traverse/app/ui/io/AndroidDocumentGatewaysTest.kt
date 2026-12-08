@@ -2,6 +2,7 @@ package com.traverse.app.ui.io
 
 import com.traverse.adapters.location.LocationAccuracyState
 import com.traverse.adapters.location.LocationAuthorizationState
+import com.traverse.adapters.nativebridge.DemElevationProvider
 import com.traverse.adapters.nativebridge.JvmJniNativeBridge
 import com.traverse.adapters.nativebridge.NativeParsedTrack
 import com.traverse.adapters.nativebridge.NativeImportFormat
@@ -833,6 +834,87 @@ class AndroidDocumentGatewaysTest {
         }
     }
 
+    @Test
+    fun demProviderNegativeCachesCorruptPackAlongsideValidPackWithoutThrashing() = runTest {
+        val root = Files.createTempDirectory("dem-negative-cache").toFile()
+        val native = JvmJniNativeBridge.loadFromAbsolutePath(checkNotNull(System.getProperty("traverse.jni.lib.path"))).recording
+        val validPackDir = File(root, "pack-a-valid").apply { mkdirs() }
+        val corruptPackDir = File(root, "pack-b-corrupt").apply { mkdirs() }
+        val validFile = File(validPackDir, RegionPackDemProvider.HEX_INDEX_FILENAME)
+        val corruptFile = File(corruptPackDir, RegionPackDemProvider.HEX_INDEX_FILENAME)
+        try {
+            val moscowLat = 55.7539
+            val moscowLon = 37.6208
+            val moscowDisk = native.gridDiskK1(native.latLngToCell(moscowLat, moscowLon, 10))
+            validFile.writeBytes(encodeTvz1(buildTvhxBytes(moscowDisk.associateWith { 180.toShort() })))
+            corruptFile.writeBytes("CORRUPT_UNFINISHED_PACK".encodeToByteArray())
+
+            val diagnostics = ArrayList<String>()
+            val provider = RegionPackDemProvider(root, native, onDiagnostic = diagnostics::add)
+            repeat(20) {
+                val elev = provider.elevationMeters(moscowLat, moscowLon)
+                assertNotNull(elev)
+                assertEquals(180.0, elev, 0.1)
+            }
+            assertEquals(1, provider.reloadCount, "Corrupt pack must be negative-cached without re-scanning")
+            assertEquals(2, provider.fileReadCount, "Valid and corrupt files must each be read once across 20 queries")
+            assertEquals(1, diagnostics.size, "Diagnostic for corrupt pack must be emitted once per fingerprint")
+
+            // Replacing the corrupt pack with a valid Berlin pack invalidates negative cache and loads cleanly
+            val berlinLat = 52.5145
+            val berlinLon = 13.3501
+            val berlinDisk = native.gridDiskK1(native.latLngToCell(berlinLat, berlinLon, 10))
+            val repairedStage = File(corruptPackDir, ".repaired.tmp")
+            repairedStage.writeBytes(encodeTvz1(buildTvhxBytes(berlinDisk.associateWith { 42.toShort() })))
+            Files.move(
+                repairedStage.toPath(),
+                corruptFile.toPath(),
+                StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING,
+            )
+            val berlinElev = provider.elevationMeters(berlinLat, berlinLon)
+            assertNotNull(berlinElev)
+            assertEquals(42.0, berlinElev, 0.1)
+            assertEquals(2, provider.reloadCount)
+
+            // Also verify single-pass DEM memoization across classifySegments + trackToCells during Android import
+            var demCallCount = 0
+            val countingDem = DemElevationProvider { _, _ ->
+                demCallCount++
+                150.0
+            }
+            val clock = Clock { 1_760_000_000_000L }
+            val ids = UuidV7Generator(clock)
+            val graph = createTestGraph(
+                rootDir = root,
+                riderId = ids.next(),
+                clock = clock,
+                idGen = ids,
+                dispatcher = StandardTestDispatcher(testScheduler),
+                recording = native,
+                demElevationProvider = countingDem,
+                startCellResolver = { HexId(native.latLngToCell(it.latDeg, it.lonDeg, 8)) },
+            )
+            try {
+                val uniqueFixes = (0 until 10).map { i ->
+                    NativeGpsFix(1_760_000_000_000L + i * 1_000L, 55.7500 + i * 0.00005, 37.6000)
+                }
+                val batch = AndroidActivityImportBuilder.stageDocuments(
+                    root,
+                    graph,
+                    listOf("single_pass.gpx" to { "p".byteInputStream() }),
+                ) { _, _ -> listOf(NativeParsedTrack(NativeImportFormat.GPX, uniqueFixes)) }.getOrThrow()
+                val outcome = batch.candidates.single().parse()
+                assertTrue(outcome is ImportEntryOutcome.Parsed)
+                assertEquals(uniqueFixes.size, demCallCount, "DEM provider must be sampled once per unique track coordinate")
+            } finally {
+                graph.close()
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     private fun buildTvhxBytes(cells: Map<Long, Short>): ByteArray {
         val sorted = cells.entries.sortedWith { a, b -> java.lang.Long.compareUnsigned(a.key, b.key) }
         val records = ByteBuffer.allocate(sorted.size * 12).order(ByteOrder.LITTLE_ENDIAN)
@@ -995,6 +1077,7 @@ class AndroidDocumentGatewaysTest {
         idGen: UuidV7Generator,
         dispatcher: kotlinx.coroutines.CoroutineDispatcher,
         recording: NativeRecordingBridge = StubRecBridge,
+        demElevationProvider: DemElevationProvider? = null,
         startCellResolver: StartCellResolverPort,
     ): TraVerseAppGraph {
         val paths = TraVerseStoragePaths(
@@ -1024,6 +1107,7 @@ class AndroidDocumentGatewaysTest {
             idGenerator = idGen,
             parentScope = CoroutineScope(dispatcher),
             ownsScope = false,
+            demElevationProvider = demElevationProvider,
             startCellResolver = startCellResolver,
         )
     }

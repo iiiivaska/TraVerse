@@ -81,7 +81,22 @@ public final class RegionPackDemProvider: @unchecked Sendable {
     private let regionPacksDirectory: URL
     private let nativeCore: any NativeCoreBridging
     private let lock = NSLock()
+    private let reloadLock = NSLock()
     private var cachedSnapshot = DemSnapshot(fingerprints: [], tables: [])
+    private var _reloadCount = 0
+    private var _fileReadCount = 0
+
+    public var reloadCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return _reloadCount
+    }
+
+    public var fileReadCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return _fileReadCount
+    }
 
     public init(regionPacksDirectory: URL, nativeCore: any NativeCoreBridging) {
         self.regionPacksDirectory = regionPacksDirectory
@@ -159,12 +174,33 @@ public final class RegionPackDemProvider: @unchecked Sendable {
         }
         lock.unlock()
 
+        reloadLock.lock()
+        defer { reloadLock.unlock() }
+
+        let latestFiles = discoverHexIndexFiles()
+        let latestPairs: [(URL, FileFingerprint)] = latestFiles.compactMap { url in
+            Self.fingerprint(for: url).map { (url, $0) }
+        }
+        let latestFingerprints = latestPairs.map(\.1)
+
+        lock.lock()
+        if cachedSnapshot.fingerprints == latestFingerprints {
+            let snap = cachedSnapshot
+            lock.unlock()
+            return snap
+        }
+        _reloadCount += 1
+        lock.unlock()
+
         var tables = [HexDemTable]()
         var fingerprints = [FileFingerprint]()
-        for file in files {
-            if let (table, fp) = readAndParseWithRetry(file: file) {
+        for (file, observedFp) in latestPairs {
+            if let (table, actualFp) = readAndParseWithRetry(file: file) {
                 tables.append(table)
-                fingerprints.append(fp)
+                fingerprints.append(actualFp)
+            } else if FileManager.default.fileExists(atPath: file.path) {
+                // INVARIANT: negative-cache corrupt/unreadable pack fingerprint so repeated lookups never thrash disk/CPU until the file changes.
+                fingerprints.append(observedFp)
             }
         }
         let next = DemSnapshot(fingerprints: fingerprints, tables: tables)
@@ -209,6 +245,9 @@ public final class RegionPackDemProvider: @unchecked Sendable {
                 if attempt == 1 { return nil }
                 continue
             }
+            lock.lock()
+            _fileReadCount += 1
+            lock.unlock()
             guard let payload = decompressPayload(raw),
                   let table = Self.parseTvhx(payload) else {
                 return nil

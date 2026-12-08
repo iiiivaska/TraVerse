@@ -88,8 +88,8 @@ tv_rec_status_t traverse::rec::detail::classified_track_cells(const tv_rec_gps_f
     *output = nullptr;
     *size = 0;
     if (res < 0 || res > 15) return TV_REC_ERR_INVALID_ARG;
-    if (count == 0u) return TV_REC_OK;
     if (!fixes) return TV_REC_ERR_INVALID_ARG;
+    if (count == 0u) return TV_REC_OK;
     tv_rec_anticheat_result_t result{};
     const auto status = tv_rec_classify_segments(fixes, count, elevation_fn, elevation_ctx, &result);
     if (status != TV_REC_OK) return status;
@@ -134,13 +134,6 @@ tv_rec_status_t traverse::rec::detail::classified_track_cells(const tv_rec_gps_f
 
 tv_rec_status_t tv_rec_track_to_cells(const tv_rec_gps_fix_t* fixes, size_t count, int res,
                                       uint64_t** output, size_t* size) {
-    if (!fixes && count > 0u) return TV_REC_ERR_INVALID_ARG;
-    if (!fixes && count == 0u) {
-        if (!output || !size || res < 0 || res > 15) return TV_REC_ERR_INVALID_ARG;
-        *output = nullptr;
-        *size = 0;
-        return TV_REC_ERR_INVALID_ARG;
-    }
     return traverse::rec::detail::classified_track_cells(
         fixes, count, res, false, nullptr, nullptr, output, size);
 }

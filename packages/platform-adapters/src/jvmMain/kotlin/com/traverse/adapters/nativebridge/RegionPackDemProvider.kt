@@ -8,6 +8,7 @@ import java.nio.ByteOrder
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.attribute.BasicFileAttributes
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.CRC32
 import java.util.zip.DataFormatException
 import java.util.zip.Inflater
@@ -66,9 +67,17 @@ class RegionPackDemProvider(
     }
 
     private val reloadLock = Any()
+    private val reloadCounter = AtomicInteger(0)
+    private val fileReadCounter = AtomicInteger(0)
 
     @Volatile
     private var cachedSnapshot: DemSnapshot = DemSnapshot(emptyList(), emptyList())
+
+    val reloadCount: Int
+        get() = reloadCounter.get()
+
+    val fileReadCount: Int
+        get() = fileReadCounter.get()
 
     override fun elevationMeters(latDeg: Double, lonDeg: Double): Double? {
         if (!latDeg.isFinite() || !lonDeg.isFinite() || latDeg !in -90.0..90.0 || lonDeg !in -180.0..180.0) {
@@ -142,16 +151,26 @@ class RegionPackDemProvider(
         }
 
         synchronized(reloadLock) {
+            val latestFiles = discoverHexIndexFiles()
+            val latestFingerprints = latestFiles.map(::fingerprintFor)
             val recheck = cachedSnapshot
-            if (recheck.fingerprints == currentFingerprints) {
+            if (recheck.fingerprints == latestFingerprints) {
                 return recheck
             }
-            val loadedTables = ArrayList<HexDemTable>(currentFiles.size)
-            val resolvedFingerprints = ArrayList<FileFingerprint>(currentFiles.size)
-            for (file in currentFiles) {
-                val parsed = readAndParseWithRetry(file) ?: continue
-                loadedTables.add(parsed.first)
-                resolvedFingerprints.add(parsed.second)
+            reloadCounter.incrementAndGet()
+            val loadedTables = ArrayList<HexDemTable>(latestFiles.size)
+            val resolvedFingerprints = ArrayList<FileFingerprint>(latestFiles.size)
+            for (idx in latestFiles.indices) {
+                val file = latestFiles[idx]
+                val observedFp = latestFingerprints[idx]
+                val parsed = readAndParseWithRetry(file)
+                if (parsed != null) {
+                    loadedTables.add(parsed.first)
+                    resolvedFingerprints.add(parsed.second)
+                } else if (file.exists()) {
+                    // INVARIANT: negative-cache unreadable/corrupt pack fingerprint so repeated lookups never thrash disk/CPU until the file changes.
+                    resolvedFingerprints.add(observedFp)
+                }
             }
             val next = DemSnapshot(
                 fingerprints = resolvedFingerprints,
@@ -212,8 +231,15 @@ class RegionPackDemProvider(
                     return null
                 }
                 val raw = Files.readAllBytes(file.toPath())
-                val decompressed = decompressPayload(raw) ?: return null
-                val table = parseTvhx(decompressed) ?: return null
+                fileReadCounter.incrementAndGet()
+                val decompressed = decompressPayload(raw) ?: run {
+                    onDiagnostic?.invoke("DEM hex_index decompression failed")
+                    return null
+                }
+                val table = parseTvhx(decompressed) ?: run {
+                    onDiagnostic?.invoke("DEM hex_index TVHX header/CRC invalid")
+                    return null
+                }
                 return table to fp.copy(byteLength = raw.size.toLong())
             } catch (_: NoSuchFileException) {
                 if (attempt == 1) return null

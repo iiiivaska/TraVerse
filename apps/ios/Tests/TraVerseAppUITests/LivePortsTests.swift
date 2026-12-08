@@ -612,6 +612,44 @@ final class LivePortsTests: XCTestCase {
         XCTAssertNil(failureMessage)
     }
 
+    func testRegionPackDemProviderNegativeCachesCorruptPackAlongsideValidPackWithoutThrashing() throws {
+        let core = try bridge()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let validPackDir = root.appendingPathComponent("pack-a-valid", isDirectory: true)
+        let corruptPackDir = root.appendingPathComponent("pack-b-corrupt", isDirectory: true)
+        try FileManager.default.createDirectory(at: validPackDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: corruptPackDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let moscowLat = 55.7539
+        let moscowLon = 37.6208
+        let moscowDisk = try core.gridDiskK1(try core.latLngToCell(lat: moscowLat, lon: moscowLon, resolution: 10))
+        let validFile = validPackDir.appendingPathComponent(RegionPackDemProvider.hexIndexFilename)
+        let corruptFile = corruptPackDir.appendingPathComponent(RegionPackDemProvider.hexIndexFilename)
+        try encodeTvz1Data(buildTvhxData(Dictionary(uniqueKeysWithValues: moscowDisk.map { ($0, Int16(180)) }))).write(to: validFile)
+        try Data("CORRUPT_UNFINISHED_PACK".utf8).write(to: corruptFile)
+
+        let provider = RegionPackDemProvider(regionPacksDirectory: root, nativeCore: core)
+        for _ in 0..<20 {
+            let elev = try XCTUnwrap(provider.elevationMeters(latitude: moscowLat, longitude: moscowLon))
+            XCTAssertEqual(elev, 180.0, accuracy: 0.1)
+        }
+        XCTAssertEqual(provider.reloadCount, 1)
+        XCTAssertEqual(provider.fileReadCount, 2)
+
+        // Replacing the corrupt file with a valid pack invalidates the negative cache entry
+        let berlinLat = 52.5145
+        let berlinLon = 13.3501
+        let berlinDisk = try core.gridDiskK1(try core.latLngToCell(lat: berlinLat, lon: berlinLon, resolution: 10))
+        let stage = corruptPackDir.appendingPathComponent(".repaired.tmp")
+        try encodeTvz1Data(buildTvhxData(Dictionary(uniqueKeysWithValues: berlinDisk.map { ($0, Int16(42)) }))).write(to: stage)
+        _ = try FileManager.default.replaceItemAt(corruptFile, withItemAt: stage)
+
+        let berlinElev = try XCTUnwrap(provider.elevationMeters(latitude: berlinLat, longitude: berlinLon))
+        XCTAssertEqual(berlinElev, 42.0, accuracy: 0.1)
+        XCTAssertEqual(provider.reloadCount, 2)
+    }
+
     private func makeGpx(points: [NativeTrackPoint]) -> Data {
         let iso = ISO8601DateFormatter()
         let body = points.map { pt -> String in

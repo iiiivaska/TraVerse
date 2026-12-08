@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
+import com.traverse.adapters.nativebridge.DemElevationProvider
 import com.traverse.adapters.nativebridge.NativeImportFormat
 import com.traverse.adapters.nativebridge.NativeParsedTrack
 import com.traverse.adapters.nativebridge.TrackClassificationMapper
@@ -354,8 +355,15 @@ object AndroidActivityImportBuilder {
         graph: TraVerseAppGraph,
     ): Ride {
         require(parsed.points.isNotEmpty()) { "В треке нет GPS-точек" }
+        // Memoize DEM lookups once per unique coordinate so classifySegments and trackToCells share one sampling pass.
+        val demMemo = HashMap<Pair<Long, Long>, Double?>(parsed.points.size)
+        val cachedDem = DemElevationProvider { lat, lon ->
+            demMemo.getOrPut(lat.toRawBits() to lon.toRawBits()) {
+                graph.demElevationProvider.elevationMeters(lat, lon)
+            }
+        }
         val classification =
-            graph.nativeRecording.classifySegments(parsed.points, graph.demElevationProvider)
+            graph.nativeRecording.classifySegments(parsed.points, cachedDem)
         val segments =
             TrackClassificationMapper.buildSegments(
                 fixes = parsed.points,
@@ -372,7 +380,7 @@ object AndroidActivityImportBuilder {
         val track = Track(graph.idGenerator.next(), id, segments = segments)
         val cells =
             graph.nativeRecording
-                .trackToCells(parsed.points, 10, graph.demElevationProvider)
+                .trackToCells(parsed.points, 10, cachedDem)
                 .mapTo(linkedSetOf(), ::HexId)
         val res7Cells =
             cells.mapNotNull { hex -> runCatching { graph.h3.parent(hex, 7) }.getOrNull() }

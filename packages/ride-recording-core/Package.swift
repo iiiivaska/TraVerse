@@ -48,6 +48,7 @@ let package = Package(
                 "src/cellset.cpp",
                 "src/h3.cpp",
                 "src/mobile.cpp",
+                "src/zstd_decode.cpp",
                 // WHY: h3_spm_*.c wrap vendor/h3/lib/*.c in #pragma GCC visibility push(hidden)
                 // (equivalent to -fvisibility=hidden without .unsafeFlags, keeping SemVer tag consumers valid).
                 "src/h3_spm_core.c",

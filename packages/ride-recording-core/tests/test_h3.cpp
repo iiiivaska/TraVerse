@@ -97,6 +97,12 @@ int main() {
     CHECK(count >= 4);
     tv_rec_cellset_free(cells);
 
+    // (NULL, 0) parity between tv_rec_track_to_cells and tv_rec_track_to_cells_with_elevation
+    CHECK(tv_rec_track_to_cells(nullptr, 0, 10, &cells, &count) == TV_REC_ERR_INVALID_ARG);
+    CHECK(tv_rec_track_to_cells_with_elevation(nullptr, 0, 10, 0, nullptr, nullptr, &cells, &count) == TV_REC_ERR_INVALID_ARG);
+    CHECK(tv_rec_track_to_cells(descent, 0, 10, &cells, &count) == TV_REC_OK && count == 0 && cells == nullptr);
+    CHECK(tv_rec_track_to_cells_with_elevation(descent, 0, 10, 0, nullptr, nullptr, &cells, &count) == TV_REC_OK && count == 0 && cells == nullptr);
+
     // Timeless GPX (UNVERIFIED_NO_TIMESTAMP): unlocks only directly observed cells, never interpolates gaps, breaks >300m teleports.
     tv_rec_gps_fix_t timeless[3]{};
     timeless[0].lat_deg = 55.7539; timeless[0].lon_deg = 37.6208;
