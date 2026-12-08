@@ -77,7 +77,7 @@ def main():
                 archive.extractall(work)
             timestamp, fingerprint = (
                 "2026-12-05T00:00:00Z",
-                sha256_file(work / "fixture.osm.pbf"),
+                config["fixture_osm_sha256"],
             )
             mode = "fixture"
             if (
