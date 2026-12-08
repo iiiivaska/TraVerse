@@ -75,6 +75,7 @@ android {
 
 dependencies {
     implementation(project(":packages:presentation-core"))
+    implementation("com.traverse.sdk:android:0.2.0-SNAPSHOT")
     implementation(project(":packages:storage")) {
         // WHY: Android runtime uses sqldelight-android-driver; exclude desktop sqlite-jdbc native JAR from APK budget.
         exclude(group = "org.xerial", module = "sqlite-jdbc")

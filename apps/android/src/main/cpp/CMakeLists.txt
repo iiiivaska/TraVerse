@@ -32,6 +32,7 @@ add_subdirectory("${TRAVERSE_REPO_ROOT}/packages/offline-routing-core" "${CMAKE_
 add_subdirectory("${TRAVERSE_REPO_ROOT}/packages/map-fog-engine/fog-prep" "${CMAKE_CURRENT_BINARY_DIR}/l0_fog")
 
 add_library(traverse_android_jni_obj OBJECT
+    region_pack.cpp
     "${TRAVERSE_REPO_ROOT}/packages/platform-adapters/native/src/traverse_jni_bridge.cpp"
     "${TRAVERSE_REPO_ROOT}/packages/platform-adapters/native/src/flight_recorder.cpp"
     "${TRAVERSE_REPO_ROOT}/packages/platform-adapters/native/src/mmap_blackbox.cpp"

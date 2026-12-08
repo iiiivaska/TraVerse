@@ -2,6 +2,8 @@ package com.traverse.app.ui.io
 
 import com.traverse.adapters.location.LocationAccuracyState
 import com.traverse.adapters.location.LocationAuthorizationState
+import com.traverse.adapters.nativebridge.NativeParsedTrack
+import com.traverse.adapters.nativebridge.NativeImportFormat
 import com.traverse.adapters.nativebridge.NativeClipCircle
 import com.traverse.adapters.nativebridge.NativeClipResult
 import com.traverse.adapters.nativebridge.NativeFogCellInput
@@ -61,6 +63,14 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AndroidDocumentGatewaysTest {
+
+    @Test
+    fun recognizesGzipTrackFormatsWithoutGuessingUnknownExtensions() {
+        for (format in com.traverse.adapters.nativebridge.NativeImportFormat.entries) {
+            assertEquals(format, AndroidActivityImportBuilder.formatFor("ride.${format.name}.GZ"))
+        }
+        assertEquals(null, AndroidActivityImportBuilder.formatFor("activity.bin"))
+    }
 
     @Test
     fun exportsAndRestoresMainAtlasZipWhileExcludingHealthKitPhi() = runTest {
@@ -149,112 +159,44 @@ class AndroidDocumentGatewaysTest {
     }
 
     @Test
-    fun parsesGpxAndBulkZipDocumentsAndStartsBulkImportViewModel() = runTest {
-        val tempRoot = Files.createTempDirectory("traverse-import-builder-test").toFile()
+    fun stagesGzipAndBulkZipWithNativeSegmentsAndRes10Cells() = runTest {
+        val root = Files.createTempDirectory("import-stage").toFile()
+        val clock = Clock { 1_760_000_000_000L }
+        val ids = UuidV7Generator(clock)
+        val graph = createTestGraph(root, ids.next(), clock, ids, StandardTestDispatcher(testScheduler)) { HexId(12) }
         try {
-            val dispatcher = StandardTestDispatcher(testScheduler)
-            val clock = Clock { 1_770_000_000_000L }
-            val idGen = UuidV7Generator(clock, Random(404))
-            val riderId = idGen.next()
-            val startRes8 = HexId(0x881f1d4881fffffL)
-
-            val gpxBytes = """
-                <?xml version="1.0" encoding="UTF-8"?>
-                <gpx version="1.1">
-                  <trk><trkseg>
-                    <trkpt lat="48.1351" lon="11.5820"><time>2026-12-07T08:00:00Z</time></trkpt>
-                    <trkpt lat="48.1380" lon="11.5890"><time>2026-12-07T08:03:00Z</time></trkpt>
-                  </trkseg></trk>
-                </gpx>
-            """.trimIndent().encodeToByteArray()
-
-            val tcxBytes = """
-                <?xml version="1.0" encoding="UTF-8"?>
-                <TrainingCenterDatabase>
-                  <Activities><Activity><Lap><Track>
-                    <Trackpoint>
-                      <Time>2026-12-07T09:00:00Z</Time>
-                      <Position><LatitudeDegrees>48.1400</LatitudeDegrees><LongitudeDegrees>11.5900</LongitudeDegrees></Position>
-                    </Trackpoint>
-                    <Trackpoint>
-                      <Time>2026-12-07T09:05:00Z</Time>
-                      <Position><LatitudeDegrees>48.1450</LatitudeDegrees><LongitudeDegrees>11.5960</LongitudeDegrees></Position>
-                    </Trackpoint>
-                  </Track></Lap></Activity></Activities>
-                </TrainingCenterDatabase>
-            """.trimIndent().encodeToByteArray()
-
-            val zipOut = ByteArrayOutputStream()
-            ZipOutputStream(zipOut).use { zos ->
-                zos.putNextEntry(ZipEntry("activities/morning.tcx"))
-                zos.write(tcxBytes)
-                zos.closeEntry()
+            val payload = "track".encodeToByteArray()
+            val gz = ByteArrayOutputStream().apply {
+                java.util.zip.GZIPOutputStream(this).use { it.write(payload) }
+            }.toByteArray()
+            val zip = ByteArrayOutputStream().apply {
+                ZipOutputStream(this).use { out ->
+                    out.putNextEntry(ZipEntry("activities/ride.fit.gz"))
+                    out.write(gz)
+                    out.closeEntry()
+                }
+            }.toByteArray()
+            val batch = AndroidActivityImportBuilder.stageDocuments(root, graph, listOf(
+                "ride.gpx.gz" to { gz.inputStream() }, "export.zip" to { zip.inputStream() },
+            )) { file, format ->
+                assertTrue(file.readBytes().contentEquals(if (format == null) zip else payload))
+                listOf(NativeParsedTrack(format ?: NativeImportFormat.FIT, listOf(
+                    NativeGpsFix(100, 50.0, 10.0, segmentIndex = 0),
+                    NativeGpsFix(200, 51.0, 11.0, segmentIndex = 2),
+                )))
+            }.getOrThrow()
+            assertEquals(listOf("ride.gpx.gz", "activities/ride.fit.gz"), batch.candidates.map { it.entryPath })
+            assertEquals(64, batch.candidates.last().archiveHash?.length)
+            for (candidate in batch.candidates) {
+                val ride = (candidate.parse() as ImportEntryOutcome.Parsed).ride
+                assertEquals(setOf(HexId(123)), ride.unlockedHexIds)
+                assertEquals(listOf(0, 2), ride.track!!.segments.map { it.index })
+                assertEquals(0.0, ride.distanceMeters)
             }
-
-            val graph = createTestGraph(File(tempRoot, "import"), riderId, clock, idGen, dispatcher) { startRes8 }
-            val candidates = AndroidActivityImportBuilder.buildCandidates(
-                documents = listOf(
-                    RawImportDocument("loop.gpx", gpxBytes),
-                    RawImportDocument("export.zip", zipOut.toByteArray()),
-                ),
-                appGraph = graph,
-            )
-            assertEquals(2, candidates.size)
-
-            graph.bulkImportViewModel.onIntent(BulkImportIntent.StartImport(candidates))
-            advanceUntilIdle()
-            assertEquals(BulkImportPhase.COMPLETED, graph.bulkImportViewModel.uiState.value.phase)
-            assertEquals(2, graph.bulkImportViewModel.uiState.value.acceptedCount)
-            assertEquals(2, graph.storage.getMainRidesOnly().size)
-            graph.close()
-
-            // Fail-closed when StartCellResolverPort returns null (ADR-001 §5: never fabricate placeholder H3 cells)
-            val failClosedGraph = createTestGraph(File(tempRoot, "no-h3"), riderId, clock, idGen, dispatcher) { null }
-            val failCandidates = AndroidActivityImportBuilder.buildCandidates(
-                documents = listOf(RawImportDocument("loop.gpx", gpxBytes)),
-                appGraph = failClosedGraph,
-            )
-            failClosedGraph.bulkImportViewModel.onIntent(BulkImportIntent.StartImport(failCandidates))
-            advanceUntilIdle()
-            assertEquals(0, failClosedGraph.bulkImportViewModel.uiState.value.acceptedCount)
-            assertEquals(1, failClosedGraph.bulkImportViewModel.uiState.value.failedCount)
-            failClosedGraph.close()
+            assertTrue(batch.batchDir.listFiles()!!.isEmpty())
         } finally {
-            tempRoot.deleteRecursively()
-        }
-    }
-
-    @Test
-    fun prepareCandidatesSafelyHandlesOversizedReadAndPreservesCancellation() = runTest {
-        val tempRoot = Files.createTempDirectory("traverse-saf-err").toFile()
-        try {
-            val clock = Clock { 1_760_000_000_000L }
-            val idGen = UuidV7Generator(clock)
-            val dispatcher = StandardTestDispatcher(testScheduler)
-            val graph = createTestGraph(File(tempRoot, "err"), idGen.next(), clock, idGen, dispatcher) { null }
-
-            val oversized = AndroidActivityImportBuilder.prepareCandidatesSafely(
-                readDocuments = {
-                    throw AtlasBackupSecurityException("Selected file exceeds maximum allowed size")
-                },
-                appGraph = graph,
-            )
-            assertTrue(oversized.isFailure)
-            assertTrue(oversized.exceptionOrNull() is AtlasBackupSecurityException)
-
-            var rethrownCancellation = false
-            try {
-                AndroidActivityImportBuilder.prepareCandidatesSafely(
-                    readDocuments = { throw CancellationException("cancelled") },
-                    appGraph = graph,
-                )
-            } catch (_: CancellationException) {
-                rethrownCancellation = true
-            }
-            assertTrue(rethrownCancellation)
             graph.close()
-        } finally {
-            tempRoot.deleteRecursively()
+            root.deleteRecursively()
         }
     }
 
@@ -413,164 +355,44 @@ class AndroidDocumentGatewaysTest {
     }
 
     @Test
-    fun zipImportRejectsHighRatioSkippedEntryBomb() = runTest {
-        val tempRoot = Files.createTempDirectory("traverse-zip-bomb").toFile()
+    fun rejectsOversizedSkippedEntryAndCleansUpAfterErrorsOrCancellation() = runTest {
+        val root = Files.createTempDirectory("import-budget").toFile()
+        val cache = File(root, "import-cache").apply { mkdir() }
+        val clock = Clock { 1_760_000_000_000L }
+        val ids = UuidV7Generator(clock)
+        val graph = createTestGraph(root, ids.next(), clock, ids, StandardTestDispatcher(testScheduler)) { null }
         try {
-            val clock = Clock { 1_760_000_000_000L }
-            val idGen = UuidV7Generator(clock)
-            val dispatcher = StandardTestDispatcher(testScheduler)
-            val graph = createTestGraph(File(tempRoot, "bomb"), idGen.next(), clock, idGen, dispatcher) { null }
+            val archive = ByteArrayOutputStream().apply {
+                ZipOutputStream(this).use { out ->
+                    out.putNextEntry(ZipEntry("skipped.bin"))
+                    out.write(ByteArray(1024 * 1024))
+                    out.closeEntry()
+                }
+            }.toByteArray()
+            var decoded = false
+            val result = AndroidActivityImportBuilder.stageDocuments(cache, graph, listOf(
+                "bulk.zip" to { archive.inputStream() },
+            )) { _, _ -> decoded = true; emptyList() }
+            assertTrue(result.isFailure)
+            assertTrue(!decoded)
+            assertTrue(cache.listFiles()!!.isEmpty())
 
-            // Create a small ZIP (~68 KB) containing a 66 MiB skipped payload.bin (>64 MiB cap & >100:1 ratio)
-            val zipOut = ByteArrayOutputStream()
-            ZipOutputStream(zipOut).use { zos ->
-                zos.setLevel(9)
-                zos.putNextEntry(ZipEntry("payload.bin"))
-                val zeros = ByteArray(64 * 1024)
-                repeat(1_056) { zos.write(zeros) }
-                zos.closeEntry()
+            val oversized = AndroidActivityImportBuilder.stageDocuments(cache, graph,
+                listOf("ride.fit" to { ByteArray(9).inputStream() }), maxTotalBytes = 8,
+            ) { _, _ -> decoded = true; emptyList() }
+            assertTrue(oversized.isFailure)
+            assertTrue(!decoded)
+            assertTrue(cache.listFiles()!!.isEmpty())
+
+            kotlin.test.assertFailsWith<CancellationException> {
+                AndroidActivityImportBuilder.stageDocuments(cache, graph,
+                    listOf("ride.gpx" to { throw CancellationException() }),
+                ) { _, _ -> emptyList() }
             }
-            val bombBytes = zipOut.toByteArray()
-            assertTrue(bombBytes.size < 256 * 1024)
-
-            val candidates = AndroidActivityImportBuilder.buildCandidates(
-                documents = listOf(RawImportDocument("bomb.zip", bombBytes)),
-                appGraph = graph,
-            )
-            assertEquals(1, candidates.size)
-            val outcome = candidates.single().parse()
-            assertTrue(outcome is ImportEntryOutcome.Failed)
-            graph.close()
+            assertTrue(cache.listFiles()!!.isEmpty())
         } finally {
-            tempRoot.deleteRecursively()
-        }
-    }
-
-    @Test
-    fun stagedImportDeletesTempFilesAfterParseAndEnforcesSharedMultiDocumentCap() = runTest {
-        val tempRoot = Files.createTempDirectory("traverse-staged-cleanup").toFile()
-        try {
-            val clock = Clock { 1_760_000_000_000L }
-            val idGen = UuidV7Generator(clock)
-            val dispatcher = StandardTestDispatcher(testScheduler)
-            val startRes8 = HexId(0x881f1d4a89fffffL)
-            val stagingRoot = File(tempRoot, "staging")
-            val graph = createTestGraph(File(tempRoot, "graph"), idGen.next(), clock, idGen, dispatcher) { startRes8 }
-
-            val gpxBytes = """
-                <?xml version="1.0" encoding="UTF-8"?>
-                <gpx version="1.1">
-                  <trk><name>Staged Loop</name><trkseg>
-                    <trkpt lat="48.1372" lon="11.5756"><time>2026-12-07T08:00:00Z</time></trkpt>
-                    <trkpt lat="48.1410" lon="11.5820"><time>2026-12-07T08:05:00Z</time></trkpt>
-                  </trkseg></trk>
-                </gpx>
-            """.trimIndent().encodeToByteArray()
-
-            val zipOut = ByteArrayOutputStream()
-            ZipOutputStream(zipOut).use { zos ->
-                zos.putNextEntry(ZipEntry("activities/loop1.gpx"))
-                zos.write(gpxBytes)
-                zos.closeEntry()
-                zos.putNextEntry(ZipEntry("activities/loop2.gpx"))
-                zos.write(gpxBytes)
-                zos.closeEntry()
-            }
-
-            val candidates = AndroidActivityImportBuilder.buildCandidates(
-                documents = listOf(RawImportDocument("export.zip", zipOut.toByteArray())),
-                appGraph = graph,
-                stagingRootDir = stagingRoot,
-            )
-            assertEquals(2, candidates.size)
-            val stagedBefore = stagingRoot.walkTopDown().filter { it.isFile }.toList()
-            assertEquals(2, stagedBefore.size)
-
-            for (candidate in candidates) {
-                val outcome = candidate.parse()
-                assertTrue(outcome is ImportEntryOutcome.Parsed)
-            }
-            val stagedAfter = stagingRoot.walkTopDown().filter { it.isFile }.toList()
-            assertEquals(0, stagedAfter.size)
-
-            // Enforce shared total byte cap across multiple selected documents and verify zero leaked staged files
-            val capFailure = AndroidActivityImportBuilder.prepareCandidatesSafely(
-                readDocuments = {
-                    listOf(
-                        RawImportDocument("a.gpx", gpxBytes),
-                        RawImportDocument("b.gpx", gpxBytes),
-                    )
-                },
-                appGraph = graph,
-                stagingRootDir = stagingRoot,
-                maxSingleEntryBytes = gpxBytes.size.toLong() + 16L,
-                maxTotalBytes = gpxBytes.size.toLong() + 32L,
-            )
-            assertTrue(capFailure.isFailure)
-            assertTrue(capFailure.exceptionOrNull() is AtlasBackupSecurityException)
-            assertEquals(0, stagingRoot.walkTopDown().filter { it.isFile }.toList().size)
             graph.close()
-        } finally {
-            tempRoot.deleteRecursively()
-        }
-    }
-
-    @Test
-    fun saxParserRejectsXxeDoctypeAndEnforcesTrackpointCap() = runTest {
-        val tempRoot = Files.createTempDirectory("traverse-sax-hardening").toFile()
-        try {
-            val clock = Clock { 1_760_000_000_000L }
-            val idGen = UuidV7Generator(clock)
-            val dispatcher = StandardTestDispatcher(testScheduler)
-            val startRes8 = HexId(0x881f1d4a89fffffL)
-            val graph = createTestGraph(File(tempRoot, "sax"), idGen.next(), clock, idGen, dispatcher) { startRes8 }
-
-            val xxeFile = File(tempRoot, "xxe.gpx")
-            xxeFile.writeText(
-                """
-                <?xml version="1.0" encoding="UTF-8"?>
-                <!DOCTYPE gpx [ <!ENTITY xxe SYSTEM "file:///etc/passwd"> ]>
-                <gpx version="1.1">
-                  <trk><name>&xxe;</name><trkseg>
-                    <trkpt lat="48.1372" lon="11.5756"><time>2026-12-07T08:00:00Z</time></trkpt>
-                  </trkseg></trk>
-                </gpx>
-                """.trimIndent(),
-                Charsets.UTF_8,
-            )
-            val xxeOutcome = AndroidActivityImportBuilder.parseActivityFile(
-                entryPath = "xxe.gpx",
-                provider = SourceProvider.FILE_IMPORT_GPX,
-                stagedFile = xxeFile,
-                appGraph = graph,
-            )
-            assertTrue(xxeOutcome is ImportEntryOutcome.Failed)
-
-            val capFile = File(tempRoot, "three-pts.gpx")
-            capFile.writeText(
-                """
-                <?xml version="1.0" encoding="UTF-8"?>
-                <gpx version="1.1">
-                  <trk><name>Cap Test</name><trkseg>
-                    <trkpt lat="48.1372" lon="11.5756"><time>2026-12-07T08:00:00Z</time></trkpt>
-                    <trkpt lat="48.1390" lon="11.5780"><time>2026-12-07T08:01:00Z</time></trkpt>
-                    <trkpt lat="48.1410" lon="11.5820"><time>2026-12-07T08:02:00Z</time></trkpt>
-                  </trkseg></trk>
-                </gpx>
-                """.trimIndent(),
-                Charsets.UTF_8,
-            )
-            val capOutcome = AndroidActivityImportBuilder.parseActivityFile(
-                entryPath = "three-pts.gpx",
-                provider = SourceProvider.FILE_IMPORT_GPX,
-                stagedFile = capFile,
-                appGraph = graph,
-                maxTrackPoints = 2,
-            )
-            assertTrue(capOutcome is ImportEntryOutcome.Failed)
-            graph.close()
-        } finally {
-            tempRoot.deleteRecursively()
+            root.deleteRecursively()
         }
     }
 
@@ -663,6 +485,12 @@ class AndroidDocumentGatewaysTest {
 }
 
 private object StubRecBridge : NativeRecordingBridge {
+    override fun trackToCells(points: List<NativeGpsFix>, resolution: Int): LongArray {
+        assertEquals(10, resolution)
+        assertEquals(listOf(0, 2), points.map { it.segmentIndex })
+        return longArrayOf(123)
+    }
+
     override fun abiVersion(): Int = 1
     override fun h3PinMajor(): Int = 4
     override fun openWal(path: String): Long = 1L

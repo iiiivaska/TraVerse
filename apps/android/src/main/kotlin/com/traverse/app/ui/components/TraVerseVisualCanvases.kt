@@ -71,7 +71,16 @@ fun AtlasMapBackdrop(
     style: AtlasBackdropStyle,
     modifier: Modifier = Modifier,
     privacyRadiusFraction: Float = 0.0f,
+    privacyCenter: com.traverse.domain.model.GeoCoordinate? = null,
+    privacyRadiusMeters: Double = 0.0,
 ) {
+    val host = LocalMapHost.current
+    if (host != null && style != AtlasBackdropStyle.SHARE_POSTCARD && host.packAvailable) {
+        Box(modifier.fillMaxSize()) {
+            TraVerseLiveMapLibreHost(host, style, privacyCenter, privacyRadiusMeters)
+        }
+        return
+    }
     val theme = LocalTvTheme.current
     val isDark = theme.mode == TvThemeMode.AtlasDark
     val isSunlight = theme.isOpaqueSurfaceRequired

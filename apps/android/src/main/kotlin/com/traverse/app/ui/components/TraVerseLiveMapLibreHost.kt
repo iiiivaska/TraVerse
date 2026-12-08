@@ -1,0 +1,371 @@
+package com.traverse.app.ui.components
+
+import android.content.ComponentCallbacks
+import android.content.res.Configuration
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.traverse.adapters.nativebridge.*
+import com.traverse.app.di.RegionPackRouting
+import com.traverse.app.di.TraVerseAppGraph
+import com.traverse.designsystem.generated.LocalTvTheme
+import com.traverse.designsystem.generated.TvTheme
+import com.traverse.domain.model.GeoCoordinate
+import com.traverse.mapfog.*
+import com.traverse.presentation.atlas.FogDisplayMode
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapView
+import org.maplibre.android.maps.Style
+import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.geojson.FeatureCollection
+import org.maplibre.geojson.LineString
+import org.maplibre.geojson.Point
+
+internal class LiveMapHost(val graph: TraVerseAppGraph, val preview: Boolean) {
+    val directory =
+        File(
+            graph.storagePaths.mainDbFile.parentFile?.parentFile,
+            "region_packs/ru-mow-moscow-center",
+        )
+    val tiles = File(directory, "basemap.pmtiles")
+    val packAvailable = tiles.isFile
+}
+
+internal val LocalMapHost = staticCompositionLocalOf<LiveMapHost?> { null }
+
+private val previewWaypoints =
+    listOf(
+        GeoCoordinate(55.7313, 37.6001),
+        GeoCoordinate(55.7270, 37.5917),
+        GeoCoordinate(55.7220, 37.5824),
+        GeoCoordinate(55.7186, 37.5744),
+        GeoCoordinate(55.7130, 37.5648),
+        GeoCoordinate(55.7115, 37.5551),
+    )
+
+private fun Color.css() =
+    "rgb(${(red * 255).toInt()},${(green * 255).toInt()},${(blue * 255).toInt()})"
+
+internal fun offlineStyle(tiles: File, theme: TvTheme, relief: Boolean): String {
+    val c = theme.colors
+    fun layer(id: String, type: String, source: String, paint: String, filter: String = "") =
+        """{"id":"$id","type":"$type","source":"moscow","source-layer":"$source",$filter"paint":{$paint}}"""
+    val layers =
+        listOf(
+            """{"id":"ground","type":"background","paint":{"background-color":"${c.surfaceBase.css()}"}}""",
+            layer("landuse", "fill", "landuse", """"fill-color":"${c.surfaceCard.css()}""""),
+            layer(
+                "parks",
+                "fill",
+                "park",
+                """"fill-color":"${c.accentRecordGreen.css()}","fill-opacity":0.55""",
+            ),
+            layer("water", "fill", "water", """"fill-color":"${c.accentCorridor.css()}""""),
+            layer(
+                "roads",
+                "line",
+                "transportation",
+                """"line-color":"${c.inkSecondary.css()}","line-width":["interpolate",["linear"],["zoom"],11,0.6,16,3.8]""",
+            ),
+            layer(
+                "cycleways",
+                "line",
+                "transportation",
+                """"line-color":"${c.accentRecordGreen.css()}","line-width":2""",
+                """"filter":["==","class","cycleway"],""",
+            ),
+            layer(
+                "buildings-3d",
+                "fill-extrusion",
+                "building",
+                """"fill-extrusion-color":"${c.borderStrong.css()}","fill-extrusion-height":["*",["to-number",["get","render_height"],4],${if(relief) 1.5 else 1.0}]""",
+            ),
+            """{"id":"planned-route","type":"line","source":"route","paint":{"line-color":"${theme.mapFog.routeHighlight.css()}","line-width":5}}""",
+        )
+    return """{"version":8,"sources":{"moscow":{"type":"vector","url":"pmtiles://file://${tiles.absolutePath}","attribution":"© OpenStreetMap contributors"},"route":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}},"layers":[${layers.joinToString()}]}"""
+}
+
+@Composable
+internal fun TraVerseLiveMapLibreHost(
+    host: LiveMapHost,
+    backdrop: AtlasBackdropStyle,
+    privacyCenter: GeoCoordinate?,
+    privacyRadiusMeters: Double,
+) {
+    val context = LocalContext.current
+    val owner = LocalLifecycleOwner.current
+    val theme = LocalTvTheme.current
+    val view =
+        remember(context, owner) {
+            MapView(context, MapEngineController.defaultSurfaceViewOptions()).apply {
+                onCreate(null)
+            }
+        }
+    val controller = remember(view) { MapEngineController() }
+    var map by remember(view) { mutableStateOf<MapLibreMap?>(null) }
+    var style by remember(view) { mutableStateOf<Style?>(null) }
+    var viewport by remember(view) { mutableStateOf<NativeFogViewport?>(null) }
+    val relief = backdrop == AtlasBackdropStyle.RELIEF_HILLSHADE
+    val graph = host.graph
+    val atlas by graph.atlasMapViewModel.uiState.collectAsStateWithLifecycle()
+    AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
+    DisposableEffect(view) {
+        var alive = true
+        var started = false
+        var resumed = false
+        val lifecycle =
+            object : DefaultLifecycleObserver {
+                override fun onStart(owner: LifecycleOwner) {
+                    view.onStart()
+                    started = true
+                }
+
+                override fun onResume(owner: LifecycleOwner) {
+                    view.onResume()
+                    resumed = true
+                }
+
+                override fun onPause(owner: LifecycleOwner) {
+                    if (resumed) view.onPause()
+                    resumed = false
+                }
+
+                override fun onStop(owner: LifecycleOwner) {
+                    if (started) view.onStop()
+                    started = false
+                }
+            }
+        val memory =
+            object : ComponentCallbacks {
+                override fun onConfigurationChanged(newConfig: Configuration) = Unit
+
+                override fun onLowMemory() = view.onLowMemory()
+            }
+        val surface =
+            object : SurfaceHolder.Callback {
+                override fun surfaceCreated(holder: SurfaceHolder) = controller.onSurfaceRecreated()
+
+                override fun surfaceChanged(
+                    holder: SurfaceHolder,
+                    format: Int,
+                    width: Int,
+                    height: Int,
+                ) = Unit
+
+                override fun surfaceDestroyed(holder: SurfaceHolder) = Unit
+            }
+        val holder = (view.renderView as SurfaceView).holder
+        holder.addCallback(surface)
+        owner.lifecycle.addObserver(lifecycle)
+        context.registerComponentCallbacks(memory)
+        view.getMapAsync { if (alive) map = it }
+        onDispose {
+            alive = false
+            holder.removeCallback(surface)
+            owner.lifecycle.removeObserver(lifecycle)
+            context.unregisterComponentCallbacks(memory)
+            lifecycle.onPause(owner)
+            lifecycle.onStop(owner)
+            view.onDestroy()
+            controller.close()
+        }
+    }
+    DisposableEffect(map, theme, relief) {
+        val active = map
+        var valid = true
+        style = null
+        val idle =
+            MapLibreMap.OnCameraIdleListener {
+                active?.let {
+                    val b = it.projection.visibleRegion.latLngBounds
+                    viewport =
+                        NativeFogViewport(
+                            b.latitudeSouth,
+                            b.latitudeNorth,
+                            b.longitudeWest,
+                            b.longitudeEast,
+                            it.cameraPosition.zoom,
+                            it.cameraPosition.tilt.toFloat(),
+                            0.15f,
+                            System.nanoTime(),
+                        )
+                }
+            }
+        if (active != null) {
+            active.addOnCameraIdleListener(idle)
+            val camera = active.cameraPosition
+            active.cameraPosition =
+                CameraPosition.Builder(camera)
+                    .target(if (camera.zoom < 1) LatLng(55.7245, 37.5845) else camera.target)
+                    .zoom(if (camera.zoom < 1) 13.5 else camera.zoom)
+                    .tilt(if (relief) 48.0 else 0.0)
+                    .build()
+            active.setStyle(Style.Builder().fromJson(offlineStyle(host.tiles, theme, relief))) {
+                loaded ->
+                if (valid) {
+                    controller.onStyleReloaded()
+                    controller.attachToMap(active, loaded, aboveLayerId = "buildings-3d")
+                    val fog = theme.mapFog.fog
+                    controller.setFogStyle(
+                        FogVisualConfig(
+                            theme.mapFog.fogAlpha.toDouble(),
+                            fogTintRgba = FogTintRgba(fog.red, fog.green, fog.blue),
+                        )
+                    )
+                    controller.setRecordingActive(
+                        backdrop == AtlasBackdropStyle.SUNLIGHT_NAVIGATION
+                    )
+                    style = loaded
+                    idle.onCameraIdle()
+                }
+            }
+        }
+        onDispose {
+            valid = false
+            active?.removeOnCameraIdleListener(idle)
+        }
+    }
+    LaunchedEffect(style, atlas.isFogOverlayVisible, atlas.fogDisplayMode) {
+        val visible = atlas.isFogOverlayVisible && atlas.fogDisplayMode != FogDisplayMode.CLEAN_MAP
+        style
+            ?.getLayer(MapEngineController.DEFAULT_FOG_LAYER_ID)
+            ?.setProperties(PropertyFactory.visibility(if (visible) "visible" else "none"))
+    }
+    LaunchedEffect(style, privacyCenter) {
+        if (style != null && privacyCenter != null) {
+            map?.moveCamera(
+                CameraUpdateFactory.newLatLng(LatLng(privacyCenter.latDeg, privacyCenter.lonDeg))
+            )
+        }
+    }
+    LaunchedEffect(style, privacyCenter, privacyRadiusMeters, viewport) {
+        val loaded = style ?: return@LaunchedEffect
+        if (backdrop != AtlasBackdropStyle.PRIVACY_ZONE_EDIT) return@LaunchedEffect
+        val projection = map?.projection ?: return@LaunchedEffect
+        loaded.getLayer("privacy-boundary")?.let { loaded.removeLayer(it) }
+        loaded.getSource("privacy-center")?.let { loaded.removeSource(it) }
+        if (privacyCenter != null) {
+            val center = Point.fromLngLat(privacyCenter.lonDeg, privacyCenter.latDeg)
+            val radius =
+                privacyRadiusMeters / projection.getMetersPerPixelAtLatitude(privacyCenter.latDeg)
+            loaded.addSource(GeoJsonSource("privacy-center", center))
+            loaded.addLayer(
+                CircleLayer("privacy-boundary", "privacy-center")
+                    .withProperties(
+                        PropertyFactory.circleColor(theme.mapFog.privacyZone.css()),
+                        PropertyFactory.circleOpacity(theme.mapFog.privacyZone.alpha),
+                        PropertyFactory.circleRadius(radius.toFloat()),
+                    )
+            )
+        }
+    }
+    var previewLine by remember(host) { mutableStateOf<LineString?>(null) }
+    LaunchedEffect(host) {
+        previewLine =
+            withContext(Dispatchers.IO) {
+                if (
+                    !RegionPackRouting.open(
+                        host.directory,
+                        context.cacheDir,
+                        graph.routingAdapter,
+                    ) || !host.preview
+                )
+                    return@withContext null
+                graph.routingAdapter.computeRoute(previewWaypoints)?.let {
+                    LineString.fromPolyline(it.encodedPolyline, it.polylinePrecision)
+                }
+            }
+    }
+    val route =
+        remember(atlas.plannedRoute, previewLine) {
+            atlas.plannedRoute?.let {
+                LineString.fromPolyline(it.encodedPolyline, it.polylinePrecision)
+            } ?: previewLine
+        }
+    LaunchedEffect(style, route) {
+        val source = style?.getSourceAs<GeoJsonSource>("route") ?: return@LaunchedEffect
+        if (route != null) source.setGeoJson(route)
+        else source.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+    }
+    var cellVersion by remember { mutableIntStateOf(0) }
+    LaunchedEffect(host, atlas.territory, previewLine, backdrop) {
+        withContext(Dispatchers.Default) {
+            if (!graph.fogPrepAdapter.open()) return@withContext
+            val ids = atlas.territory.unlockedHexes.mapTo(mutableSetOf()) { it.id }
+            if (host.preview && backdrop != AtlasBackdropStyle.COLD_START_FOG) {
+                for ((a, b) in previewLine?.coordinates().orEmpty().zipWithNext()) {
+                    for (step in 0..50) {
+                        val t = step / 50.0
+                        ids +=
+                            graph.h3.cell(
+                                GeoCoordinate(
+                                    a.latitude() * (1 - t) + b.latitude() * t,
+                                    a.longitude() * (1 - t) + b.longitude() * t,
+                                ),
+                                10,
+                            )
+                    }
+                }
+            }
+            graph.fogPrepAdapter.setExploredCells(
+                ids.mapNotNull { id ->
+                    graph.h3.center(id)?.let {
+                        NativeFogCellInput(
+                            id.raw,
+                            graph.h3.parent(id, 8).raw,
+                            it.latDeg,
+                            it.lonDeg,
+                            76f,
+                        )
+                    }
+                }
+            )
+        }
+        cellVersion++
+    }
+    LaunchedEffect(viewport, style, cellVersion) {
+        val vp = viewport ?: return@LaunchedEffect
+        if (style == null || cellVersion == 0) return@LaunchedEffect
+        val result =
+            withContext(Dispatchers.Default) {
+                graph.fogPrepAdapter.withSyncFrame(vp.copy(generationId = System.nanoTime())) { f ->
+                    FogGeometryBuffer(
+                        f.generationId,
+                        f.anchorMercatorX,
+                        f.anchorMercatorY,
+                        f.zoom,
+                        f.cellVerticesXyr,
+                        f.capsuleVertices,
+                        f.culledCellCount,
+                        f.culledCapsuleCount,
+                        FogLodMode.valueOf(f.lodMode.name),
+                        f.dirty,
+                        f.dataVersion,
+                    )
+                }
+            }
+        if (result is FogFrameOutcome.Ready)
+            controller.updateFogGeometry(
+                result.value,
+                viewportWidthPx = view.width,
+                viewportHeightPx = view.height,
+            )
+    }
+}

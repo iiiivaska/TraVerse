@@ -17,6 +17,7 @@ import argparse
 import importlib.util
 import re
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -261,9 +262,25 @@ def check_android_logcat_lint_and_r8(root: Path) -> List[str]:
         if not xml_path.is_file():
             errors.append(f"[Backup] Missing {xml_rel}")
             continue
-        xml_text = xml_path.read_text(encoding="utf-8")
-        if 'exclude' not in xml_text or 'TraVerseDiagnostics' not in xml_text:
-            errors.append(f"[Backup] {xml_rel}: must explicitly exclude TraVerseDiagnostics/")
+        try:
+            rules = ET.parse(xml_path).getroot()
+        except (OSError, ET.ParseError) as exc:
+            errors.append(f"[Backup] {xml_rel}: unreadable backup rules ({exc})")
+            continue
+        if xml_path.name == "backup_rules.xml":
+            sections = [rules]
+            valid = rules.tag == "full-backup-content"
+        else:
+            sections = list(rules)
+            valid = rules.tag == "data-extraction-rules" and sorted(s.tag for s in sections) == [
+                "cloud-backup", "device-transfer"
+            ]
+        for section in sections:
+            valid = valid and len(section) == 1 and section[0].tag == "include" and (
+                section[0].attrib == {"domain": "file", "path": "storage/"} and len(section[0]) == 0
+            )
+        if not valid:
+            errors.append(f"[Backup] {xml_rel}: each backup mode must allow only files/storage/")
 
     manifest_path = root / "apps/android/src/main/AndroidManifest.xml"
     if not manifest_path.is_file():

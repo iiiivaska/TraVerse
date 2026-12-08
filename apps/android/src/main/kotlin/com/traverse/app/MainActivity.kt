@@ -6,6 +6,10 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import com.traverse.app.ui.components.LocalMapHost
+import com.traverse.app.ui.components.LiveMapHost
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -26,19 +30,22 @@ class MainActivity : ComponentActivity() {
         val appGraph = (application as TraVerseApplication).appGraph
 
         setContent {
-            TraVerseAppRoot(
-                appGraph = appGraph,
-                initialDestination = requestedDestination,
-                initialThemeOverride = requestedThemeOverride,
-                usePreviewFixtures = requestedPreviewFixtures,
-                onActiveThemeChanged = { mode ->
-                    val useLightBars = mode != TvThemeMode.AtlasDark
-                    WindowCompat.getInsetsController(window, window.decorView).apply {
-                        isAppearanceLightStatusBars = useLightBars
-                        isAppearanceLightNavigationBars = useLightBars
-                    }
-                },
-            )
+            val mapHost = remember(appGraph, requestedPreviewFixtures) { LiveMapHost(appGraph, requestedPreviewFixtures) }
+            CompositionLocalProvider(LocalMapHost provides mapHost) {
+                TraVerseAppRoot(
+                    appGraph = appGraph,
+                    initialDestination = requestedDestination,
+                    initialThemeOverride = requestedThemeOverride,
+                    usePreviewFixtures = requestedPreviewFixtures,
+                    onActiveThemeChanged = { mode ->
+                        val useLightBars = mode != TvThemeMode.AtlasDark
+                        WindowCompat.getInsetsController(window, window.decorView).apply {
+                            isAppearanceLightStatusBars = useLightBars
+                            isAppearanceLightNavigationBars = useLightBars
+                        }
+                    },
+                )
+            }
         }
     }
 

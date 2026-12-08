@@ -73,6 +73,34 @@ class TestObservabilityGate9(unittest.TestCase):
             self.assertTrue(any("backup_rules.xml" in e for e in errs), errs)
             self.assertTrue(any("AndroidManifest" in e for e in errs), errs)
 
+    def test_backup_allowlist_covers_every_transfer_mode(self) -> None:
+        rule = '<include domain="file" path="storage/" />'
+        cloud = f"<cloud-backup>{rule}</cloud-backup>"
+        transfer = f"<device-transfer>{rule}</device-transfer>"
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            xml = root / "apps/android/src/main/res/xml"
+            xml.mkdir(parents=True)
+            legacy = xml / "backup_rules.xml"
+            modern = xml / "data_extraction_rules.xml"
+            legacy.write_text(f"<full-backup-content>{rule}</full-backup-content>")
+            modern.write_text(f"<data-extraction-rules>{cloud}{transfer}</data-extraction-rules>")
+
+            def errors():
+                return [error for error in GATE9.check_android_logcat_lint_and_r8(root) if "[Backup]" in error]
+
+            self.assertEqual([], errors())
+            for domain, path in (("root", "storage/"), ("file", "."), ("file", "/"), ("file", ""),
+                                 ("file", "TraVerseDiagnostics/"), ("file", "healthkit/hk.sqlite")):
+                with self.subTest(domain=domain, path=path):
+                    extra = f'<include domain="{domain}" path="{path}" />'
+                    legacy.write_text(f"<full-backup-content>{rule}{extra}</full-backup-content>")
+                    self.assertTrue(errors())
+            legacy.write_text(f"<full-backup-content>{rule}</full-backup-content>")
+            for sections in (cloud, cloud + cloud, cloud + "<device-transfer/>", transfer + "<broken"):
+                modern.write_text(f"<data-extraction-rules>{sections}</data-extraction-rules>")
+                self.assertTrue(errors())
+
     def test_detects_missing_internet_permission_in_android_manifest(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
