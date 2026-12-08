@@ -575,14 +575,16 @@ void test_gate4c_privacy_zone_midpoint_crossing_unified_snapshot() {
     EXPECT_TRUE(postcard_geom.culled_capsule_count < personal_geom.culled_capsule_count);
 
     for (uint32_t i = 0; i < postcard_geom.culled_cell_count; ++i) {
-        const float* c = postcard_geom.cell_vertices_xyr + i * TV_FOG_CELL_FLOAT_STRIDE;
+        const float* c = postcard_geom.cell_vertices_xyr +
+                         static_cast<size_t>(i) * static_cast<size_t>(TV_FOG_CELL_FLOAT_STRIDE);
         const double lon = mercator_x_to_lon(postcard_geom.anchor_mercator_x + static_cast<double>(c[0]));
         const double lat = mercator_y_to_lat(postcard_geom.anchor_mercator_y + static_cast<double>(c[1]));
         EXPECT_TRUE(haversine_m(lat, lon, kZoneCenterLat, kZoneCenterLon) >=
                     required_clearance_m - 5.0);
     }
     for (uint32_t i = 0; i < postcard_geom.culled_capsule_count; ++i) {
-        const float* cap = postcard_geom.capsule_vertices + i * TV_FOG_CAPSULE_FLOAT_STRIDE;
+        const float* cap = postcard_geom.capsule_vertices +
+                           static_cast<size_t>(i) * static_cast<size_t>(TV_FOG_CAPSULE_FLOAT_STRIDE);
         const double lon_a =
             mercator_x_to_lon(postcard_geom.anchor_mercator_x + static_cast<double>(cap[0]));
         const double lat_a =
@@ -611,19 +613,24 @@ void test_gate4c_privacy_zone_midpoint_crossing_unified_snapshot() {
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc < 3) {
-        std::fprintf(stderr, "Usage: %s <wal_v1_golden.bin> <hexset_v1_golden.bin>\n", argv[0]);
+    try {
+        if (argc < 3) {
+            std::fprintf(stderr, "Usage: %s <wal_v1_golden.bin> <hexset_v1_golden.bin>\n", argv[0]);
+            return EXIT_FAILURE;
+        }
+
+        test_gate4a_on_disk_n_minus_1_durability(argv[1], argv[2]);
+        test_gate4b_independent_valhalla_unload_during_1hz_wal();
+        test_gate4c_privacy_zone_midpoint_crossing_unified_snapshot();
+
+        if (g_failures != 0) {
+            std::fprintf(stderr, "traverse_native_core_gate4: %d failure(s)\n", g_failures);
+            return EXIT_FAILURE;
+        }
+        std::printf("Gate 4 integration suite (4A N-1 durability, 4B Valhalla unload vs WAL, 4C Privacy Zone midpoint snapshot): PASS\n");
+        return EXIT_SUCCESS;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "FAIL: uncaught exception: %s\n", e.what());
         return EXIT_FAILURE;
     }
-
-    test_gate4a_on_disk_n_minus_1_durability(argv[1], argv[2]);
-    test_gate4b_independent_valhalla_unload_during_1hz_wal();
-    test_gate4c_privacy_zone_midpoint_crossing_unified_snapshot();
-
-    if (g_failures != 0) {
-        std::fprintf(stderr, "traverse_native_core_gate4: %d failure(s)\n", g_failures);
-        return EXIT_FAILURE;
-    }
-    std::printf("Gate 4 integration suite (4A N-1 durability, 4B Valhalla unload vs WAL, 4C Privacy Zone midpoint snapshot): PASS\n");
-    return EXIT_SUCCESS;
 }

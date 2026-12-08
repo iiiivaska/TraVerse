@@ -32,7 +32,11 @@ target_include_directories(traverse_native_core
 
 set(TRAVERSE_LINKER_MAP_PATH "${CMAKE_CURRENT_BINARY_DIR}/libtraverse_native_core.map")
 
-if(APPLE)
+if(COMMAND traverse_apply_sanitizer_options)
+    traverse_apply_sanitizer_options(traverse_native_core)
+endif()
+
+if(APPLE AND TRAVERSE_SANITIZER STREQUAL "OFF")
     set(APPLE_EXPORT_FILE "${CMAKE_CURRENT_SOURCE_DIR}/exports/apple_exports.txt")
     target_link_options(traverse_native_core PRIVATE
         "-Wl,-exported_symbols_list,${APPLE_EXPORT_FILE}"
@@ -42,7 +46,7 @@ if(APPLE)
     set_target_properties(traverse_native_core PROPERTIES
         LINK_DEPENDS "${APPLE_EXPORT_FILE}"
     )
-elseif(UNIX)
+elseif(UNIX AND NOT APPLE AND TRAVERSE_SANITIZER STREQUAL "OFF")
     set(ELF_VERSION_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/exports/elf_exports.map")
     target_link_options(traverse_native_core PRIVATE
         "-Wl,--version-script=${ELF_VERSION_SCRIPT}"
@@ -63,11 +67,18 @@ if(TRAVERSE_BUILD_TESTS)
     )
     target_link_libraries(traverse_native_core_smoke PRIVATE traverse_native_core)
     target_compile_features(traverse_native_core_smoke PRIVATE cxx_std_20)
+    if(COMMAND traverse_apply_sanitizer_options)
+        traverse_apply_sanitizer_options(traverse_native_core_smoke)
+    endif()
     add_test(NAME traverse_native_core_smoke COMMAND traverse_native_core_smoke)
 
     add_executable(traverse_native_core_h3
         "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/ride-recording-core/tests/test_h3.cpp")
     target_link_libraries(traverse_native_core_h3 PRIVATE traverse_native_core)
+    target_compile_features(traverse_native_core_h3 PRIVATE cxx_std_20)
+    if(COMMAND traverse_apply_sanitizer_options)
+        traverse_apply_sanitizer_options(traverse_native_core_h3)
+    endif()
     add_test(NAME traverse_native_core_h3 COMMAND traverse_native_core_h3)
 
     add_executable(traverse_native_core_gate4
@@ -75,10 +86,27 @@ if(TRAVERSE_BUILD_TESTS)
     )
     target_link_libraries(traverse_native_core_gate4 PRIVATE traverse_native_core Threads::Threads)
     target_compile_features(traverse_native_core_gate4 PRIVATE cxx_std_20)
+    if(COMMAND traverse_apply_sanitizer_options)
+        traverse_apply_sanitizer_options(traverse_native_core_gate4)
+    endif()
     add_test(
         NAME traverse_native_core_gate4
         COMMAND traverse_native_core_gate4
             "${CMAKE_SOURCE_DIR}/packages/ride-recording-core/fixtures/wal_v1_golden.bin"
             "${CMAKE_SOURCE_DIR}/packages/ride-recording-core/fixtures/hexset_v1_golden.bin"
+    )
+
+    add_executable(traverse_native_core_soak
+        tests/soak_memory_test.cpp
+    )
+    target_link_libraries(traverse_native_core_soak PRIVATE traverse_native_core Threads::Threads)
+    target_compile_features(traverse_native_core_soak PRIVATE cxx_std_20)
+    if(COMMAND traverse_apply_sanitizer_options)
+        traverse_apply_sanitizer_options(traverse_native_core_soak)
+    endif()
+    add_test(
+        NAME traverse_native_core_soak
+        COMMAND traverse_native_core_soak
+            "${CMAKE_SOURCE_DIR}/packages/ride-recording-core/fixtures/synthetic_berlin_loop.gpx"
     )
 endif()

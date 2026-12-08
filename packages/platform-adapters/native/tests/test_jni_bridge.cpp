@@ -4,14 +4,17 @@
 #include "tv_rec_core.h"
 #include "tv_route_core.h"
 
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <fcntl.h>
 #include <limits>
 #include <string>
+#include <thread>
 #include <type_traits>
 #include <unistd.h>
 #include <unordered_set>
@@ -270,7 +273,7 @@ void init_mock(MockJniState& state) {
 
 }  // namespace
 
-int main() {
+int run_jni_tests() {
     MockJniState jni;
     init_mock(jni);
     JNIEnv* env = &jni.env;
@@ -520,10 +523,87 @@ int main() {
     jni.release_ref(reinterpret_cast<jobject>(corr_breaks));
     Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogDestroyNative(env, nullptr, fog_async);
 
-    // 10. Final hygiene audit: ZERO leaked JNI local references and ZERO pinned UTF buffers
+    // 10. Concurrent HandleRegistry stress (WAL + Fog open/use/close races under TSan)
+    {
+        std::atomic<bool> race_failed{false};
+        const jlong shared_fog =
+            Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogCreateNative(env, nullptr);
+        CHECK(shared_fog > 0, "shared fog handle create");
+
+        std::vector<std::thread> workers;
+        workers.reserve(4u);
+        for (int t = 0; t < 4; ++t) {
+            workers.emplace_back([&, t]() {
+                MockJniState local_jni;
+                init_mock(local_jni);
+                JNIEnv* lenv = &local_jni.env;
+                const std::string p = "/tmp/tv_jni_race_" + std::to_string(::getpid()) + "_" +
+                                      std::to_string(t) + ".wal";
+                for (int iter = 0; iter < 15; ++iter) {
+                    ::unlink(p.c_str());
+                    jstring jp = mock_NewStringUTF(lenv, p.c_str());
+                    const jlong h = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_walOpenNative(
+                        lenv, nullptr, jp);
+                    if (h <= 0) {
+                        race_failed.store(true);
+                    } else {
+                        if (Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_walAppendFixNative(
+                                lenv, nullptr, h, 1000 + iter * 1000, 52.5145, 13.3501,
+                                35.0f, 4.0f, 6.0f, 0, 0) != TV_REC_OK) {
+                            race_failed.store(true);
+                        }
+                        if (Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_walCloseNative(
+                                lenv, nullptr, h) != TV_REC_OK) {
+                            race_failed.store(true);
+                        }
+                    }
+                    local_jni.release_ref(jp);
+
+                    const jlong fh =
+                        Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogCreateNative(lenv, nullptr);
+                    if (fh <= 0) {
+                        race_failed.store(true);
+                    } else {
+                        (void)Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSubmitViewportNative(
+                            lenv, nullptr, fh, 52.50, 52.53, 13.33, 13.38, 13.0, 30.0f, 0.15f, iter + 1);
+                        Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogDestroyNative(
+                            lenv, nullptr, fh);
+                    }
+
+                    // Concurrent submit + destroy race on the same HandleRegistry entry
+                    (void)Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogSubmitViewportNative(
+                        lenv, nullptr, shared_fog, 52.50, 52.53, 13.33, 13.38, 13.0, 30.0f, 0.15f, iter + 1);
+                    if (iter == 7) {
+                        Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogDestroyNative(
+                            lenv, nullptr, shared_fog);
+                    }
+                }
+                ::unlink(p.c_str());
+                if (local_jni.active_utf_pins != 0 || !local_jni.live_refs.empty()) {
+                    race_failed.store(true);
+                }
+            });
+        }
+        for (auto& w : workers) {
+            w.join();
+        }
+        Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogDestroyNative(env, nullptr, shared_fog);
+        CHECK(!race_failed.load(), "concurrent HandleRegistry stress failed");
+    }
+
+    // 11. Final hygiene audit: ZERO leaked JNI local references and ZERO pinned UTF buffers
     CHECK(jni.active_utf_pins == 0, "zero leaked UTF pins");
     CHECK(jni.live_refs.empty(), "zero leaked JNI local references");
 
-    std::printf("test_jni_bridge: PASS (ASan/UBSan + android-jni-security audit clean)\n");
+    std::printf("test_jni_bridge: PASS (ASan/UBSan/TSan + HandleRegistry race + android-jni-security audit clean)\n");
     return EXIT_SUCCESS;
+}
+
+int main() {
+    try {
+        return run_jni_tests();
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "FAIL: uncaught exception: %s\n", e.what());
+        return EXIT_FAILURE;
+    }
 }

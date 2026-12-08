@@ -424,6 +424,13 @@ Executed on a real mid-tier iPhone and a 4 GB RAM budget Android device before c
 2. **Hot-Path Latency & Frame Budget (`T-1`, `T-4`)**: `tv_rec_wal_append_fix` p99 latency unaffected (`0` blocking calls on WAL thread); `40K Hex` `pitch 60°` `Fog of War` maintains `p95 ≤ 16.7 ms`.
 3. **End-to-End Symbolicated Crash Drill**: Trigger controlled native C++ crash and unhandled KMP exception on physical iOS and Android → verify symbolicated stack traces in Sentry EU with `0` minidumps, `0` IP/PII, and `0` GPS coordinates.
 4. **Error-Storm & `ENOSPC` Resilience Drill**: Inject `10,000 events/s` tunnel storm → verify producer-side rate limiter + `drop-and-count` (`0` stalls/OOM). Fill device storage to `< 150 MiB` free → verify diagnostics drop/prune silently (`0 SIGBUS`, `0` crash) while 1Hz GPS WAL recording continues uninterrupted.
+5. **2-Hour Physical Memory & Native Leak Profiling Checklist (Pre-`v1.0.0` Exit, Issue #115)**:
+   - **iOS (`Xcode Instruments` — Leaks + Allocations on physical iPhone)**:
+     - Run a continuous 2-hour live `Ride` recording (`1Hz WAL` active) combined with repeated map pan/zoom across `40K Hex` `Fog of War`, background/foreground transitions (`Valhalla` actor unload/reload), style reloads, and a bulk `.zip` activity import.
+     - Assert **0 leaked native/Swift objects** in the Leaks instrument, flat persistent-bytes / Generations growth plateau after initial warm-up (no monotonic RSS slope), stable open FD count, and **0 Jetsam terminations**.
+   - **Android (`Android Studio Memory Profiler` — Native Memory + Java/Kotlin Heap on 4 GB RAM physical device)**:
+     - Run the identical 2-hour continuous `Ride` + pan/zoom + `styleReload`/`surfaceRecreate` (`B1-split` `libtraverse_mapfog_gl.so`) + bulk `.zip` SAF FD import + background/foreground cycle.
+     - Capture native heap snapshots at `t = 15m`, `60m`, and `120m`; assert **0 monotonic native RSS growth** in `libtraverse_native_core.so` / `libtraverse_mapfog_gl.so`, **0 leaked JNI local/global refs**, **0 leaked FDs** (`/proc/<pid>/fd`), and **0 OOM / LMKD kills**.
 
 ---
 

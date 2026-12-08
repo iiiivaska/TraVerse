@@ -1,0 +1,13 @@
+---
+# TraVerse C++20/C11 static analysis profile (Issue #115):
+# Strictly bugprone, clang-analyzer, and concurrency checks (no stylistic noise).
+Checks: >
+  -*,
+  bugprone-*,
+  clang-analyzer-*,
+  concurrency-*,
+  -bugprone-easily-swappable-parameters
+WarningsAsErrors: '*'
+HeaderFilterRegex: '^(?!.*vendor/).*'
+FormatStyle: none
+...
