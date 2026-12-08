@@ -146,30 +146,7 @@ struct TraVerseMapViewportBackdrop: View {
         if let provider {
             provider.makeMapViewport(context: context, onSelectCoordinate: onSelectCoordinate)
         } else {
-            fallbackViewport
-        }
-    }
-
-    @ViewBuilder
-    private var fallbackViewport: some View {
-        if let onSelectCoordinate, context.style == .privacyZoneEditor {
-            GeometryReader { proxy in
-                fallbackCanvas
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: 0)
-                            .onEnded { value in
-                                let width = max(proxy.size.width, 1)
-                                let height = max(proxy.size.height, 1)
-                                let normX = min(max(Double(value.location.x / width), 0.0), 1.0)
-                                let normY = min(max(Double(value.location.y / height), 0.0), 1.0)
-                                let lat = 52.34 + (1.0 - normY) * 0.06
-                                let lon = 4.86 + normX * 0.08
-                                onSelectCoordinate(RedactedGeoPoint(latDeg: lat, lonDeg: lon))
-                            }
-                    )
-            }
-        } else {
+            // INVARIANT: Static fallback backdrop must never emit synthetic coordinates into PrivacyZone persistence.
             fallbackCanvas
         }
     }

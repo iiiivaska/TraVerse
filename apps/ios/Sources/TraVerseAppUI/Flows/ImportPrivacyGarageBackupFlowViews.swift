@@ -100,7 +100,9 @@ public struct ImportLocalBulkZipView: View {
             switch result {
             case .success(let urls):
                 Task {
-                    await store.handleImportedActivityFiles(urls)
+                    await SecurityScopedFileAccess.withSecurityScopedAccess(to: urls) { scopedURLs in
+                        await store.handleImportedActivityFiles(scopedURLs)
+                    }
                 }
             case .failure:
                 store.bulkImport.errorMessage = "Не удалось открыть выбранный файл трека."
@@ -388,7 +390,9 @@ public struct SettingsBackupManualZipView: View {
             case .success(let urls):
                 guard let url = urls.first else { return }
                 Task {
-                    await store.restoreManualAtlasZip(from: url)
+                    await SecurityScopedFileAccess.withSecurityScopedAccess(to: url) { scopedURL in
+                        await store.restoreManualAtlasZip(from: scopedURL)
+                    }
                 }
             case .failure:
                 store.manualBackup.errorMessage = "Не удалось выбрать .zip архив для восстановления."

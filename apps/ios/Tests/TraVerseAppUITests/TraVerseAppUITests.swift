@@ -609,6 +609,100 @@ final class TraVerseAppUITests: XCTestCase {
         XCTAssertNotNil(deniedStore.healthKitOnboarding.errorMessage)
     }
 
+    func testFallbackMapViewportNeverSynthesizesPrivacyZoneCoordinates() throws {
+        let env = try makeTestGraph()
+        defer { env.graph.close() }
+
+        let forwarder = UiSpyIntentForwarder()
+        forwarder.requireCenterOnPrivacySave = true
+        let fallbackStore = TraVerseUiStore(
+            appGraph: env.graph,
+            initialRoute: .settingsPrivacyZoneEdit,
+            mapViewportProvider: nil,
+            intentForwarder: forwarder
+        )
+        let fallbackRoot = TraVerseRootView(store: fallbackStore)
+        #if os(macOS)
+        let renderer = ImageRenderer(content: fallbackRoot)
+        renderer.proposedSize = ProposedViewSize(width: CGFloat(390), height: CGFloat(844))
+        XCTAssertNotNil(renderer.cgImage)
+        #endif
+        XCTAssertNil(fallbackStore.privacyZone.selectedCenter)
+        fallbackStore.savePrivacyZoneAndOpenGarage()
+        XCTAssertTrue(forwarder.savedPrivacyZones.isEmpty)
+        XCTAssertEqual(fallbackStore.currentRoute, .settingsPrivacyZoneEdit)
+        XCTAssertNotNil(fallbackStore.privacyZone.errorMessage)
+    }
+
+    func testSecurityScopedFileAccessWrapsSingleAndBatchOperationsEvenOnFailure() async {
+        enum SampleError: Error { case readFailed }
+
+        let urlA = URL(fileURLWithPath: "/tmp/icloud-backup.zip")
+        let urlB = URL(fileURLWithPath: "/tmp/local-ride.fit")
+        var events: [String] = []
+
+        await SecurityScopedFileAccess.withSecurityScopedAccess(
+            to: urlA,
+            startAccess: { url in
+                events.append("start:\(url.lastPathComponent)")
+                return true
+            },
+            stopAccess: { url in
+                events.append("stop:\(url.lastPathComponent)")
+            },
+            operation: { url in
+                events.append("op:\(url.lastPathComponent)")
+            }
+        )
+        XCTAssertEqual(events, ["start:icloud-backup.zip", "op:icloud-backup.zip", "stop:icloud-backup.zip"])
+
+        events.removeAll()
+        do {
+            try await SecurityScopedFileAccess.withSecurityScopedAccess(
+                to: urlA,
+                startAccess: { _ in
+                    events.append("start")
+                    return true
+                },
+                stopAccess: { _ in
+                    events.append("stop")
+                },
+                operation: { _ in
+                    events.append("throw")
+                    throw SampleError.readFailed
+                }
+            )
+            XCTFail("Expected operation error to propagate")
+        } catch {
+            XCTAssertEqual(events, ["start", "throw", "stop"])
+        }
+
+        events.removeAll()
+        await SecurityScopedFileAccess.withSecurityScopedAccess(
+            to: [urlA, urlB],
+            startAccess: { url in
+                let granted = (url == urlA)
+                events.append("start:\(url.lastPathComponent):\(granted)")
+                return granted
+            },
+            stopAccess: { url in
+                events.append("stop:\(url.lastPathComponent)")
+            },
+            operation: { urls in
+                events.append("op:\(urls.count)")
+            }
+        )
+        XCTAssertEqual(
+            events,
+            [
+                "start:icloud-backup.zip:true",
+                "start:local-ride.fit:false",
+                "op:2",
+                "stop:icloud-backup.zip",
+            ]
+        )
+    }
+
     func testCyclingEdgeCasesPrivacyRadiusClampLocationDeniedAndSunlightOpacity() throws {
         let env = try makeTestGraph(locationStatus: .denied)
         defer { env.graph.close() }

@@ -119,3 +119,39 @@ public enum TraVerseHealthKitImportError: Error, Equatable, Sendable {
 public protocol TraVerseHealthKitImportPort: Sendable {
     func requestAuthorizationAndImportRides() async throws -> HealthKitImportResult
 }
+
+public enum SecurityScopedFileAccess {
+    public static func withSecurityScopedAccess<T>(
+        to urls: [URL],
+        startAccess: (URL) -> Bool = { $0.startAccessingSecurityScopedResource() },
+        stopAccess: (URL) -> Void = { $0.stopAccessingSecurityScopedResource() },
+        operation: ([URL]) async throws -> T
+    ) async rethrows -> T {
+        var accessedURLs: [URL] = []
+        accessedURLs.reserveCapacity(urls.count)
+        for url in urls where startAccess(url) {
+            accessedURLs.append(url)
+        }
+        defer {
+            for url in accessedURLs {
+                stopAccess(url)
+            }
+        }
+        return try await operation(urls)
+    }
+
+    public static func withSecurityScopedAccess<T>(
+        to url: URL,
+        startAccess: (URL) -> Bool = { $0.startAccessingSecurityScopedResource() },
+        stopAccess: (URL) -> Void = { $0.stopAccessingSecurityScopedResource() },
+        operation: (URL) async throws -> T
+    ) async rethrows -> T {
+        let accessed = startAccess(url)
+        defer {
+            if accessed {
+                stopAccess(url)
+            }
+        }
+        return try await operation(url)
+    }
+}
