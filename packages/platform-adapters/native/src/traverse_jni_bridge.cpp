@@ -6,9 +6,7 @@
 #include "tv_route_core.h"
 
 #include <algorithm>
-#include <array>
 #include <atomic>
-#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -90,11 +88,6 @@ struct ScopedWalRecovery {
 struct ScopedClippedTrack {
     tv_rec_clipped_track_t value{};
     ~ScopedClippedTrack() noexcept { tv_rec_clipped_track_free(&value); }
-};
-
-struct ScopedClassifications {
-    tv_rec_anticheat_result_t value{};
-    ~ScopedClassifications() noexcept { tv_rec_anticheat_result_free(&value); }
 };
 
 struct ScopedParsedTrack {
@@ -597,71 +590,6 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_cellToLatLngNative(JN
     if (env->ExceptionCheck() || !result) return nullptr;
     env->SetDoubleArrayRegion(result, 0, 2, coords);
     return env->ExceptionCheck() ? nullptr : result;
-}
-
-JNIEXPORT jlongArray JNICALL
-Java_com_traverse_app_ui_io_AndroidImportHexes_quarantinedEdgesNative(
-    JNIEnv* env, jobject, jlongArray input) {
-    try {
-        const jsize n = input ? env->GetArrayLength(input) : 0;
-        if (env->ExceptionCheck()) return nullptr;
-        if (n <= 0 || n % TV_REC_FIX_WORDS || n / TV_REC_FIX_WORDS > TV_REC_MOBILE_POINT_LIMIT) {
-            throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid import track length");
-            return nullptr;
-        }
-        std::vector<tv_rec_gps_fix_t> fixes;
-        fixes.reserve(n / TV_REC_FIX_WORDS);
-        std::array<jlong, TV_REC_FIX_WORDS * 128> buffer;
-        for (jsize offset = 0; offset < n;) {
-            const jsize length = std::min(n - offset, static_cast<jsize>(buffer.size()));
-            env->GetLongArrayRegion(input, offset, length, buffer.data());
-            if (env->ExceptionCheck()) return nullptr;
-            for (jsize i = 0; i < length; i += TV_REC_FIX_WORDS) {
-                const auto* p = buffer.data() + i;
-                fixes.push_back({p[0], std::bit_cast<double>(p[1]), std::bit_cast<double>(p[2]),
-                    std::bit_cast<float>(static_cast<uint32_t>(p[3])),
-                    std::bit_cast<float>(static_cast<uint32_t>(p[4])),
-                    std::bit_cast<float>(static_cast<uint32_t>(p[5])),
-                    static_cast<uint32_t>(p[6]), static_cast<uint32_t>(p[7])});
-            }
-            offset += length;
-        }
-        ScopedClassifications result;
-        if (tv_rec_classify_segments(fixes.data(), fixes.size(), nullptr, nullptr, &result.value) != TV_REC_OK) {
-            throw_java_exception(env, "java/lang/IllegalArgumentException", "Import classification failed");
-            return nullptr;
-        }
-        std::vector<jlong> edges;
-        for (size_t s = 0; s < result.value.segment_count; ++s) {
-            const auto& segment = result.value.segments[s];
-            if (segment.classification != TV_REC_SEG_SUSPECTED_MOTORIZED &&
-                segment.classification != TV_REC_SEG_BREAK_TELEPORT) continue;
-            size_t previous = segment.start_index;
-            for (size_t i = previous + 1; i < segment.end_index; ++i) {
-                if (result.value.point_discarded[i]) continue;
-                double max_speed = segment.max_speed_kmh;
-                // Rules 3 and 4 share one class. A merged span can contain a descent followed by an extreme edge.
-                if (segment.classification == TV_REC_SEG_SUSPECTED_MOTORIZED && max_speed > 75.0 &&
-                    segment.end_index - segment.start_index > 2) {
-                    const tv_rec_gps_fix_t pair[] = {fixes[previous], fixes[i]};
-                    ScopedClassifications edge;
-                    if (tv_rec_classify_segments(pair, 2, nullptr, nullptr, &edge.value) != TV_REC_OK ||
-                        edge.value.segment_count != 1) {
-                        throw_java_exception(env, "java/lang/IllegalArgumentException", "Import edge classification failed");
-                        return nullptr;
-                    }
-                    max_speed = edge.value.segments[0].max_speed_kmh;
-                }
-                edges.insert(edges.end(), {static_cast<jlong>(previous), static_cast<jlong>(i),
-                    static_cast<jlong>(segment.classification), std::bit_cast<jlong>(max_speed)});
-                previous = i;
-            }
-        }
-        return new_long_array(env, edges);
-    } catch (const std::bad_alloc&) {
-        throw_java_exception(env, "java/lang/OutOfMemoryError", "Import classification allocation failed");
-        return nullptr;
-    }
 }
 
 JNIEXPORT jlongArray JNICALL

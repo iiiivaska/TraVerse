@@ -7,6 +7,7 @@ import android.provider.OpenableColumns
 import com.traverse.adapters.nativebridge.NativeImportFormat
 import com.traverse.adapters.nativebridge.NativeParsedTrack
 import com.traverse.app.di.TraVerseAppGraph
+import com.traverse.domain.model.HexId
 import com.traverse.domain.model.IntegrityFlag
 import com.traverse.domain.model.Ride
 import com.traverse.domain.model.RideProvenance
@@ -379,7 +380,9 @@ object AndroidActivityImportBuilder {
                 ?: error("Не удалось определить начальную ячейку")
         val id = graph.idGenerator.next()
         val track = Track(graph.idGenerator.next(), id, segments = segments)
-        val cells = AndroidImportHexes.withoutDem(parsed.points, graph.nativeRecording)
+        // ADR-003 §2.4: trackToCells classifies without DEM. Only an explicit descent override can restore motorized cells.
+        val cells =
+            graph.nativeRecording.trackToCells(parsed.points, 10).mapTo(linkedSetOf(), ::HexId)
         return Ride(
             id = id,
             riderId = graph.riderId,

@@ -65,11 +65,6 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AndroidDocumentGatewaysTest {
-    @org.junit.Before
-    fun loadImportClassifier() {
-        System.load(checkNotNull(System.getProperty("traverse.jni.lib.path")))
-    }
-
 
     @Test
     fun recognizesGzipTrackFormatsWithoutGuessingUnknownExtensions() {
@@ -469,30 +464,31 @@ class AndroidDocumentGatewaysTest {
     }
 
     @Test
-    fun importWithoutDemKeepsFastDescentBeforeMotorizedTailAndTeleport() = runTest {
-        val root = Files.createTempDirectory("import-descent").toFile()
+    fun importWithoutDemRequiresExplicitOverrideForSustainedFastSegments() = runTest {
+        val root = Files.createTempDirectory("import-quarantine").toFile()
         val native = JvmJniNativeBridge.loadFromAbsolutePath(checkNotNull(System.getProperty("traverse.jni.lib.path"))).recording
         val clock = Clock { 1_760_000_000_000L }
         val ids = UuidV7Generator(clock)
         val graph = createTestGraph(root, ids.next(), clock, ids, StandardTestDispatcher(testScheduler), native) { HexId(12) }
         try {
-            val descent = (0..6).map { step ->
-                NativeGpsFix(1000L + step * 5000L, 0.0, step * 0.00069, altitudeM = 60f - step * 5)
+            val clean = NativeGpsFix(100, 0.1, 0.0)
+            val sustained = (0..6).map { step ->
+                NativeGpsFix(1000L + step * 5000L, 0.0, step * 0.00069,
+                    altitudeM = 60f - step * 5, segmentIndex = 1)
             }
-            val tail = listOf(
-                NativeGpsFix(41000, 0.0, 0.00614),
-                NativeGpsFix(42000, 0.0, 0.05),
+            val extremeAndTeleport = listOf(
+                NativeGpsFix(40000, 0.0, 0.10, segmentIndex = 2),
+                NativeGpsFix(50000, 0.0, 0.102, segmentIndex = 2),
+                NativeGpsFix(51000, 0.0, 0.15, segmentIndex = 2),
             )
+            val points = listOf(clean) + sustained + extremeAndTeleport
             val batch = AndroidActivityImportBuilder.stageDocuments(root, graph,
-                listOf("descent.gpx" to { "track".byteInputStream() }),
-            ) { _, _ -> listOf(NativeParsedTrack(NativeImportFormat.GPX, descent + tail)) }.getOrThrow()
+                listOf("ride.gpx" to { "track".byteInputStream() }),
+            ) { _, _ -> listOf(NativeParsedTrack(NativeImportFormat.GPX, points)) }.getOrThrow()
             val ride = (batch.candidates.single().parse() as ImportEntryOutcome.Parsed).ride
-            val expected = descent.zipWithNext().flatMap { (a, b) ->
-                native.trackToCells(listOf(a, b), 10).map(::HexId)
-            }.toSet()
-            assertTrue(expected.size > 1)
-            assertEquals(expected, ride.unlockedHexIds)
-            assertTrue(tail.none { HexId(native.latLngToCell(it.latDeg, it.lonDeg, 10)) in ride.unlockedHexIds })
+            assertEquals(points.size, ride.track!!.segments.sumOf { it.points.size })
+            assertEquals(setOf(HexId(native.latLngToCell(clean.latDeg, clean.lonDeg, 10))), ride.unlockedHexIds)
+            assertTrue(native.confirmedDescentToCells(sustained, 10).size > 1)
         } finally {
             graph.close()
             root.deleteRecursively()
