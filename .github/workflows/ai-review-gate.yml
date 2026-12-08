@@ -1,4 +1,4 @@
-name: Codex Code Review Gate
+name: AI Code Review Gate
 
 on:
   pull_request:
@@ -22,13 +22,13 @@ permissions:
   statuses: write
 
 jobs:
-  codex-review-gate:
-    name: Update Codex Code Review Gate Status
+  ai-review-gate:
+    name: Update AI Code Review Gate Status
     runs-on: ubuntu-latest
-    # Job-level concurrency ensures skipped non-Codex comments never cancel an active gate run,
+    # Job-level concurrency ensures skipped non-review comments never cancel an active gate run,
     # while bursty real events on the same PR collapse to the latest stateless API check.
     concurrency:
-      group: codex-review-gate-${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number }}
+      group: ai-review-gate-${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number }}
       cancel-in-progress: true
     if: >
       (github.event_name == 'pull_request' && !github.event.pull_request.draft) ||
@@ -36,17 +36,14 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'issue_comment' &&
        github.event.issue.pull_request != null &&
-       (github.event.comment.user.login == 'chatgpt-codex-connector[bot]' ||
-        contains(github.event.comment.body, 'codex-review-state:v1') ||
-        contains(github.event.comment.body, 'ai-review:codex-local') ||
-        contains(github.event.comment.body, '@codex')))
+       contains(github.event.comment.body, 'ai-review:antigravity'))
     steps:
       - name: Checkout default branch (gate script)
         uses: actions/checkout@v7
         with:
           ref: ${{ github.event.repository.default_branch }}
 
-      - name: Evaluate Codex Code Review state and publish commit status
+      - name: Evaluate Antigravity AI Code Review state and publish commit status
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
@@ -82,7 +79,7 @@ jobs:
           result = json.loads(raw)
           sha = result.get("head_sha") or ""
           state = result.get("state") or "error"
-          desc = (result.get("description") or "Codex Code Review Gate")[:140]
+          desc = (result.get("description") or "AI Code Review Gate")[:140]
 
           print(f"PR #{pr_num} ({sha[:7]}): state={state} — {desc}")
           for r in result.get("reasons") or []:
@@ -103,7 +100,7 @@ jobs:
                   "-f",
                   f"state={api_state}",
                   "-f",
-                  "context=Codex Code Review Gate",
+                  "context=AI Code Review Gate",
                   "-f",
                   f"description={desc}",
                   "-f",
@@ -116,5 +113,5 @@ jobs:
           if status_proc.returncode != 0:
               print("Failed to publish GitHub commit status:", status_proc.stderr, file=sys.stderr)
               sys.exit(1)
-          print(f"Published commit status '{api_state}' for context 'Codex Code Review Gate' on {sha[:7]}.")
+          print(f"Published commit status '{api_state}' for context 'AI Code Review Gate' on {sha[:7]}.")
           PY

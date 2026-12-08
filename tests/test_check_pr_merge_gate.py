@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import importlib.util
-import json
 import sys
 import unittest
 from pathlib import Path
@@ -23,27 +22,28 @@ def _load_merge_gate():
 GATE = _load_merge_gate()
 
 HEAD_SHA = "a789a5ad5702c0c74644ce3f1315bf34dc16c6e4"
+OLD_SHA = "1111111111111111111111111111111111111111"
 
 
-def _codex_clean_comment(commit_sha: str = HEAD_SHA) -> dict[str, str]:
-    state = {
-        "code_review": {
-            "commit_sha": commit_sha,
-            "has_any_findings": False,
-            "has_unresolved_findings": False,
-            "status": "completed",
-        },
-        "security_review": {
-            "commit_sha": None,
-            "has_any_findings": None,
-            "has_unresolved_findings": None,
-            "status": None,
-        },
+def _antigravity_comment(
+    commit_sha: str = HEAD_SHA,
+    *,
+    reviewer: str = "claude-opus-5-5",
+    verdict: str = "APPROVE",
+    created_at: str | None = None,
+    extra_body: str = "Проверено: критичных проблем (P0/P1) не обнаружено.",
+) -> dict[str, Any]:
+    item: dict[str, Any] = {
+        "author": "iiiivaska",
+        "body": (
+            f"## AI Code Review (`Antigravity · {reviewer}`)\n\n"
+            f"<!-- ai-review:antigravity head={commit_sha} reviewer={reviewer} verdict={verdict} -->\n\n"
+            f"{extra_body}"
+        ),
     }
-    return {
-        "author": "chatgpt-codex-connector",
-        "body": f"<!-- codex-review-state:v1 {json.dumps(state)} -->",
-    }
+    if created_at is not None:
+        item["createdAt"] = created_at
+    return item
 
 
 def _check_run(
@@ -70,20 +70,115 @@ def _check_run(
     return item
 
 
-def _base_snapshot(checks: list[dict[str, Any]]) -> dict[str, Any]:
+def _base_snapshot(
+    checks: list[dict[str, Any]],
+    *,
+    comments: list[dict[str, Any]] | None = None,
+    reviews: list[dict[str, Any]] | None = None,
+    threads: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     return {
         "head_sha": HEAD_SHA,
         "pr_state": "OPEN",
         "is_draft": False,
         "mergeable": "MERGEABLE",
         "checks": checks,
-        "issue_comments": [_codex_clean_comment()],
-        "review_threads": [],
+        "issue_comments": [_antigravity_comment()] if comments is None else comments,
+        "reviews": [] if reviews is None else reviews,
+        "review_threads": [] if threads is None else threads,
     }
 
 
 class TestCheckPrMergeGate(unittest.TestCase):
-    def test_ignores_cancelled_codex_gate_workflow_job_duplicates(self) -> None:
+    def test_antigravity_approve_passes_full_and_short_sha(self) -> None:
+        for sha_token, reviewer, verdict in (
+            (HEAD_SHA, "claude-opus-5-5", "APPROVE"),
+            (HEAD_SHA[:7], "gemini-4-neon", "approve"),
+            (HEAD_SHA[:12].upper(), "claude-opus-5-5", "Approve"),
+        ):
+            snap = _base_snapshot(
+                [_check_run("PR Title, Body & Repo Hygiene", conclusion="SUCCESS")],
+                comments=[_antigravity_comment(sha_token, reviewer=reviewer, verdict=verdict)],
+            )
+            res = GATE.evaluate_pr_snapshot(snap)
+            self.assertTrue(res["allowed"], f"Expected PASS for {sha_token}/{reviewer}/{verdict}, got {res}")
+            self.assertEqual(res["state"], "success")
+            self.assertIn(reviewer, res["description"])
+
+    def test_missing_or_stale_or_malformed_marker_is_pending(self) -> None:
+        snap_missing = _base_snapshot([], comments=[])
+        res_missing = GATE.evaluate_pr_snapshot(snap_missing)
+        self.assertFalse(res_missing["allowed"])
+        self.assertEqual(res_missing["state"], "pending")
+        self.assertIn("Antigravity AI Code Review", res_missing["description"])
+
+        snap_stale = _base_snapshot([], comments=[_antigravity_comment(OLD_SHA, verdict="APPROVE")])
+        res_stale = GATE.evaluate_pr_snapshot(snap_stale)
+        self.assertFalse(res_stale["allowed"])
+        self.assertEqual(res_stale["state"], "pending")
+
+        malformed_bodies = [
+            "<!-- ai-review:antigravity head=abc123 reviewer=claude-opus-5-5 verdict=APPROVE -->",
+            f"<!-- ai-review:antigravity head={HEAD_SHA} reviewer=claude-opus-5-5 verdict=LGTM -->",
+            "<!-- ai-review:antigravity head=zzzzzzz reviewer=claude-opus-5-5 verdict=APPROVE -->",
+            f"<!-- ai-review:antigravity head={HEAD_SHA} reviewer= verdict=APPROVE -->",
+            "<!-- ai-review:antigravity head=<SHA> reviewer=<model> verdict=<APPROVE|REQUEST_CHANGES> -->",
+        ]
+        for body in malformed_bodies:
+            snap_bad = _base_snapshot([], comments=[{"author": "iiiivaska", "body": body}])
+            res_bad = GATE.evaluate_pr_snapshot(snap_bad)
+            self.assertFalse(res_bad["allowed"], f"Malformed marker must not pass: {body}")
+            self.assertEqual(res_bad["state"], "pending", f"Malformed marker must stay pending: {body}")
+
+    def test_request_changes_blocks_and_round2_approve_overrides(self) -> None:
+        r1 = _antigravity_comment(HEAD_SHA, reviewer="claude-opus-5-5", verdict="REQUEST_CHANGES")
+        snap_r1 = _base_snapshot([], comments=[r1])
+        res_r1 = GATE.evaluate_pr_snapshot(snap_r1)
+        self.assertFalse(res_r1["allowed"])
+        self.assertEqual(res_r1["state"], "failure")
+        self.assertIn("claude-opus-5-5", res_r1["description"])
+
+        r2 = _antigravity_comment(HEAD_SHA[:7], reviewer="claude-opus-5-5", verdict="APPROVE")
+        snap_r2 = _base_snapshot([], comments=[r1, r2])
+        res_r2 = GATE.evaluate_pr_snapshot(snap_r2)
+        self.assertTrue(res_r2["allowed"], f"Round 2 APPROVE must override Round 1 REQUEST_CHANGES: {res_r2}")
+        self.assertEqual(res_r2["state"], "success")
+
+        # Malformed comment posted after valid APPROVE must not wipe out the valid APPROVE
+        noise = {"author": "iiiivaska", "body": "Template: <!-- ai-review:antigravity head=<SHA> reviewer=<model> verdict=<APPROVE|REQUEST_CHANGES> -->"}
+        snap_noise = _base_snapshot([], comments=[r1, r2, noise])
+        res_noise = GATE.evaluate_pr_snapshot(snap_noise)
+        self.assertTrue(res_noise["allowed"])
+        self.assertEqual(res_noise["state"], "success")
+
+    def test_marker_posted_in_pr_review_body_respects_chronology(self) -> None:
+        r1_comment = _antigravity_comment(
+            HEAD_SHA,
+            reviewer="claude-opus-5-5",
+            verdict="REQUEST_CHANGES",
+            created_at="2026-12-08T10:00:00Z",
+        )
+        r2_review = {
+            "author": "iiiivaska",
+            "submittedAt": "2026-12-08T10:15:00Z",
+            "body": f"<!-- ai-review:antigravity head={HEAD_SHA[:7]} reviewer=claude-opus-5-5 verdict=APPROVE -->",
+        }
+        snap = _base_snapshot([], comments=[r1_comment], reviews=[r2_review])
+        res = GATE.evaluate_pr_snapshot(snap)
+        self.assertTrue(res["allowed"], f"Later PR review APPROVE must win over earlier comment: {res}")
+
+        r3_comment = _antigravity_comment(
+            HEAD_SHA,
+            reviewer="claude-opus-5-5",
+            verdict="REQUEST_CHANGES",
+            created_at="2026-12-08T10:30:00Z",
+        )
+        snap_r3 = _base_snapshot([], comments=[r1_comment, r3_comment], reviews=[r2_review])
+        res_r3 = GATE.evaluate_pr_snapshot(snap_r3)
+        self.assertFalse(res_r3["allowed"])
+        self.assertEqual(res_r3["state"], "failure")
+
+    def test_ignores_new_and_legacy_gate_checks_and_statuses(self) -> None:
         snap = _base_snapshot(
             [
                 _check_run(
@@ -94,54 +189,59 @@ class TestCheckPrMergeGate(unittest.TestCase):
                     workflow="PR Hygiene & Harness Checks",
                 ),
                 _check_run(
-                    "Update Codex Code Review Gate Status",
+                    "Update AI Code Review Gate Status",
                     conclusion="CANCELLED",
                     started_at="2026-12-07T15:55:01Z",
                     completed_at="2026-12-07T15:55:03Z",
-                    workflow="Codex Code Review Gate",
+                    workflow="AI Code Review Gate",
                 ),
+                {
+                    "__typename": "StatusContext",
+                    "context": "AI Code Review Gate",
+                    "state": "PENDING",
+                    "createdAt": "2026-12-07T15:55:25Z",
+                },
                 _check_run(
                     "Update Codex Code Review Gate Status",
-                    conclusion="SUCCESS",
-                    started_at="2026-12-07T15:55:21Z",
-                    completed_at="2026-12-07T15:55:29Z",
+                    conclusion="FAILURE",
+                    started_at="2026-12-07T15:50:01Z",
+                    completed_at="2026-12-07T15:50:03Z",
                     workflow="Codex Code Review Gate",
                 ),
                 {
                     "__typename": "StatusContext",
                     "context": "Codex Code Review Gate",
-                    "state": "SUCCESS",
-                    "createdAt": "2026-12-07T15:55:25Z",
+                    "state": "FAILURE",
+                    "createdAt": "2026-12-07T15:50:25Z",
                 },
             ]
         )
         res = GATE.evaluate_pr_snapshot(snap)
-        self.assertTrue(res["allowed"], f"Expected PASS, got {res}")
+        self.assertTrue(res["allowed"], f"Expected PASS ignoring new + legacy gate checks, got {res}")
         self.assertEqual(res["state"], "success")
 
-        solo_cancelled = _base_snapshot(
+        legacy_pending = _base_snapshot(
             [
                 _check_run("PR Title, Body & Repo Hygiene", conclusion="SUCCESS"),
-                _check_run("Update Codex Code Review Gate Status", conclusion="CANCELLED"),
-                {"__typename": "StatusContext", "context": "Codex Code Review Gate", "state": "SUCCESS"},
+                {"__typename": "StatusContext", "context": "Codex Code Review Gate", "state": "PENDING"},
             ]
         )
-        res_solo = GATE.evaluate_pr_snapshot(solo_cancelled)
-        self.assertTrue(res_solo["allowed"], f"Expected PASS with solo cancelled gate job, got {res_solo}")
+        self.assertTrue(GATE.evaluate_pr_snapshot(legacy_pending)["allowed"])
 
-        unrelated_wf = _base_snapshot(
-            [
-                _check_run("PR Title, Body & Repo Hygiene", conclusion="SUCCESS"),
-                _check_run(
-                    "Update Codex Code Review Gate Status",
-                    conclusion="FAILURE",
-                    workflow="Unrelated Product Workflow",
-                ),
-            ]
-        )
-        res_unrelated = GATE.evaluate_pr_snapshot(unrelated_wf)
-        self.assertFalse(res_unrelated["allowed"], "Failure in an unrelated workflow must not be ignored")
-        self.assertEqual(res_unrelated["state"], "failure")
+        for job_name in ("Update AI Code Review Gate Status", "Update Codex Code Review Gate Status"):
+            unrelated_wf = _base_snapshot(
+                [
+                    _check_run("PR Title, Body & Repo Hygiene", conclusion="SUCCESS"),
+                    _check_run(
+                        job_name,
+                        conclusion="FAILURE",
+                        workflow="Unrelated Product Workflow",
+                    ),
+                ]
+            )
+            res_unrelated = GATE.evaluate_pr_snapshot(unrelated_wf)
+            self.assertFalse(res_unrelated["allowed"], f"Failure in unrelated workflow must not be ignored ({job_name})")
+            self.assertEqual(res_unrelated["state"], "failure")
 
     def test_deduplicates_rerun_cancelled_to_success_regardless_of_api_order(self) -> None:
         older = _check_run(
@@ -341,6 +441,25 @@ class TestCheckPrMergeGate(unittest.TestCase):
         res_fail = GATE.evaluate_pr_snapshot(_base_snapshot([old_ok, new_fail]))
         self.assertFalse(res_fail["allowed"])
         self.assertEqual(res_fail["state"], "failure")
+
+    def test_format_antigravity_review_comment_roundtrip(self) -> None:
+        formatted = GATE.format_antigravity_review_comment(
+            HEAD_SHA,
+            "claude-opus-5-5",
+            "APPROVE",
+            "Проверено: критичных проблем (P0/P1) не обнаружено.",
+        )
+        parsed = GATE.parse_antigravity_review(formatted)
+        self.assertEqual(
+            parsed,
+            {"head": HEAD_SHA, "reviewer": "claude-opus-5-5", "verdict": "APPROVE"},
+        )
+        with self.assertRaises(ValueError):
+            GATE.format_antigravity_review_comment("abc", "claude-opus-5-5", "APPROVE", "x")
+        with self.assertRaises(ValueError):
+            GATE.format_antigravity_review_comment(HEAD_SHA, "", "APPROVE", "x")
+        with self.assertRaises(ValueError):
+            GATE.format_antigravity_review_comment(HEAD_SHA, "claude-opus-5-5", "MAYBE", "x")
 
 
 if __name__ == "__main__":

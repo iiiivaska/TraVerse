@@ -7,11 +7,11 @@ SCANNER="$REPO_ROOT/scripts/check-secrets.py"
 [[ -f "$SCANNER" ]] || SCANNER="$(dirname "$HOOK_DIR")/scripts/check-secrets.py"
 
 # 1. Block ALL direct pushes (fast-forward, force-push, or deletion) to remote `main`
-#    Every change to GitHub `main` must land via Pull Request + CI + Codex Code Review Gate.
+#    Every change to GitHub `main` must land via Pull Request + CI + AI Code Review Gate (Antigravity).
 while read -r local_ref local_sha remote_ref remote_sha; do
   if [[ "$remote_ref" == "refs/heads/main" ]]; then
     echo "PUSH BLOCKED: direct push to remote 'main' is forbidden (all changes to GitHub main must go through a Pull Request)." >&2
-    echo "Push to a short-lived branch, open a PR, wait for CI + Codex Code Review Gate, and merge via 'gh pr merge <PR> --squash --delete-branch'." >&2
+    echo "Push to a short-lived branch, open a PR, wait for CI + AI Code Review Gate (Antigravity), and merge via 'gh pr merge <PR> --squash --delete-branch'." >&2
     exit 1
   fi
 done

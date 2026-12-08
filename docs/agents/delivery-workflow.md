@@ -72,16 +72,16 @@ Before opening a Pull Request or claiming a task is complete, execute every step
   1. Fetch the exact failing log (`gh run view <RUN_ID> --log-failed`) and identify the root cause.
   2. Fix the issue locally, re-run affected verification commands (`verification-before-completion`), sync with `origin/main` if `main` moved (prefer `git merge origin/main` on already-published PR branches since PRs Squash-merge anyway, or obtain approval for `git push --force-with-lease` after a rebase), push the update, and re-run `gh pr checks <PR_NUM> --watch` on the new commit SHA until **every check passes** (`0 failing, 0 pending`).
   3. **Escalation cap**: if a failure is an external/repo-wide infrastructure issue outside the PR's scope or still fails after 3 targeted fix cycles on the same root cause, leave the PR as `--draft`, post the exact failing run URL + root-cause diagnosis, and escalate to the coordinator/founder — **never merge red CI**.
-- **Cross-model AI PR review & hard merge blocker** (enforced by `.github/workflows/codex-review-gate.yml` + `scripts/check-pr-merge-gate.py` in the cross-agent `PreToolUse` hook; full rubric in `docs/agents/review-guidelines.md`):
-  1. Wait for both CI and `chatgpt-codex-connector[bot]` to complete on the latest commit SHA:
+- **Antigravity AI PR review & hard merge blocker** (enforced by `.github/workflows/ai-review-gate.yml` + `scripts/check-pr-merge-gate.py` in the cross-agent `PreToolUse` hook; per founder decision D-86 A, local Codex CLI and Codex GitHub App are not used; full rubric in `docs/agents/review-guidelines.md`):
+  1. Wait for both CI and Antigravity AI Code Review (`claude-opus-5-5` for code/architecture/CI PRs, `gemini-4-neon` for docs/chore PRs) to complete on the latest commit SHA with marker `<!-- ai-review:antigravity head=<SHA> reviewer=<model> verdict=APPROVE -->`:
      ```bash
      python3 scripts/check-pr-merge-gate.py <PR_NUM> --wait
      ```
-     The cross-agent hook **blocks `gh pr merge`** while Codex review is still running, reviewed an older SHA, has unresolved findings, or any PR review thread remains unresolved.
-  2. Inspect PR comments (`gh pr view <PR_NUM> --comments`) and inline review threads (`gh api repos/iiiivaska/TraVerse/pulls/<PR_NUM>/comments`), and optionally run local `gpt-6.2-sol` cross-model review (`./scripts/codex-pr-review.sh --pr <PR_NUM> --post`) on code/architecture PRs.
-  3. **Critical Triage of Every AI Reviewer Comment** (never modify code blindly "just to appease the bot"):
+     The cross-agent hook **blocks `gh pr merge`** while `AI Code Review Gate` is pending/missing, reviewed an older SHA, returned `REQUEST_CHANGES`, or any PR review thread remains unresolved.
+  2. Inspect PR comments (`gh pr view <PR_NUM> --comments`) and inline review threads (`gh api repos/iiiivaska/TraVerse/pulls/<PR_NUM>/comments`). Reviewers publish verdicts using `python3 scripts/check-pr-merge-gate.py <PR_NUM> --post-review --reviewer <model> --verdict <APPROVE|REQUEST_CHANGES> --body-file <file>`.
+  3. **Critical Triage of Every AI Reviewer Comment** (never modify code blindly "just to appease a reviewer"):
      - Verify every claim against actual code, tests, `CONTEXT.md`, and accepted `docs/adr/` specs first.
-     - **Valid `[P0]` / `[P1]`**: fix on the same PR branch, add a regression test (`tdd`), re-run verification, push, reply in the PR thread with the fix summary + commit SHA, resolve the thread, trigger `@codex review` if needed, and re-run `python3 scripts/check-pr-merge-gate.py <PR_NUM> --wait`.
+     - **Valid `[P0]` / `[P1]`**: fix on the same PR branch, add a regression test (`tdd`), re-run verification, push, reply in the PR thread with the fix summary + commit SHA, resolve the thread, request Round 2 Antigravity re-review on the new SHA, and re-run `python3 scripts/check-pr-merge-gate.py <PR_NUM> --wait`.
      - **False positive, nitpick, or speculative micro-race outside contract**: reply concisely in Russian in the PR thread with exact code / `CONTEXT.md` / `docs/adr/` citations explaining why the current implementation is intentional, and **resolve the thread** without speculative edits.
   4. **Hard Stop-Gap After 2 Rounds (`≤ 2` rounds)**: automated fix → re-review loops are strictly capped at **2 rounds** per PR. If open or disputed `[P0]`/`[P1]` threads remain after Round 2, **STOP immediately** (do NOT start Round 3+ silently) and escalate the thread list to the coordinator (`orca orchestration ask`) / founder for arbitration.
 - **Hand off or merge only when 100% green & clean**:
