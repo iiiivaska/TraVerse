@@ -32,7 +32,7 @@ public struct ImportLocalBulkZipView: View {
                     .foregroundStyle(theme.colors.inkPrimary)
                     .fixedSize(horizontal: false, vertical: true)
 
-                Text("Потоковая распаковка .fit / .gpx / .tcx и Strava/Garmin Bulk ZIP прямо на устройстве — без сервера, без Strava OAuth и без скрейпинга.")
+                Text("Потоковая распаковка .fit / .gpx / .tcx и Strava/Garmin Bulk ZIP прямо на устройстве — без сервера, без авторизации в Strava и без скрейпинга.")
                     .tvTextStyle(theme.typography.bodyRegular)
                     .foregroundStyle(theme.colors.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)

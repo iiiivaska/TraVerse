@@ -4,6 +4,8 @@ import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.os.Bundle
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
 import com.revenuecat.purchases.CacheFetchPolicy
 import com.revenuecat.purchases.CustomerInfo
 import com.revenuecat.purchases.LogLevel
@@ -34,7 +36,13 @@ import com.traverse.presentation.paywall.BillingActionPort
 import com.traverse.presentation.paywall.BillingActionResult
 import kotlinx.coroutines.CancellationException
 import java.lang.ref.WeakReference
+import java.security.KeyStore
+import java.util.Base64
 import java.util.concurrent.atomic.AtomicBoolean
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 object RevenueCatApiKeyPolicy {
     private val forbiddenPlaceholders = listOf(
@@ -76,33 +84,214 @@ interface BillingIdentityStore {
     fun resetAnonymousUserId(): String
 }
 
-class SharedPrefsBillingIdentityStore(
-    context: Context,
-    private val idGenerator: UuidV7Generator,
-) : BillingIdentityStore {
-    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+interface BillingIdentityBackingStore {
+    fun getString(key: String): String?
+    fun putString(key: String, value: String)
+    fun remove(key: String)
+}
 
-    @Synchronized
-    override fun getOrCreateAnonymousUserId(): String {
-        val existing = prefs.getString(KEY_ANON_USER_ID, null)
-        if (RevenueCatApiKeyPolicy.isValidAnonymousAppUserId(existing)) {
-            return existing!!
-        }
-        val created = idGenerator.next().value
-        prefs.edit().putString(KEY_ANON_USER_ID, created).apply()
-        return created
+class SharedPreferencesBillingIdentityBackingStore(
+    context: Context,
+    prefsName: String = DEFAULT_PREFS_NAME,
+) : BillingIdentityBackingStore {
+    private val prefs = context.applicationContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+
+    override fun getString(key: String): String? = prefs.getString(key, null)
+
+    override fun putString(key: String, value: String) {
+        prefs.edit().putString(key, value).apply()
     }
 
-    @Synchronized
-    override fun resetAnonymousUserId(): String {
-        val created = idGenerator.next().value
-        prefs.edit().putString(KEY_ANON_USER_ID, created).apply()
-        return created
+    override fun remove(key: String) {
+        prefs.edit().remove(key).apply()
     }
 
     companion object {
-        private const val PREFS_NAME = "traverse_billing_identity"
-        private const val KEY_ANON_USER_ID = "anonymous_app_user_id"
+        const val DEFAULT_PREFS_NAME = "traverse_billing_identity"
+    }
+}
+
+interface BillingIdentityKeyProvider {
+    fun getOrCreateKey(): SecretKey
+    fun recreateKey(): SecretKey
+}
+
+// INVARIANT: minSdk 28 native AndroidKeyStore AES-256-GCM without deprecated androidx.security:security-crypto.
+class AndroidKeyStoreBillingIdentityKeyProvider(
+    private val keyAlias: String = DEFAULT_KEY_ALIAS,
+) : BillingIdentityKeyProvider {
+    @Synchronized
+    override fun getOrCreateKey(): SecretKey {
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        val existing = runCatching { keyStore.getKey(keyAlias, null) as? SecretKey }.getOrNull()
+        if (existing != null) {
+            return existing
+        }
+        return generateKey()
+    }
+
+    @Synchronized
+    override fun recreateKey(): SecretKey {
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        runCatching {
+            if (keyStore.containsAlias(keyAlias)) {
+                keyStore.deleteEntry(keyAlias)
+            }
+        }
+        return generateKey()
+    }
+
+    private fun generateKey(): SecretKey {
+        val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+        val spec = KeyGenParameterSpec.Builder(
+            keyAlias,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(AES_KEY_SIZE_BITS)
+            .setRandomizedEncryptionRequired(true)
+            .build()
+        keyGenerator.init(spec)
+        return keyGenerator.generateKey()
+    }
+
+    companion object {
+        private const val ANDROID_KEYSTORE = "AndroidKeyStore"
+        private const val AES_KEY_SIZE_BITS = 256
+        const val DEFAULT_KEY_ALIAS = "traverse_billing_identity_aes_gcm_v1"
+    }
+}
+
+interface BillingIdentityCipher {
+    fun encrypt(plaintext: String): String
+    fun decrypt(encoded: String): String
+    fun rotateKey()
+}
+
+class AesGcmBillingIdentityCipher(
+    private val keyProvider: BillingIdentityKeyProvider,
+) : BillingIdentityCipher {
+    override fun encrypt(plaintext: String): String {
+        val key = keyProvider.getOrCreateKey()
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        // INVARIANT: AndroidKeyStore randomizedEncryptionRequired=true generates a fresh 12-byte IV on ENCRYPT_MODE without caller-supplied IV.
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        cipher.updateAAD(AAD_BYTES)
+        val iv = cipher.iv
+        require(iv != null && iv.size == GCM_IV_BYTES) {
+            "Expected $GCM_IV_BYTES-byte GCM IV, got ${iv?.size ?: 0}"
+        }
+        val ciphertext = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
+        val combined = ByteArray(iv.size + ciphertext.size)
+        System.arraycopy(iv, 0, combined, 0, iv.size)
+        System.arraycopy(ciphertext, 0, combined, iv.size, ciphertext.size)
+        return FORMAT_PREFIX + Base64.getEncoder().encodeToString(combined)
+    }
+
+    override fun decrypt(encoded: String): String {
+        require(encoded.startsWith(FORMAT_PREFIX)) { "Unsupported ciphertext format prefix" }
+        val combined = Base64.getDecoder().decode(encoded.removePrefix(FORMAT_PREFIX))
+        require(combined.size > GCM_IV_BYTES + GCM_TAG_BYTES) { "Ciphertext payload truncated" }
+        val iv = combined.copyOfRange(0, GCM_IV_BYTES)
+        val ciphertext = combined.copyOfRange(GCM_IV_BYTES, combined.size)
+        val key = keyProvider.getOrCreateKey()
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
+        cipher.updateAAD(AAD_BYTES)
+        val plaintextBytes = cipher.doFinal(ciphertext)
+        return String(plaintextBytes, Charsets.UTF_8)
+    }
+
+    override fun rotateKey() {
+        keyProvider.recreateKey()
+    }
+
+    companion object {
+        const val FORMAT_PREFIX = "v1:"
+        const val GCM_IV_BYTES = 12
+        private const val GCM_TAG_BITS = 128
+        private const val GCM_TAG_BYTES = GCM_TAG_BITS / 8
+        private const val TRANSFORMATION = "AES/GCM/NoPadding"
+        private val AAD_BYTES = "traverse_billing_identity:v1".toByteArray(Charsets.UTF_8)
+    }
+}
+
+class KeystoreBillingIdentityStore(
+    private val backingStore: BillingIdentityBackingStore,
+    private val idGenerator: UuidV7Generator,
+    private val cipher: BillingIdentityCipher,
+) : BillingIdentityStore {
+    constructor(
+        context: Context,
+        idGenerator: UuidV7Generator,
+    ) : this(
+        backingStore = SharedPreferencesBillingIdentityBackingStore(context),
+        idGenerator = idGenerator,
+        cipher = AesGcmBillingIdentityCipher(AndroidKeyStoreBillingIdentityKeyProvider()),
+    )
+
+    private var inMemoryFallbackId: String? = null
+
+    @Synchronized
+    override fun getOrCreateAnonymousUserId(): String {
+        val raw = backingStore.getString(KEY_ANON_USER_ID)
+        if (raw != null) {
+            if (raw.startsWith(AesGcmBillingIdentityCipher.FORMAT_PREFIX)) {
+                val decrypted = runCatching { cipher.decrypt(raw) }.getOrNull()?.trim()
+                if (RevenueCatApiKeyPolicy.isValidAnonymousAppUserId(decrypted)) {
+                    inMemoryFallbackId = null
+                    return decrypted!!
+                }
+                backingStore.remove(KEY_ANON_USER_ID)
+                runCatching { cipher.rotateKey() }
+                return createAndPersistNewId()
+            }
+
+            val normalized = raw.trim()
+            if (RevenueCatApiKeyPolicy.isValidAnonymousAppUserId(normalized)) {
+                persistEncryptedOrFallback(normalized)
+                return normalized
+            }
+
+            backingStore.remove(KEY_ANON_USER_ID)
+            return createAndPersistNewId()
+        }
+
+        val fallback = inMemoryFallbackId
+        if (RevenueCatApiKeyPolicy.isValidAnonymousAppUserId(fallback)) {
+            return fallback!!
+        }
+        return createAndPersistNewId()
+    }
+
+    @Synchronized
+    override fun resetAnonymousUserId(): String = createAndPersistNewId()
+
+    private fun createAndPersistNewId(): String {
+        val created = idGenerator.next().value
+        persistEncryptedOrFallback(created)
+        return created
+    }
+
+    private fun persistEncryptedOrFallback(userId: String) {
+        val encrypted = runCatching { cipher.encrypt(userId) }.getOrElse {
+            runCatching {
+                cipher.rotateKey()
+                cipher.encrypt(userId)
+            }.getOrNull()
+        }
+        if (encrypted != null) {
+            backingStore.putString(KEY_ANON_USER_ID, encrypted)
+            inMemoryFallbackId = null
+        } else {
+            backingStore.remove(KEY_ANON_USER_ID)
+            inMemoryFallbackId = userId
+        }
+    }
+
+    companion object {
+        const val KEY_ANON_USER_ID = "anonymous_app_user_id"
     }
 }
 

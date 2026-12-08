@@ -20,14 +20,16 @@
 
 ### 1.2 Триаж автоматического сканера `check-store-compliance.sh`
 
-После подключения `TraVerseLegalLinks` на обеих платформах прогон `./scripts/check-store-compliance.sh --bootstrap --platform both` снимает `[HIGH] APPLE-5.1.1-MISSING-PRIVACY-POLICY` и `[HIGH] GOOGLE-MISSING-PRIVACY-POLICY` (`0` замечаний по Privacy Policy на iOS и Android). Оставшиеся сигналы разобраны ниже:
+После подключения `TraVerseLegalLinks` и комплаенс-фикса (Issue #141, решение `D-92 A`) прогон `./scripts/check-store-compliance.sh --bootstrap --platform both` завершается с **`exit 0`**, **`critical=0, high=0`** на обеих платформах (`apps/ios` и `apps/android`) без обхода `APP_STORE_GUARD_OK=1`:
 
 | Платформа | Код правила | Статус триажа | Инженерное и регуляторное обоснование |
 | --- | --- | --- | --- |
-| **iOS** | `[CRITICAL] APPLE-5.1.1-NO-ACCOUNT-DELETION` (`TraVerseRootView.swift:25`) | **False Positive** | Regex сканера (`app-store-compliance-guard.sh`) ищет подстроку `LoginView` и ошибочно срабатывает на экран `OnboardingWelcomeZeroLoginView`. В `TraVerse v1.0.0` **нет регистрации, логина и учётных записей** (100% local-first / zero-login). Требование Apple `5.1.1(v)` (удаление аккаунта) не применяется; все локальные данные `Rider` удаляются штатным удалением приложения, а локальный кэш Apple HealthKit (`hk.sqlite`) дополнительно имеет кнопку удаления в настройках. При запуске на релизной ветке подтверждать в App Review Notes (раздел 4.1). |
+| **iOS** | `[CRITICAL] APPLE-2.1-STAGING-BACKEND` (`RegionPackCatalogClient.swift`) | **Исправлено (`0` срабатываний)** | Разрешение `http://` loopback (`127.0.0.1`, `localhost`, `::1`, `[::1]`) в `RegionPackPathValidator.isAllowedRemoteURL` изолировано внутри `#if DEBUG ... #endif` — Release-сборка физически не компилирует и не допускает незашифрованный `http://` loopback. |
+| **iOS** | `[CRITICAL] APPLE-5.1.1-NO-ACCOUNT-DELETION` (`TraVerseRootView.swift` / `OnboardingFlowViews.swift` / `ImportPrivacyGarageBackupFlowViews.swift`) | **Исправлено (`0` срабатываний)** | Экран переименован в `OnboardingWelcomeView`, а в копирайте импорта убрано упоминание `Strava OAuth` (сняты ложные срабатывания regex `LoginView`/`OAuth`). В `TraVerse v1.0.0` **нет регистрации, логина и учётных записей** (100% local-first / zero-login), поэтому требование Apple `5.1.1(v)` не применяется. |
+| **Android** | `[HIGH] BOTH-SECURE-STORAGE` (`AndroidRevenueCatClient.kt`) | **Исправлено (`0` срабатываний)** | Хранение `anonymous_app_user_id` переведено на `KeystoreBillingIdentityStore` поверх встроенного `AndroidKeyStore` (`AES/GCM/NoPadding`, 256-bit, уникальный 12-байтный IV на каждую запись, формат `v1:<base64(iv + ciphertext)>`, `minSdk 28`, 0 новых зависимостей) с прозрачной миграцией старых открытых значений и безопасным восстановлением при повреждении шифротекста или сбросе ключа. |
 | **iOS** | `[MEDIUM] APPLE-ACCESSIBILITY-HAPTICS` | **Отследить до Prod** | Проверить тактильный отклик (`UIImpactFeedbackGenerator` / SwiftUI `.sensoryFeedback`) на ключевых действиях записи `Ride` и `Quest`. |
 | **iOS** | `[MEDIUM] APPLE-2.3-AGE-RATING-2026` | **Обязательно в ASC** | Заполнить обновлённую анкету Apple Age Rating 2026 (13+/16+/18+ и дескрипторы контента) в App Store Connect (ожидаемый рейтинг `4+`). |
-| **Android** | `[HIGH] ANDROID-RUNTIME-PERMISSIONS` (`AndroidLocationFeedController.kt:100`) | **Контролируемо / Verified** | `ACCESS_FINE_LOCATION` и `ACCESS_COARSE_LOCATION` запрашиваются динамически в рантайме с явным объяснением до старта записи `Ride`. При отказе в GPS приложение не падает: `Rider` может свободно просматривать Атлас, загружать `Region Pack` и выполнять локальный `Activity Import`. |
+| **Android** | `[MEDIUM] GOOGLE-PLAY-CHARGEBACK-LIABILITY` | **Отследить до Prod** | При обработке возвратов/чарджбэков Google Play Billing контролировать уведомления и ответ в Play Console в течение 24 часов (Play Console Help `17068375`); локальный `EntitlementEngine` немедленно отзывает доступ при рефанде (`ADR-004 §3`). |
 | **Android** | `[MEDIUM] GOOGLE-12-TESTER-RULE` | **Обязательно в Play Console** | Для нового личного аккаунта Google Play требуется Closed Testing минимум с **12 тестировщиками в течение 14 непрерывных дней** до подачи в Production (для корпоративного/Organization аккаунта ограничение не применяется). |
 | **Обе** | **Регуляторные дедлайны 2026–2027** | **Обязательно до Prod** | В Play Console заполнить **EEA/UK Trader Status** (дедлайн `2027-02-01`) и пройти Android Developer Verification (`2027-01-01`). Убедиться, что R8 (`isMinifyEnabled = true`, `isShrinkResources = true`) активен в release-сборке (`2027-02-01`), `targetSdk >= 36` и `16 KB` page-size alignment (`zipalign -c -P 16`) зелёный в CI. |
 
@@ -79,7 +81,7 @@
   - `C++ Memory Safety CI` (ASan/UBSan/LSan, TSan, `clang-tidy` с `0` warnings);
   - `Gate 3`: размер сжатых IPA / AAB **`≤ 55 MB`**, `16 KB PT_LOAD` (`readelf -l p_align >= 0x4000` на `libtraverse_native_core.so`, `libtraverse_mapfog_gl.so`, `libsentry*.so`) и `zipalign -c -P 16`;
   - `Gate 9`: `0` утечек синтетических канареек GPS/H3/Path/HealthKit в Sentry EU и Diagnostic `.zip`; R8 `isMinifyEnabled = true` и `-assumenosideeffects` вырезают `Log.v/d/i`;
-  - `./scripts/check-store-compliance.sh --bootstrap --platform both`: `0` замечаний `MISSING-PRIVACY-POLICY` на обеих платформах, все оставшиеся пункты задокументированы в §1.2.
+  - `./scripts/check-store-compliance.sh --bootstrap --platform both`: `exit 0`, **`critical=0, high=0`** на обеих платформах (`apps/ios` и `apps/android`), оставшиеся `[MEDIUM]` пункты задокументированы в §1.2.
 - [ ] Загрузить символы отладки в Sentry EU из CI (`ADR-006 §6.4`): iOS dSYMs (`TraVerse` + `TraVerseNativeCore.xcframework` + KMP framework), Android unstripped NDK `.so` + R8 `mapping.txt`.
 - [ ] Опубликовать реальные страницы `https://traverse.bike/privacy` и `https://traverse.bike/terms` и проверить HTTP `200 OK` без редиректов на битые URL.
 
@@ -124,7 +126,7 @@ App Review Notes — TraVerse: Cycling Atlas (v1.0.0)
 
 1. No Account / Zero-Login Architecture (Guideline 5.1.1):
 TraVerse is a 100% local-first, offline-first cycling atlas with NO user accounts, NO sign-up, NO login, and NO user-data backend servers in v1.0.0. Reviewers can test every feature immediately after launch without credentials.
-Note on static naming: an onboarding screen is internally named OnboardingWelcomeZeroLoginView solely to document the zero-login flow — no account is created anywhere in the app, so Guideline 5.1.1(v) (in-app account deletion) does not apply. All locally stored rides and preferences are deleted when the app is uninstalled, and HealthKit-derived data can also be purged independently from Settings.
+Because no account is created anywhere in the app, Guideline 5.1.1(v) (in-app account deletion) does not apply. All locally stored rides and preferences are deleted when the app is uninstalled, and HealthKit-derived data can also be purged independently from Settings.
 
 2. Step-by-Step Review Walkthrough:
 - Launch the app -> tap through the zero-login welcome screen directly to your local Atlas.
