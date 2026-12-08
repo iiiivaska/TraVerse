@@ -57,6 +57,14 @@ final class LiveKmpIntentForwarder: TraVerseKmpIntentForwarding, @unchecked Send
         guard let privacyZone else { return false }
         let clampedRadius = max(Double(PrivacyZoneUiSnapshot.minHomeRadiusMeters), radiusMeters)
         if let existing = privacyZone.currentState?.zones.first {
+            // INVARIANT: ADR-003 §2.5 — UpdateZone preserves persisted jitter; reject mismatched center moves instead of silently ignoring them.
+            if let center {
+                let latDelta = abs(center.latDeg - existing.centerLatDeg)
+                let lonDelta = abs(center.lonDeg - existing.centerLonDeg)
+                guard latDelta <= 1e-6 && lonDelta <= 1e-6 else {
+                    return false
+                }
+            }
             privacyZone.dispatch(
                 PrivacyZoneIntentUpdateZone(
                     zoneId: existing.id,
@@ -261,6 +269,7 @@ extension TraVerseUiStore {
         privacyZone.isSaving = state.isSaving
         privacyZone.activeZoneCount = state.zones.count
         privacyZone.canCreateMore = state.canCreateMore
+        privacyZone.isExistingZoneCenterLocked = (state.zones.first != nil)
         if let first = state.zones.first {
             privacyZone.zoneName = first.name
             privacyZone.radiusMeters = max(PrivacyZoneUiSnapshot.minHomeRadiusMeters, Int(first.radiusMeters.rounded()))

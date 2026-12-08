@@ -394,6 +394,7 @@ public struct PrivacyZoneUiSnapshot: Sendable, Equatable {
     public var zoneName: String
     public var radiusMeters: Int
     public var selectedCenter: RedactedGeoPoint?
+    public var isExistingZoneCenterLocked: Bool
     public var activeZoneCount: Int
     public var accessTier: TraVerseAccessTier
     public var canCreateMore: Bool
@@ -430,6 +431,7 @@ public struct PrivacyZoneUiSnapshot: Sendable, Equatable {
         zoneName: String = "Дом",
         radiusMeters: Int = 500,
         selectedCenter: RedactedGeoPoint? = nil,
+        isExistingZoneCenterLocked: Bool = false,
         activeZoneCount: Int = 1,
         accessTier: TraVerseAccessTier = .free,
         canCreateMore: Bool = false,
@@ -440,6 +442,7 @@ public struct PrivacyZoneUiSnapshot: Sendable, Equatable {
         self.zoneName = zoneName
         self.radiusMeters = max(Self.minHomeRadiusMeters, min(radiusMeters, Self.maxRadiusMeters))
         self.selectedCenter = selectedCenter
+        self.isExistingZoneCenterLocked = isExistingZoneCenterLocked
         self.activeZoneCount = activeZoneCount
         self.accessTier = accessTier
         self.canCreateMore = canCreateMore

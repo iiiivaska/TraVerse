@@ -137,7 +137,7 @@ public struct SettingsPrivacyZoneEditView: View {
                 TraVerseMapViewportBackdrop(
                     context: store.makeMapViewportContext(for: .privacyZoneEditor),
                     provider: store.mapViewportProvider,
-                    onSelectCoordinate: { store.selectPrivacyZoneCenter($0) }
+                    onSelectCoordinate: store.privacyZone.isExistingZoneCenterLocked ? nil : { store.selectPrivacyZoneCenter($0) }
                 )
                 .frame(maxWidth: .infinity, minHeight: sizing.mapShortHeroHeight)
                 .overlay(alignment: .top) {

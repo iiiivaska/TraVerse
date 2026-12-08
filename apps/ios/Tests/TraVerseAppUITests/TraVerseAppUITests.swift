@@ -841,6 +841,33 @@ final class TraVerseAppUITests: XCTestCase {
         XCTAssertEqual(TraVerseUiFormatters.formatAverageSpeedKmh(distanceMeters: 14_200, elapsedActiveMs: 2_148_000), "23.8")
     }
 
+    func testExistingPrivacyZoneLocksCenterAgainstSilentMove() {
+        let provider = UiSpyMapViewportProvider()
+        let originalCenter = RedactedGeoPoint(latDeg: 52.3702, lonDeg: 4.8952)
+        let movedCenter = RedactedGeoPoint(latDeg: 48.8566, lonDeg: 2.3522)
+
+        let store = TraVerseUiStore(
+            initialRoute: .settingsPrivacyZoneEdit,
+            mapViewportProvider: provider,
+            privacyZone: PrivacyZoneUiSnapshot(
+                selectedCenter: originalCenter,
+                isExistingZoneCenterLocked: true
+            )
+        )
+
+        let root = TraVerseRootView(store: store)
+        #if os(macOS)
+        let renderer = ImageRenderer(content: root)
+        renderer.proposedSize = ProposedViewSize(width: CGFloat(390), height: CGFloat(844))
+        XCTAssertNotNil(renderer.cgImage)
+        XCTAssertNil(provider.lastSelectCallback)
+        #endif
+
+        store.selectPrivacyZoneCenter(movedCenter)
+        XCTAssertEqual(store.privacyZone.selectedCenter, originalCenter)
+        XCTAssertNotNil(store.privacyZone.errorMessage)
+    }
+
     func testCyclingEdgeCasesPrivacyRadiusClampLocationDeniedAndSunlightOpacity() throws {
         let env = try makeTestGraph(locationStatus: .denied)
         defer { env.graph.close() }

@@ -406,6 +406,10 @@ public final class TraVerseUiStore: ObservableObject {
     }
 
     public func selectPrivacyZoneCenter(_ center: RedactedGeoPoint) {
+        if privacyZone.isExistingZoneCenterLocked {
+            privacyZone.errorMessage = "Центр существующей Privacy Zone зафиксирован для сохранения persisted jitter. Для смены адреса создайте новую зону."
+            return
+        }
         privacyZone.selectedCenter = center
         privacyZone.errorMessage = nil
     }
