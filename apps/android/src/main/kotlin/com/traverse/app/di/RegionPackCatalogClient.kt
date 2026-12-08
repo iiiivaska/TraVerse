@@ -12,6 +12,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.File
@@ -24,6 +25,7 @@ import java.net.URL
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.util.UUID
 
 class RegionPackCatalogException(
     message: String,
@@ -94,7 +96,8 @@ class HttpUrlConnectionRegionPackTransport(
             val rawStream = if (code in 200..299) {
                 conn.inputStream
             } else {
-                conn.errorStream ?: InputStream.nullInputStream()
+                // INVARIANT: minSdk 28 has no InputStream.nullInputStream() (API 33+); use ByteArrayInputStream.
+                conn.errorStream ?: ByteArrayInputStream(ByteArray(0))
             }
             val wrapped = object : InputStream() {
                 override fun read(): Int = rawStream.read()
@@ -305,28 +308,26 @@ class RegionPackCatalogClient(
         }
 
         val catalogUrl = "$normalizedBase/catalog.json"
-        val response = try {
-            transport.openGet(catalogUrl, emptyMap())
+        val rawBytes = try {
+            transport.openGet(catalogUrl, emptyMap()).use { resp ->
+                if (!RegionPackPathValidator.isAllowedRemoteUrl(resp.finalUrl, allowInsecureLoopbackForTesting)) {
+                    throw RegionPackCatalogException("Insecure redirect target rejected")
+                }
+                if (resp.statusCode >= 500) {
+                    return@withContext loadCachedCatalog()
+                        ?: throw RegionPackCatalogException("Catalog server error HTTP ${resp.statusCode}")
+                }
+                if (resp.statusCode != 200) {
+                    throw RegionPackCatalogException("Unexpected catalog HTTP status ${resp.statusCode}")
+                }
+                readBounded(resp.bodyStream, MAX_CATALOG_BYTES)
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (err: RegionPackCatalogException) {
             throw err
         } catch (err: IOException) {
             return@withContext loadCachedCatalog() ?: throw err
-        }
-
-        val rawBytes = response.use { resp ->
-            if (!RegionPackPathValidator.isAllowedRemoteUrl(resp.finalUrl, allowInsecureLoopbackForTesting)) {
-                throw RegionPackCatalogException("Insecure redirect target rejected")
-            }
-            if (resp.statusCode >= 500) {
-                return@withContext loadCachedCatalog()
-                    ?: throw RegionPackCatalogException("Catalog server error HTTP ${resp.statusCode}")
-            }
-            if (resp.statusCode != 200) {
-                throw RegionPackCatalogException("Unexpected catalog HTTP status ${resp.statusCode}")
-            }
-            readBounded(resp.bodyStream, MAX_CATALOG_BYTES)
         }
 
         val catalog = RegionPackCatalog.parseAndValidate(rawBytes)
@@ -371,13 +372,19 @@ class RegionPackCatalogClient(
         if (!parent.isDirectory && !parent.mkdirs()) {
             throw IOException("Failed to create catalog cache directory")
         }
-        val tmp = File(parent, "${cacheFile.name}.tmp")
-        FileOutputStream(tmp).use { out ->
-            out.write(bytes)
-            out.flush()
-            out.fd.sync()
+        val tmp = File(parent, ".${cacheFile.name}.${UUID.randomUUID()}.tmp")
+        try {
+            FileOutputStream(tmp).use { out ->
+                out.write(bytes)
+                out.flush()
+                out.fd.sync()
+            }
+            atomicMove(tmp, cacheFile)
+        } finally {
+            if (tmp.exists()) {
+                tmp.delete()
+            }
         }
-        atomicMove(tmp, cacheFile)
     }
 
     companion object {

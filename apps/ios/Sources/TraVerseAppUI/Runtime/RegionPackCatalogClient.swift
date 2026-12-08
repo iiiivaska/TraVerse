@@ -3,10 +3,67 @@ import Foundation
 public enum RegionPackCatalogError: Error, Equatable, Sendable {
     case unconfiguredBaseURL
     case insecureURLScheme
+    case tooManyRedirects
     case invalidCatalog(String)
     case httpStatus(Int)
     case packNotFound(String)
     case responseTooLarge
+}
+
+internal final class RegionPackRedirectGuardDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let allowInsecureLoopbackForTesting: Bool
+    private let maxRedirects: Int
+    private let lock = NSLock()
+    private var redirectCount = 0
+    private var rejectedInsecure = false
+    private var rejectedTooMany = false
+
+    init(allowInsecureLoopbackForTesting: Bool, maxRedirects: Int = 3) {
+        self.allowInsecureLoopbackForTesting = allowInsecureLoopbackForTesting
+        self.maxRedirects = maxRedirects
+    }
+
+    var didRejectInsecureRedirect: Bool {
+        lock.withLock { rejectedInsecure }
+    }
+
+    var didRejectTooManyRedirects: Bool {
+        lock.withLock { rejectedTooMany }
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        guard let nextURL = request.url,
+              RegionPackPathValidator.isAllowedRemoteURL(
+                  nextURL,
+                  allowInsecureLoopbackForTesting: allowInsecureLoopbackForTesting
+              )
+        else {
+            lock.withLock { rejectedInsecure = true }
+            completionHandler(nil)
+            task.cancel()
+            return
+        }
+        let exceeded = lock.withLock { () -> Bool in
+            redirectCount += 1
+            if redirectCount > maxRedirects {
+                rejectedTooMany = true
+                return true
+            }
+            return false
+        }
+        if exceeded {
+            completionHandler(nil)
+            task.cancel()
+            return
+        }
+        completionHandler(request)
+    }
 }
 
 public enum RegionPackPathValidator {
@@ -301,13 +358,41 @@ public actor RegionPackCatalogClient {
         }
 
         let catalogURL = normalizedDirectoryURL(baseURL).appendingPathComponent("catalog.json")
+        var request = URLRequest(url: catalogURL)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        let redirectGuard = RegionPackRedirectGuardDelegate(
+            allowInsecureLoopbackForTesting: allowInsecureLoopbackForTesting
+        )
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await session.data(from: catalogURL)
+            (data, response) = try await session.data(for: request, delegate: redirectGuard)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let urlErr as URLError where urlErr.code == .cancelled {
+            if redirectGuard.didRejectInsecureRedirect {
+                throw RegionPackCatalogError.insecureURLScheme
+            }
+            if redirectGuard.didRejectTooManyRedirects {
+                throw RegionPackCatalogError.tooManyRedirects
+            }
+            throw urlErr
         } catch {
+            if redirectGuard.didRejectInsecureRedirect {
+                throw RegionPackCatalogError.insecureURLScheme
+            }
+            if redirectGuard.didRejectTooManyRedirects {
+                throw RegionPackCatalogError.tooManyRedirects
+            }
             if let cached = try loadCachedCatalog() { return cached }
             throw error
+        }
+
+        if redirectGuard.didRejectInsecureRedirect {
+            throw RegionPackCatalogError.insecureURLScheme
+        }
+        if redirectGuard.didRejectTooManyRedirects {
+            throw RegionPackCatalogError.tooManyRedirects
         }
 
         guard let http = response as? HTTPURLResponse else {

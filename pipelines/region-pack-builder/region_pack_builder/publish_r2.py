@@ -246,16 +246,26 @@ def publish_region_packs_to_r2(
             manifest_key = entry["manifest_path"]
             pack_key_dir = manifest_key.rsplit("/", 1)[0]
             artifacts_map = manifest["artifacts"]
+            resolved_pack_dir = pack_dir.resolve()
             seen_filenames: set[str] = set()
-            for art_meta in sorted(artifacts_map.values(), key=lambda m: str(m["filename"])):
-                filename = str(art_meta["filename"])
+            for art_key_name, art_meta in sorted(artifacts_map.items(), key=lambda kv: str(kv[1].get("filename", ""))):
+                if not isinstance(art_meta, Mapping):
+                    raise R2PublishError(f"Invalid artifact metadata for '{art_key_name}'")
+                raw_filename = art_meta.get("filename")
+                if not isinstance(raw_filename, str) or "/" in raw_filename:
+                    raise R2PublishError(f"Unsafe artifact filename for '{art_key_name}': {raw_filename!r}")
+                filename = validate_relative_path(raw_filename, f"artifacts.{art_key_name}.filename")
                 if filename in seen_filenames:
                     continue
                 seen_filenames.add(filename)
                 art_key = validate_relative_path(f"{pack_key_dir}/{filename}", "artifact_key")
                 art_path = pack_dir / filename
+                if art_path.is_symlink() or not art_path.is_file():
+                    raise R2PublishError(f"Refusing to publish non-regular or symlink artifact '{art_key}'")
+                if art_path.resolve().parent != resolved_pack_dir:
+                    raise R2PublishError(f"Refusing to publish artifact escaping pack directory: '{art_key}'")
                 actual_sha = sha256_file(art_path)
-                expected_sha = str(art_meta["sha256"])
+                expected_sha = str(art_meta.get("sha256", ""))
                 if actual_sha != expected_sha:
                     raise R2PublishError(
                         f"Refusing to publish {art_key}: local SHA-256 {actual_sha[:12]} != manifest {expected_sha[:12]}"

@@ -4,11 +4,31 @@ import XCTest
 @testable import TraVerseAppUI
 
 private final class MockRegionPackURLProtocol: URLProtocol {
+    enum Outcome {
+        case response(HTTPURLResponse, Data, Error?)
+        case redirect(HTTPURLResponse, URLRequest)
+    }
+
     typealias Handler = @Sendable (URLRequest) throws -> (HTTPURLResponse, Data, Error?)
+    typealias OutcomeHandler = @Sendable (URLRequest) throws -> Outcome
+
     private static let lock = NSLock()
-    private static var handler: Handler?
+    private static var handler: OutcomeHandler?
 
     static func setHandler(_ newHandler: Handler?) {
+        if let newHandler {
+            lock.withLock {
+                handler = { req in
+                    let (resp, data, err) = try newHandler(req)
+                    return .response(resp, data, err)
+                }
+            }
+        } else {
+            lock.withLock { handler = nil }
+        }
+    }
+
+    static func setOutcomeHandler(_ newHandler: OutcomeHandler?) {
         lock.withLock { handler = newHandler }
     }
 
@@ -23,19 +43,23 @@ private final class MockRegionPackURLProtocol: URLProtocol {
             return
         }
         do {
-            let (response, data, trailingError) = try currentHandler(request)
-            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            if !data.isEmpty {
-                client?.urlProtocol(self, didLoad: data)
-            }
-            if let trailingError {
-                // Deliver mid-stream transport failure asynchronously so URLSession.bytes(for:) yields the partial prefix first.
-                DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.03) { [weak self] in
-                    guard let self else { return }
-                    self.client?.urlProtocol(self, didFailWithError: trailingError)
+            switch try currentHandler(request) {
+            case let .redirect(response, nextRequest):
+                client?.urlProtocol(self, wasRedirectedTo: nextRequest, redirectResponse: response)
+            case let .response(response, data, trailingError):
+                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                if !data.isEmpty {
+                    client?.urlProtocol(self, didLoad: data)
                 }
-            } else {
-                client?.urlProtocolDidFinishLoading(self)
+                if let trailingError {
+                    // Deliver mid-stream transport failure asynchronously so URLSession.bytes(for:) yields the partial prefix first.
+                    DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.03) { [weak self] in
+                        guard let self else { return }
+                        self.client?.urlProtocol(self, didFailWithError: trailingError)
+                    }
+                } else {
+                    client?.urlProtocolDidFinishLoading(self)
+                }
             }
         } catch {
             client?.urlProtocol(self, didFailWithError: error)
@@ -530,6 +554,281 @@ final class RegionPackDistributionTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: installedDir.appendingPathComponent("routing.tar")), routingV1)
         XCTAssertEqual(try Data(contentsOf: installedDir.appendingPathComponent("basemap.pmtiles")), basemapV1)
         XCTAssertEqual(try Data(contentsOf: installedDir.appendingPathComponent("hex_index.bin.zst")), hexV1)
+    }
+
+    func testHttpsToHttpToHttpsRedirectDowngradeIsBlockedBeforeHttpHop() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let packsRoot = tempDir.appendingPathComponent("region_packs")
+        let cacheFile = packsRoot.appendingPathComponent(".catalog-cache.json")
+        let cdnBase = try XCTUnwrap(URL(string: "https://cdn.traverse.test"))
+
+        let manifest = try makeManifestData(basemap: Data("bm".utf8), routing: Data("rt".utf8), hexIndex: Data("hx".utf8))
+        let catalogBytes = try makeCatalogData(manifestBytes: manifest, totalBytes: 1024)
+        // Seed a valid offline cache first to prove insecure redirect is NOT masked by offline cache fallback.
+        try FileManager.default.createDirectory(at: packsRoot, withIntermediateDirectories: true)
+        try catalogBytes.write(to: cacheFile, options: .atomic)
+
+        final class HopRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            private var urls: [URL] = []
+            func record(_ url: URL) { lock.withLock { urls.append(url) } }
+            func snapshot() -> [URL] { lock.withLock { urls } }
+        }
+        let recorder = HopRecorder()
+
+        MockRegionPackURLProtocol.setOutcomeHandler { request in
+            let url = try XCTUnwrap(request.url)
+            recorder.record(url)
+            if url.scheme == "https" && url.host == "cdn.traverse.test" {
+                let insecureHop = try XCTUnwrap(URL(string: "http://attacker.invalid/hop"))
+                let redirectResp = try XCTUnwrap(
+                    HTTPURLResponse(
+                        url: url,
+                        statusCode: 302,
+                        httpVersion: "HTTP/1.1",
+                        headerFields: ["Location": insecureHop.absoluteString]
+                    )
+                )
+                return .redirect(redirectResp, URLRequest(url: insecureHop))
+            }
+            if url.scheme == "http" {
+                let finalHttps = try XCTUnwrap(URL(string: "https://attacker.invalid/final"))
+                let redirectResp = try XCTUnwrap(
+                    HTTPURLResponse(
+                        url: url,
+                        statusCode: 302,
+                        httpVersion: "HTTP/1.1",
+                        headerFields: ["Location": finalHttps.absoluteString]
+                    )
+                )
+                return .redirect(redirectResp, URLRequest(url: finalHttps))
+            }
+            let ok = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil))
+            return .response(ok, catalogBytes, nil)
+        }
+
+        let session = makeMockSession()
+        let catalogClient = RegionPackCatalogClient(baseURL: cdnBase, cacheFileURL: cacheFile, session: session)
+        do {
+            _ = try await catalogClient.fetchCatalog()
+            XCTFail("Expected https -> http -> https downgrade redirect to fail")
+        } catch let err as RegionPackCatalogError {
+            XCTAssertEqual(err, .insecureURLScheme)
+        }
+        XCTAssertTrue(recorder.snapshot().allSatisfy { $0.scheme == "https" }, "HTTP hop must never be contacted: \(recorder.snapshot())")
+
+        let downloadAdapter = LiveRegionPackDownloadAdapter(
+            root: packsRoot,
+            sources: ["ru-mow-moscow-center": cdnBase.appendingPathComponent("packs/moscow")],
+            session: session
+        )
+        do {
+            _ = try await downloadAdapter.resumeDownload(packName: "ru-mow-moscow-center")
+            XCTFail("Expected downloader to block https -> http redirect")
+        } catch let err as URLError {
+            XCTAssertEqual(err.code, .unsupportedURL)
+        }
+        XCTAssertTrue(recorder.snapshot().allSatisfy { $0.scheme == "https" })
+    }
+
+    func testCleanPrematureEofPreservesPartFileForRangeResume() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let packsRoot = tempDir.appendingPathComponent("region_packs")
+        let cdnBase = try XCTUnwrap(URL(string: "https://cdn.traverse.test"))
+
+        let basemap = Data(repeating: 0x31, count: 512)
+        let routing = Data((0..<3072).map { UInt8(($0 * 3) % 251) })
+        let hexIndex = Data(repeating: 0x32, count: 512)
+        let manifest = try makeManifestData(basemap: basemap, routing: routing, hexIndex: hexIndex)
+
+        final class EofProbe: @unchecked Sendable {
+            private let lock = NSLock()
+            private var attempts = 0
+            private var ranges: [String] = []
+            func nextAttempt(range: String?) -> Int {
+                lock.withLock {
+                    attempts += 1
+                    if let range { ranges.append(range) }
+                    return attempts
+                }
+            }
+            func observedRanges() -> [String] { lock.withLock { ranges } }
+        }
+        let probe = EofProbe()
+
+        MockRegionPackURLProtocol.setHandler { request in
+            let url = try XCTUnwrap(request.url)
+            func resp(_ code: Int, headers: [String: String]? = nil) throws -> HTTPURLResponse {
+                try XCTUnwrap(HTTPURLResponse(url: url, statusCode: code, httpVersion: "HTTP/1.1", headerFields: headers))
+            }
+            switch url.lastPathComponent {
+            case "manifest.json": return (try resp(200), manifest, nil)
+            case "basemap.pmtiles": return (try resp(200), basemap, nil)
+            case "hex_index.bin.zst": return (try resp(200), hexIndex, nil)
+            case "routing.tar":
+                let attempt = probe.nextAttempt(range: request.value(forHTTPHeaderField: "Range"))
+                if attempt == 1 {
+                    // Clean premature EOF: 200 OK with only 1200 bytes and no transport error.
+                    return (try resp(200), Data(routing.prefix(1200)), nil)
+                }
+                if request.value(forHTTPHeaderField: "Range") == "bytes=1200-" {
+                    return (
+                        try resp(206, headers: ["Content-Range": "bytes 1200-\(routing.count - 1)/\(routing.count)"]),
+                        Data(routing.dropFirst(1200)),
+                        nil
+                    )
+                }
+                return (try resp(200), routing, nil)
+            default:
+                return (try resp(404), Data(), nil)
+            }
+        }
+
+        let adapter = LiveRegionPackDownloadAdapter(
+            root: packsRoot,
+            sources: ["ru-mow-moscow-center": cdnBase.appendingPathComponent("packs/moscow")],
+            session: makeMockSession()
+        )
+        do {
+            _ = try await adapter.resumeDownload(packName: "ru-mow-moscow-center")
+            XCTFail("Expected clean premature EOF to throw retryable network error")
+        } catch let err as URLError {
+            XCTAssertEqual(err.code, .networkConnectionLost)
+        }
+
+        let resumed = try await adapter.resumeDownload(packName: "ru-mow-moscow-center")
+        XCTAssertTrue(resumed.isComplete)
+        XCTAssertEqual(probe.observedRanges(), ["bytes=1200-"])
+        XCTAssertEqual(try Data(contentsOf: packsRoot.appendingPathComponent("ru-mow-moscow-center/routing.tar")), routing)
+    }
+
+    func testCatalogDeduplicationPreventsActorReentrancyAndPropagatesCancellation() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let packsRoot = tempDir.appendingPathComponent("region_packs")
+        let cacheFile = packsRoot.appendingPathComponent(".catalog-cache.json")
+        let cdnBase = try XCTUnwrap(URL(string: "https://cdn.traverse.test"))
+
+        let payload = Data(repeating: 9, count: 2048)
+        let manifestA = try makeManifestData(packId: "pack-a", basemap: payload, routing: payload, hexIndex: payload)
+        let manifestB = try makeManifestData(packId: "pack-b", basemap: payload, routing: payload, hexIndex: payload)
+        let catalogObj: [String: Any] = [
+            "schema_version": 1,
+            "generated_at": "2026-12-08T19:00:00Z",
+            "packs": [
+                [
+                    "pack_id": "pack-a",
+                    "display_name": "Pack A",
+                    "bbox": ["min_lon": 37.5, "min_lat": 55.5, "max_lon": 37.75, "max_lat": 55.75],
+                    "total_bytes": 3 * payload.count + manifestA.count,
+                    "hex_count": 10,
+                    "manifest_path": "packs/pack-a/2026.12.01/manifest.json",
+                    "manifest_sha256": AtlasBackupPreconditionValidator.sha256Hex(of: manifestA),
+                    "epoch": "epoch-1",
+                ],
+                [
+                    "pack_id": "pack-b",
+                    "display_name": "Pack B",
+                    "bbox": ["min_lon": 13.0, "min_lat": 52.25, "max_lon": 13.75, "max_lat": 52.5],
+                    "total_bytes": 3 * payload.count + manifestB.count,
+                    "hex_count": 10,
+                    "manifest_path": "packs/pack-b/2026.12.01/manifest.json",
+                    "manifest_sha256": AtlasBackupPreconditionValidator.sha256Hex(of: manifestB),
+                    "epoch": "epoch-1",
+                ],
+            ],
+        ]
+        let catalogBytes = try JSONSerialization.data(withJSONObject: catalogObj, options: .sortedKeys)
+
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var packAManifests = 0
+            func incPackA() { lock.withLock { packAManifests += 1 } }
+            func getPackA() -> Int { lock.withLock { packAManifests } }
+        }
+        let counter = Counter()
+
+        MockRegionPackURLProtocol.setHandler { request in
+            let url = try XCTUnwrap(request.url)
+            let ok = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil))
+            if url.path == "/catalog.json" {
+                usleep(20_000)
+                return (ok, catalogBytes, nil)
+            }
+            if url.path.contains("/pack-a/2026.12.01/manifest.json") {
+                counter.incPackA()
+                return (ok, manifestA, nil)
+            }
+            if url.path.contains("/pack-b/2026.12.01/manifest.json") {
+                return (ok, manifestB, nil)
+            }
+            return (ok, payload, nil)
+        }
+
+        let session = makeMockSession()
+        let catalogClient = RegionPackCatalogClient(baseURL: cdnBase, cacheFileURL: cacheFile, session: session)
+
+        // Two concurrent calls for pack-a (deduplicated) + pack-b (serialized behind pack-a)
+        let packFootprint = Int64(3 * payload.count + manifestA.count)
+        let indexBlocks = (Int64(payload.count) / 512 + 31) / 32
+        let onePackBudget = Int64(150 * 1024 * 1024) + Int64(manifestA.count) + Int64(payload.count) + (1 + indexBlocks) * 512 + Int64(3 * payload.count)
+        let initialCapacity = onePackBudget + 1024
+
+        let adapter = LiveRegionPackDownloadAdapter(
+            root: packsRoot,
+            catalogClient: catalogClient,
+            session: session,
+            availableCapacity: { root in
+                let usedA = FileManager.default.fileExists(atPath: root.appendingPathComponent("pack-a").path) ? packFootprint : 0
+                let usedB = FileManager.default.fileExists(atPath: root.appendingPathComponent("pack-b").path) ? packFootprint : 0
+                return initialCapacity - usedA - usedB
+            }
+        )
+
+        async let a1: Result<RegionPackDownloadResult, Error> = {
+            do { return .success(try await adapter.resumeDownload(packName: "pack-a")) }
+            catch { return .failure(error) }
+        }()
+        async let a2: Result<RegionPackDownloadResult, Error> = {
+            do { return .success(try await adapter.resumeDownload(packName: "pack-a")) }
+            catch { return .failure(error) }
+        }()
+        async let b1: Result<RegionPackDownloadResult, Error> = {
+            do { return .success(try await adapter.resumeDownload(packName: "pack-b")) }
+            catch { return .failure(error) }
+        }()
+
+        let (resA1, resA2, resB) = await (a1, a2, b1)
+        let a1Ok: Bool = { if case .success = resA1 { return true }; return false }()
+        let a2Ok: Bool = { if case .success = resA2 { return true }; return false }()
+        let b1Ok: Bool = { if case .success = resB { return true }; return false }()
+
+        XCTAssertEqual(a1Ok, a2Ok, "Concurrent duplicate pack-a calls must share the same deduplicated Task outcome")
+        XCTAssertEqual(a1Ok ? 1 : 0, b1Ok ? 0 : 1, "Exactly one of pack-a or pack-b may install within the single-pack + WAL budget")
+        XCTAssertEqual(counter.getPackA(), 1, "Duplicate concurrent calls for pack-a must deduplicate before catalog await")
+        if !b1Ok {
+            if case .failure(let err) = resB {
+                XCTAssertEqual((err as? POSIXError)?.code, .ENOSPC)
+            }
+        } else if case .failure(let err) = resA1 {
+            XCTAssertEqual((err as? POSIXError)?.code, .ENOSPC)
+        }
+
+        // Verify fetchCatalog propagates cancellation instead of returning cached catalog
+        let cancelledTask = Task {
+            try await catalogClient.fetchCatalog()
+        }
+        cancelledTask.cancel()
+        do {
+            _ = try await cancelledTask.value
+            XCTFail("Expected cancelled fetchCatalog() to throw CancellationError/URLError.cancelled instead of returning cache")
+        } catch is CancellationError {
+            // Expected
+        } catch let urlErr as URLError where urlErr.code == .cancelled {
+            // Expected
+        }
     }
 }
 

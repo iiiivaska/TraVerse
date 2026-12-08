@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -90,8 +91,12 @@ class AndroidRegionPackDownloadAdapter(
             deferred.completeExceptionally(err)
             throw err
         } finally {
-            jobsMutex.withLock {
-                inFlightJobs.remove(packName)
+            withContext(NonCancellable) {
+                jobsMutex.withLock {
+                    if (inFlightJobs[packName] === deferred) {
+                        inFlightJobs.remove(packName)
+                    }
+                }
             }
         }
     }
@@ -325,7 +330,7 @@ class AndroidRegionPackDownloadAdapter(
                             totalWritten += read.toLong()
                             if (totalWritten > spec.bytes) {
                                 exceededLimit = true
-                                throw CorruptRegionPackException("Artifact '${spec.filename}' exceeded declared byte length")
+                                break
                             }
                             out.write(buffer, 0, read)
                         }

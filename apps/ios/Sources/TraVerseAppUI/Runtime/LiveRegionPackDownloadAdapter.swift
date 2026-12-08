@@ -25,6 +25,11 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
     private static let maxManifestBytes = 4 * 1024 * 1024
     private static let streamBufferBytes = 64 * 1024
 
+    private struct ActiveJob {
+        let id: UUID
+        let task: Task<RegionPackDownloadResult, Error>
+    }
+
     private let availableCapacity: @Sendable (URL) throws -> Int64
     private let root: URL
     private let sources: [String: URL]
@@ -32,8 +37,8 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
     private let session: URLSession
     private let allowInsecureLoopbackForTesting: Bool
     private let progress: @Sendable (Double) -> Void
-    private var jobs: [String: Task<RegionPackDownloadResult, Error>] = [:]
-    private var lastInstall: Task<RegionPackDownloadResult, Error>?
+    private var jobs: [String: ActiveJob] = [:]
+    private var lastInstall: ActiveJob?
 
     public init(
         root: URL,
@@ -63,27 +68,29 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
         guard RegionPackPathValidator.isSafeLookupKey(packName) else {
             throw CocoaError(.fileReadCorruptFile)
         }
-        if let job = jobs[packName] { return try await job.value }
+        if let existing = jobs[packName] { return try await existing.task.value }
 
-        let resolved: ResolvedSource
-        if let direct = sources[packName] {
-            resolved = ResolvedSource(baseURL: direct, expectedPackId: nil, expectedManifestSha256: nil)
-        } else if let catalogClient {
-            let entry = try await catalogClient.entry(for: packName)
-            let baseURL = try await catalogClient.packSourceBaseURL(for: entry)
-            resolved = ResolvedSource(
-                baseURL: baseURL,
-                expectedPackId: entry.packId,
-                expectedManifestSha256: entry.manifestSha256
-            )
-        } else {
-            throw CocoaError(.fileReadNoSuchFile)
-        }
-
-        // An asynchronous download must not let a second install budget the same free space.
-        let previous = lastInstall
+        // INVARIANT (ADR-002 §2.3): register Task synchronously before any await so actor reentrancy cannot bypass deduplication or WAL-budget serialization.
+        let jobID = UUID()
+        let previous = lastInstall?.task
+        let directSource = sources[packName]
+        let catalog = catalogClient
         let job = Task {
             _ = await previous?.result
+            let resolved: ResolvedSource
+            if let direct = directSource {
+                resolved = ResolvedSource(baseURL: direct, expectedPackId: nil, expectedManifestSha256: nil)
+            } else if let catalog {
+                let entry = try await catalog.entry(for: packName)
+                let baseURL = try await catalog.packSourceBaseURL(for: entry)
+                resolved = ResolvedSource(
+                    baseURL: baseURL,
+                    expectedPackId: entry.packId,
+                    expectedManifestSha256: entry.manifestSha256
+                )
+            } else {
+                throw CocoaError(.fileReadNoSuchFile)
+            }
             return try await SecurityScopedFileAccess.withSecurityScopedAccess(to: resolved.baseURL) { url in
                 try await self.install(
                     source: url,
@@ -92,11 +99,12 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
                 )
             }
         }
-        jobs[packName] = job
-        lastInstall = job
+        let active = ActiveJob(id: jobID, task: job)
+        jobs[packName] = active
+        lastInstall = active
         defer {
-            jobs[packName] = nil
-            if jobs.isEmpty { lastInstall = nil }
+            if jobs[packName]?.id == jobID { jobs[packName] = nil }
+            if lastInstall?.id == jobID { lastInstall = nil }
         }
         return try await job.value
     }
@@ -117,7 +125,26 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
             ) else {
                 throw URLError(.unsupportedURL)
             }
-            let (data, response) = try await session.data(from: manifestURL)
+            var manifestRequest = URLRequest(url: manifestURL)
+            manifestRequest.cachePolicy = .reloadIgnoringLocalCacheData
+            let redirectGuard = RegionPackRedirectGuardDelegate(
+                allowInsecureLoopbackForTesting: allowInsecureLoopbackForTesting
+            )
+            let data: Data
+            let response: URLResponse
+            do {
+                (data, response) = try await session.data(for: manifestRequest, delegate: redirectGuard)
+            } catch {
+                if redirectGuard.didRejectInsecureRedirect { throw URLError(.unsupportedURL) }
+                if redirectGuard.didRejectTooManyRedirects { throw URLError(.httpTooManyRedirects) }
+                throw error
+            }
+            if redirectGuard.didRejectInsecureRedirect {
+                throw URLError(.unsupportedURL)
+            }
+            if redirectGuard.didRejectTooManyRedirects {
+                throw URLError(.httpTooManyRedirects)
+            }
             try Self.validate(response, allowedStatusCodes: [200], allowInsecureLoopbackForTesting: allowInsecureLoopbackForTesting)
             guard data.count <= Self.maxManifestBytes else { throw CocoaError(.fileReadTooLarge) }
             bytes = data
@@ -249,7 +276,24 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
                 request.setValue("bytes=\(existingOffset)-", forHTTPHeaderField: "Range")
             }
 
-            let (asyncBytes, response) = try await session.bytes(for: request)
+            let redirectGuard = RegionPackRedirectGuardDelegate(
+                allowInsecureLoopbackForTesting: allowInsecureLoopbackForTesting
+            )
+            let asyncBytes: URLSession.AsyncBytes
+            let response: URLResponse
+            do {
+                (asyncBytes, response) = try await session.bytes(for: request, delegate: redirectGuard)
+            } catch {
+                if redirectGuard.didRejectInsecureRedirect { throw URLError(.unsupportedURL) }
+                if redirectGuard.didRejectTooManyRedirects { throw URLError(.httpTooManyRedirects) }
+                throw error
+            }
+            if redirectGuard.didRejectInsecureRedirect {
+                throw URLError(.unsupportedURL)
+            }
+            if redirectGuard.didRejectTooManyRedirects {
+                throw URLError(.httpTooManyRedirects)
+            }
             guard let http = response as? HTTPURLResponse,
                   let responseURL = http.url,
                   RegionPackPathValidator.isAllowedRemoteURL(
@@ -284,6 +328,7 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
             }
             let handle = try FileHandle(forWritingTo: partURL)
             var exceededLimit = false
+            var totalBytes = existingOffset
             var buffer = Data()
             buffer.reserveCapacity(Self.streamBufferBytes)
             do {
@@ -292,7 +337,6 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
                 } else {
                     try handle.truncate(atOffset: 0)
                 }
-                var totalBytes = existingOffset
                 for try await byte in asyncBytes {
                     totalBytes += 1
                     if totalBytes > Int64(artifact.bytes) {
@@ -321,6 +365,10 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
                     try? fm.removeItem(at: partURL)
                 }
                 throw error
+            }
+
+            guard totalBytes == Int64(artifact.bytes) else {
+                throw URLError(.networkConnectionLost)
             }
 
             guard try matches(partURL, artifact) else {

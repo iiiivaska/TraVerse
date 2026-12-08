@@ -12,9 +12,9 @@ from region_pack_builder.manifest import ManifestError, validate_region_pack
 
 CATALOG_SCHEMA_VERSION = 1
 
-_STRICT_PACK_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,95}$")
-_SAFE_PATH_SEGMENT_RE = re.compile(r"^[a-zA-Z0-9._-]{1,128}$")
-_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+_STRICT_PACK_ID_RE = re.compile(r"\A[a-z0-9][a-z0-9_-]{0,95}\Z")
+_SAFE_PATH_SEGMENT_RE = re.compile(r"\A[a-zA-Z0-9._-]{1,128}\Z")
+_HEX64_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 
 _DEFAULT_DISPLAY_NAMES: dict[str, str] = {
     "ru-mow-moscow-center": "Moscow Center",

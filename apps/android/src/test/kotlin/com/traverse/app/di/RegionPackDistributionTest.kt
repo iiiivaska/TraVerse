@@ -430,6 +430,155 @@ class RegionPackDistributionTest {
             tempRoot.deleteRecursively()
         }
     }
+
+    @Test
+    fun oversizedArtifactDeletesCorruptPartFileAndMidBodyCatalogReadFallsBackToCache() = runTest {
+        val tempRoot = Files.createTempDirectory("traverse-android-round1-regressions").toFile()
+        try {
+            val packsRoot = File(tempRoot, "region_packs")
+            val cacheFile = File(packsRoot, ".catalog-cache.json")
+            val basemap = ByteArray(256) { 0x11 }
+            val routing = ByteArray(512) { 0x22 }
+            val hexIndex = ByteArray(128) { 0x33 }
+            val manifest = buildManifestBytes(basemap = basemap, routing = routing, hexIndex = hexIndex)
+            val catalogBytes = buildCatalogBytes(
+                manifestBytes = manifest,
+                totalBytes = (basemap.size + routing.size + hexIndex.size + manifest.size).toLong(),
+            )
+
+            // 1. Mid-body IOException during catalog read falls back to valid offline cache (#10)
+            val failMidBody = AtomicBoolean(false)
+            val catalogClient = RegionPackCatalogClient(
+                baseUrl = "https://cdn.traverse.test",
+                cacheFile = cacheFile,
+                transport = RegionPackHttpTransport { url, _ ->
+                    val stream = if (!failMidBody.get()) {
+                        ByteArrayInputStream(catalogBytes)
+                    } else {
+                        object : java.io.InputStream() {
+                            private var readOnce = false
+                            override fun read(): Int {
+                                if (!readOnce) {
+                                    readOnce = true
+                                    return '{'.code
+                                }
+                                throw IOException("Connection reset mid-body")
+                            }
+                        }
+                    }
+                    RegionPackHttpResponse(200, url, emptyMap(), stream)
+                },
+            )
+            val initial = catalogClient.fetchCatalog()
+            failMidBody.set(true)
+            val fallback = catalogClient.fetchCatalog()
+            assertEquals(initial, fallback)
+
+            // 2. Concurrent fetchCatalog calls write cache atomically via unique temp files (#6)
+            failMidBody.set(false)
+            val concurrentCatalogs = (1..8).map {
+                async { catalogClient.fetchCatalog() }
+            }.awaitAll()
+            assertTrue(concurrentCatalogs.all { it == initial })
+
+            // 3. Oversized artifact stream deletes corrupt .part file so retry starts clean from byte 0 (#5)
+            val routingAttempts = AtomicInteger(0)
+            val observedRanges = CopyOnWriteArrayList<String>()
+            val adapter = AndroidRegionPackDownloadAdapter(
+                root = packsRoot,
+                sources = mapOf("ru-mow-moscow-center" to "https://cdn.traverse.test/packs/moscow"),
+                transport = RegionPackHttpTransport { url, headers ->
+                    headers["Range"]?.let { observedRanges.add(it) }
+                    val body = when {
+                        url.endsWith("/manifest.json") -> manifest
+                        url.endsWith("/basemap.pmtiles") -> basemap
+                        url.endsWith("/hex_index.bin.zst") -> hexIndex
+                        url.endsWith("/routing.tar") -> {
+                            if (routingAttempts.incrementAndGet() == 1) {
+                                routing + ByteArray(64) { 0x7F }
+                            } else {
+                                routing
+                            }
+                        }
+                        else -> ByteArray(0)
+                    }
+                    RegionPackHttpResponse(200, url, emptyMap(), ByteArrayInputStream(body))
+                },
+            )
+            assertFailsWith<CorruptRegionPackException> {
+                adapter.resumeDownload("ru-mow-moscow-center")
+            }
+            val stageDir = File(packsRoot, ".partial-${sha256Hex(manifest)}")
+            assertFalse(File(stageDir, "routing.tar.part").exists(), "Oversized .part file must be deleted")
+
+            val recovered = adapter.resumeDownload("ru-mow-moscow-center")
+            assertTrue(recovered.isComplete)
+            assertTrue(observedRanges.isEmpty(), "Retry after deleted oversized .part must not send Range header")
+            assertContentEquals(routing, File(File(packsRoot, "ru-mow-moscow-center"), "routing.tar").readBytes())
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun cancelledDownloadCleansUpInFlightJobUnderNonCancellableSoRetrySucceeds() = runTest {
+        val tempRoot = Files.createTempDirectory("traverse-android-cancel-cleanup").toFile()
+        try {
+            val packsRoot = File(tempRoot, "region_packs")
+            val payload = ByteArray(256) { 0x44 }
+            val manifest = buildManifestBytes(basemap = payload, routing = payload, hexIndex = payload)
+            val enteredTransport = java.util.concurrent.CountDownLatch(1)
+            val releaseFirst = java.util.concurrent.CountDownLatch(1)
+            val attemptCounter = AtomicInteger(0)
+
+            val adapter = AndroidRegionPackDownloadAdapter(
+                root = packsRoot,
+                sources = mapOf("ru-mow-moscow-center" to "https://cdn.traverse.test/packs/moscow"),
+                transport = RegionPackHttpTransport { url, _ ->
+                    if (url.endsWith("/manifest.json") && attemptCounter.incrementAndGet() == 1) {
+                        enteredTransport.countDown()
+                        releaseFirst.await(2, java.util.concurrent.TimeUnit.SECONDS)
+                        throw IOException("Cancelled first attempt")
+                    }
+                    val body = if (url.endsWith("/manifest.json")) manifest else payload
+                    RegionPackHttpResponse(200, url, emptyMap(), ByteArrayInputStream(body))
+                },
+            )
+
+            val screenScope = kotlinx.coroutines.CoroutineScope(
+                kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default,
+            )
+            try {
+                val firstJob = screenScope.async { adapter.resumeDownload("ru-mow-moscow-center") }
+                assertTrue(enteredTransport.await(2, java.util.concurrent.TimeUnit.SECONDS))
+                firstJob.cancel()
+                releaseFirst.countDown()
+                firstJob.join()
+            } finally {
+                screenScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+            }
+
+            val retried = adapter.resumeDownload("ru-mow-moscow-center")
+            assertTrue(retried.isComplete)
+            assertContentEquals(payload, File(File(packsRoot, "ru-mow-moscow-center"), "routing.tar").readBytes())
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun httpTransportHandlesEmpty404WithoutApi33NullInputStream() {
+        val server = LocalTestHttpServer(routes = mutableMapOf())
+        try {
+            val transport = HttpUrlConnectionRegionPackTransport(allowInsecureLoopbackForTesting = true)
+            transport.openGet("http://127.0.0.1:${server.port}/missing", emptyMap()).use { resp ->
+                assertEquals(404, resp.statusCode)
+                assertEquals(0, resp.bodyStream.readBytes().size)
+            }
+        } finally {
+            server.close()
+        }
+    }
 }
 
 private class LocalTestHttpServer(

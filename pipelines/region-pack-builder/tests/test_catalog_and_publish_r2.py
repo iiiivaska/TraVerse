@@ -170,11 +170,14 @@ class TestCatalogAndPublishR2(unittest.TestCase):
         valid_catalog = {"schema_version": 1, "generated_at": "2026-12-08T19:00:00Z", "packs": [base_entry]}
         validate_catalog_dict(valid_catalog)
 
-        bad_pack_ids = ["../main.sqlite", "ru.mow", "/abs", "Moscow", "-leading-dash", ""]
+        bad_pack_ids = ["../main.sqlite", "ru.mow", "/abs", "Moscow", "-leading-dash", "", "ru-mow-moscow-center\n"]
         for bad_id in bad_pack_ids:
             mutated = {**valid_catalog, "packs": [{**base_entry, "pack_id": bad_id}]}
             with self.assertRaises(CatalogError, msg=f"Accepted bad pack_id={bad_id!r}"):
                 validate_catalog_dict(mutated)
+
+        with self.assertRaises(CatalogError, msg="Accepted trailing newline in manifest_sha256"):
+            validate_catalog_dict({**valid_catalog, "packs": [{**base_entry, "manifest_sha256": ("a" * 64) + "\n"}]})
 
         bad_paths = [
             "/packs/ru-mow-moscow-center/manifest.json",
@@ -184,6 +187,7 @@ class TestCatalogAndPublishR2(unittest.TestCase):
             "packs//ru-mow/manifest.json",
             "https://evil.example/manifest.json",
             "packs/ru-mow/not-manifest.json",
+            "packs/ru-mow/manifest.json\n",
         ]
         for bad_path in bad_paths:
             mutated = {**valid_catalog, "packs": [{**base_entry, "manifest_path": bad_path}]}
@@ -261,6 +265,43 @@ class TestCatalogAndPublishR2(unittest.TestCase):
             uploaded_keys = [c["key"] for c in transport.calls]
             self.assertNotIn("catalog.json", uploaded_keys)
             self.assertFalse(any(k.endswith("/manifest.json") for k in uploaded_keys))
+
+    def test_publish_r2_rejects_extra_symlink_or_nested_artifact_entry(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            packs_dir = Path(tmp) / "packs"
+            pack_a, _ = self._build_two_packs(packs_dir)
+            secret_file = Path(tmp) / "outside_secret.txt"
+            secret_file.write_bytes(b"top-secret-data")
+            symlink_path = pack_a / "extra_link.bin"
+            os.symlink(secret_file, symlink_path)
+
+            manifest_file = pack_a / "manifest.json"
+            manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+            original_manifest_text = manifest_file.read_text(encoding="utf-8")
+
+            # Case 1: extra artifact pointing to a symlink
+            manifest["artifacts"]["extra_symlink"] = {
+                "filename": "extra_link.bin",
+                "bytes": secret_file.stat().st_size,
+                "sha256": hashlib.sha256(secret_file.read_bytes()).hexdigest(),
+            }
+            manifest_file.write_text(json.dumps(manifest, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+            transport = _RecordingS3Transport()
+            with self.assertRaises(R2PublishError):
+                publish_region_packs_to_r2(packs_dir=packs_dir, bucket="traverse-region-packs", transport=transport)
+            self.assertEqual(len(transport.calls), 0)
+
+            # Case 2: extra artifact with slash / traversal filename
+            manifest = json.loads(original_manifest_text)
+            manifest["artifacts"]["extra_nested"] = {
+                "filename": "../outside_secret.txt",
+                "bytes": secret_file.stat().st_size,
+                "sha256": hashlib.sha256(secret_file.read_bytes()).hexdigest(),
+            }
+            manifest_file.write_text(json.dumps(manifest, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+            with self.assertRaises(R2PublishError):
+                publish_region_packs_to_r2(packs_dir=packs_dir, bucket="traverse-region-packs", transport=transport)
+            self.assertEqual(len(transport.calls), 0)
 
     def test_publish_r2_aborts_before_catalog_on_manifest_failure(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

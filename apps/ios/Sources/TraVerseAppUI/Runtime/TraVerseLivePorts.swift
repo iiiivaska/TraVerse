@@ -8,7 +8,8 @@ public extension TraVerseUiStore {
         liveGraph graph: TraVerseAppGraph,
         riderID: String,
         map: LiveMapLibreViewportProvider,
-        regionPackSources: [String: URL],
+        regionPackSources: [String: URL] = [:],
+        regionPackCatalogClient: RegionPackCatalogClient? = nil,
         elevationProvider: NativeElevationProvider? = nil,
         persistImportedActivities: @escaping @Sendable ([ImportedActivity]) throws -> Void,
         plannedRoute: @escaping @Sendable () throws -> [NativeTrackPoint],
@@ -22,6 +23,9 @@ public extension TraVerseUiStore {
         let resolvedElevationProvider: NativeElevationProvider = elevationProvider ?? { lat, lon in
             demProvider.elevationMeters(latitude: lat, longitude: lon)
         }
+        let resolvedCatalogClient = regionPackCatalogClient ?? RegionPackCatalogClient(
+            cacheFileURL: graph.storagePaths.regionPacksDirectoryURL.appendingPathComponent(".catalog-cache.json")
+        )
         self.init(
             appGraph: graph,
             mapViewportProvider: map,
@@ -42,7 +46,11 @@ public extension TraVerseUiStore {
                 elevationProvider: resolvedElevationProvider
             ),
             routeGpxExportPort: LiveRouteGpxExportAdapter(nativeCore: graph.nativeCore, plannedRoute: plannedRoute, activeZones: activeZones),
-            regionPackDownloadPort: LiveRegionPackDownloadAdapter(root: graph.storagePaths.regionPacksDirectoryURL, sources: regionPackSources)
+            regionPackDownloadPort: LiveRegionPackDownloadAdapter(
+                root: graph.storagePaths.regionPacksDirectoryURL,
+                sources: regionPackSources,
+                catalogClient: resolvedCatalogClient
+            )
         )
         refreshTerritory()
     }
