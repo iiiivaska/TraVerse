@@ -649,7 +649,7 @@ final class ObservabilityTests: XCTestCase {
         XCTAssertEqual(lines.count, 3)
         let eventJson = lines[2]
         XCTAssertTrue(eventJson.contains("\"environment\":\"testflight\""), eventJson)
-        XCTAssertTrue(eventJson.contains("\"release\":\"0.1.0+1-testflight\""), eventJson)
+        XCTAssertTrue(eventJson.contains("\"release\":\"1.0.0+2-testflight\""), eventJson)
         XCTAssertTrue(eventJson.contains("\"type\":\"TestFlightCrash\""), eventJson)
         XCTAssertFalse(eventJson.contains("home.fit"), eventJson)
         graph.close()

@@ -287,8 +287,9 @@ class TraVerseAppGraph private constructor(
             val redactor = TraVerseRedactor()
             val firewall = AllowlistPrivacyFirewall(redactor)
             val storageGuard = DiagnosticStorageGuard(JvmDiagnosticFileSystem(paths.diagnosticsDirectory))
+            val appBuildVersion = "${BuildConfig.VERSION_NAME}+${BuildConfig.VERSION_CODE}"
             val resolvedBackend = telemetryBackend ?: createProductionTelemetryBackend(
-                buildVersion = "0.1.0+1",
+                buildVersion = appBuildVersion,
                 environmentResolver = envResolver,
                 firewall = firewall,
                 storageGuard = storageGuard,
@@ -296,7 +297,7 @@ class TraVerseAppGraph private constructor(
                 transport = telemetryTransport,
             )
             val obsHub = ObservabilityHub(
-                buildVersion = "0.1.0+1",
+                buildVersion = appBuildVersion,
                 environmentResolver = envResolver,
                 clock = clock,
                 monotonicClock = AndroidBootMonotonicClock,
@@ -463,8 +464,9 @@ class TraVerseAppGraph private constructor(
             val storageGuard = DiagnosticStorageGuard(
                 JvmDiagnosticFileSystem(storageHandle.paths.diagnosticsDirectory),
             )
+            val appBuildVersion = "${BuildConfig.VERSION_NAME}+${BuildConfig.VERSION_CODE}"
             val resolvedBackend = telemetryBackend ?: createProductionTelemetryBackend(
-                buildVersion = "0.1.0+1",
+                buildVersion = appBuildVersion,
                 environmentResolver = envResolver,
                 firewall = firewall,
                 storageGuard = storageGuard,
@@ -479,7 +481,7 @@ class TraVerseAppGraph private constructor(
                     null
                 }
                 ObservabilityHub(
-                    buildVersion = "0.1.0+1",
+                    buildVersion = appBuildVersion,
                     environmentResolver = envResolver,
                     clock = clock,
                     monotonicClock = monotonicClock,
