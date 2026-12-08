@@ -457,9 +457,8 @@ EnqueueStatus FlightRecorder::enqueue(SourceSdk source, const CanonicalLogPayloa
             uint64_t prev_warn = last_warn_wake_ns_.load(std::memory_order_relaxed);
             if (prev_warn == 0ull || now_ns >= prev_warn + config_.warn_debounce_ns) {
                 if (last_warn_wake_ns_.compare_exchange_strong(
-                        prev_warn, now_ns, std::memory_order_acq_rel, std::memory_order_relaxed)) {
-                    signal_drainer_nonblocking();
-                } else if (!warn_deferred_.exchange(true, std::memory_order_acq_rel)) {
+                        prev_warn, now_ns, std::memory_order_acq_rel, std::memory_order_relaxed) ||
+                    !warn_deferred_.exchange(true, std::memory_order_acq_rel)) {
                     signal_drainer_nonblocking();
                 }
             } else if (!warn_deferred_.exchange(true, std::memory_order_acq_rel)) {

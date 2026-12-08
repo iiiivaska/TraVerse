@@ -231,9 +231,10 @@ Java_com_traverse_adapters_observability_NativeFlightRecorderBridge_enqueueManag
                 env->GetLongArrayRegion(kv_values, 0, val_len, val_buf);
                 if (env->ExceptionCheck()) return JNI_FALSE;
                 for (jsize i = 0; i < val_len; ++i) {
-                    payload.kvs[i].key_id = static_cast<uint16_t>(meta_buf[i * 3]);
-                    payload.kvs[i].type = static_cast<uint8_t>(meta_buf[i * 3 + 1]);
-                    payload.kvs[i].sensitivity = static_cast<uint8_t>(meta_buf[i * 3 + 2]);
+                    const size_t base = static_cast<size_t>(i) * 3u;
+                    payload.kvs[i].key_id = static_cast<uint16_t>(meta_buf[base]);
+                    payload.kvs[i].type = static_cast<uint8_t>(meta_buf[base + 1u]);
+                    payload.kvs[i].sensitivity = static_cast<uint8_t>(meta_buf[base + 2u]);
                     payload.kvs[i].reserved = 0u;
                     payload.kvs[i].value.i64 = static_cast<int64_t>(val_buf[i]);
                 }
@@ -273,6 +274,7 @@ Java_com_traverse_adapters_observability_NativeFlightRecorderBridge_onMemoryWarn
         const size_t slots = (target_slots > 0) ? static_cast<size_t>(target_slots) : 0u;
         global_flight_recorder().on_memory_warning(slots);
     } catch (...) {
+        return;
     }
 }
 
@@ -372,6 +374,7 @@ Java_com_traverse_adapters_observability_NativeFlightRecorderBridge_disableBlack
     try {
         global_flight_recorder().disable_blackbox(false);
     } catch (...) {
+        return;
     }
 }
 
@@ -384,6 +387,7 @@ Java_com_traverse_adapters_observability_NativeFlightRecorderBridge_evictBlackBo
         // INVARIANT: ADR-006 §4.4 — unmap blackbox.bin before unlink on WAL reserve breach so OS immediately reclaims blocks.
         global_flight_recorder().disable_blackbox(true);
     } catch (...) {
+        return;
     }
 }
 

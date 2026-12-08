@@ -4,8 +4,8 @@
 #include <array>
 #include <cerrno>
 #include <cstring>
-#include <dirent.h>
 #include <fcntl.h>
+#include <filesystem>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -125,40 +125,31 @@ bool compute_other_diagnostic_bytes(
     uint64_t& out_total
 ) noexcept {
     out_total = 0u;
-    DIR* dir = ::opendir(dir_path.c_str());
-    if (dir == nullptr) {
-        return false;
-    }
-    for (;;) {
-        errno = 0;
-        struct dirent* ent = ::readdir(dir);
-        if (ent == nullptr) {
-            break;
+    try {
+        std::error_code ec;
+        std::filesystem::directory_iterator it(dir_path, ec);
+        if (ec) {
+            return false;
         }
-        const char* name = ent->d_name;
-        if (std::strcmp(name, ".") == 0 || std::strcmp(name, "..") == 0) {
-            continue;
-        }
-        if (exclude_basename == name) {
-            continue;
-        }
-        std::string full_path = dir_path;
-        if (!full_path.empty() && full_path.back() != '/') {
-            full_path.push_back('/');
-        }
-        full_path.append(name);
-        struct stat st{};
-        if (::lstat(full_path.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0) {
-            const uint64_t sz = static_cast<uint64_t>(st.st_size);
-            if (UINT64_MAX - out_total < sz) {
-                out_total = UINT64_MAX;
-            } else {
-                out_total += sz;
+        for (const auto& entry : it) {
+            const std::string name = entry.path().filename().string();
+            if (exclude_basename == name) {
+                continue;
+            }
+            struct stat st{};
+            if (::lstat(entry.path().c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0) {
+                const uint64_t sz = static_cast<uint64_t>(st.st_size);
+                if (UINT64_MAX - out_total < sz) {
+                    out_total = UINT64_MAX;
+                } else {
+                    out_total += sz;
+                }
             }
         }
+        return true;
+    } catch (...) {
+        return false;
     }
-    ::closedir(dir);
-    return true;
 }
 
 bool preallocate_and_zero_fill(int fd, size_t total_size) noexcept {
@@ -335,61 +326,68 @@ void MmapWarnBlackBox::recover_existing_file(
         uint64_t gen_seq{0u};
         DrainedRecord record{};
     };
-    std::vector<RecoveredItem> items;
-    constexpr size_t kChunkSlots = 64u;
-    std::vector<BlackBoxSlot> chunk(kChunkSlots);
+    try {
+        std::vector<RecoveredItem> items;
+        constexpr size_t kChunkSlots = 64u;
+        std::vector<BlackBoxSlot> chunk(kChunkSlots);
 
-    size_t slot_idx = 0u;
-    while (slot_idx < full_slots_on_disk) {
-        const size_t batch = std::min(kChunkSlots, full_slots_on_disk - slot_idx);
-        const off_t file_off = static_cast<off_t>(kBlackBoxHeaderBytes + slot_idx * kBlackBoxSlotBytes);
-        if (!pread_all(fd, chunk.data(), batch * kBlackBoxSlotBytes, file_off)) {
-            out_corrupt_skipped += 1u;
-            break;
-        }
-        for (size_t i = 0u; i < batch; ++i) {
-            const BlackBoxSlot& slot = chunk[i];
-            if (is_all_zero(&slot, sizeof(BlackBoxSlot))) {
-                continue;
-            }
-            const bool valid =
-                slot.slot_magic == kBlackBoxSlotMagic &&
-                slot.generation_seq > 0u &&
-                slot.session_gen == hdr.session_gen &&
-                slot.source_sdk >= static_cast<uint8_t>(SourceSdk::Rec) &&
-                slot.source_sdk <= static_cast<uint8_t>(SourceSdk::Managed) &&
-                slot.payload.struct_size == sizeof(CanonicalLogPayload) &&
-                slot.payload.level >= 3u &&
-                slot.payload.level <= 5u &&
-                slot.payload.kv_count <= 6u &&
-                slot.crc32c == blackbox_slot_crc32c(slot);
-            if (!valid) {
+        size_t slot_idx = 0u;
+        while (slot_idx < full_slots_on_disk) {
+            const size_t batch = std::min(kChunkSlots, full_slots_on_disk - slot_idx);
+            const off_t file_off =
+                static_cast<off_t>(kBlackBoxHeaderBytes) +
+                static_cast<off_t>(slot_idx) * static_cast<off_t>(kBlackBoxSlotBytes);
+            if (!pread_all(fd, chunk.data(), batch * kBlackBoxSlotBytes, file_off)) {
                 out_corrupt_skipped += 1u;
-                continue;
+                break;
             }
-            DrainedRecord rec{};
-            rec.seq = slot.generation_seq;
-            rec.dropped_count = 0u;
-            rec.suppressed_count = slot.suppressed_count;
-            rec.source_sdk = static_cast<SourceSdk>(slot.source_sdk);
-            rec.payload = slot.payload;
-            items.push_back(RecoveredItem{slot.generation_seq, rec});
+            for (size_t i = 0u; i < batch; ++i) {
+                const BlackBoxSlot& slot = chunk[i];
+                if (is_all_zero(&slot, sizeof(BlackBoxSlot))) {
+                    continue;
+                }
+                const bool valid =
+                    slot.slot_magic == kBlackBoxSlotMagic &&
+                    slot.generation_seq > 0u &&
+                    slot.session_gen == hdr.session_gen &&
+                    slot.source_sdk >= static_cast<uint8_t>(SourceSdk::Rec) &&
+                    slot.source_sdk <= static_cast<uint8_t>(SourceSdk::Managed) &&
+                    slot.payload.struct_size == sizeof(CanonicalLogPayload) &&
+                    slot.payload.level >= 3u &&
+                    slot.payload.level <= 5u &&
+                    slot.payload.kv_count <= 6u &&
+                    slot.crc32c == blackbox_slot_crc32c(slot);
+                if (!valid) {
+                    out_corrupt_skipped += 1u;
+                    continue;
+                }
+                DrainedRecord rec{};
+                rec.seq = slot.generation_seq;
+                rec.dropped_count = 0u;
+                rec.suppressed_count = slot.suppressed_count;
+                rec.source_sdk = static_cast<SourceSdk>(slot.source_sdk);
+                rec.payload = slot.payload;
+                items.push_back(RecoveredItem{slot.generation_seq, rec});
+            }
+            slot_idx += batch;
         }
-        slot_idx += batch;
-    }
 
-    ::close(fd);
+        ::close(fd);
 
-    std::sort(items.begin(), items.end(), [](const RecoveredItem& a, const RecoveredItem& b) {
-        if (a.record.payload.mono_ns != b.record.payload.mono_ns) {
-            return a.record.payload.mono_ns < b.record.payload.mono_ns;
+        std::sort(items.begin(), items.end(), [](const RecoveredItem& a, const RecoveredItem& b) {
+            if (a.record.payload.mono_ns != b.record.payload.mono_ns) {
+                return a.record.payload.mono_ns < b.record.payload.mono_ns;
+            }
+            return a.gen_seq < b.gen_seq;
+        });
+
+        out_recovered.reserve(items.size());
+        for (const auto& item : items) {
+            out_recovered.push_back(item.record);
         }
-        return a.gen_seq < b.gen_seq;
-    });
-
-    out_recovered.reserve(items.size());
-    for (const auto& item : items) {
-        out_recovered.push_back(item.record);
+    } catch (...) {
+        ::close(fd);
+        out_recovered.clear();
     }
 }
 

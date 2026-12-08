@@ -137,7 +137,9 @@ int test_sigkill_subprocess_recovery_and_warn_only_filter() {
     // Verify physical preallocation (exact 4096 + 1 MiB size, non-sparse blocks).
     struct stat st{};
     REQUIRE(::stat(path.c_str(), &st) == 0, "blackbox.bin must exist after abrupt kill");
-    const off_t expected_size = static_cast<off_t>(kBlackBoxHeaderBytes + kBlackBoxDefaultSlots * kBlackBoxSlotBytes);
+    const off_t expected_size =
+        static_cast<off_t>(kBlackBoxHeaderBytes) +
+        static_cast<off_t>(kBlackBoxDefaultSlots) * static_cast<off_t>(kBlackBoxSlotBytes);
     REQUIRE(st.st_size == expected_size, "blackbox.bin size must equal 4096 + 1 MiB");
     REQUIRE(st.st_blocks * 512 >= expected_size, "blackbox.bin must be physically preallocated (non-sparse)");
 
@@ -200,14 +202,18 @@ int test_torn_write_and_corrupt_slot_skipped() {
     // Corrupt 1 payload byte in slot 2 (CRC mismatch) and zero generation_seq in slot 3 (mid-write SIGKILL).
     const int fd = ::open(path.c_str(), O_RDWR);
     REQUIRE(fd >= 0, "open for corruption");
-    const off_t slot2_byte_off = static_cast<off_t>(kBlackBoxHeaderBytes + 2u * kBlackBoxSlotBytes + 80u);
+    const off_t slot2_byte_off =
+        static_cast<off_t>(kBlackBoxHeaderBytes) +
+        static_cast<off_t>(2) * static_cast<off_t>(kBlackBoxSlotBytes) + static_cast<off_t>(80);
     uint8_t byte_val = 0u;
     REQUIRE(::pread(fd, &byte_val, 1u, slot2_byte_off) == 1, "pread slot2 byte");
     byte_val ^= 0xFFu;
     REQUIRE(::pwrite(fd, &byte_val, 1u, slot2_byte_off) == 1, "pwrite corrupted slot2 byte");
 
     const off_t slot3_gen_off =
-        static_cast<off_t>(kBlackBoxHeaderBytes + 3u * kBlackBoxSlotBytes + offsetof(BlackBoxSlot, generation_seq));
+        static_cast<off_t>(kBlackBoxHeaderBytes) +
+        static_cast<off_t>(3) * static_cast<off_t>(kBlackBoxSlotBytes) +
+        static_cast<off_t>(offsetof(BlackBoxSlot, generation_seq));
     const uint64_t zero_gen = 0ull;
     REQUIRE(::pwrite(fd, &zero_gen, sizeof(zero_gen), slot3_gen_off) == static_cast<ssize_t>(sizeof(zero_gen)),
             "pwrite zero gen_seq in slot3");
@@ -574,7 +580,7 @@ int test_jni_blackbox_bridge() {
             env, nullptr, 16);
     REQUIRE(batch_arr != nullptr, "pollRecoveredBlackBoxBatchNative non-null");
     auto* batch_obj = reinterpret_cast<MockObj*>(batch_arr);
-    REQUIRE(batch_obj->longs.size() == 2u * 32u, "recovered batch must contain 2 packed records");
+    REQUIRE(batch_obj->longs.size() == static_cast<size_t>(2u) * 32u, "recovered batch must contain 2 packed records");
     REQUIRE(batch_obj->longs[6] == 3 && batch_obj->longs[32 + 6] == 5, "recovered levels WARN then FATAL");
     jni.release(batch_arr);
 
@@ -598,14 +604,19 @@ int test_jni_blackbox_bridge() {
 } // namespace
 
 int main() {
-    if (test_crc32c_and_production_size_validation() != EXIT_SUCCESS) return EXIT_FAILURE;
-    if (test_sigkill_subprocess_recovery_and_warn_only_filter() != EXIT_SUCCESS) return EXIT_FAILURE;
-    if (test_torn_write_and_corrupt_slot_skipped() != EXIT_SUCCESS) return EXIT_FAILURE;
-    if (test_circular_wrap_around_recovers_strictly_last_n() != EXIT_SUCCESS) return EXIT_FAILURE;
-    if (test_enospc_wal_reserve_diag_cap_and_readonly_fallback() != EXIT_SUCCESS) return EXIT_FAILURE;
-    if (test_multithreaded_8_producers_tsan_storm() != EXIT_SUCCESS) return EXIT_FAILURE;
-    if (test_jni_blackbox_bridge() != EXIT_SUCCESS) return EXIT_FAILURE;
+    try {
+        if (test_crc32c_and_production_size_validation() != EXIT_SUCCESS) return EXIT_FAILURE;
+        if (test_sigkill_subprocess_recovery_and_warn_only_filter() != EXIT_SUCCESS) return EXIT_FAILURE;
+        if (test_torn_write_and_corrupt_slot_skipped() != EXIT_SUCCESS) return EXIT_FAILURE;
+        if (test_circular_wrap_around_recovers_strictly_last_n() != EXIT_SUCCESS) return EXIT_FAILURE;
+        if (test_enospc_wal_reserve_diag_cap_and_readonly_fallback() != EXIT_SUCCESS) return EXIT_FAILURE;
+        if (test_multithreaded_8_producers_tsan_storm() != EXIT_SUCCESS) return EXIT_FAILURE;
+        if (test_jni_blackbox_bridge() != EXIT_SUCCESS) return EXIT_FAILURE;
 
-    std::printf("test_mmap_blackbox: PASS (CRC32C + SIGKILL recovery + torn write + wrap-around + ENOSPC fallback + 8-thread TSan + JNI)\n");
-    return EXIT_SUCCESS;
+        std::printf("test_mmap_blackbox: PASS (CRC32C + SIGKILL recovery + torn write + wrap-around + ENOSPC fallback + 8-thread TSan + JNI)\n");
+        return EXIT_SUCCESS;
+    } catch (...) {
+        std::fprintf(stderr, "test_mmap_blackbox: uncaught exception\n");
+        return EXIT_FAILURE;
+    }
 }

@@ -160,9 +160,9 @@ void init_mock_jni(MockJni& jni) {
 }
 
 int test_sizing_and_lazy_memory_warning() {
-    static_assert(kReleaseDefaultSlots * sizeof(RingSlot) == 3u * 1024u * 1024u,
+    static_assert(kReleaseDefaultSlots * sizeof(RingSlot) == static_cast<size_t>(3u) * 1024u * 1024u,
                   "Release ring must be 3.0 MiB (within 2-4 MiB)");
-    static_assert(kDebugDefaultSlots * sizeof(RingSlot) == 12u * 1024u * 1024u,
+    static_assert(kDebugDefaultSlots * sizeof(RingSlot) == static_cast<size_t>(12u) * 1024u * 1024u,
                   "Debug ring must be 12.0 MiB (within 8-16 MiB)");
 
     // Release lazy allocation: 0 B before first emit -> 3.0 MiB on first emit -> 0 B on memory warning.
@@ -176,7 +176,7 @@ int test_sizing_and_lazy_memory_warning() {
         REQUIRE(fr.stats().allocated_bytes == 0u, "lazy Release ring must allocate 0 B before first emit");
         REQUIRE(fr.enqueue(SourceSdk::Rec, make_payload(0u, 1u, 2u)) == EnqueueStatus::Enqueued,
                 "first emit triggers lazy allocation");
-        REQUIRE(fr.stats().allocated_bytes == 3u * 1024u * 1024u, "lazy Release ring allocates 3.0 MiB");
+        REQUIRE(fr.stats().allocated_bytes == static_cast<size_t>(3u) * 1024u * 1024u, "lazy Release ring allocates 3.0 MiB");
 
         fr.on_memory_warning(0u);
         REQUIRE(fr.stats().allocated_bytes == 0u, "memory warning (0) must free ring RAM");
@@ -195,7 +195,7 @@ int test_sizing_and_lazy_memory_warning() {
         cfg.lazy_allocation = false;
         cfg.start_drainer_thread = false;
         FlightRecorder fr(cfg);
-        REQUIRE(fr.stats().allocated_bytes == 12u * 1024u * 1024u, "Debug ring allocates 12.0 MiB eagerly");
+        REQUIRE(fr.stats().allocated_bytes == static_cast<size_t>(12u) * 1024u * 1024u, "Debug ring allocates 12.0 MiB eagerly");
     }
     return EXIT_SUCCESS;
 }
@@ -560,7 +560,7 @@ int test_three_sdk_wiring_and_jni_bridge() {
     jlongArray batch_arr = Java_com_traverse_adapters_observability_NativeFlightRecorderBridge_pollDrainedBatchNative(env, nullptr, 64);
     REQUIRE(batch_arr != nullptr, "pollDrainedBatchNative non-null");
     auto* batch_obj = reinterpret_cast<MockObj*>(batch_arr);
-    REQUIRE(batch_obj->longs.size() >= 6u * 32u && (batch_obj->longs.size() % 32u) == 0u,
+    REQUIRE(batch_obj->longs.size() >= static_cast<size_t>(6u) * 32u && (batch_obj->longs.size() % 32u) == 0u,
             "packed batch stride == 32");
 
     bool saw_rec = false, saw_route = false, saw_fog = false, saw_managed = false;
@@ -599,15 +599,20 @@ int test_three_sdk_wiring_and_jni_bridge() {
 } // namespace
 
 int main() {
-    if (test_sizing_and_lazy_memory_warning() != EXIT_SUCCESS) return EXIT_FAILURE;
-    if (test_drop_and_count_even_on_fatal() != EXIT_SUCCESS) return EXIT_FAILURE;
-    if (test_rate_limiter_5_per_10s_and_fatal_exempt() != EXIT_SUCCESS) return EXIT_FAILURE;
-    if (test_event_driven_drainer_zero_idle_timers() != EXIT_SUCCESS) return EXIT_FAILURE;
-    if (test_delayed_info_slot_rewakes_drainer_for_pending_fatal() != EXIT_SUCCESS) return EXIT_FAILURE;
-    if (test_flush_waits_for_target_pos_or_times_out() != EXIT_SUCCESS) return EXIT_FAILURE;
-    if (test_multithreaded_tsan_storm() != EXIT_SUCCESS) return EXIT_FAILURE;
-    if (test_three_sdk_wiring_and_jni_bridge() != EXIT_SUCCESS) return EXIT_FAILURE;
+    try {
+        if (test_sizing_and_lazy_memory_warning() != EXIT_SUCCESS) return EXIT_FAILURE;
+        if (test_drop_and_count_even_on_fatal() != EXIT_SUCCESS) return EXIT_FAILURE;
+        if (test_rate_limiter_5_per_10s_and_fatal_exempt() != EXIT_SUCCESS) return EXIT_FAILURE;
+        if (test_event_driven_drainer_zero_idle_timers() != EXIT_SUCCESS) return EXIT_FAILURE;
+        if (test_delayed_info_slot_rewakes_drainer_for_pending_fatal() != EXIT_SUCCESS) return EXIT_FAILURE;
+        if (test_flush_waits_for_target_pos_or_times_out() != EXIT_SUCCESS) return EXIT_FAILURE;
+        if (test_multithreaded_tsan_storm() != EXIT_SUCCESS) return EXIT_FAILURE;
+        if (test_three_sdk_wiring_and_jni_bridge() != EXIT_SUCCESS) return EXIT_FAILURE;
 
-    std::printf("test_flight_recorder: PASS (Vyukov MPSC + rate limiter + zero-timer drainer + 3-SDK JNI bridge)\n");
-    return EXIT_SUCCESS;
+        std::printf("test_flight_recorder: PASS (Vyukov MPSC + rate limiter + zero-timer drainer + 3-SDK JNI bridge)\n");
+        return EXIT_SUCCESS;
+    } catch (...) {
+        std::fprintf(stderr, "test_flight_recorder: uncaught exception\n");
+        return EXIT_FAILURE;
+    }
 }

@@ -24,7 +24,7 @@ constexpr jsize kMaxTrackPoints = 250000;
 constexpr jsize kMaxCircles = 32;
 constexpr jsize kMaxWaypoints = 64;
 constexpr jsize kMaxFogCells = 200000;
-constexpr size_t kMaxPolylineBytes = 4u * 1024u * 1024u;
+constexpr size_t kMaxPolylineBytes = static_cast<size_t>(4u) * 1024u * 1024u;
 
 bool is_valid_lat_lon(double lat, double lon) noexcept {
     return std::isfinite(lat) && std::isfinite(lon) &&
@@ -721,6 +721,7 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeCloseActorNative
     try {
         (void)actor_registry().erase_and_close(handle);
     } catch (...) {
+        return;
     }
 }
 
@@ -868,6 +869,7 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogDestroyNative(
     try {
         (void)fog_registry().erase_and_close(handle);
     } catch (...) {
+        return;
     }
 }
 

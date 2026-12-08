@@ -1,0 +1,195 @@
+name: C++ Memory Safety CI (ASan/UBSan/LSan, TSan, clang-tidy, Seed Replay & Soak)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".clang-tidy"
+      - "CMakeLists.txt"
+      - "cmake/**"
+      - "apps/native-core/**"
+      - "packages/ride-recording-core/**"
+      - "packages/offline-routing-core/**"
+      - "packages/map-fog-engine/CMakeLists.txt"
+      - "packages/map-fog-engine/fog-prep/**"
+      - "packages/map-fog-engine/examples/**"
+      - "packages/map-fog-engine/android/src/main/cpp/**"
+      - "packages/platform-adapters/native/**"
+      - "scripts/run-clang-tidy.py"
+      - ".github/workflows/cpp-memory-safety.yml"
+  pull_request:
+    paths:
+      - ".clang-tidy"
+      - "CMakeLists.txt"
+      - "cmake/**"
+      - "apps/native-core/**"
+      - "packages/ride-recording-core/**"
+      - "packages/offline-routing-core/**"
+      - "packages/map-fog-engine/CMakeLists.txt"
+      - "packages/map-fog-engine/fog-prep/**"
+      - "packages/map-fog-engine/examples/**"
+      - "packages/map-fog-engine/android/src/main/cpp/**"
+      - "packages/platform-adapters/native/**"
+      - "scripts/run-clang-tidy.py"
+      - ".github/workflows/cpp-memory-safety.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cpp-memory-safety-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  asan-ubsan-lsan:
+    name: ASan + UBSan + LSan, Seed Corpus Replay & 1000-Cycle Soak (Linux)
+    runs-on: ubuntu-latest
+    env:
+      CC: clang
+      CXX: clang++
+      ASAN_OPTIONS: detect_leaks=1:halt_on_error=1:abort_on_error=1:strict_string_checks=1
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 21 (Temurin) for JNI headers
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: ride-recording-core — ASan/UBSan/LSan + seed_corpus.py replay (incl. .fit/.gpx/.tcx.gz & gzip-bomb)
+        run: |
+          cmake -S packages/ride-recording-core -B /tmp/build-rec-asan \
+            -DTRAVERSE_UNIFIED_BUILD=OFF \
+            -DTV_REC_ENABLE_ASAN=ON
+          cmake --build /tmp/build-rec-asan -j
+          ctest --test-dir /tmp/build-rec-asan --output-on-failure
+          python3 packages/ride-recording-core/fuzz/seed_corpus.py /tmp/tv-rec-seed-corpus
+          /tmp/build-rec-asan/tests/fuzz_parsers_smoke /tmp/tv-rec-seed-corpus
+
+      - name: offline-routing-core — ASan/UBSan/LSan
+        run: |
+          cmake -S packages/offline-routing-core -B /tmp/build-route-asan \
+            -DTRAVERSE_UNIFIED_BUILD=OFF \
+            -DTV_ROUTE_ENABLE_ASAN=ON
+          cmake --build /tmp/build-route-asan -j
+          ctest --test-dir /tmp/build-route-asan --output-on-failure
+
+      - name: map-fog-engine (fog-prep + GL adapter 1000-cycle soak) — ASan/UBSan/LSan
+        run: |
+          cmake -S packages/map-fog-engine -B /tmp/build-fog-asan \
+            -DTRAVERSE_UNIFIED_BUILD=OFF \
+            -DTV_FOG_ENABLE_ASAN=ON
+          cmake --build /tmp/build-fog-asan -j
+          ctest --test-dir /tmp/build-fog-asan --output-on-failure
+
+      - name: platform-adapters/native (JNI + Flight Recorder + BlackBox) — ASan/UBSan/LSan
+        run: |
+          cmake -S packages/platform-adapters/native -B /tmp/build-jni-asan \
+            -DTV_JNI_ENABLE_ASAN=ON \
+            -DTV_JNI_BUILD_TESTS=ON
+          cmake --build /tmp/build-jni-asan -j
+          ctest --test-dir /tmp/build-jni-asan --output-on-failure
+
+      - name: apps/native-core Unified + 1000-Cycle Lifecycle Soak — ASan/UBSan/LSan
+        run: |
+          cmake -S . -B /tmp/build-unified-asan \
+            -DTRAVERSE_UNIFIED_BUILD=ON \
+            -DTRAVERSE_BUILD_TESTS=ON \
+            -DTRAVERSE_SANITIZER=ASAN
+          cmake --build /tmp/build-unified-asan -j
+          ctest --test-dir /tmp/build-unified-asan --output-on-failure -V
+
+  tsan:
+    name: ThreadSanitizer (TSan) Multi-Threaded Stress Suite (Linux)
+    runs-on: ubuntu-latest
+    env:
+      CC: clang
+      CXX: clang++
+      TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 21 (Temurin) for JNI headers
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Ensure compatible ASLR entropy for TSan on Ubuntu 24.04
+        run: sudo sysctl -w vm.mmap_rnd_bits=28 || true
+
+      - name: map-fog-engine (fog_prep_stress_test) — TSan
+        run: |
+          cmake -S packages/map-fog-engine -B /tmp/build-fog-tsan \
+            -DTRAVERSE_UNIFIED_BUILD=OFF \
+            -DTV_FOG_ENABLE_TSAN=ON
+          cmake --build /tmp/build-fog-tsan -j
+          setarch "$(uname -m)" -R ctest --test-dir /tmp/build-fog-tsan --output-on-failure
+
+      - name: offline-routing-core (router_actor & concurrent assemble) — TSan
+        run: |
+          cmake -S packages/offline-routing-core -B /tmp/build-route-tsan \
+            -DTRAVERSE_UNIFIED_BUILD=OFF \
+            -DTV_ROUTE_ENABLE_TSAN=ON
+          cmake --build /tmp/build-route-tsan -j
+          setarch "$(uname -m)" -R ctest --test-dir /tmp/build-route-tsan --output-on-failure
+
+      - name: ride-recording-core (WAL concurrent writers & lock contention) — TSan
+        run: |
+          cmake -S packages/ride-recording-core -B /tmp/build-rec-tsan \
+            -DTRAVERSE_UNIFIED_BUILD=OFF \
+            -DTV_REC_ENABLE_TSAN=ON
+          cmake --build /tmp/build-rec-tsan -j
+          setarch "$(uname -m)" -R ctest --test-dir /tmp/build-rec-tsan --output-on-failure
+
+      - name: platform-adapters/native (HandleRegistry + Vyukov MPSC Flight Recorder + BlackBox) — TSan
+        run: |
+          cmake -S packages/platform-adapters/native -B /tmp/build-jni-tsan \
+            -DTV_JNI_ENABLE_ASAN=OFF \
+            -DTV_JNI_ENABLE_TSAN=ON \
+            -DTV_JNI_BUILD_TESTS=ON
+          cmake --build /tmp/build-jni-tsan -j
+          setarch "$(uname -m)" -R ctest --test-dir /tmp/build-jni-tsan --output-on-failure
+
+      - name: apps/native-core Unified (Gate 4 concurrent WAL + Valhalla unload) — TSan
+        run: |
+          cmake -S . -B /tmp/build-unified-tsan \
+            -DTRAVERSE_UNIFIED_BUILD=ON \
+            -DTRAVERSE_BUILD_TESTS=ON \
+            -DTRAVERSE_SANITIZER=TSAN
+          cmake --build /tmp/build-unified-tsan -j
+          setarch "$(uname -m)" -R ctest --test-dir /tmp/build-unified-tsan --output-on-failure \
+            -R "traverse_native_core_(smoke|h3|gate4)"
+
+  clang-tidy:
+    name: Static Analysis — clang-tidy (bugprone, clang-analyzer, concurrency; excl. vendor/)
+    runs-on: ubuntu-latest
+    env:
+      CC: clang
+      CXX: clang++
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 21 (Temurin) for JNI headers
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Ensure clang-tidy is installed
+        run: |
+          if ! command -v clang-tidy >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends clang-tidy
+          fi
+          clang-tidy --version
+
+      - name: Run clang-tidy across all own C++20/C11 files
+        run: python3 scripts/run-clang-tidy.py

@@ -14,11 +14,11 @@ extern "C" {
 #define TV_REC_WAL_FORMAT_VERSION_V1 1u
 #define TV_REC_CELLSET_FORMAT_VERSION_V1 1u
 
-#define TV_REC_ZIP_MAX_COMPRESSION_RATIO 100u
-#define TV_REC_ZIP_MAX_ENTRY_BYTES (64u * 1024u * 1024u)
+#define TV_REC_ZIP_MAX_COMPRESSION_RATIO 100ull
+#define TV_REC_ZIP_MAX_ENTRY_BYTES (64ull * 1024ull * 1024ull)
 #define TV_REC_ZIP_MAX_ENTRIES 25000u
 #define TV_REC_ZIP_MAX_TOTAL_BYTES (2ull * 1024ull * 1024ull * 1024ull)
-#define TV_REC_PARSER_MAX_FILE_BYTES (32u * 1024u * 1024u)
+#define TV_REC_PARSER_MAX_FILE_BYTES (32ull * 1024ull * 1024ull)
 
 #if defined(_WIN32) || defined(__CYGWIN__)
 #  define TV_REC_API __declspec(dllexport)
