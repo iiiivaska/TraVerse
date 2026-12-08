@@ -5,6 +5,8 @@ import com.traverse.domain.entitlements.ProductSku
 import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.IntegrityFlag
 import com.traverse.domain.model.PrivacyZone
+import com.traverse.domain.model.PrivacyZoneKind
+import com.traverse.presentation.privacy.PrivacyZoneIntent
 import com.traverse.domain.model.TrackSegment
 import com.traverse.presentation.atlas.AtlasMapUiState
 import com.traverse.presentation.garage.BikeGarageUiState
@@ -88,6 +90,8 @@ data class BulkImportDisplayProjection(
 
 @Immutable
 data class PrivacyZoneDisplayProjection(
+    val saveIntent: PrivacyZoneIntent?,
+    val center: GeoCoordinate?,
     val hasExistingZone: Boolean,
     val activeZoneName: String,
     val zoneBadgeValue: String,
@@ -399,12 +403,13 @@ object TraVerseUiProjector {
         state: PrivacyZoneUiState,
         sliderFractionOverride: Float?,
         selectedCenter: GeoCoordinate?,
+        editingPrivacyZoneId: String? = null,
     ): PrivacyZoneDisplayProjection {
-        val primaryZone = state.zones.firstOrNull()
-        val hasExisting = primaryZone != null
-        val baseRadius = primaryZone?.radiusMeters ?: PrivacyZone.DEFAULT_HOME_RADIUS_METERS
+        val editingZone = state.zones.find { it.id.value == editingPrivacyZoneId }
+        val hasExisting = editingZone != null
+        val baseRadius = editingZone?.radiusMeters ?: PrivacyZone.DEFAULT_HOME_RADIUS_METERS
         val resolvedFraction = sliderFractionOverride ?: radiusToFraction(baseRadius)
-        val effectiveRadius = fractionToRadiusMeters(resolvedFraction)
+        val effectiveRadius = sliderFractionOverride?.let(::fractionToRadiusMeters) ?: baseRadius
         val zoneCount = state.zones.size
         val tierSuffix = if (state.accessState.hasProAccess) "PRO" else "FREE"
         val zoneBadge = if (zoneCount == 0) {
@@ -421,16 +426,25 @@ object TraVerseUiProjector {
             else -> "УКАЖИТЕ ЦЕНТР НА КАРТЕ ИЛИ ВВЕДИТЕ КООРДИНАТЫ"
         }
 
+        val saveIntent = when {
+            editingZone != null -> PrivacyZoneIntent.UpdateZone(editingZone.id, editingZone.name, effectiveRadius, editingZone.active)
+            editingPrivacyZoneId == null && selectedCenter != null -> PrivacyZoneIntent.CreateZone(
+                "Дом", PrivacyZoneKind.HOME, selectedCenter.latDeg, selectedCenter.lonDeg, effectiveRadius,
+            )
+            else -> null
+        }
         return PrivacyZoneDisplayProjection(
+            saveIntent = saveIntent,
+            center = editingZone?.let { GeoCoordinate(it.effectiveCenterLatDeg, it.effectiveCenterLonDeg) } ?: selectedCenter,
             hasExistingZone = hasExisting,
-            activeZoneName = primaryZone?.name ?: "Дом",
+            activeZoneName = editingZone?.name ?: "Дом",
             zoneBadgeValue = zoneBadge,
             radiusMeters = effectiveRadius,
             radiusSliderFraction = resolvedFraction,
             radiusLabel = formatRadiusMeters(effectiveRadius),
             hasConfirmedCenter = hasConfirmedCenter,
             centerStatusText = centerStatusText,
-            canSave = hasConfirmedCenter && !state.isSaving,
+            canSave = saveIntent != null && !state.isSaving && !state.isLoading,
             isSaving = state.isSaving,
             canCreateMore = state.canCreateMore,
             errorMessage = state.errorMessage,

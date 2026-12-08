@@ -2,6 +2,7 @@ package com.traverse.app.ui.io
 
 import com.traverse.adapters.location.LocationAccuracyState
 import com.traverse.adapters.location.LocationAuthorizationState
+import com.traverse.adapters.nativebridge.JvmJniNativeBridge
 import com.traverse.adapters.nativebridge.NativeParsedTrack
 import com.traverse.adapters.nativebridge.NativeImportFormat
 import com.traverse.adapters.nativebridge.NativeClipCircle
@@ -52,6 +53,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileDescriptor
 import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -391,9 +393,79 @@ class AndroidDocumentGatewaysTest {
         }
     }
 
+    @Test
+    fun importsValidTrackBesideMediaAndOversizedNestedGzip() = runTest {
+        val root = Files.createTempDirectory("import-media").toFile()
+        val clock = Clock { 1_760_000_000_000L }
+        val ids = UuidV7Generator(clock)
+        val native = JvmJniNativeBridge.loadFromAbsolutePath(checkNotNull(System.getProperty("traverse.jni.lib.path"))).recording
+        val graph = createTestGraph(root, ids.next(), clock, ids, StandardTestDispatcher(testScheduler), native) { HexId(12) }
+        try {
+            val oversized = ByteArrayOutputStream().apply {
+                java.util.zip.GZIPOutputStream(this).use { it.write(ByteArray(128 * 1024)) }
+            }.toByteArray()
+            val zip = ByteArrayOutputStream().apply {
+                ZipOutputStream(this).use { out ->
+                    for ((name, bytes) in listOf(
+                        "media/photo.jpg" to Random(117).nextBytes(65536),
+                        "activities.csv" to "id,name".encodeToByteArray(),
+                        "large.GPX.GZ" to oversized,
+                        "valid.gpx" to """<gpx version="1.1"><trk><trkseg><trkpt lat="55.72" lon="37.58"/></trkseg></trk></gpx>""".encodeToByteArray(),
+                    )) {
+                        out.putNextEntry(ZipEntry(name))
+                        out.write(bytes)
+                        out.closeEntry()
+                    }
+                }
+            }.toByteArray()
+            val batch = AndroidActivityImportBuilder.stageDocuments(root, graph,
+                listOf("export.zip" to { zip.inputStream() }), extractArchive = ::extractTestArchive,
+            ) { file, format ->
+                file.inputStream().use { input ->
+                    val fd = FileDescriptor::class.java.getDeclaredField("fd").apply { isAccessible = true }
+                    listOf(native.parseImportTrackFd(fd.getInt(input.fd), requireNotNull(format)))
+                }
+            }.getOrThrow()
+            assertEquals(listOf("large.GPX.GZ", "valid.gpx"), batch.candidates.map { it.entryPath })
+            assertTrue(batch.candidates.first().parse() is ImportEntryOutcome.Failed)
+            val ride = (batch.candidates.last().parse() as ImportEntryOutcome.Parsed).ride
+            assertEquals(setOf(HexId(native.latLngToCell(55.72, 37.58, 10))), ride.unlockedHexIds)
+            assertTrue(batch.batchDir.listFiles()!!.isEmpty())
+        } finally {
+            graph.close()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun importedRideKeepsTheTrackButUnlocksOnlyClassifiedCyclingCells() = runTest {
+        val root = Files.createTempDirectory("import-classification").toFile()
+        val native = JvmJniNativeBridge.loadFromAbsolutePath(checkNotNull(System.getProperty("traverse.jni.lib.path"))).recording
+        val clock = Clock { 1_760_000_000_000L }
+        val ids = UuidV7Generator(clock)
+        val graph = createTestGraph(root, ids.next(), clock, ids, StandardTestDispatcher(testScheduler), native) { HexId(12) }
+        try {
+            val fixes = listOf(
+                NativeGpsFix(1000, 55.75, 37.60),
+                NativeGpsFix(2000, 55.76, 37.62, segmentIndex = 1),
+                NativeGpsFix(10500, 55.76, 37.623, segmentIndex = 1),
+                NativeGpsFix(11500, 55.76, 38.0, segmentIndex = 1),
+            )
+            val batch = AndroidActivityImportBuilder.stageDocuments(root, graph,
+                listOf("ride.gpx" to { "track".byteInputStream() }),
+            ) { _, _ -> listOf(NativeParsedTrack(NativeImportFormat.GPX, fixes)) }.getOrThrow()
+            val ride = (batch.candidates.single().parse() as ImportEntryOutcome.Parsed).ride
+            assertEquals(4, ride.track!!.segments.sumOf { it.points.size })
+            assertEquals(setOf(HexId(native.latLngToCell(55.75, 37.60, 10))), ride.unlockedHexIds)
+        } finally {
+            graph.close()
+            root.deleteRecursively()
+        }
+    }
+
     private fun extractTestArchive(source: File, directory: File, limit: Long): List<String> {
         return java.util.zip.ZipFile(source).use { zip ->
-            val entries = zip.entries().asSequence().filterNot { it.isDirectory }.toList().reversed()
+            val entries = zip.entries().asSequence().filter { AndroidActivityImportBuilder.formatFor(it.name) != null }.toList().reversed()
             entries.forEachIndexed { index, entry ->
                 require(entry.size <= limit)
                 zip.getInputStream(entry).use { input ->
@@ -500,6 +572,7 @@ class AndroidDocumentGatewaysTest {
         clock: Clock,
         idGen: UuidV7Generator,
         dispatcher: kotlinx.coroutines.CoroutineDispatcher,
+        recording: NativeRecordingBridge = StubRecBridge,
         startCellResolver: StartCellResolverPort,
     ): TraVerseAppGraph {
         val paths = TraVerseStoragePaths(
@@ -524,7 +597,7 @@ class AndroidDocumentGatewaysTest {
         return TraVerseAppGraph.create(
             riderId = riderId,
             storageHandle = handle,
-            nativeBridges = TraVerseNativeBridges(StubRecBridge, StubRouteBridge, StubFogBridge),
+            nativeBridges = TraVerseNativeBridges(recording, StubRouteBridge, StubFogBridge),
             clock = clock,
             idGenerator = idGen,
             parentScope = CoroutineScope(dispatcher),

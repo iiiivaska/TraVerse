@@ -12,6 +12,8 @@ import com.traverse.domain.model.Hex
 import com.traverse.domain.model.HexId
 import com.traverse.domain.model.IntegrityFlag
 import com.traverse.domain.model.MaintenanceSchedule
+import com.traverse.domain.model.GeoCoordinate
+import com.traverse.presentation.privacy.PrivacyZoneIntent
 import com.traverse.domain.model.PrivacyZone
 import com.traverse.domain.model.PrivacyZoneKind
 import com.traverse.domain.model.RegionPack
@@ -212,6 +214,21 @@ class TraVerseUiNavigationAndProjectionTest {
         assertEquals(1000.0, pzReady.radiusMeters)
         assertNull(TraVerseUiProjector.parseUserCoordinates("95.0", "11.0"))
         assertNull(TraVerseUiProjector.parseUserCoordinates("", ""))
+    }
+
+    @Test
+    fun privacyEditorUpdatesOnlyTheSelectedZoneAndCreatesWithNoSelection() {
+        val home = PrivacyZone(idGen.next(), "Дом", PrivacyZoneKind.HOME,
+            55.72, 37.58, 500.0, 0.0, 0.0, 0L)
+        val work = home.copy(id = idGen.next(), name = "Работа", radiusMeters = 875.0)
+        val state = PrivacyZoneUiState(zones = listOf(home, work))
+        val edit = TraVerseUiProjector.projectPrivacyZone(state, null, null, work.id.value)
+        assertEquals(work.name, edit.activeZoneName)
+        assertEquals(work.radiusMeters, edit.radiusMeters)
+        assertEquals(work.id, (edit.saveIntent as PrivacyZoneIntent.UpdateZone).zoneId)
+        val new = TraVerseUiProjector.projectPrivacyZone(state, null, GeoCoordinate(55.73, 37.59), null)
+        assertTrue(new.saveIntent is PrivacyZoneIntent.CreateZone)
+        assertFalse(new.hasExistingZone)
     }
 
     @Test

@@ -194,7 +194,7 @@ object AndroidActivityImportBuilder {
                     require(
                         entry.size in
                             0..minOf(
-                                    remaining - declaredBytes,
+                                    ZipEntryValidator.MAX_TOTAL_UNCOMPRESSED_BYTES - declaredBytes,
                                     ZipEntryValidator.MAX_SINGLE_ENTRY_BYTES,
                                 ) &&
                             entry.compressedSize >= 0 &&
@@ -208,12 +208,14 @@ object AndroidActivityImportBuilder {
                     "Повторяющиеся пути в ZIP"
                 }
                 val activities = entries.filter { formatFor(it.name) != null }
+                val activityBytes = activities.sumOf { it.size }
+                require(activityBytes <= remaining) { "Превышен лимит ZIP" }
                 require(activities.isNotEmpty()) { "В документе нет доступных треков" }
                 if (entries.size == 1 && !entries.single().name.endsWith(".gz", true)) {
                     java.nio.file.Files.move(source.toPath(), inputFile.toPath())
                     candidates +=
                         fileCandidate(entries.single().name, inputFile, null, hash, graph, decode)
-                    remaining -= declaredBytes
+                    remaining -= activityBytes
                     continue
                 }
 
@@ -222,11 +224,11 @@ object AndroidActivityImportBuilder {
                 val expanded =
                     java.nio.file.Files.createTempDirectory(directory.toPath(), "zip-").toFile()
                 val nativeNames = extractArchive(source, expanded, remaining)
-                require(nativeNames.size == entries.size && nativeNames.toSet() == entries.map { it.name }.toSet()) {
+                require(nativeNames.size == activities.size && nativeNames.toSet() == activities.map { it.name }.toSet()) {
                     "Несовпадение каталога ZIP"
                 }
                 val ordinalByName = nativeNames.withIndex().associate { it.value to it.index }
-                remaining -= declaredBytes
+                remaining -= activityBytes
                 for (entry in activities) {
                     val index = ordinalByName.getValue(entry.name)
                     val raw = File(expanded, "entry-$index")
@@ -247,6 +249,10 @@ object AndroidActivityImportBuilder {
                             raw.inputStream().buffered().use { input ->
                                 GZIPInputStream(input).use { copyBounded(it, target, maxExpanded) }
                             }
+                        } catch (e: IllegalArgumentException) {
+                            target.delete()
+                            candidates += failedEntry(entry.name, hash)
+                            continue
                         } catch (e: java.util.zip.ZipException) {
                             target.delete()
                             candidates += failedEntry(entry.name, hash)

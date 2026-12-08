@@ -73,6 +73,27 @@ android {
     }
 }
 
+val hostJniDir = layout.buildDirectory.dir("test-jni").get().asFile
+val cmakeBin = androidComponents.sdkComponents.sdkDirectory.map { it.dir("cmake/3.22.1/bin").asFile }
+val hostNativeSource = rootProject.file("packages/platform-adapters/native")
+val configureTestJni by tasks.registering(Exec::class) {
+    commandLine(cmakeBin.get().resolve("cmake"), "-S", hostNativeSource, "-B", hostJniDir,
+        "-G", "Ninja", "-DCMAKE_MAKE_PROGRAM=${cmakeBin.get().resolve("ninja")}",
+        "-DTV_JNI_ENABLE_ASAN=OFF", "-DTV_JNI_BUILD_TESTS=OFF")
+    environment("JAVA_HOME", System.getProperty("java.home"))
+}
+val buildTestJni by tasks.registering(Exec::class) {
+    dependsOn(configureTestJni)
+    commandLine(cmakeBin.get().resolve("cmake"), "--build", hostJniDir, "--target", "traverse_platform_jni")
+}
+tasks.withType<Test>().configureEach {
+    dependsOn(buildTestJni)
+    val library = hostJniDir.resolve(System.mapLibraryName("traverse_platform_jni"))
+    inputs.file(library)
+    systemProperty("traverse.jni.lib.path", library.absolutePath)
+    jvmArgs("--add-opens=java.base/java.io=ALL-UNNAMED")
+}
+
 dependencies {
     implementation(project(":packages:presentation-core"))
     implementation("com.traverse.sdk:android:0.2.0-SNAPSHOT")

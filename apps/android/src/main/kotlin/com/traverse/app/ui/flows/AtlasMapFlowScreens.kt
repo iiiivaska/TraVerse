@@ -451,7 +451,7 @@ fun MapReliefModeToggleScreen(
                 verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
             ) {
                 TvTopFloatingBar(
-                    title = "СЛОЙ РЕЛЬЕФА · HILLSHADE",
+                    title = "РЕЛЬЕФ",
                     actions = listOf(
                         TvFloatingBarAction("layers", TvIcon.Layers, "Атлас", onSwitchToAtlas),
                         TvFloatingBarAction("recenter", TvIcon.Recenter, "Обновить", onRecenter),

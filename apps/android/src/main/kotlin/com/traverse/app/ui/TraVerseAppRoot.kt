@@ -3,6 +3,12 @@ package com.traverse.app.ui
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -11,10 +17,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.traverse.adapters.healthkit.HealthKitImportOutcome
 import com.traverse.app.di.TraVerseAppGraph
+import com.traverse.app.ui.components.moscowQuestWaypoints
 import com.traverse.app.ui.flows.GarageBikeDetailDefaultScreen
 import com.traverse.app.ui.flows.ImportLocalBulkZipScreen
 import com.traverse.app.ui.flows.MapHomeColdStartFogScreen
@@ -47,14 +55,11 @@ import com.traverse.designsystem.TvThemeProvider
 import com.traverse.designsystem.components.TvToastTone
 import com.traverse.designsystem.generated.TvThemeMode
 import com.traverse.domain.entitlements.ProductSku
-import com.traverse.domain.model.GeoCoordinate
-import com.traverse.domain.model.PrivacyZoneKind
 import com.traverse.presentation.atlas.AtlasMapIntent
 import com.traverse.presentation.garage.BikeGarageEffect
 import com.traverse.presentation.garage.BikeGarageIntent
 import com.traverse.presentation.imports.BulkImportEffect
 import com.traverse.presentation.imports.BulkImportIntent
-import java.io.File
 import com.traverse.presentation.paywall.PaywallEffect
 import com.traverse.presentation.paywall.PaywallIntent
 import com.traverse.presentation.privacy.PrivacyZoneEffect
@@ -64,6 +69,7 @@ import com.traverse.presentation.ride.ActiveRideHudIntent
 import com.traverse.presentation.ride.RideRecordingPhase
 import com.traverse.presentation.summary.PostRideSummaryEffect
 import com.traverse.presentation.summary.PostRideSummaryIntent
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -92,6 +98,8 @@ fun TraVerseAppRoot(
     }
     var healthImportMessage by remember { mutableStateOf<String?>(null) }
     var fallbackDescentOverridden by remember { mutableStateOf(false) }
+    var editingPrivacyZoneId by rememberSaveable { mutableStateOf<String?>(null) }
+    var choosingPrivacyZone by rememberSaveable { mutableStateOf(false) }
     var privacyRadiusSliderOverride by remember { mutableStateOf<Float?>(null) }
     var privacyLatInput by remember { mutableStateOf("") }
     var privacyLonInput by remember { mutableStateOf("") }
@@ -377,6 +385,19 @@ fun TraVerseAppRoot(
         navState = navState.navigateTo(target)
     }
 
+    val openPrivacyEditor: (String?) -> Unit = { id ->
+        editingPrivacyZoneId = id
+        privacyRadiusSliderOverride = null
+        privacyLatInput = ""
+        privacyLonInput = ""
+        choosingPrivacyZone = false
+        navigateTo(TraVerseDestination.SettingsPrivacyZoneEdit)
+    }
+    val choosePrivacyZone = {
+        if (appGraph.privacyZoneViewModel.uiState.value.zones.isEmpty()) openPrivacyEditor(null)
+        else choosingPrivacyZone = true
+    }
+
     val startQuestAndEnterHud: (String) -> Unit = { title ->
         syncLocationAuthorization()
         if (locationController.hasAnyLocationPermission()) {
@@ -389,6 +410,22 @@ fun TraVerseAppRoot(
     }
 
     TvThemeProvider(mode = activeThemeMode) {
+        if (choosingPrivacyZone) {
+            val state by appGraph.privacyZoneViewModel.uiState.collectAsStateWithLifecycle()
+            AlertDialog(
+                onDismissRequest = { choosingPrivacyZone = false },
+                title = { Text("Зоны приватности") },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        state.zones.forEach { zone ->
+                            TextButton(onClick = { openPrivacyEditor(zone.id.value) }) { Text(zone.name) }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { openPrivacyEditor(null) }) { Text("Новая зона") } },
+                dismissButton = { TextButton(onClick = { choosingPrivacyZone = false }) { Text("Отмена") } },
+            )
+        }
         when (navState.current) {
             TraVerseDestination.OnboardingWelcomeZeroLogin -> {
                 OnboardingWelcomeZeroLoginScreen(
@@ -464,7 +501,7 @@ fun TraVerseAppRoot(
                     onStartQuest = { startQuestAndEnterHud("Ботанический квартал") },
                     onOpenGarage = { navigateTo(TraVerseDestination.GarageBikeDetailDefault) },
                     onOpenImport = { navigateTo(TraVerseDestination.ImportLocalBulkZip) },
-                    onOpenPrivacy = { navigateTo(TraVerseDestination.SettingsPrivacyZoneEdit) },
+                    onOpenPrivacy = choosePrivacyZone,
                     onOpenPaywall = { navigateTo(TraVerseDestination.PaywallProOffer) },
                 )
             }
@@ -512,10 +549,7 @@ fun TraVerseAppRoot(
                     onBuildFirstQuest = {
                         appGraph.atlasMapViewModel.onIntent(
                             AtlasMapIntent.CalculateRoute(
-                                listOf(
-                                    GeoCoordinate(52.3676, 4.9041),
-                                    GeoCoordinate(52.3745, 4.9182),
-                                ),
+                                moscowQuestWaypoints,
                             ),
                         )
                         navigateTo(TraVerseDestination.MapHomeDefault)
@@ -658,7 +692,7 @@ fun TraVerseAppRoot(
                 }
                 ImportLocalBulkZipScreen(
                     bulkImport = bulkImport,
-                    onOpenPrivacyZone = { navigateTo(TraVerseDestination.SettingsPrivacyZoneEdit) },
+                    onOpenPrivacyZone = choosePrivacyZone,
                     onPickSingleFile = {
                         if (AndroidActivityImportBuilder.canStartNewImportSelection(importState.phase)) {
                             importReadErrorMessage = null
@@ -673,47 +707,23 @@ fun TraVerseAppRoot(
                 val selectedCenter = remember(privacyLatInput, privacyLonInput) {
                     TraVerseUiProjector.parseUserCoordinates(privacyLatInput, privacyLonInput)
                 }
-                val privacy = remember(privacyState, privacyRadiusSliderOverride, selectedCenter) {
+                val privacy = remember(privacyState, privacyRadiusSliderOverride, selectedCenter, editingPrivacyZoneId) {
                     TraVerseUiProjector.projectPrivacyZone(
                         state = privacyState,
                         sliderFractionOverride = privacyRadiusSliderOverride,
                         selectedCenter = selectedCenter,
+                        editingPrivacyZoneId = editingPrivacyZoneId,
                     )
                 }
                 SettingsPrivacyZoneEditScreen(
                     privacy = privacy,
-                    center = privacyState.zones.firstOrNull()?.let {
-                        com.traverse.domain.model.GeoCoordinate(it.effectiveCenterLatDeg, it.effectiveCenterLonDeg)
-                    } ?: selectedCenter,
                     latInput = privacyLatInput,
                     lonInput = privacyLonInput,
                     onLatInputChange = { privacyLatInput = it },
                     onLonInputChange = { privacyLonInput = it },
                     onRadiusFractionChange = { privacyRadiusSliderOverride = it },
                     onSavePrivacyZone = {
-                        val existing = privacyState.zones.firstOrNull()
-                        val targetRadius = privacy.radiusMeters
-                        if (existing != null) {
-                            appGraph.privacyZoneViewModel.onIntent(
-                                PrivacyZoneIntent.UpdateZone(
-                                    zoneId = existing.id,
-                                    name = existing.name,
-                                    radiusMeters = targetRadius,
-                                    active = true,
-                                ),
-                            )
-                        } else if (selectedCenter != null) {
-                            // INVARIANT: ADR-003 §2.5 — only create Privacy Zone from explicit user-selected coordinates.
-                            appGraph.privacyZoneViewModel.onIntent(
-                                PrivacyZoneIntent.CreateZone(
-                                    name = "Дом",
-                                    kind = PrivacyZoneKind.HOME,
-                                    centerLatDeg = selectedCenter.latDeg,
-                                    centerLonDeg = selectedCenter.lonDeg,
-                                    radiusMeters = targetRadius,
-                                ),
-                            )
-                        }
+                        privacy.saveIntent?.let(appGraph.privacyZoneViewModel::onIntent)
                     },
                     onOpenManualBackup = { navigateTo(TraVerseDestination.SettingsBackupManualZip) },
                     onBackToAtlas = { navigateTo(TraVerseDestination.MapHomeDefault) },
