@@ -46,6 +46,15 @@ class TestConsumerContract(unittest.TestCase):
         mod = _load_module()
         self.assertEqual(mod.verify_r8_rules(REPO_ROOT), [])
         self.assertEqual(mod.verify_consumer_manifests(REPO_ROOT), [])
+        pkg_text = (
+            REPO_ROOT / "tests" / "consumer-contract" / "swiftpm-all-sdks" / "Package.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn('exact: "1.0.0"', pkg_text)
+        self.assertNotIn('exact: "v1.0.0"', pkg_text)
+        cmake_text = (
+            REPO_ROOT / "tests" / "consumer-contract" / "cmake-dual-sdk" / "CMakeLists.txt"
+        ).read_text(encoding="utf-8")
+        self.assertIn('set(TRAVERSE_SDK_TAG "v1.0.0"', cmake_text)
 
     def test_cli_verify_r8_and_manifests_exit_zero(self) -> None:
         res = subprocess.run(
@@ -79,7 +88,7 @@ class TestConsumerContract(unittest.TestCase):
             pkg = root / "tests" / "consumer-contract" / "swiftpm-all-sdks" / "Package.swift"
             pkg.write_text(
                 pkg.read_text(encoding="utf-8").replace(
-                    'url: "https://github.com/iiiivaska/traverse-design-system.git", exact: "0.2.1"',
+                    'url: "https://github.com/iiiivaska/traverse-design-system.git", exact: "1.0.0"',
                     'path: "../../../packages/design-system"',
                 ),
                 encoding="utf-8",
@@ -227,12 +236,13 @@ class TestConsumerContract(unittest.TestCase):
                 mod.resolve_sdk_tags(design_system_tag=bad_tag)
         self.assertEqual(mod._validate_sdk_tag("v0.1.0"), "v0.1.0")
         self.assertEqual(mod._validate_sdk_tag("v0.2.0"), "v0.2.0")
+        self.assertEqual(mod._validate_sdk_tag("v1.0.0"), "v1.0.0")
 
     def test_resolve_sdk_tags_per_sdk_and_legacy_fallback(self) -> None:
         mod = _load_module()
         self.assertEqual(
             mod.resolve_sdk_tags(),
-            ("v0.2.1", "v0.2.1"),
+            ("v1.0.0", "v1.0.0"),
         )
         self.assertEqual(
             mod.resolve_sdk_tags(),

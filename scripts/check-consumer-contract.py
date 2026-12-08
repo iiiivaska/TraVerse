@@ -21,8 +21,8 @@ TEXT_SUFFIXES = {
     ".swift", ".kt", ".kts", ".java", ".json", ".yml", ".yaml", ".pro", ".md",
 }
 
-DEFAULT_NATIVE_SDK_TAG = "v0.2.1"
-DEFAULT_DESIGN_SYSTEM_TAG = "v0.2.1"
+DEFAULT_NATIVE_SDK_TAG = "v1.0.0"
+DEFAULT_DESIGN_SYSTEM_TAG = "v1.0.0"
 
 PUBLISHED_SDK_REPOS: Dict[str, str] = {
     "design-system": "https://github.com/iiiivaska/traverse-design-system.git",

@@ -932,7 +932,7 @@ public final class ProductionFatalEnvelopeSink: FatalEnvelopeRecording, @uncheck
     public init(
         diagnosticsDirectoryURL: URL? = nil,
         storageGuard: IosDiagnosticStorageGuard? = nil,
-        releaseBuild: String = "0.1.0+1",
+        releaseBuild: String = "1.0.0+2",
         environment: AppRuntimeEnvironment = .production,
         sentryEuDsn: String? = nil,
         flushQueue: DispatchQueue = DispatchQueue(label: "com.traverse.observability.ios.fatal-flusher", qos: .utility),
@@ -1241,7 +1241,7 @@ public struct TraVerseObservabilityBundle: Sendable {
         redactor: RedactorPort,
         diagnosticsDirectoryURL: URL? = nil,
         sentryEuDsn: String? = nil,
-        releaseVersion: String = "0.1.0+1",
+        releaseVersion: String = "1.0.0+2",
         environmentProvider: AppTransactionEnvironmentProvider = StoreKitAppTransactionEnvironmentProvider(),
         onMetricKitSummary: @escaping @Sendable (MetricKitAllowlistedSummary) -> Void = { _ in },
         registerNativeHook: KmpUnhandledExceptionHookBridge.NativeHookRegistrar? = nil

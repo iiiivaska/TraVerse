@@ -6,6 +6,30 @@
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-09
+
+**Public MVP Launch — Milestone #4**
+
+### Добавлено
+
+- **Античит с реальным DEM `hex_index.bin.zst`**: интегрированы распаковка `zstd_decode` в C++20-ядре, сглаживание DEM-окна `150–200 м` на iOS и Android, а также режим `USER_OVERRIDDEN_DESCENT` для легитимных скоростных спусков.
+- **Дистрибуция `Region Pack`**: добавлены генератор каталога `catalog.json`, идемпотентный публикатор в Cloudflare R2 (`pipelines/region-pack-builder`) и нативные HTTPS/Range загрузчики iOS и Android с `150 MiB` WAL-резервом и защитой от HTTPS→HTTP downgrade.
+- **Живой GPS и надёжность записи**: реализованы `LiveCoreLocationAdapter`, потокобезопасная синхронизация через `pthread_rwlock_t` и фоновую `walQueue`, подключение `SimulatorHost liveGraph`, политика runtime-разрешений Android (`ACCESS_FINE_LOCATION`, `POST_NOTIFICATIONS`, Foreground Service на API 34+) и дисковый 1Hz WAL crash-recovery E2E.
+- **Боевая монетизация `RevenueCat`**: интегрированы боевые SDK (`purchases-ios-spm 5.107.0` / `purchases:10.30.7`), хранилище квот `IosKeychainQuotaStore`, локальные напоминания об окончании триала на 11-й день (Day-11 trial reminders) и сквозной `14d` offline grace (`ADR-004`).
+- **Версии мобильных приложений `1.0.0` (build `2`)**: Android (`versionName = "1.0.0"`, `versionCode = 2`) и iOS (`MARKETING_VERSION: "1.0.0"`, `CURRENT_PROJECT_VERSION: "2"`).
+
+### Безопасность и комплаенс
+
+- **Store Readiness & Compliance `v1.0.0`**: добавлены ссылки на политику конфиденциальности и условия использования (`https://traverse.bike/privacy` и `https://traverse.bike/terms`), подготовлен чеклист `docs/product/gtm/store-readiness-v1.md`, пройдена проверка `check-store-compliance.sh` с результатом **`critical=0, high=0`** на iOS и Android.
+- **Шифрование биллинговой идентичности Android**: внедрено шифрованное хранилище `KeystoreBillingIdentityStore` на базе `AndroidKeyStore` (`AES-256-GCM`).
+- **C++ Memory Safety CI**: настроены прогоны `ASan`/`UBSan`/`LSan`, `TSan`, `clang-tidy` (50/50 файлов чисто), скрытие 230 внутренних символов H3 и воспроизведение `seed_corpus` + soak-тест.
+
+### Инфраструктура и SDK
+
+- **Android static `Valhalla 3.9.3` SDK**: подключена статическая сборка через NDK r28 (`c++_static`, `TV_ROUTE_WITH_VALHALLA=ON`) с выравниванием ELF на `16 KB` и размером Release APK `23.38 MiB` (`<= 55 MiB`).
+- **Четыре публичных Layer-0 SDK `v1.0.0`**: автономные пакеты `traverse-ride-recording-core`, `traverse-offline-routing-core`, `traverse-map-fog-engine` и `traverse-design-system` опубликованы через Split-Push с immutable-тегом **`v1.0.0`**; Gate 8 (`consumer-contract-gate.yml`, `check-consumer-contract.py`, SwiftPM/CMake consumer-контракты) переведён на `v1.0.0`.
+- **AI Code Review Gate**: PR merge gate переведён на Antigravity AI Code Review (решение основателя `D-86 A`).
+
 ## [0.1.0] - 2026-12-08
 
 **Internal Alpha — Milestone #3**

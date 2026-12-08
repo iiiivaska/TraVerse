@@ -28,6 +28,8 @@ targets:
         com.apple.developer.healthkit: true
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: org.traverse.AtlasSimulator
+      MARKETING_VERSION: "1.0.0"
+      CURRENT_PROJECT_VERSION: "2"
       GENERATE_INFOPLIST_FILE: YES
       INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
       INFOPLIST_KEY_UILaunchScreen_Generation: YES

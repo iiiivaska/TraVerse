@@ -15,8 +15,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = libs.versions.android.min.sdk.get().toInt()
         targetSdk = libs.versions.android.target.sdk.get().toInt()
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "1.0.0"
 
         val revenueCatAndroidKey = (
             providers.gradleProperty("traverse.revenueCatAndroidKey").orNull
@@ -119,13 +119,13 @@ tasks.withType<Test>().configureEach {
 
 dependencies {
     implementation(project(":packages:presentation-core"))
-    implementation("com.traverse.sdk:android:0.2.1-SNAPSHOT")
+    implementation("com.traverse.sdk:android:1.0.0")
     implementation(project(":packages:storage")) {
         // WHY: Android runtime uses sqldelight-android-driver; exclude desktop sqlite-jdbc native JAR from APK budget.
         exclude(group = "org.xerial", module = "sqlite-jdbc")
     }
     implementation(project(":packages:platform-adapters"))
-    implementation("com.traverse.designsystem:traverse-design-system:0.2.1")
+    implementation("com.traverse.designsystem:traverse-design-system:1.0.0")
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
