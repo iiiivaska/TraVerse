@@ -52,3 +52,48 @@ python3 pipelines/region-pack-builder/cli.py valhalla-config \
 ```bash
 python3 -m unittest discover -s pipelines/region-pack-builder/tests -v
 ```
+
+## Moscow center test pack
+
+From the repository root, build and validate the native-app test pack with:
+
+```bash
+python3 scripts/build-moscow-region-pack.py --output-dir build/test-packs/ru-mow-moscow-center
+python3 pipelines/region-pack-builder/cli.py validate --pack-dir build/test-packs/ru-mow-moscow-center
+```
+
+The live build uses Python 3.12 and the wheels pinned in `requirements-moscow-live.txt`.
+With `uv` installed the command creates an isolated environment automatically. Alternatively,
+install those requirements in a Python 3.12 venv and run the same script there. The standalone
+validator needs the `zstd` executable or the Python `zstandard` module to read the live pack.
+
+The Moscow extract from [BBBike](https://download.bbbike.org/osm/bbbike/Moscow/), the
+dated [OpenFreeMap](https://openfreemap.org/quick_start/) MVTs and the
+[Mapzen Skadi elevation grid](https://registry.opendata.aws/terrain-tiles/) are cached
+in `build/test-packs/.moscow-cache/`. Preserve that directory to reproduce a snapshot.
+A fresh cache downloads the latest BBBike extract. The OSM replication timestamp and PBF
+digest identify that build. Pass `--cache-dir PATH` to reuse the inputs across worktrees.
+Map attribution is OpenFreeMap, © OpenMapTiles, © OpenStreetMap contributors (ODbL).
+Use the OpenMapTiles source-layer names with a local MapLibre style and local glyphs for offline labels.
+
+The 5 December 2026 snapshot yields four GPH tiles, ~11.1 MiB raw routing tar (~3.7 MiB
+compressed), ~9.1 MiB vector basemap (130 XYZ tiles, z0–14), ~19 KiB compressed TVHX,
+and a JSON manifest. The test bbox intersects two L2 tiles, assigned explicitly to this
+standalone graph epoch. The graph uses the canonical cycling Lua profile. TVHX samples its
+edge geometries every 15 m, with elevations read at the H3 centers from N55E037.
+For the Gorky Park → Luzhniki checkpoints, Valhalla 3.9.3 returns 11.526 km on these streets.
+The default SDK build (`TV_ROUTE_WITH_VALHALLA=OFF`) exercises assembly, mounting and L2
+coverage and returns a three-point, 3.369 km geometry.
+
+The offline CI command works with Python 3.9+ stdlib and uses a separate fixture epoch:
+
+```bash
+python3 scripts/build-moscow-region-pack.py --offline-fixture --output-dir build/test-packs/moscow-fixture
+python3 -m unittest discover -s pipelines/region-pack-builder/tests -p test_moscow_pack_e2e.py -v
+```
+
+`tests/fixtures/moscow/inputs.zip` contains four compact native Valhalla 3.9.3 tiles built
+from OSM ways on the reference route and around the checkpoints, 157 corresponding H3/SRTM
+records, and one sparse OpenFreeMap MVT over the Kremlin per zoom. Both modes pass their
+inputs to the canonical builder and validator. The C++ test calls the SDK's assemble,
+open and route APIs when CMake and a C++ compiler are available.

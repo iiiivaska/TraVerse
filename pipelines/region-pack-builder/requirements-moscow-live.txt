@@ -1,0 +1,6 @@
+h3==4.5.1
+mapbox-vector-tile==2.2.0
+osmium==4.3.2
+pmtiles==3.8.1
+pyvalhalla==3.9.3
+zstandard==0.25.0
