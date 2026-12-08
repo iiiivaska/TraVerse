@@ -12,6 +12,7 @@ import kotlinx.serialization.json.Json
 
 class IosAtlasStorage @Throws(Exception::class) constructor(mainPath: String, hkPath: String, cachePath: String) {
     private val drivers = mutableListOf<NativeSqliteDriver>()
+    private val cacheDb: UnlockedHexCacheDatabase
     private val repository: StorageRepository
 
     init {
@@ -19,13 +20,17 @@ class IosAtlasStorage @Throws(Exception::class) constructor(mainPath: String, hk
             val main = open(MainDatabase.Schema, mainPath).also(drivers::add)
             val hk = open(HealthKitDatabase.Schema, hkPath).also(drivers::add)
             val cache = open(UnlockedHexCacheDatabase.Schema, cachePath).also(drivers::add)
-            repository = StorageRepository(MainDatabase(main), HealthKitDatabase(hk), UnlockedHexCacheDatabase(cache))
+            cacheDb = UnlockedHexCacheDatabase(cache)
+            repository = StorageRepository(MainDatabase(main), HealthKitDatabase(hk), cacheDb)
             repository.rebuildUnlockedHexesBlocking()
         } catch (e: Exception) {
             close()
             throw e
         }
     }
+
+    @Throws(Exception::class)
+    fun unlockedCellIds(): List<Long> = cacheDb.unlockedHexCacheDatabaseQueries.selectUnlockedCellIds().executeAsList()
 
     @Throws(Exception::class)
     fun importHealthKitRide(json: String): Int =

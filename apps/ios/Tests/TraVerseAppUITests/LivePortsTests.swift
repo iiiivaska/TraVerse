@@ -212,6 +212,46 @@ final class LivePortsTests: XCTestCase {
         XCTAssertEqual(controller.latestVisibilityMaskDescriptor?.width, 100)
     }
 
+    @MainActor
+    func testHealthKitImportUpdatesAlreadyOpenFogViewport() async throws {
+        struct Import: TraVerseHealthKitImportPort {
+            func requestAuthorizationAndImportRides() async throws -> HealthKitImportResult {
+                HealthKitImportResult(importedRideCount: 1, unlockedHexCount: 1)
+            }
+        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let pack = root.appendingPathComponent("moscow")
+        try FileManager.default.createDirectory(at: pack, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data().write(to: pack.appendingPathComponent("basemap.pmtiles"))
+        let map = try LiveMapLibreViewportProvider(installedPack: pack, regionPacksRoot: root, route: [], cells: [],
+            center: RedactedGeoPoint(latDeg: 55.75, lonDeg: 37.62))
+        let viewport = try map.openViewport()
+        let box = GeoBoundingBox(minLat: 55.74, maxLat: 55.76, minLon: 37.61, maxLon: 37.63)
+        let generation = try viewport.submit(bounds: box, zoom: 15, pitch: 0)
+        let before = try XCTUnwrap(viewport.controller.waitLatestGeometry(minGenerationId: generation))
+        XCTAssertEqual(before.culledCellCount, 0)
+        _ = viewport.controller.updateFogGeometry(buffer: before, dirtyRegion: box)
+        let core = try bridge()
+        let cell = try core.latLngToCell(lat: 55.75, lon: 37.62, resolution: 10)
+        let store = TraVerseUiStore(mapViewportProvider: map, refreshMapCells: {
+            try await map.reloadExploredCells(nativeCore: core) { [cell] }
+        }, healthKitImportPort: Import())
+        await store.requestHealthKitImport()
+        let after = try XCTUnwrap(viewport.controller.waitLatestGeometry(minGenerationId: generation + 1))
+        XCTAssertEqual(after.culledCellCount, 1)
+        XCTAssertTrue(viewport.controller.updateFogGeometry(buffer: after, dirtyRegion: box))
+        let refreshed = expectation(description: "Manual Territory refresh clears revoked cells")
+        let manualStore = TraVerseUiStore(mapViewportProvider: map, refreshMapCells: {
+            try await map.reloadExploredCells(nativeCore: core) { [] }
+            refreshed.fulfill()
+        })
+        manualStore.refreshTerritory()
+        await fulfillment(of: [refreshed], timeout: 5)
+        let cleared = try XCTUnwrap(viewport.controller.waitLatestGeometry(minGenerationId: after.generationId + 1))
+        XCTAssertEqual(cleared.culledCellCount, 0)
+    }
+
     func testRestoreRejectsHealthKitEntryEvenWithValidChecksum() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

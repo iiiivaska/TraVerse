@@ -29,6 +29,7 @@ public final class TraVerseUiStore: ObservableObject {
 
     public let appGraph: TraVerseAppGraph?
     public let mapViewportProvider: (any TraVerseMapViewportProviding)?
+    private let refreshMapCells: (@MainActor () async throws -> Void)?
     private let backupPort: (any TraVerseAtlasBackupPort)?
     private let activityImportPort: (any TraVerseActivityImportPort)?
     private let healthKitImportPort: (any TraVerseHealthKitImportPort)?
@@ -43,6 +44,7 @@ public final class TraVerseUiStore: ObservableObject {
         surfaceGlassPreference: TvSurfaceGlassPreference = .ios26Glass,
         overrideReduceTransparency: Bool? = nil,
         mapViewportProvider: (any TraVerseMapViewportProviding)? = nil,
+        refreshMapCells: (@MainActor () async throws -> Void)? = nil,
         backupPort: (any TraVerseAtlasBackupPort)? = nil,
         activityImportPort: (any TraVerseActivityImportPort)? = nil,
         healthKitImportPort: (any TraVerseHealthKitImportPort)? = nil,
@@ -65,6 +67,7 @@ public final class TraVerseUiStore: ObservableObject {
         self.surfaceGlassPreference = surfaceGlassPreference
         self.overrideReduceTransparency = overrideReduceTransparency
         self.mapViewportProvider = mapViewportProvider
+        self.refreshMapCells = refreshMapCells
         self.backupPort = backupPort
         self.activityImportPort = activityImportPort
         self.healthKitImportPort = healthKitImportPort
@@ -134,6 +137,12 @@ public final class TraVerseUiStore: ObservableObject {
 
     public func refreshTerritory() {
         appGraph?.atlasMap.refreshTerritory()
+        if refreshMapCells != nil { Task { await reloadMapCells() } }
+    }
+
+    private func reloadMapCells() async {
+        do { try await refreshMapCells?() }
+        catch { atlasMap.errorMessage = "Не удалось обновить открытые гексы на карте." }
     }
 
     public func retryRegionPackDownload() async {
@@ -172,6 +181,7 @@ public final class TraVerseUiStore: ObservableObject {
             defer { healthKitOnboarding.isImporting = false }
             do {
                 let result = try await importPort.requestAuthorizationAndImportRides()
+                await reloadMapCells()
                 healthKitOnboarding.importedRideCount = result.importedRideCount
                 healthKitOnboarding.unlockedHexCount = result.unlockedHexCount
                 healthKitOnboarding.statusMessage = "Импортировано \(result.importedRideCount) Ride · +\(result.unlockedHexCount) гексов (hk.sqlite)"
@@ -421,6 +431,7 @@ public final class TraVerseUiStore: ObservableObject {
                     bulkImport.processedCount = result.queuedFileCount
                     bulkImport.unlockedHexCount = opened
                     bulkImport.phase = .completed
+                    await reloadMapCells()
                 } else {
                     bulkImport.processedCount = 0
                     bulkImport.phase = .running
@@ -567,6 +578,7 @@ public final class TraVerseUiStore: ObservableObject {
                 archiveURL: archiveURL,
                 mainSqliteURL: storagePaths.mainSqliteURL
             )
+            await reloadMapCells()
             let shortHash = String(result.sha256Hex.prefix(12)).uppercased()
             manualBackup.checksumVerifiedMessage = "SHA-256 \(shortHash) подтверждён · восстановлено \(result.restoredRideCount) Ride"
         } catch {

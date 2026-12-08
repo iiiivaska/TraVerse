@@ -5,10 +5,13 @@ import TraVerseAppCore
 import TraVerseDesignSystem
 
 @MainActor
-public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding {
+public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, ObservableObject {
     let basemap: URL
     let route: [RedactedGeoPoint]
-    let cells: [FogCellInput]
+    private(set) var cells: [FogCellInput]
+    @Published private(set) var revision: UInt64 = 0
+    private var reloadID: UInt64 = 0
+    private let viewports = NSHashTable<AtlasFogViewport>.weakObjects()
     let center: RedactedGeoPoint
 
     public init(installedPack: URL, regionPacksRoot: URL, route: [RedactedGeoPoint], cells: [FogCellInput], center: RedactedGeoPoint) throws {
@@ -25,10 +28,34 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding {
     public func makeMapViewport(context: TraVerseMapViewportContext, onSelectCoordinate: ((RedactedGeoPoint) -> Void)?) -> AnyView {
         guard context.style != .sharePostcard else { return AnyView(context.mapFogTokens.fog.color) }
         #if canImport(MapLibre) && canImport(UIKit)
-        return AnyView(AtlasMapView(provider: self, settings: context, select: onSelectCoordinate))
+        return AnyView(AtlasMapView(provider: self, settings: context, select: onSelectCoordinate).id(ObjectIdentifier(self)))
         #else
         return AnyView(OffscreenAtlasMask(provider: self, settings: context))
         #endif
+    }
+
+    func reloadExploredCells(nativeCore: any NativeCoreBridging, readIDs: @escaping @Sendable () async throws -> [UInt64]) async throws {
+        reloadID &+= 1
+        let request = reloadID
+        let updated = try await Task.detached(priority: .userInitiated) {
+            try await readIDs().map { id in
+                let center = try nativeCore.cellToLatLng(id)
+                let parent = try nativeCore.cellToParent(id, resolution: 7)
+                return FogCellInput(cellId: id, parentBucketId: parent, centerLat: center.lat, centerLon: center.lon)
+            }
+        }.value
+        guard request == reloadID, updated != cells else { return }
+        for viewport in viewports.allObjects {
+            try viewport.replaceCells(updated)
+        }
+        cells = updated
+        revision &+= 1
+    }
+
+    func openViewport() throws -> AtlasFogViewport {
+        let viewport = AtlasFogViewport(controller: try makeController())
+        viewports.add(viewport)
+        return viewport
     }
 
     func makeController() throws -> MapFogEngineController {
@@ -38,8 +65,45 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding {
     }
 }
 
+@MainActor
+final class AtlasFogViewport {
+    let controller: MapFogEngineController
+    var redraw: (() -> Void)?
+    private var camera: (bounds: GeoBoundingBox, zoom: Double, pitch: Double)?
+    private var pendingGeneration: UInt64?
+
+    init(controller: MapFogEngineController) { self.controller = controller }
+
+    @discardableResult
+    func submit(bounds: GeoBoundingBox, zoom: Double, pitch: Double) throws -> UInt64 {
+        camera = (bounds, zoom, pitch)
+        let generation = try controller.submitViewport(bbox: bounds, zoom: zoom, pitchDeg: pitch)
+        pendingGeneration = generation
+        if redraw != nil {
+            Task { [weak self, controller] in
+                let ready = await Task.detached {
+                    controller.waitLatestGeometry(minGenerationId: generation) != nil
+                }.value
+                if ready, let self, self.pendingGeneration == generation { self.redraw?() }
+            }
+        }
+        return generation
+    }
+
+    func replaceCells(_ cells: [FogCellInput]) throws {
+        try controller.setExploredCells(cells)
+        controller.invalidateVisibilityMask()
+        if let camera { try submit(bounds: camera.bounds, zoom: camera.zoom, pitch: camera.pitch) }
+    }
+}
+
 private struct OffscreenAtlasMask: View {
-    let provider: LiveMapLibreViewportProvider
+    private struct Frame: Equatable {
+        let size: CGSize
+        let revision: UInt64
+    }
+
+    @ObservedObject var provider: LiveMapLibreViewportProvider
     let settings: TraVerseMapViewportContext
     @State private var mask: CGImage?
 
@@ -50,7 +114,7 @@ private struct OffscreenAtlasMask: View {
                     if let mask { Image(decorative: mask, scale: 1).resizable().luminanceToAlpha() }
                     else { Rectangle() }
                 }
-                .task(id: proxy.size) {
+                .task(id: Frame(size: proxy.size, revision: provider.revision)) {
                     let center = provider.center
                     let bounds = GeoBoundingBox(minLat: center.latDeg - 0.01, maxLat: center.latDeg + 0.01,
                         minLon: center.lonDeg - 0.02, maxLon: center.lonDeg + 0.02)
@@ -94,6 +158,9 @@ private struct AtlasMapView: UIViewRepresentable {
         }
         let map = MLNMapView(frame: .zero, styleJSON: context.coordinator.style(self))
         map.delegate = context.coordinator
+        context.coordinator.viewport?.redraw = { [weak map] in
+            (map?.style?.layer(withIdentifier: "fog") as? MLNCustomStyleLayer)?.setNeedsDisplay()
+        }
         map.automaticallyAdjustsContentInset = false
         map.contentInset.bottom = viewDockInset
         map.setCenter(CLLocationCoordinate2D(latitude: provider.center.latDeg, longitude: provider.center.lonDeg),
@@ -112,12 +179,12 @@ private struct AtlasMapView: UIViewRepresentable {
         if changed { map.styleJSON = delegate.style(self) }
     }
 
-    final class Coordinator: NSObject, MLNMapViewDelegate {
+    @MainActor final class Coordinator: NSObject, @preconcurrency MLNMapViewDelegate {
         var view: AtlasMapView
-        let controller: MapFogEngineController?
-        @MainActor init(_ view: AtlasMapView) {
+        let viewport: AtlasFogViewport?
+        init(_ view: AtlasMapView) {
             self.view = view
-            controller = try? view.provider.makeController()
+            viewport = try? view.provider.openViewport()
         }
 
         func style(_ view: AtlasMapView) -> String {
@@ -132,9 +199,8 @@ private struct AtlasMapView: UIViewRepresentable {
 
         func mapView(_ map: MLNMapView, regionDidChangeAnimated animated: Bool) {
             let bounds = map.visibleCoordinateBounds
-            _ = try? controller?.submitViewport(bbox: .init(minLat: bounds.sw.latitude, maxLat: bounds.ne.latitude,
-                minLon: bounds.sw.longitude, maxLon: bounds.ne.longitude), zoom: map.zoomLevel, pitchDeg: map.camera.pitch)
-            (map.style?.layer(withIdentifier: "fog") as? MLNCustomStyleLayer)?.setNeedsDisplay()
+            _ = try? viewport?.submit(bounds: .init(minLat: bounds.sw.latitude, maxLat: bounds.ne.latitude,
+                minLon: bounds.sw.longitude, maxLon: bounds.ne.longitude), zoom: map.zoomLevel, pitch: map.camera.pitch)
         }
 
         func mapView(_ map: MLNMapView, didFinishLoading style: MLNStyle) {
@@ -142,7 +208,7 @@ private struct AtlasMapView: UIViewRepresentable {
             let camera = map.camera
             camera.pitch = view.settings.isReliefMode ? 42 : 0
             map.camera = camera
-            if view.settings.isFogOverlayVisible, let controller {
+            if view.settings.isFogOverlayVisible, let controller = viewport?.controller {
                 let tint = view.theme.mapFog.fog
                 controller.setRenderBudget(view.settings.style == .sunlightActiveRide ? .hudCruise20Fps : .interactive60Fps)
                 controller.setFogStyle(.init(opacity: tint.alpha, fogTintRgba: .init(r: Float(tint.red), g: Float(tint.green), b: Float(tint.blue)),

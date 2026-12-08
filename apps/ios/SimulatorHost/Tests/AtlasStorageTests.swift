@@ -1,4 +1,5 @@
 import Foundation
+import MapFogEngine
 import SQLite3
 import TraVerseAppCore
 import XCTest
@@ -10,6 +11,7 @@ final class AtlasStorageTests: XCTestCase {
         func authorizedCyclingWorkouts() async throws -> [CyclingWorkout] { [workout] }
     }
 
+    @MainActor
     func testRealHealthKitDeduplicationCacheAndSnapshotMerge() async throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: base) }
@@ -36,8 +38,21 @@ final class AtlasStorageTests: XCTestCase {
         try main.execute("INSERT INTO ride_hex_witness VALUES ('\(id)',\(cell),2,1000)")
         let adapter = LiveHealthKitImportAdapter(store: Store(workout: CyclingWorkout(id: UUID(), startMs: 1000,
             endMs: 2000, distance: 0, points: [point])), storage: storage, nativeCore: core, riderID: rider)
-        let first = try await adapter.requestAuthorizationAndImportRides()
-        XCTAssertEqual(first.importedRideCount, 1)
+        let pack = paths.regionPacksDirectoryURL.appendingPathComponent("moscow")
+        try FileManager.default.createDirectory(at: pack, withIntermediateDirectories: true)
+        try Data().write(to: pack.appendingPathComponent("basemap.pmtiles"))
+        let map = try LiveMapLibreViewportProvider(installedPack: pack, regionPacksRoot: paths.regionPacksDirectoryURL,
+            route: [], cells: [], center: RedactedGeoPoint(latDeg: point.lat, lonDeg: point.lon))
+        let viewport = try map.openViewport()
+        let box = GeoBoundingBox(minLat: 55.74, maxLat: 55.76, minLon: 37.61, maxLon: 37.63)
+        let generation = try viewport.submit(bounds: box, zoom: 15, pitch: 0)
+        let ui = TraVerseUiStore(mapViewportProvider: map, refreshMapCells: {
+            try await map.reloadExploredCells(nativeCore: core) { try await storage.unlockedCellIDs() }
+        }, healthKitImportPort: adapter)
+        await ui.requestHealthKitImport()
+        XCTAssertEqual(ui.healthKitOnboarding.importedRideCount, 1)
+        let geometry = try XCTUnwrap(viewport.controller.waitLatestGeometry(minGenerationId: generation + 1))
+        XCTAssertEqual(geometry.culledCellCount, 1)
         let repeated = try await adapter.requestAuthorizationAndImportRides()
         XCTAssertEqual(repeated.importedRideCount, 0)
         let hk = try AtlasSQLite(paths.healthKitSqliteURL)

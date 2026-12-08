@@ -16,6 +16,9 @@ public extension TraVerseUiStore {
         self.init(
             appGraph: graph,
             mapViewportProvider: map,
+            refreshMapCells: {
+                try await map.reloadExploredCells(nativeCore: graph.nativeCore) { try await storage.unlockedCellIDs() }
+            },
             backupPort: LiveAtlasBackupAdapter(storage: storage),
             activityImportPort: NativeActivityImportAdapter(nativeCore: graph.nativeCore, save: persistImportedActivities),
             healthKitImportPort: LiveHealthKitImportAdapter(store: HealthKitCyclingStore(), storage: storage,
@@ -23,6 +26,7 @@ public extension TraVerseUiStore {
             routeGpxExportPort: LiveRouteGpxExportAdapter(nativeCore: graph.nativeCore, routeAndActiveZones: plannedRouteAndActiveZones),
             regionPackDownloadPort: LiveRegionPackDownloadAdapter(root: graph.storagePaths.regionPacksDirectoryURL, sources: regionPackSources)
         )
+        refreshTerritory()
     }
 }
 #endif

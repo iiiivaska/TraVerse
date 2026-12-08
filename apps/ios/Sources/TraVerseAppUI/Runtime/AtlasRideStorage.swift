@@ -15,6 +15,10 @@ public actor LiveAtlasRideStorage: AtlasRideStorage {
 
     public init(paths: TraVerseStoragePaths) { self.paths = paths }
 
+    public func unlockedCellIDs() throws -> [UInt64] {
+        try open().unlockedCellIds().map(\.uint64Value)
+    }
+
     public func ingestHealthKitRide(json: String) throws -> Int? {
         let count = try open().importHealthKitRide(json: json)
         return count >= 0 ? Int(count) : nil
