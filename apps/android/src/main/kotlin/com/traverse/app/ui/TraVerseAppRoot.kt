@@ -48,6 +48,8 @@ import com.traverse.app.ui.io.AndroidLocationFeedController
 import com.traverse.app.ui.io.AndroidLocationFeedMapper
 import com.traverse.app.ui.io.AndroidShareExportGateway
 import com.traverse.app.ui.io.TraVerseRideRecordingService
+import com.traverse.app.ui.model.PrivacyZoneChooserAction
+import com.traverse.app.ui.model.PrivacyZoneEditorCoordinator
 import com.traverse.app.ui.model.TraVerseUiProjector
 import com.traverse.app.ui.navigation.TraVerseDestination
 import com.traverse.app.ui.navigation.TraVerseNavigationState
@@ -100,6 +102,8 @@ fun TraVerseAppRoot(
     var fallbackDescentOverridden by remember { mutableStateOf(false) }
     var editingPrivacyZoneId by rememberSaveable { mutableStateOf<String?>(null) }
     var choosingPrivacyZone by rememberSaveable { mutableStateOf(false) }
+    var pendingChoosePrivacyZone by remember { mutableStateOf(false) }
+    var isPrivacySaveInFlight by remember { mutableStateOf(false) }
     var privacyRadiusSliderOverride by remember { mutableStateOf<Float?>(null) }
     var privacyLatInput by remember { mutableStateOf("") }
     var privacyLonInput by remember { mutableStateOf("") }
@@ -302,12 +306,33 @@ fun TraVerseAppRoot(
         }
         launch {
             appGraph.privacyZoneViewModel.effects.collect { effect ->
+                val currentCoordinator = PrivacyZoneEditorCoordinator(
+                    editingPrivacyZoneId = editingPrivacyZoneId,
+                    choosingPrivacyZone = choosingPrivacyZone,
+                    pendingChoosePrivacyZone = pendingChoosePrivacyZone,
+                    isSaveInFlight = isPrivacySaveInFlight,
+                )
                 when (effect) {
-                    is PrivacyZoneEffect.ZoneSaved ->
+                    is PrivacyZoneEffect.ZoneSaved -> {
+                        val updated = currentCoordinator.onZoneSaved(effect.zoneId.value)
+                        editingPrivacyZoneId = updated.editingPrivacyZoneId
+                        choosingPrivacyZone = updated.choosingPrivacyZone
+                        pendingChoosePrivacyZone = updated.pendingChoosePrivacyZone
+                        isPrivacySaveInFlight = updated.isSaveInFlight
+                        privacyRadiusSliderOverride = null
+                        privacyLatInput = ""
+                        privacyLonInput = ""
                         navState = navState.navigateTo(TraVerseDestination.GarageBikeDetailDefault)
-                    PrivacyZoneEffect.PaywallRequired ->
+                    }
+                    PrivacyZoneEffect.PaywallRequired -> {
+                        isPrivacySaveInFlight = currentCoordinator.onPaywallRequired().isSaveInFlight
                         navState = navState.navigateTo(TraVerseDestination.PaywallProOffer)
-                    is PrivacyZoneEffect.ZoneDeleted -> Unit
+                    }
+                    is PrivacyZoneEffect.ZoneDeleted -> {
+                        val updated = currentCoordinator.onZoneDeleted(effect.zoneId.value)
+                        editingPrivacyZoneId = updated.editingPrivacyZoneId
+                        isPrivacySaveInFlight = updated.isSaveInFlight
+                    }
                 }
             }
         }
@@ -325,6 +350,14 @@ fun TraVerseAppRoot(
                     activeImportStagingDir = null
                     if (dir != null) {
                         withContext(Dispatchers.IO) { dir.deleteRecursively() }
+                    }
+                }
+                if (effect is BulkImportEffect.BatchCompleted) {
+                    appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory)
+                    val firstQuarantined = appGraph.bulkImportViewModel.uiState.value.quarantinedRideIds.firstOrNull()
+                    if (firstQuarantined != null) {
+                        appGraph.postRideSummaryViewModel.onIntent(PostRideSummaryIntent.LoadRide(firstQuarantined))
+                        navState = navState.navigateTo(TraVerseDestination.PostRideAntiCheatQuarantine)
                     }
                 }
             }
@@ -385,17 +418,56 @@ fun TraVerseAppRoot(
         navState = navState.navigateTo(target)
     }
 
+    val privacyRootState by appGraph.privacyZoneViewModel.uiState.collectAsStateWithLifecycle()
+
     val openPrivacyEditor: (String?) -> Unit = { id ->
-        editingPrivacyZoneId = id
+        val updated = PrivacyZoneEditorCoordinator(
+            editingPrivacyZoneId = editingPrivacyZoneId,
+            choosingPrivacyZone = choosingPrivacyZone,
+            pendingChoosePrivacyZone = pendingChoosePrivacyZone,
+            isSaveInFlight = isPrivacySaveInFlight,
+        ).openEditor(id)
+        editingPrivacyZoneId = updated.editingPrivacyZoneId
+        choosingPrivacyZone = updated.choosingPrivacyZone
+        pendingChoosePrivacyZone = updated.pendingChoosePrivacyZone
+        isPrivacySaveInFlight = updated.isSaveInFlight
         privacyRadiusSliderOverride = null
         privacyLatInput = ""
         privacyLonInput = ""
-        choosingPrivacyZone = false
         navigateTo(TraVerseDestination.SettingsPrivacyZoneEdit)
     }
-    val choosePrivacyZone = {
-        if (appGraph.privacyZoneViewModel.uiState.value.zones.isEmpty()) openPrivacyEditor(null)
-        else choosingPrivacyZone = true
+    LaunchedEffect(privacyRootState, pendingChoosePrivacyZone, isPrivacySaveInFlight) {
+        val (updated, action) = PrivacyZoneEditorCoordinator(
+            editingPrivacyZoneId = editingPrivacyZoneId,
+            choosingPrivacyZone = choosingPrivacyZone,
+            pendingChoosePrivacyZone = pendingChoosePrivacyZone,
+            isSaveInFlight = isPrivacySaveInFlight,
+        ).onStateChanged(privacyRootState)
+        editingPrivacyZoneId = updated.editingPrivacyZoneId
+        choosingPrivacyZone = updated.choosingPrivacyZone
+        pendingChoosePrivacyZone = updated.pendingChoosePrivacyZone
+        isPrivacySaveInFlight = updated.isSaveInFlight
+        if (action == PrivacyZoneChooserAction.OPEN_NEW_EDITOR) {
+            openPrivacyEditor(null)
+        }
+    }
+    val choosePrivacyZone: () -> Unit = {
+        val currentState = appGraph.privacyZoneViewModel.uiState.value
+        val (updated, action) = PrivacyZoneEditorCoordinator(
+            editingPrivacyZoneId = editingPrivacyZoneId,
+            choosingPrivacyZone = choosingPrivacyZone,
+            pendingChoosePrivacyZone = pendingChoosePrivacyZone,
+            isSaveInFlight = isPrivacySaveInFlight,
+        ).requestChoose(currentState)
+        editingPrivacyZoneId = updated.editingPrivacyZoneId
+        choosingPrivacyZone = updated.choosingPrivacyZone
+        pendingChoosePrivacyZone = updated.pendingChoosePrivacyZone
+        isPrivacySaveInFlight = updated.isSaveInFlight
+        if (action == PrivacyZoneChooserAction.OPEN_NEW_EDITOR) {
+            openPrivacyEditor(null)
+        } else if (!currentState.hasLoaded && !currentState.isLoading) {
+            appGraph.privacyZoneViewModel.onIntent(PrivacyZoneIntent.Load)
+        }
     }
 
     val startQuestAndEnterHud: (String) -> Unit = { title ->
@@ -703,17 +775,24 @@ fun TraVerseAppRoot(
             }
 
             TraVerseDestination.SettingsPrivacyZoneEdit -> {
-                val privacyState by appGraph.privacyZoneViewModel.uiState.collectAsStateWithLifecycle()
+                val privacyState = privacyRootState
                 val selectedCenter = remember(privacyLatInput, privacyLonInput) {
                     TraVerseUiProjector.parseUserCoordinates(privacyLatInput, privacyLonInput)
                 }
-                val privacy = remember(privacyState, privacyRadiusSliderOverride, selectedCenter, editingPrivacyZoneId) {
-                    TraVerseUiProjector.projectPrivacyZone(
+                val privacy = remember(
+                    privacyState,
+                    privacyRadiusSliderOverride,
+                    selectedCenter,
+                    editingPrivacyZoneId,
+                    isPrivacySaveInFlight,
+                ) {
+                    val projected = TraVerseUiProjector.projectPrivacyZone(
                         state = privacyState,
                         sliderFractionOverride = privacyRadiusSliderOverride,
                         selectedCenter = selectedCenter,
                         editingPrivacyZoneId = editingPrivacyZoneId,
                     )
+                    if (isPrivacySaveInFlight) projected.copy(canSave = false, isSaving = true) else projected
                 }
                 SettingsPrivacyZoneEditScreen(
                     privacy = privacy,
@@ -723,7 +802,17 @@ fun TraVerseAppRoot(
                     onLonInputChange = { privacyLonInput = it },
                     onRadiusFractionChange = { privacyRadiusSliderOverride = it },
                     onSavePrivacyZone = {
-                        privacy.saveIntent?.let(appGraph.privacyZoneViewModel::onIntent)
+                        val intent = privacy.saveIntent ?: return@SettingsPrivacyZoneEditScreen
+                        val (updated, allowed) = PrivacyZoneEditorCoordinator(
+                            editingPrivacyZoneId = editingPrivacyZoneId,
+                            choosingPrivacyZone = choosingPrivacyZone,
+                            pendingChoosePrivacyZone = pendingChoosePrivacyZone,
+                            isSaveInFlight = isPrivacySaveInFlight,
+                        ).tryBeginSave(privacy.canSave)
+                        if (allowed) {
+                            isPrivacySaveInFlight = updated.isSaveInFlight
+                            appGraph.privacyZoneViewModel.onIntent(intent)
+                        }
                     },
                     onOpenManualBackup = { navigateTo(TraVerseDestination.SettingsBackupManualZip) },
                     onBackToAtlas = { navigateTo(TraVerseDestination.MapHomeDefault) },

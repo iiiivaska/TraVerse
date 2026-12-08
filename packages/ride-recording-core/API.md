@@ -49,13 +49,22 @@
 tv_rec_status_t tv_rec_lat_lng_to_cell(double lat_deg, double lon_deg, int resolution, uint64_t* out_cell);
 tv_rec_status_t tv_rec_cell_to_lat_lng(uint64_t cell, double* out_lat_deg, double* out_lon_deg);
 tv_rec_status_t tv_rec_cell_to_parent(uint64_t cell, int parent_res, uint64_t* out_parent);
+tv_rec_status_t tv_rec_grid_disk_k1(uint64_t origin_cell, uint64_t* out_cells, size_t out_capacity, size_t* out_count);
 tv_rec_status_t tv_rec_track_to_cells(const tv_rec_gps_fix_t* fixes, size_t fix_count,
                                                 int resolution, uint64_t** out_cells, size_t* out_count);
+tv_rec_status_t tv_rec_track_to_cells_with_elevation(const tv_rec_gps_fix_t* fixes, size_t fix_count,
+                                                     int resolution, int confirmed_descent,
+                                                     tv_rec_elevation_fn elevation_fn, void* elevation_ctx,
+                                                     uint64_t** out_cells, size_t* out_count);
+tv_rec_status_t tv_rec_zstd_decompress(const uint8_t* src, size_t src_len,
+                                       size_t max_output_bytes, tv_rec_buffer_t* out_buf);
 ```
 
-`tv_rec_lat_lng_to_cell` accepts WGS84 degrees and resolution 0–15. `tv_rec_cell_to_lat_lng` returns the cell center in degrees. `tv_rec_cell_to_parent` accepts resolutions up to the input cell resolution. Invalid coordinates, cells, resolutions or output pointers return `TV_REC_ERR_INVALID_ARG`.
+`tv_rec_lat_lng_to_cell` accepts WGS84 degrees and resolution 0–15. `tv_rec_cell_to_lat_lng` returns the cell center in degrees. `tv_rec_cell_to_parent` accepts resolutions up to the input cell resolution. `tv_rec_grid_disk_k1` returns the origin cell plus its 5 (pentagon) or 6 (hexagon) immediate H3 neighbors. Invalid coordinates, cells, resolutions or output pointers return `TV_REC_ERR_INVALID_ARG`.
 
-`tv_rec_track_to_cells` samples clean edges and interpolated gaps after GPS classification, returning sorted unique cell IDs. Release the array with `tv_rec_cellset_free`.
+`tv_rec_track_to_cells` and `tv_rec_track_to_cells_with_elevation` sample clean edges, interpolated gaps, and observed-only timeless fixes (`UNVERIFIED_NO_TIMESTAMP`) after GPS classification, returning sorted unique cell IDs. When `confirmed_descent != 0`, `SUSPECTED_MOTORIZED` segments are included alongside clean segments (`USER_OVERRIDDEN_DESCENT`). Release the array with `tv_rec_cellset_free`.
+
+`tv_rec_zstd_decompress` performs clean-room bounded RFC 8878 Zstandard frame decompression (`max_output_bytes <= 64 MiB`, verifying XXH64 content checksums when present). Release `out_buf` with `tv_rec_buffer_free`.
 
 The mobile FFI shim in `tv_rec_mobile.h` preserves timestamps and coordinate bits in fixed-width point records. FD import borrows the descriptor for the synchronous call and limits each request to 250,000 points and 1,024 tracks. ZIP imports accept FIT, GPX and TCX entries with optional RFC 1952 gzip compression. Each gzip member is checked for CRC32, original size and expansion ratio. ZIP imports skip unrelated file extensions and fail atomically at the Kotlin and Swift boundaries.
 

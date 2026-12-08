@@ -28,12 +28,20 @@ public struct LiveHealthKitImportAdapter: TraVerseHealthKitImportPort {
     private let storage: any AtlasRideStorage
     private let nativeCore: any NativeCoreBridging
     private let riderID: String
+    private let elevationProvider: NativeElevationProvider?
 
-    public init(store: any CyclingWorkoutReading, storage: any AtlasRideStorage, nativeCore: any NativeCoreBridging, riderID: String) {
+    public init(
+        store: any CyclingWorkoutReading,
+        storage: any AtlasRideStorage,
+        nativeCore: any NativeCoreBridging,
+        riderID: String,
+        elevationProvider: NativeElevationProvider? = nil
+    ) {
         self.store = store
         self.storage = storage
         self.nativeCore = nativeCore
         self.riderID = riderID
+        self.elevationProvider = elevationProvider
     }
 
     public func requestAuthorizationAndImportRides() async throws -> HealthKitImportResult {
@@ -45,15 +53,23 @@ public struct LiveHealthKitImportAdapter: TraVerseHealthKitImportPort {
             guard try await !storage.hasExternalWorkout(workout.id) else { continue }
             let points = try await workout.readRoute()
             guard let first = points.first else { continue }
-            let cells = try nativeCore.trackToCells(points, resolution: 10)
+            let classification = try nativeCore.classifyTrack(points, elevationProvider: elevationProvider)
+            let cells = try nativeCore.trackToCells(
+                points,
+                resolution: 10,
+                confirmedDescent: false,
+                elevationProvider: elevationProvider
+            )
             let start = try nativeCore.latLngToCell(lat: first.lat, lon: first.lon, resolution: 8)
             let parents = try Set(cells.map { try nativeCore.cellToParent($0, resolution: 7) })
             let rideID = TraVerseUuidV7Generator.generate(timestampMs: workout.startMs)
-            let segments = Dictionary(grouping: points, by: \.segment).sorted { $0.key < $1.key }.map { index, fixes -> [String: Any] in
-                ["index": index, "points": fixes.map { ["latDeg": $0.lat, "lonDeg": $0.lon, "timestampMs": $0.timestampMs] as [String: Any] }]
-            }
-            var provenance: [String: Any] = ["sourceProvider": "APPLE_HEALTHKIT", "externalSourceId": workout.id.uuidString,
-                "socialVisibilityEligible": false]
+            let segments = Self.buildTrackSegments(points: points, classification: classification)
+            var provenance: [String: Any] = [
+                "sourceProvider": "APPLE_HEALTHKIT",
+                "externalSourceId": workout.id.uuidString,
+                "integrityFlag": classification.integrityFlag.rawValue,
+                "socialVisibilityEligible": false,
+            ]
             provenance["externalSourceBundleId"] = workout.sourceBundleID
             let ride: [String: Any] = [
                 "id": rideID, "riderId": riderID, "startedAtMs": workout.startMs, "endedAtMs": workout.endMs,
@@ -68,6 +84,62 @@ public struct LiveHealthKitImportAdapter: TraVerseHealthKitImportPort {
             }
         }
         return HealthKitImportResult(importedRideCount: rides, unlockedHexCount: opened)
+    }
+
+    private static func buildTrackSegments(
+        points: [NativeTrackPoint],
+        classification: NativeTrackClassification
+    ) -> [[String: Any]] {
+        guard !classification.segments.isEmpty else {
+            return Dictionary(grouping: points, by: \.segment).sorted { $0.key < $1.key }.map { index, fixes -> [String: Any] in
+                [
+                    "index": index,
+                    "suspectedMotorized": false,
+                    "points": fixes.map { ["latDeg": $0.lat, "lonDeg": $0.lon, "timestampMs": $0.timestampMs] as [String: Any] },
+                ]
+            }
+        }
+        var cleanMask = [Bool](repeating: false, count: points.count)
+        var motorizedMask = [Bool](repeating: false, count: points.count)
+        var breakBefore = [Bool](repeating: false, count: points.count)
+        for seg in classification.segments {
+            switch seg.classification {
+            case .clean, .interpolatedGap, .unverifiedNoTimestamp:
+                for i in max(0, seg.startIndex)..<min(points.count, seg.endIndex) { cleanMask[i] = true }
+            case .breakTeleport:
+                let target = seg.endIndex - 1
+                if target >= 0 && target < points.count { breakBefore[target] = true }
+            case .suspectedMotorized, .driftFiltered:
+                break
+            }
+        }
+        for seg in classification.segments where seg.classification == .suspectedMotorized {
+            let start = max(0, seg.startIndex)
+            let end = min(points.count, seg.endIndex)
+            let from = (start < points.count && cleanMask[start] && start + 1 < end) ? start + 1 : start
+            for i in from..<end { motorizedMask[i] = true }
+        }
+        var out = [[String: Any]]()
+        var currentPoints = [[String: Any]]()
+        var currentMotorized = false
+        var prevSeg: UInt32?
+        var outIdx = 0
+        for (i, p) in points.enumerated() {
+            let motorized = motorizedMask[i]
+            let shouldSplit = !currentPoints.isEmpty && (breakBefore[i] || prevSeg != p.segment || motorized != currentMotorized)
+            if shouldSplit {
+                out.append(["index": outIdx, "suspectedMotorized": currentMotorized, "points": currentPoints])
+                outIdx += 1
+                currentPoints = []
+            }
+            if currentPoints.isEmpty { currentMotorized = motorized }
+            currentPoints.append(["latDeg": p.lat, "lonDeg": p.lon, "timestampMs": p.timestampMs])
+            prevSeg = p.segment
+        }
+        if !currentPoints.isEmpty {
+            out.append(["index": outIdx, "suspectedMotorized": currentMotorized, "points": currentPoints])
+        }
+        return out
     }
 }
 

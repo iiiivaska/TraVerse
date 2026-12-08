@@ -69,6 +69,7 @@ public class PostRideSummaryViewModel(
     private val redactor: RedactorPort,
     scope: CoroutineScope,
     private val trackHexResolver: TrackHexResolverPort = TrackHexResolverPort { emptySet() },
+    private val res7ParentResolver: ((HexId) -> HexId?)? = null,
 ) : StateViewModel<PostRideSummaryUiState, PostRideSummaryEffect>(
     initialState = PostRideSummaryUiState(),
     scope = scope,
@@ -185,9 +186,18 @@ public class PostRideSummaryViewModel(
                     } else {
                         currentRide.distanceMeters
                     }
+                    val mergedHexIds = currentRide.unlockedHexIds + restoredHexIds
+                    val updatedRes7Ids = if (res7ParentResolver != null) {
+                        currentRide.res7FilterHexIds + restoredHexIds.mapNotNull { hex ->
+                            runCatching { res7ParentResolver.invoke(hex) }.getOrNull()
+                        }
+                    } else {
+                        currentRide.res7FilterHexIds
+                    }
                     val updatedRide = currentRide.copy(
                         distanceMeters = updatedDistanceMeters,
-                        unlockedHexIds = currentRide.unlockedHexIds + restoredHexIds,
+                        unlockedHexIds = mergedHexIds,
+                        res7FilterHexIds = updatedRes7Ids,
                         track = updatedTrack,
                         provenance = currentRide.provenance.copy(
                             integrityFlag = IntegrityFlag.USER_OVERRIDDEN_DESCENT,

@@ -1,3 +1,4 @@
+import Compression
 import Foundation
 import TraVerseDesignSystem
 import MapFogEngine
@@ -19,13 +20,29 @@ private struct ThreadCheckingBridge: NativeCoreBridging {
         XCTAssertFalse(Thread.isMainThread)
         return try core.streamImportZip(fd: fd)
     }
+    func gridDiskK1(_ cell: UInt64) throws -> [UInt64] {
+        try core.gridDiskK1(cell)
+    }
+    func decompressZstd(_ data: Data, maxOutputBytes: Int) throws -> Data {
+        try core.decompressZstd(data, maxOutputBytes: maxOutputBytes)
+    }
     func eligibleImportSegments(_ points: [NativeTrackPoint], elevationProvider: NativeElevationProvider?) throws -> [[NativeTrackPoint]] {
         try core.eligibleImportSegments(points, elevationProvider: elevationProvider)
+    }
+    func classifyTrack(_ points: [NativeTrackPoint], elevationProvider: NativeElevationProvider?) throws -> NativeTrackClassification {
+        XCTAssertFalse(Thread.isMainThread)
+        return try core.classifyTrack(points, elevationProvider: elevationProvider)
     }
     func trackToCells(_ points: [NativeTrackPoint], resolution: Int32) throws -> [UInt64] {
         XCTAssertFalse(Thread.isMainThread)
         verifyEligiblePoints(points)
         return try core.trackToCells(points, resolution: resolution)
+    }
+    func trackToCells(_ points: [NativeTrackPoint], resolution: Int32, confirmedDescent: Bool, elevationProvider: NativeElevationProvider?) throws -> [UInt64] {
+        XCTAssertFalse(Thread.isMainThread)
+        let eligible = try core.eligibleImportSegments(points, elevationProvider: elevationProvider).flatMap { $0 }
+        verifyEligiblePoints(eligible)
+        return try core.trackToCells(points, resolution: resolution, confirmedDescent: confirmedDescent, elevationProvider: elevationProvider)
     }
 }
 
@@ -386,5 +403,307 @@ final class LivePortsTests: XCTestCase {
             XCTFail("Accepted archive containing hk.sqlite")
         } catch { }
         XCTAssertEqual(try Data(contentsOf: file), original)
+    }
+
+    func testRegionPackDemHexIndexDistinguishesDescentFromFlatCarAndSupportsOverride() async throws {
+        let core = try bridge()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let packDir = root.appendingPathComponent("ru-mow-moscow-center", isDirectory: true)
+        try FileManager.default.createDirectory(at: packDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let descentLat = 55.7500
+        let flatLat = 55.7700
+        let startLon = 37.6000
+        let cosLat = cos(descentLat * .pi / 180.0)
+        let stepLon = 15.2778 / (111_320.0 * cosLat) // 55 km/h at 1 Hz
+
+        let descentPoints = (0...35).map { sec in
+            NativeTrackPoint(timestampMs: 1_760_000_000_000 + Int64(sec) * 1000, lat: descentLat, lon: startLon + Double(sec) * stepLon)
+        }
+        let flatPoints = (0...35).map { sec in
+            NativeTrackPoint(timestampMs: 1_760_000_100_000 + Int64(sec) * 1000, lat: flatLat, lon: startLon + Double(sec) * stepLon)
+        }
+
+        var cellElevations = [UInt64: Int16]()
+        for pt in descentPoints {
+            let origin = try core.latLngToCell(lat: pt.lat, lon: pt.lon, resolution: 10)
+            for cell in try core.gridDiskK1(origin) {
+                let center = try core.cellToLatLng(cell)
+                let eastM = (center.lon - startLon) * 111_320.0 * cosLat
+                cellElevations[cell] = Int16(max(-500, min(9000, Int(250.0 - 0.05 * eastM))))
+            }
+        }
+        for pt in flatPoints {
+            let origin = try core.latLngToCell(lat: pt.lat, lon: pt.lon, resolution: 10)
+            for cell in try core.gridDiskK1(origin) {
+                cellElevations[cell] = 150
+            }
+        }
+        let tvhx = buildTvhxData(cellElevations)
+        let compressed = try compressWithZstdOrTvz1(tvhx)
+        try compressed.write(to: packDir.appendingPathComponent(RegionPackDemProvider.hexIndexFilename))
+
+        let demProvider = RegionPackDemProvider(regionPacksDirectory: root, nativeCore: core)
+        let descentGpx = root.appendingPathComponent("descent.gpx")
+        let flatGpx = root.appendingPathComponent("flat.gpx")
+        try makeGpx(points: descentPoints).write(to: descentGpx)
+        try makeGpx(points: flatPoints).write(to: flatGpx)
+
+        final class Box: @unchecked Sendable { var items: [ImportedActivity] = [] }
+        let box = Box()
+        let adapter = NativeActivityImportAdapter(
+            nativeCore: core,
+            elevationProvider: demProvider.elevationProvider
+        ) { activities in
+            box.items = activities
+        }
+        _ = try await adapter.startImport(fileURLs: [descentGpx, flatGpx])
+        XCTAssertEqual(box.items.count, 2)
+
+        let descentAct = box.items[0]
+        XCTAssertEqual(descentAct.integrityFlag, .clean)
+        XCTAssertGreaterThanOrEqual(descentAct.cells.count, 4)
+
+        let carAct = box.items[1]
+        XCTAssertEqual(carAct.integrityFlag, .trimmedMotorized)
+        XCTAssertTrue(carAct.cells.isEmpty)
+
+        // End-to-end USER_OVERRIDDEN_DESCENT restores confirmed descent hexes
+        let overridden = try adapter.overrideQuarantinedDescent(for: carAct)
+        XCTAssertEqual(overridden.integrityFlag, .userOverriddenDescent)
+        XCTAssertGreaterThanOrEqual(overridden.cells.count, 4)
+
+        // LiveHealthKitImportAdapter writes real integrityFlag using DEM provider
+        actor HkProbe: AtlasRideStorage {
+            var ingestedFlags: [String] = []
+            func hasExternalWorkout(_ id: UUID) -> Bool { false }
+            func ingestHealthKitRide(json: String) throws -> Int? {
+                let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+                let prov = try XCTUnwrap(obj["provenance"] as? [String: Any])
+                if let flag = prov["integrityFlag"] as? String { ingestedFlags.append(flag) }
+                return (obj["unlockedHexIds"] as? [NSNumber])?.count ?? 0
+            }
+            func exportAtlasEntries(from mainDatabase: URL) -> [String: String] { [:] }
+            func restoreAtlasEntries(_ entries: [String: String], into mainDatabase: URL) -> Int { 0 }
+        }
+        struct HkStore: CyclingWorkoutReading {
+            let workouts: [CyclingWorkout]
+            func authorizedCyclingWorkouts() async throws -> [CyclingWorkout] { workouts }
+        }
+        let hkProbe = HkProbe()
+        let hkAdapter = LiveHealthKitImportAdapter(
+            store: HkStore(workouts: [
+                CyclingWorkout(id: UUID(), startMs: 1_760_000_000_000, endMs: 1_760_000_035_000, distance: 530) { descentPoints },
+                CyclingWorkout(id: UUID(), startMs: 1_760_000_100_000, endMs: 1_760_000_135_000, distance: 530) { flatPoints },
+            ]),
+            storage: hkProbe,
+            nativeCore: core,
+            riderID: TraVerseUuidV7Generator.generate(),
+            elevationProvider: demProvider.elevationProvider
+        )
+        let hkResult = try await hkAdapter.requestAuthorizationAndImportRides()
+        XCTAssertEqual(hkResult.importedRideCount, 2)
+        let flags = await hkProbe.ingestedFlags
+        XCTAssertEqual(flags, ["CLEAN", "TRIMMED_MOTORIZED"])
+    }
+
+    func testUnverifiedNoTimestampGpxUnlocksObservedCellsOnlyAndBreaksTeleports() async throws {
+        let core = try bridge()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let gpx = root.appendingPathComponent("timeless.gpx")
+        let xml = """
+        <gpx><trk><trkseg>
+        <trkpt lat="55.7500" lon="37.6000"/>
+        <trkpt lat="55.7500" lon="37.6040"/>
+        <trkpt lat="55.7600" lon="37.6500"/>
+        </trkseg></trk></gpx>
+        """
+        try Data(xml.utf8).write(to: gpx)
+
+        let expectedObserved = Set([
+            try core.latLngToCell(lat: 55.7500, lon: 37.6000, resolution: 10),
+            try core.latLngToCell(lat: 55.7500, lon: 37.6040, resolution: 10),
+        ])
+        final class Box: @unchecked Sendable { var items: [ImportedActivity] = [] }
+        let box = Box()
+        let adapter = NativeActivityImportAdapter(nativeCore: core) { box.items = $0 }
+        _ = try await adapter.startImport(fileURLs: [gpx])
+        let act = try XCTUnwrap(box.items.first)
+        XCTAssertEqual(act.integrityFlag, .clean)
+        XCTAssertEqual(Set(act.cells), expectedObserved)
+        XCTAssertTrue(act.classifiedSegments.contains { $0.classification == .unverifiedNoTimestamp })
+        XCTAssertTrue(act.classifiedSegments.contains { $0.classification == .breakTeleport })
+    }
+
+    func testRegionPackDemProviderHandlesVoidCellsCorruptCrcAndConcurrentAtomicSwap() throws {
+        let core = try bridge()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let packDir = root.appendingPathComponent("ru-mow-moscow-center", isDirectory: true)
+        try FileManager.default.createDirectory(at: packDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let originLat = 55.7539
+        let originLon = 37.6208
+        let origin = try core.latLngToCell(lat: originLat, lon: originLon, resolution: 10)
+        let disk = try core.gridDiskK1(origin)
+
+        var voidMap = [UInt64: Int16]()
+        voidMap[origin] = RegionPackDemProvider.srtmVoidElevationMeters
+        for cell in disk where cell != origin { voidMap[cell] = 172 }
+        let target = packDir.appendingPathComponent(RegionPackDemProvider.hexIndexFilename)
+        let tvhxVoid = buildTvhxData(voidMap)
+        try encodeTvz1Data(tvhxVoid).write(to: target)
+
+        let provider = RegionPackDemProvider(regionPacksDirectory: root, nativeCore: core)
+        XCTAssertEqual(try XCTUnwrap(provider.elevationMeters(latitude: originLat, longitude: originLon)), 172.0, accuracy: 0.5)
+        XCTAssertNil(provider.elevationMeters(latitude: 48.1372, longitude: 11.5756))
+
+        // Corrupt CRC32 rejected cleanly
+        var bad = tvhxVoid
+        bad[bad.count - 1] ^= 0xFF
+        try encodeTvz1Data(bad).write(to: target)
+        XCTAssertNil(provider.elevationMeters(latitude: originLat, longitude: originLon))
+
+        // Concurrent atomic swap stress test
+        let v1 = try encodeTvz1Data(buildTvhxData(Dictionary(uniqueKeysWithValues: disk.map { ($0, Int16(150)) })))
+        let v2 = try encodeTvz1Data(buildTvhxData(Dictionary(uniqueKeysWithValues: disk.map { ($0, Int16(210)) })))
+        try v1.write(to: target)
+        XCTAssertEqual(try XCTUnwrap(provider.elevationMeters(latitude: originLat, longitude: originLon)), 150.0, accuracy: 0.1)
+
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var failureMessage: String?
+
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            defer { group.leave() }
+            for i in 0..<30 {
+                let stage = packDir.appendingPathComponent(".swap-\(i).tmp")
+                do {
+                    try (i % 2 == 0 ? v2 : v1).write(to: stage)
+                    _ = try FileManager.default.replaceItemAt(target, withItemAt: stage)
+                } catch {
+                    lock.lock()
+                    if failureMessage == nil { failureMessage = "Writer failed: \(error)" }
+                    lock.unlock()
+                }
+            }
+        }
+        for _ in 0..<3 {
+            group.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                defer { group.leave() }
+                for _ in 0..<60 {
+                    if let elev = provider.elevationMeters(latitude: originLat, longitude: originLon) {
+                        if !((149.0...151.0).contains(elev) || (209.0...211.0).contains(elev)) {
+                            lock.lock()
+                            if failureMessage == nil { failureMessage = "Torn elevation: \(elev)" }
+                            lock.unlock()
+                        }
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(group.wait(timeout: .now() + 15), .success)
+        XCTAssertNil(failureMessage)
+    }
+
+    private func makeGpx(points: [NativeTrackPoint]) -> Data {
+        let iso = ISO8601DateFormatter()
+        let body = points.map { pt -> String in
+            let ts = iso.string(from: Date(timeIntervalSince1970: Double(pt.timestampMs) / 1000.0))
+            return "<trkpt lat=\"\(String(format: "%.7f", pt.lat))\" lon=\"\(String(format: "%.7f", pt.lon))\"><time>\(ts)</time></trkpt>"
+        }.joined()
+        return Data("<gpx><trk><trkseg>\(body)</trkseg></trk></gpx>".utf8)
+    }
+
+    private func buildTvhxData(_ cells: [UInt64: Int16]) -> Data {
+        let sorted = cells.sorted { $0.key < $1.key }
+        var payload = Data(capacity: sorted.count * 12)
+        var minE = Int.max, maxE = Int.min, sumE = 0, validCnt = 0
+        for (h3, elev) in sorted {
+            var h = h3.littleEndian
+            var e = elev.littleEndian
+            payload.append(Data(bytes: &h, count: 8))
+            payload.append(Data(bytes: &e, count: 2))
+            payload.append(contentsOf: [1, 1])
+            if elev != RegionPackDemProvider.srtmVoidElevationMeters {
+                minE = min(minE, Int(elev))
+                maxE = max(maxE, Int(elev))
+                sumE += Int(elev)
+                validCnt += 1
+            }
+        }
+        var crc: UInt32 = 0xFFFF_FFFF
+        for b in payload {
+            crc ^= UInt32(b)
+            for _ in 0..<8 {
+                let mask = UInt32(bitPattern: -Int32(crc & 1))
+                crc = (crc >> 1) ^ (0xEDB8_8320 & mask)
+            }
+        }
+        crc = ~crc
+        var header = Data("TVHX".utf8)
+        var ver = UInt16(1).littleEndian
+        var cnt = UInt32(sorted.count).littleEndian
+        var minS = Int16(validCnt > 0 ? minE : 0).littleEndian
+        var maxS = Int16(validCnt > 0 ? maxE : 0).littleEndian
+        var meanCm = Int32(validCnt > 0 ? (sumE * 100) / validCnt : 0).littleEndian
+        var crcLe = crc.littleEndian
+        header.append(Data(bytes: &ver, count: 2))
+        header.append(contentsOf: [10, 1])
+        header.append(Data(bytes: &cnt, count: 4))
+        header.append(Data(bytes: &minS, count: 2))
+        header.append(Data(bytes: &maxS, count: 2))
+        header.append(Data(bytes: &meanCm, count: 4))
+        header.append(Data(bytes: &crcLe, count: 4))
+        return header + payload
+    }
+
+    private func encodeTvz1Data(_ raw: Data) throws -> Data {
+        var dst = Data(count: raw.count + 256)
+        let encodedLen: Int = dst.withUnsafeMutableBytes { dstBuf in
+            raw.withUnsafeBytes { srcBuf in
+                guard let d = dstBuf.bindMemory(to: UInt8.self).baseAddress,
+                      let s = srcBuf.bindMemory(to: UInt8.self).baseAddress else { return 0 }
+                return compression_encode_buffer(d, raw.count + 256, s, raw.count, nil, COMPRESSION_ZLIB)
+            }
+        }
+        XCTAssertGreaterThan(encodedLen, 0)
+        var s1: UInt32 = 1, s2: UInt32 = 0
+        for b in raw { s1 = (s1 + UInt32(b)) % 65521; s2 = (s2 + s1) % 65521 }
+        var adlerBe = ((s2 << 16) | s1).bigEndian
+        var out = Data("TVZ1".utf8)
+        var lenLe = UInt32(raw.count).littleEndian
+        out.append(Data(bytes: &lenLe, count: 4))
+        out.append(contentsOf: [0x78, 0x9C]) // standard RFC 1950 zlib header
+        out.append(dst.prefix(encodedLen))
+        out.append(Data(bytes: &adlerBe, count: 4))
+        return out
+    }
+
+    private func compressWithZstdOrTvz1(_ raw: Data) throws -> Data {
+        #if os(macOS)
+        let zstdPath = ["/opt/homebrew/bin/zstd", "/usr/bin/zstd"].first { FileManager.default.isExecutableFile(atPath: $0) }
+        if let zstdPath {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: zstdPath)
+            proc.arguments = ["-c", "-15", "--check"]
+            let stdin = Pipe(), stdout = Pipe()
+            proc.standardInput = stdin
+            proc.standardOutput = stdout
+            try proc.run()
+            stdin.fileHandleForWriting.write(raw)
+            try stdin.fileHandleForWriting.close()
+            let out = stdout.fileHandleForReading.readDataToEndOfFile()
+            proc.waitUntilExit()
+            if proc.terminationStatus == 0 { return out }
+        }
+        #endif
+        return try encodeTvz1Data(raw)
     }
 }

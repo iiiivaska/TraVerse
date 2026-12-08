@@ -14,6 +14,7 @@ import com.traverse.adapters.healthkit.HealthKitAdapter
 import com.traverse.adapters.healthkit.HealthKitFetchResult
 import com.traverse.adapters.healthkit.HealthKitSourceClient
 import com.traverse.adapters.location.LocationSessionAdapter
+import com.traverse.adapters.nativebridge.DemElevationProvider
 import com.traverse.adapters.nativebridge.JvmJniNativeBridge
 import com.traverse.adapters.nativebridge.NativeCircleClipperAdapter
 import com.traverse.adapters.nativebridge.NativeFogPrepAdapter
@@ -24,6 +25,7 @@ import com.traverse.adapters.nativebridge.NativeRecordingAdapter
 import com.traverse.adapters.nativebridge.NativeRecordingBridge
 import com.traverse.adapters.nativebridge.NativeRoutingAdapter
 import com.traverse.adapters.nativebridge.NativeRoutingBridge
+import com.traverse.adapters.nativebridge.RegionPackDemProvider
 import com.traverse.adapters.observability.AllowlistPrivacyFirewall
 import com.traverse.adapters.observability.DiagnosticStorageGuard
 import com.traverse.adapters.observability.JvmDiagnosticFileSystem
@@ -167,6 +169,7 @@ class TraVerseAppGraph private constructor(
     val startCellResolver: StartCellResolverPort,
     val atlasBackupService: AtlasBackupService,
     val nativeRecording: NativeRecordingBridge,
+    val demElevationProvider: DemElevationProvider,
     val h3: NativeH3Resolver,
     val recordingAdapter: NativeRecordingAdapter,
     val circleClipperAdapter: NativeCircleClipperAdapter,
@@ -192,7 +195,7 @@ class TraVerseAppGraph private constructor(
         File(storagePaths.mainDbFile.parentFile?.parentFile, "region_packs/ru-mow-moscow-center")
 
     private val regionPackRouting = RegionPackRouting(
-        regionPackDirectory, storagePaths.cacheDbFile.absoluteFile.parentFile.let { it.parentFile ?: it }, routingAdapter,
+        regionPackDirectory, storagePaths.cacheDbFile.absoluteFile.parentFile?.let { it.parentFile ?: it } ?: storagePaths.cacheDbFile.absoluteFile, routingAdapter,
     )
     internal val foregroundRouting = ForegroundRoutingSession(regionPackRouting::open, routingAdapter::close)
 
@@ -227,6 +230,7 @@ class TraVerseAppGraph private constructor(
             clock: Clock = Clock { System.currentTimeMillis() },
             dispatcher: CoroutineDispatcher = Dispatchers.Default,
             regionPackHexIndex: RegionPackHexIndexPort = RegionPackHexIndexPort { _, _ -> null },
+            demElevationProvider: DemElevationProvider? = null,
             startCellResolver: StartCellResolverPort? = null,
             trackHexResolver: TrackHexResolverPort? = null,
             hexCenterResolver: ((HexId) -> GeoCoordinate?)? = null,
@@ -308,6 +312,7 @@ class TraVerseAppGraph private constructor(
                 parentScope = CoroutineScope(SupervisorJob() + dispatcher),
                 ownsScope = true,
                 regionPackHexIndex = regionPackHexIndex,
+                demElevationProvider = demElevationProvider,
                 startCellResolver = startCellResolver,
                 trackHexResolver = trackHexResolver,
                 hexCenterResolver = hexCenterResolver,
@@ -387,6 +392,7 @@ class TraVerseAppGraph private constructor(
             parentScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
             ownsScope: Boolean = true,
             regionPackHexIndex: RegionPackHexIndexPort = RegionPackHexIndexPort { _, _ -> null },
+            demElevationProvider: DemElevationProvider? = null,
             startCellResolver: StartCellResolverPort? = null,
             trackHexResolver: TrackHexResolverPort? = null,
             hexCenterResolver: ((HexId) -> GeoCoordinate?)? = null,
@@ -456,6 +462,15 @@ class TraVerseAppGraph private constructor(
                 onDiagnostic?.invoke(message)
             }
             val observedRecordingBridge = ObservabilityNotifyingRecordingBridge(nativeBridges.recording, notifyNativeDrain)
+            val regionPacksRoot = File(
+                storageHandle.paths.mainDbFile.parentFile?.parentFile ?: storageHandle.paths.mainDbFile.parentFile,
+                "region_packs",
+            )
+            val resolvedDemProvider = demElevationProvider ?: RegionPackDemProvider(
+                regionPacksRoot = regionPacksRoot,
+                bridge = observedRecordingBridge,
+                onDiagnostic = diagnosticHook,
+            )
             val h3 = NativeH3Resolver(observedRecordingBridge)
             val resolvedStart = startCellResolver ?: StartCellResolverPort { point ->
                 h3.cell(GeoCoordinate(point.latDeg, point.lonDeg), 8)
@@ -468,6 +483,7 @@ class TraVerseAppGraph private constructor(
                 walDirectory = storageHandle.paths.walDirectory.absolutePath,
                 uuidGenerator = idGenerator,
                 redactor = redactor,
+                elevationProvider = resolvedDemProvider,
                 onDiagnostic = diagnosticHook,
             )
             // INVARIANT: ADR-006 §4.3 — bind Ride start/finish/discard transitions to ObservabilityHub remote deferral.
@@ -549,6 +565,7 @@ class TraVerseAppGraph private constructor(
                 redactor = redactor,
                 scope = vmScope,
                 trackHexResolver = trackHexResolver ?: TrackHexResolverPort { h3.confirmedDescentCells(it) },
+                res7ParentResolver = { hex -> h3.parent(hex, 7) },
             )
             val bulkImportViewModel = BulkImportViewModel(
                 storagePort = storageHandle.repository,
@@ -600,6 +617,7 @@ class TraVerseAppGraph private constructor(
                 startCellResolver = resolvedStart,
                 atlasBackupService = atlasBackupService,
                 nativeRecording = observedRecordingBridge,
+                demElevationProvider = resolvedDemProvider,
                 h3 = h3,
                 recordingAdapter = recordingAdapter,
                 circleClipperAdapter = circleClipperAdapter,

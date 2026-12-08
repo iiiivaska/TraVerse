@@ -108,13 +108,45 @@ def tile_for_lat_lon(lat: float, lon: float, level: int) -> CanonicalTile:
     return CanonicalTile(level=level, tile_id=row * ncols + col)
 
 
-def owned_l2_tiles_for_bbox(bounds: Sequence[float]) -> list[int]:
+def owned_l2_tiles_for_bbox(
+    bounds: Sequence[float],
+    *,
+    available_l2_tile_ids: Sequence[int] | set[int] | None = None,
+    allow_intersecting_fallback: bool = False,
+) -> list[int]:
+    """Return Level 2 tile IDs owned by `bounds` under ADR-002 §2.3 half-open [min, max) center ownership.
+
+    Adjacent non-aligned bboxes never share an owned L2 tile because each tile is owned strictly by the
+    single bbox containing its center. When `available_l2_tile_ids` is supplied, empty (road-free) tiles
+    absent from the built tile set are safely skipped.
+    """
     bbox = BBox.from_values(*bounds)
     size = TILE_SIZES_DEG[2]
     cols = TILE_COLS[2]
-    rows = range(math.floor(bbox.min_lat / size), math.ceil(bbox.max_lat / size))
-    columns = range(math.floor(bbox.min_lon / size), math.ceil(bbox.max_lon / size))
-    return [(row + TILE_ROWS[2] // 2) * cols + col + cols // 2 for row in rows for col in columns]
+    nrows = TILE_ROWS[2]
+    row_lo = max(0, math.floor((bbox.min_lat + 90.0) / size))
+    row_hi = min(nrows, math.ceil((bbox.max_lat + 90.0) / size))
+    col_lo = max(0, math.floor((bbox.min_lon + 180.0) / size))
+    col_hi = min(cols, math.ceil((bbox.max_lon + 180.0) / size))
+
+    intersecting: list[int] = []
+    owned: list[int] = []
+    for row in range(row_lo, row_hi):
+        c_lat = -90.0 + (row + 0.5) * size
+        for col in range(col_lo, col_hi):
+            tid = row * cols + col
+            intersecting.append(tid)
+            c_lon = -180.0 + (col + 0.5) * size
+            if _bbox_contains_point_half_open(bbox, c_lat, c_lon):
+                owned.append(tid)
+
+    if not owned and allow_intersecting_fallback:
+        owned = intersecting
+
+    if available_l2_tile_ids is not None:
+        avail_set = set(available_l2_tile_ids)
+        owned = [tid for tid in owned if tid in avail_set]
+    return owned
 
 
 def _pad_to_512(size: int) -> int:
@@ -246,6 +278,7 @@ def select_tiles_for_bbox(
     bbox: BBox,
     *,
     owned_l2_tile_ids: Sequence[int] | None = None,
+    skip_empty_tiles: bool = False,
 ) -> list[CanonicalTile]:
     scanned = _scan_tile_dir(tile_dir)
     available = {ct for ct, _ in scanned}
@@ -258,15 +291,21 @@ def select_tiles_for_bbox(
             if isinstance(tid, bool) or not isinstance(tid, int):
                 raise RoutingTarError(f"Invalid owned L2 tile ID: {tid!r}")
             ct = CanonicalTile(level=2, tile_id=tid)
-            if ct not in available:
-                raise RoutingTarError(f"Requested owned L2 tile missing from {tile_dir}: {ct.rel_path}")
             t_min_lat, t_min_lon, t_max_lat, t_max_lon = ct.bbox
             tile_box = BBox.from_values(t_min_lon, t_min_lat, t_max_lon, t_max_lat)
             if not tile_box.intersects(bbox):
                 raise RoutingTarError(
                     f"Requested owned L2 tile {ct.rel_path} outside pack bbox {bbox.as_csv()}"
                 )
+            if ct not in available:
+                if skip_empty_tiles:
+                    continue
+                raise RoutingTarError(f"Requested owned L2 tile missing from {tile_dir}: {ct.rel_path}")
             selected_l2.append(ct)
+        if not selected_l2:
+            raise RoutingTarError(
+                f"All requested owned L2 tiles are empty/absent in {tile_dir} for bbox {bbox.as_csv()}"
+            )
     else:
         # INVARIANT (ADR-002 §2.3): half-open [min, max) center ownership guarantees disjoint L2 packs on shared seams
         for ct in sorted(available):

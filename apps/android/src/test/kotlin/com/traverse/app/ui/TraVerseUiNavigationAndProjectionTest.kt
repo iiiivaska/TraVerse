@@ -1,5 +1,7 @@
 package com.traverse.app.ui
 
+import com.traverse.app.ui.model.PrivacyZoneChooserAction
+import com.traverse.app.ui.model.PrivacyZoneEditorCoordinator
 import com.traverse.app.ui.model.TraVerseUiProjector
 import com.traverse.app.ui.navigation.TraVerseDestination
 import com.traverse.app.ui.navigation.TraVerseFlow
@@ -473,5 +475,91 @@ class TraVerseUiNavigationAndProjectionTest {
         )
         assertEquals("НАЧАТЬ PRO · $4.99/МЕС", paywallProj.primaryCtaLabel)
         assertFalse(paywallProj.hasProAccess)
+    }
+
+    @Test
+    fun privacyZoneCoordinatorSyncsSavedIdBlocksDoubleTapAndDefersChooseWhileLoading() {
+        val proZone = PrivacyZone(
+            id = idGen.next(),
+            name = "Дом",
+            kind = PrivacyZoneKind.HOME,
+            centerLatDeg = 55.7539,
+            centerLonDeg = 37.6208,
+            radiusMeters = PrivacyZone.DEFAULT_HOME_RADIUS_METERS,
+            jitterLatDeg = 0.0008,
+            jitterLonDeg = -0.0008,
+            active = true,
+            createdAtMs = 1_770_000_000_000L,
+        )
+
+        // 1) choosePrivacyZone while loading or before first load completes must defer cleanly
+        val loadingState = PrivacyZoneUiState(isLoading = true, hasLoaded = false, zones = emptyList())
+        val (deferred, initialAction) = PrivacyZoneEditorCoordinator().requestChoose(loadingState)
+        assertEquals(PrivacyZoneChooserAction.NONE, initialAction)
+        assertTrue(deferred.pendingChoosePrivacyZone)
+        assertFalse(deferred.choosingPrivacyZone)
+
+        // When load finishes with existing zones, chooser opens instead of creating a new zone
+        val loadedWithZones = PrivacyZoneUiState(
+            isLoading = false,
+            hasLoaded = true,
+            zones = listOf(proZone),
+            accessState = AccessState.PRO_ACTIVE,
+        )
+        val (resolvedChooser, chooserAction) = deferred.onStateChanged(loadedWithZones)
+        assertEquals(PrivacyZoneChooserAction.OPEN_CHOOSER, chooserAction)
+        assertTrue(resolvedChooser.choosingPrivacyZone)
+        assertFalse(resolvedChooser.pendingChoosePrivacyZone)
+
+        // When load finishes with 0 zones, new editor opens
+        val loadedEmpty = PrivacyZoneUiState(isLoading = false, hasLoaded = true, zones = emptyList())
+        val (resolvedEmpty, emptyAction) = deferred.onStateChanged(loadedEmpty)
+        assertEquals(PrivacyZoneChooserAction.OPEN_NEW_EDITOR, emptyAction)
+        assertNull(resolvedEmpty.editingPrivacyZoneId)
+        assertFalse(resolvedEmpty.choosingPrivacyZone)
+
+        // 2) Create -> rapid double-tap Save is blocked -> ZoneSaved syncs editingPrivacyZoneId so next Save updates
+        val editor = PrivacyZoneEditorCoordinator().openEditor(null)
+        val initialProjection = TraVerseUiProjector.projectPrivacyZone(
+            state = loadedEmpty.copy(accessState = AccessState.PRO_ACTIVE),
+            sliderFractionOverride = null,
+            selectedCenter = GeoCoordinate(55.7539, 37.6208),
+            editingPrivacyZoneId = editor.editingPrivacyZoneId,
+        )
+        assertTrue(initialProjection.saveIntent is PrivacyZoneIntent.CreateZone)
+
+        val (savingCoord, firstTapAllowed) = editor.tryBeginSave(initialProjection.canSave)
+        assertTrue(firstTapAllowed)
+        assertTrue(savingCoord.isSaveInFlight)
+        val (_, secondTapAllowed) = savingCoord.tryBeginSave(initialProjection.canSave)
+        assertFalse(secondTapAllowed, "Rapid double-tap during CreateZone must be rejected")
+
+        val afterSaved = savingCoord.onZoneSaved(proZone.id.value)
+        assertEquals(proZone.id.value, afterSaved.editingPrivacyZoneId)
+        assertFalse(afterSaved.isSaveInFlight)
+
+        val postSaveProjection = TraVerseUiProjector.projectPrivacyZone(
+            state = loadedWithZones,
+            sliderFractionOverride = 0.5f,
+            selectedCenter = null,
+            editingPrivacyZoneId = afterSaved.editingPrivacyZoneId,
+        )
+        assertTrue(
+            postSaveProjection.saveIntent is PrivacyZoneIntent.UpdateZone,
+            "Re-saving after ZoneSaved must emit UpdateZone instead of duplicating CreateZone on Pro",
+        )
+        assertEquals(proZone.id, (postSaveProjection.saveIntent as PrivacyZoneIntent.UpdateZone).zoneId)
+
+        // 3) BulkImport projection surfaces quarantined rides count
+        val quarantinedImport = TraVerseUiProjector.projectBulkImport(
+            BulkImportUiState(
+                phase = BulkImportPhase.COMPLETED,
+                totalCount = 2,
+                processedCount = 2,
+                acceptedCount = 2,
+                quarantinedRideIds = listOf(idGen.next()),
+            ),
+        )
+        assertEquals("1 НА ПРОВЕРКЕ", quarantinedImport.quarantinedCountText)
     }
 }
