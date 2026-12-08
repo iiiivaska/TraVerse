@@ -16,6 +16,7 @@ import com.traverse.adapters.location.AndroidLocationFgsContract
 import com.traverse.adapters.location.AndroidLocationPermissionSnapshot
 import com.traverse.app.MainActivity
 import com.traverse.app.TraVerseApplication
+import com.traverse.domain.model.GeoCoordinate
 import com.traverse.presentation.ride.ActiveRideHudIntent
 import com.traverse.presentation.ride.RideRecordingPhase
 import kotlinx.coroutines.CoroutineScope
@@ -38,21 +39,33 @@ class TraVerseRideRecordingService : Service() {
             return START_NOT_STICKY
         }
 
+        val appGraph = (application as? TraVerseApplication)?.appGraph
         val snapshot = locationController.readPermissionSnapshot(isAppInForeground = true)
-        if (!canStartForegroundLocationService(snapshot)) {
-            stopRecordingAndSelf()
+        val hasFgsLocationPermission = locationController.hasForegroundLocationServicePermission()
+        if (!canStartForegroundLocationService(snapshot, Build.VERSION.SDK_INT, hasFgsLocationPermission)) {
+            handlePermissionLossOrBlockedStart(appGraph, snapshot)
             return START_NOT_STICKY
         }
 
         val notification = createPrivacySafeNotification()
-        // INVARIANT: ADR-003 §2.3 — declare explicit FOREGROUND_SERVICE_TYPE_LOCATION on API 29+.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        // INVARIANT: ADR-003 §2.3 — guard API 31+ ForegroundServiceStartNotAllowedException (IllegalStateException) and API 34+ SecurityException.
+        val promotedToForeground = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            true
+        } catch (_: SecurityException) {
+            false
+        } catch (_: IllegalStateException) {
+            false
+        }
+        if (!promotedToForeground) {
+            handlePermissionLossOrBlockedStart(appGraph, snapshot)
+            return START_NOT_STICKY
         }
 
-        val appGraph = (application as? TraVerseApplication)?.appGraph
         if (appGraph == null) {
             stopRecordingAndSelf()
             return START_NOT_STICKY
@@ -64,8 +77,23 @@ class TraVerseRideRecordingService : Service() {
             return START_NOT_STICKY
         }
 
-        locationController.startListening { point ->
-            appGraph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.RecordFix(point))
+        val listening = locationController.startListening(
+            onFix = { point ->
+                val discoveredHex = runCatching {
+                    appGraph.h3.cell(GeoCoordinate(point.latDeg, point.lonDeg), 10)
+                }.getOrNull()
+                appGraph.activeRideHudViewModel.onIntent(
+                    ActiveRideHudIntent.RecordFix(point = point, discoveredHexId = discoveredHex),
+                )
+            },
+            onPermissionRevoked = {
+                val latest = locationController.readPermissionSnapshot(isAppInForeground = false)
+                handlePermissionLossOrBlockedStart(appGraph, latest)
+            },
+        )
+        if (!listening) {
+            handlePermissionLossOrBlockedStart(appGraph, snapshot)
+            return START_NOT_STICKY
         }
 
         if (phaseObserverJob?.isActive != true) {
@@ -88,11 +116,29 @@ class TraVerseRideRecordingService : Service() {
         super.onDestroy()
     }
 
+    private fun handlePermissionLossOrBlockedStart(
+        appGraph: com.traverse.app.di.TraVerseAppGraph?,
+        snapshot: AndroidLocationPermissionSnapshot,
+    ) {
+        if (appGraph != null) {
+            val phase = appGraph.activeRideHudViewModel.uiState.value.phase
+            if (phase == RideRecordingPhase.RECORDING) {
+                appGraph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.MarkSystemInterruption)
+            }
+            serviceScope.launch {
+                appGraph.locationSessionAdapter.onAuthorizationChanged(
+                    AndroidLocationFeedMapper.mapAuthorization(snapshot),
+                )
+            }
+        }
+        stopRecordingAndSelf()
+    }
+
     private fun stopRecordingAndSelf() {
         phaseObserverJob?.cancel()
         phaseObserverJob = null
         locationController.stopListening()
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         stopSelf()
     }
 
@@ -142,19 +188,59 @@ class TraVerseRideRecordingService : Service() {
         fun buildPrivacySafeNotificationContent(): Pair<String, String> =
             "TraVerse · Запись заезда" to "Офлайн-запись WAL 1 Гц активна"
 
-        fun canStartForegroundLocationService(snapshot: AndroidLocationPermissionSnapshot): Boolean =
-            AndroidLocationFgsContract.checkFgsStartEligibility(snapshot) == AndroidFgsStartEligibility.ELIGIBLE
+        fun canStartForegroundLocationService(
+            snapshot: AndroidLocationPermissionSnapshot,
+            sdkInt: Int = Build.VERSION.SDK_INT,
+            hasForegroundServiceLocationPermission: Boolean = true,
+        ): Boolean {
+            if (sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !hasForegroundServiceLocationPermission) {
+                return false
+            }
+            return AndroidLocationFgsContract.checkFgsStartEligibility(snapshot) == AndroidFgsStartEligibility.ELIGIBLE
+        }
 
         fun startRecordingService(context: Context, isAppInForeground: Boolean = true): Boolean {
-            val snapshot = AndroidLocationFeedController(context).readPermissionSnapshot(isAppInForeground)
-            if (!canStartForegroundLocationService(snapshot)) return false
+            val controller = AndroidLocationFeedController(context)
+            val snapshot = controller.readPermissionSnapshot(isAppInForeground)
+            val hasFgsPermission = controller.hasForegroundLocationServicePermission()
+            if (!canStartForegroundLocationService(snapshot, Build.VERSION.SDK_INT, hasFgsPermission)) {
+                return false
+            }
             val intent = Intent(context, TraVerseRideRecordingService::class.java).apply {
                 action = ACTION_START
             }
-            return runCatching {
+            return try {
                 ContextCompat.startForegroundService(context, intent)
                 true
-            }.getOrDefault(false)
+            } catch (_: SecurityException) {
+                false
+            } catch (_: IllegalStateException) {
+                false
+            } catch (_: Throwable) {
+                false
+            }
+        }
+
+        fun syncRecordingServiceForPhase(
+            phase: RideRecordingPhase,
+            hasLocationPermission: Boolean,
+            startService: () -> Boolean,
+            stopService: () -> Unit,
+            onMarkSystemInterruption: () -> Unit,
+        ) {
+            if (phase == RideRecordingPhase.RECORDING) {
+                if (!hasLocationPermission) {
+                    stopService()
+                    onMarkSystemInterruption()
+                    return
+                }
+                if (!startService()) {
+                    stopService()
+                    onMarkSystemInterruption()
+                }
+            } else {
+                stopService()
+            }
         }
 
         fun stopRecordingService(context: Context) {

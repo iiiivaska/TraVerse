@@ -21,13 +21,25 @@ private struct SimulatorAtlas: View {
         .task {
             do {
                 let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: appSupport)
                 let sources = ["Москва": documents.appendingPathComponent("ru-mow-moscow-center")]
-                let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("region_packs")
+                let root = paths.regionPacksDirectoryURL
                 let installer = LiveRegionPackDownloadAdapter(root: root, sources: sources)
                 _ = try await installer.resumeDownload(packName: "Москва")
                 let installed = root.appendingPathComponent("ru-mow-moscow-center")
                 let core = try DlopenNativeCoreBridge(libraryPath: Bundle.main.privateFrameworksURL!
                     .appendingPathComponent("libtraverse_native_core.dylib").path)
+                let demProvider = RegionPackDemProvider(regionPacksDirectory: root, nativeCore: core)
+                // INVARIANT: retain demProvider strongly across app lifetime (RegionPackDemProvider.elevationProvider captures weak self).
+                let retainedElevationProvider: NativeElevationProvider = { lat, lon in
+                    demProvider.elevationMeters(latitude: lat, longitude: lon)
+                }
+                let walRecorder = LiveWalRideRecorder(
+                    walDirectoryURL: paths.walDirectoryURL,
+                    nativeCore: core,
+                    demProvider: demProvider
+                )
                 let (points, cells) = try await Task.detached {
                     let points = try core.bicycleRoute(packDirectory: installed, waypoints: [
                         RedactedGeoPoint(latDeg: 55.7472, lonDeg: 37.6056), RedactedGeoPoint(latDeg: 55.7501, lonDeg: 37.6295)
@@ -41,10 +53,64 @@ private struct SimulatorAtlas: View {
                     }
                     return (points, cells)
                 }.value
-                let provider = try LiveMapLibreViewportProvider(installedPack: root.appendingPathComponent("ru-mow-moscow-center"),
-                    regionPacksRoot: root, route: points, cells: cells, center: points[points.count / 2])
+
+                let provider = try LiveMapLibreViewportProvider(
+                    installedPack: installed,
+                    regionPacksRoot: root,
+                    route: points,
+                    cells: cells,
+                    center: points[points.count / 2]
+                )
+                let runtimeBridge = SimulatorLiveRuntimeBridge(
+                    nativeCore: core,
+                    walRecorder: walRecorder,
+                    demProvider: demProvider,
+                    elevationProvider: retainedElevationProvider,
+                    baselineCellIDs: cells.map(\.cellId)
+                )
+                let locationAdapter = LiveCoreLocationAdapter(
+                    filter: LiveLocationFixFilter(allowSimulatedLocations: true),
+                    walRecorder: walRecorder,
+                    onAcceptedFix: { [weak runtimeBridge] point in
+                        runtimeBridge?.recordLiveFix(point)
+                    },
+                    onAuthorizationChange: { [weak runtimeBridge] status, accuracy in
+                        runtimeBridge?.notifyAuthorizationChanged(status, accuracy: accuracy)
+                    }
+                )
+                let graph = try TraVerseAppGraph(
+                    storagePaths: paths,
+                    nativeCore: core,
+                    locationSession: locationAdapter,
+                    healthKit: SimulatorHealthKitPort(),
+                    entitlements: SimulatorOfflineEntitlementPort(),
+                    redactor: SimulatorRedactorPort(),
+                    screens: runtimeBridge.makeScreenBundle()
+                )
+                let riderID = TraVerseUuidV7Generator.generate()
                 let screen = ProcessInfo.processInfo.arguments.compactMap(TraVerseScreenRoute.init(rawValue:)).first ?? .mapHomeDefault
-                let result = TraVerseUiStore(initialRoute: screen, mapViewportProvider: provider, regionPackDownloadPort: installer)
+                let plannedTrackPoints = points.enumerated().map { idx, coord in
+                    NativeTrackPoint(timestampMs: Int64(idx) * 1_000, lat: coord.latDeg, lon: coord.lonDeg)
+                }
+                let result = TraVerseUiStore(
+                    liveGraph: graph,
+                    riderID: riderID,
+                    initialRoute: screen,
+                    map: provider,
+                    regionPackSources: sources,
+                    elevationProvider: retainedElevationProvider,
+                    intentForwarder: runtimeBridge,
+                    additionalUnlockedCellIDs: { [weak runtimeBridge] in
+                        runtimeBridge?.allUnlockedCellIDs() ?? []
+                    },
+                    persistImportedActivities: { [weak runtimeBridge] activities in
+                        runtimeBridge?.recordImportedActivities(activities)
+                    },
+                    plannedRoute: { plannedTrackPoints },
+                    activeZones: { [] }
+                )
+                runtimeBridge.attach(store: result)
+
                 result.atlasMap.activePackName = "Москва"
                 result.atlasMap.locationTitle = "Москва"
                 result.atlasMap.unlockedHexCount = cells.count
@@ -57,8 +123,289 @@ private struct SimulatorAtlas: View {
                 result.atlasMap.unlockedPercent = Int((Double(cells.count) / Double(max(1, manifest.artifacts.hex_index_bin_zst.hex_count)) * 100).rounded())
                 result.activeRide.newHexesFormatted = String(cells.count)
                 result.navigate(to: screen)
+
+                if let recovered = try? await walRecorder.recoverPendingRides(into: runtimeBridge).last {
+                    result.applyRecoveredWalRide(recovered)
+                }
                 store = result
             } catch { failed = true }
         }
     }
+}
+
+private struct SimulatorHealthKitPort: HealthKitPort {
+    func purgeAllHealthKitData() {}
+}
+
+private struct SimulatorOfflineEntitlementPort: RevenueCatEntitlementPort {
+    func fetchRemoteCustomerIdIfOnline() async -> String? { nil }
+}
+
+private struct SimulatorRedactorPort: RedactorPort {
+    func redactMessage(_ raw: String) -> String {
+        var result = raw
+        if let coordRegex = try? NSRegularExpression(pattern: #"-?\d{1,3}\.\d{3,}"#) {
+            result = coordRegex.stringByReplacingMatches(
+                in: result,
+                range: NSRange(result.startIndex..., in: result),
+                withTemplate: "[REDACTED_GEO]"
+            )
+        }
+        if let pathRegex = try? NSRegularExpression(pattern: #"/(?:Users|var/mobile|private/var)/[^\s"']+"#) {
+            result = pathRegex.stringByReplacingMatches(
+                in: result,
+                range: NSRange(result.startIndex..., in: result),
+                withTemplate: "[REDACTED_PATH]"
+            )
+        }
+        return result.replacingOccurrences(of: "hk.sqlite", with: "[REDACTED_HEALTHKIT_PHI]")
+    }
+}
+
+private final class SimulatorScreenStubPort: AtlasMapScreenPort, ActiveRideHudScreenPort, PostRideSummaryScreenPort,
+    BulkImportScreenPort, PrivacyZoneScreenPort, BikeGarageScreenPort, PaywallScreenPort, @unchecked Sendable {
+    let screenIdentifier: String
+    private let lock = NSLock()
+    private var cleared = false
+    private let onFinishRide: (@Sendable () -> Void)?
+
+    init(id: String, onFinishRide: (@Sendable () -> Void)? = nil) {
+        self.screenIdentifier = id
+        self.onFinishRide = onFinishRide
+    }
+
+    var isCleared: Bool { lock.withLock { cleared } }
+    func clear() { lock.withLock { cleared = true } }
+    func loadAtlas() {}
+    func refreshTerritory() {}
+    func clearRoute() {}
+    func pauseRide() {}
+    func resumeRide() {}
+    func finishRide() { onFinishRide?() }
+    func confirmExport() {}
+    func clearExportPreview() {}
+    func cancelImport() {}
+    func reset() {}
+    func loadZones() {}
+    func loadGarage() {}
+    func recalculateMileage() {}
+    func load(isRideActive: Bool) {}
+    func refreshEntitlement(isRideActive: Bool) {}
+    func restorePurchases() {}
+}
+
+private final class SimulatorLiveRuntimeBridge: TraVerseKmpIntentForwarding, RecoveredWalRidePersisting, @unchecked Sendable {
+    private let lock = NSLock()
+    private let nativeCore: any NativeCoreBridging
+    private let walRecorder: LiveWalRideRecorder
+    private let demProvider: RegionPackDemProvider
+    private let elevationProvider: NativeElevationProvider
+    private weak var store: TraVerseUiStore?
+
+    private var activeStartedAtMs: Int64?
+    private var lastFix: NativeTrackPoint?
+    private var activeDistanceMeters: Double = 0
+    private var activeCells = Set<UInt64>()
+    private var unlockedCells: Set<UInt64>
+    private var persistedRides: [String: RecoveredWalRide] = [:]
+    private var lastFinalizedRide: RecoveredWalRide?
+    private var lastImportedActivity: ImportedActivity?
+
+    init(
+        nativeCore: any NativeCoreBridging,
+        walRecorder: LiveWalRideRecorder,
+        demProvider: RegionPackDemProvider,
+        elevationProvider: @escaping NativeElevationProvider,
+        baselineCellIDs: [UInt64] = []
+    ) {
+        self.nativeCore = nativeCore
+        self.walRecorder = walRecorder
+        self.demProvider = demProvider
+        self.elevationProvider = elevationProvider
+        self.unlockedCells = Set(baselineCellIDs)
+    }
+
+    func allUnlockedCellIDs() -> [UInt64] {
+        lock.withLock { Array(unlockedCells).sorted() }
+    }
+
+    @MainActor
+    func attach(store: TraVerseUiStore) {
+        lock.withLock { self.store = store }
+    }
+
+    func makeScreenBundle() -> PresentationScreenBundle {
+        PresentationScreenBundle(
+            atlasMap: SimulatorScreenStubPort(id: "AtlasMapViewModel"),
+            activeRideHud: SimulatorScreenStubPort(id: "ActiveRideHudViewModel") { [weak self] in
+                self?.finalizeActiveRideFromWal()
+            },
+            postRideSummary: SimulatorScreenStubPort(id: "PostRideSummaryViewModel"),
+            bulkImport: SimulatorScreenStubPort(id: "BulkImportViewModel"),
+            privacyZone: SimulatorScreenStubPort(id: "PrivacyZoneViewModel"),
+            bikeGarage: SimulatorScreenStubPort(id: "BikeGarageViewModel"),
+            paywall: SimulatorScreenStubPort(id: "PaywallViewModel")
+        )
+    }
+
+    func hasPersistedRide(rideId: String) async throws -> Bool {
+        lock.withLock { persistedRides[rideId] != nil }
+    }
+
+    func persistRecoveredRide(_ ride: RecoveredWalRide) async throws {
+        lock.withLock {
+            persistedRides[ride.rideId] = ride
+            lastFinalizedRide = ride
+            unlockedCells.formUnion(ride.unlockedCells)
+        }
+    }
+
+    func recordImportedActivities(_ activities: [ImportedActivity]) {
+        guard let last = activities.last else { return }
+        lock.withLock {
+            lastImportedActivity = last
+            for act in activities {
+                unlockedCells.formUnion(act.cells)
+            }
+        }
+        if last.integrityFlag == .trimmedMotorized {
+            let storeRef = lock.withLock { store }
+            Task { @MainActor in
+                storeRef?.postRide.integrity = .trimmedMotorized
+                storeRef?.postRide.canOverrideDescent = true
+                storeRef?.postRide.quarantinedSegmentCount = max(1, last.classifiedSegments.filter { $0.classification == .suspectedMotorized }.count)
+                storeRef?.postRide.acceptedHexCount = last.cells.count
+            }
+        }
+    }
+
+    func recordLiveFix(_ point: NativeTrackPoint) {
+        let cell = try? nativeCore.latLngToCell(lat: point.lat, lon: point.lon, resolution: 10)
+        let (distance, elapsedMs, hexCount, storeRef): (Double, Int64, Int, TraVerseUiStore?) = lock.withLock {
+            if activeStartedAtMs == nil {
+                activeStartedAtMs = point.timestampMs
+            }
+            if let prev = lastFix {
+                activeDistanceMeters += LiveLocationFixFilter.haversineMeters(
+                    lat1: prev.lat, lon1: prev.lon,
+                    lat2: point.lat, lon2: point.lon
+                )
+            }
+            lastFix = point
+            if let cell {
+                activeCells.insert(cell)
+            }
+            let elapsed = max(0, point.timestampMs - (activeStartedAtMs ?? point.timestampMs))
+            return (activeDistanceMeters, elapsed, activeCells.count, store)
+        }
+        Task { @MainActor in
+            storeRef?.handleLiveWalFixRecorded(
+                distanceMeters: distance,
+                elapsedMs: elapsedMs,
+                newHexCount: hexCount
+            )
+        }
+    }
+
+    func notifyAuthorizationChanged(_ status: LocationAuthorizationStatus, accuracy: LocationAccuracyLevel) {
+        let storeRef = lock.withLock { store }
+        Task { @MainActor in
+            storeRef?.handleLiveLocationAuthorizationChange(status, accuracy: accuracy)
+        }
+    }
+
+    func startRide(title: String?) -> Bool {
+        lock.withLock {
+            activeStartedAtMs = nil
+            lastFix = nil
+            activeDistanceMeters = 0
+            activeCells.removeAll()
+        }
+        return true
+    }
+
+    private func finalizeActiveRideFromWal() {
+        let storeRef = lock.withLock { store }
+        guard let recovered = try? walRecorder.finalizeActiveRide(confirmedDescent: false, removeWalAfterRecovery: true) else {
+            Task { @MainActor in storeRef?.notifyRideDiscardedEmpty() }
+            return
+        }
+        lock.withLock {
+            persistedRides[recovered.rideId] = recovered
+            lastFinalizedRide = recovered
+            unlockedCells.formUnion(recovered.unlockedCells)
+        }
+        Task { @MainActor in
+            storeRef?.notifyCompletedRideAvailable(rideId: recovered.rideId)
+            storeRef?.applyRecoveredWalRide(recovered)
+        }
+    }
+
+    func loadPostRideSummary(rideId: String) {}
+    func loadCompletedRideSummaryIfAvailable() {}
+    func prepareExportPreview(seed: Int64, forSocialShare: Bool) {
+        let storeRef = lock.withLock { store }
+        Task { @MainActor in storeRef?.notifyExportPreviewReady() }
+    }
+    func savePrivacyZone(name: String, radiusMeters: Double, center: RedactedGeoPoint?) -> Bool { center != nil }
+    func startActivityImport(fileURLs: [URL]) -> Bool { false }
+
+    func overrideQuarantinedDescent() {
+        let (finalized, imported, storeRef) = lock.withLock { (lastFinalizedRide, lastImportedActivity, store) }
+        if let finalized, finalized.integrityFlag == .trimmedMotorized,
+           let restoredCells = try? nativeCore.trackToCells(
+            finalized.fixes,
+            resolution: 10,
+            confirmedDescent: true,
+            elevationProvider: elevationProvider
+           ) {
+            let updated = RecoveredWalRide(
+                rideId: finalized.rideId,
+                fixes: finalized.fixes,
+                unlockedCells: restoredCells.sorted(),
+                startH3Res8: finalized.startH3Res8,
+                distanceMeters: finalized.distanceMeters,
+                startedAtMs: finalized.startedAtMs,
+                endedAtMs: finalized.endedAtMs,
+                segmentCount: finalized.segmentCount,
+                gapBreakCount: finalized.gapBreakCount,
+                droppedCorruptTail: finalized.droppedCorruptTail,
+                integrityFlag: .userOverriddenDescent
+            )
+            lock.withLock {
+                persistedRides[updated.rideId] = updated
+                lastFinalizedRide = updated
+                unlockedCells.formUnion(updated.unlockedCells)
+            }
+            Task { @MainActor in storeRef?.applyRecoveredWalRide(updated) }
+        } else if let imported, imported.integrityFlag == .trimmedMotorized,
+                  let restoredCells = try? nativeCore.trackToCells(
+                    imported.track.points,
+                    resolution: 10,
+                    confirmedDescent: true,
+                    elevationProvider: elevationProvider
+                  ) {
+            let updated = ImportedActivity(
+                track: imported.track,
+                cells: restoredCells.sorted(),
+                integrityFlag: .userOverriddenDescent,
+                classifiedSegments: imported.classifiedSegments
+            )
+            lock.withLock {
+                lastImportedActivity = updated
+                unlockedCells.formUnion(updated.cells)
+            }
+            Task { @MainActor in
+                storeRef?.postRide.integrity = .userOverriddenDescent
+                storeRef?.postRide.quarantinedSegmentCount = 0
+                storeRef?.postRide.canOverrideDescent = false
+                storeRef?.postRide.acceptedHexCount = updated.cells.count
+                storeRef?.refreshTerritory()
+            }
+        }
+    }
+
+    func selectPaywallSku(_ sku: TraVersePaywallSku) {}
+    func purchaseSelectedSku() {}
+    func continueFree() {}
 }

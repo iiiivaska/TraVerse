@@ -165,6 +165,31 @@ public struct NativeTrackClassification: Equatable, Sendable {
     }
 }
 
+public struct NativeWalRecoveryResult: Sendable {
+    public let fixes: [NativeTrackPoint]
+    public let formatVersion: UInt8
+    public let droppedCorruptTail: Bool
+    public let segmentCount: UInt32
+    public let gapBreakCount: UInt32
+    public let truncatedTailBytes: Int
+
+    public init(
+        fixes: [NativeTrackPoint],
+        formatVersion: UInt8 = 1,
+        droppedCorruptTail: Bool = false,
+        segmentCount: UInt32 = 0,
+        gapBreakCount: UInt32 = 0,
+        truncatedTailBytes: Int = 0
+    ) {
+        self.fixes = fixes
+        self.formatVersion = formatVersion
+        self.droppedCorruptTail = droppedCorruptTail
+        self.segmentCount = segmentCount
+        self.gapBreakCount = gapBreakCount
+        self.truncatedTailBytes = truncatedTailBytes
+    }
+}
+
 public protocol NativeCoreBridging: Sendable {
     func abiSnapshot() throws -> NativeCoreABISnapshot
     func latLngToCell(lat: Double, lon: Double, resolution: Int32) throws -> UInt64
@@ -180,11 +205,19 @@ public protocol NativeCoreBridging: Sendable {
     func streamImportZip(fd: Int32) throws -> [NativeParsedTrack]
     func clipCircles(_ points: [NativeTrackPoint], circles: [NativeCircle]) throws -> [NativeTrackPoint]
     func bicycleRoute(packDirectory: URL, waypoints: [RedactedGeoPoint]) throws -> [RedactedGeoPoint]
+    func openWal(path: String) throws -> UInt64
+    func appendWalFix(handle: UInt64, point: NativeTrackPoint) throws
+    func recoverWal(path: String, gapBreakMs: UInt64) throws -> NativeWalRecoveryResult
+    func closeWal(handle: UInt64) throws
     func close()
 }
 
 public extension NativeCoreBridging {
     func bicycleRoute(packDirectory: URL, waypoints: [RedactedGeoPoint]) throws -> [RedactedGeoPoint] { throw NativeCoreBridgeError.unavailable }
+    func openWal(path: String) throws -> UInt64 { throw NativeCoreBridgeError.unavailable }
+    func appendWalFix(handle: UInt64, point: NativeTrackPoint) throws { throw NativeCoreBridgeError.unavailable }
+    func recoverWal(path: String, gapBreakMs: UInt64) throws -> NativeWalRecoveryResult { throw NativeCoreBridgeError.unavailable }
+    func closeWal(handle: UInt64) throws { throw NativeCoreBridgeError.unavailable }
     func clipCircles(_ points: [NativeTrackPoint], circles: [NativeCircle]) throws -> [NativeTrackPoint] { throw NativeCoreBridgeError.unavailable }
     func latLngToCell(lat: Double, lon: Double, resolution: Int32) throws -> UInt64 { throw NativeCoreBridgeError.unavailable }
     func cellToLatLng(_ cell: UInt64) throws -> (lat: Double, lon: Double) { throw NativeCoreBridgeError.unavailable }
@@ -213,7 +246,8 @@ public extension NativeCoreBridging {
 public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendable {
     private typealias Uint32Fn = @convention(c) () -> UInt32
 
-    private let lock = NSLock()
+    // INVARIANT: ADR-003 §2.3 — readers-writer lock lets concurrent 1Hz WAL fsync, Valhalla routing, and ZIP imports run without mutual exclusion while close() waits for in-flight calls.
+    private let rwLock: UnsafeMutablePointer<pthread_rwlock_t>
     private var handle: UnsafeMutableRawPointer?
 
     public init(libraryPath: String) throws {
@@ -224,6 +258,13 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
             let reason = dlerror().map { String(cString: $0) } ?? "unknown dlopen error"
             throw NativeCoreBridgeError.libraryOpenFailed(reason)
         }
+        let lockPtr = UnsafeMutablePointer<pthread_rwlock_t>.allocate(capacity: 1)
+        guard pthread_rwlock_init(lockPtr, nil) == 0 else {
+            lockPtr.deallocate()
+            dlclose(opened)
+            throw NativeCoreBridgeError.unavailable
+        }
+        self.rwLock = lockPtr
         self.handle = opened
         do {
             let snap = try abiSnapshot()
@@ -239,31 +280,30 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
 
     deinit {
         close()
+        pthread_rwlock_destroy(rwLock)
+        rwLock.deallocate()
     }
 
     public func abiSnapshot() throws -> NativeCoreABISnapshot {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let lib = handle else {
-            throw NativeCoreBridgeError.bridgeClosed
+        try withLibrary { lib in
+            let recAbi = try resolveUint32(lib, symbol: "tv_rec_abi_version")
+            let recH3 = try resolveUint32(lib, symbol: "tv_rec_h3_pin_major")
+            let routeAbi = try resolveUint32(lib, symbol: "tv_route_abi_version")
+            let fogAbi = try resolveUint32(lib, symbol: "tv_fog_abi_version")
+            let fogH3 = try resolveUint32(lib, symbol: "tv_fog_h3_pin_major")
+            return NativeCoreABISnapshot(
+                recAbiVersion: recAbi,
+                recH3PinMajor: recH3,
+                routeAbiVersion: routeAbi,
+                fogAbiVersion: fogAbi,
+                fogH3PinMajor: fogH3
+            )
         }
-        let recAbi = try resolveUint32(lib, symbol: "tv_rec_abi_version")
-        let recH3 = try resolveUint32(lib, symbol: "tv_rec_h3_pin_major")
-        let routeAbi = try resolveUint32(lib, symbol: "tv_route_abi_version")
-        let fogAbi = try resolveUint32(lib, symbol: "tv_fog_abi_version")
-        let fogH3 = try resolveUint32(lib, symbol: "tv_fog_h3_pin_major")
-        return NativeCoreABISnapshot(
-            recAbiVersion: recAbi,
-            recH3PinMajor: recH3,
-            routeAbiVersion: routeAbi,
-            fogAbiVersion: fogAbi,
-            fogH3PinMajor: fogH3
-        )
     }
 
     private func withLibrary<T>(_ body: (UnsafeMutableRawPointer) throws -> T) throws -> T {
-        lock.lock()
-        defer { lock.unlock() }
+        pthread_rwlock_rdlock(rwLock)
+        defer { pthread_rwlock_unlock(rwLock) }
         guard let handle else { throw NativeCoreBridgeError.bridgeClosed }
         return try body(handle)
     }
@@ -615,13 +655,88 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
             }
         }
     }
+
+    public func openWal(path: String) throws -> UInt64 {
+        typealias Open = @convention(c) (UnsafePointer<CChar>?, UnsafeMutablePointer<OpaquePointer?>?) -> tv_rec_status_t
+        guard !path.isEmpty else { throw NativeCoreBridgeError.nativeStatus(1) }
+        return try withLibrary { lib in
+            let open = try symbol(lib, "tv_rec_wal_open", as: Open.self)
+            var wal: OpaquePointer?
+            try path.withCString { cPath in
+                try check(Int32(open(cPath, &wal).rawValue))
+            }
+            guard let wal else { throw NativeCoreBridgeError.unavailable }
+            return UInt64(UInt(bitPattern: wal))
+        }
+    }
+
+    public func appendWalFix(handle: UInt64, point: NativeTrackPoint) throws {
+        typealias Append = @convention(c) (OpaquePointer?, UnsafePointer<tv_rec_gps_fix_t>?) -> tv_rec_status_t
+        guard handle != 0, let wal = OpaquePointer(bitPattern: UInt(truncatingIfNeeded: handle)) else {
+            throw NativeCoreBridgeError.nativeStatus(1)
+        }
+        try withLibrary { lib in
+            let append = try symbol(lib, "tv_rec_wal_append_fix", as: Append.self)
+            var fix = point.gpsFix
+            try check(Int32(append(wal, &fix).rawValue))
+        }
+    }
+
+    public func recoverWal(path: String, gapBreakMs: UInt64 = 30_000) throws -> NativeWalRecoveryResult {
+        typealias Recover = @convention(c) (UnsafePointer<CChar>?, UInt64, UnsafeMutablePointer<tv_rec_wal_recovery_t>?) -> tv_rec_status_t
+        typealias Free = @convention(c) (UnsafeMutablePointer<tv_rec_wal_recovery_t>?) -> Void
+        guard !path.isEmpty else { throw NativeCoreBridgeError.nativeStatus(1) }
+        return try withLibrary { lib in
+            let recover = try symbol(lib, "tv_rec_wal_recover", as: Recover.self)
+            let free = try symbol(lib, "tv_rec_wal_recovery_free", as: Free.self)
+            var out = tv_rec_wal_recovery_t()
+            defer { free(&out) }
+            try path.withCString { cPath in
+                try check(Int32(recover(cPath, gapBreakMs, &out).rawValue))
+            }
+            let fixes: [NativeTrackPoint]
+            if let ptr = out.fixes, out.fix_count > 0 {
+                fixes = UnsafeBufferPointer(start: ptr, count: out.fix_count).map {
+                    NativeTrackPoint(
+                        timestampMs: $0.timestamp_ms,
+                        lat: $0.lat_deg,
+                        lon: $0.lon_deg,
+                        altitude: $0.altitude_m,
+                        accuracy: $0.horizontal_accuracy_m,
+                        speed: $0.speed_mps,
+                        segment: $0.segment_index,
+                        flags: $0.flags
+                    )
+                }
+            } else {
+                fixes = []
+            }
+            return NativeWalRecoveryResult(
+                fixes: fixes,
+                formatVersion: out.format_version,
+                droppedCorruptTail: out.dropped_corrupt_tail != 0,
+                segmentCount: out.segment_count,
+                gapBreakCount: out.gap_break_count,
+                truncatedTailBytes: out.truncated_tail_bytes
+            )
+        }
+    }
+
+    public func closeWal(handle: UInt64) throws {
+        typealias Close = @convention(c) (OpaquePointer?) -> tv_rec_status_t
+        guard handle != 0, let wal = OpaquePointer(bitPattern: UInt(truncatingIfNeeded: handle)) else { return }
+        try withLibrary { lib in
+            let close = try symbol(lib, "tv_rec_wal_close", as: Close.self)
+            try check(Int32(close(wal).rawValue))
+        }
+    }
     #endif
 
     public func close() {
-        lock.lock()
+        pthread_rwlock_wrlock(rwLock)
         let current = handle
         handle = nil
-        lock.unlock()
+        pthread_rwlock_unlock(rwLock)
         if let current {
             dlclose(current)
         }

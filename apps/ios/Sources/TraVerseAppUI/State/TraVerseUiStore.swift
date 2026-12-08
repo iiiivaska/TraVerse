@@ -225,7 +225,17 @@ public final class TraVerseUiStore: ObservableObject {
             let rideId = TraVerseUuidV7Generator.generate()
             do {
                 try graph.locationSession.startBackgroundSession(rideId: rideId)
+                atlasMap.locationAuthorization = graph.locationSession.authorizationStatus
+            } catch LiveCoreLocationError.permissionNotDetermined {
+                atlasMap.locationAuthorization = graph.locationSession.authorizationStatus
+                atlasMap.errorMessage = "Разрешите доступ к геолокации, чтобы начать офлайн-запись 1 Гц."
+                return
+            } catch LiveCoreLocationError.permissionDenied, LiveCoreLocationError.permissionRestricted {
+                atlasMap.locationAuthorization = graph.locationSession.authorizationStatus
+                atlasMap.errorMessage = "Доступ к GPS отключён — включите геолокацию в Настройках для записи заезда."
+                return
             } catch {
+                atlasMap.locationAuthorization = graph.locationSession.authorizationStatus
                 atlasMap.errorMessage = "Не удалось запустить фоновую запись GPS: проверьте разрешение геолокации."
                 return
             }
@@ -253,6 +263,56 @@ public final class TraVerseUiStore: ObservableObject {
         activeRide.phase = .recording
         activeRide.isGpsSignalLost = false
         navigate(to: .rideHudActiveSunlight)
+    }
+
+    public func handleLiveLocationAuthorizationChange(
+        _ status: LocationAuthorizationStatus,
+        accuracy: LocationAccuracyLevel
+    ) {
+        atlasMap.locationAuthorization = status
+        if (status == .denied || status == .restricted) && activeRide.phase == .recording {
+            activeRide.phase = .paused
+            activeRide.errorMessage = "Доступ к GPS отозван — WAL сохранён, запись на паузе."
+        } else if accuracy == .reduced && activeRide.phase == .recording {
+            activeRide.errorMessage = "Включена приблизительная геолокация — для точного открытия гексов включите точную позицию."
+        }
+    }
+
+    public func handleLiveWalFixRecorded(
+        distanceMeters: Double,
+        elapsedMs: Int64,
+        newHexCount: Int
+    ) {
+        activeRide.walSavedPointsCount += 1
+        activeRide.elapsedFormatted = TraVerseUiFormatters.formatElapsed(milliseconds: elapsedMs)
+        activeRide.distanceKmFormatted = String(format: "%.2f", max(0.0, distanceMeters) / 1000.0)
+        activeRide.avgSpeedKmhFormatted = TraVerseUiFormatters.formatAverageSpeedKmh(
+            distanceMeters: distanceMeters,
+            elapsedActiveMs: elapsedMs
+        )
+        activeRide.newHexesFormatted = String(format: "%03d", max(0, newHexCount))
+        activeRide.isGpsSignalLost = false
+    }
+
+    public func applyRecoveredWalRide(_ recovered: RecoveredWalRide) {
+        activeRide.completedRideId = recovered.rideId
+        postRide.acceptedDistanceKm = String(format: "%.1f", max(0.0, recovered.distanceMeters) / 1000.0)
+        postRide.acceptedHexCount = recovered.unlockedCells.count
+        switch recovered.integrityFlag {
+        case .clean:
+            postRide.integrity = .clean
+            postRide.quarantinedSegmentCount = 0
+            postRide.canOverrideDescent = false
+        case .trimmedMotorized:
+            postRide.integrity = .trimmedMotorized
+            postRide.quarantinedSegmentCount = max(1, recovered.suspectedMotorizedCount)
+            postRide.canOverrideDescent = true
+        case .userOverriddenDescent:
+            postRide.integrity = .userOverriddenDescent
+            postRide.quarantinedSegmentCount = 0
+            postRide.canOverrideDescent = false
+        }
+        refreshTerritory()
     }
 
     @discardableResult

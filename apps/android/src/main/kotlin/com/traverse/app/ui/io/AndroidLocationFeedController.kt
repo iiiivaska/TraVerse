@@ -2,6 +2,7 @@ package com.traverse.app.ui.io
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Location
@@ -10,6 +11,7 @@ import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Looper
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.traverse.adapters.location.AndroidLocationFgsContract
 import com.traverse.adapters.location.AndroidLocationPermissionSnapshot
@@ -17,6 +19,103 @@ import com.traverse.adapters.location.LocationAccuracyState
 import com.traverse.adapters.location.LocationAuthorizationState
 import com.traverse.adapters.location.LocationSessionAdapter
 import com.traverse.domain.model.TrackPoint
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+enum class AndroidPermissionRequestDecision {
+    READY,
+    SHOW_RATIONALE,
+    REQUEST_SYSTEM,
+    DEGRADED_DENIED,
+}
+
+object AndroidRuntimePermissionPolicy {
+    fun requiredPermissionsForSdk(sdkInt: Int = Build.VERSION.SDK_INT): Array<String> =
+        if (sdkInt >= Build.VERSION_CODES.TIRAMISU) {
+            arrayOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+                Manifest.permission.POST_NOTIFICATIONS,
+            )
+        } else {
+            arrayOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+            )
+        }
+
+    fun evaluateRideStartDecision(
+        hasFineLocation: Boolean,
+        hasCoarseLocation: Boolean,
+        shouldShowLocationRationale: Boolean,
+        hasRequestedBefore: Boolean,
+    ): AndroidPermissionRequestDecision = when {
+        hasFineLocation || hasCoarseLocation -> AndroidPermissionRequestDecision.READY
+        shouldShowLocationRationale -> AndroidPermissionRequestDecision.SHOW_RATIONALE
+        hasRequestedBefore -> AndroidPermissionRequestDecision.DEGRADED_DENIED
+        else -> AndroidPermissionRequestDecision.REQUEST_SYSTEM
+    }
+
+    fun showPermissionRationaleContent(sdkInt: Int = Build.VERSION.SDK_INT): Pair<String, String> {
+        val notificationNote = if (sdkInt >= Build.VERSION_CODES.TIRAMISU) {
+            " Уведомления нужны только для системного индикатора активной записи без передачи координат."
+        } else {
+            ""
+        }
+        return "Доступ к геолокации для записи 1 Гц" to
+            "TraVerse записывает трек 1 Гц локально в WAL на устройстве, чтобы открывать гексы Fog of War без сети и аккаунта.$notificationNote"
+    }
+}
+
+class AndroidStationaryDriftFilter(
+    private val driftRadiusMeters: Double = DEFAULT_STATIONARY_DRIFT_RADIUS_METERS,
+    private val speedThresholdMps: Double = DEFAULT_STATIONARY_SPEED_THRESHOLD_MPS,
+) {
+    private var anchorLatDeg: Double? = null
+    private var anchorLonDeg: Double? = null
+
+    @Synchronized
+    fun reset() {
+        anchorLatDeg = null
+        anchorLonDeg = null
+    }
+
+    @Synchronized
+    fun accept(point: TrackPoint): Boolean {
+        val prevLat = anchorLatDeg
+        val prevLon = anchorLonDeg
+        if (prevLat != null && prevLon != null) {
+            val displacement = haversineMeters(prevLat, prevLon, point.latDeg, point.lonDeg)
+            val lowSpeed = (point.speedMps ?: 0.0) < speedThresholdMps
+            if (lowSpeed && displacement < driftRadiusMeters) {
+                return false
+            }
+        }
+        anchorLatDeg = point.latDeg
+        anchorLonDeg = point.lonDeg
+        return true
+    }
+
+    companion object {
+        const val DEFAULT_STATIONARY_DRIFT_RADIUS_METERS: Double = 15.0
+        const val DEFAULT_STATIONARY_SPEED_THRESHOLD_MPS: Double = 0.5
+
+        internal fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+            val r = 6_371_000.0
+            val dLat = Math.toRadians(lat2 - lat1)
+            val dLon = Math.toRadians(lon2 - lon1)
+            val rLat1 = Math.toRadians(lat1)
+            val rLat2 = Math.toRadians(lat2)
+            val sinLat = sin(dLat * 0.5)
+            val sinLon = sin(dLon * 0.5)
+            val a = sinLat * sinLat + cos(rLat1) * cos(rLat2) * sinLon * sinLon
+            val c = 2.0 * atan2(sqrt(a), sqrt((1.0 - a).coerceAtLeast(0.0)))
+            return r * c
+        }
+    }
+}
 
 object AndroidLocationFeedMapper {
     fun permissionSnapshot(
@@ -94,6 +193,7 @@ class AndroidLocationFeedController(
     context: Context,
 ) {
     private val appContext = context.applicationContext
+    private val driftFilter = AndroidStationaryDriftFilter()
     private var activeListener: LocationListener? = null
 
     fun readPermissionSnapshot(isAppInForeground: Boolean = true): AndroidLocationPermissionSnapshot {
@@ -118,17 +218,62 @@ class AndroidLocationFeedController(
         return snapshot.hasFineLocation || snapshot.hasCoarseLocation
     }
 
+    fun hasNotificationPermission(sdkInt: Int = Build.VERSION.SDK_INT): Boolean {
+        if (sdkInt < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun hasForegroundLocationServicePermission(sdkInt: Int = Build.VERSION.SDK_INT): Boolean {
+        if (sdkInt < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return true
+        return ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.FOREGROUND_SERVICE_LOCATION,
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun shouldShowPermissionRationale(activity: Activity?): Boolean {
+        if (activity == null) return false
+        return ActivityCompat.shouldShowRequestPermissionRationale(
+            activity,
+            Manifest.permission.ACCESS_FINE_LOCATION,
+        ) || ActivityCompat.shouldShowRequestPermissionRationale(
+            activity,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+        )
+    }
+
     @SuppressLint("MissingPermission")
-    fun startListening(onFix: (TrackPoint) -> Unit): Boolean {
-        if (!hasAnyLocationPermission()) return false
+    fun startListening(
+        onFix: (TrackPoint) -> Unit,
+        onPermissionRevoked: (() -> Unit)? = null,
+    ): Boolean {
+        if (!hasAnyLocationPermission()) {
+            onPermissionRevoked?.invoke()
+            return false
+        }
         val manager = appContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return false
         stopListening()
-        val listener = createCompatLocationListener(onFix)
+        driftFilter.reset()
+        val listener = createCompatLocationListener(
+            driftFilter = driftFilter,
+            onFix = { point ->
+                if (!hasAnyLocationPermission()) {
+                    stopListening()
+                    onPermissionRevoked?.invoke()
+                    return@createCompatLocationListener
+                }
+                onFix(point)
+            },
+        )
         var registeredAny = false
+        var permissionRevoked = false
         val availableProviders = runCatching { manager.allProviders }.getOrDefault(emptyList())
         for (provider in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
             if (provider !in availableProviders) continue
-            val registered = runCatching {
+            val registered = try {
                 manager.requestLocationUpdates(
                     provider,
                     ONE_HZ_INTERVAL_MS,
@@ -137,13 +282,20 @@ class AndroidLocationFeedController(
                     Looper.getMainLooper(),
                 )
                 true
-            }.getOrDefault(false)
+            } catch (_: SecurityException) {
+                permissionRevoked = true
+                false
+            } catch (_: Throwable) {
+                false
+            }
             if (registered) {
                 registeredAny = true
             }
         }
         if (registeredAny) {
             activeListener = listener
+        } else if (permissionRevoked) {
+            onPermissionRevoked?.invoke()
         }
         return registeredAny
     }
@@ -151,6 +303,7 @@ class AndroidLocationFeedController(
     fun stopListening() {
         val listener = activeListener ?: return
         activeListener = null
+        driftFilter.reset()
         val manager = appContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
         runCatching { manager.removeUpdates(listener) }
     }
@@ -159,16 +312,18 @@ class AndroidLocationFeedController(
         const val ONE_HZ_INTERVAL_MS: Long = 1_000L
         const val MIN_DISTANCE_METERS: Float = 0f
 
-        val REQUIRED_PERMISSIONS: Array<String> = arrayOf(
-            Manifest.permission.ACCESS_FINE_LOCATION,
-            Manifest.permission.ACCESS_COARSE_LOCATION,
-        )
+        val REQUIRED_PERMISSIONS: Array<String>
+            get() = AndroidRuntimePermissionPolicy.requiredPermissionsForSdk()
 
         // INVARIANT: Android API 28-29 LocationListener declares onProviderEnabled/Disabled/onStatusChanged abstractly; SAM lambda throws AbstractMethodError.
-        internal fun createCompatLocationListener(onFix: (TrackPoint) -> Unit): LocationListener =
+        internal fun createCompatLocationListener(
+            driftFilter: AndroidStationaryDriftFilter = AndroidStationaryDriftFilter(),
+            onFix: (TrackPoint) -> Unit,
+        ): LocationListener =
             object : LocationListener {
                 override fun onLocationChanged(location: Location) {
                     val point = AndroidLocationFeedMapper.fromAndroidLocation(location) ?: return
+                    if (!driftFilter.accept(point)) return
                     onFix(point)
                 }
 
