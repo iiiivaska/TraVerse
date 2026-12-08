@@ -221,6 +221,28 @@ class TraVerseRideRecordingService : Service() {
             }
         }
 
+        fun syncRecordingServiceForPhase(
+            phase: RideRecordingPhase,
+            hasLocationPermission: Boolean,
+            startService: () -> Boolean,
+            stopService: () -> Unit,
+            onMarkSystemInterruption: () -> Unit,
+        ) {
+            if (phase == RideRecordingPhase.RECORDING) {
+                if (!hasLocationPermission) {
+                    stopService()
+                    onMarkSystemInterruption()
+                    return
+                }
+                if (!startService()) {
+                    stopService()
+                    onMarkSystemInterruption()
+                }
+            } else {
+                stopService()
+            }
+        }
+
         fun stopRecordingService(context: Context) {
             val intent = Intent(context, TraVerseRideRecordingService::class.java).apply {
                 action = ACTION_STOP

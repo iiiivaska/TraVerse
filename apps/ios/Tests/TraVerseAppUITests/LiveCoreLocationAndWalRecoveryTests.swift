@@ -1,3 +1,4 @@
+import Compression
 import CoreLocation
 import Foundation
 import TraVerseAppCore
@@ -94,6 +95,8 @@ final class LiveCoreLocationAndWalRecoveryTests: XCTestCase {
         let hostAdapter = LiveCoreLocationAdapter(bundle: missingModesBundle)
         XCTAssertFalse(hostAdapter.isBackgroundLocationEnabled)
         XCTAssertEqual(hostAdapter.description, "LiveCoreLocationAdapter(<redacted>)")
+        XCTAssertEqual(hostAdapter.debugDescription, "LiveCoreLocationAdapter(<redacted>)")
+        XCTAssertEqual(String(reflecting: hostAdapter), "LiveCoreLocationAdapter(<redacted>)")
 
         let spyNoBg = SpyLocationManager(authorizationStatus: .authorizedAlways)
         let adapterNoBg = LiveCoreLocationAdapter(manager: spyNoBg, bundle: missingModesBundle)
@@ -428,5 +431,259 @@ final class LiveCoreLocationAndWalRecoveryTests: XCTestCase {
         XCTAssertEqual(store.postRide.acceptedDistanceKm, "2.4")
         XCTAssertEqual(store.postRide.acceptedHexCount, 2)
         XCTAssertEqual(store.postRide.integrity, .clean)
+        XCTAssertEqual(recovered.debugDescription, "RecoveredWalRide(<redacted>)")
+        XCTAssertEqual(String(reflecting: recovered), "RecoveredWalRide(<redacted>)")
+
+        // [P2] Quarantined segment count must reflect suspectedMotorizedCount, not total segmentCount.
+        let quarantined = RecoveredWalRide(
+            rideId: TraVerseUuidV7Generator.generate(),
+            fixes: [NativeTrackPoint(timestampMs: 1_000, lat: 55.75, lon: 37.60)],
+            unlockedCells: [0x8a11aa630007fff],
+            startH3Res8: 0x8811aa6301fffff,
+            distanceMeters: 4_800.0,
+            startedAtMs: 1_000,
+            endedAtMs: 600_000,
+            segmentCount: 4,
+            gapBreakCount: 1,
+            droppedCorruptTail: false,
+            integrityFlag: .trimmedMotorized,
+            suspectedMotorizedCount: 1
+        )
+        store.applyRecoveredWalRide(quarantined)
+        XCTAssertEqual(store.postRide.integrity, .trimmedMotorized)
+        XCTAssertEqual(store.postRide.quarantinedSegmentCount, 1)
+        XCTAssertTrue(store.postRide.canOverrideDescent)
+    }
+
+    @MainActor
+    func testDidUpdateLocationsDispatchesWalAppendOffMainThreadAndFlushesDeterministically() throws {
+        final class ThreadAssertingWalBridge: NativeCoreBridging, @unchecked Sendable {
+            private let lock = NSLock()
+            private(set) var appendThreadWasMain: [Bool] = []
+            private(set) var appendedCount = 0
+
+            func abiSnapshot() throws -> NativeCoreABISnapshot {
+                NativeCoreABISnapshot(recAbiVersion: 1, recH3PinMajor: 4, routeAbiVersion: 1, fogAbiVersion: 1, fogH3PinMajor: 4)
+            }
+            func openWal(path: String) throws -> UInt64 { 42 }
+            func appendWalFix(handle: UInt64, point: NativeTrackPoint) throws {
+                let isMain = Thread.isMainThread
+                lock.withLock {
+                    appendThreadWasMain.append(isMain)
+                    appendedCount += 1
+                }
+            }
+            func closeWal(handle: UInt64) throws {}
+            func close() {}
+        }
+
+        let baseDir = FileManager.default.temporaryDirectory.appendingPathComponent("tv-ios-offmain-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: baseDir) }
+        let spyBridge = ThreadAssertingWalBridge()
+        let recorder = LiveWalRideRecorder(walDirectoryURL: baseDir.appendingPathComponent("wal", isDirectory: true), nativeCore: spyBridge)
+        let spyManager = SpyLocationManager(authorizationStatus: .authorizedAlways, accuracyAuthorization: .fullAccuracy)
+        let adapter = LiveCoreLocationAdapter(
+            manager: spyManager,
+            bundle: StubBundleWithBackgroundModes(modes: nil),
+            walRecorder: recorder
+        )
+        try adapter.startBackgroundSession(rideId: TraVerseUuidV7Generator.generate())
+        defer { adapter.stopBackgroundSession() }
+
+        XCTAssertTrue(Thread.isMainThread)
+        let loc = CLLocation(
+            coordinate: CLLocationCoordinate2D(latitude: 55.7500, longitude: 37.6000),
+            altitude: 145.0,
+            horizontalAccuracy: 5.0,
+            verticalAccuracy: 4.0,
+            course: 90.0,
+            speed: 6.5,
+            timestamp: Date(timeIntervalSince1970: 1_770_000_000.0)
+        )
+        adapter.locationManager(CLLocationManager(), didUpdateLocations: [loc])
+        adapter.flushWalQueue()
+
+        XCTAssertEqual(spyBridge.appendedCount, 1)
+        XCTAssertEqual(spyBridge.appendThreadWasMain, [false], "1Hz WAL fsync append must never run on the main thread")
+    }
+
+    func testLiveWalRideRecorderRetainsDemProviderStronglyAfterLocalScopeExits() throws {
+        let core = try nativeBridge()
+        let baseDir = FileManager.default.temporaryDirectory.appendingPathComponent("tv-ios-dem-retain-\(UUID().uuidString)")
+        let packsDir = baseDir.appendingPathComponent("region_packs", isDirectory: true)
+        let packDir = packsDir.appendingPathComponent("ru-mow-moscow-center", isDirectory: true)
+        let walDir = baseDir.appendingPathComponent("wal", isDirectory: true)
+        try FileManager.default.createDirectory(at: packDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: baseDir) }
+
+        let descentLat = 55.7500
+        let startLon = 37.6000
+        let cosLat = cos(descentLat * .pi / 180.0)
+        let stepLon = 15.2778 / (111_320.0 * cosLat) // 55 km/h steep descent at 1 Hz
+        let descentPoints = (0...35).map { sec in
+            NativeTrackPoint(
+                timestampMs: 1_770_000_000_000 + Int64(sec) * 1_000,
+                lat: descentLat,
+                lon: startLon + Double(sec) * stepLon,
+                altitude: .nan,
+                accuracy: 5.0,
+                speed: 15.2778
+            )
+        }
+
+        var cellElevations = [UInt64: Int16]()
+        for pt in descentPoints {
+            let origin = try core.latLngToCell(lat: pt.lat, lon: pt.lon, resolution: 10)
+            for cell in try core.gridDiskK1(origin) {
+                let center = try core.cellToLatLng(cell)
+                let eastM = (center.lon - startLon) * 111_320.0 * cosLat
+                cellElevations[cell] = Int16(max(-500, min(9000, Int(250.0 - 0.05 * eastM))))
+            }
+        }
+        try encodeTvz1(buildTvhx(cellElevations)).write(
+            to: packDir.appendingPathComponent(RegionPackDemProvider.hexIndexFilename)
+        )
+
+        // Create RegionPackDemProvider inside a nested scope so local reference exits immediately.
+        func makeRecorderLeavingDemLocalScope() -> LiveWalRideRecorder {
+            let localDem = RegionPackDemProvider(regionPacksDirectory: packsDir, nativeCore: core)
+            return LiveWalRideRecorder(walDirectoryURL: walDir, nativeCore: core, demProvider: localDem)
+        }
+        let recorder = makeRecorderLeavingDemLocalScope()
+        let rideId = TraVerseUuidV7Generator.generate()
+        try recorder.openSession(rideId: rideId)
+        for pt in descentPoints {
+            try recorder.appendFix(pt)
+        }
+        recorder.closeActiveSession()
+
+        let recovered = try XCTUnwrap(recorder.recoverRide(rideId: rideId))
+        XCTAssertEqual(recovered.integrityFlag, .clean, "Retained DEM provider must classify -5% 55 km/h descent as CLEAN")
+        XCTAssertEqual(recovered.suspectedMotorizedCount, 0)
+        XCTAssertGreaterThanOrEqual(recovered.unlockedCells.count, 4)
+    }
+
+    func testDlopenNativeCoreBridgeConcurrentWalAndH3CallsSucceedUnderRwLock() throws {
+        let core = try nativeBridge()
+        let baseDir = FileManager.default.temporaryDirectory.appendingPathComponent("tv-ios-rwlock-\(UUID().uuidString)")
+        let walDir = baseDir.appendingPathComponent("wal", isDirectory: true)
+        try FileManager.default.createDirectory(at: walDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: baseDir) }
+
+        let rideId = TraVerseUuidV7Generator.generate()
+        let walPath = walDir.appendingPathComponent("active_ride_\(rideId).wal").path
+        let handle = try core.openWal(path: walPath)
+        defer { try? core.closeWal(handle: handle) }
+
+        let group = DispatchGroup()
+        let errorLock = NSLock()
+        var firstError: Error?
+
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            defer { group.leave() }
+            for sec in 0..<25 {
+                do {
+                    try core.appendWalFix(
+                        handle: handle,
+                        point: NativeTrackPoint(
+                            timestampMs: 1_770_000_000_000 + Int64(sec) * 1_000,
+                            lat: 55.75 + Double(sec) * 0.0001,
+                            lon: 37.60,
+                            accuracy: 5.0
+                        )
+                    )
+                } catch {
+                    errorLock.withLock { if firstError == nil { firstError = error } }
+                }
+            }
+        }
+        for worker in 0..<3 {
+            group.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                defer { group.leave() }
+                for i in 0..<40 {
+                    do {
+                        _ = try core.latLngToCell(
+                            lat: 55.75 + Double(worker) * 0.001,
+                            lon: 37.60 + Double(i) * 0.0001,
+                            resolution: 10
+                        )
+                    } catch {
+                        errorLock.withLock { if firstError == nil { firstError = error } }
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(group.wait(timeout: .now() + 15), .success)
+        XCTAssertNil(firstError)
+
+        let recovery = try core.recoverWal(path: walPath, gapBreakMs: 30_000)
+        XCTAssertEqual(recovery.fixes.count, 25)
+    }
+
+    private func buildTvhx(_ cells: [UInt64: Int16]) -> Data {
+        let sorted = cells.sorted { $0.key < $1.key }
+        var payload = Data(capacity: sorted.count * 12)
+        var minE = Int.max, maxE = Int.min, sumE = 0, validCnt = 0
+        for (h3, elev) in sorted {
+            var h = h3.littleEndian
+            var e = elev.littleEndian
+            payload.append(Data(bytes: &h, count: 8))
+            payload.append(Data(bytes: &e, count: 2))
+            payload.append(contentsOf: [1, 1])
+            if elev != RegionPackDemProvider.srtmVoidElevationMeters {
+                minE = min(minE, Int(elev))
+                maxE = max(maxE, Int(elev))
+                sumE += Int(elev)
+                validCnt += 1
+            }
+        }
+        var crc: UInt32 = 0xFFFF_FFFF
+        for b in payload {
+            crc ^= UInt32(b)
+            for _ in 0..<8 {
+                let mask = UInt32(bitPattern: -Int32(crc & 1))
+                crc = (crc >> 1) ^ (0xEDB8_8320 & mask)
+            }
+        }
+        crc = ~crc
+        var header = Data("TVHX".utf8)
+        var ver = UInt16(1).littleEndian
+        var cnt = UInt32(sorted.count).littleEndian
+        var minS = Int16(validCnt > 0 ? minE : 0).littleEndian
+        var maxS = Int16(validCnt > 0 ? maxE : 0).littleEndian
+        var meanCm = Int32(validCnt > 0 ? (sumE * 100) / validCnt : 0).littleEndian
+        var crcLe = crc.littleEndian
+        header.append(Data(bytes: &ver, count: 2))
+        header.append(contentsOf: [10, 1])
+        header.append(Data(bytes: &cnt, count: 4))
+        header.append(Data(bytes: &minS, count: 2))
+        header.append(Data(bytes: &maxS, count: 2))
+        header.append(Data(bytes: &meanCm, count: 4))
+        header.append(Data(bytes: &crcLe, count: 4))
+        return header + payload
+    }
+
+    private func encodeTvz1(_ raw: Data) throws -> Data {
+        var dst = Data(count: raw.count + 256)
+        let encodedLen: Int = dst.withUnsafeMutableBytes { dstBuf in
+            raw.withUnsafeBytes { srcBuf in
+                guard let d = dstBuf.bindMemory(to: UInt8.self).baseAddress,
+                      let s = srcBuf.bindMemory(to: UInt8.self).baseAddress else { return 0 }
+                return compression_encode_buffer(d, raw.count + 256, s, raw.count, nil, COMPRESSION_ZLIB)
+            }
+        }
+        XCTAssertGreaterThan(encodedLen, 0)
+        var s1: UInt32 = 1, s2: UInt32 = 0
+        for b in raw { s1 = (s1 + UInt32(b)) % 65521; s2 = (s2 + s1) % 65521 }
+        var adlerBe = ((s2 << 16) | s1).bigEndian
+        var out = Data("TVZ1".utf8)
+        var lenLe = UInt32(raw.count).littleEndian
+        out.append(Data(bytes: &lenLe, count: 4))
+        out.append(contentsOf: [0x78, 0x9C])
+        out.append(dst.prefix(encodedLen))
+        out.append(Data(bytes: &adlerBe, count: 4))
+        return out
     }
 }

@@ -31,10 +31,14 @@ private struct SimulatorAtlas: View {
                 let core = try DlopenNativeCoreBridge(libraryPath: Bundle.main.privateFrameworksURL!
                     .appendingPathComponent("libtraverse_native_core.dylib").path)
                 let demProvider = RegionPackDemProvider(regionPacksDirectory: root, nativeCore: core)
+                // INVARIANT: retain demProvider strongly across app lifetime (RegionPackDemProvider.elevationProvider captures weak self).
+                let retainedElevationProvider: NativeElevationProvider = { lat, lon in
+                    demProvider.elevationMeters(latitude: lat, longitude: lon)
+                }
                 let walRecorder = LiveWalRideRecorder(
                     walDirectoryURL: paths.walDirectoryURL,
                     nativeCore: core,
-                    elevationProvider: demProvider.elevationProvider
+                    demProvider: demProvider
                 )
                 let (points, cells) = try await Task.detached {
                     let points = try core.bicycleRoute(packDirectory: installed, waypoints: [
@@ -60,7 +64,8 @@ private struct SimulatorAtlas: View {
                 let runtimeBridge = SimulatorLiveRuntimeBridge(
                     nativeCore: core,
                     walRecorder: walRecorder,
-                    elevationProvider: demProvider.elevationProvider,
+                    demProvider: demProvider,
+                    elevationProvider: retainedElevationProvider,
                     baselineCellIDs: cells.map(\.cellId)
                 )
                 let locationAdapter = LiveCoreLocationAdapter(
@@ -93,7 +98,7 @@ private struct SimulatorAtlas: View {
                     initialRoute: screen,
                     map: provider,
                     regionPackSources: sources,
-                    elevationProvider: demProvider.elevationProvider,
+                    elevationProvider: retainedElevationProvider,
                     intentForwarder: runtimeBridge,
                     additionalUnlockedCellIDs: { [weak runtimeBridge] in
                         runtimeBridge?.allUnlockedCellIDs() ?? []
@@ -193,6 +198,7 @@ private final class SimulatorLiveRuntimeBridge: TraVerseKmpIntentForwarding, Rec
     private let lock = NSLock()
     private let nativeCore: any NativeCoreBridging
     private let walRecorder: LiveWalRideRecorder
+    private let demProvider: RegionPackDemProvider
     private let elevationProvider: NativeElevationProvider
     private weak var store: TraVerseUiStore?
 
@@ -208,11 +214,13 @@ private final class SimulatorLiveRuntimeBridge: TraVerseKmpIntentForwarding, Rec
     init(
         nativeCore: any NativeCoreBridging,
         walRecorder: LiveWalRideRecorder,
+        demProvider: RegionPackDemProvider,
         elevationProvider: @escaping NativeElevationProvider,
         baselineCellIDs: [UInt64] = []
     ) {
         self.nativeCore = nativeCore
         self.walRecorder = walRecorder
+        self.demProvider = demProvider
         self.elevationProvider = elevationProvider
         self.unlockedCells = Set(baselineCellIDs)
     }

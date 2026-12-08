@@ -3,6 +3,9 @@ package com.traverse.app.ui.io
 import android.Manifest
 import android.os.Build
 import com.traverse.adapters.nativebridge.JvmJniNativeBridge
+import com.traverse.adapters.nativebridge.NativeRecordingBridge
+import com.traverse.adapters.nativebridge.NativeWalRecovery
+import com.traverse.adapters.nativebridge.TvRecStatus
 import com.traverse.app.di.TraVerseAppGraph
 import com.traverse.app.di.TraVerseNativeBridges
 import com.traverse.app.di.TraVerseStorageHandle
@@ -364,6 +367,234 @@ class AndroidLiveGpsWalCrashRecoveryTest {
             assertEquals(liveHexesAfterFirst, graph3.storage.getLiveUnlockedHexes().mapTo(linkedSetOf()) { it.id })
             graph3.close()
         } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun transientWalRecoveryFailurePreservesWalFileForNextLaunch() = runTest {
+        val tempRoot = Files.createTempDirectory("traverse-android-wal-transient-err").toFile()
+        val jni = JvmJniNativeBridge.loadFromAbsolutePath(
+            checkNotNull(System.getProperty("traverse.jni.lib.path")),
+        )
+        val clock = Clock { 1_770_000_000_000L }
+        val idGen = UuidV7Generator(clock, Random(201))
+        val riderId = idGen.next()
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val paths = storagePaths(tempRoot)
+
+        fun openGraph(recordingBridge: NativeRecordingBridge): TraVerseAppGraph {
+            val bundle = JvmStorageFactory.create(
+                mainUrl = "jdbc:sqlite:${paths.mainDbFile.absolutePath}",
+                hkUrl = "jdbc:sqlite:${paths.healthKitDbFile.absolutePath}",
+                cacheUrl = "jdbc:sqlite:${paths.cacheDbFile.absolutePath}",
+            )
+            val handle = TraVerseStorageHandle(bundle.repository, paths) { bundle.close() }
+            return TraVerseAppGraph.create(
+                riderId = riderId,
+                storageHandle = handle,
+                nativeBridges = TraVerseNativeBridges(recordingBridge, jni.routing, jni.fogPrep),
+                clock = clock,
+                idGenerator = idGen,
+                parentScope = CoroutineScope(dispatcher),
+                ownsScope = false,
+            )
+        }
+
+        try {
+            val graph1 = openGraph(jni.recording)
+            graph1.activeRideHudViewModel.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId, title = "Transient Error Ride"))
+            advanceUntilIdle()
+            val rideId = assertNotNull(graph1.activeRideHudViewModel.uiState.value.activeRideId)
+            for (sec in 0 until 10) {
+                val pt = assertNotNull(
+                    AndroidLocationFeedMapper.toTrackPoint(
+                        latDeg = 55.7500, lonDeg = 37.6000 + sec * 0.0001,
+                        timestampMs = 1_770_000_000_000L + sec * 1_000L,
+                        altitudeMeters = 140.0, horizontalAccuracyMeters = 5.0, speedMps = 6.0, isMockLocation = false,
+                    ),
+                )
+                graph1.activeRideHudViewModel.onIntent(ActiveRideHudIntent.RecordFix(pt))
+            }
+            advanceUntilIdle()
+            graph1.close()
+
+            val walFile = AndroidWalCrashRecovery.walFileFor(paths.walDirectory, rideId)
+            assertTrue(walFile.isFile)
+
+            // Simulate transient I/O error during recoverWal -> track == null must NEVER delete WAL file (ADR-003 §2.3 T-1).
+            val transientFailBridge = object : NativeRecordingBridge by jni.recording {
+                override fun recoverWal(path: String, gapBreakMs: Long): NativeWalRecovery =
+                    NativeWalRecovery(
+                        status = TvRecStatus.ERR_IO,
+                        fixes = emptyList(),
+                        formatVersion = 1,
+                        droppedCorruptTail = false,
+                        segmentCount = 0,
+                        gapBreakCount = 0,
+                        truncatedTailBytes = 0L,
+                    )
+            }
+            val failedGraph = openGraph(transientFailBridge)
+            val failedRecovered = AndroidWalCrashRecovery.recoverPendingRides(failedGraph, removeWalAfterPersist = true)
+            assertTrue(failedRecovered.isEmpty())
+            assertTrue(walFile.isFile, "WAL file must stay on disk when recoverRideFromWal returns null")
+            failedGraph.close()
+
+            // Subsequent healthy launch recovers all 10 fixes cleanly with zero loss.
+            val healthyGraph = openGraph(jni.recording)
+            val recovered = AndroidWalCrashRecovery.recoverPendingRides(healthyGraph, removeWalAfterPersist = true)
+            assertEquals(1, recovered.size)
+            assertEquals(10, recovered.single().track?.allPoints?.size)
+            assertFalse(walFile.exists())
+            healthyGraph.close()
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun finalizedAndDeletedRideIsNotResurrectedAfterRestart() = runTest {
+        val tempRoot = Files.createTempDirectory("traverse-android-wal-no-resurrect").toFile()
+        val jni = JvmJniNativeBridge.loadFromAbsolutePath(
+            checkNotNull(System.getProperty("traverse.jni.lib.path")),
+        )
+        val clock = Clock { 1_770_000_000_000L }
+        val idGen = UuidV7Generator(clock, Random(202))
+        val riderId = idGen.next()
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val paths = storagePaths(tempRoot)
+
+        fun openGraph(): TraVerseAppGraph {
+            val bundle = JvmStorageFactory.create(
+                mainUrl = "jdbc:sqlite:${paths.mainDbFile.absolutePath}",
+                hkUrl = "jdbc:sqlite:${paths.healthKitDbFile.absolutePath}",
+                cacheUrl = "jdbc:sqlite:${paths.cacheDbFile.absolutePath}",
+            )
+            val handle = TraVerseStorageHandle(bundle.repository, paths) { bundle.close() }
+            return TraVerseAppGraph.create(
+                riderId = riderId,
+                storageHandle = handle,
+                nativeBridges = TraVerseNativeBridges(jni.recording, jni.routing, jni.fogPrep),
+                clock = clock,
+                idGenerator = idGen,
+                parentScope = CoroutineScope(dispatcher),
+                ownsScope = false,
+            )
+        }
+
+        try {
+            // 1. Finish ride normally and unlink WAL (mirroring TraVerseAppRoot RideFinalized handler)
+            val graph1 = openGraph()
+            graph1.activeRideHudViewModel.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId, title = "Ride To Delete"))
+            advanceUntilIdle()
+            for (sec in 0 until 8) {
+                val pt = assertNotNull(
+                    AndroidLocationFeedMapper.toTrackPoint(
+                        latDeg = 55.7500, lonDeg = 37.6000 + sec * 0.0001,
+                        timestampMs = 1_770_000_000_000L + sec * 1_000L,
+                        altitudeMeters = 140.0, horizontalAccuracyMeters = 5.0, speedMps = 6.0, isMockLocation = false,
+                    ),
+                )
+                val hex = graph1.h3.cell(com.traverse.domain.model.GeoCoordinate(pt.latDeg, pt.lonDeg), 10)
+                graph1.activeRideHudViewModel.onIntent(ActiveRideHudIntent.RecordFix(pt, discoveredHexId = hex))
+            }
+            advanceUntilIdle()
+            graph1.activeRideHudViewModel.onIntent(ActiveRideHudIntent.FinishRide)
+            advanceUntilIdle()
+
+            val completedRide = assertNotNull(graph1.activeRideHudViewModel.uiState.value.completedRide)
+            assertTrue(AndroidWalCrashRecovery.deleteWalFile(paths.walDirectory, completedRide.id))
+            assertFalse(AndroidWalCrashRecovery.walFileFor(paths.walDirectory, completedRide.id).exists())
+
+            // 2. Rider deletes the finished Ride
+            assertTrue(graph1.storage.deleteRide(completedRide.id))
+            assertNull(graph1.storage.getRideById(completedRide.id))
+            assertTrue(graph1.storage.getLiveUnlockedHexes().isEmpty())
+            graph1.close()
+
+            // 3. Restart app: deleted Ride must NOT be resurrected from WAL
+            val graph2 = openGraph()
+            val recovered = AndroidWalCrashRecovery.recoverPendingRides(graph2)
+            assertTrue(recovered.isEmpty())
+            assertNull(graph2.storage.getRideById(completedRide.id))
+            assertTrue(graph2.storage.getMainRidesOnly().isEmpty())
+            assertTrue(graph2.storage.getLiveUnlockedHexes().isEmpty())
+            graph2.close()
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun syncRecordingServiceForPhaseInterruptsRideOnRevokedPermissionOrFailedFgsStart() = runTest {
+        val tempRoot = Files.createTempDirectory("traverse-android-fgs-sync").toFile()
+        val jni = JvmJniNativeBridge.loadFromAbsolutePath(
+            checkNotNull(System.getProperty("traverse.jni.lib.path")),
+        )
+        val clock = Clock { 1_770_000_000_000L }
+        val idGen = UuidV7Generator(clock, Random(203))
+        val riderId = idGen.next()
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val paths = storagePaths(tempRoot)
+        val bundle = JvmStorageFactory.create(
+            mainUrl = "jdbc:sqlite:${paths.mainDbFile.absolutePath}",
+            hkUrl = "jdbc:sqlite:${paths.healthKitDbFile.absolutePath}",
+            cacheUrl = "jdbc:sqlite:${paths.cacheDbFile.absolutePath}",
+        )
+        val graph = TraVerseAppGraph.create(
+            riderId = riderId,
+            storageHandle = TraVerseStorageHandle(bundle.repository, paths) { bundle.close() },
+            nativeBridges = TraVerseNativeBridges(jni.recording, jni.routing, jni.fogPrep),
+            clock = clock,
+            idGenerator = idGen,
+            parentScope = CoroutineScope(dispatcher),
+            ownsScope = false,
+        )
+        try {
+            graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId, title = "FGS Sync"))
+            advanceUntilIdle()
+            assertEquals(RideRecordingPhase.RECORDING, graph.activeRideHudViewModel.uiState.value.phase)
+
+            // Case 1: Permission revoked while RECORDING -> stopService + MarkSystemInterruption (PAUSED)
+            var stopCalls = 0
+            var startCalls = 0
+            TraVerseRideRecordingService.syncRecordingServiceForPhase(
+                phase = graph.activeRideHudViewModel.uiState.value.phase,
+                hasLocationPermission = false,
+                startService = { startCalls++; true },
+                stopService = { stopCalls++ },
+                onMarkSystemInterruption = {
+                    graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.MarkSystemInterruption)
+                },
+            )
+            advanceUntilIdle()
+            assertEquals(0, startCalls)
+            assertEquals(1, stopCalls)
+            assertEquals(RideRecordingPhase.PAUSED, graph.activeRideHudViewModel.uiState.value.phase)
+            assertEquals(1, graph.activeRideHudViewModel.uiState.value.gapRecoveryCount)
+
+            // Resume and test Case 2: startRecordingService returns false -> stopService + MarkSystemInterruption
+            graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.ResumeRide)
+            advanceUntilIdle()
+            assertEquals(RideRecordingPhase.RECORDING, graph.activeRideHudViewModel.uiState.value.phase)
+
+            TraVerseRideRecordingService.syncRecordingServiceForPhase(
+                phase = graph.activeRideHudViewModel.uiState.value.phase,
+                hasLocationPermission = true,
+                startService = { startCalls++; false },
+                stopService = { stopCalls++ },
+                onMarkSystemInterruption = {
+                    graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.MarkSystemInterruption)
+                },
+            )
+            advanceUntilIdle()
+            assertEquals(1, startCalls)
+            assertEquals(2, stopCalls)
+            assertEquals(RideRecordingPhase.PAUSED, graph.activeRideHudViewModel.uiState.value.phase)
+            assertEquals(2, graph.activeRideHudViewModel.uiState.value.gapRecoveryCount)
+        } finally {
+            graph.close()
             tempRoot.deleteRecursively()
         }
     }

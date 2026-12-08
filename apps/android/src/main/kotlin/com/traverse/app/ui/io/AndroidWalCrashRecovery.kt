@@ -13,6 +13,15 @@ object AndroidWalCrashRecovery {
     private const val WAL_PREFIX = "active_ride_"
     private const val WAL_SUFFIX = ".wal"
 
+    fun walFileFor(walDirectory: File, rideId: UuidV7): File =
+        File(walDirectory, "$WAL_PREFIX${rideId.value}$WAL_SUFFIX")
+
+    fun deleteWalFile(walDirectory: File, rideId: UuidV7): Boolean {
+        val file = walFileFor(walDirectory, rideId)
+        if (!file.exists()) return false
+        return runCatching { file.delete() }.getOrDefault(false)
+    }
+
     fun discoverPendingWalFiles(
         walDirectory: File,
         excludeRideId: UuidV7? = null,
@@ -54,8 +63,12 @@ object AndroidWalCrashRecovery {
             }
 
             val track = appGraph.recordingAdapter.recoverRideFromWal(rideId)
-            val allPoints = track?.allPoints.orEmpty()
-            if (track == null || allPoints.isEmpty()) {
+            // INVARIANT: ADR-003 §2.3 (T-1) — never delete WAL on transient recoverRideFromWal failure (track == null); keep on disk for next launch.
+            if (track == null) {
+                continue
+            }
+            val allPoints = track.allPoints
+            if (allPoints.isEmpty()) {
                 if (removeWalAfterPersist) {
                     runCatching { walFile.delete() }
                 }

@@ -246,7 +246,8 @@ public extension NativeCoreBridging {
 public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendable {
     private typealias Uint32Fn = @convention(c) () -> UInt32
 
-    private let lock = NSLock()
+    // INVARIANT: ADR-003 §2.3 — readers-writer lock lets concurrent 1Hz WAL fsync, Valhalla routing, and ZIP imports run without mutual exclusion while close() waits for in-flight calls.
+    private let rwLock: UnsafeMutablePointer<pthread_rwlock_t>
     private var handle: UnsafeMutableRawPointer?
 
     public init(libraryPath: String) throws {
@@ -257,6 +258,13 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
             let reason = dlerror().map { String(cString: $0) } ?? "unknown dlopen error"
             throw NativeCoreBridgeError.libraryOpenFailed(reason)
         }
+        let lockPtr = UnsafeMutablePointer<pthread_rwlock_t>.allocate(capacity: 1)
+        guard pthread_rwlock_init(lockPtr, nil) == 0 else {
+            lockPtr.deallocate()
+            dlclose(opened)
+            throw NativeCoreBridgeError.unavailable
+        }
+        self.rwLock = lockPtr
         self.handle = opened
         do {
             let snap = try abiSnapshot()
@@ -272,31 +280,30 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
 
     deinit {
         close()
+        pthread_rwlock_destroy(rwLock)
+        rwLock.deallocate()
     }
 
     public func abiSnapshot() throws -> NativeCoreABISnapshot {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let lib = handle else {
-            throw NativeCoreBridgeError.bridgeClosed
+        try withLibrary { lib in
+            let recAbi = try resolveUint32(lib, symbol: "tv_rec_abi_version")
+            let recH3 = try resolveUint32(lib, symbol: "tv_rec_h3_pin_major")
+            let routeAbi = try resolveUint32(lib, symbol: "tv_route_abi_version")
+            let fogAbi = try resolveUint32(lib, symbol: "tv_fog_abi_version")
+            let fogH3 = try resolveUint32(lib, symbol: "tv_fog_h3_pin_major")
+            return NativeCoreABISnapshot(
+                recAbiVersion: recAbi,
+                recH3PinMajor: recH3,
+                routeAbiVersion: routeAbi,
+                fogAbiVersion: fogAbi,
+                fogH3PinMajor: fogH3
+            )
         }
-        let recAbi = try resolveUint32(lib, symbol: "tv_rec_abi_version")
-        let recH3 = try resolveUint32(lib, symbol: "tv_rec_h3_pin_major")
-        let routeAbi = try resolveUint32(lib, symbol: "tv_route_abi_version")
-        let fogAbi = try resolveUint32(lib, symbol: "tv_fog_abi_version")
-        let fogH3 = try resolveUint32(lib, symbol: "tv_fog_h3_pin_major")
-        return NativeCoreABISnapshot(
-            recAbiVersion: recAbi,
-            recH3PinMajor: recH3,
-            routeAbiVersion: routeAbi,
-            fogAbiVersion: fogAbi,
-            fogH3PinMajor: fogH3
-        )
     }
 
     private func withLibrary<T>(_ body: (UnsafeMutableRawPointer) throws -> T) throws -> T {
-        lock.lock()
-        defer { lock.unlock() }
+        pthread_rwlock_rdlock(rwLock)
+        defer { pthread_rwlock_unlock(rwLock) }
         guard let handle else { throw NativeCoreBridgeError.bridgeClosed }
         return try body(handle)
     }
@@ -726,10 +733,10 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
     #endif
 
     public func close() {
-        lock.lock()
+        pthread_rwlock_wrlock(rwLock)
         let current = handle
         handle = nil
-        lock.unlock()
+        pthread_rwlock_unlock(rwLock)
         if let current {
             dlclose(current)
         }

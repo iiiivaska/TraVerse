@@ -305,7 +305,7 @@ public final class TraVerseUiStore: ObservableObject {
             postRide.canOverrideDescent = false
         case .trimmedMotorized:
             postRide.integrity = .trimmedMotorized
-            postRide.quarantinedSegmentCount = max(1, Int(recovered.segmentCount))
+            postRide.quarantinedSegmentCount = max(1, recovered.suspectedMotorizedCount)
             postRide.canOverrideDescent = true
         case .userOverriddenDescent:
             postRide.integrity = .userOverriddenDescent

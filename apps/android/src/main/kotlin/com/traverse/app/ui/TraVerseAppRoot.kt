@@ -232,12 +232,18 @@ fun TraVerseAppRoot(
     }
 
     LaunchedEffect(activeHudState.phase, hasLocationPermission) {
-        if (activeHudState.phase == RideRecordingPhase.RECORDING && hasLocationPermission) {
-            // INVARIANT: ADR-003 §2.3 — start location FGS from foreground so 1Hz GPS WAL recording survives screen lock.
-            TraVerseRideRecordingService.startRecordingService(context, isAppInForeground = true)
-        } else if (activeHudState.phase != RideRecordingPhase.RECORDING) {
-            TraVerseRideRecordingService.stopRecordingService(context)
-        }
+        TraVerseRideRecordingService.syncRecordingServiceForPhase(
+            phase = activeHudState.phase,
+            hasLocationPermission = hasLocationPermission,
+            startService = {
+                // INVARIANT: ADR-003 §2.3 — start location FGS from foreground so 1Hz GPS WAL recording survives screen lock.
+                TraVerseRideRecordingService.startRecordingService(context, isAppInForeground = true)
+            },
+            stopService = { TraVerseRideRecordingService.stopRecordingService(context) },
+            onMarkSystemInterruption = {
+                appGraph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.MarkSystemInterruption)
+            },
+        )
     }
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
@@ -356,6 +362,10 @@ fun TraVerseAppRoot(
             appGraph.activeRideHudViewModel.effects.collect { effect ->
                 when (effect) {
                     is ActiveRideHudEffect.RideFinalized -> {
+                        // INVARIANT: ADR-003 §2.3 — unlink finalized WAL after Ride persistence so deleting the Ride later never resurrects it on restart.
+                        withContext(Dispatchers.IO) {
+                            AndroidWalCrashRecovery.deleteWalFile(appGraph.storagePaths.walDirectory, effect.ride.id)
+                        }
                         appGraph.postRideSummaryViewModel.onIntent(PostRideSummaryIntent.LoadRide(effect.ride.id))
                         appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory)
                         appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
@@ -363,6 +373,9 @@ fun TraVerseAppRoot(
                     }
 
                     is ActiveRideHudEffect.EmptyRideDiscarded -> {
+                        withContext(Dispatchers.IO) {
+                            AndroidWalCrashRecovery.deleteWalFile(appGraph.storagePaths.walDirectory, effect.rideId)
+                        }
                         navState = navState.applyActiveRideEffect(effect)
                     }
 

@@ -166,8 +166,9 @@ public final class LiveLocationFixFilter: @unchecked Sendable {
     }
 }
 
-public struct RecoveredWalRide: Sendable, CustomStringConvertible {
+public struct RecoveredWalRide: Sendable, CustomStringConvertible, CustomDebugStringConvertible {
     public var description: String { "RecoveredWalRide(<redacted>)" }
+    public var debugDescription: String { "RecoveredWalRide(<redacted>)" }
 
     public let rideId: String
     public let fixes: [NativeTrackPoint]
@@ -180,6 +181,7 @@ public struct RecoveredWalRide: Sendable, CustomStringConvertible {
     public let gapBreakCount: UInt32
     public let droppedCorruptTail: Bool
     public let integrityFlag: NativeIntegrityFlag
+    public let suspectedMotorizedCount: Int
 
     public init(
         rideId: String,
@@ -192,7 +194,8 @@ public struct RecoveredWalRide: Sendable, CustomStringConvertible {
         segmentCount: UInt32,
         gapBreakCount: UInt32,
         droppedCorruptTail: Bool,
-        integrityFlag: NativeIntegrityFlag
+        integrityFlag: NativeIntegrityFlag,
+        suspectedMotorizedCount: Int = 0
     ) {
         self.rideId = rideId
         self.fixes = fixes
@@ -205,6 +208,7 @@ public struct RecoveredWalRide: Sendable, CustomStringConvertible {
         self.gapBreakCount = gapBreakCount
         self.droppedCorruptTail = droppedCorruptTail
         self.integrityFlag = integrityFlag
+        self.suspectedMotorizedCount = max(0, suspectedMotorizedCount)
     }
 }
 
@@ -220,6 +224,7 @@ public final class LiveWalRideRecorder: @unchecked Sendable {
 
     public let walDirectoryURL: URL
     private let nativeCore: any NativeCoreBridging
+    private let retainedDemProvider: RegionPackDemProvider?
     private let elevationProvider: NativeElevationProvider?
     private let lock = NSLock()
     private var activeRideId: String?
@@ -232,7 +237,22 @@ public final class LiveWalRideRecorder: @unchecked Sendable {
     ) {
         self.walDirectoryURL = walDirectoryURL
         self.nativeCore = nativeCore
+        self.retainedDemProvider = nil
         self.elevationProvider = elevationProvider
+    }
+
+    public init(
+        walDirectoryURL: URL,
+        nativeCore: any NativeCoreBridging,
+        demProvider: RegionPackDemProvider
+    ) {
+        self.walDirectoryURL = walDirectoryURL
+        self.nativeCore = nativeCore
+        self.retainedDemProvider = demProvider
+        // INVARIANT: retain demProvider strongly (RegionPackDemProvider.elevationProvider uses weak self).
+        self.elevationProvider = { lat, lon in
+            demProvider.elevationMeters(latitude: lat, longitude: lon)
+        }
     }
 
     deinit {
@@ -349,7 +369,8 @@ public final class LiveWalRideRecorder: @unchecked Sendable {
             segmentCount: recovery.segmentCount,
             gapBreakCount: recovery.gapBreakCount,
             droppedCorruptTail: recovery.droppedCorruptTail,
-            integrityFlag: flag
+            integrityFlag: flag,
+            suspectedMotorizedCount: confirmedDescent ? 0 : classification.suspectedMotorizedCount
         )
     }
 
@@ -468,8 +489,11 @@ extension CLLocationManager: LocationManagerControlling {
 
 public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, CLLocationManagerDelegate, @unchecked Sendable {
     public override var description: String { "LiveCoreLocationAdapter(<redacted>)" }
+    public override var debugDescription: String { "LiveCoreLocationAdapter(<redacted>)" }
 
     private let lock = NSLock()
+    // INVARIANT: ADR-003 §2.3 — isolate 1Hz WAL fsync writes onto a dedicated serial background queue so CLLocationManager callbacks never block the main thread.
+    private let walQueue = DispatchQueue(label: "com.traverse.gps.wal.serial", qos: .userInitiated)
     private let manager: any LocationManagerControlling
     private let bundle: Bundle
     private let filter: LiveLocationFixFilter
@@ -604,13 +628,15 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, CLLoc
 
         if let walRecorder {
             do {
-                try walRecorder.openSession(rideId: rideId)
+                try walQueue.sync {
+                    try walRecorder.openSession(rideId: rideId)
+                }
             } catch {
                 throw LiveCoreLocationError.walOpenFailed
             }
         }
 
-        filter.reset()
+        walQueue.sync { filter.reset() }
         let allowBg = Self.hasLocationBackgroundMode(in: bundle)
         manager.configureFitnessBackgroundSession(allowsBackgroundUpdates: allowBg)
         lock.withLock {
@@ -647,12 +673,24 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, CLLoc
             session?.invalidate()
         }
         #endif
-        walRecorder?.closeActiveSession()
-        filter.reset()
+        walQueue.sync {
+            walRecorder?.closeActiveSession()
+            filter.reset()
+        }
+    }
+
+    public func flushWalQueue() {
+        walQueue.sync {}
     }
 
     @discardableResult
     public func ingestLocation(_ location: CLLocation) -> LocationFixEvaluation {
+        walQueue.sync {
+            processLocationOnWalQueue(location)
+        }
+    }
+
+    private func processLocationOnWalQueue(_ location: CLLocation) -> LocationFixEvaluation {
         let evaluation = filter.evaluate(location: location)
         switch evaluation {
         case .accepted(let point):
@@ -697,9 +735,12 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, CLLoc
     }
 
     public func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard lock.withLock({ _isUpdatingLocation }) else { return }
-        for location in locations {
-            _ = ingestLocation(location)
+        guard lock.withLock({ _isUpdatingLocation }), !locations.isEmpty else { return }
+        walQueue.async { [weak self] in
+            guard let self, self.lock.withLock({ self._isUpdatingLocation }) else { return }
+            for location in locations {
+                _ = self.processLocationOnWalQueue(location)
+            }
         }
     }
 
