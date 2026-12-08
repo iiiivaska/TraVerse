@@ -22,7 +22,7 @@ TEXT_SUFFIXES = {
 }
 
 DEFAULT_NATIVE_SDK_TAG = "v0.2.0"
-DEFAULT_DESIGN_SYSTEM_TAG = "v0.1.0"
+DEFAULT_DESIGN_SYSTEM_TAG = "v0.2.0"
 
 PUBLISHED_SDK_REPOS: Dict[str, str] = {
     "design-system": "https://github.com/iiiivaska/traverse-design-system.git",

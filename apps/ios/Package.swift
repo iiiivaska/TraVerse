@@ -1,7 +1,6 @@
 // swift-tools-version: 5.9
 import PackageDescription
 
-// INVARIANT: D-60 B (#29 Stage B) — strictly non-UI TraVerseAppCore (0 SwiftUI Views / 0 UI screens).
 let package = Package(
     name: "TraVerseAppCore",
     platforms: [
