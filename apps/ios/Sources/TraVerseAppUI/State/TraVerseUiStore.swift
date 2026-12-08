@@ -1,0 +1,608 @@
+import Foundation
+import SwiftUI
+import TraVerseAppCore
+import TraVerseDesignSystem
+
+// INVARIANT: ADR-001 §2 — Thin UI store holds presentation snapshots and routes every user intent
+// to TraVerseAppGraph ports / KMP ViewModels without embedding domain, H3, routing, or billing logic.
+@MainActor
+public final class TraVerseUiStore: ObservableObject {
+    @Published public var currentRoute: TraVerseScreenRoute
+    @Published public var themeModeOverride: TvThemeMode?
+    @Published public var surfaceGlassPreference: TvSurfaceGlassPreference
+    @Published public var overrideReduceTransparency: Bool?
+
+    @Published public var atlasMap: AtlasMapUiSnapshot
+    @Published public var activeRide: ActiveRideHudUiSnapshot
+    @Published public var postRide: PostRideSummaryUiSnapshot
+    @Published public var bulkImport: BulkImportUiSnapshot
+    @Published public var privacyZone: PrivacyZoneUiSnapshot
+    @Published public var bikeGarage: BikeGarageUiSnapshot
+    @Published public var manualBackup: ManualBackupUiSnapshot
+    @Published public var paywall: PaywallUiSnapshot
+    @Published public var healthKitOnboarding: HealthKitOnboardingUiSnapshot
+
+    @Published public var lastGpxExportStatus: String?
+    @Published public var lastGpxExportError: String?
+    @Published public var lastHealthKitPromptCount: Int = 0
+
+    public let appGraph: TraVerseAppGraph?
+    public let mapViewportProvider: (any TraVerseMapViewportProviding)?
+    private let backupPort: (any TraVerseAtlasBackupPort)?
+    private let activityImportPort: (any TraVerseActivityImportPort)?
+    private let healthKitImportPort: (any TraVerseHealthKitImportPort)?
+    private let routeGpxExportPort: (any TraVerseRouteGpxExportPort)?
+    private let regionPackDownloadPort: (any TraVerseRegionPackDownloadPort)?
+    private let intentForwarder: (any TraVerseKmpIntentForwarding)?
+
+    public init(
+        appGraph: TraVerseAppGraph? = nil,
+        initialRoute: TraVerseScreenRoute = .onboardingWelcome,
+        themeModeOverride: TvThemeMode? = nil,
+        surfaceGlassPreference: TvSurfaceGlassPreference = .ios26Glass,
+        overrideReduceTransparency: Bool? = nil,
+        mapViewportProvider: (any TraVerseMapViewportProviding)? = nil,
+        backupPort: (any TraVerseAtlasBackupPort)? = nil,
+        activityImportPort: (any TraVerseActivityImportPort)? = nil,
+        healthKitImportPort: (any TraVerseHealthKitImportPort)? = nil,
+        routeGpxExportPort: (any TraVerseRouteGpxExportPort)? = nil,
+        regionPackDownloadPort: (any TraVerseRegionPackDownloadPort)? = nil,
+        intentForwarder: (any TraVerseKmpIntentForwarding)? = nil,
+        atlasMap: AtlasMapUiSnapshot = .previewDefault,
+        activeRide: ActiveRideHudUiSnapshot = .previewDefault,
+        postRide: PostRideSummaryUiSnapshot = .previewDefault,
+        bulkImport: BulkImportUiSnapshot = .previewDefault,
+        privacyZone: PrivacyZoneUiSnapshot = .previewDefault,
+        bikeGarage: BikeGarageUiSnapshot = .previewDefault,
+        manualBackup: ManualBackupUiSnapshot = .previewDefault,
+        paywall: PaywallUiSnapshot = .previewDefault,
+        healthKitOnboarding: HealthKitOnboardingUiSnapshot = .previewDefault
+    ) {
+        self.appGraph = appGraph
+        self.currentRoute = initialRoute
+        self.themeModeOverride = themeModeOverride
+        self.surfaceGlassPreference = surfaceGlassPreference
+        self.overrideReduceTransparency = overrideReduceTransparency
+        self.mapViewportProvider = mapViewportProvider
+        self.backupPort = backupPort
+        self.activityImportPort = activityImportPort
+        self.healthKitImportPort = healthKitImportPort
+        self.routeGpxExportPort = routeGpxExportPort
+        self.regionPackDownloadPort = regionPackDownloadPort
+
+        var initialAtlas = atlasMap
+        if let graph = appGraph {
+            initialAtlas.locationAuthorization = graph.locationSession.authorizationStatus
+        }
+        self.atlasMap = initialAtlas
+        self.activeRide = activeRide
+        self.postRide = postRide
+        self.bulkImport = bulkImport
+        self.privacyZone = privacyZone
+        self.bikeGarage = bikeGarage
+        self.manualBackup = manualBackup
+        self.paywall = paywall
+        self.healthKitOnboarding = healthKitOnboarding
+        self.intentForwarder = intentForwarder ?? Self.makeKmpIntentForwarder(graph: appGraph)
+    }
+
+    public var resolvedThemeMode: TvThemeMode {
+        themeModeOverride ?? currentRoute.defaultThemeMode
+    }
+
+    public var resolvedTheme: TvTheme {
+        TvTheme.resolve(resolvedThemeMode)
+    }
+
+    public func makeMapViewportContext(for style: TraVerseMapBackdropStyle) -> TraVerseMapViewportContext {
+        TraVerseMapViewportContext(
+            style: style,
+            regionPackName: atlasMap.activePackName,
+            unlockedPercent: atlasMap.unlockedPercent,
+            unlockedHexCount: atlasMap.unlockedHexCount,
+            isFogOverlayVisible: atlasMap.isFogOverlayVisible,
+            isOffline: atlasMap.isOffline,
+            isReliefMode: atlasMap.isReliefMode,
+            privacyZoneMasked: atlasMap.privacyZoneMasked,
+            privacyRadiusMeters: privacyZone.radiusMeters,
+            privacyRadiusFraction: privacyZone.normalizedRadius,
+            isGpsSignalLost: activeRide.isGpsSignalLost,
+            mapFogTokens: resolvedTheme.mapFog
+        )
+    }
+
+    public func navigate(to route: TraVerseScreenRoute) {
+        currentRoute = route
+        switch route {
+        case .mapHomeDefault, .mapHomeDark, .mapHomeOffline, .mapHomeColdStartFog, .mapReliefModeToggle:
+            atlasMap.isOffline = (route == .mapHomeOffline)
+            atlasMap.isReliefMode = (route == .mapReliefModeToggle)
+            appGraph?.atlasMap.loadAtlas()
+        case .postRideShareCard:
+            preparePostcardExportPreview()
+        case .settingsPrivacyZoneEdit:
+            appGraph?.privacyZone.loadZones()
+        case .garageBikeDetail:
+            appGraph?.bikeGarage.loadGarage()
+        case .paywallProOffer, .paywallProFreeComparison:
+            appGraph?.paywall.load(isRideActive: activeRide.isRideActive)
+        default:
+            break
+        }
+    }
+
+    public func refreshTerritory() {
+        appGraph?.atlasMap.refreshTerritory()
+    }
+
+    public func retryRegionPackDownload() async {
+        atlasMap.errorMessage = nil
+        if let downloadPort = regionPackDownloadPort {
+            do {
+                let result = try await downloadPort.resumeDownload(packName: atlasMap.activePackName)
+                atlasMap.activeDownloadProgress = result.progressFraction
+                atlasMap.hasOfflineDownloadInterruption = false
+                if result.isComplete {
+                    appGraph?.atlasMap.loadAtlas()
+                }
+            } catch {
+                atlasMap.hasOfflineDownloadInterruption = true
+                atlasMap.errorMessage = "Не удалось возобновить загрузку Region Pack — проверьте сеть и повторите."
+            }
+            return
+        }
+
+        if appGraph != nil {
+            atlasMap.hasOfflineDownloadInterruption = true
+            atlasMap.errorMessage = "Загрузчик Region Pack не подключён — докачку можно выполнить позже по Wi-Fi."
+            return
+        }
+
+        atlasMap.hasOfflineDownloadInterruption = false
+    }
+
+    public func requestHealthKitImport() async {
+        lastHealthKitPromptCount += 1
+        healthKitOnboarding.errorMessage = nil
+        healthKitOnboarding.statusMessage = nil
+
+        if let importPort = healthKitImportPort {
+            healthKitOnboarding.isImporting = true
+            defer { healthKitOnboarding.isImporting = false }
+            do {
+                let result = try await importPort.requestAuthorizationAndImportRides()
+                healthKitOnboarding.importedRideCount = result.importedRideCount
+                healthKitOnboarding.unlockedHexCount = result.unlockedHexCount
+                healthKitOnboarding.statusMessage = "Импортировано \(result.importedRideCount) Ride · +\(result.unlockedHexCount) гексов (hk.sqlite)"
+                navigate(to: .onboardingTrialSoftSkip)
+            } catch TraVerseHealthKitImportError.authorizationDenied {
+                healthKitOnboarding.errorMessage = "Доступ к Apple Health отклонён — вы можете начать с Первого квеста или импорта .zip."
+            } catch {
+                healthKitOnboarding.errorMessage = "Не удалось прочитать тренировки Apple HealthKit (hk.sqlite)."
+            }
+            return
+        }
+
+        if appGraph != nil {
+            healthKitOnboarding.errorMessage = "Модуль чтения Apple HealthKit (hk.sqlite) не подключён — продолжите с Первого квеста или импорта .zip."
+            return
+        }
+
+        navigate(to: .onboardingTrialSoftSkip)
+    }
+
+    public func toggleAtlasRelief(selection: TvPillSelection) {
+        switch selection {
+        case .left:
+            atlasMap.isReliefMode = false
+            navigate(to: resolvedThemeMode == .atlasDark ? .mapHomeDark : .mapHomeDefault)
+        case .right:
+            atlasMap.isReliefMode = true
+            navigate(to: .mapReliefModeToggle)
+        }
+    }
+
+    // INVARIANT: ADR-001 §2 — Never enter active recording HUD without dispatching StartRide and starting background GPS session when appGraph is wired.
+    public func startQuestRide(questTitle: String? = nil) {
+        atlasMap.errorMessage = nil
+        activeRide.errorMessage = nil
+
+        if let graph = appGraph {
+            let rideId = TraVerseUuidV7Generator.generate()
+            do {
+                try graph.locationSession.startBackgroundSession(rideId: rideId)
+            } catch {
+                atlasMap.errorMessage = "Не удалось запустить фоновую запись GPS: проверьте разрешение геолокации."
+                return
+            }
+
+            if let forwarder = intentForwarder {
+                let dispatched = forwarder.startRide(title: questTitle ?? atlasMap.questTitleLight)
+                guard dispatched else {
+                    graph.locationSession.stopBackgroundSession()
+                    atlasMap.errorMessage = "Не удалось запустить WAL-запись заезда в ядре."
+                    return
+                }
+            }
+            activeRide.completedRideId = nil
+            activeRide.isScreenLocked = false
+            activeRide.maneuverDistanceText = nil
+            activeRide.maneuverInstructionText = nil
+            activeRide.toQuestGoalKmFormatted = "--"
+            activeRide.elapsedFormatted = TraVerseUiFormatters.formatElapsed(milliseconds: 0)
+            activeRide.distanceKmFormatted = "0.00"
+            activeRide.avgSpeedKmhFormatted = "0.0"
+            activeRide.newHexesFormatted = "000"
+            activeRide.walSavedPointsCount = 0
+        }
+
+        activeRide.phase = .recording
+        activeRide.isGpsSignalLost = false
+        navigate(to: .rideHudActiveSunlight)
+    }
+
+    public func exportQuestGpx() async {
+        lastGpxExportError = nil
+        lastGpxExportStatus = nil
+        guard let exportPort = routeGpxExportPort else {
+            lastGpxExportError = "Экспорт маршрута .gpx недоступен: сервис маршрута не подключён."
+            return
+        }
+        do {
+            let result = try await exportPort.exportPlannedRouteGpx(routeTitle: atlasMap.questTitleLight)
+            lastGpxExportStatus = "Маршрут экспортирован: \(result.fileURL.lastPathComponent) (\(result.byteCount) Б)"
+        } catch {
+            lastGpxExportError = "Не удалось экспортировать маршрут .gpx."
+        }
+    }
+
+    public func toggleRidePause() {
+        guard !activeRide.isScreenLocked else { return }
+        switch activeRide.phase {
+        case .paused:
+            activeRide.phase = .recording
+            appGraph?.activeRideHud.resumeRide()
+        case .recording:
+            activeRide.phase = .paused
+            appGraph?.activeRideHud.pauseRide()
+        case .idle, .finalizing, .summary:
+            return
+        }
+    }
+
+    public func toggleRideScreenLock() {
+        activeRide.isScreenLocked.toggle()
+    }
+
+    public func toggleRideVoiceGuidance() {
+        guard !activeRide.isScreenLocked else { return }
+        activeRide.isVoiceGuidanceEnabled.toggle()
+    }
+
+    public func updateRideProgressScrubber(_ normalizedValue: Double) {
+        guard !activeRide.isScreenLocked else { return }
+        activeRide.progressFraction = min(max(normalizedValue, 0.0), 1.0)
+    }
+
+    public func finishActiveRide() {
+        guard !activeRide.isScreenLocked,
+              activeRide.phase == .recording || activeRide.phase == .paused else { return }
+        activeRide.errorMessage = nil
+        activeRide.phase = .finalizing
+        appGraph?.activeRideHud.finishRide()
+
+        if appGraph != nil {
+            if let completedId = activeRide.completedRideId {
+                appGraph?.locationSession.stopBackgroundSession()
+                intentForwarder?.loadPostRideSummary(rideId: completedId)
+                activeRide.phase = .summary
+                navigate(to: .postRideAntiCheat)
+            }
+            return
+        }
+
+        activeRide.phase = .summary
+        navigate(to: .postRideAntiCheat)
+    }
+
+    public func notifyCompletedRideAvailable(rideId: String) {
+        activeRide.completedRideId = rideId
+        activeRide.phase = .summary
+        activeRide.errorMessage = nil
+        if appGraph != nil {
+            postRide.quarantinedSegmentCount = 0
+            postRide.canOverrideDescent = false
+            postRide.quarantinedTailKm = nil
+            postRide.quarantinedSpeedKmh = nil
+            postRide.integrity = .clean
+        }
+        appGraph?.locationSession.stopBackgroundSession()
+        intentForwarder?.loadPostRideSummary(rideId: rideId)
+        if currentRoute == .rideHudActiveSunlight || currentRoute == .rideHudGpsLostTunnel {
+            navigate(to: .postRideAntiCheat)
+        }
+    }
+
+    public func notifyRideDiscardedEmpty() {
+        activeRide.phase = .idle
+        activeRide.completedRideId = nil
+        activeRide.errorMessage = nil
+        appGraph?.locationSession.stopBackgroundSession()
+        if currentRoute == .rideHudActiveSunlight || currentRoute == .rideHudGpsLostTunnel {
+            navigate(to: .mapHomeDefault)
+        }
+    }
+
+    public func notifyRideStartFailed(message: String) {
+        activeRide.phase = .idle
+        activeRide.completedRideId = nil
+        activeRide.errorMessage = message
+        appGraph?.locationSession.stopBackgroundSession()
+        if currentRoute == .rideHudActiveSunlight || currentRoute == .rideHudGpsLostTunnel {
+            navigate(to: .mapHomeDefault)
+        }
+        atlasMap.errorMessage = message
+    }
+
+    public func keepQuarantinedTrim() {
+        postRide.integrity = .trimmedMotorized
+        navigate(to: .postRideShareCard)
+    }
+
+    public func overrideQuarantinedDescent() {
+        postRide.integrity = .userOverriddenDescent
+        if appGraph == nil {
+            postRide.quarantinedSegmentCount = 0
+            postRide.canOverrideDescent = false
+        }
+        intentForwarder?.overrideQuarantinedDescent()
+    }
+
+    public func preparePostcardExportPreview() {
+        guard postRide.isSocialShareEligible else { return }
+        postRide.errorMessage = nil
+        postRide.exportConfirmed = false
+        if let forwarder = intentForwarder {
+            postRide.isPreparingExport = true
+            let seed = Int64.random(in: 1...Int64.max)
+            forwarder.prepareExportPreview(seed: seed, forSocialShare: true)
+            return
+        }
+        if appGraph == nil {
+            postRide.isExportPreviewReady = true
+        }
+    }
+
+    public func notifyExportPreviewReady() {
+        postRide.isPreparingExport = false
+        postRide.isExportPreviewReady = true
+        postRide.errorMessage = nil
+    }
+
+    public func confirmPostcardShare() {
+        guard postRide.isSocialShareEligible else { return }
+        postRide.errorMessage = nil
+
+        if appGraph != nil && !postRide.isExportPreviewReady {
+            preparePostcardExportPreview()
+            postRide.errorMessage = "Готовим предпросмотр с маскировкой Privacy Zone перед экспортом."
+            return
+        }
+
+        appGraph?.postRideSummary.confirmExport()
+        if appGraph == nil || postRide.isExportPreviewReady {
+            postRide.exportConfirmed = true
+        }
+    }
+
+    public func dismissPostcardToAtlas() {
+        postRide.isExportPreviewReady = false
+        postRide.exportConfirmed = false
+        appGraph?.postRideSummary.clearExportPreview()
+        navigate(to: .mapHomeDefault)
+    }
+
+    public func handleImportedActivityFiles(_ urls: [URL]) async {
+        bulkImport.errorMessage = nil
+        guard !urls.isEmpty else {
+            bulkImport.errorMessage = "Не выбран файл .fit, .gpx, .tcx или .zip."
+            return
+        }
+
+        if let importPort = activityImportPort {
+            do {
+                let result = try await importPort.startImport(fileURLs: urls)
+                bulkImport.archiveName = result.archiveName
+                bulkImport.totalCount = max(1, result.queuedFileCount)
+                bulkImport.processedCount = 0
+                bulkImport.phase = .running
+                return
+            } catch {
+                bulkImport.errorMessage = "Не удалось запустить импорт выбранных файлов."
+                return
+            }
+        }
+
+        if let forwarder = intentForwarder {
+            let dispatched = forwarder.startActivityImport(fileURLs: urls)
+            if dispatched {
+                bulkImport.archiveName = urls.first?.lastPathComponent ?? bulkImport.archiveName
+                bulkImport.totalCount = urls.count
+                bulkImport.processedCount = 0
+                bulkImport.phase = .running
+            } else {
+                bulkImport.errorMessage = "Модуль локального парсера треков не подключён — импорт не запущен."
+            }
+            return
+        }
+
+        if appGraph != nil {
+            bulkImport.errorMessage = "Модуль локального импорта не подключён к графу."
+            return
+        }
+
+        bulkImport.archiveName = urls.first?.lastPathComponent ?? bulkImport.archiveName
+        bulkImport.totalCount = urls.count
+        bulkImport.processedCount = 0
+        bulkImport.phase = .running
+    }
+
+    public func cancelBulkImport() {
+        appGraph?.bulkImport.cancelImport()
+        bulkImport.phase = .cancelled
+    }
+
+    public func updatePrivacyZoneRadius(normalizedValue: Double) {
+        let clamped = min(max(normalizedValue, 0.0), 1.0)
+        let span = Double(PrivacyZoneUiSnapshot.maxRadiusMeters - PrivacyZoneUiSnapshot.minHomeRadiusMeters)
+        let raw = Double(PrivacyZoneUiSnapshot.minHomeRadiusMeters) + span * clamped
+        let stepped = Int((raw / 50.0).rounded() * 50.0)
+        privacyZone.radiusMeters = max(
+            PrivacyZoneUiSnapshot.minHomeRadiusMeters,
+            min(stepped, PrivacyZoneUiSnapshot.maxRadiusMeters)
+        )
+    }
+
+    public func selectPrivacyZoneCenter(_ center: RedactedGeoPoint) {
+        if privacyZone.isExistingZoneCenterLocked {
+            privacyZone.errorMessage = "Центр существующей Privacy Zone зафиксирован для сохранения persisted jitter. Для смены адреса создайте новую зону."
+            return
+        }
+        privacyZone.selectedCenter = center
+        privacyZone.errorMessage = nil
+    }
+
+    public func savePrivacyZoneAndOpenGarage() {
+        privacyZone.errorMessage = nil
+        privacyZone.isSaving = true
+        defer { privacyZone.isSaving = false }
+
+        if let forwarder = intentForwarder {
+            let saved = forwarder.savePrivacyZone(
+                name: privacyZone.zoneName,
+                radiusMeters: Double(privacyZone.radiusMeters),
+                center: privacyZone.selectedCenter
+            )
+            guard saved else {
+                privacyZone.errorMessage = privacyZone.selectedCenter == nil
+                    ? "Выберите центр Privacy Zone на карте перед сохранением."
+                    : "Не удалось сохранить Privacy Zone."
+                return
+            }
+            navigate(to: .garageBikeDetail)
+            return
+        }
+
+        if appGraph != nil {
+            privacyZone.errorMessage = "Адаптер сохранения Privacy Zone не подключён."
+            return
+        }
+
+        navigate(to: .garageBikeDetail)
+    }
+
+    public func selectGarageTab(_ selection: TvPillSelection) {
+        bikeGarage.selectedTab = (selection == .left) ? .maintenance : .rides
+    }
+
+    public func updateChainWearScrubber(_ normalizedValue: Double) {
+        let clamped = min(max(normalizedValue, 0.0), 1.0)
+        bikeGarage.chainKmCurrent = Int((Double(bikeGarage.chainKmLimit) * clamped).rounded())
+    }
+
+    public func recalculateGarageMileage() {
+        appGraph?.bikeGarage.recalculateMileage()
+    }
+
+    public func exportManualAtlasZip(destinationDirectoryURL: URL? = nil) async {
+        manualBackup.errorMessage = nil
+        guard let backupPort, let storagePaths = appGraph?.storagePaths else {
+            manualBackup.errorMessage = "Сервис бэкапа AtlasBackupService не подключён — база main.sqlite не изменена."
+            return
+        }
+
+        manualBackup.isExporting = true
+        defer { manualBackup.isExporting = false }
+
+        let targetDir = destinationDirectoryURL ?? storagePaths.mainSqliteURL.deletingLastPathComponent().appendingPathComponent("exports", isDirectory: true)
+        do {
+            try AtlasBackupPreconditionValidator.assertNotHealthKitPath(storagePaths.mainSqliteURL)
+            let result = try await backupPort.exportAtlasZip(
+                mainSqliteURL: storagePaths.mainSqliteURL,
+                destinationDirectoryURL: targetDir
+            )
+            let shortHash = String(result.sha256Hex.prefix(12)).uppercased()
+            manualBackup.lastExportedArchiveURL = result.archiveURL
+            manualBackup.lastSnapshotTimestamp = "SHA-256 \(shortHash)"
+            manualBackup.checksumVerifiedMessage = "Архив создан (\(result.byteCount) Б) · SHA-256 \(shortHash)"
+        } catch {
+            manualBackup.errorMessage = "Не удалось создать .zip бэкап main.sqlite."
+        }
+    }
+
+    public func restoreManualAtlasZip(from archiveURL: URL) async {
+        manualBackup.errorMessage = nil
+        guard let backupPort, let storagePaths = appGraph?.storagePaths else {
+            manualBackup.errorMessage = "Сервис восстановления AtlasBackupService не подключён — база main.sqlite не изменена."
+            return
+        }
+
+        manualBackup.isRestoring = true
+        defer { manualBackup.isRestoring = false }
+
+        do {
+            _ = try AtlasBackupPreconditionValidator.validateZipArchiveForRestore(
+                at: archiveURL,
+                mainSqliteURL: storagePaths.mainSqliteURL
+            )
+            let result = try await backupPort.restoreAtlasZip(
+                archiveURL: archiveURL,
+                mainSqliteURL: storagePaths.mainSqliteURL
+            )
+            let shortHash = String(result.sha256Hex.prefix(12)).uppercased()
+            manualBackup.checksumVerifiedMessage = "SHA-256 \(shortHash) подтверждён · восстановлено \(result.restoredRideCount) Ride"
+        } catch {
+            manualBackup.errorMessage = "Некорректный .zip архив или ошибка SHA-256 — база main.sqlite не изменена."
+        }
+    }
+
+    public func selectPaywallSku(_ sku: TraVersePaywallSku) {
+        paywall.selectedSku = sku
+        intentForwarder?.selectPaywallSku(sku)
+    }
+
+    public func startSelectedPaywallPurchase() {
+        paywall.isPurchaseInProgress = true
+        intentForwarder?.purchaseSelectedSku()
+        appGraph?.paywall.refreshEntitlement(isRideActive: activeRide.isRideActive)
+        paywall.isPurchaseInProgress = false
+    }
+
+    public func restorePaywallPurchases() {
+        paywall.isRestoreInProgress = true
+        appGraph?.paywall.restorePurchases()
+        paywall.isRestoreInProgress = false
+    }
+
+    public func continueFreeFromPaywall() {
+        intentForwarder?.continueFree()
+        navigate(to: .mapHomeDefault)
+    }
+
+    public func observeKmpStateStreams() async {
+        await runKmpStateObservationIfAvailable()
+    }
+}
+
+public protocol TraVerseKmpIntentForwarding: AnyObject, Sendable {
+    func startRide(title: String?) -> Bool
+    func loadPostRideSummary(rideId: String)
+    func loadCompletedRideSummaryIfAvailable()
+    func prepareExportPreview(seed: Int64, forSocialShare: Bool)
+    func savePrivacyZone(name: String, radiusMeters: Double, center: RedactedGeoPoint?) -> Bool
+    func startActivityImport(fileURLs: [URL]) -> Bool
+    func overrideQuarantinedDescent()
+    func selectPaywallSku(_ sku: TraVersePaywallSku)
+    func purchaseSelectedSku()
+    func continueFree()
+}

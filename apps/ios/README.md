@@ -1,9 +1,11 @@
 # `apps/ios` — Thin Native SwiftUI Shell (Layer 4)
 
-> **GATE `#29 Stage B [READY FOR DEV]`**: В этом каталоге **запрещено** создавать продакшн-экраны и SwiftUI-вьюшки до утверждения соответствующих секций `[READY FOR DEV]` на странице `03 · Готово к разработке` канонического файла Figma (`docs/design/README.md`).
+Тонкий нативный iOS-слой (`iOS 16.4+`) из двух SwiftPM-таргетов:
 
-## Архитектурная роль (`ADR-001` / `ADR-005`)
+- **`TraVerseAppCore`** — не-UI Composition Root (`TraVerseAppGraph`, порты локации/HealthKit/RevenueCat/Observability, `DlopenNativeCoreBridge`, адаптеры SKIE `Kmp*Adapter`).
+- **`TraVerseAppUI`** — тонкий SwiftUI UI для всех 5 утверждённых флоу / 19 экранов (`rev-006`, Figma `[READY FOR DEV]` на `03 · Готово к разработке`), построенный строго на токенах `TvTheme` и 23 `Tv*` компонентах из `packages/design-system` (Gate 6: 0 хардкода) с `.glassEffect()` на iOS 26, `.ultraThinMaterial` на iOS 16.4–25 и строго непрозрачным `SunlightHUD`.
 
-- **Минимальная ОС**: `iOS 16.4+` (нативный Liquid Glass `.glassEffect(_:in:)` под `@available(iOS 26.0, *)`, `.ultraThinMaterial` fallback на `16.4–25`).
-- **Слой DAG (`L4 → {L3, L2, L0}`)**: тонкий Composition Root, потребляющий `packages/presentation-core` (через Touchlab SKIE `AsyncSequence`), `packages/storage`, `packages/platform-adapters`, `packages/map-fog-engine` и `packages/design-system`.
+## Архитектурная роль (`ADR-001` / `ADR-005` / `ADR-006`)
+
+- **Слой DAG (`L4 → {L3, L2, L0}`)**: потребляет `packages/presentation-core` (через Touchlab SKIE `AsyncSequence`), `packages/design-system`, `packages/storage`, `packages/platform-adapters` и `packages/map-fog-engine`.
 - **Единый нативный фреймворк**: линкует `TraVerseNativeCore.xcframework` ровно один раз (собирается из `apps/native-core` через `OBJECT`-библиотеки `ride-recording-core`, `offline-routing-core`, `map-fog-engine/fog-prep`).
