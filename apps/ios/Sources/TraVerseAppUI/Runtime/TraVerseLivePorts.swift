@@ -9,6 +9,7 @@ public extension TraVerseUiStore {
         riderID: String,
         map: LiveMapLibreViewportProvider,
         regionPackSources: [String: URL],
+        elevationProvider: NativeElevationProvider? = nil,
         persistImportedActivities: @escaping @Sendable ([ImportedActivity]) throws -> Void,
         plannedRoute: @escaping @Sendable () throws -> [NativeTrackPoint],
         activeZones: @escaping @Sendable () throws -> [NativeCircle]
@@ -21,7 +22,7 @@ public extension TraVerseUiStore {
                 try await map.reloadExploredCells(nativeCore: graph.nativeCore) { try await storage.unlockedCellIDs() }
             },
             backupPort: LiveAtlasBackupAdapter(storage: storage),
-            activityImportPort: NativeActivityImportAdapter(nativeCore: graph.nativeCore, save: persistImportedActivities),
+            activityImportPort: NativeActivityImportAdapter(nativeCore: graph.nativeCore, elevationProvider: elevationProvider, save: persistImportedActivities),
             healthKitImportPort: LiveHealthKitImportAdapter(store: HealthKitCyclingStore(), storage: storage,
                 nativeCore: graph.nativeCore, riderID: riderID),
             routeGpxExportPort: LiveRouteGpxExportAdapter(nativeCore: graph.nativeCore, plannedRoute: plannedRoute, activeZones: activeZones),

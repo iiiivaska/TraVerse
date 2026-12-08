@@ -7,6 +7,7 @@ import TraVerseAppCore
 @testable import TraVerseAppUI
 
 private struct ThreadCheckingBridge: NativeCoreBridging {
+    var verifyEligiblePoints: @Sendable ([NativeTrackPoint]) -> Void = { _ in }
     let core: DlopenNativeCoreBridge
     func abiSnapshot() throws -> NativeCoreABISnapshot { try core.abiSnapshot() }
     func close() { core.close() }
@@ -18,8 +19,12 @@ private struct ThreadCheckingBridge: NativeCoreBridging {
         XCTAssertFalse(Thread.isMainThread)
         return try core.streamImportZip(fd: fd)
     }
+    func eligibleImportSegments(_ points: [NativeTrackPoint], elevationProvider: NativeElevationProvider?) throws -> [[NativeTrackPoint]] {
+        try core.eligibleImportSegments(points, elevationProvider: elevationProvider)
+    }
     func trackToCells(_ points: [NativeTrackPoint], resolution: Int32) throws -> [UInt64] {
         XCTAssertFalse(Thread.isMainThread)
+        verifyEligiblePoints(points)
         return try core.trackToCells(points, resolution: resolution)
     }
 }
@@ -71,6 +76,63 @@ final class LivePortsTests: XCTestCase {
         let result = try await adapter.startImport(fileURLs: [file])
         XCTAssertEqual(result.queuedFileCount, 1)
     }
+    func testImportUnlocksOnlyCyclingPrefixBeforeMotorizedTailAndTeleport() async throws {
+        let core = try bridge()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".gpx")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let samples = [(0.0, "00"), (0.001, "20"), (0.0031, "30"), (0.0052, "40"), (0.0073, "50"), (1.0, "51")]
+        let points = samples.map { lat, seconds in
+            "<trkpt lat=\"\(lat)\" lon=\"0\"><time>2025-01-01T00:00:\(seconds)Z</time></trkpt>"
+        }.joined()
+        try Data("<gpx><trk><trkseg>\(points)</trkseg></trk></gpx>".utf8).write(to: file)
+        let expected = try samples.prefix(2).map { try core.latLngToCell(lat: $0.0, lon: 0, resolution: 10) }
+        let rejected = try samples.dropFirst(2).map { try core.latLngToCell(lat: $0.0, lon: 0, resolution: 10) }
+        let bridge = ThreadCheckingBridge(verifyEligiblePoints: { points in
+            XCTAssertEqual(points.map(\.lat), [0.0, 0.001])
+        }, core: core)
+        let descending: NativeElevationProvider = { lat, _ in 500 - lat * 111_200 * 0.05 }
+        for provider in [nil, descending] {
+            let adapter = NativeActivityImportAdapter(nativeCore: bridge, elevationProvider: provider) { tracks in
+                let cells = Set(try XCTUnwrap(tracks.first).cells)
+                XCTAssertTrue(cells.isSuperset(of: expected))
+                XCTAssertTrue(cells.isDisjoint(with: rejected))
+                XCTAssertEqual(tracks.first?.track.points.count, 6)
+            }
+            let result = try await adapter.startImport(fileURLs: [file])
+            XCTAssertGreaterThan(try XCTUnwrap(result.completedHexCount), 0)
+        }
+    }
+
+    func testImportRejectsSustainedFastTrackWithoutDEM() async throws {
+        try await checkSustainedImport(elevationProvider: nil, shouldUnlock: false)
+    }
+
+    func testImportUsesDEMToDistinguishFlatRoadFromDescent() async throws {
+        try await checkSustainedImport(elevationProvider: { _, _ in 500 }, shouldUnlock: false)
+        try await checkSustainedImport(elevationProvider: { lat, _ in 500 - lat * 111_200 * 0.05 }, shouldUnlock: true)
+    }
+
+    private func checkSustainedImport(elevationProvider: NativeElevationProvider?, shouldUnlock: Bool) async throws {
+        let core = try bridge()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".gpx")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let latitudes = [0.0, 0.001375, 0.002750, 0.004125, 0.005500]
+        let points = zip(latitudes, ["00", "10", "20", "30", "40"]).map { lat, seconds in
+            "<trkpt lat=\"\(lat)\" lon=\"0\"><time>2025-01-01T00:00:\(seconds)Z</time></trkpt>"
+        }.joined()
+        try Data("<gpx><trk><trkseg>\(points)</trkseg></trk></gpx>".utf8).write(to: file)
+        let slowReference = latitudes.enumerated().map { index, lat in
+            NativeTrackPoint(timestampMs: Int64(index + 1) * 30_000, lat: lat, lon: 0)
+        }
+        let expected = try core.trackToCells(slowReference, resolution: 10)
+        XCTAssertFalse(expected.isEmpty)
+        let adapter = NativeActivityImportAdapter(nativeCore: core, elevationProvider: elevationProvider) { tracks in
+            XCTAssertEqual(try XCTUnwrap(tracks.first).cells, shouldUnlock ? expected : [])
+        }
+        let result = try await adapter.startImport(fileURLs: [file])
+        XCTAssertEqual(result.queuedFileCount, 1)
+    }
+
     private func writePack(at source: URL, data: Data) throws -> Data {
         try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
         let sha = AtlasBackupPreconditionValidator.sha256Hex(of: data)

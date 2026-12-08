@@ -319,6 +319,17 @@ class AtlasBackupService(
     }
 
     companion object {
+        private fun mergeQuestUsage(local: List<Long>, archive: List<Long>): List<Long> {
+            val localCounts = local.groupingBy { it }.eachCount()
+            val archiveCounts = archive.groupingBy { it }.eachCount()
+            return buildList {
+                for (timestamp in (localCounts.keys + archiveCounts.keys).sorted()) {
+                    val uses = maxOf(localCounts[timestamp] ?: 0, archiveCounts[timestamp] ?: 0)
+                    repeat(uses) { add(timestamp) }
+                }
+            }
+        }
+
         private suspend fun mergeEntities(
             storage: StoragePort,
             deduplicator: MultiSourceDeduplicator,
@@ -402,7 +413,23 @@ class AtlasBackupService(
             }
 
             entitlementState?.let { storage.saveEntitlementState(it) }
-            quotaState?.let { storage.saveQuotaState(it) }
+            quotaState?.let { archive ->
+                val local = storage.getQuotaState()
+                val switchOrder = compareValues(local.lastHomePackSwitchEpochMs, archive.lastHomePackSwitchEpochMs)
+                storage.saveQuotaState(
+                    QuotaState(
+                        onboardingFirstQuestUsed = local.onboardingFirstQuestUsed || archive.onboardingFirstQuestUsed,
+                        smartQuestUsageEpochMs = mergeQuestUsage(local.smartQuestUsageEpochMs, archive.smartQuestUsageEpochMs),
+                        maxSeenWallClockMs = maxOf(local.maxSeenWallClockMs, archive.maxSeenWallClockMs),
+                        lastHomePackSwitchEpochMs = if (switchOrder < 0) archive.lastHomePackSwitchEpochMs else local.lastHomePackSwitchEpochMs,
+                        homeRegionPackId = when {
+                            switchOrder < 0 -> archive.homeRegionPackId
+                            switchOrder > 0 -> local.homeRegionPackId
+                            else -> local.homeRegionPackId ?: archive.homeRegionPackId
+                        },
+                    ),
+                )
+            }
 
             val rebuilt = storage.rebuildUnlockedHexes()
             return AtlasRestoreSummary(

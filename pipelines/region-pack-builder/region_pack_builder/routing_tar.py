@@ -108,6 +108,15 @@ def tile_for_lat_lon(lat: float, lon: float, level: int) -> CanonicalTile:
     return CanonicalTile(level=level, tile_id=row * ncols + col)
 
 
+def owned_l2_tiles_for_bbox(bounds: Sequence[float]) -> list[int]:
+    bbox = BBox.from_values(*bounds)
+    size = TILE_SIZES_DEG[2]
+    cols = TILE_COLS[2]
+    rows = range(math.floor(bbox.min_lat / size), math.ceil(bbox.max_lat / size))
+    columns = range(math.floor(bbox.min_lon / size), math.ceil(bbox.max_lon / size))
+    return [(row + TILE_ROWS[2] // 2) * cols + col + cols // 2 for row in rows for col in columns]
+
+
 def _pad_to_512(size: int) -> int:
     rem = size % TAR_BLOCK_SIZE
     return 0 if rem == 0 else (TAR_BLOCK_SIZE - rem)

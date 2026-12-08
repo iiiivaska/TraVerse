@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PIPELINE = ROOT / "pipelines/region-pack-builder"
 sys.path.insert(0, str(PIPELINE))
 from region_pack_builder.epoch import DEFAULT_GRAPH_LUA_PATH, sha256_file
-from region_pack_builder.routing_tar import tile_for_lat_lon
+from region_pack_builder.routing_tar import owned_l2_tiles_for_bbox
 
 FIXTURE = PIPELINE / "tests/fixtures/moscow/inputs.zip"
 OUTPUT = ROOT / "build/test-packs/ru-mow-moscow-center"
@@ -119,12 +119,7 @@ def main():
             },
         }
         (work / "epoch.json").write_text(json.dumps(epoch))
-        west, south, east, north = config["bbox"]
-        owned = {
-            tile_for_lat_lon(lat, lon, 2).tile_id
-            for lat in (south, north)
-            for lon in (west, east)
-        }
+        owned = owned_l2_tiles_for_bbox(config["bbox"])
         bundle = work / "bundle"
         cli = [sys.executable, str(PIPELINE / "cli.py")]
         subprocess.run(
@@ -142,7 +137,7 @@ def main():
                 "--tiles-dir",
                 work / "tiles",
                 "--owned-l2-tiles",
-                ",".join(map(str, sorted(owned))),
+                ",".join(map(str, owned)),
                 "--basemap-pmtiles",
                 work / "basemap.pmtiles",
                 "--hex-input-json",

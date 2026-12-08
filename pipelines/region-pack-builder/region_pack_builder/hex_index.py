@@ -26,6 +26,26 @@ MIN_DEM_ELEVATION_M = -500
 MAX_DEM_ELEVATION_M = 9000
 
 
+def sample_srtm_elevation(grid: bytes, side: int, lat: float, lon: float, origin_lat=55, origin_lon=37) -> int:
+    last = side - 1
+    row = min(last, max(0, round((origin_lat + 1 - lat) * last)))
+    col = min(last, max(0, round((lon - origin_lon) * last)))
+
+    def elevation(r, c):
+        return struct.unpack_from(">h", grid, 2 * (r * side + c))[0]
+
+    height = elevation(row, col)
+    if MIN_DEM_ELEVATION_M <= height <= MAX_DEM_ELEVATION_M:
+        return height
+    candidates = []
+    for r in range(max(0, row - 5), min(last, row + 5) + 1):
+        for c in range(max(0, col - 5), min(last, col + 5) + 1):
+            height = elevation(r, c)
+            if MIN_DEM_ELEVATION_M <= height <= MAX_DEM_ELEVATION_M:
+                candidates.append(((r - row) ** 2 + (c - col) ** 2, height))
+    return min(candidates, default=(0, 0))[1]
+
+
 class HexIndexError(ValueError):
     pass
 

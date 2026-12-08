@@ -6,7 +6,6 @@ import json
 import math
 import os
 import shutil
-import struct
 import subprocess
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -23,6 +22,7 @@ from valhalla.baldr import GraphId
 from valhalla.baldr.utils import GraphUtils
 
 from region_pack_builder.epoch import DEFAULT_GRAPH_LUA_PATH, sha256_file
+from region_pack_builder.hex_index import sample_srtm_elevation
 from region_pack_builder.routing_tar import CanonicalTile
 
 
@@ -217,8 +217,7 @@ def graph_cells(cfg, tiles, bbox, dem):
     for cell in sorted(cells):
         lat, lon = h3.cell_to_latlng(cell)
         if west < lon < east and south < lat < north:
-            row, col = round((56 - lat) * (side - 1)), round((lon - 37) * (side - 1))
-            (height,) = struct.unpack_from(">h", grid, 2 * (row * side + col))
+            height = sample_srtm_elevation(grid, side, lat, lon)
             records.append({"h3_index": cell, "elevation_m": height})
     print(f"{edge_count} directed graph edges, {len(records)} rideable H3 cells")
     return records

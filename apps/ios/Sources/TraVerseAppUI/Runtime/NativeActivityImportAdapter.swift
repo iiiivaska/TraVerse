@@ -9,10 +9,13 @@ public struct ImportedActivity: Sendable {
 
 public struct NativeActivityImportAdapter: TraVerseActivityImportPort {
     private let nativeCore: any NativeCoreBridging
+    private let elevationProvider: NativeElevationProvider?
     private let save: @Sendable ([ImportedActivity]) throws -> Void
 
-    public init(nativeCore: any NativeCoreBridging, save: @escaping @Sendable ([ImportedActivity]) throws -> Void) {
+    public init(nativeCore: any NativeCoreBridging, elevationProvider: NativeElevationProvider? = nil,
+                save: @escaping @Sendable ([ImportedActivity]) throws -> Void) {
         self.nativeCore = nativeCore
+        self.elevationProvider = elevationProvider
         self.save = save
     }
 
@@ -34,8 +37,12 @@ public struct NativeActivityImportAdapter: TraVerseActivityImportPort {
                     default: throw CocoaError(.fileReadUnsupportedScheme)
                     }
                     for track in tracks {
-                        let cells = try nativeCore.trackToCells(track.points, resolution: 10)
-                        activities.append(ImportedActivity(track: track, cells: cells))
+                        let segments = try nativeCore.eligibleImportSegments(track.points, elevationProvider: elevationProvider)
+                        var cells = Set<UInt64>()
+                        for segment in segments {
+                            cells.formUnion(try nativeCore.trackToCells(segment, resolution: 10))
+                        }
+                        activities.append(ImportedActivity(track: track, cells: cells.sorted()))
                     }
                 }
                 guard !activities.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
