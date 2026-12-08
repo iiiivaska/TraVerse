@@ -70,10 +70,6 @@ android {
             // INVARIANT: uncompressed 16 KB aligned .so storage required for zipalign -c -P 16.
             useLegacyPackaging = false
         }
-        dex {
-            // WHY: compress DEX entries so Debug and Release APKs stay well below the Gate 3 55 MiB budget while jniLibs stay uncompressed 16 KB aligned.
-            useLegacyPackaging = true
-        }
     }
 
     buildFeatures {
@@ -92,6 +88,13 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+    }
+}
+
+// WHY: compress DEX only in Debug so Debug APK stays well below Gate 3 55 MiB while Release keeps direct ART mmap DEX (~23 MiB).
+androidComponents {
+    onVariants(selector().withBuildType("debug")) { variant ->
+        variant.packaging.dex.useLegacyPackaging.set(true)
     }
 }
 

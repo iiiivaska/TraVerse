@@ -144,6 +144,53 @@ public protocol RevenueCatSwiftSdkClient: Sendable {
     func logOut() async -> BillingRemoteSnapshot?
 }
 
+public struct MappedIosEntitlementRecord: Equatable, Sendable {
+    public let productIdentifier: String
+    public let isActive: Bool
+    public let isTrialPeriod: Bool
+    public let expirationEpochMs: Int64?
+
+    public init(
+        productIdentifier: String,
+        isActive: Bool,
+        isTrialPeriod: Bool = false,
+        expirationEpochMs: Int64? = nil
+    ) {
+        self.productIdentifier = productIdentifier
+        self.isActive = isActive
+        self.isTrialPeriod = isTrialPeriod
+        self.expirationEpochMs = expirationEpochMs
+    }
+}
+
+public struct RawIosCustomerInfoInput: Equatable, Sendable {
+    public let originalAppUserId: String
+    public let verification: RevenueCat.VerificationResult
+    public let activeSubscriptions: Set<String>
+    public let nonSubscriptionProductIds: Set<String>
+    public let allEntitlements: [MappedIosEntitlementRecord]
+    public let annualExpirationEpochMs: Int64?
+    public let monthlyExpirationEpochMs: Int64?
+
+    public init(
+        originalAppUserId: String,
+        verification: RevenueCat.VerificationResult,
+        activeSubscriptions: Set<String> = [],
+        nonSubscriptionProductIds: Set<String> = [],
+        allEntitlements: [MappedIosEntitlementRecord] = [],
+        annualExpirationEpochMs: Int64? = nil,
+        monthlyExpirationEpochMs: Int64? = nil
+    ) {
+        self.originalAppUserId = originalAppUserId
+        self.verification = verification
+        self.activeSubscriptions = activeSubscriptions
+        self.nonSubscriptionProductIds = nonSubscriptionProductIds
+        self.allEntitlements = allEntitlements
+        self.annualExpirationEpochMs = annualExpirationEpochMs
+        self.monthlyExpirationEpochMs = monthlyExpirationEpochMs
+    }
+}
+
 public final class LiveRevenueCatSwiftSdkClient: RevenueCatSwiftSdkClient, @unchecked Sendable {
     public static let foundingLifetimeMetadataKey = "founding_lifetime_enabled"
 
@@ -180,15 +227,17 @@ public final class LiveRevenueCatSwiftSdkClient: RevenueCatSwiftSdkClient, @unch
         guard isConfigured else { return nil }
         do {
             let onlineInfo = try await RevenueCat.Purchases.shared.customerInfo(fetchPolicy: .fetchCurrent)
+            // INVARIANT: ADR-004 §2.2 anti-loop — Offline Entitlements (.verifiedOnDevice / .failed) MUST be treated as offline/cached.
+            let isConfirmedOnline = !Self.isOfflineOrUnverified(onlineInfo.entitlements.verification)
             let offerEnabled: Bool
-            if let currentOffering = try? await RevenueCat.Purchases.shared.offerings().current {
+            if isConfirmedOnline, let currentOffering = try? await RevenueCat.Purchases.shared.offerings().current {
                 offerEnabled = Self.parseFoundingLifetimeEnabled(currentOffering)
             } else {
                 offerEnabled = false
             }
             return Self.mapCustomerInfo(
                 onlineInfo,
-                isFromCache: false,
+                isFromCache: !isConfirmedOnline,
                 foundingLifetimeOfferEnabled: offerEnabled
             )
         } catch {
@@ -220,10 +269,12 @@ public final class LiveRevenueCatSwiftSdkClient: RevenueCatSwiftSdkClient, @unch
                 freeTrialDays: sku == .proAnnual ? 14 : 0
             )
         }
-        return BillingStorefrontSnapshot(
+        // INVARIANT: ADR-004 §2.1 — offerings() can return cached data offline; gate Founding Lifetime behind confirmed live .fetchCurrent.
+        let isConfirmedOnline = await verifyLiveOnlineConnectivity()
+        return Self.resolveStorefrontSnapshot(
             prices: prices,
-            isFromOnlineOfferings: true,
-            foundingLifetimeOfferEnabled: Self.parseFoundingLifetimeEnabled(currentOffering)
+            isConfirmedOnline: isConfirmedOnline,
+            rawFoundingLifetimeEnabled: Self.parseFoundingLifetimeEnabled(currentOffering)
         )
     }
 
@@ -236,9 +287,12 @@ public final class LiveRevenueCatSwiftSdkClient: RevenueCatSwiftSdkClient, @unch
             guard let currentOffering = offerings.current else {
                 return .failed("No active store offering available")
             }
-            let lifetimeEnabled = Self.parseFoundingLifetimeEnabled(currentOffering)
-            if sku == .foundingLifetime && !lifetimeEnabled {
-                return .failed("Founding Lifetime offer is currently unavailable")
+            let rawLifetimeEnabled = Self.parseFoundingLifetimeEnabled(currentOffering)
+            if sku == .foundingLifetime {
+                let isConfirmedOnline = await verifyLiveOnlineConnectivity()
+                if !isConfirmedOnline || !rawLifetimeEnabled {
+                    return .failed("Founding Lifetime offer is currently unavailable")
+                }
             }
             guard let package = Self.findPackage(in: currentOffering, sku: sku) else {
                 return .failed("Product \(sku.rawValue) is unavailable in current offering")
@@ -247,10 +301,11 @@ public final class LiveRevenueCatSwiftSdkClient: RevenueCatSwiftSdkClient, @unch
             if result.userCancelled {
                 return .cancelled
             }
+            let isConfirmedOnline = !Self.isOfflineOrUnverified(result.customerInfo.entitlements.verification)
             let snapshot = Self.mapCustomerInfo(
                 result.customerInfo,
-                isFromCache: false,
-                foundingLifetimeOfferEnabled: lifetimeEnabled
+                isFromCache: !isConfirmedOnline,
+                foundingLifetimeOfferEnabled: isConfirmedOnline && rawLifetimeEnabled
             )
             return .purchased(snapshot)
         } catch {
@@ -264,8 +319,9 @@ public final class LiveRevenueCatSwiftSdkClient: RevenueCatSwiftSdkClient, @unch
         }
         do {
             let info = try await RevenueCat.Purchases.shared.restorePurchases()
+            let isConfirmedOnline = !Self.isOfflineOrUnverified(info.entitlements.verification)
             let offerEnabled: Bool
-            if let currentOffering = try? await RevenueCat.Purchases.shared.offerings().current {
+            if isConfirmedOnline, let currentOffering = try? await RevenueCat.Purchases.shared.offerings().current {
                 offerEnabled = Self.parseFoundingLifetimeEnabled(currentOffering)
             } else {
                 offerEnabled = false
@@ -273,7 +329,7 @@ public final class LiveRevenueCatSwiftSdkClient: RevenueCatSwiftSdkClient, @unch
             return .purchased(
                 Self.mapCustomerInfo(
                     info,
-                    isFromCache: false,
+                    isFromCache: !isConfirmedOnline,
                     foundingLifetimeOfferEnabled: offerEnabled
                 )
             )
@@ -286,6 +342,29 @@ public final class LiveRevenueCatSwiftSdkClient: RevenueCatSwiftSdkClient, @unch
         guard isConfigured else { return nil }
         guard let info = try? await RevenueCat.Purchases.shared.logOut() else { return nil }
         return Self.mapCustomerInfo(info, isFromCache: false, foundingLifetimeOfferEnabled: false)
+    }
+
+    private func verifyLiveOnlineConnectivity() async -> Bool {
+        guard let liveInfo = try? await RevenueCat.Purchases.shared.customerInfo(fetchPolicy: .fetchCurrent) else {
+            return false
+        }
+        return !Self.isOfflineOrUnverified(liveInfo.entitlements.verification)
+    }
+
+    public static func isOfflineOrUnverified(_ verification: RevenueCat.VerificationResult) -> Bool {
+        verification == .verifiedOnDevice || verification == .failed
+    }
+
+    public static func resolveStorefrontSnapshot(
+        prices: [BillingSkuId: BillingLocalizedOfferingPrice],
+        isConfirmedOnline: Bool,
+        rawFoundingLifetimeEnabled: Bool
+    ) -> BillingStorefrontSnapshot {
+        BillingStorefrontSnapshot(
+            prices: prices,
+            isFromOnlineOfferings: isConfirmedOnline,
+            foundingLifetimeOfferEnabled: isConfirmedOnline && rawFoundingLifetimeEnabled
+        )
     }
 
     private static func parseFoundingLifetimeEnabled(_ offering: RevenueCat.Offering) -> Bool {
@@ -337,23 +416,65 @@ public final class LiveRevenueCatSwiftSdkClient: RevenueCatSwiftSdkClient, @unch
         isFromCache: Bool,
         foundingLifetimeOfferEnabled: Bool
     ) -> BillingRemoteSnapshot {
-        let activeEntitlements = Array(info.entitlements.active.values)
-        var activeProducts = info.activeSubscriptions
+        let allEntitlements = info.entitlements.all.values.map { ent in
+            MappedIosEntitlementRecord(
+                productIdentifier: ent.productIdentifier,
+                isActive: ent.isActive,
+                isTrialPeriod: ent.periodType == .trial,
+                expirationEpochMs: ent.expirationDate.map { Int64(($0.timeIntervalSince1970 * 1000.0).rounded()) }
+            )
+        }
+        let raw = RawIosCustomerInfoInput(
+            originalAppUserId: info.originalAppUserId,
+            verification: info.entitlements.verification,
+            activeSubscriptions: info.activeSubscriptions,
+            nonSubscriptionProductIds: Set(info.nonSubscriptions.map(\.productIdentifier)),
+            allEntitlements: allEntitlements,
+            annualExpirationEpochMs: info.expirationDate(forProductIdentifier: BillingSkuId.proAnnual.rawValue)
+                .map { Int64(($0.timeIntervalSince1970 * 1000.0).rounded()) },
+            monthlyExpirationEpochMs: info.expirationDate(forProductIdentifier: BillingSkuId.proMonthly.rawValue)
+                .map { Int64(($0.timeIntervalSince1970 * 1000.0).rounded()) }
+        )
+        return mapRawCustomerInfo(
+            raw,
+            isFromCache: isFromCache,
+            foundingLifetimeOfferEnabled: foundingLifetimeOfferEnabled
+        )
+    }
+
+    public static func mapRawCustomerInfo(
+        _ raw: RawIosCustomerInfoInput,
+        isFromCache: Bool,
+        foundingLifetimeOfferEnabled: Bool
+    ) -> BillingRemoteSnapshot {
+        // INVARIANT: ADR-004 §2.2 anti-loop — .verifiedOnDevice and .failed MUST NEVER claim online verification.
+        let effectiveFromCache = isFromCache || isOfflineOrUnverified(raw.verification)
+        let isOnline = !effectiveFromCache
+        let activeEntitlements = raw.allEntitlements.filter(\.isActive)
+        let lifetimeId = BillingSkuId.foundingLifetime.rawValue
+
+        // INVARIANT: ADR-004 §3 (Refunded / Chargeback) — never trust historical nonSubscriptions alone; require active entitlement for Founding Lifetime.
+        let lifetimeActive = activeEntitlements.contains { $0.productIdentifier == lifetimeId }
+        let lifetimeRevokedInEntitlements = raw.allEntitlements.contains { $0.productIdentifier == lifetimeId && !$0.isActive }
+        let lifetimeHistoricalTx = raw.nonSubscriptionProductIds.contains(lifetimeId)
+
+        var activeProducts = raw.activeSubscriptions
         for ent in activeEntitlements {
             activeProducts.insert(ent.productIdentifier)
         }
-        let nonConsumables = Set(info.nonSubscriptions.map(\.productIdentifier))
 
-        let hasLifetime = nonConsumables.contains(BillingSkuId.foundingLifetime.rawValue)
-            || activeProducts.contains(BillingSkuId.foundingLifetime.rawValue)
+        let isLifetimeRevoked = !lifetimeActive
+            && activeProducts.isEmpty
+            && (lifetimeRevokedInEntitlements || lifetimeHistoricalTx)
+
         let annualEntitlement = activeEntitlements.first { $0.productIdentifier == BillingSkuId.proAnnual.rawValue }
         let monthlyEntitlement = activeEntitlements.first { $0.productIdentifier == BillingSkuId.proMonthly.rawValue }
         let hasAnnual = activeProducts.contains(BillingSkuId.proAnnual.rawValue)
         let hasMonthly = activeProducts.contains(BillingSkuId.proMonthly.rawValue)
-        let isTrial = annualEntitlement?.periodType == .trial
+        let isTrial = annualEntitlement?.isTrialPeriod == true
 
         let planType: BillingPlanKind
-        if hasLifetime {
+        if lifetimeActive {
             planType = .foundingLifetime
         } else if hasAnnual && isTrial {
             planType = .proTrialAnnual
@@ -365,22 +486,20 @@ public final class LiveRevenueCatSwiftSdkClient: RevenueCatSwiftSdkClient, @unch
             planType = .none
         }
 
-        let expirationDate = annualEntitlement?.expirationDate
-            ?? monthlyEntitlement?.expirationDate
-            ?? activeEntitlements.compactMap(\.expirationDate).max()
-            ?? info.expirationDate(forProductIdentifier: BillingSkuId.proAnnual.rawValue)
-            ?? info.expirationDate(forProductIdentifier: BillingSkuId.proMonthly.rawValue)
-        let paidThroughMs = expirationDate.map { Int64(($0.timeIntervalSince1970 * 1000.0).rounded()) }
+        let paidThroughMs = annualEntitlement?.expirationEpochMs
+            ?? monthlyEntitlement?.expirationEpochMs
+            ?? activeEntitlements.compactMap(\.expirationEpochMs).max()
+            ?? raw.annualExpirationEpochMs
+            ?? raw.monthlyExpirationEpochMs
 
-        let isOnline = !isFromCache
         return BillingRemoteSnapshot(
-            accountId: info.originalAppUserId,
+            accountId: raw.originalAppUserId,
             isOnlineVerification: isOnline,
             planType: planType,
             paidThroughEpochMs: planType == .foundingLifetime ? nil : paidThroughMs,
             trialEndsAtEpochMs: planType == .proTrialAnnual ? paidThroughMs : nil,
             isPending: false,
-            isRevokedOrRefunded: false,
+            isRevokedOrRefunded: isLifetimeRevoked,
             foundingLifetimeOfferEnabled: isOnline && foundingLifetimeOfferEnabled
         )
     }
@@ -1004,6 +1123,18 @@ public final class LiveRevenueCatBillingAdapter: TraVerseBillingPort, CustomStri
             annualPriceDisplay: annualPriceDisplay
         )
         return evaluation
+    }
+
+    public func syncTrialReminder(
+        accessState: BillingAccessState,
+        trialReminderAtEpochMs: Int64?,
+        annualPriceDisplay: String? = nil
+    ) async {
+        await trialReminderScheduler?.syncWithEntitlement(
+            accessState: accessState,
+            trialReminderAtEpochMs: trialReminderAtEpochMs,
+            annualPriceDisplay: annualPriceDisplay
+        )
     }
 
     public func loadPersistedState() -> BillingPersistedEntitlementState {

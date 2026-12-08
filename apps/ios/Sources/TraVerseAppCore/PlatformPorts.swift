@@ -273,4 +273,13 @@ public protocol TraVerseBillingPort: RevenueCatEntitlementPort {
     func purchase(sku: BillingSkuId) async -> BillingPurchaseResult
     func restorePurchases() async -> BillingPurchaseResult
     func logOut() async -> BillingRemoteSnapshot?
+    func refreshAndReconcile(
+        isRideActive: Bool,
+        annualPriceDisplay: String?
+    ) async -> BillingEntitlementReconciliation
+    func syncTrialReminder(
+        accessState: BillingAccessState,
+        trialReminderAtEpochMs: Int64?,
+        annualPriceDisplay: String?
+    ) async
 }

@@ -1,6 +1,9 @@
 package com.traverse.app.di
 
+import com.revenuecat.purchases.PeriodType
+import com.revenuecat.purchases.VerificationResult
 import com.traverse.adapters.billing.RevenueCatCustomerSnapshot
+import com.traverse.adapters.billing.RevenueCatEntitlementAdapter
 import com.traverse.adapters.nativebridge.NativeClipCircle
 import com.traverse.adapters.nativebridge.NativeClipResult
 import com.traverse.adapters.nativebridge.NativeFogCellInput
@@ -525,6 +528,142 @@ class RevenueCatBillingAndGraceE2ETest {
         } finally {
             tempRoot.deleteRecursively()
         }
+    }
+
+    // P1 #1 Regression: RevenueCat Offline Entitlements (VERIFIED_ON_DEVICE / FAILED) MUST NOT advance lastVerifiedOnlineEpochMs.
+    @Test
+    fun verifiedOnDeviceAndFailedVerificationTreatCustomerInfoAsOfflineAntiLoop() = runTest {
+        val day0 = 1_770_000_000_000L
+        val day5 = day0 + 5L * EntitlementEngine.DAY_MS
+        val engine = EntitlementEngine(Clock { day5 })
+        val persisted = com.traverse.domain.entitlements.PersistedEntitlementState(
+            planType = PlanType.PRO_ANNUAL,
+            paidThroughEpochMs = day0 + 3L * EntitlementEngine.DAY_MS,
+            lastVerifiedOnlineEpochMs = day0,
+            maxSeenWallClockMs = day0,
+            activeAccountId = "anon-offline-entitlement-01",
+        )
+
+        for (offlineVerification in listOf(VerificationResult.VERIFIED_ON_DEVICE, VerificationResult.FAILED)) {
+            val raw = LiveAndroidRevenueCatBackend.RawCustomerInfoInput(
+                originalAppUserId = "anon-offline-entitlement-01",
+                verification = offlineVerification,
+                activeSubscriptions = setOf(ProductSku.PRO_ANNUAL.productId),
+                nonSubscriptionProductIds = emptySet(),
+                allEntitlements = listOf(
+                    LiveAndroidRevenueCatBackend.MappedEntitlementRecord(
+                        productIdentifier = ProductSku.PRO_ANNUAL.productId,
+                        isActive = true,
+                        periodType = PeriodType.NORMAL,
+                        expirationEpochMs = day0 + 30L * EntitlementEngine.DAY_MS,
+                    ),
+                ),
+            )
+            val snapshot = LiveAndroidRevenueCatBackend.mapRawCustomerInfo(
+                raw = raw,
+                isFromCache = false,
+                foundingLifetimeOfferEnabled = true,
+            )
+            assertTrue(snapshot.isFromCache, "Verification $offlineVerification must force isFromCache=true")
+            assertEquals(false, snapshot.foundingLifetimeOfferEnabled, "Verification $offlineVerification must close Founding Lifetime")
+
+            val adapter = RevenueCatEntitlementAdapter(
+                client = object : com.traverse.adapters.billing.RevenueCatClient {
+                    override suspend fun fetchCustomerSnapshot(): RevenueCatCustomerSnapshot = snapshot
+                },
+                redactor = TraVerseRedactor(),
+            )
+            val remote = assertNotNull(adapter.fetchRemoteSnapshot())
+            assertFalse(remote.isOnlineVerification)
+            assertFalse(remote.foundingLifetimeOfferEnabled)
+
+            val eval = engine.reconcile(persisted = persisted, remote = remote, isRideActive = false)
+            assertEquals(AccessState.PRO_OFFLINE_GRACE, eval.accessState)
+            assertEquals(day0, eval.updatedState.lastVerifiedOnlineEpochMs, "Anti-loop: VERIFIED_ON_DEVICE/FAILED must NEVER shift lastVerifiedOnlineEpochMs")
+        }
+    }
+
+    // P1 #2 Regression: cached awaitOfferings() without live online confirmation MUST keep Founding Lifetime default-closed.
+    @Test
+    fun offlineOfferingsNeverEnableFoundingLifetimeEvenWhenCachedMetadataIsTrue() {
+        val products = mapOf(
+            ProductSku.PRO_ANNUAL to BillingLocalizedProduct(ProductSku.PRO_ANNUAL, "2 490 ₽", "RUB", 2_490_000_000L, 14),
+            ProductSku.FOUNDING_LIFETIME to BillingLocalizedProduct(ProductSku.FOUNDING_LIFETIME, "6 990 ₽", "RUB", 6_990_000_000L, 0),
+        )
+        val offlineCatalog = LiveAndroidRevenueCatBackend.resolveStorefrontCatalog(
+            products = products,
+            isConfirmedOnline = false,
+            rawFoundingLifetimeEnabled = true,
+        )
+        assertFalse(offlineCatalog.isFromOnlineOfferings)
+        assertFalse(offlineCatalog.effectiveFoundingLifetimeOfferEnabled)
+        assertEquals("2 490 ₽", offlineCatalog.formattedPrice(ProductSku.PRO_ANNUAL, "$29.99"))
+
+        val onlineCatalog = LiveAndroidRevenueCatBackend.resolveStorefrontCatalog(
+            products = products,
+            isConfirmedOnline = true,
+            rawFoundingLifetimeEnabled = true,
+        )
+        assertTrue(onlineCatalog.isFromOnlineOfferings)
+        assertTrue(onlineCatalog.effectiveFoundingLifetimeOfferEnabled)
+    }
+
+    // P1 #3 Regression: refunded Founding Lifetime MUST revoke PRO_LIFETIME even if historical nonSubscriptionTransactions still contains the SKU.
+    @Test
+    fun refundedFoundingLifetimeRevokesProLifetimeDespiteHistoricalNonSubscriptionTransaction() = runTest {
+        val day0 = 1_770_000_000_000L
+        val engine = EntitlementEngine(Clock { day0 + EntitlementEngine.DAY_MS })
+        val persistedLifetime = com.traverse.domain.entitlements.PersistedEntitlementState(
+            planType = PlanType.FOUNDING_LIFETIME,
+            lastVerifiedOnlineEpochMs = day0,
+            maxSeenWallClockMs = day0,
+            activeAccountId = "anon-lifetime-refund-01",
+        )
+
+        val refundedRaw = LiveAndroidRevenueCatBackend.RawCustomerInfoInput(
+            originalAppUserId = "anon-lifetime-refund-01",
+            verification = VerificationResult.VERIFIED,
+            activeSubscriptions = emptySet(),
+            nonSubscriptionProductIds = setOf(ProductSku.FOUNDING_LIFETIME.productId),
+            allEntitlements = listOf(
+                LiveAndroidRevenueCatBackend.MappedEntitlementRecord(
+                    productIdentifier = ProductSku.FOUNDING_LIFETIME.productId,
+                    isActive = false,
+                    periodType = PeriodType.NORMAL,
+                    expirationEpochMs = null,
+                ),
+            ),
+        )
+        val refundedSnap = LiveAndroidRevenueCatBackend.mapRawCustomerInfo(
+            raw = refundedRaw,
+            isFromCache = false,
+            foundingLifetimeOfferEnabled = false,
+        )
+        assertTrue(refundedSnap.purchasedNonConsumableIds.isEmpty())
+        assertTrue(refundedSnap.isRevokedOrRefunded)
+
+        val adapter = RevenueCatEntitlementAdapter(
+            client = object : com.traverse.adapters.billing.RevenueCatClient {
+                override suspend fun fetchCustomerSnapshot(): RevenueCatCustomerSnapshot = refundedSnap
+            },
+            redactor = TraVerseRedactor(),
+        )
+        val mapped = assertNotNull(adapter.fetchRemoteSnapshot())
+        assertEquals(PlanType.NONE, mapped.planType)
+        assertTrue(mapped.isRevokedOrRefunded)
+
+        val eval = engine.reconcile(persisted = persistedLifetime, remote = mapped, isRideActive = false)
+        assertEquals(AccessState.FREE, eval.accessState)
+        assertEquals(PlanType.NONE, eval.updatedState.planType)
+    }
+
+    // P1 #4 Regression: API 33+ POST_NOTIFICATIONS runtime permission gate in TrialReminderReceiver.
+    @Test
+    fun trialReminderReceiverGatesApi33PostNotificationsPermissionWithoutCrashing() {
+        assertFalse(TrialReminderReceiver.canPostTrialNotification(sdkInt = 33, hasPostNotificationsPermission = false, areNotificationsEnabled = true))
+        assertTrue(TrialReminderReceiver.canPostTrialNotification(sdkInt = 33, hasPostNotificationsPermission = true, areNotificationsEnabled = true))
+        assertFalse(TrialReminderReceiver.canPostTrialNotification(sdkInt = 33, hasPostNotificationsPermission = true, areNotificationsEnabled = false))
+        assertTrue(TrialReminderReceiver.canPostTrialNotification(sdkInt = 32, hasPostNotificationsPermission = false, areNotificationsEnabled = true))
     }
 
     private fun createGraph(

@@ -477,4 +477,211 @@ final class RevenueCatBillingAndGraceTests: XCTestCase {
         XCTAssertNil(eval.updatedState.lastVerifiedOnlineEpochMs)
         XCTAssertFalse(eval.showFoundingLifetimeOffer)
     }
+
+    // P1 #1 Regression: .verifiedOnDevice and .failed MUST be treated as offline/unverified and NEVER shift lastVerifiedOnlineEpochMs.
+    func testVerifiedOnDeviceAndFailedVerificationTreatCustomerInfoAsOfflineAntiLoop() {
+        let day0: Int64 = 1_770_000_000_000
+        let day5: Int64 = day0 + 5 * IosEntitlementGraceEvaluator.dayMs
+        let evaluator = IosEntitlementGraceEvaluator(clock: { day5 })
+        let persisted = BillingPersistedEntitlementState(
+            planType: .proAnnual,
+            paidThroughEpochMs: day0 + 3 * IosEntitlementGraceEvaluator.dayMs,
+            lastVerifiedOnlineEpochMs: day0,
+            maxSeenWallClockMs: day0,
+            activeAccountId: "anon-ios-offline-ent-01"
+        )
+
+        for verification in [RevenueCat.VerificationResult.verifiedOnDevice, .failed] {
+            let raw = RawIosCustomerInfoInput(
+                originalAppUserId: "anon-ios-offline-ent-01",
+                verification: verification,
+                activeSubscriptions: [BillingSkuId.proAnnual.rawValue],
+                allEntitlements: [
+                    MappedIosEntitlementRecord(
+                        productIdentifier: BillingSkuId.proAnnual.rawValue,
+                        isActive: true,
+                        isTrialPeriod: false,
+                        expirationEpochMs: day0 + 30 * IosEntitlementGraceEvaluator.dayMs
+                    )
+                ]
+            )
+            let snapshot = LiveRevenueCatSwiftSdkClient.mapRawCustomerInfo(
+                raw,
+                isFromCache: false,
+                foundingLifetimeOfferEnabled: true
+            )
+            XCTAssertFalse(snapshot.isOnlineVerification, "Verification \(verification) must never claim online verification")
+            XCTAssertFalse(snapshot.foundingLifetimeOfferEnabled, "Verification \(verification) must keep Founding Lifetime closed")
+
+            let eval = evaluator.reconcile(persisted: persisted, remote: snapshot, isRideActive: false)
+            XCTAssertEqual(eval.accessState, .proOfflineGrace)
+            XCTAssertEqual(eval.updatedState.lastVerifiedOnlineEpochMs, day0)
+        }
+    }
+
+    // P1 #2 Regression: cached offerings() without live online confirmation MUST keep Founding Lifetime closed,
+    // and KMP-authoritative TraVerseUiStore never overwrites showFoundingLifetimeOffer=false to true from storefront.
+    @MainActor
+    func testCachedOfferingsDefaultCloseFoundingLifetimeAndRespectKmpAuthority() async {
+        let offlineStorefront = LiveRevenueCatSwiftSdkClient.resolveStorefrontSnapshot(
+            prices: [
+                .proAnnual: BillingLocalizedOfferingPrice(sku: .proAnnual, formattedPrice: "€29.99", currencyCode: "EUR", freeTrialDays: 14),
+                .foundingLifetime: BillingLocalizedOfferingPrice(sku: .foundingLifetime, formattedPrice: "€79.99", currencyCode: "EUR", freeTrialDays: 0),
+            ],
+            isConfirmedOnline: false,
+            rawFoundingLifetimeEnabled: true
+        )
+        XCTAssertFalse(offlineStorefront.isFromOnlineOfferings)
+        XCTAssertFalse(offlineStorefront.effectiveFoundingLifetimeOfferEnabled)
+        XCTAssertEqual(offlineStorefront.formattedPrice(for: .proAnnual, fallback: "$29.99"), "€29.99")
+
+        final class DummyForwarder: TraVerseKmpIntentForwarding, @unchecked Sendable {
+            func startRide(title: String?) -> Bool { false }
+            func loadPostRideSummary(rideId: String) {}
+            func loadCompletedRideSummaryIfAvailable() {}
+            func prepareExportPreview(seed: Int64, forSocialShare: Bool) {}
+            func savePrivacyZone(name: String, radiusMeters: Double, center: RedactedGeoPoint?) -> Bool { false }
+            func startActivityImport(fileURLs: [URL]) -> Bool { false }
+            func overrideQuarantinedDescent() {}
+            func selectPaywallSku(_ sku: TraVersePaywallSku) {}
+            func purchaseSelectedSku() {}
+            func continueFree() {}
+        }
+
+        let backing = InMemoryKeychainBackingStore()
+        let sdk = FakeRevenueCatSdkClient()
+        sdk.storefrontProvider = {
+            BillingStorefrontSnapshot(
+                prices: [.proAnnual: BillingLocalizedOfferingPrice(sku: .proAnnual, formattedPrice: "€29.99", currencyCode: "EUR", freeTrialDays: 14)],
+                isFromOnlineOfferings: true,
+                foundingLifetimeOfferEnabled: true
+            )
+        }
+        let adapter = LiveRevenueCatBillingAdapter(
+            apiKey: "appl_" + "KmpAuthorityKey12345678",
+            sdkClient: sdk,
+            quotaStore: IosKeychainQuotaStore(backing: backing),
+            stateStore: KeychainBillingStateStore(backing: backing),
+            storeKit2Verifier: FakeStoreKit2Verifier(productIds: [])
+        )
+        var initialPaywall = PaywallUiSnapshot.previewDefault
+        initialPaywall.showFoundingLifetimeOffer = false
+        let store = TraVerseUiStore(
+            billingPort: adapter,
+            intentForwarder: DummyForwarder(),
+            paywall: initialPaywall
+        )
+
+        await store.refreshPaywallStorefront()
+        XCTAssertEqual(store.paywall.annualPriceDisplay, "€29.99")
+        XCTAssertFalse(store.paywall.showFoundingLifetimeOffer, "Storefront refresh must not override KMP-closed Founding Lifetime")
+    }
+
+    // P1 #3 Regression: refunded Founding Lifetime revokes PRO_LIFETIME even when historical nonSubscriptions retains the SKU.
+    func testRefundedFoundingLifetimeRevokesProLifetimeDespiteHistoricalNonSubscription() {
+        let day0: Int64 = 1_770_000_000_000
+        let evaluator = IosEntitlementGraceEvaluator(clock: { day0 + IosEntitlementGraceEvaluator.dayMs })
+        let persisted = BillingPersistedEntitlementState(
+            planType: .foundingLifetime,
+            lastVerifiedOnlineEpochMs: day0,
+            maxSeenWallClockMs: day0,
+            activeAccountId: "anon-ios-lifetime-refund-01"
+        )
+
+        let raw = RawIosCustomerInfoInput(
+            originalAppUserId: "anon-ios-lifetime-refund-01",
+            verification: .verified,
+            activeSubscriptions: [],
+            nonSubscriptionProductIds: [BillingSkuId.foundingLifetime.rawValue],
+            allEntitlements: [
+                MappedIosEntitlementRecord(
+                    productIdentifier: BillingSkuId.foundingLifetime.rawValue,
+                    isActive: false
+                )
+            ]
+        )
+        let snapshot = LiveRevenueCatSwiftSdkClient.mapRawCustomerInfo(
+            raw,
+            isFromCache: false,
+            foundingLifetimeOfferEnabled: false
+        )
+        XCTAssertEqual(snapshot.planType, .none)
+        XCTAssertTrue(snapshot.isRevokedOrRefunded)
+
+        let eval = evaluator.reconcile(persisted: persisted, remote: snapshot, isRideActive: false)
+        XCTAssertEqual(eval.accessState, .free)
+        XCTAssertEqual(eval.updatedState.planType, .none)
+    }
+
+    // P1 #5 Regression: TraVerseUiStore routes live purchase, restore, and Day-11 reminder through LiveRevenueCatBillingAdapter asynchronously.
+    @MainActor
+    func testUiStoreRoutesPurchaseRestoreAndDay11ReminderThroughBillingPortAsynchronously() async {
+        let backing = InMemoryKeychainBackingStore()
+        let t0: Int64 = 1_770_000_000_000
+        let clock = MutableEpochClock(t0)
+        let notificationCenter = InMemoryUserNotificationCenterPort(authorizationGranted: true)
+        let reminderScheduler = IosTrialReminderScheduler(
+            center: notificationCenter,
+            clock: clock.now,
+            redactor: PrivacyScrubbingRedactor()
+        )
+        let sdk = FakeRevenueCatSdkClient()
+        let purchaseCalls = LockedStringBuffer()
+        let trialEnd = t0 + 14 * IosEntitlementGraceEvaluator.dayMs
+
+        let adapter = LiveRevenueCatBillingAdapter(
+            apiKey: "appl_" + "LiveUiStoreBillingKey1234",
+            sdkClient: sdk,
+            quotaStore: IosKeychainQuotaStore(backing: backing, clock: clock.now),
+            stateStore: KeychainBillingStateStore(backing: backing),
+            evaluator: IosEntitlementGraceEvaluator(clock: clock.now),
+            trialReminderScheduler: reminderScheduler,
+            storeKit2Verifier: FakeStoreKit2Verifier(productIds: [])
+        )
+
+        sdk.purchaseHandler = { sku in
+            purchaseCalls.append(sku.rawValue)
+            return .purchased(
+                BillingRemoteSnapshot(
+                    accountId: adapter.anonymousAppUserId,
+                    isOnlineVerification: true,
+                    planType: .proTrialAnnual,
+                    paidThroughEpochMs: trialEnd,
+                    trialEndsAtEpochMs: trialEnd
+                )
+            )
+        }
+        sdk.restoreHandler = {
+            .purchased(
+                BillingRemoteSnapshot(
+                    accountId: adapter.anonymousAppUserId,
+                    isOnlineVerification: true,
+                    planType: .proAnnual,
+                    paidThroughEpochMs: t0 + 365 * IosEntitlementGraceEvaluator.dayMs
+                )
+            )
+        }
+
+        let store = TraVerseUiStore(billingPort: adapter)
+        store.selectPaywallSku(.proAnnual)
+        let purchaseResult = await store.performSelectedPaywallPurchase()
+        guard case .purchased = purchaseResult else {
+            return XCTFail("Expected live purchase success through billingPort")
+        }
+        XCTAssertEqual(purchaseCalls.snapshot(), [BillingSkuId.proAnnual.rawValue])
+        XCTAssertEqual(store.paywall.accessTier, .proTrial)
+        XCTAssertFalse(store.paywall.isPurchaseInProgress)
+        XCTAssertEqual(notificationCenter.scheduledNotifications.count, 1)
+        XCTAssertEqual(notificationCenter.scheduledNotifications[0].triggerAtEpochMs, trialEnd - 3 * IosEntitlementGraceEvaluator.dayMs)
+
+        // Restore Purchases converts to paid annual and cancels Day-11 trial reminder
+        let restoreResult = await store.performRestorePaywallPurchases()
+        guard case .purchased = restoreResult else {
+            return XCTFail("Expected live restore success through billingPort")
+        }
+        XCTAssertEqual(store.paywall.accessTier, .proActive)
+        XCTAssertFalse(store.paywall.isRestoreInProgress)
+        XCTAssertTrue(notificationCenter.scheduledNotifications.isEmpty)
+        XCTAssertTrue(notificationCenter.removedIdentifiers.contains(IosTrialReminderScheduler.reminderIdentifier))
+    }
 }

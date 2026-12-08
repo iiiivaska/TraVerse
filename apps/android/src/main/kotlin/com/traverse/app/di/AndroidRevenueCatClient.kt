@@ -16,6 +16,7 @@ import com.revenuecat.purchases.PurchasesConfiguration
 import com.revenuecat.purchases.PurchasesErrorCode
 import com.revenuecat.purchases.PurchasesException
 import com.revenuecat.purchases.PurchasesTransactionException
+import com.revenuecat.purchases.VerificationResult
 import com.revenuecat.purchases.awaitCustomerInfo
 import com.revenuecat.purchases.awaitLogOut
 import com.revenuecat.purchases.awaitOfferings
@@ -261,16 +262,22 @@ class LiveAndroidRevenueCatBackend(
             null
         }
         if (onlineInfo != null) {
-            val offerEnabled = try {
-                parseFoundingLifetimeEnabled(purchases.awaitOfferings().current)
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (_: Throwable) {
+            // INVARIANT: ADR-004 §2.2 anti-loop — RevenueCat Offline Entitlements (VERIFIED_ON_DEVICE / FAILED) MUST be treated as offline/cached.
+            val isConfirmedOnline = !isOfflineOrUnverified(onlineInfo.entitlements.verification)
+            val offerEnabled = if (isConfirmedOnline) {
+                try {
+                    parseFoundingLifetimeEnabled(purchases.awaitOfferings().current)
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Throwable) {
+                    false
+                }
+            } else {
                 false
             }
             return mapCustomerInfo(
                 info = onlineInfo,
-                isFromCache = false,
+                isFromCache = !isConfirmedOnline,
                 foundingLifetimeOfferEnabled = offerEnabled,
             )
         }
@@ -293,8 +300,9 @@ class LiveAndroidRevenueCatBackend(
 
     override suspend fun fetchStorefrontCatalog(): BillingStorefrontCatalog {
         if (!isConfigured) return BillingStorefrontCatalog.offlineDefault()
+        val purchases = Purchases.sharedInstance
         val currentOffering = try {
-            Purchases.sharedInstance.awaitOfferings().current
+            purchases.awaitOfferings().current
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Throwable) {
@@ -317,11 +325,13 @@ class LiveAndroidRevenueCatBackend(
                 )
             }
         }
-        val lifetimeEnabled = parseFoundingLifetimeEnabled(currentOffering)
-        return BillingStorefrontCatalog(
+        // INVARIANT: ADR-004 §2.1 — awaitOfferings() can return cached data offline; gate Founding Lifetime behind confirmed live FETCH_CURRENT.
+        val isConfirmedOnline = verifyLiveOnlineConnectivity(purchases)
+        val rawLifetimeEnabled = parseFoundingLifetimeEnabled(currentOffering)
+        return resolveStorefrontCatalog(
             products = products,
-            isFromOnlineOfferings = true,
-            foundingLifetimeOfferEnabled = lifetimeEnabled,
+            isConfirmedOnline = isConfirmedOnline,
+            rawFoundingLifetimeEnabled = rawLifetimeEnabled,
         )
     }
 
@@ -342,18 +352,22 @@ class LiveAndroidRevenueCatBackend(
             return AndroidRevenueCatPurchaseOutcome.Failure(err.message ?: "Unable to load store offerings")
         } ?: return AndroidRevenueCatPurchaseOutcome.Failure("No active store offering available")
 
-        if (sku == ProductSku.FOUNDING_LIFETIME && !parseFoundingLifetimeEnabled(currentOffering)) {
-            return AndroidRevenueCatPurchaseOutcome.Failure("Founding Lifetime offer is currently unavailable")
+        if (sku == ProductSku.FOUNDING_LIFETIME) {
+            val isConfirmedOnline = verifyLiveOnlineConnectivity(purchases)
+            if (!isConfirmedOnline || !parseFoundingLifetimeEnabled(currentOffering)) {
+                return AndroidRevenueCatPurchaseOutcome.Failure("Founding Lifetime offer is currently unavailable")
+            }
         }
         val pkg = findPackageForSku(currentOffering, sku)
             ?: return AndroidRevenueCatPurchaseOutcome.Failure("Product ${sku.productId} is unavailable in current offering")
 
         return try {
             val result = purchases.awaitPurchase(PurchaseParams.Builder(activity, pkg).build())
+            val isConfirmedOnline = !isOfflineOrUnverified(result.customerInfo.entitlements.verification)
             val snapshot = mapCustomerInfo(
                 info = result.customerInfo,
-                isFromCache = false,
-                foundingLifetimeOfferEnabled = parseFoundingLifetimeEnabled(currentOffering),
+                isFromCache = !isConfirmedOnline,
+                foundingLifetimeOfferEnabled = if (isConfirmedOnline) parseFoundingLifetimeEnabled(currentOffering) else false,
             )
             AndroidRevenueCatPurchaseOutcome.Purchased(snapshot)
         } catch (cancel: CancellationException) {
@@ -381,17 +395,22 @@ class LiveAndroidRevenueCatBackend(
         return try {
             val purchases = Purchases.sharedInstance
             val info = purchases.awaitRestore()
-            val offerEnabled = try {
-                parseFoundingLifetimeEnabled(purchases.awaitOfferings().current)
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (_: Throwable) {
+            val isConfirmedOnline = !isOfflineOrUnverified(info.entitlements.verification)
+            val offerEnabled = if (isConfirmedOnline) {
+                try {
+                    parseFoundingLifetimeEnabled(purchases.awaitOfferings().current)
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Throwable) {
+                    false
+                }
+            } else {
                 false
             }
             AndroidRevenueCatPurchaseOutcome.Purchased(
                 mapCustomerInfo(
                     info = info,
-                    isFromCache = false,
+                    isFromCache = !isConfirmedOnline,
                     foundingLifetimeOfferEnabled = offerEnabled,
                 ),
             )
@@ -402,6 +421,17 @@ class LiveAndroidRevenueCatBackend(
         } catch (err: Throwable) {
             AndroidRevenueCatPurchaseOutcome.Failure(err.message ?: "Restore Purchases failed")
         }
+    }
+
+    private suspend fun verifyLiveOnlineConnectivity(purchases: Purchases): Boolean {
+        val liveInfo = try {
+            purchases.awaitCustomerInfo(CacheFetchPolicy.FETCH_CURRENT)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Throwable) {
+            return false
+        }
+        return !isOfflineOrUnverified(liveInfo.entitlements.verification)
     }
 
     override suspend fun logOut(): RevenueCatCustomerSnapshot? {
@@ -426,8 +456,38 @@ class LiveAndroidRevenueCatBackend(
         else -> AndroidRevenueCatPurchaseOutcome.Failure(err.underlyingErrorMessage ?: err.message)
     }
 
+    internal data class MappedEntitlementRecord(
+        val productIdentifier: String,
+        val isActive: Boolean,
+        val periodType: PeriodType,
+        val expirationEpochMs: Long?,
+    )
+
+    internal data class RawCustomerInfoInput(
+        val originalAppUserId: String,
+        val verification: VerificationResult,
+        val activeSubscriptions: Set<String>,
+        val nonSubscriptionProductIds: Set<String>,
+        val allEntitlements: List<MappedEntitlementRecord>,
+        val annualExpirationEpochMs: Long? = null,
+        val monthlyExpirationEpochMs: Long? = null,
+    )
+
     companion object {
         const val METADATA_FOUNDING_LIFETIME_ENABLED = "founding_lifetime_enabled"
+
+        internal fun isOfflineOrUnverified(verification: VerificationResult): Boolean =
+            verification == VerificationResult.VERIFIED_ON_DEVICE || verification == VerificationResult.FAILED
+
+        internal fun resolveStorefrontCatalog(
+            products: Map<ProductSku, BillingLocalizedProduct>,
+            isConfirmedOnline: Boolean,
+            rawFoundingLifetimeEnabled: Boolean,
+        ): BillingStorefrontCatalog = BillingStorefrontCatalog(
+            products = products,
+            isFromOnlineOfferings = isConfirmedOnline,
+            foundingLifetimeOfferEnabled = isConfirmedOnline && rawFoundingLifetimeEnabled,
+        )
 
         internal fun normalizePlayProductId(rawId: String): String =
             rawId.substringBefore(':').trim()
@@ -459,39 +519,80 @@ class LiveAndroidRevenueCatBackend(
             isFromCache: Boolean,
             foundingLifetimeOfferEnabled: Boolean,
         ): RevenueCatCustomerSnapshot {
-            val activeEntitlements = info.entitlements.active.values
+            val raw = RawCustomerInfoInput(
+                originalAppUserId = info.originalAppUserId,
+                verification = info.entitlements.verification,
+                activeSubscriptions = info.activeSubscriptions,
+                nonSubscriptionProductIds = info.nonSubscriptionTransactions
+                    .map { normalizePlayProductId(it.productIdentifier) }
+                    .toSet(),
+                allEntitlements = info.entitlements.all.values.map { ent ->
+                    MappedEntitlementRecord(
+                        productIdentifier = normalizePlayProductId(ent.productIdentifier),
+                        isActive = ent.isActive,
+                        periodType = ent.periodType,
+                        expirationEpochMs = ent.expirationDate?.time,
+                    )
+                },
+                annualExpirationEpochMs = info.getExpirationDateForProductId(ProductSku.PRO_ANNUAL.productId)?.time,
+                monthlyExpirationEpochMs = info.getExpirationDateForProductId(ProductSku.PRO_MONTHLY.productId)?.time,
+            )
+            return mapRawCustomerInfo(
+                raw = raw,
+                isFromCache = isFromCache,
+                foundingLifetimeOfferEnabled = foundingLifetimeOfferEnabled,
+            )
+        }
+
+        internal fun mapRawCustomerInfo(
+            raw: RawCustomerInfoInput,
+            isFromCache: Boolean,
+            foundingLifetimeOfferEnabled: Boolean,
+        ): RevenueCatCustomerSnapshot {
+            // INVARIANT: ADR-004 §2.2 anti-loop — VERIFIED_ON_DEVICE / FAILED must NEVER claim online verification.
+            val effectiveFromCache = isFromCache || isOfflineOrUnverified(raw.verification)
+            val activeEntitlements = raw.allEntitlements.filter { it.isActive }
+            val normalizedNonSubs = raw.nonSubscriptionProductIds.map(::normalizePlayProductId).toSet()
+            val lifetimeId = ProductSku.FOUNDING_LIFETIME.productId
+
+            // INVARIANT: ADR-004 §3 (Refunded / Chargeback) — never grant Founding Lifetime from historical nonSubscriptionTransactions alone; require an active entitlement.
+            val lifetimeActiveInEntitlements = activeEntitlements.any { it.productIdentifier == lifetimeId }
+            val lifetimeRevokedInEntitlements = raw.allEntitlements.any { it.productIdentifier == lifetimeId && !it.isActive }
+            val lifetimeHistoricalTx = lifetimeId in normalizedNonSubs
+
             val activeProducts = buildSet {
-                info.activeSubscriptions.forEach { add(normalizePlayProductId(it)) }
-                activeEntitlements.forEach { add(normalizePlayProductId(it.productIdentifier)) }
+                raw.activeSubscriptions.forEach { add(normalizePlayProductId(it)) }
+                activeEntitlements.forEach { add(it.productIdentifier) }
             }
-            val nonConsumables = info.nonSubscriptionTransactions
-                .map { normalizePlayProductId(it.productIdentifier) }
-                .toSet()
+            val effectiveNonConsumables = if (lifetimeActiveInEntitlements) setOf(lifetimeId) else emptySet()
+            val isLifetimeRevoked = !lifetimeActiveInEntitlements &&
+                activeProducts.isEmpty() &&
+                (lifetimeRevokedInEntitlements || lifetimeHistoricalTx)
 
             val annualEntitlement = activeEntitlements.firstOrNull {
-                normalizePlayProductId(it.productIdentifier) == ProductSku.PRO_ANNUAL.productId
+                it.productIdentifier == ProductSku.PRO_ANNUAL.productId
             }
             val monthlyEntitlement = activeEntitlements.firstOrNull {
-                normalizePlayProductId(it.productIdentifier) == ProductSku.PRO_MONTHLY.productId
+                it.productIdentifier == ProductSku.PRO_MONTHLY.productId
             }
             val isTrial = annualEntitlement?.periodType == PeriodType.TRIAL
-            val paidThrough = annualEntitlement?.expirationDate?.time
-                ?: monthlyEntitlement?.expirationDate?.time
-                ?: activeEntitlements.mapNotNull { it.expirationDate?.time }.maxOrNull()
-                ?: info.getExpirationDateForProductId(ProductSku.PRO_ANNUAL.productId)?.time
-                ?: info.getExpirationDateForProductId(ProductSku.PRO_MONTHLY.productId)?.time
+            val paidThrough = annualEntitlement?.expirationEpochMs
+                ?: monthlyEntitlement?.expirationEpochMs
+                ?: activeEntitlements.mapNotNull { it.expirationEpochMs }.maxOrNull()
+                ?: raw.annualExpirationEpochMs
+                ?: raw.monthlyExpirationEpochMs
 
             return RevenueCatCustomerSnapshot(
-                appUserId = info.originalAppUserId,
-                isFromCache = isFromCache,
+                appUserId = raw.originalAppUserId,
+                isFromCache = effectiveFromCache,
                 activeProductIds = activeProducts,
-                purchasedNonConsumableIds = nonConsumables,
+                purchasedNonConsumableIds = effectiveNonConsumables,
                 paidThroughEpochMs = paidThrough,
                 isInTrialPeriod = isTrial,
                 trialEndsAtEpochMs = if (isTrial) paidThrough else null,
                 isPendingPurchase = false,
-                isRevokedOrRefunded = false,
-                foundingLifetimeOfferEnabled = if (isFromCache) false else foundingLifetimeOfferEnabled,
+                isRevokedOrRefunded = isLifetimeRevoked,
+                foundingLifetimeOfferEnabled = if (effectiveFromCache) false else foundingLifetimeOfferEnabled,
             )
         }
     }

@@ -128,6 +128,10 @@ extension TraVerseUiStore {
         return LiveKmpIntentForwarder(graph: graph)
     }
 
+    func isLiveKmpPaywallAdapterBound() -> Bool {
+        appGraph?.paywall is KmpPaywallAdapter
+    }
+
     func runKmpStateObservationIfAvailable() async {
         guard let graph = appGraph else { return }
         await withTaskGroup(of: Void.self) { group in
@@ -324,12 +328,20 @@ extension TraVerseUiStore {
         case .foundingLifetime: paywall.selectedSku = .foundingLifetime
         }
         paywall.errorMessage = state.errorMessage
+        syncBillingTrialReminderFromKmp(
+            accessTier: paywall.accessTier,
+            trialReminderAtEpochMs: state.trialReminderAtEpochMs?.int64Value
+        )
     }
 }
 #else
 extension TraVerseUiStore {
     static func makeKmpIntentForwarder(graph: TraVerseAppGraph?) -> (any TraVerseKmpIntentForwarding)? {
         nil
+    }
+
+    func isLiveKmpPaywallAdapterBound() -> Bool {
+        false
     }
 
     func runKmpStateObservationIfAvailable() async {}

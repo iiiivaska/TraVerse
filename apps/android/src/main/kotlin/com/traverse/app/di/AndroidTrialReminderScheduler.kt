@@ -1,5 +1,6 @@
 package com.traverse.app.di
 
+import android.Manifest
 import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
@@ -8,6 +9,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import com.traverse.adapters.redactor.TraVerseRedactor
@@ -93,6 +95,16 @@ class TrialReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent?.action != AndroidAlarmManagerTrialReminderGateway.ACTION_TRIAL_DAY11_REMINDER) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val hasRuntimePermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+        val notificationsEnabled = runCatching { manager.areNotificationsEnabled() }.getOrDefault(false)
+        if (!canPostTrialNotification(Build.VERSION.SDK_INT, hasRuntimePermission, notificationsEnabled)) {
+            return
+        }
+
         val redactor = TraVerseRedactor()
         val title = redactor.redactMessage(
             intent.getStringExtra(AndroidAlarmManagerTrialReminderGateway.EXTRA_TITLE)
@@ -140,8 +152,22 @@ class TrialReminderReceiver : BroadcastReceiver() {
             .setContentIntent(contentIntent)
             .build()
 
-        runCatching {
+        try {
             manager.notify(AndroidAlarmManagerTrialReminderGateway.NOTIFICATION_ID, notification)
+        } catch (_: SecurityException) {
+            // INVARIANT: gracefully skip notification if POST_NOTIFICATIONS is revoked concurrently on API 33+.
+        }
+    }
+
+    companion object {
+        internal fun canPostTrialNotification(
+            sdkInt: Int,
+            hasPostNotificationsPermission: Boolean,
+            areNotificationsEnabled: Boolean,
+        ): Boolean {
+            if (!areNotificationsEnabled) return false
+            if (sdkInt >= Build.VERSION_CODES.TIRAMISU && !hasPostNotificationsPermission) return false
+            return true
         }
     }
 }
