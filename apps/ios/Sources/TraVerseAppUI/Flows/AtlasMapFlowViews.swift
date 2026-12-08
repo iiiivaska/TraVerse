@@ -408,8 +408,16 @@ public struct MapHomeOfflineView: View {
                             store.startQuestRide()
                         }
 
+                        if let gpxError = store.lastGpxExportError {
+                            TvToast(message: gpxError, tone: .error)
+                        } else if let gpxStatus = store.lastGpxExportStatus {
+                            TvToast(message: gpxStatus, tone: .success)
+                        }
+
                         TvSecondaryButton(title: "ЭКСПОРТ КВЕСТА В .GPX (GARMIN / WAHOO)") {
-                            store.exportQuestGpx()
+                            Task {
+                                await store.exportQuestGpx()
+                            }
                         }
                     }
                 }

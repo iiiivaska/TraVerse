@@ -120,6 +120,33 @@ public protocol TraVerseHealthKitImportPort: Sendable {
     func requestAuthorizationAndImportRides() async throws -> HealthKitImportResult
 }
 
+public struct RouteGpxExportResult: Sendable, Equatable {
+    public let fileURL: URL
+    public let byteCount: Int
+
+    public init(fileURL: URL, byteCount: Int) {
+        self.fileURL = fileURL
+        self.byteCount = max(0, byteCount)
+    }
+}
+
+public protocol TraVerseRouteGpxExportPort: Sendable {
+    func exportPlannedRouteGpx(routeTitle: String) async throws -> RouteGpxExportResult
+}
+
+public enum TraVerseUiFormatters {
+    public static func formatElapsed(milliseconds: Int64) -> String {
+        let totalSeconds = max(0, Int(milliseconds / 1000))
+        let hours = totalSeconds / 3600
+        let minutes = (totalSeconds % 3600) / 60
+        let seconds = totalSeconds % 60
+        if hours > 0 {
+            return String(format: "%d:%02d:%02d", hours, minutes, seconds)
+        }
+        return String(format: "%02d:%02d", minutes, seconds)
+    }
+}
+
 public enum SecurityScopedFileAccess {
     public static func withSecurityScopedAccess<T>(
         to urls: [URL],

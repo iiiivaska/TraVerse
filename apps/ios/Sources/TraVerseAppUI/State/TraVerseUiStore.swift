@@ -23,6 +23,7 @@ public final class TraVerseUiStore: ObservableObject {
     @Published public var healthKitOnboarding: HealthKitOnboardingUiSnapshot
 
     @Published public var lastGpxExportStatus: String?
+    @Published public var lastGpxExportError: String?
     @Published public var lastHealthKitPromptCount: Int = 0
 
     public let appGraph: TraVerseAppGraph?
@@ -30,6 +31,7 @@ public final class TraVerseUiStore: ObservableObject {
     private let backupPort: (any TraVerseAtlasBackupPort)?
     private let activityImportPort: (any TraVerseActivityImportPort)?
     private let healthKitImportPort: (any TraVerseHealthKitImportPort)?
+    private let routeGpxExportPort: (any TraVerseRouteGpxExportPort)?
     private let intentForwarder: (any TraVerseKmpIntentForwarding)?
 
     public init(
@@ -42,6 +44,7 @@ public final class TraVerseUiStore: ObservableObject {
         backupPort: (any TraVerseAtlasBackupPort)? = nil,
         activityImportPort: (any TraVerseActivityImportPort)? = nil,
         healthKitImportPort: (any TraVerseHealthKitImportPort)? = nil,
+        routeGpxExportPort: (any TraVerseRouteGpxExportPort)? = nil,
         intentForwarder: (any TraVerseKmpIntentForwarding)? = nil,
         atlasMap: AtlasMapUiSnapshot = .previewDefault,
         activeRide: ActiveRideHudUiSnapshot = .previewDefault,
@@ -62,6 +65,7 @@ public final class TraVerseUiStore: ObservableObject {
         self.backupPort = backupPort
         self.activityImportPort = activityImportPort
         self.healthKitImportPort = healthKitImportPort
+        self.routeGpxExportPort = routeGpxExportPort
 
         var initialAtlas = atlasMap
         if let graph = appGraph {
@@ -196,6 +200,8 @@ public final class TraVerseUiStore: ObservableObject {
                     return
                 }
             }
+            activeRide.completedRideId = nil
+            activeRide.elapsedFormatted = TraVerseUiFormatters.formatElapsed(milliseconds: 0)
         }
 
         activeRide.phase = .recording
@@ -203,9 +209,19 @@ public final class TraVerseUiStore: ObservableObject {
         navigate(to: .rideHudActiveSunlight)
     }
 
-    public func exportQuestGpx() {
-        lastGpxExportStatus = "GPX-файл готов к экспорту"
-        appGraph?.postRideSummary.confirmExport()
+    public func exportQuestGpx() async {
+        lastGpxExportError = nil
+        lastGpxExportStatus = nil
+        guard let exportPort = routeGpxExportPort else {
+            lastGpxExportError = "Экспорт маршрута .gpx недоступен: сервис маршрута не подключён."
+            return
+        }
+        do {
+            let result = try await exportPort.exportPlannedRouteGpx(routeTitle: atlasMap.questTitleLight)
+            lastGpxExportStatus = "Маршрут экспортирован: \(result.fileURL.lastPathComponent) (\(result.byteCount) Б)"
+        } catch {
+            lastGpxExportError = "Не удалось экспортировать маршрут .gpx."
+        }
     }
 
     public func toggleRidePause() {
@@ -231,24 +247,33 @@ public final class TraVerseUiStore: ObservableObject {
     }
 
     public func finishActiveRide() {
+        activeRide.errorMessage = nil
         activeRide.phase = .finalizing
         appGraph?.activeRideHud.finishRide()
-        appGraph?.locationSession.stopBackgroundSession()
-        if let completedId = activeRide.completedRideId {
-            intentForwarder?.loadPostRideSummary(rideId: completedId)
-        } else {
-            intentForwarder?.loadCompletedRideSummaryIfAvailable()
+
+        if appGraph != nil {
+            if let completedId = activeRide.completedRideId {
+                appGraph?.locationSession.stopBackgroundSession()
+                intentForwarder?.loadPostRideSummary(rideId: completedId)
+                activeRide.phase = .summary
+                navigate(to: .postRideAntiCheat)
+            }
+            return
         }
-        if appGraph == nil || intentForwarder == nil {
-            activeRide.phase = .summary
-        }
+
+        activeRide.phase = .summary
         navigate(to: .postRideAntiCheat)
     }
 
     public func notifyCompletedRideAvailable(rideId: String) {
         activeRide.completedRideId = rideId
         activeRide.phase = .summary
+        activeRide.errorMessage = nil
+        appGraph?.locationSession.stopBackgroundSession()
         intentForwarder?.loadPostRideSummary(rideId: rideId)
+        if currentRoute == .rideHudActiveSunlight || currentRoute == .rideHudGpsLostTunnel {
+            navigate(to: .postRideAntiCheat)
+        }
     }
 
     public func keepQuarantinedTrim() {

@@ -167,6 +167,21 @@ private final class UiSpyHealthKitImportPort: TraVerseHealthKitImportPort, @unch
     }
 }
 
+private final class UiSpyRouteGpxExportPort: TraVerseRouteGpxExportPort, @unchecked Sendable {
+    private let lock = NSLock()
+    private let result: Result<RouteGpxExportResult, Error>
+    private(set) var exportedTitles: [String] = []
+
+    init(result: Result<RouteGpxExportResult, Error>) {
+        self.result = result
+    }
+
+    func exportPlannedRouteGpx(routeTitle: String) async throws -> RouteGpxExportResult {
+        lock.withLock { exportedTitles.append(routeTitle) }
+        return try result.get()
+    }
+}
+
 private final class UiSpyHealthKitPort: HealthKitPort, @unchecked Sendable {
     func purgeAllHealthKitData() {}
 }
@@ -358,10 +373,14 @@ final class TraVerseAppUITests: XCTestCase {
 
         let forwarder = UiSpyIntentForwarder()
         let hkImport = UiSpyHealthKitImportPort(result: .success(HealthKitImportResult(importedRideCount: 12, unlockedHexCount: 184)))
+        let routeExport = UiSpyRouteGpxExportPort(
+            result: .success(RouteGpxExportResult(fileURL: URL(fileURLWithPath: "/tmp/quest.gpx"), byteCount: 2048))
+        )
         let store = TraVerseUiStore(
             appGraph: env.graph,
             initialRoute: .onboardingWelcome,
             healthKitImportPort: hkImport,
+            routeGpxExportPort: routeExport,
             intentForwarder: forwarder
         )
 
@@ -390,12 +409,16 @@ final class TraVerseAppUITests: XCTestCase {
 
         store.navigate(to: .mapHomeOffline)
         XCTAssertTrue(store.atlasMap.isOffline)
-        store.exportQuestGpx()
-        XCTAssertEqual(env.summary.confirmCalls, 1)
+        await store.exportQuestGpx()
+        XCTAssertEqual(routeExport.exportedTitles.count, 1)
+        XCTAssertEqual(env.summary.confirmCalls, 0)
+        XCTAssertNotNil(store.lastGpxExportStatus)
+        XCTAssertNil(store.lastGpxExportError)
 
         store.startQuestRide(questTitle: "Ботанический квартал")
         XCTAssertEqual(store.currentRoute, .rideHudActiveSunlight)
         XCTAssertEqual(store.activeRide.phase, .recording)
+        XCTAssertEqual(store.activeRide.elapsedFormatted, "00:00")
         XCTAssertEqual(env.location.startCalls, 1)
         XCTAssertEqual(forwarder.startRideTitles.count, 1)
 
@@ -408,12 +431,14 @@ final class TraVerseAppUITests: XCTestCase {
         XCTAssertEqual(env.ride.resumeCalls, 1)
 
         store.finishActiveRide()
-        XCTAssertEqual(store.currentRoute, .postRideAntiCheat)
+        XCTAssertEqual(store.currentRoute, .rideHudActiveSunlight)
+        XCTAssertEqual(store.activeRide.phase, .finalizing)
         XCTAssertEqual(env.ride.finishCalls, 1)
-        XCTAssertEqual(env.location.stopCalls, 1)
-        XCTAssertEqual(forwarder.loadCompletedSummaryCalls, 1)
+        XCTAssertEqual(env.location.stopCalls, 0)
 
         store.notifyCompletedRideAvailable(rideId: "01950000-0000-7000-8000-000000000042")
+        XCTAssertEqual(store.currentRoute, .postRideAntiCheat)
+        XCTAssertEqual(env.location.stopCalls, 1)
         XCTAssertEqual(forwarder.loadedSummaryRideIds, ["01950000-0000-7000-8000-000000000042"])
         XCTAssertEqual(store.activeRide.phase, .summary)
 
@@ -429,13 +454,13 @@ final class TraVerseAppUITests: XCTestCase {
         // Attempting to confirm before export preview is ready must NOT prematurely mark exportConfirmed or call confirmExport
         store.confirmPostcardShare()
         XCTAssertFalse(store.postRide.exportConfirmed)
-        XCTAssertEqual(env.summary.confirmCalls, 1)
+        XCTAssertEqual(env.summary.confirmCalls, 0)
 
         // Once export preview becomes ready, confirmPostcardShare dispatches confirmExport cleanly
         store.notifyExportPreviewReady()
         store.confirmPostcardShare()
         XCTAssertTrue(store.postRide.exportConfirmed)
-        XCTAssertEqual(env.summary.confirmCalls, 2)
+        XCTAssertEqual(env.summary.confirmCalls, 1)
 
         store.dismissPostcardToAtlas()
         XCTAssertEqual(env.summary.clearPreviewCalls, 1)
@@ -738,6 +763,47 @@ final class TraVerseAppUITests: XCTestCase {
 
         XCTAssertEqual(store.bulkImport.phase, .idle)
         XCTAssertNotNil(store.bulkImport.errorMessage)
+    }
+
+    func testFinishRideFailureStaysInHudAndUnwiredRouteGpxExportNeverConfirmsRideExport() async throws {
+        let env = try makeTestGraph()
+        defer { env.graph.close() }
+
+        let forwarder = UiSpyIntentForwarder()
+        let store = TraVerseUiStore(
+            appGraph: env.graph,
+            initialRoute: .mapHomeOffline,
+            intentForwarder: forwarder
+        )
+
+        await store.exportQuestGpx()
+        XCTAssertEqual(env.summary.confirmCalls, 0)
+        XCTAssertNil(store.lastGpxExportStatus)
+        XCTAssertNotNil(store.lastGpxExportError)
+
+        store.startQuestRide(questTitle: "Проверка финализации")
+        XCTAssertEqual(store.activeRide.elapsedFormatted, "00:00")
+        store.finishActiveRide()
+        XCTAssertEqual(store.currentRoute, .rideHudActiveSunlight)
+        XCTAssertEqual(store.activeRide.phase, .finalizing)
+
+        store.activeRide.phase = .paused
+        store.activeRide.errorMessage = "Ошибка сохранения Ride в SQLite"
+        XCTAssertEqual(store.currentRoute, .rideHudActiveSunlight)
+        XCTAssertEqual(env.location.stopCalls, 0)
+
+        let hudRoot = TraVerseRootView(store: store)
+        XCTAssertNotNil(hudRoot.body)
+        #if os(macOS)
+        let renderer = ImageRenderer(content: hudRoot)
+        renderer.proposedSize = ProposedViewSize(width: CGFloat(390), height: CGFloat(844))
+        XCTAssertNotNil(renderer.cgImage)
+        #endif
+
+        XCTAssertEqual(TraVerseUiFormatters.formatElapsed(milliseconds: -500), "00:00")
+        XCTAssertEqual(TraVerseUiFormatters.formatElapsed(milliseconds: 0), "00:00")
+        XCTAssertEqual(TraVerseUiFormatters.formatElapsed(milliseconds: 65_000), "01:05")
+        XCTAssertEqual(TraVerseUiFormatters.formatElapsed(milliseconds: 3_661_000), "1:01:01")
     }
 
     func testCyclingEdgeCasesPrivacyRadiusClampLocationDeniedAndSunlightOpacity() throws {

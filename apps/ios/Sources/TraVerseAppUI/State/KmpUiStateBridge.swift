@@ -204,6 +204,7 @@ extension TraVerseUiStore {
         case .finalizing: activeRide.phase = .finalizing
         case .summary: activeRide.phase = .summary
         }
+        activeRide.elapsedFormatted = TraVerseUiFormatters.formatElapsed(milliseconds: state.elapsedActiveMs)
         activeRide.distanceKmFormatted = String(format: "%.2f", state.distanceMeters / 1000.0)
         activeRide.avgSpeedKmhFormatted = String(format: "%.1f", state.currentSpeedMps * 3.6)
         activeRide.newHexesFormatted = String(format: "%03d", Int(state.newHexCount))

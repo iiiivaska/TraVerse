@@ -117,8 +117,15 @@ public struct RideHudActiveSunlightView: View {
                         }
                         .frame(maxWidth: .infinity)
 
-                        if isPaused {
-                            TvPrimaryButton(title: "ЗАВЕРШИТЬ ЗАЕЗД") {
+                        if let errorMessage = store.activeRide.errorMessage {
+                            TvToast(message: errorMessage, tone: .error)
+                        }
+
+                        if isPaused || store.activeRide.phase == .finalizing {
+                            TvPrimaryButton(
+                                title: "ЗАВЕРШИТЬ ЗАЕЗД",
+                                state: store.activeRide.phase == .finalizing ? .loading : .default
+                            ) {
                                 store.finishActiveRide()
                             }
                         }
