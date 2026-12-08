@@ -5,6 +5,7 @@ import com.traverse.domain.entitlements.ProductSku
 import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.IntegrityFlag
 import com.traverse.domain.model.PrivacyZone
+import com.traverse.domain.model.TrackSegment
 import com.traverse.presentation.atlas.AtlasMapUiState
 import com.traverse.presentation.garage.BikeGarageUiState
 import com.traverse.presentation.imports.BulkImportPhase
@@ -15,7 +16,11 @@ import com.traverse.presentation.ride.ActiveRideHudUiState
 import com.traverse.presentation.ride.RideRecordingPhase
 import com.traverse.presentation.summary.PostRideSummaryUiState
 import java.util.Locale
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 @Immutable
 data class AtlasDisplayProjection(
@@ -58,6 +63,7 @@ data class PostRideDisplayProjection(
     val isDescentOverridden: Boolean,
     val canOverrideDescent: Boolean,
     val quarantinedTailValue: String,
+    val quarantinedMessage: String,
     val isSocialShareEligible: Boolean,
     val activePrivacyZoneCount: Int,
     val shareHeroText: String,
@@ -269,11 +275,41 @@ object TraVerseUiProjector {
         val activeZones = if (showDemo) state.activePrivacyZoneCount.coerceAtLeast(1) else state.activePrivacyZoneCount
         val socialEligible = if (ride != null) state.isSocialShareEligible else showDemo
 
+        val quarantinedTelemetry = ride?.track?.segments
+            ?.filter { it.suspectedMotorized }
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { computeSegmentTelemetry(it) }
+
         val tailValue = when {
             isOverridden -> "0 КМ · СПУСК ПОДТВЕРЖДЁН"
+            hasQuarantine && ride != null && quarantinedTelemetry != null -> {
+                val qKm = formatDecimal(quarantinedTelemetry.distanceMeters / 1000.0, decimals = 1)
+                if (quarantinedTelemetry.avgSpeedKmh >= 1.0) {
+                    "$qKm КМ · ${quarantinedTelemetry.avgSpeedKmh.toInt()} КМ/Ч"
+                } else {
+                    "$qKm КМ · ${state.quarantinedSegmentCount} СЕГМ."
+                }
+            }
             hasQuarantine && ride != null -> "${state.quarantinedSegmentCount} СЕГМ. · КАРАНТИН"
             showDemo -> "4.2 КМ · 64 КМ/Ч"
             else -> "0 КМ · ЧИСТЫЙ ТРЕК"
+        }
+
+        val quarantinedMessage = when {
+            hasQuarantine && ride != null && quarantinedTelemetry != null -> {
+                val qKm = formatDecimal(quarantinedTelemetry.distanceMeters / 1000.0, decimals = 1)
+                val speedSuffix = if (quarantinedTelemetry.avgSpeedKmh >= 1.0) {
+                    " (ср. ${quarantinedTelemetry.avgSpeedKmh.toInt()} км/ч)"
+                } else {
+                    ""
+                }
+                "Исключено $qKm км$speedSuffix (${state.quarantinedSegmentCount} сегм.) из Fog of War. Основной заезд ($kmText км · +$displayHexes гекс) полностью сохранён."
+            }
+            hasQuarantine && ride != null ->
+                "Сегментов в карантине: ${state.quarantinedSegmentCount}. Аномальные участки исключены из Fog of War, основной заезд ($kmText км · +$displayHexes гекс) сохранён."
+            hasQuarantine && showDemo ->
+                "Последние 4.2 км (ср. 64 км/ч по ровному профилю SRTM) исключены из Fog of War. Основной заезд ($kmText км · +$displayHexes гекс) полностью сохранён."
+            else -> ""
         }
 
         return PostRideDisplayProjection(
@@ -286,6 +322,7 @@ object TraVerseUiProjector {
             isDescentOverridden = isOverridden,
             canOverrideDescent = state.canOverrideDescent,
             quarantinedTailValue = tailValue,
+            quarantinedMessage = quarantinedMessage,
             isSocialShareEligible = socialEligible,
             activePrivacyZoneCount = activeZones,
             shareHeroText = "+${if (showDemo) 24 else displayHexes} ГЕКСА · $kmText КМ",
@@ -522,5 +559,45 @@ object TraVerseUiProjector {
         val minutes = safe / 60L
         val seconds = safe % 60L
         return String.format(Locale.US, "%02d:%02d", minutes, seconds)
+    }
+
+    private data class SegmentTelemetry(
+        val distanceMeters: Double,
+        val avgSpeedKmh: Double,
+    )
+
+    private fun computeSegmentTelemetry(segments: List<TrackSegment>): SegmentTelemetry {
+        var totalMeters = 0.0
+        var totalDurationMs = 0L
+        for (segment in segments) {
+            val pts = segment.points
+            if (pts.size < 2) continue
+            for (i in 1 until pts.size) {
+                totalMeters += haversineMeters(
+                    pts[i - 1].latDeg,
+                    pts[i - 1].lonDeg,
+                    pts[i].latDeg,
+                    pts[i].lonDeg,
+                )
+            }
+            val dt = (pts.last().timestampMs - pts.first().timestampMs).coerceAtLeast(0L)
+            totalDurationMs += dt
+        }
+        val avgSpeedKmh = if (totalDurationMs > 0L) {
+            (totalMeters / (totalDurationMs / 1000.0)) * 3.6
+        } else {
+            0.0
+        }
+        return SegmentTelemetry(distanceMeters = totalMeters, avgSpeedKmh = avgSpeedKmh)
+    }
+
+    private fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+        val r = 6_371_000.0
+        val dLat = Math.toRadians(lat2 - lat1)
+        val dLon = Math.toRadians(lon2 - lon1)
+        val a = sin(dLat / 2) * sin(dLat / 2) +
+            cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) *
+            sin(dLon / 2) * sin(dLon / 2)
+        return 2.0 * r * atan2(sqrt(a), sqrt(1.0 - a))
     }
 }

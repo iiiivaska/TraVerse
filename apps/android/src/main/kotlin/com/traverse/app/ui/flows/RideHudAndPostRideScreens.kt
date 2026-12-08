@@ -336,22 +336,29 @@ fun PostRideAntiCheatQuarantineScreen(
                 value = summary.headerMetricValue,
             )
 
-            TvWarningActionCard(
-                title = "КАРАНТИН СЕГМЕНТА · SUSPECTED_MOTORIZED",
-                message = "Последние 4.2 км (ср. 64 км/ч по ровному профилю SRTM) исключены из Fog of War. Основной заезд (${summary.distanceKmText} км · +${summary.unlockedHexCount} гекс) полностью сохранён.",
-                primaryActionLabel = "Оставить обрезку",
-                secondaryActionLabel = "Это был спуск",
-                onPrimaryAction = {
-                    trimConfirmed = true
-                    onKeepTrim()
-                },
-                onSecondaryAction = {
-                    trimConfirmed = false
-                    onOverrideDescent()
-                },
-            )
+            if (summary.hasQuarantinedTail) {
+                TvWarningActionCard(
+                    title = "КАРАНТИН СЕГМЕНТА · SUSPECTED_MOTORIZED",
+                    message = summary.quarantinedMessage,
+                    primaryActionLabel = "Оставить обрезку",
+                    secondaryActionLabel = "Это был спуск",
+                    onPrimaryAction = {
+                        trimConfirmed = true
+                        onKeepTrim()
+                    },
+                    onSecondaryAction = {
+                        trimConfirmed = false
+                        onOverrideDescent()
+                    },
+                )
+            } else if (!summary.isDescentOverridden) {
+                TvToast(
+                    message = "Трек чистый (CLEAN): аномальных сегментов не обнаружено, все гексы засчитаны в Атлас",
+                    tone = TvToastTone.Success,
+                )
+            }
 
-            if (trimConfirmed) {
+            if (summary.hasQuarantinedTail && trimConfirmed) {
                 TvToast(
                     message = "Обрезка сохранена: гексы авто-хвоста исключены из Атласа",
                     tone = TvToastTone.Success,
@@ -389,13 +396,14 @@ fun PostRideAntiCheatQuarantineScreen(
 @Composable
 fun PostRideShareCardPrivacyZoneScreen(
     summary: PostRideDisplayProjection,
+    shareStatusMessage: String?,
+    shareStatusTone: TvToastTone,
     onSharePostcard: () -> Unit,
     onBackToAtlas: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
     val fontScale = LocalDensity.current.fontScale
-    var sharedNotice by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -491,10 +499,10 @@ fun PostRideShareCardPrivacyZoneScreen(
                 message = "Треки HealthKit / Health Connect нельзя публиковать социально (Apple 5.1.3)",
                 tone = TvToastTone.Error,
             )
-        } else if (sharedNotice) {
+        } else if (!shareStatusMessage.isNullOrBlank()) {
             TvToast(
-                message = "Открытка 9:16 готова: Privacy Zone обрезана с jitter 50–150 м",
-                tone = TvToastTone.Success,
+                message = shareStatusMessage,
+                tone = shareStatusTone,
             )
         }
 
@@ -505,14 +513,11 @@ fun PostRideShareCardPrivacyZoneScreen(
         ) {
             TvPrimaryButton(
                 title = "ПОДЕЛИТЬСЯ",
-                onClick = {
-                    sharedNotice = true
-                    onSharePostcard()
-                },
-                state = if (summary.isSocialShareEligible) {
-                    TvPrimaryButtonState.Default
-                } else {
-                    TvPrimaryButtonState.Disabled
+                onClick = onSharePostcard,
+                state = when {
+                    summary.isPreparingExport -> TvPrimaryButtonState.Loading
+                    summary.isSocialShareEligible && summary.hasExportPreview -> TvPrimaryButtonState.Default
+                    else -> TvPrimaryButtonState.Disabled
                 },
                 modifier = Modifier.weight(2f),
             )

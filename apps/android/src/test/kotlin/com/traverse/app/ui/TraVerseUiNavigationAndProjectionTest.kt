@@ -19,6 +19,9 @@ import com.traverse.domain.model.Ride
 import com.traverse.domain.model.RideProvenance
 import com.traverse.domain.model.SourceProvider
 import com.traverse.domain.model.Territory
+import com.traverse.domain.model.Track
+import com.traverse.domain.model.TrackPoint
+import com.traverse.domain.model.TrackSegment
 import com.traverse.domain.model.UuidV7Generator
 import com.traverse.domain.ports.Clock
 import com.traverse.presentation.atlas.AtlasMapUiState
@@ -239,6 +242,91 @@ class TraVerseUiNavigationAndProjectionTest {
         assertEquals("0 КМ", emptyGarage.bikeOdometerText)
         assertEquals("3D-ГАРАЖ · 0 BIKE (FREE)", emptyGarage.topBarTitle)
         assertEquals(0, emptyGarage.rideCount)
+    }
+
+    @Test
+    fun postRideProjectionHidesQuarantineForCleanRideAndUsesActualTelemetryWhenQuarantined() {
+        val rideId = idGen.next()
+        val riderId = idGen.next()
+        val startCell = HexId(0x881f1d4a89fffffL)
+        val cleanRide = Ride(
+            id = rideId,
+            riderId = riderId,
+            bikeId = null,
+            questId = null,
+            title = "Clean Loop",
+            startedAtMs = 1_760_000_000_000L,
+            endedAtMs = 1_760_001_800_000L,
+            distanceMeters = 10_400.0,
+            startH3Res8 = startCell,
+            unlockedHexIds = setOf(HexId(0x8a1f1d4a8907fffL)),
+            track = Track(
+                id = idGen.next(),
+                rideId = rideId,
+                segments = listOf(
+                    TrackSegment(
+                        index = 0,
+                        points = listOf(
+                            TrackPoint(48.1372, 11.5756, 1_760_000_000_000L, 520.0, 5.0, 6.0),
+                            TrackPoint(48.1472, 11.5856, 1_760_000_180_000L, 522.0, 5.0, 6.0),
+                        ),
+                        suspectedMotorized = false,
+                    ),
+                ),
+            ),
+            provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS, integrityFlag = IntegrityFlag.CLEAN),
+        )
+        val cleanProjection = TraVerseUiProjector.projectPostRide(
+            state = PostRideSummaryUiState(
+                ride = cleanRide,
+                integrityFlag = IntegrityFlag.CLEAN,
+                quarantinedSegmentCount = 0,
+                isSocialShareEligible = true,
+            ),
+            fallbackOverridden = false,
+        )
+        assertFalse(cleanProjection.hasQuarantinedTail)
+        assertEquals("", cleanProjection.quarantinedMessage)
+        assertEquals("0 КМ · ЧИСТЫЙ ТРЕК", cleanProjection.quarantinedTailValue)
+
+        val quarantinedRide = cleanRide.copy(
+            track = Track(
+                id = idGen.next(),
+                rideId = rideId,
+                segments = listOf(
+                    TrackSegment(
+                        index = 0,
+                        points = listOf(
+                            TrackPoint(48.1372, 11.5756, 1_760_000_000_000L, 520.0, 5.0, 6.0),
+                            TrackPoint(48.1400, 11.5780, 1_760_000_060_000L, 520.0, 5.0, 6.0),
+                        ),
+                        suspectedMotorized = false,
+                    ),
+                    TrackSegment(
+                        index = 1,
+                        points = listOf(
+                            TrackPoint(48.1400, 11.5780, 1_760_000_060_000L, 520.0, 5.0, 18.5),
+                            TrackPoint(48.1500, 11.5780, 1_760_000_120_000L, 520.0, 5.0, 18.5),
+                        ),
+                        suspectedMotorized = true,
+                    ),
+                ),
+            ),
+            provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS, integrityFlag = IntegrityFlag.TRIMMED_MOTORIZED),
+        )
+        val quarantinedProjection = TraVerseUiProjector.projectPostRide(
+            state = PostRideSummaryUiState(
+                ride = quarantinedRide,
+                integrityFlag = IntegrityFlag.TRIMMED_MOTORIZED,
+                quarantinedSegmentCount = 1,
+                isSocialShareEligible = true,
+            ),
+            fallbackOverridden = false,
+        )
+        assertTrue(quarantinedProjection.hasQuarantinedTail)
+        assertTrue(quarantinedProjection.quarantinedMessage.contains("1.1 км"))
+        assertFalse(quarantinedProjection.quarantinedMessage.contains("4.2 км"))
+        assertTrue(quarantinedProjection.quarantinedTailValue.contains("1.1 КМ"))
     }
 
     @Test

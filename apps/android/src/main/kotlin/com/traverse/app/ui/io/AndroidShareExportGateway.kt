@@ -1,0 +1,119 @@
+package com.traverse.app.ui.io
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import androidx.core.content.FileProvider
+import com.traverse.domain.privacy.UnifiedExportSnapshot
+import java.io.File
+import java.time.Instant
+import java.util.Locale
+
+data class PreparedShareArtifact(
+    val gpxFile: File,
+    val summaryText: String,
+    val trimmedMeters: Int,
+)
+
+object AndroidShareExportGateway {
+    private const val SHARED_EXPORTS_DIR = "shared_exports"
+
+    // INVARIANT: ADR-003 §2.5 — serialize strictly from UnifiedExportSnapshot.maskedTrackSegments (already clipped with jitter).
+    fun buildMaskedGpxXml(
+        rideTitle: String,
+        snapshot: UnifiedExportSnapshot,
+    ): String {
+        val safeTitle = escapeXml(rideTitle.ifBlank { "TraVerse Ride" })
+        val sb = StringBuilder(2048)
+        sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+        sb.append("<gpx version=\"1.1\" creator=\"TraVerse\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n")
+        sb.append("  <trk>\n")
+        sb.append("    <name>").append(safeTitle).append("</name>\n")
+        for (segment in snapshot.maskedTrackSegments) {
+            if (segment.points.isEmpty()) continue
+            sb.append("    <trkseg>\n")
+            for (pt in segment.points) {
+                sb.append("      <trkpt lat=\"")
+                    .append(String.format(Locale.US, "%.6f", pt.latDeg))
+                    .append("\" lon=\"")
+                    .append(String.format(Locale.US, "%.6f", pt.lonDeg))
+                    .append("\">")
+                val alt = pt.altitudeMeters
+                if (alt != null && alt.isFinite()) {
+                    sb.append("<ele>").append(String.format(Locale.US, "%.1f", alt)).append("</ele>")
+                }
+                if (pt.timestampMs > 0L) {
+                    sb.append("<time>").append(Instant.ofEpochMilli(pt.timestampMs)).append("</time>")
+                }
+                sb.append("</trkpt>\n")
+            }
+            sb.append("    </trkseg>\n")
+        }
+        sb.append("  </trk>\n")
+        sb.append("</gpx>\n")
+        return sb.toString()
+    }
+
+    fun buildShareSummaryText(
+        rideTitle: String,
+        distanceKmText: String,
+        snapshot: UnifiedExportSnapshot,
+    ): String {
+        val title = rideTitle.ifBlank { "Заезд TraVerse" }
+        val trimMeters = snapshot.appliedTrimMeters.toInt().coerceAtLeast(0)
+        val zoneCount = snapshot.appliedZoneIds.size
+        val privacyLine = if (zoneCount > 0) {
+            "Privacy Zone: скрыто $zoneCount зон (обрезка $trimMeters м)"
+        } else {
+            "Privacy Zone: 0 активных зон"
+        }
+        return "$title · $distanceKmText км · +${snapshot.maskedHexIds.size} гекс (H3 Res 10)\n$privacyLine · TraVerse"
+    }
+
+    fun prepareArtifact(
+        cacheDir: File,
+        rideTitle: String,
+        distanceKmText: String,
+        snapshot: UnifiedExportSnapshot,
+    ): PreparedShareArtifact {
+        val exportDir = File(cacheDir, SHARED_EXPORTS_DIR)
+        exportDir.mkdirs()
+        val gpxFile = File(exportDir, "traverse-${snapshot.rideId.value}.gpx")
+        gpxFile.writeText(buildMaskedGpxXml(rideTitle, snapshot), Charsets.UTF_8)
+        return PreparedShareArtifact(
+            gpxFile = gpxFile,
+            summaryText = buildShareSummaryText(rideTitle, distanceKmText, snapshot),
+            trimmedMeters = snapshot.appliedTrimMeters.toInt().coerceAtLeast(0),
+        )
+    }
+
+    fun launchSharesheet(
+        context: Context,
+        artifact: PreparedShareArtifact,
+        rideTitle: String,
+    ) {
+        val authority = "${context.packageName}.fileprovider"
+        val contentUri = FileProvider.getUriForFile(context, authority, artifact.gpxFile)
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/gpx+xml"
+            putExtra(Intent.EXTRA_SUBJECT, "TraVerse · ${rideTitle.ifBlank { "Заезд" }}")
+            putExtra(Intent.EXTRA_TEXT, artifact.summaryText)
+            putExtra(Intent.EXTRA_STREAM, contentUri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(sendIntent, "Поделиться заездом TraVerse").apply {
+            if (context !is Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        context.startActivity(chooser)
+    }
+
+    private fun escapeXml(value: String): String =
+        value
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+            .replace("'", "&apos;")
+}

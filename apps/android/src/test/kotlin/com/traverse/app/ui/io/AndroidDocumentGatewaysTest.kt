@@ -29,8 +29,11 @@ import com.traverse.domain.model.PrivacyZoneKind
 import com.traverse.domain.model.Ride
 import com.traverse.domain.model.RideProvenance
 import com.traverse.domain.model.SourceProvider
+import com.traverse.domain.model.TrackPoint
+import com.traverse.domain.model.TrackSegment
 import com.traverse.domain.model.UuidV7Generator
 import com.traverse.domain.ports.Clock
+import com.traverse.domain.privacy.UnifiedExportSnapshot
 import com.traverse.presentation.imports.BulkImportIntent
 import com.traverse.presentation.imports.BulkImportPhase
 import com.traverse.presentation.ride.ActiveRideHudIntent
@@ -323,6 +326,86 @@ class AndroidDocumentGatewaysTest {
             advanceUntilIdle()
             assertEquals(1, graph.activeRideHudViewModel.uiState.value.confirmedFixCount)
             graph.close()
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun recordingForegroundServiceEnforcesForegroundEligibilityAndPrivacySafeNotification() {
+        val foregroundGranted = AndroidLocationFeedMapper.permissionSnapshot(
+            hasFineLocation = true,
+            hasCoarseLocation = true,
+            isAppInForeground = true,
+        )
+        val backgroundDenied = AndroidLocationFeedMapper.permissionSnapshot(
+            hasFineLocation = true,
+            hasCoarseLocation = true,
+            isAppInForeground = false,
+        )
+        val noPermission = AndroidLocationFeedMapper.permissionSnapshot(
+            hasFineLocation = false,
+            hasCoarseLocation = false,
+            isAppInForeground = true,
+        )
+        assertTrue(TraVerseRideRecordingService.canStartForegroundLocationService(foregroundGranted))
+        assertTrue(!TraVerseRideRecordingService.canStartForegroundLocationService(backgroundDenied))
+        assertTrue(!TraVerseRideRecordingService.canStartForegroundLocationService(noPermission))
+
+        val (title, body) = TraVerseRideRecordingService.buildPrivacySafeNotificationContent()
+        assertTrue(title.isNotBlank())
+        assertTrue(body.isNotBlank())
+        val combined = "$title $body"
+        assertTrue(!combined.contains("lat", ignoreCase = true))
+        assertTrue(!combined.contains("lon", ignoreCase = true))
+        assertTrue(!Regex("""\d+\.\d{3,}""").containsMatchIn(combined))
+    }
+
+    @Test
+    fun shareExportGatewaySerializesOnlyMaskedSegmentsFromExportSnapshot() {
+        val tempRoot = Files.createTempDirectory("traverse-share-export").toFile()
+        try {
+            val clock = Clock { 1_760_000_000_000L }
+            val idGen = UuidV7Generator(clock)
+            val rideId = idGen.next()
+            val zoneId = idGen.next()
+            val snapshot = UnifiedExportSnapshot(
+                rideId = rideId,
+                seed = 42L,
+                appliedTrimMeters = 112.4,
+                maskedTrackSegments = listOf(
+                    TrackSegment(
+                        index = 0,
+                        points = listOf(
+                            TrackPoint(48.145000, 11.596000, 1_760_000_000_000L, 518.0, 5.0, 6.2),
+                            TrackPoint(48.152000, 11.608000, 1_760_000_060_000L, 521.0, 5.0, 6.4),
+                        ),
+                    ),
+                ),
+                maskedFogCorridors = emptyList(),
+                maskedHexIds = setOf(HexId(0x8a1f1d4a8907fffL), HexId(0x8a1f1d4a8917fffL)),
+                appliedZoneIds = listOf(zoneId),
+            )
+
+            val artifact = AndroidShareExportGateway.prepareArtifact(
+                cacheDir = tempRoot,
+                rideTitle = "Loop & Bridge <Test>",
+                distanceKmText = "12.4",
+                snapshot = snapshot,
+            )
+            assertTrue(artifact.gpxFile.exists())
+            assertEquals(112, artifact.trimmedMeters)
+
+            val xml = artifact.gpxFile.readText(Charsets.UTF_8)
+            assertTrue(xml.contains("Loop &amp; Bridge &lt;Test&gt;"))
+            assertTrue(xml.contains("lat=\"48.145000\" lon=\"11.596000\""))
+            assertTrue(xml.contains("lat=\"48.152000\" lon=\"11.608000\""))
+            assertTrue(!xml.contains("48.1372"))
+
+            assertTrue(artifact.summaryText.contains("12.4 км"))
+            assertTrue(artifact.summaryText.contains("+2 гекс"))
+            assertTrue(artifact.summaryText.contains("112 м"))
+            assertTrue(!artifact.summaryText.contains("48.145"))
         } finally {
             tempRoot.deleteRecursively()
         }

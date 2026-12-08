@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,6 +37,8 @@ import com.traverse.app.ui.io.AndroidActivityImportBuilder
 import com.traverse.app.ui.io.AndroidAtlasBackupGateway
 import com.traverse.app.ui.io.AndroidLocationFeedController
 import com.traverse.app.ui.io.AndroidLocationFeedMapper
+import com.traverse.app.ui.io.AndroidShareExportGateway
+import com.traverse.app.ui.io.TraVerseRideRecordingService
 import com.traverse.app.ui.model.TraVerseUiProjector
 import com.traverse.app.ui.navigation.TraVerseDestination
 import com.traverse.app.ui.navigation.TraVerseNavigationState
@@ -58,6 +59,7 @@ import com.traverse.presentation.privacy.PrivacyZoneIntent
 import com.traverse.presentation.ride.ActiveRideHudEffect
 import com.traverse.presentation.ride.ActiveRideHudIntent
 import com.traverse.presentation.ride.RideRecordingPhase
+import com.traverse.presentation.summary.PostRideSummaryEffect
 import com.traverse.presentation.summary.PostRideSummaryIntent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -85,6 +87,8 @@ fun TraVerseAppRoot(
     var backupStatusMessage by remember { mutableStateOf<String?>(null) }
     var backupStatusTone by remember { mutableStateOf(TvToastTone.Info) }
     var isBackupBusy by remember { mutableStateOf(false) }
+    var shareStatusMessage by remember { mutableStateOf<String?>(null) }
+    var shareStatusTone by remember { mutableStateOf(TvToastTone.Info) }
     var importReadErrorMessage by remember { mutableStateOf<String?>(null) }
     val locationController = remember(context) { AndroidLocationFeedController(context) }
     var hasLocationPermission by remember(locationController) {
@@ -137,16 +141,12 @@ fun TraVerseAppRoot(
         }
     }
 
-    DisposableEffect(appGraph, locationController, activeHudState.phase, hasLocationPermission) {
+    LaunchedEffect(activeHudState.phase, hasLocationPermission) {
         if (activeHudState.phase == RideRecordingPhase.RECORDING && hasLocationPermission) {
-            locationController.startListening { point ->
-                appGraph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.RecordFix(point))
-            }
-        } else {
-            locationController.stopListening()
-        }
-        onDispose {
-            locationController.stopListening()
+            // INVARIANT: ADR-003 §2.3 — start location FGS from foreground so 1Hz GPS WAL recording survives screen lock.
+            TraVerseRideRecordingService.startRecordingService(context, isAppInForeground = true)
+        } else if (activeHudState.phase != RideRecordingPhase.RECORDING) {
+            TraVerseRideRecordingService.stopRecordingService(context)
         }
     }
 
@@ -270,6 +270,48 @@ fun TraVerseAppRoot(
             appGraph.bikeGarageViewModel.effects.collect { effect ->
                 if (effect is BikeGarageEffect.PaywallRequired) {
                     navState = navState.navigateTo(TraVerseDestination.PaywallProOffer)
+                }
+            }
+        }
+        launch {
+            appGraph.postRideSummaryViewModel.effects.collect { effect ->
+                when (effect) {
+                    is PostRideSummaryEffect.ExportReady -> {
+                        val currentRide = appGraph.postRideSummaryViewModel.uiState.value.ride
+                        val rideTitle = currentRide?.title?.takeIf { it.isNotBlank() } ?: "Заезд TraVerse"
+                        val kmText = TraVerseUiProjector.formatDecimal((currentRide?.distanceMeters ?: 0.0) / 1000.0, 1)
+                        try {
+                            val artifact = withContext(Dispatchers.IO) {
+                                AndroidShareExportGateway.prepareArtifact(
+                                    cacheDir = context.cacheDir,
+                                    rideTitle = rideTitle,
+                                    distanceKmText = kmText,
+                                    snapshot = effect.snapshot,
+                                )
+                            }
+                            AndroidShareExportGateway.launchSharesheet(context, artifact, rideTitle)
+                            shareStatusTone = TvToastTone.Success
+                            shareStatusMessage =
+                                "Защищённый GPX готов (Privacy Zone обрезана на ${artifact.trimmedMeters} м)"
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (err: Throwable) {
+                            shareStatusTone = TvToastTone.Error
+                            shareStatusMessage = appGraph.redactor.redactMessage(
+                                err.message ?: "Не удалось открыть системный экспорт",
+                            )
+                        }
+                    }
+
+                    PostRideSummaryEffect.ShareBlockedHealthKit -> {
+                        shareStatusTone = TvToastTone.Error
+                        shareStatusMessage =
+                            "Треки HealthKit / Health Connect нельзя публиковать социально (Apple 5.1.3)"
+                    }
+
+                    PostRideSummaryEffect.DescentOverridden -> {
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory)
+                    }
                 }
             }
         }
@@ -515,6 +557,7 @@ fun TraVerseAppRoot(
                         }
                     },
                     onSaveAndOpenShareCard = {
+                        shareStatusMessage = null
                         if (summaryState.ride != null) {
                             appGraph.postRideSummaryViewModel.onIntent(
                                 PostRideSummaryIntent.PrepareExportPreview(
@@ -536,6 +579,8 @@ fun TraVerseAppRoot(
                 }
                 PostRideShareCardPrivacyZoneScreen(
                     summary = summary,
+                    shareStatusMessage = shareStatusMessage,
+                    shareStatusTone = shareStatusTone,
                     onSharePostcard = {
                         if (summaryState.exportPreview != null) {
                             appGraph.postRideSummaryViewModel.onIntent(PostRideSummaryIntent.ConfirmExport)
