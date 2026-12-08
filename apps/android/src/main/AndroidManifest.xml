@@ -2,6 +2,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- INVARIANT: ADR-006 §7.1 — required for EU Sentry allowlisted crash/envelope transport (HttpURLConnection). -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- INVARIANT: ADR-003 §2.3 — foreground GNSS permissions & location FGS for 1Hz Ride WAL recording (runtime-requested before StartRide). -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <!-- INVARIANT: extractNativeLibs=false for 16 KB zipalign; ADR-003 §2.1 selective backup via dataExtractionRules/fullBackupContent. -->
     <application
         android:name=".TraVerseApplication"
@@ -9,5 +14,33 @@
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:extractNativeLibs="false"
         android:fullBackupContent="@xml/backup_rules"
-        android:label="TraVerse" />
+        android:label="TraVerse"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- INVARIANT: ADR-003 §2.3 — non-exported location FGS started strictly from foreground so 1Hz WAL recording survives screen lock. -->
+        <service
+            android:name=".ui.io.TraVerseRideRecordingService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/share_export_paths" />
+        </provider>
+    </application>
 </manifest>

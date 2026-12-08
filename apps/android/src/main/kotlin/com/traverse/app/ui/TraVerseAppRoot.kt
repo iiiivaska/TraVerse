@@ -1,0 +1,782 @@
+package com.traverse.app.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.traverse.adapters.healthkit.HealthKitImportOutcome
+import com.traverse.app.di.TraVerseAppGraph
+import com.traverse.app.ui.flows.GarageBikeDetailDefaultScreen
+import com.traverse.app.ui.flows.ImportLocalBulkZipScreen
+import com.traverse.app.ui.flows.MapHomeColdStartFogScreen
+import com.traverse.app.ui.flows.MapHomeDarkScreen
+import com.traverse.app.ui.flows.MapHomeDefaultScreen
+import com.traverse.app.ui.flows.MapHomeOfflineScreen
+import com.traverse.app.ui.flows.MapReliefModeToggleScreen
+import com.traverse.app.ui.flows.OnboardingImportHealthOneTapScreen
+import com.traverse.app.ui.flows.OnboardingRegionPackDownloadingScreen
+import com.traverse.app.ui.flows.OnboardingTrialSoftSkipScreen
+import com.traverse.app.ui.flows.OnboardingWelcomeZeroLoginScreen
+import com.traverse.app.ui.flows.PaywallProFreeComparisonScreen
+import com.traverse.app.ui.flows.PaywallProOfferScreen
+import com.traverse.app.ui.flows.PostRideAntiCheatQuarantineScreen
+import com.traverse.app.ui.flows.PostRideShareCardPrivacyZoneScreen
+import com.traverse.app.ui.flows.RideHudActiveSunlightScreen
+import com.traverse.app.ui.flows.RideHudGpsLostTunnelScreen
+import com.traverse.app.ui.flows.SettingsBackupManualZipScreen
+import com.traverse.app.ui.flows.SettingsPrivacyZoneEditScreen
+import com.traverse.app.ui.io.AndroidActivityImportBuilder
+import com.traverse.app.ui.io.AndroidAtlasBackupGateway
+import com.traverse.app.ui.io.AndroidLocationFeedController
+import com.traverse.app.ui.io.AndroidLocationFeedMapper
+import com.traverse.app.ui.io.AndroidShareExportGateway
+import com.traverse.app.ui.io.TraVerseRideRecordingService
+import com.traverse.app.ui.model.TraVerseUiProjector
+import com.traverse.app.ui.navigation.TraVerseDestination
+import com.traverse.app.ui.navigation.TraVerseNavigationState
+import com.traverse.designsystem.TvThemeProvider
+import com.traverse.designsystem.components.TvToastTone
+import com.traverse.designsystem.generated.TvThemeMode
+import com.traverse.domain.entitlements.ProductSku
+import com.traverse.domain.model.GeoCoordinate
+import com.traverse.domain.model.PrivacyZoneKind
+import com.traverse.presentation.atlas.AtlasMapIntent
+import com.traverse.presentation.garage.BikeGarageEffect
+import com.traverse.presentation.garage.BikeGarageIntent
+import com.traverse.presentation.imports.BulkImportEffect
+import com.traverse.presentation.imports.BulkImportIntent
+import java.io.File
+import com.traverse.presentation.paywall.PaywallEffect
+import com.traverse.presentation.paywall.PaywallIntent
+import com.traverse.presentation.privacy.PrivacyZoneEffect
+import com.traverse.presentation.privacy.PrivacyZoneIntent
+import com.traverse.presentation.ride.ActiveRideHudEffect
+import com.traverse.presentation.ride.ActiveRideHudIntent
+import com.traverse.presentation.ride.RideRecordingPhase
+import com.traverse.presentation.summary.PostRideSummaryEffect
+import com.traverse.presentation.summary.PostRideSummaryIntent
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+fun TraVerseAppRoot(
+    appGraph: TraVerseAppGraph,
+    initialDestination: TraVerseDestination = TraVerseDestination.OnboardingWelcomeZeroLogin,
+    initialThemeOverride: TvThemeMode? = null,
+    usePreviewFixtures: Boolean = false,
+    onActiveThemeChanged: ((TvThemeMode) -> Unit)? = null,
+) {
+    val context = LocalContext.current
+    val activeHudState by appGraph.activeRideHudViewModel.uiState.collectAsStateWithLifecycle()
+    var navState by rememberSaveable(
+        initialDestination,
+        stateSaver = TraVerseNavigationState.saver(initialDestination),
+    ) {
+        mutableStateOf(
+            TraVerseNavigationState.initialForLaunch(
+                initialDestination = initialDestination,
+                isRideActive = appGraph.activeRideHudViewModel.uiState.value.isRideActive,
+            ),
+        )
+    }
+    var healthImportMessage by remember { mutableStateOf<String?>(null) }
+    var fallbackDescentOverridden by remember { mutableStateOf(false) }
+    var privacyRadiusSliderOverride by remember { mutableStateOf<Float?>(null) }
+    var privacyLatInput by remember { mutableStateOf("") }
+    var privacyLonInput by remember { mutableStateOf("") }
+    var chainWearSliderOverride by remember { mutableStateOf<Float?>(null) }
+    var backupStatusMessage by remember { mutableStateOf<String?>(null) }
+    var backupStatusTone by remember { mutableStateOf(TvToastTone.Info) }
+    var isBackupBusy by remember { mutableStateOf(false) }
+    var shareStatusMessage by remember { mutableStateOf<String?>(null) }
+    var shareStatusTone by remember { mutableStateOf(TvToastTone.Info) }
+    var importReadErrorMessage by remember { mutableStateOf<String?>(null) }
+    var activeImportStagingDir by remember { mutableStateOf<File?>(null) }
+    val locationController = remember(context) { AndroidLocationFeedController(context) }
+    var hasLocationPermission by remember(locationController) {
+        mutableStateOf(locationController.hasAnyLocationPermission())
+    }
+    var locationPermissionDenied by remember { mutableStateOf(false) }
+    var pendingRideTitle by remember { mutableStateOf<String?>(null) }
+    val uiScope = rememberCoroutineScope()
+
+    val syncLocationAuthorization: () -> Unit = {
+        val snapshot = locationController.readPermissionSnapshot(isAppInForeground = true)
+        hasLocationPermission = snapshot.hasFineLocation || snapshot.hasCoarseLocation
+        uiScope.launch {
+            appGraph.locationSessionAdapter.onAuthorizationChanged(AndroidLocationFeedMapper.mapAuthorization(snapshot))
+            appGraph.locationSessionAdapter.onAccuracyChanged(AndroidLocationFeedMapper.mapAccuracy(snapshot))
+        }
+    }
+
+    val beginRideAndEnterHud: (String) -> Unit = { title ->
+        val activeBikeId = appGraph.bikeGarageViewModel.uiState.value.activeBikeId
+        val hudPhase = appGraph.activeRideHudViewModel.uiState.value.phase
+        if (hudPhase == RideRecordingPhase.IDLE || hudPhase == RideRecordingPhase.SUMMARY) {
+            appGraph.activeRideHudViewModel.onIntent(
+                ActiveRideHudIntent.StartRide(
+                    riderId = appGraph.riderId,
+                    bikeId = activeBikeId,
+                    title = title,
+                ),
+            )
+        }
+        navState = navState.navigateTo(TraVerseDestination.RideHudActiveSunlight)
+    }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) {
+        syncLocationAuthorization()
+        val granted = locationController.hasAnyLocationPermission()
+        hasLocationPermission = granted
+        locationPermissionDenied = !granted
+        val requestedTitle = pendingRideTitle
+        pendingRideTitle = null
+        if (requestedTitle != null) {
+            if (granted) {
+                beginRideAndEnterHud(requestedTitle)
+            } else {
+                navState = navState.navigateTo(TraVerseDestination.RideHudActiveSunlight)
+            }
+        }
+    }
+
+    LaunchedEffect(activeHudState.phase, hasLocationPermission) {
+        if (activeHudState.phase == RideRecordingPhase.RECORDING && hasLocationPermission) {
+            // INVARIANT: ADR-003 §2.3 — start location FGS from foreground so 1Hz GPS WAL recording survives screen lock.
+            TraVerseRideRecordingService.startRecordingService(context, isAppInForeground = true)
+        } else if (activeHudState.phase != RideRecordingPhase.RECORDING) {
+            TraVerseRideRecordingService.stopRecordingService(context)
+        }
+    }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip"),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        uiScope.launch {
+            isBackupBusy = true
+            try {
+                val exported = withContext(Dispatchers.IO) {
+                    val result = AndroidAtlasBackupGateway.exportBackup(appGraph)
+                    val stream = context.contentResolver.openOutputStream(uri)
+                        ?: error("Unable to open SAF destination for writing")
+                    stream.use { it.write(result.zipBytes) }
+                    result
+                }
+                backupStatusTone = TvToastTone.Success
+                backupStatusMessage = "Атлас сохранён (${exported.byteCount} Б, SHA-256: ${exported.sha256Hex.take(12)}…)"
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                backupStatusTone = TvToastTone.Error
+                backupStatusMessage = appGraph.redactor.redactMessage(err.message ?: "Ошибка экспорта .zip бэкапа")
+            } finally {
+                isBackupBusy = false
+            }
+        }
+    }
+
+    val restoreBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        uiScope.launch {
+            isBackupBusy = true
+            try {
+                val summary = withContext(Dispatchers.IO) {
+                    val stream = context.contentResolver.openInputStream(uri)
+                        ?: error("Unable to open SAF archive for reading")
+                    val bytes = stream.use { AndroidAtlasBackupGateway.readBoundedBytes(it) }
+                    AndroidAtlasBackupGateway.restoreBackup(appGraph, bytes)
+                }
+                backupStatusTone = TvToastTone.Success
+                backupStatusMessage =
+                    "Восстановлено: ${summary.restoredRides} Ride, ${summary.restoredBikes} Bike, ${summary.rebuiltUnlockedHexCount} Hex"
+                appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.Load)
+                appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
+                appGraph.privacyZoneViewModel.onIntent(PrivacyZoneIntent.Load)
+                appGraph.paywallViewModel.onIntent(PaywallIntent.Load(isRideActive = false))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                backupStatusTone = TvToastTone.Error
+                backupStatusMessage = appGraph.redactor.redactMessage(err.message ?: "Ошибка восстановления .zip бэкапа")
+            } finally {
+                isBackupBusy = false
+            }
+        }
+    }
+
+    val activityImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        if (!AndroidActivityImportBuilder.canStartNewImportSelection(appGraph.bulkImportViewModel.uiState.value.phase)) {
+            return@rememberLauncherForActivityResult
+        }
+        uiScope.launch {
+            if (!AndroidActivityImportBuilder.canStartNewImportSelection(appGraph.bulkImportViewModel.uiState.value.phase)) {
+                return@launch
+            }
+            importReadErrorMessage = null
+            val previousDir = activeImportStagingDir
+            activeImportStagingDir = null
+            val prepared = withContext(Dispatchers.IO) {
+                previousDir?.deleteRecursively()
+                AndroidActivityImportBuilder.prepareCandidatesFromUrisSafely(
+                    contentResolver = context.contentResolver,
+                    uris = uris,
+                    cacheDir = context.cacheDir,
+                    appGraph = appGraph,
+                )
+            }
+            prepared.fold(
+                onSuccess = { batch ->
+                    if (!AndroidActivityImportBuilder.canStartNewImportSelection(appGraph.bulkImportViewModel.uiState.value.phase)) {
+                        withContext(Dispatchers.IO) { batch.batchDir.deleteRecursively() }
+                        return@fold
+                    }
+                    activeImportStagingDir = batch.batchDir
+                    appGraph.bulkImportViewModel.onIntent(BulkImportIntent.StartImport(batch.candidates))
+                },
+                onFailure = { err ->
+                    importReadErrorMessage = appGraph.redactor.redactMessage(
+                        err.message ?: "Не удалось прочитать выбранные файлы для импорта",
+                    )
+                },
+            )
+        }
+    }
+
+    LaunchedEffect(appGraph) {
+        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.Load)
+        appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
+        appGraph.privacyZoneViewModel.onIntent(PrivacyZoneIntent.Load)
+        appGraph.paywallViewModel.onIntent(PaywallIntent.Load(isRideActive = false))
+
+        launch {
+            appGraph.activeRideHudViewModel.effects.collect { effect ->
+                when (effect) {
+                    is ActiveRideHudEffect.RideFinalized -> {
+                        appGraph.postRideSummaryViewModel.onIntent(PostRideSummaryIntent.LoadRide(effect.ride.id))
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory)
+                        appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
+                        navState = navState.applyActiveRideEffect(effect)
+                    }
+
+                    is ActiveRideHudEffect.EmptyRideDiscarded -> {
+                        navState = navState.applyActiveRideEffect(effect)
+                    }
+
+                    else -> Unit
+                }
+            }
+        }
+        launch {
+            appGraph.paywallViewModel.effects.collect { effect ->
+                if (effect is PaywallEffect.Dismissed) {
+                    navState = navState.resetTo(TraVerseDestination.MapHomeDefault)
+                }
+            }
+        }
+        launch {
+            appGraph.privacyZoneViewModel.effects.collect { effect ->
+                when (effect) {
+                    is PrivacyZoneEffect.ZoneSaved ->
+                        navState = navState.navigateTo(TraVerseDestination.GarageBikeDetailDefault)
+                    PrivacyZoneEffect.PaywallRequired ->
+                        navState = navState.navigateTo(TraVerseDestination.PaywallProOffer)
+                    is PrivacyZoneEffect.ZoneDeleted -> Unit
+                }
+            }
+        }
+        launch {
+            appGraph.bikeGarageViewModel.effects.collect { effect ->
+                if (effect is BikeGarageEffect.PaywallRequired) {
+                    navState = navState.navigateTo(TraVerseDestination.PaywallProOffer)
+                }
+            }
+        }
+        launch {
+            appGraph.bulkImportViewModel.effects.collect { effect ->
+                if (effect is BulkImportEffect.BatchCompleted || effect is BulkImportEffect.BatchCancelled) {
+                    val dir = activeImportStagingDir
+                    activeImportStagingDir = null
+                    if (dir != null) {
+                        withContext(Dispatchers.IO) { dir.deleteRecursively() }
+                    }
+                }
+            }
+        }
+        launch {
+            appGraph.postRideSummaryViewModel.effects.collect { effect ->
+                when (effect) {
+                    is PostRideSummaryEffect.ExportReady -> {
+                        val currentRide = appGraph.postRideSummaryViewModel.uiState.value.ride
+                        val rideTitle = currentRide?.title?.takeIf { it.isNotBlank() } ?: "Заезд TraVerse"
+                        val kmText = TraVerseUiProjector.formatDecimal((currentRide?.distanceMeters ?: 0.0) / 1000.0, 1)
+                        try {
+                            val artifact = withContext(Dispatchers.IO) {
+                                AndroidShareExportGateway.prepareArtifact(
+                                    cacheDir = context.cacheDir,
+                                    rideTitle = rideTitle,
+                                    distanceKmText = kmText,
+                                    snapshot = effect.snapshot,
+                                )
+                            }
+                            AndroidShareExportGateway.launchSharesheet(context, artifact, rideTitle)
+                            shareStatusTone = TvToastTone.Success
+                            shareStatusMessage =
+                                "Защищённый GPX готов (Privacy Zone обрезана на ${artifact.trimmedMeters} м)"
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (err: Throwable) {
+                            shareStatusTone = TvToastTone.Error
+                            shareStatusMessage = appGraph.redactor.redactMessage(
+                                err.message ?: "Не удалось открыть системный экспорт",
+                            )
+                        }
+                    }
+
+                    PostRideSummaryEffect.ShareBlockedHealthKit -> {
+                        shareStatusTone = TvToastTone.Error
+                        shareStatusMessage =
+                            "Треки HealthKit / Health Connect нельзя публиковать социально (Apple 5.1.3)"
+                    }
+
+                    PostRideSummaryEffect.DescentOverridden -> {
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory)
+                    }
+                }
+            }
+        }
+    }
+
+    BackHandler(enabled = navState.canGoBack) {
+        navState = navState.popBack()
+    }
+
+    val activeThemeMode = navState.resolveThemeMode(initialThemeOverride)
+    LaunchedEffect(activeThemeMode, onActiveThemeChanged) {
+        onActiveThemeChanged?.invoke(activeThemeMode)
+    }
+    val navigateTo: (TraVerseDestination) -> Unit = { target ->
+        navState = navState.navigateTo(target)
+    }
+
+    val startQuestAndEnterHud: (String) -> Unit = { title ->
+        syncLocationAuthorization()
+        if (locationController.hasAnyLocationPermission()) {
+            locationPermissionDenied = false
+            beginRideAndEnterHud(title)
+        } else {
+            pendingRideTitle = title
+            locationPermissionLauncher.launch(AndroidLocationFeedController.REQUIRED_PERMISSIONS)
+        }
+    }
+
+    TvThemeProvider(mode = activeThemeMode) {
+        when (navState.current) {
+            TraVerseDestination.OnboardingWelcomeZeroLogin -> {
+                OnboardingWelcomeZeroLoginScreen(
+                    onOpenAtlas = { navigateTo(TraVerseDestination.OnboardingRegionPackDownloading) },
+                )
+            }
+
+            TraVerseDestination.OnboardingRegionPackDownloading -> {
+                val atlasState by appGraph.atlasMapViewModel.uiState.collectAsStateWithLifecycle()
+                val atlas = remember(atlasState, usePreviewFixtures) {
+                    TraVerseUiProjector.projectAtlas(atlasState, usePreviewFixtures)
+                }
+                OnboardingRegionPackDownloadingScreen(
+                    atlas = atlas,
+                    onContinueToImport = { navigateTo(TraVerseDestination.OnboardingImportHealthOneTap) },
+                    onDeferToWifi = { navigateTo(TraVerseDestination.OnboardingImportHealthOneTap) },
+                    onRetryOfflinePack = { appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.Load) },
+                )
+            }
+
+            TraVerseDestination.OnboardingImportHealthOneTap -> {
+                OnboardingImportHealthOneTapScreen(
+                    healthImportStatus = healthImportMessage,
+                    onConnectHealth = {
+                        uiScope.launch {
+                            val outcome = appGraph.healthKitAdapter.importCyclingWorkouts(appGraph.riderId)
+                            healthImportMessage = when (outcome) {
+                                is HealthKitImportOutcome.Completed ->
+                                    "Импортировано ${outcome.importedCount} поездок в изолированный hk.sqlite"
+                                HealthKitImportOutcome.DeferredDeviceLocked ->
+                                    "Хранилище Health временно заблокировано — разблокируйте устройство и повторите"
+                                HealthKitImportOutcome.AuthorizationUnavailable ->
+                                    "Health-источник недоступен на этом устройстве — используйте импорт .fit/.gpx/.zip"
+                                is HealthKitImportOutcome.Failed ->
+                                    "Не удалось прочитать Health (${outcome.errorCode})"
+                            }
+                        }
+                    },
+                    onStartFirstQuestCold = { navigateTo(TraVerseDestination.MapHomeColdStartFog) },
+                    onOpenBulkZipImport = { navigateTo(TraVerseDestination.ImportLocalBulkZip) },
+                    onSkipToTrial = { navigateTo(TraVerseDestination.OnboardingTrialSoftSkip) },
+                )
+            }
+
+            TraVerseDestination.OnboardingTrialSoftSkip -> {
+                val paywallState by appGraph.paywallViewModel.uiState.collectAsStateWithLifecycle()
+                val paywall = remember(paywallState) { TraVerseUiProjector.projectPaywall(paywallState) }
+                OnboardingTrialSoftSkipScreen(
+                    paywall = paywall,
+                    onStart14DayTrial = {
+                        appGraph.paywallViewModel.onIntent(PaywallIntent.SelectSku(ProductSku.PRO_ANNUAL))
+                        appGraph.paywallViewModel.onIntent(PaywallIntent.PurchaseSelectedSku)
+                    },
+                    onContinueFree = {
+                        appGraph.paywallViewModel.onIntent(PaywallIntent.ContinueFree)
+                        navState = navState.resetTo(TraVerseDestination.MapHomeDefault)
+                    },
+                    onOpenGarage = { navigateTo(TraVerseDestination.GarageBikeDetailDefault) },
+                    onRestorePurchases = { appGraph.paywallViewModel.onIntent(PaywallIntent.RestorePurchases) },
+                )
+            }
+
+            TraVerseDestination.MapHomeDefault -> {
+                val atlasState by appGraph.atlasMapViewModel.uiState.collectAsStateWithLifecycle()
+                val atlas = remember(atlasState, usePreviewFixtures) {
+                    TraVerseUiProjector.projectAtlas(atlasState, usePreviewFixtures)
+                }
+                MapHomeDefaultScreen(
+                    atlas = atlas,
+                    onOpenDarkTheme = { navigateTo(TraVerseDestination.MapHomeDark) },
+                    onOpenReliefMode = { navigateTo(TraVerseDestination.MapReliefModeToggle) },
+                    onRecenter = { appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory) },
+                    onStartQuest = { startQuestAndEnterHud("Ботанический квартал") },
+                    onOpenGarage = { navigateTo(TraVerseDestination.GarageBikeDetailDefault) },
+                    onOpenImport = { navigateTo(TraVerseDestination.ImportLocalBulkZip) },
+                    onOpenPrivacy = { navigateTo(TraVerseDestination.SettingsPrivacyZoneEdit) },
+                    onOpenPaywall = { navigateTo(TraVerseDestination.PaywallProOffer) },
+                )
+            }
+
+            TraVerseDestination.MapHomeDark -> {
+                val atlasState by appGraph.atlasMapViewModel.uiState.collectAsStateWithLifecycle()
+                val atlas = remember(atlasState, usePreviewFixtures) {
+                    TraVerseUiProjector.projectAtlas(atlasState, usePreviewFixtures)
+                }
+                MapHomeDarkScreen(
+                    atlas = atlas,
+                    onOpenLightTheme = { navigateTo(TraVerseDestination.MapHomeDefault) },
+                    onOpenReliefMode = { navigateTo(TraVerseDestination.MapReliefModeToggle) },
+                    onRecenter = { appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory) },
+                    onStartEveningQuest = { startQuestAndEnterHud("Набережная и старый шлюз") },
+                    onOpenOffline = {
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.SetOfflineStatus(true))
+                        navigateTo(TraVerseDestination.MapHomeOffline)
+                    },
+                    onOpenColdStartFog = { navigateTo(TraVerseDestination.MapHomeColdStartFog) },
+                    onOpenGarage = { navigateTo(TraVerseDestination.GarageBikeDetailDefault) },
+                )
+            }
+
+            TraVerseDestination.MapHomeOffline -> {
+                val atlasState by appGraph.atlasMapViewModel.uiState.collectAsStateWithLifecycle()
+                val atlas = remember(atlasState, usePreviewFixtures) {
+                    TraVerseUiProjector.projectAtlas(atlasState, usePreviewFixtures)
+                }
+                MapHomeOfflineScreen(
+                    atlas = atlas,
+                    onBackToOnlineMap = {
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.SetOfflineStatus(false))
+                        navigateTo(TraVerseDestination.MapHomeDefault)
+                    },
+                    onStartOfflineRide = { startQuestAndEnterHud("Офлайн-квест") },
+                    onRecenter = { appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory) },
+                )
+            }
+
+            TraVerseDestination.MapHomeColdStartFog -> {
+                MapHomeColdStartFogScreen(
+                    onStartFirstQuestRide = { startQuestAndEnterHud("Первый квест · 15 мин") },
+                    onOpenImport = { navigateTo(TraVerseDestination.ImportLocalBulkZip) },
+                    onBuildFirstQuest = {
+                        appGraph.atlasMapViewModel.onIntent(
+                            AtlasMapIntent.CalculateRoute(
+                                listOf(
+                                    GeoCoordinate(52.3676, 4.9041),
+                                    GeoCoordinate(52.3745, 4.9182),
+                                ),
+                            ),
+                        )
+                        navigateTo(TraVerseDestination.MapHomeDefault)
+                    },
+                    onOpenDefaultMap = { navigateTo(TraVerseDestination.MapHomeDefault) },
+                )
+            }
+
+            TraVerseDestination.MapReliefModeToggle -> {
+                MapReliefModeToggleScreen(
+                    onSwitchToAtlas = { navigateTo(TraVerseDestination.MapHomeDefault) },
+                    onStartReliefRide = { startQuestAndEnterHud("Рельефный квест") },
+                    onRecenter = { appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory) },
+                )
+            }
+
+            TraVerseDestination.RideHudActiveSunlight -> {
+                val hudState = activeHudState
+                val projectedHud = remember(hudState, usePreviewFixtures, locationPermissionDenied, hasLocationPermission) {
+                    val base = TraVerseUiProjector.projectRideHud(hudState, usePreviewFixtures)
+                    if (locationPermissionDenied && !hasLocationPermission) {
+                        base.copy(statusChipLabel = "НЕТ ДОСТУПА К GPS · РАЗРЕШИТЕ ГЕОЛОКАЦИЮ")
+                    } else {
+                        base
+                    }
+                }
+                RideHudActiveSunlightScreen(
+                    hud = projectedHud,
+                    onTogglePauseResume = {
+                        val fallbackTitle = hudState.rideTitle.orEmpty().ifBlank { "Заезд" }
+                        if (!hasLocationPermission) {
+                            pendingRideTitle = fallbackTitle
+                            locationPermissionLauncher.launch(AndroidLocationFeedController.REQUIRED_PERMISSIONS)
+                        } else if (hudState.phase == RideRecordingPhase.IDLE || hudState.phase == RideRecordingPhase.SUMMARY) {
+                            beginRideAndEnterHud(fallbackTitle)
+                        } else {
+                            val intent = if (hudState.phase == RideRecordingPhase.PAUSED) {
+                                ActiveRideHudIntent.ResumeRide
+                            } else {
+                                ActiveRideHudIntent.PauseRide
+                            }
+                            appGraph.activeRideHudViewModel.onIntent(intent)
+                        }
+                    },
+                    onOpenGpsLostTunnel = {
+                        // INVARIANT: keep RECORDING phase active so TraVerseRideRecordingService continues listening for fixes on tunnel exit.
+                        navigateTo(TraVerseDestination.RideHudGpsLostTunnel)
+                    },
+                    onFinishRide = {
+                        appGraph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.FinishRide)
+                    },
+                )
+            }
+
+            TraVerseDestination.RideHudGpsLostTunnel -> {
+                val hudState = activeHudState
+                val fixCountOnTunnelEntry = remember { hudState.confirmedFixCount }
+                LaunchedEffect(hudState.phase, hudState.confirmedFixCount) {
+                    if (hudState.phase == RideRecordingPhase.RECORDING &&
+                        hudState.confirmedFixCount > fixCountOnTunnelEntry
+                    ) {
+                        navigateTo(TraVerseDestination.RideHudActiveSunlight)
+                    }
+                }
+                val hud = remember(hudState, usePreviewFixtures) {
+                    TraVerseUiProjector.projectRideHud(hudState, usePreviewFixtures)
+                }
+                RideHudGpsLostTunnelScreen(
+                    hud = hud,
+                    onFinishRide = {
+                        appGraph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.FinishRide)
+                    },
+                    onReturnToActiveHud = {
+                        if (hudState.phase == RideRecordingPhase.PAUSED) {
+                            appGraph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.ResumeRide)
+                        }
+                        navigateTo(TraVerseDestination.RideHudActiveSunlight)
+                    },
+                )
+            }
+
+            TraVerseDestination.PostRideAntiCheatQuarantine -> {
+                val summaryState by appGraph.postRideSummaryViewModel.uiState.collectAsStateWithLifecycle()
+                val summary = remember(summaryState, fallbackDescentOverridden, usePreviewFixtures) {
+                    TraVerseUiProjector.projectPostRide(summaryState, fallbackDescentOverridden, usePreviewFixtures)
+                }
+                PostRideAntiCheatQuarantineScreen(
+                    summary = summary,
+                    onKeepTrim = { fallbackDescentOverridden = false },
+                    onOverrideDescent = {
+                        if (summaryState.canOverrideDescent) {
+                            appGraph.postRideSummaryViewModel.onIntent(PostRideSummaryIntent.OverrideQuarantinedDescent)
+                        } else if (usePreviewFixtures) {
+                            fallbackDescentOverridden = true
+                        }
+                    },
+                    onSaveAndOpenShareCard = {
+                        shareStatusMessage = null
+                        if (summaryState.ride != null) {
+                            appGraph.postRideSummaryViewModel.onIntent(
+                                PostRideSummaryIntent.PrepareExportPreview(
+                                    seed = appGraph.clock.nowEpochMs(),
+                                    forSocialShare = true,
+                                ),
+                            )
+                        }
+                        navigateTo(TraVerseDestination.PostRideShareCardPrivacyZone)
+                    },
+                    onBackToAtlas = { navState = navState.resetTo(TraVerseDestination.MapHomeDefault) },
+                )
+            }
+
+            TraVerseDestination.PostRideShareCardPrivacyZone -> {
+                val summaryState by appGraph.postRideSummaryViewModel.uiState.collectAsStateWithLifecycle()
+                val summary = remember(summaryState, fallbackDescentOverridden, usePreviewFixtures) {
+                    TraVerseUiProjector.projectPostRide(summaryState, fallbackDescentOverridden, usePreviewFixtures)
+                }
+                PostRideShareCardPrivacyZoneScreen(
+                    summary = summary,
+                    shareStatusMessage = shareStatusMessage,
+                    shareStatusTone = shareStatusTone,
+                    onSharePostcard = {
+                        if (summaryState.exportPreview != null) {
+                            appGraph.postRideSummaryViewModel.onIntent(PostRideSummaryIntent.ConfirmExport)
+                        }
+                    },
+                    onBackToAtlas = { navState = navState.resetTo(TraVerseDestination.MapHomeDefault) },
+                )
+            }
+
+            TraVerseDestination.ImportLocalBulkZip -> {
+                val importState by appGraph.bulkImportViewModel.uiState.collectAsStateWithLifecycle()
+                val bulkImport = remember(importState, usePreviewFixtures, importReadErrorMessage) {
+                    val base = TraVerseUiProjector.projectBulkImport(importState, usePreviewFixtures)
+                    if (!importReadErrorMessage.isNullOrBlank()) {
+                        base.copy(errorMessage = importReadErrorMessage)
+                    } else {
+                        base
+                    }
+                }
+                ImportLocalBulkZipScreen(
+                    bulkImport = bulkImport,
+                    onOpenPrivacyZone = { navigateTo(TraVerseDestination.SettingsPrivacyZoneEdit) },
+                    onPickSingleFile = {
+                        if (AndroidActivityImportBuilder.canStartNewImportSelection(importState.phase)) {
+                            importReadErrorMessage = null
+                            activityImportLauncher.launch(arrayOf("*/*"))
+                        }
+                    },
+                )
+            }
+
+            TraVerseDestination.SettingsPrivacyZoneEdit -> {
+                val privacyState by appGraph.privacyZoneViewModel.uiState.collectAsStateWithLifecycle()
+                val selectedCenter = remember(privacyLatInput, privacyLonInput) {
+                    TraVerseUiProjector.parseUserCoordinates(privacyLatInput, privacyLonInput)
+                }
+                val privacy = remember(privacyState, privacyRadiusSliderOverride, selectedCenter) {
+                    TraVerseUiProjector.projectPrivacyZone(
+                        state = privacyState,
+                        sliderFractionOverride = privacyRadiusSliderOverride,
+                        selectedCenter = selectedCenter,
+                    )
+                }
+                SettingsPrivacyZoneEditScreen(
+                    privacy = privacy,
+                    latInput = privacyLatInput,
+                    lonInput = privacyLonInput,
+                    onLatInputChange = { privacyLatInput = it },
+                    onLonInputChange = { privacyLonInput = it },
+                    onRadiusFractionChange = { privacyRadiusSliderOverride = it },
+                    onSavePrivacyZone = {
+                        val existing = privacyState.zones.firstOrNull()
+                        val targetRadius = privacy.radiusMeters
+                        if (existing != null) {
+                            appGraph.privacyZoneViewModel.onIntent(
+                                PrivacyZoneIntent.UpdateZone(
+                                    zoneId = existing.id,
+                                    name = existing.name,
+                                    radiusMeters = targetRadius,
+                                    active = true,
+                                ),
+                            )
+                        } else if (selectedCenter != null) {
+                            // INVARIANT: ADR-003 §2.5 — only create Privacy Zone from explicit user-selected coordinates.
+                            appGraph.privacyZoneViewModel.onIntent(
+                                PrivacyZoneIntent.CreateZone(
+                                    name = "Дом",
+                                    kind = PrivacyZoneKind.HOME,
+                                    centerLatDeg = selectedCenter.latDeg,
+                                    centerLonDeg = selectedCenter.lonDeg,
+                                    radiusMeters = targetRadius,
+                                ),
+                            )
+                        }
+                    },
+                    onOpenManualBackup = { navigateTo(TraVerseDestination.SettingsBackupManualZip) },
+                    onBackToAtlas = { navigateTo(TraVerseDestination.MapHomeDefault) },
+                )
+            }
+
+            TraVerseDestination.GarageBikeDetailDefault -> {
+                val garageState by appGraph.bikeGarageViewModel.uiState.collectAsStateWithLifecycle()
+                val garage = remember(garageState, chainWearSliderOverride, usePreviewFixtures) {
+                    TraVerseUiProjector.projectGarage(garageState, chainWearSliderOverride, usePreviewFixtures)
+                }
+                GarageBikeDetailDefaultScreen(
+                    garage = garage,
+                    onChainSliderChange = { chainWearSliderOverride = it },
+                    onRecalculateMileage = {
+                        appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.RecalculateMileage)
+                    },
+                    onOpenManualBackup = { navigateTo(TraVerseDestination.SettingsBackupManualZip) },
+                    onBackToAtlas = { navigateTo(TraVerseDestination.MapHomeDefault) },
+                )
+            }
+
+            TraVerseDestination.SettingsBackupManualZip -> {
+                val atlasState by appGraph.atlasMapViewModel.uiState.collectAsStateWithLifecycle()
+                val garageState by appGraph.bikeGarageViewModel.uiState.collectAsStateWithLifecycle()
+                val privacyState by appGraph.privacyZoneViewModel.uiState.collectAsStateWithLifecycle()
+                val hexCount = atlasState.territory.unlockedHexes.size
+                val bikeCount = garageState.bikes.size
+                val zoneCount = privacyState.zones.size
+                SettingsBackupManualZipScreen(
+                    unlockedHexCountText = "${TraVerseUiProjector.formatIntSpaced(hexCount)} ГЕКСОВ",
+                    bikeAndZoneSummary = "$bikeCount BIKE · $zoneCount ЗОН",
+                    backupStatusMessage = backupStatusMessage,
+                    backupStatusTone = backupStatusTone,
+                    isBackupBusy = isBackupBusy,
+                    onExportAtlasZip = {
+                        exportBackupLauncher.launch("traverse-atlas-backup.zip")
+                    },
+                    onRestoreAtlasZip = {
+                        restoreBackupLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
+                    },
+                )
+            }
+
+            TraVerseDestination.PaywallProOffer -> {
+                val paywallState by appGraph.paywallViewModel.uiState.collectAsStateWithLifecycle()
+                val paywall = remember(paywallState) { TraVerseUiProjector.projectPaywall(paywallState) }
+                PaywallProOfferScreen(
+                    paywall = paywall,
+                    onSelectSku = { sku -> appGraph.paywallViewModel.onIntent(PaywallIntent.SelectSku(sku)) },
+                    onPurchaseSelected = { appGraph.paywallViewModel.onIntent(PaywallIntent.PurchaseSelectedSku) },
+                    onRestorePurchases = { appGraph.paywallViewModel.onIntent(PaywallIntent.RestorePurchases) },
+                    onContinueFree = {
+                        appGraph.paywallViewModel.onIntent(PaywallIntent.ContinueFree)
+                        navState = navState.resetTo(TraVerseDestination.MapHomeDefault)
+                    },
+                    onOpenFreeComparison = { navigateTo(TraVerseDestination.PaywallProFreeComparison) },
+                )
+            }
+
+            TraVerseDestination.PaywallProFreeComparison -> {
+                PaywallProFreeComparisonScreen(
+                    onBackToOffer = { navigateTo(TraVerseDestination.PaywallProOffer) },
+                    onStayFreeBackToAtlas = { navState = navState.resetTo(TraVerseDestination.MapHomeDefault) },
+                )
+            }
+        }
+    }
+}

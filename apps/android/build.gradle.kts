@@ -1,6 +1,7 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
+    alias(libs.plugins.kotlin.compose)
 }
 
 // INVARIANT: DAG L4 -> {L3, L2, L0}.
@@ -54,6 +55,10 @@ android {
         }
     }
 
+    buildFeatures {
+        compose = true
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -75,6 +80,13 @@ dependencies {
         exclude(group = "org.xerial", module = "sqlite-jdbc")
     }
     implementation(project(":packages:platform-adapters"))
+    implementation("com.traverse.designsystem:traverse-design-system:0.2.0")
+
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.ui)
+    implementation(libs.compose.material3)
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.lifecycle.runtime.compose)
 
     implementation(libs.sqldelight.android.driver)
     implementation(libs.kotlinx.coroutines.core)

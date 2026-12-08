@@ -70,6 +70,8 @@ import com.traverse.presentation.ride.StartCellResolverPort
 import com.traverse.presentation.summary.PostRideSummaryViewModel
 import com.traverse.presentation.summary.TrackHexResolverPort
 import com.traverse.storage.StorageRepository
+import com.traverse.storage.backup.AtlasBackupService
+import com.traverse.storage.backup.JvmZipArchiveCodec
 import com.traverse.storage.db.cache.UnlockedHexCacheDatabase
 import com.traverse.storage.db.hk.HealthKitDatabase
 import com.traverse.storage.db.main.MainDatabase
@@ -161,6 +163,8 @@ class TraVerseAppGraph private constructor(
     val idGenerator: UuidV7Generator,
     val entitlementEngine: EntitlementEngine,
     val deduplicator: MultiSourceDeduplicator,
+    val startCellResolver: StartCellResolverPort,
+    val atlasBackupService: AtlasBackupService,
     val recordingAdapter: NativeRecordingAdapter,
     val circleClipperAdapter: NativeCircleClipperAdapter,
     val routingAdapter: NativeRoutingAdapter,
@@ -428,6 +432,11 @@ class TraVerseAppGraph private constructor(
             }
             val entitlementEngine = EntitlementEngine(clock)
             val deduplicator = MultiSourceDeduplicator()
+            val atlasBackupService = AtlasBackupService(
+                storage = storageHandle.repository,
+                zipCodec = JvmZipArchiveCodec(),
+                deduplicator = deduplicator,
+            )
 
             val notifyNativeDrain: () -> Unit = {
                 resolvedObsHub.notifyNativeDrainAvailable()
@@ -574,6 +583,8 @@ class TraVerseAppGraph private constructor(
                 idGenerator = idGenerator,
                 entitlementEngine = entitlementEngine,
                 deduplicator = deduplicator,
+                startCellResolver = startCellResolver,
+                atlasBackupService = atlasBackupService,
                 recordingAdapter = recordingAdapter,
                 circleClipperAdapter = circleClipperAdapter,
                 routingAdapter = routingAdapter,
