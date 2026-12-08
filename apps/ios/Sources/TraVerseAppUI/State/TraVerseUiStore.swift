@@ -155,6 +155,9 @@ public final class TraVerseUiStore: ObservableObject {
                 if result.isComplete {
                     appGraph?.atlasMap.loadAtlas()
                 }
+            } catch let error as POSIXError where error.code == .ENOSPC {
+                atlasMap.hasOfflineDownloadInterruption = true
+                atlasMap.errorMessage = "Недостаточно места для Region Pack. Освободите место и повторите загрузку."
             } catch {
                 atlasMap.hasOfflineDownloadInterruption = true
                 atlasMap.errorMessage = "Не удалось возобновить загрузку Region Pack — проверьте сеть и повторите."

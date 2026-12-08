@@ -71,13 +71,8 @@ final class LivePortsTests: XCTestCase {
         let result = try await adapter.startImport(fileURLs: [file])
         XCTAssertEqual(result.queuedFileCount, 1)
     }
-    func testRegionPackRejectsDamagedArtifactThenResumes() async throws {
-        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: base) }
-        let source = base.appendingPathComponent("source")
-        let destination = base.appendingPathComponent("region_packs")
+    private func writePack(at source: URL, data: Data) throws -> Data {
         try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
-        let data = Data("region".utf8)
         let sha = AtlasBackupPreconditionValidator.sha256Hex(of: data)
         var artifacts: [String: Any] = [:]
         for (key, name) in [("basemap_pmtiles", "basemap.pmtiles"), ("routing_tar", "routing.tar"), ("hex_index_bin_zst", "hex_index.bin.zst")] {
@@ -85,7 +80,59 @@ final class LivePortsTests: XCTestCase {
             try data.write(to: source.appendingPathComponent(name))
         }
         let manifest: [String: Any] = ["schema_version": 1, "pack_id": "moscow", "artifacts": artifacts]
-        try JSONSerialization.data(withJSONObject: manifest).write(to: source.appendingPathComponent("manifest.json"))
+        let bytes = try JSONSerialization.data(withJSONObject: manifest, options: .sortedKeys)
+        try bytes.write(to: source.appendingPathComponent("manifest.json"))
+        return bytes
+    }
+
+    func testRegionPackKeepsWALReserveAndInstalledPackOnENOSPC() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let source = base.appendingPathComponent("source")
+        let root = base.appendingPathComponent("region_packs")
+        let active = root.appendingPathComponent("moscow")
+        try FileManager.default.createDirectory(at: active, withIntermediateDirectories: true)
+        let marker = active.appendingPathComponent("previous")
+        try Data([1]).write(to: marker)
+        let data = Data(repeating: 1, count: 512)
+        let manifest = try writePack(at: source, data: data)
+        let stage = root.appendingPathComponent(".partial-" + AtlasBackupPreconditionValidator.sha256Hex(of: manifest))
+        let stagedTar = data.count + 1024
+        let required = Int64(150 * 1024 * 1024 + manifest.count + stagedTar + 3 * data.count)
+        let low = LiveRegionPackDownloadAdapter(root: root, sources: ["moscow": source], availableCapacity: { _ in required - 1 })
+        do {
+            _ = try await low.resumeDownload(packName: "moscow")
+            XCTFail("Installed without the GPS WAL reserve")
+        } catch { XCTAssertEqual((error as? POSIXError)?.code, .ENOSPC) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stage.path))
+        XCTAssertEqual(try Data(contentsOf: marker), Data([1]))
+
+        let first = stage.appendingPathComponent("basemap.pmtiles")
+        let interrupted = LiveRegionPackDownloadAdapter(root: root, sources: ["moscow": source], availableCapacity: { _ in
+            FileManager.default.fileExists(atPath: first.path) ? 150 * 1024 * 1024 : required
+        })
+        do {
+            _ = try await interrupted.resumeDownload(packName: "moscow")
+            XCTFail("Continued after available capacity fell to the WAL reserve")
+        } catch { XCTAssertEqual((error as? POSIXError)?.code, .ENOSPC) }
+        XCTAssertEqual(try Data(contentsOf: first), data)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stage.appendingPathComponent("routing.tar").path))
+        XCTAssertEqual(try Data(contentsOf: marker), Data([1]))
+
+        let resumed = LiveRegionPackDownloadAdapter(root: root, sources: ["moscow": source],
+            availableCapacity: { _ in required - Int64(data.count) })
+        let result = try await resumed.resumeDownload(packName: "moscow")
+        XCTAssertTrue(result.isComplete)
+        XCTAssertEqual(try Data(contentsOf: active.appendingPathComponent("routing.tar")), data)
+    }
+
+    func testRegionPackRejectsDamagedArtifactThenResumes() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let source = base.appendingPathComponent("source")
+        let destination = base.appendingPathComponent("region_packs")
+        let data = Data("region".utf8)
+        _ = try writePack(at: source, data: data)
         let routing = source.appendingPathComponent("routing.tar")
         try Data("broken".utf8).write(to: routing)
         let adapter = LiveRegionPackDownloadAdapter(root: destination, sources: ["moscow": source])
