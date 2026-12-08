@@ -37,8 +37,6 @@ jobs:
   build-android-valhalla-sdk:
     name: Build & Cache Static Android Valhalla 3.9.3 SDK (arm64-v8a, NDK r28)
     runs-on: ubuntu-latest
-    env:
-      TRAVERSE_ANDROID_VALHALLA_SDK_DIR: ${{ runner.temp }}/traverse-android-valhalla-sdk/3.9.3-ndk28-arm64-v8a
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -49,8 +47,10 @@ jobs:
       - name: Compute deterministic SDK cache key
         id: sdk-key
         run: |
+          SDK_DIR="${RUNNER_TEMP}/traverse-android-valhalla-sdk/3.9.3-ndk28-arm64-v8a"
           KEY="$(./scripts/build-android-valhalla-sdk.sh --print-cache-key)"
           echo "cache_key=${KEY}" >> "${GITHUB_OUTPUT}"
+          echo "TRAVERSE_ANDROID_VALHALLA_SDK_DIR=${SDK_DIR}" >> "${GITHUB_ENV}"
           echo "Resolved cache key: ${KEY}"
 
       - name: Restore or save Android Static Valhalla SDK cache
