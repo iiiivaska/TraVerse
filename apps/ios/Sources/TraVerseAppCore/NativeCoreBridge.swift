@@ -98,12 +98,14 @@ public enum NativeCoreBridgeError: Error, Equatable, Sendable {
     case bridgeClosed
 }
 
+public typealias NativeElevationProvider = @Sendable (_ latitude: Double, _ longitude: Double) -> Double?
+
 public protocol NativeCoreBridging: Sendable {
     func abiSnapshot() throws -> NativeCoreABISnapshot
     func latLngToCell(lat: Double, lon: Double, resolution: Int32) throws -> UInt64
     func cellToLatLng(_ cell: UInt64) throws -> (lat: Double, lon: Double)
     func cellToParent(_ cell: UInt64, resolution: Int32) throws -> UInt64
-    func eligibleImportSegments(_ points: [NativeTrackPoint]) throws -> [[NativeTrackPoint]]
+    func eligibleImportSegments(_ points: [NativeTrackPoint], elevationProvider: NativeElevationProvider?) throws -> [[NativeTrackPoint]]
     func trackToCells(_ points: [NativeTrackPoint], resolution: Int32) throws -> [UInt64]
     func parseImportTrack(fd: Int32, format: NativeImportFormat) throws -> NativeParsedTrack
     func streamImportZip(fd: Int32) throws -> [NativeParsedTrack]
@@ -118,7 +120,7 @@ public extension NativeCoreBridging {
     func latLngToCell(lat: Double, lon: Double, resolution: Int32) throws -> UInt64 { throw NativeCoreBridgeError.unavailable }
     func cellToLatLng(_ cell: UInt64) throws -> (lat: Double, lon: Double) { throw NativeCoreBridgeError.unavailable }
     func cellToParent(_ cell: UInt64, resolution: Int32) throws -> UInt64 { throw NativeCoreBridgeError.unavailable }
-    func eligibleImportSegments(_ points: [NativeTrackPoint]) throws -> [[NativeTrackPoint]] { throw NativeCoreBridgeError.unavailable }
+    func eligibleImportSegments(_ points: [NativeTrackPoint], elevationProvider: NativeElevationProvider?) throws -> [[NativeTrackPoint]] { throw NativeCoreBridgeError.unavailable }
     func trackToCells(_ points: [NativeTrackPoint], resolution: Int32) throws -> [UInt64] { throw NativeCoreBridgeError.unavailable }
     func parseImportTrack(fd: Int32, format: NativeImportFormat) throws -> NativeParsedTrack { throw NativeCoreBridgeError.unavailable }
     func streamImportZip(fd: Int32) throws -> [NativeParsedTrack] { throw NativeCoreBridgeError.unavailable }
@@ -280,35 +282,66 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
     }
 
     #if canImport(RecABI)
-    public func eligibleImportSegments(_ points: [NativeTrackPoint]) throws -> [[NativeTrackPoint]] {
+    public func eligibleImportSegments(_ points: [NativeTrackPoint], elevationProvider: NativeElevationProvider?) throws -> [[NativeTrackPoint]] {
         typealias Classify = @convention(c) (UnsafePointer<tv_rec_gps_fix_t>?, Int, tv_rec_elevation_fn?,
             UnsafeMutableRawPointer?, UnsafeMutablePointer<tv_rec_anticheat_result_t>) -> tv_rec_status_t
         typealias Free = @convention(c) (UnsafeMutablePointer<tv_rec_anticheat_result_t>) -> Void
         guard points.count <= 250_000 else { throw NativeCoreBridgeError.nativeStatus(1) }
+        // A Region Pack lookup may call back into this bridge for H3. Sample before taking its library lock.
+        var elevations = [SIMD2<Double>: Double]()
+        if let elevationProvider {
+            for point in points {
+                let key = SIMD2(point.lat, point.lon)
+                if elevations[key] == nil, let height = elevationProvider(point.lat, point.lon), height.isFinite {
+                    elevations[key] = height
+                }
+            }
+        }
+        let lookup: tv_rec_elevation_fn = { lat, lon, context, out in
+            guard let context, let out,
+                  let height = context.assumingMemoryBound(to: [SIMD2<Double>: Double].self).pointee[SIMD2(lat, lon)]
+            else { return 0 }
+            out.pointee = height
+            return 1
+        }
         return try withLibrary { lib in
             let classify = try symbol(lib, "tv_rec_classify_segments", as: Classify.self)
             let free = try symbol(lib, "tv_rec_anticheat_result_free", as: Free.self)
             var output = tv_rec_anticheat_result_t()
             defer { free(&output) }
-            try check(Int32(classify(points.map(\.gpsFix), points.count, nil, nil, &output).rawValue))
-            var ranges = [Range<Int>]()
+            let status = withUnsafeMutablePointer(to: &elevations) { context in
+                classify(points.map(\.gpsFix), points.count, elevationProvider == nil ? nil : lookup, context, &output)
+            }
+            try check(Int32(status.rawValue))
+            var batches = [[NativeTrackPoint]]()
+            var batch = [NativeTrackPoint]()
+            var previousIndex: Int?
             for segment in UnsafeBufferPointer(start: output.segments, count: output.segment_count) {
                 switch segment.classification {
                 case TV_REC_SEG_CLEAN, TV_REC_SEG_INTERPOLATED_GAP, TV_REC_SEG_UNVERIFIED_NO_TIMESTAMP:
-                    let start = Int(segment.start_index)
-                    let end = Int(segment.end_index)
-                    // Adjacent classified edges share one endpoint; rejected edges must remain gaps.
-                    if let previous = ranges.last, previous.upperBound - 1 == start {
-                        ranges[ranges.count - 1] = previous.lowerBound..<end
-                    } else {
-                        ranges.append(start..<end)
-                    }
+                    break
+                case TV_REC_SEG_SUSPECTED_MOTORIZED where elevationProvider == nil && segment.max_speed_kmh <= 75:
+                    break
                 default: continue
                 }
+                if previousIndex != segment.start_index, !batch.isEmpty {
+                    batches.append(batch)
+                    batch = []
+                }
+                for i in segment.start_index..<segment.end_index where output.point_discarded[i] == 0 && i != previousIndex {
+                    let point = points[i]
+                    // The H3 converter reclassifies without DEM. Keep eligible paths within its 25 s sustained-speed window.
+                    if batch.count >= 2, let first = batch.first, let last = batch.last,
+                       Double(point.timestampMs) - Double(first.timestampMs) > 25_000 {
+                        batches.append(batch)
+                        batch = [last]
+                    }
+                    batch.append(point)
+                    previousIndex = i
+                }
             }
-            return ranges.map { range in
-                range.compactMap { output.point_discarded[$0] == 0 ? points[$0] : nil }
-            }
+            if !batch.isEmpty { batches.append(batch) }
+            return batches
         }
     }
 
