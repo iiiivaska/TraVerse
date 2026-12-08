@@ -16,8 +16,8 @@ namespace {
 constexpr uint32_t kZstdMagic = 0xFD2FB528u;
 constexpr uint32_t kSkippableMagicMask = 0xFFFFFFF0u;
 constexpr uint32_t kSkippableMagicBase = 0x184D2A50u;
-constexpr size_t kMaxBlockSize = 128u * 1024u;
-constexpr size_t kMaxWindowSize = 64u * 1024u * 1024u;
+constexpr size_t kMaxBlockSize = size_t{128} * 1024u;
+constexpr size_t kMaxWindowSize = size_t{64} * 1024u * 1024u;
 constexpr uint32_t kMaxHuffBits = 11u;
 
 uint64_t rotl64(uint64_t x, int r) noexcept {
@@ -317,7 +317,6 @@ bool read_fse_ncount(
             if (sym >= max_symbols) {
                 return false;
             }
-            prev_zero = false;
         }
 
         const int32_t max_val = (2 * threshold - 1) - remaining;
@@ -423,11 +422,11 @@ struct HuffTable {
 
         entries.assign(total, HuffEntry{});
         uint32_t code = 0u;
-        for (uint8_t w = 1u; w <= max_b; ++w) {
+        for (uint32_t w = 1u; w <= max_b; ++w) {
             const uint8_t nb = static_cast<uint8_t>(max_b + 1u - w);
             const uint32_t span = 1u << (w - 1u);
             for (size_t s = 0; s < total_syms; ++s) {
-                if (all_weights[s] == w) {
+                if (all_weights[s] == static_cast<uint8_t>(w)) {
                     if (code + span > total) {
                         return false;
                     }

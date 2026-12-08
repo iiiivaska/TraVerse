@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <vector>
 
 namespace {
@@ -129,9 +130,7 @@ void test_real_zstd_compressed_payloads() {
     tv_rec_buffer_free(&out);
 }
 
-} // namespace
-
-int main(int argc, char** argv) {
+int run_tests(int argc, char** argv) {
     test_raw_and_rle_blocks();
     test_corrupt_and_invalid_inputs();
     test_real_zstd_compressed_payloads();
@@ -155,7 +154,8 @@ int main(int argc, char** argv) {
         const auto raw = read_file(argv[2]);
         EXPECT_TRUE(!comp.empty() && !raw.empty());
         tv_rec_buffer_t decoded{};
-        EXPECT_EQ(tv_rec_zstd_decompress(comp.data(), comp.size(), 64u * 1024u * 1024u, &decoded), TV_REC_OK);
+        constexpr size_t kMaxTestZstdBytes = size_t{64} * 1024u * 1024u;
+        EXPECT_EQ(tv_rec_zstd_decompress(comp.data(), comp.size(), kMaxTestZstdBytes, &decoded), TV_REC_OK);
         EXPECT_EQ(decoded.len, raw.size());
         if (decoded.len == raw.size()) {
             EXPECT_TRUE(std::memcmp(decoded.data, raw.data(), raw.size()) == 0);
@@ -165,7 +165,7 @@ int main(int argc, char** argv) {
         // Mutating checksum byte must fail
         auto corrupted = comp;
         corrupted.back() ^= 0xFFu;
-        EXPECT_EQ(tv_rec_zstd_decompress(corrupted.data(), corrupted.size(), 64u * 1024u * 1024u, &decoded),
+        EXPECT_EQ(tv_rec_zstd_decompress(corrupted.data(), corrupted.size(), kMaxTestZstdBytes, &decoded),
                   TV_REC_ERR_CORRUPT_DATA);
         tv_rec_buffer_free(&decoded);
     }
@@ -176,4 +176,15 @@ int main(int argc, char** argv) {
     }
     std::printf("test_zstd: PASS\n");
     return EXIT_SUCCESS;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    try {
+        return run_tests(argc, argv);
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "test_zstd: uncaught exception: %s\n", e.what());
+        return EXIT_FAILURE;
+    }
 }
