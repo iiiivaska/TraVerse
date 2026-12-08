@@ -1,0 +1,432 @@
+import CoreLocation
+import Foundation
+import TraVerseAppCore
+import XCTest
+@testable import TraVerseAppUI
+
+private final class StubBundleWithBackgroundModes: Bundle, @unchecked Sendable {
+    private let modes: [String]?
+
+    init(modes: [String]?) {
+        self.modes = modes
+        super.init()
+    }
+
+    override func object(forInfoDictionaryKey key: String) -> Any? {
+        if key == "UIBackgroundModes" {
+            return modes
+        }
+        return nil
+    }
+}
+
+private final class SpyLocationManager: LocationManagerControlling, @unchecked Sendable {
+    weak var delegate: CLLocationManagerDelegate?
+    var desiredAccuracy: CLLocationAccuracy = 0
+    var distanceFilter: CLLocationDistance = 0
+    var authorizationStatus: CLAuthorizationStatus
+    var accuracyAuthorization: CLAccuracyAuthorization
+    private(set) var whenInUseRequests = 0
+    private(set) var alwaysRequests = 0
+    private(set) var startCalls = 0
+    private(set) var stopCalls = 0
+    private(set) var configuredAllowsBackground: [Bool] = []
+
+    init(
+        authorizationStatus: CLAuthorizationStatus = .authorizedAlways,
+        accuracyAuthorization: CLAccuracyAuthorization = .fullAccuracy
+    ) {
+        self.authorizationStatus = authorizationStatus
+        self.accuracyAuthorization = accuracyAuthorization
+    }
+
+    func requestWhenInUseAuthorization() { whenInUseRequests += 1 }
+    func requestAlwaysAuthorization() { alwaysRequests += 1 }
+    func startUpdatingLocation() { startCalls += 1 }
+    func stopUpdatingLocation() { stopCalls += 1 }
+
+    func configureFitnessBackgroundSession(allowsBackgroundUpdates: Bool) {
+        desiredAccuracy = kCLLocationAccuracyBest
+        distanceFilter = kCLDistanceFilterNone
+        configuredAllowsBackground.append(allowsBackgroundUpdates)
+    }
+}
+
+private actor InMemoryRecoveredRideStore: RecoveredWalRidePersisting {
+    private(set) var ridesById: [String: RecoveredWalRide] = [:]
+    private(set) var bikeCumulativeDistanceMeters: Double = 0
+    private(set) var unlockedCells = Set<UInt64>()
+
+    func hasPersistedRide(rideId: String) async throws -> Bool {
+        ridesById[rideId] != nil
+    }
+
+    func persistRecoveredRide(_ ride: RecoveredWalRide) async throws {
+        guard ridesById[ride.rideId] == nil else { return }
+        ridesById[ride.rideId] = ride
+        bikeCumulativeDistanceMeters += ride.distanceMeters
+        unlockedCells.formUnion(ride.unlockedCells)
+    }
+
+    func snapshot() -> (rideCount: Int, bikeDistance: Double, hexCount: Int) {
+        (ridesById.count, bikeCumulativeDistanceMeters, unlockedCells.count)
+    }
+}
+
+final class LiveCoreLocationAndWalRecoveryTests: XCTestCase {
+    private func nativeBridge() throws -> DlopenNativeCoreBridge {
+        guard let path = ProcessInfo.processInfo.environment["TRAVERSE_NATIVE_CORE_DYLIB"] else {
+            throw XCTSkip("Set TRAVERSE_NATIVE_CORE_DYLIB to run native WAL crash-recovery E2E")
+        }
+        return try DlopenNativeCoreBridge(libraryPath: path)
+    }
+
+    func testBackgroundUpdatesGuardPreventsExceptionWithoutUIBackgroundModesLocation() {
+        let missingModesBundle = StubBundleWithBackgroundModes(modes: nil)
+        let audioOnlyBundle = StubBundleWithBackgroundModes(modes: ["audio"])
+        let locationBundle = StubBundleWithBackgroundModes(modes: ["location", "fetch"])
+
+        XCTAssertFalse(LiveCoreLocationAdapter.hasLocationBackgroundMode(in: missingModesBundle))
+        XCTAssertFalse(LiveCoreLocationAdapter.hasLocationBackgroundMode(in: audioOnlyBundle))
+        XCTAssertTrue(LiveCoreLocationAdapter.hasLocationBackgroundMode(in: locationBundle))
+
+        // Real CLLocationManager in SwiftPM test host (no UIBackgroundModes) must never crash.
+        let hostAdapter = LiveCoreLocationAdapter(bundle: missingModesBundle)
+        XCTAssertFalse(hostAdapter.isBackgroundLocationEnabled)
+        XCTAssertEqual(hostAdapter.description, "LiveCoreLocationAdapter(<redacted>)")
+
+        let spyNoBg = SpyLocationManager(authorizationStatus: .authorizedAlways)
+        let adapterNoBg = LiveCoreLocationAdapter(manager: spyNoBg, bundle: missingModesBundle)
+        XCTAssertFalse(adapterNoBg.isBackgroundLocationEnabled)
+        XCTAssertEqual(spyNoBg.configuredAllowsBackground, [false])
+        XCTAssertEqual(spyNoBg.desiredAccuracy, kCLLocationAccuracyBest)
+
+        let spyWithBg = SpyLocationManager(authorizationStatus: .authorizedAlways)
+        let adapterWithBg = LiveCoreLocationAdapter(manager: spyWithBg, bundle: locationBundle)
+        XCTAssertTrue(adapterWithBg.isBackgroundLocationEnabled)
+        XCTAssertEqual(spyWithBg.configuredAllowsBackground, [true])
+    }
+
+    func testAuthorizationAndAccuracyMappingAndGracefulPermissionDegradation() throws {
+        XCTAssertEqual(LiveCoreLocationAdapter.mapAuthorizationStatus(.notDetermined), .notDetermined)
+        XCTAssertEqual(LiveCoreLocationAdapter.mapAuthorizationStatus(.restricted), .restricted)
+        XCTAssertEqual(LiveCoreLocationAdapter.mapAuthorizationStatus(.denied), .denied)
+        #if os(iOS)
+        let whenInUseStatus: CLAuthorizationStatus = .authorizedWhenInUse
+        #else
+        let whenInUseStatus = try XCTUnwrap(CLAuthorizationStatus(rawValue: 4))
+        #endif
+        XCTAssertEqual(LiveCoreLocationAdapter.mapAuthorizationStatus(whenInUseStatus), .authorizedWhenInUse)
+        XCTAssertEqual(LiveCoreLocationAdapter.mapAuthorizationStatus(.authorizedAlways), .authorizedAlways)
+        XCTAssertEqual(LiveCoreLocationAdapter.mapAccuracyAuthorization(.fullAccuracy), .full)
+        XCTAssertEqual(LiveCoreLocationAdapter.mapAccuracyAuthorization(.reducedAccuracy), .reduced)
+
+        let notDeterminedManager = SpyLocationManager(authorizationStatus: .notDetermined)
+        let notDeterminedAdapter = LiveCoreLocationAdapter(manager: notDeterminedManager, bundle: StubBundleWithBackgroundModes(modes: nil))
+        XCTAssertThrowsError(try notDeterminedAdapter.startBackgroundSession(rideId: TraVerseUuidV7Generator.generate())) { error in
+            XCTAssertEqual(error as? LiveCoreLocationError, .permissionNotDetermined)
+        }
+        XCTAssertEqual(notDeterminedManager.whenInUseRequests, 1)
+        XCTAssertEqual(notDeterminedManager.startCalls, 0)
+
+        let deniedManager = SpyLocationManager(authorizationStatus: .denied)
+        let deniedAdapter = LiveCoreLocationAdapter(manager: deniedManager, bundle: StubBundleWithBackgroundModes(modes: nil))
+        XCTAssertThrowsError(try deniedAdapter.startBackgroundSession(rideId: TraVerseUuidV7Generator.generate())) { error in
+            XCTAssertEqual(error as? LiveCoreLocationError, .permissionDenied)
+        }
+        XCTAssertEqual(deniedManager.startCalls, 0)
+
+        let restrictedManager = SpyLocationManager(authorizationStatus: .restricted)
+        let restrictedAdapter = LiveCoreLocationAdapter(manager: restrictedManager, bundle: StubBundleWithBackgroundModes(modes: nil))
+        XCTAssertThrowsError(try restrictedAdapter.startBackgroundSession(rideId: TraVerseUuidV7Generator.generate())) { error in
+            XCTAssertEqual(error as? LiveCoreLocationError, .permissionRestricted)
+        }
+
+        let reducedManager = SpyLocationManager(authorizationStatus: whenInUseStatus, accuracyAuthorization: .reducedAccuracy)
+        let reducedAdapter = LiveCoreLocationAdapter(manager: reducedManager, bundle: StubBundleWithBackgroundModes(modes: ["location"]))
+        XCTAssertTrue(reducedAdapter.isReducedAccuracy)
+        reducedAdapter.requestAuthorizationIfNeeded()
+        XCTAssertEqual(reducedManager.alwaysRequests, 1)
+
+        // Mid-ride permission revocation stops updates gracefully without crashing
+        XCTAssertNoThrow(try reducedAdapter.startBackgroundSession(rideId: TraVerseUuidV7Generator.generate()))
+        XCTAssertTrue(reducedAdapter.isUpdatingLocation)
+        reducedAdapter.handleAuthorizationChange(status: .denied, accuracy: .reducedAccuracy)
+        XCTAssertFalse(reducedAdapter.isUpdatingLocation)
+        XCTAssertEqual(reducedManager.stopCalls, 1)
+        XCTAssertEqual(reducedAdapter.authorizationStatus, .denied)
+    }
+
+    func testFilterRejectsInvalidAccuracyNaNMockAndStationaryDriftBeforeWal() {
+        let filter = LiveLocationFixFilter(allowSimulatedLocations: false)
+        let baseTs: Int64 = 1_770_000_000_000
+
+        // horizontalAccuracy <= 0
+        if case .rejected(let reason) = filter.evaluate(
+            latitude: 55.7500, longitude: 37.6000, timestampMs: baseTs,
+            altitudeMeters: 150, horizontalAccuracyMeters: -1.0, speedMps: 5.0
+        ) {
+            XCTAssertEqual(reason, .invalidAccuracy)
+        } else {
+            XCTFail("Must reject negative horizontalAccuracy")
+        }
+
+        if case .rejected(let reason) = filter.evaluate(
+            latitude: 55.7500, longitude: 37.6000, timestampMs: baseTs,
+            altitudeMeters: 150, horizontalAccuracyMeters: 0.0, speedMps: 5.0
+        ) {
+            XCTAssertEqual(reason, .invalidAccuracy)
+        } else {
+            XCTFail("Must reject zero horizontalAccuracy")
+        }
+
+        // horizontalAccuracy > 50m (and > 40m ADR-003 threshold)
+        if case .rejected(let reason) = filter.evaluate(
+            latitude: 55.7500, longitude: 37.6000, timestampMs: baseTs,
+            altitudeMeters: 150, horizontalAccuracyMeters: 55.0, speedMps: 5.0
+        ) {
+            XCTAssertEqual(reason, .lowAccuracy)
+        } else {
+            XCTFail("Must reject > 50m horizontalAccuracy")
+        }
+
+        // NaN coordinate & NaN accuracy
+        if case .rejected(let reason) = filter.evaluate(
+            latitude: .nan, longitude: 37.6000, timestampMs: baseTs,
+            altitudeMeters: 150, horizontalAccuracyMeters: 5.0, speedMps: 5.0
+        ) {
+            XCTAssertEqual(reason, .invalidCoordinate)
+        } else {
+            XCTFail("Must reject NaN latitude")
+        }
+
+        if case .rejected(let reason) = filter.evaluate(
+            latitude: 55.7500, longitude: 37.6000, timestampMs: baseTs,
+            altitudeMeters: 150, horizontalAccuracyMeters: .nan, speedMps: 5.0
+        ) {
+            XCTAssertEqual(reason, .invalidAccuracy)
+        } else {
+            XCTFail("Must reject NaN horizontalAccuracy")
+        }
+
+        // Mock / simulated location rejected by default
+        if case .rejected(let reason) = filter.evaluate(
+            latitude: 55.7500, longitude: 37.6000, timestampMs: baseTs,
+            altitudeMeters: 150, horizontalAccuracyMeters: 5.0, speedMps: 5.0,
+            isSimulated: true
+        ) {
+            XCTAssertEqual(reason, .simulatedLocation)
+        } else {
+            XCTFail("Must reject simulated location when allowSimulatedLocations == false")
+        }
+
+        // Valid anchor accepted
+        if case .accepted(let first) = filter.evaluate(
+            latitude: 55.7500, longitude: 37.6000, timestampMs: baseTs,
+            altitudeMeters: 150, horizontalAccuracyMeters: 6.0, speedMps: 0.2
+        ) {
+            XCTAssertEqual(first.timestampMs, baseTs)
+        } else {
+            XCTFail("First valid point must be accepted")
+        }
+
+        // Stationary drift (< 15 m at near-zero speed) rejected
+        if case .rejected(let reason) = filter.evaluate(
+            latitude: 55.75003, longitude: 37.60003, timestampMs: baseTs + 1_000,
+            altitudeMeters: 150, horizontalAccuracyMeters: 8.0, speedMps: 0.1
+        ) {
+            XCTAssertEqual(reason, .stationaryDrift)
+        } else {
+            XCTFail("Stationary jitter inside 15 m radius must be rejected")
+        }
+
+        // Real cycling movement (> 15 m or speed >= 0.5 m/s) accepted
+        if case .accepted(let moving) = filter.evaluate(
+            latitude: 55.7502, longitude: 37.6000, timestampMs: baseTs + 2_000,
+            altitudeMeters: 150, horizontalAccuracyMeters: 6.0, speedMps: 6.2
+        ) {
+            XCTAssertEqual(moving.timestampMs, baseTs + 2_000)
+        } else {
+            XCTFail("Valid moving point must be accepted")
+        }
+    }
+
+    func testOneHzWalCrashRecoveryE2ERecoversRideAndHexesIdempotentlyWithoutDuplicates() async throws {
+        let core = try nativeBridge()
+        let baseDir = FileManager.default.temporaryDirectory.appendingPathComponent("tv-ios-wal-e2e-\(UUID().uuidString)")
+        let walDir = baseDir.appendingPathComponent("wal", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: baseDir) }
+
+        let rideId = TraVerseUuidV7Generator.generate()
+        let spyManager = SpyLocationManager(authorizationStatus: .authorizedAlways, accuracyAuthorization: .fullAccuracy)
+        let firstRecorder = LiveWalRideRecorder(walDirectoryURL: walDir, nativeCore: core)
+        let adapter = LiveCoreLocationAdapter(
+            manager: spyManager,
+            bundle: StubBundleWithBackgroundModes(modes: ["location"]),
+            filter: LiveLocationFixFilter(allowSimulatedLocations: false),
+            walRecorder: firstRecorder
+        )
+
+        try adapter.startBackgroundSession(rideId: rideId)
+        let baseTs: Int64 = 1_770_000_000_000
+        let cosLat = cos(55.7500 * .pi / 180.0)
+        let stepLon = 7.0 / (111_320.0 * cosLat) // ~25.2 km/h cycling at 1 Hz
+
+        // Record 40 valid 1Hz fixes interspersed with invalid/noisy/stationary points
+        for sec in 0..<40 {
+            let loc = CLLocation(
+                coordinate: CLLocationCoordinate2D(latitude: 55.7500, longitude: 37.6000 + Double(sec) * stepLon),
+                altitude: 145.0,
+                horizontalAccuracy: 5.0,
+                verticalAccuracy: 4.0,
+                course: 90.0,
+                speed: 7.0,
+                timestamp: Date(timeIntervalSince1970: Double(baseTs + Int64(sec) * 1_000) / 1_000.0)
+            )
+            if case .rejected(let reason) = adapter.ingestLocation(loc) {
+                XCTFail("Valid 1Hz fix #\(sec) unexpectedly rejected: \(reason)")
+            }
+            if sec == 10 {
+                let badAccuracy = CLLocation(
+                    coordinate: CLLocationCoordinate2D(latitude: 55.7500, longitude: 37.6050),
+                    altitude: 145.0,
+                    horizontalAccuracy: 75.0,
+                    verticalAccuracy: 4.0,
+                    course: 90.0,
+                    speed: 7.0,
+                    timestamp: Date(timeIntervalSince1970: Double(baseTs + 10_500) / 1_000.0)
+                )
+                if case .accepted = adapter.ingestLocation(badAccuracy) {
+                    XCTFail("Fix with horizontalAccuracy=75m must never enter WAL")
+                }
+            }
+        }
+
+        // Simulate abrupt crash WITHOUT finishRide: release fd/inode lock leaving durable WAL on disk,
+        // and append a torn 19-byte partial frame simulating power loss mid-write.
+        firstRecorder.closeActiveSession()
+        let walFile = firstRecorder.walFileURL(for: rideId)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: walFile.path))
+        let handle = try FileHandle(forUpdating: walFile)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(repeating: 0xAA, count: 19))
+        try handle.close()
+
+        // Cold restart #1: brand-new recorder discovers WAL, recovers Ride/Track/Hexes with 0 lost points
+        let persistedStore = InMemoryRecoveredRideStore()
+        let restartedRecorder1 = LiveWalRideRecorder(walDirectoryURL: walDir, nativeCore: core)
+        XCTAssertEqual(restartedRecorder1.discoverPendingWalRideIDs(), [rideId])
+
+        let recoveredFirst = try await restartedRecorder1.recoverPendingRides(
+            into: persistedStore,
+            removeWalAfterPersist: false // Simulate second crash right before WAL unlink!
+        )
+        XCTAssertEqual(recoveredFirst.count, 1)
+        let ride = try XCTUnwrap(recoveredFirst.first)
+        XCTAssertEqual(ride.rideId, rideId)
+        XCTAssertEqual(ride.fixes.count, 40)
+        XCTAssertTrue(ride.droppedCorruptTail)
+        XCTAssertEqual(ride.integrityFlag, .clean)
+        XCTAssertGreaterThanOrEqual(ride.unlockedCells.count, 2)
+        XCTAssertGreaterThan(ride.distanceMeters, 250.0)
+        XCTAssertEqual(ride.startH3Res8, try core.latLngToCell(lat: 55.7500, lon: 37.6000, resolution: 8))
+
+        let snapAfterFirst = await persistedStore.snapshot()
+        XCTAssertEqual(snapAfterFirst.rideCount, 1)
+        XCTAssertEqual(snapAfterFirst.bikeDistance, ride.distanceMeters, accuracy: 0.01)
+        XCTAssertEqual(snapAfterFirst.hexCount, ride.unlockedCells.count)
+
+        // Cold restart #2 with the exact same WAL still present on disk: must NOT duplicate Ride or double Bike mileage!
+        let restartedRecorder2 = LiveWalRideRecorder(walDirectoryURL: walDir, nativeCore: core)
+        let recoveredSecond = try await restartedRecorder2.recoverPendingRides(
+            into: persistedStore,
+            removeWalAfterPersist: true
+        )
+        XCTAssertTrue(recoveredSecond.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: walFile.path))
+
+        let snapAfterSecond = await persistedStore.snapshot()
+        XCTAssertEqual(snapAfterSecond.rideCount, 1)
+        XCTAssertEqual(snapAfterSecond.bikeDistance, snapAfterFirst.bikeDistance, accuracy: 0.001)
+        XCTAssertEqual(snapAfterSecond.hexCount, snapAfterFirst.hexCount)
+    }
+
+    @MainActor
+    func testUiStoreSurfacesPermissionDenialAndRecoveredWalRideSummary() throws {
+        let baseDir = FileManager.default.temporaryDirectory.appendingPathComponent("tv-ios-store-gps-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: baseDir) }
+        let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: baseDir)
+        let spyManager = SpyLocationManager(authorizationStatus: .denied, accuracyAuthorization: .reducedAccuracy)
+        let adapter = LiveCoreLocationAdapter(manager: spyManager, bundle: StubBundleWithBackgroundModes(modes: nil))
+
+        struct StubCore: NativeCoreBridging {
+            func abiSnapshot() throws -> NativeCoreABISnapshot {
+                NativeCoreABISnapshot(recAbiVersion: 1, recH3PinMajor: 4, routeAbiVersion: 1, fogAbiVersion: 1, fogH3PinMajor: 4)
+            }
+            func close() {}
+        }
+        struct StubHk: HealthKitPort { func purgeAllHealthKitData() {} }
+        struct StubRc: RevenueCatEntitlementPort { func fetchRemoteCustomerIdIfOnline() async -> String? { nil } }
+        struct StubRedactor: RedactorPort { func redactMessage(_ raw: String) -> String { raw } }
+        final class StubScreen: AtlasMapScreenPort, ActiveRideHudScreenPort, PostRideSummaryScreenPort,
+            BulkImportScreenPort, PrivacyZoneScreenPort, BikeGarageScreenPort, PaywallScreenPort, @unchecked Sendable {
+            let screenIdentifier = "Stub"
+            let isCleared = false
+            func clear() {}
+            func loadAtlas() {}
+            func refreshTerritory() {}
+            func clearRoute() {}
+            func pauseRide() {}
+            func resumeRide() {}
+            func finishRide() {}
+            func confirmExport() {}
+            func clearExportPreview() {}
+            func cancelImport() {}
+            func reset() {}
+            func loadZones() {}
+            func loadGarage() {}
+            func recalculateMileage() {}
+            func load(isRideActive: Bool) {}
+            func refreshEntitlement(isRideActive: Bool) {}
+            func restorePurchases() {}
+        }
+        let s = StubScreen()
+        let graph = try TraVerseAppGraph(
+            storagePaths: paths,
+            nativeCore: StubCore(),
+            locationSession: adapter,
+            healthKit: StubHk(),
+            entitlements: StubRc(),
+            redactor: StubRedactor(),
+            screens: PresentationScreenBundle(
+                atlasMap: s, activeRideHud: s, postRideSummary: s,
+                bulkImport: s, privacyZone: s, bikeGarage: s, paywall: s
+            )
+        )
+        defer { graph.close() }
+
+        let store = TraVerseUiStore(appGraph: graph, initialRoute: .mapHomeDefault)
+        store.startQuestRide(questTitle: "Утренний круг")
+        XCTAssertEqual(store.currentRoute, .mapHomeDefault)
+        XCTAssertEqual(store.atlasMap.locationAuthorization, .denied)
+        XCTAssertNotNil(store.atlasMap.errorMessage)
+
+        let recovered = RecoveredWalRide(
+            rideId: TraVerseUuidV7Generator.generate(),
+            fixes: [NativeTrackPoint(timestampMs: 1_000, lat: 55.75, lon: 37.60)],
+            unlockedCells: [0x8a11aa630007fff, 0x8a11aa630017fff],
+            startH3Res8: 0x8811aa6301fffff,
+            distanceMeters: 2_400.0,
+            startedAtMs: 1_000,
+            endedAtMs: 400_000,
+            segmentCount: 1,
+            gapBreakCount: 0,
+            droppedCorruptTail: false,
+            integrityFlag: .clean
+        )
+        store.applyRecoveredWalRide(recovered)
+        XCTAssertEqual(store.postRide.acceptedDistanceKm, "2.4")
+        XCTAssertEqual(store.postRide.acceptedHexCount, 2)
+        XCTAssertEqual(store.postRide.integrity, .clean)
+    }
+}

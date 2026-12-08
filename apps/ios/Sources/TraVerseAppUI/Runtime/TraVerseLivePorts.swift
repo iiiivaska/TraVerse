@@ -7,10 +7,13 @@ public extension TraVerseUiStore {
     convenience init(
         liveGraph graph: TraVerseAppGraph,
         riderID: String,
+        initialRoute: TraVerseScreenRoute = .onboardingWelcome,
         map: LiveMapLibreViewportProvider,
         regionPackSources: [String: URL] = [:],
         regionPackCatalogClient: RegionPackCatalogClient? = nil,
         elevationProvider: NativeElevationProvider? = nil,
+        intentForwarder: (any TraVerseKmpIntentForwarding)? = nil,
+        additionalUnlockedCellIDs: (@Sendable () -> [UInt64])? = nil,
         persistImportedActivities: @escaping @Sendable ([ImportedActivity]) throws -> Void,
         plannedRoute: @escaping @Sendable () throws -> [NativeTrackPoint],
         activeZones: @escaping @Sendable () throws -> [NativeCircle]
@@ -28,9 +31,16 @@ public extension TraVerseUiStore {
         )
         self.init(
             appGraph: graph,
+            initialRoute: initialRoute,
             mapViewportProvider: map,
             refreshMapCells: {
-                try await map.reloadExploredCells(nativeCore: graph.nativeCore) { try await storage.unlockedCellIDs() }
+                try await map.reloadExploredCells(nativeCore: graph.nativeCore) {
+                    var ids = Set(try await storage.unlockedCellIDs())
+                    if let extra = additionalUnlockedCellIDs?() {
+                        ids.formUnion(extra)
+                    }
+                    return Array(ids).sorted()
+                }
             },
             backupPort: LiveAtlasBackupAdapter(storage: storage),
             activityImportPort: NativeActivityImportAdapter(
@@ -50,7 +60,8 @@ public extension TraVerseUiStore {
                 root: graph.storagePaths.regionPacksDirectoryURL,
                 sources: regionPackSources,
                 catalogClient: resolvedCatalogClient
-            )
+            ),
+            intentForwarder: intentForwarder
         )
         refreshTerritory()
     }

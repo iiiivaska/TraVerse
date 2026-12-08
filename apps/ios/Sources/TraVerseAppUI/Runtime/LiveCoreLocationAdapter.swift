@@ -1,0 +1,723 @@
+import CoreLocation
+import Foundation
+import TraVerseAppCore
+
+public enum LocationAccuracyLevel: Equatable, Sendable {
+    case full
+    case reduced
+}
+
+public enum LocationFixRejectionReason: Equatable, Sendable {
+    case invalidCoordinate
+    case negativeTimestamp
+    case invalidAccuracy
+    case lowAccuracy
+    case invalidSpeed
+    case simulatedLocation
+    case stationaryDrift
+    case walAppendFailed
+}
+
+public enum LocationFixEvaluation: Sendable {
+    case accepted(NativeTrackPoint)
+    case rejected(LocationFixRejectionReason)
+}
+
+public enum LiveCoreLocationError: Error, Equatable, Sendable {
+    case permissionNotDetermined
+    case permissionDenied
+    case permissionRestricted
+    case walOpenFailed
+}
+
+public final class LiveLocationFixFilter: @unchecked Sendable {
+    public static let defaultMaxHorizontalAccuracyMeters: Double = 40.0
+    public static let defaultStationaryDriftRadiusMeters: Double = 15.0
+    public static let defaultStationarySpeedThresholdMps: Double = 0.5
+
+    private let lock = NSLock()
+    private let maxHorizontalAccuracyMeters: Double
+    private let stationaryDriftRadiusMeters: Double
+    private let stationarySpeedThresholdMps: Double
+    private let allowSimulatedLocations: Bool
+    private var stationaryAnchor: (lat: Double, lon: Double)?
+
+    public init(
+        maxHorizontalAccuracyMeters: Double = LiveLocationFixFilter.defaultMaxHorizontalAccuracyMeters,
+        stationaryDriftRadiusMeters: Double = LiveLocationFixFilter.defaultStationaryDriftRadiusMeters,
+        stationarySpeedThresholdMps: Double = LiveLocationFixFilter.defaultStationarySpeedThresholdMps,
+        allowSimulatedLocations: Bool = false
+    ) {
+        self.maxHorizontalAccuracyMeters = maxHorizontalAccuracyMeters
+        self.stationaryDriftRadiusMeters = stationaryDriftRadiusMeters
+        self.stationarySpeedThresholdMps = stationarySpeedThresholdMps
+        self.allowSimulatedLocations = allowSimulatedLocations
+    }
+
+    public func reset() {
+        lock.withLock { stationaryAnchor = nil }
+    }
+
+    public func evaluate(location: CLLocation) -> LocationFixEvaluation {
+        let isSimulated: Bool
+        if #available(iOS 15.0, macOS 12.0, *) {
+            isSimulated = location.sourceInformation?.isSimulatedBySoftware == true
+        } else {
+            isSimulated = false
+        }
+        let timestampMs = Int64((location.timestamp.timeIntervalSince1970 * 1_000.0).rounded())
+        let altitude: Double? = location.verticalAccuracy >= 0.0 ? location.altitude : nil
+        let speed: Double? = location.speed >= 0.0 ? location.speed : nil
+        return evaluate(
+            latitude: location.coordinate.latitude,
+            longitude: location.coordinate.longitude,
+            timestampMs: timestampMs,
+            altitudeMeters: altitude,
+            horizontalAccuracyMeters: location.horizontalAccuracy,
+            speedMps: speed,
+            isSimulated: isSimulated
+        )
+    }
+
+    public func evaluate(
+        latitude: Double,
+        longitude: Double,
+        timestampMs: Int64,
+        altitudeMeters: Double?,
+        horizontalAccuracyMeters: Double,
+        speedMps: Double?,
+        isSimulated: Bool = false
+    ) -> LocationFixEvaluation {
+        if isSimulated && !allowSimulatedLocations {
+            return .rejected(.simulatedLocation)
+        }
+        guard latitude.isFinite, longitude.isFinite,
+              (-90.0...90.0).contains(latitude),
+              (-180.0...180.0).contains(longitude) else {
+            return .rejected(.invalidCoordinate)
+        }
+        guard timestampMs >= 0 else {
+            return .rejected(.negativeTimestamp)
+        }
+        guard horizontalAccuracyMeters.isFinite, horizontalAccuracyMeters > 0.0 else {
+            return .rejected(.invalidAccuracy)
+        }
+        guard horizontalAccuracyMeters <= maxHorizontalAccuracyMeters else {
+            return .rejected(.lowAccuracy)
+        }
+        if let speedMps {
+            guard speedMps.isFinite, speedMps >= 0.0 else {
+                return .rejected(.invalidSpeed)
+            }
+        }
+        let cleanAltitude: Float = {
+            if let altitudeMeters, altitudeMeters.isFinite {
+                return Float(altitudeMeters)
+            }
+            return .nan
+        }()
+        let cleanSpeed: Float = {
+            if let speedMps, speedMps.isFinite {
+                return Float(speedMps)
+            }
+            return .nan
+        }()
+
+        let isStationaryDrift: Bool = lock.withLock {
+            if let anchor = stationaryAnchor {
+                let displacement = Self.haversineMeters(
+                    lat1: anchor.lat, lon1: anchor.lon,
+                    lat2: latitude, lon2: longitude
+                )
+                let reportedLowSpeed = (speedMps ?? 0.0) < stationarySpeedThresholdMps
+                if reportedLowSpeed && displacement < stationaryDriftRadiusMeters {
+                    return true
+                }
+            }
+            stationaryAnchor = (latitude, longitude)
+            return false
+        }
+        if isStationaryDrift {
+            return .rejected(.stationaryDrift)
+        }
+
+        let point = NativeTrackPoint(
+            timestampMs: timestampMs,
+            lat: latitude,
+            lon: longitude,
+            altitude: cleanAltitude,
+            accuracy: Float(horizontalAccuracyMeters),
+            speed: cleanSpeed
+        )
+        return .accepted(point)
+    }
+
+    static func haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double) -> Double {
+        let r = 6_371_000.0
+        let dLat = (lat2 - lat1) * .pi / 180.0
+        let dLon = (lon2 - lon1) * .pi / 180.0
+        let rLat1 = lat1 * .pi / 180.0
+        let rLat2 = lat2 * .pi / 180.0
+        let sinLat = sin(dLat * 0.5)
+        let sinLon = sin(dLon * 0.5)
+        let a = sinLat * sinLat + cos(rLat1) * cos(rLat2) * sinLon * sinLon
+        let c = 2.0 * atan2(sqrt(a), sqrt(max(0.0, 1.0 - a)))
+        return r * c
+    }
+}
+
+public struct RecoveredWalRide: Sendable, CustomStringConvertible {
+    public var description: String { "RecoveredWalRide(<redacted>)" }
+
+    public let rideId: String
+    public let fixes: [NativeTrackPoint]
+    public let unlockedCells: [UInt64]
+    public let startH3Res8: UInt64
+    public let distanceMeters: Double
+    public let startedAtMs: Int64
+    public let endedAtMs: Int64
+    public let segmentCount: UInt32
+    public let gapBreakCount: UInt32
+    public let droppedCorruptTail: Bool
+    public let integrityFlag: NativeIntegrityFlag
+
+    public init(
+        rideId: String,
+        fixes: [NativeTrackPoint],
+        unlockedCells: [UInt64],
+        startH3Res8: UInt64,
+        distanceMeters: Double,
+        startedAtMs: Int64,
+        endedAtMs: Int64,
+        segmentCount: UInt32,
+        gapBreakCount: UInt32,
+        droppedCorruptTail: Bool,
+        integrityFlag: NativeIntegrityFlag
+    ) {
+        self.rideId = rideId
+        self.fixes = fixes
+        self.unlockedCells = unlockedCells
+        self.startH3Res8 = startH3Res8
+        self.distanceMeters = distanceMeters
+        self.startedAtMs = startedAtMs
+        self.endedAtMs = endedAtMs
+        self.segmentCount = segmentCount
+        self.gapBreakCount = gapBreakCount
+        self.droppedCorruptTail = droppedCorruptTail
+        self.integrityFlag = integrityFlag
+    }
+}
+
+public protocol RecoveredWalRidePersisting: Sendable {
+    func hasPersistedRide(rideId: String) async throws -> Bool
+    func persistRecoveredRide(_ ride: RecoveredWalRide) async throws
+}
+
+public final class LiveWalRideRecorder: @unchecked Sendable {
+    public static let defaultGapBreakMs: UInt64 = 30_000
+    private static let walPrefix = "active_ride_"
+    private static let walExtension = "wal"
+
+    public let walDirectoryURL: URL
+    private let nativeCore: any NativeCoreBridging
+    private let elevationProvider: NativeElevationProvider?
+    private let lock = NSLock()
+    private var activeRideId: String?
+    private var activeWalHandle: UInt64 = 0
+
+    public init(
+        walDirectoryURL: URL,
+        nativeCore: any NativeCoreBridging,
+        elevationProvider: NativeElevationProvider? = nil
+    ) {
+        self.walDirectoryURL = walDirectoryURL
+        self.nativeCore = nativeCore
+        self.elevationProvider = elevationProvider
+    }
+
+    deinit {
+        closeActiveSession()
+    }
+
+    public var currentRideId: String? {
+        lock.withLock { activeRideId }
+    }
+
+    public func walFileURL(for rideId: String) -> URL {
+        walDirectoryURL.appendingPathComponent("\(Self.walPrefix)\(rideId).\(Self.walExtension)", isDirectory: false)
+    }
+
+    public func openSession(rideId: String) throws {
+        try FileManager.default.createDirectory(at: walDirectoryURL, withIntermediateDirectories: true)
+        // INVARIANT: ADR-003 §2.1 — CompleteUntilFirstUserAuthentication keeps 1Hz WAL writes working while iPhone is locked.
+        try? FileManager.default.setAttributes(
+            [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+            ofItemAtPath: walDirectoryURL.path
+        )
+        let path = walFileURL(for: rideId).path
+        try lock.withLock {
+            if activeRideId == rideId && activeWalHandle != 0 {
+                return
+            }
+            if activeWalHandle != 0 {
+                try? nativeCore.closeWal(handle: activeWalHandle)
+                activeWalHandle = 0
+                activeRideId = nil
+            }
+            let handle = try nativeCore.openWal(path: path)
+            activeWalHandle = handle
+            activeRideId = rideId
+        }
+    }
+
+    public func appendFix(_ point: NativeTrackPoint) throws {
+        try lock.withLock {
+            guard activeWalHandle != 0 else {
+                throw LiveCoreLocationError.walOpenFailed
+            }
+            try nativeCore.appendWalFix(handle: activeWalHandle, point: point)
+        }
+    }
+
+    public func closeActiveSession() {
+        let handleToClose: UInt64 = lock.withLock {
+            let h = activeWalHandle
+            activeWalHandle = 0
+            activeRideId = nil
+            return h
+        }
+        if handleToClose != 0 {
+            try? nativeCore.closeWal(handle: handleToClose)
+        }
+    }
+
+    public func discoverPendingWalRideIDs() -> [String] {
+        let active = currentRideId
+        guard let urls = try? FileManager.default.contentsOfDirectory(
+            at: walDirectoryURL,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return []
+        }
+        var ids = [String]()
+        for url in urls where url.pathExtension == Self.walExtension {
+            let base = url.deletingPathExtension().lastPathComponent
+            guard base.hasPrefix(Self.walPrefix) else { continue }
+            let rideId = String(base.dropFirst(Self.walPrefix.count))
+            guard !rideId.isEmpty, rideId != active, TraVerseUuidV7Generator.isValid(rideId) else { continue }
+            ids.append(rideId)
+        }
+        return ids.sorted()
+    }
+
+    public func recoverRide(
+        rideId: String,
+        gapBreakMs: UInt64 = LiveWalRideRecorder.defaultGapBreakMs,
+        confirmedDescent: Bool = false
+    ) throws -> RecoveredWalRide? {
+        let url = walFileURL(for: rideId)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let recovery = try nativeCore.recoverWal(path: url.path, gapBreakMs: gapBreakMs)
+        guard let first = recovery.fixes.first, let last = recovery.fixes.last else {
+            return nil
+        }
+        let classification = try nativeCore.classifyTrack(recovery.fixes, elevationProvider: elevationProvider)
+        let unlocked = try nativeCore.trackToCells(
+            recovery.fixes,
+            resolution: 10,
+            confirmedDescent: confirmedDescent,
+            elevationProvider: elevationProvider
+        ).sorted()
+        let startRes8 = try nativeCore.latLngToCell(lat: first.lat, lon: first.lon, resolution: 8)
+        let distanceMeters = Self.computeEligibleDistanceMeters(
+            fixes: recovery.fixes,
+            classification: classification,
+            includeMotorized: confirmedDescent
+        )
+        let flag: NativeIntegrityFlag = confirmedDescent && classification.suspectedMotorizedCount > 0
+            ? .userOverriddenDescent
+            : classification.integrityFlag
+        return RecoveredWalRide(
+            rideId: rideId,
+            fixes: recovery.fixes,
+            unlockedCells: unlocked,
+            startH3Res8: startRes8,
+            distanceMeters: distanceMeters,
+            startedAtMs: first.timestampMs,
+            endedAtMs: max(first.timestampMs, last.timestampMs),
+            segmentCount: recovery.segmentCount,
+            gapBreakCount: recovery.gapBreakCount,
+            droppedCorruptTail: recovery.droppedCorruptTail,
+            integrityFlag: flag
+        )
+    }
+
+    public func finalizeActiveRide(
+        confirmedDescent: Bool = false,
+        removeWalAfterRecovery: Bool = false
+    ) throws -> RecoveredWalRide? {
+        guard let rideId = currentRideId else { return nil }
+        closeActiveSession()
+        let recovered = try recoverRide(rideId: rideId, confirmedDescent: confirmedDescent)
+        if removeWalAfterRecovery {
+            try? FileManager.default.removeItem(at: walFileURL(for: rideId))
+        }
+        return recovered
+    }
+
+    public func recoverPendingRides(
+        into sink: any RecoveredWalRidePersisting,
+        removeWalAfterPersist: Bool = true
+    ) async throws -> [RecoveredWalRide] {
+        let pendingIds = discoverPendingWalRideIDs()
+        var recoveredRides = [RecoveredWalRide]()
+        for rideId in pendingIds {
+            if try await sink.hasPersistedRide(rideId: rideId) {
+                if removeWalAfterPersist {
+                    try? FileManager.default.removeItem(at: walFileURL(for: rideId))
+                }
+                continue
+            }
+            guard let recovered = try recoverRide(rideId: rideId) else {
+                if removeWalAfterPersist {
+                    try? FileManager.default.removeItem(at: walFileURL(for: rideId))
+                }
+                continue
+            }
+            try await sink.persistRecoveredRide(recovered)
+            if removeWalAfterPersist {
+                try? FileManager.default.removeItem(at: walFileURL(for: rideId))
+            }
+            recoveredRides.append(recovered)
+        }
+        return recoveredRides
+    }
+
+    private static func computeEligibleDistanceMeters(
+        fixes: [NativeTrackPoint],
+        classification: NativeTrackClassification,
+        includeMotorized: Bool
+    ) -> Double {
+        guard fixes.count >= 2 else { return 0.0 }
+        if classification.segments.isEmpty {
+            var total = 0.0
+            for idx in 1..<fixes.count where fixes[idx].segment == fixes[idx - 1].segment {
+                total += LiveLocationFixFilter.haversineMeters(
+                    lat1: fixes[idx - 1].lat, lon1: fixes[idx - 1].lon,
+                    lat2: fixes[idx].lat, lon2: fixes[idx].lon
+                )
+            }
+            return total
+        }
+        var total = 0.0
+        for segment in classification.segments {
+            let eligible = segment.classification == .clean
+                || segment.classification == .interpolatedGap
+                || segment.classification == .unverifiedNoTimestamp
+                || (includeMotorized && segment.classification == .suspectedMotorized)
+            guard eligible else { continue }
+            var prev: NativeTrackPoint?
+            let upper = min(segment.endIndex, fixes.count)
+            for idx in segment.startIndex..<upper {
+                if idx < classification.pointDiscarded.count && classification.pointDiscarded[idx] {
+                    continue
+                }
+                let pt = fixes[idx]
+                if let prev, prev.segment == pt.segment {
+                    total += LiveLocationFixFilter.haversineMeters(
+                        lat1: prev.lat, lon1: prev.lon,
+                        lat2: pt.lat, lon2: pt.lon
+                    )
+                }
+                prev = pt
+            }
+        }
+        return total
+    }
+}
+
+public protocol LocationManagerControlling: AnyObject {
+    var delegate: CLLocationManagerDelegate? { get set }
+    var desiredAccuracy: CLLocationAccuracy { get set }
+    var distanceFilter: CLLocationDistance { get set }
+    var authorizationStatus: CLAuthorizationStatus { get }
+    var accuracyAuthorization: CLAccuracyAuthorization { get }
+    func requestWhenInUseAuthorization()
+    func requestAlwaysAuthorization()
+    func startUpdatingLocation()
+    func stopUpdatingLocation()
+    func configureFitnessBackgroundSession(allowsBackgroundUpdates: Bool)
+}
+
+extension CLLocationManager: LocationManagerControlling {
+    public func configureFitnessBackgroundSession(allowsBackgroundUpdates: Bool) {
+        desiredAccuracy = kCLLocationAccuracyBest
+        distanceFilter = kCLDistanceFilterNone
+        #if os(iOS)
+        activityType = .fitness
+        pausesLocationUpdatesAutomatically = false
+        // INVARIANT: setting allowsBackgroundLocationUpdates=true without UIBackgroundModes: location throws NSInternalInconsistencyException.
+        if allowsBackgroundUpdates {
+            allowsBackgroundLocationUpdates = true
+            showsBackgroundLocationIndicator = true
+        }
+        #endif
+    }
+}
+
+public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, CLLocationManagerDelegate, @unchecked Sendable {
+    public override var description: String { "LiveCoreLocationAdapter(<redacted>)" }
+
+    private let lock = NSLock()
+    private let manager: any LocationManagerControlling
+    private let bundle: Bundle
+    private let filter: LiveLocationFixFilter
+    public let walRecorder: LiveWalRideRecorder?
+    private let onAcceptedFix: (@Sendable (NativeTrackPoint) -> Void)?
+    private let onRejectedFix: (@Sendable (LocationFixRejectionReason) -> Void)?
+    private let onAuthorizationChange: (@Sendable (LocationAuthorizationStatus, LocationAccuracyLevel) -> Void)?
+
+    private var _authorizationStatus: LocationAuthorizationStatus
+    private var _accuracyAuthorization: LocationAccuracyLevel
+    private var _isUpdatingLocation = false
+    private var _backgroundLocationEnabled = false
+    private var _activeRideId: String?
+    #if os(iOS)
+    private var backgroundActivitySession: AnyObject?
+    #endif
+
+    public init(
+        manager: (any LocationManagerControlling)? = nil,
+        bundle: Bundle = .main,
+        filter: LiveLocationFixFilter = LiveLocationFixFilter(),
+        walRecorder: LiveWalRideRecorder? = nil,
+        onAcceptedFix: (@Sendable (NativeTrackPoint) -> Void)? = nil,
+        onRejectedFix: (@Sendable (LocationFixRejectionReason) -> Void)? = nil,
+        onAuthorizationChange: (@Sendable (LocationAuthorizationStatus, LocationAccuracyLevel) -> Void)? = nil
+    ) {
+        let resolvedManager = manager ?? CLLocationManager()
+        self.manager = resolvedManager
+        self.bundle = bundle
+        self.filter = filter
+        self.walRecorder = walRecorder
+        self.onAcceptedFix = onAcceptedFix
+        self.onRejectedFix = onRejectedFix
+        self.onAuthorizationChange = onAuthorizationChange
+        self._authorizationStatus = Self.mapAuthorizationStatus(resolvedManager.authorizationStatus)
+        self._accuracyAuthorization = Self.mapAccuracyAuthorization(resolvedManager.accuracyAuthorization)
+        super.init()
+
+        let canUseBackground = Self.hasLocationBackgroundMode(in: bundle)
+        resolvedManager.delegate = self
+        resolvedManager.configureFitnessBackgroundSession(allowsBackgroundUpdates: canUseBackground)
+        self._backgroundLocationEnabled = canUseBackground
+    }
+
+    public static func hasLocationBackgroundMode(in bundle: Bundle = .main) -> Bool {
+        guard let modes = bundle.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String] else {
+            return false
+        }
+        return modes.contains("location")
+    }
+
+    public static func mapAuthorizationStatus(_ status: CLAuthorizationStatus) -> LocationAuthorizationStatus {
+        switch status {
+        case .notDetermined:
+            return .notDetermined
+        case .restricted:
+            return .restricted
+        case .denied:
+            return .denied
+        case .authorizedAlways:
+            return .authorizedAlways
+        case .authorizedWhenInUse:
+            return .authorizedWhenInUse
+        @unknown default:
+            return .denied
+        }
+    }
+
+    public static func mapAccuracyAuthorization(_ accuracy: CLAccuracyAuthorization) -> LocationAccuracyLevel {
+        switch accuracy {
+        case .fullAccuracy:
+            return .full
+        case .reducedAccuracy:
+            return .reduced
+        @unknown default:
+            return .reduced
+        }
+    }
+
+    public var authorizationStatus: LocationAuthorizationStatus {
+        lock.withLock { _authorizationStatus }
+    }
+
+    public var accuracyAuthorization: LocationAccuracyLevel {
+        lock.withLock { _accuracyAuthorization }
+    }
+
+    public var isReducedAccuracy: Bool {
+        accuracyAuthorization == .reduced
+    }
+
+    public var isBackgroundLocationEnabled: Bool {
+        lock.withLock { _backgroundLocationEnabled }
+    }
+
+    public var isUpdatingLocation: Bool {
+        lock.withLock { _isUpdatingLocation }
+    }
+
+    public func requestWhenInUseAuthorization() {
+        manager.requestWhenInUseAuthorization()
+    }
+
+    public func requestAlwaysAuthorization() {
+        manager.requestAlwaysAuthorization()
+    }
+
+    public func requestAuthorizationIfNeeded() {
+        switch authorizationStatus {
+        case .notDetermined:
+            manager.requestWhenInUseAuthorization()
+        case .authorizedWhenInUse where isBackgroundLocationEnabled:
+            manager.requestAlwaysAuthorization()
+        default:
+            break
+        }
+    }
+
+    public func startBackgroundSession(rideId: String) throws {
+        let currentStatus = refreshAuthorizationFromManager()
+        switch currentStatus {
+        case .denied:
+            throw LiveCoreLocationError.permissionDenied
+        case .restricted:
+            throw LiveCoreLocationError.permissionRestricted
+        case .notDetermined:
+            manager.requestWhenInUseAuthorization()
+            throw LiveCoreLocationError.permissionNotDetermined
+        case .authorizedWhenInUse, .authorizedAlways:
+            break
+        }
+
+        if let walRecorder {
+            do {
+                try walRecorder.openSession(rideId: rideId)
+            } catch {
+                throw LiveCoreLocationError.walOpenFailed
+            }
+        }
+
+        filter.reset()
+        let allowBg = Self.hasLocationBackgroundMode(in: bundle)
+        manager.configureFitnessBackgroundSession(allowsBackgroundUpdates: allowBg)
+        lock.withLock {
+            _activeRideId = rideId
+            _backgroundLocationEnabled = allowBg
+            _isUpdatingLocation = true
+        }
+        #if os(iOS)
+        if allowBg, #available(iOS 17.0, *) {
+            let session = CLBackgroundActivitySession()
+            lock.withLock { backgroundActivitySession = session }
+        }
+        #endif
+        manager.startUpdatingLocation()
+    }
+
+    public func stopBackgroundSession() {
+        let wasUpdating = lock.withLock { () -> Bool in
+            let prev = _isUpdatingLocation
+            _isUpdatingLocation = false
+            _activeRideId = nil
+            return prev
+        }
+        if wasUpdating {
+            manager.stopUpdatingLocation()
+        }
+        #if os(iOS)
+        if #available(iOS 17.0, *) {
+            let session: CLBackgroundActivitySession? = lock.withLock {
+                let s = backgroundActivitySession as? CLBackgroundActivitySession
+                backgroundActivitySession = nil
+                return s
+            }
+            session?.invalidate()
+        }
+        #endif
+        walRecorder?.closeActiveSession()
+        filter.reset()
+    }
+
+    @discardableResult
+    public func ingestLocation(_ location: CLLocation) -> LocationFixEvaluation {
+        let evaluation = filter.evaluate(location: location)
+        switch evaluation {
+        case .accepted(let point):
+            if let walRecorder, lock.withLock({ _activeRideId != nil }) {
+                do {
+                    try walRecorder.appendFix(point)
+                } catch {
+                    onRejectedFix?(.walAppendFailed)
+                    return .rejected(.walAppendFailed)
+                }
+            }
+            onAcceptedFix?(point)
+        case .rejected(let reason):
+            onRejectedFix?(reason)
+        }
+        return evaluation
+    }
+
+    public func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        handleAuthorizationChange(
+            status: manager.authorizationStatus,
+            accuracy: manager.accuracyAuthorization
+        )
+    }
+
+    public func handleAuthorizationChange(
+        status: CLAuthorizationStatus,
+        accuracy: CLAccuracyAuthorization
+    ) {
+        let mappedStatus = Self.mapAuthorizationStatus(status)
+        let mappedAccuracy = Self.mapAccuracyAuthorization(accuracy)
+        let shouldStop = lock.withLock { () -> Bool in
+            _authorizationStatus = mappedStatus
+            _accuracyAuthorization = mappedAccuracy
+            return _isUpdatingLocation && (mappedStatus == .denied || mappedStatus == .restricted)
+        }
+        if shouldStop {
+            // INVARIANT: ADR-003 §2.3 — stop active GPS updates cleanly on mid-ride permission revocation while preserving confirmed WAL frames.
+            stopBackgroundSession()
+        }
+        onAuthorizationChange?(mappedStatus, mappedAccuracy)
+    }
+
+    public func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard lock.withLock({ _isUpdatingLocation }) else { return }
+        for location in locations {
+            _ = ingestLocation(location)
+        }
+    }
+
+    public func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        guard let clError = error as? CLError else { return }
+        if clError.code == .denied {
+            handleAuthorizationChange(status: .denied, accuracy: manager.accuracyAuthorization)
+        }
+    }
+
+    @discardableResult
+    private func refreshAuthorizationFromManager() -> LocationAuthorizationStatus {
+        let mappedStatus = Self.mapAuthorizationStatus(manager.authorizationStatus)
+        let mappedAccuracy = Self.mapAccuracyAuthorization(manager.accuracyAuthorization)
+        lock.withLock {
+            _authorizationStatus = mappedStatus
+            _accuracyAuthorization = mappedAccuracy
+        }
+        return mappedStatus
+    }
+}

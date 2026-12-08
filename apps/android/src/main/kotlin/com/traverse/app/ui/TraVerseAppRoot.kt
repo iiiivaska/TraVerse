@@ -1,5 +1,6 @@
 package com.traverse.app.ui
 
+import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -10,6 +11,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -19,6 +21,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.traverse.adapters.healthkit.HealthKitImportOutcome
 import com.traverse.app.di.TraVerseAppGraph
@@ -46,7 +51,10 @@ import com.traverse.app.ui.io.AndroidActivityImportBuilder
 import com.traverse.app.ui.io.AndroidAtlasBackupGateway
 import com.traverse.app.ui.io.AndroidLocationFeedController
 import com.traverse.app.ui.io.AndroidLocationFeedMapper
+import com.traverse.app.ui.io.AndroidPermissionRequestDecision
+import com.traverse.app.ui.io.AndroidRuntimePermissionPolicy
 import com.traverse.app.ui.io.AndroidShareExportGateway
+import com.traverse.app.ui.io.AndroidWalCrashRecovery
 import com.traverse.app.ui.io.TraVerseRideRecordingService
 import com.traverse.app.ui.model.PrivacyZoneChooserAction
 import com.traverse.app.ui.model.PrivacyZoneEditorCoordinator
@@ -120,16 +128,33 @@ fun TraVerseAppRoot(
         mutableStateOf(locationController.hasAnyLocationPermission())
     }
     var locationPermissionDenied by remember { mutableStateOf(false) }
+    var hasRequestedLocationPermission by rememberSaveable { mutableStateOf(false) }
+    var showPermissionRationale by rememberSaveable { mutableStateOf(false) }
     var pendingRideTitle by remember { mutableStateOf<String?>(null) }
     val uiScope = rememberCoroutineScope()
 
     val syncLocationAuthorization: () -> Unit = {
         val snapshot = locationController.readPermissionSnapshot(isAppInForeground = true)
-        hasLocationPermission = snapshot.hasFineLocation || snapshot.hasCoarseLocation
+        val granted = snapshot.hasFineLocation || snapshot.hasCoarseLocation
+        hasLocationPermission = granted
+        if (granted) {
+            locationPermissionDenied = false
+        }
         uiScope.launch {
             appGraph.locationSessionAdapter.onAuthorizationChanged(AndroidLocationFeedMapper.mapAuthorization(snapshot))
             appGraph.locationSessionAdapter.onAccuracyChanged(AndroidLocationFeedMapper.mapAccuracy(snapshot))
         }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, locationController) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                syncLocationAuthorization()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val beginRideAndEnterHud: (String) -> Unit = { title ->
@@ -150,10 +175,12 @@ fun TraVerseAppRoot(
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
     ) {
+        hasRequestedLocationPermission = true
         syncLocationAuthorization()
         val granted = locationController.hasAnyLocationPermission()
         hasLocationPermission = granted
         locationPermissionDenied = !granted
+        showPermissionRationale = false
         val requestedTitle = pendingRideTitle
         pendingRideTitle = null
         if (requestedTitle != null) {
@@ -161,6 +188,45 @@ fun TraVerseAppRoot(
                 beginRideAndEnterHud(requestedTitle)
             } else {
                 navState = navState.navigateTo(TraVerseDestination.RideHudActiveSunlight)
+            }
+        }
+    }
+
+    val requestRideLocationPermissions: (String, Boolean) -> Unit = { title, bypassRationale ->
+        syncLocationAuthorization()
+        val snapshot = locationController.readPermissionSnapshot(isAppInForeground = true)
+        val activity = context as? Activity
+        val decision = AndroidRuntimePermissionPolicy.evaluateRideStartDecision(
+            hasFineLocation = snapshot.hasFineLocation,
+            hasCoarseLocation = snapshot.hasCoarseLocation,
+            shouldShowLocationRationale = !bypassRationale && locationController.shouldShowPermissionRationale(activity),
+            hasRequestedBefore = hasRequestedLocationPermission,
+        )
+        when (decision) {
+            AndroidPermissionRequestDecision.READY -> {
+                locationPermissionDenied = false
+                showPermissionRationale = false
+                beginRideAndEnterHud(title)
+            }
+
+            AndroidPermissionRequestDecision.SHOW_RATIONALE -> {
+                pendingRideTitle = title
+                showPermissionRationale = true
+            }
+
+            AndroidPermissionRequestDecision.REQUEST_SYSTEM -> {
+                pendingRideTitle = title
+                locationPermissionLauncher.launch(AndroidLocationFeedController.REQUIRED_PERMISSIONS)
+            }
+
+            AndroidPermissionRequestDecision.DEGRADED_DENIED -> {
+                if (!bypassRationale) {
+                    pendingRideTitle = title
+                    showPermissionRationale = true
+                } else {
+                    pendingRideTitle = title
+                    locationPermissionLauncher.launch(AndroidLocationFeedController.REQUIRED_PERMISSIONS)
+                }
             }
         }
     }
@@ -274,10 +340,17 @@ fun TraVerseAppRoot(
     }
 
     LaunchedEffect(appGraph) {
+        val recoveredRides = withContext(Dispatchers.IO) {
+            runCatching { AndroidWalCrashRecovery.recoverPendingRides(appGraph) }.getOrDefault(emptyList())
+        }
         appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.Load)
         appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
         appGraph.privacyZoneViewModel.onIntent(PrivacyZoneIntent.Load)
         appGraph.paywallViewModel.onIntent(PaywallIntent.Load(isRideActive = false))
+        if (recoveredRides.isNotEmpty()) {
+            appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory)
+            appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
+        }
 
         launch {
             appGraph.activeRideHudViewModel.effects.collect { effect ->
@@ -471,17 +544,42 @@ fun TraVerseAppRoot(
     }
 
     val startQuestAndEnterHud: (String) -> Unit = { title ->
-        syncLocationAuthorization()
-        if (locationController.hasAnyLocationPermission()) {
-            locationPermissionDenied = false
-            beginRideAndEnterHud(title)
-        } else {
-            pendingRideTitle = title
-            locationPermissionLauncher.launch(AndroidLocationFeedController.REQUIRED_PERMISSIONS)
-        }
+        requestRideLocationPermissions(title, false)
     }
 
     TvThemeProvider(mode = activeThemeMode) {
+        if (showPermissionRationale) {
+            val (rationaleTitle, rationaleBody) = AndroidRuntimePermissionPolicy.showPermissionRationaleContent()
+            AlertDialog(
+                onDismissRequest = {
+                    showPermissionRationale = false
+                    pendingRideTitle = null
+                },
+                title = { Text(rationaleTitle) },
+                text = { Text(rationaleBody) },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showPermissionRationale = false
+                            locationPermissionLauncher.launch(AndroidLocationFeedController.REQUIRED_PERMISSIONS)
+                        },
+                    ) { Text("Разрешить") }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            showPermissionRationale = false
+                            locationPermissionDenied = true
+                            val requested = pendingRideTitle
+                            pendingRideTitle = null
+                            if (requested != null) {
+                                navState = navState.navigateTo(TraVerseDestination.RideHudActiveSunlight)
+                            }
+                        },
+                    ) { Text("Без записи") }
+                },
+            )
+        }
         if (choosingPrivacyZone) {
             val state by appGraph.privacyZoneViewModel.uiState.collectAsStateWithLifecycle()
             AlertDialog(
@@ -653,8 +751,7 @@ fun TraVerseAppRoot(
                     onTogglePauseResume = {
                         val fallbackTitle = hudState.rideTitle.orEmpty().ifBlank { "Заезд" }
                         if (!hasLocationPermission) {
-                            pendingRideTitle = fallbackTitle
-                            locationPermissionLauncher.launch(AndroidLocationFeedController.REQUIRED_PERMISSIONS)
+                            requestRideLocationPermissions(fallbackTitle, false)
                         } else if (hudState.phase == RideRecordingPhase.IDLE || hudState.phase == RideRecordingPhase.SUMMARY) {
                             beginRideAndEnterHud(fallbackTitle)
                         } else {
