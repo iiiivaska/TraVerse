@@ -582,6 +582,46 @@ class AndroidDocumentGatewaysTest {
         assertTrue(AndroidActivityImportBuilder.canStartNewImportSelection(BulkImportPhase.CANCELLED))
     }
 
+    @Test
+    fun compatLocationListenerImplementsApi28CallbacksAndTunnelExitContinuesRecording() = runTest {
+        val listener = AndroidLocationFeedController.createCompatLocationListener {}
+        listener.onProviderEnabled("gps")
+        listener.onProviderDisabled("gps")
+        @Suppress("DEPRECATION")
+        listener.onStatusChanged("gps", 0, null)
+
+        val tempRoot = Files.createTempDirectory("traverse-tunnel-exit").toFile()
+        try {
+            val clock = Clock { 1_760_000_000_000L }
+            val idGen = UuidV7Generator(clock)
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val startRes8 = HexId(0x881f1d4a89fffffL)
+            val riderId = idGen.next()
+            val graph = createTestGraph(File(tempRoot, "tunnel"), riderId, clock, idGen, dispatcher) { startRes8 }
+
+            graph.activeRideHudViewModel.onIntent(
+                ActiveRideHudIntent.StartRide(riderId = riderId, bikeId = null, title = "Tunnel Ride"),
+            )
+            advanceUntilIdle()
+            assertEquals(RideRecordingPhase.RECORDING, graph.activeRideHudViewModel.uiState.value.phase)
+
+            val beforeTunnel = TrackPoint(48.1372, 11.5756, 1_760_000_000_000L, 520.0, 5.0, 6.0)
+            graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.RecordFix(beforeTunnel))
+            advanceUntilIdle()
+            assertEquals(1, graph.activeRideHudViewModel.uiState.value.confirmedFixCount)
+
+            // Tunnel screen keeps RECORDING active (no MarkSystemInterruption), so first fix on exit appends immediately.
+            val afterTunnel = TrackPoint(48.1390, 11.5770, 1_760_000_045_000L, 521.0, 6.0, 6.2)
+            graph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.RecordFix(afterTunnel))
+            advanceUntilIdle()
+            assertEquals(RideRecordingPhase.RECORDING, graph.activeRideHudViewModel.uiState.value.phase)
+            assertEquals(2, graph.activeRideHudViewModel.uiState.value.confirmedFixCount)
+            graph.close()
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
     private fun createTestGraph(
         rootDir: File,
         riderId: com.traverse.domain.model.UuidV7,

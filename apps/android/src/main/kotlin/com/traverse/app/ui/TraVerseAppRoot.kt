@@ -552,7 +552,7 @@ fun TraVerseAppRoot(
                         }
                     },
                     onOpenGpsLostTunnel = {
-                        appGraph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.MarkSystemInterruption)
+                        // INVARIANT: keep RECORDING phase active so TraVerseRideRecordingService continues listening for fixes on tunnel exit.
                         navigateTo(TraVerseDestination.RideHudGpsLostTunnel)
                     },
                     onFinishRide = {
@@ -563,6 +563,14 @@ fun TraVerseAppRoot(
 
             TraVerseDestination.RideHudGpsLostTunnel -> {
                 val hudState = activeHudState
+                val fixCountOnTunnelEntry = remember { hudState.confirmedFixCount }
+                LaunchedEffect(hudState.phase, hudState.confirmedFixCount) {
+                    if (hudState.phase == RideRecordingPhase.RECORDING &&
+                        hudState.confirmedFixCount > fixCountOnTunnelEntry
+                    ) {
+                        navigateTo(TraVerseDestination.RideHudActiveSunlight)
+                    }
+                }
                 val hud = remember(hudState, usePreviewFixtures) {
                     TraVerseUiProjector.projectRideHud(hudState, usePreviewFixtures)
                 }
@@ -572,7 +580,9 @@ fun TraVerseAppRoot(
                         appGraph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.FinishRide)
                     },
                     onReturnToActiveHud = {
-                        appGraph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.ResumeRide)
+                        if (hudState.phase == RideRecordingPhase.PAUSED) {
+                            appGraph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.ResumeRide)
+                        }
                         navigateTo(TraVerseDestination.RideHudActiveSunlight)
                     },
                 )

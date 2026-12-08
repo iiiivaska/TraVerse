@@ -8,6 +8,7 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
+import android.os.Bundle
 import android.os.Looper
 import androidx.core.content.ContextCompat
 import com.traverse.adapters.location.AndroidLocationFgsContract
@@ -122,10 +123,7 @@ class AndroidLocationFeedController(
         if (!hasAnyLocationPermission()) return false
         val manager = appContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return false
         stopListening()
-        val listener = LocationListener { location ->
-            val point = AndroidLocationFeedMapper.fromAndroidLocation(location) ?: return@LocationListener
-            onFix(point)
-        }
+        val listener = createCompatLocationListener(onFix)
         var registeredAny = false
         val availableProviders = runCatching { manager.allProviders }.getOrDefault(emptyList())
         for (provider in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
@@ -165,5 +163,21 @@ class AndroidLocationFeedController(
             Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.ACCESS_COARSE_LOCATION,
         )
+
+        // INVARIANT: Android API 28-29 LocationListener declares onProviderEnabled/Disabled/onStatusChanged abstractly; SAM lambda throws AbstractMethodError.
+        internal fun createCompatLocationListener(onFix: (TrackPoint) -> Unit): LocationListener =
+            object : LocationListener {
+                override fun onLocationChanged(location: Location) {
+                    val point = AndroidLocationFeedMapper.fromAndroidLocation(location) ?: return
+                    onFix(point)
+                }
+
+                override fun onProviderEnabled(provider: String) = Unit
+
+                override fun onProviderDisabled(provider: String) = Unit
+
+                @Deprecated("Required on Android API 28-29")
+                override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
+            }
     }
 }
