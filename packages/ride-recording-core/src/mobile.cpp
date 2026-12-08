@@ -1,4 +1,4 @@
-#include "tv_rec_mobile.h"
+#include "archive_import.h"
 #include "rec_internal.h"
 #include <algorithm>
 #include <bit>
@@ -7,13 +7,7 @@
 #include <vector>
 
 namespace {
-struct ImportContext {
-    tv_rec_track_words_fn emit;
-    void* ctx;
-    size_t tracks = 0;
-    size_t points = 0;
-    uint64_t expanded_bytes = 0;
-};
+using traverse::rec::detail::ImportContext;
 
 struct ParsedTrack {
     tv_rec_parsed_track_t value{};
@@ -45,7 +39,9 @@ bool ends_with_extension(std::string_view path, std::string_view suffix) {
     });
 }
 
-tv_rec_status_t archive_entry(const tv_rec_zip_entry_info_t* info, const uint8_t* bytes,
+} // namespace
+
+tv_rec_status_t traverse::rec::detail::import_archive_entry(const tv_rec_zip_entry_info_t* info, const uint8_t* bytes,
                               size_t length, void* raw) {
     auto& context = *static_cast<ImportContext*>(raw);
     const auto remaining = TV_REC_ZIP_MAX_TOTAL_BYTES - context.expanded_bytes;
@@ -75,13 +71,12 @@ tv_rec_status_t archive_entry(const tv_rec_zip_entry_info_t* info, const uint8_t
     const auto status = parser(bytes, length, &track.value);
     return status == TV_REC_OK ? emit_track(track.value, context) : status;
 }
-}
 
 tv_rec_status_t tv_rec_import_track_words_fd(int fd, int format, tv_rec_track_words_fn emit, void* ctx) {
     if (fd < 0 || !emit) return TV_REC_ERR_INVALID_ARG;
     ImportContext context{emit, ctx};
     try {
-        if (format == TV_REC_FMT_UNKNOWN) return tv_rec_stream_zip_fd(fd, archive_entry, &context);
+        if (format == TV_REC_FMT_UNKNOWN) return tv_rec_stream_zip_fd(fd, traverse::rec::detail::import_archive_entry, &context);
         const auto parser = format == TV_REC_FMT_GPX ? tv_rec_parse_gpx_fd : format == TV_REC_FMT_TCX ?
                             tv_rec_parse_tcx_fd : format == TV_REC_FMT_FIT ? tv_rec_parse_fit_fd : nullptr;
         if (!parser) return TV_REC_ERR_INVALID_ARG;
