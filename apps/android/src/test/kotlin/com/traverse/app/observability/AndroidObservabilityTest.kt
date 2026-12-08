@@ -464,8 +464,18 @@ class AndroidObservabilityTest {
             for (rel in listOf("src/main/res/xml/backup_rules.xml", "src/main/res/xml/data_extraction_rules.xml")) {
                 val xmlFile = listOf(java.io.File(rel), java.io.File("apps/android/$rel")).firstOrNull { it.isFile }
                     ?: error("Missing $rel")
-                val xml = xmlFile.readText()
-                assertTrue(xml.contains("""domain="no_backup"""") && xml.contains("TraVerseDiagnostics/"), xml)
+                val root = javax.xml.parsers.DocumentBuilderFactory.newInstance()
+                    .newDocumentBuilder().parse(xmlFile).documentElement
+                val sections = if (root.tagName == "full-backup-content") listOf(root) else
+                    listOf("cloud-backup", "device-transfer").map { root.getElementsByTagName(it).item(0) }
+                for (section in sections) {
+                    val rules = (0 until section.childNodes.length).map { section.childNodes.item(it) }
+                        .filterIsInstance<org.w3c.dom.Element>()
+                    val rule = rules.single()
+                    assertEquals("include", rule.tagName)
+                    assertEquals("file", rule.getAttribute("domain"))
+                    assertEquals("storage/", rule.getAttribute("path"))
+                }
             }
 
             val cmakeFile = listOf(
