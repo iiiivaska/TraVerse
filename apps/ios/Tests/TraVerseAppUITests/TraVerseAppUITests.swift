@@ -52,9 +52,12 @@ private final class UiSpyIntentForwarder: TraVerseKmpIntentForwarding, @unchecke
     private let lock = NSLock()
     var allowStartRide = true
     var allowSavePrivacyZone = true
+    var requireCenterOnPrivacySave = false
     var allowStartImport = true
     private(set) var startRideTitles: [String?] = []
-    private(set) var savedPrivacyZones: [(String, Double)] = []
+    private(set) var loadedSummaryRideIds: [String] = []
+    private(set) var loadCompletedSummaryCalls = 0
+    private(set) var savedPrivacyZones: [(String, Double, RedactedGeoPoint?)] = []
     private(set) var importedURLs: [[URL]] = []
     private(set) var overrideDescentCalls = 0
     private(set) var selectedSkus: [TraVersePaywallSku] = []
@@ -68,9 +71,20 @@ private final class UiSpyIntentForwarder: TraVerseKmpIntentForwarding, @unchecke
         }
     }
 
-    func savePrivacyZone(name: String, radiusMeters: Double) -> Bool {
+    func loadPostRideSummary(rideId: String) {
+        lock.withLock { loadedSummaryRideIds.append(rideId) }
+    }
+
+    func loadCompletedRideSummaryIfAvailable() {
+        lock.withLock { loadCompletedSummaryCalls += 1 }
+    }
+
+    func savePrivacyZone(name: String, radiusMeters: Double, center: RedactedGeoPoint?) -> Bool {
         lock.withLock {
-            savedPrivacyZones.append((name, radiusMeters))
+            if requireCenterOnPrivacySave && center == nil {
+                return false
+            }
+            savedPrivacyZones.append((name, radiusMeters, center))
             return allowSavePrivacyZone
         }
     }
@@ -86,6 +100,36 @@ private final class UiSpyIntentForwarder: TraVerseKmpIntentForwarding, @unchecke
     func selectPaywallSku(_ sku: TraVersePaywallSku) { lock.withLock { selectedSkus.append(sku) } }
     func purchaseSelectedSku() { lock.withLock { purchaseCalls += 1 } }
     func continueFree() { lock.withLock { continueFreeCalls += 1 } }
+}
+
+private final class UiSpyAtlasBackupPort: TraVerseAtlasBackupPort, @unchecked Sendable {
+    private let lock = NSLock()
+    private(set) var exportCalls = 0
+    private(set) var restoreCalls = 0
+
+    func exportAtlasZip(mainSqliteURL: URL, destinationDirectoryURL: URL) async throws -> AtlasBackupExportResult {
+        lock.withLock { exportCalls += 1 }
+        try FileManager.default.createDirectory(at: destinationDirectoryURL, withIntermediateDirectories: true)
+        let archiveURL = destinationDirectoryURL.appendingPathComponent("atlas-test.zip", isDirectory: false)
+        let zipBytes = Data([0x50, 0x4B, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00])
+        try zipBytes.write(to: archiveURL, options: .atomic)
+        let digest = AtlasBackupPreconditionValidator.sha256Hex(of: zipBytes)
+        try Data(digest.utf8).write(to: archiveURL.appendingPathExtension("sha256"), options: .atomic)
+        return AtlasBackupExportResult(archiveURL: archiveURL, sha256Hex: digest, byteCount: zipBytes.count)
+    }
+
+    func restoreAtlasZip(archiveURL: URL, mainSqliteURL: URL) async throws -> AtlasBackupRestoreResult {
+        lock.withLock { restoreCalls += 1 }
+        let validated = try AtlasBackupPreconditionValidator.validateZipArchiveForRestore(
+            at: archiveURL,
+            mainSqliteURL: mainSqliteURL
+        )
+        return AtlasBackupRestoreResult(
+            sha256Hex: validated.sha256Hex,
+            byteCount: validated.byteCount,
+            restoredRideCount: 48
+        )
+    }
 }
 
 @MainActor
@@ -338,6 +382,11 @@ final class TraVerseAppUITests: XCTestCase {
         XCTAssertEqual(store.currentRoute, .postRideAntiCheat)
         XCTAssertEqual(env.ride.finishCalls, 1)
         XCTAssertEqual(env.location.stopCalls, 1)
+        XCTAssertEqual(forwarder.loadCompletedSummaryCalls, 1)
+
+        store.notifyCompletedRideAvailable(rideId: "01950000-0000-7000-8000-000000000042")
+        XCTAssertEqual(forwarder.loadedSummaryRideIds, ["01950000-0000-7000-8000-000000000042"])
+        XCTAssertEqual(store.activeRide.phase, .summary)
 
         store.overrideQuarantinedDescent()
         XCTAssertEqual(store.postRide.integrity, .userOverriddenDescent)
@@ -364,10 +413,12 @@ final class TraVerseAppUITests: XCTestCase {
 
         store.navigate(to: .settingsPrivacyZoneEdit)
         XCTAssertEqual(env.privacy.loadCalls, 1)
+        store.selectPrivacyZoneCenter(RedactedGeoPoint(latDeg: 52.3676, lonDeg: 4.9041))
         store.updatePrivacyZoneRadius(normalizedValue: 0.5)
         store.savePrivacyZoneAndOpenGarage()
         XCTAssertEqual(forwarder.savedPrivacyZones.count, 1)
         XCTAssertEqual(forwarder.savedPrivacyZones.first?.1, 1000.0)
+        XCTAssertEqual(forwarder.savedPrivacyZones.first?.2, RedactedGeoPoint(latDeg: 52.3676, lonDeg: 4.9041))
         XCTAssertEqual(store.currentRoute, .garageBikeDetail)
         XCTAssertEqual(env.garage.loadCalls, 1)
 
@@ -390,7 +441,7 @@ final class TraVerseAppUITests: XCTestCase {
         defer { env.graph.close() }
 
         let forwarder = UiSpyIntentForwarder()
-        forwarder.allowSavePrivacyZone = false
+        forwarder.requireCenterOnPrivacySave = true
         let store = TraVerseUiStore(
             appGraph: env.graph,
             initialRoute: .mapHomeDefault,
@@ -406,50 +457,67 @@ final class TraVerseAppUITests: XCTestCase {
         store.savePrivacyZoneAndOpenGarage()
         XCTAssertEqual(store.currentRoute, .settingsPrivacyZoneEdit)
         XCTAssertNotNil(store.privacyZone.errorMessage)
+        XCTAssertTrue(store.privacyZone.errorMessage?.contains("центр") == true)
     }
 
-    func testManualBackupPerformsRealSha256ExportRestoreAndRejectsHealthKitPhi() async throws {
+    func testManualBackupValidatesZipNeverOverwritesMainSqliteOnInvalidInputAndRejectsHealthKitPhi() async throws {
         let env = try makeTestGraph()
         defer { env.graph.close() }
 
-        let store = TraVerseUiStore(appGraph: env.graph, initialRoute: .settingsBackupManualZip)
-
-        // Missing main.sqlite must NOT fabricate SHA-256 OK
-        await store.exportManualAtlasZip()
-        XCTAssertNotNil(store.manualBackup.errorMessage)
-        XCTAssertNil(store.manualBackup.lastExportedArchiveURL)
-
-        // Create real main.sqlite payload and verify real SHA-256 export + restore roundtrip
         let mainDbURL = env.graph.storagePaths.mainSqliteURL
         try FileManager.default.createDirectory(
             at: mainDbURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
-        let originalBytes = Data("SQLite-main-atlas-snapshot-v1".utf8)
+        let originalBytes = Data("SQLite format 3\0live-database-must-stay-intact".utf8)
         try originalBytes.write(to: mainDbURL)
+
+        // Without an AtlasBackupService port, store fails closed and never mutates main.sqlite
+        let unwiredStore = TraVerseUiStore(appGraph: env.graph, initialRoute: .settingsBackupManualZip)
+        await unwiredStore.exportManualAtlasZip()
+        XCTAssertNotNil(unwiredStore.manualBackup.errorMessage)
+        XCTAssertNil(unwiredStore.manualBackup.lastExportedArchiveURL)
+
+        // With an AtlasBackupService-backed port, valid ZIP export + restore succeeds
+        let spyBackup = UiSpyAtlasBackupPort()
+        let store = TraVerseUiStore(
+            appGraph: env.graph,
+            initialRoute: .settingsBackupManualZip,
+            backupPort: spyBackup
+        )
 
         await store.exportManualAtlasZip()
         XCTAssertNil(store.manualBackup.errorMessage)
+        XCTAssertEqual(spyBackup.exportCalls, 1)
         let archiveURL = try XCTUnwrap(store.manualBackup.lastExportedArchiveURL)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: archiveURL.path))
-        XCTAssertTrue(store.manualBackup.checksumVerifiedMessage.contains("SHA-256"))
 
-        // Tamper checksum sidecar -> restore must fail honestly
+        // Invalid non-ZIP file must be rejected BEFORE calling restore, leaving main.sqlite untouched
+        let bogusFile = mainDbURL.deletingLastPathComponent().appendingPathComponent("not-a-zip.bin")
+        try Data("random-non-zip-bytes".utf8).write(to: bogusFile)
+        await store.restoreManualAtlasZip(from: bogusFile)
+        XCTAssertNotNil(store.manualBackup.errorMessage)
+        XCTAssertEqual(spyBackup.restoreCalls, 0)
+        XCTAssertEqual(try Data(contentsOf: mainDbURL), originalBytes)
+
+        // Tampered SHA-256 sidecar must fail BEFORE calling restore
         let sidecarURL = archiveURL.appendingPathExtension("sha256")
+        let validChecksum = try String(contentsOf: sidecarURL, encoding: .utf8)
         try Data("0000deadbeef".utf8).write(to: sidecarURL)
         await store.restoreManualAtlasZip(from: archiveURL)
         XCTAssertNotNil(store.manualBackup.errorMessage)
+        XCTAssertEqual(spyBackup.restoreCalls, 0)
 
-        // Apple 5.1.3 invariant: hk.sqlite must be rejected by LocalFileAtlasBackupPort
-        let port = LocalFileAtlasBackupPort()
-        do {
-            _ = try await port.exportAtlasZip(
-                mainSqliteURL: env.graph.storagePaths.healthKitSqliteURL,
-                destinationDirectoryURL: mainDbURL.deletingLastPathComponent()
-            )
-            XCTFail("Expected healthKitPhiPathForbidden")
-        } catch let error as TraVerseAtlasBackupError {
-            XCTAssertEqual(error, .healthKitPhiPathForbidden)
+        // Restoring valid checksum lets verified ZIP proceed to backupPort
+        try Data(validChecksum.utf8).write(to: sidecarURL)
+        await store.restoreManualAtlasZip(from: archiveURL)
+        XCTAssertNil(store.manualBackup.errorMessage)
+        XCTAssertEqual(spyBackup.restoreCalls, 1)
+
+        // Apple 5.1.3 invariant: hk.sqlite must be rejected by AtlasBackupPreconditionValidator
+        XCTAssertThrowsError(
+            try AtlasBackupPreconditionValidator.assertNotHealthKitPath(env.graph.storagePaths.healthKitSqliteURL)
+        ) { error in
+            XCTAssertEqual(error as? TraVerseAtlasBackupError, .healthKitPhiPathForbidden)
         }
     }
 

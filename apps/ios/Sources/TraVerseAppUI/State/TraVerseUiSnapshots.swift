@@ -208,6 +208,7 @@ public struct ActiveRideHudUiSnapshot: Sendable, Equatable {
     public var filteredDriftMetersText: String
     public var walSavedPointsCount: Int
     public var isMidRideEntitlementProtected: Bool
+    public var completedRideId: String?
     public var errorMessage: String?
 
     public var isRideActive: Bool {
@@ -235,6 +236,7 @@ public struct ActiveRideHudUiSnapshot: Sendable, Equatable {
         filteredDriftMetersText: String = ">40",
         walSavedPointsCount: Int = 2358,
         isMidRideEntitlementProtected: Bool = false,
+        completedRideId: String? = nil,
         errorMessage: String? = nil
     ) {
         self.phase = phase
@@ -257,6 +259,7 @@ public struct ActiveRideHudUiSnapshot: Sendable, Equatable {
         self.filteredDriftMetersText = filteredDriftMetersText
         self.walSavedPointsCount = walSavedPointsCount
         self.isMidRideEntitlementProtected = isMidRideEntitlementProtected
+        self.completedRideId = completedRideId
         self.errorMessage = errorMessage
     }
 
@@ -363,6 +366,7 @@ public struct PrivacyZoneUiSnapshot: Sendable, Equatable {
     public var isSaving: Bool
     public var zoneName: String
     public var radiusMeters: Int
+    public var selectedCenter: RedactedGeoPoint?
     public var activeZoneCount: Int
     public var accessTier: TraVerseAccessTier
     public var canCreateMore: Bool
@@ -398,6 +402,7 @@ public struct PrivacyZoneUiSnapshot: Sendable, Equatable {
         isSaving: Bool = false,
         zoneName: String = "Дом",
         radiusMeters: Int = 500,
+        selectedCenter: RedactedGeoPoint? = nil,
         activeZoneCount: Int = 1,
         accessTier: TraVerseAccessTier = .free,
         canCreateMore: Bool = false,
@@ -407,6 +412,7 @@ public struct PrivacyZoneUiSnapshot: Sendable, Equatable {
         self.isSaving = isSaving
         self.zoneName = zoneName
         self.radiusMeters = max(Self.minHomeRadiusMeters, min(radiusMeters, Self.maxRadiusMeters))
+        self.selectedCenter = selectedCenter
         self.activeZoneCount = activeZoneCount
         self.accessTier = accessTier
         self.canCreateMore = canCreateMore

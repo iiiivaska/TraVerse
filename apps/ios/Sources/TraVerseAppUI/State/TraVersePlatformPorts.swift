@@ -17,10 +17,12 @@ public struct AtlasBackupExportResult: Sendable, Equatable {
 public struct AtlasBackupRestoreResult: Sendable, Equatable {
     public let sha256Hex: String
     public let byteCount: Int
+    public let restoredRideCount: Int
 
-    public init(sha256Hex: String, byteCount: Int) {
+    public init(sha256Hex: String, byteCount: Int, restoredRideCount: Int) {
         self.sha256Hex = sha256Hex
         self.byteCount = byteCount
+        self.restoredRideCount = restoredRideCount
     }
 }
 
@@ -28,6 +30,7 @@ public enum TraVerseAtlasBackupError: Error, Equatable, Sendable {
     case healthKitPhiPathForbidden
     case sourceDatabaseMissing
     case archiveMissingOrEmpty
+    case invalidZipSignature
     case checksumMismatch
     case backupServiceUnavailable
 }
@@ -37,52 +40,39 @@ public protocol TraVerseAtlasBackupPort: Sendable {
     func restoreAtlasZip(archiveURL: URL, mainSqliteURL: URL) async throws -> AtlasBackupRestoreResult
 }
 
-public final class LocalFileAtlasBackupPort: TraVerseAtlasBackupPort, @unchecked Sendable {
-    public init() {}
+// INVARIANT: ADR-003 §2.1 & Apple 5.1.3(i) — Validate ZIP magic bytes, optional SHA-256 sidecar,
+// and hk.sqlite exclusion BEFORE delegating to AtlasBackupService; never overwrite main.sqlite with raw archive bytes.
+public enum AtlasBackupPreconditionValidator {
+    private static let zipLocalFileHeader: [UInt8] = [0x50, 0x4B, 0x03, 0x04]
 
-    // INVARIANT: Apple 5.1.3(i) & D-47 A — never include hk.sqlite / healthkit_dir in manual .zip backups.
-    private static func assertNotHealthKitPath(_ url: URL) throws {
+    public static func assertNotHealthKitPath(_ url: URL) throws {
         let lowerPath = url.path.lowercased()
         if lowerPath.contains("hk.sqlite") || lowerPath.contains("healthkit_dir") {
             throw TraVerseAtlasBackupError.healthKitPhiPathForbidden
         }
     }
 
-    private static func sha256Hex(of data: Data) -> String {
+    public static func sha256Hex(of data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    public func exportAtlasZip(mainSqliteURL: URL, destinationDirectoryURL: URL) async throws -> AtlasBackupExportResult {
-        try Self.assertNotHealthKitPath(mainSqliteURL)
-        guard FileManager.default.fileExists(atPath: mainSqliteURL.path) else {
-            throw TraVerseAtlasBackupError.sourceDatabaseMissing
-        }
-        let payload = try Data(contentsOf: mainSqliteURL)
-        guard !payload.isEmpty else {
-            throw TraVerseAtlasBackupError.sourceDatabaseMissing
-        }
+    public static func validateZipArchiveForRestore(at archiveURL: URL, mainSqliteURL: URL) throws -> (sha256Hex: String, byteCount: Int) {
+        try assertNotHealthKitPath(archiveURL)
+        try assertNotHealthKitPath(mainSqliteURL)
 
-        let digest = Self.sha256Hex(of: payload)
-        try FileManager.default.createDirectory(at: destinationDirectoryURL, withIntermediateDirectories: true)
-        let archiveURL = destinationDirectoryURL.appendingPathComponent("traverse-atlas-backup.zip", isDirectory: false)
-        let checksumURL = destinationDirectoryURL.appendingPathComponent("traverse-atlas-backup.zip.sha256", isDirectory: false)
-        try payload.write(to: archiveURL, options: .atomic)
-        try Data(digest.utf8).write(to: checksumURL, options: .atomic)
-        return AtlasBackupExportResult(archiveURL: archiveURL, sha256Hex: digest, byteCount: payload.count)
-    }
-
-    public func restoreAtlasZip(archiveURL: URL, mainSqliteURL: URL) async throws -> AtlasBackupRestoreResult {
-        try Self.assertNotHealthKitPath(mainSqliteURL)
-        try Self.assertNotHealthKitPath(archiveURL)
         guard FileManager.default.fileExists(atPath: archiveURL.path) else {
             throw TraVerseAtlasBackupError.archiveMissingOrEmpty
         }
         let payload = try Data(contentsOf: archiveURL)
-        guard !payload.isEmpty else {
+        guard payload.count >= zipLocalFileHeader.count else {
             throw TraVerseAtlasBackupError.archiveMissingOrEmpty
         }
+        let prefix = Array(payload.prefix(zipLocalFileHeader.count))
+        guard prefix == zipLocalFileHeader else {
+            throw TraVerseAtlasBackupError.invalidZipSignature
+        }
 
-        let digest = Self.sha256Hex(of: payload)
+        let digest = sha256Hex(of: payload)
         let sidecarURL = archiveURL.appendingPathExtension("sha256")
         if FileManager.default.fileExists(atPath: sidecarURL.path),
            let expectedRaw = try? String(contentsOf: sidecarURL, encoding: .utf8) {
@@ -91,11 +81,7 @@ public final class LocalFileAtlasBackupPort: TraVerseAtlasBackupPort, @unchecked
                 throw TraVerseAtlasBackupError.checksumMismatch
             }
         }
-
-        let parentDir = mainSqliteURL.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
-        try payload.write(to: mainSqliteURL, options: .atomic)
-        return AtlasBackupRestoreResult(sha256Hex: digest, byteCount: payload.count)
+        return (digest, payload.count)
     }
 }
 

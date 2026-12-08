@@ -55,7 +55,7 @@ public final class TraVerseUiStore: ObservableObject {
         self.surfaceGlassPreference = surfaceGlassPreference
         self.overrideReduceTransparency = overrideReduceTransparency
         self.mapViewportProvider = mapViewportProvider
-        self.backupPort = backupPort ?? (appGraph != nil ? LocalFileAtlasBackupPort() : nil)
+        self.backupPort = backupPort
         self.activityImportPort = activityImportPort
 
         var initialAtlas = atlasMap
@@ -198,10 +198,24 @@ public final class TraVerseUiStore: ObservableObject {
     }
 
     public func finishActiveRide() {
-        activeRide.phase = .summary
+        activeRide.phase = .finalizing
         appGraph?.activeRideHud.finishRide()
         appGraph?.locationSession.stopBackgroundSession()
+        if let completedId = activeRide.completedRideId {
+            intentForwarder?.loadPostRideSummary(rideId: completedId)
+        } else {
+            intentForwarder?.loadCompletedRideSummaryIfAvailable()
+        }
+        if appGraph == nil || intentForwarder == nil {
+            activeRide.phase = .summary
+        }
         navigate(to: .postRideAntiCheat)
+    }
+
+    public func notifyCompletedRideAvailable(rideId: String) {
+        activeRide.completedRideId = rideId
+        activeRide.phase = .summary
+        intentForwarder?.loadPostRideSummary(rideId: rideId)
     }
 
     public func keepQuarantinedTrim() {
@@ -286,6 +300,11 @@ public final class TraVerseUiStore: ObservableObject {
         )
     }
 
+    public func selectPrivacyZoneCenter(_ center: RedactedGeoPoint) {
+        privacyZone.selectedCenter = center
+        privacyZone.errorMessage = nil
+    }
+
     public func savePrivacyZoneAndOpenGarage() {
         privacyZone.errorMessage = nil
         privacyZone.isSaving = true
@@ -294,10 +313,13 @@ public final class TraVerseUiStore: ObservableObject {
         if let forwarder = intentForwarder {
             let saved = forwarder.savePrivacyZone(
                 name: privacyZone.zoneName,
-                radiusMeters: Double(privacyZone.radiusMeters)
+                radiusMeters: Double(privacyZone.radiusMeters),
+                center: privacyZone.selectedCenter
             )
             guard saved else {
-                privacyZone.errorMessage = "Не удалось сохранить Privacy Zone."
+                privacyZone.errorMessage = privacyZone.selectedCenter == nil
+                    ? "Выберите центр Privacy Zone на карте перед сохранением."
+                    : "Не удалось сохранить Privacy Zone."
                 return
             }
             navigate(to: .garageBikeDetail)
@@ -328,7 +350,7 @@ public final class TraVerseUiStore: ObservableObject {
     public func exportManualAtlasZip(destinationDirectoryURL: URL? = nil) async {
         manualBackup.errorMessage = nil
         guard let backupPort, let storagePaths = appGraph?.storagePaths else {
-            manualBackup.errorMessage = "Сервис локального бэкапа main.sqlite не подключён."
+            manualBackup.errorMessage = "Сервис бэкапа AtlasBackupService не подключён — база main.sqlite не изменена."
             return
         }
 
@@ -337,6 +359,7 @@ public final class TraVerseUiStore: ObservableObject {
 
         let targetDir = destinationDirectoryURL ?? storagePaths.mainSqliteURL.deletingLastPathComponent().appendingPathComponent("exports", isDirectory: true)
         do {
+            try AtlasBackupPreconditionValidator.assertNotHealthKitPath(storagePaths.mainSqliteURL)
             let result = try await backupPort.exportAtlasZip(
                 mainSqliteURL: storagePaths.mainSqliteURL,
                 destinationDirectoryURL: targetDir
@@ -353,7 +376,7 @@ public final class TraVerseUiStore: ObservableObject {
     public func restoreManualAtlasZip(from archiveURL: URL) async {
         manualBackup.errorMessage = nil
         guard let backupPort, let storagePaths = appGraph?.storagePaths else {
-            manualBackup.errorMessage = "Сервис восстановления main.sqlite не подключён."
+            manualBackup.errorMessage = "Сервис восстановления AtlasBackupService не подключён — база main.sqlite не изменена."
             return
         }
 
@@ -361,14 +384,18 @@ public final class TraVerseUiStore: ObservableObject {
         defer { manualBackup.isRestoring = false }
 
         do {
+            _ = try AtlasBackupPreconditionValidator.validateZipArchiveForRestore(
+                at: archiveURL,
+                mainSqliteURL: storagePaths.mainSqliteURL
+            )
             let result = try await backupPort.restoreAtlasZip(
                 archiveURL: archiveURL,
                 mainSqliteURL: storagePaths.mainSqliteURL
             )
             let shortHash = String(result.sha256Hex.prefix(12)).uppercased()
-            manualBackup.checksumVerifiedMessage = "SHA-256 \(shortHash) подтверждён · main.sqlite восстановлен"
+            manualBackup.checksumVerifiedMessage = "SHA-256 \(shortHash) подтверждён · восстановлено \(result.restoredRideCount) Ride"
         } catch {
-            manualBackup.errorMessage = "Ошибка проверки SHA-256 или чтения архива .zip."
+            manualBackup.errorMessage = "Некорректный .zip архив или ошибка SHA-256 — база main.sqlite не изменена."
         }
     }
 
@@ -402,7 +429,9 @@ public final class TraVerseUiStore: ObservableObject {
 
 public protocol TraVerseKmpIntentForwarding: AnyObject, Sendable {
     func startRide(title: String?) -> Bool
-    func savePrivacyZone(name: String, radiusMeters: Double) -> Bool
+    func loadPostRideSummary(rideId: String)
+    func loadCompletedRideSummaryIfAvailable()
+    func savePrivacyZone(name: String, radiusMeters: Double, center: RedactedGeoPoint?) -> Bool
     func startActivityImport(fileURLs: [URL]) -> Bool
     func overrideQuarantinedDescent()
     func selectPaywallSku(_ sku: TraVersePaywallSku)

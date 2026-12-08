@@ -37,7 +37,18 @@ final class LiveKmpIntentForwarder: TraVerseKmpIntentForwarding, @unchecked Send
         return true
     }
 
-    func savePrivacyZone(name: String, radiusMeters: Double) -> Bool {
+    func loadPostRideSummary(rideId: String) {
+        guard let summary, !rideId.isEmpty else { return }
+        summary.dispatch(PostRideSummaryIntentLoadRide(rideId: UuidV7(value: rideId)))
+    }
+
+    func loadCompletedRideSummaryIfAvailable() {
+        guard let summary, let completed = activeRide?.currentState?.completedRide else { return }
+        summary.dispatch(PostRideSummaryIntentLoadRide(rideId: completed.id))
+    }
+
+    // INVARIANT: ADR-003 §2.5 — Never fabricate (0, 0) center for a new Privacy Zone; require an explicit center coordinate.
+    func savePrivacyZone(name: String, radiusMeters: Double, center: RedactedGeoPoint?) -> Bool {
         guard let privacyZone else { return false }
         let clampedRadius = max(Double(PrivacyZoneUiSnapshot.minHomeRadiusMeters), radiusMeters)
         if let existing = privacyZone.currentState?.zones.first {
@@ -49,17 +60,23 @@ final class LiveKmpIntentForwarder: TraVerseKmpIntentForwarding, @unchecked Send
                     active: existing.active
                 )
             )
-        } else {
-            privacyZone.dispatch(
-                PrivacyZoneIntentCreateZone(
-                    name: name,
-                    kind: .home,
-                    centerLatDeg: 0.0,
-                    centerLonDeg: 0.0,
-                    radiusMeters: clampedRadius
-                )
-            )
+            return true
         }
+        guard let center,
+              center.latDeg.isFinite, center.lonDeg.isFinite,
+              (-90.0...90.0).contains(center.latDeg),
+              (-180.0...180.0).contains(center.lonDeg) else {
+            return false
+        }
+        privacyZone.dispatch(
+            PrivacyZoneIntentCreateZone(
+                name: name,
+                kind: .home,
+                centerLatDeg: center.latDeg,
+                centerLonDeg: center.lonDeg,
+                radiusMeters: clampedRadius
+            )
+        )
         return true
     }
 
@@ -204,6 +221,12 @@ extension TraVerseUiStore {
         activeRide.walSavedPointsCount = Int(state.confirmedFixCount)
         activeRide.isMidRideEntitlementProtected = state.isMidRideEntitlementProtected
         activeRide.errorMessage = state.errorMessage
+        if let completedRide = state.completedRide {
+            let newId = completedRide.id.value
+            if activeRide.completedRideId != newId {
+                notifyCompletedRideAvailable(rideId: newId)
+            }
+        }
     }
 
     private func applyKmpPostRideState(_ state: PostRideSummaryUiState) {
