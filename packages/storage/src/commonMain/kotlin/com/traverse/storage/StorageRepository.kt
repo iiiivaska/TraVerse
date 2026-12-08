@@ -44,15 +44,16 @@ class StorageRepository(
     private val json: Json = DEFAULT_JSON,
 ) : StoragePort {
 
-    internal fun mergeMainSnapshot(source: StoragePort): Int = storageTransaction {
-        val summary = AtlasBackupService.mergeSnapshot(source, this@StorageRepository)
-        if (mainDb.mainDatabaseQueries.selectEntitlementState().executeAsOneOrNull() == null) {
-            saveEntitlementState(source.getEntitlementState())
-        }
-        if (mainDb.mainDatabaseQueries.selectQuotaState().executeAsOneOrNull() == null) {
-            saveQuotaState(source.getQuotaState())
-        }
-        summary.restoredRides
+    internal fun exportAtlasEntries(exportedAtMs: Long): Map<String, ByteArray> = mainDb.transactionWithResult {
+        runBlocking { AtlasBackupService.Contents(this@StorageRepository).exportEntries(exportedAtMs) }
+    }
+
+    internal fun restoreAtlasEntries(entries: Map<String, ByteArray>): Int = storageTransaction {
+        AtlasBackupService.Contents(this@StorageRepository).restoreEntries(
+            entries, preserveLocal = true,
+            hasLocalEntitlement = mainDb.mainDatabaseQueries.selectEntitlementState().executeAsOneOrNull() != null,
+            hasLocalQuota = mainDb.mainDatabaseQueries.selectQuotaState().executeAsOneOrNull() != null,
+        ).restoredRides
     }
 
     internal fun importHealthKitRide(ride: Ride): Set<HexId>? = storageTransaction {

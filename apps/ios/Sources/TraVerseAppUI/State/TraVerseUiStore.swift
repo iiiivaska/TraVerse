@@ -22,7 +22,7 @@ public final class TraVerseUiStore: ObservableObject {
     @Published public var paywall: PaywallUiSnapshot
     @Published public var healthKitOnboarding: HealthKitOnboardingUiSnapshot
 
-    @Published public private(set) var lastGpxFileURL: URL?
+    @Published public private(set) var lastSharedGpxFileURL: URL?
     @Published public var lastGpxExportStatus: String?
     @Published public var lastGpxExportError: String?
     @Published public var lastHealthKitPromptCount: Int = 0
@@ -252,20 +252,28 @@ public final class TraVerseUiStore: ObservableObject {
         navigate(to: .rideHudActiveSunlight)
     }
 
-    public func exportQuestGpx() async {
-        lastGpxFileURL = nil
+    @discardableResult
+    public func exportQuestGpx(forSharing: Bool = false) async -> URL? {
+        lastSharedGpxFileURL = nil
         lastGpxExportError = nil
         lastGpxExportStatus = nil
         guard let exportPort = routeGpxExportPort else {
             lastGpxExportError = "Экспорт маршрута .gpx недоступен: сервис маршрута не подключён."
-            return
+            return nil
         }
         do {
-            let result = try await exportPort.exportPlannedRouteGpx(routeTitle: atlasMap.questTitleLight)
-            lastGpxFileURL = result.fileURL
+            let result: RouteGpxExportResult
+            if forSharing {
+                result = try await exportPort.exportSharedGpx(title: atlasMap.questTitleLight, source: .plannedRoute)
+                lastSharedGpxFileURL = result.fileURL
+            } else {
+                result = try await exportPort.exportPlannedRouteGpx(routeTitle: atlasMap.questTitleLight)
+            }
             lastGpxExportStatus = "Маршрут экспортирован: \(result.fileURL.lastPathComponent) (\(result.byteCount) Б)"
+            return result.fileURL
         } catch {
             lastGpxExportError = "Не удалось экспортировать маршрут .gpx."
+            return nil
         }
     }
 
@@ -580,7 +588,8 @@ public final class TraVerseUiStore: ObservableObject {
             )
             await reloadMapCells()
             let shortHash = String(result.sha256Hex.prefix(12)).uppercased()
-            manualBackup.checksumVerifiedMessage = "SHA-256 \(shortHash) подтверждён · восстановлено \(result.restoredRideCount) Ride"
+            let digestStatus = result.sidecarVerified ? "подтверждён" : "вычислен"
+            manualBackup.checksumVerifiedMessage = "SHA-256 \(shortHash) \(digestStatus) · восстановлено \(result.restoredRideCount) Ride"
         } catch {
             manualBackup.errorMessage = "Некорректный .zip архив или ошибка SHA-256 — база main.sqlite не изменена."
         }

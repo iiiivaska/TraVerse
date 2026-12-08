@@ -10,7 +10,8 @@ public extension TraVerseUiStore {
         map: LiveMapLibreViewportProvider,
         regionPackSources: [String: URL],
         persistImportedActivities: @escaping @Sendable ([ImportedActivity]) throws -> Void,
-        plannedRouteAndActiveZones: @escaping @Sendable () throws -> ([NativeTrackPoint], [NativeCircle])
+        plannedRoute: @escaping @Sendable () throws -> [NativeTrackPoint],
+        activeZones: @escaping @Sendable () throws -> [NativeCircle]
     ) {
         let storage = LiveAtlasRideStorage(paths: graph.storagePaths)
         self.init(
@@ -23,7 +24,7 @@ public extension TraVerseUiStore {
             activityImportPort: NativeActivityImportAdapter(nativeCore: graph.nativeCore, save: persistImportedActivities),
             healthKitImportPort: LiveHealthKitImportAdapter(store: HealthKitCyclingStore(), storage: storage,
                 nativeCore: graph.nativeCore, riderID: riderID),
-            routeGpxExportPort: LiveRouteGpxExportAdapter(nativeCore: graph.nativeCore, routeAndActiveZones: plannedRouteAndActiveZones),
+            routeGpxExportPort: LiveRouteGpxExportAdapter(nativeCore: graph.nativeCore, plannedRoute: plannedRoute, activeZones: activeZones),
             regionPackDownloadPort: LiveRegionPackDownloadAdapter(root: graph.storagePaths.regionPacksDirectoryURL, sources: regionPackSources)
         )
         refreshTerritory()

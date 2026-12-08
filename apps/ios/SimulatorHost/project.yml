@@ -63,7 +63,10 @@ targets:
   AtlasStorageTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [Tests]
+    sources:
+      - Tests
+      - path: ../../../packages/storage/src/jvmTest/resources/atlas/android.zip
+        buildPhase: resources
     settings:
       GENERATE_INFOPLIST_FILE: YES
       PRODUCT_BUNDLE_IDENTIFIER: org.traverse.AtlasStorageTests

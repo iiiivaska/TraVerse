@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import TraVerseAppCore
 import TraVerseDesignSystem
 
@@ -326,7 +327,20 @@ public struct MapHomeDarkView: View {
     }
 }
 
+private struct PersonalRouteDocument: FileDocument {
+    static let contentType = UTType(filenameExtension: "gpx") ?? .xml
+    static var readableContentTypes: [UTType] { [contentType] }
+    let file: FileWrapper
+
+    init(url: URL) throws { file = try FileWrapper(url: url, options: .immediate) }
+    init(configuration: ReadConfiguration) { file = configuration.file }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { file }
+}
+
 public struct MapHomeOfflineView: View {
+    @State private var document: PersonalRouteDocument?
+    @State private var savingPersonalRoute = false
+    @State private var choosingGpxPurpose = false
     @Environment(\.tvTheme) private var theme
     @ObservedObject private var store: TraVerseUiStore
 
@@ -412,19 +426,33 @@ public struct MapHomeOfflineView: View {
                             TvToast(message: gpxError, tone: .error)
                         } else if let gpxStatus = store.lastGpxExportStatus {
                             TvToast(message: gpxStatus, tone: .success)
-                            if let file = store.lastGpxFileURL {
-                                ShareLink("Поделиться GPX", item: file)
+                            if let file = store.lastSharedGpxFileURL {
+                                ShareLink("Поделиться GPX с учётом зон приватности", item: file)
                             }
                         }
 
-                        TvSecondaryButton(title: "ЭКСПОРТ КВЕСТА В .GPX (GARMIN / WAHOO)") {
-                            Task {
-                                await store.exportQuestGpx()
+                        TvSecondaryButton(title: "ЭКСПОРТ КВЕСТА В .GPX") { choosingGpxPurpose = true }
+                            .confirmationDialog("Кому предназначен GPX?", isPresented: $choosingGpxPurpose, titleVisibility: .visible) {
+                                Button("На свой велокомпьютер · полный маршрут") {
+                                    Task {
+                                        guard let url = await store.exportQuestGpx() else { return }
+                                        do {
+                                            document = try PersonalRouteDocument(url: url)
+                                            savingPersonalRoute = true
+                                        } catch { store.lastGpxExportError = "Не удалось открыть личный GPX." }
+                                    }
+                                }
+                                Button("Для других · скрыть зоны приватности") {
+                                    Task { await store.exportQuestGpx(forSharing: true) }
+                                }
                             }
-                        }
                     }
                 }
             }
+        }
+        .fileExporter(isPresented: $savingPersonalRoute, document: document, contentType: PersonalRouteDocument.contentType,
+            defaultFilename: "route.gpx") { result in
+            if case .failure = result { store.lastGpxExportError = "Не удалось сохранить личный GPX." }
         }
         .background(theme.colors.surfaceBase)
     }

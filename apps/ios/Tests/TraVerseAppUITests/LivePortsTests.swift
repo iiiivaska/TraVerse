@@ -1,7 +1,6 @@
 import Foundation
 import TraVerseDesignSystem
 import MapFogEngine
-import SQLite3
 import ZIPFoundation
 import XCTest
 import TraVerseAppCore
@@ -38,22 +37,17 @@ private actor StorageProbe: AtlasRideStorage {
         return try XCTUnwrap(ride["unlockedHexIds"] as? [NSNumber]).count
     }
 
-    func mergeMainSnapshot(at snapshot: URL, into mainDatabase: URL) throws -> Int {
-        let count = try AtlasSQLite(snapshot, readOnly: true).verifiedMainRideCount()
-        XCTAssertEqual(count, 1)
-        XCTAssertNotEqual(snapshot, mainDatabase)
-        return count
+    func exportAtlasEntries(from mainDatabase: URL) -> [String: String] {
+        ["manifest.json": "{}", "rides.json": "[]", "bikes.json": "[]", "privacy_zones.json": "[]"]
+    }
+
+    func restoreAtlasEntries(_ entries: [String: String], into mainDatabase: URL) throws -> Int {
+        XCTAssertEqual(entries, exportAtlasEntries(from: mainDatabase))
+        return 0
     }
 }
 
 final class LivePortsTests: XCTestCase {
-    private func schema(_ relativePath: String, firstQuery: String) throws -> String {
-        var repo = URL(fileURLWithPath: #filePath)
-        for _ in 0..<5 { repo.deleteLastPathComponent() }
-        let url = repo.appendingPathComponent("packages/storage/src/commonMain/sqldelight/" + relativePath)
-        return try String(contentsOf: url).components(separatedBy: firstQuery)[0]
-    }
-
     func bridge() throws -> DlopenNativeCoreBridge {
         guard let path = ProcessInfo.processInfo.environment["TRAVERSE_NATIVE_CORE_DYLIB"] else {
             throw XCTSkip("Set TRAVERSE_NATIVE_CORE_DYLIB to run native integration tests")
@@ -104,39 +98,45 @@ final class LivePortsTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent("moscow/routing.tar")), data)
     }
     func testExportSplitsAtZoneAndEscapesRouteTitle() async throws {
-        let adapter = LiveRouteGpxExportAdapter(nativeCore: try bridge()) {
-            ([NativeTrackPoint(timestampMs: 1, lat: 0, lon: -0.02),
-              NativeTrackPoint(timestampMs: 2, lat: 0, lon: 0.02)], [NativeCircle(lat: 0, lon: 0, radiusMeters: 500)])
-        }
-        let result = try await adapter.exportPlannedRouteGpx(routeTitle: "A & B")
+        let adapter = LiveRouteGpxExportAdapter(nativeCore: try bridge(), plannedRoute: {
+            [NativeTrackPoint(timestampMs: 1, lat: 0, lon: -0.02), NativeTrackPoint(timestampMs: 2, lat: 0, lon: 0.02)]
+        }, activeZones: { [NativeCircle(lat: 0, lon: 0, radiusMeters: 500)] })
+        let result = try await adapter.exportSharedGpx(title: "A & B", source: .plannedRoute)
         defer { try? FileManager.default.removeItem(at: result.fileURL) }
         let xml = try String(contentsOf: result.fileURL)
         XCTAssertTrue(xml.contains("A &amp; B"))
         XCTAssertEqual(xml.components(separatedBy: "<trkseg>").count - 1, 2)
     }
-    func testBackupIncludesCommittedWALAndRestoresWithoutHealthKit() async throws {
+    func testPersonalBikeComputerKeepsStartWhileSharingMasksIt() async throws {
+        let home = NativeTrackPoint(timestampMs: 1, lat: 0, lon: 0)
+        let outside = NativeTrackPoint(timestampMs: 2, lat: 0, lon: 0.02)
+        let adapter = LiveRouteGpxExportAdapter(nativeCore: try bridge(), plannedRoute: { [home, outside] },
+            activeZones: { [NativeCircle(lat: 0, lon: 0, radiusMeters: 500)] })
+        let personal = try await adapter.exportPlannedRouteGpx(routeTitle: "Garmin")
+        defer { try? FileManager.default.removeItem(at: personal.fileURL) }
+        let start = #"<trkpt lat="0.0" lon="0.0"/>"#
+        XCTAssertTrue(try String(contentsOf: personal.fileURL).contains(start))
+        for source in [SharedGpxSource.plannedRoute, .completedRide([home, outside])] {
+            let shared = try await adapter.exportSharedGpx(title: "Ride", source: source)
+            defer { try? FileManager.default.removeItem(at: shared.fileURL) }
+            XCTAssertFalse(try String(contentsOf: shared.fileURL).contains(start))
+        }
+    }
+
+    func testLogicalBackupWithChecksumAndAndroidArchiveWithoutSidecar() async throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
         defer { try? FileManager.default.removeItem(at: base) }
-        try FileManager.default.createDirectory(at: paths.mainSqliteURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        var db: OpaquePointer?
-        XCTAssertEqual(sqlite3_open(paths.mainSqliteURL.path, &db), SQLITE_OK)
-        defer { sqlite3_close(db) }
-        let ddl = try schema("main/com/traverse/storage/db/main/MainDatabase.sq", firstQuery: "upsertRide:")
-        XCTAssertEqual(sqlite3_exec(db, "PRAGMA journal_mode=WAL;" + ddl, nil, nil, nil), SQLITE_OK)
-        let insert = """
-            INSERT INTO rides(id,rider_id,started_at_ms,ended_at_ms,distance_meters,start_h3_res8,h3_library_version,
-                hex_set_format_version,source_provider,integrity_flag,social_visibility_eligible)
-            VALUES ('ride','rider',0,1,1,1,4,1,'FILE_IMPORT_GPX','CLEAN',1)
-            """
-        XCTAssertEqual(sqlite3_exec(db, insert, nil, nil, nil), SQLITE_OK)
         let adapter = LiveAtlasBackupAdapter(storage: StorageProbe())
         let backup = try await adapter.exportAtlasZip(mainSqliteURL: paths.mainSqliteURL, destinationDirectoryURL: base)
         let archive = try Archive(url: backup.archiveURL, accessMode: .read)
-        XCTAssertEqual(Set(archive.map(\.path)), ["manifest.json", "main.sqlite"])
-        XCTAssertEqual(sqlite3_exec(db, "DELETE FROM rides", nil, nil, nil), SQLITE_OK)
+        XCTAssertTrue(Set(["manifest.json", "rides.json", "bikes.json", "privacy_zones.json"]).isSubset(of: Set(archive.map(\.path))))
+        XCTAssertNil(archive["main.sqlite"])
+        let sidecar = backup.archiveURL.appendingPathExtension("sha256")
+        XCTAssertEqual(try String(contentsOf: sidecar), backup.sha256Hex)
+        try FileManager.default.removeItem(at: sidecar)
         let restore = try await adapter.restoreAtlasZip(archiveURL: backup.archiveURL, mainSqliteURL: paths.mainSqliteURL)
-        XCTAssertEqual(restore.restoredRideCount, 1)
+        XCTAssertEqual(restore.restoredRideCount, 0)
         do {
             _ = try await adapter.exportAtlasZip(mainSqliteURL: paths.healthKitSqliteURL, destinationDirectoryURL: base)
             XCTFail("Accepted HealthKit database")

@@ -11,6 +11,19 @@ final class AtlasStorageTests: XCTestCase {
         func authorizedCyclingWorkouts() async throws -> [CyclingWorkout] { [workout] }
     }
 
+    func testIosRestoresArchiveWrittenByAndroidCodecWithoutSidecar() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
+        let android = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "android", withExtension: "zip"))
+        let adapter = LiveAtlasBackupAdapter(storage: LiveAtlasRideStorage(paths: paths))
+        let result = try await adapter.restoreAtlasZip(archiveURL: android, mainSqliteURL: paths.mainSqliteURL)
+        XCTAssertEqual(result.restoredRideCount, 2)
+        XCTAssertFalse(result.sidecarVerified)
+        let main = try AtlasSQLite(paths.mainSqliteURL)
+        XCTAssertEqual(try main.integer("SELECT COUNT(*) FROM rides WHERE source_provider IN ('FILE_IMPORT_GPX','FILE_IMPORT_TCX')"), 2)
+    }
+
     @MainActor
     func testRealHealthKitDeduplicationCacheAndSnapshotMerge() async throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

@@ -3,16 +3,31 @@ import TraVerseAppCore
 
 public struct LiveRouteGpxExportAdapter: TraVerseRouteGpxExportPort {
     private let nativeCore: any NativeCoreBridging
-    private let routeAndActiveZones: @Sendable () throws -> ([NativeTrackPoint], [NativeCircle])
+    private let plannedRoute: @Sendable () throws -> [NativeTrackPoint]
+    private let activeZones: @Sendable () throws -> [NativeCircle]
 
-    public init(nativeCore: any NativeCoreBridging, routeAndActiveZones: @escaping @Sendable () throws -> ([NativeTrackPoint], [NativeCircle])) {
+    public init(nativeCore: any NativeCoreBridging, plannedRoute: @escaping @Sendable () throws -> [NativeTrackPoint],
+                activeZones: @escaping @Sendable () throws -> [NativeCircle]) {
         self.nativeCore = nativeCore
-        self.routeAndActiveZones = routeAndActiveZones
+        self.plannedRoute = plannedRoute
+        self.activeZones = activeZones
     }
 
     public func exportPlannedRouteGpx(routeTitle: String) async throws -> RouteGpxExportResult {
-        let (route, zones) = try routeAndActiveZones()
-        let visible = try nativeCore.clipCircles(route, circles: zones)
+        try writeGpx(points: plannedRoute(), title: routeTitle)
+    }
+
+    public func exportSharedGpx(title: String, source: SharedGpxSource) async throws -> RouteGpxExportResult {
+        let points: [NativeTrackPoint]
+        switch source {
+        case .plannedRoute: points = try plannedRoute()
+        case .completedRide(let track): points = track
+        }
+        let visible = try nativeCore.clipCircles(points, circles: activeZones())
+        return try writeGpx(points: visible, title: title)
+    }
+
+    private func writeGpx(points visible: [NativeTrackPoint], title routeTitle: String) throws -> RouteGpxExportResult {
         guard !visible.isEmpty else { throw CocoaError(.fileWriteInvalidFileName) }
         let allowed = CharacterSet(charactersIn: "\t\n\r").union(CharacterSet(charactersIn: "\u{20}"..."\u{D7FF}"))
             .union(CharacterSet(charactersIn: "\u{E000}"..."\u{FFFD}")).union(CharacterSet(charactersIn: "\u{10000}"..."\u{10FFFF}"))

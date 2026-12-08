@@ -3,7 +3,8 @@ import TraVerseAppCore
 
 public protocol AtlasRideStorage: Sendable {
     func ingestHealthKitRide(json: String) async throws -> Int?
-    func mergeMainSnapshot(at snapshot: URL, into mainDatabase: URL) async throws -> Int
+    func exportAtlasEntries(from mainDatabase: URL) async throws -> [String: String]
+    func restoreAtlasEntries(_ entries: [String: String], into mainDatabase: URL) async throws -> Int
 }
 
 #if canImport(TraVerseStorage)
@@ -24,9 +25,14 @@ public actor LiveAtlasRideStorage: AtlasRideStorage {
         return count >= 0 ? Int(count) : nil
     }
 
-    public func mergeMainSnapshot(at snapshot: URL, into mainDatabase: URL) throws -> Int {
+    public func exportAtlasEntries(from mainDatabase: URL) throws -> [String: String] {
+        guard mainDatabase.standardizedFileURL == paths.mainSqliteURL else { throw CocoaError(.fileReadNoPermission) }
+        return try open().exportAtlasEntries(exportedAtMs: Int64(Date().timeIntervalSince1970 * 1000))
+    }
+
+    public func restoreAtlasEntries(_ entries: [String: String], into mainDatabase: URL) throws -> Int {
         guard mainDatabase.standardizedFileURL == paths.mainSqliteURL else { throw CocoaError(.fileWriteNoPermission) }
-        return Int(try open().restoreMainSnapshot(snapshotPath: snapshot.path))
+        return Int(try open().restoreAtlasEntries(entries: entries))
     }
 
     private func open() throws -> IosAtlasStorage {

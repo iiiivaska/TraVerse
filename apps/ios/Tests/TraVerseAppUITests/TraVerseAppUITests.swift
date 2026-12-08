@@ -176,6 +176,8 @@ private final class UiSpyRouteGpxExportPort: TraVerseRouteGpxExportPort, @unchec
         self.result = result
     }
 
+    func exportSharedGpx(title: String, source: SharedGpxSource) async throws -> RouteGpxExportResult { try result.get() }
+
     func exportPlannedRouteGpx(routeTitle: String) async throws -> RouteGpxExportResult {
         lock.withLock { exportedTitles.append(routeTitle) }
         return try result.get()
