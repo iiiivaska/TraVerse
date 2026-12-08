@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import json
 import math
+import os
 import shutil
 import struct
 import subprocess
@@ -39,7 +40,10 @@ def download(url, path):
                 with urlopen(request, timeout=90) as response:
                     shutil.copyfileobj(response, tmp)
                 tmp.close()
-                Path(tmp.name).replace(path)
+                try:
+                    os.link(tmp.name, path)
+                except FileExistsError:
+                    pass
             finally:
                 Path(tmp.name).unlink(missing_ok=True)
     return path
@@ -125,7 +129,10 @@ def basemap(config, cache, out):
 def clip_roads(source, box, dest):
     west, south, east, north = box
     selected = set()
-    with osmium.BackReferenceWriter(dest, ref_src=source, remove_tags=False) as writer:
+    extracted = dest.with_name("referenced.osm.pbf")
+    with osmium.BackReferenceWriter(
+        extracted, ref_src=source, remove_tags=False
+    ) as writer:
         for obj in osmium.FileProcessor(source).with_locations():
             if obj.is_way() and "highway" in obj.tags:
                 if any(
@@ -141,6 +148,21 @@ def clip_roads(source, box, dest):
                     m.type == "w" for m in obj.members
                 ):
                     writer.add_relation(obj)
+
+    with osmium.SimpleWriter(dest) as writer:
+        for obj in osmium.FileProcessor(extracted):
+            # Valhalla 3.9.3 assigns one node type in unordered Lua tag order.
+            if (
+                obj.is_node()
+                and obj.tags.get("amenity") == "parking"
+                and obj.tags.get("barrier")
+                in ("gate", "lift_gate", "swing_gate", "yes")
+            ):
+                tags = dict(obj.tags)
+                del tags["amenity"]
+                writer.add(obj.replace(tags=tags))
+            else:
+                writer.add(obj)
 
 
 def build_graph(pbf, work):

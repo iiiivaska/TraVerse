@@ -114,3 +114,28 @@ class MoscowPackTest(unittest.TestCase):
         subprocess.run(
             [smoke, self.pack / "routing.tar", epoch, self.work / "runtime"], check=True
         )
+
+
+class MoscowRoadExtractTest(unittest.TestCase):
+    def test_parking_gate_retains_gate_type_and_access(self):
+        try:
+            from region_pack_builder.moscow_live import clip_roads
+            import osmium
+        except ModuleNotFoundError as exc:
+            self.skipTest(f"Live OSM input dependencies unavailable ({exc.name})")
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "entrance.osm"
+            dest = Path(tmp) / "roads.osm.pbf"
+            source.write_text("""<osm version="0.6">
+              <node id="1" lat="55.73" lon="37.64">
+                <tag k="barrier" v="gate"/><tag k="amenity" v="parking"/><tag k="access" v="customers"/>
+              </node>
+              <node id="2" lat="55.731" lon="37.641"><tag k="amenity" v="parking"/></node>
+              <way id="1"><nd ref="1"/><nd ref="2"/><tag k="highway" v="service"/></way>
+            </osm>""")
+            clip_roads(source, [37.52, 55.70, 37.68, 55.79], dest)
+            nodes = {
+                n.id: dict(n.tags) for n in osmium.FileProcessor(dest) if n.is_node()
+            }
+            self.assertEqual(nodes[1], {"barrier": "gate", "access": "customers"})
+            self.assertEqual(nodes[2], {"amenity": "parking"})
