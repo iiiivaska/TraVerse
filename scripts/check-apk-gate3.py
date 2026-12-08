@@ -46,6 +46,23 @@ REQUIRED_CORE_SYMBOLS: Tuple[str, ...] = (
     "tv_fog_abi_version",
     "JNI_OnLoad",
 )
+# INVARIANT: Strip build-host usernames/paths from shipped libtraverse_native_core.so (Gate 3 / Gate 9 privacy hygiene).
+HOST_PATH_LEAK_RE = re.compile(
+    rb"(?:(?<![A-Za-z0-9._/:-])(?:/Users/[A-Za-z0-9._-]+/|/home/[A-Za-z0-9._-]+/)|\.cache/traverse)[^\x00-\x1f\"'<>]{0,160}"
+)
+
+
+def find_host_path_leaks(raw: bytes, max_matches: int = 10) -> list[str]:
+    matches: list[str] = []
+    seen: set[str] = set()
+    for m in HOST_PATH_LEAK_RE.finditer(raw):
+        text = m.group(0).decode("utf-8", errors="replace")
+        if text not in seen:
+            seen.add(text)
+            matches.append(text)
+            if len(matches) >= max_matches:
+                break
+    return matches
 
 
 def _load_sibling_module(module_name: str, filename: str):
@@ -193,6 +210,10 @@ def audit_apk(
 
                 if Path(info.filename).name == UNIFIED_SO_NAME:
                     report.unified_core_entries.append(info.filename)
+                    for leak in find_host_path_leaks(raw):
+                        report.errors.append(
+                            f"{apk_path.name}!{info.filename}: leaked build-host path in native binary: {leak}"
+                        )
                     abi_name = Path(info.filename).parent.name
                     extracted = tmp_root / abi_name / UNIFIED_SO_NAME
                     extracted.parent.mkdir(parents=True, exist_ok=True)

@@ -62,6 +62,24 @@ if(NOT ANDROID)
 endif()
 traverse_apply_unified_cpp_options(traverse_android_jni_obj)
 
+# INVARIANT: Strip build host paths from __FILE__/BOOST_THROW_EXCEPTION strings across all unified Android OBJECT libs.
+foreach(_tv_obj IN ITEMS
+    traverse_ride_recording_obj
+    traverse_offline_routing_obj
+    traverse_fog_prep_obj
+    traverse_android_jni_obj
+)
+    target_compile_options(${_tv_obj} PRIVATE
+        "-ffile-prefix-map=${TRAVERSE_REPO_ROOT}=/traverse"
+        "-ffile-prefix-map=${CMAKE_CURRENT_BINARY_DIR}=/traverse-build"
+    )
+    if(TV_ROUTE_WITH_VALHALLA AND DEFINED VALHALLA_SDK_ROOT)
+        target_compile_options(${_tv_obj} PRIVATE
+            "-ffile-prefix-map=${VALHALLA_SDK_ROOT}=/valhalla-sdk"
+        )
+    endif()
+endforeach()
+
 add_library(traverse_native_core SHARED
     $<TARGET_OBJECTS:traverse_ride_recording_obj>
     $<TARGET_OBJECTS:traverse_offline_routing_obj>

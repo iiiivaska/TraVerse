@@ -331,6 +331,48 @@ class TestApkGate3(unittest.TestCase):
             self.assertTrue(any("libsentry-android.so" in e and "0x1000" in e for e in bad_report.errors), bad_report.errors)
             self.assertTrue(any("crashpad" in e.lower() for e in bad_report.errors), bad_report.errors)
 
+    def test_leaked_build_host_paths_in_unified_so_fail_and_tzdb_urls_allowed(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            apk_ok = Path(td) / "tzdb-url-ok.apk"
+            _write_apk(
+                apk_ok,
+                {
+                    "lib/arm64-v8a/libtraverse_native_core.so": (
+                        _build_elf64([0x4000])
+                        + b"\x00# https://www.csrd.bc.ca/m/newsflash/home/detail/2486\x00/valhalla-sdk/include/boost/ptree.hpp\x00",
+                        zipfile.ZIP_STORED,
+                    ),
+                },
+            )
+            ok_report = GATE3.audit_apk(
+                apk_path=apk_ok,
+                require_zipalign=False,
+                nm_runner=lambda _p, _m: CLEAN_NM_OUTPUT,
+                zipalign_runner=lambda _z, _a: (0, ""),
+            )
+            self.assertEqual(ok_report.errors, [])
+
+            apk = Path(td) / "host-path-leak.apk"
+            payload = (
+                _build_elf64([0x4000])
+                + b"\x00/Users/alice/.cache/traverse/android-valhalla-sdk/work/deps/protobuf/include/google/protobuf/map.h\x00"
+                + b"/home/runner/work/TraVerse/apps/android/src/main/cpp/region_pack.cpp\x00"
+            )
+            _write_apk(
+                apk,
+                {
+                    "lib/arm64-v8a/libtraverse_native_core.so": (payload, zipfile.ZIP_STORED),
+                },
+            )
+            report = GATE3.audit_apk(
+                apk_path=apk,
+                require_zipalign=False,
+                nm_runner=lambda _p, _m: CLEAN_NM_OUTPUT,
+                zipalign_runner=lambda _z, _a: (0, ""),
+            )
+            self.assertTrue(any("leaked build-host path" in e and "/Users/alice/" in e for e in report.errors), report.errors)
+            self.assertTrue(any("leaked build-host path" in e and "/home/runner/" in e for e in report.errors), report.errors)
+
 
 if __name__ == "__main__":
     unittest.main()

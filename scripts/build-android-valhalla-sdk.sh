@@ -96,20 +96,23 @@ fi
 
 verify_sdk_dir() {
     local sdk_dir="$1"
-    python3 - "${sdk_dir}" "${VALHALLA_VERSION}" "${ANDROID_NDK_REQUIRED}" "${ANDROID_ABI}" "${ANDROID_STL}" <<'PY'
+    local expected_cache_key
+    expected_cache_key="$(compute_cache_key)"
+    python3 - "${sdk_dir}" "${VALHALLA_VERSION}" "${ANDROID_NDK_REQUIRED}" "${ANDROID_ABI}" "${ANDROID_STL}" "${expected_cache_key}" <<'PY'
 import hashlib
 import json
 import sys
 from pathlib import Path
 
 sdk_dir = Path(sys.argv[1])
-exp_valhalla, exp_ndk, exp_abi, exp_stl = sys.argv[2:6]
+exp_valhalla, exp_ndk, exp_abi, exp_stl, exp_cache_key = sys.argv[2:7]
 manifest_path = sdk_dir / "SDK_MANIFEST.json"
 if not manifest_path.is_file():
     sys.exit(f"Missing SDK_MANIFEST.json in {sdk_dir}")
 
 data = json.loads(manifest_path.read_text(encoding="utf-8"))
 for key, expected in (
+    ("cache_key", exp_cache_key),
     ("valhalla_version", exp_valhalla),
     ("android_ndk_version", exp_ndk),
     ("android_abi", exp_abi),
@@ -311,8 +314,9 @@ fi
 test -x "${HOST_PROTOC}"
 
 # INVARIANT: Match ADR-005 §3.1 unified toolchain flags (NDK r28, c++_static, hidden visibility, 16 KB ELF, zero host path leaks).
-COMMON_C_FLAGS="-O2 -g0 -fPIC -fvisibility=hidden -ffunction-sections -fdata-sections -ffile-prefix-map=${SRC_DIR}=/src -ffile-prefix-map=${BUILD_DIR}=/build"
-COMMON_CXX_FLAGS="-O2 -g0 -fPIC -fvisibility=hidden -fvisibility-inlines-hidden -ffunction-sections -fdata-sections -fexceptions -frtti -Wno-deprecated-builtins -ffile-prefix-map=${SRC_DIR}=/src -ffile-prefix-map=${BUILD_DIR}=/build"
+PREFIX_MAP_FLAGS="-ffile-prefix-map=${WORK_DIR}=/valhalla-work -ffile-prefix-map=${OUTPUT_DIR}=/valhalla-sdk"
+COMMON_C_FLAGS="-O2 -g0 -fPIC -fvisibility=hidden -ffunction-sections -fdata-sections ${PREFIX_MAP_FLAGS}"
+COMMON_CXX_FLAGS="-O2 -g0 -fPIC -fvisibility=hidden -fvisibility-inlines-hidden -ffunction-sections -fdata-sections -fexceptions -frtti -Wno-deprecated-builtins ${PREFIX_MAP_FLAGS}"
 
 ANDROID_CMAKE_BASE=(
     "${CMAKE_GENERATOR_ARGS[@]}"
@@ -603,7 +607,14 @@ endif()
 EOF
 
 cat > "${STAGE_DIR}/lib/cmake/Valhalla/ValhallaConfig.cmake" <<'EOF'
+if(NOT DEFINED ANDROID_ABI OR NOT ANDROID_ABI STREQUAL "arm64-v8a")
+    message(FATAL_ERROR
+        "TraVerse Android Static Valhalla SDK supports only ANDROID_ABI=arm64-v8a "
+        "(got '${ANDROID_ABI}').")
+endif()
+
 get_filename_component(_TV_VALHALLA_SDK_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
+set(VALHALLA_SDK_ROOT "${_TV_VALHALLA_SDK_ROOT}")
 
 if(NOT TARGET Valhalla::protobuf_lite)
     add_library(Valhalla::protobuf_lite STATIC IMPORTED GLOBAL)
@@ -626,6 +637,7 @@ if(NOT TARGET Valhalla::valhalla)
         IMPORTED_LOCATION "${_TV_VALHALLA_SDK_ROOT}/lib/libvalhalla.a"
         INTERFACE_INCLUDE_DIRECTORIES "${_TV_VALHALLA_SDK_ROOT}/include;${_TV_VALHALLA_SDK_ROOT}/include/valhalla"
         INTERFACE_COMPILE_DEFINITIONS "HAS_REMOTE_API=0;AUTO_DOWNLOAD=0"
+        INTERFACE_COMPILE_OPTIONS "-ffile-prefix-map=${_TV_VALHALLA_SDK_ROOT}=/valhalla-sdk"
         INTERFACE_LINK_LIBRARIES "Valhalla::protobuf_lite;Valhalla::lz4;z;log"
     )
 endif()

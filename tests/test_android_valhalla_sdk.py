@@ -11,7 +11,16 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 BUILD_SCRIPT = REPO_ROOT / "scripts" / "build-android-valhalla-sdk.sh"
 
 
-def _write_valid_mock_sdk(sdk_dir: Path) -> dict[str, object]:
+def _current_cache_key() -> str:
+    return subprocess.run(
+        [str(BUILD_SCRIPT), "--print-cache-key"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+
+def _write_valid_mock_sdk(sdk_dir: Path, cache_key: str | None = None) -> dict[str, object]:
     files = {
         "lib/libvalhalla.a": b"!<arch>\nmock-valhalla",
         "lib/libprotobuf-lite.a": b"!<arch>\nmock-protobuf-lite",
@@ -37,7 +46,7 @@ def _write_valid_mock_sdk(sdk_dir: Path) -> dict[str, object]:
 
     manifest: dict[str, object] = {
         "schema_version": 1,
-        "cache_key": "android-valhalla-sdk-v1-3.9.3-ndk28-arm64-v8a-test",
+        "cache_key": cache_key if cache_key is not None else _current_cache_key(),
         "valhalla_version": "3.9.3",
         "android_ndk_version": "28.0.13004108",
         "android_abi": "arm64-v8a",
@@ -120,6 +129,19 @@ class TestAndroidValhallaSdkScript(unittest.TestCase):
             )
             self.assertNotEqual(proc.returncode, 0)
             self.assertIn("ValhallaConfig.cmake", proc.stderr)
+
+    def test_verify_only_rejects_stale_cache_key(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            sdk_dir = Path(td) / "sdk-stale-key"
+            _write_valid_mock_sdk(sdk_dir, cache_key="android-valhalla-sdk-v1-3.9.3-ndk28-arm64-v8a-0000000000000000")
+            proc = subprocess.run(
+                [str(BUILD_SCRIPT), "--verify-only", "--output-dir", str(sdk_dir)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("cache_key", proc.stderr)
 
 
 if __name__ == "__main__":
