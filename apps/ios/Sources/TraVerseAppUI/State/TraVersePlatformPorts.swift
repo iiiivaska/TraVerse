@@ -47,7 +47,7 @@ public enum AtlasBackupPreconditionValidator {
 
     public static func assertNotHealthKitPath(_ url: URL) throws {
         let lowerPath = url.path.lowercased() + "/" + url.resolvingSymlinksInPath().standardizedFileURL.path.lowercased()
-        if lowerPath.contains("hk.sqlite") || lowerPath.contains("healthkit_dir") {
+        if lowerPath.contains("hk.sqlite") || lowerPath.contains("healthkit_dir") || lowerPath.contains("traversehealthkit") {
             throw TraVerseAtlasBackupError.healthKitPhiPathForbidden
         }
     }

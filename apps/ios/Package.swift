@@ -37,8 +37,7 @@ let package = Package(
                 .product(name: "ZIPFoundation", package: "ZIPFoundation"),
                 .product(name: "TraVerseDesignSystem", package: "design-system"),
             ],
-            path: "Sources/TraVerseAppUI",
-            resources: [.copy("Resources/HealthKitSchema.db")]
+            path: "Sources/TraVerseAppUI"
         ),
         .testTarget(
             name: "TraVerseAppCoreTests",

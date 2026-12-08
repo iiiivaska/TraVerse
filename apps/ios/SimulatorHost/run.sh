@@ -20,6 +20,7 @@ cmake -S "$host/Native" -B "$cache/native" -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_S
     -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=16.4 -DBOOST_HEADERS="$boost" \
     -DVALHALLA_SLICE="$cache/valhalla-wrapper.xcframework/ios-arm64_x86_64-simulator"
 cmake --build "$cache/native" --target traverse_native_core -j8
+(cd "$host/../../.." && "${GRADLE:-gradle}" :packages:storage:linkDebugFrameworkIosSimulatorArm64 --no-configuration-cache)
 xcodegen generate --spec "$host/project.yml"
 xcrun simctl bootstatus "$device" -b
 xcodebuild -project "$host/AtlasSimulator.xcodeproj" -scheme AtlasSimulator -destination "id=$device" \

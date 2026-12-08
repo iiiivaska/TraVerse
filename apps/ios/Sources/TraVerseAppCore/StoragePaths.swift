@@ -61,8 +61,8 @@ public struct TraVerseStoragePaths: Equatable, Sendable {
 
     public static func defaultContainer(baseDirectory: URL) throws -> TraVerseStoragePaths {
         let storageDir = baseDirectory.appendingPathComponent("storage", isDirectory: true)
-        let healthKitDir = baseDirectory.appendingPathComponent("healthkit_dir", isDirectory: true)
-        let cacheDir = baseDirectory.appendingPathComponent("cache", isDirectory: true)
+        let healthKitDir = try protectedDirectory(in: baseDirectory, name: "TraVerseHealthKit", legacy: "healthkit_dir", database: "hk.sqlite")
+        let cacheDir = try protectedDirectory(in: baseDirectory, name: "TraVerseCaches", legacy: "cache", database: "unlocked_hexes.sqlite")
         let walDir = baseDirectory.appendingPathComponent("wal", isDirectory: true)
         var diagnosticsDir = baseDirectory.appendingPathComponent("TraVerseDiagnostics", isDirectory: true)
 
@@ -84,5 +84,21 @@ public struct TraVerseStoragePaths: Equatable, Sendable {
             walDirectoryURL: walDir,
             diagnosticsDirectoryURL: diagnosticsDir
         )
+    }
+
+    private static func protectedDirectory(in base: URL, name: String, legacy: String, database: String) throws -> URL {
+        let fm = FileManager.default
+        var destination = base.appendingPathComponent(name, isDirectory: true)
+        let old = base.appendingPathComponent(legacy, isDirectory: true)
+        if fm.fileExists(atPath: old.appendingPathComponent(database).path) {
+            // Moving the directory before opening SQLite keeps the WAL and shared-memory files with the database.
+            try fm.moveItem(at: old, to: destination)
+        }
+        try fm.createDirectory(at: destination, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try destination.setResourceValues(values)
+        try fm.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: destination.path)
+        return destination
     }
 }

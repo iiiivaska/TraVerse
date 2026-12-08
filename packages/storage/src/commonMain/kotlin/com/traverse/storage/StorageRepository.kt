@@ -23,6 +23,8 @@ import com.traverse.storage.db.hk.HealthKitDatabase
 import com.traverse.storage.db.hk.Hk_rides
 import com.traverse.storage.db.main.MainDatabase
 import com.traverse.storage.db.main.Rides
+import com.traverse.storage.backup.AtlasBackupService
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -41,6 +43,38 @@ class StorageRepository(
     private val cacheDb: UnlockedHexCacheDatabase,
     private val json: Json = DEFAULT_JSON,
 ) : StoragePort {
+
+    internal fun mergeMainSnapshot(source: StoragePort): Int = storageTransaction {
+        val summary = AtlasBackupService.mergeSnapshot(source, this@StorageRepository)
+        if (mainDb.mainDatabaseQueries.selectEntitlementState().executeAsOneOrNull() == null) {
+            saveEntitlementState(source.getEntitlementState())
+        }
+        if (mainDb.mainDatabaseQueries.selectQuotaState().executeAsOneOrNull() == null) {
+            saveQuotaState(source.getQuotaState())
+        }
+        summary.restoredRides
+    }
+
+    internal fun importHealthKitRide(ride: Ride): Set<HexId>? = storageTransaction {
+        require(ride.provenance.sourceProvider == SourceProvider.APPLE_HEALTHKIT)
+        val externalId = requireNotNull(ride.provenance.externalSourceId)
+        if (hkDb.healthKitDatabaseQueries.hasExternalWorkout(externalId).executeAsOne()) return@storageTransaction null
+
+        val newlyOpened = ride.unlockedHexIds.filterTo(mutableSetOf()) {
+            cacheDb.unlockedHexCacheDatabaseQueries.selectUnlockedHexById(it.raw).executeAsOneOrNull() == null
+        }
+        when (val result = ingestRideWithDeduplication(ride, MultiSourceDeduplicator())) {
+            is DeduplicationDecision.KeepAsDistinct -> newlyOpened
+            is DeduplicationDecision.MergeDuplicate -> newlyOpened.takeIf { result.upgradedExistingRide }
+            else -> null
+        }
+    }
+
+    private fun <T> storageTransaction(block: suspend () -> T): T = mainDb.transactionWithResult {
+        hkDb.transactionWithResult {
+            cacheDb.transactionWithResult { runBlocking { block() } }
+        }
+    }
 
     override suspend fun saveRide(ride: Ride) {
         val rideIdStr = ride.id.value

@@ -22,6 +22,10 @@ targets:
     sources:
       - SimulatorApp.swift
       - ../Sources/TraVerseAppUI
+    entitlements:
+      path: AtlasSimulator.entitlements
+      properties:
+        com.apple.developer.healthkit: true
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: org.traverse.AtlasSimulator
       GENERATE_INFOPLIST_FILE: YES
@@ -30,6 +34,9 @@ targets:
       OTHER_SWIFT_FLAGS: $(inherited) -Xcc -DMLN_RENDER_BACKEND_METAL=1
       TARGETED_DEVICE_FAMILY: 1
     dependencies:
+      - framework: ../../../packages/storage/build/bin/iosSimulatorArm64/debugFramework/TraVerseStorage.framework
+        embed: false
+      - sdk: libsqlite3.tbd
       - package: Shell
         product: TraVerseAppCore
       - package: MapLibre
@@ -52,3 +59,25 @@ targets:
           - $(TRAVERSE_SIM_NATIVE_CORE)
         outputFiles:
           - $(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/libtraverse_native_core.dylib
+
+  AtlasStorageTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    settings:
+      GENERATE_INFOPLIST_FILE: YES
+      PRODUCT_BUNDLE_IDENTIFIER: org.traverse.AtlasStorageTests
+    dependencies:
+      - target: AtlasSimulator
+      - package: Shell
+        product: TraVerseAppCore
+      - framework: ../../../packages/storage/build/bin/iosSimulatorArm64/debugFramework/TraVerseStorage.framework
+        link: false
+        embed: false
+schemes:
+  AtlasSimulator:
+    build:
+      targets:
+        AtlasSimulator: all
+    test:
+      targets: [AtlasStorageTests]

@@ -77,6 +77,45 @@ class StorageRepositoryAndHealthKitTest {
     }
 
     @Test
+    fun restoringSnapshotPreservesNewRideAndLocalEdits() = runTest {
+        JvmStorageFactory.createInMemory().use { archive ->
+            JvmStorageFactory.createInMemory().use { live ->
+                val old = ride(SourceProvider.FILE_IMPORT_GPX, 1000, hexes = setOf(startCell))
+                val later = ride(SourceProvider.NATIVE_GPS, 9_000_000, hexes = setOf(res7Cell))
+                val missing = ride(SourceProvider.FILE_IMPORT_TCX, 18_000_000, hexes = setOf(startCell))
+                archive.repository.saveRide(old)
+                archive.repository.saveRide(missing)
+                live.repository.saveRide(old.copy(title = "Edited locally"))
+                live.repository.saveRide(later)
+                archive.repository.saveQuotaState(QuotaState(maxSeenWallClockMs = 1000))
+                live.repository.mergeMainSnapshot(archive.repository)
+                assertEquals(1000L, live.repository.getQuotaState().maxSeenWallClockMs)
+                live.repository.saveQuotaState(QuotaState(maxSeenWallClockMs = 2000))
+                live.repository.mergeMainSnapshot(archive.repository)
+                assertEquals(2000L, live.repository.getQuotaState().maxSeenWallClockMs)
+                assertEquals(setOf(old.id, later.id, missing.id), live.repository.getMainRidesOnly().map { it.id }.toSet())
+                assertEquals("Edited locally", live.repository.getRideById(old.id)?.title)
+                assertEquals(live.repository.computeExpectedUnlockedHexesFromWitnesses(), live.repository.getLiveUnlockedHexes())
+            }
+        }
+    }
+
+    @Test
+    fun healthKitImportSupersedesGpxWithoutDisclosingItsWitnesses() = runTest {
+        JvmStorageFactory.createInMemory().use { live ->
+            val gpx = ride(SourceProvider.FILE_IMPORT_GPX, 1000, hexes = setOf(startCell))
+            live.repository.saveRide(gpx)
+            val hk = ride(SourceProvider.APPLE_HEALTHKIT, 1001, hexes = setOf(startCell, res7Cell))
+                .let { it.copy(provenance = it.provenance.copy(externalSourceId = "workout-id")) }
+            assertEquals(1, live.repository.importHealthKitRide(hk)?.size)
+            assertEquals(null, live.repository.importHealthKitRide(hk))
+            assertEquals(listOf(hk.id), live.repository.getAllRides().map { it.id })
+            assertEquals(listOf(gpx), live.repository.getMainRidesOnly())
+            assertEquals(live.repository.computeExpectedUnlockedHexesFromWitnesses(), live.repository.getLiveUnlockedHexes())
+        }
+    }
+
+    @Test
     fun strictDatabaseIsolationRoutesHealthKitOnlyToHkDbAndEnforcesSchemaConstraints() = runTest {
         JvmStorageFactory.createInMemory().use { bundle ->
             val repo = bundle.repository

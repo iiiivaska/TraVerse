@@ -25,6 +25,27 @@ private struct ThreadCheckingBridge: NativeCoreBridging {
     }
 }
 
+private actor StorageProbe: AtlasRideStorage {
+    private var seen = Set<String>()
+
+    func ingestHealthKitRide(json: String) throws -> Int? {
+        let ride = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        let source = try XCTUnwrap(ride["provenance"] as? [String: Any])
+        XCTAssertEqual(source["socialVisibilityEligible"] as? Bool, false)
+        XCTAssertEqual(source["sourceProvider"] as? String, "APPLE_HEALTHKIT")
+        let externalID = try XCTUnwrap(source["externalSourceId"] as? String)
+        guard seen.insert(externalID).inserted else { return nil }
+        return try XCTUnwrap(ride["unlockedHexIds"] as? [NSNumber]).count
+    }
+
+    func mergeMainSnapshot(at snapshot: URL, into mainDatabase: URL) throws -> Int {
+        let count = try AtlasSQLite(snapshot, readOnly: true).verifiedMainRideCount()
+        XCTAssertEqual(count, 1)
+        XCTAssertNotEqual(snapshot, mainDatabase)
+        return count
+    }
+}
+
 final class LivePortsTests: XCTestCase {
     private func schema(_ relativePath: String, firstQuery: String) throws -> String {
         var repo = URL(fileURLWithPath: #filePath)
@@ -109,7 +130,7 @@ final class LivePortsTests: XCTestCase {
             VALUES ('ride','rider',0,1,1,1,4,1,'FILE_IMPORT_GPX','CLEAN',1)
             """
         XCTAssertEqual(sqlite3_exec(db, insert, nil, nil, nil), SQLITE_OK)
-        let adapter = LiveAtlasBackupAdapter()
+        let adapter = LiveAtlasBackupAdapter(storage: StorageProbe())
         let backup = try await adapter.exportAtlasZip(mainSqliteURL: paths.mainSqliteURL, destinationDirectoryURL: base)
         let archive = try Archive(url: backup.archiveURL, accessMode: .read)
         XCTAssertEqual(Set(archive.map(\.path)), ["manifest.json", "main.sqlite"])
@@ -132,13 +153,11 @@ final class LivePortsTests: XCTestCase {
         let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
         defer { try? FileManager.default.removeItem(at: base) }
         try FileManager.default.createDirectory(at: paths.healthKitDirectoryURL, withIntermediateDirectories: true)
-        let db = try AtlasSQLite(paths.healthKitSqliteURL)
-        let adapter = LiveHealthKitImportAdapter(store: Store(), paths: paths, nativeCore: try bridge(), riderID: TraVerseUuidV7Generator.generate())
+        let adapter = LiveHealthKitImportAdapter(store: Store(), storage: StorageProbe(), nativeCore: try bridge(), riderID: TraVerseUuidV7Generator.generate())
         let result = try await adapter.requestAuthorizationAndImportRides()
         XCTAssertEqual(result, HealthKitImportResult(importedRideCount: 1, unlockedHexCount: 1))
         let repeatImport = try await adapter.requestAuthorizationAndImportRides()
         XCTAssertEqual(repeatImport.importedRideCount, 0)
-        XCTAssertEqual(try db.integer("SELECT COUNT(*) FROM hk_hex_witness"), 1)
         XCTAssertFalse(FileManager.default.fileExists(atPath: paths.mainSqliteURL.path))
     }
     func testStyleUsesInstalledMoscowTilesAndThemePalette() throws {
@@ -207,7 +226,7 @@ final class LivePortsTests: XCTestCase {
         let digest = AtlasBackupPreconditionValidator.sha256Hex(of: try Data(contentsOf: zip))
         try Data(digest.utf8).write(to: zip.appendingPathExtension("sha256"))
         do {
-            _ = try await LiveAtlasBackupAdapter().restoreAtlasZip(archiveURL: zip, mainSqliteURL: file)
+            _ = try await LiveAtlasBackupAdapter(storage: StorageProbe()).restoreAtlasZip(archiveURL: zip, mainSqliteURL: file)
             XCTFail("Accepted archive containing hk.sqlite")
         } catch { }
         XCTAssertEqual(try Data(contentsOf: file), original)

@@ -7,7 +7,9 @@ public struct LiveAtlasBackupAdapter: TraVerseAtlasBackupPort {
         let rideCount: Int
     }
     private static let maxDatabaseBytes = 64 * 1024 * 1024
-    public init() {}
+    private let storage: any AtlasRideStorage
+
+    public init(storage: any AtlasRideStorage) { self.storage = storage }
 
     public func exportAtlasZip(mainSqliteURL: URL, destinationDirectoryURL: URL) async throws -> AtlasBackupExportResult {
         try AtlasBackupPreconditionValidator.assertNotHealthKitPath(mainSqliteURL)
@@ -77,9 +79,8 @@ public struct LiveAtlasBackupAdapter: TraVerseAtlasBackupPort {
         let count = try snapshot.verifiedMainRideCount()
         let metadata = try JSONDecoder().decode(Metadata.self, from: Data(contentsOf: staging.appendingPathComponent(manifest.path)))
         guard metadata.version == 1, metadata.rideCount == count else { throw CocoaError(.fileReadCorruptFile) }
-        // SQLite's backup transaction atomically replaces the live pages, including committed WAL state.
-        try snapshot.copyContents(to: AtlasSQLite(mainSqliteURL))
-        return AtlasBackupRestoreResult(sha256Hex: verified.sha256Hex, byteCount: verified.byteCount, restoredRideCount: count)
+        let restored = try await storage.mergeMainSnapshot(at: snapshotURL, into: mainSqliteURL)
+        return AtlasBackupRestoreResult(sha256Hex: verified.sha256Hex, byteCount: verified.byteCount, restoredRideCount: restored)
     }
 
     private func makeStaging() throws -> URL {

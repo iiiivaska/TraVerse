@@ -8,6 +8,7 @@ import com.traverse.domain.model.Bike
 import com.traverse.domain.model.PrivacyZone
 import com.traverse.domain.model.RegionPack
 import com.traverse.domain.model.Ride
+import com.traverse.domain.model.UuidV7
 import com.traverse.domain.ports.StoragePort
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -227,85 +228,7 @@ class AtlasBackupService(
             throw AtlasBackupSecurityException("Atlas Backup manifest counts do not match archive contents")
         }
 
-        // Idempotent upsert of all main-database entities, preserving local Region Pack installation state
-        // (since binary map/routing pack files are never stored in .zip backups, ADR-003 §2.1) and
-        // reconciling Bike cumulative distance against the full merged non-HK Ride set.
-        val existingMainRidesBeforeRestore = storage.getMainRidesOnly()
-        val existingBikesBeforeRestore = storage.getAllBikes().associateBy { it.id }
-        val existingPacksBeforeRestore = storage.getAllRegionPacks().associateBy { it.packId }
-
-        privacyZones.forEach { storage.savePrivacyZone(it) }
-        regionPacks.forEach { archivedPack ->
-            val localPack = existingPacksBeforeRestore[archivedPack.packId]
-            val localInstalled = localPack?.isDownloaded == true && localPack.packVersion == archivedPack.packVersion
-            storage.saveRegionPack(
-                archivedPack.copy(
-                    isDownloaded = localInstalled,
-                    downloadedAtMs = if (localInstalled) localPack?.downloadedAtMs else null,
-                ),
-            )
-        }
-
-        // Ensure every backed-up bike row exists before ride ingestion without clobbering existing mileage yet.
-        bikes.forEach { backupBike ->
-            if (backupBike.id !in existingBikesBeforeRestore) {
-                storage.saveBike(backupBike.copy(cumulativeDistanceMeters = 0.0))
-            }
-        }
-
-        // Delegate to StoragePort.ingestRideWithDeduplication so both same-DB (GPX/FIT) and cross-DB
-        // (GPX vs existing APPLE_HEALTHKIT with hk_supersedes_main_ride & Graduation Rule) deduplication apply uniformly.
-        var restoredRideCount = 0
-        for (ride in rides) {
-            when (val decision = storage.ingestRideWithDeduplication(ride, deduplicator)) {
-                is DeduplicationDecision.SkipSelfWrite -> Unit
-                is DeduplicationDecision.IdempotentUpdate,
-                is DeduplicationDecision.KeepAsDistinct,
-                -> restoredRideCount += 1
-
-                is DeduplicationDecision.MergeDuplicate -> {
-                    if (decision.upgradedExistingRide || decision.winner.provenance.sourceProvider.isHealthKit) {
-                        restoredRideCount += 1
-                    }
-                }
-            }
-        }
-
-        val mergedMainRides = storage.getMainRidesOnly()
-        bikes.forEach { backupBike ->
-            val backupBikeRidesMeters = rides
-                .filter { it.bikeId == backupBike.id }
-                .sumOf { it.distanceMeters }
-            val backupBaseOdometer = (backupBike.cumulativeDistanceMeters - backupBikeRidesMeters).coerceAtLeast(0.0)
-
-            val existingBike = existingBikesBeforeRestore[backupBike.id]
-            val existingBaseOdometer = if (existingBike != null) {
-                val existingBikeRidesMeters = existingMainRidesBeforeRestore
-                    .filter { it.bikeId == backupBike.id }
-                    .sumOf { it.distanceMeters }
-                (existingBike.cumulativeDistanceMeters - existingBikeRidesMeters).coerceAtLeast(0.0)
-            } else {
-                0.0
-            }
-
-            val mergedBikeRidesMeters = mergedMainRides
-                .filter { it.bikeId == backupBike.id }
-                .sumOf { it.distanceMeters }
-            val reconciledDistance = maxOf(backupBaseOdometer, existingBaseOdometer) + mergedBikeRidesMeters
-            storage.saveBike(backupBike.copy(cumulativeDistanceMeters = reconciledDistance))
-        }
-
-        entitlementState?.let { storage.saveEntitlementState(it) }
-        quotaState?.let { storage.saveQuotaState(it) }
-
-        val rebuilt = storage.rebuildUnlockedHexes()
-        return AtlasRestoreSummary(
-            restoredRides = restoredRideCount,
-            restoredBikes = bikes.size,
-            restoredPrivacyZones = privacyZones.size,
-            restoredRegionPacks = regionPacks.size,
-            rebuiltUnlockedHexCount = rebuilt.size,
-        )
+        return mergeEntities(storage, deduplicator, rides, bikes, privacyZones, regionPacks, entitlementState, quotaState)
     }
 
     private fun chunkRidesForExport(rides: List<Ride>): List<ByteArray> {
@@ -373,6 +296,115 @@ class AtlasBackupService(
         "rides/chunk_${index.toString().padStart(4, '0')}.json"
 
     companion object {
+        internal suspend fun mergeSnapshot(source: StoragePort, destination: StoragePort): AtlasRestoreSummary {
+            val existingRideIds = destination.getMainRidesOnly().mapTo(mutableSetOf()) { it.id }
+            val existingZones = destination.getAllPrivacyZones().mapTo(mutableSetOf()) { it.id }
+            val existingPacks = destination.getAllRegionPacks().mapTo(mutableSetOf()) { it.packId }
+            val rides = source.getMainRidesOnly()
+            require(rides.none { it.provenance.sourceProvider.isHealthKit })
+            return mergeEntities(
+                destination, MultiSourceDeduplicator(), rides, source.getAllBikes(),
+                source.getAllPrivacyZones().filterNot { it.id in existingZones },
+                source.getAllRegionPacks().filterNot { it.packId in existingPacks },
+                entitlementState = null, quotaState = null, preserveRideIds = existingRideIds, preserveBikeEdits = true,
+            )
+        }
+
+        private suspend fun mergeEntities(
+            storage: StoragePort,
+            deduplicator: MultiSourceDeduplicator,
+            rides: List<Ride>,
+            bikes: List<Bike>,
+            privacyZones: List<PrivacyZone>,
+            regionPacks: List<RegionPack>,
+            entitlementState: PersistedEntitlementState?,
+            quotaState: QuotaState?,
+            preserveRideIds: Set<UuidV7> = emptySet(),
+            preserveBikeEdits: Boolean = false,
+        ): AtlasRestoreSummary {
+            // Idempotent upsert of all main-database entities, preserving local Region Pack installation state
+            // (since binary map/routing pack files are never stored in .zip backups, ADR-003 §2.1) and
+            // reconciling Bike cumulative distance against the full merged non-HK Ride set.
+            val existingMainRidesBeforeRestore = storage.getMainRidesOnly()
+            val existingBikesBeforeRestore = storage.getAllBikes().associateBy { it.id }
+            val existingPacksBeforeRestore = storage.getAllRegionPacks().associateBy { it.packId }
+
+            privacyZones.forEach { storage.savePrivacyZone(it) }
+            regionPacks.forEach { archivedPack ->
+                val localPack = existingPacksBeforeRestore[archivedPack.packId]
+                val localInstalled = localPack?.isDownloaded == true && localPack.packVersion == archivedPack.packVersion
+                storage.saveRegionPack(
+                    archivedPack.copy(
+                        isDownloaded = localInstalled,
+                        downloadedAtMs = if (localInstalled) localPack?.downloadedAtMs else null,
+                    ),
+                )
+            }
+
+            // Ensure every backed-up bike row exists before ride ingestion without clobbering existing mileage yet.
+            bikes.forEach { backupBike ->
+                if (backupBike.id !in existingBikesBeforeRestore) {
+                    storage.saveBike(backupBike.copy(cumulativeDistanceMeters = 0.0))
+                }
+            }
+
+            // Delegate to StoragePort.ingestRideWithDeduplication so both same-DB (GPX/FIT) and cross-DB
+            // (GPX vs existing APPLE_HEALTHKIT with hk_supersedes_main_ride & Graduation Rule) deduplication apply uniformly.
+            var restoredRideCount = 0
+            for (ride in rides) {
+                if (ride.id in preserveRideIds) continue
+                when (val decision = storage.ingestRideWithDeduplication(ride, deduplicator)) {
+                    is DeduplicationDecision.SkipSelfWrite -> Unit
+                    is DeduplicationDecision.IdempotentUpdate,
+                    is DeduplicationDecision.KeepAsDistinct,
+                    -> restoredRideCount += 1
+
+                    is DeduplicationDecision.MergeDuplicate -> {
+                        if (decision.upgradedExistingRide || decision.winner.provenance.sourceProvider.isHealthKit) {
+                            restoredRideCount += 1
+                        }
+                    }
+                }
+            }
+
+            val mergedMainRides = storage.getMainRidesOnly()
+            bikes.forEach { backupBike ->
+                val backupBikeRidesMeters = rides
+                    .filter { it.bikeId == backupBike.id }
+                    .sumOf { it.distanceMeters }
+                val backupBaseOdometer = (backupBike.cumulativeDistanceMeters - backupBikeRidesMeters).coerceAtLeast(0.0)
+
+                val existingBike = existingBikesBeforeRestore[backupBike.id]
+                val existingBaseOdometer = if (existingBike != null) {
+                    val existingBikeRidesMeters = existingMainRidesBeforeRestore
+                        .filter { it.bikeId == backupBike.id }
+                        .sumOf { it.distanceMeters }
+                    (existingBike.cumulativeDistanceMeters - existingBikeRidesMeters).coerceAtLeast(0.0)
+                } else {
+                    0.0
+                }
+
+                val mergedBikeRidesMeters = mergedMainRides
+                    .filter { it.bikeId == backupBike.id }
+                    .sumOf { it.distanceMeters }
+                val reconciledDistance = maxOf(backupBaseOdometer, existingBaseOdometer) + mergedBikeRidesMeters
+                val bike = if (preserveBikeEdits) existingBike ?: backupBike else backupBike
+                storage.saveBike(bike.copy(cumulativeDistanceMeters = reconciledDistance))
+            }
+
+            entitlementState?.let { storage.saveEntitlementState(it) }
+            quotaState?.let { storage.saveQuotaState(it) }
+
+            val rebuilt = storage.rebuildUnlockedHexes()
+            return AtlasRestoreSummary(
+                restoredRides = restoredRideCount,
+                restoredBikes = bikes.size,
+                restoredPrivacyZones = privacyZones.size,
+                restoredRegionPacks = regionPacks.size,
+                rebuiltUnlockedHexCount = rebuilt.size,
+            )
+        }
+
         const val DEFAULT_MAX_RIDE_CHUNK_BYTES: Int = 16 * 1024 * 1024
         const val ENTRY_MANIFEST: String = "manifest.json"
         const val ENTRY_BIKES: String = "bikes.json"
