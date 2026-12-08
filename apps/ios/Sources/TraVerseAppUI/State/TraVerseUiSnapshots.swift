@@ -196,8 +196,8 @@ public struct ActiveRideHudUiSnapshot: Sendable, Equatable {
     public var toQuestGoalKmFormatted: String
     public var progressFraction: Double
     public var targetDurationLabel: String
-    public var maneuverDistanceText: String
-    public var maneuverInstructionText: String
+    public var maneuverDistanceText: String?
+    public var maneuverInstructionText: String?
     public var maneuverIcon: TvIcon
     public var isScreenLocked: Bool
     public var isVoiceGuidanceEnabled: Bool
@@ -224,8 +224,8 @@ public struct ActiveRideHudUiSnapshot: Sendable, Equatable {
         toQuestGoalKmFormatted: String = "2.1",
         progressFraction: Double = 0.63,
         targetDurationLabel: String = "60 МИН",
-        maneuverDistanceText: String = "150 M",
-        maneuverInstructionText: String = "НАПРАВО · НАБЕРЕЖНАЯ",
+        maneuverDistanceText: String? = "150 M",
+        maneuverInstructionText: String? = "НАПРАВО · НАБЕРЕЖНАЯ",
         maneuverIcon: TvIcon = .turnRight,
         isScreenLocked: Bool = false,
         isVoiceGuidanceEnabled: Bool = true,

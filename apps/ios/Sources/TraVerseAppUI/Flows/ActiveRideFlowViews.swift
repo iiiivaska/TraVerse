@@ -21,20 +21,25 @@ public struct RideHudActiveSunlightView: View {
                 )
                     .frame(maxWidth: .infinity, minHeight: sizing.mapShortHeroHeight)
                     .overlay(alignment: .top) {
-                        TvManeuverBanner(
-                            distanceText: store.activeRide.maneuverDistanceText,
-                            instructionText: store.activeRide.maneuverInstructionText,
-                            icon: store.activeRide.maneuverIcon
-                        )
-                        .padding(.horizontal, theme.metrics.safeAreaSide)
-                        .padding(.top, theme.metrics.spacingMd)
+                        if let distanceText = store.activeRide.maneuverDistanceText,
+                           let instructionText = store.activeRide.maneuverInstructionText {
+                            TvManeuverBanner(
+                                distanceText: distanceText,
+                                instructionText: instructionText,
+                                icon: store.activeRide.maneuverIcon
+                            )
+                            .padding(.horizontal, theme.metrics.safeAreaSide)
+                            .padding(.top, theme.metrics.spacingMd)
+                        }
                     }
                 Spacer(minLength: 0)
             }
 
             VStack(spacing: theme.metrics.spacingSm) {
                 TvStatusChip(
-                    label: isPaused ? "ПАУЗА · WAL 1 ГЦ СОХРАНЁН" : "ЗАПИСЬ · ОФЛАЙН · WAL 1 ГЦ",
+                    label: store.activeRide.isScreenLocked
+                        ? "ЭКРАН ЗАБЛОКИРОВАН · НАЖМИ ЗАМОК"
+                        : (isPaused ? "ПАУЗА · WAL 1 ГЦ СОХРАНЁН" : "ЗАПИСЬ · ОФЛАЙН · WAL 1 ГЦ"),
                     state: isPaused ? .paused : .active
                 )
 
@@ -86,6 +91,7 @@ public struct RideHudActiveSunlightView: View {
                             accessibilityLabel: "Прогресс заезда",
                             onValueChange: { store.updateRideProgressScrubber($0) }
                         )
+                        .disabled(store.activeRide.isScreenLocked)
 
                         HStack(spacing: theme.metrics.spacing3xl) {
                             TvRoundHudButton(
@@ -103,6 +109,7 @@ public struct RideHudActiveSunlightView: View {
                             ) {
                                 store.toggleRidePause()
                             }
+                            .disabled(store.activeRide.isScreenLocked)
 
                             TvRoundHudButton(
                                 icon: .voice,
@@ -111,6 +118,7 @@ public struct RideHudActiveSunlightView: View {
                             ) {
                                 store.toggleRideVoiceGuidance()
                             }
+                            .disabled(store.activeRide.isScreenLocked)
                         }
                         .frame(maxWidth: .infinity)
 
@@ -125,6 +133,7 @@ public struct RideHudActiveSunlightView: View {
                             ) {
                                 store.finishActiveRide()
                             }
+                            .disabled(store.activeRide.isScreenLocked)
                         }
                     }
                 }
@@ -207,6 +216,7 @@ public struct RideHudGpsLostTunnelView: View {
                         ) {
                             store.finishActiveRide()
                         }
+                        .disabled(store.activeRide.isScreenLocked)
 
                         TvSecondaryButton(title: "ВЕРНУТЬСЯ В HUD") {
                             store.navigate(to: .rideHudActiveSunlight)

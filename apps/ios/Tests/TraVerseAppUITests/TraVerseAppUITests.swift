@@ -909,6 +909,54 @@ final class TraVerseAppUITests: XCTestCase {
         XCTAssertTrue(quarantinedSnapshot.hasQuarantinedSegments)
     }
 
+    func testLiveRideClearsPreviewManeuverAndScreenLockBlocksRideControls() throws {
+        let env = try makeTestGraph()
+        defer { env.graph.close() }
+
+        let forwarder = UiSpyIntentForwarder()
+        let store = TraVerseUiStore(
+            appGraph: env.graph,
+            initialRoute: .mapHomeDefault,
+            intentForwarder: forwarder
+        )
+
+        store.startQuestRide(questTitle: "Утренний выезд")
+        XCTAssertNil(store.activeRide.maneuverDistanceText)
+        XCTAssertNil(store.activeRide.maneuverInstructionText)
+        XCTAssertEqual(store.activeRide.toQuestGoalKmFormatted, "--")
+        XCTAssertFalse(store.activeRide.isScreenLocked)
+
+        let initialVoice = store.activeRide.isVoiceGuidanceEnabled
+        let initialProgress = store.activeRide.progressFraction
+
+        store.toggleRideScreenLock()
+        XCTAssertTrue(store.activeRide.isScreenLocked)
+
+        store.toggleRidePause()
+        store.toggleRideVoiceGuidance()
+        store.updateRideProgressScrubber(0.95)
+        store.finishActiveRide()
+
+        XCTAssertEqual(store.activeRide.phase, .recording)
+        XCTAssertEqual(env.ride.pauseCalls, 0)
+        XCTAssertEqual(env.ride.finishCalls, 0)
+        XCTAssertEqual(store.activeRide.isVoiceGuidanceEnabled, initialVoice)
+        XCTAssertEqual(store.activeRide.progressFraction, initialProgress, accuracy: 0.0001)
+
+        let lockedHudRoot = TraVerseRootView(store: store)
+        #if os(macOS)
+        let renderer = ImageRenderer(content: lockedHudRoot)
+        renderer.proposedSize = ProposedViewSize(width: CGFloat(390), height: CGFloat(844))
+        XCTAssertNotNil(renderer.cgImage)
+        #endif
+
+        store.toggleRideScreenLock()
+        XCTAssertFalse(store.activeRide.isScreenLocked)
+        store.toggleRidePause()
+        XCTAssertEqual(store.activeRide.phase, .paused)
+        XCTAssertEqual(env.ride.pauseCalls, 1)
+    }
+
     func testCyclingEdgeCasesPrivacyRadiusClampLocationDeniedAndSunlightOpacity() throws {
         let env = try makeTestGraph(locationStatus: .denied)
         defer { env.graph.close() }

@@ -201,6 +201,10 @@ public final class TraVerseUiStore: ObservableObject {
                 }
             }
             activeRide.completedRideId = nil
+            activeRide.isScreenLocked = false
+            activeRide.maneuverDistanceText = nil
+            activeRide.maneuverInstructionText = nil
+            activeRide.toQuestGoalKmFormatted = "--"
             activeRide.elapsedFormatted = TraVerseUiFormatters.formatElapsed(milliseconds: 0)
             activeRide.distanceKmFormatted = "0.00"
             activeRide.avgSpeedKmhFormatted = "0.0"
@@ -229,6 +233,7 @@ public final class TraVerseUiStore: ObservableObject {
     }
 
     public func toggleRidePause() {
+        guard !activeRide.isScreenLocked else { return }
         if activeRide.phase == .paused {
             activeRide.phase = .recording
             appGraph?.activeRideHud.resumeRide()
@@ -243,14 +248,17 @@ public final class TraVerseUiStore: ObservableObject {
     }
 
     public func toggleRideVoiceGuidance() {
+        guard !activeRide.isScreenLocked else { return }
         activeRide.isVoiceGuidanceEnabled.toggle()
     }
 
     public func updateRideProgressScrubber(_ normalizedValue: Double) {
+        guard !activeRide.isScreenLocked else { return }
         activeRide.progressFraction = min(max(normalizedValue, 0.0), 1.0)
     }
 
     public func finishActiveRide() {
+        guard !activeRide.isScreenLocked else { return }
         activeRide.errorMessage = nil
         activeRide.phase = .finalizing
         appGraph?.activeRideHud.finishRide()
