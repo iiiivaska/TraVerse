@@ -79,7 +79,7 @@ class TestConsumerContract(unittest.TestCase):
             pkg = root / "tests" / "consumer-contract" / "swiftpm-all-sdks" / "Package.swift"
             pkg.write_text(
                 pkg.read_text(encoding="utf-8").replace(
-                    'url: "https://github.com/iiiivaska/traverse-design-system.git", exact: "0.2.0"',
+                    'url: "https://github.com/iiiivaska/traverse-design-system.git", exact: "0.2.1"',
                     'path: "../../../packages/design-system"',
                 ),
                 encoding="utf-8",
@@ -232,7 +232,7 @@ class TestConsumerContract(unittest.TestCase):
         mod = _load_module()
         self.assertEqual(
             mod.resolve_sdk_tags(),
-            ("v0.2.0", "v0.2.0"),
+            ("v0.2.1", "v0.2.1"),
         )
         self.assertEqual(
             mod.resolve_sdk_tags(),

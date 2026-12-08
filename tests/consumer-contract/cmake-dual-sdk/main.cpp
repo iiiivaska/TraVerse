@@ -128,6 +128,17 @@ int main() {
         return EXIT_FAILURE;
     }
 
+    uint64_t cell = 0u;
+    double lat = 0.0;
+    double lon = 0.0;
+    uint64_t parent = 0u;
+    if (tv_rec_lat_lng_to_cell(55.7517, 37.6177, 10, &cell) != TV_REC_OK || cell == 0u ||
+        tv_rec_cell_to_lat_lng(cell, &lat, &lon) != TV_REC_OK ||
+        tv_rec_cell_to_parent(cell, 8, &parent) != TV_REC_OK) {
+        std::fprintf(stderr, "ride-recording-core H3 C11 smoke check failed\n");
+        return EXIT_FAILURE;
+    }
+
     // INVARIANT (ADR-006 §3.1): register immutable process-lifetime sinks before any SDK handle.
     static LogSinkCounter rec_sink_counter{};
     static LogSinkCounter route_sink_counter{};
