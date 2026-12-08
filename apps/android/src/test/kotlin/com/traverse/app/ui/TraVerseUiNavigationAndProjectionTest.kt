@@ -1,0 +1,257 @@
+package com.traverse.app.ui
+
+import com.traverse.app.ui.model.TraVerseUiProjector
+import com.traverse.app.ui.navigation.TraVerseDestination
+import com.traverse.app.ui.navigation.TraVerseFlow
+import com.traverse.app.ui.navigation.TraVerseNavigationState
+import com.traverse.designsystem.generated.TvThemeMode
+import com.traverse.domain.entitlements.AccessState
+import com.traverse.domain.entitlements.ProductSku
+import com.traverse.domain.model.Bike
+import com.traverse.domain.model.Hex
+import com.traverse.domain.model.HexId
+import com.traverse.domain.model.IntegrityFlag
+import com.traverse.domain.model.MaintenanceSchedule
+import com.traverse.domain.model.PrivacyZone
+import com.traverse.domain.model.PrivacyZoneKind
+import com.traverse.domain.model.RegionPack
+import com.traverse.domain.model.Ride
+import com.traverse.domain.model.RideProvenance
+import com.traverse.domain.model.SourceProvider
+import com.traverse.domain.model.Territory
+import com.traverse.domain.model.UuidV7Generator
+import com.traverse.domain.ports.Clock
+import com.traverse.presentation.atlas.AtlasMapUiState
+import com.traverse.presentation.garage.BikeGarageItem
+import com.traverse.presentation.garage.BikeGarageUiState
+import com.traverse.presentation.garage.MaintenanceDueStatus
+import com.traverse.presentation.garage.MaintenanceScheduleStatus
+import com.traverse.presentation.imports.BulkImportPhase
+import com.traverse.presentation.imports.BulkImportUiState
+import com.traverse.presentation.paywall.PaywallUiState
+import com.traverse.presentation.privacy.PrivacyZoneUiState
+import com.traverse.presentation.ride.ActiveRideHudUiState
+import com.traverse.presentation.ride.RideRecordingPhase
+import com.traverse.presentation.summary.PostRideSummaryUiState
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class TraVerseUiNavigationAndProjectionTest {
+
+    private val idGen = UuidV7Generator(Clock { 1_770_000_000_000L }, Random(102))
+
+    @Test
+    fun coversAllFiveFlowsAndNineteenCanonicalFigmaScreens() {
+        assertEquals(19, TraVerseDestination.entries.size)
+        val countsByFlow = TraVerseDestination.entries.groupingBy { it.flow }.eachCount()
+        assertEquals(4, countsByFlow[TraVerseFlow.ONBOARDING])
+        assertEquals(5, countsByFlow[TraVerseFlow.ATLAS_MAP])
+        assertEquals(4, countsByFlow[TraVerseFlow.RIDE_HUD_AND_POST_RIDE])
+        assertEquals(4, countsByFlow[TraVerseFlow.IMPORT_PRIVACY_GARAGE_BACKUP])
+        assertEquals(2, countsByFlow[TraVerseFlow.PAYWALL])
+
+        val figmaNodeIds = TraVerseDestination.entries.map { it.figmaNodeId }.toSet()
+        assertEquals(19, figmaNodeIds.size)
+        assertNotNull(TraVerseDestination.fromRouteName("Map/Home/Dark"))
+        assertEquals(TraVerseDestination.MapHomeDark, TraVerseDestination.fromRouteName("MapHomeDark"))
+        assertNull(TraVerseDestination.fromRouteName("UnknownScreen"))
+    }
+
+    @Test
+    fun enforcesThemeResolutionAndBackStackTransitions() {
+        var nav = TraVerseNavigationState()
+        assertEquals(TraVerseDestination.OnboardingWelcomeZeroLogin, nav.current)
+        assertFalse(nav.canGoBack)
+        assertEquals(TvThemeMode.AtlasLight, nav.resolveThemeMode())
+
+        nav = nav.navigateTo(TraVerseDestination.MapHomeDark)
+        assertTrue(nav.canGoBack)
+        assertEquals(TvThemeMode.AtlasDark, nav.resolveThemeMode(overrideMode = TvThemeMode.AtlasLight))
+
+        // SunlightHUD must never lose opaque high-contrast mode during handlebar ride screens
+        nav = nav.navigateTo(TraVerseDestination.RideHudActiveSunlight)
+        assertEquals(TvThemeMode.SunlightHud, nav.resolveThemeMode(overrideMode = TvThemeMode.AtlasDark))
+        nav = nav.navigateTo(TraVerseDestination.RideHudGpsLostTunnel)
+        assertEquals(TvThemeMode.SunlightHud, nav.resolveThemeMode(overrideMode = TvThemeMode.AtlasLight))
+
+        nav = nav.navigateTo(TraVerseDestination.PostRideShareCardPrivacyZone)
+        assertEquals(TvThemeMode.AtlasDark, nav.resolveThemeMode())
+
+        nav = nav.popBack()
+        assertEquals(TraVerseDestination.RideHudGpsLostTunnel, nav.current)
+
+        nav = nav.resetTo(TraVerseDestination.MapHomeDefault)
+        assertFalse(nav.canGoBack)
+        assertEquals(TvThemeMode.AtlasLight, nav.resolveThemeMode(overrideMode = TvThemeMode.AtlasDark))
+    }
+
+    @Test
+    fun projectsAtlasAndActiveRideHudMetricsFromKmpViewModelStates() {
+        val riderId = idGen.next()
+        val pack = RegionPack(
+            packId = "nl-amsterdam",
+            name = "Амстердам",
+            packVersion = "v2026.12",
+            graphEpochId = "epoch-1",
+            hexDenominatorVersion = 1,
+            valhallaTileIds = listOf("0/003/196"),
+            totalRideableHexCount = 1000L,
+            sizeBytes = 72L * 1024L * 1024L,
+            isDownloaded = true,
+            isHomePack = true,
+        )
+        val hexes = (0 until 250).map { idx ->
+            Hex(
+                id = HexId(0x8a1f1d488007fffL + idx.toLong()),
+                firstUnlockedAtMs = 1_770_000_000_000L,
+                provenanceBitmask = Hex.PROVENANCE_NATIVE_GPS,
+            )
+        }.toSet()
+
+        val atlasProj = TraVerseUiProjector.projectAtlas(
+            AtlasMapUiState(
+                territory = Territory(riderId = riderId, unlockedHexes = hexes),
+                regionPacks = listOf(pack),
+                activeRegionPackId = pack.packId,
+                unlockedHexCountByPackId = mapOf(pack.packId to 250),
+                isOffline = true,
+            ),
+        )
+        assertEquals(250, atlasProj.unlockedHexCount)
+        assertEquals(25, atlasProj.explorationPercent)
+        assertEquals("25% · 250 ГЕКС", atlasProj.districtProgressValue)
+        assertEquals(72, atlasProj.activePackSizeMb)
+        assertTrue(atlasProj.isOffline)
+        assertFalse(atlasProj.isColdStart)
+
+        val hudProj = TraVerseUiProjector.projectRideHud(
+            ActiveRideHudUiState(
+                phase = RideRecordingPhase.RECORDING,
+                distanceMeters = 12_340.0,
+                currentSpeedMps = 7.5,
+                elapsedActiveMs = 1_505_000L,
+                confirmedFixCount = 1505,
+                newHexCount = 19,
+                isMidRideEntitlementProtected = true,
+            ),
+        )
+        assertEquals("12.34", hudProj.distanceKmText)
+        assertEquals("27.0", hudProj.speedKmhText)
+        assertEquals("019", hudProj.newHexesText)
+        assertEquals("25:05", hudProj.elapsedText)
+        assertEquals("1 505", hudProj.confirmedFixCountText)
+        assertTrue(hudProj.isMidRideEntitlementProtected)
+        assertFalse(hudProj.isPaused)
+    }
+
+    @Test
+    fun projectsPostRideHealthKitIsolationAndPrivacyZoneMinRadius() {
+        val riderId = idGen.next()
+        val hkRide = Ride(
+            id = idGen.next(),
+            riderId = riderId,
+            title = "HealthKit Ride",
+            startedAtMs = 1_770_000_000_000L,
+            endedAtMs = 1_770_003_600_000L,
+            distanceMeters = 15_200.0,
+            startH3Res8 = HexId(0x881f1d4881fffffL),
+            unlockedHexIds = setOf(HexId(0x8a1f1d488007fffL)),
+            provenance = RideProvenance(
+                sourceProvider = SourceProvider.APPLE_HEALTHKIT,
+                integrityFlag = IntegrityFlag.CLEAN,
+                socialVisibilityEligible = false,
+            ),
+        )
+        val postProj = TraVerseUiProjector.projectPostRide(
+            PostRideSummaryUiState(
+                ride = hkRide,
+                integrityFlag = IntegrityFlag.CLEAN,
+                isSocialShareEligible = false,
+                activePrivacyZoneCount = 1,
+            ),
+            fallbackOverridden = false,
+        )
+        // INVARIANT: Apple 5.1.3 blocks social sharing of HealthKit-sourced Rides.
+        assertFalse(postProj.isSocialShareEligible)
+        assertEquals("15.2", postProj.distanceKmText)
+
+        // Privacy Zone scrubber enforces hard 500 m minimum floor for HOME zones (ADR-003 §2.5)
+        assertEquals(PrivacyZone.HOME_MIN_RADIUS_METERS, TraVerseUiProjector.fractionToRadiusMeters(0f))
+        assertEquals(1500.0, TraVerseUiProjector.fractionToRadiusMeters(1f))
+        assertEquals("500 М", TraVerseUiProjector.formatRadiusMeters(500.0))
+        assertEquals("1 КМ", TraVerseUiProjector.formatRadiusMeters(1000.0))
+        assertEquals("1.5 КМ", TraVerseUiProjector.formatRadiusMeters(1500.0))
+
+        val pzProj = TraVerseUiProjector.projectPrivacyZone(
+            PrivacyZoneUiState(accessState = AccessState.FREE),
+            sliderFractionOverride = 0f,
+        )
+        assertEquals(500.0, pzProj.radiusMeters)
+        assertEquals("1 ЗОНА (FREE)", pzProj.zoneBadgeValue)
+    }
+
+    @Test
+    fun projectsBulkImportGarageAndPaywallStates() {
+        val importProj = TraVerseUiProjector.projectBulkImport(
+            BulkImportUiState(
+                phase = BulkImportPhase.COMPLETED,
+                totalCount = 10,
+                processedCount = 10,
+                acceptedCount = 8,
+                duplicateCount = 2,
+            ),
+        )
+        assertEquals("ГОТОВ", importProj.progressBadgeText)
+        assertTrue(importProj.dedupToastText.contains("2 дублей"))
+
+        val bikeId = idGen.next()
+        val bike = Bike(
+            id = bikeId,
+            name = "Canyon Grizl CF 7",
+            isPrimary = true,
+            cumulativeDistanceMeters = 2_450_000.0,
+            createdAtMs = 1_770_000_000_000L,
+        )
+        val schedule = MaintenanceSchedule(
+            id = idGen.next(),
+            bikeId = bikeId,
+            componentName = "Chain",
+            intervalMeters = 300_000.0,
+        )
+        val garageProj = TraVerseUiProjector.projectGarage(
+            BikeGarageUiState(
+                bikes = listOf(
+                    BikeGarageItem(
+                        bike = bike,
+                        rideCount = 42,
+                        computedDistanceMeters = 2_450_000.0,
+                        maintenanceStatuses = listOf(
+                            MaintenanceScheduleStatus(schedule, 240_000.0, 0.80, MaintenanceDueStatus.DUE_SOON),
+                        ),
+                    ),
+                ),
+                activeBikeId = bikeId,
+                canManageSecondaryBikes = false,
+            ),
+            chainSliderOverride = null,
+        )
+        assertEquals("2 450 КМ", garageProj.bikeOdometerText)
+        assertEquals("3D-ГАРАЖ · 1 BIKE (FREE)", garageProj.topBarTitle)
+        assertEquals("80%", garageProj.chainPercentText)
+
+        val paywallProj = TraVerseUiProjector.projectPaywall(
+            PaywallUiState(
+                selectedSku = ProductSku.PRO_MONTHLY,
+                accessState = AccessState.FREE,
+                remainingFreeSmartQuests = 3,
+            ),
+        )
+        assertEquals("НАЧАТЬ PRO · $4.99/МЕС", paywallProj.primaryCtaLabel)
+        assertFalse(paywallProj.hasProAccess)
+    }
+}

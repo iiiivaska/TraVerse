@@ -1,0 +1,67 @@
+package com.traverse.app
+
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.view.WindowCompat
+import com.traverse.app.ui.TraVerseAppRoot
+import com.traverse.app.ui.navigation.TraVerseDestination
+import com.traverse.designsystem.generated.TvThemeMode
+
+class MainActivity : ComponentActivity() {
+    private var requestedDestination by mutableStateOf(TraVerseDestination.OnboardingWelcomeZeroLogin)
+    private var requestedThemeOverride by mutableStateOf<TvThemeMode?>(null)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        applyDebugRouteIntent(intent)
+        val appGraph = (application as TraVerseApplication).appGraph
+
+        setContent {
+            TraVerseAppRoot(
+                appGraph = appGraph,
+                initialDestination = requestedDestination,
+                initialThemeOverride = requestedThemeOverride,
+                onActiveThemeChanged = { mode ->
+                    val useLightBars = mode != TvThemeMode.AtlasDark
+                    WindowCompat.getInsetsController(window, window.decorView).apply {
+                        isAppearanceLightStatusBars = useLightBars
+                        isAppearanceLightNavigationBars = useLightBars
+                    }
+                },
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        applyDebugRouteIntent(intent)
+    }
+
+    private fun applyDebugRouteIntent(intent: Intent?) {
+        // INVARIANT: debug route extra is strictly gated behind FLAG_DEBUGGABLE for deterministic QA/screenshot capture.
+        val isDebuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (!isDebuggable || intent == null) return
+
+        TraVerseDestination.fromRouteName(intent.getStringExtra(EXTRA_START_SCREEN))?.let {
+            requestedDestination = it
+        }
+        val rawTheme = intent.getStringExtra(EXTRA_THEME_MODE)
+        requestedThemeOverride = TvThemeMode.entries.firstOrNull {
+            it.name.equals(rawTheme, ignoreCase = true) || it.id.equals(rawTheme, ignoreCase = true)
+        }
+    }
+
+    companion object {
+        const val EXTRA_START_SCREEN: String = "start_screen"
+        const val EXTRA_THEME_MODE: String = "theme_mode"
+    }
+}
