@@ -65,6 +65,11 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AndroidDocumentGatewaysTest {
+    @org.junit.Before
+    fun loadImportClassifier() {
+        System.load(checkNotNull(System.getProperty("traverse.jni.lib.path")))
+    }
+
 
     @Test
     fun recognizesGzipTrackFormatsWithoutGuessingUnknownExtensions() {
@@ -457,6 +462,37 @@ class AndroidDocumentGatewaysTest {
             val ride = (batch.candidates.single().parse() as ImportEntryOutcome.Parsed).ride
             assertEquals(4, ride.track!!.segments.sumOf { it.points.size })
             assertEquals(setOf(HexId(native.latLngToCell(55.75, 37.60, 10))), ride.unlockedHexIds)
+        } finally {
+            graph.close()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun importWithoutDemKeepsFastDescentBeforeMotorizedTailAndTeleport() = runTest {
+        val root = Files.createTempDirectory("import-descent").toFile()
+        val native = JvmJniNativeBridge.loadFromAbsolutePath(checkNotNull(System.getProperty("traverse.jni.lib.path"))).recording
+        val clock = Clock { 1_760_000_000_000L }
+        val ids = UuidV7Generator(clock)
+        val graph = createTestGraph(root, ids.next(), clock, ids, StandardTestDispatcher(testScheduler), native) { HexId(12) }
+        try {
+            val descent = (0..6).map { step ->
+                NativeGpsFix(1000L + step * 5000L, 0.0, step * 0.00069, altitudeM = 60f - step * 5)
+            }
+            val tail = listOf(
+                NativeGpsFix(41000, 0.0, 0.00614),
+                NativeGpsFix(42000, 0.0, 0.05),
+            )
+            val batch = AndroidActivityImportBuilder.stageDocuments(root, graph,
+                listOf("descent.gpx" to { "track".byteInputStream() }),
+            ) { _, _ -> listOf(NativeParsedTrack(NativeImportFormat.GPX, descent + tail)) }.getOrThrow()
+            val ride = (batch.candidates.single().parse() as ImportEntryOutcome.Parsed).ride
+            val expected = descent.zipWithNext().flatMap { (a, b) ->
+                native.trackToCells(listOf(a, b), 10).map(::HexId)
+            }.toSet()
+            assertTrue(expected.size > 1)
+            assertEquals(expected, ride.unlockedHexIds)
+            assertTrue(tail.none { HexId(native.latLngToCell(it.latDeg, it.lonDeg, 10)) in ride.unlockedHexIds })
         } finally {
             graph.close()
             root.deleteRecursively()

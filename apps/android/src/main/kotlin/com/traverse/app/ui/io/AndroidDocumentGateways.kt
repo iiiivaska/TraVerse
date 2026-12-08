@@ -7,7 +7,6 @@ import android.provider.OpenableColumns
 import com.traverse.adapters.nativebridge.NativeImportFormat
 import com.traverse.adapters.nativebridge.NativeParsedTrack
 import com.traverse.app.di.TraVerseAppGraph
-import com.traverse.domain.model.HexId
 import com.traverse.domain.model.IntegrityFlag
 import com.traverse.domain.model.Ride
 import com.traverse.domain.model.RideProvenance
@@ -380,8 +379,7 @@ object AndroidActivityImportBuilder {
                 ?: error("Не удалось определить начальную ячейку")
         val id = graph.idGenerator.next()
         val track = Track(graph.idGenerator.next(), id, segments = segments)
-        val cells =
-            graph.nativeRecording.trackToCells(parsed.points, 10).mapTo(linkedSetOf(), ::HexId)
+        val cells = AndroidImportHexes.withoutDem(parsed.points, graph.nativeRecording)
         return Ride(
             id = id,
             riderId = graph.riderId,
