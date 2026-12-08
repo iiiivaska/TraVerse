@@ -12,6 +12,7 @@ android {
 
     defaultConfig {
         applicationId = "com.traverse.app"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = libs.versions.android.min.sdk.get().toInt()
         targetSdk = libs.versions.android.target.sdk.get().toInt()
         versionCode = 1
@@ -73,6 +74,25 @@ android {
     }
 }
 
+val hostJniDir = layout.buildDirectory.dir("test-jni").get().asFile
+val hostNativeSource = rootProject.file("packages/platform-adapters/native")
+val configureTestJni by tasks.registering(Exec::class) {
+    commandLine("cmake", "-S", hostNativeSource, "-B", hostJniDir,
+        "-DTV_JNI_ENABLE_ASAN=OFF", "-DTV_JNI_BUILD_TESTS=OFF")
+    environment("JAVA_HOME", System.getProperty("java.home"))
+}
+val buildTestJni by tasks.registering(Exec::class) {
+    dependsOn(configureTestJni)
+    commandLine("cmake", "--build", hostJniDir, "--target", "traverse_platform_jni", "--parallel", "3")
+}
+tasks.withType<Test>().configureEach {
+    dependsOn(buildTestJni)
+    val library = hostJniDir.resolve(System.mapLibraryName("traverse_platform_jni"))
+    inputs.file(library)
+    systemProperty("traverse.jni.lib.path", library.absolutePath)
+    jvmArgs("--add-opens=java.base/java.io=ALL-UNNAMED")
+}
+
 dependencies {
     implementation(project(":packages:presentation-core"))
     implementation("com.traverse.sdk:android:0.2.0-SNAPSHOT")
@@ -92,6 +112,9 @@ dependencies {
     implementation(libs.sqldelight.android.driver)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)
+
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
 
     testImplementation(kotlin("test-junit"))
     testImplementation(libs.kotlinx.coroutines.test)

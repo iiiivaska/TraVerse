@@ -22,6 +22,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
@@ -96,7 +97,9 @@ fun RideHudActiveSunlightScreen(
                 state = if (hud.isPaused) TvStatusChipState.Paused else TvStatusChipState.Active,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = theme.metrics.spacingMd)
+                    .padding(bottom = theme.metrics.spacingMd + with(LocalDensity.current) {
+                        theme.typography.bodyCaption.textStyle.lineHeight.toDp()
+                    })
                     .clickable(onClick = onOpenGpsLostTunnel),
             )
         }
@@ -244,7 +247,9 @@ fun RideHudGpsLostTunnelScreen(
                 state = TvStatusChipState.SignalLost,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = theme.metrics.spacingMd)
+                    .padding(bottom = theme.metrics.spacingMd + with(LocalDensity.current) {
+                        theme.typography.bodyCaption.textStyle.lineHeight.toDp()
+                    })
                     .clickable(onClick = onReturnToActiveHud),
             )
         }

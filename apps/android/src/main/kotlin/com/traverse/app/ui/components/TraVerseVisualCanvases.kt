@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.traverse.designsystem.components.TvOverlayBadge
 import com.traverse.designsystem.generated.LocalTvTheme
 import com.traverse.designsystem.generated.TvTheme
 import com.traverse.designsystem.generated.TvThemeMode
@@ -73,20 +74,46 @@ fun AtlasMapBackdrop(
     privacyRadiusFraction: Float = 0.0f,
     privacyCenter: com.traverse.domain.model.GeoCoordinate? = null,
     privacyRadiusMeters: Double = 0.0,
+    overlayLabel: String? = null,
 ) {
     val host = LocalMapHost.current
-    if (host != null && style != AtlasBackdropStyle.SHARE_POSTCARD && host.packAvailable) {
-        Box(modifier.fillMaxSize()) {
+    val theme = LocalTvTheme.current
+    Box(modifier.fillMaxSize()) {
+        if (host != null && style != AtlasBackdropStyle.SHARE_POSTCARD && host.packAvailable) {
             TraVerseLiveMapLibreHost(host, style, privacyCenter, privacyRadiusMeters)
+        } else {
+            IllustratedMapBackdrop(style, privacyRadiusFraction)
         }
-        return
+        if (overlayLabel != null) {
+            TvOverlayBadge(
+                leadingText = overlayLabel,
+                trailingText = OSM_ATTRIBUTION,
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .padding(horizontal = theme.metrics.safeAreaSide, vertical = theme.metrics.spacingMd),
+            )
+        } else if (style != AtlasBackdropStyle.SHARE_POSTCARD) {
+            Text(
+                text = OSM_ATTRIBUTION,
+                style = theme.typography.bodyCaption.textStyle,
+                color = theme.colors.inkPrimary,
+                modifier = Modifier.align(Alignment.BottomEnd)
+                    .background(theme.colors.surfaceCard)
+                    .padding(horizontal = theme.metrics.spacingXs),
+            )
+        }
     }
+}
+
+internal const val OSM_ATTRIBUTION = "© OpenStreetMap contributors"
+
+@Composable
+private fun IllustratedMapBackdrop(style: AtlasBackdropStyle, privacyRadiusFraction: Float) {
     val theme = LocalTvTheme.current
     val isDark = theme.mode == TvThemeMode.AtlasDark
     val isSunlight = theme.isOpaqueSurfaceRequired
 
     Box(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
             .background(theme.colors.surfaceElevated)
             .drawWithCache {

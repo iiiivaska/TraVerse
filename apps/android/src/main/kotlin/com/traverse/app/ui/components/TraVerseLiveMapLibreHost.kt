@@ -33,6 +33,7 @@ import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
+import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
@@ -47,7 +48,7 @@ internal class LiveMapHost(val graph: TraVerseAppGraph, val preview: Boolean) {
 
 internal val LocalMapHost = staticCompositionLocalOf<LiveMapHost?> { null }
 
-private val previewWaypoints =
+internal val moscowQuestWaypoints =
     listOf(
         GeoCoordinate(55.7313, 37.6001),
         GeoCoordinate(55.7270, 37.5917),
@@ -96,7 +97,7 @@ internal fun offlineStyle(tiles: File, theme: TvTheme, relief: Boolean): String 
             ),
             """{"id":"planned-route","type":"line","source":"route","paint":{"line-color":"${theme.mapFog.routeHighlight.css()}","line-width":5}}""",
         )
-    return """{"version":8,"sources":{"moscow":{"type":"vector","url":"pmtiles://file://${tiles.absolutePath}","attribution":"© OpenStreetMap contributors"},"route":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}},"layers":[${layers.joinToString()}]}"""
+    return """{"version":8,"sources":{"moscow":{"type":"vector","url":"pmtiles://file://${tiles.absolutePath}","attribution":"$OSM_ATTRIBUTION"},"route":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}},"layers":[${layers.joinToString()}]}"""
 }
 
 @Composable
@@ -206,6 +207,8 @@ internal fun TraVerseLiveMapLibreHost(
                 }
             }
         if (active != null) {
+            active.uiSettings.isLogoEnabled = false
+            active.uiSettings.isAttributionEnabled = false
             active.addOnCameraIdleListener(idle)
             val camera = active.cameraPosition
             active.cameraPosition =
@@ -252,23 +255,26 @@ internal fun TraVerseLiveMapLibreHost(
             )
         }
     }
-    LaunchedEffect(style, privacyCenter, privacyRadiusMeters, viewport) {
+    LaunchedEffect(style, privacyCenter, privacyRadiusMeters, backdrop) {
         val loaded = style ?: return@LaunchedEffect
-        if (backdrop != AtlasBackdropStyle.PRIVACY_ZONE_EDIT) return@LaunchedEffect
-        val projection = map?.projection ?: return@LaunchedEffect
         loaded.getLayer("privacy-boundary")?.let { loaded.removeLayer(it) }
         loaded.getSource("privacy-center")?.let { loaded.removeSource(it) }
-        if (privacyCenter != null) {
+        if (backdrop == AtlasBackdropStyle.PRIVACY_ZONE_EDIT && privacyCenter != null) {
             val center = Point.fromLngLat(privacyCenter.lonDeg, privacyCenter.latDeg)
-            val radius =
-                privacyRadiusMeters / projection.getMetersPerPixelAtLatitude(privacyCenter.latDeg)
+            // MapLibre uses 512 logical pixels per tile, twice the 256-pixel Mercator reference.
+            val latitude = privacyCenter.latDeg.coerceIn(-85.05112878, 85.05112878)
+            val radiusAtZero = 2 * privacyRadiusMeters / (156543.03392 * kotlin.math.cos(Math.toRadians(latitude)))
+            val radius = Expression.interpolate(
+                Expression.exponential(2), Expression.zoom(),
+                Expression.stop(0, radiusAtZero), Expression.stop(22, Math.scalb(radiusAtZero, 22)),
+            )
             loaded.addSource(GeoJsonSource("privacy-center", center))
             loaded.addLayer(
                 CircleLayer("privacy-boundary", "privacy-center")
                     .withProperties(
                         PropertyFactory.circleColor(theme.mapFog.privacyZone.css()),
                         PropertyFactory.circleOpacity(theme.mapFog.privacyZone.alpha),
-                        PropertyFactory.circleRadius(radius.toFloat()),
+                        PropertyFactory.circleRadius(radius),
                     )
             )
         }
@@ -279,7 +285,7 @@ internal fun TraVerseLiveMapLibreHost(
             graph.foregroundRouting.whileInUse {
                 if (host.preview && previewLine == null) {
                     previewLine = withContext(Dispatchers.IO) {
-                        graph.routingAdapter.computeRoute(previewWaypoints)?.let {
+                        graph.routingAdapter.computeRoute(moscowQuestWaypoints)?.let {
                             LineString.fromPolyline(it.encodedPolyline, it.polylinePrecision)
                         }
                     }

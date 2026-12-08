@@ -4,6 +4,8 @@
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
+#include <initializer_list>
+#include <strings.h>
 #include <unistd.h>
 
 namespace {
@@ -17,7 +19,15 @@ struct Entries {
 tv_rec_status_t stage_entry(const tv_rec_zip_entry_info_t* info, const uint8_t* bytes, size_t size, void* context) {
     auto& entries = *static_cast<Entries*>(context);
     const auto length = std::strlen(info->path);
-    if (length && info->path[length - 1] == '/') return size == 0 ? TV_REC_OK : TV_REC_ERR_CORRUPT_DATA;
+    bool activity = false;
+    for (const char* suffix : {".fit", ".gpx", ".tcx", ".fit.gz", ".gpx.gz", ".tcx.gz"}) {
+        const auto n = std::strlen(suffix);
+        if (length >= n && strcasecmp(info->path + length - n, suffix) == 0) {
+            activity = true;
+            break;
+        }
+    }
+    if (!activity) return TV_REC_OK;
     if (std::fwrite(info->path, 1, length + 1, entries.names) != length + 1) return TV_REC_ERR_IO;
     if (size > entries.remaining) return TV_REC_ERR_CORRUPT_DATA;
     entries.remaining -= size;
