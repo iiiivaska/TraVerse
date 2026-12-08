@@ -6,15 +6,16 @@ public struct CyclingWorkout: Sendable {
     public let sourceBundleID: String?
     public let startMs, endMs: Int64
     public let distance: Double
-    public let points: [NativeTrackPoint]
+    public let readRoute: @Sendable () async throws -> [NativeTrackPoint]
 
-    public init(id: UUID, startMs: Int64, endMs: Int64, distance: Double, points: [NativeTrackPoint], sourceBundleID: String? = nil) {
+    public init(id: UUID, startMs: Int64, endMs: Int64, distance: Double, sourceBundleID: String? = nil,
+                readRoute: @escaping @Sendable () async throws -> [NativeTrackPoint]) {
         self.sourceBundleID = sourceBundleID
         self.id = id
         self.startMs = startMs
         self.endMs = endMs
         self.distance = distance
-        self.points = points
+        self.readRoute = readRoute
     }
 }
 
@@ -40,12 +41,15 @@ public struct LiveHealthKitImportAdapter: TraVerseHealthKitImportPort {
         var rides = 0
         var opened = 0
         for workout in try await store.authorizedCyclingWorkouts() {
-            guard let first = workout.points.first else { continue }
-            let cells = try nativeCore.trackToCells(workout.points, resolution: 10)
+            try Task.checkCancellation()
+            guard try await !storage.hasExternalWorkout(workout.id) else { continue }
+            let points = try await workout.readRoute()
+            guard let first = points.first else { continue }
+            let cells = try nativeCore.trackToCells(points, resolution: 10)
             let start = try nativeCore.latLngToCell(lat: first.lat, lon: first.lon, resolution: 8)
             let parents = try Set(cells.map { try nativeCore.cellToParent($0, resolution: 7) })
             let rideID = TraVerseUuidV7Generator.generate(timestampMs: workout.startMs)
-            let segments = Dictionary(grouping: workout.points, by: \.segment).sorted { $0.key < $1.key }.map { index, fixes -> [String: Any] in
+            let segments = Dictionary(grouping: points, by: \.segment).sorted { $0.key < $1.key }.map { index, fixes -> [String: Any] in
                 ["index": index, "points": fixes.map { ["latDeg": $0.lat, "lonDeg": $0.lon, "timestampMs": $0.timestampMs] as [String: Any] }]
             }
             var provenance: [String: Any] = ["sourceProvider": "APPLE_HEALTHKIT", "externalSourceId": workout.id.uuidString,
@@ -79,23 +83,27 @@ public struct HealthKitCyclingStore: CyclingWorkoutReading {
         guard HKHealthStore.isHealthDataAvailable() else { throw TraVerseHealthKitImportError.importServiceUnavailable }
         try await store.requestAuthorization(toShare: [], read: [HKObjectType.workoutType(), HKSeriesType.workoutRoute()])
         let query = HKSampleQueryDescriptor(predicates: [.workout(HKQuery.predicateForWorkouts(with: .cycling))], sortDescriptors: [])
-        var rides = [CyclingWorkout]()
-        for workout in try await query.result(for: store) {
-            let routes = HKSampleQueryDescriptor(predicates: [.workoutRoute(HKQuery.predicateForObjects(from: workout))],
-                sortDescriptors: [SortDescriptor(\.startDate)])
-            var fixes = [NativeTrackPoint]()
-            for (index, route) in try await routes.result(for: store).enumerated() {
-                for try await location in HKWorkoutRouteQueryDescriptor(route).results(for: store) {
-                    fixes.append(NativeTrackPoint(timestampMs: Int64(location.timestamp.timeIntervalSince1970 * 1000),
-                        lat: location.coordinate.latitude, lon: location.coordinate.longitude, altitude: Float(location.altitude),
-                        accuracy: Float(max(0, location.horizontalAccuracy)), segment: UInt32(index)))
+        return try await query.result(for: store).map { workout in
+            CyclingWorkout(id: workout.uuid, startMs: Int64(workout.startDate.timeIntervalSince1970 * 1000),
+                endMs: Int64(workout.endDate.timeIntervalSince1970 * 1000), distance: workout.totalDistance?.doubleValue(for: .meter()) ?? 0,
+                sourceBundleID: workout.sourceRevision.source.bundleIdentifier) {
+                    try await Self.readRoute(for: workout, from: store)
                 }
-            }
-            rides.append(CyclingWorkout(id: workout.uuid, startMs: Int64(workout.startDate.timeIntervalSince1970 * 1000),
-                endMs: Int64(workout.endDate.timeIntervalSince1970 * 1000),
-                distance: workout.totalDistance?.doubleValue(for: .meter()) ?? 0, points: fixes, sourceBundleID: workout.sourceRevision.source.bundleIdentifier))
         }
-        return rides
+    }
+
+    private static func readRoute(for workout: HKWorkout, from store: HKHealthStore) async throws -> [NativeTrackPoint] {
+        let routes = HKSampleQueryDescriptor(predicates: [.workoutRoute(HKQuery.predicateForObjects(from: workout))],
+            sortDescriptors: [SortDescriptor(\.startDate)])
+        var fixes = [NativeTrackPoint]()
+        for (index, route) in try await routes.result(for: store).enumerated() {
+            for try await location in HKWorkoutRouteQueryDescriptor(route).results(for: store) {
+                fixes.append(NativeTrackPoint(timestampMs: Int64(location.timestamp.timeIntervalSince1970 * 1000),
+                    lat: location.coordinate.latitude, lon: location.coordinate.longitude, altitude: Float(location.altitude),
+                    accuracy: Float(max(0, location.horizontalAccuracy)), segment: UInt32(index)))
+            }
+        }
+        return fixes
     }
 }
 #endif

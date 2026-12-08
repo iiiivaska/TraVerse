@@ -56,10 +56,13 @@ class StorageRepository(
         ).restoredRides
     }
 
+    internal fun hasExternalWorkout(externalId: String): Boolean =
+        hkDb.healthKitDatabaseQueries.hasExternalWorkout(externalId).executeAsOne()
+
     internal fun importHealthKitRide(ride: Ride): Set<HexId>? = storageTransaction {
         require(ride.provenance.sourceProvider == SourceProvider.APPLE_HEALTHKIT)
         val externalId = requireNotNull(ride.provenance.externalSourceId)
-        if (hkDb.healthKitDatabaseQueries.hasExternalWorkout(externalId).executeAsOne()) return@storageTransaction null
+        if (hasExternalWorkout(externalId)) return@storageTransaction null
 
         val newlyOpened = ride.unlockedHexIds.filterTo(mutableSetOf()) {
             cacheDb.unlockedHexCacheDatabaseQueries.selectUnlockedHexById(it.raw).executeAsOneOrNull() == null

@@ -35,6 +35,7 @@ public struct LiveRouteGpxExportAdapter: TraVerseRouteGpxExportPort {
             .replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")
         var xml = #"<gpx xmlns="http://www.topografix.com/GPX/1/1" version="1.1" creator="TraVerse"><trk><name>"# + title + "</name>"
+        let locale = Locale(identifier: "en_US_POSIX")
         var segment: UInt32?
         for point in visible {
             guard (-90...90).contains(point.lat), (-180...180).contains(point.lon) else { throw CocoaError(.fileReadCorruptFile) }
@@ -43,7 +44,9 @@ public struct LiveRouteGpxExportAdapter: TraVerseRouteGpxExportPort {
                 segment = point.segment
                 xml += "<trkseg>"
             }
-            xml += #"<trkpt lat="\#(point.lat)" lon="\#(point.lon)"/>"#
+            let latitude = String(format: "%.7f", locale: locale, point.lat)
+            let longitude = String(format: "%.7f", locale: locale, point.lon)
+            xml += #"<trkpt lat="\#(latitude)" lon="\#(longitude)"/>"#
         }
         xml += "</trkseg></trk></gpx>"
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".gpx")

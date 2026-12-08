@@ -32,6 +32,9 @@ class IosAtlasStorage @Throws(Exception::class) constructor(mainPath: String, hk
     fun unlockedCellIds(): List<Long> = cacheDb.unlockedHexCacheDatabaseQueries.selectUnlockedCellIds().executeAsList()
 
     @Throws(Exception::class)
+    fun hasExternalWorkout(externalId: String): Boolean = repository.hasExternalWorkout(externalId)
+
+    @Throws(Exception::class)
     fun importHealthKitRide(json: String): Int =
         repository.importHealthKitRide(Json.decodeFromString<Ride>(json))?.size ?: -1
 

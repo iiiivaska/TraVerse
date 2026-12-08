@@ -38,8 +38,9 @@ final class AtlasStorageTests: XCTestCase {
         let cell = try core.latLngToCell(lat: point.lat, lon: point.lon, resolution: 10)
 
         // Initialize the native drivers through their normal entry point.
-        let distant = Store(workout: CyclingWorkout(id: UUID(), startMs: 9000000, endMs: 9010000, distance: 0,
-            points: [NativeTrackPoint(timestampMs: 9000000, lat: 55.77, lon: 37.61)]))
+        let distant = Store(workout: CyclingWorkout(id: UUID(), startMs: 9000000, endMs: 9010000, distance: 0) {
+            [NativeTrackPoint(timestampMs: 9000000, lat: 55.77, lon: 37.61)]
+        })
         _ = try await LiveHealthKitImportAdapter(store: distant, storage: storage, nativeCore: core, riderID: rider).requestAuthorizationAndImportRides()
         let main = try AtlasSQLite(paths.mainSqliteURL)
         let insert = """
@@ -50,7 +51,7 @@ final class AtlasStorageTests: XCTestCase {
         try main.execute(insert)
         try main.execute("INSERT INTO ride_hex_witness VALUES ('\(id)',\(cell),2,1000)")
         let adapter = LiveHealthKitImportAdapter(store: Store(workout: CyclingWorkout(id: UUID(), startMs: 1000,
-            endMs: 2000, distance: 0, points: [point])), storage: storage, nativeCore: core, riderID: rider)
+            endMs: 2000, distance: 0) { [point] }), storage: storage, nativeCore: core, riderID: rider)
         let pack = paths.regionPacksDirectoryURL.appendingPathComponent("moscow")
         try FileManager.default.createDirectory(at: pack, withIntermediateDirectories: true)
         try Data().write(to: pack.appendingPathComponent("basemap.pmtiles"))

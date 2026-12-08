@@ -2,6 +2,7 @@ import Foundation
 import TraVerseAppCore
 
 public protocol AtlasRideStorage: Sendable {
+    func hasExternalWorkout(_ id: UUID) async throws -> Bool
     func ingestHealthKitRide(json: String) async throws -> Int?
     func exportAtlasEntries(from mainDatabase: URL) async throws -> [String: String]
     func restoreAtlasEntries(_ entries: [String: String], into mainDatabase: URL) async throws -> Int
@@ -18,6 +19,10 @@ public actor LiveAtlasRideStorage: AtlasRideStorage {
 
     public func unlockedCellIDs() throws -> [UInt64] {
         try open().unlockedCellIds().map(\.uint64Value)
+    }
+
+    public func hasExternalWorkout(_ id: UUID) throws -> Bool {
+        try open().hasExternalWorkout(externalId: id.uuidString)
     }
 
     public func ingestHealthKitRide(json: String) throws -> Int? {

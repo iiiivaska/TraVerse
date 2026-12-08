@@ -27,6 +27,8 @@ private struct ThreadCheckingBridge: NativeCoreBridging {
 private actor StorageProbe: AtlasRideStorage {
     private var seen = Set<String>()
 
+    func hasExternalWorkout(_ id: UUID) -> Bool { seen.contains(id.uuidString) }
+
     func ingestHealthKitRide(json: String) throws -> Int? {
         let ride = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
         let source = try XCTUnwrap(ride["provenance"] as? [String: Any])
@@ -108,13 +110,13 @@ final class LivePortsTests: XCTestCase {
         XCTAssertEqual(xml.components(separatedBy: "<trkseg>").count - 1, 2)
     }
     func testPersonalBikeComputerKeepsStartWhileSharingMasksIt() async throws {
-        let home = NativeTrackPoint(timestampMs: 1, lat: 0, lon: 0)
+        let home = NativeTrackPoint(timestampMs: 1, lat: 0.00001, lon: -0.00001)
         let outside = NativeTrackPoint(timestampMs: 2, lat: 0, lon: 0.02)
         let adapter = LiveRouteGpxExportAdapter(nativeCore: try bridge(), plannedRoute: { [home, outside] },
             activeZones: { [NativeCircle(lat: 0, lon: 0, radiusMeters: 500)] })
         let personal = try await adapter.exportPlannedRouteGpx(routeTitle: "Garmin")
         defer { try? FileManager.default.removeItem(at: personal.fileURL) }
-        let start = #"<trkpt lat="0.0" lon="0.0"/>"#
+        let start = #"<trkpt lat="0.0000100" lon="-0.0000100"/>"#
         XCTAssertTrue(try String(contentsOf: personal.fileURL).contains(start))
         for source in [SharedGpxSource.plannedRoute, .completedRide([home, outside])] {
             let shared = try await adapter.exportSharedGpx(title: "Ride", source: source)
@@ -142,23 +144,28 @@ final class LivePortsTests: XCTestCase {
             XCTFail("Accepted HealthKit database")
         } catch { XCTAssertEqual(error as? TraVerseAtlasBackupError, .healthKitPhiPathForbidden) }
     }
-    func testHealthKitImportIsIsolatedAndRepeatable() async throws {
-        struct Store: CyclingWorkoutReading {
+    func testRepeatedHealthKitImportSkipsPreviouslyStoredWorkoutBeforeReadingRoute() async throws {
+        actor Store: CyclingWorkoutReading {
+            let id = UUID()
+            private(set) var routeReads = 0
+
             func authorizedCyclingWorkouts() async throws -> [CyclingWorkout] {
-                [CyclingWorkout(id: UUID(uuidString: "ba24b7dc-e11c-44e1-b75c-ed766d693be6")!, startMs: 1, endMs: 2,
-                    distance: 0, points: [NativeTrackPoint(timestampMs: 1, lat: 55.75, lon: 37.62)])]
+                [CyclingWorkout(id: id, startMs: 1, endMs: 2, distance: 0) { await self.readRoute() }]
+            }
+
+            func readRoute() -> [NativeTrackPoint] {
+                routeReads += 1
+                return [NativeTrackPoint(timestampMs: 1, lat: 55.75, lon: 37.62)]
             }
         }
-        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
-        defer { try? FileManager.default.removeItem(at: base) }
-        try FileManager.default.createDirectory(at: paths.healthKitDirectoryURL, withIntermediateDirectories: true)
-        let adapter = LiveHealthKitImportAdapter(store: Store(), storage: StorageProbe(), nativeCore: try bridge(), riderID: TraVerseUuidV7Generator.generate())
+        let store = Store()
+        let adapter = LiveHealthKitImportAdapter(store: store, storage: StorageProbe(), nativeCore: try bridge(), riderID: TraVerseUuidV7Generator.generate())
         let result = try await adapter.requestAuthorizationAndImportRides()
         XCTAssertEqual(result, HealthKitImportResult(importedRideCount: 1, unlockedHexCount: 1))
         let repeatImport = try await adapter.requestAuthorizationAndImportRides()
-        XCTAssertEqual(repeatImport.importedRideCount, 0)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: paths.mainSqliteURL.path))
+        XCTAssertEqual(repeatImport, HealthKitImportResult(importedRideCount: 0, unlockedHexCount: 0))
+        let reads = await store.routeReads
+        XCTAssertEqual(reads, 1)
     }
     func testStyleUsesInstalledMoscowTilesAndThemePalette() throws {
         for mode in TvThemeMode.allCases {

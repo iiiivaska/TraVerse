@@ -151,11 +151,18 @@ private struct AtlasMapView: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeUIView(context: Context) -> MLNMapView {
-        MapLibreLogClamp.configure(profile: .release)
         MLNLoggingConfiguration.shared.loggingLevel = .error
-        MLNLoggingConfiguration.shared.handler = { _, _, _, message in
-            MapLibreLogClamp.ingestMapLibreLog(severity: .error, rawMessage: message)
+        MLNLoggingConfiguration.shared.handler = { level, _, _, message in
+            let severity: MapLibreLogSeverity
+            switch level {
+            case .fault, .error: severity = .error
+            case .warning: severity = .warning
+            case .info: severity = .info
+            default: severity = .debug
+            }
+            MapLibreLogClamp.ingestMapLibreLog(severity: severity, rawMessage: message)
         }
+        MapLibreLogClamp.configure(profile: .release)
         let map = MLNMapView(frame: .zero, styleJSON: context.coordinator.style(self))
         map.delegate = context.coordinator
         context.coordinator.viewport?.redraw = { [weak map] in
