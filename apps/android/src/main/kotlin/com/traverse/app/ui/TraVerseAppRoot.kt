@@ -215,7 +215,13 @@ fun TraVerseAppRoot(
         contract = ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        if (!AndroidActivityImportBuilder.canStartNewImportSelection(appGraph.bulkImportViewModel.uiState.value.phase)) {
+            return@rememberLauncherForActivityResult
+        }
         uiScope.launch {
+            if (!AndroidActivityImportBuilder.canStartNewImportSelection(appGraph.bulkImportViewModel.uiState.value.phase)) {
+                return@launch
+            }
             importReadErrorMessage = null
             val previousDir = activeImportStagingDir
             activeImportStagingDir = null
@@ -230,6 +236,10 @@ fun TraVerseAppRoot(
             }
             prepared.fold(
                 onSuccess = { batch ->
+                    if (!AndroidActivityImportBuilder.canStartNewImportSelection(appGraph.bulkImportViewModel.uiState.value.phase)) {
+                        withContext(Dispatchers.IO) { batch.batchDir.deleteRecursively() }
+                        return@fold
+                    }
                     activeImportStagingDir = batch.batchDir
                     appGraph.bulkImportViewModel.onIntent(BulkImportIntent.StartImport(batch.candidates))
                 },
@@ -631,8 +641,10 @@ fun TraVerseAppRoot(
                     bulkImport = bulkImport,
                     onOpenPrivacyZone = { navigateTo(TraVerseDestination.SettingsPrivacyZoneEdit) },
                     onPickSingleFile = {
-                        importReadErrorMessage = null
-                        activityImportLauncher.launch(arrayOf("*/*"))
+                        if (AndroidActivityImportBuilder.canStartNewImportSelection(importState.phase)) {
+                            importReadErrorMessage = null
+                            activityImportLauncher.launch(arrayOf("*/*"))
+                        }
                     },
                 )
             }

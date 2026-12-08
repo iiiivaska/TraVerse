@@ -46,6 +46,7 @@ import com.traverse.designsystem.components.TvProfileMetricItem
 import com.traverse.designsystem.components.TvProfileMetricTone
 import com.traverse.designsystem.components.TvProfileSummaryCard
 import com.traverse.designsystem.components.TvSecondaryButton
+import com.traverse.designsystem.components.TvSecondaryButtonState
 import com.traverse.designsystem.components.TvTactileDock
 import com.traverse.designsystem.components.TvTactileScrubber
 import com.traverse.designsystem.components.TvToast
@@ -145,6 +146,11 @@ fun ImportLocalBulkZipScreen(
         TvSecondaryButton(
             title = "ДОБАВИТЬ .FIT / .GPX / .TCX",
             onClick = onPickSingleFile,
+            state = if (bulkImport.phase == BulkImportPhase.RUNNING) {
+                TvSecondaryButtonState.Disabled
+            } else {
+                TvSecondaryButtonState.Default
+            },
         )
     }
 }

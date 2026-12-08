@@ -515,6 +515,73 @@ class AndroidDocumentGatewaysTest {
         }
     }
 
+    @Test
+    fun saxParserRejectsXxeDoctypeAndEnforcesTrackpointCap() = runTest {
+        val tempRoot = Files.createTempDirectory("traverse-sax-hardening").toFile()
+        try {
+            val clock = Clock { 1_760_000_000_000L }
+            val idGen = UuidV7Generator(clock)
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val startRes8 = HexId(0x881f1d4a89fffffL)
+            val graph = createTestGraph(File(tempRoot, "sax"), idGen.next(), clock, idGen, dispatcher) { startRes8 }
+
+            val xxeFile = File(tempRoot, "xxe.gpx")
+            xxeFile.writeText(
+                """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <!DOCTYPE gpx [ <!ENTITY xxe SYSTEM "file:///etc/passwd"> ]>
+                <gpx version="1.1">
+                  <trk><name>&xxe;</name><trkseg>
+                    <trkpt lat="48.1372" lon="11.5756"><time>2026-12-07T08:00:00Z</time></trkpt>
+                  </trkseg></trk>
+                </gpx>
+                """.trimIndent(),
+                Charsets.UTF_8,
+            )
+            val xxeOutcome = AndroidActivityImportBuilder.parseActivityFile(
+                entryPath = "xxe.gpx",
+                provider = SourceProvider.FILE_IMPORT_GPX,
+                stagedFile = xxeFile,
+                appGraph = graph,
+            )
+            assertTrue(xxeOutcome is ImportEntryOutcome.Failed)
+
+            val capFile = File(tempRoot, "three-pts.gpx")
+            capFile.writeText(
+                """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <gpx version="1.1">
+                  <trk><name>Cap Test</name><trkseg>
+                    <trkpt lat="48.1372" lon="11.5756"><time>2026-12-07T08:00:00Z</time></trkpt>
+                    <trkpt lat="48.1390" lon="11.5780"><time>2026-12-07T08:01:00Z</time></trkpt>
+                    <trkpt lat="48.1410" lon="11.5820"><time>2026-12-07T08:02:00Z</time></trkpt>
+                  </trkseg></trk>
+                </gpx>
+                """.trimIndent(),
+                Charsets.UTF_8,
+            )
+            val capOutcome = AndroidActivityImportBuilder.parseActivityFile(
+                entryPath = "three-pts.gpx",
+                provider = SourceProvider.FILE_IMPORT_GPX,
+                stagedFile = capFile,
+                appGraph = graph,
+                maxTrackPoints = 2,
+            )
+            assertTrue(capOutcome is ImportEntryOutcome.Failed)
+            graph.close()
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun concurrentImportGuardBlocksSelectionWhileRunning() {
+        assertTrue(!AndroidActivityImportBuilder.canStartNewImportSelection(BulkImportPhase.RUNNING))
+        assertTrue(AndroidActivityImportBuilder.canStartNewImportSelection(BulkImportPhase.IDLE))
+        assertTrue(AndroidActivityImportBuilder.canStartNewImportSelection(BulkImportPhase.COMPLETED))
+        assertTrue(AndroidActivityImportBuilder.canStartNewImportSelection(BulkImportPhase.CANCELLED))
+    }
+
     private fun createTestGraph(
         rootDir: File,
         riderId: com.traverse.domain.model.UuidV7,

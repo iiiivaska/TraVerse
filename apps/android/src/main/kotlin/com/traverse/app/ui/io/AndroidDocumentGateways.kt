@@ -11,13 +11,18 @@ import com.traverse.domain.model.SourceProvider
 import com.traverse.domain.model.Track
 import com.traverse.domain.model.TrackPoint
 import com.traverse.domain.model.TrackSegment
+import com.traverse.presentation.imports.BulkImportPhase
 import com.traverse.presentation.imports.ImportCandidate
 import com.traverse.presentation.imports.ImportEntryOutcome
 import com.traverse.storage.backup.AtlasBackupSecurityException
 import com.traverse.storage.backup.AtlasRestoreSummary
 import com.traverse.storage.backup.ZipEntryValidator
 import kotlinx.coroutines.CancellationException
-import org.w3c.dom.Element
+import org.xml.sax.Attributes
+import org.xml.sax.InputSource
+import org.xml.sax.SAXException
+import org.xml.sax.ext.DefaultHandler2
+import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -30,7 +35,7 @@ import java.util.Locale
 import java.util.UUID
 import java.util.zip.ZipInputStream
 import javax.xml.XMLConstants
-import javax.xml.parsers.DocumentBuilderFactory
+import javax.xml.parsers.SAXParserFactory
 
 data class AtlasBackupExportResult(
     val zipBytes: ByteArray,
@@ -92,6 +97,11 @@ object AndroidActivityImportBuilder {
     private const val MAX_ZIP_COMPRESSION_RATIO: Long = 100L
     private const val RATIO_CHECK_MIN_BYTES: Long = 1024L * 1024L
     private const val IMPORT_STAGING_DIR_NAME: String = "import_staging"
+    private const val MAX_XML_VALUE_CHARS: Int = 128
+    const val MAX_TRACK_POINTS: Int = 250_000
+
+    fun canStartNewImportSelection(phase: BulkImportPhase): Boolean =
+        phase != BulkImportPhase.RUNNING
 
     fun prepareCandidatesFromUrisSafely(
         contentResolver: ContentResolver,
@@ -246,7 +256,10 @@ object AndroidActivityImportBuilder {
     }
 
     private fun defaultStagingRoot(appGraph: TraVerseAppGraph): File =
-        File(appGraph.storagePaths.cacheDbFile.parentFile ?: File(System.getProperty("java.io.tmpdir")), IMPORT_STAGING_DIR_NAME)
+        File(
+            appGraph.storagePaths.cacheDbFile.parentFile ?: File(System.getProperty("java.io.tmpdir") ?: "."),
+            IMPORT_STAGING_DIR_NAME,
+        )
 
     private fun createBatchDir(stagingRoot: File): File {
         val root = File(stagingRoot, IMPORT_STAGING_DIR_NAME)
@@ -415,8 +428,7 @@ object AndroidActivityImportBuilder {
                     if (!stagedFile.exists()) {
                         ImportEntryOutcome.Failed("Staged import file unavailable")
                     } else {
-                        val bytes = stagedFile.readBytes()
-                        parseActivityBytes(entryPath, provider, bytes, appGraph)
+                        parseActivityFile(entryPath, provider, stagedFile, appGraph)
                     }
                 } finally {
                     stagedFile.delete()
@@ -428,22 +440,31 @@ object AndroidActivityImportBuilder {
         )
     }
 
-    internal suspend fun parseActivityBytes(
+    internal suspend fun parseActivityFile(
         entryPath: String,
         provider: SourceProvider,
-        bytes: ByteArray,
+        stagedFile: File,
         appGraph: TraVerseAppGraph,
+        maxTrackPoints: Int = MAX_TRACK_POINTS,
     ): ImportEntryOutcome {
-        if (bytes.isEmpty()) {
+        if (!stagedFile.exists() || stagedFile.length() <= 0L) {
             return ImportEntryOutcome.Failed("Empty activity file")
         }
         if (provider == SourceProvider.FILE_IMPORT_FIT) {
             return ImportEntryOutcome.Failed("Binary .fit decoding requires native FIT JNI binding")
         }
-        val segments = when (provider) {
-            SourceProvider.FILE_IMPORT_GPX -> parseGpxSegments(bytes)
-            SourceProvider.FILE_IMPORT_TCX -> parseTcxSegments(bytes)
-            else -> emptyList()
+        val segments = try {
+            BufferedInputStream(FileInputStream(stagedFile)).use { stream ->
+                when (provider) {
+                    SourceProvider.FILE_IMPORT_GPX -> parseGpxSegments(stream, maxTrackPoints)
+                    SourceProvider.FILE_IMPORT_TCX -> parseTcxSegments(stream, maxTrackPoints)
+                    else -> emptyList()
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (err: Exception) {
+            return ImportEntryOutcome.Failed(appGraph.redactor.redactMessage(err.message ?: "Malformed activity XML"))
         }
         val allPoints = segments.flatMap { it.points }
         if (allPoints.isEmpty()) {
@@ -484,97 +505,266 @@ object AndroidActivityImportBuilder {
         return ImportEntryOutcome.Parsed(ride)
     }
 
-    private fun parseGpxSegments(bytes: ByteArray): List<TrackSegment> {
-        val doc = newHardenedXmlFactory().newDocumentBuilder().parse(ByteArrayInputStream(bytes))
-        val trksegNodes = doc.getElementsByTagName("trkseg")
+    // INVARIANT: ADR-003 §2.4 — stream GPX/TCX via XXE-hardened SAX directly from disk without loading ByteArray or DOM trees into heap.
+    internal fun parseGpxSegments(
+        input: InputStream,
+        maxTrackPoints: Int = MAX_TRACK_POINTS,
+    ): List<TrackSegment> {
         val segments = ArrayList<TrackSegment>()
-        if (trksegNodes.length > 0) {
-            for (s in 0 until trksegNodes.length) {
-                val segEl = trksegNodes.item(s) as? Element ?: continue
-                val pts = extractGpxPoints(segEl, fallbackBaseMs = s.toLong() * 60_000L)
-                if (pts.isNotEmpty()) {
-                    segments += TrackSegment(index = segments.size, points = pts)
+        val handler = object : HardenedSaxHandler() {
+            private var inTrkseg = false
+            private var inTrkpt = false
+            private var currentSegmentPoints = ArrayList<TrackPoint>()
+            private var loosePoints = ArrayList<TrackPoint>()
+            private var currentLat: Double? = null
+            private var currentLon: Double? = null
+            private var currentEle: Double? = null
+            private var currentTimeMs: Long? = null
+            private var captureField: String? = null
+            private val textBuf = StringBuilder(64)
+            private var totalPoints = 0
+
+            override fun startElement(uri: String?, localName: String?, qName: String?, attributes: Attributes?) {
+                val tag = normalizeTag(localName, qName)
+                when (tag) {
+                    "trkseg" -> {
+                        inTrkseg = true
+                        currentSegmentPoints = ArrayList()
+                    }
+                    "trkpt" -> {
+                        inTrkpt = true
+                        currentLat = attributes?.getValue("lat")?.toDoubleOrNull()
+                        currentLon = attributes?.getValue("lon")?.toDoubleOrNull()
+                        currentEle = null
+                        currentTimeMs = null
+                    }
+                    "ele", "time" -> if (inTrkpt) {
+                        captureField = tag
+                        textBuf.setLength(0)
+                    }
                 }
             }
-        } else {
-            val pts = extractGpxPoints(doc.documentElement, fallbackBaseMs = 0L)
-            if (pts.isNotEmpty()) {
-                segments += TrackSegment(index = 0, points = pts)
+
+            override fun characters(ch: CharArray, start: Int, length: Int) {
+                if (captureField != null && textBuf.length < MAX_XML_VALUE_CHARS) {
+                    val remaining = MAX_XML_VALUE_CHARS - textBuf.length
+                    textBuf.append(ch, start, minOf(length, remaining))
+                }
+            }
+
+            override fun endElement(uri: String?, localName: String?, qName: String?) {
+                val tag = normalizeTag(localName, qName)
+                when (tag) {
+                    "ele" -> if (captureField == "ele") {
+                        currentEle = textBuf.toString().trim().toDoubleOrNull()?.takeIf { it.isFinite() }
+                        captureField = null
+                    }
+                    "time" -> if (captureField == "time") {
+                        currentTimeMs = parseIsoTimestampMs(textBuf.toString().trim())
+                        captureField = null
+                    }
+                    "trkpt" -> {
+                        if (inTrkpt) {
+                            val lat = currentLat
+                            val lon = currentLon
+                            if (lat != null && lon != null &&
+                                lat.isFinite() && lat in -90.0..90.0 &&
+                                lon.isFinite() && lon in -180.0..180.0
+                            ) {
+                                totalPoints++
+                                if (totalPoints > maxTrackPoints) {
+                                    throw AtlasBackupSecurityException("Trackpoint count exceeds cap ($maxTrackPoints)")
+                                }
+                                if (totalPoints % 1024 == 0 && Thread.currentThread().isInterrupted) {
+                                    throw CancellationException("GPX parsing cancelled")
+                                }
+                                val target = if (inTrkseg) currentSegmentPoints else loosePoints
+                                val fallbackMs = segments.size.toLong() * 60_000L + target.size * 1_000L
+                                target += TrackPoint(
+                                    latDeg = lat,
+                                    lonDeg = lon,
+                                    timestampMs = currentTimeMs ?: fallbackMs,
+                                    altitudeMeters = currentEle,
+                                )
+                            }
+                        }
+                        inTrkpt = false
+                        captureField = null
+                    }
+                    "trkseg" -> {
+                        if (currentSegmentPoints.isNotEmpty()) {
+                            segments += TrackSegment(index = segments.size, points = currentSegmentPoints)
+                        }
+                        currentSegmentPoints = ArrayList()
+                        inTrkseg = false
+                    }
+                }
+            }
+
+            fun finish(): List<TrackSegment> {
+                if (segments.isEmpty() && loosePoints.isNotEmpty()) {
+                    segments += TrackSegment(index = 0, points = loosePoints)
+                }
+                return segments
             }
         }
-        return segments
+        parseWithHardenedSax(input, handler)
+        return handler.finish()
     }
 
-    private fun extractGpxPoints(parent: Element, fallbackBaseMs: Long): List<TrackPoint> {
-        val nodes = parent.getElementsByTagName("trkpt")
-        val points = ArrayList<TrackPoint>(nodes.length)
-        for (i in 0 until nodes.length) {
-            val ptEl = nodes.item(i) as? Element ?: continue
-            val lat = ptEl.getAttribute("lat").toDoubleOrNull() ?: continue
-            val lon = ptEl.getAttribute("lon").toDoubleOrNull() ?: continue
-            if (!lat.isFinite() || lat !in -90.0..90.0 || !lon.isFinite() || lon !in -180.0..180.0) continue
-            val ele = childText(ptEl, "ele")?.toDoubleOrNull()?.takeIf { it.isFinite() }
-            val timeMs = parseIsoTimestampMs(childText(ptEl, "time")) ?: (fallbackBaseMs + i * 1_000L)
-            points += TrackPoint(
-                latDeg = lat,
-                lonDeg = lon,
-                timestampMs = timeMs,
-                altitudeMeters = ele,
-            )
-        }
-        return points
-    }
-
-    private fun parseTcxSegments(bytes: ByteArray): List<TrackSegment> {
-        val doc = newHardenedXmlFactory().newDocumentBuilder().parse(ByteArrayInputStream(bytes))
-        val trackNodes = doc.getElementsByTagName("Track")
+    internal fun parseTcxSegments(
+        input: InputStream,
+        maxTrackPoints: Int = MAX_TRACK_POINTS,
+    ): List<TrackSegment> {
         val segments = ArrayList<TrackSegment>()
-        for (t in 0 until trackNodes.length) {
-            val trackEl = trackNodes.item(t) as? Element ?: continue
-            val tpNodes = trackEl.getElementsByTagName("Trackpoint")
-            val pts = ArrayList<TrackPoint>(tpNodes.length)
-            for (i in 0 until tpNodes.length) {
-                val tpEl = tpNodes.item(i) as? Element ?: continue
-                val lat = childText(tpEl, "LatitudeDegrees")?.toDoubleOrNull() ?: continue
-                val lon = childText(tpEl, "LongitudeDegrees")?.toDoubleOrNull() ?: continue
-                if (!lat.isFinite() || lat !in -90.0..90.0 || !lon.isFinite() || lon !in -180.0..180.0) continue
-                val alt = childText(tpEl, "AltitudeMeters")?.toDoubleOrNull()?.takeIf { it.isFinite() }
-                val timeMs = parseIsoTimestampMs(childText(tpEl, "Time")) ?: (i * 1_000L)
-                pts += TrackPoint(
-                    latDeg = lat,
-                    lonDeg = lon,
-                    timestampMs = timeMs,
-                    altitudeMeters = alt,
-                )
+        val handler = object : HardenedSaxHandler() {
+            private var inTrack = false
+            private var inTrackpoint = false
+            private var currentSegmentPoints = ArrayList<TrackPoint>()
+            private var currentLat: Double? = null
+            private var currentLon: Double? = null
+            private var currentAlt: Double? = null
+            private var currentTimeMs: Long? = null
+            private var captureField: String? = null
+            private val textBuf = StringBuilder(64)
+            private var totalPoints = 0
+
+            override fun startElement(uri: String?, localName: String?, qName: String?, attributes: Attributes?) {
+                val tag = normalizeTag(localName, qName)
+                when (tag) {
+                    "Track" -> {
+                        inTrack = true
+                        currentSegmentPoints = ArrayList()
+                    }
+                    "Trackpoint" -> if (inTrack) {
+                        inTrackpoint = true
+                        currentLat = null
+                        currentLon = null
+                        currentAlt = null
+                        currentTimeMs = null
+                    }
+                    "LatitudeDegrees", "LongitudeDegrees", "AltitudeMeters", "Time" -> if (inTrackpoint) {
+                        captureField = tag
+                        textBuf.setLength(0)
+                    }
+                }
             }
-            if (pts.isNotEmpty()) {
-                segments += TrackSegment(index = segments.size, points = pts)
+
+            override fun characters(ch: CharArray, start: Int, length: Int) {
+                if (captureField != null && textBuf.length < MAX_XML_VALUE_CHARS) {
+                    val remaining = MAX_XML_VALUE_CHARS - textBuf.length
+                    textBuf.append(ch, start, minOf(length, remaining))
+                }
+            }
+
+            override fun endElement(uri: String?, localName: String?, qName: String?) {
+                val tag = normalizeTag(localName, qName)
+                when (tag) {
+                    "LatitudeDegrees" -> if (captureField == "LatitudeDegrees") {
+                        currentLat = textBuf.toString().trim().toDoubleOrNull()
+                        captureField = null
+                    }
+                    "LongitudeDegrees" -> if (captureField == "LongitudeDegrees") {
+                        currentLon = textBuf.toString().trim().toDoubleOrNull()
+                        captureField = null
+                    }
+                    "AltitudeMeters" -> if (captureField == "AltitudeMeters") {
+                        currentAlt = textBuf.toString().trim().toDoubleOrNull()?.takeIf { it.isFinite() }
+                        captureField = null
+                    }
+                    "Time" -> if (captureField == "Time") {
+                        currentTimeMs = parseIsoTimestampMs(textBuf.toString().trim())
+                        captureField = null
+                    }
+                    "Trackpoint" -> {
+                        if (inTrackpoint) {
+                            val lat = currentLat
+                            val lon = currentLon
+                            if (lat != null && lon != null &&
+                                lat.isFinite() && lat in -90.0..90.0 &&
+                                lon.isFinite() && lon in -180.0..180.0
+                            ) {
+                                totalPoints++
+                                if (totalPoints > maxTrackPoints) {
+                                    throw AtlasBackupSecurityException("Trackpoint count exceeds cap ($maxTrackPoints)")
+                                }
+                                if (totalPoints % 1024 == 0 && Thread.currentThread().isInterrupted) {
+                                    throw CancellationException("TCX parsing cancelled")
+                                }
+                                val fallbackMs = currentSegmentPoints.size * 1_000L
+                                currentSegmentPoints += TrackPoint(
+                                    latDeg = lat,
+                                    lonDeg = lon,
+                                    timestampMs = currentTimeMs ?: fallbackMs,
+                                    altitudeMeters = currentAlt,
+                                )
+                            }
+                        }
+                        inTrackpoint = false
+                        captureField = null
+                    }
+                    "Track" -> {
+                        if (currentSegmentPoints.isNotEmpty()) {
+                            segments += TrackSegment(index = segments.size, points = currentSegmentPoints)
+                        }
+                        currentSegmentPoints = ArrayList()
+                        inTrack = false
+                    }
+                }
             }
         }
+        parseWithHardenedSax(input, handler)
         return segments
     }
 
-    private fun childText(parent: Element, tagName: String): String? {
-        val nodes = parent.getElementsByTagName(tagName)
-        if (nodes.length == 0) return null
-        return nodes.item(0)?.textContent?.trim()?.takeIf { it.isNotEmpty() }
+    private abstract class HardenedSaxHandler : DefaultHandler2() {
+        override fun startDTD(name: String?, publicId: String?, systemId: String?) {
+            throw SAXException("DOCTYPE declarations are forbidden")
+        }
+
+        override fun resolveEntity(name: String?, publicId: String?, baseURI: String?, systemId: String?): InputSource {
+            throw SAXException("External XML entities are forbidden")
+        }
+
+        override fun resolveEntity(publicId: String?, systemId: String?): InputSource {
+            throw SAXException("External XML entities are forbidden")
+        }
+
+        override fun unparsedEntityDecl(name: String?, publicId: String?, systemId: String?, notationName: String?) {
+            throw SAXException("XML entity declarations are forbidden")
+        }
+    }
+
+    private fun parseWithHardenedSax(input: InputStream, handler: HardenedSaxHandler) {
+        val factory = SAXParserFactory.newInstance().apply {
+            isNamespaceAware = false
+            isValidating = false
+            isXIncludeAware = false
+            runCatching { setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true) }
+            runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+            runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
+            runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+            runCatching { setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false) }
+        }
+        val parser = factory.newSAXParser()
+        val reader = parser.xmlReader
+        reader.contentHandler = handler
+        reader.entityResolver = handler
+        reader.dtdHandler = handler
+        runCatching { reader.setProperty("http://xml.org/sax/properties/lexical-handler", handler) }
+        reader.parse(InputSource(input))
+    }
+
+    private fun normalizeTag(localName: String?, qName: String?): String {
+        val raw = if (!localName.isNullOrEmpty()) localName else qName.orEmpty()
+        val idx = raw.lastIndexOf(':')
+        return if (idx >= 0) raw.substring(idx + 1) else raw
     }
 
     private fun parseIsoTimestampMs(raw: String?): Long? {
         if (raw.isNullOrBlank()) return null
         return runCatching { Instant.parse(raw).toEpochMilli().coerceAtLeast(0L) }.getOrNull()
     }
-
-    private fun newHardenedXmlFactory(): DocumentBuilderFactory =
-        DocumentBuilderFactory.newInstance().apply {
-            isNamespaceAware = false
-            isXIncludeAware = false
-            isExpandEntityReferences = false
-            runCatching { setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true) }
-            runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
-            runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
-            runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
-        }
 
     private fun computeTrackDistanceMeters(track: Track): Double {
         var total = 0.0
