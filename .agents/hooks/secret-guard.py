@@ -917,6 +917,132 @@ def inspect_store_compliance(cmd: str, base_cwd: Path) -> tuple[str, str | None]
     )
 
 
+_GH_ISSUE_CREATE_VALUE_FLAGS = {
+    "-a",
+    "--assignee",
+    "-b",
+    "--body",
+    "-F",
+    "--body-file",
+    "-l",
+    "--label",
+    "-p",
+    "--project",
+    "--recover",
+    "-R",
+    "--repo",
+    "-T",
+    "--template",
+    "-t",
+    "--title",
+}
+
+
+def detect_missing_issue_milestone(cmd: str) -> bool:
+    """Return True if any shell segment runs `gh issue create` without a non-empty `-m`/`--milestone`."""
+    if os.environ.get("ALLOW_NO_MILESTONE") == "1":
+        return False
+
+    for seg in _split_shell_segments(cmd):
+        override = False
+        idx = 0
+        while idx < len(seg):
+            tok = seg[idx]
+            if "=" in tok and not tok.startswith("-"):
+                if tok == "ALLOW_NO_MILESTONE=1":
+                    override = True
+                idx += 1
+                continue
+            if Path(tok).name == "env":
+                idx += 1
+                while idx < len(seg):
+                    et = seg[idx]
+                    if et == "ALLOW_NO_MILESTONE=1":
+                        override = True
+                        idx += 1
+                    elif et in ("-u", "--unset", "-C", "--chdir") and idx + 1 < len(seg):
+                        idx += 2
+                    elif et.startswith("-") or ("=" in et and not et.startswith("-")):
+                        idx += 1
+                    else:
+                        break
+                continue
+            break
+
+        if override or idx >= len(seg) or Path(seg[idx]).name != "gh":
+            continue
+
+        # Locate `issue` then `create`, skipping inherited global flags (e.g. `-R` / `--repo`).
+        gh_global_value_flags = {"-R", "--repo"}
+        cur = idx + 1
+        found_issue = False
+        found_create = False
+        early_help = False
+        while cur < len(seg):
+            tok = seg[cur]
+            if tok == "--":
+                break
+            if tok in ("-h", "--help"):
+                early_help = True
+                break
+            if tok in gh_global_value_flags:
+                cur += 2
+                continue
+            if tok.startswith("-"):
+                cur += 1
+                continue
+            if not found_issue:
+                if tok != "issue":
+                    break
+                found_issue = True
+                cur += 1
+                continue
+            if tok not in ("create", "new"):
+                break
+            found_create = True
+            cur += 1
+            break
+
+        if early_help or not found_create:
+            continue
+
+        args = seg[cur:]
+        is_help_or_dry_run = False
+        has_milestone = False
+        i = 0
+        while i < len(args):
+            tok = args[i]
+            if tok == "--":
+                break
+            if tok in ("-h", "--help", "--dry-run"):
+                is_help_or_dry_run = True
+                break
+            if tok in ("-m", "--milestone"):
+                if i + 1 < len(args) and args[i + 1].strip():
+                    has_milestone = True
+                i += 2
+                continue
+            if tok.startswith("--milestone="):
+                if tok.split("=", 1)[1].strip():
+                    has_milestone = True
+                i += 1
+                continue
+            if tok.startswith("-m") and len(tok) > 2:
+                if tok[2:].lstrip("=").strip():
+                    has_milestone = True
+                i += 1
+                continue
+            if tok in _GH_ISSUE_CREATE_VALUE_FLAGS:
+                i += 2
+                continue
+            i += 1
+
+        if not is_help_or_dry_run and not has_milestone:
+            return True
+
+    return False
+
+
 def inspect_shell_command(scanner: Any, cmd: str, base_cwd: Path) -> tuple[str, str | None]:
     if not cmd.strip():
         return "pass", None
@@ -979,6 +1105,22 @@ def inspect_shell_command(scanner: Any, cmd: str, base_cwd: Path) -> tuple[str, 
             return dec, rsn
         if dec == "ask" and rsn:
             ask_reasons.append(rsn)
+
+    # 3e. Enforce mandatory --milestone on `gh issue create` / `gh issue new`
+    if (
+        re.search(r"\bgh\b", cmd)
+        and re.search(r"\bissue\b", cmd)
+        and re.search(r"\b(?:create|new)\b", cmd)
+        and detect_missing_issue_milestone(cmd)
+    ):
+        return (
+            "deny",
+            "Blocked by GitHub milestone guard: `gh issue create` requires `-m` / `--milestone \"<title>\"`.\n"
+            "List open milestones first:\n"
+            "  gh api repos/:owner/:repo/milestones --jq '.[] | \"\\(.number): \\(.title) (open=\\(.open_issues), closed=\\(.closed_issues))\"'\n"
+            "Then re-run with `--milestone \"<exact milestone title>\"` "
+            "(or set `ALLOW_NO_MILESTONE=1` only for deliberate non-milestone inbox items).",
+        )
 
     # 4. Ask confirmation before bypassing git hooks or force-pushing
     if re.search(r"\bgit\b.*\s--no-verify\b", cmd):
@@ -1207,9 +1349,60 @@ def run_self_test() -> int:
             else:
                 os.environ["MOCK_STORE_RC"] = old_rc
 
+    # Verify mandatory --milestone guard on `gh issue create`
+    assert detect_missing_issue_milestone('gh issue create --title "test"') is True
+    assert detect_missing_issue_milestone('echo ok && gh issue create --title x') is True
+    assert detect_missing_issue_milestone('echo ok\ngh issue create --title x') is True
+    assert detect_missing_issue_milestone('echo ok;gh issue create --title x') is True
+    assert detect_missing_issue_milestone('gh issue create --title "x --milestone fake"') is True
+    assert detect_missing_issue_milestone('gh issue create --title "x -m fake" --body "--milestone v1"') is True
+    assert detect_missing_issue_milestone('gh issue create --title --milestone') is True
+    assert detect_missing_issue_milestone('gh issue create --title x --milestone ""') is True
+    assert detect_missing_issue_milestone('gh issue create --title x --milestone=') is True
+    assert detect_missing_issue_milestone('gh issue create --title x --milestone') is True
+    assert detect_missing_issue_milestone('gh issue create --title "x" --milestone "v0.1.0 — Internal Alpha"') is False
+    assert detect_missing_issue_milestone('gh issue create --title "x" -m "v0.1.0 — Internal Alpha"') is False
+    assert detect_missing_issue_milestone('gh issue create --title "x" --milestone="v0.1.0 — Internal Alpha"') is False
+    assert detect_missing_issue_milestone('gh issue create --title "x" -mv0.1.0') is False
+    assert detect_missing_issue_milestone('gh issue create --help') is False
+    assert detect_missing_issue_milestone('gh issue create -h') is False
+    assert detect_missing_issue_milestone('gh issue create --dry-run --title x') is False
+    assert detect_missing_issue_milestone('ALLOW_NO_MILESTONE=1 gh issue create --title x') is False
+    assert detect_missing_issue_milestone('env ALLOW_NO_MILESTONE=1 gh issue create --title x') is False
+    assert detect_missing_issue_milestone("echo 'gh issue create --title x'") is False
+    assert detect_missing_issue_milestone('gh --repo iiiivaska/TraVerse issue create --title x --body y') is True
+    assert detect_missing_issue_milestone('gh -R iiiivaska/TraVerse issue create --title x') is True
+    assert detect_missing_issue_milestone('gh --repo=iiiivaska/TraVerse issue create --title x') is True
+    assert detect_missing_issue_milestone('gh issue --repo iiiivaska/TraVerse create --title x') is True
+    assert detect_missing_issue_milestone('gh issue -R iiiivaska/TraVerse create --title x') is True
+    assert detect_missing_issue_milestone('gh --repo iiiivaska/TraVerse issue create --title x --milestone "v0.1.0 — Internal Alpha"') is False
+    assert detect_missing_issue_milestone('gh -R iiiivaska/TraVerse issue create --title x -m "v0.1.0 — Internal Alpha"') is False
+    assert detect_missing_issue_milestone('gh --repo iiiivaska/TraVerse issue create --help') is False
+    assert detect_missing_issue_milestone('gh --repo iiiivaska/TraVerse pr create --title x') is False
+    assert detect_missing_issue_milestone('gh issue new --title x --body y') is True
+    assert detect_missing_issue_milestone('gh --repo iiiivaska/TraVerse issue new --title x') is True
+    assert detect_missing_issue_milestone('gh issue new --title x --milestone "v0.1.0 — Internal Alpha"') is False
+    assert detect_missing_issue_milestone('gh issue list --state open') is False
+
+    # Verify cross-agent shell evaluation denies missing milestone and passes valid milestone
+    for proto_payload in (
+        {"toolCall": {"name": "run_command", "args": {"CommandLine": 'gh issue create --title "x"'}}},
+        {"toolCall": {"name": "run_command", "args": {"CommandLine": 'gh issue new --title "x"'}}},
+        {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": 'echo ok && gh issue create --title "x --milestone fake"'}, "cwd": repo},
+        {"hook_event_name": "BeforeTool", "tool_name": "run_shell_command", "tool_input": {"command": 'gh issue create --title "x"'}, "cwd": repo},
+        {"command": 'gh issue create --title "x"', "cwd": repo},
+    ):
+        d_ms, r_ms = evaluate(scanner, proto_payload)
+        assert d_ms == "deny" and r_ms is not None and "--milestone" in r_ms
+    d_ms_ok, _ = evaluate(
+        scanner,
+        {"toolCall": {"name": "run_command", "args": {"CommandLine": 'gh issue create --title "x" --milestone "v0.1.0 — Internal Alpha"'}}},
+    )
+    assert d_ms_ok == "pass"
+
     print(
         f"secret-guard self-test: PASS ({len(cases)} cross-agent cases + 4 merge-gate + "
-        f"7 readme-sync + 26 pr-only-main + 31 store-compliance cases)"
+        f"7 readme-sync + 26 pr-only-main + 31 store-compliance + 39 issue-milestone cases)"
     )
     return 0
 

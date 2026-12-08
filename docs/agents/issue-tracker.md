@@ -4,7 +4,7 @@ Issues and specs for this repo live as GitHub issues on `iiiivaska/TraVerse`. Us
 
 ## Conventions
 
-- **Create an issue**: `gh issue create --title "..." --body "..."`. Use a heredoc for multi-line bodies.
+- **Create an issue**: `gh issue create --title "..." --milestone "<exact milestone title>" --body-file <path>`. Passing `-m` / `--milestone` is **mandatory** and enforced across all 5 agent runtimes by `.agents/hooks/secret-guard.py` (list active milestones via `gh api repos/:owner/:repo/milestones --jq '.[] | "\(.number): \(.title) (open=\(.open_issues), closed=\(.closed_issues))"'`; use `ALLOW_NO_MILESTONE=1` only for deliberate non-milestone inbox items). Prefer `--body-file` over shell-interpolated strings.
 - **Read an issue**: `gh issue view <number> --comments`, filtering comments by `jq` and also fetching labels.
 - **List issues**: `gh issue list --state open --json number,title,body,labels,comments --jq '[.[] | {number, title, body, labels: [.labels[].name], comments: [.comments[].body]}]'` with appropriate `--label` and `--state` filters.
 - **Comment on an issue**: `gh issue comment <number> --body "..."`
@@ -57,3 +57,12 @@ Used by `/wayfinder`. The **map** is a single issue with **child** issues as tic
 - **Frontier query**: list the map's open children (`gh issue list --state open`, scoped to the map's sub-issues / task list), drop any with an open blocker (`issue_dependencies_summary.blocked_by > 0`, or an open issue in the `Blocked by` line) or an assignee; first in map order wins.
 - **Claim**: `gh issue edit <n> --add-assignee @me`, the session's first write.
 - **Resolve**: `gh issue comment <n> --body "<answer>"`, then `gh issue close <n>`, then append a context pointer (gist + link) to the map's Decisions-so-far.
+
+## Milestones, Native Sub-Issues & Hygiene Audit
+
+Full operational protocol lives in `.agents/skills/github-milestones-hygiene/SKILL.md`:
+
+- **Mandatory Milestone**: every issue belongs to a Milestone (enforced on `gh issue create` by `.agents/hooks/secret-guard.py`).
+- **Native `sub_issues` linking**: link every task in an active milestone as a native sub-issue of its `wayfinder:map` using the child's numeric database `.id` (`POST repos/:owner/:repo/issues/<map>/sub_issues -F sub_issue_id=<child-db-id>`).
+- **Close completed milestones**: once all child tasks are closed, close the `wayfinder:map` issue with a concise Russian summary and close the GitHub Milestone (`gh api --method PATCH repos/:owner/:repo/milestones/<N> -f state=closed`). Empty future milestones (`0` open / `0` closed) stay open.
+- **Automated audit**: run `python3 scripts/check-github-hygiene.py --strict` at phase boundaries and before closing a milestone to verify zero orphan issues, zero forgotten open completed milestones, and 100% map sub-issue linkage.
