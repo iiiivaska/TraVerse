@@ -849,6 +849,15 @@ final class TraVerseAppUITests: XCTestCase {
         store.finishActiveRide()
         XCTAssertEqual(store.activeRide.phase, .finalizing)
         XCTAssertEqual(env.location.stopCalls, 0)
+        XCTAssertEqual(env.ride.finishCalls, 1)
+
+        // Tapping pause or finish again during .finalizing must be ignored so finalizing state is preserved
+        store.toggleRidePause()
+        store.finishActiveRide()
+        XCTAssertEqual(store.activeRide.phase, .finalizing)
+        XCTAssertEqual(env.ride.pauseCalls, 0)
+        XCTAssertEqual(env.ride.resumeCalls, 0)
+        XCTAssertEqual(env.ride.finishCalls, 1)
 
         store.notifyRideDiscardedEmpty()
         XCTAssertEqual(store.activeRide.phase, .idle)

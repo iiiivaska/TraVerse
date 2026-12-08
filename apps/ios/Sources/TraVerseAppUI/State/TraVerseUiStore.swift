@@ -258,12 +258,15 @@ public final class TraVerseUiStore: ObservableObject {
 
     public func toggleRidePause() {
         guard !activeRide.isScreenLocked else { return }
-        if activeRide.phase == .paused {
+        switch activeRide.phase {
+        case .paused:
             activeRide.phase = .recording
             appGraph?.activeRideHud.resumeRide()
-        } else {
+        case .recording:
             activeRide.phase = .paused
             appGraph?.activeRideHud.pauseRide()
+        case .idle, .finalizing, .summary:
+            return
         }
     }
 
@@ -282,7 +285,8 @@ public final class TraVerseUiStore: ObservableObject {
     }
 
     public func finishActiveRide() {
-        guard !activeRide.isScreenLocked else { return }
+        guard !activeRide.isScreenLocked,
+              activeRide.phase == .recording || activeRide.phase == .paused else { return }
         activeRide.errorMessage = nil
         activeRide.phase = .finalizing
         appGraph?.activeRideHud.finishRide()

@@ -109,7 +109,7 @@ public struct RideHudActiveSunlightView: View {
                             ) {
                                 store.toggleRidePause()
                             }
-                            .disabled(store.activeRide.isScreenLocked)
+                            .disabled(store.activeRide.isScreenLocked || store.activeRide.phase == .finalizing)
 
                             TvRoundHudButton(
                                 icon: .voice,
@@ -133,7 +133,7 @@ public struct RideHudActiveSunlightView: View {
                             ) {
                                 store.finishActiveRide()
                             }
-                            .disabled(store.activeRide.isScreenLocked)
+                            .disabled(store.activeRide.isScreenLocked || store.activeRide.phase == .finalizing)
                         }
                     }
                 }
@@ -216,7 +216,7 @@ public struct RideHudGpsLostTunnelView: View {
                         ) {
                             store.finishActiveRide()
                         }
-                        .disabled(store.activeRide.isScreenLocked)
+                        .disabled(store.activeRide.isScreenLocked || store.activeRide.phase == .finalizing)
 
                         TvSecondaryButton(title: "ВЕРНУТЬСЯ В HUD") {
                             store.navigate(to: .rideHudActiveSunlight)
