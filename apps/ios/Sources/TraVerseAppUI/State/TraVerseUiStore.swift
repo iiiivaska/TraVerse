@@ -35,6 +35,7 @@ public final class TraVerseUiStore: ObservableObject {
     private let healthKitImportPort: (any TraVerseHealthKitImportPort)?
     private let routeGpxExportPort: (any TraVerseRouteGpxExportPort)?
     private let regionPackDownloadPort: (any TraVerseRegionPackDownloadPort)?
+    private let billingPort: (any TraVerseBillingPort)?
     private let intentForwarder: (any TraVerseKmpIntentForwarding)?
 
     public init(
@@ -50,6 +51,7 @@ public final class TraVerseUiStore: ObservableObject {
         healthKitImportPort: (any TraVerseHealthKitImportPort)? = nil,
         routeGpxExportPort: (any TraVerseRouteGpxExportPort)? = nil,
         regionPackDownloadPort: (any TraVerseRegionPackDownloadPort)? = nil,
+        billingPort: (any TraVerseBillingPort)? = nil,
         intentForwarder: (any TraVerseKmpIntentForwarding)? = nil,
         atlasMap: AtlasMapUiSnapshot = .previewDefault,
         activeRide: ActiveRideHudUiSnapshot = .previewDefault,
@@ -73,6 +75,7 @@ public final class TraVerseUiStore: ObservableObject {
         self.healthKitImportPort = healthKitImportPort
         self.routeGpxExportPort = routeGpxExportPort
         self.regionPackDownloadPort = regionPackDownloadPort
+        self.billingPort = billingPort ?? (appGraph?.entitlements as? any TraVerseBillingPort)
 
         var initialAtlas = atlasMap
         if let graph = appGraph {
@@ -130,6 +133,9 @@ public final class TraVerseUiStore: ObservableObject {
             appGraph?.bikeGarage.loadGarage()
         case .paywallProOffer, .paywallProFreeComparison:
             appGraph?.paywall.load(isRideActive: activeRide.isRideActive)
+            if billingPort != nil {
+                Task { await loadPaywallState() }
+            }
         default:
             break
         }
@@ -659,26 +665,237 @@ public final class TraVerseUiStore: ObservableObject {
     }
 
     public func selectPaywallSku(_ sku: TraVersePaywallSku) {
+        if sku == .foundingLifetime && !paywall.showFoundingLifetimeOffer {
+            paywall.errorMessage = "Founding Lifetime offer is currently unavailable"
+            return
+        }
         paywall.selectedSku = sku
+        paywall.errorMessage = nil
         intentForwarder?.selectPaywallSku(sku)
     }
 
+    public func loadPaywallState() async {
+        guard let billingPort else { return }
+        if intentForwarder == nil {
+            paywall.isLoading = true
+            defer { paywall.isLoading = false }
+            let reconciliation = await billingPort.refreshAndReconcile(
+                isRideActive: activeRide.isRideActive,
+                annualPriceDisplay: paywall.annualPriceDisplay
+            )
+            applyBillingReconciliation(reconciliation)
+        }
+        await refreshPaywallStorefront()
+    }
+
+    public func refreshPaywallStorefront() async {
+        guard let billingPort else { return }
+        let storefront = await billingPort.fetchStorefront()
+        paywall.annualPriceDisplay = storefront.formattedPrice(for: .proAnnual, fallback: "$29.99")
+        paywall.monthlyPriceDisplay = storefront.formattedPrice(for: .proMonthly, fallback: "$4.99")
+        paywall.lifetimePriceDisplay = storefront.formattedPrice(for: .foundingLifetime, fallback: "$79.99")
+        // INVARIANT: ADR-004 §2.1 — never let a potentially cached storefront re-enable Founding Lifetime; when KMP PaywallViewModel owns entitlement state, only close offline.
+        if intentForwarder == nil {
+            paywall.showFoundingLifetimeOffer = storefront.effectiveFoundingLifetimeOfferEnabled
+        } else if !storefront.isFromOnlineOfferings {
+            paywall.showFoundingLifetimeOffer = false
+        }
+        if !paywall.showFoundingLifetimeOffer && paywall.selectedSku == .foundingLifetime {
+            paywall.selectedSku = .proAnnual
+        }
+    }
+
     public func startSelectedPaywallPurchase() {
+        if let billingPort, intentForwarder == nil {
+            guard !paywall.isPurchaseInProgress && !paywall.isRestoreInProgress else { return }
+            paywall.isPurchaseInProgress = true
+            paywall.errorMessage = nil
+            Task { await performSelectedPaywallPurchase(using: billingPort) }
+            return
+        }
+
+        if let forwarder = intentForwarder {
+            paywall.errorMessage = nil
+            forwarder.purchaseSelectedSku()
+            // WHY: Preserve legacy non-KMP test spy behavior without calling synchronous refreshEntitlement over an active live KMP/RevenueCat purchase.
+            if billingPort == nil && !isLiveKmpPaywallAdapterBound() {
+                paywall.isPurchaseInProgress = true
+                appGraph?.paywall.refreshEntitlement(isRideActive: activeRide.isRideActive)
+                paywall.isPurchaseInProgress = false
+            }
+            return
+        }
+
         paywall.isPurchaseInProgress = true
-        intentForwarder?.purchaseSelectedSku()
         appGraph?.paywall.refreshEntitlement(isRideActive: activeRide.isRideActive)
         paywall.isPurchaseInProgress = false
     }
 
+    @discardableResult
+    public func performSelectedPaywallPurchase() async -> BillingPurchaseResult? {
+        guard let billingPort else { return nil }
+        guard !paywall.isRestoreInProgress else { return nil }
+        paywall.isPurchaseInProgress = true
+        paywall.errorMessage = nil
+        return await performSelectedPaywallPurchase(using: billingPort)
+    }
+
     public func restorePaywallPurchases() {
+        if let billingPort, intentForwarder == nil {
+            guard !paywall.isPurchaseInProgress && !paywall.isRestoreInProgress else { return }
+            paywall.isRestoreInProgress = true
+            paywall.errorMessage = nil
+            Task { await performRestorePaywallPurchases(using: billingPort) }
+            return
+        }
+
+        if isLiveKmpPaywallAdapterBound() {
+            appGraph?.paywall.restorePurchases()
+            return
+        }
+
         paywall.isRestoreInProgress = true
         appGraph?.paywall.restorePurchases()
         paywall.isRestoreInProgress = false
     }
 
+    @discardableResult
+    public func performRestorePaywallPurchases() async -> BillingPurchaseResult? {
+        guard let billingPort else { return nil }
+        guard !paywall.isPurchaseInProgress else { return nil }
+        paywall.isRestoreInProgress = true
+        paywall.errorMessage = nil
+        return await performRestorePaywallPurchases(using: billingPort)
+    }
+
     public func continueFreeFromPaywall() {
         intentForwarder?.continueFree()
         navigate(to: .mapHomeDefault)
+    }
+
+    internal func syncBillingTrialReminderFromKmp(
+        accessTier: TraVerseAccessTier,
+        trialReminderAtEpochMs: Int64?
+    ) {
+        guard let billingPort else { return }
+        let billingState = mapToBillingAccessState(accessTier)
+        let priceDisplay = paywall.annualPriceDisplay
+        Task {
+            await billingPort.syncTrialReminder(
+                accessState: billingState,
+                trialReminderAtEpochMs: trialReminderAtEpochMs,
+                annualPriceDisplay: priceDisplay
+            )
+        }
+    }
+
+    @discardableResult
+    private func performSelectedPaywallPurchase(using billingPort: any TraVerseBillingPort) async -> BillingPurchaseResult {
+        defer { paywall.isPurchaseInProgress = false }
+        let sku = mapToBillingSku(paywall.selectedSku)
+        if sku == .foundingLifetime && !paywall.showFoundingLifetimeOffer {
+            let msg = "Founding Lifetime offer is currently unavailable"
+            paywall.errorMessage = msg
+            return .failed(msg)
+        }
+        let result = await billingPort.purchase(sku: sku)
+        await applyBillingPurchaseOutcome(result, using: billingPort)
+        return result
+    }
+
+    @discardableResult
+    private func performRestorePaywallPurchases(using billingPort: any TraVerseBillingPort) async -> BillingPurchaseResult {
+        defer { paywall.isRestoreInProgress = false }
+        let result = await billingPort.restorePurchases()
+        await applyBillingPurchaseOutcome(result, using: billingPort)
+        return result
+    }
+
+    private func applyBillingPurchaseOutcome(
+        _ outcome: BillingPurchaseResult,
+        using billingPort: any TraVerseBillingPort
+    ) async {
+        switch outcome {
+        case .purchased(let snapshot):
+            paywall.errorMessage = nil
+            paywall.isPurchasePending = snapshot.isPending
+            paywall.accessTier = mapSnapshotToAccessTier(snapshot)
+            paywall.showFoundingLifetimeOffer = snapshot.isOnlineVerification && snapshot.foundingLifetimeOfferEnabled
+            paywall.showOfflineRecheckBanner = false
+            let reminderAt: Int64?
+            if snapshot.planType == .proTrialAnnual, let trialEnd = snapshot.trialEndsAtEpochMs ?? snapshot.paidThroughEpochMs {
+                reminderAt = max(0, trialEnd - IosEntitlementGraceEvaluator.trialReminderLeadMs)
+            } else {
+                reminderAt = nil
+            }
+            await billingPort.syncTrialReminder(
+                accessState: mapToBillingAccessState(paywall.accessTier),
+                trialReminderAtEpochMs: reminderAt,
+                annualPriceDisplay: paywall.annualPriceDisplay
+            )
+        case .pending:
+            paywall.errorMessage = nil
+            paywall.isPurchasePending = true
+            if !paywall.accessTier.hasProAccess {
+                paywall.accessTier = .pendingUi
+            }
+        case .cancelled:
+            break
+        case .failed(let message):
+            paywall.errorMessage = message
+        }
+    }
+
+    private func applyBillingReconciliation(_ reconciliation: BillingEntitlementReconciliation) {
+        paywall.accessTier = mapFromBillingAccessState(reconciliation.accessState)
+        paywall.isPurchasePending = (reconciliation.accessState == .pendingUi)
+        paywall.showOfflineRecheckBanner = reconciliation.showOfflineRecheckBanner
+        paywall.activeRideDowngradeDeferred = reconciliation.activeRideDowngradeDeferred
+        paywall.showFoundingLifetimeOffer = reconciliation.showFoundingLifetimeOffer
+        if !paywall.showFoundingLifetimeOffer && paywall.selectedSku == .foundingLifetime {
+            paywall.selectedSku = .proAnnual
+        }
+    }
+
+    private func mapToBillingSku(_ sku: TraVersePaywallSku) -> BillingSkuId {
+        switch sku {
+        case .proAnnual: return .proAnnual
+        case .proMonthly: return .proMonthly
+        case .foundingLifetime: return .foundingLifetime
+        }
+    }
+
+    private func mapSnapshotToAccessTier(_ snapshot: BillingRemoteSnapshot) -> TraVerseAccessTier {
+        if snapshot.isRevokedOrRefunded { return .free }
+        if snapshot.isPending { return .pendingUi }
+        switch snapshot.planType {
+        case .foundingLifetime: return .proLifetime
+        case .proTrialAnnual: return .proTrial
+        case .proAnnual, .proMonthly: return .proActive
+        case .none: return .free
+        }
+    }
+
+    private func mapFromBillingAccessState(_ state: BillingAccessState) -> TraVerseAccessTier {
+        switch state {
+        case .free: return .free
+        case .proTrial: return .proTrial
+        case .proActive: return .proActive
+        case .proOfflineGrace: return .proOfflineGrace
+        case .proLifetime: return .proLifetime
+        case .pendingUi: return .pendingUi
+        }
+    }
+
+    private func mapToBillingAccessState(_ tier: TraVerseAccessTier) -> BillingAccessState {
+        switch tier {
+        case .free: return .free
+        case .proTrial: return .proTrial
+        case .proActive: return .proActive
+        case .proOfflineGrace: return .proOfflineGrace
+        case .proLifetime: return .proLifetime
+        case .pendingUi: return .pendingUi
+        }
     }
 
     public func observeKmpStateStreams() async {

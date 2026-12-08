@@ -7,7 +7,7 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
-    <!-- INVARIANT: API 33+ runtime permission for privacy-safe ongoing recording notification (graceful degradation if declined). -->
+    <!-- INVARIANT: API 33+ runtime permission for privacy-safe ongoing recording notification & ADR-004 §3 Day-11 trial reminder (graceful degradation if declined). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- INVARIANT: extractNativeLibs=false for 16 KB zipalign; ADR-003 §2.1 selective backup via dataExtractionRules/fullBackupContent. -->
     <application
@@ -34,6 +34,11 @@
             android:name=".ui.io.TraVerseRideRecordingService"
             android:exported="false"
             android:foregroundServiceType="location" />
+
+        <!-- INVARIANT: ADR-004 §3 & Gate 9 — non-exported Day-11 trial reminder receiver (zero PII/coordinates). -->
+        <receiver
+            android:name=".di.TrialReminderReceiver"
+            android:exported="false" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

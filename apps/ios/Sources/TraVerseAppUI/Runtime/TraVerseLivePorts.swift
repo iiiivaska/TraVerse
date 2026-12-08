@@ -61,6 +61,10 @@ public extension TraVerseUiStore {
                 sources: regionPackSources,
                 catalogClient: resolvedCatalogClient
             ),
+            billingPort: (graph.entitlements as? any TraVerseBillingPort) ?? LiveRevenueCatBillingAdapter(
+                trialReminderScheduler: IosTrialReminderScheduler(center: SystemUserNotificationCenterPort(), redactor: graph.redactor),
+                redactor: graph.redactor
+            ),
             intentForwarder: intentForwarder
         )
         refreshTerritory()

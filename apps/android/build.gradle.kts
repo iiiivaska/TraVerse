@@ -18,6 +18,15 @@ android {
         versionCode = 1
         versionName = "0.1.0"
 
+        val revenueCatAndroidKey = (
+            providers.gradleProperty("traverse.revenueCatAndroidKey").orNull
+                ?: System.getenv("TRAVERSE_REVENUECAT_ANDROID_KEY")
+                ?: ""
+            ).trim()
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        buildConfigField("String", "TRAVERSE_REVENUECAT_ANDROID_KEY", "\"$revenueCatAndroidKey\"")
+
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
@@ -65,6 +74,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     compileOptions {
@@ -78,6 +88,13 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+    }
+}
+
+// WHY: compress DEX only in Debug so Debug APK stays well below Gate 3 55 MiB while Release keeps direct ART mmap DEX (~23 MiB).
+androidComponents {
+    onVariants(selector().withBuildType("debug")) { variant ->
+        variant.packaging.dex.useLegacyPackaging.set(true)
     }
 }
 
@@ -117,6 +134,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
 
     implementation(libs.sqldelight.android.driver)
+    implementation(libs.revenuecat.purchases)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)
 

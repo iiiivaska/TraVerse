@@ -26,6 +26,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.traverse.adapters.healthkit.HealthKitImportOutcome
+import com.traverse.app.di.BillingStorefrontCatalog
 import com.traverse.app.di.TraVerseAppGraph
 import com.traverse.app.ui.components.moscowQuestWaypoints
 import com.traverse.app.ui.flows.GarageBikeDetailDefaultScreen
@@ -131,6 +132,7 @@ fun TraVerseAppRoot(
     var hasRequestedLocationPermission by rememberSaveable { mutableStateOf(false) }
     var showPermissionRationale by rememberSaveable { mutableStateOf(false) }
     var pendingRideTitle by remember { mutableStateOf<String?>(null) }
+    var billingCatalog by remember { mutableStateOf(BillingStorefrontCatalog.offlineDefault()) }
     val uiScope = rememberCoroutineScope()
 
     val syncLocationAuthorization: () -> Unit = {
@@ -969,7 +971,17 @@ fun TraVerseAppRoot(
 
             TraVerseDestination.PaywallProOffer -> {
                 val paywallState by appGraph.paywallViewModel.uiState.collectAsStateWithLifecycle()
-                val paywall = remember(paywallState) { TraVerseUiProjector.projectPaywall(paywallState) }
+                LaunchedEffect(appGraph) {
+                    appGraph.paywallViewModel.onIntent(
+                        PaywallIntent.RefreshEntitlement(isRideActive = activeHudState.isRideActive),
+                    )
+                    appGraph.billingClient?.let { client ->
+                        billingCatalog = client.fetchStorefrontCatalog()
+                    }
+                }
+                val paywall = remember(paywallState, billingCatalog) {
+                    TraVerseUiProjector.projectPaywall(paywallState, billingCatalog)
+                }
                 PaywallProOfferScreen(
                     paywall = paywall,
                     onSelectSku = { sku -> appGraph.paywallViewModel.onIntent(PaywallIntent.SelectSku(sku)) },
