@@ -15,6 +15,13 @@ public extension TraVerseUiStore {
         activeZones: @escaping @Sendable () throws -> [NativeCircle]
     ) {
         let storage = LiveAtlasRideStorage(paths: graph.storagePaths)
+        let demProvider = RegionPackDemProvider(
+            regionPacksDirectory: graph.storagePaths.regionPacksDirectoryURL,
+            nativeCore: graph.nativeCore
+        )
+        let resolvedElevationProvider: NativeElevationProvider = elevationProvider ?? { lat, lon in
+            demProvider.elevationMeters(latitude: lat, longitude: lon)
+        }
         self.init(
             appGraph: graph,
             mapViewportProvider: map,
@@ -22,9 +29,18 @@ public extension TraVerseUiStore {
                 try await map.reloadExploredCells(nativeCore: graph.nativeCore) { try await storage.unlockedCellIDs() }
             },
             backupPort: LiveAtlasBackupAdapter(storage: storage),
-            activityImportPort: NativeActivityImportAdapter(nativeCore: graph.nativeCore, elevationProvider: elevationProvider, save: persistImportedActivities),
-            healthKitImportPort: LiveHealthKitImportAdapter(store: HealthKitCyclingStore(), storage: storage,
-                nativeCore: graph.nativeCore, riderID: riderID),
+            activityImportPort: NativeActivityImportAdapter(
+                nativeCore: graph.nativeCore,
+                elevationProvider: resolvedElevationProvider,
+                save: persistImportedActivities
+            ),
+            healthKitImportPort: LiveHealthKitImportAdapter(
+                store: HealthKitCyclingStore(),
+                storage: storage,
+                nativeCore: graph.nativeCore,
+                riderID: riderID,
+                elevationProvider: resolvedElevationProvider
+            ),
             routeGpxExportPort: LiveRouteGpxExportAdapter(nativeCore: graph.nativeCore, plannedRoute: plannedRoute, activeZones: activeZones),
             regionPackDownloadPort: LiveRegionPackDownloadAdapter(root: graph.storagePaths.regionPacksDirectoryURL, sources: regionPackSources)
         )

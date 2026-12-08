@@ -35,6 +35,7 @@ add_library(traverse_ride_recording_obj OBJECT
     src/wal.cpp
     src/anticheat.cpp
     src/inflate.cpp
+    src/zstd_decode.cpp
     src/parsers.cpp
     src/cellset.cpp
     src/circle_clip.cpp

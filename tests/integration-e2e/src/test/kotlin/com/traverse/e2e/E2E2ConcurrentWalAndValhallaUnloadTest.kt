@@ -45,7 +45,7 @@ class E2E2ConcurrentWalAndValhallaUnloadTest {
         val idGen = UuidV7Generator(clock, Random(202))
         val riderId = idGen.next()
         val startRes8 = HexId(0x881f1d4881fffffL)
-        val totalFixes = 30
+        val totalFixes = 60
 
         val tempRoot = Files.createTempDirectory("tv_e2e2_").toFile()
         try {
@@ -109,12 +109,12 @@ class E2E2ConcurrentWalAndValhallaUnloadTest {
                             hudVm.onIntent(
                                 ActiveRideHudIntent.RecordFix(
                                     point = TrackPoint(
-                                        latDeg = 52.5050 + i * 0.0003,
-                                        lonDeg = 13.3501 + i * 0.0001,
+                                        latDeg = 52.5050 + i * 0.00009,
+                                        lonDeg = 13.3501 + i * 0.00005,
                                         timestampMs = ts,
                                         altitudeMeters = 35.0,
                                         horizontalAccuracyMeters = 4.0,
-                                        speedMps = 6.2,
+                                        speedMps = 10.6,
                                     ),
                                     discoveredHexId = hex,
                                     startH3Res8 = if (i == 0) startRes8 else null,

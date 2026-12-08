@@ -21,6 +21,7 @@ import kotlin.random.Random
 
 public data class PrivacyZoneUiState(
     val isLoading: Boolean = false,
+    val hasLoaded: Boolean = false,
     val isSaving: Boolean = false,
     val zones: List<PrivacyZone> = emptyList(),
     val accessState: AccessState = AccessState.FREE,
@@ -102,6 +103,7 @@ public class PrivacyZoneViewModel(
                     onSuccess = { (zones, access) ->
                         updateState {
                             it.copy(
+                                hasLoaded = true,
                                 zones = zones,
                                 accessState = access,
                                 canCreateMore = entitlementEngine.canCreatePrivacyZone(access, zones.size),

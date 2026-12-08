@@ -20,14 +20,90 @@ class JvmJniNativeBridge private constructor() {
 
         override fun cellToParent(cell: Long, resolution: Int): Long = cellToParentNative(cell, resolution)
 
+        override fun gridDiskK1(cell: Long): LongArray = gridDiskK1Native(cell)
+
+        override fun decompressZstd(src: ByteArray, maxOutputBytes: Int): ByteArray {
+            require(src.size >= 4 && maxOutputBytes in 1..(64 * 1024 * 1024))
+            return zstdDecompressNative(src, maxOutputBytes)
+        }
+
         override fun trackToCells(points: List<NativeGpsFix>, resolution: Int): LongArray =
-            indexPoints(points, resolution, false)
+            indexPoints(points, resolution, confirmedDescent = false, elevationProvider = null)
+
+        override fun trackToCells(
+            points: List<NativeGpsFix>,
+            resolution: Int,
+            elevationProvider: DemElevationProvider?,
+        ): LongArray = indexPoints(points, resolution, confirmedDescent = false, elevationProvider = elevationProvider)
 
         override fun confirmedDescentToCells(points: List<NativeGpsFix>, resolution: Int): LongArray =
-            indexPoints(points, resolution, true)
+            indexPoints(points, resolution, confirmedDescent = true, elevationProvider = null)
 
-        private fun indexPoints(points: List<NativeGpsFix>, resolution: Int, confirmedDescent: Boolean): LongArray {
+        override fun classifySegments(
+            points: List<NativeGpsFix>,
+            elevationProvider: DemElevationProvider?,
+        ): NativeAntiCheatResult {
+            require(points.size <= MAX_TRACK_POINTS) { "Track point count out of bounds" }
+            if (points.isEmpty()) {
+                return NativeAntiCheatResult(status = TvRecStatus.OK)
+            }
+            val words = packFixWords(points)
+            val elevations = sampleElevations(points, elevationProvider)
+            val packed = classifySegmentsNative(words, elevations)
+                ?: return NativeAntiCheatResult(status = TvRecStatus.ERR_INVALID_ARG)
+            if (packed.size < 9) return NativeAntiCheatResult(status = TvRecStatus.ERR_CORRUPT_DATA)
+            val status = TvRecStatus.fromCode(packed[0].toInt())
+            val fixCount = packed[1].toInt().coerceAtLeast(0)
+            val segCount = packed[2].toInt().coerceAtLeast(0)
+            if (packed.size < 9 + fixCount + segCount * 6) {
+                return NativeAntiCheatResult(status = TvRecStatus.ERR_CORRUPT_DATA)
+            }
+            val discarded = BooleanArray(fixCount) { idx -> packed[9 + idx] != 0.0 }
+            val segOffset = 9 + fixCount
+            val segments = ArrayList<NativeClassifiedSegment>(segCount)
+            for (s in 0 until segCount) {
+                val base = segOffset + s * 6
+                segments.add(
+                    NativeClassifiedSegment(
+                        startIndex = packed[base].toInt(),
+                        endIndex = packed[base + 1].toInt(),
+                        classification = NativeSegmentClass.fromCode(packed[base + 2].toInt()),
+                        avgSpeedMps = packed[base + 3],
+                        demGrade = packed[base + 4],
+                        distanceMeters = packed[base + 5],
+                    ),
+                )
+            }
+            return NativeAntiCheatResult(
+                status = status,
+                pointDiscarded = discarded,
+                segments = segments,
+                cleanSegmentCount = packed[3].toInt(),
+                motorizedSegmentCount = packed[4].toInt(),
+                interpolatedGapCount = packed[5].toInt(),
+                teleportBreakCount = packed[6].toInt(),
+                unverifiedNoTimestampCount = packed[7].toInt(),
+                driftDiscardedCount = packed[8].toInt(),
+            )
+        }
+
+        private fun indexPoints(
+            points: List<NativeGpsFix>,
+            resolution: Int,
+            confirmedDescent: Boolean,
+            elevationProvider: DemElevationProvider?,
+        ): LongArray {
             require(points.size <= MAX_TRACK_POINTS && resolution in 0..15)
+            val words = packFixWords(points)
+            val elevations = sampleElevations(points, elevationProvider)
+            return if (elevations != null) {
+                trackToCellsWithElevationNative(words, resolution, confirmedDescent, elevations)
+            } else {
+                trackToCellsNative(words, resolution, confirmedDescent)
+            }
+        }
+
+        private fun packFixWords(points: List<NativeGpsFix>): LongArray {
             val words = LongArray(points.size * FIX_WORDS)
             points.forEachIndexed { index, p ->
                 val i = index * FIX_WORDS
@@ -40,7 +116,30 @@ class JvmJniNativeBridge private constructor() {
                 words[i + 6] = p.segmentIndex.toLong()
                 words[i + 7] = p.flags.toLong()
             }
-            return trackToCellsNative(words, resolution, confirmedDescent)
+            return words
+        }
+
+        private fun sampleElevations(
+            points: List<NativeGpsFix>,
+            elevationProvider: DemElevationProvider?,
+        ): DoubleArray? {
+            if (elevationProvider == null || points.isEmpty()) return null
+            var anyFinite = false
+            val elevations = DoubleArray(points.size) { idx ->
+                val p = points[idx]
+                val value = if (isValidLatLon(p.latDeg, p.lonDeg)) {
+                    elevationProvider.elevationMeters(p.latDeg, p.lonDeg)
+                } else {
+                    null
+                }
+                if (value != null && value.isFinite()) {
+                    anyFinite = true
+                    value
+                } else {
+                    Double.NaN
+                }
+            }
+            return if (anyFinite) elevations else null
         }
 
         override fun parseImportTrackFd(fd: Int, format: NativeImportFormat): NativeParsedTrack {
@@ -434,7 +533,16 @@ class JvmJniNativeBridge private constructor() {
         @JvmStatic private external fun latLngToCellNative(lat: Double, lon: Double, resolution: Int): Long
         @JvmStatic private external fun cellToLatLngNative(cell: Long): DoubleArray
         @JvmStatic private external fun cellToParentNative(cell: Long, resolution: Int): Long
+        @JvmStatic private external fun gridDiskK1Native(cell: Long): LongArray
+        @JvmStatic private external fun zstdDecompressNative(src: ByteArray, maxOutputBytes: Int): ByteArray
         @JvmStatic private external fun trackToCellsNative(points: LongArray, resolution: Int, confirmedDescent: Boolean): LongArray
+        @JvmStatic private external fun trackToCellsWithElevationNative(
+            points: LongArray,
+            resolution: Int,
+            confirmedDescent: Boolean,
+            elevations: DoubleArray?,
+        ): LongArray
+        @JvmStatic private external fun classifySegmentsNative(points: LongArray, elevations: DoubleArray?): DoubleArray?
         @JvmStatic private external fun parseImportTrackFdNative(fd: Int, format: Int): LongArray
         @JvmStatic private external fun streamImportArchiveFdNative(fd: Int): LongArray
 

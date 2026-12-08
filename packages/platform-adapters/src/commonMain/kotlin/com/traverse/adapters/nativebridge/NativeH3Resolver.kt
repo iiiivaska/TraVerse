@@ -16,8 +16,12 @@ class NativeH3Resolver(private val bridge: NativeRecordingBridge) {
 
     fun parent(cell: HexId, resolution: Int): HexId = HexId(bridge.cellToParent(cell.raw, resolution))
 
-    fun trackCells(segments: List<TrackSegment>): Set<HexId> =
-        bridge.trackToCells(fixes(segments), 10).mapTo(linkedSetOf(), ::HexId)
+    fun gridDiskK1(cell: HexId): List<HexId> = bridge.gridDiskK1(cell.raw).map(::HexId)
+
+    fun trackCells(
+        segments: List<TrackSegment>,
+        elevationProvider: DemElevationProvider? = null,
+    ): Set<HexId> = bridge.trackToCells(fixes(segments), 10, elevationProvider).mapTo(linkedSetOf(), ::HexId)
 
     fun confirmedDescentCells(segments: List<TrackSegment>): Set<HexId> {
         require(segments.all { it.suspectedMotorized })

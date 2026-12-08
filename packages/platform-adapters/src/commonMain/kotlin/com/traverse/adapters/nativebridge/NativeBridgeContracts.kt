@@ -181,6 +181,48 @@ data class NativeFogGeometry(
 
 enum class NativeImportFormat(val code: Int) { FIT(1), GPX(2), TCX(3) }
 
+enum class NativeSegmentClass(val code: Int) {
+    CLEAN(0),
+    SUSPECTED_MOTORIZED(1),
+    INTERPOLATED_GAP(2),
+    BREAK_TELEPORT(3),
+    DRIFT_FILTERED(4),
+    UNVERIFIED_NO_TIMESTAMP(5);
+
+    companion object {
+        fun fromCode(code: Int): NativeSegmentClass =
+            entries.firstOrNull { it.code == code } ?: CLEAN
+    }
+}
+
+data class NativeClassifiedSegment(
+    val startIndex: Int,
+    val endIndex: Int,
+    val classification: NativeSegmentClass,
+    val avgSpeedMps: Double,
+    val demGrade: Double,
+    val distanceMeters: Double,
+)
+
+data class NativeAntiCheatResult(
+    val status: TvRecStatus,
+    val pointDiscarded: BooleanArray = BooleanArray(0),
+    val segments: List<NativeClassifiedSegment> = emptyList(),
+    val cleanSegmentCount: Int = 0,
+    val motorizedSegmentCount: Int = 0,
+    val interpolatedGapCount: Int = 0,
+    val teleportBreakCount: Int = 0,
+    val unverifiedNoTimestampCount: Int = 0,
+    val driftDiscardedCount: Int = 0,
+) {
+    override fun toString(): String =
+        "NativeAntiCheatResult(status=$status, segments=${segments.size}, motorized=$motorizedSegmentCount, unverifiedNoTs=$unverifiedNoTimestampCount)"
+}
+
+fun interface DemElevationProvider {
+    fun elevationMeters(latDeg: Double, lonDeg: Double): Double?
+}
+
 data class NativeParsedTrack(val format: NativeImportFormat, val points: List<NativeGpsFix>) {
     override fun toString(): String = "NativeParsedTrack(format=$format, count=${points.size})"
 }
@@ -191,8 +233,19 @@ interface NativeRecordingBridge {
     fun latLngToCell(lat: Double, lon: Double, resolution: Int): Long = error("H3 unavailable")
     fun cellToLatLng(cell: Long): GeoCoordinate = error("H3 unavailable")
     fun cellToParent(cell: Long, resolution: Int): Long = error("H3 unavailable")
+    fun gridDiskK1(cell: Long): LongArray = longArrayOf(cell)
+    fun decompressZstd(src: ByteArray, maxOutputBytes: Int = 64 * 1024 * 1024): ByteArray = error("Zstd unavailable")
     fun trackToCells(points: List<NativeGpsFix>, resolution: Int): LongArray = error("H3 unavailable")
+    fun trackToCells(
+        points: List<NativeGpsFix>,
+        resolution: Int,
+        elevationProvider: DemElevationProvider?,
+    ): LongArray = trackToCells(points, resolution)
     fun confirmedDescentToCells(points: List<NativeGpsFix>, resolution: Int): LongArray = error("H3 unavailable")
+    fun classifySegments(
+        points: List<NativeGpsFix>,
+        elevationProvider: DemElevationProvider? = null,
+    ): NativeAntiCheatResult? = null
     fun parseImportTrackFd(fd: Int, format: NativeImportFormat): NativeParsedTrack = error("Import unavailable")
     fun streamImportZipFd(fd: Int): NativeZipImportResult = error("Import unavailable")
 

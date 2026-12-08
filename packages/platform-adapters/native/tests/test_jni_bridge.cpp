@@ -23,6 +23,13 @@
 extern "C" {
 JNIEXPORT jlongArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_parseImportTrackFdNative(JNIEnv*, jclass, jint, jint);
 JNIEXPORT jlongArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_streamImportArchiveFdNative(JNIEnv*, jclass, jint);
+JNIEXPORT jlong JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_latLngToCellNative(JNIEnv*, jclass, jdouble, jdouble, jint);
+JNIEXPORT jlongArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_gridDiskK1Native(JNIEnv*, jclass, jlong);
+JNIEXPORT jbyteArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_zstdDecompressNative(JNIEnv*, jclass, jbyteArray, jint);
+JNIEXPORT jlongArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_trackToCellsWithElevationNative(
+    JNIEnv*, jclass, jlongArray, jint, jboolean, jdoubleArray);
+JNIEXPORT jdoubleArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_classifySegmentsNative(
+    JNIEnv*, jclass, jlongArray, jdoubleArray);
 JNIEXPORT jint JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_recAbiVersionNative(JNIEnv*, jclass);
 JNIEXPORT jint JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_recH3PinMajorNative(JNIEnv*, jclass);
 JNIEXPORT jlong JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_walOpenNative(JNIEnv*, jclass, jstring);
@@ -54,11 +61,12 @@ JNIEXPORT jfloatArray JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNati
 
 namespace {
 
-enum class MockObjKind { Class, String, LongArray, DoubleArray, FloatArray, IntArray };
+enum class MockObjKind { Class, String, ByteArray, LongArray, DoubleArray, FloatArray, IntArray };
 
 struct MockObj {
     MockObjKind kind;
     std::string str;
+    std::vector<jbyte> bytes;
     std::vector<jlong> longs;
     std::vector<jdouble> doubles;
     std::vector<jfloat> floats;
@@ -160,12 +168,36 @@ jsize mock_GetArrayLength(JNIEnv* /*env*/, jarray arr) {
     auto* o = reinterpret_cast<MockObj*>(arr);
     if (!o) return 0;
     switch (o->kind) {
+        case MockObjKind::ByteArray: return static_cast<jsize>(o->bytes.size());
         case MockObjKind::LongArray: return static_cast<jsize>(o->longs.size());
         case MockObjKind::DoubleArray: return static_cast<jsize>(o->doubles.size());
         case MockObjKind::FloatArray: return static_cast<jsize>(o->floats.size());
         case MockObjKind::IntArray: return static_cast<jsize>(o->ints.size());
         default: return 0;
     }
+}
+
+jbyteArray mock_NewByteArray(JNIEnv* env, jsize len) {
+    auto* s = MockJniState::from(env);
+    MockObj* o = s->alloc(MockObjKind::ByteArray);
+    o->bytes.assign(static_cast<size_t>(len), 0);
+    return reinterpret_cast<jbyteArray>(o);
+}
+
+void mock_GetByteArrayRegion(JNIEnv* /*env*/, jbyteArray arr, jsize start, jsize len, jbyte* buf) {
+    auto* o = reinterpret_cast<MockObj*>(arr);
+    std::memcpy(buf, o->bytes.data() + start, static_cast<size_t>(len) * sizeof(jbyte));
+}
+
+void mock_SetByteArrayRegion(JNIEnv* env, jbyteArray arr, jsize start, jsize len, const jbyte* buf) {
+    auto* s = MockJniState::from(env);
+    if (s->inject_exception_on_set_region) {
+        s->exception_pending = true;
+        s->last_exception_class = "java/lang/ArrayIndexOutOfBoundsException";
+        return;
+    }
+    auto* o = reinterpret_cast<MockObj*>(arr);
+    std::memcpy(o->bytes.data() + start, buf, static_cast<size_t>(len) * sizeof(jbyte));
 }
 
 jdoubleArray mock_NewDoubleArray(JNIEnv* env, jsize len) {
@@ -246,6 +278,9 @@ void init_mock(MockJniState& state) {
     state.table.GetStringUTFChars = mock_GetStringUTFChars;
     state.table.ReleaseStringUTFChars = mock_ReleaseStringUTFChars;
     state.table.GetArrayLength = mock_GetArrayLength;
+    state.table.NewByteArray = mock_NewByteArray;
+    state.table.GetByteArrayRegion = mock_GetByteArrayRegion;
+    state.table.SetByteArrayRegion = mock_SetByteArrayRegion;
     state.table.NewDoubleArray = mock_NewDoubleArray;
     state.table.NewLongArray = [](JNIEnv* env, jsize len) -> jlongArray {
         auto* obj = MockJniState::from(env)->alloc(MockObjKind::LongArray);
@@ -591,7 +626,96 @@ int run_jni_tests() {
         CHECK(!race_failed.load(), "concurrent HandleRegistry stress failed");
     }
 
-    // 11. Final hygiene audit: ZERO leaked JNI local references and ZERO pinned UTF buffers
+    // 11. DEM anti-cheat, gridDiskK1, Zstd decompression & trackToCellsWithElevation JNI paths
+    const jlong moscow_cell = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_latLngToCellNative(
+        env, nullptr, 55.7539, 37.6208, 10);
+    CHECK(moscow_cell != 0 && !jni.exception_pending, "latLngToCellNative Moscow");
+    jlongArray disk_arr = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_gridDiskK1Native(
+        env, nullptr, moscow_cell);
+    CHECK(disk_arr != nullptr && !jni.exception_pending, "gridDiskK1Native succeeds");
+    CHECK(reinterpret_cast<MockObj*>(disk_arr)->longs.size() == 7u, "gridDiskK1Native returns 7 hexes");
+    jni.release_ref(disk_arr);
+
+    // Zstd decompression JNI path + corrupt rejection
+    const uint8_t raw_zstd[] = {0x28, 0xB5, 0x2F, 0xFD, 0x20, 0x05, 0x29, 0x00, 0x00, 'h', 'e', 'l', 'l', 'o'};
+    MockObj* zstd_in = jni.alloc(MockObjKind::ByteArray);
+    zstd_in->bytes.assign(reinterpret_cast<const jbyte*>(raw_zstd), reinterpret_cast<const jbyte*>(raw_zstd) + sizeof(raw_zstd));
+    jbyteArray zstd_out = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_zstdDecompressNative(
+        env, nullptr, reinterpret_cast<jbyteArray>(zstd_in), 1024);
+    CHECK(zstd_out != nullptr && !jni.exception_pending, "zstdDecompressNative valid frame");
+    CHECK(reinterpret_cast<MockObj*>(zstd_out)->bytes.size() == 5u &&
+          std::memcmp(reinterpret_cast<MockObj*>(zstd_out)->bytes.data(), "hello", 5u) == 0,
+          "zstdDecompressNative payload");
+    jni.release_ref(zstd_out);
+    CHECK(Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_zstdDecompressNative(
+              env, nullptr, reinterpret_cast<jbyteArray>(zstd_in), 2) == nullptr &&
+          jni.exception_pending,
+          "zstdDecompressNative rejects exceeding maxOutputBytes");
+    jni.clear_exception();
+    jni.release_ref(reinterpret_cast<jobject>(zstd_in));
+
+    // classifySegmentsNative + trackToCellsWithElevationNative (55 km/h steep descent vs flat)
+    MockObj* fast_words = jni.alloc(MockObjKind::LongArray);
+    MockObj* steep_elevs = jni.alloc(MockObjKind::DoubleArray);
+    MockObj* flat_elevs = jni.alloc(MockObjKind::DoubleArray);
+    const double cos_lat = std::cos(55.75 * 3.14159265358979323846 / 180.0);
+    const double dlon = 15.3 / (111320.0 * cos_lat);
+    for (int s = 0; s <= 32; ++s) {
+        const int64_t ts = 1760000000000LL + static_cast<int64_t>(s) * 1000LL;
+        const double lat = 55.75;
+        const double lon = 37.60 + static_cast<double>(s) * dlon;
+        const float nanf_v = std::numeric_limits<float>::quiet_NaN();
+        fast_words->longs.insert(fast_words->longs.end(), {
+            ts,
+            std::bit_cast<jlong>(lat),
+            std::bit_cast<jlong>(lon),
+            static_cast<jlong>(std::bit_cast<uint32_t>(nanf_v)),
+            static_cast<jlong>(std::bit_cast<uint32_t>(0.0f)),
+            static_cast<jlong>(std::bit_cast<uint32_t>(nanf_v)),
+            0,
+            0,
+        });
+        steep_elevs->doubles.push_back(300.0 - 0.05 * (static_cast<double>(s) * 15.3));
+        flat_elevs->doubles.push_back(150.0);
+    }
+    jdoubleArray ac_steep = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_classifySegmentsNative(
+        env, nullptr, reinterpret_cast<jlongArray>(fast_words), reinterpret_cast<jdoubleArray>(steep_elevs));
+    CHECK(ac_steep != nullptr && !jni.exception_pending, "classifySegmentsNative steep");
+    CHECK(static_cast<int>(reinterpret_cast<MockObj*>(ac_steep)->doubles[0]) == TV_REC_OK &&
+          static_cast<int>(reinterpret_cast<MockObj*>(ac_steep)->doubles[4]) == 0,
+          "steep descent has 0 motorized segments");
+    jni.release_ref(ac_steep);
+
+    jdoubleArray ac_flat = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_classifySegmentsNative(
+        env, nullptr, reinterpret_cast<jlongArray>(fast_words), reinterpret_cast<jdoubleArray>(flat_elevs));
+    CHECK(ac_flat != nullptr && !jni.exception_pending, "classifySegmentsNative flat");
+    CHECK(static_cast<int>(reinterpret_cast<MockObj*>(ac_flat)->doubles[4]) >= 1,
+          "flat fast run flagged as motorized");
+    jni.release_ref(ac_flat);
+
+    jlongArray cells_steep = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_trackToCellsWithElevationNative(
+        env, nullptr, reinterpret_cast<jlongArray>(fast_words), 10, JNI_FALSE, reinterpret_cast<jdoubleArray>(steep_elevs));
+    CHECK(cells_steep != nullptr && reinterpret_cast<MockObj*>(cells_steep)->longs.size() >= 4u,
+          "steep descent unlocks hexes via DEM");
+    jni.release_ref(cells_steep);
+
+    jlongArray cells_flat = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_trackToCellsWithElevationNative(
+        env, nullptr, reinterpret_cast<jlongArray>(fast_words), 10, JNI_FALSE, reinterpret_cast<jdoubleArray>(flat_elevs));
+    CHECK(cells_flat != nullptr && reinterpret_cast<MockObj*>(cells_flat)->longs.empty(),
+          "flat car unlocks 0 hexes");
+    jni.release_ref(cells_flat);
+
+    jlongArray cells_override = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_trackToCellsWithElevationNative(
+        env, nullptr, reinterpret_cast<jlongArray>(fast_words), 10, JNI_TRUE, reinterpret_cast<jdoubleArray>(flat_elevs));
+    CHECK(cells_override != nullptr && reinterpret_cast<MockObj*>(cells_override)->longs.size() >= 4u,
+          "confirmed_descent restores hexes");
+    jni.release_ref(cells_override);
+
+    jni.release_ref(reinterpret_cast<jobject>(fast_words));
+    jni.release_ref(reinterpret_cast<jobject>(steep_elevs));
+    jni.release_ref(reinterpret_cast<jobject>(flat_elevs));
+
+    // 12. Final hygiene audit: ZERO leaked JNI local references and ZERO pinned UTF buffers
     CHECK(jni.active_utf_pins == 0, "zero leaked UTF pins");
     CHECK(jni.live_refs.empty(), "zero leaked JNI local references");
 

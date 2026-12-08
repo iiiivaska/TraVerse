@@ -19,6 +19,7 @@ from region_pack_builder.routing_tar import (
     RoutingTarError,
     build_routing_tar,
     build_ustar_header,
+    owned_l2_tiles_for_bbox,
     select_tiles_for_bbox,
     tile_for_lat_lon,
     validate_routing_tar,
@@ -207,6 +208,71 @@ class TestRoutingTarBuilderAndValidator(unittest.TestCase):
             adjacent_with_center = BBox.from_values(13.1, 52.25, 13.25, 52.5)
             selected = select_tiles_for_bbox(src, adjacent_with_center)
             self.assertIn(l2, selected)
+
+    def test_owned_l2_tiles_for_bbox_enforces_center_ownership_on_adjacent_non_aligned_bboxes(self) -> None:
+        # Split along lon=37.60 and lat=55.65 (both non-aligned to 0.25-deg Valhalla tile seams)
+        west = (37.20, 55.40, 37.60, 56.10)
+        east = (37.60, 55.40, 38.05, 56.10)
+        whole = (37.20, 55.40, 38.05, 56.10)
+
+        west_ids = owned_l2_tiles_for_bbox(west)
+        east_ids = owned_l2_tiles_for_bbox(east)
+        whole_ids = owned_l2_tiles_for_bbox(whole)
+
+        self.assertTrue(west_ids)
+        self.assertTrue(east_ids)
+        self.assertEqual(set(west_ids) & set(east_ids), set())
+        self.assertEqual(sorted(set(west_ids) | set(east_ids)), sorted(whole_ids))
+
+        # Horizontal split along lat=55.65 (non-aligned)
+        south = (37.20, 55.40, 38.05, 55.65)
+        north = (37.20, 55.65, 38.05, 56.10)
+        south_ids = owned_l2_tiles_for_bbox(south)
+        north_ids = owned_l2_tiles_for_bbox(north)
+        self.assertEqual(set(south_ids) & set(north_ids), set())
+        self.assertEqual(sorted(set(south_ids) | set(north_ids)), sorted(whole_ids))
+
+        # Narrow sub-tile bbox (Moscow center) has 0 L2 centers by strict rule, but falls back cleanly when opted in
+        moscow = (37.52, 55.70, 37.68, 55.79)
+        self.assertEqual(owned_l2_tiles_for_bbox(moscow), [])
+        self.assertEqual(owned_l2_tiles_for_bbox(moscow, allow_intersecting_fallback=True), [838950, 840390])
+
+    def test_owned_l2_and_select_tiles_safely_skip_empty_road_free_tiles(self) -> None:
+        # 2x1 grid of L2 tiles: l2_road has roads; l2_empty is ocean/desert (absent from tile_dir)
+        l2_road = tile_for_lat_lon(52.375, 13.375, 2)
+        l2_empty = tile_for_lat_lon(52.375, 13.625, 2)
+        bbox = BBox.from_values(13.25, 52.25, 13.75, 52.50)
+
+        all_owned = owned_l2_tiles_for_bbox((13.25, 52.25, 13.75, 52.50))
+        self.assertEqual(sorted(all_owned), sorted([l2_road.tile_id, l2_empty.tile_id]))
+
+        filtered_owned = owned_l2_tiles_for_bbox(
+            (13.25, 52.25, 13.75, 52.50),
+            available_l2_tile_ids=[l2_road.tile_id],
+        )
+        self.assertEqual(filtered_owned, [l2_road.tile_id])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "tiles"
+            _create_tile_tree(
+                src,
+                {
+                    l2_road: b"ROAD-L2-DATA",
+                    l2_road.ancestor(1): b"ANC-L1-DATA",
+                    l2_road.ancestor(0): b"ANC-L0-DATA",
+                },
+            )
+            # Without skip_empty_tiles, explicit missing L2 tile still raises
+            with self.assertRaises(RoutingTarError):
+                select_tiles_for_bbox(src, bbox, owned_l2_tile_ids=all_owned)
+
+            # With skip_empty_tiles=True, empty road-free tile is skipped cleanly and ancestors are included
+            selected = select_tiles_for_bbox(src, bbox, owned_l2_tile_ids=all_owned, skip_empty_tiles=True)
+            self.assertEqual(selected, sorted([l2_road, l2_road.ancestor(1), l2_road.ancestor(0)]))
+
+            # When ALL requested tiles are empty/absent, select_tiles_for_bbox still fails cleanly
+            with self.assertRaises(RoutingTarError):
+                select_tiles_for_bbox(src, bbox, owned_l2_tile_ids=[l2_empty.tile_id], skip_empty_tiles=True)
 
 
 if __name__ == "__main__":

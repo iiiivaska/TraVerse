@@ -106,6 +106,86 @@ data class PrivacyZoneDisplayProjection(
     val errorMessage: String?,
 )
 
+enum class PrivacyZoneChooserAction {
+    NONE,
+    OPEN_CHOOSER,
+    OPEN_NEW_EDITOR,
+}
+
+@Immutable
+data class PrivacyZoneEditorCoordinator(
+    val editingPrivacyZoneId: String? = null,
+    val choosingPrivacyZone: Boolean = false,
+    val pendingChoosePrivacyZone: Boolean = false,
+    val isSaveInFlight: Boolean = false,
+) {
+    fun requestChoose(state: PrivacyZoneUiState): Pair<PrivacyZoneEditorCoordinator, PrivacyZoneChooserAction> {
+        if (state.isLoading || !state.hasLoaded) {
+            return copy(pendingChoosePrivacyZone = true, choosingPrivacyZone = false) to PrivacyZoneChooserAction.NONE
+        }
+        return if (state.zones.isEmpty()) {
+            copy(
+                editingPrivacyZoneId = null,
+                choosingPrivacyZone = false,
+                pendingChoosePrivacyZone = false,
+                isSaveInFlight = false,
+            ) to PrivacyZoneChooserAction.OPEN_NEW_EDITOR
+        } else {
+            copy(
+                choosingPrivacyZone = true,
+                pendingChoosePrivacyZone = false,
+            ) to PrivacyZoneChooserAction.OPEN_CHOOSER
+        }
+    }
+
+    fun onStateChanged(state: PrivacyZoneUiState): Pair<PrivacyZoneEditorCoordinator, PrivacyZoneChooserAction> {
+        var next = this
+        if (isSaveInFlight && !state.isSaving && state.errorMessage != null) {
+            next = next.copy(isSaveInFlight = false)
+        }
+        if (next.pendingChoosePrivacyZone && !state.isLoading) {
+            if (state.hasLoaded) {
+                return next.requestChoose(state)
+            }
+            if (state.errorMessage != null) {
+                return next.copy(pendingChoosePrivacyZone = false) to PrivacyZoneChooserAction.NONE
+            }
+        }
+        return next to PrivacyZoneChooserAction.NONE
+    }
+
+    fun openEditor(zoneId: String?): PrivacyZoneEditorCoordinator = copy(
+        editingPrivacyZoneId = zoneId,
+        choosingPrivacyZone = false,
+        pendingChoosePrivacyZone = false,
+        isSaveInFlight = false,
+    )
+
+    fun dismissChooser(): PrivacyZoneEditorCoordinator = copy(
+        choosingPrivacyZone = false,
+        pendingChoosePrivacyZone = false,
+    )
+
+    fun tryBeginSave(canSave: Boolean): Pair<PrivacyZoneEditorCoordinator, Boolean> {
+        if (!canSave || isSaveInFlight) return this to false
+        return copy(isSaveInFlight = true) to true
+    }
+
+    fun onZoneSaved(savedZoneId: String): PrivacyZoneEditorCoordinator = copy(
+        editingPrivacyZoneId = savedZoneId,
+        choosingPrivacyZone = false,
+        pendingChoosePrivacyZone = false,
+        isSaveInFlight = false,
+    )
+
+    fun onZoneDeleted(deletedZoneId: String): PrivacyZoneEditorCoordinator = copy(
+        editingPrivacyZoneId = if (editingPrivacyZoneId == deletedZoneId) null else editingPrivacyZoneId,
+        isSaveInFlight = false,
+    )
+
+    fun onPaywallRequired(): PrivacyZoneEditorCoordinator = copy(isSaveInFlight = false)
+}
+
 @Immutable
 data class GarageDisplayProjection(
     val topBarTitle: String,
@@ -389,7 +469,11 @@ object TraVerseUiProjector {
             },
             detectedBikeText = if (showDemo) "Canyon Grizl CF 7" else "По умолчанию (Гараж)",
             quarantinedCountText = if (hasLiveBatch) {
-                "${state.failedCount} С ОШИБКОЙ"
+                when {
+                    state.quarantinedRideIds.isNotEmpty() -> "${state.quarantinedRideIds.size} НА ПРОВЕРКЕ"
+                    state.failedCount > 0 -> "${state.failedCount} С ОШИБКОЙ"
+                    else -> "0 НА ПРОВЕРКЕ"
+                }
             } else if (showDemo) {
                 "2 ТРЕКА НА ПРОВЕРКЕ"
             } else {

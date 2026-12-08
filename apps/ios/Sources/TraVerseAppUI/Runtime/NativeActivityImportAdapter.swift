@@ -5,6 +5,20 @@ import TraVerseAppCore
 public struct ImportedActivity: Sendable {
     public let track: NativeParsedTrack
     public let cells: [UInt64]
+    public let integrityFlag: NativeIntegrityFlag
+    public let classifiedSegments: [NativeClassifiedSegment]
+
+    public init(
+        track: NativeParsedTrack,
+        cells: [UInt64],
+        integrityFlag: NativeIntegrityFlag = .clean,
+        classifiedSegments: [NativeClassifiedSegment] = []
+    ) {
+        self.track = track
+        self.cells = cells
+        self.integrityFlag = integrityFlag
+        self.classifiedSegments = classifiedSegments
+    }
 }
 
 public struct NativeActivityImportAdapter: TraVerseActivityImportPort {
@@ -17,6 +31,21 @@ public struct NativeActivityImportAdapter: TraVerseActivityImportPort {
         self.nativeCore = nativeCore
         self.elevationProvider = elevationProvider
         self.save = save
+    }
+
+    public func overrideQuarantinedDescent(for activity: ImportedActivity) throws -> ImportedActivity {
+        let restoredCells = try nativeCore.trackToCells(
+            activity.track.points,
+            resolution: 10,
+            confirmedDescent: true,
+            elevationProvider: elevationProvider
+        )
+        return ImportedActivity(
+            track: activity.track,
+            cells: restoredCells.sorted(),
+            integrityFlag: .userOverriddenDescent,
+            classifiedSegments: activity.classifiedSegments
+        )
     }
 
     public func startImport(fileURLs: [URL]) async throws -> ActivityImportDispatchResult {
@@ -37,12 +66,21 @@ public struct NativeActivityImportAdapter: TraVerseActivityImportPort {
                     default: throw CocoaError(.fileReadUnsupportedScheme)
                     }
                     for track in tracks {
-                        let segments = try nativeCore.eligibleImportSegments(track.points, elevationProvider: elevationProvider)
-                        var cells = Set<UInt64>()
-                        for segment in segments {
-                            cells.formUnion(try nativeCore.trackToCells(segment, resolution: 10))
-                        }
-                        activities.append(ImportedActivity(track: track, cells: cells.sorted()))
+                        let classification = try nativeCore.classifyTrack(track.points, elevationProvider: elevationProvider)
+                        let cells = try nativeCore.trackToCells(
+                            track.points,
+                            resolution: 10,
+                            confirmedDescent: false,
+                            elevationProvider: elevationProvider
+                        )
+                        activities.append(
+                            ImportedActivity(
+                                track: track,
+                                cells: cells.sorted(),
+                                integrityFlag: classification.integrityFlag,
+                                classifiedSegments: classification.segments
+                            )
+                        )
                     }
                 }
                 guard !activities.isEmpty else { throw CocoaError(.fileReadCorruptFile) }

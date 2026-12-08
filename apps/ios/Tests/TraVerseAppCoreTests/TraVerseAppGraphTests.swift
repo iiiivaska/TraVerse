@@ -74,6 +74,53 @@ final class TraVerseAppGraphTests: XCTestCase {
         _ = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
         XCTAssertEqual(try Data(contentsOf: paths.unlockedHexCacheURL), Data([1]))
         XCTAssertFalse(fm.fileExists(atPath: paths.unlockedHexCacheURL.path + "-wal"))
+        XCTAssertEqual(try old.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+    }
+
+    func testLegacyCleanupRemovesOrphanedSidecarsAfterMigrationAndProtectsUnknownFiles() throws {
+        let fm = FileManager.default
+
+        // Case A: interrupted post-move cleanup (targetDB exists, old has only orphaned -wal/-shm/-journal)
+        let baseA = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: baseA) }
+        let pathsA = try TraVerseStoragePaths.defaultContainer(baseDirectory: baseA)
+        try Data("migrated-hk".utf8).write(to: pathsA.healthKitSqliteURL)
+        let oldA = baseA.appendingPathComponent("healthkit_dir")
+        try fm.createDirectory(at: oldA, withIntermediateDirectories: true)
+        for suffix in ["-wal", "-shm", "-journal"] {
+            try Data("orphan".utf8).write(to: oldA.appendingPathComponent("hk.sqlite" + suffix))
+        }
+        _ = try TraVerseStoragePaths.defaultContainer(baseDirectory: baseA)
+        XCTAssertFalse(fm.fileExists(atPath: oldA.path))
+        XCTAssertEqual(try Data(contentsOf: pathsA.healthKitSqliteURL), Data("migrated-hk".utf8))
+
+        // Case B: migrated targetDB + unknown non-SQLite file in legacy dir -> sidecars cleaned, unknown file preserved, Apple 5.1.3 excluded
+        let baseB = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: baseB) }
+        let pathsB = try TraVerseStoragePaths.defaultContainer(baseDirectory: baseB)
+        try Data("migrated-hk".utf8).write(to: pathsB.healthKitSqliteURL)
+        let oldB = baseB.appendingPathComponent("healthkit_dir")
+        try fm.createDirectory(at: oldB, withIntermediateDirectories: true)
+        try Data("orphan".utf8).write(to: oldB.appendingPathComponent("hk.sqlite-wal"))
+        let userFile = oldB.appendingPathComponent("keep_me.dat")
+        try Data("preserve".utf8).write(to: userFile)
+        _ = try TraVerseStoragePaths.defaultContainer(baseDirectory: baseB)
+        XCTAssertFalse(fm.fileExists(atPath: oldB.appendingPathComponent("hk.sqlite-wal").path))
+        XCTAssertEqual(try Data(contentsOf: userFile), Data("preserve".utf8))
+        XCTAssertEqual(try oldB.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+
+        // Case C: dual-DB conflict -> neither DB is deleted and legacy dir remains excluded from backup
+        let baseC = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: baseC) }
+        let pathsC = try TraVerseStoragePaths.defaultContainer(baseDirectory: baseC)
+        try Data("new-hk".utf8).write(to: pathsC.healthKitSqliteURL)
+        let oldC = baseC.appendingPathComponent("healthkit_dir")
+        try fm.createDirectory(at: oldC, withIntermediateDirectories: true)
+        try Data("old-hk".utf8).write(to: oldC.appendingPathComponent("hk.sqlite"))
+        _ = try TraVerseStoragePaths.defaultContainer(baseDirectory: baseC)
+        XCTAssertEqual(try Data(contentsOf: pathsC.healthKitSqliteURL), Data("new-hk".utf8))
+        XCTAssertEqual(try Data(contentsOf: oldC.appendingPathComponent("hk.sqlite")), Data("old-hk".utf8))
+        XCTAssertEqual(try oldC.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
     }
 
     func testAppGraphWiresAllSevenScreenPortsAndTearsDownCleanly() async throws {

@@ -96,33 +96,51 @@ public struct TraVerseStoragePaths: Equatable, Sendable {
         let old = base.appendingPathComponent(legacy, isDirectory: true)
         let sourceDB = old.appendingPathComponent(database)
         let targetDB = destination.appendingPathComponent(database)
+        let hasLegacyDir = fm.fileExists(atPath: old.path)
         let hasLegacyDatabase = fm.fileExists(atPath: sourceDB.path)
+
         if hasLegacyDatabase {
+            // INVARIANT: Apple 5.1.3 — exclude legacy HealthKit/cache directory from backups before any move or retention.
             try protect(old)
             if !fm.fileExists(atPath: destination.path) {
                 try fm.moveItem(at: old, to: destination)
+                try protect(destination)
                 return destination
             }
         }
         try fm.createDirectory(at: destination, withIntermediateDirectories: true)
         try protect(destination)
+
         if hasLegacyDatabase, !fm.fileExists(atPath: targetDB.path) {
             // Publish the database last so an interrupted sidecar copy can be retried.
-            for suffix in ["-wal", "-shm"] {
+            for suffix in ["-wal", "-shm", "-journal"] {
                 let source = old.appendingPathComponent(database + suffix)
                 let target = destination.appendingPathComponent(database + suffix)
                 if fm.fileExists(atPath: target.path) { try fm.removeItem(at: target) }
                 if fm.fileExists(atPath: source.path) { try fm.copyItem(at: source, to: target) }
             }
             try fm.moveItem(at: sourceDB, to: targetDB)
-            for suffix in ["-wal", "-shm"] {
-                try? fm.removeItem(at: old.appendingPathComponent(database + suffix))
-            }
-            if (try? fm.contentsOfDirectory(atPath: old.path).isEmpty) == true {
-                try? fm.removeItem(at: old)
-            }
+            cleanupLegacyDirectoryIfSafe(old: old, database: database, migrated: true, fm: fm)
+        } else if hasLegacyDir {
+            try protect(old)
+            let migrated = !hasLegacyDatabase && fm.fileExists(atPath: targetDB.path)
+            cleanupLegacyDirectoryIfSafe(old: old, database: database, migrated: migrated, fm: fm)
         }
         return destination
+    }
+
+    private static func cleanupLegacyDirectoryIfSafe(old: URL, database: String, migrated: Bool, fm: FileManager) {
+        guard migrated else { return }
+        // INVARIANT: remove only orphaned SQLite sidecars after targetDB is durably published; never delete unknown user files.
+        for suffix in ["-wal", "-shm", "-journal"] {
+            let orphan = old.appendingPathComponent(database + suffix)
+            if fm.fileExists(atPath: orphan.path) {
+                try? fm.removeItem(at: orphan)
+            }
+        }
+        if (try? fm.contentsOfDirectory(atPath: old.path).isEmpty) == true {
+            try? fm.removeItem(at: old)
+        }
     }
 
     private static func protect(_ directory: URL) throws {

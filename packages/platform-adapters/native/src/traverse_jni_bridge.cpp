@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -94,6 +95,124 @@ struct ScopedParsedTrack {
     tv_rec_parsed_track_t value{};
     ~ScopedParsedTrack() noexcept { tv_rec_parsed_track_free(&value); }
 };
+
+struct ScopedAnticheatResult {
+    tv_rec_anticheat_result_t value{};
+    ~ScopedAnticheatResult() noexcept { tv_rec_anticheat_result_free(&value); }
+};
+
+struct ScopedRecBuffer {
+    tv_rec_buffer_t value{};
+    ~ScopedRecBuffer() noexcept { tv_rec_buffer_free(&value); }
+};
+
+struct CoordKey {
+    uint64_t lat_bits = 0u;
+    uint64_t lon_bits = 0u;
+    bool operator==(const CoordKey&) const noexcept = default;
+};
+
+struct CoordKeyHash {
+    size_t operator()(const CoordKey& k) const noexcept {
+        return static_cast<size_t>(k.lat_bits ^ (k.lon_bits * 0x9E3779B97F4A7C15ULL));
+    }
+};
+
+struct PreSampledDemCtx {
+    std::unordered_map<CoordKey, double, CoordKeyHash> table;
+};
+
+int pre_sampled_dem_lookup(double lat_deg, double lon_deg, void* ctx, double* out_elevation_m) noexcept {
+    if (ctx == nullptr || out_elevation_m == nullptr || !is_valid_lat_lon(lat_deg, lon_deg)) {
+        return 0;
+    }
+    const auto& dem = *static_cast<const PreSampledDemCtx*>(ctx);
+    const auto it = dem.table.find(CoordKey{std::bit_cast<uint64_t>(lat_deg), std::bit_cast<uint64_t>(lon_deg)});
+    if (it == dem.table.end() || !std::isfinite(it->second)) {
+        return 0;
+    }
+    *out_elevation_m = it->second;
+    return 1;
+}
+
+bool decode_fix_words_array(
+    JNIEnv* env,
+    jlongArray input,
+    std::vector<tv_rec_gps_fix_t>& out_fixes
+) {
+    out_fixes.clear();
+    if (env == nullptr || input == nullptr) {
+        throw_java_exception(env, "java/lang/IllegalArgumentException", "Missing track array");
+        return false;
+    }
+    const jsize n = env->GetArrayLength(input);
+    if (env->ExceptionCheck()) return false;
+    if (n < 0 || (n % TV_REC_FIX_WORDS) != 0 || (n / TV_REC_FIX_WORDS) > TV_REC_MOBILE_POINT_LIMIT) {
+        throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid track length");
+        return false;
+    }
+    if (n == 0) {
+        return true;
+    }
+    std::vector<jlong> words(static_cast<size_t>(n));
+    env->GetLongArrayRegion(input, 0, n, words.data());
+    if (env->ExceptionCheck()) return false;
+
+    out_fixes.reserve(static_cast<size_t>(n) / TV_REC_FIX_WORDS);
+    for (size_t i = 0; i < words.size(); i += TV_REC_FIX_WORDS) {
+        const auto* p = words.data() + i;
+        tv_rec_gps_fix_t fix{};
+        fix.timestamp_ms = static_cast<int64_t>(p[0]);
+        fix.lat_deg = std::bit_cast<double>(static_cast<int64_t>(p[1]));
+        fix.lon_deg = std::bit_cast<double>(static_cast<int64_t>(p[2]));
+        fix.altitude_m = std::bit_cast<float>(static_cast<uint32_t>(p[3]));
+        fix.horizontal_accuracy_m = std::bit_cast<float>(static_cast<uint32_t>(p[4]));
+        fix.speed_mps = std::bit_cast<float>(static_cast<uint32_t>(p[5]));
+        fix.segment_index = static_cast<uint32_t>(p[6]);
+        fix.flags = static_cast<uint32_t>(p[7]);
+        out_fixes.push_back(fix);
+    }
+    return true;
+}
+
+bool build_presampled_dem(
+    JNIEnv* env,
+    const std::vector<tv_rec_gps_fix_t>& fixes,
+    jdoubleArray elevations,
+    PreSampledDemCtx& out_ctx,
+    bool& has_dem
+) {
+    has_dem = false;
+    out_ctx.table.clear();
+    if (elevations == nullptr) {
+        return true;
+    }
+    const jsize elev_len = env->GetArrayLength(elevations);
+    if (env->ExceptionCheck()) return false;
+    if (static_cast<size_t>(elev_len) != fixes.size()) {
+        throw_java_exception(env, "java/lang/IllegalArgumentException", "Elevation array length must match track length");
+        return false;
+    }
+    if (elev_len == 0) {
+        return true;
+    }
+    std::vector<jdouble> elev_buf(static_cast<size_t>(elev_len));
+    env->GetDoubleArrayRegion(elevations, 0, elev_len, elev_buf.data());
+    if (env->ExceptionCheck()) return false;
+
+    out_ctx.table.reserve(fixes.size());
+    for (size_t i = 0; i < fixes.size(); ++i) {
+        const double elev = elev_buf[i];
+        if (std::isfinite(elev)) {
+            out_ctx.table[CoordKey{
+                std::bit_cast<uint64_t>(fixes[i].lat_deg),
+                std::bit_cast<uint64_t>(fixes[i].lon_deg)
+            }] = elev;
+            has_dem = true;
+        }
+    }
+    return true;
+}
 
 struct ScopedRouteResponse {
     tv_route_response_t value{};
@@ -625,6 +744,193 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_trackToCellsNative(
         return new_long_array(env, result);
     } catch (const std::bad_alloc&) {
         throw_java_exception(env, "java/lang/OutOfMemoryError", "Track indexing allocation failed");
+        return nullptr;
+    }
+}
+
+JNIEXPORT jlongArray JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_gridDiskK1Native(
+    JNIEnv* env, jclass, jlong cell) {
+    try {
+        uint64_t disk[7] = {};
+        size_t count = 0u;
+        if (tv_rec_grid_disk_k1(static_cast<uint64_t>(cell), disk, 7u, &count) != TV_REC_OK) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid H3 cell for gridDiskK1");
+            return nullptr;
+        }
+        std::vector<jlong> out(count);
+        for (size_t i = 0; i < count; ++i) {
+            out[i] = static_cast<jlong>(disk[i]);
+        }
+        return new_long_array(env, out);
+    } catch (const std::bad_alloc&) {
+        throw_java_exception(env, "java/lang/OutOfMemoryError", "gridDiskK1 allocation failed");
+        return nullptr;
+    }
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_zstdDecompressNative(
+    JNIEnv* env, jclass, jbyteArray src, jint max_output_bytes) {
+    try {
+        constexpr jint kMaxZstdOut = 64 * 1024 * 1024;
+        if (env == nullptr || src == nullptr || max_output_bytes <= 0 || max_output_bytes > kMaxZstdOut) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid Zstandard decompression arguments");
+            return nullptr;
+        }
+        const jsize src_len = env->GetArrayLength(src);
+        if (env->ExceptionCheck()) return nullptr;
+        if (src_len < 4 || src_len > kMaxZstdOut) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid Zstandard input length");
+            return nullptr;
+        }
+        std::vector<uint8_t> src_buf(static_cast<size_t>(src_len));
+        env->GetByteArrayRegion(src, 0, src_len, reinterpret_cast<jbyte*>(src_buf.data()));
+        if (env->ExceptionCheck()) return nullptr;
+
+        ScopedRecBuffer out;
+        const tv_rec_status_t st = tv_rec_zstd_decompress(
+            src_buf.data(),
+            src_buf.size(),
+            static_cast<size_t>(max_output_bytes),
+            &out.value
+        );
+        if (st != TV_REC_OK) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Zstandard decompression failed");
+            return nullptr;
+        }
+        jbyteArray result = env->NewByteArray(static_cast<jsize>(out.value.len));
+        if (env->ExceptionCheck() || result == nullptr) return nullptr;
+        if (out.value.len > 0u) {
+            env->SetByteArrayRegion(
+                result,
+                0,
+                static_cast<jsize>(out.value.len),
+                reinterpret_cast<const jbyte*>(out.value.data)
+            );
+            if (env->ExceptionCheck()) {
+                env->DeleteLocalRef(result);
+                return nullptr;
+            }
+        }
+        return result;
+    } catch (const std::bad_alloc&) {
+        throw_java_exception(env, "java/lang/OutOfMemoryError", "Zstandard decompression allocation failed");
+        return nullptr;
+    }
+}
+
+JNIEXPORT jlongArray JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_trackToCellsWithElevationNative(
+    JNIEnv* env, jclass, jlongArray input, jint resolution, jboolean confirmed_descent, jdoubleArray elevations) {
+    try {
+        std::vector<tv_rec_gps_fix_t> fixes;
+        if (!decode_fix_words_array(env, input, fixes)) return nullptr;
+        if (resolution < 0 || resolution > 15) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid H3 resolution");
+            return nullptr;
+        }
+        if (fixes.empty()) {
+            return new_long_array(env, {});
+        }
+        PreSampledDemCtx dem_ctx;
+        bool has_dem = false;
+        if (!build_presampled_dem(env, fixes, elevations, dem_ctx, has_dem)) return nullptr;
+
+        uint64_t* cells = nullptr;
+        size_t count = 0u;
+        const tv_rec_status_t status = tv_rec_track_to_cells_with_elevation(
+            fixes.data(),
+            fixes.size(),
+            static_cast<int>(resolution),
+            confirmed_descent == JNI_TRUE ? 1 : 0,
+            has_dem ? pre_sampled_dem_lookup : nullptr,
+            has_dem ? &dem_ctx : nullptr,
+            &cells,
+            &count
+        );
+        std::unique_ptr<uint64_t, decltype(&tv_rec_cellset_free)> cleanup(cells, tv_rec_cellset_free);
+        if (status != TV_REC_OK) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Track indexing with DEM failed");
+            return nullptr;
+        }
+        std::vector<jlong> result;
+        if (count) result.assign(cells, cells + count);
+        return new_long_array(env, result);
+    } catch (const std::bad_alloc&) {
+        throw_java_exception(env, "java/lang/OutOfMemoryError", "Track indexing allocation failed");
+        return nullptr;
+    }
+}
+
+JNIEXPORT jdoubleArray JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_classifySegmentsNative(
+    JNIEnv* env, jclass, jlongArray input, jdoubleArray elevations) {
+    try {
+        std::vector<tv_rec_gps_fix_t> fixes;
+        if (!decode_fix_words_array(env, input, fixes)) return nullptr;
+        PreSampledDemCtx dem_ctx;
+        bool has_dem = false;
+        if (!build_presampled_dem(env, fixes, elevations, dem_ctx, has_dem)) return nullptr;
+
+        ScopedAnticheatResult ac;
+        const tv_rec_status_t st = fixes.empty()
+            ? TV_REC_OK
+            : tv_rec_classify_segments(
+                  fixes.data(),
+                  fixes.size(),
+                  has_dem ? pre_sampled_dem_lookup : nullptr,
+                  has_dem ? &dem_ctx : nullptr,
+                  &ac.value
+              );
+
+        const size_t fix_count = (st == TV_REC_OK) ? ac.value.point_count : 0u;
+        const size_t seg_count = (st == TV_REC_OK) ? ac.value.segment_count : 0u;
+        uint32_t clean_count = 0u;
+        uint32_t unverified_no_ts_count = 0u;
+        for (size_t s = 0; s < seg_count; ++s) {
+            if (ac.value.segments[s].classification == TV_REC_SEG_CLEAN) {
+                ++clean_count;
+            } else if (ac.value.segments[s].classification == TV_REC_SEG_UNVERIFIED_NO_TIMESTAMP) {
+                ++unverified_no_ts_count;
+            }
+        }
+        // Packed layout: [status, fixCount, segCount, cleanCount, motorizedCount, interpolatedCount, teleportCount, unverifiedNoTsCount, driftDiscardedCount, ...fixCount discarded flags, ...segCount * 6 segment tuples]
+        const size_t out_len = 9u + fix_count + seg_count * 6u;
+        std::vector<jdouble> packed(out_len, 0.0);
+        packed[0] = static_cast<jdouble>(st);
+        packed[1] = static_cast<jdouble>(fix_count);
+        packed[2] = static_cast<jdouble>(seg_count);
+        packed[3] = static_cast<jdouble>(clean_count);
+        packed[4] = static_cast<jdouble>(ac.value.suspected_motorized_count);
+        packed[5] = static_cast<jdouble>(ac.value.interpolation_gap_count);
+        packed[6] = static_cast<jdouble>(ac.value.teleport_break_count);
+        packed[7] = static_cast<jdouble>(unverified_no_ts_count);
+        packed[8] = static_cast<jdouble>(ac.value.drift_filtered_count);
+        for (size_t i = 0; i < fix_count; ++i) {
+            packed[9u + i] = ac.value.point_discarded != nullptr && ac.value.point_discarded[i] != 0u ? 1.0 : 0.0;
+        }
+        const size_t seg_offset = 9u + fix_count;
+        for (size_t s = 0; s < seg_count; ++s) {
+            const tv_rec_classified_segment_t& seg = ac.value.segments[s];
+            const size_t base = seg_offset + s * 6u;
+            packed[base + 0u] = static_cast<jdouble>(seg.start_index);
+            packed[base + 1u] = static_cast<jdouble>(seg.end_index);
+            packed[base + 2u] = static_cast<jdouble>(seg.classification);
+            packed[base + 3u] = seg.max_speed_kmh / 3.6;
+            packed[base + 4u] = seg.avg_grade_pct;
+            packed[base + 5u] = seg.distance_m;
+        }
+        jdoubleArray out = env->NewDoubleArray(static_cast<jsize>(out_len));
+        if (out == nullptr || env->ExceptionCheck()) return nullptr;
+        env->SetDoubleArrayRegion(out, 0, static_cast<jsize>(out_len), packed.data());
+        if (env->ExceptionCheck()) {
+            env->DeleteLocalRef(out);
+            return nullptr;
+        }
+        return out;
+    } catch (const std::bad_alloc&) {
+        throw_java_exception(env, "java/lang/OutOfMemoryError", "Segment classification allocation failed");
         return nullptr;
     }
 }

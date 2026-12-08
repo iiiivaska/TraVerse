@@ -5,8 +5,10 @@ import com.traverse.domain.dedup.DeduplicationDecision
 import com.traverse.domain.dedup.MultiSourceDeduplicator
 import com.traverse.domain.model.ActivityImport
 import com.traverse.domain.model.ActivityImportStatus
+import com.traverse.domain.model.IntegrityFlag
 import com.traverse.domain.model.Ride
 import com.traverse.domain.model.SourceProvider
+import com.traverse.domain.model.UuidV7
 import com.traverse.domain.model.UuidV7Generator
 import com.traverse.domain.ports.Clock
 import com.traverse.domain.ports.RedactorPort
@@ -75,6 +77,7 @@ public data class BulkImportUiState(
     val failedCount: Int = 0,
     val currentEntryPath: String? = null,
     val itemRecords: List<ActivityImport> = emptyList(),
+    val quarantinedRideIds: List<UuidV7> = emptyList(),
     val completedCheckpoints: Set<ImportCheckpoint> = emptySet(),
     val recentFailures: List<String> = emptyList(),
     val errorMessage: String? = null,
@@ -149,6 +152,7 @@ public class BulkImportViewModel(
                 failedCount = 0,
                 currentEntryPath = null,
                 itemRecords = emptyList(),
+                quarantinedRideIds = emptyList(),
                 recentFailures = emptyList(),
                 errorMessage = null,
             )
@@ -296,11 +300,26 @@ public class BulkImportViewModel(
             resultingRideId = resultingRideId,
             importedAtMs = nowMs,
         )
+        val persistedRide = when (decision) {
+            is DeduplicationDecision.KeepAsDistinct -> decision.incomingRide
+            is DeduplicationDecision.IdempotentUpdate -> decision.incomingRide
+            is DeduplicationDecision.MergeDuplicate -> decision.winner
+            is DeduplicationDecision.SkipSelfWrite -> null
+        }
+        val isQuarantined = persistedRide != null && (
+            persistedRide.provenance.integrityFlag == IntegrityFlag.TRIMMED_MOTORIZED ||
+                persistedRide.track?.segments?.any { it.suspectedMotorized } == true
+            )
         updateState { current ->
             val updatedCheckpoints = if (checkpoint != null) {
                 current.completedCheckpoints + checkpoint
             } else {
                 current.completedCheckpoints
+            }
+            val updatedQuarantined = if (isQuarantined && resultingRideId != null && resultingRideId !in current.quarantinedRideIds) {
+                current.quarantinedRideIds + resultingRideId
+            } else {
+                current.quarantinedRideIds
             }
             current.copy(
                 processedCount = current.processedCount + 1,
@@ -308,6 +327,7 @@ public class BulkImportViewModel(
                 duplicateCount = current.duplicateCount + if (status == ActivityImportStatus.MERGED_DUPLICATE) 1 else 0,
                 skippedCount = current.skippedCount + if (status == ActivityImportStatus.SKIPPED_SELF_WRITE) 1 else 0,
                 itemRecords = current.itemRecords + importRecord,
+                quarantinedRideIds = updatedQuarantined,
                 completedCheckpoints = updatedCheckpoints,
             )
         }

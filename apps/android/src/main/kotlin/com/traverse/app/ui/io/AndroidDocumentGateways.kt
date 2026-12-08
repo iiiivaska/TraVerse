@@ -4,17 +4,17 @@ import android.content.ContentResolver
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
+import com.traverse.adapters.nativebridge.DemElevationProvider
 import com.traverse.adapters.nativebridge.NativeImportFormat
 import com.traverse.adapters.nativebridge.NativeParsedTrack
+import com.traverse.adapters.nativebridge.TrackClassificationMapper
 import com.traverse.app.di.TraVerseAppGraph
 import com.traverse.domain.model.HexId
-import com.traverse.domain.model.IntegrityFlag
 import com.traverse.domain.model.Ride
 import com.traverse.domain.model.RideProvenance
 import com.traverse.domain.model.SourceProvider
 import com.traverse.domain.model.Track
 import com.traverse.domain.model.TrackPoint
-import com.traverse.domain.model.TrackSegment
 import com.traverse.presentation.imports.BulkImportPhase
 import com.traverse.presentation.imports.ImportCandidate
 import com.traverse.presentation.imports.ImportEntryOutcome
@@ -355,34 +355,37 @@ object AndroidActivityImportBuilder {
         graph: TraVerseAppGraph,
     ): Ride {
         require(parsed.points.isNotEmpty()) { "В треке нет GPS-точек" }
+        // Memoize DEM lookups once per unique coordinate so classifySegments and trackToCells share one sampling pass.
+        val demMemo = HashMap<Pair<Long, Long>, Double?>(parsed.points.size)
+        val cachedDem = DemElevationProvider { lat, lon ->
+            demMemo.getOrPut(lat.toRawBits() to lon.toRawBits()) {
+                graph.demElevationProvider.elevationMeters(lat, lon)
+            }
+        }
+        val classification =
+            graph.nativeRecording.classifySegments(parsed.points, cachedDem)
         val segments =
-            parsed.points
-                .groupBy { it.segmentIndex }
-                .map { (index, fixes) ->
-                    TrackSegment(
-                        index,
-                        fixes.map { fix ->
-                            TrackPoint(
-                                fix.latDeg,
-                                fix.lonDeg,
-                                fix.timestampMs,
-                                fix.altitudeM.takeIf { it.isFinite() }?.toDouble(),
-                                fix.horizontalAccuracyM
-                                    .takeIf { it.isFinite() && it >= 0 }
-                                    ?.toDouble(),
-                                fix.speedMps.takeIf { it.isFinite() && it >= 0 }?.toDouble(),
-                            )
-                        },
-                    )
-                }
+            TrackClassificationMapper.buildSegments(
+                fixes = parsed.points,
+                classification = classification,
+                dropDiscardedFixes = false,
+            )
+        require(segments.isNotEmpty() && segments.first().points.isNotEmpty()) {
+            "В треке нет корректных GPS-точек"
+        }
         val start =
             graph.startCellResolver.resolveStartH3Res8(segments.first().points.first())
                 ?: error("Не удалось определить начальную ячейку")
         val id = graph.idGenerator.next()
         val track = Track(graph.idGenerator.next(), id, segments = segments)
-        // ADR-003 §2.4: trackToCells classifies without DEM. Only an explicit descent override can restore motorized cells.
         val cells =
-            graph.nativeRecording.trackToCells(parsed.points, 10).mapTo(linkedSetOf(), ::HexId)
+            graph.nativeRecording
+                .trackToCells(parsed.points, 10, cachedDem)
+                .mapTo(linkedSetOf(), ::HexId)
+        val res7Cells =
+            cells.mapNotNull { hex -> runCatching { graph.h3.parent(hex, 7) }.getOrNull() }
+                .toCollection(linkedSetOf())
+        val integrityFlag = TrackClassificationMapper.integrityFlagFor(classification)
         return Ride(
             id = id,
             riderId = graph.riderId,
@@ -392,11 +395,12 @@ object AndroidActivityImportBuilder {
             distanceMeters = computeTrackDistanceMeters(track),
             startH3Res8 = start,
             unlockedHexIds = cells,
+            res7FilterHexIds = res7Cells,
             track = track,
             provenance =
                 RideProvenance(
                     sourceProvider = provider,
-                    integrityFlag = IntegrityFlag.CLEAN,
+                    integrityFlag = integrityFlag,
                     importedAtMs = graph.clock.nowEpochMs(),
                 ),
         )
@@ -405,6 +409,7 @@ object AndroidActivityImportBuilder {
     private fun computeTrackDistanceMeters(track: Track): Double {
         var total = 0.0
         for (segment in track.segments) {
+            if (segment.suspectedMotorized) continue
             val pts = segment.points
             for (i in 1 until pts.size) {
                 total += haversineMeters(pts[i - 1], pts[i])

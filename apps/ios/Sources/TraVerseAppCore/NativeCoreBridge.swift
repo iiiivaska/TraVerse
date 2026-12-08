@@ -100,13 +100,82 @@ public enum NativeCoreBridgeError: Error, Equatable, Sendable {
 
 public typealias NativeElevationProvider = @Sendable (_ latitude: Double, _ longitude: Double) -> Double?
 
+public enum NativeIntegrityFlag: String, Equatable, Sendable {
+    case clean = "CLEAN"
+    case trimmedMotorized = "TRIMMED_MOTORIZED"
+    case userOverriddenDescent = "USER_OVERRIDDEN_DESCENT"
+}
+
+public enum NativeSegmentClass: Int32, Equatable, Sendable {
+    case clean = 0
+    case suspectedMotorized = 1
+    case interpolatedGap = 2
+    case breakTeleport = 3
+    case driftFiltered = 4
+    case unverifiedNoTimestamp = 5
+}
+
+public struct NativeClassifiedSegment: Equatable, Sendable {
+    public let startIndex: Int
+    public let endIndex: Int
+    public let classification: NativeSegmentClass
+    public let maxSpeedKmh: Double
+    public let avgGradePct: Double
+    public let distanceMeters: Double
+
+    public init(
+        startIndex: Int,
+        endIndex: Int,
+        classification: NativeSegmentClass,
+        maxSpeedKmh: Double,
+        avgGradePct: Double,
+        distanceMeters: Double
+    ) {
+        self.startIndex = startIndex
+        self.endIndex = endIndex
+        self.classification = classification
+        self.maxSpeedKmh = maxSpeedKmh
+        self.avgGradePct = avgGradePct
+        self.distanceMeters = distanceMeters
+    }
+}
+
+public struct NativeTrackClassification: Equatable, Sendable {
+    public let integrityFlag: NativeIntegrityFlag
+    public let segments: [NativeClassifiedSegment]
+    public let pointDiscarded: [Bool]
+    public let suspectedMotorizedCount: Int
+    public let teleportBreakCount: Int
+    public let unverifiedNoTimestampCount: Int
+
+    public init(
+        integrityFlag: NativeIntegrityFlag,
+        segments: [NativeClassifiedSegment],
+        pointDiscarded: [Bool],
+        suspectedMotorizedCount: Int,
+        teleportBreakCount: Int,
+        unverifiedNoTimestampCount: Int
+    ) {
+        self.integrityFlag = integrityFlag
+        self.segments = segments
+        self.pointDiscarded = pointDiscarded
+        self.suspectedMotorizedCount = suspectedMotorizedCount
+        self.teleportBreakCount = teleportBreakCount
+        self.unverifiedNoTimestampCount = unverifiedNoTimestampCount
+    }
+}
+
 public protocol NativeCoreBridging: Sendable {
     func abiSnapshot() throws -> NativeCoreABISnapshot
     func latLngToCell(lat: Double, lon: Double, resolution: Int32) throws -> UInt64
     func cellToLatLng(_ cell: UInt64) throws -> (lat: Double, lon: Double)
     func cellToParent(_ cell: UInt64, resolution: Int32) throws -> UInt64
+    func gridDiskK1(_ cell: UInt64) throws -> [UInt64]
+    func decompressZstd(_ data: Data, maxOutputBytes: Int) throws -> Data
     func eligibleImportSegments(_ points: [NativeTrackPoint], elevationProvider: NativeElevationProvider?) throws -> [[NativeTrackPoint]]
+    func classifyTrack(_ points: [NativeTrackPoint], elevationProvider: NativeElevationProvider?) throws -> NativeTrackClassification
     func trackToCells(_ points: [NativeTrackPoint], resolution: Int32) throws -> [UInt64]
+    func trackToCells(_ points: [NativeTrackPoint], resolution: Int32, confirmedDescent: Bool, elevationProvider: NativeElevationProvider?) throws -> [UInt64]
     func parseImportTrack(fd: Int32, format: NativeImportFormat) throws -> NativeParsedTrack
     func streamImportZip(fd: Int32) throws -> [NativeParsedTrack]
     func clipCircles(_ points: [NativeTrackPoint], circles: [NativeCircle]) throws -> [NativeTrackPoint]
@@ -120,8 +189,23 @@ public extension NativeCoreBridging {
     func latLngToCell(lat: Double, lon: Double, resolution: Int32) throws -> UInt64 { throw NativeCoreBridgeError.unavailable }
     func cellToLatLng(_ cell: UInt64) throws -> (lat: Double, lon: Double) { throw NativeCoreBridgeError.unavailable }
     func cellToParent(_ cell: UInt64, resolution: Int32) throws -> UInt64 { throw NativeCoreBridgeError.unavailable }
+    func gridDiskK1(_ cell: UInt64) throws -> [UInt64] { [cell] }
+    func decompressZstd(_ data: Data, maxOutputBytes: Int) throws -> Data { throw NativeCoreBridgeError.unavailable }
     func eligibleImportSegments(_ points: [NativeTrackPoint], elevationProvider: NativeElevationProvider?) throws -> [[NativeTrackPoint]] { throw NativeCoreBridgeError.unavailable }
+    func classifyTrack(_ points: [NativeTrackPoint], elevationProvider: NativeElevationProvider?) throws -> NativeTrackClassification {
+        NativeTrackClassification(
+            integrityFlag: .clean,
+            segments: [],
+            pointDiscarded: Array(repeating: false, count: points.count),
+            suspectedMotorizedCount: 0,
+            teleportBreakCount: 0,
+            unverifiedNoTimestampCount: 0
+        )
+    }
     func trackToCells(_ points: [NativeTrackPoint], resolution: Int32) throws -> [UInt64] { throw NativeCoreBridgeError.unavailable }
+    func trackToCells(_ points: [NativeTrackPoint], resolution: Int32, confirmedDescent: Bool, elevationProvider: NativeElevationProvider?) throws -> [UInt64] {
+        try trackToCells(points, resolution: resolution)
+    }
     func parseImportTrack(fd: Int32, format: NativeImportFormat) throws -> NativeParsedTrack { throw NativeCoreBridgeError.unavailable }
     func streamImportZip(fd: Int32) throws -> [NativeParsedTrack] { throw NativeCoreBridgeError.unavailable }
 }
@@ -223,6 +307,42 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
         }
     }
 
+    public func gridDiskK1(_ cell: UInt64) throws -> [UInt64] {
+        typealias Fn = @convention(c) (UInt64, UnsafeMutablePointer<UInt64>, Int, UnsafeMutablePointer<Int>) -> Int32
+        return try withLibrary { lib in
+            var cells = [UInt64](repeating: 0, count: 7)
+            var count = 0
+            let disk = try symbol(lib, "tv_rec_grid_disk_k1", as: Fn.self)
+            try cells.withUnsafeMutableBufferPointer { buf in
+                try check(disk(cell, buf.baseAddress!, 7, &count))
+            }
+            return Array(cells.prefix(min(count, 7)))
+        }
+    }
+
+    #if canImport(RecABI)
+    public func decompressZstd(_ data: Data, maxOutputBytes: Int) throws -> Data {
+        typealias Fn = @convention(c) (UnsafePointer<UInt8>?, Int, Int, UnsafeMutablePointer<tv_rec_buffer_t>) -> tv_rec_status_t
+        typealias Free = @convention(c) (UnsafeMutablePointer<tv_rec_buffer_t>) -> Void
+        guard data.count >= 4, maxOutputBytes > 0, maxOutputBytes <= 64 * 1024 * 1024 else {
+            throw NativeCoreBridgeError.nativeStatus(1)
+        }
+        return try withLibrary { lib in
+            let decompress = try symbol(lib, "tv_rec_zstd_decompress", as: Fn.self)
+            let free = try symbol(lib, "tv_rec_buffer_free", as: Free.self)
+            var out = tv_rec_buffer_t()
+            defer { free(&out) }
+            let status: tv_rec_status_t = data.withUnsafeBytes { raw in
+                let ptr = raw.bindMemory(to: UInt8.self).baseAddress
+                return decompress(ptr, data.count, maxOutputBytes, &out)
+            }
+            try check(Int32(status.rawValue))
+            guard let ptr = out.data, out.len > 0 else { return Data() }
+            return Data(bytes: ptr, count: out.len)
+        }
+    }
+    #endif
+
     public func trackToCells(_ points: [NativeTrackPoint], resolution: Int32) throws -> [UInt64] {
         typealias Fn = @convention(c) (UnsafePointer<Int64>?, Int, Int32, Int32,
             UnsafeMutablePointer<UnsafeMutablePointer<UInt64>?>, UnsafeMutablePointer<Int>) -> Int32
@@ -282,21 +402,90 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
     }
 
     #if canImport(RecABI)
-    public func eligibleImportSegments(_ points: [NativeTrackPoint], elevationProvider: NativeElevationProvider?) throws -> [[NativeTrackPoint]] {
-        typealias Classify = @convention(c) (UnsafePointer<tv_rec_gps_fix_t>?, Int, tv_rec_elevation_fn?,
-            UnsafeMutableRawPointer?, UnsafeMutablePointer<tv_rec_anticheat_result_t>) -> tv_rec_status_t
-        typealias Free = @convention(c) (UnsafeMutablePointer<tv_rec_anticheat_result_t>) -> Void
-        guard points.count <= 250_000 else { throw NativeCoreBridgeError.nativeStatus(1) }
-        // A Region Pack lookup may call back into this bridge for H3. Sample before taking its library lock.
+    private func preSampleElevations(
+        _ points: [NativeTrackPoint],
+        elevationProvider: NativeElevationProvider?
+    ) -> [SIMD2<Double>: Double] {
+        // INVARIANT: Region Pack DEM lookup may call back into this bridge for H3; sample before acquiring library lock.
         var elevations = [SIMD2<Double>: Double]()
-        if let elevationProvider {
-            for point in points {
-                let key = SIMD2(point.lat, point.lon)
-                if elevations[key] == nil, let height = elevationProvider(point.lat, point.lon), height.isFinite {
-                    elevations[key] = height
-                }
+        guard let elevationProvider else { return elevations }
+        for point in points {
+            let key = SIMD2(point.lat, point.lon)
+            if elevations[key] == nil, let height = elevationProvider(point.lat, point.lon), height.isFinite {
+                elevations[key] = height
             }
         }
+        return elevations
+    }
+
+    public func trackToCells(
+        _ points: [NativeTrackPoint],
+        resolution: Int32,
+        confirmedDescent: Bool,
+        elevationProvider: NativeElevationProvider?
+    ) throws -> [UInt64] {
+        typealias Fn = @convention(c) (
+            UnsafePointer<tv_rec_gps_fix_t>?, Int, Int32, Int32,
+            tv_rec_elevation_fn?, UnsafeMutableRawPointer?,
+            UnsafeMutablePointer<UnsafeMutablePointer<UInt64>?>, UnsafeMutablePointer<Int>
+        ) -> tv_rec_status_t
+        typealias Free = @convention(c) (UnsafeMutablePointer<UInt64>?) -> Void
+        guard points.count <= 250_000 else { throw NativeCoreBridgeError.nativeStatus(1) }
+        if points.isEmpty { return [] }
+        var elevations = preSampleElevations(points, elevationProvider: elevationProvider)
+        let hasDem = !elevations.isEmpty
+        let lookup: tv_rec_elevation_fn = { lat, lon, context, out in
+            guard let context, let out,
+                  let height = context.assumingMemoryBound(to: [SIMD2<Double>: Double].self).pointee[SIMD2(lat, lon)]
+            else { return 0 }
+            out.pointee = height
+            return 1
+        }
+        return try withLibrary { lib in
+            let convert = try symbol(lib, "tv_rec_track_to_cells_with_elevation", as: Fn.self)
+            let free = try symbol(lib, "tv_rec_cellset_free", as: Free.self)
+            var cells: UnsafeMutablePointer<UInt64>?
+            var count = 0
+            let status = withUnsafeMutablePointer(to: &elevations) { context in
+                convert(
+                    points.map(\.gpsFix),
+                    points.count,
+                    resolution,
+                    confirmedDescent ? 1 : 0,
+                    hasDem ? lookup : nil,
+                    hasDem ? context : nil,
+                    &cells,
+                    &count
+                )
+            }
+            defer { free(cells) }
+            try check(Int32(status.rawValue))
+            return Array(UnsafeBufferPointer(start: cells, count: count))
+        }
+    }
+
+    public func classifyTrack(
+        _ points: [NativeTrackPoint],
+        elevationProvider: NativeElevationProvider?
+    ) throws -> NativeTrackClassification {
+        typealias Classify = @convention(c) (
+            UnsafePointer<tv_rec_gps_fix_t>?, Int, tv_rec_elevation_fn?,
+            UnsafeMutableRawPointer?, UnsafeMutablePointer<tv_rec_anticheat_result_t>
+        ) -> tv_rec_status_t
+        typealias Free = @convention(c) (UnsafeMutablePointer<tv_rec_anticheat_result_t>) -> Void
+        guard points.count <= 250_000 else { throw NativeCoreBridgeError.nativeStatus(1) }
+        if points.isEmpty {
+            return NativeTrackClassification(
+                integrityFlag: .clean,
+                segments: [],
+                pointDiscarded: [],
+                suspectedMotorizedCount: 0,
+                teleportBreakCount: 0,
+                unverifiedNoTimestampCount: 0
+            )
+        }
+        var elevations = preSampleElevations(points, elevationProvider: elevationProvider)
+        let hasDem = !elevations.isEmpty
         let lookup: tv_rec_elevation_fn = { lat, lon, context, out in
             guard let context, let out,
                   let height = context.assumingMemoryBound(to: [SIMD2<Double>: Double].self).pointee[SIMD2(lat, lon)]
@@ -310,35 +499,55 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
             var output = tv_rec_anticheat_result_t()
             defer { free(&output) }
             let status = withUnsafeMutablePointer(to: &elevations) { context in
-                classify(points.map(\.gpsFix), points.count, elevationProvider == nil ? nil : lookup, context, &output)
+                classify(points.map(\.gpsFix), points.count, hasDem ? lookup : nil, hasDem ? context : nil, &output)
             }
             try check(Int32(status.rawValue))
-            var batches = [[NativeTrackPoint]]()
-            var batch = [NativeTrackPoint]()
-            var previousIndex: Int?
-            for segment in UnsafeBufferPointer(start: output.segments, count: output.segment_count) {
-                guard segment.classification == TV_REC_SEG_CLEAN ||
-                        segment.classification == TV_REC_SEG_INTERPOLATED_GAP ||
-                        segment.classification == TV_REC_SEG_UNVERIFIED_NO_TIMESTAMP else { continue }
-                if previousIndex != segment.start_index, !batch.isEmpty {
-                    batches.append(batch)
-                    batch = []
-                }
-                for i in segment.start_index..<segment.end_index where output.point_discarded[i] == 0 && i != previousIndex {
-                    let point = points[i]
-                    // H3 reclassifies without DEM; keep DEM-classified clean edges within its sustained-speed window.
-                    if elevationProvider != nil, segment.classification == TV_REC_SEG_CLEAN, batch.count >= 2, let first = batch.first, let last = batch.last,
-                       Double(point.timestampMs) - Double(first.timestampMs) > 25_000 {
-                        batches.append(batch)
-                        batch = [last]
-                    }
-                    batch.append(point)
-                    previousIndex = i
-                }
+            let discarded = UnsafeBufferPointer(start: output.point_discarded, count: output.point_count).map { $0 != 0 }
+            var unverifiedNoTs = 0
+            let segments: [NativeClassifiedSegment] = UnsafeBufferPointer(start: output.segments, count: output.segment_count).map { seg in
+                let cls = NativeSegmentClass(rawValue: Int32(seg.classification.rawValue)) ?? .clean
+                if cls == .unverifiedNoTimestamp { unverifiedNoTs += 1 }
+                return NativeClassifiedSegment(
+                    startIndex: seg.start_index,
+                    endIndex: seg.end_index,
+                    classification: cls,
+                    maxSpeedKmh: seg.max_speed_kmh,
+                    avgGradePct: seg.avg_grade_pct,
+                    distanceMeters: seg.distance_m
+                )
             }
-            if !batch.isEmpty { batches.append(batch) }
-            return batches
+            let flag: NativeIntegrityFlag = output.suspected_motorized_count > 0 ? .trimmedMotorized : .clean
+            return NativeTrackClassification(
+                integrityFlag: flag,
+                segments: segments,
+                pointDiscarded: discarded,
+                suspectedMotorizedCount: Int(output.suspected_motorized_count),
+                teleportBreakCount: Int(output.teleport_break_count),
+                unverifiedNoTimestampCount: unverifiedNoTs
+            )
         }
+    }
+
+    public func eligibleImportSegments(_ points: [NativeTrackPoint], elevationProvider: NativeElevationProvider?) throws -> [[NativeTrackPoint]] {
+        let classification = try classifyTrack(points, elevationProvider: elevationProvider)
+        var batches = [[NativeTrackPoint]]()
+        var batch = [NativeTrackPoint]()
+        var previousIndex: Int?
+        for segment in classification.segments {
+            guard segment.classification == .clean ||
+                    segment.classification == .interpolatedGap ||
+                    segment.classification == .unverifiedNoTimestamp else { continue }
+            if previousIndex != segment.startIndex, !batch.isEmpty {
+                batches.append(batch)
+                batch = []
+            }
+            for i in segment.startIndex..<segment.endIndex where !classification.pointDiscarded[i] && i != previousIndex {
+                batch.append(points[i])
+                previousIndex = i
+            }
+        }
+        if !batch.isEmpty { batches.append(batch) }
+        return batches
     }
 
     public func bicycleRoute(packDirectory: URL, waypoints: [RedactedGeoPoint]) throws -> [RedactedGeoPoint] {

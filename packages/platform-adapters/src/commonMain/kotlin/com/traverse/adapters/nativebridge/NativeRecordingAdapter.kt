@@ -16,6 +16,7 @@ class NativeRecordingAdapter(
     private val uuidGenerator: UuidV7Generator,
     private val redactor: RedactorPort,
     private val gapBreakMs: Long = DEFAULT_GAP_BREAK_MS,
+    private val elevationProvider: DemElevationProvider? = null,
     private val onDiagnostic: ((String) -> Unit)? = null,
 ) : RecordingPort {
     private val mutex = Mutex()
@@ -112,7 +113,12 @@ class NativeRecordingAdapter(
             emitDiagnostic("WAL recover failed for ride $rideId status=${recovery.status}")
             return null
         }
-        val segments = buildSegments(recovery.fixes)
+        val classification = bridge.classifySegments(recovery.fixes, elevationProvider)
+        val segments = TrackClassificationMapper.buildSegments(
+            fixes = recovery.fixes,
+            classification = classification,
+            dropDiscardedFixes = true,
+        )
         return Track(
             id = uuidGenerator.next(),
             rideId = rideId,
@@ -120,29 +126,6 @@ class NativeRecordingAdapter(
             segments = segments,
         )
     }
-
-    private fun buildSegments(fixes: List<NativeGpsFix>): List<TrackSegment> {
-        if (fixes.isEmpty()) return emptyList()
-        val grouped = LinkedHashMap<Int, MutableList<TrackPoint>>()
-        for (fix in fixes) {
-            if (!isValidCoordinate(fix.latDeg, fix.lonDeg) || fix.timestampMs < 0L) continue
-            val point = TrackPoint(
-                latDeg = fix.latDeg,
-                lonDeg = fix.lonDeg,
-                timestampMs = fix.timestampMs,
-                altitudeMeters = fix.altitudeM.takeIf { it.isFinite() }?.toDouble(),
-                horizontalAccuracyMeters = fix.horizontalAccuracyM.takeIf { it.isFinite() && it >= 0f }?.toDouble(),
-                speedMps = fix.speedMps.takeIf { it.isFinite() && it >= 0f }?.toDouble(),
-            )
-            grouped.getOrPut(fix.segmentIndex.coerceAtLeast(0)) { ArrayList() }.add(point)
-        }
-        return grouped.entries.mapIndexed { idx, (_, pts) ->
-            TrackSegment(index = idx, points = pts)
-        }
-    }
-
-    private fun isValidCoordinate(lat: Double, lon: Double): Boolean =
-        lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0
 
     private fun walPathFor(rideId: UuidV7): String {
         val cleanDir = walDirectory.trimEnd('/')
