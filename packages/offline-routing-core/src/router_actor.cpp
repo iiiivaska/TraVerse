@@ -32,6 +32,7 @@
 #include <boost/property_tree/json_parser.hpp>
 #include <boost/property_tree/ptree.hpp>
 #include <sstream>
+#include <valhalla/exceptions.h>
 #include <valhalla/tyr/actor.h>
 #include <valhalla/valhalla.h>
 #endif

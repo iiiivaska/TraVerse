@@ -15,6 +15,10 @@ set(TRAVERSE_DEP_H3_VERSION "4.2.1" CACHE STRING "Pinned Uber H3 v4 version" FOR
 set(TRAVERSE_DEP_H3_MAJOR 4 CACHE STRING "Pinned Uber H3 major version" FORCE)
 set(TRAVERSE_DEP_ZSTD_VERSION "1.5.7" CACHE STRING "Pinned Zstandard version" FORCE)
 set(TRAVERSE_DEP_VALHALLA_VERSION "3.9.0" CACHE STRING "Pinned Valhalla minimum version" FORCE)
+set(TRAVERSE_DEP_VALHALLA_ANDROID_SDK_VERSION "3.9.3" CACHE STRING "Pinned Android static Valhalla SDK version (#125)" FORCE)
+set(TRAVERSE_DEP_PROTOBUF_VERSION "3.21.12" CACHE STRING "Pinned Android static Protobuf-lite version (#125)" FORCE)
+set(TRAVERSE_DEP_LZ4_VERSION "1.10.0" CACHE STRING "Pinned Android static LZ4 version (#125)" FORCE)
+set(TRAVERSE_DEP_BOOST_VERSION "1.87.0" CACHE STRING "Pinned Android static header-only Boost version (#125)" FORCE)
 set(TRAVERSE_DEP_ANDROID_NDK_VERSION "28.0.13004108" CACHE STRING "Pinned Android NDK r28 version (#34)" FORCE)
 
 # Marker flag indicating the root dependency lock has already run.

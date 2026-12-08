@@ -24,10 +24,17 @@ android {
 
         externalNativeBuild {
             cmake {
-                // INVARIANT: NDK r28 c++_static + 16 KB ELF flexible page sizes (ADR-005 §3.1, Gate 3).
+                val valhallaSdkDir = (
+                    providers.gradleProperty("traverse.androidValhallaSdkDir").orNull?.takeIf { it.isNotBlank() }
+                        ?: System.getenv("TRAVERSE_ANDROID_VALHALLA_SDK_DIR")?.takeIf { it.isNotBlank() }
+                        ?: "${System.getProperty("user.home")}/.cache/traverse/android-valhalla-sdk/3.9.3-ndk28-arm64-v8a"
+                    )
+                // INVARIANT: NDK r28 c++_static + 16 KB ELF flexible page sizes + static Valhalla 3.9.3 SDK (ADR-005 §3.1, Gate 3).
                 arguments(
                     "-DANDROID_STL=c++_static",
                     "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
+                    "-DTV_ROUTE_WITH_VALHALLA=ON",
+                    "-DValhalla_DIR=${file(valhallaSdkDir).resolve("lib/cmake/Valhalla").absolutePath}",
                 )
             }
         }
