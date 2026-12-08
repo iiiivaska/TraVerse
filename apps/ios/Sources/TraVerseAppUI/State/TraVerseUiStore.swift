@@ -32,6 +32,7 @@ public final class TraVerseUiStore: ObservableObject {
     private let activityImportPort: (any TraVerseActivityImportPort)?
     private let healthKitImportPort: (any TraVerseHealthKitImportPort)?
     private let routeGpxExportPort: (any TraVerseRouteGpxExportPort)?
+    private let regionPackDownloadPort: (any TraVerseRegionPackDownloadPort)?
     private let intentForwarder: (any TraVerseKmpIntentForwarding)?
 
     public init(
@@ -45,6 +46,7 @@ public final class TraVerseUiStore: ObservableObject {
         activityImportPort: (any TraVerseActivityImportPort)? = nil,
         healthKitImportPort: (any TraVerseHealthKitImportPort)? = nil,
         routeGpxExportPort: (any TraVerseRouteGpxExportPort)? = nil,
+        regionPackDownloadPort: (any TraVerseRegionPackDownloadPort)? = nil,
         intentForwarder: (any TraVerseKmpIntentForwarding)? = nil,
         atlasMap: AtlasMapUiSnapshot = .previewDefault,
         activeRide: ActiveRideHudUiSnapshot = .previewDefault,
@@ -66,6 +68,7 @@ public final class TraVerseUiStore: ObservableObject {
         self.activityImportPort = activityImportPort
         self.healthKitImportPort = healthKitImportPort
         self.routeGpxExportPort = routeGpxExportPort
+        self.regionPackDownloadPort = regionPackDownloadPort
 
         var initialAtlas = atlasMap
         if let graph = appGraph {
@@ -132,9 +135,30 @@ public final class TraVerseUiStore: ObservableObject {
         appGraph?.atlasMap.refreshTerritory()
     }
 
-    public func retryRegionPackDownload() {
+    public func retryRegionPackDownload() async {
+        atlasMap.errorMessage = nil
+        if let downloadPort = regionPackDownloadPort {
+            do {
+                let result = try await downloadPort.resumeDownload(packName: atlasMap.activePackName)
+                atlasMap.activeDownloadProgress = result.progressFraction
+                atlasMap.hasOfflineDownloadInterruption = false
+                if result.isComplete {
+                    appGraph?.atlasMap.loadAtlas()
+                }
+            } catch {
+                atlasMap.hasOfflineDownloadInterruption = true
+                atlasMap.errorMessage = "Не удалось возобновить загрузку Region Pack — проверьте сеть и повторите."
+            }
+            return
+        }
+
+        if appGraph != nil {
+            atlasMap.hasOfflineDownloadInterruption = true
+            atlasMap.errorMessage = "Загрузчик Region Pack не подключён — докачку можно выполнить позже по Wi-Fi."
+            return
+        }
+
         atlasMap.hasOfflineDownloadInterruption = false
-        appGraph?.atlasMap.loadAtlas()
     }
 
     public func requestHealthKitImport() async {

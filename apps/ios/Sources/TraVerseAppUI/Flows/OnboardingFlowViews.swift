@@ -109,8 +109,16 @@ public struct OnboardingRegionPackDownloadingView: View {
                     actionLabel: "ПОВТОРИТЬ",
                     state: store.atlasMap.hasOfflineDownloadInterruption ? .offlineError : .downloading,
                     progress: store.atlasMap.activeDownloadProgress,
-                    onAction: { store.retryRegionPackDownload() }
+                    onAction: {
+                        Task {
+                            await store.retryRegionPackDownload()
+                        }
+                    }
                 )
+
+                if let errorMessage = store.atlasMap.errorMessage {
+                    TvToast(message: errorMessage, tone: .error)
+                }
 
                 TvStatusBanner(
                     title: "ЗАПИСЬ GPS РАБОТАЕТ СРАЗУ БЕЗ ПАКА",

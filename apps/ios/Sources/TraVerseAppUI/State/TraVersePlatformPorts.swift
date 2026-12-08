@@ -134,6 +134,20 @@ public protocol TraVerseRouteGpxExportPort: Sendable {
     func exportPlannedRouteGpx(routeTitle: String) async throws -> RouteGpxExportResult
 }
 
+public struct RegionPackDownloadResult: Sendable, Equatable {
+    public let progressFraction: Double
+    public let isComplete: Bool
+
+    public init(progressFraction: Double, isComplete: Bool) {
+        self.progressFraction = min(max(progressFraction, 0.0), 1.0)
+        self.isComplete = isComplete
+    }
+}
+
+public protocol TraVerseRegionPackDownloadPort: Sendable {
+    func resumeDownload(packName: String) async throws -> RegionPackDownloadResult
+}
+
 public enum TraVerseUiFormatters {
     public static func formatElapsed(milliseconds: Int64) -> String {
         let totalSeconds = max(0, Int(milliseconds / 1000))

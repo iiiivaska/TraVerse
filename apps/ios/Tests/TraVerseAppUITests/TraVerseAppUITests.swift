@@ -182,6 +182,21 @@ private final class UiSpyRouteGpxExportPort: TraVerseRouteGpxExportPort, @unchec
     }
 }
 
+private final class UiSpyRegionPackDownloadPort: TraVerseRegionPackDownloadPort, @unchecked Sendable {
+    private let lock = NSLock()
+    private let result: Result<RegionPackDownloadResult, Error>
+    private(set) var resumedPacks: [String] = []
+
+    init(result: Result<RegionPackDownloadResult, Error>) {
+        self.result = result
+    }
+
+    func resumeDownload(packName: String) async throws -> RegionPackDownloadResult {
+        lock.withLock { resumedPacks.append(packName) }
+        return try result.get()
+    }
+}
+
 private final class UiSpyHealthKitPort: HealthKitPort, @unchecked Sendable {
     func purgeAllHealthKitData() {}
 }
@@ -376,16 +391,22 @@ final class TraVerseAppUITests: XCTestCase {
         let routeExport = UiSpyRouteGpxExportPort(
             result: .success(RouteGpxExportResult(fileURL: URL(fileURLWithPath: "/tmp/quest.gpx"), byteCount: 2048))
         )
+        let packDownload = UiSpyRegionPackDownloadPort(
+            result: .success(RegionPackDownloadResult(progressFraction: 1.0, isComplete: true))
+        )
         let store = TraVerseUiStore(
             appGraph: env.graph,
             initialRoute: .onboardingWelcome,
             healthKitImportPort: hkImport,
             routeGpxExportPort: routeExport,
+            regionPackDownloadPort: packDownload,
             intentForwarder: forwarder
         )
 
         store.navigate(to: .onboardingRegionPack)
-        store.retryRegionPackDownload()
+        await store.retryRegionPackDownload()
+        XCTAssertEqual(packDownload.resumedPacks.count, 1)
+        XCTAssertEqual(store.atlasMap.activeDownloadProgress, 1.0, accuracy: 0.001)
         XCTAssertFalse(store.atlasMap.hasOfflineDownloadInterruption)
         XCTAssertEqual(env.atlas.loadCalls, 1)
 
@@ -955,6 +976,34 @@ final class TraVerseAppUITests: XCTestCase {
         store.toggleRidePause()
         XCTAssertEqual(store.activeRide.phase, .paused)
         XCTAssertEqual(env.ride.pauseCalls, 1)
+    }
+
+    func testRegionPackDownloadRetryFailsClosedWhenUnwiredOrError() async throws {
+        enum PackError: Error { case networkLost }
+
+        let env = try makeTestGraph()
+        defer { env.graph.close() }
+
+        let unwiredStore = TraVerseUiStore(
+            appGraph: env.graph,
+            initialRoute: .onboardingRegionPack
+        )
+        await unwiredStore.retryRegionPackDownload()
+        XCTAssertTrue(unwiredStore.atlasMap.hasOfflineDownloadInterruption)
+        XCTAssertNotNil(unwiredStore.atlasMap.errorMessage)
+        XCTAssertEqual(env.atlas.loadCalls, 0)
+
+        let failingPort = UiSpyRegionPackDownloadPort(result: .failure(PackError.networkLost))
+        let failingStore = TraVerseUiStore(
+            appGraph: env.graph,
+            initialRoute: .onboardingRegionPack,
+            regionPackDownloadPort: failingPort
+        )
+        await failingStore.retryRegionPackDownload()
+        XCTAssertEqual(failingPort.resumedPacks.count, 1)
+        XCTAssertTrue(failingStore.atlasMap.hasOfflineDownloadInterruption)
+        XCTAssertNotNil(failingStore.atlasMap.errorMessage)
+        XCTAssertEqual(env.atlas.loadCalls, 0)
     }
 
     func testCyclingEdgeCasesPrivacyRadiusClampLocationDeniedAndSunlightOpacity() throws {
