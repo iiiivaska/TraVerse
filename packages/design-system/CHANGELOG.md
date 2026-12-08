@@ -2,6 +2,12 @@
 
 All notable changes to `TraVerseDesignSystem` (`packages/design-system`) are documented in this file.
 
+## [1.0.0] - 2026-12-09
+
+- Stabilized the `v1.0.0` cross-platform design-system contract: `147` Figma-backed W3C DTCG tokens across 3 themes (`AtlasLight`, `AtlasDark`, `SunlightHUD`) and `23` domain-neutral `Tv*` components with 1:1 SwiftUI (`iOS 16.4+` / `macOS 13+`) and Jetpack Compose (`Material 3`, `API 28+`) parity.
+- Updated `examples/catalog-app/` (iOS + Android) header pill version label to `V1.0.0`.
+- Promoted `TraVerseDesignSystem` / `com.traverse.designsystem` to stable `v1.0.0` for Split-Push release.
+
 ## [0.2.1] - 2026-12-08
 
 - Aligned Android Gradle Plugin 8.8.2 and Kotlin/Compose plugins 2.1.20 with the consuming Android build.
