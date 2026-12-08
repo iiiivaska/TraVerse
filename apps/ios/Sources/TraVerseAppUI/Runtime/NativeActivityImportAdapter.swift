@@ -34,8 +34,12 @@ public struct NativeActivityImportAdapter: TraVerseActivityImportPort {
                     default: throw CocoaError(.fileReadUnsupportedScheme)
                     }
                     for track in tracks {
-                        let cells = try nativeCore.trackToCells(track.points, resolution: 10)
-                        activities.append(ImportedActivity(track: track, cells: cells))
+                        let segments = try nativeCore.eligibleImportSegments(track.points)
+                        var cells = Set<UInt64>()
+                        for segment in segments {
+                            cells.formUnion(try nativeCore.trackToCells(segment, resolution: 10))
+                        }
+                        activities.append(ImportedActivity(track: track, cells: cells.sorted()))
                     }
                 }
                 guard !activities.isEmpty else { throw CocoaError(.fileReadCorruptFile) }

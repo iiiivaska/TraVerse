@@ -36,10 +36,44 @@ final class TraVerseAppGraphTests: XCTestCase {
         try Data([1]).write(to: legacy.appendingPathComponent("hk.sqlite"))
         try Data([2]).write(to: legacy.appendingPathComponent("hk.sqlite-wal"))
         let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
+        XCTAssertEqual(try Data(contentsOf: paths.healthKitSqliteURL), Data([1]))
+        XCTAssertEqual(try paths.healthKitDirectoryURL.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
         XCTAssertEqual(paths.healthKitDirectoryURL.lastPathComponent, "TraVerseHealthKit")
         XCTAssertEqual(paths.unlockedHexCacheURL.deletingLastPathComponent().lastPathComponent, "TraVerseCaches")
         XCTAssertEqual(try Data(contentsOf: paths.healthKitDirectoryURL.appendingPathComponent("hk.sqlite-wal")), Data([2]))
         XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.path))
+    }
+
+    func testLegacyFilesMigrateIntoExistingHealthKitDirectory() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: base) }
+        let old = base.appendingPathComponent("healthkit_dir")
+        try fm.createDirectory(at: old, withIntermediateDirectories: true)
+        let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
+        for file in ["hk.sqlite", "hk.sqlite-wal", "hk.sqlite-shm"] {
+            try Data(file.utf8).write(to: old.appendingPathComponent(file))
+        }
+        _ = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
+        for file in ["hk.sqlite", "hk.sqlite-wal", "hk.sqlite-shm"] {
+            XCTAssertEqual(try Data(contentsOf: paths.healthKitDirectoryURL.appendingPathComponent(file)), Data(file.utf8))
+        }
+        XCTAssertFalse(fm.fileExists(atPath: old.path))
+    }
+
+    func testCanonicalCacheSurvivesLegacyDatabaseAndWAL() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: base) }
+        let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
+        try Data([1]).write(to: paths.unlockedHexCacheURL)
+        let old = base.appendingPathComponent("cache")
+        try fm.createDirectory(at: old, withIntermediateDirectories: true)
+        try Data([2]).write(to: old.appendingPathComponent("unlocked_hexes.sqlite"))
+        try Data([3]).write(to: old.appendingPathComponent("unlocked_hexes.sqlite-wal"))
+        _ = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
+        XCTAssertEqual(try Data(contentsOf: paths.unlockedHexCacheURL), Data([1]))
+        XCTAssertFalse(fm.fileExists(atPath: paths.unlockedHexCacheURL.path + "-wal"))
     }
 
     func testAppGraphWiresAllSevenScreenPortsAndTearsDownCleanly() async throws {

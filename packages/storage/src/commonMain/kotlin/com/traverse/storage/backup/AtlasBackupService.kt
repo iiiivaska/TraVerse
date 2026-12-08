@@ -402,7 +402,23 @@ class AtlasBackupService(
             }
 
             entitlementState?.let { storage.saveEntitlementState(it) }
-            quotaState?.let { storage.saveQuotaState(it) }
+            quotaState?.let { archive ->
+                val local = storage.getQuotaState()
+                val switchOrder = compareValues(local.lastHomePackSwitchEpochMs, archive.lastHomePackSwitchEpochMs)
+                storage.saveQuotaState(
+                    QuotaState(
+                        onboardingFirstQuestUsed = local.onboardingFirstQuestUsed || archive.onboardingFirstQuestUsed,
+                        smartQuestUsageEpochMs = (local.smartQuestUsageEpochMs + archive.smartQuestUsageEpochMs).distinct().sorted(),
+                        maxSeenWallClockMs = maxOf(local.maxSeenWallClockMs, archive.maxSeenWallClockMs),
+                        lastHomePackSwitchEpochMs = if (switchOrder < 0) archive.lastHomePackSwitchEpochMs else local.lastHomePackSwitchEpochMs,
+                        homeRegionPackId = when {
+                            switchOrder < 0 -> archive.homeRegionPackId
+                            switchOrder > 0 -> local.homeRegionPackId
+                            else -> local.homeRegionPackId ?: archive.homeRegionPackId
+                        },
+                    ),
+                )
+            }
 
             val rebuilt = storage.rebuildUnlockedHexes()
             return AtlasRestoreSummary(

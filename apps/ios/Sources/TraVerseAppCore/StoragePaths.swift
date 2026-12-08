@@ -86,19 +86,50 @@ public struct TraVerseStoragePaths: Equatable, Sendable {
         )
     }
 
+    private static let migrationLock = NSLock()
+
     private static func protectedDirectory(in base: URL, name: String, legacy: String, database: String) throws -> URL {
+        migrationLock.lock()
+        defer { migrationLock.unlock() }
         let fm = FileManager.default
-        var destination = base.appendingPathComponent(name, isDirectory: true)
+        let destination = base.appendingPathComponent(name, isDirectory: true)
         let old = base.appendingPathComponent(legacy, isDirectory: true)
-        if fm.fileExists(atPath: old.appendingPathComponent(database).path) {
-            // Moving the directory before opening SQLite keeps the WAL and shared-memory files with the database.
-            try fm.moveItem(at: old, to: destination)
+        let sourceDB = old.appendingPathComponent(database)
+        let targetDB = destination.appendingPathComponent(database)
+        let hasLegacyDatabase = fm.fileExists(atPath: sourceDB.path)
+        if hasLegacyDatabase {
+            try protect(old)
+            if !fm.fileExists(atPath: destination.path) {
+                try fm.moveItem(at: old, to: destination)
+                return destination
+            }
         }
         try fm.createDirectory(at: destination, withIntermediateDirectories: true)
+        try protect(destination)
+        if hasLegacyDatabase, !fm.fileExists(atPath: targetDB.path) {
+            // Publish the database last so an interrupted sidecar copy can be retried.
+            for suffix in ["-wal", "-shm"] {
+                let source = old.appendingPathComponent(database + suffix)
+                let target = destination.appendingPathComponent(database + suffix)
+                if fm.fileExists(atPath: target.path) { try fm.removeItem(at: target) }
+                if fm.fileExists(atPath: source.path) { try fm.copyItem(at: source, to: target) }
+            }
+            try fm.moveItem(at: sourceDB, to: targetDB)
+            for suffix in ["-wal", "-shm"] {
+                try? fm.removeItem(at: old.appendingPathComponent(database + suffix))
+            }
+            if (try? fm.contentsOfDirectory(atPath: old.path).isEmpty) == true {
+                try? fm.removeItem(at: old)
+            }
+        }
+        return destination
+    }
+
+    private static func protect(_ directory: URL) throws {
+        var url = directory
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
-        try destination.setResourceValues(values)
-        try fm.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: destination.path)
-        return destination
+        try url.setResourceValues(values)
+        try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: url.path)
     }
 }

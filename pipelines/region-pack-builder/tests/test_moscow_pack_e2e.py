@@ -27,6 +27,25 @@ def varints(data):
             shift += 7
 
 
+class MoscowInputTest(unittest.TestCase):
+    def test_owned_tiles_include_interior_and_exclude_upper_boundaries(self):
+        from region_pack_builder.routing_tar import owned_l2_tiles_for_bbox
+
+        self.assertEqual(
+            owned_l2_tiles_for_bbox((-180, -90, -179.25, -89.25)),
+            [0, 1, 2, 1440, 1441, 1442, 2880, 2881, 2882],
+        )
+
+    def test_srtm_repairs_voids_and_clamps_coordinates(self):
+        from region_pack_builder.hex_index import sample_srtm_elevation
+
+        grid = struct.pack(">9h", 142, *([-32768] * 7), 10000)
+        self.assertEqual(sample_srtm_elevation(grid, 3, 55.5, 37.5), 142)
+        self.assertEqual(sample_srtm_elevation(grid, 3, 54, 39), 142)
+        empty = struct.pack(">9h", *([-32768] * 9))
+        self.assertEqual(sample_srtm_elevation(empty, 3, 56, 37), 0)
+
+
 class MoscowPackTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

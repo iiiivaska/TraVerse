@@ -103,6 +103,7 @@ public protocol NativeCoreBridging: Sendable {
     func latLngToCell(lat: Double, lon: Double, resolution: Int32) throws -> UInt64
     func cellToLatLng(_ cell: UInt64) throws -> (lat: Double, lon: Double)
     func cellToParent(_ cell: UInt64, resolution: Int32) throws -> UInt64
+    func eligibleImportSegments(_ points: [NativeTrackPoint]) throws -> [[NativeTrackPoint]]
     func trackToCells(_ points: [NativeTrackPoint], resolution: Int32) throws -> [UInt64]
     func parseImportTrack(fd: Int32, format: NativeImportFormat) throws -> NativeParsedTrack
     func streamImportZip(fd: Int32) throws -> [NativeParsedTrack]
@@ -117,6 +118,7 @@ public extension NativeCoreBridging {
     func latLngToCell(lat: Double, lon: Double, resolution: Int32) throws -> UInt64 { throw NativeCoreBridgeError.unavailable }
     func cellToLatLng(_ cell: UInt64) throws -> (lat: Double, lon: Double) { throw NativeCoreBridgeError.unavailable }
     func cellToParent(_ cell: UInt64, resolution: Int32) throws -> UInt64 { throw NativeCoreBridgeError.unavailable }
+    func eligibleImportSegments(_ points: [NativeTrackPoint]) throws -> [[NativeTrackPoint]] { throw NativeCoreBridgeError.unavailable }
     func trackToCells(_ points: [NativeTrackPoint], resolution: Int32) throws -> [UInt64] { throw NativeCoreBridgeError.unavailable }
     func parseImportTrack(fd: Int32, format: NativeImportFormat) throws -> NativeParsedTrack { throw NativeCoreBridgeError.unavailable }
     func streamImportZip(fd: Int32) throws -> [NativeParsedTrack] { throw NativeCoreBridgeError.unavailable }
@@ -278,6 +280,38 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
     }
 
     #if canImport(RecABI)
+    public func eligibleImportSegments(_ points: [NativeTrackPoint]) throws -> [[NativeTrackPoint]] {
+        typealias Classify = @convention(c) (UnsafePointer<tv_rec_gps_fix_t>?, Int, tv_rec_elevation_fn?,
+            UnsafeMutableRawPointer?, UnsafeMutablePointer<tv_rec_anticheat_result_t>) -> tv_rec_status_t
+        typealias Free = @convention(c) (UnsafeMutablePointer<tv_rec_anticheat_result_t>) -> Void
+        guard points.count <= 250_000 else { throw NativeCoreBridgeError.nativeStatus(1) }
+        return try withLibrary { lib in
+            let classify = try symbol(lib, "tv_rec_classify_segments", as: Classify.self)
+            let free = try symbol(lib, "tv_rec_anticheat_result_free", as: Free.self)
+            var output = tv_rec_anticheat_result_t()
+            defer { free(&output) }
+            try check(Int32(classify(points.map(\.gpsFix), points.count, nil, nil, &output).rawValue))
+            var ranges = [Range<Int>]()
+            for segment in UnsafeBufferPointer(start: output.segments, count: output.segment_count) {
+                switch segment.classification {
+                case TV_REC_SEG_CLEAN, TV_REC_SEG_INTERPOLATED_GAP, TV_REC_SEG_UNVERIFIED_NO_TIMESTAMP:
+                    let start = Int(segment.start_index)
+                    let end = Int(segment.end_index)
+                    // Adjacent classified edges share one endpoint; rejected edges must remain gaps.
+                    if let previous = ranges.last, previous.upperBound - 1 == start {
+                        ranges[ranges.count - 1] = previous.lowerBound..<end
+                    } else {
+                        ranges.append(start..<end)
+                    }
+                default: continue
+                }
+            }
+            return ranges.map { range in
+                range.compactMap { output.point_discarded[$0] == 0 ? points[$0] : nil }
+            }
+        }
+    }
+
     public func bicycleRoute(packDirectory: URL, waypoints: [RedactedGeoPoint]) throws -> [RedactedGeoPoint] {
         struct Metadata: Decodable { let graph_epoch_id: String }
         let metadata = try JSONDecoder().decode(Metadata.self, from: Data(contentsOf: packDirectory.appendingPathComponent("manifest.json")))
@@ -329,8 +363,7 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
         return try withLibrary { lib in
             let clip = try symbol(lib, "tv_rec_clip_circles", as: Clip.self)
             let free = try symbol(lib, "tv_rec_clipped_track_free", as: Free.self)
-            let fixes = points.map { tv_rec_gps_fix_t(timestamp_ms: $0.timestampMs, lat_deg: $0.lat, lon_deg: $0.lon,
-                altitude_m: $0.altitude, horizontal_accuracy_m: $0.accuracy, speed_mps: $0.speed, segment_index: $0.segment, flags: $0.flags) }
+            let fixes = points.map(\.gpsFix)
             let zones = circles.map { tv_rec_circle_t(center_lat_deg: $0.lat, center_lon_deg: $0.lon, radius_m: $0.radiusMeters) }
             guard zones.allSatisfy({ $0.radius_m.isFinite && $0.radius_m > 0 && (-90...90).contains($0.center_lat_deg)
                 && (-180...180).contains($0.center_lon_deg) }) else { throw NativeCoreBridgeError.nativeStatus(1) }
@@ -364,3 +397,12 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
         return fn()
     }
 }
+
+#if canImport(RecABI)
+private extension NativeTrackPoint {
+    var gpsFix: tv_rec_gps_fix_t {
+        tv_rec_gps_fix_t(timestamp_ms: timestampMs, lat_deg: lat, lon_deg: lon, altitude_m: altitude,
+            horizontal_accuracy_m: accuracy, speed_mps: speed, segment_index: segment, flags: flags)
+    }
+}
+#endif

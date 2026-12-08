@@ -7,6 +7,7 @@ import TraVerseAppCore
 @testable import TraVerseAppUI
 
 private struct ThreadCheckingBridge: NativeCoreBridging {
+    var verifyEligiblePoints: @Sendable ([NativeTrackPoint]) -> Void = { _ in }
     let core: DlopenNativeCoreBridge
     func abiSnapshot() throws -> NativeCoreABISnapshot { try core.abiSnapshot() }
     func close() { core.close() }
@@ -18,8 +19,12 @@ private struct ThreadCheckingBridge: NativeCoreBridging {
         XCTAssertFalse(Thread.isMainThread)
         return try core.streamImportZip(fd: fd)
     }
+    func eligibleImportSegments(_ points: [NativeTrackPoint]) throws -> [[NativeTrackPoint]] {
+        try core.eligibleImportSegments(points)
+    }
     func trackToCells(_ points: [NativeTrackPoint], resolution: Int32) throws -> [UInt64] {
         XCTAssertFalse(Thread.isMainThread)
+        verifyEligiblePoints(points)
         return try core.trackToCells(points, resolution: resolution)
     }
 }
@@ -71,6 +76,30 @@ final class LivePortsTests: XCTestCase {
         let result = try await adapter.startImport(fileURLs: [file])
         XCTAssertEqual(result.queuedFileCount, 1)
     }
+    func testImportUnlocksOnlyCyclingPrefixBeforeMotorizedTailAndTeleport() async throws {
+        let core = try bridge()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".gpx")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let samples = [(0.0, "00"), (0.001, "20"), (0.0028, "30"), (0.0046, "40"), (0.0064, "50"), (1.0, "51")]
+        let points = samples.map { lat, seconds in
+            "<trkpt lat=\"\(lat)\" lon=\"0\"><time>2025-01-01T00:00:\(seconds)Z</time></trkpt>"
+        }.joined()
+        try Data("<gpx><trk><trkseg>\(points)</trkseg></trk></gpx>".utf8).write(to: file)
+        let expected = try samples.prefix(2).map { try core.latLngToCell(lat: $0.0, lon: 0, resolution: 10) }
+        let rejected = try samples.dropFirst(2).map { try core.latLngToCell(lat: $0.0, lon: 0, resolution: 10) }
+        let bridge = ThreadCheckingBridge(verifyEligiblePoints: { points in
+            XCTAssertEqual(points.map(\.lat), [0.0, 0.001])
+        }, core: core)
+        let adapter = NativeActivityImportAdapter(nativeCore: bridge) { tracks in
+            let cells = Set(try XCTUnwrap(tracks.first).cells)
+            XCTAssertTrue(cells.isSuperset(of: expected))
+            XCTAssertTrue(cells.isDisjoint(with: rejected))
+            XCTAssertEqual(tracks.first?.track.points.count, 6)
+        }
+        let result = try await adapter.startImport(fileURLs: [file])
+        XCTAssertGreaterThan(try XCTUnwrap(result.completedHexCount), 0)
+    }
+
     private func writePack(at source: URL, data: Data) throws -> Data {
         try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
         let sha = AtlasBackupPreconditionValidator.sha256Hex(of: data)

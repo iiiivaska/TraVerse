@@ -38,6 +38,32 @@ class AtlasBackupAndEndToEndFlowTest {
     private fun id(ts: Long): UuidV7 = UuidV7.generate(ts, rng)
 
     @Test
+    fun restoringOlderQuotaPreservesLaterUsageAndHomePackSwitch() = runTest {
+        JvmStorageFactory.createInMemory().use { bundle ->
+            val repo = bundle.repository
+            val service = AtlasBackupService(repo, codec)
+            val archived = QuotaState(
+                smartQuestUsageEpochMs = listOf(10L, 20L),
+                homeRegionPackId = "old",
+                lastHomePackSwitchEpochMs = 10L,
+                maxSeenWallClockMs = 20L,
+            )
+            repo.saveQuotaState(archived)
+            val backup = service.exportBackupZip(exportedAtMs = 21L)
+            val local = QuotaState(
+                onboardingFirstQuestUsed = true,
+                smartQuestUsageEpochMs = listOf(20L, 30L),
+                homeRegionPackId = "new",
+                lastHomePackSwitchEpochMs = 30L,
+                maxSeenWallClockMs = 40L,
+            )
+            repo.saveQuotaState(local)
+            repeat(2) { service.restoreBackupZip(backup) }
+            assertEquals(local.copy(smartQuestUsageEpochMs = listOf(10L, 20L, 30L)), repo.getQuotaState())
+        }
+    }
+
+    @Test
     fun endToEndFlowBackupZeroHealthKitPhiGraduationAndIdempotentRestore() = runTest {
         val riderId = id(1_765_000_000_000L)
         val hexNativeOnly = HexId(40_001L)
