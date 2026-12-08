@@ -5,6 +5,9 @@ import OfflineRoutingCore
 import RideRecordingCore
 import TraVerseDesignSystem
 import XCTest
+#if canImport(SwiftUI)
+import SwiftUI
+#endif
 
 final class ConsumerContractTests: XCTestCase {
     override class func setUp() {
@@ -38,6 +41,40 @@ final class ConsumerContractTests: XCTestCase {
         XCTAssertTrue(TvThemeMode.sunlightHud.requiresOpaqueSurfaces)
         XCTAssertFalse(TvThemeMode.atlasLight.requiresOpaqueSurfaces)
         XCTAssertFalse(TvThemeMode.atlasDark.requiresOpaqueSurfaces)
+    }
+
+    func testDesignSystemV020ComponentsCompileAndResolve() {
+        #if canImport(SwiftUI)
+        let button = TvPrimaryButton(title: "Start Ride", state: .default, trailingIcon: .arrowRight) {}
+        let banner = TvManeuverBanner(
+            distanceText: "250 m",
+            instructionText: "Turn right onto Friedrichstr.",
+            icon: .turnRight
+        )
+        let dock = TvTactileDock(
+            showGrabHandle: true,
+            surfacePreference: .ios26Glass,
+            overrideReduceTransparency: false
+        ) {
+            VStack {
+                banner
+                button
+            }
+        }
+        XCTAssertEqual(dock.resolvedRecipe.resolvedMode, .ios26Glass)
+        XCTAssertFalse(dock.resolvedRecipe.requiresOpaqueBacking)
+
+        let opaqueDock = TvTactileDock(
+            showGrabHandle: false,
+            surfacePreference: .ios26Glass,
+            overrideReduceTransparency: true
+        ) {
+            button
+        }
+        XCTAssertEqual(opaqueDock.resolvedRecipe.resolvedMode, .opaqueFallback)
+        XCTAssertTrue(opaqueDock.resolvedRecipe.requiresOpaqueBacking)
+        XCTAssertGreaterThan(TvPrimaryButtonState.allCases.count, 0)
+        #endif
     }
 
     func testRideRecordingWALCellsetAndCircleClip() throws {

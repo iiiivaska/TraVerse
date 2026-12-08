@@ -3,7 +3,7 @@ plugins {
     alias(libs.plugins.kotlin.android)
 }
 
-// INVARIANT: D-60 B (#29 Stage B) — 0 production Compose UI screens/Composables; DAG L4 -> {L3, L2, L0}.
+// INVARIANT: DAG L4 -> {L3, L2, L0}.
 android {
     namespace = "com.traverse.app"
     compileSdk = libs.versions.android.compile.sdk.get().toInt()

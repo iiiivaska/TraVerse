@@ -1,4 +1,4 @@
-name: App Shells Non-UI Wiring & Gate 3 CI
+name: App Shells UI, DI & Gate 3 CI
 
 on:
   push:
@@ -57,8 +57,8 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  android-non-ui-shell-gate3:
-    name: Android Non-UI Shell, DI Tests & Gate 3 APK (16 KB + zipalign)
+  android-app-shell-gate3:
+    name: Android App Shell, DI/UI Tests & Gate 3 APK (16 KB + zipalign)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -69,32 +69,6 @@ jobs:
 
       - name: Gate 6 — Zero-hardcode AST check on apps/android and apps/ios
         run: python3 packages/design-system/tools/check_zero_hardcode.py apps/android apps/ios
-
-      - name: Verify D-60 B non-UI invariant (0 Composables, 0 SwiftUI Views)
-        run: |
-          python3 - <<'PY'
-          import re
-          import sys
-          from pathlib import Path
-
-          violations = []
-          for kt in sorted(Path("apps/android").rglob("*.kt")):
-              text = kt.read_text(encoding="utf-8")
-              if re.search(r"@Composable\b|import\s+androidx\.compose\.", text):
-                  violations.append(f"{kt}: forbidden Compose UI symbol under D-60 B")
-          for sw in sorted(Path("apps/ios").rglob("*.swift")):
-              if ".build" in sw.parts:
-                  continue
-              text = sw.read_text(encoding="utf-8")
-              if re.search(r"\bimport\s+SwiftUI\b|:\s*View\b", text):
-                  violations.append(f"{sw}: forbidden SwiftUI View under D-60 B")
-          if violations:
-              print("D-60 B NON-UI CHECK FAILED:", file=sys.stderr)
-              for v in violations:
-                  print(f"  - {v}", file=sys.stderr)
-              raise SystemExit(1)
-          print("D-60 B non-UI check: PASS (0 Compose UI / 0 SwiftUI Views)")
-          PY
 
       - name: Run Gate 3 verifier unit tests
         run: python3 -m unittest tests/test_apk_gate3.py -v
@@ -125,7 +99,7 @@ jobs:
         with:
           gradle-version: "8.13"
 
-      - name: Run Android DI unit tests and assemble non-UI debug APK
+      - name: Run Android DI/UI unit tests and assemble debug APK
         run: |
           gradle \
             :apps:android:testDebugUnitTest \
@@ -141,9 +115,9 @@ jobs:
             --require-zipalign \
             --max-size-mb 55
 
-  ios-non-ui-shell-and-skie:
-    name: iOS Non-UI AppCore, Unified Native Core & KMP SKIE Framework
-    needs: [android-non-ui-shell-gate3]
+  ios-app-shell-and-skie:
+    name: iOS App Shell, Unified Native Core & KMP SKIE Framework
+    needs: [android-app-shell-gate3]
     runs-on: macos-15
     steps:
       - name: Checkout repository
@@ -182,7 +156,7 @@ jobs:
           cmake --build /tmp/build-unified-macos -j
           ctest --test-dir /tmp/build-unified-macos --output-on-failure
 
-      - name: Run iOS non-UI TraVerseAppCore SwiftPM tests (with live libtraverse_native_core.dylib)
+      - name: Run iOS TraVerseAppCore SwiftPM tests (with live libtraverse_native_core.dylib)
         env:
           TRAVERSE_NATIVE_CORE_DYLIB: /tmp/build-unified-macos/apps/native-core/libtraverse_native_core.dylib
         run: swift test --package-path apps/ios
