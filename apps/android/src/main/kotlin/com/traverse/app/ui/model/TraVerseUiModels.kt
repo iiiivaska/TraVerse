@@ -1,8 +1,8 @@
 package com.traverse.app.ui.model
 
 import androidx.compose.runtime.Immutable
-import com.traverse.domain.entitlements.AccessState
 import com.traverse.domain.entitlements.ProductSku
+import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.IntegrityFlag
 import com.traverse.domain.model.PrivacyZone
 import com.traverse.presentation.atlas.AtlasMapUiState
@@ -35,6 +35,7 @@ data class AtlasDisplayProjection(
 data class RideHudDisplayProjection(
     val phase: RideRecordingPhase,
     val isPaused: Boolean,
+    val isAwaitingGps: Boolean,
     val distanceKmText: String,
     val speedKmhText: String,
     val newHexesText: String,
@@ -81,11 +82,15 @@ data class BulkImportDisplayProjection(
 
 @Immutable
 data class PrivacyZoneDisplayProjection(
+    val hasExistingZone: Boolean,
     val activeZoneName: String,
     val zoneBadgeValue: String,
     val radiusMeters: Double,
     val radiusSliderFraction: Float,
     val radiusLabel: String,
+    val hasConfirmedCenter: Boolean,
+    val centerStatusText: String,
+    val canSave: Boolean,
     val isSaving: Boolean,
     val canCreateMore: Boolean,
     val errorMessage: String?,
@@ -127,25 +132,36 @@ object TraVerseUiProjector {
     private const val QUEST_TARGET_KM = 16.3
     private const val PRIVACY_MIN_METERS = PrivacyZone.HOME_MIN_RADIUS_METERS
     private const val PRIVACY_MAX_METERS = 1500.0
-    private const val DEFAULT_DEMO_HEXES = 538
-    private const val DEFAULT_DEMO_PERCENT = 49
+    private const val PREVIEW_ATLAS_HEXES = 538
+    private const val PREVIEW_ATLAS_PERCENT = 49
 
-    fun projectAtlas(state: AtlasMapUiState): AtlasDisplayProjection {
+    fun projectAtlas(
+        state: AtlasMapUiState,
+        usePreviewFixtures: Boolean = false,
+    ): AtlasDisplayProjection {
         val realHexes = state.territory.unlockedHexes.size
         val activePack = state.activeRegionPack
         val hasLiveAtlas = realHexes > 0 || activePack != null
-        val displayHexes = if (realHexes > 0) realHexes else DEFAULT_DEMO_HEXES
-        val displayPercent = if (activePack != null && activePack.totalRideableHexCount > 0L) {
-            (state.explorationProgressFraction * 100.0).roundToInt().coerceIn(0, 100)
-        } else if (realHexes > 0) {
-            (realHexes.coerceAtMost(1000) / 10).coerceIn(1, 100)
-        } else {
-            DEFAULT_DEMO_PERCENT
+        val displayHexes = if (realHexes > 0 || !usePreviewFixtures) realHexes else PREVIEW_ATLAS_HEXES
+        val displayPercent = when {
+            activePack != null && activePack.totalRideableHexCount > 0L ->
+                (state.explorationProgressFraction * 100.0).roundToInt().coerceIn(0, 100)
+            realHexes > 0 ->
+                (realHexes.coerceAtMost(1000) / 10).coerceIn(1, 100)
+            usePreviewFixtures -> PREVIEW_ATLAS_PERCENT
+            else -> 0
         }
-        val packSizeMb = activePack?.let { (it.sizeBytes / (1024L * 1024L)).toInt().coerceAtLeast(1) } ?: 68
-        val packName = activePack?.name ?: "Амстердам и окрестности"
-        val packVersion = activePack?.packVersion ?: "v2026.12"
-        val packSummary = "$packSizeMb МБ · Активен офлайн ($packVersion)"
+        val packSizeMb = activePack?.let { (it.sizeBytes / (1024L * 1024L)).toInt().coerceAtLeast(1) }
+            ?: if (usePreviewFixtures) 68 else 0
+        val packName = activePack?.name
+            ?: if (usePreviewFixtures) "Амстердам и окрестности" else "Нет загруженного пака"
+        val packSummary = if (activePack != null) {
+            "$packSizeMb МБ · Активен офлайн (${activePack.packVersion})"
+        } else if (usePreviewFixtures) {
+            "68 МБ · Активен офлайн (v2026.12)"
+        } else {
+            "Загрузите Region Pack для офлайн-маршрутов"
+        }
 
         return AtlasDisplayProjection(
             unlockedHexCount = displayHexes,
@@ -161,36 +177,57 @@ object TraVerseUiProjector {
         )
     }
 
-    fun projectRideHud(state: ActiveRideHudUiState): RideHudDisplayProjection {
+    fun projectRideHud(
+        state: ActiveRideHudUiState,
+        usePreviewFixtures: Boolean = false,
+    ): RideHudDisplayProjection {
         val hasLiveRide = state.confirmedFixCount > 0 || state.distanceMeters > 0.0 || state.elapsedActiveMs > 0L
-        val distanceKm = if (hasLiveRide) state.distanceMeters / 1000.0 else 14.20
-        val speedKmh = if (hasLiveRide) {
-            (state.currentSpeedMps * 3.6).coerceAtLeast(0.0)
-        } else if (state.phase == RideRecordingPhase.PAUSED) {
+        val showDemo = !hasLiveRide && usePreviewFixtures
+        val distanceKm = when {
+            hasLiveRide -> state.distanceMeters / 1000.0
+            showDemo -> 14.20
+            else -> 0.0
+        }
+        val speedKmh = when {
+            hasLiveRide -> (state.currentSpeedMps * 3.6).coerceAtLeast(0.0)
+            showDemo && state.phase != RideRecordingPhase.PAUSED -> 23.8
+            else -> 0.0
+        }
+        val newHexes = when {
+            hasLiveRide -> state.newHexCount
+            showDemo -> 18
+            else -> 0
+        }
+        val elapsedSeconds = when {
+            hasLiveRide -> (state.elapsedActiveMs / 1000L).coerceAtLeast(0L)
+            showDemo -> 38L * 60L + 4L
+            else -> 0L
+        }
+        val remainingKm = if (hasLiveRide || showDemo) {
+            (QUEST_TARGET_KM - distanceKm).coerceAtLeast(0.0)
+        } else {
             0.0
-        } else {
-            23.8
         }
-        val newHexes = if (hasLiveRide) state.newHexCount else 18
-        val elapsedSeconds = if (hasLiveRide) {
-            (state.elapsedActiveMs / 1000L).coerceAtLeast(0L)
+        val progress = if (hasLiveRide || showDemo) {
+            (distanceKm / QUEST_TARGET_KM).toFloat().coerceIn(0f, 1f)
         } else {
-            38L * 60L + 4L
+            0f
         }
-        val remainingKm = (QUEST_TARGET_KM - distanceKm).coerceAtLeast(0.0)
-        val progress = (distanceKm / QUEST_TARGET_KM).toFloat().coerceIn(0f, 1f)
         val isPaused = state.phase == RideRecordingPhase.PAUSED
-        val fixCount = if (state.confirmedFixCount > 0) state.confirmedFixCount else 2358
+        val isAwaitingGps = !hasLiveRide && !showDemo
+        val fixCount = if (hasLiveRide || !showDemo) state.confirmedFixCount else 2358
 
         val statusLabel = when {
             isPaused -> "ПАУЗА · WAL 1 ГЦ СОХРАНЁН"
             state.phase == RideRecordingPhase.FINALIZING -> "ФИНАЛИЗАЦИЯ · WAL FSYNC"
+            isAwaitingGps -> "ОЖИДАНИЕ GPS · WAL 1 ГЦ ГОТОВ"
             else -> "ЗАПИСЬ · ОФЛАЙН · WAL 1 ГЦ"
         }
 
         return RideHudDisplayProjection(
             phase = state.phase,
             isPaused = isPaused,
+            isAwaitingGps = isAwaitingGps,
             distanceKmText = formatDecimal(distanceKm, decimals = 2),
             speedKmhText = formatDecimal(speedKmh, decimals = 1),
             newHexesText = String.format(Locale.US, "%03d", newHexes.coerceAtLeast(0)),
@@ -204,66 +241,118 @@ object TraVerseUiProjector {
         )
     }
 
-    fun projectPostRide(state: PostRideSummaryUiState, fallbackOverridden: Boolean): PostRideDisplayProjection {
+    fun projectPostRide(
+        state: PostRideSummaryUiState,
+        fallbackOverridden: Boolean,
+        usePreviewFixtures: Boolean = false,
+    ): PostRideDisplayProjection {
         val ride = state.ride
-        val distanceKm = ride?.let { it.distanceMeters / 1000.0 } ?: 18.4
-        val isOverridden = state.integrityFlag == IntegrityFlag.USER_OVERRIDDEN_DESCENT || fallbackOverridden
-        val baseHexes = ride?.unlockedHexIds?.size?.takeIf { it > 0 } ?: 21
-        val displayHexes = if (isOverridden && ride == null) 24 else baseHexes
-        val hasQuarantine = if (ride != null) {
-            state.canOverrideDescent
-        } else {
-            !fallbackOverridden
+        val showDemo = ride == null && usePreviewFixtures
+        val distanceKm = when {
+            ride != null -> ride.distanceMeters / 1000.0
+            showDemo -> 18.4
+            else -> 0.0
+        }
+        val isOverridden = state.integrityFlag == IntegrityFlag.USER_OVERRIDDEN_DESCENT ||
+            (showDemo && fallbackOverridden)
+        val displayHexes = when {
+            ride != null -> ride.unlockedHexIds.size
+            showDemo -> if (fallbackOverridden) 24 else 21
+            else -> 0
+        }
+        val hasQuarantine = when {
+            ride != null -> state.canOverrideDescent
+            showDemo -> !fallbackOverridden
+            else -> false
         }
         val kmText = formatDecimal(distanceKm, decimals = 1)
-        val activeZones = state.activePrivacyZoneCount.coerceAtLeast(1)
-        val socialEligible = if (ride != null) state.isSocialShareEligible else true
+        val activeZones = if (showDemo) state.activePrivacyZoneCount.coerceAtLeast(1) else state.activePrivacyZoneCount
+        val socialEligible = if (ride != null) state.isSocialShareEligible else showDemo
+
+        val tailValue = when {
+            isOverridden -> "0 КМ · СПУСК ПОДТВЕРЖДЁН"
+            hasQuarantine && ride != null -> "${state.quarantinedSegmentCount} СЕГМ. · КАРАНТИН"
+            showDemo -> "4.2 КМ · 64 КМ/Ч"
+            else -> "0 КМ · ЧИСТЫЙ ТРЕК"
+        }
 
         return PostRideDisplayProjection(
-            rideTitle = ride?.title?.takeIf { it.isNotBlank() } ?: "Ботанический квартал · Район открыт на 52%",
+            rideTitle = ride?.title?.takeIf { it.isNotBlank() }
+                ?: if (showDemo) "Ботанический квартал · Район открыт на 52%" else "Завершённый заезд",
             distanceKmText = kmText,
             unlockedHexCount = displayHexes,
             headerMetricValue = "$kmText КМ · +$displayHexes ГЕКС",
             hasQuarantinedTail = hasQuarantine,
             isDescentOverridden = isOverridden,
             canOverrideDescent = state.canOverrideDescent,
-            quarantinedTailValue = if (isOverridden) "0 КМ · СПУСК ПОДТВЕРЖДЁН" else "4.2 КМ · 64 КМ/Ч",
+            quarantinedTailValue = tailValue,
             isSocialShareEligible = socialEligible,
             activePrivacyZoneCount = activeZones,
-            shareHeroText = "+${if (ride != null) displayHexes else 24} ГЕКСА · $kmText КМ",
-            privacySummaryText = "Зона «Дом» скрыта (jitter 50–150 м) · 100% локально",
+            shareHeroText = "+${if (showDemo) 24 else displayHexes} ГЕКСА · $kmText КМ",
+            privacySummaryText = if (activeZones > 0) {
+                "Зона «Дом» скрыта (jitter 50–150 м) · 100% локально"
+            } else {
+                "Настройте Privacy Zone для скрытия старта/финиша"
+            },
             isPreparingExport = state.isPreparingExport,
             hasExportPreview = state.exportPreview != null,
             errorMessage = state.errorMessage,
         )
     }
 
-    fun projectBulkImport(state: BulkImportUiState): BulkImportDisplayProjection {
+    fun projectBulkImport(
+        state: BulkImportUiState,
+        usePreviewFixtures: Boolean = false,
+    ): BulkImportDisplayProjection {
         val hasLiveBatch = state.totalCount > 0
-        val processed = if (hasLiveBatch) state.processedCount else 142
-        val total = if (hasLiveBatch) state.totalCount else 210
-        val progress = if (hasLiveBatch) state.progressFraction.toFloat() else 0.68f
+        val showDemo = !hasLiveBatch && usePreviewFixtures
+        val processed = if (hasLiveBatch) state.processedCount else if (showDemo) 142 else 0
+        val total = if (hasLiveBatch) state.totalCount else if (showDemo) 210 else 0
+        val progress = when {
+            hasLiveBatch -> state.progressFraction.toFloat()
+            showDemo -> 0.68f
+            else -> 0f
+        }
         val pct = (progress * 100f).roundToInt().coerceIn(0, 100)
-        val duplicates = if (hasLiveBatch) state.duplicateCount else 14
-        val unlockedHexCount = if (hasLiveBatch) state.acceptedCount * 12 else 1284
+        val duplicates = if (hasLiveBatch) state.duplicateCount else if (showDemo) 14 else 0
+        val unlockedHexCount = if (hasLiveBatch) state.acceptedCount else if (showDemo) 1284 else 0
         val badge = when (state.phase) {
             BulkImportPhase.COMPLETED -> "ГОТОВ"
             BulkImportPhase.CANCELLED -> "ПАУЗА"
-            else -> "$pct%"
+            BulkImportPhase.RUNNING -> "$pct%"
+            BulkImportPhase.IDLE -> if (showDemo) "68%" else "0%"
+        }
+        val subtitle = when {
+            hasLiveBatch -> "$processed из $total поездок · принято ${state.acceptedCount}, ошибок ${state.failedCount}"
+            showDemo -> "142 из 210 поездок · activities.csv → Bike привязан"
+            else -> "Выберите .gpx, .tcx, .fit или .zip архив через проводник"
+        }
+        val dedupToast = if (hasLiveBatch || showDemo) {
+            "Дедупликация: $duplicates дублей пропущено (H3 ≥ 60% match)"
+        } else {
+            "Дедупликация активна: повторные треки (H3 ≥ 60%) не создадут дублей"
         }
 
         return BulkImportDisplayProjection(
             phase = state.phase,
             progressFraction = progress,
             progressBadgeText = badge,
-            subtitleText = "$processed из $total поездок · activities.csv → Bike привязан",
-            dedupToastText = "Дедупликация: $duplicates дублей пропущено (H3 ≥ 60% match)",
-            newlyUnlockedHexesText = "+${formatIntSpaced(unlockedHexCount)} H3",
-            detectedBikeText = "Canyon Grizl CF 7",
-            quarantinedCountText = if (hasLiveBatch && state.failedCount > 0) {
-                "${state.failedCount} ТРЕКА НА ПРОВЕРКЕ"
+            subtitleText = subtitle,
+            dedupToastText = dedupToast,
+            newlyUnlockedHexesText = if (hasLiveBatch) {
+                "+$unlockedHexCount RIDE"
+            } else if (showDemo) {
+                "+1 284 H3"
             } else {
+                "0 RIDE"
+            },
+            detectedBikeText = if (showDemo) "Canyon Grizl CF 7" else "По умолчанию (Гараж)",
+            quarantinedCountText = if (hasLiveBatch) {
+                "${state.failedCount} С ОШИБКОЙ"
+            } else if (showDemo) {
                 "2 ТРЕКА НА ПРОВЕРКЕ"
+            } else {
+                "0 НА ПРОВЕРКЕ"
             },
             errorMessage = state.errorMessage,
         )
@@ -272,45 +361,71 @@ object TraVerseUiProjector {
     fun projectPrivacyZone(
         state: PrivacyZoneUiState,
         sliderFractionOverride: Float?,
+        selectedCenter: GeoCoordinate?,
     ): PrivacyZoneDisplayProjection {
         val primaryZone = state.zones.firstOrNull()
+        val hasExisting = primaryZone != null
         val baseRadius = primaryZone?.radiusMeters ?: PrivacyZone.DEFAULT_HOME_RADIUS_METERS
         val resolvedFraction = sliderFractionOverride ?: radiusToFraction(baseRadius)
         val effectiveRadius = fractionToRadiusMeters(resolvedFraction)
-        val zoneCount = state.zones.size.coerceAtLeast(1)
+        val zoneCount = state.zones.size
         val tierSuffix = if (state.accessState.hasProAccess) "PRO" else "FREE"
-        val zoneWord = if (zoneCount == 1) "ЗОНА" else "ЗОНЫ"
+        val zoneBadge = if (zoneCount == 0) {
+            "0 ЗОН ($tierSuffix)"
+        } else if (zoneCount == 1) {
+            "1 ЗОНА ($tierSuffix)"
+        } else {
+            "$zoneCount ЗОНЫ ($tierSuffix)"
+        }
+        val hasConfirmedCenter = hasExisting || selectedCenter != null
+        val centerStatusText = when {
+            hasExisting -> "ЦЕНТР ЗАФИКСИРОВАН (JITTER СОХРАНЁН)"
+            selectedCenter != null -> "ЦЕНТР ВЫБРАН ПОЛЬЗОВАТЕЛЕМ"
+            else -> "УКАЖИТЕ ЦЕНТР НА КАРТЕ ИЛИ ВВЕДИТЕ КООРДИНАТЫ"
+        }
 
         return PrivacyZoneDisplayProjection(
+            hasExistingZone = hasExisting,
             activeZoneName = primaryZone?.name ?: "Дом",
-            zoneBadgeValue = "$zoneCount $zoneWord ($tierSuffix)",
+            zoneBadgeValue = zoneBadge,
             radiusMeters = effectiveRadius,
             radiusSliderFraction = resolvedFraction,
             radiusLabel = formatRadiusMeters(effectiveRadius),
+            hasConfirmedCenter = hasConfirmedCenter,
+            centerStatusText = centerStatusText,
+            canSave = hasConfirmedCenter && !state.isSaving,
             isSaving = state.isSaving,
             canCreateMore = state.canCreateMore,
             errorMessage = state.errorMessage,
         )
     }
 
-    fun projectGarage(state: BikeGarageUiState, chainSliderOverride: Float?): GarageDisplayProjection {
+    fun projectGarage(
+        state: BikeGarageUiState,
+        chainSliderOverride: Float?,
+        usePreviewFixtures: Boolean = false,
+    ): GarageDisplayProjection {
         val activeItem = state.bikes.firstOrNull { it.bike.id == state.activeBikeId } ?: state.bikes.firstOrNull()
-        val bikeCount = state.bikes.size.coerceAtLeast(1)
+        val showDemo = activeItem == null && usePreviewFixtures
+        val bikeCount = if (showDemo) 1 else state.bikes.size
         val tierTag = if (state.canManageSecondaryBikes) "PRO" else "FREE"
-        val bikeName = activeItem?.bike?.name ?: "Canyon Grizl CF 7"
-        val odometerKm = activeItem?.let { (it.computedDistanceMeters / 1000.0).roundToInt() } ?: 1428
-        val rideCount = activeItem?.rideCount?.takeIf { it > 0 } ?: 34
+        val bikeName = activeItem?.bike?.name
+            ?: if (showDemo) "Canyon Grizl CF 7" else "Основной велосипед"
+        val odometerKm = activeItem?.let { (it.computedDistanceMeters / 1000.0).roundToInt() }
+            ?: if (showDemo) 1428 else 0
+        val rideCount = activeItem?.rideCount ?: if (showDemo) 34 else 0
 
         val chainSchedule = activeItem?.maintenanceStatuses?.firstOrNull()
         val chainFraction = chainSliderOverride
             ?: chainSchedule?.wearFraction?.toFloat()?.coerceIn(0f, 1f)
-            ?: 0.80f
+            ?: if (showDemo) 0.80f else 0f
         val chainKm = (chainFraction * 300f).roundToInt().coerceIn(0, 300)
         val chainRemainingKm = (300 - chainKm).coerceAtLeast(0)
         val chainPct = (chainFraction * 100f).roundToInt().coerceIn(0, 100)
 
         val padsSchedule = activeItem?.maintenanceStatuses?.getOrNull(1)
-        val padsFraction = padsSchedule?.wearFraction?.toFloat()?.coerceIn(0f, 1f) ?: (1100f / 1500f)
+        val padsFraction = padsSchedule?.wearFraction?.toFloat()?.coerceIn(0f, 1f)
+            ?: if (showDemo) (1100f / 1500f) else 0f
         val padsKm = (padsFraction * 1500f).roundToInt().coerceIn(0, 1500)
         val padsPct = (padsFraction * 100f).roundToInt().coerceIn(0, 100)
 
@@ -353,6 +468,14 @@ object TraVerseUiProjector {
             primaryCtaLabel = ctaLabel,
             errorMessage = state.errorMessage,
         )
+    }
+
+    fun parseUserCoordinates(latInput: String, lonInput: String): GeoCoordinate? {
+        val lat = latInput.trim().replace(',', '.').toDoubleOrNull() ?: return null
+        val lon = lonInput.trim().replace(',', '.').toDoubleOrNull() ?: return null
+        if (!lat.isFinite() || lat !in -90.0..90.0) return null
+        if (!lon.isFinite() || lon !in -180.0..180.0) return null
+        return GeoCoordinate(latDeg = lat, lonDeg = lon)
     }
 
     fun radiusToFraction(radiusMeters: Double): Float {

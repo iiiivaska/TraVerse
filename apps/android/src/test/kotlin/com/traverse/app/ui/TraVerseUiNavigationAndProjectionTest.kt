@@ -190,9 +190,55 @@ class TraVerseUiNavigationAndProjectionTest {
         val pzProj = TraVerseUiProjector.projectPrivacyZone(
             PrivacyZoneUiState(accessState = AccessState.FREE),
             sliderFractionOverride = 0f,
+            selectedCenter = null,
         )
         assertEquals(500.0, pzProj.radiusMeters)
-        assertEquals("1 ЗОНА (FREE)", pzProj.zoneBadgeValue)
+        assertEquals("0 ЗОН (FREE)", pzProj.zoneBadgeValue)
+        assertFalse(pzProj.canSave)
+        assertFalse(pzProj.hasConfirmedCenter)
+
+        val userCenter = assertNotNull(TraVerseUiProjector.parseUserCoordinates("48.1351", "11.5820"))
+        val pzReady = TraVerseUiProjector.projectPrivacyZone(
+            PrivacyZoneUiState(accessState = AccessState.FREE),
+            sliderFractionOverride = 0.5f,
+            selectedCenter = userCenter,
+        )
+        assertTrue(pzReady.canSave)
+        assertTrue(pzReady.hasConfirmedCenter)
+        assertEquals(1000.0, pzReady.radiusMeters)
+        assertNull(TraVerseUiProjector.parseUserCoordinates("95.0", "11.0"))
+        assertNull(TraVerseUiProjector.parseUserCoordinates("", ""))
+    }
+
+    @Test
+    fun neverSubstitutesDemoFixturesForZeroLiveRideOrEmptyStatesInProduction() {
+        val freshRideHud = TraVerseUiProjector.projectRideHud(
+            ActiveRideHudUiState(phase = RideRecordingPhase.RECORDING, confirmedFixCount = 0),
+        )
+        assertTrue(freshRideHud.isAwaitingGps)
+        assertEquals("0.00", freshRideHud.distanceKmText)
+        assertEquals("0.0", freshRideHud.speedKmhText)
+        assertEquals("000", freshRideHud.newHexesText)
+        assertEquals("00:00", freshRideHud.elapsedText)
+        assertEquals("0", freshRideHud.confirmedFixCountText)
+        assertTrue(freshRideHud.statusChipLabel.contains("ОЖИДАНИЕ GPS"))
+
+        val emptyAtlas = TraVerseUiProjector.projectAtlas(
+            AtlasMapUiState(territory = Territory(riderId = idGen.next(), unlockedHexes = emptySet())),
+        )
+        assertEquals(0, emptyAtlas.unlockedHexCount)
+        assertEquals(0, emptyAtlas.explorationPercent)
+        assertEquals("0% · 0 ГЕКС", emptyAtlas.districtProgressValue)
+
+        val emptyImport = TraVerseUiProjector.projectBulkImport(BulkImportUiState())
+        assertEquals(0f, emptyImport.progressFraction)
+        assertEquals("0%", emptyImport.progressBadgeText)
+        assertEquals("0 RIDE", emptyImport.newlyUnlockedHexesText)
+
+        val emptyGarage = TraVerseUiProjector.projectGarage(BikeGarageUiState(), chainSliderOverride = null)
+        assertEquals("0 КМ", emptyGarage.bikeOdometerText)
+        assertEquals("3D-ГАРАЖ · 0 BIKE (FREE)", emptyGarage.topBarTitle)
+        assertEquals(0, emptyGarage.rideCount)
     }
 
     @Test

@@ -1,6 +1,8 @@
 package com.traverse.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -8,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.traverse.adapters.healthkit.HealthKitImportOutcome
 import com.traverse.app.di.TraVerseAppGraph
@@ -30,10 +33,13 @@ import com.traverse.app.ui.flows.RideHudActiveSunlightScreen
 import com.traverse.app.ui.flows.RideHudGpsLostTunnelScreen
 import com.traverse.app.ui.flows.SettingsBackupManualZipScreen
 import com.traverse.app.ui.flows.SettingsPrivacyZoneEditScreen
+import com.traverse.app.ui.io.AndroidActivityImportBuilder
+import com.traverse.app.ui.io.AndroidAtlasBackupGateway
 import com.traverse.app.ui.model.TraVerseUiProjector
 import com.traverse.app.ui.navigation.TraVerseDestination
 import com.traverse.app.ui.navigation.TraVerseNavigationState
 import com.traverse.designsystem.TvThemeProvider
+import com.traverse.designsystem.components.TvToastTone
 import com.traverse.designsystem.generated.TvThemeMode
 import com.traverse.domain.entitlements.ProductSku
 import com.traverse.domain.model.GeoCoordinate
@@ -50,23 +56,107 @@ import com.traverse.presentation.ride.ActiveRideHudEffect
 import com.traverse.presentation.ride.ActiveRideHudIntent
 import com.traverse.presentation.ride.RideRecordingPhase
 import com.traverse.presentation.summary.PostRideSummaryIntent
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun TraVerseAppRoot(
     appGraph: TraVerseAppGraph,
     initialDestination: TraVerseDestination = TraVerseDestination.OnboardingWelcomeZeroLogin,
     initialThemeOverride: TvThemeMode? = null,
+    usePreviewFixtures: Boolean = false,
     onActiveThemeChanged: ((TvThemeMode) -> Unit)? = null,
 ) {
+    val context = LocalContext.current
     var navState by remember(initialDestination) {
         mutableStateOf(TraVerseNavigationState(backStack = listOf(initialDestination)))
     }
     var healthImportMessage by remember { mutableStateOf<String?>(null) }
     var fallbackDescentOverridden by remember { mutableStateOf(false) }
     var privacyRadiusSliderOverride by remember { mutableStateOf<Float?>(null) }
+    var privacyLatInput by remember { mutableStateOf("") }
+    var privacyLonInput by remember { mutableStateOf("") }
     var chainWearSliderOverride by remember { mutableStateOf<Float?>(null) }
+    var backupStatusMessage by remember { mutableStateOf<String?>(null) }
+    var backupStatusTone by remember { mutableStateOf(TvToastTone.Info) }
+    var isBackupBusy by remember { mutableStateOf(false) }
     val uiScope = rememberCoroutineScope()
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip"),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        uiScope.launch {
+            isBackupBusy = true
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    val exported = AndroidAtlasBackupGateway.exportBackup(appGraph)
+                    val stream = context.contentResolver.openOutputStream(uri)
+                        ?: error("Unable to open SAF destination for writing")
+                    stream.use { it.write(exported.zipBytes) }
+                    exported
+                }
+            }
+            result.fold(
+                onSuccess = { exported ->
+                    backupStatusTone = TvToastTone.Success
+                    backupStatusMessage = "Атлас сохранён (${exported.byteCount} Б, SHA-256: ${exported.sha256Hex.take(12)}…)"
+                },
+                onFailure = { err ->
+                    backupStatusTone = TvToastTone.Error
+                    backupStatusMessage = appGraph.redactor.redactMessage(err.message ?: "Ошибка экспорта .zip бэкапа")
+                },
+            )
+            isBackupBusy = false
+        }
+    }
+
+    val restoreBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        uiScope.launch {
+            isBackupBusy = true
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    val stream = context.contentResolver.openInputStream(uri)
+                        ?: error("Unable to open SAF archive for reading")
+                    val bytes = stream.use { AndroidAtlasBackupGateway.readBoundedBytes(it) }
+                    AndroidAtlasBackupGateway.restoreBackup(appGraph, bytes)
+                }
+            }
+            result.fold(
+                onSuccess = { summary ->
+                    backupStatusTone = TvToastTone.Success
+                    backupStatusMessage =
+                        "Восстановлено: ${summary.restoredRides} Ride, ${summary.restoredBikes} Bike, ${summary.rebuiltUnlockedHexCount} Hex"
+                    appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.Load)
+                    appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
+                    appGraph.privacyZoneViewModel.onIntent(PrivacyZoneIntent.Load)
+                    appGraph.paywallViewModel.onIntent(PaywallIntent.Load(isRideActive = false))
+                },
+                onFailure = { err ->
+                    backupStatusTone = TvToastTone.Error
+                    backupStatusMessage = appGraph.redactor.redactMessage(err.message ?: "Ошибка восстановления .zip бэкапа")
+                },
+            )
+            isBackupBusy = false
+        }
+    }
+
+    val activityImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        uiScope.launch {
+            val candidates = withContext(Dispatchers.IO) {
+                val rawDocs = AndroidActivityImportBuilder.readDocumentsFromUris(context.contentResolver, uris)
+                AndroidActivityImportBuilder.buildCandidates(rawDocs, appGraph)
+            }
+            appGraph.bulkImportViewModel.onIntent(BulkImportIntent.StartImport(candidates))
+        }
+    }
 
     LaunchedEffect(appGraph) {
         appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.Load)
@@ -92,8 +182,12 @@ fun TraVerseAppRoot(
         }
         launch {
             appGraph.privacyZoneViewModel.effects.collect { effect ->
-                if (effect is PrivacyZoneEffect.PaywallRequired) {
-                    navState = navState.navigateTo(TraVerseDestination.PaywallProOffer)
+                when (effect) {
+                    is PrivacyZoneEffect.ZoneSaved ->
+                        navState = navState.navigateTo(TraVerseDestination.GarageBikeDetailDefault)
+                    PrivacyZoneEffect.PaywallRequired ->
+                        navState = navState.navigateTo(TraVerseDestination.PaywallProOffer)
+                    is PrivacyZoneEffect.ZoneDeleted -> Unit
                 }
             }
         }
@@ -143,7 +237,9 @@ fun TraVerseAppRoot(
 
             TraVerseDestination.OnboardingRegionPackDownloading -> {
                 val atlasState by appGraph.atlasMapViewModel.uiState.collectAsStateWithLifecycle()
-                val atlas = remember(atlasState) { TraVerseUiProjector.projectAtlas(atlasState) }
+                val atlas = remember(atlasState, usePreviewFixtures) {
+                    TraVerseUiProjector.projectAtlas(atlasState, usePreviewFixtures)
+                }
                 OnboardingRegionPackDownloadingScreen(
                     atlas = atlas,
                     onContinueToImport = { navigateTo(TraVerseDestination.OnboardingImportHealthOneTap) },
@@ -196,7 +292,9 @@ fun TraVerseAppRoot(
 
             TraVerseDestination.MapHomeDefault -> {
                 val atlasState by appGraph.atlasMapViewModel.uiState.collectAsStateWithLifecycle()
-                val atlas = remember(atlasState) { TraVerseUiProjector.projectAtlas(atlasState) }
+                val atlas = remember(atlasState, usePreviewFixtures) {
+                    TraVerseUiProjector.projectAtlas(atlasState, usePreviewFixtures)
+                }
                 MapHomeDefaultScreen(
                     atlas = atlas,
                     onOpenDarkTheme = { navigateTo(TraVerseDestination.MapHomeDark) },
@@ -212,7 +310,9 @@ fun TraVerseAppRoot(
 
             TraVerseDestination.MapHomeDark -> {
                 val atlasState by appGraph.atlasMapViewModel.uiState.collectAsStateWithLifecycle()
-                val atlas = remember(atlasState) { TraVerseUiProjector.projectAtlas(atlasState) }
+                val atlas = remember(atlasState, usePreviewFixtures) {
+                    TraVerseUiProjector.projectAtlas(atlasState, usePreviewFixtures)
+                }
                 MapHomeDarkScreen(
                     atlas = atlas,
                     onOpenLightTheme = { navigateTo(TraVerseDestination.MapHomeDefault) },
@@ -230,7 +330,9 @@ fun TraVerseAppRoot(
 
             TraVerseDestination.MapHomeOffline -> {
                 val atlasState by appGraph.atlasMapViewModel.uiState.collectAsStateWithLifecycle()
-                val atlas = remember(atlasState) { TraVerseUiProjector.projectAtlas(atlasState) }
+                val atlas = remember(atlasState, usePreviewFixtures) {
+                    TraVerseUiProjector.projectAtlas(atlasState, usePreviewFixtures)
+                }
                 MapHomeOfflineScreen(
                     atlas = atlas,
                     onBackToOnlineMap = {
@@ -271,7 +373,9 @@ fun TraVerseAppRoot(
 
             TraVerseDestination.RideHudActiveSunlight -> {
                 val hudState by appGraph.activeRideHudViewModel.uiState.collectAsStateWithLifecycle()
-                val hud = remember(hudState) { TraVerseUiProjector.projectRideHud(hudState) }
+                val hud = remember(hudState, usePreviewFixtures) {
+                    TraVerseUiProjector.projectRideHud(hudState, usePreviewFixtures)
+                }
                 RideHudActiveSunlightScreen(
                     hud = hud,
                     onTogglePauseResume = {
@@ -295,7 +399,9 @@ fun TraVerseAppRoot(
 
             TraVerseDestination.RideHudGpsLostTunnel -> {
                 val hudState by appGraph.activeRideHudViewModel.uiState.collectAsStateWithLifecycle()
-                val hud = remember(hudState) { TraVerseUiProjector.projectRideHud(hudState) }
+                val hud = remember(hudState, usePreviewFixtures) {
+                    TraVerseUiProjector.projectRideHud(hudState, usePreviewFixtures)
+                }
                 RideHudGpsLostTunnelScreen(
                     hud = hud,
                     onFinishRide = {
@@ -311,8 +417,8 @@ fun TraVerseAppRoot(
 
             TraVerseDestination.PostRideAntiCheatQuarantine -> {
                 val summaryState by appGraph.postRideSummaryViewModel.uiState.collectAsStateWithLifecycle()
-                val summary = remember(summaryState, fallbackDescentOverridden) {
-                    TraVerseUiProjector.projectPostRide(summaryState, fallbackDescentOverridden)
+                val summary = remember(summaryState, fallbackDescentOverridden, usePreviewFixtures) {
+                    TraVerseUiProjector.projectPostRide(summaryState, fallbackDescentOverridden, usePreviewFixtures)
                 }
                 PostRideAntiCheatQuarantineScreen(
                     summary = summary,
@@ -320,7 +426,7 @@ fun TraVerseAppRoot(
                     onOverrideDescent = {
                         if (summaryState.canOverrideDescent) {
                             appGraph.postRideSummaryViewModel.onIntent(PostRideSummaryIntent.OverrideQuarantinedDescent)
-                        } else {
+                        } else if (usePreviewFixtures) {
                             fallbackDescentOverridden = true
                         }
                     },
@@ -341,8 +447,8 @@ fun TraVerseAppRoot(
 
             TraVerseDestination.PostRideShareCardPrivacyZone -> {
                 val summaryState by appGraph.postRideSummaryViewModel.uiState.collectAsStateWithLifecycle()
-                val summary = remember(summaryState, fallbackDescentOverridden) {
-                    TraVerseUiProjector.projectPostRide(summaryState, fallbackDescentOverridden)
+                val summary = remember(summaryState, fallbackDescentOverridden, usePreviewFixtures) {
+                    TraVerseUiProjector.projectPostRide(summaryState, fallbackDescentOverridden, usePreviewFixtures)
                 }
                 PostRideShareCardPrivacyZoneScreen(
                     summary = summary,
@@ -357,23 +463,36 @@ fun TraVerseAppRoot(
 
             TraVerseDestination.ImportLocalBulkZip -> {
                 val importState by appGraph.bulkImportViewModel.uiState.collectAsStateWithLifecycle()
-                val bulkImport = remember(importState) { TraVerseUiProjector.projectBulkImport(importState) }
+                val bulkImport = remember(importState, usePreviewFixtures) {
+                    TraVerseUiProjector.projectBulkImport(importState, usePreviewFixtures)
+                }
                 ImportLocalBulkZipScreen(
                     bulkImport = bulkImport,
                     onOpenPrivacyZone = { navigateTo(TraVerseDestination.SettingsPrivacyZoneEdit) },
                     onPickSingleFile = {
-                        appGraph.bulkImportViewModel.onIntent(BulkImportIntent.DismissError)
+                        activityImportLauncher.launch(arrayOf("*/*"))
                     },
                 )
             }
 
             TraVerseDestination.SettingsPrivacyZoneEdit -> {
                 val privacyState by appGraph.privacyZoneViewModel.uiState.collectAsStateWithLifecycle()
-                val privacy = remember(privacyState, privacyRadiusSliderOverride) {
-                    TraVerseUiProjector.projectPrivacyZone(privacyState, privacyRadiusSliderOverride)
+                val selectedCenter = remember(privacyLatInput, privacyLonInput) {
+                    TraVerseUiProjector.parseUserCoordinates(privacyLatInput, privacyLonInput)
+                }
+                val privacy = remember(privacyState, privacyRadiusSliderOverride, selectedCenter) {
+                    TraVerseUiProjector.projectPrivacyZone(
+                        state = privacyState,
+                        sliderFractionOverride = privacyRadiusSliderOverride,
+                        selectedCenter = selectedCenter,
+                    )
                 }
                 SettingsPrivacyZoneEditScreen(
                     privacy = privacy,
+                    latInput = privacyLatInput,
+                    lonInput = privacyLonInput,
+                    onLatInputChange = { privacyLatInput = it },
+                    onLonInputChange = { privacyLonInput = it },
                     onRadiusFractionChange = { privacyRadiusSliderOverride = it },
                     onSavePrivacyZone = {
                         val existing = privacyState.zones.firstOrNull()
@@ -387,18 +506,18 @@ fun TraVerseAppRoot(
                                     active = true,
                                 ),
                             )
-                        } else {
+                        } else if (selectedCenter != null) {
+                            // INVARIANT: ADR-003 §2.5 — only create Privacy Zone from explicit user-selected coordinates.
                             appGraph.privacyZoneViewModel.onIntent(
                                 PrivacyZoneIntent.CreateZone(
                                     name = "Дом",
                                     kind = PrivacyZoneKind.HOME,
-                                    centerLatDeg = 52.3676,
-                                    centerLonDeg = 4.9041,
+                                    centerLatDeg = selectedCenter.latDeg,
+                                    centerLonDeg = selectedCenter.lonDeg,
                                     radiusMeters = targetRadius,
                                 ),
                             )
                         }
-                        navigateTo(TraVerseDestination.GarageBikeDetailDefault)
                     },
                     onOpenManualBackup = { navigateTo(TraVerseDestination.SettingsBackupManualZip) },
                     onBackToAtlas = { navigateTo(TraVerseDestination.MapHomeDefault) },
@@ -407,8 +526,8 @@ fun TraVerseAppRoot(
 
             TraVerseDestination.GarageBikeDetailDefault -> {
                 val garageState by appGraph.bikeGarageViewModel.uiState.collectAsStateWithLifecycle()
-                val garage = remember(garageState, chainWearSliderOverride) {
-                    TraVerseUiProjector.projectGarage(garageState, chainWearSliderOverride)
+                val garage = remember(garageState, chainWearSliderOverride, usePreviewFixtures) {
+                    TraVerseUiProjector.projectGarage(garageState, chainWearSliderOverride, usePreviewFixtures)
                 }
                 GarageBikeDetailDefaultScreen(
                     garage = garage,
@@ -425,14 +544,21 @@ fun TraVerseAppRoot(
                 val atlasState by appGraph.atlasMapViewModel.uiState.collectAsStateWithLifecycle()
                 val garageState by appGraph.bikeGarageViewModel.uiState.collectAsStateWithLifecycle()
                 val privacyState by appGraph.privacyZoneViewModel.uiState.collectAsStateWithLifecycle()
-                val hexCount = atlasState.territory.unlockedHexes.size.takeIf { it > 0 } ?: 1822
-                val bikeCount = garageState.bikes.size.coerceAtLeast(1)
-                val zoneCount = privacyState.zones.size.coerceAtLeast(1)
+                val hexCount = atlasState.territory.unlockedHexes.size
+                val bikeCount = garageState.bikes.size
+                val zoneCount = privacyState.zones.size
                 SettingsBackupManualZipScreen(
-                    unlockedHexCountText = "${TraVerseUiProjector.formatIntSpaced(hexCount)} ГЕКСА",
-                    bikeAndZoneSummary = "$bikeCount BIKE · $zoneCount ЗОНА",
-                    onExportAtlasZip = { appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory) },
-                    onRestoreAtlasZip = { appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.Load) },
+                    unlockedHexCountText = "${TraVerseUiProjector.formatIntSpaced(hexCount)} ГЕКСОВ",
+                    bikeAndZoneSummary = "$bikeCount BIKE · $zoneCount ЗОН",
+                    backupStatusMessage = backupStatusMessage,
+                    backupStatusTone = backupStatusTone,
+                    isBackupBusy = isBackupBusy,
+                    onExportAtlasZip = {
+                        exportBackupLauncher.launch("traverse-atlas-backup.zip")
+                    },
+                    onRestoreAtlasZip = {
+                        restoreBackupLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
+                    },
                 )
             }
 

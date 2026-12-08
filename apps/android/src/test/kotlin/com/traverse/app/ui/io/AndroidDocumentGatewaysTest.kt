@@ -1,0 +1,298 @@
+package com.traverse.app.ui.io
+
+import com.traverse.adapters.nativebridge.NativeClipCircle
+import com.traverse.adapters.nativebridge.NativeClipResult
+import com.traverse.adapters.nativebridge.NativeFogCellInput
+import com.traverse.adapters.nativebridge.NativeFogCorridorPoint
+import com.traverse.adapters.nativebridge.NativeFogGeometry
+import com.traverse.adapters.nativebridge.NativeFogPrepBridge
+import com.traverse.adapters.nativebridge.NativeFogViewport
+import com.traverse.adapters.nativebridge.NativeGpsFix
+import com.traverse.adapters.nativebridge.NativeRecordingBridge
+import com.traverse.adapters.nativebridge.NativeRouteResponse
+import com.traverse.adapters.nativebridge.NativeRoutingBridge
+import com.traverse.adapters.nativebridge.NativeWalRecovery
+import com.traverse.adapters.nativebridge.TvFogStatus
+import com.traverse.adapters.nativebridge.TvRecStatus
+import com.traverse.adapters.nativebridge.TvRouteStatus
+import com.traverse.app.di.TraVerseAppGraph
+import com.traverse.app.di.TraVerseNativeBridges
+import com.traverse.app.di.TraVerseStorageHandle
+import com.traverse.app.di.TraVerseStoragePaths
+import com.traverse.domain.model.Bike
+import com.traverse.domain.model.GeoCoordinate
+import com.traverse.domain.model.HexId
+import com.traverse.domain.model.PrivacyZone
+import com.traverse.domain.model.PrivacyZoneKind
+import com.traverse.domain.model.Ride
+import com.traverse.domain.model.RideProvenance
+import com.traverse.domain.model.SourceProvider
+import com.traverse.domain.model.UuidV7Generator
+import com.traverse.domain.ports.Clock
+import com.traverse.presentation.imports.BulkImportIntent
+import com.traverse.presentation.imports.BulkImportPhase
+import com.traverse.presentation.ride.StartCellResolverPort
+import com.traverse.storage.JvmStorageFactory
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.file.Files
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFails
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class AndroidDocumentGatewaysTest {
+
+    @Test
+    fun exportsAndRestoresMainAtlasZipWhileExcludingHealthKitPhi() = runTest {
+        val tempRoot = Files.createTempDirectory("traverse-backup-gateway-test").toFile()
+        try {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val clock = Clock { 1_770_000_000_000L }
+            val idGen = UuidV7Generator(clock, Random(303))
+            val riderId = idGen.next()
+            val startRes8 = HexId(0x881f1d4881fffffL)
+            val mainHex = HexId(0x8a1f1d488007fffL)
+            val hkHex = HexId(0x8a1f1d48800ffffL)
+
+            val sourceGraph = createTestGraph(File(tempRoot, "source"), riderId, clock, idGen, dispatcher) { startRes8 }
+            sourceGraph.storage.saveBike(
+                Bike(
+                    id = idGen.next(),
+                    name = "Canyon Grizl",
+                    isPrimary = true,
+                    cumulativeDistanceMeters = 12_500.0,
+                    createdAtMs = 1_770_000_000_000L,
+                ),
+            )
+            sourceGraph.storage.savePrivacyZone(
+                PrivacyZone(
+                    id = idGen.next(),
+                    name = "Дом",
+                    kind = PrivacyZoneKind.HOME,
+                    centerLatDeg = 48.1351,
+                    centerLonDeg = 11.5820,
+                    radiusMeters = 700.0,
+                    jitterLatDeg = 0.0005,
+                    jitterLonDeg = -0.0004,
+                    createdAtMs = 1_770_000_000_000L,
+                ),
+            )
+            sourceGraph.storage.saveRide(
+                Ride(
+                    id = idGen.next(),
+                    riderId = riderId,
+                    startedAtMs = 1_770_000_000_000L,
+                    endedAtMs = 1_770_001_000_000L,
+                    distanceMeters = 5_000.0,
+                    startH3Res8 = startRes8,
+                    unlockedHexIds = setOf(mainHex),
+                    provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
+                ),
+            )
+            sourceGraph.storage.saveRide(
+                Ride(
+                    id = idGen.next(),
+                    riderId = riderId,
+                    startedAtMs = 1_770_010_000_000L,
+                    endedAtMs = 1_770_011_000_000L,
+                    distanceMeters = 8_000.0,
+                    startH3Res8 = startRes8,
+                    unlockedHexIds = setOf(hkHex),
+                    provenance = RideProvenance(
+                        sourceProvider = SourceProvider.APPLE_HEALTHKIT,
+                        socialVisibilityEligible = false,
+                    ),
+                ),
+            )
+
+            val exported = AndroidAtlasBackupGateway.exportBackup(sourceGraph)
+            assertTrue(exported.byteCount > 0)
+            assertEquals(64, exported.sha256Hex.length)
+
+            val targetGraph = createTestGraph(File(tempRoot, "target"), riderId, clock, idGen, dispatcher) { startRes8 }
+            val summary = AndroidAtlasBackupGateway.restoreBackup(targetGraph, exported.zipBytes)
+            assertEquals(1, summary.restoredRides)
+            assertEquals(1, summary.restoredBikes)
+            assertEquals(1, summary.restoredPrivacyZones)
+            assertEquals(1, summary.rebuiltUnlockedHexCount)
+            assertEquals(0, targetGraph.storage.getHealthKitRidesOnly().size)
+
+            assertFails {
+                AndroidAtlasBackupGateway.restoreBackup(targetGraph, byteArrayOf(1, 2, 3))
+            }
+
+            sourceGraph.close()
+            targetGraph.close()
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun parsesGpxAndBulkZipDocumentsAndStartsBulkImportViewModel() = runTest {
+        val tempRoot = Files.createTempDirectory("traverse-import-builder-test").toFile()
+        try {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val clock = Clock { 1_770_000_000_000L }
+            val idGen = UuidV7Generator(clock, Random(404))
+            val riderId = idGen.next()
+            val startRes8 = HexId(0x881f1d4881fffffL)
+
+            val gpxBytes = """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <gpx version="1.1">
+                  <trk><trkseg>
+                    <trkpt lat="48.1351" lon="11.5820"><time>2026-12-07T08:00:00Z</time></trkpt>
+                    <trkpt lat="48.1380" lon="11.5890"><time>2026-12-07T08:03:00Z</time></trkpt>
+                  </trkseg></trk>
+                </gpx>
+            """.trimIndent().encodeToByteArray()
+
+            val tcxBytes = """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <TrainingCenterDatabase>
+                  <Activities><Activity><Lap><Track>
+                    <Trackpoint>
+                      <Time>2026-12-07T09:00:00Z</Time>
+                      <Position><LatitudeDegrees>48.1400</LatitudeDegrees><LongitudeDegrees>11.5900</LongitudeDegrees></Position>
+                    </Trackpoint>
+                    <Trackpoint>
+                      <Time>2026-12-07T09:05:00Z</Time>
+                      <Position><LatitudeDegrees>48.1450</LatitudeDegrees><LongitudeDegrees>11.5960</LongitudeDegrees></Position>
+                    </Trackpoint>
+                  </Track></Lap></Activity></Activities>
+                </TrainingCenterDatabase>
+            """.trimIndent().encodeToByteArray()
+
+            val zipOut = ByteArrayOutputStream()
+            ZipOutputStream(zipOut).use { zos ->
+                zos.putNextEntry(ZipEntry("activities/morning.tcx"))
+                zos.write(tcxBytes)
+                zos.closeEntry()
+            }
+
+            val graph = createTestGraph(File(tempRoot, "import"), riderId, clock, idGen, dispatcher) { startRes8 }
+            val candidates = AndroidActivityImportBuilder.buildCandidates(
+                documents = listOf(
+                    RawImportDocument("loop.gpx", gpxBytes),
+                    RawImportDocument("export.zip", zipOut.toByteArray()),
+                ),
+                appGraph = graph,
+            )
+            assertEquals(2, candidates.size)
+
+            graph.bulkImportViewModel.onIntent(BulkImportIntent.StartImport(candidates))
+            advanceUntilIdle()
+            assertEquals(BulkImportPhase.COMPLETED, graph.bulkImportViewModel.uiState.value.phase)
+            assertEquals(2, graph.bulkImportViewModel.uiState.value.acceptedCount)
+            assertEquals(2, graph.storage.getMainRidesOnly().size)
+            graph.close()
+
+            // Fail-closed when StartCellResolverPort returns null (ADR-001 §5: never fabricate placeholder H3 cells)
+            val failClosedGraph = createTestGraph(File(tempRoot, "no-h3"), riderId, clock, idGen, dispatcher) { null }
+            val failCandidates = AndroidActivityImportBuilder.buildCandidates(
+                documents = listOf(RawImportDocument("loop.gpx", gpxBytes)),
+                appGraph = failClosedGraph,
+            )
+            failClosedGraph.bulkImportViewModel.onIntent(BulkImportIntent.StartImport(failCandidates))
+            advanceUntilIdle()
+            assertEquals(0, failClosedGraph.bulkImportViewModel.uiState.value.acceptedCount)
+            assertEquals(1, failClosedGraph.bulkImportViewModel.uiState.value.failedCount)
+            failClosedGraph.close()
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    private fun createTestGraph(
+        rootDir: File,
+        riderId: com.traverse.domain.model.UuidV7,
+        clock: Clock,
+        idGen: UuidV7Generator,
+        dispatcher: kotlinx.coroutines.CoroutineDispatcher,
+        startCellResolver: StartCellResolverPort,
+    ): TraVerseAppGraph {
+        val paths = TraVerseStoragePaths(
+            mainDbFile = File(File(rootDir, "main"), "main.sqlite"),
+            healthKitDbFile = File(File(rootDir, "hk"), "hk.sqlite"),
+            cacheDbFile = File(File(rootDir, "cache"), "unlocked_hexes.sqlite"),
+            walDirectory = File(rootDir, "wal"),
+            importCheckpointsFile = File(File(rootDir, "checkpoints"), "checkpoints.tsv"),
+            diagnosticsDirectory = File(rootDir, "diag"),
+        )
+        paths.mainDbFile.parentFile?.mkdirs()
+        paths.healthKitDbFile.parentFile?.mkdirs()
+        paths.cacheDbFile.parentFile?.mkdirs()
+        paths.walDirectory.mkdirs()
+        paths.diagnosticsDirectory.mkdirs()
+        val bundle = JvmStorageFactory.create(
+            mainUrl = "jdbc:sqlite:${paths.mainDbFile.absolutePath}",
+            hkUrl = "jdbc:sqlite:${paths.healthKitDbFile.absolutePath}",
+            cacheUrl = "jdbc:sqlite:${paths.cacheDbFile.absolutePath}",
+        )
+        val handle = TraVerseStorageHandle(bundle.repository, paths) { bundle.close() }
+        return TraVerseAppGraph.create(
+            riderId = riderId,
+            storageHandle = handle,
+            nativeBridges = TraVerseNativeBridges(StubRecBridge, StubRouteBridge, StubFogBridge),
+            clock = clock,
+            idGenerator = idGen,
+            parentScope = CoroutineScope(dispatcher),
+            ownsScope = false,
+            startCellResolver = startCellResolver,
+        )
+    }
+}
+
+private object StubRecBridge : NativeRecordingBridge {
+    override fun abiVersion(): Int = 1
+    override fun h3PinMajor(): Int = 4
+    override fun openWal(path: String): Long = 1L
+    override fun appendFix(walHandle: Long, fix: NativeGpsFix): TvRecStatus = TvRecStatus.OK
+    override fun recoverWal(path: String, gapBreakMs: Long): NativeWalRecovery = NativeWalRecovery(TvRecStatus.OK)
+    override fun closeWal(walHandle: Long): TvRecStatus = TvRecStatus.OK
+    override fun clipCircles(
+        points: List<NativeGpsFix>,
+        circles: List<NativeClipCircle>,
+        minTrimMeters: Double,
+        maxTrimMeters: Double,
+        seed: Long,
+    ): NativeClipResult = NativeClipResult(TvRecStatus.OK, points, 1, 0.0)
+}
+
+private object StubRouteBridge : NativeRoutingBridge {
+    override fun abiVersion(): Int = 1
+    override fun openActor(tilesTarPath: String): Long = 1L
+    override fun closeActor(actorHandle: Long) = Unit
+    override fun workerStackSize(actorHandle: Long): Long = 16L * 1024L * 1024L
+    override fun route(
+        actorHandle: Long,
+        waypoints: List<GeoCoordinate>,
+        searchCutoffMeters: Double,
+        stepsFactor: Double,
+    ): NativeRouteResponse = NativeRouteResponse(TvRouteStatus.OK)
+}
+
+private object StubFogBridge : NativeFogPrepBridge {
+    override fun abiVersion(): Int = 1
+    override fun h3PinMajor(): Int = 4
+    override fun create(): Long = 1L
+    override fun destroy(handle: Long) = Unit
+    override fun setExploredCells(handle: Long, cells: List<NativeFogCellInput>): TvFogStatus = TvFogStatus.OK
+    override fun setCorridors(handle: Long, points: List<NativeFogCorridorPoint>): TvFogStatus = TvFogStatus.OK
+    override fun submitViewport(handle: Long, viewport: NativeFogViewport): TvFogStatus = TvFogStatus.OK
+    override fun acquireLatest(handle: Long): NativeFogGeometry = NativeFogGeometry(TvFogStatus.OK)
+    override fun waitLatest(handle: Long, minGenerationId: Long, timeoutMs: Int): NativeFogGeometry = NativeFogGeometry(TvFogStatus.OK)
+    override fun prepareSync(handle: Long, viewport: NativeFogViewport): NativeFogGeometry = NativeFogGeometry(TvFogStatus.OK)
+    override fun releaseBuffer(handle: Long, slotIndex: Int) = Unit
+}

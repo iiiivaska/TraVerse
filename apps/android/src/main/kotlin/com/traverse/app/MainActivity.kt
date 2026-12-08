@@ -17,6 +17,7 @@ import com.traverse.designsystem.generated.TvThemeMode
 class MainActivity : ComponentActivity() {
     private var requestedDestination by mutableStateOf(TraVerseDestination.OnboardingWelcomeZeroLogin)
     private var requestedThemeOverride by mutableStateOf<TvThemeMode?>(null)
+    private var requestedPreviewFixtures by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -29,6 +30,7 @@ class MainActivity : ComponentActivity() {
                 appGraph = appGraph,
                 initialDestination = requestedDestination,
                 initialThemeOverride = requestedThemeOverride,
+                usePreviewFixtures = requestedPreviewFixtures,
                 onActiveThemeChanged = { mode ->
                     val useLightBars = mode != TvThemeMode.AtlasDark
                     WindowCompat.getInsetsController(window, window.decorView).apply {
@@ -58,10 +60,12 @@ class MainActivity : ComponentActivity() {
         requestedThemeOverride = TvThemeMode.entries.firstOrNull {
             it.name.equals(rawTheme, ignoreCase = true) || it.id.equals(rawTheme, ignoreCase = true)
         }
+        requestedPreviewFixtures = intent.getBooleanExtra(EXTRA_PREVIEW_FIXTURES, false)
     }
 
     companion object {
         const val EXTRA_START_SCREEN: String = "start_screen"
         const val EXTRA_THEME_MODE: String = "theme_mode"
+        const val EXTRA_PREVIEW_FIXTURES: String = "preview_fixtures"
     }
 }

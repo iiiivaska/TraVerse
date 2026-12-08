@@ -4,13 +4,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -20,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import com.traverse.app.ui.components.AtlasBackdropStyle
 import com.traverse.app.ui.components.AtlasMapBackdrop
 import com.traverse.app.ui.components.GarageDioramaBackdrop
@@ -148,6 +152,10 @@ fun ImportLocalBulkZipScreen(
 @Composable
 fun SettingsPrivacyZoneEditScreen(
     privacy: PrivacyZoneDisplayProjection,
+    latInput: String,
+    lonInput: String,
+    onLatInputChange: (String) -> Unit,
+    onLonInputChange: (String) -> Unit,
     onRadiusFractionChange: (Float) -> Unit,
     onSavePrivacyZone: () -> Unit,
     onOpenManualBackup: () -> Unit,
@@ -206,6 +214,48 @@ fun SettingsPrivacyZoneEditScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
 
+            if (!privacy.hasExistingZone) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                ) {
+                    OutlinedTextField(
+                        value = latInput,
+                        onValueChange = onLatInputChange,
+                        label = {
+                            Text(
+                                text = "Широта (lat)",
+                                style = theme.typography.bodyCaption.textStyle,
+                            )
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        textStyle = theme.typography.bodyMedium.textStyle,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = lonInput,
+                        onValueChange = onLonInputChange,
+                        label = {
+                            Text(
+                                text = "Долгота (lon)",
+                                style = theme.typography.bodyCaption.textStyle,
+                            )
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        textStyle = theme.typography.bodyMedium.textStyle,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (!privacy.hasConfirmedCenter) {
+                    TvToast(
+                        message = "Укажите координаты центра зоны «Дом» ([-90..90], [-180..180]) перед сохранением",
+                        tone = TvToastTone.Info,
+                    )
+                }
+            }
+
             TvTactileScrubber(
                 value = privacy.radiusSliderFraction,
                 valueLabel = privacy.radiusLabel,
@@ -218,9 +268,9 @@ fun SettingsPrivacyZoneEditScreen(
             }
 
             TvLeaderRow(
-                label = "ЛИЧНЫЙ АТЛАС НА ТЕЛЕФОНЕ",
-                value = "ВИДНО НА 100%",
-                accent = TvLeaderRowAccent.Cobalt,
+                label = "ЦЕНТР PRIVACY ZONE",
+                value = privacy.centerStatusText,
+                accent = if (privacy.hasConfirmedCenter) TvLeaderRowAccent.Cobalt else TvLeaderRowAccent.Amber,
             )
             TvLeaderRow(
                 label = "ОТКРЫТКИ И ЭКСПОРТ .GPX",
@@ -236,7 +286,11 @@ fun SettingsPrivacyZoneEditScreen(
             TvPrimaryButton(
                 title = "СОХРАНИТЬ PRIVACY ZONE",
                 onClick = onSavePrivacyZone,
-                state = if (privacy.isSaving) TvPrimaryButtonState.Loading else TvPrimaryButtonState.Default,
+                state = when {
+                    privacy.isSaving -> TvPrimaryButtonState.Loading
+                    !privacy.canSave -> TvPrimaryButtonState.Disabled
+                    else -> TvPrimaryButtonState.Default
+                },
             )
             TvSecondaryButton(
                 title = "ПЕРЕЙТИ К .ZIP БЭКАПУ АТЛАСА",
@@ -370,14 +424,14 @@ fun GarageBikeDetailDefaultScreen(
 fun SettingsBackupManualZipScreen(
     unlockedHexCountText: String,
     bikeAndZoneSummary: String,
+    backupStatusMessage: String?,
+    backupStatusTone: TvToastTone,
+    isBackupBusy: Boolean,
     onExportAtlasZip: () -> Unit,
     onRestoreAtlasZip: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
-    var backupToast by remember {
-        mutableStateOf("SHA-256 чексумма архива проверяется при восстановлении")
-    }
 
     Column(
         modifier = modifier
@@ -411,8 +465,8 @@ fun SettingsBackupManualZipScreen(
         )
 
         TvLeaderRow(
-            label = "ЗАЕЗДЫ MAIN.SQLITE",
-            value = "48 RIDE · 1.9 МБ",
+            label = "ХРАНИЛИЩЕ",
+            value = "MAIN.SQLITE (БЕЗ HK PHI)",
             accent = TvLeaderRowAccent.Default,
         )
         TvLeaderRow(
@@ -426,29 +480,36 @@ fun SettingsBackupManualZipScreen(
             accent = TvLeaderRowAccent.Default,
         )
         TvLeaderRow(
-            label = "ПОСЛЕДНИЙ СНИМОК",
-            value = "СЕГОДНЯ · 00:42",
+            label = "ЦЕЛОСТНОСТЬ АРХИВА",
+            value = "SHA-256 + ZIP-SLIP GUARD",
             accent = TvLeaderRowAccent.Default,
         )
 
-        TvToast(
-            message = backupToast,
-            tone = TvToastTone.Success,
-            showIcon = false,
-        )
+        if (!backupStatusMessage.isNullOrBlank()) {
+            TvToast(
+                message = backupStatusMessage,
+                tone = backupStatusTone,
+            )
+        } else {
+            TvToast(
+                message = "Выберите файл через системный SAF для экспорта или восстановления",
+                tone = TvToastTone.Info,
+                showIcon = false,
+            )
+        }
 
         TvPrimaryButton(
             title = "ЭКСПОРТИРОВАТЬ АТЛАС (.ZIP)",
-            onClick = {
-                backupToast = "Экспорт main.sqlite подготовлен (hk.sqlite исключён, SHA-256 OK)"
-                onExportAtlasZip()
-            },
+            onClick = onExportAtlasZip,
+            state = if (isBackupBusy) TvPrimaryButtonState.Loading else TvPrimaryButtonState.Default,
         )
         TvSecondaryButton(
             title = "ВОССТАНОВИТЬ ИЗ .ZIP АРХИВА",
-            onClick = {
-                backupToast = "Проверка SHA-256 и восстановление main.sqlite готовы через SAF"
-                onRestoreAtlasZip()
+            onClick = onRestoreAtlasZip,
+            state = if (isBackupBusy) {
+                com.traverse.designsystem.components.TvSecondaryButtonState.Disabled
+            } else {
+                com.traverse.designsystem.components.TvSecondaryButtonState.Default
             },
         )
     }
