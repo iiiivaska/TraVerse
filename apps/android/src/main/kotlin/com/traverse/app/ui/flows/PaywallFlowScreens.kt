@@ -24,6 +24,7 @@ import com.traverse.app.ui.components.TraVerseCompactChipButton
 import com.traverse.app.ui.components.TraVerseTintedInfoCard
 import com.traverse.app.ui.components.hairlineBorder
 import com.traverse.app.ui.model.PaywallDisplayProjection
+import com.traverse.app.ui.support.TraVerseLegalLinksRow
 import com.traverse.designsystem.components.TvInverseHeaderPill
 import com.traverse.designsystem.components.TvLeaderRow
 import com.traverse.designsystem.components.TvLeaderRowAccent
@@ -146,12 +147,14 @@ fun PaywallProOfferScreen(
         )
 
         Text(
-            text = "14 дней бесплатно, затем автопродление $29.99/год (~$2.50/мес).\nОтмена в настройках Google Play за 24 ч до продления.\nУсловия (EULA) · Политика приватности.",
+            text = "14 дней бесплатно, затем автопродление $29.99/год (~$2.50/мес).\nОтмена в настройках Google Play за 24 ч до продления.",
             style = theme.typography.bodyCaption.textStyle,
             color = theme.colors.inkMuted,
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth(),
         )
+
+        TraVerseLegalLinksRow()
     }
 }
 

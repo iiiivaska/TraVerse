@@ -1,13 +1,16 @@
 ---
 # TraVerse C++20/C11 static analysis profile (Issue #115):
 # Strictly bugprone, clang-analyzer, and concurrency checks (no stylistic noise).
+# INVARIANT: -clang-analyzer-optin.performance.Padding preserves intentional alignas(64) false-sharing isolation in Vyukov MPSC (ADR-006 §4.1).
 Checks: >
   -*,
   bugprone-*,
   clang-analyzer-*,
   concurrency-*,
-  -bugprone-easily-swappable-parameters
+  -bugprone-easily-swappable-parameters,
+  -clang-analyzer-optin.performance.Padding
 WarningsAsErrors: '*'
-HeaderFilterRegex: '^(?!.*vendor/).*'
+HeaderFilterRegex: '^.*/(apps/native-core|packages/(ride-recording-core/(include|src|tests)|offline-routing-core/(include|src|tests)|map-fog-engine/(fog-prep|android/src/main/cpp)|platform-adapters/native))/.*$'
+ExcludeHeaderFilterRegex: '.*/vendor/.*'
 FormatStyle: none
 ...

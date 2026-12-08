@@ -6,6 +6,7 @@ import com.traverse.app.ui.model.TraVerseUiProjector
 import com.traverse.app.ui.navigation.TraVerseDestination
 import com.traverse.app.ui.navigation.TraVerseFlow
 import com.traverse.app.ui.navigation.TraVerseNavigationState
+import com.traverse.app.ui.support.TraVerseLegalLinks
 import com.traverse.designsystem.generated.TvThemeMode
 import com.traverse.domain.entitlements.AccessState
 import com.traverse.domain.entitlements.ProductSku
@@ -561,5 +562,27 @@ class TraVerseUiNavigationAndProjectionTest {
             ),
         )
         assertEquals("1 НА ПРОВЕРКЕ", quarantinedImport.quarantinedCountText)
+    }
+
+    @Test
+    fun legalLinksDefaultToCanonicalHttpsUrlsAndFallbackOnInvalidOverride() {
+        assertEquals("https://traverse.bike/privacy", TraVerseLegalLinks.privacyPolicyUrl)
+        assertEquals("https://traverse.bike/terms", TraVerseLegalLinks.termsOfUseUrl)
+        assertEquals(
+            "https://legal.traverse.bike/privacy",
+            TraVerseLegalLinks.resolvePrivacyPolicyUrl("https://legal.traverse.bike/privacy"),
+        )
+        assertEquals(
+            "https://legal.traverse.bike/terms",
+            TraVerseLegalLinks.resolveTermsOfUseUrl("https://legal.traverse.bike/terms"),
+        )
+        assertEquals(
+            "https://traverse.bike/privacy",
+            TraVerseLegalLinks.resolvePrivacyPolicyUrl("http://traverse.bike/privacy"),
+        )
+        assertEquals(
+            "https://traverse.bike/terms",
+            TraVerseLegalLinks.resolveTermsOfUseUrl("   "),
+        )
     }
 }

@@ -1,0 +1,176 @@
+# Store Readiness v1.0.0 — Apple App Store (TestFlight) & Google Play (Internal / Production)
+
+Канонический пакет предрелизной готовности `TraVerse: Cycling Atlas` (`v1.0.0`) к публикации в **TestFlight Internal** и **Google Play Internal / Closed Testing**, согласованный с [ASO и метаданными витрин](./aso-and-store-listing.md), [ADR-003](../../adr/003-local-storage-wal-gps-provenance-and-imports.md), [ADR-004](../../adr/004-billing-entitlements-and-offline-grace.md), [ADR-006](../../adr/006-enterprise-observability-logging-and-flight-recorder.md), [политикой версионирования](../../agents/branching-and-versioning.md) и автоматизированным сканером [`scripts/check-store-compliance.sh`](../../../scripts/check-store-compliance.sh).
+
+---
+
+## 1. Юридические URL, биллинг и комплаенс-скан
+
+### 1.1 Обязательные публичные ссылки (iOS + Android)
+
+- **Privacy Policy**: `https://traverse.bike/privacy`
+- **Terms of Use (EULA)**: `https://traverse.bike/terms`
+- **Подключение в коде**:
+  - **iOS**: `apps/ios/Sources/TraVerseAppUI/Support/TraVerseLegalLinks.swift` (`TraVerseLegalLinks.privacyPolicyURL()`, `TraVerseLegalLinks.termsOfUseURL()`, с поддержкой переопределения через `Info.plist` ключи `TraVersePrivacyPolicyURL` / `TraVerseTermsOfUseURL` в `apps/ios/SimulatorHost/project.yml` и безопасным fallback на канонические HTTPS URL); интерактивные ссылки `Link` отображаются на экранах `PaywallProOfferView` и `SettingsBackupManualZipView` с минимальной областью касания `theme.metrics.touchMin` (`≥ 44 pt`).
+  - **Android**: `apps/android/src/main/kotlin/com/traverse/app/ui/support/TraVerseLegalLinks.kt` (`TraVerseLegalLinks.privacyPolicyUrl`, `TraVerseLegalLinks.termsOfUseUrl`); интерактивные ссылки через `LocalUriHandler` отображаются на экранах `PaywallProOfferScreen` и `SettingsBackupManualZipScreen` с минимальной областью касания `theme.metrics.touchMin` (`≥ 48 dp`).
+- **Сверка с `ADR-004` §4 (Apple `3.1.2` / Google Play Subscriptions)**:
+  - До покупки показаны срок, локализованная цена из StoreKit 2 / Play Billing (`$29.99/год` с 14-дневным триалом, `$4.99/мес`, `Founding Lifetime $79.99` с remote-gate по умолчанию выкл.), автопродление и правила отмены.
+  - На Paywall сразу видны кнопка **`Продолжить бесплатно ×`** (0 задержки, без манипуляций и фальшивых таймеров) и рабочая кнопка **`Восстановить покупки`**.
+  - **Zero Data Lock-In**: все записанные и импортированные `Ride`, `Track`, раскрытые `Hex`, `Bike`, скачанные `Region Pack` и существующие `Privacy Zone` остаются доступными после отмены подписки или истечения 14-дневного офлайн-grace.
+
+### 1.2 Триаж автоматического сканера `check-store-compliance.sh`
+
+После подключения `TraVerseLegalLinks` на обеих платформах прогон `./scripts/check-store-compliance.sh --bootstrap --platform both` снимает `[HIGH] APPLE-5.1.1-MISSING-PRIVACY-POLICY` и `[HIGH] GOOGLE-MISSING-PRIVACY-POLICY` (`0` замечаний по Privacy Policy на iOS и Android). Оставшиеся сигналы разобраны ниже:
+
+| Платформа | Код правила | Статус триажа | Инженерное и регуляторное обоснование |
+| --- | --- | --- | --- |
+| **iOS** | `[CRITICAL] APPLE-5.1.1-NO-ACCOUNT-DELETION` (`TraVerseRootView.swift:25`) | **False Positive** | Regex сканера (`app-store-compliance-guard.sh`) ищет подстроку `LoginView` и ошибочно срабатывает на экран `OnboardingWelcomeZeroLoginView`. В `TraVerse v1.0.0` **нет регистрации, логина и учётных записей** (100% local-first / zero-login). Требование Apple `5.1.1(v)` (удаление аккаунта) не применяется; все локальные данные `Rider` удаляются штатным удалением приложения, а локальный кэш Apple HealthKit (`hk.sqlite`) дополнительно имеет кнопку удаления в настройках. При запуске на релизной ветке подтверждать в App Review Notes (раздел 4.1). |
+| **iOS** | `[MEDIUM] APPLE-ACCESSIBILITY-HAPTICS` | **Отследить до Prod** | Проверить тактильный отклик (`UIImpactFeedbackGenerator` / SwiftUI `.sensoryFeedback`) на ключевых действиях записи `Ride` и `Quest`. |
+| **iOS** | `[MEDIUM] APPLE-2.3-AGE-RATING-2026` | **Обязательно в ASC** | Заполнить обновлённую анкету Apple Age Rating 2026 (13+/16+/18+ и дескрипторы контента) в App Store Connect (ожидаемый рейтинг `4+`). |
+| **Android** | `[HIGH] ANDROID-RUNTIME-PERMISSIONS` (`AndroidLocationFeedController.kt:100`) | **Контролируемо / Verified** | `ACCESS_FINE_LOCATION` и `ACCESS_COARSE_LOCATION` запрашиваются динамически в рантайме с явным объяснением до старта записи `Ride`. При отказе в GPS приложение не падает: `Rider` может свободно просматривать Атлас, загружать `Region Pack` и выполнять локальный `Activity Import`. |
+| **Android** | `[MEDIUM] GOOGLE-12-TESTER-RULE` | **Обязательно в Play Console** | Для нового личного аккаунта Google Play требуется Closed Testing минимум с **12 тестировщиками в течение 14 непрерывных дней** до подачи в Production (для корпоративного/Organization аккаунта ограничение не применяется). |
+| **Обе** | **Регуляторные дедлайны 2026–2027** | **Обязательно до Prod** | В Play Console заполнить **EEA/UK Trader Status** (дедлайн `2027-02-01`) и пройти Android Developer Verification (`2027-01-01`). Убедиться, что R8 (`isMinifyEnabled = true`, `isShrinkResources = true`) активен в release-сборке (`2027-02-01`), `targetSdk >= 36` и `16 KB` page-size alignment (`zipalign -c -P 16`) зелёный в CI. |
+
+---
+
+## 2. Декларации разрешений и приватности (iOS & Android)
+
+### 2.1 iOS (`Info.plist`, `PrivacyInfo.xcprivacy`, Apple `5.1.3`)
+
+1. **Геолокация и фоновый режим (`ADR-003 §2.3`)**:
+   - `NSLocationWhenInUseUsageDescription`: *"TraVerse uses your location to show your position on the offline cycling atlas, reveal Fog of War hexes along your ride, and generate nearby cycling Quests."*
+   - `NSLocationAlwaysAndWhenInUseUsageDescription`: *"Allow background location so TraVerse can continuously record your 1Hz cycling Track and reveal Fog of War even when your screen is locked in your pocket."*
+   - `UIBackgroundModes`: `location` (используется совместно с `CLBackgroundActivitySession` на iOS `17+` исключительно во время активной `Ride`; в покое фоновый GPS не работает).
+2. **Apple HealthKit (`Apple 5.1.3(i)–(ii)`, `ADR-003 §2.1 & §2.4`)**:
+   - `NSHealthShareUsageDescription`: *"TraVerse reads selected cycling workouts and workout routes from Apple Health on-device so past rides reveal Fog of War hexes in your personal atlas. Health data never leaves your device."*
+   - **Физическая изоляция PHI**: все записи `APPLE_HEALTHKIT` хранятся строго в `Application Support/TraVerseHealthKit/hk.sqlite`, на директории выставлен `URLResourceValues.isExcludedFromBackup = true` (исключено из iCloud и резервных копий устройства) и `NSFileProtectionCompleteUntilFirstUserAuthentication`.
+   - **Запрет утечки PHI (`5.1.3(i)`)**: `hk.sqlite` физически исключён из ручного `.zip` бэкапа (`D-47 A`), из публичных открыток, из RevenueCat и из Sentry EU (`core.storage.hk` передаёт исключительно обезличенные числовые коды состояния без количества тренировок, длительности, дистанций и дат — проверяется в CI Gate 9).
+   - **Право отказа**: при отказе в HealthKit приложение остаётся полностью функциональным (запись GPS, первый `Quest`, локальный импорт `.fit`/`.gpx`/`.tcx`). В настройках доступна явная очистка локальных данных HealthKit.
+3. **Apple Privacy Manifest (`apps/ios/Sources/TraVerseAppUI/PrivacyInfo.xcprivacy`) & App Privacy Nutrition Label**:
+   - `NSPrivacyTracking`: `false`, `NSPrivacyTrackingDomains`: `[]`.
+   - `NSPrivacyAccessedAPITypes`: `NSPrivacyAccessedAPICategoryDiskSpace` с причиной `E174.1` (проверка резерва `150 MiB` для 1Hz GPS WAL перед загрузкой `Region Pack` и диагностикой, `ADR-002`/`ADR-006`).
+   - **App Store Connect Privacy Nutrition Label**:
+     - *Diagnostics → Crash Data* (Data Not Linked to You, App Functionality — строго allowlist-отчёты падений в Sentry EU `de.sentry.io`, без IP/PII/minidump/GPS, с переключателем opt-out в настройках).
+     - *Purchases → Purchase History* (Data Not Linked to You, App Functionality — анонимный `appUserId` в RevenueCat для проверки подписки `TraVerse Pro`).
+     - *Location* и *Health & Fitness*: **НЕ собираются** (100% локальная обработка на устройстве, `0` координат и `0` HealthKit PHI покидают телефон).
+
+### 2.2 Google Play (`AndroidManifest.xml`, Data Safety & Foreground Service)
+
+1. **Разрешения в `apps/android/src/main/AndroidManifest.xml`**:
+   - `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION` — запись велотрека `Ride`, показ позиции в Атласе и выбор ближайшего `Quest`.
+   - `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_LOCATION` — сервис `TraVerseRideRecordingService` (`android:exported="false"`, `android:foregroundServiceType="location"`), запускаемый строго из foreground при нажатии `Start Ride` с постоянным системным уведомлением, чтобы 1Hz WAL-запись не прерывалась при блокировке экрана (`ADR-003 §2.3`).
+   - `INTERNET` — загрузка статических `Region Pack` из Cloudflare R2, верификация покупок Google Play Billing / RevenueCat и allowlisted crash-отчёты в Sentry EU (при включённом согласии).
+   - **В `v1.0.0` на Android нет Health Connect** — соответствующие разрешения и декларации Health Connect не запрашиваются.
+2. **Google Play Data Safety Form**:
+   - **Does your app collect or share any of the required user data types?** → **Yes** (только обезличенные *App info and performance → Crash logs* и *Financial info → Purchase history* для App Functionality; `0` Location, `0` Health, `0` Personal Info).
+   - **Is all of the user data collected by your app encrypted in transit?** → **Yes** (HTTPS/TLS 1.2+ к `de.sentry.io` и RevenueCat / Play Billing).
+   - **Do you provide a way for users to request that their data is deleted?** → Аккаунты не создаются (zero-login); диагностику можно отключить в настройках (*"Share anonymous crash diagnostics"*).
+   - **Data Shared with third parties**: **No** (данные не передаются рекламным сетям и брокерам; Sentry EU и RevenueCat выступают обработчиками инфраструктуры crash/billing без рекламного трекинга).
+
+---
+
+## 3. Чек-лист публикации v1.0.0 (TestFlight Internal & Google Play Internal)
+
+### 3.1 Версионирование, подписи и сборка
+
+- [ ] Зафиксировать SemVer **`1.0.0`** и монотонный build number (`CFBundleVersion` / `versionCode`) согласно [`docs/agents/branching-and-versioning.md`](../../agents/branching-and-versioning.md) на стабилизационной ветке `release/v1.0`.
+- [ ] Проверить, что все ключи подписи (Apple Distribution Certificate + Provisioning Profiles, Android Play App Signing Upload Keystore, Sentry EU symbol-upload token, RevenueCat public SDK keys) хранятся строго в CI Secrets / менеджере секретов и отсутствуют в репозитории (`SECURITY.md` + `scripts/check-secrets.py`).
+- [ ] Проверить, что релизные сборки удовлетворяют CI-гейтам:
+  - `C++ Memory Safety CI` (ASan/UBSan/LSan, TSan, `clang-tidy` с `0` warnings);
+  - `Gate 3`: размер сжатых IPA / AAB **`≤ 55 MB`**, `16 KB PT_LOAD` (`readelf -l p_align >= 0x4000` на `libtraverse_native_core.so`, `libtraverse_mapfog_gl.so`, `libsentry*.so`) и `zipalign -c -P 16`;
+  - `Gate 9`: `0` утечек синтетических канареек GPS/H3/Path/HealthKit в Sentry EU и Diagnostic `.zip`; R8 `isMinifyEnabled = true` и `-assumenosideeffects` вырезают `Log.v/d/i`;
+  - `./scripts/check-store-compliance.sh --bootstrap --platform both`: `0` замечаний `MISSING-PRIVACY-POLICY` на обеих платформах, все оставшиеся пункты задокументированы в §1.2.
+- [ ] Загрузить символы отладки в Sentry EU из CI (`ADR-006 §6.4`): iOS dSYMs (`TraVerse` + `TraVerseNativeCore.xcframework` + KMP framework), Android unstripped NDK `.so` + R8 `mapping.txt`.
+- [ ] Опубликовать реальные страницы `https://traverse.bike/privacy` и `https://traverse.bike/terms` и проверить HTTP `200 OK` без редиректов на битые URL.
+
+### 3.2 TestFlight Internal (App Store Connect)
+
+- [ ] Загрузить подписанный архив `v1.0.0` в App Store Connect (`xcrun altool` / `asc` CLI).
+- [ ] Заполнить **Export Compliance**: `ITSAppUsesNonExemptEncryption = NO` (только стандартное HTTPS/TLS шифрование ОС).
+- [ ] Указать Privacy Policy URL (`https://traverse.bike/privacy`), Support URL и заполнить App Privacy Nutrition Label (§2.1) + Age Rating 2026 (`4+`).
+- [ ] Настроить продукты StoreKit / App Store Connect (`traverse_pro_annual` с 14-дневным Free Trial, `traverse_pro_monthly`, `traverse_founding_lifetime`) и проверить Sandbox-покупку, отмену, `Restore Purchases` и Day-11 уведомление.
+- [ ] Вставить английский блок **Apple App Review Notes** (§4.1) в карточку версии и приложить/указать ссылку на тестовый `.gpx` трек.
+- [ ] Распространить сборку в группу **TestFlight Internal** и выполнить физический прогон (§3.4).
+
+### 3.3 Google Play Internal & Closed Testing (Play Console)
+
+- [ ] Загрузить подписанный `.aab` `v1.0.0` в трек **Internal testing** (`gplay` CLI / Play Console).
+- [ ] Указать Privacy Policy URL (`https://traverse.bike/privacy`), заполнить **Data Safety** (§2.2), **Content Rating (IARC)**, **Target Audience** и **EEA/UK Trader Status**.
+- [ ] Заполнить **Foreground Service (`location`) Permissions Declaration** с короткой видео-демонстрацией старта велозаезда (`Start Ride` → активное уведомление записи → `Finish Ride`) и вставить английский блок **Google Play Review Notes** (§4.2).
+- [ ] Настроить SKU в Play Console (`traverse_pro_annual` + 14-day Free Trial base plan/offer, `traverse_pro_monthly`, `traverse_founding_lifetime`) и проверить через License Testers покупку, отмену и `Restore Purchases`.
+- [ ] Пройти **Closed Testing** (минимум 12 активных тестировщиков × 14 непрерывных дней при личном аккаунте разработчика) перед переводом в Production.
+
+### 3.4 Физическое 2-часовое профилирование и приемка (`ADR-006 §8.2`)
+
+Обязательный pre-`v1.0.0` exit-прогон на реальных устройствах (**mid-tier iPhone** + **4 GB RAM бюджетный Android**) с фиксацией отчётов перед релизом в Production:
+
+- [ ] **2-часовой прогон памяти и нативных утечек (`ADR-006 §8.2 п. 5`, Issue #115)**:
+  - **iOS (`Xcode Instruments` — Leaks + Allocations)**: непрерывная 2-часовая запись `Ride` (1Hz WAL) + повторяющиеся pan/zoom по `40K Hex` `Fog of War` + переходы background/foreground (выгрузка/загрузка `Valhalla` actor) + перезагрузка стиля карты + импорт bulk `.zip`. Критерий: **`0` утечек** нативных/Swift объектов, плоское плато persistent bytes после прогрева, стабильное число открытых FD, **`0` Jetsam**.
+  - **Android (`Android Studio Memory Profiler` — Native Memory + Java/Kotlin Heap)**: идентичный 2-часовой сценарий с `styleReload` / `surfaceRecreate` (`B1-split` `libtraverse_mapfog_gl.so`) и SAF FD импортом `.zip`. Снимки на `t = 15m`, `60m`, `120m`. Критерий: **`0` монотонного роста RSS** в `libtraverse_native_core.so` / `libtraverse_mapfog_gl.so`, **`0` утечек JNI refs**, стабильный `/proc/<pid>/fd`, **`0` OOM / LMKD**.
+- [ ] **Аудит батареи и idle wakeups (`ADR-006 §8.2 п. 1`, `T-5`)**: 2–3 часа pocket / HUD на реальном маршруте — расход `≤ 12–15%/ч` (pocket) и `≤ 20–25%/ч` (HUD), накладные расходы наблюдаемости `< 1%`, **`0` периодических idle-таймеров** (Xcode Energy Log / Android Battery Historian).
+- [ ] **Производительность карты и WAL (`ADR-006 §8.2 п. 2`, `T-1`, `T-4`)**: `40K Hex` при `pitch 60°` удерживает `p95 ≤ 16.7 ms` (60 fps); p99 задержка `tv_rec_wal_append_fix` без блокировок.
+- [ ] **End-to-End Crash & `ENOSPC` учения (`ADR-006 §8.2 п. 3–4`)**:
+  - Управляемый нативный C++ и KMP крэш → проверка символизированных стеков в Sentry EU с **`0` minidumps, `0` IP/PII, `0` координат GPS**.
+  - Стресс-тест `10 000 events/s` (туннельный шторм) → срабатывание rate limiter без зависаний/OOM; заполнение памяти устройства до `< 150 MiB` → диагностика тихо очищается (`0 SIGBUS`), 1Hz GPS WAL продолжает запись без потерь.
+
+---
+
+## 4. Готовые App Review Notes (English, Copy-Paste Ready)
+
+### 4.1 Apple App Store Review Notes (EN)
+
+```text
+App Review Notes — TraVerse: Cycling Atlas (v1.0.0)
+
+1. No Account / Zero-Login Architecture (Guideline 5.1.1):
+TraVerse is a 100% local-first, offline-first cycling atlas with NO user accounts, NO sign-up, NO login, and NO user-data backend servers in v1.0.0. Reviewers can test every feature immediately after launch without credentials.
+Note on static naming: an onboarding screen is internally named OnboardingWelcomeZeroLoginView solely to document the zero-login flow — no account is created anywhere in the app, so Guideline 5.1.1(v) (in-app account deletion) does not apply. All locally stored rides and preferences are deleted when the app is uninstalled, and HealthKit-derived data can also be purged independently from Settings.
+
+2. Step-by-Step Review Walkthrough:
+- Launch the app -> tap through the zero-login welcome screen directly to your local Atlas.
+- Download a Region Pack (or test offline browsing if GPS is denied — the Atlas remains usable even if Location permission is declined).
+- Tap a nearby cycling Quest to preview an offline cycling Route, or start a live Ride to verify 1Hz GPS recording and Sunlight HUD mode.
+- To test Activity Import without riding outdoors: open Settings / Import -> "Add .FIT / .GPX / .TCX" and select any standard cycling .gpx/.fit/.tcx file from the Files app; the file is parsed 100% on-device and unlocks Fog of War hexes locally.
+- Open Privacy Zone settings to verify the 500 m+ home masking radius (persisted jitter + per-export trim) and preview a masked finish postcard.
+- Open the Paywall to verify localized StoreKit 2 pricing, 14-day free trial disclosure, immediate "Continue Free" button (no timer/delay), "Restore Purchases", Privacy Policy (https://traverse.bike/privacy), and Terms of Use (https://traverse.bike/terms).
+
+3. Background Location Justification (UIBackgroundModes: location):
+Continuous background location (CLBackgroundActivitySession on iOS 17+) is active ONLY while a Rider has explicitly started recording a cycling Ride, so 1Hz GPS points continue recording accurately when the phone is locked in a jersey pocket or backpack. Background location stops immediately when the Ride is finished.
+
+4. Apple HealthKit Compliance (Guideline 5.1.3(i)–(ii)):
+HealthKit integration is strictly optional and read-only (cycling workouts and routes only, imported on-device to reveal Fog of War hexes).
+- All HealthKit-derived data is stored in an isolated database directory (Application Support/TraVerseHealthKit/hk.sqlite) with URLResourceValues.isExcludedFromBackup = true so zero HealthKit PHI is ever written to iCloud Backup.
+- Manual .zip Atlas Backups strictly exclude hk.sqlite.
+- Zero HealthKit data, workout counts, durations, distances, or GPS coordinates are sent to analytics, crash reporting (Sentry EU), billing (RevenueCat), or advertising SDKs (no ad SDKs are included).
+
+5. Subscriptions & Zero Data Lock-In (Guideline 3.1.2):
+TraVerse Pro offers an auto-renewable annual subscription (with 14-day free trial) and monthly subscription, plus an optional non-consumable Founding Lifetime offer when enabled. Canceling Pro never locks or deletes recorded Rides, revealed Hexes, downloaded Region Packs, Privacy Zones, or manual .zip Atlas Backups.
+
+Privacy Policy: https://traverse.bike/privacy
+Terms of Use (EULA): https://traverse.bike/terms
+```
+
+### 4.2 Google Play Console Review & Permissions Notes (EN)
+
+```text
+Google Play Review Notes — TraVerse: Cycling Atlas (v1.0.0)
+
+1. No Login Required (100% Local-First):
+TraVerse v1.0.0 requires no account creation or sign-in. Reviewers can launch directly into the Atlas and evaluate all core features (Fog of War map, Region Pack download, offline cycling Quests, live Ride recording, local .fit/.gpx/.tcx Activity Import, Privacy Zones, manual .zip Atlas Backup via SAF, and Google Play Billing paywall) without demo credentials.
+
+2. Foreground Service (FOREGROUND_SERVICE_LOCATION) & Location Access:
+ACCESS_FINE_LOCATION / ACCESS_COARSE_LOCATION are requested dynamically at runtime with an explanation before starting a live Ride. When the Rider taps "Start Ride", TraVerse starts a non-exported foreground service (TraVerseRideRecordingService, foregroundServiceType="location") displaying an ongoing notification so 1Hz GPS recording continues reliably with the screen off during a bike ride. Stopping the Ride immediately stops the foreground service and location updates. If the Rider denies location permission, the app degrades gracefully: the Atlas, offline Region Packs, and local file imports remain usable.
+
+3. Data Safety & Privacy Posture:
+- Zero GPS tracks, zero H3 hexes, zero imported activity files, and zero personal profile data leave the device.
+- No advertising or marketing attribution SDKs are bundled.
+- Optional anonymous crash diagnostics (Sentry EU, de.sentry.io) operate in strict allowlist mode (symbolic stack traces only — zero PII, zero IP retention, zero minidumps, zero coordinates) and can be disabled in Settings.
+- Subscription status is verified via Google Play Billing / RevenueCat using an anonymous random appUserId.
+- Health Connect is not used in v1.0.0.
+
+4. Subscriptions & Zero Data Lock-In:
+TraVerse Pro (Annual with 14-day free trial, Monthly) and optional Founding Lifetime non-consumable purchase display localized Play Billing pricing, renewal terms, "Restore Purchases", immediate "Continue Free", Terms of Use (https://traverse.bike/terms), and Privacy Policy (https://traverse.bike/privacy). All recorded rides, hexes, downloaded packs, privacy zones, and manual .zip backups remain accessible after cancellation.
+
+Privacy Policy: https://traverse.bike/privacy
+Terms of Use: https://traverse.bike/terms
+```

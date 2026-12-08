@@ -387,6 +387,8 @@ public struct SettingsBackupManualZipView: View {
                 TvSecondaryButton(title: "ВЕРНУТЬСЯ В АТЛАС") {
                     store.navigate(to: .mapHomeDefault)
                 }
+
+                TraVerseLegalLinksRow()
         }
         .fileImporter(
             isPresented: $isRestoreImporterPresented,

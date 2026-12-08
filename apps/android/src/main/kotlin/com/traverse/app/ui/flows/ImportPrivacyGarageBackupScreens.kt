@@ -31,6 +31,7 @@ import com.traverse.app.ui.components.TraVerseTintedInfoCard
 import com.traverse.app.ui.model.BulkImportDisplayProjection
 import com.traverse.app.ui.model.GarageDisplayProjection
 import com.traverse.app.ui.model.PrivacyZoneDisplayProjection
+import com.traverse.app.ui.support.TraVerseLegalLinksRow
 import com.traverse.designsystem.components.TvDownloadRowCard
 import com.traverse.designsystem.components.TvDownloadRowState
 import com.traverse.designsystem.components.TvFloatingBarAction
@@ -520,5 +521,7 @@ fun SettingsBackupManualZipScreen(
                 com.traverse.designsystem.components.TvSecondaryButtonState.Default
             },
         )
+
+        TraVerseLegalLinksRow()
     }
 }

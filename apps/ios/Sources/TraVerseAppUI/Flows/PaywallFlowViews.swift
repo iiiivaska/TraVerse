@@ -82,12 +82,14 @@ public struct PaywallProOfferView: View {
                     store.navigate(to: .paywallProFreeComparison)
                 }
 
-            Text("14 дней бесплатно, затем автопродление $29.99/год (~$2.50/мес).\nОтмена в настройках Apple ID / Google Play за 24 ч до продления.\nУсловия (EULA) · Политика приватности.")
+            Text("14 дней бесплатно, затем автопродление $29.99/год (~$2.50/мес).\nОтмена в настройках Apple ID / Google Play за 24 ч до продления.")
                 .tvTextStyle(theme.typography.bodyCaption)
                 .foregroundStyle(theme.colors.inkMuted)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity)
+
+            TraVerseLegalLinksRow()
         }
     }
 

@@ -32,6 +32,8 @@ targets:
       INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
       INFOPLIST_KEY_UILaunchScreen_Generation: YES
       INFOPLIST_KEY_NSHealthShareUsageDescription: Импорт велосипедных тренировок в личный атлас.
+      INFOPLIST_KEY_TraVersePrivacyPolicyURL: https://traverse.bike/privacy
+      INFOPLIST_KEY_TraVerseTermsOfUseURL: https://traverse.bike/terms
       OTHER_SWIFT_FLAGS: $(inherited) -Xcc -DMLN_RENDER_BACKEND_METAL=1
       TARGETED_DEVICE_FAMILY: 1
     dependencies:
