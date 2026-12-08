@@ -34,9 +34,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.decodeFromStream
-import kotlinx.serialization.json.encodeToStream
 
 data class AtlasBackupExportResult(
     val zipBytes: ByteArray,
@@ -93,6 +90,23 @@ object AndroidAtlasBackupGateway {
 
 data class StagedImportBatch(val batchDir: File, val candidates: List<ImportCandidate>)
 
+internal object AndroidImportArchive {
+    private external fun extractNative(fd: Int, directory: String, limit: Long): Int
+
+    fun extract(source: File, directory: File, limit: Long): List<String> {
+        System.loadLibrary(
+            com.traverse.adapters.nativebridge.NativeLoaderConfig.UNIFIED_LIBRARY_NAME
+        )
+        val status =
+            ParcelFileDescriptor.open(source, ParcelFileDescriptor.MODE_READ_ONLY).use {
+                extractNative(it.fd, directory.path, limit)
+            }
+        check(status == 0) { "Не удалось открыть ZIP (код $status)" }
+        return File(directory, "names").readText().removeSuffix("\u0000").split('\u0000')
+
+    }
+}
+
 object AndroidActivityImportBuilder {
     fun canStartNewImportSelection(phase: BulkImportPhase): Boolean =
         phase != BulkImportPhase.RUNNING
@@ -129,12 +143,12 @@ object AndroidActivityImportBuilder {
             }
         }
 
-    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     internal suspend fun stageDocuments(
         cacheDir: File,
         graph: TraVerseAppGraph,
         documents: List<Pair<String, () -> InputStream>>,
         maxTotalBytes: Long = ZipEntryValidator.MAX_TOTAL_UNCOMPRESSED_BYTES,
+        extractArchive: (File, File, Long) -> List<String> = AndroidImportArchive::extract,
         decode: (File, NativeImportFormat?) -> List<NativeParsedTrack>,
     ): Result<StagedImportBatch> {
         val directory =
@@ -158,100 +172,105 @@ object AndroidActivityImportBuilder {
                         trackInput.use { stream -> copyBounded(stream, source, limit) }
                     }
                 }
-                val names =
-                    if (isZip)
-                        ZipFile(source).use { zip ->
-                            require(zip.size() <= ZipEntryValidator.MAX_ENTRY_COUNT) {
-                                "Слишком много записей ZIP"
-                            }
-                            zip.entries()
-                                .asSequence()
-                                .mapNotNull { entry ->
-                                    ZipEntryValidator.validateEntryPath(entry.name)
-                                    require(
-                                        entry.size in
-                                            0..minOf(
-                                                    remaining,
-                                                    ZipEntryValidator.MAX_SINGLE_ENTRY_BYTES,
-                                                ) &&
-                                            (entry.size < 1024 * 1024 ||
-                                                entry.size <= 100 * entry.compressedSize)
-                                    ) {
-                                        "Превышен лимит ZIP"
-                                    }
-                                    remaining -= entry.size
-                                    entry.name.takeIf {
-                                        !entry.isDirectory && formatFor(it) != null
-                                    }
-                                }
-                                .toList()
-                        }
-                    else {
-                        remaining -= source.length()
-                        listOf(name)
-                    }
-                val hash =
-                    if (isZip) digest.digest().joinToString("") { "%02x".format(it) } else null
-                require(names.size == names.toSet().size) { "Повторяющиеся пути в ZIP" }
-                val tracks =
-                    try {
-                        decode(source, format.takeUnless { isZip })
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: IllegalStateException) {
-                        val reason =
-                            graph.redactor.redactMessage(e.message ?: "Не удалось прочитать трек")
-                        candidates +=
-                            ImportCandidate(name, SourceProvider.FILE_IMPORT_GPX) {
-                                ImportEntryOutcome.Failed(reason)
-                            }
-                        source.delete()
-                        continue
-                    }
-                require(tracks.size == names.size && tracks.isNotEmpty()) {
-                    "В документе нет доступных треков"
+                val inputFile = File(directory, "document-${candidates.size}")
+                if (!isZip) {
+                    remaining -= source.length()
+                    java.nio.file.Files.move(source.toPath(), inputFile.toPath())
+                    candidates += fileCandidate(name, inputFile, format, null, graph, decode)
+                    continue
                 }
-                for ((index, track) in tracks.withIndex()) {
-                    currentCoroutineContext().ensureActive()
-                    val path = names[index]
-                    require(track.format == formatFor(path)) { "Неверный формат записи" }
-                    val provider =
-                        when (track.format) {
-                            NativeImportFormat.FIT -> SourceProvider.FILE_IMPORT_FIT
-                            NativeImportFormat.TCX -> SourceProvider.FILE_IMPORT_TCX
-                            NativeImportFormat.GPX -> SourceProvider.FILE_IMPORT_GPX
+
+                val hash = digest.digest().joinToString("") { "%02x".format(it) }
+                val entries =
+                    ZipFile(source).use { zip ->
+                        require(zip.size() <= ZipEntryValidator.MAX_ENTRY_COUNT) {
+                            "Слишком много записей ZIP"
                         }
-                    val staged = File(directory, "ride-${candidates.size}")
-                    val ride =
+                        zip.entries().asSequence().filterNot { it.isDirectory }.toList()
+                    }
+                var declaredBytes = 0L
+                for (entry in entries) {
+                    ZipEntryValidator.validateEntryPath(entry.name)
+                    require(
+                        entry.size in
+                            0..minOf(
+                                    remaining - declaredBytes,
+                                    ZipEntryValidator.MAX_SINGLE_ENTRY_BYTES,
+                                ) &&
+                            entry.compressedSize >= 0 &&
+                            entry.size <= 100L * entry.compressedSize
+                    ) {
+                        "Превышен лимит ZIP"
+                    }
+                    declaredBytes += entry.size
+                }
+                require(entries.map { it.name }.distinct().size == entries.size) {
+                    "Повторяющиеся пути в ZIP"
+                }
+                val activities = entries.filter { formatFor(it.name) != null }
+                require(activities.isNotEmpty()) { "В документе нет доступных треков" }
+                if (entries.size == 1 && !entries.single().name.endsWith(".gz", true)) {
+                    java.nio.file.Files.move(source.toPath(), inputFile.toPath())
+                    candidates +=
+                        fileCandidate(entries.single().name, inputFile, null, hash, graph, decode)
+                    remaining -= declaredBytes
+                    continue
+                }
+
+                // #107 caps a JNI return at 250k fixes. Validate the archive once, then parse each
+                // activity independently.
+                val expanded =
+                    java.nio.file.Files.createTempDirectory(directory.toPath(), "zip-").toFile()
+                val nativeNames = extractArchive(source, expanded, remaining)
+                require(nativeNames.size == entries.size && nativeNames.toSet() == entries.map { it.name }.toSet()) {
+                    "Несовпадение каталога ZIP"
+                }
+                val ordinalByName = nativeNames.withIndex().associate { it.value to it.index }
+                remaining -= declaredBytes
+                for (entry in activities) {
+                    val index = ordinalByName.getValue(entry.name)
+                    val raw = File(expanded, "entry-$index")
+                    require(raw.isFile && raw.length() == entry.size) { "Повреждён ZIP" }
+                    val target = File(directory, "track-${candidates.size}")
+                    if (entry.name.endsWith(".gz", true)) {
+                        val retained =
+                            entry.size +
+                                if (entry.method == java.util.zip.ZipEntry.STORED) 0
+                                else entry.compressedSize
+                        val maxExpanded =
+                            minOf(
+                                remaining + entry.size,
+                                32L * 1024 * 1024 - retained,
+                                100L * minOf(entry.size, entry.compressedSize),
+                            )
                         try {
-                            importRide(path, provider, track, graph)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            val reason =
-                                graph.redactor.redactMessage(
-                                    e.message ?: "Не удалось импортировать трек"
-                                )
-                            candidates +=
-                                ImportCandidate(path, provider, hash) {
-                                    ImportEntryOutcome.Failed(reason)
-                                }
+                            raw.inputStream().buffered().use { input ->
+                                GZIPInputStream(input).use { copyBounded(it, target, maxExpanded) }
+                            }
+                        } catch (e: java.util.zip.ZipException) {
+                            target.delete()
+                            candidates += failedEntry(entry.name, hash)
+                            continue
+                        } catch (e: java.io.EOFException) {
+                            target.delete()
+                            candidates += failedEntry(entry.name, hash)
                             continue
                         }
-                    staged.outputStream().buffered().use { Json.encodeToStream(ride, it) }
+                        remaining -= (target.length() - entry.size).coerceAtLeast(0)
+                    } else {
+                        java.nio.file.Files.move(raw.toPath(), target.toPath())
+                    }
                     candidates +=
-                        ImportCandidate(path, provider, hash) {
-                            withContext(Dispatchers.IO) {
-                                try {
-                                    staged.inputStream().buffered().use {
-                                        ImportEntryOutcome.Parsed(Json.decodeFromStream<Ride>(it))
-                                    }
-                                } finally {
-                                    staged.delete()
-                                }
-                            }
-                        }
+                        fileCandidate(
+                            entry.name,
+                            target,
+                            formatFor(entry.name),
+                            hash,
+                            graph,
+                            decode,
+                        )
                 }
+                expanded.deleteRecursively()
                 source.delete()
             }
             return Result.success(StagedImportBatch(directory, candidates))
@@ -265,6 +284,46 @@ object AndroidActivityImportBuilder {
                     graph.redactor.redactMessage(e.message ?: "Не удалось импортировать трек")
                 )
             )
+        }
+    }
+
+    private fun providerFor(path: String) =
+        when (formatFor(path)) {
+            NativeImportFormat.FIT -> SourceProvider.FILE_IMPORT_FIT
+            NativeImportFormat.TCX -> SourceProvider.FILE_IMPORT_TCX
+            else -> SourceProvider.FILE_IMPORT_GPX
+        }
+
+    private fun failedEntry(path: String, hash: String) =
+        ImportCandidate(path, providerFor(path), hash) {
+            ImportEntryOutcome.Failed("Повреждён сжатый трек")
+        }
+
+    private fun fileCandidate(
+        path: String,
+        file: File,
+        format: NativeImportFormat?,
+        hash: String?,
+        graph: TraVerseAppGraph,
+        decode: (File, NativeImportFormat?) -> List<NativeParsedTrack>,
+    ): ImportCandidate {
+        val provider = providerFor(path)
+        return ImportCandidate(path, provider, hash) {
+            withContext(Dispatchers.IO) {
+                try {
+                    val track = decode(file, format).single()
+                    require(track.format == formatFor(path)) { "Неверный формат записи" }
+                    ImportEntryOutcome.Parsed(importRide(path, provider, track, graph))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    ImportEntryOutcome.Failed(
+                        graph.redactor.redactMessage(e.message ?: "Не удалось импортировать трек")
+                    )
+                } finally {
+                    file.delete()
+                }
+            }
         }
     }
 

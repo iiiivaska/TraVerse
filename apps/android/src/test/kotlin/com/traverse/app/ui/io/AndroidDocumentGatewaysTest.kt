@@ -178,8 +178,8 @@ class AndroidDocumentGatewaysTest {
             }.toByteArray()
             val batch = AndroidActivityImportBuilder.stageDocuments(root, graph, listOf(
                 "ride.gpx.gz" to { gz.inputStream() }, "export.zip" to { zip.inputStream() },
-            )) { file, format ->
-                assertTrue(file.readBytes().contentEquals(if (format == null) zip else payload))
+            ), extractArchive = ::extractTestArchive) { file, format ->
+                assertTrue(file.readBytes().contentEquals(payload))
                 listOf(NativeParsedTrack(format ?: NativeImportFormat.FIT, listOf(
                     NativeGpsFix(100, 50.0, 10.0, segmentIndex = 0),
                     NativeGpsFix(200, 51.0, 11.0, segmentIndex = 2),
@@ -351,6 +351,56 @@ class AndroidDocumentGatewaysTest {
             assertTrue(!artifact.summaryText.contains("48.145"))
         } finally {
             tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun bulkArchiveParsesEachActivityWithItsOwnPointBudgetAndReportsEntryErrors() = runTest {
+        val root = Files.createTempDirectory("import-bulk").toFile()
+        val clock = Clock { 1_760_000_000_000L }
+        val ids = UuidV7Generator(clock)
+        val graph = createTestGraph(root, ids.next(), clock, ids, StandardTestDispatcher(testScheduler)) { HexId(12) }
+        try {
+            val zip = ByteArrayOutputStream().apply {
+                ZipOutputStream(this).use { out ->
+                    for (name in listOf("first.gpx", "broken.gpx", "last.gpx")) {
+                        out.putNextEntry(ZipEntry(name))
+                        out.write(name.encodeToByteArray())
+                        out.closeEntry()
+                    }
+                }
+            }.toByteArray()
+            val calls = mutableListOf<String>()
+            val batch = AndroidActivityImportBuilder.stageDocuments(root, graph, listOf("bulk.zip" to { zip.inputStream() }),
+                extractArchive = ::extractTestArchive,
+            ) { file, format ->
+                assertEquals(NativeImportFormat.GPX, format)
+                val entry = file.readText()
+                calls += entry
+                check(entry != "broken.gpx") { "Native import failed (status=4)" }
+                listOf(NativeParsedTrack(format!!, listOf(NativeGpsFix(100,50.0,10.0), NativeGpsFix(200,51.0,11.0,segmentIndex=2))))
+            }.getOrThrow()
+            val outcomes = batch.candidates.map { it.parse() }
+            assertEquals(listOf("first.gpx", "broken.gpx", "last.gpx"), calls)
+            assertTrue(outcomes.first() is ImportEntryOutcome.Parsed)
+            assertTrue(outcomes[1] is ImportEntryOutcome.Failed)
+            assertTrue(outcomes.last() is ImportEntryOutcome.Parsed)
+        } finally {
+            graph.close()
+            root.deleteRecursively()
+        }
+    }
+
+    private fun extractTestArchive(source: File, directory: File, limit: Long): List<String> {
+        return java.util.zip.ZipFile(source).use { zip ->
+            val entries = zip.entries().asSequence().filterNot { it.isDirectory }.toList().reversed()
+            entries.forEachIndexed { index, entry ->
+                require(entry.size <= limit)
+                zip.getInputStream(entry).use { input ->
+                    File(directory, "entry-$index").outputStream().use { input.copyTo(it) }
+                }
+            }
+            entries.map { it.name }
         }
     }
 

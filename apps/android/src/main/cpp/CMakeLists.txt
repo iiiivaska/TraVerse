@@ -33,6 +33,7 @@ add_subdirectory("${TRAVERSE_REPO_ROOT}/packages/map-fog-engine/fog-prep" "${CMA
 
 add_library(traverse_android_jni_obj OBJECT
     region_pack.cpp
+    import_archive.cpp
     "${TRAVERSE_REPO_ROOT}/packages/platform-adapters/native/src/traverse_jni_bridge.cpp"
     "${TRAVERSE_REPO_ROOT}/packages/platform-adapters/native/src/flight_recorder.cpp"
     "${TRAVERSE_REPO_ROOT}/packages/platform-adapters/native/src/mmap_blackbox.cpp"
