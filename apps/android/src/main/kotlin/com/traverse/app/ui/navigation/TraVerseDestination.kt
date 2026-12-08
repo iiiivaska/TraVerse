@@ -1,6 +1,8 @@
 package com.traverse.app.ui.navigation
 
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
 import com.traverse.designsystem.generated.TvThemeMode
 import com.traverse.presentation.ride.ActiveRideHudEffect
 
@@ -201,5 +203,40 @@ data class TraVerseNavigationState(
             return TvThemeMode.AtlasLight
         }
         return overrideMode ?: current.defaultThemeMode
+    }
+
+    companion object {
+        fun initialForLaunch(
+            initialDestination: TraVerseDestination,
+            isRideActive: Boolean,
+        ): TraVerseNavigationState =
+            if (isRideActive && initialDestination == TraVerseDestination.OnboardingWelcomeZeroLogin) {
+                TraVerseNavigationState(
+                    backStack = listOf(
+                        TraVerseDestination.MapHomeDefault,
+                        TraVerseDestination.RideHudActiveSunlight,
+                    ),
+                )
+            } else {
+                TraVerseNavigationState(backStack = listOf(initialDestination))
+            }
+
+        fun encodeBackStack(state: TraVerseNavigationState): List<String> =
+            state.backStack.map { it.name }
+
+        fun decodeBackStack(
+            saved: List<String>,
+            fallback: TraVerseDestination = TraVerseDestination.OnboardingWelcomeZeroLogin,
+        ): TraVerseNavigationState {
+            val restored = saved.mapNotNull { TraVerseDestination.fromRouteName(it) }
+            return TraVerseNavigationState(backStack = restored.ifEmpty { listOf(fallback) })
+        }
+
+        fun saver(
+            fallback: TraVerseDestination = TraVerseDestination.OnboardingWelcomeZeroLogin,
+        ): Saver<TraVerseNavigationState, Any> = listSaver(
+            save = { encodeBackStack(it) },
+            restore = { decodeBackStack(it, fallback) },
+        )
     }
 }

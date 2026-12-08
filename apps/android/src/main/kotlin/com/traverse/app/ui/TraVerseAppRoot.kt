@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -77,8 +78,17 @@ fun TraVerseAppRoot(
     onActiveThemeChanged: ((TvThemeMode) -> Unit)? = null,
 ) {
     val context = LocalContext.current
-    var navState by remember(initialDestination) {
-        mutableStateOf(TraVerseNavigationState(backStack = listOf(initialDestination)))
+    val activeHudState by appGraph.activeRideHudViewModel.uiState.collectAsStateWithLifecycle()
+    var navState by rememberSaveable(
+        initialDestination,
+        stateSaver = TraVerseNavigationState.saver(initialDestination),
+    ) {
+        mutableStateOf(
+            TraVerseNavigationState.initialForLaunch(
+                initialDestination = initialDestination,
+                isRideActive = appGraph.activeRideHudViewModel.uiState.value.isRideActive,
+            ),
+        )
     }
     var healthImportMessage by remember { mutableStateOf<String?>(null) }
     var fallbackDescentOverridden by remember { mutableStateOf(false) }
@@ -99,7 +109,6 @@ fun TraVerseAppRoot(
     }
     var locationPermissionDenied by remember { mutableStateOf(false) }
     var pendingRideTitle by remember { mutableStateOf<String?>(null) }
-    val activeHudState by appGraph.activeRideHudViewModel.uiState.collectAsStateWithLifecycle()
     val uiScope = rememberCoroutineScope()
 
     val syncLocationAuthorization: () -> Unit = {

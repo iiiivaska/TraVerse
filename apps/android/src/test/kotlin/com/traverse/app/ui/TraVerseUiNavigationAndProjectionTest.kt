@@ -365,6 +365,40 @@ class TraVerseUiNavigationAndProjectionTest {
     }
 
     @Test
+    fun navigationStateSaverRoundTripsBackStackAndRestoresActiveRideOnLaunch() {
+        val original = TraVerseNavigationState(
+            backStack = listOf(
+                TraVerseDestination.MapHomeDefault,
+                TraVerseDestination.RideHudActiveSunlight,
+                TraVerseDestination.RideHudGpsLostTunnel,
+            ),
+        )
+        val encoded = TraVerseNavigationState.encodeBackStack(original)
+        val restored = TraVerseNavigationState.decodeBackStack(encoded)
+        assertEquals(original, restored)
+
+        val fallbackRestored = TraVerseNavigationState.decodeBackStack(
+            saved = listOf("NonExistentRoute"),
+            fallback = TraVerseDestination.MapHomeDefault,
+        )
+        assertEquals(TraVerseDestination.MapHomeDefault, fallbackRestored.current)
+
+        val activeLaunch = TraVerseNavigationState.initialForLaunch(
+            initialDestination = TraVerseDestination.OnboardingWelcomeZeroLogin,
+            isRideActive = true,
+        )
+        assertEquals(TraVerseDestination.RideHudActiveSunlight, activeLaunch.current)
+        assertTrue(activeLaunch.canGoBack)
+        assertEquals(TraVerseDestination.MapHomeDefault, activeLaunch.popBack().current)
+
+        val idleLaunch = TraVerseNavigationState.initialForLaunch(
+            initialDestination = TraVerseDestination.OnboardingWelcomeZeroLogin,
+            isRideActive = false,
+        )
+        assertEquals(TraVerseDestination.OnboardingWelcomeZeroLogin, idleLaunch.current)
+    }
+
+    @Test
     fun projectsBulkImportGarageAndPaywallStates() {
         val importProj = TraVerseUiProjector.projectBulkImport(
             BulkImportUiState(
