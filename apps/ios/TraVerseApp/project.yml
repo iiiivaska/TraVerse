@@ -94,7 +94,7 @@ targets:
       - package: RevenueCat
         product: RevenueCat
     postBuildScripts:
-      - name: Embed native core dylib
+      - name: Embed TraVerseNativeCore.framework
         basedOnDependencyAnalysis: false
         script: |
           set -eu
@@ -102,14 +102,46 @@ targets:
             echo "error: TRAVERSE_IOS_NATIVE_CORE must point to built iphoneos arm64 libtraverse_native_core.dylib" >&2
             exit 1
           fi
-          target="$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH"
-          mkdir -p "$target"
-          cp "$TRAVERSE_IOS_NATIVE_CORE" "$target/libtraverse_native_core.dylib"
-          install_name_tool -id "@rpath/libtraverse_native_core.dylib" "$target/libtraverse_native_core.dylib"
+          frameworks_dir="$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH"
+          fw_dir="$frameworks_dir/TraVerseNativeCore.framework"
+          rm -f "$frameworks_dir/libtraverse_native_core.dylib"
+          rm -rf "$fw_dir"
+          mkdir -p "$fw_dir"
+          cp "$TRAVERSE_IOS_NATIVE_CORE" "$fw_dir/TraVerseNativeCore"
+          chmod 755 "$fw_dir/TraVerseNativeCore"
+          install_name_tool -id "@rpath/TraVerseNativeCore.framework/TraVerseNativeCore" "$fw_dir/TraVerseNativeCore"
+          cat > "$fw_dir/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+          	<key>CFBundleExecutable</key>
+          	<string>TraVerseNativeCore</string>
+          	<key>CFBundleIdentifier</key>
+          	<string>${PRODUCT_BUNDLE_IDENTIFIER}.TraVerseNativeCore</string>
+          	<key>CFBundleInfoDictionaryVersion</key>
+          	<string>6.0</string>
+          	<key>CFBundleName</key>
+          	<string>TraVerseNativeCore</string>
+          	<key>CFBundlePackageType</key>
+          	<string>FMWK</string>
+          	<key>CFBundleShortVersionString</key>
+          	<string>${MARKETING_VERSION}</string>
+          	<key>CFBundleSupportedPlatforms</key>
+          	<array>
+          		<string>iPhoneOS</string>
+          	</array>
+          	<key>CFBundleVersion</key>
+          	<string>${CURRENT_PROJECT_VERSION}</string>
+          	<key>MinimumOSVersion</key>
+          	<string>${IPHONEOS_DEPLOYMENT_TARGET:-16.4}</string>
+          </dict>
+          </plist>
+          EOF
           if [ "${CODE_SIGNING_ALLOWED:-NO}" = "YES" ] && [ -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ] && [ "${EXPANDED_CODE_SIGN_IDENTITY:-}" != "-" ]; then
-            codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --timestamp "$target/libtraverse_native_core.dylib"
+            codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --timestamp "$fw_dir"
           else
-            codesign --force --sign - "$target/libtraverse_native_core.dylib"
+            codesign --force --sign - "$fw_dir"
           fi
 schemes:
   TraVerseApp:

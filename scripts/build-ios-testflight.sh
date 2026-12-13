@@ -114,6 +114,7 @@ require_tool cmake
 require_tool xcodegen
 require_tool xcodebuild
 require_tool vtool
+require_tool otool
 require_tool sips
 require_tool plutil
 
@@ -349,14 +350,25 @@ fi
 
 xcodebuild "${XCODEBUILD_ARGS[@]}" archive
 
-# 7. Verify archive contents
+# 7. Verify archive contents (including ITMS-90171 framework bundle structure gate)
 APP_BUNDLE="$ARCHIVE_PATH/Products/Applications/TraVerseApp.app"
+FW_BUNDLE="$APP_BUNDLE/Frameworks/TraVerseNativeCore.framework"
+FW_BIN="$FW_BUNDLE/TraVerseNativeCore"
+FW_PLIST="$FW_BUNDLE/Info.plist"
 test -d "$APP_BUNDLE"
 test -f "$APP_BUNDLE/TraVerseApp"
-test -f "$APP_BUNDLE/Frameworks/libtraverse_native_core.dylib"
+test -d "$FW_BUNDLE"
+test -f "$FW_BIN"
+test -f "$FW_PLIST"
 test -f "$APP_BUNDLE/tzdata.tar"
 test -f "$APP_BUNDLE/PrivacyInfo.xcprivacy"
 test -f "$APP_BUNDLE/Info.plist"
+
+LOOSE_DYLIBS="$(find "$APP_BUNDLE/Frameworks" -maxdepth 1 -name '*.dylib')"
+if [[ -n "$LOOSE_DYLIBS" ]]; then
+  echo "error: ITMS-90171 violation — loose *.dylib found in TraVerseApp.app/Frameworks/: $LOOSE_DYLIBS" >&2
+  exit 1
+fi
 
 FILE_APP="$(file "$APP_BUNDLE/TraVerseApp")"
 if ! grep -q "arm64" <<<"$FILE_APP"; then
@@ -371,17 +383,23 @@ if ! grep -q "platform IOS$" <<<"$VTOOL_APP" || grep -q "IOSSIMULATOR" <<<"$VTOO
   exit 1
 fi
 
-VTOOL_EMBEDDED="$(vtool -show-build "$APP_BUNDLE/Frameworks/libtraverse_native_core.dylib")"
+VTOOL_EMBEDDED="$(vtool -show-build "$FW_BIN")"
 if ! grep -q "platform IOS$" <<<"$VTOOL_EMBEDDED" || grep -q "IOSSIMULATOR" <<<"$VTOOL_EMBEDDED"; then
-  echo "error: Embedded libtraverse_native_core.dylib is not platform IOS!" >&2
+  echo "error: Embedded TraVerseNativeCore.framework binary is not platform IOS!" >&2
   echo "$VTOOL_EMBEDDED" >&2
   exit 1
 fi
 
-python3 - "$APP_BUNDLE/Info.plist" "$CDN_URL" <<'PY'
+INSTALL_NAME="$(otool -D "$FW_BIN" | tail -n +2 | tr -d '[:space:]')"
+if [[ "$INSTALL_NAME" != "@rpath/TraVerseNativeCore.framework/TraVerseNativeCore" ]]; then
+  echo "error: Bad TraVerseNativeCore install_name: '$INSTALL_NAME'" >&2
+  exit 1
+fi
+
+python3 - "$APP_BUNDLE/Info.plist" "$FW_PLIST" "$CDN_URL" "$BUNDLE_ID" <<'PY'
 import plistlib, sys
 
-plist_path, expected_cdn = sys.argv[1], sys.argv[2]
+plist_path, fw_plist_path, expected_cdn, expected_bundle_id = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 with open(plist_path, "rb") as f:
     info = plistlib.load(f)
 
@@ -395,7 +413,21 @@ assert info.get("CFBundleVersion") == "2", f"Bad build number: {info.get('CFBund
 assert info.get("NSLocationWhenInUseUsageDescription"), "Missing NSLocationWhenInUseUsageDescription"
 assert info.get("NSLocationAlwaysAndWhenInUseUsageDescription"), "Missing NSLocationAlwaysAndWhenInUseUsageDescription"
 assert info.get("NSHealthShareUsageDescription"), "Missing NSHealthShareUsageDescription"
-print("Verified Info.plist: UIBackgroundModes=[location], ITSAppUsesNonExemptEncryption=NO, CDN/legal URLs OK")
+
+with open(fw_plist_path, "rb") as f:
+    fw_info = plistlib.load(f)
+
+assert fw_info.get("CFBundleExecutable") == "TraVerseNativeCore", f"Bad FW executable: {fw_info.get('CFBundleExecutable')}"
+assert fw_info.get("CFBundleIdentifier") == f"{expected_bundle_id}.TraVerseNativeCore", f"Bad FW bundle ID: {fw_info.get('CFBundleIdentifier')}"
+assert fw_info.get("CFBundleName") == "TraVerseNativeCore", f"Bad FW name: {fw_info.get('CFBundleName')}"
+assert fw_info.get("CFBundlePackageType") == "FMWK", f"Bad FW package type: {fw_info.get('CFBundlePackageType')}"
+assert fw_info.get("CFBundleInfoDictionaryVersion") == "6.0", f"Bad FW info dict version: {fw_info.get('CFBundleInfoDictionaryVersion')}"
+assert fw_info.get("CFBundleShortVersionString") == "1.0.0", f"Bad FW version: {fw_info.get('CFBundleShortVersionString')}"
+assert fw_info.get("CFBundleVersion") == "2", f"Bad FW build number: {fw_info.get('CFBundleVersion')}"
+assert fw_info.get("MinimumOSVersion") == "16.4", f"Bad FW MinimumOSVersion: {fw_info.get('MinimumOSVersion')}"
+assert fw_info.get("CFBundleSupportedPlatforms") == ["iPhoneOS"], f"Bad FW platforms: {fw_info.get('CFBundleSupportedPlatforms')}"
+
+print("Verified Info.plist + TraVerseNativeCore.framework (ITMS-90171 clean, 0 loose *.dylib, otool -D & vtool IOS OK)")
 PY
 
 ICON_PATH="$APP_DIR/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"

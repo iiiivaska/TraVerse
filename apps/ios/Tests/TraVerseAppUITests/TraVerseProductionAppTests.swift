@@ -196,6 +196,16 @@ final class TraVerseProductionAppTests: XCTestCase {
         XCTAssertEqual(entitlements["com.apple.developer.healthkit"] as? Bool, true)
     }
 
+    func testNativeCoreBundleLocatorTargetsDynamicFrameworkNotLooseDylib() {
+        let frameworksURL = URL(fileURLWithPath: "/private/var/containers/Bundle/Application/TEST/TraVerseApp.app/Frameworks", isDirectory: true)
+        let resolved = TraVerseNativeCoreBundleLocator.frameworkBinaryURL(in: frameworksURL)
+
+        XCTAssertEqual(resolved.lastPathComponent, "TraVerseNativeCore")
+        XCTAssertEqual(resolved.deletingLastPathComponent().lastPathComponent, "TraVerseNativeCore.framework")
+        XCTAssertFalse(resolved.path.hasSuffix(".dylib"))
+        XCTAssertEqual(TraVerseNativeCoreBundleLocator.installName, "@rpath/TraVerseNativeCore.framework/TraVerseNativeCore")
+    }
+
     private func makeSyntheticTar(entries: [(String, Data)]) -> Data {
         var out = Data()
         for (name, payload) in entries {

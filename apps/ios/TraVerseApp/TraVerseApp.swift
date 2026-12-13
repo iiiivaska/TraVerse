@@ -118,7 +118,7 @@ private final class TraVerseAppController: ObservableObject {
         guard let frameworksURL = Bundle.main.privateFrameworksURL else {
             throw NativeCoreBridgeError.unavailable
         }
-        let nativeCorePath = frameworksURL.appendingPathComponent("libtraverse_native_core.dylib").path
+        let nativeCorePath = TraVerseNativeCoreBundleLocator.frameworkBinaryURL(in: frameworksURL).path
         let nativeCore = try DlopenNativeCoreBridge(libraryPath: nativeCorePath)
 
         let redactor = TraVerseProductionRedactor(

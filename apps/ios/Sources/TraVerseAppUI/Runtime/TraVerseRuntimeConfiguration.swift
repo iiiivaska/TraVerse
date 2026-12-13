@@ -89,6 +89,19 @@ public struct TraVerseRuntimeConfiguration: Equatable, Sendable, CustomStringCon
     }
 }
 
+public enum TraVerseNativeCoreBundleLocator {
+    public static let frameworkName = "TraVerseNativeCore.framework"
+    public static let binaryName = "TraVerseNativeCore"
+    public static let installName = "@rpath/\(frameworkName)/\(binaryName)"
+
+    // INVARIANT: Apple ITMS-90171 & ADR-005 — App Store Connect rejects loose *.dylib in Frameworks/; load from TraVerseNativeCore.framework.
+    public static func frameworkBinaryURL(in privateFrameworksURL: URL) -> URL {
+        privateFrameworksURL
+            .appendingPathComponent(frameworkName, isDirectory: true)
+            .appendingPathComponent(binaryName, isDirectory: false)
+    }
+}
+
 public struct TraVerseProductionRedactor: RedactorPort {
     private let secretLiterals: [String]
 
