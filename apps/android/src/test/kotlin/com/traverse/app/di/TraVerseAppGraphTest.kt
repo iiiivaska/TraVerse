@@ -1128,6 +1128,118 @@ class TraVerseAppGraphTest {
         }
     }
 
+    @Test
+    fun sentryEuDsnEmptyFallbackStaysLocalSpoolAndRegionPackCdnUsesBuildConfigDefaultOrOverride() = runTest {
+        val tempRoot = Files.createTempDirectory("traverse-buildconfig-defaults-test").toFile()
+        try {
+            val configuredSentryDsn = com.traverse.app.BuildConfig.TRAVERSE_SENTRY_EU_DSN
+            assertTrue(
+                configuredSentryDsn.isEmpty() ||
+                    com.traverse.adapters.observability.SentryEuOptions.isValidEuDsn(configuredSentryDsn),
+                "BuildConfig.TRAVERSE_SENTRY_EU_DSN must be empty or a valid EU Sentry DSN",
+            )
+            assertEquals(
+                com.traverse.adapters.observability.SentryEuOptions.UNCONFIGURED_LOCAL_SPOOL_DSN,
+                "".ifBlank { com.traverse.adapters.observability.SentryEuOptions.UNCONFIGURED_LOCAL_SPOOL_DSN },
+            )
+
+            val fs = com.traverse.adapters.observability.InMemoryDiagnosticFileSystem()
+            val storageGuard = com.traverse.adapters.observability.DiagnosticStorageGuard(fs)
+            val envResolver = com.traverse.adapters.observability.RuntimeEnvironmentResolver(isDebugBuild = false)
+            val firewall = com.traverse.adapters.observability.AllowlistPrivacyFirewall()
+
+            for (rawDsn in listOf("", "   ", "https://key@o123.ingest.us.sentry.io/42", "http://key@o123.ingest.de.sentry.io/42")) {
+                val adapter = TraVerseAppGraph.createProductionTelemetryBackend(
+                    buildVersion = "1.0.0+2",
+                    environmentResolver = envResolver,
+                    firewall = firewall,
+                    storageGuard = storageGuard,
+                    sentryEuDsn = rawDsn,
+                )
+                assertEquals(
+                    com.traverse.adapters.observability.SentryEuOptions.UNCONFIGURED_LOCAL_SPOOL_DSN,
+                    adapter.options.dsn,
+                )
+            }
+
+            val validEuDsn = "https://publickey@o123456.ingest.de.sentry.io/42"
+            val euAdapter = TraVerseAppGraph.createProductionTelemetryBackend(
+                buildVersion = "1.0.0+2",
+                environmentResolver = envResolver,
+                firewall = firewall,
+                storageGuard = storageGuard,
+                sentryEuDsn = validEuDsn,
+            )
+            assertEquals(validEuDsn, euAdapter.options.dsn)
+
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val clock = Clock { 1_770_000_000_000L }
+            val idGen = UuidV7Generator(clock, Random(149))
+            val paths = testStoragePaths(tempRoot)
+            val bundle = JvmStorageFactory.create(
+                mainUrl = "jdbc:sqlite:${paths.mainDbFile.absolutePath}",
+                hkUrl = "jdbc:sqlite:${paths.healthKitDbFile.absolutePath}",
+                cacheUrl = "jdbc:sqlite:${paths.cacheDbFile.absolutePath}",
+            )
+            val handle = TraVerseStorageHandle(bundle.repository, paths) { bundle.close() }
+            val sampleEntry = RegionPackCatalogEntry(
+                packId = "ru-mow-moscow-center",
+                displayName = "Moscow Center",
+                bbox = RegionPackCatalogBBox(37.5, 55.5, 37.75, 55.75),
+                totalBytes = 1024L,
+                hexCount = 6730,
+                manifestPath = "packs/ru-mow-moscow-center/2026.12.13/manifest.json",
+                manifestSha256 = "0".repeat(64),
+                epoch = "2026.12.13",
+            )
+
+            val defaultGraph = TraVerseAppGraph.create(
+                riderId = idGen.next(),
+                storageHandle = handle,
+                nativeBridges = TraVerseNativeBridges(InMemoryRecordingBridge(), InMemoryRoutingBridge(), InMemoryFogPrepBridge()),
+                clock = clock,
+                idGenerator = idGen,
+                parentScope = CoroutineScope(dispatcher),
+                ownsScope = false,
+            )
+            val expectedDefaultBase = assertNotNull(
+                RegionPackCatalogClient.resolveConfiguredBaseUrl(
+                    buildConfigUrl = com.traverse.app.BuildConfig.TRAVERSE_REGION_PACK_CDN_URL,
+                ),
+            ).trim().trimEnd('/')
+            assertTrue(expectedDefaultBase.startsWith("https://"))
+            assertEquals(
+                "$expectedDefaultBase/packs/ru-mow-moscow-center/2026.12.13/manifest.json",
+                defaultGraph.regionPackCatalogClient.manifestUrl(sampleEntry),
+            )
+            defaultGraph.close()
+
+            val overridePaths = testStoragePaths(File(tempRoot, "override"))
+            val overrideBundle = JvmStorageFactory.create(
+                mainUrl = "jdbc:sqlite:${overridePaths.mainDbFile.absolutePath}",
+                hkUrl = "jdbc:sqlite:${overridePaths.healthKitDbFile.absolutePath}",
+                cacheUrl = "jdbc:sqlite:${overridePaths.cacheDbFile.absolutePath}",
+            )
+            val overrideGraph = TraVerseAppGraph.create(
+                riderId = idGen.next(),
+                storageHandle = TraVerseStorageHandle(overrideBundle.repository, overridePaths) { overrideBundle.close() },
+                nativeBridges = TraVerseNativeBridges(InMemoryRecordingBridge(), InMemoryRoutingBridge(), InMemoryFogPrepBridge()),
+                clock = clock,
+                idGenerator = idGen,
+                parentScope = CoroutineScope(dispatcher),
+                ownsScope = false,
+                regionPackCdnBaseUrl = "https://cdn.traverse.bike",
+            )
+            assertEquals(
+                "https://cdn.traverse.bike/packs/ru-mow-moscow-center/2026.12.13/manifest.json",
+                overrideGraph.regionPackCatalogClient.manifestUrl(sampleEntry),
+            )
+            overrideGraph.close()
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
     private fun testStoragePaths(root: File): TraVerseStoragePaths {
         val mainDir = File(root, "storage").apply { mkdirs() }
         val hkDir = File(root, "healthkit").apply { mkdirs() }

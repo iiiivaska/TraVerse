@@ -579,6 +579,98 @@ class RegionPackDistributionTest {
             server.close()
         }
     }
+
+    @Test
+    fun buildConfigCdnUrlFallbackOverridesAndManifestLauncherResourcesAreValid() {
+        val defaultR2 = "https://pub-6cadd738390a47a6b63ecbd2a703a593.r2.dev"
+        val configuredBuildUrl = com.traverse.app.BuildConfig.TRAVERSE_REGION_PACK_CDN_URL
+        assertTrue(
+            RegionPackPathValidator.isAllowedRemoteUrl(configuredBuildUrl, allowInsecureLoopbackForTesting = false),
+            "BuildConfig.TRAVERSE_REGION_PACK_CDN_URL must be a valid HTTPS URL",
+        )
+
+        assertEquals(
+            configuredBuildUrl.trim(),
+            RegionPackCatalogClient.resolveConfiguredBaseUrl(
+                explicitUrl = null,
+                systemProperty = null,
+                env = emptyMap(),
+                metadataUrl = null,
+                buildConfigUrl = configuredBuildUrl,
+            ),
+        )
+        assertEquals(
+            defaultR2,
+            RegionPackCatalogClient.resolveConfiguredBaseUrl(
+                explicitUrl = null,
+                systemProperty = null,
+                env = emptyMap(),
+                metadataUrl = null,
+                buildConfigUrl = defaultR2,
+            ),
+        )
+        assertEquals(
+            "https://cdn.traverse.bike",
+            RegionPackCatalogClient.resolveConfiguredBaseUrl(
+                explicitUrl = "https://cdn.traverse.bike",
+                systemProperty = null,
+                env = emptyMap(),
+                metadataUrl = "https://meta.traverse.test",
+                buildConfigUrl = defaultR2,
+            ),
+        )
+        assertEquals(
+            "https://meta.traverse.test",
+            RegionPackCatalogClient.resolveConfiguredBaseUrl(
+                explicitUrl = null,
+                systemProperty = null,
+                env = emptyMap(),
+                metadataUrl = "https://meta.traverse.test",
+                buildConfigUrl = defaultR2,
+            ),
+        )
+        assertNull(
+            RegionPackCatalogClient.resolveConfiguredBaseUrl(
+                explicitUrl = "http://cdn.traverse.bike",
+                systemProperty = null,
+                env = emptyMap(),
+                metadataUrl = defaultR2,
+                buildConfigUrl = defaultR2,
+            ),
+        )
+        assertNull(
+            RegionPackCatalogClient.resolveConfiguredBaseUrl(
+                explicitUrl = null,
+                systemProperty = null,
+                env = emptyMap(),
+                metadataUrl = null,
+                buildConfigUrl = "http://insecure.r2.dev",
+            ),
+        )
+
+        val manifestFile = listOf(
+            File("src/main/AndroidManifest.xml"),
+            File("apps/android/src/main/AndroidManifest.xml"),
+        ).firstOrNull { it.isFile } ?: error("Missing AndroidManifest.xml")
+        val manifestText = manifestFile.readText()
+        assertTrue(manifestText.contains("android:name=\"TRAVERSE_REGION_PACK_CDN_URL\""))
+        assertTrue(manifestText.contains("android:value=\"\${traverseRegionPackCdnUrl}\""))
+        assertTrue(manifestText.contains("android:icon=\"@mipmap/ic_launcher\""))
+        assertTrue(manifestText.contains("android:roundIcon=\"@mipmap/ic_launcher_round\""))
+
+        val xmlFactory = javax.xml.parsers.DocumentBuilderFactory.newInstance()
+        for (rel in listOf(
+            "src/main/res/mipmap-anydpi-v26/ic_launcher.xml",
+            "src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml",
+            "src/main/res/drawable/ic_launcher_background.xml",
+            "src/main/res/drawable/ic_launcher_foreground.xml",
+        )) {
+            val resFile = listOf(File(rel), File("apps/android/$rel")).firstOrNull { it.isFile }
+                ?: error("Missing launcher resource $rel")
+            val doc = xmlFactory.newDocumentBuilder().parse(resFile)
+            assertNotNull(doc.documentElement)
+        }
+    }
 }
 
 private class LocalTestHttpServer(

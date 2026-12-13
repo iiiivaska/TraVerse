@@ -5,10 +5,47 @@ plugins {
 }
 
 // INVARIANT: DAG L4 -> {L3, L2, L0}.
+fun resolveAndroidConfig(
+    propName: String,
+    envName: String,
+    defaultValue: String = "",
+): String {
+    val fromProp = providers.gradleProperty(propName).orNull?.trim()?.takeIf { it.isNotEmpty() }
+        ?: providers.gradleProperty(envName).orNull?.trim()?.takeIf { it.isNotEmpty() }
+    val fromEnv = System.getenv(envName)?.trim()?.takeIf { it.isNotEmpty() }
+    return fromProp ?: fromEnv ?: defaultValue
+}
+
+fun escapeBuildConfigString(raw: String): String =
+    raw
+        .replace("\\", "\\\\")
+        .replace("\"", "\\\"")
+        .replace("\r", "\\r")
+        .replace("\n", "\\n")
+
 android {
     namespace = "com.traverse.app"
     compileSdk = libs.versions.android.compile.sdk.get().toInt()
     ndkVersion = libs.versions.android.ndk.get()
+
+    val releaseKeystorePathRaw = resolveAndroidConfig("traverse.androidKeystorePath", "TRAVERSE_ANDROID_KEYSTORE_PATH")
+    val releaseKeystorePassword = resolveAndroidConfig("traverse.androidKeystorePassword", "TRAVERSE_ANDROID_KEYSTORE_PASSWORD")
+    val releaseKeyAlias = resolveAndroidConfig("traverse.androidKeyAlias", "TRAVERSE_ANDROID_KEY_ALIAS")
+    val releaseKeyPassword = resolveAndroidConfig("traverse.androidKeyPassword", "TRAVERSE_ANDROID_KEY_PASSWORD")
+    val releaseKeystoreFile = releaseKeystorePathRaw
+        .takeIf { it.isNotEmpty() }
+        ?.let { raw ->
+            if (raw.startsWith("~/")) {
+                File(System.getProperty("user.home"), raw.removePrefix("~/"))
+            } else {
+                file(raw)
+            }
+        }
+    val hasReleaseSigning = releaseKeystoreFile != null &&
+        releaseKeystoreFile.isFile &&
+        releaseKeystorePassword.isNotEmpty() &&
+        releaseKeyAlias.isNotEmpty() &&
+        releaseKeyPassword.isNotEmpty()
 
     defaultConfig {
         applicationId = "com.traverse.app"
@@ -18,14 +55,36 @@ android {
         versionCode = 2
         versionName = "1.0.0"
 
-        val revenueCatAndroidKey = (
-            providers.gradleProperty("traverse.revenueCatAndroidKey").orNull
-                ?: System.getenv("TRAVERSE_REVENUECAT_ANDROID_KEY")
-                ?: ""
-            ).trim()
-            .replace("\\", "\\\\")
-            .replace("\"", "\\\"")
-        buildConfigField("String", "TRAVERSE_REVENUECAT_ANDROID_KEY", "\"$revenueCatAndroidKey\"")
+        val revenueCatAndroidKey = resolveAndroidConfig(
+            propName = "traverse.revenueCatAndroidKey",
+            envName = "TRAVERSE_REVENUECAT_ANDROID_KEY",
+        )
+        val regionPackCdnUrl = resolveAndroidConfig(
+            propName = "traverse.regionPackCdnUrl",
+            envName = "TRAVERSE_REGION_PACK_CDN_URL",
+            defaultValue = "https://pub-6cadd738390a47a6b63ecbd2a703a593.r2.dev",
+        )
+        val privacyPolicyUrl = resolveAndroidConfig(
+            propName = "traverse.privacyPolicyUrl",
+            envName = "TRAVERSE_PRIVACY_POLICY_URL",
+            defaultValue = "https://traverse-bike.pages.dev/privacy",
+        )
+        val termsOfUseUrl = resolveAndroidConfig(
+            propName = "traverse.termsOfUseUrl",
+            envName = "TRAVERSE_TERMS_OF_USE_URL",
+            defaultValue = "https://traverse-bike.pages.dev/terms",
+        )
+        val sentryEuDsn = resolveAndroidConfig(
+            propName = "traverse.sentryEuDsn",
+            envName = "TRAVERSE_SENTRY_EU_DSN",
+        )
+
+        buildConfigField("String", "TRAVERSE_REVENUECAT_ANDROID_KEY", "\"${escapeBuildConfigString(revenueCatAndroidKey)}\"")
+        buildConfigField("String", "TRAVERSE_REGION_PACK_CDN_URL", "\"${escapeBuildConfigString(regionPackCdnUrl)}\"")
+        buildConfigField("String", "TRAVERSE_PRIVACY_POLICY_URL", "\"${escapeBuildConfigString(privacyPolicyUrl)}\"")
+        buildConfigField("String", "TRAVERSE_TERMS_OF_USE_URL", "\"${escapeBuildConfigString(termsOfUseUrl)}\"")
+        buildConfigField("String", "TRAVERSE_SENTRY_EU_DSN", "\"${escapeBuildConfigString(sentryEuDsn)}\"")
+        manifestPlaceholders["traverseRegionPackCdnUrl"] = regionPackCdnUrl.replace("\r", "").replace("\n", "")
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -55,6 +114,17 @@ android {
         }
     }
 
+    signingConfigs {
+        create("release") {
+            if (hasReleaseSigning) {
+                storeFile = releaseKeystoreFile
+                storePassword = releaseKeystorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -62,6 +132,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 

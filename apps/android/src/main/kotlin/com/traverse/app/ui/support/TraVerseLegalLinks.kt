@@ -16,18 +16,19 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextDecoration
+import com.traverse.app.BuildConfig
 import com.traverse.designsystem.generated.LocalTvTheme
 import java.net.URI
 
 object TraVerseLegalLinks {
-    const val DEFAULT_PRIVACY_POLICY_URL: String = "https://traverse.bike/privacy"
-    const val DEFAULT_TERMS_OF_USE_URL: String = "https://traverse.bike/terms"
+    const val DEFAULT_PRIVACY_POLICY_URL: String = "https://traverse-bike.pages.dev/privacy"
+    const val DEFAULT_TERMS_OF_USE_URL: String = "https://traverse-bike.pages.dev/terms"
 
     val privacyPolicyUrl: String
-        get() = resolvePrivacyPolicyUrl()
+        get() = resolvePrivacyPolicyUrl(BuildConfig.TRAVERSE_PRIVACY_POLICY_URL)
 
     val termsOfUseUrl: String
-        get() = resolveTermsOfUseUrl()
+        get() = resolveTermsOfUseUrl(BuildConfig.TRAVERSE_TERMS_OF_USE_URL)
 
     fun resolvePrivacyPolicyUrl(overrideUrl: String? = null): String =
         resolveHttpsUrl(overrideUrl, DEFAULT_PRIVACY_POLICY_URL)
