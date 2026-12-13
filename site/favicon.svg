@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="TraVerse">
+  <rect width="64" height="64" rx="14" fill="#111317"/>
+  <polygon points="32,9 51,20 51,44 32,55 13,44 13,20" fill="#16191F" stroke="#528BFF" stroke-width="3.2" stroke-linejoin="round"/>
+  <path d="M19 41 L28 33 L36 35 L45 22" fill="none" stroke="#528BFF" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M36 35 L44 41" fill="none" stroke="#FFB81C" stroke-width="3" stroke-linecap="round" stroke-dasharray="3 4"/>
+  <circle cx="45" cy="22" r="4.2" fill="#FFB81C"/>
+  <circle cx="19" cy="41" r="3" fill="#F7F8FA"/>
+</svg>

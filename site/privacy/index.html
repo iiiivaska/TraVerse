@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en" data-title-en="Privacy Policy — TraVerse: Cycling Atlas" data-title-ru="Политика конфиденциальности — TraVerse: Cycling Atlas">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy Policy — TraVerse: Cycling Atlas</title>
+  <meta name="description" content="Official Privacy Policy for TraVerse: Cycling Atlas (iOS & Android). 100% local-first and zero-login architecture, isolated Apple HealthKit hk.sqlite, optional allowlist Sentry EU diagnostics, and zero tracking.">
+  <meta name="theme-color" content="#F7F8FA">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/site.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">
+    <span data-lang="en">Skip to policy text</span>
+    <span data-lang="ru">Перейти к тексту политики</span>
+  </a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="/" aria-label="TraVerse home">
+        <img class="brand-mark" src="/favicon.svg" alt="" width="30" height="30">
+        <span class="brand-name">TraVerse</span>
+        <span class="brand-sub">Cycling Atlas</span>
+      </a>
+
+      <div class="header-right">
+        <nav class="site-nav" aria-label="Primary">
+          <a class="nav-link" href="/">
+            <span data-lang="en">Overview</span>
+            <span data-lang="ru">Обзор</span>
+          </a>
+          <a class="nav-link" href="/privacy" aria-current="page">
+            <span data-lang="en">Privacy</span>
+            <span data-lang="ru">Приватность</span>
+          </a>
+          <a class="nav-link" href="/terms">
+            <span data-lang="en">Terms</span>
+            <span data-lang="ru">Условия</span>
+          </a>
+        </nav>
+
+        <div class="header-controls">
+          <div class="lang-switch" role="group" aria-label="Language">
+            <button type="button" class="lang-btn" data-set-lang="en" aria-pressed="true">EN</button>
+            <button type="button" class="lang-btn" data-set-lang="ru" aria-pressed="false">RU</button>
+          </div>
+          <button type="button" class="theme-btn" data-toggle-theme aria-label="Switch to Atlas Dark theme" aria-pressed="false">
+            <svg class="theme-icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>
+            </svg>
+            <svg class="theme-icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4"/>
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <section class="legal-hero">
+    <div class="container">
+      <h1 class="legal-title">
+        <span data-lang="en">Privacy Policy</span>
+        <span data-lang="ru">Политика конфиденциальности</span>
+      </h1>
+      <ul class="legal-meta">
+        <li>
+          <span data-lang="en">App: TraVerse: Cycling Atlas (iOS &amp; Android, v1.0.0)</span>
+          <span data-lang="ru">Приложение: TraVerse: Cycling Atlas (iOS и Android, v1.0.0)</span>
+        </li>
+        <li>
+          <span data-lang="en">Effective Date: December 9, 2026</span>
+          <span data-lang="ru">Дата вступления в силу: 9 декабря 2026 г.</span>
+        </li>
+        <li>
+          <span data-lang="en">Contact: <a href="mailto:support@traverse.bike">support@traverse.bike</a></span>
+          <span data-lang="ru">Контакт: <a href="mailto:support@traverse.bike">support@traverse.bike</a></span>
+        </li>
+      </ul>
+    </div>
+  </section>
+
+  <main id="main-content" class="container legal-layout">
+    <aside class="legal-toc" aria-label="Table of contents">
+      <p class="toc-heading">
+        <span data-lang="en">Sections</span>
+        <span data-lang="ru">Разделы</span>
+      </p>
+      <ul class="toc-list">
+        <li><a class="toc-link" href="#local-first"><span data-lang="en">1. Local-First &amp; Zero Login</span><span data-lang="ru">1. Локальная архитектура</span></a></li>
+        <li><a class="toc-link" href="#location"><span data-lang="en">2. Location &amp; Privacy Zones</span><span data-lang="ru">2. Геолокация и Privacy Zones</span></a></li>
+        <li><a class="toc-link" href="#healthkit"><span data-lang="en">3. Apple HealthKit (5.1.3)</span><span data-lang="ru">3. Apple HealthKit (5.1.3)</span></a></li>
+        <li><a class="toc-link" href="#imports-backups"><span data-lang="en">4. Imports &amp; Backups</span><span data-lang="ru">4. Импорт и бэкапы</span></a></li>
+        <li><a class="toc-link" href="#crash-diagnostics"><span data-lang="en">5. Crash Diagnostics</span><span data-lang="ru">5. Диагностика сбоев</span></a></li>
+        <li><a class="toc-link" href="#subscriptions"><span data-lang="en">6. Subscriptions &amp; Billing</span><span data-lang="ru">6. Подписки и оплаты</span></a></li>
+        <li><a class="toc-link" href="#region-packs"><span data-lang="en">7. Offline Region Packs</span><span data-lang="ru">7. Офлайн Region Pack</span></a></li>
+        <li><a class="toc-link" href="#website"><span data-lang="en">8. Website Privacy</span><span data-lang="ru">8. Сайт traverse.bike</span></a></li>
+        <li><a class="toc-link" href="#retention-rights"><span data-lang="en">9. Deletion &amp; Rights</span><span data-lang="ru">9. Удаление и права</span></a></li>
+        <li><a class="toc-link" href="#children-changes"><span data-lang="en">10. Children &amp; Updates</span><span data-lang="ru">10. Дети и обновления</span></a></li>
+      </ul>
+    </aside>
+
+    <article class="legal-article">
+      <div class="summary-callout">
+        <h2>
+          <span data-lang="en">Privacy Summary (App Store Nutrition Label &amp; Google Play Data Safety)</span>
+          <span data-lang="ru">Кратко о главном (App Store Nutrition Label и Google Play Data Safety)</span>
+        </h2>
+        <p data-lang="en">TraVerse: Cycling Atlas is built 100% local-first with zero user accounts, zero advertising SDKs, and zero cross-app tracking (<code>NSPrivacyTracking = false</code>). Your GPS tracks, revealed H3 hexes, Privacy Zones, imported cycling files, and optional Apple HealthKit workouts stay strictly on your device and are never uploaded to TraVerse servers.</p>
+        <p data-lang="ru">TraVerse: Cycling Atlas построено по принципу 100% local-first без учётных записей, без рекламных SDK и без межприложенческого трекинга (<code>NSPrivacyTracking = false</code>). Ваши GPS-треки, открытые гексы H3, Privacy Zone, импортированные файлы и опциональные тренировки Apple HealthKit хранятся исключительно на вашем устройстве и никогда не загружаются на серверы TraVerse.</p>
+      </div>
+
+      <div class="table-scroll">
+        <table class="spec-table">
+          <thead>
+            <tr>
+              <th><span data-lang="en">Data Category</span><span data-lang="ru">Категория данных</span></th>
+              <th><span data-lang="en">Collected Off-Device?</span><span data-lang="ru">Передаётся с устройства?</span></th>
+              <th><span data-lang="en">Purpose &amp; Safeguards</span><span data-lang="ru">Назначение и защита</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong><span data-lang="en">Location &amp; GPS Tracks</span><span data-lang="ru">Геолокация и GPS-треки</span></strong></td>
+              <td><span data-lang="en">No (0 bytes uploaded)</span><span data-lang="ru">Нет (0 байт в облако)</span></td>
+              <td><span data-lang="en">Processed 100% on-device for 1Hz WAL recording, Fog of War, and offline Quests.</span><span data-lang="ru">Обработка 100% на устройстве для 1Hz WAL-записи, Тумана войны и офлайн-квестов.</span></td>
+            </tr>
+            <tr>
+              <td><strong><span data-lang="en">Health &amp; Fitness (iOS HealthKit)</span><span data-lang="ru">Здоровье (iOS HealthKit)</span></strong></td>
+              <td><span data-lang="en">No (0 bytes uploaded)</span><span data-lang="ru">Нет (0 байт в облако)</span></td>
+              <td><span data-lang="en">Optional read-only on iOS; isolated in <code>hk.sqlite</code> with <code>isExcludedFromBackup = true</code>. Not used on Android v1.0.0.</span><span data-lang="ru">Опциональное чтение на iOS; изоляция в <code>hk.sqlite</code> с <code>isExcludedFromBackup = true</code>. На Android v1.0.0 не используется.</span></td>
+            </tr>
+            <tr>
+              <td><strong><span data-lang="en">Crash Diagnostics</span><span data-lang="ru">Отчёты о сбоях</span></strong></td>
+              <td><span data-lang="en">Optional (Not Linked to You)</span><span data-lang="ru">Опционально (обезличено)</span></td>
+              <td><span data-lang="en">App Functionality only via Sentry EU (<code>de.sentry.io</code>) strict allowlist (stack traces only, 0 IP/PII/GPS/minidumps); opt-out in Settings.</span><span data-lang="ru">Только стабильность приложения через Sentry EU (<code>de.sentry.io</code>) по allowlist (только стеки, 0 IP/PII/GPS/minidump); отключается в настройках.</span></td>
+            </tr>
+            <tr>
+              <td><strong><span data-lang="en">Purchase History</span><span data-lang="ru">История покупок</span></strong></td>
+              <td><span data-lang="en">Yes (Not Linked to You)</span><span data-lang="ru">Да (не связано с личностью)</span></td>
+              <td><span data-lang="en">App Functionality only via Apple StoreKit 2 / Google Play Billing and RevenueCat using a random anonymous <code>appUserId</code>.</span><span data-lang="ru">Только проверка прав подписки через Apple StoreKit 2 / Google Play Billing и RevenueCat со случайным анонимным <code>appUserId</code>.</span></td>
+            </tr>
+            <tr>
+              <td><strong><span data-lang="en">Advertising / Tracking</span><span data-lang="ru">Реклама и трекинг</span></strong></td>
+              <td><span data-lang="en">None</span><span data-lang="ru">Отсутствует</span></td>
+              <td><span data-lang="en">No ad SDKs, no IDFA/AAID tracking, no data brokers, <code>NSPrivacyTracking = false</code>.</span><span data-lang="ru">Нет рекламных SDK, трекинга IDFA/AAID и брокеров данных; <code>NSPrivacyTracking = false</code>.</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <section id="local-first" class="legal-section">
+        <h2>
+          <span data-lang="en">1. 100% Local-First &amp; Zero-Login Architecture</span>
+          <span data-lang="ru">1. Локальная архитектура без учётных записей (Zero-Login)</span>
+        </h2>
+        <div data-lang="en">
+          <p>TraVerse: Cycling Atlas (<strong>"TraVerse"</strong>, <strong>"we"</strong>, <strong>"our"</strong>) operates in version 1.0.0 without user accounts, sign-up forms, passwords, emails, or cloud user-data servers. You can use the entire application immediately after launch without identifying yourself.</p>
+          <p>We do not sell personal data, we do not embed advertising or marketing attribution SDKs, and we do not track you across apps or websites owned by other companies (<code>NSPrivacyTracking = false</code>, <code>NSPrivacyTrackingDomains = []</code>).</p>
+        </div>
+        <div data-lang="ru">
+          <p>TraVerse: Cycling Atlas (далее — <strong>«TraVerse»</strong>, <strong>«мы»</strong>) в версии 1.0.0 работает без учётных записей, регистрации, паролей, электронной почты и облачных серверов пользовательских данных. Вы можете пользоваться приложением сразу после запуска, не раскрывая свою личность.</p>
+          <p>Мы не продаём персональные данные, не встраиваем рекламные или маркетинговые SDK атрибуции и не отслеживаем вас в приложениях или на сайтах других компаний (<code>NSPrivacyTracking = false</code>, <code>NSPrivacyTrackingDomains = []</code>).</p>
+        </div>
+      </section>
+
+      <section id="location" class="legal-section">
+        <h2>
+          <span data-lang="en">2. Location Data, Background Recording &amp; Privacy Zones</span>
+          <span data-lang="ru">2. Геолокация, фоновая запись трека и зоны приватности</span>
+        </h2>
+        <div data-lang="en">
+          <p>TraVerse requests location access to show your position on your offline cycling atlas, reveal Fog of War corridors and H3 Res 10 hexes along your Ride, and suggest nearby cycling Quests. All GPS processing and 1Hz Write-Ahead Log (WAL) recording occur <strong>100% on your device</strong>; zero GPS coordinates or H3 cells are transmitted to our servers or third parties.</p>
+          <ul>
+            <li><strong>Background Location (Active Rides Only):</strong> On iOS (<code>UIBackgroundModes: location</code> with <code>CLBackgroundActivitySession</code> on iOS 17+) and Android (<code>TraVerseRideRecordingService</code> using <code>FOREGROUND_SERVICE_LOCATION</code> with a persistent notification), background location runs strictly while you have explicitly started recording a Ride so 1Hz recording continues reliably with your screen locked. Stopping or finishing a Ride immediately halts background location collection.</li>
+            <li><strong>Permission Denial &amp; Graceful Degradation:</strong> Location permission is optional. If you decline it, you can still browse downloaded Region Packs, review your Atlas, and import local <code>.FIT</code>/<code>.GPX</code>/<code>.TCX</code> files.</li>
+            <li><strong>Privacy Zones (500 m+ Masking):</strong> You can configure Privacy Zones around sensitive places such as home or work (minimum radius 500 meters with a persisted random center offset). When you generate a finish postcard or export a completed Ride as <code>.GPX</code>, Track endpoints and revealed Hexes inside your Privacy Zones are masked automatically.</li>
+          </ul>
+        </div>
+        <div data-lang="ru">
+          <p>TraVerse запрашивает доступ к геолокации, чтобы показывать вашу позицию на офлайн вело-атласе, рассеивать Туман войны и открывать гексы H3 Res 10 во время поездки, а также предлагать ближайшие велоквесты. Вся обработка GPS и 1Hz WAL-запись выполняются <strong>на 100% на вашем устройстве</strong>; ни одна координата GPS и ни один индекс H3 не передаются на наши серверы или третьим лицам.</p>
+          <ul>
+            <li><strong>Фоновая геолокация (только во время активной поездки):</strong> на iOS (<code>UIBackgroundModes: location</code> и <code>CLBackgroundActivitySession</code> на iOS 17+) и Android (<code>TraVerseRideRecordingService</code> с типом <code>FOREGROUND_SERVICE_LOCATION</code> и постоянным уведомлением) фоновая геолокация активна исключительно после нажатия «Начать поездку», чтобы 1Hz запись не прерывалась при выключенном экране. После завершения поездки фоновая геолокация немедленно останавливается.</li>
+            <li><strong>Работа при отказе в доступе:</strong> разрешение на геолокацию не является обязательным. При отказе вы по-прежнему можете просматривать загруженные Region Pack, изучать Атлас и импортировать локальные файлы <code>.FIT</code>/<code>.GPX</code>/<code>.TCX</code>.</li>
+            <li><strong>Зоны приватности (Privacy Zone от 500 м):</strong> вы можете задать зоны приватности вокруг дома или работы (радиус от 500 м со случайным сохранённым смещением центра). При создании открытки финиша или экспорте поездки в <code>.GPX</code> концы трека и раскрытые гексы внутри зоны скрываются автоматически.</li>
+          </ul>
+        </div>
+      </section>
+
+      <section id="healthkit" class="legal-section">
+        <h2>
+          <span data-lang="en">3. Apple HealthKit (App Review Guideline 5.1.3) &amp; Android Health Connect</span>
+          <span data-lang="ru">3. Apple HealthKit (Правило Apple 5.1.3) и Android Health Connect</span>
+        </h2>
+        <div data-lang="en">
+          <p>On iOS, TraVerse offers an <strong>optional, read-only</strong> Apple HealthKit integration allowing you to import selected past cycling workouts and workout routes so your previous rides reveal Fog of War hexes in your personal atlas. Declining HealthKit permission never blocks core app features.</p>
+          <ul>
+            <li><strong>Strict Local Isolation:</strong> All data derived from Apple HealthKit is stored exclusively inside an isolated on-device database at <code>Application Support/TraVerseHealthKit/hk.sqlite</code> protected with <code>NSFileProtectionCompleteUntilFirstUserAuthentication</code>.</li>
+            <li><strong>Excluded from Cloud &amp; Manual Backups:</strong> The <code>TraVerseHealthKit</code> directory is explicitly marked with <code>URLResourceValues.isExcludedFromBackup = true</code> so zero HealthKit data is written to iCloud Backup or device backups. Furthermore, manual <code>.zip</code> Atlas Backups strictly exclude <code>hk.sqlite</code>.</li>
+            <li><strong>Zero External Disclosure (Guideline 5.1.3(i)–(ii)):</strong> HealthKit data—including workout counts, durations, distances, timestamps, and routes—is <strong>never</strong> used for advertising, marketing, or data mining, is <strong>never</strong> shared with data brokers, and is <strong>never</strong> transmitted to Sentry EU, RevenueCat, or any external server.</li>
+            <li><strong>In-App Deletion:</strong> You can delete all HealthKit-derived data independently at any time from <em>Settings</em> inside the app without affecting your natively recorded Rides.</li>
+            <li><strong>Android Notice:</strong> TraVerse v1.0.0 on Android does <strong>not</strong> integrate with or request permissions for Google Health Connect.</li>
+          </ul>
+        </div>
+        <div data-lang="ru">
+          <p>На iOS приложение TraVerse предоставляет <strong>опциональную интеграцию Apple HealthKit только для чтения</strong>, позволяющую локально импортировать выбранные велосипедные тренировки и маршруты тренировок, чтобы прошлые поездки открыли гексы Тумана войны в вашем атласе. Отказ в доступе к HealthKit не ограничивает базовые функции приложения.</p>
+          <ul>
+            <li><strong>Строгая локальная изоляция:</strong> все производные данные Apple HealthKit хранятся исключительно в изолированной базе на устройстве по пути <code>Application Support/TraVerseHealthKit/hk.sqlite</code> с защитой <code>NSFileProtectionCompleteUntilFirstUserAuthentication</code>.</li>
+            <li><strong>Исключение из облачных и ручных бэкапов:</strong> для директории <code>TraVerseHealthKit</code> выставлен флаг <code>URLResourceValues.isExcludedFromBackup = true</code>, поэтому данные HealthKit не попадают в резервные копии iCloud и устройства. Ручные <code>.zip</code> бэкапы Атласа также строго исключают <code>hk.sqlite</code>.</li>
+            <li><strong>Запрет внешней передачи (Apple 5.1.3(i)–(ii)):</strong> данные HealthKit — включая количество тренировок, длительность, дистанции, даты и маршруты — <strong>никогда</strong> не используются для рекламы, маркетинга или профилирования, <strong>никогда</strong> не передаются третьим лицам и <strong>никогда</strong> не отправляются в Sentry EU, RevenueCat или на какие-либо внешние серверы.</li>
+            <li><strong>Удаление внутри приложения:</strong> вы можете в любой момент очистить локальные данные HealthKit в разделе <em>Настройки</em> приложения, не затрагивая остальные записанные поездки.</li>
+            <li><strong>Примечание для Android:</strong> версия TraVerse v1.0.0 для Android <strong>не</strong> использует Google Health Connect и не запрашивает разрешения Health Connect.</li>
+          </ul>
+        </div>
+      </section>
+
+      <section id="imports-backups" class="legal-section">
+        <h2>
+          <span data-lang="en">4. Local Activity Imports &amp; Manual Atlas Backups</span>
+          <span data-lang="ru">4. Локальный импорт файлов и ручной бэкап Атласа</span>
+        </h2>
+        <div data-lang="en">
+          <p>When you import cycling records from <code>.FIT</code>, <code>.GPX</code>, <code>.TCX</code>, or bulk <code>.ZIP</code> files via the system file picker or Share Sheet, our clean-room parser reads those files locally on your phone. Original archives are not uploaded anywhere.</p>
+          <p>Manual <code>.zip</code> Atlas Backups are created only when you explicitly request one and saved to the local or cloud folder you choose through iOS Files or Android Storage Access Framework (SAF). Backups export only non-HealthKit ride data from <code>main.sqlite</code>.</p>
+        </div>
+        <div data-lang="ru">
+          <p>При импорте велотреков из файлов <code>.FIT</code>, <code>.GPX</code>, <code>.TCX</code> или <code>.ZIP</code>-архивов через системный выбор файлов или Share Sheet парсинг выполняется локально на вашем устройстве. Исходные файлы никуда не загружаются.</p>
+          <p>Ручной <code>.zip</code> бэкап Атласа создаётся только по вашему прямому действию и сохраняется в выбранную вами папку через iOS «Файлы» или Android Storage Access Framework (SAF). В бэкап попадают только данные из <code>main.sqlite</code> без данных HealthKit.</p>
+        </div>
+      </section>
+
+      <section id="crash-diagnostics" class="legal-section">
+        <h2>
+          <span data-lang="en">5. Optional Anonymous Crash Diagnostics (Sentry EU)</span>
+          <span data-lang="ru">5. Опциональная анонимная диагностика сбоев (Sentry EU)</span>
+        </h2>
+        <div data-lang="en">
+          <p>To detect and fix crashes, hangs, or storage errors, TraVerse includes optional anonymous crash reporting routed exclusively to <strong>Sentry EU</strong> (hosted in the European Union at <code>de.sentry.io</code>), plus allowlist-filtered Apple MetricKit crash summaries on iOS. All diagnostic transport is encrypted via HTTPS/TLS 1.2+.</p>
+          <ul>
+            <li><strong>Strict Allowlist Privacy Firewall:</strong> Reports contain only symbolic stack traces, app/OS version, device model class, and anonymized numeric error codes. We enforce zero IP address retention, zero personal identifiers, zero raw memory minidumps, zero GPS coordinates, zero H3 cells, zero file paths, and zero HealthKit data.</li>
+            <li><strong>Full User Control (Opt-Out):</strong> You can disable anonymous crash diagnostics at any time in <em>Settings &rarr; Share anonymous crash diagnostics</em>. Disabling diagnostics never restricts app functionality.</li>
+            <li><strong>Manual Diagnostic Export:</strong> If you contact support and choose to export a diagnostic archive, it is scrubbed by our redactor before leaving your device and is strictly separate from your Atlas Backup.</li>
+          </ul>
+        </div>
+        <div data-lang="ru">
+          <p>Для выявления и исправления падений, зависаний или ошибок записи TraVerse содержит опциональную отправку анонимных отчётов о сбоях исключительно в <strong>Sentry EU</strong> (серверы в Европейском Союзе, <code>de.sentry.io</code>), а на iOS — также отфильтрованные сводки Apple MetricKit. Передача защищена шифрованием HTTPS/TLS 1.2+.</p>
+          <ul>
+            <li><strong>Строгий Allowlist-фильтр приватности:</strong> отчёты содержат только символизированные стеки вызовов, версию ОС и приложения, класс устройства и обезличенные числовые коды состояния. Мы обеспечиваем нулевое хранение IP-адресов, отсутствие PII, отсутствие сырых дампов памяти (minidump), отсутствие GPS-координат, H3-гексов, файловых путей и данных HealthKit.</li>
+            <li><strong>Полный контроль пользователя (Opt-Out):</strong> вы можете в любой момент отключить отправку диагностики в разделе <em>Настройки &rarr; Отправлять анонимные отчёты о сбоях</em>. Отключение не ограничивает функции приложения.</li>
+            <li><strong>Ручной диагностический архив:</strong> если вы сами экспортируете диагностику для обращения в поддержку, она проходит предварительную очистку от чувствительных данных и полностью отделена от бэкапа Атласа.</li>
+          </ul>
+        </div>
+      </section>
+
+      <section id="subscriptions" class="legal-section">
+        <h2>
+          <span data-lang="en">6. Subscriptions &amp; In-App Purchases (RevenueCat)</span>
+          <span data-lang="ru">6. Подписки и встроенные покупки (RevenueCat)</span>
+        </h2>
+        <div data-lang="en">
+          <p>Optional <strong>TraVerse Pro</strong> subscriptions and <strong>Founding Lifetime</strong> purchases are processed directly by the <strong>Apple App Store (StoreKit 2)</strong> or <strong>Google Play Billing</strong>. TraVerse never receives or stores your payment card details, billing address, or Apple ID / Google account email.</p>
+          <p>To verify active entitlements and support Restore Purchases across devices, we use <strong>RevenueCat</strong> strictly as a billing infrastructure processor with a randomly generated anonymous <code>appUserId</code> (stored in platform-protected storage such as Android Keystore / iOS Keychain). This anonymous identifier is never linked to your name, email, GPS history, or Apple HealthKit data.</p>
+        </div>
+        <div data-lang="ru">
+          <p>Опциональные подписки <strong>TraVerse Pro</strong> и разовые покупки <strong>Founding Lifetime</strong> обрабатываются напрямую через <strong>Apple App Store (StoreKit 2)</strong> или <strong>Google Play Billing</strong>. TraVerse никогда не получает и не хранит реквизиты ваших банковских карт, платёжный адрес или email учётной записи Apple ID / Google.</p>
+          <p>Для проверки активных прав подписки и работы кнопки «Восстановить покупки» мы используем <strong>RevenueCat</strong> исключительно как инфраструктурный обработчик биллинга со случайно сгенерированным анонимным <code>appUserId</code> (хранящимся в защищённом хранилище платформы — Android Keystore / iOS Keychain). Этот идентификатор никогда не связывается с вашим именем, почтой, GPS-историей или данными Apple HealthKit.</p>
+        </div>
+      </section>
+
+      <section id="region-packs" class="legal-section">
+        <h2>
+          <span data-lang="en">7. Offline Region Pack Downloads</span>
+          <span data-lang="ru">7. Загрузка офлайн Region Pack</span>
+        </h2>
+        <div data-lang="en">
+          <p>When you download an offline Region Pack (static vector <code>.pmtiles</code> map archive, Valhalla cycling routing graph, and rideable hex index), the app fetches static files over HTTPS from our content delivery storage (Cloudflare R2). These requests do not carry user accounts, advertising identifiers, or tracking cookies.</p>
+          <p>On iOS, TraVerse checks available disk space before downloading Region Packs or writing 1Hz GPS logs (<code>NSPrivacyAccessedAPICategoryDiskSpace</code>, reason <code>E174.1</code>) to prevent storage exhaustion during a ride.</p>
+        </div>
+        <div data-lang="ru">
+          <p>Когда вы скачиваете офлайн Region Pack (статические векторные карты <code>.pmtiles</code>, велограф Valhalla и индекс проезжаемых гексов), приложение загружает статические файлы по HTTPS из нашего хранилища раздачи (Cloudflare R2). Эти запросы не содержат учётных записей, рекламных идентификаторов или трекинговых cookies.</p>
+          <p>На iOS приложение проверяет доступный объём памяти перед загрузкой Region Pack и 1Hz записью GPS (<code>NSPrivacyAccessedAPICategoryDiskSpace</code>, причина <code>E174.1</code>), чтобы предотвратить переполнение хранилища во время поездки.</p>
+        </div>
+      </section>
+
+      <section id="website" class="legal-section">
+        <h2>
+          <span data-lang="en">8. Website Privacy (traverse.bike)</span>
+          <span data-lang="ru">8. Конфиденциальность сайта traverse.bike</span>
+        </h2>
+        <div data-lang="en">
+          <p>This website (<code>https://traverse.bike</code>) is a static site hosted on Cloudflare Pages. It sets <strong>zero cookies</strong>, loads <strong>zero third-party scripts or external fonts</strong>, and runs <strong>zero analytics or advertising trackers</strong>. If you manually toggle the display language (EN/RU) or color theme (AtlasLight/AtlasDark), that display preference is saved locally in your browser's <code>localStorage</code> only and is never transmitted to any server.</p>
+        </div>
+        <div data-lang="ru">
+          <p>Данный веб-сайт (<code>https://traverse.bike</code>) является статическим сайтом на Cloudflare Pages. Он не устанавливает <strong>cookies</strong>, не подгружает <strong>сторонние скрипты или внешние шрифты</strong> и не содержит <strong>счётчиков аналитики или рекламных трекеров</strong>. Если вы вручную переключите язык (EN/RU) или тему оформления (AtlasLight/AtlasDark), ваш выбор сохраняется исключительно локально в <code>localStorage</code> браузера и никуда не отправляется.</p>
+        </div>
+      </section>
+
+      <section id="retention-rights" class="legal-section">
+        <h2>
+          <span data-lang="en">9. Data Retention, Deletion &amp; Your Privacy Rights (GDPR / CCPA)</span>
+          <span data-lang="ru">9. Хранение, удаление данных и ваши права (GDPR / CCPA)</span>
+        </h2>
+        <div data-lang="en">
+          <p>Because TraVerse does not maintain user accounts or cloud databases of your rides, you hold direct physical control over your data:</p>
+          <ul>
+            <li><strong>Complete Local Deletion:</strong> Uninstalling TraVerse from your iOS or Android device permanently deletes all locally stored Rides, Tracks, Hexes, Privacy Zones, Bikes, and preferences.</li>
+            <li><strong>Independent HealthKit Purge (iOS):</strong> You may erase all HealthKit-derived data at any time from in-app <em>Settings</em> without uninstalling TraVerse.</li>
+            <li><strong>Crash Diagnostics &amp; Billing Records:</strong> Anonymous crash stack traces in Sentry EU are retained automatically for up to 90 days for stability debugging and cannot be traced back to your identity. Anonymous purchase verification logs in RevenueCat are retained only as required to honor active subscriptions and restore purchases.</li>
+            <li><strong>GDPR, UK GDPR &amp; CCPA/CPRA Rights:</strong> Depending on your jurisdiction, you have rights to access, deletion, restriction, objection, and portability. We do not sell or share personal information as defined by the CCPA/CPRA. For any privacy request or question, email <a href="mailto:support@traverse.bike">support@traverse.bike</a>.</li>
+          </ul>
+        </div>
+        <div data-lang="ru">
+          <p>Поскольку TraVerse не ведёт учётных записей и не хранит ваши поездки в облаке, вы напрямую контролируете все свои данные на устройстве:</p>
+          <ul>
+            <li><strong>Полное удаление данных:</strong> удаление приложения TraVerse с вашего iOS- или Android-устройства безвозвратно удаляет все локальные поездки, треки, открытые гексы, зоны приватности, велосипеды и настройки.</li>
+            <li><strong>Отдельная очистка HealthKit (iOS):</strong> вы можете в любой момент удалить все производные данные HealthKit в разделе <em>Настройки</em> приложения без удаления самого TraVerse.</li>
+            <li><strong>Диагностика сбоев и биллинг:</strong> анонимные стеки сбоев в Sentry EU хранятся автоматически до 90 дней для исправления ошибок и не позволяют установить вашу личность. Анонимные записи проверки покупок в RevenueCat хранятся только в объёме, необходимом для поддержания подписок и восстановления покупок.</li>
+            <li><strong>Права по GDPR, UK GDPR и CCPA/CPRA:</strong> в зависимости от вашей юрисдикции вы имеете право на доступ, удаление, ограничение обработки, возражение и переносимость данных. Мы не продаём и не передаём персональные данные третьим лицам в целях таргетированной рекламы. По любым вопросам приватности пишите на <a href="mailto:support@traverse.bike">support@traverse.bike</a>.</li>
+          </ul>
+        </div>
+      </section>
+
+      <section id="children-changes" class="legal-section">
+        <h2>
+          <span data-lang="en">10. Children's Privacy &amp; Policy Updates</span>
+          <span data-lang="ru">10. Конфиденциальность детей и изменения политики</span>
+        </h2>
+        <div data-lang="en">
+          <p>TraVerse does not knowingly collect personal information from children under 13 (or the applicable age of digital consent in your country). Because TraVerse requires no account and collects no personal profile data, no child's personal profile is created.</p>
+          <p>We may update this Privacy Policy when new features or legal requirements are introduced. Any update will be published at <code>https://traverse.bike/privacy</code> with a revised Effective Date. If you have questions about this policy, contact us at <a href="mailto:support@traverse.bike">support@traverse.bike</a>.</p>
+        </div>
+        <div data-lang="ru">
+          <p>TraVerse не собирает осознанно персональные данные детей младше 13 лет (или иного применимого возраста цифрового согласия в вашей стране). Поскольку в приложении нет учётных записей и сбора профильных данных, персональные профили не создаются.</p>
+          <p>Мы можем обновлять настоящую Политику конфиденциальности при добавлении новых функций или изменении требований законодательства. Актуальная версия всегда публикуется по адресу <code>https://traverse.bike/privacy</code> с обновлённой датой вступления в силу. По любым вопросам обращайтесь на <a href="mailto:support@traverse.bike">support@traverse.bike</a>.</p>
+        </div>
+      </section>
+    </article>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-grid">
+      <div class="footer-brand-col">
+        <p class="footer-title">TraVerse: Cycling Atlas</p>
+        <p class="footer-note">
+          <span data-lang="en">Map data &copy; <a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">OpenStreetMap contributors</a> (ODbL). Zero cookies, zero ads, zero tracking.</span>
+          <span data-lang="ru">Картографические данные &copy; <a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">участники OpenStreetMap</a> (ODbL). Без cookies, рекламы и трекинга.</span>
+        </p>
+      </div>
+
+      <nav class="footer-links" aria-label="Footer">
+        <a class="footer-link" href="/">
+          <span data-lang="en">Overview</span>
+          <span data-lang="ru">Обзор</span>
+        </a>
+        <a class="footer-link" href="/terms">
+          <span data-lang="en">Terms of Use</span>
+          <span data-lang="ru">Условия использования</span>
+        </a>
+        <a class="footer-link" href="mailto:support@traverse.bike">support@traverse.bike</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>
