@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>CFBundleDisplayName</key>
+	<string>TraVerse</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleVersion</key>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
+	<key>NSHealthShareUsageDescription</key>
+	<string>TraVerse reads selected cycling workouts and workout routes from Apple Health on-device so past rides reveal Fog of War hexes in your personal atlas. Health data never leaves your device.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Allow background location so TraVerse can continuously record your 1Hz cycling Track and reveal Fog of War even when your screen is locked in your pocket.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>TraVerse uses your location to show your position on the offline cycling atlas, reveal Fog of War hexes along your ride, and generate nearby cycling Quests.</string>
+	<key>TRAVERSE_REGION_PACK_CDN_URL</key>
+	<string>$(TRAVERSE_REGION_PACK_CDN_URL)</string>
+	<key>TRAVERSE_REVENUECAT_IOS_KEY</key>
+	<string>$(TRAVERSE_REVENUECAT_IOS_KEY)</string>
+	<key>TRAVERSE_SENTRY_EU_DSN</key>
+	<string>$(TRAVERSE_SENTRY_EU_DSN)</string>
+	<key>TraVersePrivacyPolicyURL</key>
+	<string>$(TRAVERSE_PRIVACY_POLICY_URL)</string>
+	<key>TraVerseTermsOfUseURL</key>
+	<string>$(TRAVERSE_TERMS_OF_USE_URL)</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>location</string>
+	</array>
+	<key>UILaunchScreen</key>
+	<dict/>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+	</array>
+</dict>
+</plist>

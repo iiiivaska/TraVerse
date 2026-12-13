@@ -9,8 +9,11 @@ public extension TraVerseUiStore {
         riderID: String,
         initialRoute: TraVerseScreenRoute = .onboardingWelcome,
         map: LiveMapLibreViewportProvider,
+        storage: LiveAtlasRideStorage? = nil,
         regionPackSources: [String: URL] = [:],
         regionPackCatalogClient: RegionPackCatalogClient? = nil,
+        regionPackDownloadPort: (any TraVerseRegionPackDownloadPort)? = nil,
+        onRegionPackInstalled: (@MainActor (String) async -> Void)? = nil,
         elevationProvider: NativeElevationProvider? = nil,
         intentForwarder: (any TraVerseKmpIntentForwarding)? = nil,
         additionalUnlockedCellIDs: (@Sendable () -> [UInt64])? = nil,
@@ -18,7 +21,7 @@ public extension TraVerseUiStore {
         plannedRoute: @escaping @Sendable () throws -> [NativeTrackPoint],
         activeZones: @escaping @Sendable () throws -> [NativeCircle]
     ) {
-        let storage = LiveAtlasRideStorage(paths: graph.storagePaths)
+        let storage = storage ?? LiveAtlasRideStorage(paths: graph.storagePaths)
         let demProvider = RegionPackDemProvider(
             regionPacksDirectory: graph.storagePaths.regionPacksDirectoryURL,
             nativeCore: graph.nativeCore
@@ -28,6 +31,11 @@ public extension TraVerseUiStore {
         }
         let resolvedCatalogClient = regionPackCatalogClient ?? RegionPackCatalogClient(
             cacheFileURL: graph.storagePaths.regionPacksDirectoryURL.appendingPathComponent(".catalog-cache.json")
+        )
+        let resolvedDownloadPort = regionPackDownloadPort ?? LiveRegionPackDownloadAdapter(
+            root: graph.storagePaths.regionPacksDirectoryURL,
+            sources: regionPackSources,
+            catalogClient: resolvedCatalogClient
         )
         self.init(
             appGraph: graph,
@@ -56,11 +64,8 @@ public extension TraVerseUiStore {
                 elevationProvider: resolvedElevationProvider
             ),
             routeGpxExportPort: LiveRouteGpxExportAdapter(nativeCore: graph.nativeCore, plannedRoute: plannedRoute, activeZones: activeZones),
-            regionPackDownloadPort: LiveRegionPackDownloadAdapter(
-                root: graph.storagePaths.regionPacksDirectoryURL,
-                sources: regionPackSources,
-                catalogClient: resolvedCatalogClient
-            ),
+            regionPackDownloadPort: resolvedDownloadPort,
+            onRegionPackInstalled: onRegionPackInstalled,
             billingPort: (graph.entitlements as? any TraVerseBillingPort) ?? LiveRevenueCatBillingAdapter(
                 trialReminderScheduler: IosTrialReminderScheduler(center: SystemUserNotificationCenterPort(), redactor: graph.redactor),
                 redactor: graph.redactor

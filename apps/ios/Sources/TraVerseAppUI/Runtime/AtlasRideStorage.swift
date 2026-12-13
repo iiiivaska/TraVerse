@@ -40,6 +40,20 @@ public actor LiveAtlasRideStorage: AtlasRideStorage {
         return Int(try open().restoreAtlasEntries(entries: entries))
     }
 
+    public func purgeHealthKitDatabase() throws {
+        storage?.close()
+        storage = nil
+        let fm = FileManager.default
+        let basePath = paths.healthKitSqliteURL.path
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            let candidate = basePath + suffix
+            if fm.fileExists(atPath: candidate) {
+                try fm.removeItem(atPath: candidate)
+            }
+        }
+        _ = try open()
+    }
+
     private func open() throws -> IosAtlasStorage {
         if let storage { return storage }
         let main = paths.mainSqliteURL
@@ -64,3 +78,29 @@ public actor LiveAtlasRideStorage: AtlasRideStorage {
     deinit { storage?.close() }
 }
 #endif
+
+public final class LiveHealthKitStoragePort: HealthKitPort, @unchecked Sendable {
+    private let paths: TraVerseStoragePaths
+    private let onPurge: (@Sendable () -> Void)?
+
+    public init(paths: TraVerseStoragePaths, onPurge: (@Sendable () -> Void)? = nil) {
+        self.paths = paths
+        self.onPurge = onPurge
+    }
+
+    // INVARIANT: Apple 5.1.3(i) — remove isolated hk.sqlite and SQLite sidecars on user-requested purge.
+    public func purgeAllHealthKitData() {
+        if let onPurge {
+            onPurge()
+            return
+        }
+        let fm = FileManager.default
+        let basePath = paths.healthKitSqliteURL.path
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            let candidate = basePath + suffix
+            if fm.fileExists(atPath: candidate) {
+                try? fm.removeItem(atPath: candidate)
+            }
+        }
+    }
+}

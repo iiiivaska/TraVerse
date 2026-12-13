@@ -2,7 +2,19 @@ import Foundation
 import TraVerseDesignSystem
 
 enum OfflineAtlasStyle {
-    static func json(basemap: URL, theme: TvTheme, relief: Bool) throws -> String {
+    static func overviewJson(theme: TvTheme) throws -> String {
+        let c = theme.rawColors
+        let layers: [[String: Any]] = [
+            ["id": "background", "type": "background", "paint": ["background-color": c.surfaceBase.hex]]
+        ]
+        let style: [String: Any] = ["version": 8, "sources": [String: Any](), "layers": layers]
+        return String(decoding: try JSONSerialization.data(withJSONObject: style, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self)
+    }
+
+    static func json(basemap: URL?, theme: TvTheme, relief: Bool) throws -> String {
+        guard let basemap else {
+            return try overviewJson(theme: theme)
+        }
         let c = theme.rawColors
         func layer(_ id: String, _ type: String, _ source: String, _ paint: [String: Any]) -> [String: Any] {
             ["id": id, "type": type, "source": "basemap", "source-layer": source, "paint": paint]

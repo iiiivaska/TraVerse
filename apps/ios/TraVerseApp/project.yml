@@ -1,0 +1,120 @@
+name: TraVerseApp
+options:
+  bundleIdPrefix: com.traverse
+  deploymentTarget:
+    iOS: "16.4"
+packages:
+  Shell:
+    path: ..
+  MapLibre:
+    url: https://github.com/maplibre/maplibre-gl-native-distribution
+    exactVersion: 6.28.0
+  Design:
+    path: ../../../packages/design-system
+  Fog:
+    path: ../../../packages/map-fog-engine
+  ZIP:
+    url: https://github.com/weichsel/ZIPFoundation.git
+    exactVersion: 0.9.20
+  RevenueCat:
+    url: https://github.com/RevenueCat/purchases-ios-spm.git
+    exactVersion: 5.107.0
+targets:
+  TraVerseApp:
+    type: application
+    platform: iOS
+    sources:
+      - path: TraVerseApp.swift
+      - path: ../Sources/TraVerseAppUI
+        excludes:
+          - PrivacyInfo.xcprivacy
+      - path: ../Sources/TraVerseAppUI/PrivacyInfo.xcprivacy
+        buildPhase: resources
+      - path: Assets.xcassets
+      - path: Resources/tzdata.tar
+        buildPhase: resources
+        optional: true
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: TraVerse
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        UIBackgroundModes:
+          - location
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        NSLocationWhenInUseUsageDescription: TraVerse uses your location to show your position on the offline cycling atlas, reveal Fog of War hexes along your ride, and generate nearby cycling Quests.
+        NSLocationAlwaysAndWhenInUseUsageDescription: Allow background location so TraVerse can continuously record your 1Hz cycling Track and reveal Fog of War even when your screen is locked in your pocket.
+        NSHealthShareUsageDescription: TraVerse reads selected cycling workouts and workout routes from Apple Health on-device so past rides reveal Fog of War hexes in your personal atlas. Health data never leaves your device.
+        TraVersePrivacyPolicyURL: $(TRAVERSE_PRIVACY_POLICY_URL)
+        TraVerseTermsOfUseURL: $(TRAVERSE_TERMS_OF_USE_URL)
+        TRAVERSE_REGION_PACK_CDN_URL: $(TRAVERSE_REGION_PACK_CDN_URL)
+        TRAVERSE_REVENUECAT_IOS_KEY: $(TRAVERSE_REVENUECAT_IOS_KEY)
+        TRAVERSE_SENTRY_EU_DSN: $(TRAVERSE_SENTRY_EU_DSN)
+    entitlements:
+      path: TraVerseApp.entitlements
+      properties:
+        com.apple.developer.healthkit: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.traverse.app
+        DEVELOPMENT_TEAM: ""
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "2"
+        TARGETED_DEVICE_FAMILY: "1"
+        SUPPORTS_MACCATALYST: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_VERSION: "5.0"
+        OTHER_SWIFT_FLAGS: $(inherited) -Xcc -DMLN_RENDER_BACKEND_METAL=1
+        TRAVERSE_PRIVACY_POLICY_URL: https://traverse-bike.pages.dev/privacy
+        TRAVERSE_TERMS_OF_USE_URL: https://traverse-bike.pages.dev/terms
+        TRAVERSE_REGION_PACK_CDN_URL: https://pub-6cadd738390a47a6b63ecbd2a703a593.r2.dev
+        TRAVERSE_REVENUECAT_IOS_KEY: ""
+        TRAVERSE_SENTRY_EU_DSN: ""
+        TRAVERSE_IOS_STORAGE_FRAMEWORK_DIR: $(PROJECT_DIR)/../../../packages/storage/build/bin/iosArm64/releaseFramework
+        FRAMEWORK_SEARCH_PATHS: $(inherited) "$(TRAVERSE_IOS_STORAGE_FRAMEWORK_DIR)"
+        OTHER_LDFLAGS: $(inherited) -framework TraVerseStorage
+        LD_RUNPATH_SEARCH_PATHS: $(inherited) @executable_path/Frameworks
+    dependencies:
+      - sdk: libsqlite3.tbd
+      - package: Shell
+        product: TraVerseAppCore
+      - package: MapLibre
+        product: MapLibre
+      - package: Design
+        product: TraVerseDesignSystem
+      - package: Fog
+        product: MapFogEngine
+      - package: ZIP
+        product: ZIPFoundation
+      - package: RevenueCat
+        product: RevenueCat
+    postBuildScripts:
+      - name: Embed native core dylib
+        basedOnDependencyAnalysis: false
+        script: |
+          set -eu
+          if [ -z "${TRAVERSE_IOS_NATIVE_CORE:-}" ] || [ ! -f "$TRAVERSE_IOS_NATIVE_CORE" ]; then
+            echo "error: TRAVERSE_IOS_NATIVE_CORE must point to built iphoneos arm64 libtraverse_native_core.dylib" >&2
+            exit 1
+          fi
+          target="$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH"
+          mkdir -p "$target"
+          cp "$TRAVERSE_IOS_NATIVE_CORE" "$target/libtraverse_native_core.dylib"
+          install_name_tool -id "@rpath/libtraverse_native_core.dylib" "$target/libtraverse_native_core.dylib"
+          if [ "${CODE_SIGNING_ALLOWED:-NO}" = "YES" ] && [ -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ] && [ "${EXPANDED_CODE_SIGN_IDENTITY:-}" != "-" ]; then
+            codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --timestamp "$target/libtraverse_native_core.dylib"
+          else
+            codesign --force --sign - "$target/libtraverse_native_core.dylib"
+          fi
+schemes:
+  TraVerseApp:
+    build:
+      targets:
+        TraVerseApp: all
+    archive:
+      config: Release
