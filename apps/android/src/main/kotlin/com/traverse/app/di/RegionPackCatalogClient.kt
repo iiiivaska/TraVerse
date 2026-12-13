@@ -397,9 +397,10 @@ class RegionPackCatalogClient(
             systemProperty: String? = System.getProperty(CDN_URL_SYSPROP_KEY) ?: System.getProperty(CDN_URL_ENV_KEY),
             env: Map<String, String> = System.getenv(),
             metadataUrl: String? = null,
+            buildConfigUrl: String? = null,
             allowInsecureLoopbackForTesting: Boolean = false,
         ): String? {
-            val candidate = listOf(explicitUrl, systemProperty, env[CDN_URL_ENV_KEY], metadataUrl)
+            val candidate = listOf(explicitUrl, systemProperty, env[CDN_URL_ENV_KEY], metadataUrl, buildConfigUrl)
                 .firstNotNullOfOrNull { it?.trim()?.takeIf(String::isNotEmpty) }
                 ?: return null
             return candidate.takeIf {
