@@ -15,6 +15,7 @@ public enum LocationFixRejectionReason: Equatable, Sendable {
     case invalidSpeed
     case simulatedLocation
     case stationaryDrift
+    case recordingPaused
     case walAppendFailed
 }
 
@@ -374,6 +375,11 @@ public final class LiveWalRideRecorder: @unchecked Sendable {
         )
     }
 
+    public func removeWalFile(rideId: String) {
+        let url = walFileURL(for: rideId)
+        try? FileManager.default.removeItem(at: url)
+    }
+
     public func finalizeActiveRide(
         confirmedDescent: Bool = false,
         removeWalAfterRecovery: Bool = false
@@ -415,7 +421,7 @@ public final class LiveWalRideRecorder: @unchecked Sendable {
         return recoveredRides
     }
 
-    private static func computeEligibleDistanceMeters(
+    public static func computeEligibleDistanceMeters(
         fixes: [NativeTrackPoint],
         classification: NativeTrackClassification,
         includeMotorized: Bool
@@ -487,7 +493,14 @@ extension CLLocationManager: LocationManagerControlling {
     }
 }
 
-public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, CLLocationManagerDelegate, @unchecked Sendable {
+public protocol RideRecordingPauseControlling: AnyObject, Sendable {
+    var isPaused: Bool { get }
+    var currentSegmentIndex: UInt32 { get }
+    func pauseRecording()
+    func resumeRecording()
+}
+
+public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, RideRecordingPauseControlling, CLLocationManagerDelegate, @unchecked Sendable {
     public override var description: String { "LiveCoreLocationAdapter(<redacted>)" }
     public override var debugDescription: String { "LiveCoreLocationAdapter(<redacted>)" }
 
@@ -507,6 +520,9 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, CLLoc
     private var _isUpdatingLocation = false
     private var _backgroundLocationEnabled = false
     private var _activeRideId: String?
+    private var _isPaused = false
+    private var _currentSegmentIndex: UInt32 = 0
+    private var _hasRecordedFixInCurrentSegment = false
     #if os(iOS)
     private var backgroundActivitySession: AnyObject?
     #endif
@@ -593,6 +609,38 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, CLLoc
         lock.withLock { _isUpdatingLocation }
     }
 
+    public var isPaused: Bool {
+        lock.withLock { _isPaused }
+    }
+
+    public var currentSegmentIndex: UInt32 {
+        lock.withLock { _currentSegmentIndex }
+    }
+
+    public func pauseRecording() {
+        walQueue.sync {
+            lock.withLock {
+                guard _activeRideId != nil || _isUpdatingLocation else { return }
+                _isPaused = true
+            }
+            filter.reset()
+        }
+    }
+
+    public func resumeRecording() {
+        walQueue.sync {
+            lock.withLock {
+                guard _isPaused else { return }
+                _isPaused = false
+                if _hasRecordedFixInCurrentSegment {
+                    _currentSegmentIndex &+= 1
+                    _hasRecordedFixInCurrentSegment = false
+                }
+            }
+            filter.reset()
+        }
+    }
+
     public func requestWhenInUseAuthorization() {
         manager.requestWhenInUseAuthorization()
     }
@@ -643,6 +691,9 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, CLLoc
             _activeRideId = rideId
             _backgroundLocationEnabled = allowBg
             _isUpdatingLocation = true
+            _isPaused = false
+            _currentSegmentIndex = 0
+            _hasRecordedFixInCurrentSegment = false
         }
         #if os(iOS)
         if allowBg, #available(iOS 17.0, *) {
@@ -658,6 +709,9 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, CLLoc
             let prev = _isUpdatingLocation
             _isUpdatingLocation = false
             _activeRideId = nil
+            _isPaused = false
+            _currentSegmentIndex = 0
+            _hasRecordedFixInCurrentSegment = false
             return prev
         }
         if wasUpdating {
@@ -691,9 +745,15 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, CLLoc
     }
 
     private func processLocationOnWalQueue(_ location: CLLocation) -> LocationFixEvaluation {
+        let (paused, segment) = lock.withLock { (_isPaused, _currentSegmentIndex) }
+        if paused {
+            onRejectedFix?(.recordingPaused)
+            return .rejected(.recordingPaused)
+        }
         let evaluation = filter.evaluate(location: location)
         switch evaluation {
-        case .accepted(let point):
+        case .accepted(var point):
+            point.segment = segment
             if let walRecorder, lock.withLock({ _activeRideId != nil }) {
                 do {
                     try walRecorder.appendFix(point)
@@ -702,11 +762,13 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, CLLoc
                     return .rejected(.walAppendFailed)
                 }
             }
+            lock.withLock { _hasRecordedFixInCurrentSegment = true }
             onAcceptedFix?(point)
+            return .accepted(point)
         case .rejected(let reason):
             onRejectedFix?(reason)
+            return evaluation
         }
-        return evaluation
     }
 
     public func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {

@@ -173,7 +173,10 @@ private final class TraVerseAppController: ObservableObject {
         }
         self.mapProvider = provider
 
+        let riderID = Self.loadOrCreateLocalRiderID()
         let bridge = TraVerseLiveRuntimeBridge(
+            persistence: storage,
+            riderID: riderID,
             nativeCore: nativeCore,
             walRecorder: walRecorder,
             demProvider: demProvider,
@@ -181,6 +184,8 @@ private final class TraVerseAppController: ObservableObject {
             billingAdapter: billingAdapter,
             installedPackDirectory: installedPack
         )
+        // INVARIANT: ADR-003 §2.5 — restore persisted Rides, Hexes, and Privacy Zones from main.sqlite before exposing UI or GPX export.
+        try bridge.loadPersistedState()
         self.runtimeBridge = bridge
 
         #if DEBUG
@@ -199,6 +204,7 @@ private final class TraVerseAppController: ObservableObject {
                 bridge?.notifyAuthorizationChanged(status, accuracy: accuracy)
             }
         )
+        bridge.attachPauseController(locationAdapter)
 
         let graph = try TraVerseAppGraph(
             storagePaths: paths,
@@ -218,7 +224,6 @@ private final class TraVerseAppController: ObservableObject {
         )
         self.catalogClient = catalog
 
-        let riderID = Self.loadOrCreateLocalRiderID()
         let onboardingCompleted = UserDefaults.standard.bool(forKey: Self.onboardingCompletedKey)
         let initialRoute: TraVerseScreenRoute = onboardingCompleted ? .mapHomeDefault : .onboardingWelcome
 
@@ -262,10 +267,14 @@ private final class TraVerseAppController: ObservableObject {
         weakStore = uiStore
         bridge.attach(store: uiStore)
 
+        let restoredZones = bridge.activePrivacyZones()
+        let restoredHexCount = bridge.allUnlockedCellIDs().count
         uiStore.atlasMap.hasOfflineDownloadInterruption = false
         uiStore.atlasMap.activeDownloadProgress = installedPack == nil ? 0.0 : 1.0
-        uiStore.atlasMap.unlockedHexCount = 0
+        uiStore.atlasMap.unlockedHexCount = restoredHexCount
         uiStore.atlasMap.unlockedPercent = 0
+        uiStore.atlasMap.privacyZoneMasked = !restoredZones.isEmpty
+        uiStore.privacyZone.activeZoneCount = restoredZones.count
         uiStore.atlasMap.activePackName = Self.defaultPackId
         uiStore.atlasMap.locationTitle = "TRAVERSE · АТЛАС"
 
@@ -409,348 +418,4 @@ private final class TraVerseAppController: ObservableObject {
             lonDeg: (bbox.min_lon + bbox.max_lon) / 2.0
         )
     }
-}
-
-private final class TraVerseLiveScreenPort: AtlasMapScreenPort, ActiveRideHudScreenPort, PostRideSummaryScreenPort,
-    BulkImportScreenPort, PrivacyZoneScreenPort, BikeGarageScreenPort, PaywallScreenPort, @unchecked Sendable {
-    let screenIdentifier: String
-    private let lock = NSLock()
-    private var cleared = false
-    private let onFinishRide: (@Sendable () -> Void)?
-    private let onLoadPaywall: (@Sendable (Bool) -> Void)?
-    private let onRestorePurchases: (@Sendable () -> Void)?
-
-    init(
-        id: String,
-        onFinishRide: (@Sendable () -> Void)? = nil,
-        onLoadPaywall: (@Sendable (Bool) -> Void)? = nil,
-        onRestorePurchases: (@Sendable () -> Void)? = nil
-    ) {
-        self.screenIdentifier = id
-        self.onFinishRide = onFinishRide
-        self.onLoadPaywall = onLoadPaywall
-        self.onRestorePurchases = onRestorePurchases
-    }
-
-    var isCleared: Bool { lock.withLock { cleared } }
-    func clear() { lock.withLock { cleared = true } }
-    func loadAtlas() {}
-    func refreshTerritory() {}
-    func clearRoute() {}
-    func pauseRide() {}
-    func resumeRide() {}
-    func finishRide() { onFinishRide?() }
-    func confirmExport() {}
-    func clearExportPreview() {}
-    func cancelImport() {}
-    func reset() {}
-    func loadZones() {}
-    func loadGarage() {}
-    func recalculateMileage() {}
-    func load(isRideActive: Bool) { onLoadPaywall?(isRideActive) }
-    func refreshEntitlement(isRideActive: Bool) { onLoadPaywall?(isRideActive) }
-    func restorePurchases() { onRestorePurchases?() }
-}
-
-private final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, RecoveredWalRidePersisting, @unchecked Sendable {
-    private let lock = NSLock()
-    private let nativeCore: any NativeCoreBridging
-    private let walRecorder: LiveWalRideRecorder
-    private let demProvider: RegionPackDemProvider
-    private let elevationProvider: NativeElevationProvider
-    private let billingAdapter: LiveRevenueCatBillingAdapter
-    private weak var store: TraVerseUiStore?
-
-    private var installedPackDirectory: URL?
-    private var activeStartedAtMs: Int64?
-    private var lastFix: NativeTrackPoint?
-    private var activeDistanceMeters: Double = 0
-    private var activeCells = Set<UInt64>()
-    private var unlockedCells = Set<UInt64>()
-    private var persistedRides: [String: RecoveredWalRide] = [:]
-    private var lastFinalizedRide: RecoveredWalRide?
-    private var lastImportedActivity: ImportedActivity?
-    private var savedPrivacyZones: [NativeCircle] = []
-    private var currentPlannedRoute: [NativeTrackPoint] = []
-
-    init(
-        nativeCore: any NativeCoreBridging,
-        walRecorder: LiveWalRideRecorder,
-        demProvider: RegionPackDemProvider,
-        elevationProvider: @escaping NativeElevationProvider,
-        billingAdapter: LiveRevenueCatBillingAdapter,
-        installedPackDirectory: URL?
-    ) {
-        self.nativeCore = nativeCore
-        self.walRecorder = walRecorder
-        self.demProvider = demProvider
-        self.elevationProvider = elevationProvider
-        self.billingAdapter = billingAdapter
-        self.installedPackDirectory = installedPackDirectory
-    }
-
-    func updateInstalledPackDirectory(_ directory: URL) {
-        lock.withLock {
-            installedPackDirectory = directory
-        }
-    }
-
-    func allUnlockedCellIDs() -> [UInt64] {
-        lock.withLock { Array(unlockedCells).sorted() }
-    }
-
-    func plannedRoutePoints() -> [NativeTrackPoint] {
-        lock.withLock { currentPlannedRoute }
-    }
-
-    func activePrivacyZones() -> [NativeCircle] {
-        lock.withLock { savedPrivacyZones }
-    }
-
-    @MainActor
-    func attach(store: TraVerseUiStore) {
-        lock.withLock { self.store = store }
-    }
-
-    func makeScreenBundle() -> PresentationScreenBundle {
-        PresentationScreenBundle(
-            atlasMap: TraVerseLiveScreenPort(id: "AtlasMapViewModel"),
-            activeRideHud: TraVerseLiveScreenPort(id: "ActiveRideHudViewModel") { [weak self] in
-                self?.finalizeActiveRideFromWal()
-            },
-            postRideSummary: TraVerseLiveScreenPort(id: "PostRideSummaryViewModel"),
-            bulkImport: TraVerseLiveScreenPort(id: "BulkImportViewModel"),
-            privacyZone: TraVerseLiveScreenPort(id: "PrivacyZoneViewModel"),
-            bikeGarage: TraVerseLiveScreenPort(id: "BikeGarageViewModel"),
-            paywall: TraVerseLiveScreenPort(
-                id: "PaywallViewModel",
-                onLoadPaywall: { [weak self] isRideActive in
-                    self?.refreshBillingState(isRideActive: isRideActive)
-                },
-                onRestorePurchases: { [weak self] in
-                    let storeRef = self?.lock.withLock { self?.store }
-                    Task { @MainActor in
-                        _ = await storeRef?.performRestorePaywallPurchases()
-                    }
-                }
-            )
-        )
-    }
-
-    func hasPersistedRide(rideId: String) async throws -> Bool {
-        lock.withLock { persistedRides[rideId] != nil }
-    }
-
-    func persistRecoveredRide(_ ride: RecoveredWalRide) async throws {
-        lock.withLock {
-            persistedRides[ride.rideId] = ride
-            lastFinalizedRide = ride
-            unlockedCells.formUnion(ride.unlockedCells)
-        }
-    }
-
-    func recordImportedActivities(_ activities: [ImportedActivity]) {
-        guard let last = activities.last else { return }
-        lock.withLock {
-            lastImportedActivity = last
-            for act in activities {
-                unlockedCells.formUnion(act.cells)
-            }
-        }
-        if last.integrityFlag == .trimmedMotorized {
-            let storeRef = lock.withLock { store }
-            Task { @MainActor in
-                storeRef?.postRide.integrity = .trimmedMotorized
-                storeRef?.postRide.canOverrideDescent = true
-                storeRef?.postRide.quarantinedSegmentCount = max(
-                    1,
-                    last.classifiedSegments.filter { $0.classification == .suspectedMotorized }.count
-                )
-                storeRef?.postRide.acceptedHexCount = last.cells.count
-            }
-        }
-    }
-
-    func recordLiveFix(_ point: NativeTrackPoint) {
-        let cell = try? nativeCore.latLngToCell(lat: point.lat, lon: point.lon, resolution: 10)
-        let (distance, elapsedMs, hexCount, storeRef): (Double, Int64, Int, TraVerseUiStore?) = lock.withLock {
-            if activeStartedAtMs == nil {
-                activeStartedAtMs = point.timestampMs
-            }
-            if let prev = lastFix {
-                activeDistanceMeters += LiveLocationFixFilter.haversineMeters(
-                    lat1: prev.lat, lon1: prev.lon,
-                    lat2: point.lat, lon2: point.lon
-                )
-            }
-            lastFix = point
-            if let cell {
-                activeCells.insert(cell)
-            }
-            let elapsed = max(0, point.timestampMs - (activeStartedAtMs ?? point.timestampMs))
-            return (activeDistanceMeters, elapsed, activeCells.count, store)
-        }
-        Task { @MainActor in
-            storeRef?.handleLiveWalFixRecorded(
-                distanceMeters: distance,
-                elapsedMs: elapsedMs,
-                newHexCount: hexCount
-            )
-        }
-    }
-
-    func notifyAuthorizationChanged(_ status: LocationAuthorizationStatus, accuracy: LocationAccuracyLevel) {
-        let storeRef = lock.withLock { store }
-        Task { @MainActor in
-            storeRef?.handleLiveLocationAuthorizationChange(status, accuracy: accuracy)
-        }
-    }
-
-    func startRide(title: String?) -> Bool {
-        lock.withLock {
-            activeStartedAtMs = nil
-            lastFix = nil
-            activeDistanceMeters = 0
-            activeCells.removeAll()
-        }
-        return true
-    }
-
-    private func refreshBillingState(isRideActive: Bool) {
-        let adapter = billingAdapter
-        let storeRef = lock.withLock { store }
-        Task {
-            let annualDisplay = await MainActor.run { storeRef?.paywall.annualPriceDisplay }
-            let reconciliation = await adapter.refreshAndReconcile(
-                isRideActive: isRideActive,
-                annualPriceDisplay: annualDisplay
-            )
-            await MainActor.run {
-                guard let storeRef else { return }
-                storeRef.paywall.accessTier = Self.mapAccessState(reconciliation.accessState)
-                storeRef.paywall.isPurchasePending = (reconciliation.accessState == .pendingUi)
-                storeRef.paywall.showOfflineRecheckBanner = reconciliation.showOfflineRecheckBanner
-                storeRef.paywall.activeRideDowngradeDeferred = reconciliation.activeRideDowngradeDeferred
-                storeRef.paywall.showFoundingLifetimeOffer = reconciliation.showFoundingLifetimeOffer
-                if !storeRef.paywall.showFoundingLifetimeOffer && storeRef.paywall.selectedSku == .foundingLifetime {
-                    storeRef.paywall.selectedSku = .proAnnual
-                }
-            }
-        }
-    }
-
-    private static func mapAccessState(_ state: BillingAccessState) -> TraVerseAccessTier {
-        switch state {
-        case .free: return .free
-        case .proTrial: return .proTrial
-        case .proActive: return .proActive
-        case .proOfflineGrace: return .proOfflineGrace
-        case .proLifetime: return .proLifetime
-        case .pendingUi: return .pendingUi
-        }
-    }
-
-    private func finalizeActiveRideFromWal() {
-        let storeRef = lock.withLock { store }
-        guard let recovered = try? walRecorder.finalizeActiveRide(confirmedDescent: false, removeWalAfterRecovery: true) else {
-            Task { @MainActor in storeRef?.notifyRideDiscardedEmpty() }
-            return
-        }
-        lock.withLock {
-            persistedRides[recovered.rideId] = recovered
-            lastFinalizedRide = recovered
-            unlockedCells.formUnion(recovered.unlockedCells)
-            currentPlannedRoute = recovered.fixes
-        }
-        Task { @MainActor in
-            storeRef?.notifyCompletedRideAvailable(rideId: recovered.rideId)
-            storeRef?.applyRecoveredWalRide(recovered)
-        }
-    }
-
-    func loadPostRideSummary(rideId: String) {}
-    func loadCompletedRideSummaryIfAvailable() {}
-
-    func prepareExportPreview(seed: Int64, forSocialShare: Bool) {
-        let storeRef = lock.withLock { store }
-        Task { @MainActor in storeRef?.notifyExportPreviewReady() }
-    }
-
-    func savePrivacyZone(name: String, radiusMeters: Double, center: RedactedGeoPoint?) -> Bool {
-        guard let center, radiusMeters >= Double(PrivacyZoneUiSnapshot.minHomeRadiusMeters) else {
-            return false
-        }
-        lock.withLock {
-            savedPrivacyZones = [NativeCircle(lat: center.latDeg, lon: center.lonDeg, radiusMeters: radiusMeters)]
-        }
-        return true
-    }
-
-    func startActivityImport(fileURLs: [URL]) -> Bool { false }
-
-    func overrideQuarantinedDescent() {
-        let (finalized, imported, storeRef) = lock.withLock { (lastFinalizedRide, lastImportedActivity, store) }
-        if let finalized, finalized.integrityFlag == .trimmedMotorized,
-           let restoredCells = try? nativeCore.trackToCells(
-            finalized.fixes,
-            resolution: 10,
-            confirmedDescent: true,
-            elevationProvider: elevationProvider
-           ) {
-            let updated = RecoveredWalRide(
-                rideId: finalized.rideId,
-                fixes: finalized.fixes,
-                unlockedCells: restoredCells.sorted(),
-                startH3Res8: finalized.startH3Res8,
-                distanceMeters: finalized.distanceMeters,
-                startedAtMs: finalized.startedAtMs,
-                endedAtMs: finalized.endedAtMs,
-                segmentCount: finalized.segmentCount,
-                gapBreakCount: finalized.gapBreakCount,
-                droppedCorruptTail: finalized.droppedCorruptTail,
-                integrityFlag: .userOverriddenDescent
-            )
-            lock.withLock {
-                persistedRides[updated.rideId] = updated
-                lastFinalizedRide = updated
-                unlockedCells.formUnion(updated.unlockedCells)
-            }
-            Task { @MainActor in storeRef?.applyRecoveredWalRide(updated) }
-        } else if let imported, imported.integrityFlag == .trimmedMotorized,
-                  let restoredCells = try? nativeCore.trackToCells(
-                    imported.track.points,
-                    resolution: 10,
-                    confirmedDescent: true,
-                    elevationProvider: elevationProvider
-                  ) {
-            let updated = ImportedActivity(
-                track: imported.track,
-                cells: restoredCells.sorted(),
-                integrityFlag: .userOverriddenDescent,
-                classifiedSegments: imported.classifiedSegments
-            )
-            lock.withLock {
-                lastImportedActivity = updated
-                unlockedCells.formUnion(updated.cells)
-            }
-            Task { @MainActor in
-                storeRef?.postRide.integrity = .userOverriddenDescent
-                storeRef?.postRide.quarantinedSegmentCount = 0
-                storeRef?.postRide.canOverrideDescent = false
-                storeRef?.postRide.acceptedHexCount = updated.cells.count
-                storeRef?.refreshTerritory()
-            }
-        }
-    }
-
-    func selectPaywallSku(_ sku: TraVersePaywallSku) {}
-
-    func purchaseSelectedSku() {
-        let storeRef = lock.withLock { store }
-        Task { @MainActor in
-            _ = await storeRef?.performSelectedPaywallPurchase()
-        }
-    }
-
-    func continueFree() {}
 }

@@ -1,6 +1,7 @@
+import CoreLocation
 import Foundation
 import MapFogEngine
-import TraVerseAppCore
+@testable import TraVerseAppCore
 import TraVerseDesignSystem
 import XCTest
 @testable import TraVerseAppUI
@@ -206,6 +207,312 @@ final class TraVerseProductionAppTests: XCTestCase {
         XCTAssertEqual(TraVerseNativeCoreBundleLocator.installName, "@rpath/TraVerseNativeCore.framework/TraVerseNativeCore")
     }
 
+    @MainActor
+    func testFinalizeActiveRidePersistsToMainSqliteBeforeRemovingWalAndSurvivesRestart() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("traverse-wal-persist-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let mainDbURL = tmp.appendingPathComponent("main.sqlite")
+        let walDirURL = tmp.appendingPathComponent("wal", isDirectory: true)
+        let riderID = TraVerseUuidV7Generator.generate()
+        let rideID = TraVerseUuidV7Generator.generate()
+        let nativeCore = MockPersistenceNativeCore()
+        let walRecorder = LiveWalRideRecorder(walDirectoryURL: walDirURL, nativeCore: nativeCore)
+
+        let store1 = try SqliteAtlasMainStore(mainSqliteURL: mainDbURL)
+        let bridge1 = TraVerseLiveRuntimeBridge(
+            persistence: store1,
+            riderID: riderID,
+            nativeCore: nativeCore,
+            walRecorder: walRecorder
+        )
+
+        try walRecorder.openSession(rideId: rideID)
+        try walRecorder.appendFix(NativeTrackPoint(timestampMs: 1_000, lat: 55.7500, lon: 37.6100, segment: 0))
+        try walRecorder.appendFix(NativeTrackPoint(timestampMs: 2_000, lat: 55.7510, lon: 37.6100, segment: 0))
+        let walURL = walRecorder.walFileURL(for: rideID)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: walURL.path))
+
+        let finalized = bridge1.finalizeActiveRideFromWal()
+        XCTAssertEqual(finalized?.rideId, rideID)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: walURL.path), "WAL must be deleted only after SQLite commit succeeds")
+        XCTAssertTrue(try store1.hasPersistedRideSync(rideId: rideID))
+        let persistedHexes = try store1.unlockedCellIDsSync()
+        XCTAssertFalse(persistedHexes.isEmpty)
+        store1.close()
+
+        // Simulate app restart with fresh SQLite store and fresh runtime bridge.
+        let store2 = try SqliteAtlasMainStore(mainSqliteURL: mainDbURL)
+        defer { store2.close() }
+        let bridge2 = TraVerseLiveRuntimeBridge(
+            persistence: store2,
+            riderID: riderID,
+            nativeCore: nativeCore,
+            walRecorder: walRecorder
+        )
+        try bridge2.loadPersistedState()
+        let hasRide = try await bridge2.hasPersistedRide(rideId: rideID)
+        XCTAssertTrue(hasRide)
+        XCTAssertEqual(bridge2.allUnlockedCellIDs(), persistedHexes)
+    }
+
+    @MainActor
+    func testFinalizeActiveRideAndRecoverPendingRidesPreserveWalWhenSqliteCommitFails() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("traverse-wal-fail-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let mainDbURL = tmp.appendingPathComponent("main.sqlite")
+        let walDirURL = tmp.appendingPathComponent("wal", isDirectory: true)
+        let riderID = TraVerseUuidV7Generator.generate()
+        let rideID = TraVerseUuidV7Generator.generate()
+        let nativeCore = MockPersistenceNativeCore()
+        let walRecorder = LiveWalRideRecorder(walDirectoryURL: walDirURL, nativeCore: nativeCore)
+
+        let failingBridge = TraVerseLiveRuntimeBridge(
+            persistence: FailingPersistencePort(),
+            riderID: riderID,
+            nativeCore: nativeCore,
+            walRecorder: walRecorder
+        )
+
+        try walRecorder.openSession(rideId: rideID)
+        try walRecorder.appendFix(NativeTrackPoint(timestampMs: 1_000, lat: 55.7500, lon: 37.6100, segment: 0))
+        try walRecorder.appendFix(NativeTrackPoint(timestampMs: 2_000, lat: 55.7510, lon: 37.6100, segment: 0))
+        let walURL = walRecorder.walFileURL(for: rideID)
+
+        let result = failingBridge.finalizeActiveRideFromWal()
+        XCTAssertNil(result)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: walURL.path), "WAL MUST stay on disk when SQLite commit fails")
+
+        do {
+            _ = try await walRecorder.recoverPendingRides(into: failingBridge, removeWalAfterPersist: true)
+            XCTFail("Expected recoverPendingRides to fail when persistence throws")
+        } catch {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: walURL.path), "WAL MUST stay on disk when recovery commit throws")
+        }
+
+        // Subsequent restart with healthy SQLite store must recover the preserved WAL and delete it after commit.
+        let healthyStore = try SqliteAtlasMainStore(mainSqliteURL: mainDbURL)
+        defer { healthyStore.close() }
+        let healthyBridge = TraVerseLiveRuntimeBridge(
+            persistence: healthyStore,
+            riderID: riderID,
+            nativeCore: nativeCore,
+            walRecorder: walRecorder
+        )
+        let recovered = try await walRecorder.recoverPendingRides(into: healthyBridge, removeWalAfterPersist: true)
+        XCTAssertEqual(recovered.map(\.rideId), [rideID])
+        XCTAssertTrue(try healthyStore.hasPersistedRideSync(rideId: rideID))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: walURL.path))
+    }
+
+    @MainActor
+    func testPrivacyZonePersistedJitterSurvivesRestartAndMasksSharedGpxExport() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("traverse-pz-restart-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let mainDbURL = tmp.appendingPathComponent("main.sqlite")
+        let walDirURL = tmp.appendingPathComponent("wal", isDirectory: true)
+        let riderID = TraVerseUuidV7Generator.generate()
+        let nativeCore = MockPersistenceNativeCore()
+        let walRecorder = LiveWalRideRecorder(walDirectoryURL: walDirURL, nativeCore: nativeCore)
+
+        let homeCenter = RedactedGeoPoint(latDeg: 55.7512, lonDeg: 37.6184)
+        let store1 = try SqliteAtlasMainStore(mainSqliteURL: mainDbURL)
+        let bridge1 = TraVerseLiveRuntimeBridge(
+            persistence: store1,
+            riderID: riderID,
+            nativeCore: nativeCore,
+            walRecorder: walRecorder
+        )
+
+        XCTAssertTrue(bridge1.savePrivacyZone(name: "Дом", radiusMeters: 500, center: homeCenter))
+        let savedZones = bridge1.persistedZonesSnapshot()
+        XCTAssertEqual(savedZones.count, 1)
+        let savedZone = try XCTUnwrap(savedZones.first)
+        XCTAssertNotEqual(savedZone.jitterLatDeg, 0.0)
+        store1.close()
+
+        // Simulate full app restart before GPX export.
+        let store2 = try SqliteAtlasMainStore(mainSqliteURL: mainDbURL)
+        defer { store2.close() }
+        let bridge2 = TraVerseLiveRuntimeBridge(
+            persistence: store2,
+            riderID: riderID,
+            nativeCore: nativeCore,
+            walRecorder: walRecorder
+        )
+        try bridge2.loadPersistedState()
+
+        let reloadedZones = bridge2.persistedZonesSnapshot()
+        XCTAssertEqual(reloadedZones, savedZones, "Persisted jitter and radius must survive restart identically")
+        let circles = bridge2.activePrivacyZones()
+        XCTAssertEqual(circles.count, 1)
+        XCTAssertEqual(circles[0].lat, savedZone.effectiveCenterLatDeg, accuracy: 1e-9)
+        XCTAssertEqual(circles[0].lon, savedZone.effectiveCenterLonDeg, accuracy: 1e-9)
+        XCTAssertEqual(circles[0].radiusMeters, 500.0, accuracy: 1e-6)
+
+        let track = [
+            NativeTrackPoint(timestampMs: 1_000, lat: 55.7512, lon: 37.6184, segment: 0), // Inside home zone
+            NativeTrackPoint(timestampMs: 2_000, lat: 55.7520, lon: 37.6184, segment: 0), // Inside home zone
+            NativeTrackPoint(timestampMs: 3_000, lat: 55.7750, lon: 37.6184, segment: 0), // ~2.6 km away (outside)
+        ]
+        let gpxAdapter = LiveRouteGpxExportAdapter(
+            nativeCore: nativeCore,
+            plannedRoute: { track },
+            activeZones: { bridge2.activePrivacyZones() }
+        )
+        let exported = try await gpxAdapter.exportSharedGpx(title: "Home Ride", source: .completedRide(track))
+        let xml = try String(contentsOf: exported.fileURL, encoding: .utf8)
+        XCTAssertFalse(xml.contains("55.7512"), "Home point inside persisted Privacy Zone must be clipped")
+        XCTAssertTrue(xml.contains("55.7750"), "Point outside Privacy Zone must remain in exported GPX")
+    }
+
+    @MainActor
+    func testPauseIgnoresGpsFixesAndResumeStartsNewSegmentWithoutDistanceJump() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("traverse-pause-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let mainDbURL = tmp.appendingPathComponent("main.sqlite")
+        let walDirURL = tmp.appendingPathComponent("wal", isDirectory: true)
+        let riderID = TraVerseUuidV7Generator.generate()
+        let rideID = TraVerseUuidV7Generator.generate()
+        let nativeCore = MockPersistenceNativeCore()
+        let walRecorder = LiveWalRideRecorder(walDirectoryURL: walDirURL, nativeCore: nativeCore)
+        let store = try SqliteAtlasMainStore(mainSqliteURL: mainDbURL)
+        defer { store.close() }
+
+        let bridge = TraVerseLiveRuntimeBridge(
+            persistence: store,
+            riderID: riderID,
+            nativeCore: nativeCore,
+            walRecorder: walRecorder
+        )
+        let fakeManager = MockLocationManager(status: .authorizedAlways)
+        let locationAdapter = LiveCoreLocationAdapter(
+            manager: fakeManager,
+            filter: LiveLocationFixFilter(allowSimulatedLocations: true),
+            walRecorder: walRecorder,
+            onAcceptedFix: { [weak bridge] point in
+                bridge?.recordLiveFix(point)
+            }
+        )
+        bridge.attachPauseController(locationAdapter)
+        let screens = bridge.makeScreenBundle()
+
+        XCTAssertTrue(bridge.startRide(title: "Morning Loop"))
+        try locationAdapter.startBackgroundSession(rideId: rideID)
+
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        // Segment 0: two points ~111 m apart.
+        let fix1 = CLLocation(coordinate: CLLocationCoordinate2D(latitude: 55.7500, longitude: 37.6100), altitude: 140, horizontalAccuracy: 5, verticalAccuracy: 5, course: 0, speed: 6, timestamp: t0)
+        let fix2 = CLLocation(coordinate: CLLocationCoordinate2D(latitude: 55.7510, longitude: 37.6100), altitude: 140, horizontalAccuracy: 5, verticalAccuracy: 5, course: 0, speed: 6, timestamp: t0.addingTimeInterval(15))
+        if case .accepted(let p1) = locationAdapter.ingestLocation(fix1) { XCTAssertEqual(p1.segment, 0) } else { XCTFail("fix1 rejected") }
+        if case .accepted(let p2) = locationAdapter.ingestLocation(fix2) { XCTAssertEqual(p2.segment, 0) } else { XCTFail("fix2 rejected") }
+        let distBeforePause = bridge.liveDistanceMeters
+        XCTAssertEqual(distBeforePause, 111.2, accuracy: 5.0)
+        let hexCountBeforePause = bridge.liveNewHexCount
+
+        // Pause via screen port -> fixes during pause must be ignored (no WAL append, no distance/hex increase).
+        screens.activeRideHud.pauseRide()
+        XCTAssertTrue(locationAdapter.isPaused)
+        XCTAssertTrue(bridge.isRecordingPaused)
+
+        let pausedTeleport = CLLocation(coordinate: CLLocationCoordinate2D(latitude: 55.8000, longitude: 37.6100), altitude: 140, horizontalAccuracy: 5, verticalAccuracy: 5, course: 0, speed: 6, timestamp: t0.addingTimeInterval(60))
+        if case .rejected(let reason) = locationAdapter.ingestLocation(pausedTeleport) {
+            XCTAssertEqual(reason, .recordingPaused)
+        } else {
+            XCTFail("Fix while paused must be rejected")
+        }
+        XCTAssertEqual(bridge.liveDistanceMeters, distBeforePause, accuracy: 0.001)
+        XCTAssertEqual(bridge.liveNewHexCount, hexCountBeforePause)
+
+        // Resume via screen port -> new segment 1 starts at new location (~5.5 km away), ZERO teleport distance added!
+        screens.activeRideHud.resumeRide()
+        XCTAssertFalse(locationAdapter.isPaused)
+        XCTAssertEqual(locationAdapter.currentSegmentIndex, 1)
+
+        let fix3 = CLLocation(coordinate: CLLocationCoordinate2D(latitude: 55.8000, longitude: 37.6100), altitude: 140, horizontalAccuracy: 5, verticalAccuracy: 5, course: 0, speed: 6, timestamp: t0.addingTimeInterval(75))
+        let fix4 = CLLocation(coordinate: CLLocationCoordinate2D(latitude: 55.8010, longitude: 37.6100), altitude: 140, horizontalAccuracy: 5, verticalAccuracy: 5, course: 0, speed: 6, timestamp: t0.addingTimeInterval(90))
+        if case .accepted(let p3) = locationAdapter.ingestLocation(fix3) { XCTAssertEqual(p3.segment, 1) } else { XCTFail("fix3 rejected") }
+        if case .accepted(let p4) = locationAdapter.ingestLocation(fix4) { XCTAssertEqual(p4.segment, 1) } else { XCTFail("fix4 rejected") }
+
+        XCTAssertEqual(bridge.liveDistanceMeters, 222.4, accuracy: 10.0, "Pause teleport gap must NOT be added to distance")
+
+        let finalized = bridge.finalizeActiveRideFromWal()
+        XCTAssertEqual(finalized?.fixes.count, 4)
+        XCTAssertEqual(finalized?.segmentCount, 2)
+        XCTAssertEqual(finalized?.distanceMeters ?? 0, 222.4, accuracy: 10.0)
+    }
+
+    @MainActor
+    func testOverrideQuarantinedDescentRecomputesDistanceAndBindsToActiveTarget() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("traverse-override-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let mainDbURL = tmp.appendingPathComponent("main.sqlite")
+        let walDirURL = tmp.appendingPathComponent("wal", isDirectory: true)
+        let riderID = TraVerseUuidV7Generator.generate()
+        let rideID = TraVerseUuidV7Generator.generate()
+        let nativeCore = MockPersistenceNativeCore(markAllMotorized: true)
+        let walRecorder = LiveWalRideRecorder(walDirectoryURL: walDirURL, nativeCore: nativeCore)
+        let sqliteStore = try SqliteAtlasMainStore(mainSqliteURL: mainDbURL)
+        defer { sqliteStore.close() }
+
+        let bridge = TraVerseLiveRuntimeBridge(
+            persistence: sqliteStore,
+            riderID: riderID,
+            nativeCore: nativeCore,
+            walRecorder: walRecorder
+        )
+        let uiStore = TraVerseUiStore(intentForwarder: bridge)
+        bridge.attach(store: uiStore)
+
+        try walRecorder.openSession(rideId: rideID)
+        try walRecorder.appendFix(NativeTrackPoint(timestampMs: 1_000, lat: 55.7500, lon: 37.6100, segment: 0))
+        try walRecorder.appendFix(NativeTrackPoint(timestampMs: 2_000, lat: 55.7600, lon: 37.6100, segment: 0))
+        let finalized = try XCTUnwrap(bridge.finalizeActiveRideFromWal())
+        XCTAssertEqual(finalized.integrityFlag, .trimmedMotorized)
+        XCTAssertEqual(finalized.distanceMeters, 0.0, accuracy: 0.001)
+
+        // Override descent on the finalized ride -> must restore distance (~1.1 km) AND cells.
+        bridge.overrideQuarantinedDescent()
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(uiStore.postRide.integrity, .userOverriddenDescent)
+        XCTAssertEqual(uiStore.postRide.acceptedDistanceKm, "1.1")
+        XCTAssertGreaterThan(uiStore.postRide.acceptedHexCount, 0)
+
+        // Now record a second quarantined ride, then import a different quarantined GPX -> override must target the import, not the older ride.
+        let ride2ID = TraVerseUuidV7Generator.generate()
+        try walRecorder.openSession(rideId: ride2ID)
+        try walRecorder.appendFix(NativeTrackPoint(timestampMs: 10_000, lat: 55.7500, lon: 37.6100, segment: 0))
+        try walRecorder.appendFix(NativeTrackPoint(timestampMs: 11_000, lat: 55.7520, lon: 37.6100, segment: 0))
+        _ = bridge.finalizeActiveRideFromWal()
+
+        let importedPoints = [
+            NativeTrackPoint(timestampMs: 20_000, lat: 55.8000, lon: 37.7000, segment: 0),
+            NativeTrackPoint(timestampMs: 25_000, lat: 55.8200, lon: 37.7000, segment: 0),
+        ]
+        let imported = ImportedActivity(
+            track: NativeParsedTrack(format: .gpx, points: importedPoints),
+            cells: [],
+            integrityFlag: .trimmedMotorized,
+            classifiedSegments: [
+                NativeClassifiedSegment(startIndex: 0, endIndex: 2, classification: .suspectedMotorized, maxSpeedKmh: 62, avgGradePct: -5, distanceMeters: 2224),
+            ]
+        )
+        bridge.recordImportedActivities([imported])
+        bridge.overrideQuarantinedDescent()
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(uiStore.postRide.integrity, .userOverriddenDescent)
+        XCTAssertEqual(uiStore.postRide.acceptedDistanceKm, "2.2", "Override must apply to active imported activity (~2.2 km), not stale recorded ride (~0.2 km)")
+    }
+
     private func makeSyntheticTar(entries: [(String, Data)]) -> Data {
         var out = Data()
         for (name, payload) in entries {
@@ -229,5 +536,148 @@ final class TraVerseProductionAppTests: XCTestCase {
         }
         out.append(contentsOf: [UInt8](repeating: 0, count: 1024))
         return out
+    }
+}
+
+private struct FailingPersistencePort: AtlasRidePersistencePort {
+    func hasPersistedRideSync(rideId: String) throws -> Bool { false }
+    func saveMainRideSync(record: AtlasMainRideRecord) throws { throw CocoaError(.fileWriteOutOfSpace) }
+    func unlockedCellIDsSync() throws -> [UInt64] { [] }
+    func savePrivacyZoneSync(_ zone: PersistedPrivacyZone) throws { throw CocoaError(.fileWriteOutOfSpace) }
+    func activePrivacyZonesSync() throws -> [PersistedPrivacyZone] { [] }
+    func deletePrivacyZoneSync(zoneId: String) throws -> Bool { false }
+}
+
+private final class MockLocationManager: LocationManagerControlling, @unchecked Sendable {
+    weak var delegate: CLLocationManagerDelegate?
+    var desiredAccuracy: CLLocationAccuracy = kCLLocationAccuracyBest
+    var distanceFilter: CLLocationDistance = kCLDistanceFilterNone
+    var authorizationStatus: CLAuthorizationStatus
+    var accuracyAuthorization: CLAccuracyAuthorization = .fullAccuracy
+
+    init(status: CLAuthorizationStatus) {
+        self.authorizationStatus = status
+    }
+
+    func requestWhenInUseAuthorization() {}
+    func requestAlwaysAuthorization() {}
+    func startUpdatingLocation() {}
+    func stopUpdatingLocation() {}
+    func configureFitnessBackgroundSession(allowsBackgroundUpdates: Bool) {}
+}
+
+private final class MockPersistenceNativeCore: NativeCoreBridging, @unchecked Sendable {
+    private let lock = NSLock()
+    private let markAllMotorized: Bool
+    private var nextHandle: UInt64 = 1
+    private var walPathByHandle: [UInt64: String] = [:]
+    private var walFixesByPath: [String: [NativeTrackPoint]] = [:]
+
+    init(markAllMotorized: Bool = false) {
+        self.markAllMotorized = markAllMotorized
+    }
+
+    func abiSnapshot() throws -> NativeCoreABISnapshot {
+        NativeCoreABISnapshot(recAbiVersion: 1, recH3PinMajor: 4, routeAbiVersion: 1, fogAbiVersion: 1, fogH3PinMajor: 4)
+    }
+
+    func close() {}
+
+    func latLngToCell(lat: Double, lon: Double, resolution: Int32) throws -> UInt64 {
+        let latBucket = UInt64(max(1, Int(((lat + 90.0) * 1_000.0).rounded())))
+        let lonBucket = UInt64(max(1, Int(((lon + 180.0) * 1_000.0).rounded())))
+        return (UInt64(max(1, resolution)) << 56) | (latBucket << 24) | lonBucket
+    }
+
+    func cellToLatLng(_ cell: UInt64) throws -> (lat: Double, lon: Double) {
+        (55.75, 37.61)
+    }
+
+    func cellToParent(_ cell: UInt64, resolution: Int32) throws -> UInt64 {
+        (UInt64(max(1, resolution)) << 56) | (cell & 0x00FF_FFFF_FFFF_FF00)
+    }
+
+    func trackToCells(_ points: [NativeTrackPoint], resolution: Int32) throws -> [UInt64] {
+        try trackToCells(points, resolution: resolution, confirmedDescent: false, elevationProvider: nil)
+    }
+
+    func trackToCells(_ points: [NativeTrackPoint], resolution: Int32, confirmedDescent: Bool, elevationProvider: NativeElevationProvider?) throws -> [UInt64] {
+        if markAllMotorized && !confirmedDescent {
+            return []
+        }
+        return try Array(Set(points.map { try latLngToCell(lat: $0.lat, lon: $0.lon, resolution: resolution) })).sorted()
+    }
+
+    func classifyTrack(_ points: [NativeTrackPoint], elevationProvider: NativeElevationProvider?) throws -> NativeTrackClassification {
+        guard !points.isEmpty else {
+            return NativeTrackClassification(integrityFlag: .clean, segments: [], pointDiscarded: [], suspectedMotorizedCount: 0, teleportBreakCount: 0, unverifiedNoTimestampCount: 0)
+        }
+        if markAllMotorized {
+            return NativeTrackClassification(
+                integrityFlag: .trimmedMotorized,
+                segments: [NativeClassifiedSegment(startIndex: 0, endIndex: points.count, classification: .suspectedMotorized, maxSpeedKmh: 62, avgGradePct: -5, distanceMeters: 0)],
+                pointDiscarded: [Bool](repeating: false, count: points.count),
+                suspectedMotorizedCount: 1,
+                teleportBreakCount: 0,
+                unverifiedNoTimestampCount: 0
+            )
+        }
+        return NativeTrackClassification(
+            integrityFlag: .clean,
+            segments: [NativeClassifiedSegment(startIndex: 0, endIndex: points.count, classification: .clean, maxSpeedKmh: 22, avgGradePct: 0, distanceMeters: 0)],
+            pointDiscarded: [Bool](repeating: false, count: points.count),
+            suspectedMotorizedCount: 0,
+            teleportBreakCount: 0,
+            unverifiedNoTimestampCount: 0
+        )
+    }
+
+    func clipCircles(_ points: [NativeTrackPoint], circles: [NativeCircle]) throws -> [NativeTrackPoint] {
+        points.filter { pt in
+            !circles.contains { circle in
+                LiveLocationFixFilter.haversineMeters(lat1: pt.lat, lon1: pt.lon, lat2: circle.lat, lon2: circle.lon) <= circle.radiusMeters
+            }
+        }
+    }
+
+    func bicycleRoute(packDirectory: URL, waypoints: [RedactedGeoPoint]) throws -> [RedactedGeoPoint] {
+        waypoints
+    }
+
+    func openWal(path: String) throws -> UInt64 {
+        FileManager.default.createFile(atPath: path, contents: Data("TVW1".utf8))
+        return lock.withLock {
+            let h = nextHandle
+            nextHandle += 1
+            walPathByHandle[h] = path
+            if walFixesByPath[path] == nil { walFixesByPath[path] = [] }
+            return h
+        }
+    }
+
+    func appendWalFix(handle: UInt64, point: NativeTrackPoint) throws {
+        try lock.withLock {
+            guard let path = walPathByHandle[handle] else { throw NativeCoreBridgeError.unavailable }
+            walFixesByPath[path, default: []].append(point)
+        }
+    }
+
+    func closeWal(handle: UInt64) throws {
+        lock.withLock {
+            walPathByHandle[handle] = nil
+        }
+    }
+
+    func recoverWal(path: String, gapBreakMs: UInt64) throws -> NativeWalRecoveryResult {
+        let fixes = lock.withLock { walFixesByPath[path] ?? [] }
+        let distinctSegments = Set(fixes.map(\.segment)).count
+        return NativeWalRecoveryResult(
+            fixes: fixes,
+            formatVersion: 1,
+            droppedCorruptTail: false,
+            segmentCount: UInt32(max(0, distinctSegments)),
+            gapBreakCount: 0,
+            truncatedTailBytes: 0
+        )
     }
 }

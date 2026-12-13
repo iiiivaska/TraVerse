@@ -3,10 +3,12 @@ package com.traverse.storage
 import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlSchema
 import app.cash.sqldelight.driver.native.NativeSqliteDriver
+import com.traverse.domain.model.PrivacyZone
 import com.traverse.domain.model.Ride
 import com.traverse.storage.db.cache.UnlockedHexCacheDatabase
 import com.traverse.storage.db.hk.HealthKitDatabase
 import com.traverse.storage.db.main.MainDatabase
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 class IosAtlasStorage @Throws(Exception::class) constructor(mainPath: String, hkPath: String, cachePath: String) {
@@ -30,6 +32,32 @@ class IosAtlasStorage @Throws(Exception::class) constructor(mainPath: String, hk
 
     @Throws(Exception::class)
     fun unlockedCellIds(): List<Long> = cacheDb.unlockedHexCacheDatabaseQueries.selectUnlockedCellIds().executeAsList()
+
+    @Throws(Exception::class)
+    fun hasRide(rideId: String): Boolean = repository.hasRideBlocking(rideId)
+
+    @Throws(Exception::class)
+    fun saveMainRide(json: String) {
+        val ride = Json.decodeFromString<Ride>(json)
+        require(!ride.provenance.sourceProvider.isHealthKit) {
+            "APPLE_HEALTHKIT rides must be saved via importHealthKitRide"
+        }
+        repository.saveRideBlocking(ride)
+    }
+
+    @Throws(Exception::class)
+    fun savePrivacyZone(json: String) {
+        val zone = Json.decodeFromString<PrivacyZone>(json)
+        repository.savePrivacyZoneBlocking(zone)
+    }
+
+    @Throws(Exception::class)
+    fun activePrivacyZonesJson(): String =
+        Json.encodeToString(repository.activePrivacyZonesBlocking())
+
+    @Throws(Exception::class)
+    fun deletePrivacyZone(zoneId: String): Boolean =
+        repository.deletePrivacyZoneBlocking(zoneId)
 
     @Throws(Exception::class)
     fun hasExternalWorkout(externalId: String): Boolean = repository.hasExternalWorkout(externalId)
