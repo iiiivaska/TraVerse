@@ -63,6 +63,20 @@ public struct PersistedPrivacyZone: Codable, Equatable, Sendable, CustomStringCo
         self.active = active
     }
 
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(String.self, forKey: .id)
+        self.name = try container.decode(String.self, forKey: .name)
+        self.kind = try container.decode(String.self, forKey: .kind)
+        self.centerLatDeg = try container.decode(Double.self, forKey: .centerLatDeg)
+        self.centerLonDeg = try container.decode(Double.self, forKey: .centerLonDeg)
+        self.radiusMeters = try container.decode(Double.self, forKey: .radiusMeters)
+        self.jitterLatDeg = try container.decode(Double.self, forKey: .jitterLatDeg)
+        self.jitterLonDeg = try container.decode(Double.self, forKey: .jitterLonDeg)
+        self.createdAtMs = try container.decode(Int64.self, forKey: .createdAtMs)
+        self.active = try container.decodeIfPresent(Bool.self, forKey: .active) ?? true
+    }
+
     public func toNativeCircle() -> NativeCircle {
         NativeCircle(lat: effectiveCenterLatDeg, lon: effectiveCenterLonDeg, radiusMeters: radiusMeters)
     }

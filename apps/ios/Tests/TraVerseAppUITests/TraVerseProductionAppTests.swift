@@ -371,6 +371,24 @@ final class TraVerseProductionAppTests: XCTestCase {
         XCTAssertTrue(xml.contains("55.7750"), "Point outside Privacy Zone must remain in exported GPX")
     }
 
+    func testPersistedPrivacyZoneDecodesBothExplicitActiveAndOmittedDefaultActiveJson() throws {
+        let id = TraVerseUuidV7Generator.generate()
+        let fullJson = """
+            [{"id":"\(id)","name":"Дом","kind":"HOME","centerLatDeg":55.7512,"centerLonDeg":37.6184,"radiusMeters":500.0,"jitterLatDeg":0.0012,"jitterLonDeg":-0.0015,"createdAtMs":1765100000000,"active":true}]
+            """
+        let decodedFull = try JSONDecoder().decode([PersistedPrivacyZone].self, from: Data(fullJson.utf8))
+        XCTAssertEqual(decodedFull.count, 1)
+        XCTAssertEqual(decodedFull[0].id, id)
+        XCTAssertTrue(decodedFull[0].active)
+
+        let omittedActiveJson = """
+            [{"id":"\(id)","name":"Дом","kind":"HOME","centerLatDeg":55.7512,"centerLonDeg":37.6184,"radiusMeters":500.0,"jitterLatDeg":0.0012,"jitterLonDeg":-0.0015,"createdAtMs":1765100000000}]
+            """
+        let decodedOmitted = try JSONDecoder().decode([PersistedPrivacyZone].self, from: Data(omittedActiveJson.utf8))
+        XCTAssertEqual(decodedOmitted, decodedFull)
+        XCTAssertTrue(decodedOmitted[0].active)
+    }
+
     @MainActor
     func testPauseIgnoresGpsFixesAndResumeStartsNewSegmentWithoutDistanceJump() throws {
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("traverse-pause-\(UUID().uuidString)", isDirectory: true)

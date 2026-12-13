@@ -8,8 +8,6 @@ import com.traverse.domain.model.Ride
 import com.traverse.storage.db.cache.UnlockedHexCacheDatabase
 import com.traverse.storage.db.hk.HealthKitDatabase
 import com.traverse.storage.db.main.MainDatabase
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 
 class IosAtlasStorage @Throws(Exception::class) constructor(mainPath: String, hkPath: String, cachePath: String) {
     private val drivers = mutableListOf<NativeSqliteDriver>()
@@ -38,7 +36,7 @@ class IosAtlasStorage @Throws(Exception::class) constructor(mainPath: String, hk
 
     @Throws(Exception::class)
     fun saveMainRide(json: String) {
-        val ride = Json.decodeFromString<Ride>(json)
+        val ride = StorageRepository.BRIDGE_JSON.decodeFromString<Ride>(json)
         require(!ride.provenance.sourceProvider.isHealthKit) {
             "APPLE_HEALTHKIT rides must be saved via importHealthKitRide"
         }
@@ -47,13 +45,12 @@ class IosAtlasStorage @Throws(Exception::class) constructor(mainPath: String, hk
 
     @Throws(Exception::class)
     fun savePrivacyZone(json: String) {
-        val zone = Json.decodeFromString<PrivacyZone>(json)
+        val zone = StorageRepository.BRIDGE_JSON.decodeFromString<PrivacyZone>(json)
         repository.savePrivacyZoneBlocking(zone)
     }
 
     @Throws(Exception::class)
-    fun activePrivacyZonesJson(): String =
-        Json.encodeToString(repository.activePrivacyZonesBlocking())
+    fun activePrivacyZonesJson(): String = repository.activePrivacyZonesJsonBlocking()
 
     @Throws(Exception::class)
     fun deletePrivacyZone(zoneId: String): Boolean =
@@ -64,7 +61,7 @@ class IosAtlasStorage @Throws(Exception::class) constructor(mainPath: String, hk
 
     @Throws(Exception::class)
     fun importHealthKitRide(json: String): Int =
-        repository.importHealthKitRide(Json.decodeFromString<Ride>(json))?.size ?: -1
+        repository.importHealthKitRide(StorageRepository.BRIDGE_JSON.decodeFromString<Ride>(json))?.size ?: -1
 
     @Throws(Exception::class)
     fun exportAtlasEntries(exportedAtMs: Long): Map<String, String> =

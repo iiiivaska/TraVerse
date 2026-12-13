@@ -712,4 +712,43 @@ class StorageRepositoryAndHealthKitTest {
             tmpDir.toFile().deleteRecursively()
         }
     }
+
+    @Test
+    fun activePrivacyZonesBridgeJsonEncodesDefaultsAndAllSwiftExpectedFields() = runTest {
+        JvmStorageFactory.createInMemory().use { bundle ->
+            val zone = PrivacyZone(
+                id = id(1_765_100_000_000L),
+                name = "Дом",
+                kind = PrivacyZoneKind.HOME,
+                centerLatDeg = 55.7512,
+                centerLonDeg = 37.6184,
+                radiusMeters = 500.0,
+                jitterLatDeg = 0.0012,
+                jitterLonDeg = -0.0015,
+                createdAtMs = 1_765_100_000_000L,
+                active = true,
+            )
+            bundle.repository.savePrivacyZoneBlocking(zone)
+
+            val rawJson = bundle.repository.activePrivacyZonesJsonBlocking()
+            assertTrue(rawJson.contains("\"active\":true"), "Bridge JSON must encode default active=true: $rawJson")
+            for (key in listOf(
+                "\"id\"",
+                "\"name\"",
+                "\"kind\"",
+                "\"centerLatDeg\"",
+                "\"centerLonDeg\"",
+                "\"radiusMeters\"",
+                "\"jitterLatDeg\"",
+                "\"jitterLonDeg\"",
+                "\"createdAtMs\"",
+                "\"active\"",
+            )) {
+                assertTrue(rawJson.contains(key), "Bridge JSON missing expected key $key: $rawJson")
+            }
+
+            val roundTripped = StorageRepository.BRIDGE_JSON.decodeFromString<List<PrivacyZone>>(rawJson)
+            assertEquals(listOf(zone), roundTripped)
+        }
+    }
 }

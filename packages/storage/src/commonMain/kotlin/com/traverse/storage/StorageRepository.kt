@@ -75,6 +75,9 @@ class StorageRepository(
         runBlocking { getAllPrivacyZones().filter { it.active } }
     }
 
+    internal fun activePrivacyZonesJsonBlocking(): String =
+        BRIDGE_JSON.encodeToString(activePrivacyZonesBlocking())
+
     internal fun deletePrivacyZoneBlocking(zoneId: String): Boolean = mainDb.transactionWithResult {
         runBlocking { deletePrivacyZone(UuidV7(zoneId)) }
     }
@@ -910,6 +913,13 @@ class StorageRepository(
         val DEFAULT_JSON: Json = Json {
             encodeDefaults = true
             ignoreUnknownKeys = false
+            prettyPrint = false
+        }
+
+        // INVARIANT: encodeDefaults=true ensures Swift Codable bridge receives default fields like PrivacyZone.active.
+        val BRIDGE_JSON: Json = Json {
+            encodeDefaults = true
+            ignoreUnknownKeys = true
             prettyPrint = false
         }
     }
