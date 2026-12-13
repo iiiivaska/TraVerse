@@ -5,6 +5,7 @@ REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 MODE="apk"
 ENSURE_LOCAL_KEYSTORE=0
 SKIP_COMPLIANCE=0
+SELF_TEST=0
 
 usage() {
   cat <<'EOF'
@@ -22,6 +23,7 @@ Options:
                            (${TRAVERSE_SIGNING_DIR:-$HOME/.traverse-signing}/traverse-local-release.jks)
                            when external TRAVERSE_ANDROID_KEYSTORE_* env vars are not set
   --skip-compliance        Skip ./scripts/check-store-compliance.sh --bootstrap --platform android
+  --self-test              Run built-in helper unit checks (tilde expansion & APK resolution)
   -h, --help               Show this help
 EOF
 }
@@ -48,6 +50,10 @@ while [[ $# -gt 0 ]]; do
       SKIP_COMPLIANCE=1
       shift
       ;;
+    --self-test)
+      SELF_TEST=1
+      shift
+      ;;
     -h|--help)
       usage
       exit 0
@@ -59,6 +65,65 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+expand_leading_tilde() {
+  local raw="$1"
+  if [[ "$raw" == "~" ]]; then
+    printf '%s\n' "$HOME"
+  elif [[ "$raw" == "~/"* ]]; then
+    printf '%s\n' "$HOME/${raw:2}"
+  else
+    printf '%s\n' "$raw"
+  fi
+}
+
+resolve_release_apk() {
+  local apk_dir="$1"
+  local meta_file="$apk_dir/output-metadata.json"
+  if [[ -f "$meta_file" ]]; then
+    local meta_out=""
+    meta_out="$(python3 -c '
+import json, sys
+try:
+    data = json.load(open(sys.argv[1], encoding="utf-8"))
+    elems = data.get("elements") or []
+    if elems and isinstance(elems[0].get("outputFile"), str):
+        print(elems[0]["outputFile"])
+except Exception:
+    pass
+' "$meta_file" 2>/dev/null || true)"
+    if [[ -n "$meta_out" && -f "$apk_dir/$meta_out" ]]; then
+      printf '%s\n' "$apk_dir/$meta_out"
+      return 0
+    fi
+  fi
+  if [[ -f "$apk_dir/android-release.apk" ]]; then
+    printf '%s\n' "$apk_dir/android-release.apk"
+    return 0
+  fi
+  if [[ -f "$apk_dir/android-release-unsigned.apk" ]]; then
+    printf '%s\n' "$apk_dir/android-release-unsigned.apk"
+    return 0
+  fi
+  return 1
+}
+
+if [[ "$SELF_TEST" -eq 1 ]]; then
+  [[ "$(expand_leading_tilde "~/keys/test.jks")" == "$HOME/keys/test.jks" ]] || { echo "FAIL: ~/keys/test.jks" >&2; exit 1; }
+  [[ "$(expand_leading_tilde "~")" == "$HOME" ]] || { echo "FAIL: ~" >&2; exit 1; }
+  [[ "$(expand_leading_tilde "/abs/keys/test.jks")" == "/abs/keys/test.jks" ]] || { echo "FAIL: /abs/keys/test.jks" >&2; exit 1; }
+  TMP_APK_DIR="$(mktemp -d)"
+  trap 'rm -rf "$TMP_APK_DIR"' EXIT
+  : > "$TMP_APK_DIR/android-release.apk"
+  : > "$TMP_APK_DIR/android-release-unsigned.apk"
+  [[ "$(resolve_release_apk "$TMP_APK_DIR")" == "$TMP_APK_DIR/android-release.apk" ]] || { echo "FAIL: signed fallback" >&2; exit 1; }
+  printf '{"elements":[{"outputFile":"android-release-unsigned.apk"}]}\n' > "$TMP_APK_DIR/output-metadata.json"
+  [[ "$(resolve_release_apk "$TMP_APK_DIR")" == "$TMP_APK_DIR/android-release-unsigned.apk" ]] || { echo "FAIL: metadata unsigned" >&2; exit 1; }
+  printf '{"elements":[{"outputFile":"android-release.apk"}]}\n' > "$TMP_APK_DIR/output-metadata.json"
+  [[ "$(resolve_release_apk "$TMP_APK_DIR")" == "$TMP_APK_DIR/android-release.apk" ]] || { echo "FAIL: metadata signed" >&2; exit 1; }
+  echo "build-android-release self-test: PASS (6 cases)"
+  exit 0
+fi
 
 detect_android_home() {
   local candidates=(
@@ -166,8 +231,8 @@ fi
 
 has_external_signing() {
   local ks_path="${TRAVERSE_ANDROID_KEYSTORE_PATH:-}"
-  if [[ "$ks_path" == "~/"* ]]; then
-    ks_path="$HOME/${ks_path#~/}"
+  if [[ -n "$ks_path" ]]; then
+    ks_path="$(expand_leading_tilde "$ks_path")"
     export TRAVERSE_ANDROID_KEYSTORE_PATH="$ks_path"
   fi
   [[ -n "$ks_path" ]] &&
@@ -178,7 +243,8 @@ has_external_signing() {
 }
 
 ensure_local_keystore() {
-  local signing_dir="${TRAVERSE_SIGNING_DIR:-$HOME/.traverse-signing}"
+  local signing_dir
+  signing_dir="$(expand_leading_tilde "${TRAVERSE_SIGNING_DIR:-$HOME/.traverse-signing}")"
   mkdir -p "$signing_dir"
   chmod 700 "$signing_dir"
 
@@ -289,14 +355,15 @@ APK_OUT=""
 AAB_OUT=""
 
 if [[ "$MODE" == "apk" || "$MODE" == "both" ]]; then
-  if [[ "$SIGNING_MODE" == "signed" ]]; then
-    APK_OUT="$REPO_ROOT/apps/android/build/outputs/apk/release/android-release.apk"
-  else
-    APK_OUT="$REPO_ROOT/apps/android/build/outputs/apk/release/android-release-unsigned.apk"
-  fi
-  if [[ ! -f "$APK_OUT" ]]; then
-    echo "ERROR: Expected release APK not found at $APK_OUT" >&2
+  APK_OUT="$(resolve_release_apk "$REPO_ROOT/apps/android/build/outputs/apk/release" || true)"
+  if [[ -z "$APK_OUT" || ! -f "$APK_OUT" ]]; then
+    echo "ERROR: Expected release APK not found in $REPO_ROOT/apps/android/build/outputs/apk/release" >&2
     exit 1
+  fi
+  if [[ "$(basename "$APK_OUT")" == "android-release.apk" ]]; then
+    SIGNING_MODE="signed"
+  elif [[ "$(basename "$APK_OUT")" == "android-release-unsigned.apk" ]]; then
+    SIGNING_MODE="unsigned"
   fi
   echo "=== Gate 3 APK Audit ==="
   python3 "$REPO_ROOT/scripts/check-apk-gate3.py" "$APK_OUT" --require-zipalign --max-size-mb 55

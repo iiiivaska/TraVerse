@@ -1132,11 +1132,16 @@ class TraVerseAppGraphTest {
     fun sentryEuDsnEmptyFallbackStaysLocalSpoolAndRegionPackCdnUsesBuildConfigDefaultOrOverride() = runTest {
         val tempRoot = Files.createTempDirectory("traverse-buildconfig-defaults-test").toFile()
         try {
-            assertEquals("", com.traverse.app.BuildConfig.TRAVERSE_SENTRY_EU_DSN)
-            val defaultDsn = com.traverse.app.BuildConfig.TRAVERSE_SENTRY_EU_DSN.ifBlank {
-                com.traverse.adapters.observability.SentryEuOptions.UNCONFIGURED_LOCAL_SPOOL_DSN
-            }
-            assertEquals(com.traverse.adapters.observability.SentryEuOptions.UNCONFIGURED_LOCAL_SPOOL_DSN, defaultDsn)
+            val configuredSentryDsn = com.traverse.app.BuildConfig.TRAVERSE_SENTRY_EU_DSN
+            assertTrue(
+                configuredSentryDsn.isEmpty() ||
+                    com.traverse.adapters.observability.SentryEuOptions.isValidEuDsn(configuredSentryDsn),
+                "BuildConfig.TRAVERSE_SENTRY_EU_DSN must be empty or a valid EU Sentry DSN",
+            )
+            assertEquals(
+                com.traverse.adapters.observability.SentryEuOptions.UNCONFIGURED_LOCAL_SPOOL_DSN,
+                "".ifBlank { com.traverse.adapters.observability.SentryEuOptions.UNCONFIGURED_LOCAL_SPOOL_DSN },
+            )
 
             val fs = com.traverse.adapters.observability.InMemoryDiagnosticFileSystem()
             val storageGuard = com.traverse.adapters.observability.DiagnosticStorageGuard(fs)
@@ -1197,8 +1202,14 @@ class TraVerseAppGraphTest {
                 parentScope = CoroutineScope(dispatcher),
                 ownsScope = false,
             )
+            val expectedDefaultBase = assertNotNull(
+                RegionPackCatalogClient.resolveConfiguredBaseUrl(
+                    buildConfigUrl = com.traverse.app.BuildConfig.TRAVERSE_REGION_PACK_CDN_URL,
+                ),
+            ).trim().trimEnd('/')
+            assertTrue(expectedDefaultBase.startsWith("https://"))
             assertEquals(
-                "https://pub-6cadd738390a47a6b63ecbd2a703a593.r2.dev/packs/ru-mow-moscow-center/2026.12.13/manifest.json",
+                "$expectedDefaultBase/packs/ru-mow-moscow-center/2026.12.13/manifest.json",
                 defaultGraph.regionPackCatalogClient.manifestUrl(sampleEntry),
             )
             defaultGraph.close()

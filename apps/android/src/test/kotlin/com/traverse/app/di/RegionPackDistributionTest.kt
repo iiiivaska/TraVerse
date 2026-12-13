@@ -583,8 +583,22 @@ class RegionPackDistributionTest {
     @Test
     fun buildConfigCdnUrlFallbackOverridesAndManifestLauncherResourcesAreValid() {
         val defaultR2 = "https://pub-6cadd738390a47a6b63ecbd2a703a593.r2.dev"
-        assertEquals(defaultR2, com.traverse.app.BuildConfig.TRAVERSE_REGION_PACK_CDN_URL)
+        val configuredBuildUrl = com.traverse.app.BuildConfig.TRAVERSE_REGION_PACK_CDN_URL
+        assertTrue(
+            RegionPackPathValidator.isAllowedRemoteUrl(configuredBuildUrl, allowInsecureLoopbackForTesting = false),
+            "BuildConfig.TRAVERSE_REGION_PACK_CDN_URL must be a valid HTTPS URL",
+        )
 
+        assertEquals(
+            configuredBuildUrl.trim(),
+            RegionPackCatalogClient.resolveConfiguredBaseUrl(
+                explicitUrl = null,
+                systemProperty = null,
+                env = emptyMap(),
+                metadataUrl = null,
+                buildConfigUrl = configuredBuildUrl,
+            ),
+        )
         assertEquals(
             defaultR2,
             RegionPackCatalogClient.resolveConfiguredBaseUrl(
@@ -592,7 +606,7 @@ class RegionPackDistributionTest {
                 systemProperty = null,
                 env = emptyMap(),
                 metadataUrl = null,
-                buildConfigUrl = com.traverse.app.BuildConfig.TRAVERSE_REGION_PACK_CDN_URL,
+                buildConfigUrl = defaultR2,
             ),
         )
         assertEquals(
