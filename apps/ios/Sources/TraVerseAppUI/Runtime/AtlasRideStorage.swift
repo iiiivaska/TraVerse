@@ -242,6 +242,8 @@ public struct AtlasMainRideRecord: Sendable {
 public protocol AtlasRidePersistencePort: Sendable {
     func hasPersistedRideSync(rideId: String) throws -> Bool
     func saveMainRideSync(record: AtlasMainRideRecord) throws
+    @discardableResult
+    func ingestMainRideSync(record: AtlasMainRideRecord) throws -> String
     func unlockedCellIDsSync() throws -> [UInt64]
     func savePrivacyZoneSync(_ zone: PersistedPrivacyZone) throws
     func activePrivacyZonesSync() throws -> [PersistedPrivacyZone]
@@ -359,85 +361,264 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
             guard let db else { throw CocoaError(.fileWriteUnknown) }
             try execSQL(db, "BEGIN IMMEDIATE TRANSACTION;")
             do {
-                var delWitness: OpaquePointer?
-                defer { sqlite3_finalize(delWitness) }
-                guard sqlite3_prepare_v2(db, "DELETE FROM ride_hex_witness WHERE ride_id = ?;", -1, &delWitness, nil) == SQLITE_OK else {
-                    throw CocoaError(.fileWriteUnknown)
-                }
-                bindText(delWitness, index: 1, value: record.rideId)
-                guard sqlite3_step(delWitness) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
-
-                var delRes7: OpaquePointer?
-                defer { sqlite3_finalize(delRes7) }
-                guard sqlite3_prepare_v2(db, "DELETE FROM ride_res7_index WHERE ride_id = ?;", -1, &delRes7, nil) == SQLITE_OK else {
-                    throw CocoaError(.fileWriteUnknown)
-                }
-                bindText(delRes7, index: 1, value: record.rideId)
-                guard sqlite3_step(delRes7) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
-
-                var upsert: OpaquePointer?
-                defer { sqlite3_finalize(upsert) }
-                let sql = """
-                    INSERT OR REPLACE INTO rides(
-                        id, rider_id, title, started_at_ms, ended_at_ms, distance_meters,
-                        start_h3_res8, h3_library_version, hex_set_format_version, track_json,
-                        source_provider, integrity_flag, social_visibility_eligible
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 4, 1, ?, ?, ?, 1);
-                    """
-                guard sqlite3_prepare_v2(db, sql, -1, &upsert, nil) == SQLITE_OK else {
-                    throw CocoaError(.fileWriteUnknown)
-                }
-                bindText(upsert, index: 1, value: record.rideId)
-                bindText(upsert, index: 2, value: record.riderId)
-                if let title = record.title { bindText(upsert, index: 3, value: title) } else { sqlite3_bind_null(upsert, 3) }
-                sqlite3_bind_int64(upsert, 4, record.startedAtMs)
-                sqlite3_bind_int64(upsert, 5, record.endedAtMs)
-                sqlite3_bind_double(upsert, 6, record.distanceMeters)
-                sqlite3_bind_int64(upsert, 7, Int64(bitPattern: record.startH3Res8))
-                bindText(upsert, index: 8, value: trackJSON)
-                bindText(upsert, index: 9, value: record.sourceProvider)
-                bindText(upsert, index: 10, value: record.integrityFlag.rawValue)
-                guard sqlite3_step(upsert) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
-
-                var insWitness: OpaquePointer?
-                defer { sqlite3_finalize(insWitness) }
-                guard sqlite3_prepare_v2(
-                    db,
-                    "INSERT OR REPLACE INTO ride_hex_witness(ride_id, h3_res10, provenance_bit, unlocked_at_ms) VALUES (?, ?, ?, ?);",
-                    -1, &insWitness, nil
-                ) == SQLITE_OK else {
-                    throw CocoaError(.fileWriteUnknown)
-                }
-                for hex in record.unlockedHexIds {
-                    sqlite3_reset(insWitness)
-                    bindText(insWitness, index: 1, value: record.rideId)
-                    sqlite3_bind_int64(insWitness, 2, Int64(bitPattern: hex))
-                    sqlite3_bind_int(insWitness, 3, Int32(record.provenanceBit))
-                    sqlite3_bind_int64(insWitness, 4, record.endedAtMs)
-                    guard sqlite3_step(insWitness) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
-                }
-
-                var insRes7: OpaquePointer?
-                defer { sqlite3_finalize(insRes7) }
-                guard sqlite3_prepare_v2(
-                    db,
-                    "INSERT OR REPLACE INTO ride_res7_index(ride_id, h3_res7) VALUES (?, ?);",
-                    -1, &insRes7, nil
-                ) == SQLITE_OK else {
-                    throw CocoaError(.fileWriteUnknown)
-                }
-                for parent in record.res7FilterHexIds {
-                    sqlite3_reset(insRes7)
-                    bindText(insRes7, index: 1, value: record.rideId)
-                    sqlite3_bind_int64(insRes7, 2, Int64(bitPattern: parent))
-                    guard sqlite3_step(insRes7) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
-                }
-
+                try writeMainRideLocked(db: db, record: record, trackJSON: trackJSON)
                 try execSQL(db, "COMMIT;")
             } catch {
                 try? execSQL(db, "ROLLBACK;")
                 throw error
             }
+        }
+    }
+
+    // INVARIANT: ADR-003 §2.4 — mirror MultiSourceDeduplicator policy in main.sqlite transaction.
+    @discardableResult
+    public func ingestMainRideSync(record: AtlasMainRideRecord) throws -> String {
+        let trackJSON = try record.encodeRideJSON()
+        return try lock.withLock {
+            guard let db else { throw CocoaError(.fileWriteUnknown) }
+            try execSQL(db, "BEGIN IMMEDIATE TRANSACTION;")
+            do {
+                if try rideExistsLocked(db: db, rideId: record.rideId) {
+                    try writeMainRideLocked(db: db, record: record, trackJSON: trackJSON)
+                    try execSQL(db, "COMMIT;")
+                    return record.rideId
+                }
+
+                let existingCandidates = try loadRideDeduplicationCandidatesLocked(db: db)
+                let incomingHexes = Set(record.unlockedHexIds)
+                var bestCandidate: StoredRideCandidate?
+                var bestOverlap = 0.0
+
+                for candidate in existingCandidates {
+                    guard Self.isDeduplicationCandidate(incoming: record, existing: candidate) else { continue }
+                    let overlap = Self.hexOverlapRatio(incomingHexes, candidate.hexIds)
+                    if overlap >= 0.60 && overlap > bestOverlap {
+                        bestOverlap = overlap
+                        bestCandidate = candidate
+                    }
+                }
+
+                guard let match = bestCandidate else {
+                    try writeMainRideLocked(db: db, record: record, trackJSON: trackJSON)
+                    try execSQL(db, "COMMIT;")
+                    return record.rideId
+                }
+
+                let incomingRank = Self.sourcePriorityRank(record.sourceProvider)
+                let existingRank = Self.sourcePriorityRank(match.sourceProvider)
+                let incomingWins = (incomingRank != existingRank)
+                    ? (incomingRank > existingRank)
+                    : (incomingHexes.count > match.hexIds.count)
+
+                if incomingWins {
+                    try deleteMainRideLocked(db: db, rideId: match.id)
+                    try writeMainRideLocked(db: db, record: record, trackJSON: trackJSON)
+                    try execSQL(db, "COMMIT;")
+                    return record.rideId
+                } else {
+                    try execSQL(db, "COMMIT;")
+                    return match.id
+                }
+            } catch {
+                try? execSQL(db, "ROLLBACK;")
+                throw error
+            }
+        }
+    }
+
+    public func persistedRideCountSync() throws -> Int {
+        try lock.withLock {
+            guard let db else { throw CocoaError(.fileReadUnknown) }
+            var stmt: OpaquePointer?
+            defer { sqlite3_finalize(stmt) }
+            guard sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM rides;", -1, &stmt, nil) == SQLITE_OK,
+                  sqlite3_step(stmt) == SQLITE_ROW else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            return Int(sqlite3_column_int64(stmt, 0))
+        }
+    }
+
+    private struct StoredRideCandidate {
+        let id: String
+        let startedAtMs: Int64
+        let endedAtMs: Int64
+        let distanceMeters: Double
+        let startH3Res8: UInt64
+        let sourceProvider: String
+        let hexIds: Set<UInt64>
+    }
+
+    private func rideExistsLocked(db: OpaquePointer, rideId: String) throws -> Bool {
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, "SELECT 1 FROM rides WHERE id = ? LIMIT 1;", -1, &stmt, nil) == SQLITE_OK else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        bindText(stmt, index: 1, value: rideId)
+        return sqlite3_step(stmt) == SQLITE_ROW
+    }
+
+    private func loadRideDeduplicationCandidatesLocked(db: OpaquePointer) throws -> [StoredRideCandidate] {
+        var hexByRide: [String: Set<UInt64>] = [:]
+        var witnessStmt: OpaquePointer?
+        defer { sqlite3_finalize(witnessStmt) }
+        guard sqlite3_prepare_v2(db, "SELECT ride_id, h3_res10 FROM ride_hex_witness;", -1, &witnessStmt, nil) == SQLITE_OK else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        while sqlite3_step(witnessStmt) == SQLITE_ROW {
+            let rideId = readText(witnessStmt, index: 0)
+            let cell = UInt64(bitPattern: sqlite3_column_int64(witnessStmt, 1))
+            hexByRide[rideId, default: []].insert(cell)
+        }
+
+        var rideStmt: OpaquePointer?
+        defer { sqlite3_finalize(rideStmt) }
+        let sql = """
+            SELECT id, started_at_ms, ended_at_ms, distance_meters, start_h3_res8, source_provider
+            FROM rides
+            ORDER BY started_at_ms ASC, id ASC;
+            """
+        guard sqlite3_prepare_v2(db, sql, -1, &rideStmt, nil) == SQLITE_OK else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        var candidates: [StoredRideCandidate] = []
+        while sqlite3_step(rideStmt) == SQLITE_ROW {
+            let id = readText(rideStmt, index: 0)
+            candidates.append(StoredRideCandidate(
+                id: id,
+                startedAtMs: sqlite3_column_int64(rideStmt, 1),
+                endedAtMs: sqlite3_column_int64(rideStmt, 2),
+                distanceMeters: sqlite3_column_double(rideStmt, 3),
+                startH3Res8: UInt64(bitPattern: sqlite3_column_int64(rideStmt, 4)),
+                sourceProvider: readText(rideStmt, index: 5),
+                hexIds: hexByRide[id] ?? []
+            ))
+        }
+        return candidates
+    }
+
+    private func deleteMainRideLocked(db: OpaquePointer, rideId: String) throws {
+        for sql in [
+            "DELETE FROM ride_hex_witness WHERE ride_id = ?;",
+            "DELETE FROM ride_res7_index WHERE ride_id = ?;",
+            "DELETE FROM rides WHERE id = ?;",
+        ] {
+            var stmt: OpaquePointer?
+            defer { sqlite3_finalize(stmt) }
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            bindText(stmt, index: 1, value: rideId)
+            guard sqlite3_step(stmt) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
+        }
+    }
+
+    private func writeMainRideLocked(db: OpaquePointer, record: AtlasMainRideRecord, trackJSON: String) throws {
+        var delWitness: OpaquePointer?
+        defer { sqlite3_finalize(delWitness) }
+        guard sqlite3_prepare_v2(db, "DELETE FROM ride_hex_witness WHERE ride_id = ?;", -1, &delWitness, nil) == SQLITE_OK else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        bindText(delWitness, index: 1, value: record.rideId)
+        guard sqlite3_step(delWitness) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
+
+        var delRes7: OpaquePointer?
+        defer { sqlite3_finalize(delRes7) }
+        guard sqlite3_prepare_v2(db, "DELETE FROM ride_res7_index WHERE ride_id = ?;", -1, &delRes7, nil) == SQLITE_OK else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        bindText(delRes7, index: 1, value: record.rideId)
+        guard sqlite3_step(delRes7) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
+
+        var upsert: OpaquePointer?
+        defer { sqlite3_finalize(upsert) }
+        let sql = """
+            INSERT OR REPLACE INTO rides(
+                id, rider_id, title, started_at_ms, ended_at_ms, distance_meters,
+                start_h3_res8, h3_library_version, hex_set_format_version, track_json,
+                source_provider, integrity_flag, social_visibility_eligible
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 4, 1, ?, ?, ?, 1);
+            """
+        guard sqlite3_prepare_v2(db, sql, -1, &upsert, nil) == SQLITE_OK else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        bindText(upsert, index: 1, value: record.rideId)
+        bindText(upsert, index: 2, value: record.riderId)
+        if let title = record.title { bindText(upsert, index: 3, value: title) } else { sqlite3_bind_null(upsert, 3) }
+        sqlite3_bind_int64(upsert, 4, record.startedAtMs)
+        sqlite3_bind_int64(upsert, 5, record.endedAtMs)
+        sqlite3_bind_double(upsert, 6, record.distanceMeters)
+        sqlite3_bind_int64(upsert, 7, Int64(bitPattern: record.startH3Res8))
+        bindText(upsert, index: 8, value: trackJSON)
+        bindText(upsert, index: 9, value: record.sourceProvider)
+        bindText(upsert, index: 10, value: record.integrityFlag.rawValue)
+        guard sqlite3_step(upsert) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
+
+        var insWitness: OpaquePointer?
+        defer { sqlite3_finalize(insWitness) }
+        guard sqlite3_prepare_v2(
+            db,
+            "INSERT OR REPLACE INTO ride_hex_witness(ride_id, h3_res10, provenance_bit, unlocked_at_ms) VALUES (?, ?, ?, ?);",
+            -1, &insWitness, nil
+        ) == SQLITE_OK else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        for hex in record.unlockedHexIds {
+            sqlite3_reset(insWitness)
+            bindText(insWitness, index: 1, value: record.rideId)
+            sqlite3_bind_int64(insWitness, 2, Int64(bitPattern: hex))
+            sqlite3_bind_int(insWitness, 3, Int32(record.provenanceBit))
+            sqlite3_bind_int64(insWitness, 4, record.endedAtMs)
+            guard sqlite3_step(insWitness) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
+        }
+
+        var insRes7: OpaquePointer?
+        defer { sqlite3_finalize(insRes7) }
+        guard sqlite3_prepare_v2(
+            db,
+            "INSERT OR REPLACE INTO ride_res7_index(ride_id, h3_res7) VALUES (?, ?);",
+            -1, &insRes7, nil
+        ) == SQLITE_OK else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        for parent in record.res7FilterHexIds {
+            sqlite3_reset(insRes7)
+            bindText(insRes7, index: 1, value: record.rideId)
+            sqlite3_bind_int64(insRes7, 2, Int64(bitPattern: parent))
+            guard sqlite3_step(insRes7) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
+        }
+    }
+
+    private static func isDeduplicationCandidate(incoming: AtlasMainRideRecord, existing: StoredRideCandidate) -> Bool {
+        let startTimeMatch = abs(incoming.startedAtMs - existing.startedAtMs) <= 60_000
+        let startCellMatch = incoming.startH3Res8 == existing.startH3Res8
+        let maxDist = max(incoming.distanceMeters, existing.distanceMeters)
+        let distanceMatch = (maxDist == 0.0) || (abs(incoming.distanceMeters - existing.distanceMeters) / maxDist <= 0.03)
+        if startTimeMatch && startCellMatch && distanceMatch {
+            return true
+        }
+        let durA = max(0, incoming.endedAtMs - incoming.startedAtMs)
+        let durB = max(0, existing.endedAtMs - existing.startedAtMs)
+        let minDur = min(durA, durB)
+        guard minDur > 0 else { return false }
+        let overlapMs = max(0, min(incoming.endedAtMs, existing.endedAtMs) - max(incoming.startedAtMs, existing.startedAtMs))
+        return Double(overlapMs) / Double(minDur) > 0.50
+    }
+
+    private static func hexOverlapRatio(_ a: Set<UInt64>, _ b: Set<UInt64>) -> Double {
+        let minSize = min(a.count, b.count)
+        guard minSize > 0 else { return 0.0 }
+        return Double(a.intersection(b).count) / Double(minSize)
+    }
+
+    private static func sourcePriorityRank(_ provider: String) -> Int {
+        switch provider {
+        case "NATIVE_GPS": return 4
+        case "FILE_IMPORT_FIT": return 3
+        case "APPLE_HEALTHKIT": return 2
+        case "FILE_IMPORT_GPX", "FILE_IMPORT_TCX": return 1
+        default: return 0
         }
     }
 
@@ -590,6 +771,14 @@ public final class LiveAtlasRideStorage: AtlasRideStorage, AtlasRidePersistenceP
         let json = try record.encodeRideJSON()
         try lock.withLock {
             try openLocked().saveMainRide(json: json)
+        }
+    }
+
+    @discardableResult
+    public func ingestMainRideSync(record: AtlasMainRideRecord) throws -> String {
+        let json = try record.encodeRideJSON()
+        return try lock.withLock {
+            try openLocked().ingestMainRide(json: json)
         }
     }
 

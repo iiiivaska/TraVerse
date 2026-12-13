@@ -67,6 +67,18 @@ class StorageRepository(
         saveRide(ride)
     }
 
+    internal fun ingestMainRideBlocking(ride: Ride): String = storageTransaction {
+        require(!ride.provenance.sourceProvider.isHealthKit) {
+            "APPLE_HEALTHKIT rides must be saved via importHealthKitRide"
+        }
+        when (val decision = ingestRideWithDeduplication(ride, MultiSourceDeduplicator())) {
+            is DeduplicationDecision.KeepAsDistinct -> decision.incomingRide.id.value
+            is DeduplicationDecision.IdempotentUpdate -> decision.existingRide.id.value
+            is DeduplicationDecision.MergeDuplicate -> decision.winner.id.value
+            is DeduplicationDecision.SkipSelfWrite -> decision.incomingRideId.value
+        }
+    }
+
     internal fun savePrivacyZoneBlocking(zone: PrivacyZone) = mainDb.transaction {
         runBlocking { savePrivacyZone(zone) }
     }

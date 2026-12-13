@@ -524,11 +524,106 @@ final class TraVerseProductionAppTests: XCTestCase {
                 NativeClassifiedSegment(startIndex: 0, endIndex: 2, classification: .suspectedMotorized, maxSpeedKmh: 62, avgGradePct: -5, distanceMeters: 2224),
             ]
         )
-        bridge.recordImportedActivities([imported])
+        try bridge.recordImportedActivities([imported])
         bridge.overrideQuarantinedDescent()
         try await Task.sleep(nanoseconds: 50_000_000)
         XCTAssertEqual(uiStore.postRide.integrity, .userOverriddenDescent)
         XCTAssertEqual(uiStore.postRide.acceptedDistanceKm, "2.2", "Override must apply to active imported activity (~2.2 km), not stale recorded ride (~0.2 km)")
+    }
+
+    @MainActor
+    func testRecordImportedActivitiesThrowsOnPersistenceFailureWithoutPollutingUnlockedCells() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("traverse-import-fail-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let riderID = TraVerseUuidV7Generator.generate()
+        let nativeCore = MockPersistenceNativeCore()
+        let walRecorder = LiveWalRideRecorder(walDirectoryURL: tmp.appendingPathComponent("wal", isDirectory: true), nativeCore: nativeCore)
+        let bridge = TraVerseLiveRuntimeBridge(
+            persistence: FailingPersistencePort(),
+            riderID: riderID,
+            nativeCore: nativeCore,
+            walRecorder: walRecorder
+        )
+
+        let points = [
+            NativeTrackPoint(timestampMs: 1_000, lat: 55.7500, lon: 37.6100, segment: 0),
+            NativeTrackPoint(timestampMs: 5_000, lat: 55.7520, lon: 37.6100, segment: 0),
+        ]
+        let cells = try nativeCore.trackToCells(points, resolution: 10)
+        let imported = ImportedActivity(
+            track: NativeParsedTrack(format: .gpx, points: points),
+            cells: cells,
+            integrityFlag: .clean
+        )
+
+        XCTAssertThrowsError(try bridge.recordImportedActivities([imported]))
+        XCTAssertTrue(bridge.allUnlockedCellIDs().isEmpty, "Failed import persistence must NOT pollute in-memory unlockedCells")
+
+        let zeroStartCore = MockPersistenceNativeCore(forceZeroRes8: true)
+        let healthyStore = try SqliteAtlasMainStore(mainSqliteURL: tmp.appendingPathComponent("main.sqlite"))
+        defer { healthyStore.close() }
+        let zeroBridge = TraVerseLiveRuntimeBridge(
+            persistence: healthyStore,
+            riderID: riderID,
+            nativeCore: zeroStartCore,
+            walRecorder: LiveWalRideRecorder(walDirectoryURL: tmp.appendingPathComponent("wal2", isDirectory: true), nativeCore: zeroStartCore)
+        )
+        XCTAssertThrowsError(try zeroBridge.recordImportedActivities([imported]))
+        XCTAssertTrue(zeroBridge.allUnlockedCellIDs().isEmpty, "Invalid startRes8 == 0 activity must NOT pollute unlockedCells")
+        XCTAssertEqual(try healthyStore.persistedRideCountSync(), 0)
+    }
+
+    @MainActor
+    func testRecordImportedActivitiesDeduplicatesRepeatedImportInMainSqlite() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("traverse-import-dedup-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let mainDbURL = tmp.appendingPathComponent("main.sqlite")
+        let walDirURL = tmp.appendingPathComponent("wal", isDirectory: true)
+        let riderID = TraVerseUuidV7Generator.generate()
+        let nativeCore = MockPersistenceNativeCore()
+        let walRecorder = LiveWalRideRecorder(walDirectoryURL: walDirURL, nativeCore: nativeCore)
+        let sqliteStore = try SqliteAtlasMainStore(mainSqliteURL: mainDbURL)
+        defer { sqliteStore.close() }
+
+        let bridge = TraVerseLiveRuntimeBridge(
+            persistence: sqliteStore,
+            riderID: riderID,
+            nativeCore: nativeCore,
+            walRecorder: walRecorder
+        )
+
+        let points = [
+            NativeTrackPoint(timestampMs: 1_765_200_000_000, lat: 55.7500, lon: 37.6100, segment: 0),
+            NativeTrackPoint(timestampMs: 1_765_200_030_000, lat: 55.7520, lon: 37.6100, segment: 0),
+            NativeTrackPoint(timestampMs: 1_765_200_060_000, lat: 55.7540, lon: 37.6100, segment: 0),
+        ]
+        let cells = try nativeCore.trackToCells(points, resolution: 10)
+        let gpxActivity = ImportedActivity(
+            track: NativeParsedTrack(format: .gpx, points: points),
+            cells: cells,
+            integrityFlag: .clean
+        )
+
+        try bridge.recordImportedActivities([gpxActivity])
+        XCTAssertEqual(try sqliteStore.persistedRideCountSync(), 1)
+        XCTAssertEqual(Set(bridge.allUnlockedCellIDs()), Set(cells))
+
+        // Re-importing the exact same GPX must NOT create a duplicate Ride row in main.sqlite.
+        try bridge.recordImportedActivities([gpxActivity])
+        XCTAssertEqual(try sqliteStore.persistedRideCountSync(), 1)
+
+        // Importing a higher-priority FIT for the same ride upgrades in-place without leaving duplicates.
+        let fitActivity = ImportedActivity(
+            track: NativeParsedTrack(format: .fit, points: points),
+            cells: cells,
+            integrityFlag: .clean
+        )
+        try bridge.recordImportedActivities([fitActivity])
+        XCTAssertEqual(try sqliteStore.persistedRideCountSync(), 1)
     }
 
     private func makeSyntheticTar(entries: [(String, Data)]) -> Data {
@@ -560,6 +655,7 @@ final class TraVerseProductionAppTests: XCTestCase {
 private struct FailingPersistencePort: AtlasRidePersistencePort {
     func hasPersistedRideSync(rideId: String) throws -> Bool { false }
     func saveMainRideSync(record: AtlasMainRideRecord) throws { throw CocoaError(.fileWriteOutOfSpace) }
+    func ingestMainRideSync(record: AtlasMainRideRecord) throws -> String { throw CocoaError(.fileWriteOutOfSpace) }
     func unlockedCellIDsSync() throws -> [UInt64] { [] }
     func savePrivacyZoneSync(_ zone: PersistedPrivacyZone) throws { throw CocoaError(.fileWriteOutOfSpace) }
     func activePrivacyZonesSync() throws -> [PersistedPrivacyZone] { [] }
@@ -587,12 +683,14 @@ private final class MockLocationManager: LocationManagerControlling, @unchecked 
 private final class MockPersistenceNativeCore: NativeCoreBridging, @unchecked Sendable {
     private let lock = NSLock()
     private let markAllMotorized: Bool
+    private let forceZeroRes8: Bool
     private var nextHandle: UInt64 = 1
     private var walPathByHandle: [UInt64: String] = [:]
     private var walFixesByPath: [String: [NativeTrackPoint]] = [:]
 
-    init(markAllMotorized: Bool = false) {
+    init(markAllMotorized: Bool = false, forceZeroRes8: Bool = false) {
         self.markAllMotorized = markAllMotorized
+        self.forceZeroRes8 = forceZeroRes8
     }
 
     func abiSnapshot() throws -> NativeCoreABISnapshot {
@@ -602,6 +700,9 @@ private final class MockPersistenceNativeCore: NativeCoreBridging, @unchecked Se
     func close() {}
 
     func latLngToCell(lat: Double, lon: Double, resolution: Int32) throws -> UInt64 {
+        if forceZeroRes8 && resolution == 8 {
+            return 0
+        }
         let latBucket = UInt64(max(1, Int(((lat + 90.0) * 1_000.0).rounded())))
         let lonBucket = UInt64(max(1, Int(((lon + 180.0) * 1_000.0).rounded())))
         return (UInt64(max(1, resolution)) << 56) | (latBucket << 24) | lonBucket

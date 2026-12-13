@@ -255,7 +255,7 @@ private final class TraVerseAppController: ObservableObject {
                 bridge?.allUnlockedCellIDs() ?? []
             },
             persistImportedActivities: { [weak bridge] activities in
-                bridge?.recordImportedActivities(activities)
+                try bridge?.recordImportedActivities(activities)
             },
             plannedRoute: { [weak bridge] in
                 bridge?.plannedRoutePoints() ?? []

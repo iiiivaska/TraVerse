@@ -44,6 +44,15 @@ class IosAtlasStorage @Throws(Exception::class) constructor(mainPath: String, hk
     }
 
     @Throws(Exception::class)
+    fun ingestMainRide(json: String): String {
+        val ride = StorageRepository.BRIDGE_JSON.decodeFromString<Ride>(json)
+        require(!ride.provenance.sourceProvider.isHealthKit) {
+            "APPLE_HEALTHKIT rides must be saved via importHealthKitRide"
+        }
+        return repository.ingestMainRideBlocking(ride)
+    }
+
+    @Throws(Exception::class)
     fun savePrivacyZone(json: String) {
         val zone = StorageRepository.BRIDGE_JSON.decodeFromString<PrivacyZone>(json)
         repository.savePrivacyZoneBlocking(zone)

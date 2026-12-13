@@ -254,54 +254,57 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         return record
     }
 
-    public func recordImportedActivities(_ activities: [ImportedActivity]) {
+    public func recordImportedActivities(_ activities: [ImportedActivity]) throws {
         guard !activities.isEmpty else { return }
+        var processedCount = 0
         var lastPersisted: (ImportedActivity, String, Int64, Int64)?
         for activity in activities {
             guard let first = activity.track.points.first, let lastPoint = activity.track.points.last else { continue }
             let startMs = max(0, first.timestampMs)
             let endMs = max(startMs, lastPoint.timestampMs)
+            let startRes8 = try nativeCore.latLngToCell(lat: first.lat, lon: first.lon, resolution: 8)
+            guard startRes8 != 0 else { continue }
             let rideId = TraVerseUuidV7Generator.generate(timestampMs: startMs)
-            let startRes8 = (try? nativeCore.latLngToCell(lat: first.lat, lon: first.lon, resolution: 8)) ?? 0
-            let res7Parents = (try? Set(activity.cells.map { try nativeCore.cellToParent($0, resolution: 7) }).sorted()) ?? []
-            let classification = try? nativeCore.classifyTrack(activity.track.points, elevationProvider: elevationProvider)
-            let distanceMeters: Double
-            if let classification {
-                distanceMeters = LiveWalRideRecorder.computeEligibleDistanceMeters(
-                    fixes: activity.track.points,
-                    classification: classification,
-                    includeMotorized: activity.integrityFlag == .userOverriddenDescent
-                )
-            } else {
-                distanceMeters = 0.0
-            }
+            let res7Parents = try Set(activity.cells.map { try nativeCore.cellToParent($0, resolution: 7) }).sorted()
+            let classification = try nativeCore.classifyTrack(activity.track.points, elevationProvider: elevationProvider)
+            let distanceMeters = LiveWalRideRecorder.computeEligibleDistanceMeters(
+                fixes: activity.track.points,
+                classification: classification,
+                includeMotorized: activity.integrityFlag == .userOverriddenDescent
+            )
             let providerName: String
             switch activity.track.format {
             case .fit: providerName = "FILE_IMPORT_FIT"
             case .gpx: providerName = "FILE_IMPORT_GPX"
             case .tcx: providerName = "FILE_IMPORT_TCX"
             }
-            if startRes8 != 0 {
-                let record = AtlasMainRideRecord(
-                    rideId: rideId,
-                    riderId: riderID,
-                    title: nil,
-                    startedAtMs: startMs,
-                    endedAtMs: endMs,
-                    distanceMeters: distanceMeters,
-                    startH3Res8: startRes8,
-                    unlockedHexIds: activity.cells.sorted(),
-                    res7FilterHexIds: res7Parents,
-                    sourceProvider: providerName,
-                    integrityFlag: activity.integrityFlag,
-                    fixes: activity.track.points
-                )
-                try? persistence.saveMainRideSync(record: record)
-            }
+            let record = AtlasMainRideRecord(
+                rideId: rideId,
+                riderId: riderID,
+                title: nil,
+                startedAtMs: startMs,
+                endedAtMs: endMs,
+                distanceMeters: distanceMeters,
+                startH3Res8: startRes8,
+                unlockedHexIds: activity.cells.sorted(),
+                res7FilterHexIds: res7Parents,
+                sourceProvider: providerName,
+                integrityFlag: activity.integrityFlag,
+                fixes: activity.track.points
+            )
+            // INVARIANT: ADR-003 §2.4 — deduplicate and commit to main.sqlite BEFORE updating in-memory unlockedCells.
+            let canonicalRideId = try persistence.ingestMainRideSync(record: record)
+            let persistedHexes = try persistence.unlockedCellIDsSync()
             lock.withLock {
-                unlockedCells.formUnion(activity.cells)
+                unlockedCells = Set(persistedHexes)
             }
-            lastPersisted = (activity, rideId, startMs, endMs)
+            processedCount += 1
+            if canonicalRideId == rideId {
+                lastPersisted = (activity, canonicalRideId, startMs, endMs)
+            }
+        }
+        guard processedCount > 0 else {
+            throw CocoaError(.fileReadCorruptFile)
         }
         guard let (last, lastRideId, startMs, endMs) = lastPersisted else { return }
         lock.withLock {

@@ -751,4 +751,43 @@ class StorageRepositoryAndHealthKitTest {
             assertEquals(listOf(zone), roundTripped)
         }
     }
+
+    @Test
+    fun ingestMainRideBlockingDeduplicatesRepeatedImportsAndUpgradesByPriority() = runTest {
+        JvmStorageFactory.createInMemory().use { bundle ->
+            val repo = bundle.repository
+            val hexes = setOf(HexId(90_001L), HexId(90_002L), HexId(90_003L))
+
+            val firstGpx = ride(
+                provider = SourceProvider.FILE_IMPORT_GPX,
+                startMs = 50_000_000L,
+                endMs = 51_200_000L,
+                distanceMeters = 5_000.0,
+                hexes = hexes,
+            )
+            val duplicateGpx = ride(
+                provider = SourceProvider.FILE_IMPORT_GPX,
+                startMs = 50_000_000L,
+                endMs = 51_200_000L,
+                distanceMeters = 5_000.0,
+                hexes = hexes,
+            )
+            val upgradedFit = ride(
+                provider = SourceProvider.FILE_IMPORT_FIT,
+                startMs = 50_000_000L,
+                endMs = 51_200_000L,
+                distanceMeters = 5_000.0,
+                hexes = hexes,
+            )
+
+            assertEquals(firstGpx.id.value, repo.ingestMainRideBlocking(firstGpx))
+            assertEquals(firstGpx.id.value, repo.ingestMainRideBlocking(duplicateGpx))
+            assertEquals(1, repo.getMainRidesOnly().size)
+
+            assertEquals(upgradedFit.id.value, repo.ingestMainRideBlocking(upgradedFit))
+            val mainRides = repo.getMainRidesOnly()
+            assertEquals(1, mainRides.size)
+            assertEquals(SourceProvider.FILE_IMPORT_FIT, mainRides.single().provenance.sourceProvider)
+        }
+    }
 }
