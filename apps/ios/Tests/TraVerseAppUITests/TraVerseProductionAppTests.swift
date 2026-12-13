@@ -626,6 +626,105 @@ final class TraVerseProductionAppTests: XCTestCase {
         XCTAssertEqual(try sqliteStore.persistedRideCountSync(), 1)
     }
 
+    @MainActor
+    func testLiveNewHexCountExcludesBaselineAlreadyUnlockedAtlasCells() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("traverse-hud-baseline-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let mainDbURL = tmp.appendingPathComponent("main.sqlite")
+        let walDirURL = tmp.appendingPathComponent("wal", isDirectory: true)
+        let riderID = TraVerseUuidV7Generator.generate()
+        let nativeCore = MockPersistenceNativeCore()
+        let walRecorder = LiveWalRideRecorder(walDirectoryURL: walDirURL, nativeCore: nativeCore)
+        let sqliteStore = try SqliteAtlasMainStore(mainSqliteURL: mainDbURL)
+        defer { sqliteStore.close() }
+
+        let bridge = TraVerseLiveRuntimeBridge(
+            persistence: sqliteStore,
+            riderID: riderID,
+            nativeCore: nativeCore,
+            walRecorder: walRecorder
+        )
+        let uiStore = TraVerseUiStore(intentForwarder: bridge)
+        bridge.attach(store: uiStore)
+
+        // Persist an initial ride unlocking two hexes.
+        let existingPoints = [
+            NativeTrackPoint(timestampMs: 1_000, lat: 55.7500, lon: 37.6100, segment: 0),
+            NativeTrackPoint(timestampMs: 5_000, lat: 55.7520, lon: 37.6100, segment: 0),
+        ]
+        let existingCells = try nativeCore.trackToCells(existingPoints, resolution: 10)
+        let imported = ImportedActivity(
+            track: NativeParsedTrack(format: .gpx, points: existingPoints),
+            cells: existingCells,
+            integrityFlag: .clean
+        )
+        try bridge.recordImportedActivities([imported])
+
+        // Start a new ride and revisit those same two hexes -> HUD must report 0 new hexes ("000").
+        XCTAssertTrue(bridge.startRide(title: "Repeat Loop"))
+        bridge.recordLiveFix(NativeTrackPoint(timestampMs: 10_000, lat: 55.7500, lon: 37.6100, segment: 0))
+        bridge.recordLiveFix(NativeTrackPoint(timestampMs: 15_000, lat: 55.7520, lon: 37.6100, segment: 0))
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(bridge.liveNewHexCount, 0)
+        XCTAssertEqual(uiStore.activeRide.newHexesFormatted, "000")
+
+        // Ride into 2 unexplored hexes -> HUD must report 2 new hexes ("002").
+        bridge.recordLiveFix(NativeTrackPoint(timestampMs: 20_000, lat: 55.7600, lon: 37.6200, segment: 0))
+        bridge.recordLiveFix(NativeTrackPoint(timestampMs: 25_000, lat: 55.7650, lon: 37.6250, segment: 0))
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(bridge.liveNewHexCount, 2)
+        XCTAssertEqual(uiStore.activeRide.newHexesFormatted, "002")
+    }
+
+    @MainActor
+    func testFinalizeFailureStopsLocationLeavesFinalizingPhaseAndPreservesWal() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("traverse-finalize-recover-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let walDirURL = tmp.appendingPathComponent("wal", isDirectory: true)
+        let riderID = TraVerseUuidV7Generator.generate()
+        let rideID = TraVerseUuidV7Generator.generate()
+        let nativeCore = MockPersistenceNativeCore()
+        let walRecorder = LiveWalRideRecorder(walDirectoryURL: walDirURL, nativeCore: nativeCore)
+        let fakeManager = MockLocationManager(status: .authorizedAlways)
+        let locationAdapter = LiveCoreLocationAdapter(
+            manager: fakeManager,
+            filter: LiveLocationFixFilter(allowSimulatedLocations: true),
+            walRecorder: walRecorder
+        )
+
+        let bridge = TraVerseLiveRuntimeBridge(
+            persistence: FailingPersistencePort(),
+            riderID: riderID,
+            nativeCore: nativeCore,
+            walRecorder: walRecorder,
+            pauseController: locationAdapter
+        )
+        let uiStore = TraVerseUiStore(initialRoute: .rideHudActiveSunlight, intentForwarder: bridge)
+        uiStore.activeRide.phase = .finalizing
+        bridge.attach(store: uiStore)
+
+        try locationAdapter.startBackgroundSession(rideId: rideID)
+        XCTAssertTrue(locationAdapter.isUpdatingLocation)
+        try walRecorder.appendFix(NativeTrackPoint(timestampMs: 1_000, lat: 55.7500, lon: 37.6100, segment: 0))
+        try walRecorder.appendFix(NativeTrackPoint(timestampMs: 2_000, lat: 55.7510, lon: 37.6100, segment: 0))
+        let walURL = walRecorder.walFileURL(for: rideID)
+
+        let finalized = bridge.finalizeActiveRideFromWal()
+        XCTAssertNil(finalized)
+        XCTAssertFalse(locationAdapter.isUpdatingLocation, "CoreLocation updates must stop when finalization fails")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: walURL.path), "WAL must stay intact on disk when SQLite commit fails")
+
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertNotEqual(uiStore.activeRide.phase, .finalizing, "UI must exit locked .finalizing phase on failure")
+        XCTAssertEqual(uiStore.activeRide.phase, .idle)
+        XCTAssertEqual(uiStore.currentRoute, .mapHomeDefault)
+        XCTAssertNotNil(uiStore.atlasMap.errorMessage)
+    }
+
     private func makeSyntheticTar(entries: [(String, Data)]) -> Data {
         var out = Data()
         for (name, payload) in entries {

@@ -498,6 +498,7 @@ public protocol RideRecordingPauseControlling: AnyObject, Sendable {
     var currentSegmentIndex: UInt32 { get }
     func pauseRecording()
     func resumeRecording()
+    func stopBackgroundSession()
 }
 
 public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, RideRecordingPauseControlling, CLLocationManagerDelegate, @unchecked Sendable {

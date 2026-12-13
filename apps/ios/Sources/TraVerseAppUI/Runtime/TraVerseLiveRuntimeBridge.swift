@@ -72,6 +72,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     private var activeDistanceMeters: Double = 0
     private var activeElapsedMs: Int64 = 0
     private var activeCells = Set<UInt64>()
+    private var rideBaselineCells = Set<UInt64>()
     private var unlockedCells = Set<UInt64>()
     private var persistedPrivacyZones: [PersistedPrivacyZone] = []
     private var activeOverrideTarget: PostRideOverrideTarget?
@@ -159,7 +160,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     }
 
     public var liveNewHexCount: Int {
-        lock.withLock { activeCells.count }
+        lock.withLock { activeCells.subtracting(rideBaselineCells).count }
     }
 
     @MainActor
@@ -328,7 +329,9 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
 
         let cell = try? nativeCore.latLngToCell(lat: point.lat, lon: point.lon, resolution: 10)
         let (distance, elapsedMs, hexCount, storeRef): (Double, Int64, Int, TraVerseUiStore?) = lock.withLock {
-            guard !isPaused else { return (activeDistanceMeters, activeElapsedMs, activeCells.count, nil) }
+            guard !isPaused else {
+                return (activeDistanceMeters, activeElapsedMs, activeCells.subtracting(rideBaselineCells).count, nil)
+            }
             if let prev = lastFix, prev.segment == point.segment {
                 activeDistanceMeters += LiveLocationFixFilter.haversineMeters(
                     lat1: prev.lat, lon1: prev.lon,
@@ -340,7 +343,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             if let cell {
                 activeCells.insert(cell)
             }
-            return (activeDistanceMeters, activeElapsedMs, activeCells.count, store)
+            return (activeDistanceMeters, activeElapsedMs, activeCells.subtracting(rideBaselineCells).count, store)
         }
         guard let storeRef else { return }
         Task { @MainActor in
@@ -360,7 +363,10 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     }
 
     public func startRide(title: String?) -> Bool {
+        let persisted = (try? persistence.unlockedCellIDsSync()) ?? []
         lock.withLock {
+            unlockedCells.formUnion(persisted)
+            rideBaselineCells = unlockedCells
             activeRideTitle = title
             isPaused = false
             lastFix = nil
@@ -373,10 +379,10 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
 
     @discardableResult
     public func finalizeActiveRideFromWal() -> RecoveredWalRide? {
-        let (storeRef, rideTitle) = lock.withLock {
+        let (storeRef, rideTitle, pauseControllerRef) = lock.withLock {
             isPaused = false
             lastFix = nil
-            return (store, activeRideTitle)
+            return (store, activeRideTitle, pauseController)
         }
         let activeRideId = walRecorder.currentRideId
         // INVARIANT: ADR-003 §2.3 — keep WAL intact during recovery; delete WAL only after main.sqlite commit succeeds.
@@ -384,13 +390,17 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         do {
             recovered = try walRecorder.finalizeActiveRide(confirmedDescent: false, removeWalAfterRecovery: false)
         } catch {
+            pauseControllerRef?.stopBackgroundSession()
             Task { @MainActor in
-                storeRef?.activeRide.errorMessage = "Не удалось прочитать WAL-файл заезда — данные сохранены для восстановления."
+                storeRef?.notifyRideFinalizationFailed(
+                    message: "Не удалось прочитать WAL-файл заезда — данные сохранены на диске для восстановления."
+                )
             }
             return nil
         }
 
         guard let recovered else {
+            pauseControllerRef?.stopBackgroundSession()
             if let activeRideId {
                 walRecorder.removeWalFile(rideId: activeRideId)
             }
@@ -401,14 +411,17 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         do {
             _ = try persistRecoveredRideSync(recovered, title: rideTitle)
         } catch {
+            pauseControllerRef?.stopBackgroundSession()
             Task { @MainActor in
-                storeRef?.activeRide.errorMessage = "Не удалось сохранить заезд в main.sqlite — WAL сохранён на диске."
-                storeRef?.atlasMap.errorMessage = "Ошибка сохранения заезда — данные восстановятся при следующем запуске."
+                storeRef?.notifyRideFinalizationFailed(
+                    message: "Не удалось сохранить заезд в main.sqlite — WAL сохранён на диске для восстановления."
+                )
             }
             return nil
         }
 
         walRecorder.removeWalFile(rideId: recovered.rideId)
+        pauseControllerRef?.stopBackgroundSession()
         Task { @MainActor in
             storeRef?.notifyCompletedRideAvailable(rideId: recovered.rideId)
             storeRef?.applyRecoveredWalRide(recovered)
