@@ -566,23 +566,35 @@ class TraVerseUiNavigationAndProjectionTest {
 
     @Test
     fun legalLinksDefaultToCanonicalHttpsUrlsAndFallbackOnInvalidOverride() {
-        assertEquals("https://traverse.bike/privacy", TraVerseLegalLinks.privacyPolicyUrl)
-        assertEquals("https://traverse.bike/terms", TraVerseLegalLinks.termsOfUseUrl)
-        assertEquals(
-            "https://legal.traverse.bike/privacy",
-            TraVerseLegalLinks.resolvePrivacyPolicyUrl("https://legal.traverse.bike/privacy"),
-        )
-        assertEquals(
-            "https://legal.traverse.bike/terms",
-            TraVerseLegalLinks.resolveTermsOfUseUrl("https://legal.traverse.bike/terms"),
-        )
+        assertEquals("https://traverse-bike.pages.dev/privacy", TraVerseLegalLinks.DEFAULT_PRIVACY_POLICY_URL)
+        assertEquals("https://traverse-bike.pages.dev/terms", TraVerseLegalLinks.DEFAULT_TERMS_OF_USE_URL)
+        assertEquals("https://traverse-bike.pages.dev/privacy", com.traverse.app.BuildConfig.TRAVERSE_PRIVACY_POLICY_URL)
+        assertEquals("https://traverse-bike.pages.dev/terms", com.traverse.app.BuildConfig.TRAVERSE_TERMS_OF_USE_URL)
+        assertEquals("https://traverse-bike.pages.dev/privacy", TraVerseLegalLinks.privacyPolicyUrl)
+        assertEquals("https://traverse-bike.pages.dev/terms", TraVerseLegalLinks.termsOfUseUrl)
         assertEquals(
             "https://traverse.bike/privacy",
-            TraVerseLegalLinks.resolvePrivacyPolicyUrl("http://traverse.bike/privacy"),
+            TraVerseLegalLinks.resolvePrivacyPolicyUrl("https://traverse.bike/privacy"),
         )
         assertEquals(
             "https://traverse.bike/terms",
+            TraVerseLegalLinks.resolveTermsOfUseUrl("https://traverse.bike/terms"),
+        )
+        assertEquals(
+            "https://traverse-bike.pages.dev/privacy",
+            TraVerseLegalLinks.resolvePrivacyPolicyUrl("http://traverse.bike/privacy"),
+        )
+        assertEquals(
+            "https://traverse-bike.pages.dev/privacy",
+            TraVerseLegalLinks.resolvePrivacyPolicyUrl("javascript:alert(1)"),
+        )
+        assertEquals(
+            "https://traverse-bike.pages.dev/terms",
             TraVerseLegalLinks.resolveTermsOfUseUrl("   "),
+        )
+        assertEquals(
+            "https://traverse-bike.pages.dev/terms",
+            TraVerseLegalLinks.resolveTermsOfUseUrl("https://"),
         )
     }
 }

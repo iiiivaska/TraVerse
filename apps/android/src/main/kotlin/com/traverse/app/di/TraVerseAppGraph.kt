@@ -245,7 +245,7 @@ class TraVerseAppGraph private constructor(
             startCellResolver: StartCellResolverPort? = null,
             trackHexResolver: TrackHexResolverPort? = null,
             hexCenterResolver: ((HexId) -> GeoCoordinate?)? = null,
-            sentryEuDsn: String = SentryEuOptions.UNCONFIGURED_LOCAL_SPOOL_DSN,
+            sentryEuDsn: String = BuildConfig.TRAVERSE_SENTRY_EU_DSN.ifBlank { SentryEuOptions.UNCONFIGURED_LOCAL_SPOOL_DSN },
             telemetryTransport: TelemetryTransport? = null,
             telemetryBackend: TelemetryBackendPort? = null,
             regionPackCdnBaseUrl: String? = null,
@@ -324,6 +324,7 @@ class TraVerseAppGraph private constructor(
             val resolvedCdnUrl = RegionPackCatalogClient.resolveConfiguredBaseUrl(
                 explicitUrl = regionPackCdnBaseUrl,
                 metadataUrl = metadataCdnUrl,
+                buildConfigUrl = BuildConfig.TRAVERSE_REGION_PACK_CDN_URL,
             )
 
             val activityTracker = CurrentActivityTracker(context.applicationContext as? Application)
@@ -454,7 +455,9 @@ class TraVerseAppGraph private constructor(
             telemetryTransport: TelemetryTransport? = null,
             telemetryBackend: TelemetryBackendPort? = null,
             monotonicClock: MonotonicClock = JvmMonotonicClock,
-            regionPackCdnBaseUrl: String? = RegionPackCatalogClient.resolveConfiguredBaseUrl(),
+            regionPackCdnBaseUrl: String? = RegionPackCatalogClient.resolveConfiguredBaseUrl(
+                buildConfigUrl = BuildConfig.TRAVERSE_REGION_PACK_CDN_URL,
+            ),
             regionPackHttpTransport: RegionPackHttpTransport? = null,
             onDiagnostic: ((String) -> Unit)? = null,
         ): TraVerseAppGraph {
