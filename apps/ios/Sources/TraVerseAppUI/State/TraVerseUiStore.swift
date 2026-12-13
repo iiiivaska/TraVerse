@@ -35,6 +35,7 @@ public final class TraVerseUiStore: ObservableObject {
     private let healthKitImportPort: (any TraVerseHealthKitImportPort)?
     private let routeGpxExportPort: (any TraVerseRouteGpxExportPort)?
     private let regionPackDownloadPort: (any TraVerseRegionPackDownloadPort)?
+    private let onRegionPackInstalled: (@MainActor (String) async -> Void)?
     private let billingPort: (any TraVerseBillingPort)?
     private let intentForwarder: (any TraVerseKmpIntentForwarding)?
 
@@ -51,6 +52,7 @@ public final class TraVerseUiStore: ObservableObject {
         healthKitImportPort: (any TraVerseHealthKitImportPort)? = nil,
         routeGpxExportPort: (any TraVerseRouteGpxExportPort)? = nil,
         regionPackDownloadPort: (any TraVerseRegionPackDownloadPort)? = nil,
+        onRegionPackInstalled: (@MainActor (String) async -> Void)? = nil,
         billingPort: (any TraVerseBillingPort)? = nil,
         intentForwarder: (any TraVerseKmpIntentForwarding)? = nil,
         atlasMap: AtlasMapUiSnapshot = .previewDefault,
@@ -75,6 +77,7 @@ public final class TraVerseUiStore: ObservableObject {
         self.healthKitImportPort = healthKitImportPort
         self.routeGpxExportPort = routeGpxExportPort
         self.regionPackDownloadPort = regionPackDownloadPort
+        self.onRegionPackInstalled = onRegionPackInstalled
         self.billingPort = billingPort ?? (appGraph?.entitlements as? any TraVerseBillingPort)
 
         var initialAtlas = atlasMap
@@ -159,6 +162,9 @@ public final class TraVerseUiStore: ObservableObject {
                 atlasMap.activeDownloadProgress = result.progressFraction
                 atlasMap.hasOfflineDownloadInterruption = false
                 if result.isComplete {
+                    if let onRegionPackInstalled {
+                        await onRegionPackInstalled(atlasMap.activePackName)
+                    }
                     appGraph?.atlasMap.loadAtlas()
                 }
             } catch let error as POSIXError where error.code == .ENOSPC {
@@ -424,6 +430,17 @@ public final class TraVerseUiStore: ObservableObject {
     }
 
     public func notifyRideStartFailed(message: String) {
+        activeRide.phase = .idle
+        activeRide.completedRideId = nil
+        activeRide.errorMessage = message
+        appGraph?.locationSession.stopBackgroundSession()
+        if currentRoute == .rideHudActiveSunlight || currentRoute == .rideHudGpsLostTunnel {
+            navigate(to: .mapHomeDefault)
+        }
+        atlasMap.errorMessage = message
+    }
+
+    public func notifyRideFinalizationFailed(message: String) {
         activeRide.phase = .idle
         activeRide.completedRideId = nil
         activeRide.errorMessage = message

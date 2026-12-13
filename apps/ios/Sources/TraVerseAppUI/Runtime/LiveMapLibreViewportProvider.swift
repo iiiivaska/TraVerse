@@ -6,29 +6,88 @@ import TraVerseDesignSystem
 
 @MainActor
 public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, ObservableObject {
-    let basemap: URL
-    let route: [RedactedGeoPoint]
+    public nonisolated static let defaultOverviewCenter = RedactedGeoPoint(latDeg: 55.751244, lonDeg: 37.618423)
+
+    private let regionPacksRoot: URL
+    public private(set) var basemap: URL?
+    public private(set) var route: [RedactedGeoPoint]
     private(set) var cells: [FogCellInput]
     @Published private(set) var revision: UInt64 = 0
     private var reloadID: UInt64 = 0
     private let viewports = NSHashTable<AtlasFogViewport>.weakObjects()
-    let center: RedactedGeoPoint
+    public private(set) var center: RedactedGeoPoint
+
+    public var hasInstalledPack: Bool { basemap != nil }
 
     public init(installedPack: URL, regionPacksRoot: URL, route: [RedactedGeoPoint], cells: [FogCellInput], center: RedactedGeoPoint) throws {
         let root = regionPacksRoot.resolvingSymlinksInPath().standardizedFileURL
-        let basemap = installedPack.appendingPathComponent("basemap.pmtiles").resolvingSymlinksInPath().standardizedFileURL
-        guard basemap.isFileURL, basemap.deletingLastPathComponent().deletingLastPathComponent().path == root.path,
-              try basemap.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { throw CocoaError(.fileReadNoPermission) }
-        self.basemap = basemap
+        self.regionPacksRoot = root
+        self.basemap = try Self.validatedBasemapURL(installedPack: installedPack, regionPacksRoot: root)
         self.route = route
         self.cells = cells
         self.center = center
     }
 
+    public init(
+        regionPacksRoot: URL,
+        route: [RedactedGeoPoint] = [],
+        cells: [FogCellInput] = [],
+        center: RedactedGeoPoint = LiveMapLibreViewportProvider.defaultOverviewCenter
+    ) {
+        self.regionPacksRoot = regionPacksRoot.resolvingSymlinksInPath().standardizedFileURL
+        self.basemap = nil
+        self.route = route
+        self.cells = cells
+        self.center = center
+    }
+
+    public func mountInstalledPack(
+        _ installedPack: URL,
+        center: RedactedGeoPoint? = nil,
+        route: [RedactedGeoPoint]? = nil
+    ) throws {
+        let validated = try Self.validatedBasemapURL(installedPack: installedPack, regionPacksRoot: regionPacksRoot)
+        self.basemap = validated
+        if let center { self.center = center }
+        if let route { self.route = route }
+        revision &+= 1
+    }
+
+    public static func firstInstalledPackDirectory(in regionPacksRoot: URL) -> URL? {
+        let fm = FileManager.default
+        let root = regionPacksRoot.resolvingSymlinksInPath().standardizedFileURL
+        guard let children = try? fm.contentsOfDirectory(
+            at: root,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return nil
+        }
+        for candidate in children.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            let isDir = (try? candidate.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+            guard isDir else { continue }
+            let manifestURL = candidate.appendingPathComponent("manifest.json")
+            if fm.fileExists(atPath: manifestURL.path),
+               (try? validatedBasemapURL(installedPack: candidate, regionPacksRoot: root)) != nil {
+                return candidate
+            }
+        }
+        return nil
+    }
+
+    private static func validatedBasemapURL(installedPack: URL, regionPacksRoot: URL) throws -> URL {
+        let basemap = installedPack.appendingPathComponent("basemap.pmtiles").resolvingSymlinksInPath().standardizedFileURL
+        guard basemap.isFileURL, basemap.deletingLastPathComponent().deletingLastPathComponent().path == regionPacksRoot.path,
+              try basemap.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        return basemap
+    }
+
     public func makeMapViewport(context: TraVerseMapViewportContext, onSelectCoordinate: ((RedactedGeoPoint) -> Void)?) -> AnyView {
         guard context.style != .sharePostcard else { return AnyView(context.mapFogTokens.fog.color) }
         #if canImport(MapLibre) && canImport(UIKit)
-        return AnyView(AtlasMapView(provider: self, settings: context, select: onSelectCoordinate).id(ObjectIdentifier(self)))
+        return AnyView(LiveAtlasMapHost(provider: self, settings: context, select: onSelectCoordinate))
         #else
         return AnyView(OffscreenAtlasMask(provider: self, settings: context))
         #endif
@@ -135,9 +194,30 @@ private struct OffscreenAtlasMask: View {
 import MapLibre
 import UIKit
 
+private struct LiveAtlasMapHost: View {
+    @ObservedObject var provider: LiveMapLibreViewportProvider
+    let settings: TraVerseMapViewportContext
+    let select: ((RedactedGeoPoint) -> Void)?
+
+    var body: some View {
+        AtlasMapView(
+            provider: provider,
+            basemap: provider.basemap,
+            center: provider.center,
+            revision: provider.revision,
+            settings: settings,
+            select: select
+        )
+        .id(ObjectIdentifier(provider))
+    }
+}
+
 private struct AtlasMapView: UIViewRepresentable {
     @Environment(\.tvTheme) var theme
     let provider: LiveMapLibreViewportProvider
+    let basemap: URL?
+    let center: RedactedGeoPoint
+    let revision: UInt64
     let settings: TraVerseMapViewportContext
     let select: ((RedactedGeoPoint) -> Void)?
 
@@ -170,8 +250,11 @@ private struct AtlasMapView: UIViewRepresentable {
         }
         map.automaticallyAdjustsContentInset = false
         map.contentInset.bottom = viewDockInset
-        map.setCenter(CLLocationCoordinate2D(latitude: provider.center.latDeg, longitude: provider.center.lonDeg),
-            zoomLevel: 15, animated: false)
+        map.setCenter(
+            CLLocationCoordinate2D(latitude: center.latDeg, longitude: center.lonDeg),
+            zoomLevel: basemap == nil ? 10 : 15,
+            animated: false
+        )
         if let style = map.style { context.coordinator.mapView(map, didFinishLoading: style) }
         map.addGestureRecognizer(UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:))))
         return map
@@ -180,10 +263,21 @@ private struct AtlasMapView: UIViewRepresentable {
     func updateUIView(_ map: MLNMapView, context: Context) {
         let delegate = context.coordinator
         let previous = delegate.view
+        let basemapChanged = previous.basemap != basemap
         let changed = previous.theme.mode != theme.mode || previous.settings.isReliefMode != settings.isReliefMode ||
-            previous.settings.isFogOverlayVisible != settings.isFogOverlayVisible || previous.provider !== provider
+            previous.settings.isFogOverlayVisible != settings.isFogOverlayVisible || previous.provider !== provider ||
+            basemapChanged || previous.revision != revision
         delegate.view = self
-        if changed { map.styleJSON = delegate.style(self) }
+        if changed {
+            map.styleJSON = delegate.style(self)
+            if basemapChanged, basemap != nil {
+                map.setCenter(
+                    CLLocationCoordinate2D(latitude: center.latDeg, longitude: center.lonDeg),
+                    zoomLevel: 14,
+                    animated: false
+                )
+            }
+        }
     }
 
     @MainActor final class Coordinator: NSObject, @preconcurrency MLNMapViewDelegate {
@@ -195,7 +289,7 @@ private struct AtlasMapView: UIViewRepresentable {
         }
 
         func style(_ view: AtlasMapView) -> String {
-            (try? OfflineAtlasStyle.json(basemap: view.provider.basemap, theme: view.theme, relief: view.settings.isReliefMode)) ?? "{}"
+            (try? OfflineAtlasStyle.json(basemap: view.basemap, theme: view.theme, relief: view.settings.isReliefMode)) ?? "{}"
         }
 
         @objc func tapped(_ gesture: UITapGestureRecognizer) {

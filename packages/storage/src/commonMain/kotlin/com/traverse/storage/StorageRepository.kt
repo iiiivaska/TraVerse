@@ -59,6 +59,41 @@ class StorageRepository(
     internal fun hasExternalWorkout(externalId: String): Boolean =
         hkDb.healthKitDatabaseQueries.hasExternalWorkout(externalId).executeAsOne()
 
+    internal fun hasRideBlocking(rideId: String): Boolean =
+        mainDb.mainDatabaseQueries.selectRideById(rideId).executeAsOneOrNull() != null ||
+            hkDb.healthKitDatabaseQueries.selectHkRideById(rideId).executeAsOneOrNull() != null
+
+    internal fun saveRideBlocking(ride: Ride) = storageTransaction {
+        saveRide(ride)
+    }
+
+    internal fun ingestMainRideBlocking(ride: Ride): String = storageTransaction {
+        require(!ride.provenance.sourceProvider.isHealthKit) {
+            "APPLE_HEALTHKIT rides must be saved via importHealthKitRide"
+        }
+        when (val decision = ingestRideWithDeduplication(ride, MultiSourceDeduplicator())) {
+            is DeduplicationDecision.KeepAsDistinct -> decision.incomingRide.id.value
+            is DeduplicationDecision.IdempotentUpdate -> decision.existingRide.id.value
+            is DeduplicationDecision.MergeDuplicate -> decision.winner.id.value
+            is DeduplicationDecision.SkipSelfWrite -> decision.incomingRideId.value
+        }
+    }
+
+    internal fun savePrivacyZoneBlocking(zone: PrivacyZone) = mainDb.transaction {
+        runBlocking { savePrivacyZone(zone) }
+    }
+
+    internal fun activePrivacyZonesBlocking(): List<PrivacyZone> = mainDb.transactionWithResult {
+        runBlocking { getAllPrivacyZones().filter { it.active } }
+    }
+
+    internal fun activePrivacyZonesJsonBlocking(): String =
+        BRIDGE_JSON.encodeToString(activePrivacyZonesBlocking())
+
+    internal fun deletePrivacyZoneBlocking(zoneId: String): Boolean = mainDb.transactionWithResult {
+        runBlocking { deletePrivacyZone(UuidV7(zoneId)) }
+    }
+
     internal fun importHealthKitRide(ride: Ride): Set<HexId>? = storageTransaction {
         require(ride.provenance.sourceProvider == SourceProvider.APPLE_HEALTHKIT)
         val externalId = requireNotNull(ride.provenance.externalSourceId)
@@ -890,6 +925,13 @@ class StorageRepository(
         val DEFAULT_JSON: Json = Json {
             encodeDefaults = true
             ignoreUnknownKeys = false
+            prettyPrint = false
+        }
+
+        // INVARIANT: encodeDefaults=true ensures Swift Codable bridge receives default fields like PrivacyZone.active.
+        val BRIDGE_JSON: Json = Json {
+            encodeDefaults = true
+            ignoreUnknownKeys = true
             prettyPrint = false
         }
     }

@@ -712,4 +712,82 @@ class StorageRepositoryAndHealthKitTest {
             tmpDir.toFile().deleteRecursively()
         }
     }
+
+    @Test
+    fun activePrivacyZonesBridgeJsonEncodesDefaultsAndAllSwiftExpectedFields() = runTest {
+        JvmStorageFactory.createInMemory().use { bundle ->
+            val zone = PrivacyZone(
+                id = id(1_765_100_000_000L),
+                name = "Дом",
+                kind = PrivacyZoneKind.HOME,
+                centerLatDeg = 55.7512,
+                centerLonDeg = 37.6184,
+                radiusMeters = 500.0,
+                jitterLatDeg = 0.0012,
+                jitterLonDeg = -0.0015,
+                createdAtMs = 1_765_100_000_000L,
+                active = true,
+            )
+            bundle.repository.savePrivacyZoneBlocking(zone)
+
+            val rawJson = bundle.repository.activePrivacyZonesJsonBlocking()
+            assertTrue(rawJson.contains("\"active\":true"), "Bridge JSON must encode default active=true: $rawJson")
+            for (key in listOf(
+                "\"id\"",
+                "\"name\"",
+                "\"kind\"",
+                "\"centerLatDeg\"",
+                "\"centerLonDeg\"",
+                "\"radiusMeters\"",
+                "\"jitterLatDeg\"",
+                "\"jitterLonDeg\"",
+                "\"createdAtMs\"",
+                "\"active\"",
+            )) {
+                assertTrue(rawJson.contains(key), "Bridge JSON missing expected key $key: $rawJson")
+            }
+
+            val roundTripped = StorageRepository.BRIDGE_JSON.decodeFromString<List<PrivacyZone>>(rawJson)
+            assertEquals(listOf(zone), roundTripped)
+        }
+    }
+
+    @Test
+    fun ingestMainRideBlockingDeduplicatesRepeatedImportsAndUpgradesByPriority() = runTest {
+        JvmStorageFactory.createInMemory().use { bundle ->
+            val repo = bundle.repository
+            val hexes = setOf(HexId(90_001L), HexId(90_002L), HexId(90_003L))
+
+            val firstGpx = ride(
+                provider = SourceProvider.FILE_IMPORT_GPX,
+                startMs = 50_000_000L,
+                endMs = 51_200_000L,
+                distanceMeters = 5_000.0,
+                hexes = hexes,
+            )
+            val duplicateGpx = ride(
+                provider = SourceProvider.FILE_IMPORT_GPX,
+                startMs = 50_000_000L,
+                endMs = 51_200_000L,
+                distanceMeters = 5_000.0,
+                hexes = hexes,
+            )
+            val upgradedFit = ride(
+                provider = SourceProvider.FILE_IMPORT_FIT,
+                startMs = 50_000_000L,
+                endMs = 51_200_000L,
+                distanceMeters = 5_000.0,
+                hexes = hexes,
+            )
+
+            assertEquals(firstGpx.id.value, repo.ingestMainRideBlocking(firstGpx))
+            assertEquals(firstGpx.id.value, repo.ingestMainRideBlocking(duplicateGpx))
+            assertEquals(1, repo.getMainRidesOnly().size)
+
+            assertEquals(upgradedFit.id.value, repo.ingestMainRideBlocking(upgradedFit))
+            val mainRides = repo.getMainRidesOnly()
+            assertEquals(1, mainRides.size)
+            assertEquals(SourceProvider.FILE_IMPORT_FIT, mainRides.single().provenance.sourceProvider)
+        }
+    }
 }
