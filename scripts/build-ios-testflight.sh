@@ -431,7 +431,9 @@ XCODEBUILD_ARGS=(
   -destination "generic/platform=iOS"
   -archivePath "$ARCHIVE_PATH"
   -derivedDataPath "$CACHE_DIR/DerivedData"
-  "PRODUCT_BUNDLE_IDENTIFIER=$BUNDLE_ID"
+  # Pass target-scoped TRAVERSE_BUNDLE_ID (not global PRODUCT_BUNDLE_IDENTIFIER)
+  # so SwiftPM resource bundles keep distinct CFBundleIdentifier values (prevents ITMS-90685).
+  "TRAVERSE_BUNDLE_ID=$BUNDLE_ID"
   "MARKETING_VERSION=$MARKETING_VERSION"
   "CURRENT_PROJECT_VERSION=$BUILD_NUMBER"
   "TRAVERSE_IOS_NATIVE_CORE=$NATIVE_DYLIB"
@@ -520,13 +522,16 @@ if [[ "$INSTALL_NAME" != "@rpath/TraVerseNativeCore.framework/TraVerseNativeCore
   exit 1
 fi
 
-python3 - "$APP_BUNDLE/Info.plist" "$FW_PLIST" "$CDN_URL" "$BUNDLE_ID" "$MARKETING_VERSION" "$BUILD_NUMBER" <<'PY'
-import plistlib, sys
+python3 - "$APP_BUNDLE" "$APP_BUNDLE/Info.plist" "$FW_PLIST" "$CDN_URL" "$BUNDLE_ID" "$MARKETING_VERSION" "$BUILD_NUMBER" <<'PY'
+import os, plistlib, sys
 
-plist_path, fw_plist_path, expected_cdn, expected_bundle_id, expected_version, expected_build = sys.argv[1:7]
+app_bundle_dir, plist_path, fw_plist_path, expected_cdn, expected_bundle_id, expected_version, expected_build = sys.argv[1:8]
 with open(plist_path, "rb") as f:
     info = plistlib.load(f)
 
+assert info.get("CFBundleIdentifier") == expected_bundle_id, (
+    f"Bad main app CFBundleIdentifier: {info.get('CFBundleIdentifier')} != {expected_bundle_id}"
+)
 assert info.get("UIBackgroundModes") == ["location"], f"Bad UIBackgroundModes: {info.get('UIBackgroundModes')}"
 assert info.get("ITSAppUsesNonExemptEncryption") is False, f"Bad ITSAppUsesNonExemptEncryption: {info.get('ITSAppUsesNonExemptEncryption')}"
 assert info.get("TRAVERSE_REGION_PACK_CDN_URL") == expected_cdn, f"Bad CDN URL: {info.get('TRAVERSE_REGION_PACK_CDN_URL')}"
@@ -551,10 +556,38 @@ assert fw_info.get("CFBundleVersion") == expected_build, f"Bad FW build number: 
 assert fw_info.get("MinimumOSVersion") == "16.4", f"Bad FW MinimumOSVersion: {fw_info.get('MinimumOSVersion')}"
 assert fw_info.get("CFBundleSupportedPlatforms") == ["iPhoneOS"], f"Bad FW platforms: {fw_info.get('CFBundleSupportedPlatforms')}"
 
+# ITMS-90685 gate: every nested .bundle / .framework must have a unique CFBundleIdentifier != main app bundle ID.
+seen_bundle_ids = {expected_bundle_id: "Info.plist"}
+nested_bundles = []
+for root, _dirs, files in os.walk(app_bundle_dir):
+    if "Info.plist" not in files:
+        continue
+    full_plist = os.path.join(root, "Info.plist")
+    rel_plist = os.path.relpath(full_plist, app_bundle_dir)
+    if rel_plist == "Info.plist":
+        continue
+    parent_name = os.path.basename(root)
+    if not (parent_name.endswith(".bundle") or parent_name.endswith(".framework")):
+        continue
+    with open(full_plist, "rb") as f:
+        nested_info = plistlib.load(f)
+    bid = str(nested_info.get("CFBundleIdentifier") or "").strip()
+    assert bid, f"ITMS-90685 violation: missing CFBundleIdentifier in {rel_plist}"
+    assert bid != expected_bundle_id, (
+        f"ITMS-90685 violation: nested bundle {rel_plist} collides with main app CFBundleIdentifier '{expected_bundle_id}'"
+    )
+    assert bid not in seen_bundle_ids, (
+        f"ITMS-90685 violation: duplicate CFBundleIdentifier '{bid}' in {rel_plist} and {seen_bundle_ids[bid]}"
+    )
+    seen_bundle_ids[bid] = rel_plist
+    nested_bundles.append((rel_plist, bid))
+
 print(
-    f"Verified Info.plist + TraVerseNativeCore.framework "
-    f"(v{expected_version} build {expected_build}, ITMS-90171 clean, 0 loose *.dylib, otool -D & vtool IOS OK)"
+    f"Verified Info.plist + TraVerseNativeCore.framework + {len(nested_bundles)} nested bundle(s) "
+    f"(v{expected_version} build {expected_build}, ITMS-90171 & ITMS-90685 clean, 0 loose *.dylib, otool -D & vtool IOS OK)"
 )
+for rel_plist, bid in sorted(nested_bundles):
+    print(f"  - {rel_plist}: {bid}")
 PY
 
 ICON_PATH="$APP_DIR/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"

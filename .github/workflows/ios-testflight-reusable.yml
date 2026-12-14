@@ -295,46 +295,9 @@ jobs:
           printf '%s' "$IOS_PROVISIONING_PROFILE_BASE64" | tr -d '[:space:]' | base64 --decode > "$PROFILE_TMP"
           chmod 600 "$P12_PATH" "$PROFILE_TMP"
 
-          PROFILE_META="$(python3 - "$PROFILE_TMP" "$APPLE_TEAM_ID" <<'PY'
-          import plistlib, subprocess, sys
-          profile_path, expected_team_id = sys.argv[1], sys.argv[2].strip()
-          res = subprocess.run(["security", "cms", "-D", "-i", profile_path], capture_output=True, check=True)
-          data = plistlib.loads(res.stdout)
-          uuid = str(data["UUID"])
-          name = str(data["Name"])
-          teams = data.get("TeamIdentifier") or []
-          profile_team = str(teams[0]).strip() if teams else ""
-          if not profile_team:
-              print("::error::Provisioning profile is missing TeamIdentifier.", file=sys.stderr)
-              sys.exit(1)
-          if profile_team != expected_team_id:
-              print(
-                  f"::error::APPLE_TEAM_ID secret ('{expected_team_id}') does not match "
-                  f"provisioning profile TeamIdentifier ('{profile_team}').",
-                  file=sys.stderr,
-              )
-              sys.exit(1)
-          entitlements = data.get("Entitlements") or {}
-          app_id = str(entitlements.get("application-identifier") or "").strip()
-          prefix = f"{profile_team}."
-          if not app_id.startswith(prefix):
-              print(
-                  f"::error::Provisioning profile Entitlements.application-identifier "
-                  f"('{app_id}') does not start with TeamIdentifier prefix ('{prefix}').",
-                  file=sys.stderr,
-              )
-              sys.exit(1)
-          bundle_id = app_id[len(prefix):]
-          if not bundle_id or "*" in bundle_id:
-              print(
-                  f"::error::Provisioning profile bundle_id ('{bundle_id}') is empty or contains wildcard '*' "
-                  "(App Store Connect / TestFlight requires an explicit App ID).",
-                  file=sys.stderr,
-              )
-              sys.exit(1)
-          print(f"{uuid}\t{name}\t{bundle_id}")
-          PY
-          )"
+          PROFILE_META="$(python3 scripts/asc-testflight-distribute.py parse-profile \
+            --profile "$PROFILE_TMP" \
+            --expected-team-id "$APPLE_TEAM_ID")"
           IFS=$'\t' read -r PROFILE_UUID PROFILE_NAME PROFILE_BUNDLE_ID <<<"$PROFILE_META"
 
           PROFILES_DIR="$HOME/Library/MobileDevice/Provisioning Profiles"

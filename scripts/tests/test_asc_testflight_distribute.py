@@ -6,6 +6,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import plistlib
 import subprocess
 import sys
 import tempfile
@@ -519,6 +520,84 @@ class AscWorkflowTests(unittest.TestCase):
             self.assertTrue(plan["dry_run"])
             self.assertTrue(plan["submit_beta_review"])
             self.assertEqual(plan["locales_prepared"], {"ru": 4, "en-US": 4})
+
+
+class ProvisioningProfileParserTests(unittest.TestCase):
+    def _plist(self, payload: Dict[str, Any]) -> bytes:
+        return plistlib.dumps(payload)
+
+    def test_valid_explicit_profile_extracts_uuid_name_team_and_bundle_id(self) -> None:
+        raw = self._plist(
+            {
+                "UUID": "11111111-2222-3333-4444-555555555555",
+                "Name": "TraVerse App Store",
+                "TeamIdentifier": ["ABC1234567"],
+                "Entitlements": {
+                    "application-identifier": "ABC1234567.com.iiiivaska.traverse.app",
+                },
+            }
+        )
+        meta = mod.parse_provisioning_profile_plist(raw, expected_team_id="ABC1234567")
+        self.assertEqual(
+            meta,
+            {
+                "uuid": "11111111-2222-3333-4444-555555555555",
+                "name": "TraVerse App Store",
+                "team_id": "ABC1234567",
+                "bundle_id": "com.iiiivaska.traverse.app",
+            },
+        )
+
+    def test_missing_or_mismatched_team_identifier_raises(self) -> None:
+        missing_team = self._plist(
+            {
+                "UUID": "u-1",
+                "Name": "Profile",
+                "TeamIdentifier": [],
+                "Entitlements": {"application-identifier": "ABC1234567.com.iiiivaska.traverse.app"},
+            }
+        )
+        with self.assertRaisesRegex(ValueError, "missing TeamIdentifier"):
+            mod.parse_provisioning_profile_plist(missing_team, expected_team_id="ABC1234567")
+
+        wrong_team = self._plist(
+            {
+                "UUID": "u-2",
+                "Name": "Profile",
+                "TeamIdentifier": ["ZZZZZZZZZZ"],
+                "Entitlements": {"application-identifier": "ZZZZZZZZZZ.com.iiiivaska.traverse.app"},
+            }
+        )
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            mod.parse_provisioning_profile_plist(wrong_team, expected_team_id="ABC1234567")
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            mod.parse_provisioning_profile_plist(wrong_team, expected_team_id="")
+
+    def test_bad_application_identifier_prefix_raises(self) -> None:
+        bad_prefix = self._plist(
+            {
+                "UUID": "u-3",
+                "Name": "Profile",
+                "TeamIdentifier": ["ABC1234567"],
+                "Entitlements": {"application-identifier": "OTHER12345.com.iiiivaska.traverse.app"},
+            }
+        )
+        with self.assertRaisesRegex(ValueError, "does not start with TeamIdentifier prefix"):
+            mod.parse_provisioning_profile_plist(bad_prefix, expected_team_id="ABC1234567")
+
+    def test_wildcard_or_empty_bundle_id_raises(self) -> None:
+        for app_id in ("ABC1234567.com.iiiivaska.*", "ABC1234567.*", "ABC1234567."):
+            with self.subTest(app_id=app_id):
+                raw = self._plist(
+                    {
+                        "UUID": "u-4",
+                        "Name": "Wildcard",
+                        "TeamIdentifier": ["ABC1234567"],
+                        "Entitlements": {"application-identifier": app_id},
+                    }
+                )
+                with self.assertRaisesRegex(ValueError, "empty or contains wildcard"):
+                    mod.parse_provisioning_profile_plist(raw, expected_team_id="ABC1234567")
 
 
 if __name__ == "__main__":
