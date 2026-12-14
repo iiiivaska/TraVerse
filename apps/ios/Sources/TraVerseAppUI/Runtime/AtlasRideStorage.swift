@@ -126,6 +126,206 @@ public struct PersistedPrivacyZone: Codable, Equatable, Sendable, CustomStringCo
     }
 }
 
+public struct PersistedTrackPoint: Codable, Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let latDeg: Double
+    public let lonDeg: Double
+    public let timestampMs: Int64
+    public let altitudeMeters: Double?
+    public let horizontalAccuracyMeters: Double?
+    public let speedMps: Double?
+
+    public var description: String { "PersistedTrackPoint(<redacted>)" }
+    public var debugDescription: String { "PersistedTrackPoint(<redacted>)" }
+
+    public init(
+        latDeg: Double,
+        lonDeg: Double,
+        timestampMs: Int64,
+        altitudeMeters: Double? = nil,
+        horizontalAccuracyMeters: Double? = nil,
+        speedMps: Double? = nil
+    ) {
+        self.latDeg = latDeg
+        self.lonDeg = lonDeg
+        self.timestampMs = timestampMs
+        self.altitudeMeters = altitudeMeters
+        self.horizontalAccuracyMeters = horizontalAccuracyMeters
+        self.speedMps = speedMps
+    }
+}
+
+public struct PersistedTrackSegment: Codable, Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let index: Int
+    public let points: [PersistedTrackPoint]
+    public let suspectedMotorized: Bool
+
+    public var description: String { "PersistedTrackSegment(<redacted>)" }
+    public var debugDescription: String { "PersistedTrackSegment(<redacted>)" }
+
+    public init(index: Int, points: [PersistedTrackPoint], suspectedMotorized: Bool = false) {
+        self.index = max(0, index)
+        self.points = points
+        self.suspectedMotorized = suspectedMotorized
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.index = try container.decode(Int.self, forKey: .index)
+        self.points = try container.decode([PersistedTrackPoint].self, forKey: .points)
+        self.suspectedMotorized = try container.decodeIfPresent(Bool.self, forKey: .suspectedMotorized) ?? false
+    }
+}
+
+public struct PersistedTrack: Codable, Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let id: String
+    public let rideId: String
+    public let formatVersion: Int
+    public let segments: [PersistedTrackSegment]
+
+    public var description: String { "PersistedTrack(<redacted>)" }
+    public var debugDescription: String { "PersistedTrack(<redacted>)" }
+
+    public init(id: String, rideId: String, formatVersion: Int = 1, segments: [PersistedTrackSegment]) {
+        self.id = id
+        self.rideId = rideId
+        self.formatVersion = max(1, formatVersion)
+        self.segments = segments
+    }
+}
+
+public struct PersistedMainRideSnapshot: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let rideId: String
+    public let integrityFlag: NativeIntegrityFlag
+    public let distanceMeters: Double
+    public let unlockedHexIds: [UInt64]
+    public let track: PersistedTrack?
+
+    public var quarantinedSegmentCount: Int {
+        track?.segments.filter(\.suspectedMotorized).count ?? 0
+    }
+
+    public var description: String { "PersistedMainRideSnapshot(<redacted>)" }
+    public var debugDescription: String { "PersistedMainRideSnapshot(<redacted>)" }
+}
+
+// INVARIANT: Mirror packages/platform-adapters TrackClassificationMapper.buildSegments so KMP PostRideSummaryViewModel sees identical quarantine boundaries after restart.
+public enum TrackClassificationMapper {
+    public static func buildSegments(
+        fixes: [NativeTrackPoint],
+        classification: NativeTrackClassification?,
+        dropDiscardedFixes: Bool = false,
+        overrideMotorizedToFalse: Bool = false
+    ) -> [PersistedTrackSegment] {
+        guard !fixes.isEmpty else { return [] }
+        guard let classification, !classification.segments.isEmpty else {
+            return buildRawSegments(fixes)
+        }
+
+        var cleanMask = [Bool](repeating: false, count: fixes.count)
+        var motorizedMask = [Bool](repeating: false, count: fixes.count)
+        var breakBefore = [Bool](repeating: false, count: fixes.count)
+
+        for seg in classification.segments {
+            switch seg.classification {
+            case .clean, .interpolatedGap, .unverifiedNoTimestamp:
+                let start = max(0, seg.startIndex)
+                let end = min(fixes.count, seg.endIndex)
+                if start < end {
+                    for i in start..<end {
+                        cleanMask[i] = true
+                    }
+                }
+            case .breakTeleport:
+                let target = seg.endIndex - 1
+                if target >= 0 && target < fixes.count {
+                    breakBefore[target] = true
+                }
+            case .suspectedMotorized, .driftFiltered:
+                break
+            }
+        }
+
+        if !overrideMotorizedToFalse {
+            for seg in classification.segments where seg.classification == .suspectedMotorized {
+                let start = max(0, seg.startIndex)
+                let end = min(fixes.count, seg.endIndex)
+                guard start < end else { continue }
+                let from = (start < fixes.count && cleanMask[start] && start + 1 < end) ? start + 1 : start
+                for i in from..<end {
+                    motorizedMask[i] = true
+                }
+            }
+        }
+
+        var result = [PersistedTrackSegment]()
+        var currentPoints = [PersistedTrackPoint]()
+        var currentMotorized = false
+        var prevInputSegment: UInt32?
+        var outIndex = 0
+
+        for i in fixes.indices {
+            let fix = fixes[i]
+            guard isValidCoordinate(fix.lat, fix.lon), fix.timestampMs >= 0 else { continue }
+            if dropDiscardedFixes && i < classification.pointDiscarded.count && classification.pointDiscarded[i] {
+                continue
+            }
+            let point = makeTrackPoint(fix)
+            let motorized = motorizedMask[i]
+            let shouldSplit = !currentPoints.isEmpty && (
+                breakBefore[i] ||
+                prevInputSegment != fix.segment ||
+                motorized != currentMotorized
+            )
+            if shouldSplit {
+                result.append(PersistedTrackSegment(index: outIndex, points: currentPoints, suspectedMotorized: currentMotorized))
+                outIndex += 1
+                currentPoints = []
+            }
+            if currentPoints.isEmpty {
+                currentMotorized = motorized
+            }
+            currentPoints.append(point)
+            prevInputSegment = fix.segment
+        }
+
+        if !currentPoints.isEmpty {
+            result.append(PersistedTrackSegment(index: outIndex, points: currentPoints, suspectedMotorized: currentMotorized))
+        }
+        return result
+    }
+
+    private static func buildRawSegments(_ fixes: [NativeTrackPoint]) -> [PersistedTrackSegment] {
+        var grouped: [UInt32: [PersistedTrackPoint]] = [:]
+        var segmentOrder: [UInt32] = []
+        for fix in fixes {
+            guard isValidCoordinate(fix.lat, fix.lon), fix.timestampMs >= 0 else { continue }
+            if grouped[fix.segment] == nil {
+                segmentOrder.append(fix.segment)
+            }
+            grouped[fix.segment, default: []].append(makeTrackPoint(fix))
+        }
+        return segmentOrder.enumerated().compactMap { idx, segKey in
+            guard let pts = grouped[segKey], !pts.isEmpty else { return nil }
+            return PersistedTrackSegment(index: idx, points: pts, suspectedMotorized: false)
+        }
+    }
+
+    private static func makeTrackPoint(_ fix: NativeTrackPoint) -> PersistedTrackPoint {
+        PersistedTrackPoint(
+            latDeg: fix.lat,
+            lonDeg: fix.lon,
+            timestampMs: fix.timestampMs,
+            altitudeMeters: fix.altitude.isFinite ? Double(fix.altitude) : nil,
+            horizontalAccuracyMeters: (fix.accuracy.isFinite && fix.accuracy >= 0) ? Double(fix.accuracy) : nil,
+            speedMps: (fix.speed.isFinite && fix.speed >= 0) ? Double(fix.speed) : nil
+        )
+    }
+
+    private static func isValidCoordinate(_ lat: Double, _ lon: Double) -> Bool {
+        lat.isFinite && lon.isFinite && (-90.0...90.0).contains(lat) && (-180.0...180.0).contains(lon)
+    }
+}
+
 public struct AtlasMainRideRecord: Sendable {
     public let rideId: String
     public let riderId: String
@@ -139,6 +339,8 @@ public struct AtlasMainRideRecord: Sendable {
     public let sourceProvider: String
     public let integrityFlag: NativeIntegrityFlag
     public let fixes: [NativeTrackPoint]
+    public let classification: NativeTrackClassification?
+    public let dropDiscardedFixes: Bool
 
     public init(
         rideId: String,
@@ -152,7 +354,9 @@ public struct AtlasMainRideRecord: Sendable {
         res7FilterHexIds: [UInt64],
         sourceProvider: String = "NATIVE_GPS",
         integrityFlag: NativeIntegrityFlag = .clean,
-        fixes: [NativeTrackPoint]
+        fixes: [NativeTrackPoint],
+        classification: NativeTrackClassification? = nil,
+        dropDiscardedFixes: Bool = false
     ) {
         self.rideId = rideId
         self.riderId = riderId
@@ -166,6 +370,8 @@ public struct AtlasMainRideRecord: Sendable {
         self.sourceProvider = sourceProvider
         self.integrityFlag = integrityFlag
         self.fixes = fixes
+        self.classification = classification
+        self.dropDiscardedFixes = dropDiscardedFixes
     }
 
     public var provenanceBit: Int {
@@ -178,32 +384,57 @@ public struct AtlasMainRideRecord: Sendable {
         }
     }
 
+    public func buildTrack() -> PersistedTrack {
+        let segments = TrackClassificationMapper.buildSegments(
+            fixes: fixes,
+            classification: classification,
+            dropDiscardedFixes: dropDiscardedFixes,
+            overrideMotorizedToFalse: integrityFlag == .userOverriddenDescent
+        )
+        return PersistedTrack(
+            id: TraVerseUuidV7Generator.generate(),
+            rideId: rideId,
+            formatVersion: 1,
+            segments: segments
+        )
+    }
+
+    public func encodeTrackJSON() throws -> String {
+        guard sourceProvider != "APPLE_HEALTHKIT" else {
+            throw TraVerseAtlasBackupError.healthKitPhiPathForbidden
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let data = try encoder.encode(buildTrack())
+        return String(decoding: data, as: UTF8.self)
+    }
+
     public func encodeRideJSON() throws -> String {
         guard sourceProvider != "APPLE_HEALTHKIT" else {
             throw TraVerseAtlasBackupError.healthKitPhiPathForbidden
         }
-        let grouped = Dictionary(grouping: fixes, by: \.segment).sorted { $0.key < $1.key }
-        let segments: [[String: Any]] = grouped.enumerated().map { idx, entry in
-            let points: [[String: Any]] = entry.value.map { pt in
+        let track = buildTrack()
+        let segments: [[String: Any]] = track.segments.map { seg in
+            let points: [[String: Any]] = seg.points.map { pt in
                 var obj: [String: Any] = [
-                    "latDeg": pt.lat,
-                    "lonDeg": pt.lon,
-                    "timestampMs": max(0, pt.timestampMs),
+                    "latDeg": pt.latDeg,
+                    "lonDeg": pt.lonDeg,
+                    "timestampMs": pt.timestampMs,
                 ]
-                if pt.altitude.isFinite {
-                    obj["altitudeMeters"] = Double(pt.altitude)
+                if let altitude = pt.altitudeMeters {
+                    obj["altitudeMeters"] = altitude
                 }
-                if pt.accuracy.isFinite && pt.accuracy >= 0 {
-                    obj["horizontalAccuracyMeters"] = Double(pt.accuracy)
+                if let accuracy = pt.horizontalAccuracyMeters {
+                    obj["horizontalAccuracyMeters"] = accuracy
                 }
-                if pt.speed.isFinite && pt.speed >= 0 {
-                    obj["speedMps"] = Double(pt.speed)
+                if let speed = pt.speedMps {
+                    obj["speedMps"] = speed
                 }
                 return obj
             }
             return [
-                "index": idx,
-                "suspectedMotorized": false,
+                "index": seg.index,
+                "suspectedMotorized": seg.suspectedMotorized,
                 "points": points,
             ]
         }
@@ -225,9 +456,9 @@ public struct AtlasMainRideRecord: Sendable {
             "hexSetFormatVersion": 1,
             "provenance": provenance,
             "track": [
-                "id": TraVerseUuidV7Generator.generate(),
-                "rideId": rideId,
-                "formatVersion": 1,
+                "id": track.id,
+                "rideId": track.rideId,
+                "formatVersion": track.formatVersion,
                 "segments": segments,
             ] as [String: Any],
         ]
@@ -356,7 +587,7 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
     }
 
     public func saveMainRideSync(record: AtlasMainRideRecord) throws {
-        let trackJSON = try record.encodeRideJSON()
+        let trackJSON = try record.encodeTrackJSON()
         try lock.withLock {
             guard let db else { throw CocoaError(.fileWriteUnknown) }
             try execSQL(db, "BEGIN IMMEDIATE TRANSACTION;")
@@ -373,7 +604,7 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
     // INVARIANT: ADR-003 §2.4 — mirror MultiSourceDeduplicator policy in main.sqlite transaction.
     @discardableResult
     public func ingestMainRideSync(record: AtlasMainRideRecord) throws -> String {
-        let trackJSON = try record.encodeRideJSON()
+        let trackJSON = try record.encodeTrackJSON()
         return try lock.withLock {
             guard let db else { throw CocoaError(.fileWriteUnknown) }
             try execSQL(db, "BEGIN IMMEDIATE TRANSACTION;")
@@ -436,6 +667,52 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
                 throw CocoaError(.fileReadUnknown)
             }
             return Int(sqlite3_column_int64(stmt, 0))
+        }
+    }
+
+    public func loadMainRideSync(rideId: String) throws -> PersistedMainRideSnapshot? {
+        try lock.withLock {
+            guard let db else { throw CocoaError(.fileReadUnknown) }
+            var stmt: OpaquePointer?
+            defer { sqlite3_finalize(stmt) }
+            let sql = "SELECT integrity_flag, distance_meters, track_json FROM rides WHERE id = ? LIMIT 1;"
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            bindText(stmt, index: 1, value: rideId)
+            guard sqlite3_step(stmt) == SQLITE_ROW else { return nil }
+            let flagRaw = readText(stmt, index: 0)
+            let integrityFlag = NativeIntegrityFlag(rawValue: flagRaw) ?? .clean
+            let distanceMeters = sqlite3_column_double(stmt, 1)
+            let track: PersistedTrack?
+            if sqlite3_column_type(stmt, 2) != SQLITE_NULL {
+                let rawJson = readText(stmt, index: 2)
+                track = try JSONDecoder().decode(PersistedTrack.self, from: Data(rawJson.utf8))
+            } else {
+                track = nil
+            }
+
+            var hexStmt: OpaquePointer?
+            defer { sqlite3_finalize(hexStmt) }
+            guard sqlite3_prepare_v2(
+                db,
+                "SELECT h3_res10 FROM ride_hex_witness WHERE ride_id = ? ORDER BY h3_res10 ASC;",
+                -1, &hexStmt, nil
+            ) == SQLITE_OK else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            bindText(hexStmt, index: 1, value: rideId)
+            var hexIds = [UInt64]()
+            while sqlite3_step(hexStmt) == SQLITE_ROW {
+                hexIds.append(UInt64(bitPattern: sqlite3_column_int64(hexStmt, 0)))
+            }
+            return PersistedMainRideSnapshot(
+                rideId: rideId,
+                integrityFlag: integrityFlag,
+                distanceMeters: distanceMeters,
+                unlockedHexIds: hexIds,
+                track: track
+            )
         }
     }
 

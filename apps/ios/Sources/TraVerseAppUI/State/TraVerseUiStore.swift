@@ -308,6 +308,7 @@ public final class TraVerseUiStore: ObservableObject {
 
     public func applyRecoveredWalRide(_ recovered: RecoveredWalRide) {
         activeRide.completedRideId = recovered.rideId
+        postRide.errorMessage = nil
         postRide.acceptedDistanceKm = String(format: "%.1f", max(0.0, recovered.distanceMeters) / 1000.0)
         postRide.acceptedHexCount = recovered.unlockedCells.count
         switch recovered.integrityFlag {
@@ -456,13 +457,29 @@ public final class TraVerseUiStore: ObservableObject {
         navigate(to: .postRideShareCard)
     }
 
+    public func notifyDescentOverrideFailed(message: String) {
+        postRide.integrity = .trimmedMotorized
+        postRide.canOverrideDescent = true
+        postRide.quarantinedSegmentCount = max(1, postRide.quarantinedSegmentCount)
+        postRide.errorMessage = message
+    }
+
     public func overrideQuarantinedDescent() {
-        postRide.integrity = .userOverriddenDescent
-        if appGraph == nil {
-            postRide.quarantinedSegmentCount = 0
-            postRide.canOverrideDescent = false
+        postRide.errorMessage = nil
+        if let forwarder = intentForwarder {
+            if !(forwarder is TraVerseLiveRuntimeBridge) {
+                postRide.integrity = .userOverriddenDescent
+                if appGraph == nil {
+                    postRide.quarantinedSegmentCount = 0
+                    postRide.canOverrideDescent = false
+                }
+            }
+            forwarder.overrideQuarantinedDescent()
+            return
         }
-        intentForwarder?.overrideQuarantinedDescent()
+        postRide.integrity = .userOverriddenDescent
+        postRide.quarantinedSegmentCount = 0
+        postRide.canOverrideDescent = false
     }
 
     public func preparePostcardExportPreview() {

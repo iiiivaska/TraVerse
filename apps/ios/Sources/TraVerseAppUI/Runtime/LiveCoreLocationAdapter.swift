@@ -183,6 +183,7 @@ public struct RecoveredWalRide: Sendable, CustomStringConvertible, CustomDebugSt
     public let droppedCorruptTail: Bool
     public let integrityFlag: NativeIntegrityFlag
     public let suspectedMotorizedCount: Int
+    public let classification: NativeTrackClassification?
 
     public init(
         rideId: String,
@@ -196,7 +197,8 @@ public struct RecoveredWalRide: Sendable, CustomStringConvertible, CustomDebugSt
         gapBreakCount: UInt32,
         droppedCorruptTail: Bool,
         integrityFlag: NativeIntegrityFlag,
-        suspectedMotorizedCount: Int = 0
+        suspectedMotorizedCount: Int = 0,
+        classification: NativeTrackClassification? = nil
     ) {
         self.rideId = rideId
         self.fixes = fixes
@@ -210,6 +212,7 @@ public struct RecoveredWalRide: Sendable, CustomStringConvertible, CustomDebugSt
         self.droppedCorruptTail = droppedCorruptTail
         self.integrityFlag = integrityFlag
         self.suspectedMotorizedCount = max(0, suspectedMotorizedCount)
+        self.classification = classification
     }
 }
 
@@ -371,7 +374,8 @@ public final class LiveWalRideRecorder: @unchecked Sendable {
             gapBreakCount: recovery.gapBreakCount,
             droppedCorruptTail: recovery.droppedCorruptTail,
             integrityFlag: flag,
-            suspectedMotorizedCount: confirmedDescent ? 0 : classification.suspectedMotorizedCount
+            suspectedMotorizedCount: confirmedDescent ? 0 : classification.suspectedMotorizedCount,
+            classification: classification
         )
     }
 
