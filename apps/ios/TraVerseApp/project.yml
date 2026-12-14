@@ -1,6 +1,6 @@
 name: TraVerseApp
 options:
-  bundleIdPrefix: com.traverse
+  bundleIdPrefix: com.iiiivaska.traverse
   deploymentTarget:
     iOS: "16.4"
 packages:
@@ -61,9 +61,10 @@ targets:
         com.apple.developer.healthkit: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.traverse.app
+        # Target-scoped bundle ID & signing variables so CI overrides never leak to SwiftPM resource bundles (ITMS-90685).
+        TRAVERSE_BUNDLE_ID: com.iiiivaska.traverse.app
+        PRODUCT_BUNDLE_IDENTIFIER: $(TRAVERSE_BUNDLE_ID)
         DEVELOPMENT_TEAM: ""
-        # Target-scoped signing variables so manual CI overrides never leak to SwiftPM resource bundles.
         TRAVERSE_CODE_SIGN_STYLE: Automatic
         TRAVERSE_CODE_SIGN_IDENTITY: Apple Development
         TRAVERSE_PROVISIONING_PROFILE_SPECIFIER: ""

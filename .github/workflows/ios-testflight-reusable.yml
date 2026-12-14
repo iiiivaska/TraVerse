@@ -278,6 +278,7 @@ jobs:
         id: signing
         if: steps.preflight.outputs.signing_mode == 'manual'
         env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           IOS_DIST_CERT_P12_BASE64: ${{ secrets.IOS_DIST_CERT_P12_BASE64 }}
           IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
           IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
@@ -294,16 +295,10 @@ jobs:
           printf '%s' "$IOS_PROVISIONING_PROFILE_BASE64" | tr -d '[:space:]' | base64 --decode > "$PROFILE_TMP"
           chmod 600 "$P12_PATH" "$PROFILE_TMP"
 
-          PROFILE_META="$(python3 - "$PROFILE_TMP" <<'PY'
-          import plistlib, subprocess, sys
-          res = subprocess.run(["security", "cms", "-D", "-i", sys.argv[1]], capture_output=True, check=True)
-          data = plistlib.loads(res.stdout)
-          uuid = str(data["UUID"])
-          name = str(data["Name"])
-          print(f"{uuid}\t{name}")
-          PY
-          )"
-          IFS=$'\t' read -r PROFILE_UUID PROFILE_NAME <<<"$PROFILE_META"
+          PROFILE_META="$(python3 scripts/asc-testflight-distribute.py parse-profile \
+            --profile "$PROFILE_TMP" \
+            --expected-team-id "$APPLE_TEAM_ID")"
+          IFS=$'\t' read -r PROFILE_UUID PROFILE_NAME PROFILE_BUNDLE_ID <<<"$PROFILE_META"
 
           PROFILES_DIR="$HOME/Library/MobileDevice/Provisioning Profiles"
           mkdir -p "$PROFILES_DIR"
@@ -314,6 +309,8 @@ jobs:
           echo "TRAVERSE_CI_PROFILE_PATH=${INSTALLED_PROFILE}" >> "$GITHUB_ENV"
           echo "profile_uuid=${PROFILE_UUID}" >> "$GITHUB_OUTPUT"
           echo "profile_name=${PROFILE_NAME}" >> "$GITHUB_OUTPUT"
+          echo "profile_bundle_id=${PROFILE_BUNDLE_ID}" >> "$GITHUB_OUTPUT"
+          echo "Resolved provisioning profile: name=${PROFILE_NAME}, uuid=${PROFILE_UUID}, bundle_id=${PROFILE_BUNDLE_ID}"
 
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
@@ -354,6 +351,7 @@ jobs:
           BUILD_NUMBER: ${{ steps.build_num.outputs.build_number }}
           PROFILE_UUID: ${{ steps.signing.outputs.profile_uuid }}
           PROFILE_NAME: ${{ steps.signing.outputs.profile_name }}
+          PROFILE_BUNDLE_ID: ${{ steps.signing.outputs.profile_bundle_id }}
           CODE_SIGN_IDENTITY: ${{ steps.signing.outputs.code_sign_identity }}
           TRAVERSE_REVENUECAT_IOS_KEY: ${{ secrets.TRAVERSE_REVENUECAT_IOS_KEY }}
           TRAVERSE_SENTRY_EU_DSN: ${{ secrets.TRAVERSE_SENTRY_EU_DSN }}
@@ -372,6 +370,7 @@ jobs:
           if [[ "$SIGNING_MODE" == "manual" ]]; then
             ARGS+=(
               --team-id "$APPLE_TEAM_ID"
+              --bundle-id "$PROFILE_BUNDLE_ID"
               --provisioning-profile-uuid "$PROFILE_UUID"
               --provisioning-profile-name "$PROFILE_NAME"
               --code-sign-identity "${CODE_SIGN_IDENTITY:-Apple Distribution}"

@@ -15,6 +15,7 @@ import argparse
 import base64
 import json
 import os
+import plistlib
 import subprocess
 import sys
 import time
@@ -518,14 +519,22 @@ def attach_build_to_beta_group(client: AscClient, group_id: str, build_id: str) 
     except AscApiError as exc:
         if exc.status != 409:
             raise
-        verify_path = (
-            f"/v1/betaGroups/{urllib.parse.quote(group_id)}/builds"
-            f"?filter[id]={urllib.parse.quote(build_id)}"
+        next_url: Optional[str] = (
+            f"/v1/builds/{urllib.parse.quote(build_id)}/relationships/betaGroups?limit=200"
         )
-        _, verify_resp = client.request("GET", verify_path)
-        items = verify_resp.get("data") or []
-        if any(isinstance(item, dict) and str(item.get("id") or "") == build_id for item in items):
-            return "already_linked"
+        pages = 0
+        while next_url and pages < 10:
+            pages += 1
+            _, verify_resp = client.request("GET", next_url)
+            items = verify_resp.get("data") or []
+            if any(
+                isinstance(item, dict) and str(item.get("id") or "") == group_id
+                for item in items
+            ):
+                return "already_linked"
+            links = verify_resp.get("links") or {}
+            next_link = links.get("next")
+            next_url = str(next_link) if isinstance(next_link, str) and next_link.strip() else None
         raise
 
 
@@ -622,6 +631,55 @@ def distribute_build(
     }
 
 
+def parse_provisioning_profile_plist(
+    plist_bytes: bytes,
+    expected_team_id: Optional[str] = None,
+) -> Dict[str, str]:
+    """Validate decoded .mobileprovision plist and extract uuid, name, team_id, bundle_id."""
+    data = plistlib.loads(plist_bytes)
+    if not isinstance(data, dict):
+        raise ValueError("Decoded provisioning profile plist is not a dictionary.")
+    uuid = str(data.get("UUID") or "").strip()
+    name = str(data.get("Name") or "").strip()
+    if not uuid or not name:
+        raise ValueError("Provisioning profile is missing UUID or Name.")
+    teams = data.get("TeamIdentifier") or []
+    profile_team = str(teams[0]).strip() if isinstance(teams, list) and teams else ""
+    if not profile_team:
+        raise ValueError("Provisioning profile is missing TeamIdentifier.")
+    if expected_team_id is not None:
+        want_team = expected_team_id.strip()
+        if not want_team or profile_team != want_team:
+            raise ValueError(
+                f"APPLE_TEAM_ID secret ('{want_team}') does not match "
+                f"provisioning profile TeamIdentifier ('{profile_team}')."
+            )
+    entitlements = data.get("Entitlements") or {}
+    app_id = (
+        str(entitlements.get("application-identifier") or "").strip()
+        if isinstance(entitlements, dict)
+        else ""
+    )
+    prefix = f"{profile_team}."
+    if not app_id.startswith(prefix):
+        raise ValueError(
+            f"Provisioning profile Entitlements.application-identifier ('{app_id}') "
+            f"does not start with TeamIdentifier prefix ('{prefix}')."
+        )
+    bundle_id = app_id[len(prefix) :]
+    if not bundle_id or "*" in bundle_id:
+        raise ValueError(
+            f"Provisioning profile bundle_id ('{bundle_id}') is empty or contains wildcard '*' "
+            "(App Store Connect / TestFlight requires an explicit App ID)."
+        )
+    return {
+        "uuid": uuid,
+        "name": name,
+        "team_id": profile_team,
+        "bundle_id": bundle_id,
+    }
+
+
 def _load_notes(
     notes_file: Optional[str],
     whats_new_ru: Optional[str],
@@ -698,7 +756,42 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p_dist.add_argument("--timeout", type=float, default=1800.0, help="Max wait seconds for VALID state")
     p_dist.add_argument("--output", default=None, help="Optional JSON report path")
 
+    p_prof = sub.add_parser(
+        "parse-profile",
+        help="Decode and validate a .mobileprovision file and extract uuid, name, and explicit bundle_id",
+    )
+    p_prof.add_argument("--profile", required=True, help="Path to .mobileprovision file")
+    p_prof.add_argument(
+        "--expected-team-id",
+        default=None,
+        help="Optional Apple Team ID that must match TeamIdentifier in the profile",
+    )
+    p_prof.add_argument("--json", action="store_true", help="Output structured JSON instead of TSV")
+
     args = parser.parse_args(argv)
+    if args.command == "parse-profile":
+        proc = subprocess.run(
+            ["security", "cms", "-D", "-i", args.profile],
+            capture_output=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            err = proc.stderr.decode("utf-8", errors="replace").strip()
+            sys.stderr.write(f"::error::security cms -D failed for provisioning profile: {err}\n")
+            return 1
+        try:
+            meta = parse_provisioning_profile_plist(
+                proc.stdout, expected_team_id=args.expected_team_id
+            )
+        except ValueError as exc:
+            sys.stderr.write(f"::error::{exc}\n")
+            return 1
+        if args.json:
+            sys.stdout.write(json.dumps(meta, ensure_ascii=False, indent=2) + "\n")
+        else:
+            sys.stdout.write(f"{meta['uuid']}\t{meta['name']}\t{meta['bundle_id']}\n")
+        return 0
+
     app_id = (args.app_id or os.environ.get("ASC_APP_ID") or "").strip()
 
     if args.command == "next-build-number":

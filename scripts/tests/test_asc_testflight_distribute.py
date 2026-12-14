@@ -6,6 +6,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import plistlib
 import subprocess
 import sys
 import tempfile
@@ -333,12 +334,38 @@ class AscWorkflowTests(unittest.TestCase):
         ) -> Tuple[int, str]:
             if method == "POST" and url.endswith("/v1/betaGroups/grp-1/relationships/builds"):
                 return 409, json.dumps({"errors": [{"code": "ENTITY_ERROR.RELATIONSHIP.INVALID", "detail": "already exists"}]})
-            if method == "GET" and "/v1/betaGroups/grp-1/builds?filter[id]=build-1" in url:
-                return 200, json.dumps({"data": [{"id": "build-1", "type": "builds"}]})
+            if method == "GET" and "/v1/builds/build-1/relationships/betaGroups?limit=200" in url:
+                return 200, json.dumps({"data": [{"id": "grp-1", "type": "betaGroups"}]})
             raise AssertionError(f"Unexpected call: {method} {url}")
 
         client, _ = self._make_client(handler)
         self.assertEqual(mod.attach_build_to_beta_group(client, "grp-1", "build-1"), "already_linked")
+
+    def test_idempotent_group_409_paginates_build_beta_groups_relationship(self) -> None:
+        calls: List[str] = []
+
+        def handler(
+            method: str, url: str, headers: Dict[str, str], body: Optional[bytes], timeout: float
+        ) -> Tuple[int, str]:
+            calls.append(f"{method} {url}")
+            if method == "POST" and url.endswith("/v1/betaGroups/grp-2/relationships/builds"):
+                return 409, json.dumps({"errors": [{"code": "CONFLICT", "detail": "already exists"}]})
+            if method == "GET" and url.endswith("/v1/builds/build-9/relationships/betaGroups?limit=200"):
+                return 200, json.dumps(
+                    {
+                        "data": [{"id": "grp-1", "type": "betaGroups"}],
+                        "links": {
+                            "next": "https://api.appstoreconnect.apple.com/v1/builds/build-9/relationships/betaGroups?cursor=page2"
+                        },
+                    }
+                )
+            if method == "GET" and url.endswith("/v1/builds/build-9/relationships/betaGroups?cursor=page2"):
+                return 200, json.dumps({"data": [{"id": "grp-2", "type": "betaGroups"}]})
+            raise AssertionError(f"Unexpected call: {method} {url}")
+
+        client, _ = self._make_client(handler)
+        self.assertEqual(mod.attach_build_to_beta_group(client, "grp-2", "build-9"), "already_linked")
+        self.assertEqual(len(calls), 3)
 
     def test_group_409_raises_when_build_absent_from_group(self) -> None:
         def handler(
@@ -355,7 +382,16 @@ class AscWorkflowTests(unittest.TestCase):
                         ]
                     }
                 )
-            if method == "GET" and "/v1/betaGroups/grp-1/builds?filter[id]=build-1" in url:
+            if method == "GET" and "/v1/builds/build-1/relationships/betaGroups?limit=200" in url:
+                return 200, json.dumps(
+                    {
+                        "data": [{"id": "grp-other", "type": "betaGroups"}],
+                        "links": {
+                            "next": "https://api.appstoreconnect.apple.com/v1/builds/build-1/relationships/betaGroups?cursor=page2"
+                        },
+                    }
+                )
+            if method == "GET" and url.endswith("/v1/builds/build-1/relationships/betaGroups?cursor=page2"):
                 return 200, json.dumps({"data": []})
             raise AssertionError(f"Unexpected call: {method} {url}")
 
@@ -484,6 +520,84 @@ class AscWorkflowTests(unittest.TestCase):
             self.assertTrue(plan["dry_run"])
             self.assertTrue(plan["submit_beta_review"])
             self.assertEqual(plan["locales_prepared"], {"ru": 4, "en-US": 4})
+
+
+class ProvisioningProfileParserTests(unittest.TestCase):
+    def _plist(self, payload: Dict[str, Any]) -> bytes:
+        return plistlib.dumps(payload)
+
+    def test_valid_explicit_profile_extracts_uuid_name_team_and_bundle_id(self) -> None:
+        raw = self._plist(
+            {
+                "UUID": "11111111-2222-3333-4444-555555555555",
+                "Name": "TraVerse App Store",
+                "TeamIdentifier": ["ABC1234567"],
+                "Entitlements": {
+                    "application-identifier": "ABC1234567.com.iiiivaska.traverse.app",
+                },
+            }
+        )
+        meta = mod.parse_provisioning_profile_plist(raw, expected_team_id="ABC1234567")
+        self.assertEqual(
+            meta,
+            {
+                "uuid": "11111111-2222-3333-4444-555555555555",
+                "name": "TraVerse App Store",
+                "team_id": "ABC1234567",
+                "bundle_id": "com.iiiivaska.traverse.app",
+            },
+        )
+
+    def test_missing_or_mismatched_team_identifier_raises(self) -> None:
+        missing_team = self._plist(
+            {
+                "UUID": "u-1",
+                "Name": "Profile",
+                "TeamIdentifier": [],
+                "Entitlements": {"application-identifier": "ABC1234567.com.iiiivaska.traverse.app"},
+            }
+        )
+        with self.assertRaisesRegex(ValueError, "missing TeamIdentifier"):
+            mod.parse_provisioning_profile_plist(missing_team, expected_team_id="ABC1234567")
+
+        wrong_team = self._plist(
+            {
+                "UUID": "u-2",
+                "Name": "Profile",
+                "TeamIdentifier": ["ZZZZZZZZZZ"],
+                "Entitlements": {"application-identifier": "ZZZZZZZZZZ.com.iiiivaska.traverse.app"},
+            }
+        )
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            mod.parse_provisioning_profile_plist(wrong_team, expected_team_id="ABC1234567")
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            mod.parse_provisioning_profile_plist(wrong_team, expected_team_id="")
+
+    def test_bad_application_identifier_prefix_raises(self) -> None:
+        bad_prefix = self._plist(
+            {
+                "UUID": "u-3",
+                "Name": "Profile",
+                "TeamIdentifier": ["ABC1234567"],
+                "Entitlements": {"application-identifier": "OTHER12345.com.iiiivaska.traverse.app"},
+            }
+        )
+        with self.assertRaisesRegex(ValueError, "does not start with TeamIdentifier prefix"):
+            mod.parse_provisioning_profile_plist(bad_prefix, expected_team_id="ABC1234567")
+
+    def test_wildcard_or_empty_bundle_id_raises(self) -> None:
+        for app_id in ("ABC1234567.com.iiiivaska.*", "ABC1234567.*", "ABC1234567."):
+            with self.subTest(app_id=app_id):
+                raw = self._plist(
+                    {
+                        "UUID": "u-4",
+                        "Name": "Wildcard",
+                        "TeamIdentifier": ["ABC1234567"],
+                        "Entitlements": {"application-identifier": app_id},
+                    }
+                )
+                with self.assertRaisesRegex(ValueError, "empty or contains wildcard"):
+                    mod.parse_provisioning_profile_plist(raw, expected_team_id="ABC1234567")
 
 
 if __name__ == "__main__":
