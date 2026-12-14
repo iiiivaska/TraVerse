@@ -1,0 +1,41 @@
+name: "TestFlight · External Beta"
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Ветка, тег или SHA коммита (пусто = текущая ветка)"
+        required: false
+        default: ""
+        type: string
+      custom_notes:
+        description: "Свой текст What to Test (пусто = автогенерация по git diff)"
+        required: false
+        default: ""
+        type: string
+      upload_to_asc:
+        description: "Загрузить в App Store Connect (выключи для dry-run сборки)"
+        required: false
+        default: true
+        type: boolean
+      marketing_version:
+        description: "Маркетинговая версия (CFBundleShortVersionString)"
+        required: false
+        default: "1.0.0"
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  publish-external:
+    uses: ./.github/workflows/ios-testflight-reusable.yml
+    with:
+      group_slug: external
+      group_name: External Beta
+      submit_beta_review: true
+      ref: ${{ inputs.ref }}
+      custom_notes: ${{ inputs.custom_notes }}
+      upload_to_asc: ${{ inputs.upload_to_asc }}
+      marketing_version: ${{ inputs.marketing_version }}
+    secrets: inherit

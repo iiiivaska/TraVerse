@@ -9,6 +9,12 @@ CACHE_DIR="${TRAVERSE_IOS_BUILD_CACHE:-$HOME/.cache/traverse/ios-build}"
 UNSIGNED=0
 TEAM_ID="${TRAVERSE_IOS_TEAM_ID:-}"
 BUNDLE_ID="${TRAVERSE_IOS_BUNDLE_ID:-com.traverse.app}"
+MARKETING_VERSION="${TRAVERSE_IOS_MARKETING_VERSION:-1.0.0}"
+BUILD_NUMBER="${TRAVERSE_IOS_BUILD_NUMBER:-2}"
+PROVISIONING_PROFILE_UUID="${TRAVERSE_IOS_PROVISIONING_PROFILE_UUID:-}"
+PROVISIONING_PROFILE_NAME="${TRAVERSE_IOS_PROVISIONING_PROFILE_NAME:-}"
+CODE_SIGN_IDENTITY="${TRAVERSE_IOS_CODE_SIGN_IDENTITY:-}"
+MANUAL_SIGNING=0
 CDN_URL="${TRAVERSE_REGION_PACK_CDN_URL:-https://pub-6cadd738390a47a6b63ecbd2a703a593.r2.dev}"
 REVENUECAT_KEY="${TRAVERSE_REVENUECAT_IOS_KEY:-}"
 SENTRY_DSN="${TRAVERSE_SENTRY_EU_DSN:-}"
@@ -31,15 +37,20 @@ usage() {
 Usage: ./scripts/build-ios-testflight.sh [options]
 
 Options:
-  --unsigned                Build unsigned iphoneos arm64 .xcarchive (compile/link/bundle verification)
-  --team-id <TEAM_ID>       Build signed .xcarchive and export TestFlight .ipa for App Store Connect
-  --bundle-id <ID>          Bundle identifier (default: com.traverse.app)
-  --cdn-url <URL>           TRAVERSE_REGION_PACK_CDN_URL (default: live R2 Moscow catalog)
-  --revenuecat-key <KEY>    TRAVERSE_REVENUECAT_IOS_KEY (default: empty -> safe Free fallback)
-  --sentry-dsn <DSN>        TRAVERSE_SENTRY_EU_DSN (default: empty -> local spool only)
-  --debug                   Build Debug KMP framework & Debug configuration instead of Release
-  --output-dir <DIR>        Output directory for .xcarchive / .ipa (default: $CACHE_DIR/out)
-  -h, --help                Show this help
+  --unsigned                            Build unsigned iphoneos arm64 .xcarchive (compile/link/bundle verification)
+  --team-id <TEAM_ID>                   Build signed .xcarchive and export TestFlight .ipa for App Store Connect
+  --bundle-id <ID>                      Bundle identifier (default: com.traverse.app)
+  --marketing-version <V>               CFBundleShortVersionString / MARKETING_VERSION (default: 1.0.0)
+  --build-number <N>                    CFBundleVersion / CURRENT_PROJECT_VERSION (default: 2)
+  --provisioning-profile-uuid <UUID>    Manual signing: provisioning profile UUID (auto-resolves Name if installed)
+  --provisioning-profile-name <NAME>    Manual signing: provisioning profile Name (auto-resolves UUID if installed)
+  --code-sign-identity <IDENTITY>       Manual signing: signing certificate identity (default: Apple Distribution)
+  --cdn-url <URL>                       TRAVERSE_REGION_PACK_CDN_URL (default: live R2 Moscow catalog)
+  --revenuecat-key <KEY>                TRAVERSE_REVENUECAT_IOS_KEY (default: empty -> safe Free fallback)
+  --sentry-dsn <DSN>                    TRAVERSE_SENTRY_EU_DSN (default: empty -> local spool only)
+  --debug                               Build Debug KMP framework & Debug configuration instead of Release
+  --output-dir <DIR>                    Output directory for .xcarchive / .ipa (default: $CACHE_DIR/out)
+  -h, --help                            Show this help
 EOF
 }
 
@@ -55,6 +66,29 @@ while [[ $# -gt 0 ]]; do
       ;;
     --bundle-id)
       BUNDLE_ID="${2:?Missing value for --bundle-id}"
+      shift 2
+      ;;
+    --marketing-version)
+      MARKETING_VERSION="${2:?Missing value for --marketing-version}"
+      shift 2
+      ;;
+    --build-number)
+      BUILD_NUMBER="${2:?Missing value for --build-number}"
+      shift 2
+      ;;
+    --provisioning-profile-uuid)
+      PROVISIONING_PROFILE_UUID="${2:?Missing value for --provisioning-profile-uuid}"
+      MANUAL_SIGNING=1
+      shift 2
+      ;;
+    --provisioning-profile-name)
+      PROVISIONING_PROFILE_NAME="${2:?Missing value for --provisioning-profile-name}"
+      MANUAL_SIGNING=1
+      shift 2
+      ;;
+    --code-sign-identity)
+      CODE_SIGN_IDENTITY="${2:?Missing value for --code-sign-identity}"
+      MANUAL_SIGNING=1
       shift 2
       ;;
     --cdn-url)
@@ -88,6 +122,77 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+if [[ -n "$PROVISIONING_PROFILE_UUID" || -n "$PROVISIONING_PROFILE_NAME" || -n "$CODE_SIGN_IDENTITY" ]]; then
+  MANUAL_SIGNING=1
+fi
+
+if [[ ! "$BUILD_NUMBER" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]; then
+  echo "error: invalid --build-number '$BUILD_NUMBER' (expected digits, e.g. 2 or 42)" >&2
+  exit 1
+fi
+
+if [[ ! "$MARKETING_VERSION" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]]; then
+  echo "error: invalid --marketing-version '$MARKETING_VERSION' (expected SemVer, e.g. 1.0.0)" >&2
+  exit 1
+fi
+
+if [[ "$UNSIGNED" -eq 0 && "$MANUAL_SIGNING" -eq 1 ]]; then
+  if [[ -z "$CODE_SIGN_IDENTITY" ]]; then
+    CODE_SIGN_IDENTITY="Apple Distribution"
+  fi
+  if [[ -z "$PROVISIONING_PROFILE_UUID" && -z "$PROVISIONING_PROFILE_NAME" ]]; then
+    echo "error: manual signing requires --provisioning-profile-uuid or --provisioning-profile-name" >&2
+    usage >&2
+    exit 1
+  fi
+  # Auto-resolve missing UUID/Name/TeamID from installed mobileprovision files when available.
+  RESOLVED_PROFILE_META="$(python3 - "$PROVISIONING_PROFILE_UUID" "$PROVISIONING_PROFILE_NAME" <<'PY'
+import glob, os, plistlib, subprocess, sys
+
+want_uuid, want_name = sys.argv[1], sys.argv[2]
+profiles_dir = os.path.expanduser("~/Library/MobileDevice/Provisioning Profiles")
+
+def load_profile(path):
+    res = subprocess.run(["security", "cms", "-D", "-i", path], capture_output=True, check=False)
+    if res.returncode != 0:
+        return None
+    try:
+        return plistlib.loads(res.stdout)
+    except Exception:
+        return None
+
+matched = None
+if want_uuid:
+    direct = os.path.join(profiles_dir, f"{want_uuid}.mobileprovision")
+    if os.path.isfile(direct):
+        matched = load_profile(direct)
+if matched is None and os.path.isdir(profiles_dir):
+    for p in sorted(glob.glob(os.path.join(profiles_dir, "*.mobileprovision"))):
+        data = load_profile(p)
+        if not isinstance(data, dict):
+            continue
+        p_uuid = str(data.get("UUID", ""))
+        p_name = str(data.get("Name", ""))
+        if (want_uuid and p_uuid == want_uuid) or (want_name and p_name == want_name):
+            matched = data
+            break
+
+if matched:
+    out_uuid = want_uuid or str(matched.get("UUID", ""))
+    out_name = want_name or str(matched.get("Name", ""))
+    teams = matched.get("TeamIdentifier") or []
+    out_team = str(teams[0]) if teams else ""
+    print(f"{out_uuid}\t{out_name}\t{out_team}")
+PY
+)"
+  if [[ -n "$RESOLVED_PROFILE_META" ]]; then
+    IFS=$'\t' read -r _res_uuid _res_name _res_team <<<"$RESOLVED_PROFILE_META"
+    [[ -z "$PROVISIONING_PROFILE_UUID" && -n "$_res_uuid" ]] && PROVISIONING_PROFILE_UUID="$_res_uuid"
+    [[ -z "$PROVISIONING_PROFILE_NAME" && -n "$_res_name" ]] && PROVISIONING_PROFILE_NAME="$_res_name"
+    [[ -z "$TEAM_ID" && -n "$_res_team" ]] && TEAM_ID="$_res_team"
+  fi
+fi
 
 if [[ "$UNSIGNED" -eq 0 && -z "$TEAM_ID" ]]; then
   echo "error: pass either --unsigned or --team-id <APPLE_TEAM_ID>" >&2
@@ -182,6 +287,9 @@ if [[ "$DEBUG_BUILD" -eq 1 ]]; then
 fi
 
 NATIVE_BUILD_DIR="$CACHE_DIR/native-iphoneos-arm64-${CMAKE_BUILD_TYPE}"
+if [[ -f "$NATIVE_BUILD_DIR/CMakeCache.txt" ]] && ! grep -qF "CMAKE_HOME_DIRECTORY:INTERNAL=${NATIVE_WRAPPER_DIR}" "$NATIVE_BUILD_DIR/CMakeCache.txt"; then
+  rm -rf "$NATIVE_BUILD_DIR"
+fi
 echo "==> Building libtraverse_native_core.dylib (iphoneos arm64, ${CMAKE_BUILD_TYPE})..."
 cmake -S "$NATIVE_WRAPPER_DIR" -B "$NATIVE_BUILD_DIR" \
   -DCMAKE_SYSTEM_NAME=iOS \
@@ -324,6 +432,8 @@ XCODEBUILD_ARGS=(
   -archivePath "$ARCHIVE_PATH"
   -derivedDataPath "$CACHE_DIR/DerivedData"
   "PRODUCT_BUNDLE_IDENTIFIER=$BUNDLE_ID"
+  "MARKETING_VERSION=$MARKETING_VERSION"
+  "CURRENT_PROJECT_VERSION=$BUILD_NUMBER"
   "TRAVERSE_IOS_NATIVE_CORE=$NATIVE_DYLIB"
   "TRAVERSE_IOS_STORAGE_FRAMEWORK_DIR=$STORAGE_FW_DIR"
   "TRAVERSE_REGION_PACK_CDN_URL=$CDN_URL"
@@ -332,18 +442,32 @@ XCODEBUILD_ARGS=(
 )
 
 if [[ "$UNSIGNED" -eq 1 ]]; then
-  echo "==> Archiving unsigned TraVerseApp.xcarchive (iphoneos arm64)..."
+  echo "==> Archiving unsigned TraVerseApp.xcarchive (iphoneos arm64, v${MARKETING_VERSION} build ${BUILD_NUMBER})..."
   XCODEBUILD_ARGS+=(
     CODE_SIGNING_ALLOWED=NO
     CODE_SIGNING_REQUIRED=NO
-    "CODE_SIGN_IDENTITY="
+    "TRAVERSE_CODE_SIGN_STYLE=Manual"
+    "TRAVERSE_CODE_SIGN_IDENTITY="
+    "TRAVERSE_PROVISIONING_PROFILE_SPECIFIER="
     "DEVELOPMENT_TEAM="
   )
-else
-  echo "==> Archiving signed TraVerseApp.xcarchive (team=${TEAM_ID}, bundle=${BUNDLE_ID})..."
+elif [[ "$MANUAL_SIGNING" -eq 1 ]]; then
+  PROFILE_SPECIFIER="${PROVISIONING_PROFILE_NAME:-$PROVISIONING_PROFILE_UUID}"
+  echo "==> Archiving manual-signed TraVerseApp.xcarchive (team=${TEAM_ID}, bundle=${BUNDLE_ID}, v${MARKETING_VERSION} build ${BUILD_NUMBER}, profile=${PROFILE_SPECIFIER})..."
+  # Pass target-scoped TRAVERSE_* signing vars (not global CODE_SIGN_STYLE/PROVISIONING_PROFILE_SPECIFIER)
+  # so SwiftPM resource bundles (RevenueCat, ZIPFoundation, etc.) do not fail with unsupported provisioning profile.
   XCODEBUILD_ARGS+=(
     "DEVELOPMENT_TEAM=$TEAM_ID"
-    CODE_SIGN_STYLE=Automatic
+    "TRAVERSE_CODE_SIGN_STYLE=Manual"
+    "TRAVERSE_CODE_SIGN_IDENTITY=$CODE_SIGN_IDENTITY"
+    "TRAVERSE_PROVISIONING_PROFILE_SPECIFIER=$PROFILE_SPECIFIER"
+  )
+else
+  echo "==> Archiving signed TraVerseApp.xcarchive (team=${TEAM_ID}, bundle=${BUNDLE_ID}, v${MARKETING_VERSION} build ${BUILD_NUMBER})..."
+  XCODEBUILD_ARGS+=(
+    "DEVELOPMENT_TEAM=$TEAM_ID"
+    "TRAVERSE_CODE_SIGN_STYLE=Automatic"
+    "TRAVERSE_PROVISIONING_PROFILE_SPECIFIER="
     -allowProvisioningUpdates
   )
 fi
@@ -396,10 +520,10 @@ if [[ "$INSTALL_NAME" != "@rpath/TraVerseNativeCore.framework/TraVerseNativeCore
   exit 1
 fi
 
-python3 - "$APP_BUNDLE/Info.plist" "$FW_PLIST" "$CDN_URL" "$BUNDLE_ID" <<'PY'
+python3 - "$APP_BUNDLE/Info.plist" "$FW_PLIST" "$CDN_URL" "$BUNDLE_ID" "$MARKETING_VERSION" "$BUILD_NUMBER" <<'PY'
 import plistlib, sys
 
-plist_path, fw_plist_path, expected_cdn, expected_bundle_id = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+plist_path, fw_plist_path, expected_cdn, expected_bundle_id, expected_version, expected_build = sys.argv[1:7]
 with open(plist_path, "rb") as f:
     info = plistlib.load(f)
 
@@ -408,8 +532,8 @@ assert info.get("ITSAppUsesNonExemptEncryption") is False, f"Bad ITSAppUsesNonEx
 assert info.get("TRAVERSE_REGION_PACK_CDN_URL") == expected_cdn, f"Bad CDN URL: {info.get('TRAVERSE_REGION_PACK_CDN_URL')}"
 assert info.get("TraVersePrivacyPolicyURL") == "https://traverse-bike.pages.dev/privacy", f"Bad Privacy URL: {info.get('TraVersePrivacyPolicyURL')}"
 assert info.get("TraVerseTermsOfUseURL") == "https://traverse-bike.pages.dev/terms", f"Bad Terms URL: {info.get('TraVerseTermsOfUseURL')}"
-assert info.get("CFBundleShortVersionString") == "1.0.0", f"Bad version: {info.get('CFBundleShortVersionString')}"
-assert info.get("CFBundleVersion") == "2", f"Bad build number: {info.get('CFBundleVersion')}"
+assert info.get("CFBundleShortVersionString") == expected_version, f"Bad version: {info.get('CFBundleShortVersionString')} != {expected_version}"
+assert info.get("CFBundleVersion") == expected_build, f"Bad build number: {info.get('CFBundleVersion')} != {expected_build}"
 assert info.get("NSLocationWhenInUseUsageDescription"), "Missing NSLocationWhenInUseUsageDescription"
 assert info.get("NSLocationAlwaysAndWhenInUseUsageDescription"), "Missing NSLocationAlwaysAndWhenInUseUsageDescription"
 assert info.get("NSHealthShareUsageDescription"), "Missing NSHealthShareUsageDescription"
@@ -422,12 +546,15 @@ assert fw_info.get("CFBundleIdentifier") == f"{expected_bundle_id}.TraVerseNativ
 assert fw_info.get("CFBundleName") == "TraVerseNativeCore", f"Bad FW name: {fw_info.get('CFBundleName')}"
 assert fw_info.get("CFBundlePackageType") == "FMWK", f"Bad FW package type: {fw_info.get('CFBundlePackageType')}"
 assert fw_info.get("CFBundleInfoDictionaryVersion") == "6.0", f"Bad FW info dict version: {fw_info.get('CFBundleInfoDictionaryVersion')}"
-assert fw_info.get("CFBundleShortVersionString") == "1.0.0", f"Bad FW version: {fw_info.get('CFBundleShortVersionString')}"
-assert fw_info.get("CFBundleVersion") == "2", f"Bad FW build number: {fw_info.get('CFBundleVersion')}"
+assert fw_info.get("CFBundleShortVersionString") == expected_version, f"Bad FW version: {fw_info.get('CFBundleShortVersionString')} != {expected_version}"
+assert fw_info.get("CFBundleVersion") == expected_build, f"Bad FW build number: {fw_info.get('CFBundleVersion')} != {expected_build}"
 assert fw_info.get("MinimumOSVersion") == "16.4", f"Bad FW MinimumOSVersion: {fw_info.get('MinimumOSVersion')}"
 assert fw_info.get("CFBundleSupportedPlatforms") == ["iPhoneOS"], f"Bad FW platforms: {fw_info.get('CFBundleSupportedPlatforms')}"
 
-print("Verified Info.plist + TraVerseNativeCore.framework (ITMS-90171 clean, 0 loose *.dylib, otool -D & vtool IOS OK)")
+print(
+    f"Verified Info.plist + TraVerseNativeCore.framework "
+    f"(v{expected_version} build {expected_build}, ITMS-90171 clean, 0 loose *.dylib, otool -D & vtool IOS OK)"
+)
 PY
 
 ICON_PATH="$APP_DIR/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
@@ -445,34 +572,53 @@ if [[ "$UNSIGNED" -eq 0 ]]; then
   EXPORT_DIR="$OUTPUT_DIR/export"
   EXPORT_PLIST="$OUTPUT_DIR/ExportOptions.plist"
   rm -rf "$EXPORT_DIR"
-  cat > "$EXPORT_PLIST" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>destination</key>
-  <string>export</string>
-  <key>manageAppVersionAndBuildNumber</key>
-  <false/>
-  <key>method</key>
-  <string>app-store-connect</string>
-  <key>signingStyle</key>
-  <string>automatic</string>
-  <key>stripSwiftSymbols</key>
-  <true/>
-  <key>teamID</key>
-  <string>${TEAM_ID}</string>
-  <key>uploadSymbols</key>
-  <true/>
-</dict>
-</plist>
-EOF
+  EXPORT_ARGS=(
+    -exportArchive
+    -archivePath "$ARCHIVE_PATH"
+    -exportPath "$EXPORT_DIR"
+    -exportOptionsPlist "$EXPORT_PLIST"
+  )
+  if [[ "$MANUAL_SIGNING" -eq 1 ]]; then
+    PROFILE_SPECIFIER="${PROVISIONING_PROFILE_NAME:-$PROVISIONING_PROFILE_UUID}"
+    python3 - "$EXPORT_PLIST" "$TEAM_ID" "$CODE_SIGN_IDENTITY" "$BUNDLE_ID" "$PROFILE_SPECIFIER" <<'PY'
+import plistlib, sys
+
+out_path, team_id, cert, bundle_id, profile = sys.argv[1:6]
+payload = {
+    "destination": "export",
+    "manageAppVersionAndBuildNumber": False,
+    "method": "app-store-connect",
+    "provisioningProfiles": {bundle_id: profile},
+    "signingCertificate": cert,
+    "signingStyle": "manual",
+    "stripSwiftSymbols": True,
+    "teamID": team_id,
+    "uploadSymbols": True,
+}
+with open(out_path, "wb") as f:
+    plistlib.dump(payload, f, fmt=plistlib.FMT_XML)
+PY
+  else
+    python3 - "$EXPORT_PLIST" "$TEAM_ID" <<'PY'
+import plistlib, sys
+
+out_path, team_id = sys.argv[1:3]
+payload = {
+    "destination": "export",
+    "manageAppVersionAndBuildNumber": False,
+    "method": "app-store-connect",
+    "signingStyle": "automatic",
+    "stripSwiftSymbols": True,
+    "teamID": team_id,
+    "uploadSymbols": True,
+}
+with open(out_path, "wb") as f:
+    plistlib.dump(payload, f, fmt=plistlib.FMT_XML)
+PY
+    EXPORT_ARGS+=(-allowProvisioningUpdates)
+  fi
   echo "==> Exporting TestFlight .ipa..."
-  xcodebuild -exportArchive \
-    -archivePath "$ARCHIVE_PATH" \
-    -exportPath "$EXPORT_DIR" \
-    -exportOptionsPlist "$EXPORT_PLIST" \
-    -allowProvisioningUpdates
+  xcodebuild "${EXPORT_ARGS[@]}"
 
   IPA_PATH="$EXPORT_DIR/TraVerseApp.ipa"
   test -f "$IPA_PATH"
