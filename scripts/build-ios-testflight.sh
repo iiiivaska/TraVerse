@@ -287,6 +287,9 @@ if [[ "$DEBUG_BUILD" -eq 1 ]]; then
 fi
 
 NATIVE_BUILD_DIR="$CACHE_DIR/native-iphoneos-arm64-${CMAKE_BUILD_TYPE}"
+if [[ -f "$NATIVE_BUILD_DIR/CMakeCache.txt" ]] && ! grep -qF "CMAKE_HOME_DIRECTORY:INTERNAL=${NATIVE_WRAPPER_DIR}" "$NATIVE_BUILD_DIR/CMakeCache.txt"; then
+  rm -rf "$NATIVE_BUILD_DIR"
+fi
 echo "==> Building libtraverse_native_core.dylib (iphoneos arm64, ${CMAKE_BUILD_TYPE})..."
 cmake -S "$NATIVE_WRAPPER_DIR" -B "$NATIVE_BUILD_DIR" \
   -DCMAKE_SYSTEM_NAME=iOS \
@@ -443,23 +446,28 @@ if [[ "$UNSIGNED" -eq 1 ]]; then
   XCODEBUILD_ARGS+=(
     CODE_SIGNING_ALLOWED=NO
     CODE_SIGNING_REQUIRED=NO
-    "CODE_SIGN_IDENTITY="
+    "TRAVERSE_CODE_SIGN_STYLE=Manual"
+    "TRAVERSE_CODE_SIGN_IDENTITY="
+    "TRAVERSE_PROVISIONING_PROFILE_SPECIFIER="
     "DEVELOPMENT_TEAM="
   )
 elif [[ "$MANUAL_SIGNING" -eq 1 ]]; then
   PROFILE_SPECIFIER="${PROVISIONING_PROFILE_NAME:-$PROVISIONING_PROFILE_UUID}"
   echo "==> Archiving manual-signed TraVerseApp.xcarchive (team=${TEAM_ID}, bundle=${BUNDLE_ID}, v${MARKETING_VERSION} build ${BUILD_NUMBER}, profile=${PROFILE_SPECIFIER})..."
+  # Pass target-scoped TRAVERSE_* signing vars (not global CODE_SIGN_STYLE/PROVISIONING_PROFILE_SPECIFIER)
+  # so SwiftPM resource bundles (RevenueCat, ZIPFoundation, etc.) do not fail with unsupported provisioning profile.
   XCODEBUILD_ARGS+=(
     "DEVELOPMENT_TEAM=$TEAM_ID"
-    CODE_SIGN_STYLE=Manual
-    "CODE_SIGN_IDENTITY=$CODE_SIGN_IDENTITY"
-    "PROVISIONING_PROFILE_SPECIFIER=$PROFILE_SPECIFIER"
+    "TRAVERSE_CODE_SIGN_STYLE=Manual"
+    "TRAVERSE_CODE_SIGN_IDENTITY=$CODE_SIGN_IDENTITY"
+    "TRAVERSE_PROVISIONING_PROFILE_SPECIFIER=$PROFILE_SPECIFIER"
   )
 else
   echo "==> Archiving signed TraVerseApp.xcarchive (team=${TEAM_ID}, bundle=${BUNDLE_ID}, v${MARKETING_VERSION} build ${BUILD_NUMBER})..."
   XCODEBUILD_ARGS+=(
     "DEVELOPMENT_TEAM=$TEAM_ID"
-    CODE_SIGN_STYLE=Automatic
+    "TRAVERSE_CODE_SIGN_STYLE=Automatic"
+    "TRAVERSE_PROVISIONING_PROFILE_SPECIFIER="
     -allowProvisioningUpdates
   )
 fi

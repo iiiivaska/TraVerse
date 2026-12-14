@@ -506,44 +506,69 @@ def resolve_beta_group(
 
 
 def attach_build_to_beta_group(client: AscClient, group_id: str, build_id: str) -> str:
-    """Attach build to Beta Group; idempotent on HTTP 409 (already attached)."""
-    status, _ = client.request(
-        "POST",
-        f"/v1/betaGroups/{urllib.parse.quote(group_id)}/relationships/builds",
-        payload={"data": [{"id": build_id, "type": "builds"}]},
-        allow_statuses=(409,),
-    )
-    return "already_linked" if status == 409 else "linked"
+    """Attach build to Beta Group; on HTTP 409 confirm membership before treating as idempotent."""
+    path = f"/v1/betaGroups/{urllib.parse.quote(group_id)}/relationships/builds"
+    try:
+        client.request(
+            "POST",
+            path,
+            payload={"data": [{"id": build_id, "type": "builds"}]},
+        )
+        return "linked"
+    except AscApiError as exc:
+        if exc.status != 409:
+            raise
+        verify_path = (
+            f"/v1/betaGroups/{urllib.parse.quote(group_id)}/builds"
+            f"?filter[id]={urllib.parse.quote(build_id)}"
+        )
+        _, verify_resp = client.request("GET", verify_path)
+        items = verify_resp.get("data") or []
+        if any(isinstance(item, dict) and str(item.get("id") or "") == build_id for item in items):
+            return "already_linked"
+        raise
 
 
 def submit_beta_app_review(client: AscClient, build_id: str) -> str:
-    """Submit build to Beta App Review idempotently."""
-    status, existing = client.request(
-        "GET",
-        f"/v1/builds/{urllib.parse.quote(build_id)}/betaAppReviewSubmission",
-        allow_statuses=(404,),
-    )
-    if status == 200 and isinstance(existing.get("data"), dict):
-        state = str((existing["data"].get("attributes") or {}).get("betaReviewState") or "SUBMITTED")
-        if state in ("WAITING_FOR_REVIEW", "IN_REVIEW", "APPROVED"):
-            return f"already_submitted:{state}"
+    """Submit build to Beta App Review; on HTTP 409 confirm active/approved state or re-raise."""
+    active_states = ("WAITING_FOR_REVIEW", "IN_REVIEW", "APPROVED")
+    submission_path = f"/v1/builds/{urllib.parse.quote(build_id)}/betaAppReviewSubmission"
 
-    post_status, post_resp = client.request(
-        "POST",
-        "/v1/betaAppReviewSubmissions",
-        payload={
-            "data": {
-                "type": "betaAppReviewSubmissions",
-                "relationships": {
-                    "build": {"data": {"id": build_id, "type": "builds"}}
-                },
-            }
-        },
-        allow_statuses=(409,),
+    def _get_existing_state() -> Optional[str]:
+        status, existing = client.request("GET", submission_path, allow_statuses=(404,))
+        if status == 200 and isinstance(existing.get("data"), dict):
+            return str((existing["data"].get("attributes") or {}).get("betaReviewState") or "")
+        return None
+
+    existing_state = _get_existing_state()
+    if existing_state in active_states:
+        return f"already_submitted:{existing_state}"
+
+    try:
+        _, post_resp = client.request(
+            "POST",
+            "/v1/betaAppReviewSubmissions",
+            payload={
+                "data": {
+                    "type": "betaAppReviewSubmissions",
+                    "relationships": {
+                        "build": {"data": {"id": build_id, "type": "builds"}}
+                    },
+                }
+            },
+        )
+    except AscApiError as exc:
+        if exc.status != 409:
+            raise
+        rechecked_state = _get_existing_state()
+        if rechecked_state in active_states:
+            return f"already_submitted:{rechecked_state}"
+        raise
+
+    state = str(
+        ((post_resp.get("data") or {}).get("attributes") or {}).get("betaReviewState")
+        or "WAITING_FOR_REVIEW"
     )
-    if post_status == 409:
-        return "already_submitted:CONFLICT_409"
-    state = str(((post_resp.get("data") or {}).get("attributes") or {}).get("betaReviewState") or "WAITING_FOR_REVIEW")
     return f"submitted:{state}"
 
 

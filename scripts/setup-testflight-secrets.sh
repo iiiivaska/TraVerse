@@ -243,6 +243,8 @@ step "В разделе TestFlight создай ровно 3 группы с т�
 note "    1. Internal          (Internal Testing — без ревью Apple)"
 note "    2. External Beta     (External Testing — с Beta App Review)"
 note "    3. Release Candidate (External Testing — финальная проверка перед App Store)"
+step "Там же в TestFlight → Test Information заполни обязательные поля для External Beta / RC:"
+note "    Beta App Description, Feedback Email, Contact Info (иначе Beta App Review вернёт HTTP 409)."
 step "Открой App Information → скопируй числовой Apple ID (ASC_APP_ID)."
 while true; do
   ask ASC_APP_ID "Вставь числовой Apple ID приложения (ASC_APP_ID):"
@@ -381,6 +383,17 @@ if confirm "Создать новый CSR и собрать .p12 автомат�
   chmod 600 "$P12_TMP"
   IOS_DIST_CERT_P12_BASE64="$(_encode_base64_single_line "$P12_TMP")"
   rm -f "$PUBLIC_CSR_COPY"
+  if confirm "Сохранить локальную резервную копию .p12 (chmod 600) в ~/.traverse-signing/ вне репозитория?"; then
+    BACKUP_DIR="${HOME}/.traverse-signing"
+    mkdir -p "$BACKUP_DIR"
+    chmod 700 "$BACKUP_DIR"
+    BACKUP_P12="${BACKUP_DIR}/TraVerse_AppleDistribution_$(date +%Y%m%d_%H%M%S).p12"
+    cp "$P12_TMP" "$BACKUP_P12"
+    chmod 600 "$BACKUP_P12"
+    note "✓ Резервная копия .p12 сохранена в: ${BACKUP_P12} (права 600, вне git)."
+  else
+    note "⚠ Резервная копия не сохранялась; временный .p12 удалится после завершения визарда."
+  fi
   note "✓ Сертификат .p12 собран и закодирован в памяти; временные файлы очистятся при выходе."
 else
   while true; do

@@ -327,21 +327,107 @@ class AscWorkflowTests(unittest.TestCase):
                 client=client, app_id="999", build_number="5", poll_interval=1.0, timeout=10.0
             )
 
-    def test_idempotent_group_409_and_existing_beta_review(self) -> None:
+    def test_idempotent_group_409_when_build_present_in_group(self) -> None:
         def handler(
             method: str, url: str, headers: Dict[str, str], body: Optional[bytes], timeout: float
         ) -> Tuple[int, str]:
-            if method == "POST" and "/relationships/builds" in url:
-                return 409, json.dumps({"errors": [{"code": "ENTITY_ERROR.RELATIONSHIP.INVALID"}]})
-            if method == "GET" and url.endswith("/betaAppReviewSubmission"):
-                return 200, json.dumps(
-                    {"data": {"id": "rev-existing", "attributes": {"betaReviewState": "IN_REVIEW"}}}
-                )
+            if method == "POST" and url.endswith("/v1/betaGroups/grp-1/relationships/builds"):
+                return 409, json.dumps({"errors": [{"code": "ENTITY_ERROR.RELATIONSHIP.INVALID", "detail": "already exists"}]})
+            if method == "GET" and "/v1/betaGroups/grp-1/builds?filter[id]=build-1" in url:
+                return 200, json.dumps({"data": [{"id": "build-1", "type": "builds"}]})
             raise AssertionError(f"Unexpected call: {method} {url}")
 
         client, _ = self._make_client(handler)
         self.assertEqual(mod.attach_build_to_beta_group(client, "grp-1", "build-1"), "already_linked")
+
+    def test_group_409_raises_when_build_absent_from_group(self) -> None:
+        def handler(
+            method: str, url: str, headers: Dict[str, str], body: Optional[bytes], timeout: float
+        ) -> Tuple[int, str]:
+            if method == "POST" and url.endswith("/v1/betaGroups/grp-1/relationships/builds"):
+                return 409, json.dumps(
+                    {
+                        "errors": [
+                            {
+                                "code": "STATE_ERROR",
+                                "detail": "Build is not eligible for external group without export compliance",
+                            }
+                        ]
+                    }
+                )
+            if method == "GET" and "/v1/betaGroups/grp-1/builds?filter[id]=build-1" in url:
+                return 200, json.dumps({"data": []})
+            raise AssertionError(f"Unexpected call: {method} {url}")
+
+        client, _ = self._make_client(handler)
+        with self.assertRaises(mod.AscApiError) as ctx:
+            mod.attach_build_to_beta_group(client, "grp-1", "build-1")
+        self.assertEqual(ctx.exception.status, 409)
+        self.assertIn("STATE_ERROR", str(ctx.exception))
+        self.assertIn("not eligible", str(ctx.exception))
+
+    def test_beta_review_409_idempotent_only_when_recheck_is_in_review(self) -> None:
+        get_calls = [0]
+
+        def handler(
+            method: str, url: str, headers: Dict[str, str], body: Optional[bytes], timeout: float
+        ) -> Tuple[int, str]:
+            if method == "GET" and url.endswith("/v1/builds/build-1/betaAppReviewSubmission"):
+                get_calls[0] += 1
+                if get_calls[0] == 1:
+                    return 404, json.dumps({"errors": [{"code": "NOT_FOUND"}]})
+                return 200, json.dumps(
+                    {"data": {"id": "rev-race", "attributes": {"betaReviewState": "IN_REVIEW"}}}
+                )
+            if method == "POST" and url.endswith("/v1/betaAppReviewSubmissions"):
+                return 409, json.dumps({"errors": [{"code": "CONFLICT", "detail": "Already in review"}]})
+            raise AssertionError(f"Unexpected call: {method} {url}")
+
+        client, _ = self._make_client(handler)
         self.assertEqual(mod.submit_beta_app_review(client, "build-1"), "already_submitted:IN_REVIEW")
+        self.assertEqual(get_calls[0], 2)
+
+    def test_beta_review_409_raises_on_rejected_or_missing_test_info(self) -> None:
+        for case_name, recheck_resp in [
+            (
+                "rejected_state",
+                (200, json.dumps({"data": {"id": "rev-rej", "attributes": {"betaReviewState": "REJECTED"}}})),
+            ),
+            (
+                "missing_test_information",
+                (404, json.dumps({"errors": [{"code": "NOT_FOUND"}]})),
+            ),
+        ]:
+            with self.subTest(case=case_name):
+                def handler(
+                    method: str,
+                    url: str,
+                    headers: Dict[str, str],
+                    body: Optional[bytes],
+                    timeout: float,
+                    _resp: Tuple[int, str] = recheck_resp,
+                ) -> Tuple[int, str]:
+                    if method == "GET" and url.endswith("/v1/builds/build-2/betaAppReviewSubmission"):
+                        return _resp
+                    if method == "POST" and url.endswith("/v1/betaAppReviewSubmissions"):
+                        return 409, json.dumps(
+                            {
+                                "errors": [
+                                    {
+                                        "code": "ENTITY_ERROR.ATTRIBUTE.REQUIRED",
+                                        "detail": "Beta App Review requires Test Information (contact email)",
+                                    }
+                                ]
+                            }
+                        )
+                    raise AssertionError(f"Unexpected call: {method} {url}")
+
+                client, _ = self._make_client(handler)
+                with self.assertRaises(mod.AscApiError) as ctx:
+                    mod.submit_beta_app_review(client, "build-2")
+                self.assertEqual(ctx.exception.status, 409)
+                self.assertIn("ENTITY_ERROR.ATTRIBUTE.REQUIRED", str(ctx.exception))
+                self.assertIn("Test Information", str(ctx.exception))
 
     def test_missing_beta_group_error_lists_available_groups(self) -> None:
         client, _ = self._make_client(

@@ -69,20 +69,23 @@ on:
 permissions:
   contents: write
 
+# Single app-wide lock across all TestFlight groups so concurrent Internal + External
+# runs cannot race on next-build-number (CFBundleVersion) before upload completes.
 concurrency:
-  group: ios-testflight-${{ inputs.group_slug }}
+  group: ios-testflight-${{ github.repository }}
   cancel-in-progress: false
 
 jobs:
   testflight-deploy:
     name: "Build & Publish (${{ inputs.group_name }})"
     runs-on: macos-15
-    timeout-minutes: 75
+    timeout-minutes: 95
     steps:
       - name: Validate inputs and signing/ASC secrets
         id: preflight
         env:
           GROUP_SLUG: ${{ inputs.group_slug }}
+          INPUT_REF: ${{ inputs.ref }}
           MARKETING_VERSION: ${{ inputs.marketing_version }}
           UPLOAD_TO_ASC: ${{ inputs.upload_to_asc }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
@@ -95,6 +98,10 @@ jobs:
           IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
         run: |
           set -euo pipefail
+          if [[ -n "$INPUT_REF" && "$INPUT_REF" == refs/pull/* ]]; then
+            echo "::error::Refusing to publish untrusted pull request ref '$INPUT_REF' (refs/pull/* is forbidden)."
+            exit 1
+          fi
           if [[ ! "$GROUP_SLUG" =~ ^[a-z0-9-]+$ ]]; then
             echo "::error::Invalid group_slug '$GROUP_SLUG' (expected lowercase alphanumeric/hyphen)"
             exit 1
@@ -142,7 +149,7 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.ref }}
           fetch-depth: 0
-          persist-credentials: true
+          persist-credentials: false
 
       - name: Record checked-out revision
         id: git_meta
@@ -434,13 +441,17 @@ jobs:
           GROUP_SLUG: ${{ inputs.group_slug }}
           MARKETING_VERSION: ${{ inputs.marketing_version }}
           BUILD_NUMBER: ${{ steps.build_num.outputs.build_number }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           TAG_NAME="tf-${GROUP_SLUG}-last"
+          AUTH_HEADER="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\r\n')"
+          echo "::add-mask::${AUTH_HEADER}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -f -a "$TAG_NAME" -m "TestFlight ${GROUP_SLUG}: v${MARKETING_VERSION} (${BUILD_NUMBER})" HEAD
-          git push origin "refs/tags/${TAG_NAME}" --force
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" \
+            push origin "refs/tags/${TAG_NAME}" --force
           echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
 
       - name: Write TestFlight Summary
