@@ -185,7 +185,7 @@ finish() {
 # ──────────────────────────────────────────────────────────────────────────
 
 TOTAL_STAGES=4
-EXPECTED_BUNDLE_ID="${TRAVERSE_IOS_BUNDLE_ID:-com.iiiivaska.traverse.app}"
+EXPECTED_BUNDLE_ID="${TRAVERSE_IOS_BUNDLE_ID:-com.iiiivaska.TraVerse}"
 
 WIZARD_TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/traverse-tf-wizard.XXXXXX")"
 chmod 700 "$WIZARD_TMP_DIR"
