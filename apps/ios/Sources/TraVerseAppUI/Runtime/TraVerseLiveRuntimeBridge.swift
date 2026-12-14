@@ -6,6 +6,7 @@ public final class TraVerseLiveScreenPort: AtlasMapScreenPort, ActiveRideHudScre
     public let screenIdentifier: String
     private let lock = NSLock()
     private var cleared = false
+    private let onClearRoute: (@Sendable () -> Void)?
     private let onPauseRide: (@Sendable () -> Void)?
     private let onResumeRide: (@Sendable () -> Void)?
     private let onFinishRide: (@Sendable () -> Void)?
@@ -14,6 +15,7 @@ public final class TraVerseLiveScreenPort: AtlasMapScreenPort, ActiveRideHudScre
 
     public init(
         id: String,
+        onClearRoute: (@Sendable () -> Void)? = nil,
         onPauseRide: (@Sendable () -> Void)? = nil,
         onResumeRide: (@Sendable () -> Void)? = nil,
         onFinishRide: (@Sendable () -> Void)? = nil,
@@ -21,6 +23,7 @@ public final class TraVerseLiveScreenPort: AtlasMapScreenPort, ActiveRideHudScre
         onRestorePurchases: (@Sendable () -> Void)? = nil
     ) {
         self.screenIdentifier = id
+        self.onClearRoute = onClearRoute
         self.onPauseRide = onPauseRide
         self.onResumeRide = onResumeRide
         self.onFinishRide = onFinishRide
@@ -32,7 +35,7 @@ public final class TraVerseLiveScreenPort: AtlasMapScreenPort, ActiveRideHudScre
     public func clear() { lock.withLock { cleared = true } }
     public func loadAtlas() {}
     public func refreshTerritory() {}
-    public func clearRoute() {}
+    public func clearRoute() { onClearRoute?() }
     public func pauseRide() { onPauseRide?() }
     public func resumeRide() { onResumeRide?() }
     public func finishRide() { onFinishRide?() }
@@ -77,6 +80,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     private var persistedPrivacyZones: [PersistedPrivacyZone] = []
     private var activeOverrideTarget: PostRideOverrideTarget?
     private var currentPlannedRoute: [NativeTrackPoint] = []
+    private var _lastDescentOverrideError: String?
 
     public init(
         persistence: any AtlasRidePersistencePort,
@@ -117,6 +121,9 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
 
     public func updateInstalledPackDirectory(_ directory: URL) {
         lock.withLock {
+            if installedPackDirectory?.standardizedFileURL != directory.standardizedFileURL {
+                currentPlannedRoute = []
+            }
             installedPackDirectory = directory
         }
     }
@@ -133,6 +140,37 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
 
     public func plannedRoutePoints() -> [NativeTrackPoint] {
         lock.withLock { currentPlannedRoute }
+    }
+
+    @discardableResult
+    public func computeQuestPlannedRoute(
+        waypoints: [RedactedGeoPoint],
+        packDirectory: URL? = nil
+    ) throws -> [NativeTrackPoint] {
+        guard waypoints.count >= 2 else {
+            throw NativeCoreBridgeError.unavailable
+        }
+        let resolvedPackDirectory = packDirectory ?? lock.withLock { installedPackDirectory }
+        guard let resolvedPackDirectory else {
+            throw NativeCoreBridgeError.unavailable
+        }
+        let routed = try nativeCore.bicycleRoute(packDirectory: resolvedPackDirectory, waypoints: waypoints)
+        guard routed.count >= 2 else {
+            throw NativeCoreBridgeError.unavailable
+        }
+        let plannedPoints = routed.enumerated().map { idx, coord in
+            NativeTrackPoint(timestampMs: Int64(idx) * 1_000, lat: coord.latDeg, lon: coord.lonDeg, segment: 0)
+        }
+        lock.withLock {
+            currentPlannedRoute = plannedPoints
+        }
+        return plannedPoints
+    }
+
+    public func clearPlannedRoute() {
+        lock.withLock {
+            currentPlannedRoute = []
+        }
     }
 
     public func activePrivacyZones() -> [NativeCircle] {
@@ -159,8 +197,16 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         lock.withLock { activeDistanceMeters }
     }
 
+    public var liveElapsedMs: Int64 {
+        lock.withLock { activeElapsedMs }
+    }
+
     public var liveNewHexCount: Int {
         lock.withLock { activeCells.subtracting(rideBaselineCells).count }
+    }
+
+    public var lastDescentOverrideError: String? {
+        lock.withLock { _lastDescentOverrideError }
     }
 
     @MainActor
@@ -170,7 +216,12 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
 
     public func makeScreenBundle() -> PresentationScreenBundle {
         PresentationScreenBundle(
-            atlasMap: TraVerseLiveScreenPort(id: "AtlasMapViewModel"),
+            atlasMap: TraVerseLiveScreenPort(
+                id: "AtlasMapViewModel",
+                onClearRoute: { [weak self] in
+                    self?.clearPlannedRoute()
+                }
+            ),
             activeRideHud: TraVerseLiveScreenPort(
                 id: "ActiveRideHudViewModel",
                 onPauseRide: { [weak self] in
@@ -231,6 +282,14 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     @discardableResult
     public func persistRecoveredRideSync(_ ride: RecoveredWalRide, title: String?) throws -> AtlasMainRideRecord {
         let res7Parents = try Set(ride.unlockedCells.map { try nativeCore.cellToParent($0, resolution: 7) }).sorted()
+        let effectiveClassification: NativeTrackClassification?
+        if let existing = ride.classification {
+            effectiveClassification = existing
+        } else if !ride.fixes.isEmpty {
+            effectiveClassification = try nativeCore.classifyTrack(ride.fixes, elevationProvider: elevationProvider)
+        } else {
+            effectiveClassification = nil
+        }
         let record = AtlasMainRideRecord(
             rideId: ride.rideId,
             riderId: riderID,
@@ -243,14 +302,15 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             res7FilterHexIds: res7Parents,
             sourceProvider: "NATIVE_GPS",
             integrityFlag: ride.integrityFlag,
-            fixes: ride.fixes
+            fixes: ride.fixes,
+            classification: effectiveClassification,
+            dropDiscardedFixes: true
         )
-        // INVARIANT: ADR-003 §2.1–2.3 — commit Ride/Track/Hex to main.sqlite before removing WAL.
+        // INVARIANT: ADR-003 §2.1–2.3 — commit Ride/Track/Hex to main.sqlite before removing WAL; never clobber Quest planned Route with completed Track.
         try persistence.saveMainRideSync(record: record)
         lock.withLock {
             unlockedCells.formUnion(record.unlockedHexIds)
             activeOverrideTarget = .recordedRide(ride, title: title)
-            currentPlannedRoute = ride.fixes
         }
         return record
     }
@@ -267,10 +327,16 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             guard startRes8 != 0 else { continue }
             let rideId = TraVerseUuidV7Generator.generate(timestampMs: startMs)
             let res7Parents = try Set(activity.cells.map { try nativeCore.cellToParent($0, resolution: 7) }).sorted()
-            let classification = try nativeCore.classifyTrack(activity.track.points, elevationProvider: elevationProvider)
+            let nativeClassification = try nativeCore.classifyTrack(activity.track.points, elevationProvider: elevationProvider)
+            let effectiveClassification = Self.resolvedClassification(
+                nativeClassification: nativeClassification,
+                fallbackSegments: activity.classifiedSegments,
+                fallbackFlag: activity.integrityFlag,
+                pointCount: activity.track.points.count
+            )
             let distanceMeters = LiveWalRideRecorder.computeEligibleDistanceMeters(
                 fixes: activity.track.points,
-                classification: classification,
+                classification: effectiveClassification,
                 includeMotorized: activity.integrityFlag == .userOverriddenDescent
             )
             let providerName: String
@@ -291,7 +357,9 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
                 res7FilterHexIds: res7Parents,
                 sourceProvider: providerName,
                 integrityFlag: activity.integrityFlag,
-                fixes: activity.track.points
+                fixes: activity.track.points,
+                classification: effectiveClassification,
+                dropDiscardedFixes: false
             )
             // INVARIANT: ADR-003 §2.4 — deduplicate and commit to main.sqlite BEFORE updating in-memory unlockedCells.
             let canonicalRideId = try persistence.ingestMainRideSync(record: record)
@@ -332,12 +400,17 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             guard !isPaused else {
                 return (activeDistanceMeters, activeElapsedMs, activeCells.subtracting(rideBaselineCells).count, nil)
             }
+            // INVARIANT: Match wal.cpp gap-break rule (defaultGapBreakMs = 30s) so live HUD metrics never jump across tunnels and drop on WAL finalization.
             if let prev = lastFix, prev.segment == point.segment {
-                activeDistanceMeters += LiveLocationFixFilter.haversineMeters(
-                    lat1: prev.lat, lon1: prev.lon,
-                    lat2: point.lat, lon2: point.lon
-                )
-                activeElapsedMs += max(0, point.timestampMs - prev.timestampMs)
+                let isContinuous = point.timestampMs >= prev.timestampMs
+                    && (UInt64(bitPattern: point.timestampMs) &- UInt64(bitPattern: prev.timestampMs)) <= LiveWalRideRecorder.defaultGapBreakMs
+                if isContinuous {
+                    activeDistanceMeters += LiveLocationFixFilter.haversineMeters(
+                        lat1: prev.lat, lon1: prev.lon,
+                        lat2: point.lat, lon2: point.lon
+                    )
+                    activeElapsedMs += point.timestampMs - prev.timestampMs
+                }
             }
             lastFix = point
             if let cell {
@@ -472,63 +545,82 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
 
         switch target {
         case let .recordedRide(finalized, title):
-            guard finalized.integrityFlag == .trimmedMotorized,
-                  let classification = try? nativeCore.classifyTrack(finalized.fixes, elevationProvider: elevationProvider),
-                  let restoredCells = try? nativeCore.trackToCells(
+            guard finalized.integrityFlag == .trimmedMotorized else { return }
+            do {
+                let classification = try nativeCore.classifyTrack(finalized.fixes, elevationProvider: elevationProvider)
+                let restoredCells = try nativeCore.trackToCells(
                     finalized.fixes,
                     resolution: 10,
                     confirmedDescent: true,
                     elevationProvider: elevationProvider
-                  ) else {
-                return
+                ).sorted()
+                let recomputedDistance = LiveWalRideRecorder.computeEligibleDistanceMeters(
+                    fixes: finalized.fixes,
+                    classification: classification,
+                    includeMotorized: true
+                )
+                let updated = RecoveredWalRide(
+                    rideId: finalized.rideId,
+                    fixes: finalized.fixes,
+                    unlockedCells: restoredCells,
+                    startH3Res8: finalized.startH3Res8,
+                    distanceMeters: recomputedDistance,
+                    startedAtMs: finalized.startedAtMs,
+                    endedAtMs: finalized.endedAtMs,
+                    segmentCount: finalized.segmentCount,
+                    gapBreakCount: finalized.gapBreakCount,
+                    droppedCorruptTail: finalized.droppedCorruptTail,
+                    integrityFlag: .userOverriddenDescent,
+                    suspectedMotorizedCount: 0,
+                    classification: classification
+                )
+                // INVARIANT: Commit override to main.sqlite BEFORE mutating unlockedCells or disabling retry UI.
+                _ = try persistRecoveredRideSync(updated, title: title)
+                lock.withLock {
+                    _lastDescentOverrideError = nil
+                }
+                Task { @MainActor in
+                    storeRef?.applyRecoveredWalRide(updated)
+                }
+            } catch {
+                let message = Self.descentOverrideFailureMessage(for: error)
+                lock.withLock {
+                    _lastDescentOverrideError = message
+                }
+                Task { @MainActor in
+                    storeRef?.notifyDescentOverrideFailed(message: message)
+                }
             }
-            let recomputedDistance = LiveWalRideRecorder.computeEligibleDistanceMeters(
-                fixes: finalized.fixes,
-                classification: classification,
-                includeMotorized: true
-            )
-            let updated = RecoveredWalRide(
-                rideId: finalized.rideId,
-                fixes: finalized.fixes,
-                unlockedCells: restoredCells.sorted(),
-                startH3Res8: finalized.startH3Res8,
-                distanceMeters: recomputedDistance,
-                startedAtMs: finalized.startedAtMs,
-                endedAtMs: finalized.endedAtMs,
-                segmentCount: finalized.segmentCount,
-                gapBreakCount: finalized.gapBreakCount,
-                droppedCorruptTail: finalized.droppedCorruptTail,
-                integrityFlag: .userOverriddenDescent,
-                suspectedMotorizedCount: 0
-            )
-            _ = try? persistRecoveredRideSync(updated, title: title)
-            Task { @MainActor in storeRef?.applyRecoveredWalRide(updated) }
 
         case let .importedActivity(imported, rideId, startMs, endMs):
-            guard imported.integrityFlag == .trimmedMotorized,
-                  let classification = try? nativeCore.classifyTrack(imported.track.points, elevationProvider: elevationProvider),
-                  let restoredCells = try? nativeCore.trackToCells(
+            guard imported.integrityFlag == .trimmedMotorized else { return }
+            do {
+                guard let first = imported.track.points.first else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                let nativeClassification = try nativeCore.classifyTrack(imported.track.points, elevationProvider: elevationProvider)
+                let effectiveClassification = Self.resolvedClassification(
+                    nativeClassification: nativeClassification,
+                    fallbackSegments: imported.classifiedSegments,
+                    fallbackFlag: imported.integrityFlag,
+                    pointCount: imported.track.points.count
+                )
+                let restoredCells = try nativeCore.trackToCells(
                     imported.track.points,
                     resolution: 10,
                     confirmedDescent: true,
                     elevationProvider: elevationProvider
-                  ) else {
-                return
-            }
-            let recomputedDistance = LiveWalRideRecorder.computeEligibleDistanceMeters(
-                fixes: imported.track.points,
-                classification: classification,
-                includeMotorized: true
-            )
-            let updated = ImportedActivity(
-                track: imported.track,
-                cells: restoredCells.sorted(),
-                integrityFlag: .userOverriddenDescent,
-                classifiedSegments: imported.classifiedSegments
-            )
-            if let first = imported.track.points.first,
-               let startRes8 = try? nativeCore.latLngToCell(lat: first.lat, lon: first.lon, resolution: 8),
-               let res7Parents = try? Set(updated.cells.map { try nativeCore.cellToParent($0, resolution: 7) }).sorted() {
+                ).sorted()
+                let recomputedDistance = LiveWalRideRecorder.computeEligibleDistanceMeters(
+                    fixes: imported.track.points,
+                    classification: effectiveClassification,
+                    includeMotorized: true
+                )
+                let startRes8 = try nativeCore.latLngToCell(lat: first.lat, lon: first.lon, resolution: 8)
+                guard startRes8 != 0 else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                let res7Parents = try Set(restoredCells.map { try nativeCore.cellToParent($0, resolution: 7) }).sorted()
                 let providerName: String
                 switch imported.track.format {
                 case .fit: providerName = "FILE_IMPORT_FIT"
@@ -543,27 +635,78 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
                     endedAtMs: endMs,
                     distanceMeters: recomputedDistance,
                     startH3Res8: startRes8,
-                    unlockedHexIds: updated.cells,
+                    unlockedHexIds: restoredCells,
                     res7FilterHexIds: res7Parents,
                     sourceProvider: providerName,
                     integrityFlag: .userOverriddenDescent,
-                    fixes: imported.track.points
+                    fixes: imported.track.points,
+                    classification: effectiveClassification,
+                    dropDiscardedFixes: false
                 )
-                try? persistence.saveMainRideSync(record: record)
-            }
-            lock.withLock {
-                activeOverrideTarget = .importedActivity(updated, rideId: rideId, startedAtMs: startMs, endedAtMs: endMs)
-                unlockedCells.formUnion(updated.cells)
-            }
-            Task { @MainActor in
-                storeRef?.postRide.acceptedDistanceKm = String(format: "%.1f", max(0.0, recomputedDistance) / 1000.0)
-                storeRef?.postRide.integrity = .userOverriddenDescent
-                storeRef?.postRide.quarantinedSegmentCount = 0
-                storeRef?.postRide.canOverrideDescent = false
-                storeRef?.postRide.acceptedHexCount = updated.cells.count
-                storeRef?.refreshTerritory()
+                // INVARIANT: Commit override to main.sqlite BEFORE mutating unlockedCells or disabling retry UI.
+                try persistence.saveMainRideSync(record: record)
+                let updated = ImportedActivity(
+                    track: imported.track,
+                    cells: restoredCells,
+                    integrityFlag: .userOverriddenDescent,
+                    classifiedSegments: imported.classifiedSegments
+                )
+                lock.withLock {
+                    activeOverrideTarget = .importedActivity(updated, rideId: rideId, startedAtMs: startMs, endedAtMs: endMs)
+                    unlockedCells.formUnion(updated.cells)
+                    _lastDescentOverrideError = nil
+                }
+                Task { @MainActor in
+                    storeRef?.postRide.errorMessage = nil
+                    storeRef?.postRide.acceptedDistanceKm = String(format: "%.1f", max(0.0, recomputedDistance) / 1000.0)
+                    storeRef?.postRide.integrity = .userOverriddenDescent
+                    storeRef?.postRide.quarantinedSegmentCount = 0
+                    storeRef?.postRide.canOverrideDescent = false
+                    storeRef?.postRide.acceptedHexCount = updated.cells.count
+                    storeRef?.refreshTerritory()
+                }
+            } catch {
+                let message = Self.descentOverrideFailureMessage(for: error)
+                lock.withLock {
+                    _lastDescentOverrideError = message
+                }
+                Task { @MainActor in
+                    storeRef?.notifyDescentOverrideFailed(message: message)
+                }
             }
         }
+    }
+
+    private static func resolvedClassification(
+        nativeClassification: NativeTrackClassification,
+        fallbackSegments: [NativeClassifiedSegment],
+        fallbackFlag: NativeIntegrityFlag,
+        pointCount: Int
+    ) -> NativeTrackClassification {
+        if !nativeClassification.segments.isEmpty || fallbackSegments.isEmpty {
+            return nativeClassification
+        }
+        let motorizedCount = fallbackSegments.filter { $0.classification == .suspectedMotorized }.count
+        let teleportCount = fallbackSegments.filter { $0.classification == .breakTeleport }.count
+        let unverifiedCount = fallbackSegments.filter { $0.classification == .unverifiedNoTimestamp }.count
+        return NativeTrackClassification(
+            integrityFlag: motorizedCount > 0 ? .trimmedMotorized : fallbackFlag,
+            segments: fallbackSegments,
+            pointDiscarded: [Bool](repeating: false, count: pointCount),
+            suspectedMotorizedCount: motorizedCount,
+            teleportBreakCount: teleportCount,
+            unverifiedNoTimestampCount: unverifiedCount
+        )
+    }
+
+    private static func descentOverrideFailureMessage(for error: Error) -> String {
+        if let cocoa = error as? CocoaError, cocoa.code == .fileWriteOutOfSpace {
+            return "Не удалось сохранить подтверждение спуска в main.sqlite: недостаточно места на устройстве. Повторите попытку."
+        }
+        if let posix = error as? POSIXError, posix.code == .ENOSPC {
+            return "Не удалось сохранить подтверждение спуска в main.sqlite: недостаточно места на устройстве. Повторите попытку."
+        }
+        return "Не удалось сохранить подтверждение спуска в main.sqlite. Повторите попытку."
     }
 
     public func selectPaywallSku(_ sku: TraVersePaywallSku) {}

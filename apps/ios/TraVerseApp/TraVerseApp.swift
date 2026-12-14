@@ -337,18 +337,35 @@ private final class TraVerseAppController: ObservableObject {
         to store: TraVerseUiStore,
         catalogEntry: RegionPackCatalogEntry?
     ) async {
-        let center: RedactedGeoPoint
+        let resolvedBBox: (minLat: Double, maxLat: Double, minLon: Double, maxLon: Double)?
         if let bbox = catalogEntry?.bbox {
+            resolvedBBox = (bbox.minLat, bbox.maxLat, bbox.minLon, bbox.maxLon)
+        } else {
+            resolvedBBox = Self.packBBox(at: packDirectory)
+        }
+        let center: RedactedGeoPoint
+        if let bbox = resolvedBBox {
             center = RedactedGeoPoint(
                 latDeg: (bbox.minLat + bbox.maxLat) / 2.0,
                 lonDeg: (bbox.minLon + bbox.maxLon) / 2.0
             )
         } else {
-            center = Self.packCenter(at: packDirectory) ?? LiveMapLibreViewportProvider.defaultOverviewCenter
+            center = LiveMapLibreViewportProvider.defaultOverviewCenter
         }
 
-        try? mapProvider?.mountInstalledPack(packDirectory, center: center)
         runtimeBridge?.updateInstalledPackDirectory(packDirectory)
+        let questWaypoints = Self.defaultQuestWaypoints(center: center, bbox: resolvedBBox)
+        let plannedRouteCoords: [RedactedGeoPoint]?
+        if let bridge = runtimeBridge {
+            plannedRouteCoords = await Task.detached(priority: .userInitiated) {
+                (try? bridge.computeQuestPlannedRoute(waypoints: questWaypoints))?.map {
+                    RedactedGeoPoint(latDeg: $0.lat, lonDeg: $0.lon)
+                }
+            }.value
+        } else {
+            plannedRouteCoords = nil
+        }
+        try? mapProvider?.mountInstalledPack(packDirectory, center: center, route: plannedRouteCoords)
 
         let packName = catalogEntry?.displayName ?? packDirectory.lastPathComponent
         store.atlasMap.activePackName = packName
@@ -397,7 +414,7 @@ private final class TraVerseAppController: ObservableObject {
         return manifest.artifacts.hex_index_bin_zst.hex_count
     }
 
-    private static func packCenter(at packDirectory: URL) -> RedactedGeoPoint? {
+    private static func packBBox(at packDirectory: URL) -> (minLat: Double, maxLat: Double, minLon: Double, maxLon: Double)? {
         struct Manifest: Decodable {
             struct BBox: Decodable {
                 let min_lat: Double
@@ -413,9 +430,32 @@ private final class TraVerseAppController: ObservableObject {
               let bbox = manifest.bbox else {
             return nil
         }
+        return (bbox.min_lat, bbox.max_lat, bbox.min_lon, bbox.max_lon)
+    }
+
+    private static func packCenter(at packDirectory: URL) -> RedactedGeoPoint? {
+        guard let bbox = packBBox(at: packDirectory) else { return nil }
         return RedactedGeoPoint(
-            latDeg: (bbox.min_lat + bbox.max_lat) / 2.0,
-            lonDeg: (bbox.min_lon + bbox.max_lon) / 2.0
+            latDeg: (bbox.minLat + bbox.maxLat) / 2.0,
+            lonDeg: (bbox.minLon + bbox.maxLon) / 2.0
         )
+    }
+
+    private static func defaultQuestWaypoints(
+        center: RedactedGeoPoint,
+        bbox: (minLat: Double, maxLat: Double, minLon: Double, maxLon: Double)?
+    ) -> [RedactedGeoPoint] {
+        let latOffset: Double
+        let lonOffset: Double
+        if let bbox {
+            latOffset = min(0.008, max(0.001, (bbox.maxLat - bbox.minLat) * 0.15))
+            lonOffset = min(0.014, max(0.001, (bbox.maxLon - bbox.minLon) * 0.15))
+        } else {
+            latOffset = 0.005
+            lonOffset = 0.010
+        }
+        let start = RedactedGeoPoint(latDeg: center.latDeg - latOffset * 0.5, lonDeg: center.lonDeg - lonOffset * 0.5)
+        let goal = RedactedGeoPoint(latDeg: center.latDeg + latOffset * 0.5, lonDeg: center.lonDeg + lonOffset * 0.5)
+        return [start, goal]
     }
 }

@@ -335,6 +335,10 @@ public struct PostRideAntiCheatView: View {
                         )
                     }
 
+                    if let errorMessage = store.postRide.errorMessage {
+                        TvToast(message: errorMessage, tone: .error)
+                    }
+
                     TvPrimaryButton(title: "СОХРАНИТЬ И ОТКРЫТКА 9:16") {
                         store.navigate(to: .postRideShareCard)
                     }
