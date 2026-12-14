@@ -278,6 +278,7 @@ jobs:
         id: signing
         if: steps.preflight.outputs.signing_mode == 'manual'
         env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           IOS_DIST_CERT_P12_BASE64: ${{ secrets.IOS_DIST_CERT_P12_BASE64 }}
           IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
           IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
@@ -294,16 +295,47 @@ jobs:
           printf '%s' "$IOS_PROVISIONING_PROFILE_BASE64" | tr -d '[:space:]' | base64 --decode > "$PROFILE_TMP"
           chmod 600 "$P12_PATH" "$PROFILE_TMP"
 
-          PROFILE_META="$(python3 - "$PROFILE_TMP" <<'PY'
+          PROFILE_META="$(python3 - "$PROFILE_TMP" "$APPLE_TEAM_ID" <<'PY'
           import plistlib, subprocess, sys
-          res = subprocess.run(["security", "cms", "-D", "-i", sys.argv[1]], capture_output=True, check=True)
+          profile_path, expected_team_id = sys.argv[1], sys.argv[2].strip()
+          res = subprocess.run(["security", "cms", "-D", "-i", profile_path], capture_output=True, check=True)
           data = plistlib.loads(res.stdout)
           uuid = str(data["UUID"])
           name = str(data["Name"])
-          print(f"{uuid}\t{name}")
+          teams = data.get("TeamIdentifier") or []
+          profile_team = str(teams[0]).strip() if teams else ""
+          if not profile_team:
+              print("::error::Provisioning profile is missing TeamIdentifier.", file=sys.stderr)
+              sys.exit(1)
+          if profile_team != expected_team_id:
+              print(
+                  f"::error::APPLE_TEAM_ID secret ('{expected_team_id}') does not match "
+                  f"provisioning profile TeamIdentifier ('{profile_team}').",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+          entitlements = data.get("Entitlements") or {}
+          app_id = str(entitlements.get("application-identifier") or "").strip()
+          prefix = f"{profile_team}."
+          if not app_id.startswith(prefix):
+              print(
+                  f"::error::Provisioning profile Entitlements.application-identifier "
+                  f"('{app_id}') does not start with TeamIdentifier prefix ('{prefix}').",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+          bundle_id = app_id[len(prefix):]
+          if not bundle_id or "*" in bundle_id:
+              print(
+                  f"::error::Provisioning profile bundle_id ('{bundle_id}') is empty or contains wildcard '*' "
+                  "(App Store Connect / TestFlight requires an explicit App ID).",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+          print(f"{uuid}\t{name}\t{bundle_id}")
           PY
           )"
-          IFS=$'\t' read -r PROFILE_UUID PROFILE_NAME <<<"$PROFILE_META"
+          IFS=$'\t' read -r PROFILE_UUID PROFILE_NAME PROFILE_BUNDLE_ID <<<"$PROFILE_META"
 
           PROFILES_DIR="$HOME/Library/MobileDevice/Provisioning Profiles"
           mkdir -p "$PROFILES_DIR"
@@ -314,6 +346,8 @@ jobs:
           echo "TRAVERSE_CI_PROFILE_PATH=${INSTALLED_PROFILE}" >> "$GITHUB_ENV"
           echo "profile_uuid=${PROFILE_UUID}" >> "$GITHUB_OUTPUT"
           echo "profile_name=${PROFILE_NAME}" >> "$GITHUB_OUTPUT"
+          echo "profile_bundle_id=${PROFILE_BUNDLE_ID}" >> "$GITHUB_OUTPUT"
+          echo "Resolved provisioning profile: name=${PROFILE_NAME}, uuid=${PROFILE_UUID}, bundle_id=${PROFILE_BUNDLE_ID}"
 
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
@@ -354,6 +388,7 @@ jobs:
           BUILD_NUMBER: ${{ steps.build_num.outputs.build_number }}
           PROFILE_UUID: ${{ steps.signing.outputs.profile_uuid }}
           PROFILE_NAME: ${{ steps.signing.outputs.profile_name }}
+          PROFILE_BUNDLE_ID: ${{ steps.signing.outputs.profile_bundle_id }}
           CODE_SIGN_IDENTITY: ${{ steps.signing.outputs.code_sign_identity }}
           TRAVERSE_REVENUECAT_IOS_KEY: ${{ secrets.TRAVERSE_REVENUECAT_IOS_KEY }}
           TRAVERSE_SENTRY_EU_DSN: ${{ secrets.TRAVERSE_SENTRY_EU_DSN }}
@@ -372,6 +407,7 @@ jobs:
           if [[ "$SIGNING_MODE" == "manual" ]]; then
             ARGS+=(
               --team-id "$APPLE_TEAM_ID"
+              --bundle-id "$PROFILE_BUNDLE_ID"
               --provisioning-profile-uuid "$PROFILE_UUID"
               --provisioning-profile-name "$PROFILE_NAME"
               --code-sign-identity "${CODE_SIGN_IDENTITY:-Apple Distribution}"

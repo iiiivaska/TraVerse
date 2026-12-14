@@ -518,14 +518,22 @@ def attach_build_to_beta_group(client: AscClient, group_id: str, build_id: str) 
     except AscApiError as exc:
         if exc.status != 409:
             raise
-        verify_path = (
-            f"/v1/betaGroups/{urllib.parse.quote(group_id)}/builds"
-            f"?filter[id]={urllib.parse.quote(build_id)}"
+        next_url: Optional[str] = (
+            f"/v1/builds/{urllib.parse.quote(build_id)}/relationships/betaGroups?limit=200"
         )
-        _, verify_resp = client.request("GET", verify_path)
-        items = verify_resp.get("data") or []
-        if any(isinstance(item, dict) and str(item.get("id") or "") == build_id for item in items):
-            return "already_linked"
+        pages = 0
+        while next_url and pages < 10:
+            pages += 1
+            _, verify_resp = client.request("GET", next_url)
+            items = verify_resp.get("data") or []
+            if any(
+                isinstance(item, dict) and str(item.get("id") or "") == group_id
+                for item in items
+            ):
+                return "already_linked"
+            links = verify_resp.get("links") or {}
+            next_link = links.get("next")
+            next_url = str(next_link) if isinstance(next_link, str) and next_link.strip() else None
         raise
 
 

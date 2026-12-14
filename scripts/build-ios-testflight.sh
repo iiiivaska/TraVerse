@@ -8,7 +8,7 @@ CACHE_DIR="${TRAVERSE_IOS_BUILD_CACHE:-$HOME/.cache/traverse/ios-build}"
 
 UNSIGNED=0
 TEAM_ID="${TRAVERSE_IOS_TEAM_ID:-}"
-BUNDLE_ID="${TRAVERSE_IOS_BUNDLE_ID:-com.traverse.app}"
+BUNDLE_ID="${TRAVERSE_IOS_BUNDLE_ID:-com.iiiivaska.traverse.app}"
 MARKETING_VERSION="${TRAVERSE_IOS_MARKETING_VERSION:-1.0.0}"
 BUILD_NUMBER="${TRAVERSE_IOS_BUILD_NUMBER:-2}"
 PROVISIONING_PROFILE_UUID="${TRAVERSE_IOS_PROVISIONING_PROFILE_UUID:-}"
@@ -39,7 +39,7 @@ Usage: ./scripts/build-ios-testflight.sh [options]
 Options:
   --unsigned                            Build unsigned iphoneos arm64 .xcarchive (compile/link/bundle verification)
   --team-id <TEAM_ID>                   Build signed .xcarchive and export TestFlight .ipa for App Store Connect
-  --bundle-id <ID>                      Bundle identifier (default: com.traverse.app)
+  --bundle-id <ID>                      Bundle identifier (default: com.iiiivaska.traverse.app)
   --marketing-version <V>               CFBundleShortVersionString / MARKETING_VERSION (default: 1.0.0)
   --build-number <N>                    CFBundleVersion / CURRENT_PROJECT_VERSION (default: 2)
   --provisioning-profile-uuid <UUID>    Manual signing: provisioning profile UUID (auto-resolves Name if installed)

@@ -119,7 +119,7 @@
 | `ASC_API_KEY_P8_BASE64` | Да | Однострочный base64 файла `AuthKey_<KEY_ID>.p8`. |
 | `IOS_DIST_CERT_P12_BASE64` | Да | Однострочный base64 сертификата Apple Distribution (`.p12`). |
 | `IOS_DIST_CERT_PASSWORD` | Да | Пароль от `.p12` сертификата (импортируется во временный keychain с очисткой в `if: always()`). |
-| `IOS_PROVISIONING_PROFILE_BASE64` | Да | Однострочный base64 App Store Distribution `.mobileprovision` для `com.traverse.app`. |
+| `IOS_PROVISIONING_PROFILE_BASE64` | Да | Однострочный base64 App Store Distribution `.mobileprovision` для `com.iiiivaska.traverse.app`. |
 | `GEMINI_API_KEY` | Опционально | Бесплатный AI-редактор `What to Test` (`gemini-2.5-flash`); при ошибке/отсутствии работает `$0` fallback. |
 | `OPENAI_API_KEY` | Опционально | Резервный AI-редактор `What to Test` (`gpt-4o-mini`, если `GEMINI_API_KEY` не задан). |
 | `TRAVERSE_REVENUECAT_IOS_KEY` | Опционально | Публичный SDK-ключ RevenueCat iOS (пусто → безопасный Free fallback). |
