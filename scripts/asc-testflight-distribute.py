@@ -466,16 +466,25 @@ def resolve_beta_group(
     app_id: str,
     group_name: Optional[str] = None,
     group_id: Optional[str] = None,
-) -> Tuple[str, str]:
-    """Resolve (group_id, group_name) for target Beta Group."""
+) -> Tuple[str, str, bool]:
+    """Resolve (group_id, group_name, is_internal_group) for target Beta Group."""
     if group_id and group_id.strip():
-        return group_id.strip(), (group_name.strip() if group_name else group_id.strip())
+        gid = group_id.strip()
+        _, resp = client.request("GET", f"/v1/betaGroups/{urllib.parse.quote(gid)}")
+        attributes = (resp.get("data") or {}).get("attributes") or {}
+        is_internal = bool(attributes.get("isInternalGroup"))
+        resolved_name = (
+            group_name.strip()
+            if (group_name and group_name.strip())
+            else str(attributes.get("name") or gid)
+        )
+        return gid, resolved_name, is_internal
     if not group_name or not group_name.strip():
         raise ValueError("Either --group-name or --group-id is required")
 
     target = group_name.strip()
     target_lower = target.lower()
-    groups: List[Tuple[str, str]] = []
+    groups: List[Tuple[str, str, bool]] = []
     next_url: Optional[str] = f"/v1/apps/{urllib.parse.quote(app_id)}/betaGroups?limit=200"
     pages = 0
 
@@ -484,21 +493,23 @@ def resolve_beta_group(
         _, resp = client.request("GET", next_url)
         for item in resp.get("data") or []:
             gid = str(item.get("id") or "")
-            gname = str((item.get("attributes") or {}).get("name") or "")
+            attrs = item.get("attributes") or {}
+            gname = str(attrs.get("name") or "")
+            is_internal = bool(attrs.get("isInternalGroup"))
             if gid:
-                groups.append((gid, gname))
+                groups.append((gid, gname, is_internal))
         links = resp.get("links") or {}
         next_link = links.get("next")
         next_url = str(next_link) if isinstance(next_link, str) and next_link.strip() else None
 
-    for gid, gname in groups:
+    for gid, gname, is_internal in groups:
         if gname == target:
-            return gid, gname
-    for gid, gname in groups:
+            return gid, gname, is_internal
+    for gid, gname, is_internal in groups:
         if gname.strip().lower() == target_lower:
-            return gid, gname
+            return gid, gname, is_internal
 
-    available = ", ".join(f"{name!r} (id={gid})" for gid, name in groups) or "<none>"
+    available = ", ".join(f"{name!r} (id={gid})" for gid, name, _ in groups) or "<none>"
     raise LookupError(
         f"TestFlight Beta Group {target!r} not found for app {app_id}. "
         f"Available groups: {available}. "
@@ -608,10 +619,14 @@ def distribute_build(
     build_id = str(build["id"])
     compliance_patched = ensure_export_compliance(client, build)
     locale_actions = update_beta_localizations(client, build_id, notes_by_locale)
-    resolved_gid, resolved_gname = resolve_beta_group(
+    resolved_gid, resolved_gname, is_internal_group = resolve_beta_group(
         client, app_id=app_id, group_name=group_name, group_id=group_id
     )
-    group_link_status = attach_build_to_beta_group(client, resolved_gid, build_id)
+    if is_internal_group:
+        # WHY: Apple ASC returns HTTP 422 on POST /relationships/builds for Internal Beta Groups (VALID builds auto-distribute).
+        group_link_status = "auto_distributed_internal_group"
+    else:
+        group_link_status = attach_build_to_beta_group(client, resolved_gid, build_id)
     review_status = "skipped"
     if submit_beta_review:
         review_status = submit_beta_app_review(client, build_id)
@@ -626,6 +641,7 @@ def distribute_build(
         "localizations": locale_actions,
         "group_id": resolved_gid,
         "group_name": resolved_gname,
+        "is_internal_group": is_internal_group,
         "group_link": group_link_status,
         "beta_review": review_status,
     }

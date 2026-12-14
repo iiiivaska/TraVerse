@@ -1,8 +1,8 @@
 # AI Code Review Guidelines & Closed-Loop Protocol
 
-Canonical review constitution for **all** AI PR reviewers in **TraVerse** (per founder decision **D-86 A**, neither OpenAI Codex GitHub App nor local Codex CLI is used):
-- **Primary AI PR Reviewer (Code / Architecture / CI / Infra PRs)**: Antigravity on **`claude-opus-5-5`** (read-only PR review, publishing the structured marker below).
-- **Docs / Chore PR Reviewer**: Antigravity on **`gemini-4-neon`** (read-only PR review, publishing the structured marker below).
+Canonical review constitution for **all** AI PR reviewers in **TraVerse** (tiered to conserve weekly `Claude Opus 5.5` quota; per founder decision **D-86 A**, neither OpenAI Codex GitHub App nor local Codex CLI is used):
+- **Selective High-Risk AI PR Reviewer**: Antigravity on **`claude-opus-5-5`** (`--effort medium` by default, read-only PR review, publishing the structured marker below) — used selectively for large or high-risk PRs: new core modules, C++/JNI/KMP/SQLite/cryptography/anti-cheat, security/secrets/privacy, architecture/ADRs, and large multi-module features.
+- **Standard AI PR Reviewer**: Antigravity on **`gemini-4-neon`** (`--effort medium`–`high`, separate read-only worker, publishing the structured marker below) — used for small fixes, CI/YAML/`Info.plist`/script tweaks, unit tests, and docs/chore PRs.
 - **Author Self-Review**: `code-review` skill (Standards + Spec) before opening the PR.
 
 ---
@@ -80,7 +80,7 @@ Every Antigravity AI Code Review comment MUST include this exact HTML comment ma
 ```
 
 - `head`: 7–40 hex characters matching the PR's current `headRefOid` prefix.
-- `reviewer`: non-empty model slug (`claude-opus-5-5` for code/architecture/CI PRs, `gemini-4-neon` for docs/chore PRs).
+- `reviewer`: non-empty model slug (`claude-opus-5-5` selectively for large/high-risk PRs — new core modules, C++/JNI/KMP/SQLite/crypto/anti-cheat, security/secrets/privacy, architecture/ADRs, large multi-module features; `gemini-4-neon` for small fixes, CI/YAML/`Info.plist`/script tweaks, unit tests, and docs/chore PRs).
 - `verdict`: `APPROVE` (zero blocking `P0`/`P1` findings) or `REQUEST_CHANGES` (blocking `P0`/`P1` findings remain).
 
 Recommended helper (auto-resolves PR `headRefOid`, runs `scripts/check-secrets.py`, and posts the comment):

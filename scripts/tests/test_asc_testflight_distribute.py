@@ -301,6 +301,7 @@ class AscWorkflowTests(unittest.TestCase):
         self.assertEqual(report["export_compliance"], "patched")
         self.assertEqual(report["localizations"], {"ru": "created", "en-US": "patched"})
         self.assertEqual(report["group_id"], "grp-ext")
+        self.assertIs(report["is_internal_group"], False)
         self.assertEqual(report["group_link"], "linked")
         self.assertEqual(report["beta_review"], "submitted:WAITING_FOR_REVIEW")
         self.assertEqual(len(sleeps), 2)
@@ -315,6 +316,186 @@ class AscWorkflowTests(unittest.TestCase):
         comp_patch = [b for m, u, b in calls if m == "PATCH" and u.endswith("/v1/builds/build-77")][0]
         assert comp_patch is not None
         self.assertIs(comp_patch["data"]["attributes"]["usesNonExemptEncryption"], False)
+
+    def test_distribute_internal_group_by_name_skips_relationship_post(self) -> None:
+        calls: List[Tuple[str, str]] = []
+
+        def handler(
+            method: str, url: str, headers: Dict[str, str], body: Optional[bytes], timeout: float
+        ) -> Tuple[int, str]:
+            calls.append((method, url))
+            if method == "GET" and "/v1/builds?" in url:
+                return 200, json.dumps(
+                    {
+                        "data": [
+                            {
+                                "id": "build-88",
+                                "attributes": {
+                                    "processingState": "VALID",
+                                    "usesNonExemptEncryption": None,
+                                },
+                            }
+                        ]
+                    }
+                )
+            if method == "PATCH" and url.endswith("/v1/builds/build-88"):
+                return 200, json.dumps({"data": {"id": "build-88"}})
+            if method == "GET" and "/v1/builds/build-88/betaBuildLocalizations" in url:
+                return 200, json.dumps({"data": []})
+            if method == "POST" and url.endswith("/v1/betaBuildLocalizations"):
+                return 201, json.dumps({"data": {"id": "loc-new"}})
+            if method == "GET" and "/v1/apps/999/betaGroups" in url:
+                return 200, json.dumps(
+                    {
+                        "data": [
+                            {
+                                "id": "grp-int",
+                                "attributes": {"name": "Internal", "isInternalGroup": True},
+                            },
+                            {
+                                "id": "grp-ext",
+                                "attributes": {"name": "External Beta", "isInternalGroup": False},
+                            },
+                        ]
+                    }
+                )
+            raise AssertionError(f"Unexpected HTTP call: {method} {url}")
+
+        client, _ = self._make_client(handler)
+        report = mod.distribute_build(
+            client=client,
+            app_id="999",
+            build_number="88",
+            version="1.0.0",
+            notes_by_locale={"ru": "Сборка для команды", "en-US": "Internal build"},
+            group_name="Internal",
+            submit_beta_review=False,
+        )
+
+        self.assertEqual(report["export_compliance"], "patched")
+        self.assertEqual(report["localizations"], {"ru": "created", "en-US": "created"})
+        self.assertEqual(report["group_id"], "grp-int")
+        self.assertEqual(report["group_name"], "Internal")
+        self.assertIs(report["is_internal_group"], True)
+        self.assertEqual(report["group_link"], "auto_distributed_internal_group")
+        post_rel_calls = [
+            (m, u) for m, u in calls if m == "POST" and "/relationships/builds" in u
+        ]
+        self.assertEqual(post_rel_calls, [])
+
+    def test_distribute_internal_group_by_id_fetches_group_and_skips_relationship_post(self) -> None:
+        calls: List[Tuple[str, str]] = []
+
+        def handler(
+            method: str, url: str, headers: Dict[str, str], body: Optional[bytes], timeout: float
+        ) -> Tuple[int, str]:
+            calls.append((method, url))
+            if method == "GET" and "/v1/builds?" in url:
+                return 200, json.dumps(
+                    {
+                        "data": [
+                            {
+                                "id": "build-89",
+                                "attributes": {
+                                    "processingState": "VALID",
+                                    "usesNonExemptEncryption": False,
+                                },
+                            }
+                        ]
+                    }
+                )
+            if method == "GET" and "/v1/builds/build-89/betaBuildLocalizations" in url:
+                return 200, json.dumps({"data": []})
+            if method == "POST" and url.endswith("/v1/betaBuildLocalizations"):
+                return 201, json.dumps({"data": {"id": "loc-ru"}})
+            if method == "GET" and url.endswith("/v1/betaGroups/grp-int-42"):
+                return 200, json.dumps(
+                    {
+                        "data": {
+                            "id": "grp-int-42",
+                            "attributes": {"name": "Core Internal", "isInternalGroup": True},
+                        }
+                    }
+                )
+            raise AssertionError(f"Unexpected HTTP call: {method} {url}")
+
+        client, _ = self._make_client(handler)
+        report = mod.distribute_build(
+            client=client,
+            app_id="999",
+            build_number="89",
+            version="1.0.0",
+            notes_by_locale={"ru": "Проверка по group_id"},
+            group_id="grp-int-42",
+        )
+
+        self.assertEqual(report["group_id"], "grp-int-42")
+        self.assertEqual(report["group_name"], "Core Internal")
+        self.assertIs(report["is_internal_group"], True)
+        self.assertEqual(report["group_link"], "auto_distributed_internal_group")
+        post_rel_calls = [
+            (m, u) for m, u in calls if m == "POST" and "/relationships/builds" in u
+        ]
+        self.assertEqual(post_rel_calls, [])
+        self.assertEqual(
+            mod.resolve_beta_group(client, app_id="999", group_name="Override Name", group_id="grp-int-42"),
+            ("grp-int-42", "Override Name", True),
+        )
+
+    def test_distribute_external_group_links_build_for_false_and_missing_flag(self) -> None:
+        for case_name, group_attrs in [
+            ("explicit_false", {"name": "External Beta", "isInternalGroup": False}),
+            ("missing_flag", {"name": "External Beta"}),
+        ]:
+            with self.subTest(case=case_name):
+                calls: List[Tuple[str, str]] = []
+
+                def handler(
+                    method: str,
+                    url: str,
+                    headers: Dict[str, str],
+                    body: Optional[bytes],
+                    timeout: float,
+                    _attrs: Dict[str, Any] = group_attrs,
+                ) -> Tuple[int, str]:
+                    calls.append((method, url))
+                    if method == "GET" and "/v1/builds?" in url:
+                        return 200, json.dumps(
+                            {
+                                "data": [
+                                    {
+                                        "id": "build-90",
+                                        "attributes": {
+                                            "processingState": "VALID",
+                                            "usesNonExemptEncryption": False,
+                                        },
+                                    }
+                                ]
+                            }
+                        )
+                    if method == "GET" and "/v1/apps/999/betaGroups" in url:
+                        return 200, json.dumps({"data": [{"id": "grp-ext", "attributes": _attrs}]})
+                    if method == "POST" and url.endswith("/v1/betaGroups/grp-ext/relationships/builds"):
+                        return 204, ""
+                    raise AssertionError(f"Unexpected HTTP call: {method} {url}")
+
+                client, _ = self._make_client(handler)
+                report = mod.distribute_build(
+                    client=client,
+                    app_id="999",
+                    build_number="90",
+                    version="1.0.0",
+                    notes_by_locale={},
+                    group_name="External Beta",
+                )
+                self.assertEqual(report["group_link"], "linked")
+                self.assertIs(report["is_internal_group"], False)
+                post_rel_calls = [
+                    (m, u)
+                    for m, u in calls
+                    if m == "POST" and u.endswith("/v1/betaGroups/grp-ext/relationships/builds")
+                ]
+                self.assertEqual(len(post_rel_calls), 1)
 
     def test_distribute_fails_fast_on_invalid_build(self) -> None:
         client, _ = self._make_client(
