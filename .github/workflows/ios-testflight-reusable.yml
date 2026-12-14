@@ -1,0 +1,500 @@
+name: iOS TestFlight Reusable Pipeline
+
+# Security: strictly workflow_call (invoked only by manual workflow_dispatch wrappers,
+# never by pull_request in this public repository).
+on:
+  workflow_call:
+    inputs:
+      group_slug:
+        description: "TestFlight group slug (internal | external | rc)"
+        required: true
+        type: string
+      group_name:
+        description: "App Store Connect Beta Group name (Internal | External Beta | Release Candidate)"
+        required: true
+        type: string
+      submit_beta_review:
+        description: "Submit build for Apple Beta App Review after attaching to Beta Group"
+        required: false
+        default: false
+        type: boolean
+      ref:
+        description: "Optional git ref (branch, tag, or commit SHA); defaults to current ref"
+        required: false
+        default: ""
+        type: string
+      custom_notes:
+        description: "Optional custom What to Test override (replaces auto-generated diff notes)"
+        required: false
+        default: ""
+        type: string
+      upload_to_asc:
+        description: "Upload signed IPA to App Store Connect, distribute to TestFlight, and update tf-<group>-last tag"
+        required: false
+        default: true
+        type: boolean
+      marketing_version:
+        description: "Marketing version / CFBundleShortVersionString (SemVer)"
+        required: false
+        default: "1.0.0"
+        type: string
+    secrets:
+      ASC_KEY_ID:
+        required: false
+      ASC_ISSUER_ID:
+        required: false
+      ASC_API_KEY_P8_BASE64:
+        required: false
+      ASC_APP_ID:
+        required: false
+      APPLE_TEAM_ID:
+        required: false
+      IOS_DIST_CERT_P12_BASE64:
+        required: false
+      IOS_DIST_CERT_PASSWORD:
+        required: false
+      IOS_PROVISIONING_PROFILE_BASE64:
+        required: false
+      GEMINI_API_KEY:
+        required: false
+      OPENAI_API_KEY:
+        required: false
+      TRAVERSE_REVENUECAT_IOS_KEY:
+        required: false
+      TRAVERSE_SENTRY_EU_DSN:
+        required: false
+      TRAVERSE_REGION_PACK_CDN_URL:
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-testflight-${{ inputs.group_slug }}
+  cancel-in-progress: false
+
+jobs:
+  testflight-deploy:
+    name: "Build & Publish (${{ inputs.group_name }})"
+    runs-on: macos-15
+    timeout-minutes: 75
+    steps:
+      - name: Validate inputs and signing/ASC secrets
+        id: preflight
+        env:
+          GROUP_SLUG: ${{ inputs.group_slug }}
+          MARKETING_VERSION: ${{ inputs.marketing_version }}
+          UPLOAD_TO_ASC: ${{ inputs.upload_to_asc }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
+          ASC_APP_ID: ${{ secrets.ASC_APP_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          IOS_DIST_CERT_P12_BASE64: ${{ secrets.IOS_DIST_CERT_P12_BASE64 }}
+          IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$GROUP_SLUG" =~ ^[a-z0-9-]+$ ]]; then
+            echo "::error::Invalid group_slug '$GROUP_SLUG' (expected lowercase alphanumeric/hyphen)"
+            exit 1
+          fi
+          if [[ ! "$MARKETING_VERSION" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]]; then
+            echo "::error::Invalid marketing_version '$MARKETING_VERSION' (expected SemVer, e.g. 1.0.0)"
+            exit 1
+          fi
+
+          HAS_ASC=0
+          if [[ -n "$ASC_KEY_ID" && -n "$ASC_ISSUER_ID" && -n "$ASC_API_KEY_P8_BASE64" && -n "$ASC_APP_ID" ]]; then
+            HAS_ASC=1
+          fi
+
+          HAS_SIGNING=0
+          if [[ -n "$APPLE_TEAM_ID" && -n "$IOS_DIST_CERT_P12_BASE64" && -n "$IOS_DIST_CERT_PASSWORD" && -n "$IOS_PROVISIONING_PROFILE_BASE64" ]]; then
+            HAS_SIGNING=1
+          fi
+
+          if [[ "$UPLOAD_TO_ASC" == "true" ]]; then
+            MISSING=()
+            [[ -z "$ASC_KEY_ID" ]] && MISSING+=("ASC_KEY_ID")
+            [[ -z "$ASC_ISSUER_ID" ]] && MISSING+=("ASC_ISSUER_ID")
+            [[ -z "$ASC_API_KEY_P8_BASE64" ]] && MISSING+=("ASC_API_KEY_P8_BASE64")
+            [[ -z "$ASC_APP_ID" ]] && MISSING+=("ASC_APP_ID")
+            [[ -z "$APPLE_TEAM_ID" ]] && MISSING+=("APPLE_TEAM_ID")
+            [[ -z "$IOS_DIST_CERT_P12_BASE64" ]] && MISSING+=("IOS_DIST_CERT_P12_BASE64")
+            [[ -z "$IOS_DIST_CERT_PASSWORD" ]] && MISSING+=("IOS_DIST_CERT_PASSWORD")
+            [[ -z "$IOS_PROVISIONING_PROFILE_BASE64" ]] && MISSING+=("IOS_PROVISIONING_PROFILE_BASE64")
+            if [[ "${#MISSING[@]}" -gt 0 ]]; then
+              echo "::error::Missing required TestFlight GitHub Secrets: ${MISSING[*]}. Run ./scripts/setup-testflight-secrets.sh to configure them."
+              exit 1
+            fi
+          fi
+
+          if [[ "$UPLOAD_TO_ASC" == "true" || "$HAS_SIGNING" -eq 1 ]]; then
+            echo "signing_mode=manual" >> "$GITHUB_OUTPUT"
+          else
+            echo "signing_mode=unsigned" >> "$GITHUB_OUTPUT"
+          fi
+          echo "has_asc=${HAS_ASC}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Record checked-out revision
+        id: git_meta
+        run: |
+          SHORT_SHA="$(git rev-parse --short HEAD)"
+          FULL_SHA="$(git rev-parse HEAD)"
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "full_sha=${FULL_SHA}" >> "$GITHUB_OUTPUT"
+          echo "Checked out ${SHORT_SHA} (${FULL_SHA})"
+
+      - name: Store Pre-Submission Compliance Guard (iOS)
+        run: ./scripts/check-store-compliance.sh --bootstrap --platform ios
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle 8.13
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+
+      - name: Cache Valhalla XCFramework & tzdata
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/traverse/ios-build/valhalla-wrapper.xcframework
+            ~/.cache/traverse/ios-build/tzdata.tar
+          key: ios-valhalla-${{ runner.os }}-${{ hashFiles('scripts/build-ios-testflight.sh') }}
+
+      - name: Cache SwiftPM SourcePackages
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/traverse/ios-build/DerivedData/SourcePackages
+          key: ios-spm-${{ runner.os }}-${{ hashFiles('apps/ios/TraVerseApp/project.yml', 'apps/ios/Package.swift') }}
+          restore-keys: |
+            ios-spm-${{ runner.os }}-
+
+      - name: Ensure xcodegen and boost are installed
+        run: |
+          set -euo pipefail
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          if ! brew --prefix boost >/dev/null 2>&1 || [[ ! -f "$(brew --prefix boost)/include/boost/version.hpp" ]]; then
+            brew install boost
+          fi
+
+      - name: Stage App Store Connect API Key (.p8)
+        if: steps.preflight.outputs.has_asc == '1'
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
+        run: |
+          set -euo pipefail
+          KEYS_DIR="${RUNNER_TEMP}/private_keys"
+          mkdir -p "$KEYS_DIR"
+          chmod 700 "$KEYS_DIR"
+          P8_PATH="${KEYS_DIR}/AuthKey_${ASC_KEY_ID}.p8"
+          printf '%s' "$ASC_API_KEY_P8_BASE64" | tr -d '[:space:]' | base64 --decode > "$P8_PATH"
+          chmod 600 "$P8_PATH"
+          echo "ASC_PRIVATE_KEY_PATH=${P8_PATH}" >> "$GITHUB_ENV"
+          echo "API_PRIVATE_KEYS_DIR=${KEYS_DIR}" >> "$GITHUB_ENV"
+
+      - name: Compute next monotonic build number
+        id: build_num
+        env:
+          UPLOAD_TO_ASC: ${{ inputs.upload_to_asc }}
+          HAS_ASC: ${{ steps.preflight.outputs.has_asc }}
+          ASC_APP_ID: ${{ secrets.ASC_APP_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          if [[ "$HAS_ASC" == "1" ]]; then
+            OUT_JSON="$(python3 scripts/asc-testflight-distribute.py next-build-number \
+              --app-id "$ASC_APP_ID" \
+              --key-id "$ASC_KEY_ID" \
+              --issuer-id "$ASC_ISSUER_ID" \
+              --private-key-path "$ASC_PRIVATE_KEY_PATH" \
+              --min-build 2 \
+              --json)"
+          else
+            OUT_JSON="$(python3 scripts/asc-testflight-distribute.py next-build-number \
+              --min-build 2 \
+              --dry-run \
+              --json)"
+          fi
+          echo "$OUT_JSON"
+          NEXT_NUM="$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["next_build_number"])' "$OUT_JSON")"
+          echo "build_number=${NEXT_NUM}" >> "$GITHUB_OUTPUT"
+
+      - name: Generate What to Test notes (ru + en-US)
+        id: notes
+        env:
+          GROUP_SLUG: ${{ inputs.group_slug }}
+          GROUP_NAME: ${{ inputs.group_name }}
+          MARKETING_VERSION: ${{ inputs.marketing_version }}
+          BUILD_NUMBER: ${{ steps.build_num.outputs.build_number }}
+          CUSTOM_NOTES: ${{ inputs.custom_notes }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          set -euo pipefail
+          NOTES_JSON="${RUNNER_TEMP}/testflight-notes.json"
+          NOTES_MD="${RUNNER_TEMP}/testflight-notes.md"
+          ARGS=(
+            --group "$GROUP_SLUG"
+            --group-name "$GROUP_NAME"
+            --version "$MARKETING_VERSION"
+            --build-number "$BUILD_NUMBER"
+            --output "$NOTES_JSON"
+            --markdown-summary "$NOTES_MD"
+          )
+          if [[ -n "$CUSTOM_NOTES" ]]; then
+            ARGS+=(--custom-notes "$CUSTOM_NOTES")
+          fi
+          python3 scripts/generate-testflight-notes.py "${ARGS[@]}"
+          MODE="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["mode"])' "$NOTES_JSON")"
+          echo "notes_mode=${MODE}" >> "$GITHUB_OUTPUT"
+          echo "Generated TestFlight notes (mode=${MODE})"
+
+      - name: Configure temporary macOS signing keychain & provisioning profile
+        id: signing
+        if: steps.preflight.outputs.signing_mode == 'manual'
+        env:
+          IOS_DIST_CERT_P12_BASE64: ${{ secrets.IOS_DIST_CERT_P12_BASE64 }}
+          IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+        run: |
+          set -euo pipefail
+          KEYCHAIN_PATH="${RUNNER_TEMP}/traverse-signing.keychain-db"
+          echo "TRAVERSE_CI_KEYCHAIN_PATH=${KEYCHAIN_PATH}" >> "$GITHUB_ENV"
+          KEYCHAIN_PASSWORD="$(openssl rand -base64 24)"
+          echo "::add-mask::${KEYCHAIN_PASSWORD}"
+
+          P12_PATH="${RUNNER_TEMP}/dist.p12"
+          PROFILE_TMP="${RUNNER_TEMP}/profile.mobileprovision"
+          printf '%s' "$IOS_DIST_CERT_P12_BASE64" | tr -d '[:space:]' | base64 --decode > "$P12_PATH"
+          printf '%s' "$IOS_PROVISIONING_PROFILE_BASE64" | tr -d '[:space:]' | base64 --decode > "$PROFILE_TMP"
+          chmod 600 "$P12_PATH" "$PROFILE_TMP"
+
+          PROFILE_META="$(python3 - "$PROFILE_TMP" <<'PY'
+          import plistlib, subprocess, sys
+          res = subprocess.run(["security", "cms", "-D", "-i", sys.argv[1]], capture_output=True, check=True)
+          data = plistlib.loads(res.stdout)
+          uuid = str(data["UUID"])
+          name = str(data["Name"])
+          print(f"{uuid}\t{name}")
+          PY
+          )"
+          IFS=$'\t' read -r PROFILE_UUID PROFILE_NAME <<<"$PROFILE_META"
+
+          PROFILES_DIR="$HOME/Library/MobileDevice/Provisioning Profiles"
+          mkdir -p "$PROFILES_DIR"
+          INSTALLED_PROFILE="${PROFILES_DIR}/${PROFILE_UUID}.mobileprovision"
+          cp "$PROFILE_TMP" "$INSTALLED_PROFILE"
+          chmod 600 "$INSTALLED_PROFILE"
+
+          echo "TRAVERSE_CI_PROFILE_PATH=${INSTALLED_PROFILE}" >> "$GITHUB_ENV"
+          echo "profile_uuid=${PROFILE_UUID}" >> "$GITHUB_OUTPUT"
+          echo "profile_name=${PROFILE_NAME}" >> "$GITHUB_OUTPUT"
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$P12_PATH" -P "$IOS_DIST_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+
+          EXISTING_KEYCHAINS=()
+          while IFS= read -r kc; do
+            kc="${kc#\"}"
+            kc="${kc%\"}"
+            [[ -n "$kc" ]] && EXISTING_KEYCHAINS+=("$kc")
+          done < <(security list-keychains -d user | sed 's/^[[:space:]]*//')
+          security list-keychains -d user -s "$KEYCHAIN_PATH" ${EXISTING_KEYCHAINS[@]+"${EXISTING_KEYCHAINS[@]}"}
+          security default-keychain -d user -s "$KEYCHAIN_PATH"
+
+          rm -f "$P12_PATH" "$PROFILE_TMP"
+          IDENT_OUT="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH")"
+          echo "$IDENT_OUT"
+          SIGN_IDENTITY="$(python3 - "$IDENT_OUT" <<'PY'
+          import re, sys
+          text = sys.argv[1]
+          for candidate in ("Apple Distribution", "iPhone Distribution"):
+              if re.search(rf'"({re.escape(candidate)}[^"]*)"', text):
+                  print(candidate)
+                  sys.exit(0)
+          print("Apple Distribution")
+          PY
+          )"
+          echo "code_sign_identity=${SIGN_IDENTITY}" >> "$GITHUB_OUTPUT"
+
+      - name: Build iOS iphoneos arm64 archive (+ signed IPA)
+        id: build_ios
+        env:
+          SIGNING_MODE: ${{ steps.preflight.outputs.signing_mode }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          MARKETING_VERSION: ${{ inputs.marketing_version }}
+          BUILD_NUMBER: ${{ steps.build_num.outputs.build_number }}
+          PROFILE_UUID: ${{ steps.signing.outputs.profile_uuid }}
+          PROFILE_NAME: ${{ steps.signing.outputs.profile_name }}
+          CODE_SIGN_IDENTITY: ${{ steps.signing.outputs.code_sign_identity }}
+          TRAVERSE_REVENUECAT_IOS_KEY: ${{ secrets.TRAVERSE_REVENUECAT_IOS_KEY }}
+          TRAVERSE_SENTRY_EU_DSN: ${{ secrets.TRAVERSE_SENTRY_EU_DSN }}
+          SECRET_CDN_URL: ${{ secrets.TRAVERSE_REGION_PACK_CDN_URL }}
+        run: |
+          set -euo pipefail
+          OUT_DIR="${RUNNER_TEMP}/ios-out"
+          ARGS=(
+            --marketing-version "$MARKETING_VERSION"
+            --build-number "$BUILD_NUMBER"
+            --output-dir "$OUT_DIR"
+          )
+          if [[ -n "$SECRET_CDN_URL" ]]; then
+            ARGS+=(--cdn-url "$SECRET_CDN_URL")
+          fi
+          if [[ "$SIGNING_MODE" == "manual" ]]; then
+            ARGS+=(
+              --team-id "$APPLE_TEAM_ID"
+              --provisioning-profile-uuid "$PROFILE_UUID"
+              --provisioning-profile-name "$PROFILE_NAME"
+              --code-sign-identity "${CODE_SIGN_IDENTITY:-Apple Distribution}"
+            )
+          else
+            ARGS+=(--unsigned)
+          fi
+          ./scripts/build-ios-testflight.sh "${ARGS[@]}"
+          echo "ipa_path=${OUT_DIR}/export/TraVerseApp.ipa" >> "$GITHUB_OUTPUT"
+
+      - name: Upload signed IPA to App Store Connect
+        id: upload_asc
+        if: inputs.upload_to_asc == true
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          IPA_PATH: ${{ steps.build_ios.outputs.ipa_path }}
+        run: |
+          set -euo pipefail
+          test -f "$IPA_PATH"
+          xcrun altool --upload-app \
+            --type ios \
+            --file "$IPA_PATH" \
+            --apiKey "$ASC_KEY_ID" \
+            --apiIssuer "$ASC_ISSUER_ID"
+
+      - name: Distribute build in TestFlight (VALID -> Export Compliance -> What to Test -> Beta Group)
+        id: distribute
+        env:
+          UPLOAD_TO_ASC: ${{ inputs.upload_to_asc }}
+          GROUP_NAME: ${{ inputs.group_name }}
+          SUBMIT_BETA_REVIEW: ${{ inputs.submit_beta_review }}
+          MARKETING_VERSION: ${{ inputs.marketing_version }}
+          BUILD_NUMBER: ${{ steps.build_num.outputs.build_number }}
+          ASC_APP_ID: ${{ secrets.ASC_APP_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          ARGS=(
+            distribute
+            --version "$MARKETING_VERSION"
+            --build-number "$BUILD_NUMBER"
+            --group-name "$GROUP_NAME"
+            --notes-file "${RUNNER_TEMP}/testflight-notes.json"
+            --output "${RUNNER_TEMP}/asc-distribute-report.json"
+          )
+          if [[ "$SUBMIT_BETA_REVIEW" == "true" ]]; then
+            ARGS+=(--submit-beta-review)
+          fi
+          if [[ "$UPLOAD_TO_ASC" == "true" ]]; then
+            ARGS+=(
+              --app-id "$ASC_APP_ID"
+              --key-id "$ASC_KEY_ID"
+              --issuer-id "$ASC_ISSUER_ID"
+              --private-key-path "$ASC_PRIVATE_KEY_PATH"
+            )
+          else
+            ARGS+=(--dry-run)
+          fi
+          python3 scripts/asc-testflight-distribute.py "${ARGS[@]}"
+
+      - name: Update floating group tag tf-<group>-last
+        id: update_tag
+        if: success() && inputs.upload_to_asc == true
+        env:
+          GROUP_SLUG: ${{ inputs.group_slug }}
+          MARKETING_VERSION: ${{ inputs.marketing_version }}
+          BUILD_NUMBER: ${{ steps.build_num.outputs.build_number }}
+        run: |
+          set -euo pipefail
+          TAG_NAME="tf-${GROUP_SLUG}-last"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f -a "$TAG_NAME" -m "TestFlight ${GROUP_SLUG}: v${MARKETING_VERSION} (${BUILD_NUMBER})" HEAD
+          git push origin "refs/tags/${TAG_NAME}" --force
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Write TestFlight Summary
+        if: always()
+        env:
+          GROUP_SLUG: ${{ inputs.group_slug }}
+          GROUP_NAME: ${{ inputs.group_name }}
+          MARKETING_VERSION: ${{ inputs.marketing_version }}
+          BUILD_NUMBER: ${{ steps.build_num.outputs.build_number }}
+          SHORT_SHA: ${{ steps.git_meta.outputs.short_sha }}
+          UPLOAD_TO_ASC: ${{ inputs.upload_to_asc }}
+          SIGNING_MODE: ${{ steps.preflight.outputs.signing_mode }}
+          SUBMIT_BETA_REVIEW: ${{ inputs.submit_beta_review }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## TestFlight · ${GROUP_NAME}"
+            echo ""
+            echo "| Параметр | Значение |"
+            echo "| --- | --- |"
+            echo "| **Статус** | \`${JOB_STATUS}\` |"
+            echo "| **Группа TestFlight** | \`${GROUP_NAME}\` (\`${GROUP_SLUG}\`) |"
+            echo "| **Версия / Build** | \`v${MARKETING_VERSION} (${BUILD_NUMBER:-n/a})\` |"
+            echo "| **Ревизия** | \`${SHORT_SHA:-unknown}\` |"
+            echo "| **Режим публикации** | \`upload_to_asc=${UPLOAD_TO_ASC}\`, \`signing=${SIGNING_MODE:-unknown}\` |"
+            echo "| **Beta App Review** | \`${SUBMIT_BETA_REVIEW}\` |"
+            echo "| **Плавающий тег** | \`tf-${GROUP_SLUG}-last\` |"
+            echo ""
+            if [[ -f "${RUNNER_TEMP}/testflight-notes.md" ]]; then
+              cat "${RUNNER_TEMP}/testflight-notes.md"
+            fi
+            if [[ -f "${RUNNER_TEMP}/asc-distribute-report.json" ]]; then
+              echo "### Отчёт распределения ASC"
+              echo '```json'
+              cat "${RUNNER_TEMP}/asc-distribute-report.json"
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Cleanup temporary keychain, certificates, keys, and profiles
+        if: always()
+        run: |
+          set +e
+          security delete-keychain "${TRAVERSE_CI_KEYCHAIN_PATH:-${RUNNER_TEMP}/traverse-signing.keychain-db}" 2>/dev/null || true
+          if [[ -f "$HOME/Library/Keychains/login.keychain-db" ]]; then
+            security default-keychain -d user -s "$HOME/Library/Keychains/login.keychain-db" 2>/dev/null || true
+          fi
+          if [[ -n "${TRAVERSE_CI_PROFILE_PATH:-}" ]]; then
+            rm -f "$TRAVERSE_CI_PROFILE_PATH"
+          fi
+          rm -rf \
+            "${RUNNER_TEMP}/private_keys" \
+            "${RUNNER_TEMP}/dist.p12" \
+            "${RUNNER_TEMP}/profile.mobileprovision" \
+            "${RUNNER_TEMP}/traverse-signing.keychain-db"*
+          echo "Security cleanup completed."

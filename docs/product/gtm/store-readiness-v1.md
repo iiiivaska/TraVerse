@@ -94,6 +94,38 @@
 - [ ] Вставить английский блок **Apple App Review Notes** (§4.1) в карточку версии и приложить/указать ссылку на тестовый `.gpx` трек.
 - [ ] Распространить сборку в группу **TestFlight Internal** и выполнить физический прогон (§3.4).
 
+### 3.2.1 Автоматический 1-Click TestFlight CI/CD (GitHub Actions)
+
+Для 1-кнопочной публикации `TraVerseApp` на бесплатных раннерах `macos-15` настроены 3 ручных `workflow_dispatch` пайплайна поверх общего reusable-пайплайна [`.github/workflows/ios-testflight-reusable.yml`](../../../.github/workflows/ios-testflight-reusable.yml) (строго `workflow_call`, никогда не запускается на `pull_request`):
+
+| Кнопка в GitHub Actions | Файл workflow | Группа TestFlight | Beta App Review | Плавающий тег diff |
+| --- | --- | --- | --- | --- |
+| **`TestFlight · Internal`** | [`.github/workflows/testflight-internal.yml`](../../../.github/workflows/testflight-internal.yml) | `Internal` | Нет (мгновенно) | `tf-internal-last` |
+| **`TestFlight · External Beta`** | [`.github/workflows/testflight-external.yml`](../../../.github/workflows/testflight-external.yml) | `External Beta` | Авто (`--submit-beta-review`) | `tf-external-last` |
+| **`TestFlight · Release Candidate`** | [`.github/workflows/testflight-rc.yml`](../../../.github/workflows/testflight-rc.yml) | `Release Candidate` | Авто (`--submit-beta-review`) | `tf-rc-last` |
+
+- **Разовая настройка секретов**: запусти интерактивный визард [`./scripts/setup-testflight-secrets.sh`](../../../scripts/setup-testflight-secrets.sh) — он проведёт через 4 шага (App + 3 группы, API Key `.p8`, Apple Distribution `.p12` + `.mobileprovision`, `gh secret set`) и не оставит временных секретов на диске.
+- **Авто-инкремент и `What to Test`**: [`scripts/asc-testflight-distribute.py`](../../../scripts/asc-testflight-distribute.py) вычисляет следующий монотонный `CURRENT_PROJECT_VERSION` через ASC API, дожидается `VALID`, проставляет Export Compliance (`usesNonExemptEncryption=false`), обновляет `ru` + `en-US` (`<= 4000` символов) и привязывает Beta Group; [`scripts/generate-testflight-notes.py`](../../../scripts/generate-testflight-notes.py) собирает `What to Test` от тега `tf-<group>-last` (опционально через `GEMINI_API_KEY` / `OPENAI_API_KEY` с гарантированным `$0` fallback на детерминированный парсер Conventional Commits).
+- **Dry-run без загрузки**: любой из 3 workflow можно запустить с `upload_to_asc: false` (выполнит проверку комплаенса, генерацию заметок и сборку `.xcarchive` без публикации в ASC и без обновления плавающего тега).
+
+**Список GitHub Secrets для TestFlight CI/CD:**
+
+| Секрет | Обязателен | Назначение |
+| --- | --- | --- |
+| `ASC_APP_ID` | Да | Числовой Apple ID приложения `TraVerse` в App Store Connect. |
+| `APPLE_TEAM_ID` | Да | 10-символьный Team ID из Apple Developer Membership. |
+| `ASC_KEY_ID` | Да | Key ID ключа App Store Connect API (роль `App Manager`). |
+| `ASC_ISSUER_ID` | Да | Issuer ID (UUID) ключа App Store Connect API. |
+| `ASC_API_KEY_P8_BASE64` | Да | Однострочный base64 файла `AuthKey_<KEY_ID>.p8`. |
+| `IOS_DIST_CERT_P12_BASE64` | Да | Однострочный base64 сертификата Apple Distribution (`.p12`). |
+| `IOS_DIST_CERT_PASSWORD` | Да | Пароль от `.p12` сертификата (импортируется во временный keychain с очисткой в `if: always()`). |
+| `IOS_PROVISIONING_PROFILE_BASE64` | Да | Однострочный base64 App Store Distribution `.mobileprovision` для `com.traverse.app`. |
+| `GEMINI_API_KEY` | Опционально | Бесплатный AI-редактор `What to Test` (`gemini-2.5-flash`); при ошибке/отсутствии работает `$0` fallback. |
+| `OPENAI_API_KEY` | Опционально | Резервный AI-редактор `What to Test` (`gpt-4o-mini`, если `GEMINI_API_KEY` не задан). |
+| `TRAVERSE_REVENUECAT_IOS_KEY` | Опционально | Публичный SDK-ключ RevenueCat iOS (пусто → безопасный Free fallback). |
+| `TRAVERSE_SENTRY_EU_DSN` | Опционально | Sentry EU DSN `*.ingest.de.sentry.io` (пусто → локальный spool). |
+| `TRAVERSE_REGION_PACK_CDN_URL` | Опционально | Переопределение CDN URL (по умолчанию live Cloudflare R2). |
+
 ### 3.3 Google Play Internal & Closed Testing (Play Console)
 
 - [ ] Загрузить подписанный `.aab` `v1.0.0` в трек **Internal testing** (`gplay` CLI / Play Console).
