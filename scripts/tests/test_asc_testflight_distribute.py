@@ -350,11 +350,19 @@ class AscWorkflowTests(unittest.TestCase):
                         "data": [
                             {
                                 "id": "grp-int",
-                                "attributes": {"name": "Internal", "isInternalGroup": True},
+                                "attributes": {
+                                    "name": "Internal",
+                                    "isInternalGroup": True,
+                                    "hasAccessToAllBuilds": True,
+                                },
                             },
                             {
                                 "id": "grp-ext",
-                                "attributes": {"name": "External Beta", "isInternalGroup": False},
+                                "attributes": {
+                                    "name": "External Beta",
+                                    "isInternalGroup": False,
+                                    "hasAccessToAllBuilds": False,
+                                },
                             },
                         ]
                     }
@@ -377,6 +385,7 @@ class AscWorkflowTests(unittest.TestCase):
         self.assertEqual(report["group_id"], "grp-int")
         self.assertEqual(report["group_name"], "Internal")
         self.assertIs(report["is_internal_group"], True)
+        self.assertIs(report["has_access_to_all_builds"], True)
         self.assertEqual(report["group_link"], "auto_distributed_internal_group")
         post_rel_calls = [
             (m, u) for m, u in calls if m == "POST" and "/relationships/builds" in u
@@ -413,7 +422,11 @@ class AscWorkflowTests(unittest.TestCase):
                     {
                         "data": {
                             "id": "grp-int-42",
-                            "attributes": {"name": "Core Internal", "isInternalGroup": True},
+                            "attributes": {
+                                "name": "Core Internal",
+                                "isInternalGroup": True,
+                                "hasAccessToAllBuilds": True,
+                            },
                         }
                     }
                 )
@@ -432,6 +445,7 @@ class AscWorkflowTests(unittest.TestCase):
         self.assertEqual(report["group_id"], "grp-int-42")
         self.assertEqual(report["group_name"], "Core Internal")
         self.assertIs(report["is_internal_group"], True)
+        self.assertIs(report["has_access_to_all_builds"], True)
         self.assertEqual(report["group_link"], "auto_distributed_internal_group")
         post_rel_calls = [
             (m, u) for m, u in calls if m == "POST" and "/relationships/builds" in u
@@ -439,8 +453,72 @@ class AscWorkflowTests(unittest.TestCase):
         self.assertEqual(post_rel_calls, [])
         self.assertEqual(
             mod.resolve_beta_group(client, app_id="999", group_name="Override Name", group_id="grp-int-42"),
-            ("grp-int-42", "Override Name", True),
+            ("grp-int-42", "Override Name", True, True),
         )
+
+    def test_distribute_internal_group_without_all_builds_access_posts_relationship(self) -> None:
+        for case_name, group_attrs, expected_access in [
+            (
+                "explicit_false",
+                {"name": "Internal Manual", "isInternalGroup": True, "hasAccessToAllBuilds": False},
+                False,
+            ),
+            (
+                "missing_flag_fail_closed",
+                {"name": "Internal Manual", "isInternalGroup": True},
+                None,
+            ),
+        ]:
+            with self.subTest(case=case_name):
+                calls: List[Tuple[str, str]] = []
+
+                def handler(
+                    method: str,
+                    url: str,
+                    headers: Dict[str, str],
+                    body: Optional[bytes],
+                    timeout: float,
+                    _attrs: Dict[str, Any] = group_attrs,
+                ) -> Tuple[int, str]:
+                    calls.append((method, url))
+                    if method == "GET" and "/v1/builds?" in url:
+                        return 200, json.dumps(
+                            {
+                                "data": [
+                                    {
+                                        "id": "build-91",
+                                        "attributes": {
+                                            "processingState": "VALID",
+                                            "usesNonExemptEncryption": False,
+                                        },
+                                    }
+                                ]
+                            }
+                        )
+                    if method == "GET" and "/v1/apps/999/betaGroups" in url:
+                        return 200, json.dumps({"data": [{"id": "grp-int-man", "attributes": _attrs}]})
+                    if method == "POST" and url.endswith("/v1/betaGroups/grp-int-man/relationships/builds"):
+                        return 204, ""
+                    raise AssertionError(f"Unexpected HTTP call: {method} {url}")
+
+                client, _ = self._make_client(handler)
+                report = mod.distribute_build(
+                    client=client,
+                    app_id="999",
+                    build_number="91",
+                    version="1.0.0",
+                    notes_by_locale={},
+                    group_name="Internal Manual",
+                )
+                self.assertEqual(report["group_link"], "linked")
+                self.assertIs(report["is_internal_group"], True)
+                self.assertIs(report["has_access_to_all_builds"], expected_access)
+                post_rel_calls = [
+                    (m, u)
+                    for m, u in calls
+                    if m == "POST" and u.endswith("/v1/betaGroups/grp-int-man/relationships/builds")
+                ]
+                self.assertEqual(len(post_rel_calls), 1)
 
     def test_distribute_external_group_links_build_for_false_and_missing_flag(self) -> None:
         for case_name, group_attrs in [

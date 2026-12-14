@@ -466,25 +466,27 @@ def resolve_beta_group(
     app_id: str,
     group_name: Optional[str] = None,
     group_id: Optional[str] = None,
-) -> Tuple[str, str, bool]:
-    """Resolve (group_id, group_name, is_internal_group) for target Beta Group."""
+) -> Tuple[str, str, bool, Optional[bool]]:
+    """Resolve (group_id, group_name, is_internal_group, has_access_to_all_builds) for target Beta Group."""
     if group_id and group_id.strip():
         gid = group_id.strip()
         _, resp = client.request("GET", f"/v1/betaGroups/{urllib.parse.quote(gid)}")
         attributes = (resp.get("data") or {}).get("attributes") or {}
         is_internal = bool(attributes.get("isInternalGroup"))
+        raw_all_builds = attributes.get("hasAccessToAllBuilds")
+        has_access_to_all_builds = raw_all_builds if isinstance(raw_all_builds, bool) else None
         resolved_name = (
             group_name.strip()
             if (group_name and group_name.strip())
             else str(attributes.get("name") or gid)
         )
-        return gid, resolved_name, is_internal
+        return gid, resolved_name, is_internal, has_access_to_all_builds
     if not group_name or not group_name.strip():
         raise ValueError("Either --group-name or --group-id is required")
 
     target = group_name.strip()
     target_lower = target.lower()
-    groups: List[Tuple[str, str, bool]] = []
+    groups: List[Tuple[str, str, bool, Optional[bool]]] = []
     next_url: Optional[str] = f"/v1/apps/{urllib.parse.quote(app_id)}/betaGroups?limit=200"
     pages = 0
 
@@ -496,20 +498,22 @@ def resolve_beta_group(
             attrs = item.get("attributes") or {}
             gname = str(attrs.get("name") or "")
             is_internal = bool(attrs.get("isInternalGroup"))
+            raw_all_builds = attrs.get("hasAccessToAllBuilds")
+            has_access_to_all_builds = raw_all_builds if isinstance(raw_all_builds, bool) else None
             if gid:
-                groups.append((gid, gname, is_internal))
+                groups.append((gid, gname, is_internal, has_access_to_all_builds))
         links = resp.get("links") or {}
         next_link = links.get("next")
         next_url = str(next_link) if isinstance(next_link, str) and next_link.strip() else None
 
-    for gid, gname, is_internal in groups:
+    for gid, gname, is_internal, has_access_to_all_builds in groups:
         if gname == target:
-            return gid, gname, is_internal
-    for gid, gname, is_internal in groups:
+            return gid, gname, is_internal, has_access_to_all_builds
+    for gid, gname, is_internal, has_access_to_all_builds in groups:
         if gname.strip().lower() == target_lower:
-            return gid, gname, is_internal
+            return gid, gname, is_internal, has_access_to_all_builds
 
-    available = ", ".join(f"{name!r} (id={gid})" for gid, name, _ in groups) or "<none>"
+    available = ", ".join(f"{name!r} (id={gid})" for gid, name, _, _ in groups) or "<none>"
     raise LookupError(
         f"TestFlight Beta Group {target!r} not found for app {app_id}. "
         f"Available groups: {available}. "
@@ -619,11 +623,11 @@ def distribute_build(
     build_id = str(build["id"])
     compliance_patched = ensure_export_compliance(client, build)
     locale_actions = update_beta_localizations(client, build_id, notes_by_locale)
-    resolved_gid, resolved_gname, is_internal_group = resolve_beta_group(
+    resolved_gid, resolved_gname, is_internal_group, has_access_to_all_builds = resolve_beta_group(
         client, app_id=app_id, group_name=group_name, group_id=group_id
     )
-    if is_internal_group:
-        # WHY: Apple ASC returns HTTP 422 on POST /relationships/builds for Internal Beta Groups (VALID builds auto-distribute).
+    if is_internal_group and has_access_to_all_builds is True:
+        # WHY: Apple ASC returns HTTP 422 on POST /relationships/builds for Internal groups with automatic distribution (hasAccessToAllBuilds=true).
         group_link_status = "auto_distributed_internal_group"
     else:
         group_link_status = attach_build_to_beta_group(client, resolved_gid, build_id)
@@ -642,6 +646,7 @@ def distribute_build(
         "group_id": resolved_gid,
         "group_name": resolved_gname,
         "is_internal_group": is_internal_group,
+        "has_access_to_all_builds": has_access_to_all_builds,
         "group_link": group_link_status,
         "beta_review": review_status,
     }
