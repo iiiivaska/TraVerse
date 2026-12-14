@@ -1,6 +1,6 @@
 name: TraVerseApp
 options:
-  bundleIdPrefix: com.iiiivaska.traverse
+  bundleIdPrefix: com.iiiivaska
   deploymentTarget:
     iOS: "16.4"
 packages:
@@ -50,6 +50,7 @@ targets:
         NSLocationWhenInUseUsageDescription: TraVerse uses your location to show your position on the offline cycling atlas, reveal Fog of War hexes along your ride, and generate nearby cycling Quests.
         NSLocationAlwaysAndWhenInUseUsageDescription: Allow background location so TraVerse can continuously record your 1Hz cycling Track and reveal Fog of War even when your screen is locked in your pocket.
         NSHealthShareUsageDescription: TraVerse reads selected cycling workouts and workout routes from Apple Health on-device so past rides reveal Fog of War hexes in your personal atlas. Health data never leaves your device.
+        NSHealthUpdateUsageDescription: TraVerse requests Apple Health permissions only when you choose to import cycling workouts to reveal Fog of War hexes on-device; TraVerse does not write Health data unless you explicitly opt in, and health data never leaves your device.
         TraVersePrivacyPolicyURL: $(TRAVERSE_PRIVACY_POLICY_URL)
         TraVerseTermsOfUseURL: $(TRAVERSE_TERMS_OF_USE_URL)
         TRAVERSE_REGION_PACK_CDN_URL: $(TRAVERSE_REGION_PACK_CDN_URL)
@@ -62,7 +63,7 @@ targets:
     settings:
       base:
         # Target-scoped bundle ID & signing variables so CI overrides never leak to SwiftPM resource bundles (ITMS-90685).
-        TRAVERSE_BUNDLE_ID: com.iiiivaska.traverse.app
+        TRAVERSE_BUNDLE_ID: com.iiiivaska.TraVerse
         PRODUCT_BUNDLE_IDENTIFIER: $(TRAVERSE_BUNDLE_ID)
         DEVELOPMENT_TEAM: ""
         TRAVERSE_CODE_SIGN_STYLE: Automatic

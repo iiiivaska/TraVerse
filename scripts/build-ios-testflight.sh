@@ -8,7 +8,7 @@ CACHE_DIR="${TRAVERSE_IOS_BUILD_CACHE:-$HOME/.cache/traverse/ios-build}"
 
 UNSIGNED=0
 TEAM_ID="${TRAVERSE_IOS_TEAM_ID:-}"
-BUNDLE_ID="${TRAVERSE_IOS_BUNDLE_ID:-com.iiiivaska.traverse.app}"
+BUNDLE_ID="${TRAVERSE_IOS_BUNDLE_ID:-com.iiiivaska.TraVerse}"
 MARKETING_VERSION="${TRAVERSE_IOS_MARKETING_VERSION:-1.0.0}"
 BUILD_NUMBER="${TRAVERSE_IOS_BUILD_NUMBER:-2}"
 PROVISIONING_PROFILE_UUID="${TRAVERSE_IOS_PROVISIONING_PROFILE_UUID:-}"
@@ -39,7 +39,7 @@ Usage: ./scripts/build-ios-testflight.sh [options]
 Options:
   --unsigned                            Build unsigned iphoneos arm64 .xcarchive (compile/link/bundle verification)
   --team-id <TEAM_ID>                   Build signed .xcarchive and export TestFlight .ipa for App Store Connect
-  --bundle-id <ID>                      Bundle identifier (default: com.iiiivaska.traverse.app)
+  --bundle-id <ID>                      Bundle identifier (default: com.iiiivaska.TraVerse)
   --marketing-version <V>               CFBundleShortVersionString / MARKETING_VERSION (default: 1.0.0)
   --build-number <N>                    CFBundleVersion / CURRENT_PROJECT_VERSION (default: 2)
   --provisioning-profile-uuid <UUID>    Manual signing: provisioning profile UUID (auto-resolves Name if installed)
@@ -218,10 +218,15 @@ require_tool shasum
 require_tool cmake
 require_tool xcodegen
 require_tool xcodebuild
+require_tool xcrun
 require_tool vtool
 require_tool otool
 require_tool sips
 require_tool plutil
+
+echo "==> Active Xcode & iOS SDK:"
+xcodebuild -version
+echo "iphoneos SDK: $(xcrun --sdk iphoneos --show-sdk-version)"
 
 # 1. Download and verify valhalla-wrapper.xcframework (ios-arm64 device slice) and tzdata.tar
 VALHALLA_SLICE="$CACHE_DIR/valhalla-wrapper.xcframework/ios-arm64"
@@ -542,6 +547,7 @@ assert info.get("CFBundleVersion") == expected_build, f"Bad build number: {info.
 assert info.get("NSLocationWhenInUseUsageDescription"), "Missing NSLocationWhenInUseUsageDescription"
 assert info.get("NSLocationAlwaysAndWhenInUseUsageDescription"), "Missing NSLocationAlwaysAndWhenInUseUsageDescription"
 assert info.get("NSHealthShareUsageDescription"), "Missing NSHealthShareUsageDescription"
+assert info.get("NSHealthUpdateUsageDescription"), "Missing NSHealthUpdateUsageDescription"
 
 with open(fw_plist_path, "rb") as f:
     fw_info = plistlib.load(f)

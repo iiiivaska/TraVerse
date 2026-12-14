@@ -26,6 +26,8 @@
 	<true/>
 	<key>NSHealthShareUsageDescription</key>
 	<string>TraVerse reads selected cycling workouts and workout routes from Apple Health on-device so past rides reveal Fog of War hexes in your personal atlas. Health data never leaves your device.</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>TraVerse requests Apple Health permissions only when you choose to import cycling workouts to reveal Fog of War hexes on-device; TraVerse does not write Health data unless you explicitly opt in, and health data never leaves your device.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>Allow background location so TraVerse can continuously record your 1Hz cycling Track and reveal Fog of War even when your screen is locked in your pocket.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>

@@ -78,7 +78,7 @@ concurrency:
 jobs:
   testflight-deploy:
     name: "Build & Publish (${{ inputs.group_name }})"
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 95
     steps:
       - name: Validate inputs and signing/ASC secrets
@@ -151,6 +151,70 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Select and verify Xcode >= 26 (iOS 26+ SDK)
+        id: xcode
+        run: |
+          set -euo pipefail
+          echo "Installed Xcode bundles:"
+          ls -ld /Applications/Xcode*.app 2>/dev/null || true
+
+          ACTIVE_SDK="$(xcrun --sdk iphoneos --show-sdk-version 2>/dev/null || echo "0")"
+          ACTIVE_SDK_MAJOR="${ACTIVE_SDK%%.*}"
+          if [[ ! "$ACTIVE_SDK_MAJOR" =~ ^[0-9]+$ ]] || (( ACTIVE_SDK_MAJOR < 26 )); then
+            SELECTED_DEV_DIR="$(python3 - <<'PY'
+          import glob, os, plistlib, re
+
+          candidates = []
+          seen_real = set()
+          for app in sorted(glob.glob("/Applications/Xcode*.app")):
+              real = os.path.realpath(app)
+              if real in seen_real:
+                  continue
+              seen_real.add(real)
+              base = os.path.basename(app).lower()
+              if "beta" in base or "rc" in base:
+                  continue
+              plist_path = os.path.join(app, "Contents", "Info.plist")
+              dev_dir = os.path.join(app, "Contents", "Developer")
+              if not (os.path.isfile(plist_path) and os.path.isdir(dev_dir)):
+                  continue
+              try:
+                  with open(plist_path, "rb") as f:
+                      ver_str = str(plistlib.load(f).get("CFBundleShortVersionString") or "")
+              except Exception:
+                  continue
+              parts = [int(x) for x in re.findall(r"\d+", ver_str)[:3]]
+              if not parts or parts[0] < 26:
+                  continue
+              while len(parts) < 3:
+                  parts.append(0)
+              candidates.append((tuple(parts), dev_dir))
+
+          if candidates:
+              candidates.sort(key=lambda item: item[0], reverse=True)
+              print(candidates[0][1])
+          PY
+            )"
+            if [[ -n "$SELECTED_DEV_DIR" ]]; then
+              echo "Switching active Xcode to ${SELECTED_DEV_DIR}..."
+              sudo xcode-select -s "$SELECTED_DEV_DIR"
+            fi
+          fi
+
+          XCODE_VERSION_OUT="$(xcodebuild -version)"
+          echo "$XCODE_VERSION_OUT"
+          IOS_SDK_VERSION="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "Active iphoneos SDK: ${IOS_SDK_VERSION}"
+
+          IOS_SDK_MAJOR="${IOS_SDK_VERSION%%.*}"
+          XCODE_MAJOR="$(awk '/^Xcode / { split($2, a, "."); print a[1]; exit }' <<<"$XCODE_VERSION_OUT")"
+          if [[ ! "$IOS_SDK_MAJOR" =~ ^[0-9]+$ ]] || (( IOS_SDK_MAJOR < 26 )); then
+            echo "::error::App Store Connect requires iOS 26+ SDK (Xcode 26+), but active iphoneos SDK is '${IOS_SDK_VERSION}'."
+            exit 1
+          fi
+          echo "xcode_major=${XCODE_MAJOR:-$IOS_SDK_MAJOR}" >> "$GITHUB_OUTPUT"
+          echo "ios_sdk_version=${IOS_SDK_VERSION}" >> "$GITHUB_OUTPUT"
+
       - name: Record checked-out revision
         id: git_meta
         run: |
@@ -180,15 +244,15 @@ jobs:
           path: |
             ~/.cache/traverse/ios-build/valhalla-wrapper.xcframework
             ~/.cache/traverse/ios-build/tzdata.tar
-          key: ios-valhalla-${{ runner.os }}-${{ hashFiles('scripts/build-ios-testflight.sh') }}
+          key: ios-valhalla-macos-26-xcode${{ steps.xcode.outputs.xcode_major }}-${{ hashFiles('scripts/build-ios-testflight.sh') }}
 
       - name: Cache SwiftPM SourcePackages
         uses: actions/cache@v6
         with:
           path: ~/.cache/traverse/ios-build/DerivedData/SourcePackages
-          key: ios-spm-${{ runner.os }}-${{ hashFiles('apps/ios/TraVerseApp/project.yml', 'apps/ios/Package.swift') }}
+          key: ios-spm-macos-26-xcode${{ steps.xcode.outputs.xcode_major }}-${{ hashFiles('apps/ios/TraVerseApp/project.yml', 'apps/ios/Package.swift') }}
           restore-keys: |
-            ios-spm-${{ runner.os }}-
+            ios-spm-macos-26-xcode${{ steps.xcode.outputs.xcode_major }}-
 
       - name: Ensure xcodegen and boost are installed
         run: |

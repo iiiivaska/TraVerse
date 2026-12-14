@@ -45,6 +45,7 @@
    - `UIBackgroundModes`: `location` (используется совместно с `CLBackgroundActivitySession` на iOS `17+` исключительно во время активной `Ride`; в покое фоновый GPS не работает).
 2. **Apple HealthKit (`Apple 5.1.3(i)–(ii)`, `ADR-003 §2.1 & §2.4`)**:
    - `NSHealthShareUsageDescription`: *"TraVerse reads selected cycling workouts and workout routes from Apple Health on-device so past rides reveal Fog of War hexes in your personal atlas. Health data never leaves your device."*
+   - `NSHealthUpdateUsageDescription`: *"TraVerse requests Apple Health permissions only when you choose to import cycling workouts to reveal Fog of War hexes on-device; TraVerse does not write Health data unless you explicitly opt in, and health data never leaves your device."*
    - **Физическая изоляция PHI**: все записи `APPLE_HEALTHKIT` хранятся строго в `Application Support/TraVerseHealthKit/hk.sqlite`, на директории выставлен `URLResourceValues.isExcludedFromBackup = true` (исключено из iCloud и резервных копий устройства) и `NSFileProtectionCompleteUntilFirstUserAuthentication`.
    - **Запрет утечки PHI (`5.1.3(i)`)**: `hk.sqlite` физически исключён из ручного `.zip` бэкапа (`D-47 A`), из публичных открыток, из RevenueCat и из Sentry EU (`core.storage.hk` передаёт исключительно обезличенные числовые коды состояния без количества тренировок, длительности, дистанций и дат — проверяется в CI Gate 9).
    - **Право отказа**: при отказе в HealthKit приложение остаётся полностью функциональным (запись GPS, первый `Quest`, локальный импорт `.fit`/`.gpx`/`.tcx`). В настройках доступна явная очистка локальных данных HealthKit.
@@ -96,7 +97,7 @@
 
 ### 3.2.1 Автоматический 1-Click TestFlight CI/CD (GitHub Actions)
 
-Для 1-кнопочной публикации `TraVerseApp` на бесплатных раннерах `macos-15` настроены 3 ручных `workflow_dispatch` пайплайна поверх общего reusable-пайплайна [`.github/workflows/ios-testflight-reusable.yml`](../../../.github/workflows/ios-testflight-reusable.yml) (строго `workflow_call`, никогда не запускается на `pull_request`):
+Для 1-кнопочной публикации `TraVerseApp` на бесплатных раннерах `macos-26` (`Xcode 26+` / `iOS 26+ SDK`) настроены 3 ручных `workflow_dispatch` пайплайна поверх общего reusable-пайплайна [`.github/workflows/ios-testflight-reusable.yml`](../../../.github/workflows/ios-testflight-reusable.yml) (строго `workflow_call`, никогда не запускается на `pull_request`):
 
 | Кнопка в GitHub Actions | Файл workflow | Группа TestFlight | Beta App Review | Плавающий тег diff |
 | --- | --- | --- | --- | --- |
@@ -119,7 +120,7 @@
 | `ASC_API_KEY_P8_BASE64` | Да | Однострочный base64 файла `AuthKey_<KEY_ID>.p8`. |
 | `IOS_DIST_CERT_P12_BASE64` | Да | Однострочный base64 сертификата Apple Distribution (`.p12`). |
 | `IOS_DIST_CERT_PASSWORD` | Да | Пароль от `.p12` сертификата (импортируется во временный keychain с очисткой в `if: always()`). |
-| `IOS_PROVISIONING_PROFILE_BASE64` | Да | Однострочный base64 App Store Distribution `.mobileprovision` для `com.iiiivaska.traverse.app`. |
+| `IOS_PROVISIONING_PROFILE_BASE64` | Да | Однострочный base64 App Store Distribution `.mobileprovision` для `com.iiiivaska.TraVerse`. |
 | `GEMINI_API_KEY` | Опционально | Бесплатный AI-редактор `What to Test` (`gemini-2.5-flash`); при ошибке/отсутствии работает `$0` fallback. |
 | `OPENAI_API_KEY` | Опционально | Резервный AI-редактор `What to Test` (`gpt-4o-mini`, если `GEMINI_API_KEY` не задан). |
 | `TRAVERSE_REVENUECAT_IOS_KEY` | Опционально | Публичный SDK-ключ RevenueCat iOS (пусто → безопасный Free fallback). |
