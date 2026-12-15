@@ -470,6 +470,27 @@ public struct AtlasMainRideRecord: Sendable {
     }
 }
 
+public struct AtlasDatabaseSummary: Equatable, Sendable {
+    public let rideCount: Int
+    public let unlockedHexCount: Int
+    public let activePrivacyZoneCount: Int
+    public let databaseSizeBytes: Int64
+
+    public init(
+        rideCount: Int = 0,
+        unlockedHexCount: Int = 0,
+        activePrivacyZoneCount: Int = 0,
+        databaseSizeBytes: Int64 = 0
+    ) {
+        self.rideCount = max(0, rideCount)
+        self.unlockedHexCount = max(0, unlockedHexCount)
+        self.activePrivacyZoneCount = max(0, activePrivacyZoneCount)
+        self.databaseSizeBytes = max(0, databaseSizeBytes)
+    }
+
+    public static let empty = AtlasDatabaseSummary()
+}
+
 public protocol AtlasRidePersistencePort: Sendable {
     func hasPersistedRideSync(rideId: String) throws -> Bool
     func saveMainRideSync(record: AtlasMainRideRecord) throws
@@ -668,6 +689,66 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
             }
             return Int(sqlite3_column_int64(stmt, 0))
         }
+    }
+
+    public func databaseSummarySync() throws -> AtlasDatabaseSummary {
+        try lock.withLock {
+            guard let db else { throw CocoaError(.fileReadUnknown) }
+            return try Self.readDatabaseSummary(from: db, databaseURL: databaseURL)
+        }
+    }
+
+    internal static func readDatabaseSummary(at databaseURL: URL) throws -> AtlasDatabaseSummary {
+        var handle: OpaquePointer?
+        guard sqlite3_open_v2(
+            databaseURL.path,
+            &handle,
+            SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX,
+            nil
+        ) == SQLITE_OK, let handle else {
+            if let handle { sqlite3_close(handle) }
+            throw CocoaError(.fileReadUnknown)
+        }
+        defer { sqlite3_close(handle) }
+        sqlite3_busy_timeout(handle, 1_000)
+        return try readDatabaseSummary(from: handle, databaseURL: databaseURL)
+    }
+
+    internal static func readDatabaseSummary(from db: OpaquePointer, databaseURL: URL) throws -> AtlasDatabaseSummary {
+        let rideCount = try queryCount(db: db, sql: "SELECT COUNT(*) FROM rides;")
+        let unlockedHexCount = try queryCount(db: db, sql: "SELECT COUNT(DISTINCT h3_res10) FROM ride_hex_witness;")
+        let activePrivacyZoneCount = try queryCount(db: db, sql: "SELECT COUNT(*) FROM privacy_zones WHERE active != 0;")
+        let databaseSizeBytes = sqliteFileSizeBytes(at: databaseURL)
+        return AtlasDatabaseSummary(
+            rideCount: rideCount,
+            unlockedHexCount: unlockedHexCount,
+            activePrivacyZoneCount: activePrivacyZoneCount,
+            databaseSizeBytes: databaseSizeBytes
+        )
+    }
+
+    internal static func sqliteFileSizeBytes(at databaseURL: URL) -> Int64 {
+        let fm = FileManager.default
+        var total: Int64 = 0
+        for suffix in ["", "-wal"] {
+            let path = databaseURL.path + suffix
+            if let attrs = try? fm.attributesOfItem(atPath: path),
+               let size = (attrs[.size] as? NSNumber)?.int64Value,
+               size > 0 {
+                total += size
+            }
+        }
+        return total
+    }
+
+    private static func queryCount(db: OpaquePointer, sql: String) throws -> Int {
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK,
+              sqlite3_step(stmt) == SQLITE_ROW else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        return max(0, Int(sqlite3_column_int64(stmt, 0)))
     }
 
     public func loadMainRideSync(rideId: String) throws -> PersistedMainRideSnapshot? {
@@ -1036,6 +1117,17 @@ public final class LiveAtlasRideStorage: AtlasRideStorage, AtlasRidePersistenceP
         try lock.withLock {
             try openLocked().unlockedCellIds().map(\.uint64Value)
         }
+    }
+
+    public func databaseSummarySync() throws -> AtlasDatabaseSummary {
+        try lock.withLock {
+            _ = try openLocked()
+            return try SqliteAtlasMainStore.readDatabaseSummary(at: paths.mainSqliteURL)
+        }
+    }
+
+    public func databaseSummary() async throws -> AtlasDatabaseSummary {
+        try databaseSummarySync()
     }
 
     public func hasPersistedRideSync(rideId: String) throws -> Bool {

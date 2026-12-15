@@ -71,6 +71,20 @@ public struct PaywallProOfferView: View {
                     }
                 }
 
+                if store.paywall.accessTier.hasProAccess {
+                    TvToast(
+                        message: "TRAVERSE PRO АКТИВЕН · Все офлайн-функции, регионы и квесты разблокированы.",
+                        tone: .success
+                    )
+                }
+
+                if let errorMessage = store.paywall.errorMessage {
+                    TvToast(
+                        message: Self.localizedBillingError(errorMessage),
+                        tone: .error
+                    )
+                }
+
                 TvPrimaryButton(
                     title: store.paywall.primaryCtaTitle,
                     state: store.paywall.isPurchaseInProgress ? .loading : .default
@@ -93,18 +107,37 @@ public struct PaywallProOfferView: View {
         }
     }
 
+    public static func localizedBillingError(_ rawMessage: String) -> String {
+        let trimmed = rawMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return "Не удалось выполнить операцию с App Store. Повторите попытку позже."
+        }
+        let lowercased = trimmed.lowercased()
+        if lowercased.contains("billing sdk not configured")
+            || lowercased.contains("no active store offering")
+            || lowercased.contains("is unavailable in current offering") {
+            return "Покупки в этой сборке ещё не подключены к App Store — весь базовый функционал Free уже доступен."
+        }
+        if lowercased.contains("founding lifetime") && lowercased.contains("unavailable") {
+            return "Предложение Founding Lifetime сейчас недоступно — выберите годовой или месячный тариф Pro."
+        }
+        return trimmed
+    }
+
     @ViewBuilder
     private func headerActions(sizing: TraVerseUiLayoutMetrics, pillShape: RoundedRectangle) -> some View {
+        let restoreTitle = store.paywall.isRestoreInProgress ? "Восстанавливаем…" : "Восстановить покупки"
         let restoreButton = Button(action: { store.restorePaywallPurchases() }) {
-            Text("Восстановить покупки")
+            Text(restoreTitle)
                 .tvTextStyle(theme.typography.bodyCaption)
                 .fontWeight(.medium)
-                .foregroundStyle(theme.colors.inkSecondary)
+                .foregroundStyle(store.paywall.isRestoreInProgress ? theme.colors.inkMuted : theme.colors.inkSecondary)
                 .padding(.horizontal, theme.metrics.spacingMd)
                 .frame(minHeight: theme.metrics.touchMin)
                 .background(theme.colors.surfaceCard, in: pillShape)
         }
         .buttonStyle(.plain)
+        .disabled(store.paywall.isRestoreInProgress)
 
         let closeButton = Button(action: { store.continueFreeFromPaywall() }) {
             Text("Продолжить бесплатно ×")
@@ -169,7 +202,7 @@ public struct PaywallProFreeComparisonView: View {
                 .overlay(cardShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
 
                 VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
-                    Text("ЧЕСТНЫЕ ГРАНИЦЫ FOUNDING LIFETIME ($79.99)")
+                    Text("ЧЕСТНЫЕ ГРАНИЦЫ FOUNDING LIFETIME (\(store.paywall.lifetimePriceDisplay))")
                         .tvTextStyle(theme.typography.monoCapsule)
                         .foregroundStyle(theme.colors.inkPrimary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -184,7 +217,7 @@ public struct PaywallProFreeComparisonView: View {
                 .background(theme.colors.surfaceCard, in: cardShape)
                 .overlay(cardShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
 
-                TvPrimaryButton(title: "ВЫБРАТЬ ТАРИФ PRO ($29.99/ГОД)") {
+                TvPrimaryButton(title: "ВЫБРАТЬ ТАРИФ PRO (\(store.paywall.annualPriceDisplay)/ГОД)") {
                     store.selectPaywallSku(.proAnnual)
                     store.navigate(to: .paywallProOffer)
                 }

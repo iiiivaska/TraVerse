@@ -174,6 +174,12 @@ public struct MapHomeDefaultView: View {
                             store.startQuestRide(questTitle: store.atlasMap.questTitleLight)
                         }
 
+                        if store.atlasMap.activeDownloadProgress < 1.0 {
+                            TvSecondaryButton(title: "СКАЧАТЬ ОФЛАЙН-КАРТУ") {
+                                store.navigate(to: .onboardingRegionPack)
+                            }
+                        }
+
                         quickActionGrid(
                             first: ("ИМПОРТ", { store.navigate(to: .importLocalBulkZip) }),
                             second: ("ПРИВАТНОСТЬ", { store.navigate(to: .settingsPrivacyZoneEdit) }),
@@ -268,7 +274,7 @@ public struct MapHomeDarkView: View {
 
             VStack(spacing: theme.metrics.spacingSm) {
                 TvOverlayBadge(
-                    leadingText: "Privacy Zone скрыта",
+                    leadingText: store.atlasMap.privacyZoneMasked ? "Privacy Zone скрыта" : "Privacy Zone не задана",
                     trailingText: "© OpenStreetMap contributors",
                     icon: .shield,
                     surfacePreference: store.surfaceGlassPreference,
@@ -377,7 +383,7 @@ public struct MapHomeOfflineView: View {
 
                             TvStatusBanner(
                                 title: "ОФЛАЙН-РЕЖИМ · ЛОКАЛЬНЫЙ VALHALLA АКТИВЕН",
-                                message: "Region Pack «Амстердам» на устройстве: квесты, туман и запись GPS работают на 100% без сети.",
+                                message: "Region Pack «\(store.atlasMap.activePackName)» на устройстве: квесты, туман и запись GPS работают на 100% без сети.",
                                 tone: .amber
                             )
                             .padding(.horizontal, theme.metrics.safeAreaSide)
@@ -389,7 +395,7 @@ public struct MapHomeOfflineView: View {
 
             VStack(spacing: theme.metrics.spacingSm) {
                 TvOverlayBadge(
-                    leadingText: "Privacy Zone скрыта",
+                    leadingText: store.atlasMap.privacyZoneMasked ? "Privacy Zone скрыта" : "Privacy Zone не задана",
                     trailingText: "© OpenStreetMap contributors",
                     icon: .shield,
                     surfacePreference: store.surfaceGlassPreference,
@@ -446,6 +452,10 @@ public struct MapHomeOfflineView: View {
                                     Task { await store.exportQuestGpx(forSharing: true) }
                                 }
                             }
+
+                        TvSecondaryButton(title: "ВЕРНУТЬСЯ В АТЛАС") {
+                            store.navigate(to: .mapHomeDefault)
+                        }
                     }
                 }
             }
@@ -516,6 +526,10 @@ public struct MapHomeColdStartFogView: View {
 
                     TvPrimaryButton(title: "СОБРАТЬ ПЕРВЫЙ КВЕСТ · 15 МИН") {
                         store.startQuestRide()
+                    }
+
+                    TvSecondaryButton(title: "ВЕРНУТЬСЯ В АТЛАС") {
+                        store.navigate(to: .mapHomeDefault)
                     }
                 }
             }

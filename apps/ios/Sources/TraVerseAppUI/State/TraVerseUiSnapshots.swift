@@ -185,6 +185,40 @@ public struct AtlasMapUiSnapshot: Sendable, Equatable {
     }
 
     public static let previewDefault = AtlasMapUiSnapshot()
+
+    public static let liveEmpty = AtlasMapUiSnapshot(
+        isLoading: false,
+        locationTitle: "TRAVERSE · АТЛАС",
+        unlockedPercent: 0,
+        unlockedHexCount: 0,
+        fogMode: .fogOfWar,
+        isFogOverlayVisible: true,
+        isOffline: false,
+        isReliefMode: false,
+        isRoutingInProgress: false,
+        privacyZoneMasked: false,
+        locationAuthorization: .notDetermined,
+        activePackName: "Region Pack",
+        activePackSizeLabel: "—",
+        activePackVersion: "—",
+        activeDownloadProgress: 0.0,
+        hasOfflineDownloadInterruption: false,
+        questEyebrowLight: "ВЕЛОКВЕСТ · ОФЛАЙН",
+        questTitleLight: "Свободный заезд в туман",
+        questSubtitleLight: "Запись трека 1 Гц и открытие новых гексов",
+        questPrimaryMetaLight: "0.0 КМ · 0 ГЕКСОВ H3",
+        questSecondaryMetaLight: "GPS 1 ГЦ · ЛОКАЛЬНО",
+        questEyebrowDark: "ВЕЧЕРНИЙ ВЫЕЗД · ОФЛАЙН",
+        questTitleDark: "Свободный заезд в туман",
+        questSubtitleDark: "Запись трека 1 Гц и открытие новых гексов",
+        questPrimaryMetaDark: "0.0 КМ · 0 ГЕКСОВ H3",
+        questSecondaryMetaDark: "GPS 1 ГЦ · ЛОКАЛЬНО",
+        reliefElevationGainText: "0 М",
+        reliefMaxGradeText: "МАКС 0%",
+        reliefPeakLabel: "—",
+        reliefSurfaceText: "НЕТ ДАННЫХ РЕЛЬЕФА",
+        errorMessage: nil
+    )
 }
 
 public struct ActiveRideHudUiSnapshot: Sendable, Equatable {
@@ -264,6 +298,31 @@ public struct ActiveRideHudUiSnapshot: Sendable, Equatable {
     }
 
     public static let previewDefault = ActiveRideHudUiSnapshot()
+
+    public static let liveEmpty = ActiveRideHudUiSnapshot(
+        phase: .idle,
+        elapsedFormatted: "00:00",
+        distanceKmFormatted: "0.00",
+        avgSpeedKmhFormatted: "0.0",
+        newHexesFormatted: "000",
+        toQuestGoalKmFormatted: "--",
+        progressFraction: 0.0,
+        targetDurationLabel: "—",
+        maneuverDistanceText: nil,
+        maneuverInstructionText: nil,
+        maneuverIcon: .turnRight,
+        isScreenLocked: false,
+        isVoiceGuidanceEnabled: true,
+        isGpsSignalLost: false,
+        tunnelElapsedFormatted: "00:00",
+        tunnelDistanceKmFormatted: "0.00",
+        tunnelLengthMeters: 0,
+        filteredDriftMetersText: "0",
+        walSavedPointsCount: 0,
+        isMidRideEntitlementProtected: false,
+        completedRideId: nil,
+        errorMessage: nil
+    )
 }
 
 public struct PostRideSummaryUiSnapshot: Sendable, Equatable {
@@ -328,6 +387,26 @@ public struct PostRideSummaryUiSnapshot: Sendable, Equatable {
     }
 
     public static let previewDefault = PostRideSummaryUiSnapshot()
+
+    public static let liveEmpty = PostRideSummaryUiSnapshot(
+        isLoading: false,
+        isPreparingExport: false,
+        isExportPreviewReady: false,
+        acceptedDistanceKm: "0.0",
+        acceptedHexCount: 0,
+        quarantinedSegmentCount: 0,
+        canOverrideDescent: false,
+        quarantinedTailKm: nil,
+        quarantinedSpeedKmh: nil,
+        integrity: .clean,
+        isSocialShareEligible: true,
+        activePrivacyZoneCount: 0,
+        districtSummaryTitle: "Заезд завершён",
+        postcardHeroHexes: 0,
+        privacyZoneName: "Дом",
+        exportConfirmed: false,
+        errorMessage: nil
+    )
 }
 
 public struct HealthKitOnboardingUiSnapshot: Sendable, Equatable {
@@ -352,6 +431,8 @@ public struct HealthKitOnboardingUiSnapshot: Sendable, Equatable {
     }
 
     public static let previewDefault = HealthKitOnboardingUiSnapshot()
+
+    public static let liveEmpty = HealthKitOnboardingUiSnapshot()
 }
 
 public struct BulkImportUiSnapshot: Sendable, Equatable {
@@ -396,6 +477,19 @@ public struct BulkImportUiSnapshot: Sendable, Equatable {
     }
 
     public static let previewDefault = BulkImportUiSnapshot()
+
+    public static let liveEmpty = BulkImportUiSnapshot(
+        phase: .idle,
+        archiveName: "",
+        processedCount: 0,
+        totalCount: 0,
+        duplicateCount: 0,
+        unlockedHexCount: 0,
+        matchedBikeName: "Не привязан",
+        quarantinedTrackCount: 0,
+        storageFootprintLabel: "0 МБ",
+        errorMessage: nil
+    )
 }
 
 public struct PrivacyZoneUiSnapshot: Sendable, Equatable {
@@ -460,6 +554,19 @@ public struct PrivacyZoneUiSnapshot: Sendable, Equatable {
     }
 
     public static let previewDefault = PrivacyZoneUiSnapshot()
+
+    public static let liveEmpty = PrivacyZoneUiSnapshot(
+        isLoading: false,
+        isSaving: false,
+        zoneName: "Дом",
+        radiusMeters: 500,
+        selectedCenter: nil,
+        isExistingZoneCenterLocked: false,
+        activeZoneCount: 0,
+        accessTier: .free,
+        canCreateMore: false,
+        errorMessage: nil
+    )
 }
 
 public struct BikeGarageUiSnapshot: Sendable, Equatable {
@@ -528,6 +635,24 @@ public struct BikeGarageUiSnapshot: Sendable, Equatable {
     }
 
     public static let previewDefault = BikeGarageUiSnapshot()
+
+    public static let liveEmpty = BikeGarageUiSnapshot(
+        isLoading: false,
+        isSaving: false,
+        selectedTab: .maintenance,
+        bikeName: "Мой велосипед",
+        valhallaProfileSubtitle: "Valhalla: Город / Гревел · По умолч.",
+        valhallaProfileTag: "ГОРОД / ГРЕВЕЛ",
+        totalDistanceLabel: "0 КМ",
+        rideCount: 0,
+        chainKmCurrent: 0,
+        chainKmLimit: 300,
+        padsKmCurrent: 0,
+        padsKmLimit: 1500,
+        bikeCount: 0,
+        accessTier: .free,
+        errorMessage: nil
+    )
 }
 
 public struct ManualBackupUiSnapshot: Sendable, Equatable {
@@ -564,6 +689,18 @@ public struct ManualBackupUiSnapshot: Sendable, Equatable {
     }
 
     public static let previewDefault = ManualBackupUiSnapshot()
+
+    public static let liveEmpty = ManualBackupUiSnapshot(
+        mainSqliteRidesSummary: "0 RIDE · 0 МБ",
+        unlockedHexSummary: "0 ГЕКСОВ",
+        garageAndPrivacySummary: "0 BIKE · 0 ЗОН",
+        lastSnapshotTimestamp: "НЕТ СНИМКОВ",
+        checksumVerifiedMessage: "SHA-256 чексумма архива проверяется при восстановлении",
+        isExporting: false,
+        isRestoring: false,
+        lastExportedArchiveURL: nil,
+        errorMessage: nil
+    )
 }
 
 public struct PaywallUiSnapshot: Sendable, Equatable {
@@ -635,4 +772,22 @@ public struct PaywallUiSnapshot: Sendable, Equatable {
     }
 
     public static let previewDefault = PaywallUiSnapshot()
+
+    public static let liveEmpty = PaywallUiSnapshot(
+        isLoading: false,
+        isPurchaseInProgress: false,
+        isRestoreInProgress: false,
+        isPurchasePending: false,
+        accessTier: .free,
+        selectedSku: .proAnnual,
+        showFoundingLifetimeOffer: false,
+        showOfflineRecheckBanner: false,
+        activeRideDowngradeDeferred: false,
+        remainingFreeSmartQuests: 3,
+        zeroDataLockInGuaranteed: true,
+        annualPriceDisplay: "$29.99",
+        monthlyPriceDisplay: "$4.99",
+        lifetimePriceDisplay: "$79.99",
+        errorMessage: nil
+    )
 }

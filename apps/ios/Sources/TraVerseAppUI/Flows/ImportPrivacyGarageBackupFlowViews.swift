@@ -37,32 +37,40 @@ public struct ImportLocalBulkZipView: View {
                     .foregroundStyle(theme.colors.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
 
-                TvDownloadRowCard(
-                    title: store.bulkImport.archiveName,
-                    subtitle: "\(store.bulkImport.processedCount) из \(store.bulkImport.totalCount) поездок · activities.csv → Bike привязан",
-                    actionLabel: "\(progressPct)%",
-                    state: rowState,
-                    progress: store.bulkImport.progressFraction
-                )
+                if store.bulkImport.phase == .idle {
+                    TvStatusBanner(
+                        title: "ГОТОВ К ИМПОРТУ ТРЕКОВ",
+                        message: "Выберите файлы .fit, .gpx, .tcx или архив .zip — распаковка, дедупликация и раскрытие гексов выполнятся на устройстве.",
+                        tone: .info
+                    )
+                } else {
+                    TvDownloadRowCard(
+                        title: store.bulkImport.archiveName.isEmpty ? "Архив треков" : store.bulkImport.archiveName,
+                        subtitle: "\(store.bulkImport.processedCount) из \(store.bulkImport.totalCount) поездок · activities.csv → Bike привязан",
+                        actionLabel: "\(progressPct)%",
+                        state: rowState,
+                        progress: store.bulkImport.progressFraction
+                    )
 
-                TvToast(
-                    message: "Дедупликация: \(store.bulkImport.duplicateCount) дублей пропущено (H3 ≥ 60% match)",
-                    tone: .info,
-                    showIcon: false
-                )
+                    TvToast(
+                        message: "Дедупликация: \(store.bulkImport.duplicateCount) дублей пропущено (H3 ≥ 60% match)",
+                        tone: .info,
+                        showIcon: false
+                    )
 
-                TvLeaderRow(
-                    label: "НОВЫХ ГЕКСОВ РАСКРЫТО",
-                    value: "+\(Self.formatInt(store.bulkImport.unlockedHexCount)) H3",
-                    accent: .cobalt
-                )
-                TvLeaderRow(label: "НАЙДЕН ВЕЛОСИПЕД", value: store.bulkImport.matchedBikeName)
-                TvLeaderRow(
-                    label: "КАРАНТИН АВТО-СЕГМЕНТОВ",
-                    value: "\(store.bulkImport.quarantinedTrackCount) ТРЕКА НА ПРОВЕРКЕ",
-                    accent: .amber
-                )
-                TvLeaderRow(label: "ХРАНЕНИЕ ТРЕКОВ (1 ГЦ)", value: store.bulkImport.storageFootprintLabel)
+                    TvLeaderRow(
+                        label: "НОВЫХ ГЕКСОВ РАСКРЫТО",
+                        value: "+\(Self.formatInt(store.bulkImport.unlockedHexCount)) H3",
+                        accent: .cobalt
+                    )
+                    TvLeaderRow(label: "НАЙДЕН ВЕЛОСИПЕД", value: store.bulkImport.matchedBikeName)
+                    TvLeaderRow(
+                        label: "КАРАНТИН АВТО-СЕГМЕНТОВ",
+                        value: "\(store.bulkImport.quarantinedTrackCount) ТРЕКА НА ПРОВЕРКЕ",
+                        accent: .amber
+                    )
+                    TvLeaderRow(label: "ХРАНЕНИЕ ТРЕКОВ (1 ГЦ)", value: store.bulkImport.storageFootprintLabel)
+                }
 
                 VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
                     Text("ГАЙД BULK ZIP (STRAVA / GARMIN / WAHOO)")
@@ -84,12 +92,26 @@ public struct ImportLocalBulkZipView: View {
                     TvToast(message: errorMessage, tone: .error)
                 }
 
-                TvPrimaryButton(title: "НАСТРОИТЬ PRIVACY ZONE") {
-                    store.navigate(to: .settingsPrivacyZoneEdit)
+                if store.bulkImport.phase == .idle {
+                    TvPrimaryButton(title: "ВЫБРАТЬ .FIT / .GPX / .TCX / .ZIP") {
+                        isFileImporterPresented = true
+                    }
+
+                    TvSecondaryButton(title: "НАСТРОИТЬ PRIVACY ZONE") {
+                        store.navigate(to: .settingsPrivacyZoneEdit)
+                    }
+                } else {
+                    TvPrimaryButton(title: "НАСТРОИТЬ PRIVACY ZONE") {
+                        store.navigate(to: .settingsPrivacyZoneEdit)
+                    }
+
+                    TvSecondaryButton(title: "ДОБАВИТЬ .FIT / .GPX / .TCX") {
+                        isFileImporterPresented = true
+                    }
                 }
 
-                TvSecondaryButton(title: "ДОБАВИТЬ .FIT / .GPX / .TCX") {
-                    isFileImporterPresented = true
+                TvSecondaryButton(title: "ВЕРНУТЬСЯ В АТЛАС") {
+                    store.navigate(to: .mapHomeDefault)
                 }
         }
         .fileImporter(
@@ -128,9 +150,8 @@ public struct SettingsPrivacyZoneEditView: View {
 
     public var body: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
-        let tierBadge = store.privacyZone.accessTier.hasProAccess
-            ? "\(store.privacyZone.activeZoneCount) ЗОНА (PRO)"
-            : "\(store.privacyZone.activeZoneCount) ЗОНА (FREE)"
+        let tierSuffix = store.privacyZone.accessTier.hasProAccess ? "PRO" : "FREE"
+        let tierBadge = "\(Self.formatZoneCount(store.privacyZone.activeZoneCount)) (\(tierSuffix))"
 
         ZStack(alignment: .bottom) {
             VStack(spacing: 0) {
@@ -145,8 +166,12 @@ public struct SettingsPrivacyZoneEditView: View {
                         title: "PRIVACY ZONE · \(store.privacyZone.zoneName.uppercased())",
                         leadingIcon: .hexagon,
                         actions: [
-                            TvFloatingBarAction(id: "layers", icon: .layers, accessibilityLabel: "Слои") {},
-                            TvFloatingBarAction(id: "recenter", icon: .recenter, accessibilityLabel: "Центрировать") {},
+                            TvFloatingBarAction(id: "layers", icon: .layers, accessibilityLabel: "В Атлас") {
+                                store.navigate(to: .mapHomeDefault)
+                            },
+                            TvFloatingBarAction(id: "recenter", icon: .recenter, accessibilityLabel: "Центрировать") {
+                                store.refreshTerritory()
+                            },
                         ],
                         surfacePreference: store.surfaceGlassPreference,
                         overrideReduceTransparency: store.overrideReduceTransparency
@@ -174,6 +199,19 @@ public struct SettingsPrivacyZoneEditView: View {
                         .foregroundStyle(theme.colors.inkSecondary)
                         .fixedSize(horizontal: false, vertical: true)
 
+                    // INVARIANT: SECURITY.md / ADR-006 — Never display raw latitude/longitude coordinates in UI prompts.
+                    if store.privacyZone.selectedCenter == nil {
+                        TvToast(
+                            message: "Тапните по карте выше, чтобы выбрать центр зоны «\(store.privacyZone.zoneName)»",
+                            tone: .info
+                        )
+                    } else {
+                        TvToast(
+                            message: "Центр зоны выбран на карте · нажмите «Сохранить»",
+                            tone: .success
+                        )
+                    }
+
                     TvTactileScrubber(
                         value: store.privacyZone.normalizedRadius,
                         valueLabel: store.privacyZone.formattedRadiusUpper,
@@ -199,10 +237,27 @@ public struct SettingsPrivacyZoneEditView: View {
                     TvSecondaryButton(title: "ПЕРЕЙТИ К .ZIP БЭКАПУ АТЛАСА") {
                         store.navigate(to: .settingsBackupManualZip)
                     }
+
+                    TvSecondaryButton(title: "ВЕРНУТЬСЯ В АТЛАС") {
+                        store.navigate(to: .mapHomeDefault)
+                    }
                 }
             }
         }
         .background(theme.colors.surfaceBase)
+    }
+
+    private static func formatZoneCount(_ count: Int) -> String {
+        let absCount = abs(count)
+        let mod100 = absCount % 100
+        let mod10 = absCount % 10
+        if mod10 == 1 && mod100 != 11 {
+            return "\(count) ЗОНА"
+        }
+        if (2...4).contains(mod10) && !(12...14).contains(mod100) {
+            return "\(count) ЗОНЫ"
+        }
+        return "\(count) ЗОН"
     }
 }
 
@@ -250,71 +305,93 @@ public struct GarageBikeDetailView: View {
                 overrideReduceTransparency: store.overrideReduceTransparency
             ) {
                 VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
-                    TvInverseHeaderPill(
-                        title: store.bikeGarage.bikeName.uppercased(),
-                        value: store.bikeGarage.totalDistanceLabel
-                    )
-
-                    TvPillSwitcher(
-                        leftTitle: "ОБСЛУЖИВАНИЕ",
-                        rightTitle: "ЗАЕЗДЫ (\(store.bikeGarage.rideCount))",
-                        selection: store.bikeGarage.selectedTab == .maintenance ? .left : .right,
-                        onSelect: { store.selectGarageTab($0) }
-                    )
-
                     if store.bikeGarage.isLoading {
                         TvLoadingSkeleton(lineCount: 4)
-                    } else if store.bikeGarage.selectedTab == .maintenance {
-                        TvProfileSummaryCard(
-                            title: store.bikeGarage.bikeName,
-                            subtitle: store.bikeGarage.valhallaProfileSubtitle,
-                            badgeText: store.bikeGarage.totalDistanceLabel,
-                            metrics: [
-                                TvProfileMetricItem(
-                                    id: "chain",
-                                    label: "ЦЕПЬ: \(store.bikeGarage.chainKmCurrent) / \(store.bikeGarage.chainKmLimit) КМ",
-                                    value: "\(chainPct)%",
-                                    progress: store.bikeGarage.chainWearFraction,
-                                    tone: .amber
-                                ),
-                                TvProfileMetricItem(
-                                    id: "pads",
-                                    label: "КОЛОДКИ: \(store.bikeGarage.padsKmCurrent)/\(store.bikeGarage.padsKmLimit) КМ",
-                                    value: "\(padsPct)%",
-                                    progress: store.bikeGarage.padsWearFraction,
-                                    tone: .green
-                                ),
-                            ]
-                        )
+                    } else if store.bikeGarage.bikeCount == 0 {
+                        TvInverseHeaderPill(title: "ВЕЛОГАРАЖ · ПУСТО", value: "0 BIKE")
 
-                        TvLeaderRow(
-                            label: "СМАЗКА ЦЕПИ (v1.1)",
-                            value: "ОСТАЛОСЬ \(store.bikeGarage.chainRemainingKm) КМ",
-                            accent: .amber
-                        )
-
-                        TvLeaderRow(
-                            label: "ПРОФИЛЬ VALHALLA",
-                            value: store.bikeGarage.valhallaProfileTag,
-                            accent: .cobalt
-                        )
-
-                        TvTactileScrubber(
-                            value: store.bikeGarage.chainWearFraction,
-                            valueLabel: "\(store.bikeGarage.chainKmCurrent) КМ",
-                            accessibilityLabel: "Пробег цепи с последней смазки",
-                            onValueChange: { store.updateChainWearScrubber($0) }
+                        TvEmptyStateCard(
+                            eyebrow: "ВЕЛОГАРАЖ · 0 BIKE",
+                            title: "Велосипед ещё не добавлен",
+                            message: "Запиши первый заезд или импортируй историю треков — здесь появятся пробег и график обслуживания цепи и колодок.",
+                            primaryActionLabel: "В Атлас",
+                            secondaryActionLabel: "Импорт треков",
+                            onPrimaryAction: { store.navigate(to: .mapHomeDefault) },
+                            onSecondaryAction: { store.navigate(to: .importLocalBulkZip) }
                         )
                     } else {
-                        TvLeaderRow(label: "ВСЕГО ЗАЕЗДОВ", value: "\(store.bikeGarage.rideCount) RIDE", accent: .cobalt)
-                        TvLeaderRow(label: "ПРОБЕГ ПО БАЙКУ", value: store.bikeGarage.totalDistanceLabel)
-                        TvSecondaryButton(title: "ПЕРЕСЧИТАТЬ ПРОБЕГ ИЗ ЗАЕЗДОВ") {
-                            store.recalculateGarageMileage()
+                        TvInverseHeaderPill(
+                            title: store.bikeGarage.bikeName.uppercased(),
+                            value: store.bikeGarage.totalDistanceLabel
+                        )
+
+                        TvPillSwitcher(
+                            leftTitle: "ОБСЛУЖИВАНИЕ",
+                            rightTitle: "ЗАЕЗДЫ (\(store.bikeGarage.rideCount))",
+                            selection: store.bikeGarage.selectedTab == .maintenance ? .left : .right,
+                            onSelect: { store.selectGarageTab($0) }
+                        )
+
+                        if store.bikeGarage.selectedTab == .maintenance {
+                            TvProfileSummaryCard(
+                                title: store.bikeGarage.bikeName,
+                                subtitle: store.bikeGarage.valhallaProfileSubtitle,
+                                badgeText: store.bikeGarage.totalDistanceLabel,
+                                metrics: [
+                                    TvProfileMetricItem(
+                                        id: "chain",
+                                        label: "ЦЕПЬ: \(store.bikeGarage.chainKmCurrent) / \(store.bikeGarage.chainKmLimit) КМ",
+                                        value: "\(chainPct)%",
+                                        progress: store.bikeGarage.chainWearFraction,
+                                        tone: .amber
+                                    ),
+                                    TvProfileMetricItem(
+                                        id: "pads",
+                                        label: "КОЛОДКИ: \(store.bikeGarage.padsKmCurrent)/\(store.bikeGarage.padsKmLimit) КМ",
+                                        value: "\(padsPct)%",
+                                        progress: store.bikeGarage.padsWearFraction,
+                                        tone: .green
+                                    ),
+                                ]
+                            )
+
+                            TvLeaderRow(
+                                label: "СМАЗКА ЦЕПИ (v1.1)",
+                                value: "ОСТАЛОСЬ \(store.bikeGarage.chainRemainingKm) КМ",
+                                accent: .amber
+                            )
+
+                            TvLeaderRow(
+                                label: "ПРОФИЛЬ VALHALLA",
+                                value: store.bikeGarage.valhallaProfileTag,
+                                accent: .cobalt
+                            )
+
+                            TvTactileScrubber(
+                                value: store.bikeGarage.chainWearFraction,
+                                valueLabel: "\(store.bikeGarage.chainKmCurrent) КМ",
+                                accessibilityLabel: "Пробег цепи с последней смазки",
+                                onValueChange: { store.updateChainWearScrubber($0) }
+                            )
+                        } else {
+                            TvLeaderRow(label: "ВСЕГО ЗАЕЗДОВ", value: "\(store.bikeGarage.rideCount) RIDE", accent: .cobalt)
+                            TvLeaderRow(label: "ПРОБЕГ ПО БАЙКУ", value: store.bikeGarage.totalDistanceLabel)
+                            TvSecondaryButton(title: "ПЕРЕСЧИТАТЬ ПРОБЕГ ИЗ ЗАЕЗДОВ") {
+                                store.recalculateGarageMileage()
+                            }
                         }
+                    }
+
+                    if let errorMessage = store.bikeGarage.errorMessage {
+                        TvToast(message: errorMessage, tone: .error)
                     }
 
                     TvPrimaryButton(title: "БЭКАП АТЛАСА (.ZIP)") {
                         store.navigate(to: .settingsBackupManualZip)
+                    }
+
+                    TvSecondaryButton(title: "ВЕРНУТЬСЯ В АТЛАС") {
+                        store.navigate(to: .mapHomeDefault)
                     }
                 }
             }
