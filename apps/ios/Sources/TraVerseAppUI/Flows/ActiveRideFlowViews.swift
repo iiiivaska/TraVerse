@@ -1,5 +1,11 @@
 import SwiftUI
 import TraVerseDesignSystem
+#if canImport(UIKit)
+import UIKit
+#endif
+#if canImport(ImageIO)
+import ImageIO
+#endif
 
 public struct RideHudActiveSunlightView: View {
     @Environment(\.tvTheme) private var theme
@@ -85,13 +91,11 @@ public struct RideHudActiveSunlightView: View {
                             )
                         }
 
-                        TvTactileScrubber(
-                            value: store.activeRide.progressFraction,
-                            valueLabel: store.activeRide.targetDurationLabel,
-                            accessibilityLabel: "Прогресс заезда",
-                            onValueChange: { store.updateRideProgressScrubber($0) }
+                        TvLeaderRow(
+                            label: "ЖУРНАЛ WAL 1 ГЦ",
+                            value: "\(store.activeRide.walSavedPointsCount) ТОЧЕК",
+                            accent: .cobalt
                         )
-                        .disabled(store.activeRide.isScreenLocked)
 
                         HStack(spacing: theme.metrics.spacing3xl) {
                             TvRoundHudButton(
@@ -259,8 +263,12 @@ public struct PostRideAntiCheatView: View {
                             title: "ФИНИШ · ПРОВЕРКА ТРЕКА",
                             leadingIcon: .hexagon,
                             actions: [
-                                TvFloatingBarAction(id: "layers", icon: .layers, accessibilityLabel: "Слои") {},
-                                TvFloatingBarAction(id: "recenter", icon: .recenter, accessibilityLabel: "Центрировать") {},
+                                TvFloatingBarAction(id: "atlas", icon: .layers, accessibilityLabel: "В Атлас") {
+                                    store.navigate(to: .mapHomeDefault)
+                                },
+                                TvFloatingBarAction(id: "recenter", icon: .recenter, accessibilityLabel: "Центрировать") {
+                                    store.recenterMap()
+                                },
                             ],
                             surfacePreference: store.surfaceGlassPreference,
                             overrideReduceTransparency: store.overrideReduceTransparency
@@ -349,10 +357,124 @@ public struct PostRideAntiCheatView: View {
     }
 }
 
+private struct PostcardShareItem: Identifiable {
+    let id = UUID()
+    let fileURL: URL
+}
+
+#if canImport(UIKit)
+private struct PostcardActivityShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
+#endif
+
+private struct PostcardExportCanvasView: View {
+    let theme: TvTheme
+    let mapContext: TraVerseMapViewportContext
+    let acceptedHexCount: Int
+    let acceptedDistanceKm: String
+    let regionTitle: String
+    let unlockedPercent: Int
+    let unlockedHexCount: Int
+    let privacyZoneName: String
+    #if canImport(UIKit)
+    let mapSnapshotImage: UIImage?
+    #endif
+
+    var body: some View {
+        let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusXl, style: .continuous)
+        let pillShape = RoundedRectangle(cornerRadius: theme.metrics.radiusPill, style: .continuous)
+        let hexWord = PostRideShareCardView.russianHexWord(for: acceptedHexCount)
+
+        VStack(spacing: 0) {
+            ZStack(alignment: .bottom) {
+                Group {
+                    #if canImport(UIKit)
+                    if let mapSnapshotImage {
+                        Image(uiImage: mapSnapshotImage)
+                            .resizable()
+                            .scaledToFill()
+                    } else {
+                        TraVerseMapViewportBackdrop(context: mapContext, provider: nil)
+                    }
+                    #else
+                    TraVerseMapViewportBackdrop(context: mapContext, provider: nil)
+                    #endif
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+
+                TvOverlayBadge(
+                    leadingText: "Privacy Zone скрыта",
+                    trailingText: "© OpenStreetMap contributors",
+                    icon: .shield,
+                    surfacePreference: .opaqueFallback,
+                    overrideReduceTransparency: true
+                )
+                .padding(.horizontal, theme.metrics.spacingMd)
+                .padding(.bottom, theme.metrics.spacingMd)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .topLeading) {
+                Text("TRAVERSE · 9:16")
+                    .tvTextStyle(theme.typography.monoCapsule)
+                    .foregroundStyle(theme.colors.inkPrimary)
+                    .padding(.horizontal, theme.metrics.spacingSm)
+                    .padding(.vertical, theme.metrics.spacingXs)
+                    .background(theme.colors.surfaceDock, in: pillShape)
+                    .overlay(pillShape.strokeBorder(theme.colors.borderFocus, lineWidth: sizing.hairline))
+                    .padding(theme.metrics.spacingLg)
+            }
+
+            VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
+                Text("+\(acceptedHexCount) \(hexWord) · \(acceptedDistanceKm) КМ")
+                    .tvTextStyle(theme.typography.displayHero)
+                    .foregroundStyle(theme.colors.accentAmber)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Text("\(regionTitle) · Открыто \(unlockedPercent)% (\(unlockedHexCount) H3)")
+                    .tvTextStyle(theme.typography.headingH2)
+                    .foregroundStyle(theme.colors.inkPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                HStack(spacing: theme.metrics.spacingSm) {
+                    Text("TRAVERSE · TRAVERSE.BIKE")
+                        .tvTextStyle(theme.typography.monoCapsule)
+                        .foregroundStyle(theme.colors.inkMuted)
+                    Spacer(minLength: theme.metrics.spacingSm)
+                    Text("H3 RES 10 ATLAS")
+                        .tvTextStyle(theme.typography.monoCapsule)
+                        .foregroundStyle(theme.colors.accentCorridor)
+                }
+
+                Text("Зона «\(privacyZoneName)» скрыта (jitter 50–150 м) · 100% локально")
+                    .tvTextStyle(theme.typography.bodyCaption)
+                    .foregroundStyle(theme.colors.inkMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(theme.metrics.spacingLg)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(theme.colors.surfaceDock)
+        }
+        .background(theme.colors.surfaceBase)
+        .clipShape(cardShape)
+        .overlay(cardShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
+        .tvTheme(theme)
+    }
+}
+
 public struct PostRideShareCardView: View {
     @Environment(\.tvTheme) private var theme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ObservedObject private var store: TraVerseUiStore
+    @State private var shareItem: PostcardShareItem?
 
     public init(store: TraVerseUiStore) {
         self.store = store
@@ -362,6 +484,7 @@ public struct PostRideShareCardView: View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
         let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusXl, style: .continuous)
         let pillShape = RoundedRectangle(cornerRadius: theme.metrics.radiusPill, style: .continuous)
+        let hexWord = Self.russianHexWord(for: store.postRide.acceptedHexCount)
 
         TraVerseScrollableColumn {
             TvInverseHeaderPill(title: "ОТКРЫТКА ФИНИША · 9:16", value: "ДОМ СКРЫТ")
@@ -397,12 +520,12 @@ public struct PostRideShareCardView: View {
                     }
 
                     VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
-                        Text("+\(store.postRide.postcardHeroHexes) ГЕКСА · \(store.postRide.acceptedDistanceKm) КМ")
+                        Text("+\(store.postRide.acceptedHexCount) \(hexWord) · \(store.postRide.acceptedDistanceKm) КМ")
                             .tvTextStyle(theme.typography.displayHero)
                             .foregroundStyle(theme.colors.accentAmber)
                             .fixedSize(horizontal: false, vertical: true)
 
-                        Text(store.postRide.districtSummaryTitle)
+                        Text("\(store.atlasMap.locationTitle) · Открыто \(store.atlasMap.unlockedPercent)% (\(store.atlasMap.unlockedHexCount) H3)")
                             .tvTextStyle(theme.typography.headingH2)
                             .foregroundStyle(theme.colors.inkPrimary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -451,7 +574,7 @@ public struct PostRideShareCardView: View {
                             title: "ПОДЕЛИТЬСЯ",
                             state: shareButtonState
                         ) {
-                            store.confirmPostcardShare()
+                            handleShareTap()
                         }
                         TvSecondaryButton(title: "В АТЛАС") {
                             store.dismissPostcardToAtlas()
@@ -463,7 +586,7 @@ public struct PostRideShareCardView: View {
                             title: "ПОДЕЛИТЬСЯ",
                             state: shareButtonState
                         ) {
-                            store.confirmPostcardShare()
+                            handleShareTap()
                         }
                         TvSecondaryButton(title: "В АТЛАС") {
                             store.dismissPostcardToAtlas()
@@ -471,6 +594,102 @@ public struct PostRideShareCardView: View {
                         .frame(maxWidth: sizing.compactPillMinWidth * 2)
                     }
                 }
+        }
+        #if canImport(UIKit)
+        .sheet(item: $shareItem) { item in
+            PostcardActivityShareSheet(items: [item.fileURL])
+        }
+        #endif
+    }
+
+    private func handleShareTap() {
+        // INVARIANT: Apple 5.1.3 — HealthKit-sourced rides must never be rendered or shared externally.
+        guard store.postRide.isSocialShareEligible else { return }
+        store.confirmPostcardShare()
+        guard store.postRide.exportConfirmed else { return }
+        guard let pngURL = Self.renderPostcardPng(store: store, theme: theme) else {
+            store.postRide.errorMessage = "Не удалось сформировать PNG-открытку для экспорта."
+            return
+        }
+        shareItem = PostcardShareItem(fileURL: pngURL)
+    }
+
+    @MainActor
+    internal static func renderPostcardPng(
+        store: TraVerseUiStore,
+        theme: TvTheme? = nil
+    ) -> URL? {
+        // INVARIANT: Apple 5.1.3 — block social postcard export when ride is not eligible.
+        guard store.postRide.isSocialShareEligible else { return nil }
+        let resolvedTheme = theme ?? store.resolvedTheme
+        let mapContext = store.makeMapViewportContext(for: .sharePostcard)
+        #if canImport(UIKit)
+        let mapSnapshot = (store.mapViewportProvider as? LiveMapLibreViewportProvider)?.capturePostcardSnapshotImage()
+        let content = PostcardExportCanvasView(
+            theme: resolvedTheme,
+            mapContext: mapContext,
+            acceptedHexCount: store.postRide.acceptedHexCount,
+            acceptedDistanceKm: store.postRide.acceptedDistanceKm,
+            regionTitle: store.atlasMap.locationTitle,
+            unlockedPercent: store.atlasMap.unlockedPercent,
+            unlockedHexCount: store.atlasMap.unlockedHexCount,
+            privacyZoneName: store.postRide.privacyZoneName,
+            mapSnapshotImage: mapSnapshot
+        )
+        #else
+        let content = PostcardExportCanvasView(
+            theme: resolvedTheme,
+            mapContext: mapContext,
+            acceptedHexCount: store.postRide.acceptedHexCount,
+            acceptedDistanceKm: store.postRide.acceptedDistanceKm,
+            regionTitle: store.atlasMap.locationTitle,
+            unlockedPercent: store.atlasMap.unlockedPercent,
+            unlockedHexCount: store.atlasMap.unlockedHexCount,
+            privacyZoneName: store.postRide.privacyZoneName
+        )
+        #endif
+
+        let renderer = ImageRenderer(content: content)
+        renderer.proposedSize = ProposedViewSize(width: 540, height: 960)
+        renderer.scale = 2.0
+
+        let fileURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("traverse-postcard-\(UUID().uuidString).png")
+
+        #if canImport(UIKit)
+        guard let uiImage = renderer.uiImage, let data = uiImage.pngData() else { return nil }
+        do {
+            try data.write(to: fileURL, options: .atomic)
+            return fileURL
+        } catch {
+            return nil
+        }
+        #elseif canImport(ImageIO)
+        guard let cgImage = renderer.cgImage,
+              let destination = CGImageDestinationCreateWithURL(fileURL as CFURL, "public.png" as CFString, 1, nil) else {
+            return nil
+        }
+        CGImageDestinationAddImage(destination, cgImage, nil)
+        guard CGImageDestinationFinalize(destination) else {
+            try? FileManager.default.removeItem(at: fileURL)
+            return nil
+        }
+        return fileURL
+        #else
+        return nil
+        #endif
+    }
+
+    internal static func russianHexWord(for count: Int) -> String {
+        let absCount = abs(count)
+        let mod100 = absCount % 100
+        if (11...14).contains(mod100) {
+            return "ГЕКСОВ"
+        }
+        switch absCount % 10 {
+        case 1: return "ГЕКС"
+        case 2, 3, 4: return "ГЕКСА"
+        default: return "ГЕКСОВ"
         }
     }
 }

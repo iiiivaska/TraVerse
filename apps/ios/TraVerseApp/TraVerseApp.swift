@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import MapFogEngine
 import SwiftUI
@@ -26,9 +27,6 @@ private struct TraVerseAppShellView: View {
         Group {
             if let store = controller.store {
                 TraVerseRootView(store: store)
-                    .onChange(of: store.currentRoute) { route in
-                        controller.handleRouteTransition(route)
-                    }
             } else if let errorMessage = controller.startupError {
                 VStack(spacing: fallbackTheme.metrics.spacingMd) {
                     Text("TraVerse")
@@ -65,6 +63,9 @@ private final class TraVerseAppController: ObservableObject {
 
     private var started = false
     private var autoDownloadTriggered = false
+    private var routeCancellable: AnyCancellable?
+    private var activePackTotalBytes: Int64?
+    private var activePackTotalHexCount: Int?
     private var appGraph: TraVerseAppGraph?
     private var runtimeBridge: TraVerseLiveRuntimeBridge?
     private var mapProvider: LiveMapLibreViewportProvider?
@@ -88,12 +89,18 @@ private final class TraVerseAppController: ObservableObject {
         switch route {
         case .mapHomeDefault, .mapHomeDark, .mapHomeOffline, .mapHomeColdStartFog, .mapReliefModeToggle:
             UserDefaults.standard.set(true, forKey: Self.onboardingCompletedKey)
+            mapProvider?.updateMaskedPrivacyZones(runtimeBridge?.activePrivacyZones() ?? [])
         case .onboardingRegionPack:
-            guard !autoDownloadTriggered, mapProvider?.hasInstalledPack == false, let store else { return }
+            guard !autoDownloadTriggered,
+                  mapProvider?.hasInstalledPack == false,
+                  let store,
+                  !store.isRegionPackDownloading else { return }
             autoDownloadTriggered = true
             Task { @MainActor in
                 await store.retryRegionPackDownload()
             }
+        case .postRideShareCard:
+            mapProvider?.updateMaskedPrivacyZones(runtimeBridge?.activePrivacyZones() ?? [])
         default:
             break
         }
@@ -235,6 +242,17 @@ private final class TraVerseAppController: ObservableObject {
                 Task { @MainActor in
                     weakStore?.atlasMap.activeDownloadProgress = fraction
                 }
+            },
+            byteProgress: { downloadedBytes, totalBytes in
+                Task { @MainActor [weak self] in
+                    guard let store = weakStore else { return }
+                    if totalBytes > 0 {
+                        self?.activePackTotalBytes = totalBytes
+                        store.activePackTotalBytes = totalBytes
+                        store.atlasMap.activePackSizeLabel = Self.formatMegabytes(totalBytes)
+                    }
+                    store.activePackDownloadedBytes = downloadedBytes
+                }
             }
         )
 
@@ -266,9 +284,13 @@ private final class TraVerseAppController: ObservableObject {
         )
         weakStore = uiStore
         bridge.attach(store: uiStore)
+        uiStore.onRefreshTerritoryStats = { [weak self] in
+            await self?.recalculateTerritoryStats()
+        }
 
         let restoredZones = bridge.activePrivacyZones()
         let restoredHexCount = bridge.allUnlockedCellIDs().count
+        provider.updateMaskedPrivacyZones(restoredZones)
         uiStore.atlasMap.hasOfflineDownloadInterruption = false
         uiStore.atlasMap.activeDownloadProgress = installedPack == nil ? 0.0 : 1.0
         uiStore.atlasMap.unlockedHexCount = restoredHexCount
@@ -276,6 +298,9 @@ private final class TraVerseAppController: ObservableObject {
         uiStore.atlasMap.privacyZoneMasked = !restoredZones.isEmpty
         uiStore.privacyZone.activeZoneCount = restoredZones.count
         uiStore.atlasMap.activePackName = Self.defaultPackId
+        if installedPack == nil {
+            uiStore.atlasMap.activePackSizeLabel = "—"
+        }
         uiStore.atlasMap.locationTitle = "TRAVERSE · АТЛАС"
 
         if let installedPack {
@@ -287,6 +312,11 @@ private final class TraVerseAppController: ObservableObject {
         }
 
         self.store = uiStore
+        routeCancellable = uiStore.$currentRoute
+            .removeDuplicates()
+            .sink { [weak self] route in
+                self?.handleRouteTransition(route)
+            }
 
         Task { @MainActor [weak self] in
             await self?.refreshCatalogMetadata()
@@ -306,6 +336,10 @@ private final class TraVerseAppController: ObservableObject {
         guard let primary = catalog.packs.first else { return }
 
         if mapProvider?.hasInstalledPack == false {
+            activePackTotalBytes = primary.totalBytes
+            activePackTotalHexCount = primary.hexCount
+            store.activePackTotalBytes = primary.totalBytes
+            store.activeRegionPackTotalHexCount = primary.hexCount
             store.atlasMap.activePackName = primary.displayName
             store.atlasMap.activePackSizeLabel = Self.formatMegabytes(primary.totalBytes)
             store.atlasMap.activePackVersion = primary.epoch
@@ -313,11 +347,27 @@ private final class TraVerseAppController: ObservableObject {
         } else if let installedDir = LiveMapLibreViewportProvider.firstInstalledPackDirectory(
             in: storagePaths?.regionPacksDirectoryURL ?? FileManager.default.temporaryDirectory
         ), let match = catalog.packs.first(where: { $0.packId == installedDir.lastPathComponent }) {
+            activePackTotalBytes = match.totalBytes
+            activePackTotalHexCount = match.hexCount
+            store.activePackTotalBytes = match.totalBytes
+            store.activeRegionPackTotalHexCount = match.hexCount
             store.atlasMap.activePackName = match.displayName
             store.atlasMap.activePackSizeLabel = Self.formatMegabytes(match.totalBytes)
             store.atlasMap.activePackVersion = match.epoch
             store.atlasMap.locationTitle = match.displayName
+            await recalculateTerritoryStats()
         }
+    }
+
+    private func recalculateTerritoryStats(for targetStore: TraVerseUiStore? = nil) async {
+        guard let store = targetStore ?? self.store else { return }
+        let storedIds = (try? await atlasStorage?.unlockedCellIDs()) ?? []
+        let unlockedSet = Set(storedIds).union(runtimeBridge?.allUnlockedCellIDs() ?? [])
+        store.updateUnlockedTerritoryStats(
+            unlockedHexCount: unlockedSet.count,
+            totalHexCount: activePackTotalHexCount
+        )
+        mapProvider?.updateMaskedPrivacyZones(runtimeBridge?.activePrivacyZones() ?? [])
     }
 
     private func handleRegionPackInstalled(packKey: String) async {
@@ -373,15 +423,16 @@ private final class TraVerseAppController: ObservableObject {
         store.atlasMap.activeDownloadProgress = 1.0
         store.atlasMap.hasOfflineDownloadInterruption = false
         if let entry = catalogEntry {
+            activePackTotalBytes = entry.totalBytes
+            store.activePackTotalBytes = entry.totalBytes
             store.atlasMap.activePackSizeLabel = Self.formatMegabytes(entry.totalBytes)
             store.atlasMap.activePackVersion = entry.epoch
         }
 
-        let totalHexCount = catalogEntry?.hexCount ?? Self.manifestHexCount(at: packDirectory) ?? 1
-        let storedIds = (try? await atlasStorage?.unlockedCellIDs()) ?? []
-        let unlockedSet = Set(storedIds).union(runtimeBridge?.allUnlockedCellIDs() ?? [])
-        store.atlasMap.unlockedHexCount = unlockedSet.count
-        store.atlasMap.unlockedPercent = min(100, Int((Double(unlockedSet.count) / Double(max(1, totalHexCount)) * 100.0).rounded()))
+        let totalHexCount = catalogEntry?.hexCount ?? Self.manifestHexCount(at: packDirectory) ?? activePackTotalHexCount ?? 1
+        activePackTotalHexCount = totalHexCount
+        store.activeRegionPackTotalHexCount = totalHexCount
+        await recalculateTerritoryStats(for: store)
         store.refreshTerritory()
     }
 

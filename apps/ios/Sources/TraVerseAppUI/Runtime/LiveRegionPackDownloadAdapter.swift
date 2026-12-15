@@ -24,6 +24,7 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
     private static let walReserveBytes: Int64 = 150 * 1024 * 1024
     private static let maxManifestBytes = 4 * 1024 * 1024
     private static let streamBufferBytes = 64 * 1024
+    private static let progressThrottleBytes: Int64 = 64 * 1024
 
     private struct ActiveJob {
         let id: UUID
@@ -37,6 +38,7 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
     private let session: URLSession
     private let allowInsecureLoopbackForTesting: Bool
     private let progress: @Sendable (Double) -> Void
+    private let byteProgress: (@Sendable (Int64, Int64) -> Void)?
     private var jobs: [String: ActiveJob] = [:]
     private var lastInstall: ActiveJob?
 
@@ -53,7 +55,8 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
             guard let capacity = values.volumeAvailableCapacity else { throw CocoaError(.fileReadUnknown) }
             return Int64(capacity)
         },
-        progress: @escaping @Sendable (Double) -> Void = { _ in }
+        progress: @escaping @Sendable (Double) -> Void = { _ in },
+        byteProgress: (@Sendable (Int64, Int64) -> Void)? = nil
     ) {
         self.availableCapacity = availableCapacity
         self.root = root
@@ -62,6 +65,7 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
         self.session = session
         self.allowInsecureLoopbackForTesting = allowInsecureLoopbackForTesting
         self.progress = progress
+        self.byteProgress = byteProgress
     }
 
     public func resumeDownload(packName: String) async throws -> RegionPackDownloadResult {
@@ -218,7 +222,21 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
         try checkSpace()
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
 
-        for (index, artifact) in artifacts.enumerated() {
+        let totalPackBytes: Int64 = artifacts.reduce(0) { $0 + Int64($1.bytes) }
+        let missingFilenames = Set(missing.map(\.filename))
+        var completedBytes: Int64 = artifacts.reduce(0) { sum, artifact in
+            missingFilenames.contains(artifact.filename) ? sum : (sum + Int64(artifact.bytes))
+        }
+        func reportProgress(downloadedBytes: Int64, final: Bool = false) {
+            let clampedBytes = min(totalPackBytes, max(0, downloadedBytes))
+            let rawFraction = Double(clampedBytes) / Double(max(1, totalPackBytes))
+            let fraction = final ? 1.0 : min(0.99, max(0.0, rawFraction))
+            progress(fraction)
+            byteProgress?(final ? totalPackBytes : clampedBytes, totalPackBytes)
+        }
+        reportProgress(downloadedBytes: completedBytes)
+
+        for artifact in artifacts {
             if pending.first?.filename == artifact.filename {
                 try checkSpace()
                 let target = staging.appendingPathComponent(artifact.filename)
@@ -234,11 +252,22 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
                     guard try matches(temporary, artifact) else { throw CocoaError(.fileReadCorruptFile) }
                     guard rename(temporary.path, target.path) == 0 else { throw POSIXError(.EIO) }
                 } else {
-                    try await downloadRemoteArtifact(from: input, artifact: artifact, staging: staging, target: target)
+                    try await downloadRemoteArtifact(
+                        from: input,
+                        artifact: artifact,
+                        staging: staging,
+                        target: target,
+                        baseCompletedBytes: completedBytes,
+                        totalPackBytes: totalPackBytes,
+                        onProgress: { aggregateDownloaded in
+                            reportProgress(downloadedBytes: aggregateDownloaded)
+                        }
+                    )
                 }
+                completedBytes += Int64(artifact.bytes)
                 pending = pending.dropFirst()
+                reportProgress(downloadedBytes: completedBytes)
             }
-            progress(Double(index + 1) / Double(required.count))
         }
         try checkSpace()
         try bytes.write(to: staging.appendingPathComponent("manifest.json"), options: .atomic)
@@ -250,10 +279,19 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
         } else {
             try fm.moveItem(at: staging, to: destination)
         }
+        reportProgress(downloadedBytes: totalPackBytes, final: true)
         return RegionPackDownloadResult(progressFraction: 1, isComplete: true)
     }
 
-    private func downloadRemoteArtifact(from input: URL, artifact: Artifact, staging: URL, target: URL) async throws {
+    private func downloadRemoteArtifact(
+        from input: URL,
+        artifact: Artifact,
+        staging: URL,
+        target: URL,
+        baseCompletedBytes: Int64,
+        totalPackBytes: Int64,
+        onProgress: (Int64) -> Void
+    ) async throws {
         let fm = FileManager.default
         let partURL = staging.appendingPathComponent(artifact.filename + ".part")
 
@@ -329,6 +367,9 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
             let handle = try FileHandle(forWritingTo: partURL)
             var exceededLimit = false
             var totalBytes = existingOffset
+            let reportStepBytes = max(Int64(1), min(Self.progressThrottleBytes, totalPackBytes / 100))
+            var lastReportedBytes = existingOffset
+            onProgress(baseCompletedBytes + existingOffset)
             var buffer = Data()
             buffer.reserveCapacity(Self.streamBufferBytes)
             do {
@@ -348,10 +389,17 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
                         try handle.write(contentsOf: buffer)
                         buffer.removeAll(keepingCapacity: true)
                     }
+                    if (totalBytes - lastReportedBytes) >= reportStepBytes {
+                        lastReportedBytes = totalBytes
+                        onProgress(baseCompletedBytes + totalBytes)
+                    }
                 }
                 if !buffer.isEmpty {
                     try handle.write(contentsOf: buffer)
                     buffer.removeAll(keepingCapacity: true)
+                }
+                if totalBytes > lastReportedBytes {
+                    onProgress(baseCompletedBytes + totalBytes)
                 }
                 try handle.synchronize()
                 try handle.close()

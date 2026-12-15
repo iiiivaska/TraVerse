@@ -74,8 +74,27 @@ public struct OnboardingRegionPackDownloadingView: View {
     }
 
     public var body: some View {
-        let progressPct = Int((store.atlasMap.activeDownloadProgress * 100.0).rounded())
-        let downloadedMb = Int((68.0 * store.atlasMap.activeDownloadProgress).rounded())
+        let progress = min(max(store.atlasMap.activeDownloadProgress, 0.0), 1.0)
+        let progressPct = Int((progress * 100.0).rounded())
+        let isInterrupted = store.atlasMap.hasOfflineDownloadInterruption && !store.isRegionPackDownloading
+        let isInstalled = !isInterrupted && progress >= 1.0 && !store.isRegionPackDownloading
+        let rowState: TvDownloadRowState = {
+            if isInterrupted { return .offlineError }
+            if isInstalled { return .installed }
+            return .downloading
+        }()
+        let rowActionLabel: String = {
+            if isInterrupted { return "ПОВТОРИТЬ" }
+            if isInstalled { return "ГОТОВ" }
+            return "\(progressPct)%"
+        }()
+        let rowSubtitle = Self.downloadSubtitle(
+            store: store,
+            progress: progress,
+            progressPct: progressPct,
+            isInterrupted: isInterrupted,
+            isInstalled: isInstalled
+        )
 
         TraVerseScrollableColumn {
             TvInverseHeaderPill(title: "ШАГ 1 ИЗ 3 · ПРЕВЬЮ 45 С", value: "REGION PACK")
@@ -92,28 +111,15 @@ public struct OnboardingRegionPackDownloadingView: View {
 
                 TvDownloadRowCard(
                     title: store.atlasMap.activePackName,
-                    subtitle: "\(downloadedMb) МБ из \(store.atlasMap.activePackSizeLabel) · Карта + Valhalla + H3",
-                    actionLabel: "\(progressPct)%",
-                    state: .downloading,
-                    progress: store.atlasMap.activeDownloadProgress
-                )
-
-                Text("ЕСЛИ СЕТЬ ПРЕРВАЛАСЬ (ГИПОТЕЗА БАГА №2):")
-                    .tvTextStyle(theme.typography.monoCapsule)
-                    .foregroundStyle(theme.colors.inkMuted)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                TvDownloadRowCard(
-                    title: store.atlasMap.activePackName,
-                    subtitle: "Сеть прервана на \(progressPct)% · Прогресс сохранён",
-                    actionLabel: "ПОВТОРИТЬ",
-                    state: store.atlasMap.hasOfflineDownloadInterruption ? .offlineError : .downloading,
-                    progress: store.atlasMap.activeDownloadProgress,
-                    onAction: {
+                    subtitle: rowSubtitle,
+                    actionLabel: rowActionLabel,
+                    state: rowState,
+                    progress: progress,
+                    onAction: isInterrupted ? {
                         Task {
                             await store.retryRegionPackDownload()
                         }
-                    }
+                    } : nil
                 )
 
                 if let errorMessage = store.atlasMap.errorMessage {
@@ -132,14 +138,69 @@ public struct OnboardingRegionPackDownloadingView: View {
                     showIcon: false
                 )
 
-                TvPrimaryButton(title: "ДАЛЕЕ · ПОКА КАЧАЕТСЯ") {
+                TvPrimaryButton(title: isInstalled ? "ДАЛЕЕ · ПАК ГОТОВ" : "ДАЛЕЕ · ПОКА КАЧАЕТСЯ") {
                     store.navigate(to: .onboardingImportHealthKit)
                 }
 
-            TvSecondaryButton(title: "ДОКАЧАТЬ ПО WI-FI ПОЗЖЕ") {
-                store.navigate(to: .onboardingImportHealthKit)
+                if !isInstalled {
+                    TvSecondaryButton(title: "ДОКАЧАТЬ ПО WI-FI ПОЗЖЕ") {
+                        store.navigate(to: .onboardingImportHealthKit)
+                    }
+                }
+        }
+    }
+
+    internal static func downloadSubtitle(
+        store: TraVerseUiStore,
+        progress: Double,
+        progressPct: Int,
+        isInterrupted: Bool,
+        isInstalled: Bool
+    ) -> String {
+        if isInterrupted {
+            return "Сеть прервана на \(progressPct)% · Прогресс сохранён"
+        }
+        if let totalBytes = store.activePackTotalBytes, totalBytes > 0 {
+            let totalMb = max(1, Int((Double(totalBytes) / (1024.0 * 1024.0)).rounded()))
+            if isInstalled {
+                return "\(totalMb) МБ · Карта + Valhalla + H3 готовы офлайн"
+            }
+            let downloadedMb: Int
+            if let downloadedBytes = store.activePackDownloadedBytes, downloadedBytes >= 0 {
+                downloadedMb = min(totalMb, Int((Double(downloadedBytes) / (1024.0 * 1024.0)).rounded()))
+            } else {
+                downloadedMb = min(totalMb, Int((Double(totalMb) * progress).rounded()))
+            }
+            return "\(downloadedMb) МБ из \(totalMb) МБ · Карта + Valhalla + H3"
+        }
+        if let parsedMb = parseMegabytes(from: store.atlasMap.activePackSizeLabel) {
+            let totalMb = max(1, Int(parsedMb.rounded()))
+            if isInstalled {
+                return "\(store.atlasMap.activePackSizeLabel) · Карта + Valhalla + H3 готовы офлайн"
+            }
+            let downloadedMb = min(totalMb, Int((parsedMb * progress).rounded()))
+            return "\(downloadedMb) МБ из \(store.atlasMap.activePackSizeLabel) · Карта + Valhalla + H3"
+        }
+        if isInstalled {
+            return "Карта + Valhalla + H3 готовы офлайн"
+        }
+        return "Подготовка загрузки · Карта + Valhalla + H3"
+    }
+
+    internal static func parseMegabytes(from label: String) -> Double? {
+        let cleaned = label.replacingOccurrences(of: ",", with: ".")
+        var numberChars = ""
+        var foundDigit = false
+        for char in cleaned {
+            if char.isNumber || (char == "." && foundDigit && !numberChars.contains(".")) {
+                numberChars.append(char)
+                if char.isNumber { foundDigit = true }
+            } else if foundDigit {
+                break
             }
         }
+        guard foundDigit, let value = Double(numberChars), value > 0 else { return nil }
+        return value
     }
 }
 
@@ -305,12 +366,18 @@ public struct OnboardingTrialSoftSkipView: View {
                     store.selectPaywallSku(.proAnnual)
                 }
 
+                if let errorMessage = store.paywall.errorMessage, !errorMessage.isEmpty {
+                    TvToast(
+                        message: Self.friendlyPaywallError(errorMessage),
+                        tone: .error
+                    )
+                }
+
                 TvPrimaryButton(
                     title: "НАЧАТЬ 14 ДНЕЙ БЕСПЛАТНО",
                     state: store.paywall.isPurchaseInProgress ? .loading : .default
                 ) {
                     store.startSelectedPaywallPurchase()
-                    store.navigate(to: .mapHomeDefault)
                 }
 
                 TvSecondaryButton(title: "ПРОДОЛЖИТЬ БЕСПЛАТНО (3 КВЕСТА/МЕС)") {
@@ -324,5 +391,18 @@ public struct OnboardingTrialSoftSkipView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity)
         }
+        .onChange(of: store.paywall.accessTier) { tier in
+            if tier.hasProAccess {
+                store.navigate(to: .mapHomeDefault)
+            }
+        }
+    }
+
+    internal static func friendlyPaywallError(_ raw: String) -> String {
+        if raw.localizedCaseInsensitiveContains("not configured")
+            || raw.localizedCaseInsensitiveContains("no active store offering") {
+            return "Покупки пока не подключены в этой сборке — нажмите «Продолжить бесплатно» ниже."
+        }
+        return raw
     }
 }
