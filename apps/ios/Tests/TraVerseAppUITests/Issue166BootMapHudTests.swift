@@ -135,6 +135,10 @@ private actor ControlledRegionPackDownloadPort: TraVerseRegionPackDownloadPort {
     private(set) var callCount = 0
     private var continuation: CheckedContinuation<RegionPackDownloadResult, Error>?
 
+    var hasPendingContinuation: Bool {
+        continuation != nil
+    }
+
     func resumeDownload(packName: String) async throws -> RegionPackDownloadResult {
         callCount += 1
         return try await withCheckedThrowingContinuation { cont in
@@ -176,6 +180,21 @@ final class Issue166BootMapHudTests: XCTestCase {
                 paywall: screen
             )
         )
+    }
+
+    @MainActor
+    private func waitUntil(
+        timeoutSeconds: TimeInterval = 2.0,
+        pollIntervalNs: UInt64 = 20_000_000,
+        condition: @MainActor () async -> Bool
+    ) async throws {
+        let deadline = Date().addingTimeInterval(timeoutSeconds)
+        while Date() < deadline {
+            if await condition() {
+                return
+            }
+            try await Task.sleep(nanoseconds: pollIntervalNs)
+        }
     }
 
     @MainActor
@@ -332,7 +351,10 @@ final class Issue166BootMapHudTests: XCTestCase {
         let firstTask = Task { @MainActor in
             await store.retryRegionPackDownload()
         }
-        await Task.yield()
+        try await waitUntil {
+            guard store.isRegionPackDownloading else { return false }
+            return await port.hasPendingContinuation
+        }
         XCTAssertTrue(store.isRegionPackDownloading)
 
         await store.retryRegionPackDownload()
@@ -435,7 +457,9 @@ final class Issue166BootMapHudTests: XCTestCase {
 
         // Advance 3 seconds while stationary -> HUD timer must tick on its own
         fakeUptimeNs += 3_000_000_000
-        try await Task.sleep(nanoseconds: 50_000_000)
+        try await waitUntil {
+            store.activeRide.elapsedFormatted == "00:03"
+        }
         XCTAssertEqual(store.activeRide.elapsedFormatted, "00:03")
 
         // Bug Hypothesis #3: Pause cancels Task and freezes active duration
@@ -444,7 +468,7 @@ final class Issue166BootMapHudTests: XCTestCase {
         XCTAssertFalse(store.isRideElapsedTimerActive)
 
         fakeUptimeNs += 10_000_000_000 // 10 seconds spent paused must NOT be counted
-        try await Task.sleep(nanoseconds: 40_000_000)
+        try await Task.sleep(nanoseconds: 50_000_000)
         XCTAssertEqual(store.activeRide.elapsedFormatted, "00:03")
 
         // Resume restarts timer cleanly without adding paused duration
@@ -453,7 +477,9 @@ final class Issue166BootMapHudTests: XCTestCase {
         XCTAssertTrue(store.isRideElapsedTimerActive)
 
         fakeUptimeNs += 2_000_000_000
-        try await Task.sleep(nanoseconds: 50_000_000)
+        try await waitUntil {
+            store.activeRide.elapsedFormatted == "00:05"
+        }
         XCTAssertEqual(store.activeRide.elapsedFormatted, "00:05")
 
         // Mid-ride GPS revocation pauses ride and cancels timer Task
