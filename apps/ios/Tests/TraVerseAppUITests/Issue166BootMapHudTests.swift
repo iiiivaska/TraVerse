@@ -552,10 +552,16 @@ final class Issue166BootMapHudTests: XCTestCase {
             RedactedGeoPoint(latDeg: 55.760000, lonDeg: 37.618423), // outside (~973m)
             RedactedGeoPoint(latDeg: 55.765000, lonDeg: 37.618423), // outside (~1529m)
         ]
-        let filteredSegments = LiveMapLibreViewportProvider.filterRouteSegments(route, excluding: [zone])
+        let filteredSegments = LiveMapLibreViewportProvider.filterRouteSegments(route, excluding: [zone], extraTrimMeters: 100.0)
         XCTAssertEqual(filteredSegments.count, 1)
-        XCTAssertEqual(filteredSegments[0].count, 2)
-        XCTAssertEqual(filteredSegments[0][0], route[2])
+        XCTAssertEqual(filteredSegments[0].count, 3)
+        let exitDistance = LiveLocationFixFilter.haversineMeters(
+            lat1: zone.lat, lon1: zone.lon,
+            lat2: filteredSegments[0][0].latDeg, lon2: filteredSegments[0][0].lonDeg
+        )
+        XCTAssertEqual(exitDistance, 600.0, accuracy: 3.0)
+        XCTAssertEqual(filteredSegments[0][1], route[2])
+        XCTAssertEqual(filteredSegments[0][2], route[3])
 
         let cells = [
             FogCellInput(cellId: 1, parentBucketId: 1, centerLat: 55.751244, centerLon: 37.618423),
@@ -598,6 +604,82 @@ final class Issue166BootMapHudTests: XCTestCase {
             OnboardingTrialSoftSkipView.friendlyPaywallError("Billing SDK not configured")
                 .contains("Продолжить бесплатно")
         )
+    }
+
+    @MainActor
+    func testSegmentCircleClippingSplitsCrossingSegmentWithOutsideEndpointsAndAppliesPerExportTrim() {
+        let centerLat = 55.751244
+        let centerLon = 37.618423
+        let zone = NativeCircle(lat: centerLat, lon: centerLon, radiusMeters: 500.0)
+
+        // Both endpoints are ~1.5 km outside the 500 m Privacy Zone, but the connecting segment crosses straight through the center.
+        let southOutside = RedactedGeoPoint(latDeg: centerLat - 0.0135, lonDeg: centerLon)
+        let northOutside = RedactedGeoPoint(latDeg: centerLat + 0.0135, lonDeg: centerLon)
+        XCTAssertFalse(LiveMapLibreViewportProvider.isCoordinate(southOutside, insideAny: [zone]))
+        XCTAssertFalse(LiveMapLibreViewportProvider.isCoordinate(northOutside, insideAny: [zone]))
+
+        let clipped100 = LiveMapLibreViewportProvider.filterRouteSegments(
+            [southOutside, northOutside],
+            excluding: [zone],
+            extraTrimMeters: 100.0
+        )
+        XCTAssertEqual(clipped100.count, 2, "Segment crossing Privacy Zone with outside endpoints must be split into 2 segments")
+        XCTAssertEqual(clipped100[0].first, southOutside)
+        XCTAssertEqual(clipped100[1].last, northOutside)
+
+        let enterBoundaryDist = LiveLocationFixFilter.haversineMeters(
+            lat1: zone.lat, lon1: zone.lon,
+            lat2: clipped100[0].last!.latDeg, lon2: clipped100[0].last!.lonDeg
+        )
+        let exitBoundaryDist = LiveLocationFixFilter.haversineMeters(
+            lat1: zone.lat, lon1: zone.lon,
+            lat2: clipped100[1].first!.latDeg, lon2: clipped100[1].first!.lonDeg
+        )
+        XCTAssertEqual(enterBoundaryDist, 600.0, accuracy: 3.0)
+        XCTAssertEqual(exitBoundaryDist, 600.0, accuracy: 3.0)
+
+        // Every clipped segment midpoint must stay strictly outside the expanded circle (500 + 100 m)
+        for segment in clipped100 {
+            for idx in 0..<(segment.count - 1) {
+                let midLat = (segment[idx].latDeg + segment[idx + 1].latDeg) * 0.5
+                let midLon = (segment[idx].lonDeg + segment[idx + 1].lonDeg) * 0.5
+                let midDist = LiveLocationFixFilter.haversineMeters(
+                    lat1: zone.lat, lon1: zone.lon,
+                    lat2: midLat, lon2: midLon
+                )
+                XCTAssertGreaterThan(midDist, 597.0)
+            }
+        }
+
+        // Per-export trim clamp & mandatory 50–150 m band (ADR-003 §2.5)
+        XCTAssertEqual(LiveMapLibreViewportProvider.resolvePerExportTrimMeters(0.0), 50.0, accuracy: 0.001)
+        XCTAssertEqual(LiveMapLibreViewportProvider.resolvePerExportTrimMeters(400.0), 150.0, accuracy: 0.001)
+        for _ in 0..<25 {
+            let randomTrim = LiveMapLibreViewportProvider.resolvePerExportTrimMeters()
+            XCTAssertGreaterThanOrEqual(randomTrim, 50.0)
+            XCTAssertLessThanOrEqual(randomTrim, 150.0)
+        }
+
+        // Chord passing ~530 m east of center is outside 500 m, yet MUST be clipped by mandatory >=50 m per-export trim
+        let cosLat = cos(centerLat * .pi / 180.0)
+        let offsetLon530m = 530.0 / (111_320.0 * cosLat)
+        let chordSouth = RedactedGeoPoint(latDeg: centerLat - 0.012, lonDeg: centerLon + offsetLon530m)
+        let chordNorth = RedactedGeoPoint(latDeg: centerLat + 0.012, lonDeg: centerLon + offsetLon530m)
+        let defaultClippedChord = LiveMapLibreViewportProvider.filterRouteSegments(
+            [chordSouth, chordNorth],
+            excluding: [zone]
+        )
+        XCTAssertEqual(defaultClippedChord.count, 2, "Default per-export trim (50–150 m) must clip a 530 m tangent chord")
+
+        // Multiple Privacy Zones along a single segment produce 3 disconnected segments
+        let secondZone = NativeCircle(lat: centerLat + 0.020, lon: centerLon, radiusMeters: 500.0)
+        let farNorth = RedactedGeoPoint(latDeg: centerLat + 0.035, lonDeg: centerLon)
+        let multiClipped = LiveMapLibreViewportProvider.filterRouteSegments(
+            [southOutside, farNorth],
+            excluding: [zone, secondZone],
+            extraTrimMeters: 50.0
+        )
+        XCTAssertEqual(multiClipped.count, 3)
     }
 
     #if os(macOS) && canImport(ImageIO)

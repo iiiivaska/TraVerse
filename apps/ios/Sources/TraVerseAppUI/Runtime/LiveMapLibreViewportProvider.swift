@@ -142,51 +142,183 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         }
     }
 
-    public static func isCoordinate(_ point: RedactedGeoPoint, insideAny zones: [NativeCircle]) -> Bool {
+    public static let minPerExportTrimMeters: Double = 50.0
+    public static let maxPerExportTrimMeters: Double = 150.0
+
+    public static func resolvePerExportTrimMeters(_ override: Double? = nil) -> Double {
+        if let override, override.isFinite {
+            return max(minPerExportTrimMeters, min(override, maxPerExportTrimMeters))
+        }
+        return Double.random(in: minPerExportTrimMeters...maxPerExportTrimMeters)
+    }
+
+    public static func isCoordinate(
+        _ point: RedactedGeoPoint,
+        insideAny zones: [NativeCircle],
+        extraRadiusMeters: Double = 0.0
+    ) -> Bool {
+        let extra = max(0.0, extraRadiusMeters)
         for zone in zones where zone.radiusMeters > 0 {
             let distance = LiveLocationFixFilter.haversineMeters(
                 lat1: point.latDeg, lon1: point.lonDeg,
                 lat2: zone.lat, lon2: zone.lon
             )
-            if distance <= zone.radiusMeters {
+            if distance <= zone.radiusMeters + extra {
                 return true
             }
         }
         return false
     }
 
+    // INVARIANT: ADR-003 §2.5 — geometric segment-circle clipping with mandatory 50–150 m per-export trim; never mask by vertex deletion alone.
     public static func filterRouteSegments(
         _ points: [RedactedGeoPoint],
-        excluding zones: [NativeCircle]
+        excluding zones: [NativeCircle],
+        extraTrimMeters: Double? = nil
     ) -> [[RedactedGeoPoint]] {
-        guard !zones.isEmpty else {
+        let activeZones = zones.filter { $0.radiusMeters > 0 }
+        guard !activeZones.isEmpty else {
             return points.count >= 2 ? [points] : []
         }
+        guard points.count >= 2 else { return [] }
+
+        let trimMeters = resolvePerExportTrimMeters(extraTrimMeters)
         var segments: [[RedactedGeoPoint]] = []
         var current: [RedactedGeoPoint] = []
-        for point in points {
-            if isCoordinate(point, insideAny: zones) {
+        let epsilon = 1e-9
+
+        for idx in 0..<(points.count - 1) {
+            let start = points[idx]
+            let end = points[idx + 1]
+            var allowed: [(Double, Double)] = [(0.0, 1.0)]
+
+            for zone in activeZones {
+                let effectiveRadius = zone.radiusMeters + trimMeters
+                guard let clipped = clippedParameterRange(
+                    start: start,
+                    end: end,
+                    centerLat: zone.lat,
+                    centerLon: zone.lon,
+                    radiusMeters: effectiveRadius
+                ) else {
+                    continue
+                }
+                var nextAllowed: [(Double, Double)] = []
+                for (lo, hi) in allowed {
+                    if clipped.upper <= lo || clipped.lower >= hi {
+                        nextAllowed.append((lo, hi))
+                    } else {
+                        if lo < clipped.lower {
+                            nextAllowed.append((lo, clipped.lower))
+                        }
+                        if clipped.upper < hi {
+                            nextAllowed.append((clipped.upper, hi))
+                        }
+                    }
+                }
+                allowed = nextAllowed
+                if allowed.isEmpty { break }
+            }
+
+            if allowed.isEmpty {
                 if current.count >= 2 {
                     segments.append(current)
                 }
                 current.removeAll(keepingCapacity: true)
-            } else {
-                current.append(point)
+                continue
+            }
+
+            for (lo, hi) in allowed {
+                guard hi - lo > epsilon else { continue }
+                let segStart = lo <= epsilon ? start : interpolateCoordinate(start, end, t: lo)
+                let segEnd = hi >= 1.0 - epsilon ? end : interpolateCoordinate(start, end, t: hi)
+
+                if lo <= epsilon && !current.isEmpty {
+                    current.append(segEnd)
+                } else {
+                    if current.count >= 2 {
+                        segments.append(current)
+                    }
+                    current = [segStart, segEnd]
+                }
+
+                if hi < 1.0 - epsilon {
+                    if current.count >= 2 {
+                        segments.append(current)
+                    }
+                    current.removeAll(keepingCapacity: true)
+                }
             }
         }
+
         if current.count >= 2 {
             segments.append(current)
         }
         return segments
     }
 
+    private static func clippedParameterRange(
+        start: RedactedGeoPoint,
+        end: RedactedGeoPoint,
+        centerLat: Double,
+        centerLon: Double,
+        radiusMeters: Double
+    ) -> (lower: Double, upper: Double)? {
+        let metersPerDegLat = 111_320.0
+        let cosLat = max(1e-6, cos(centerLat * .pi / 180.0))
+        let metersPerDegLon = metersPerDegLat * cosLat
+
+        let ax = (start.lonDeg - centerLon) * metersPerDegLon
+        let ay = (start.latDeg - centerLat) * metersPerDegLat
+        let bx = (end.lonDeg - centerLon) * metersPerDegLon
+        let by = (end.latDeg - centerLat) * metersPerDegLat
+
+        let dx = bx - ax
+        let dy = by - ay
+        let a = dx * dx + dy * dy
+        let c = ax * ax + ay * ay - radiusMeters * radiusMeters
+
+        if a <= 1e-12 {
+            return c <= 0.0 ? (0.0, 1.0) : nil
+        }
+
+        let b = 2.0 * (ax * dx + ay * dy)
+        let discriminant = b * b - 4.0 * a * c
+        guard discriminant > 0.0 else { return nil }
+
+        let sqrtDisc = sqrt(discriminant)
+        let t1 = (-b - sqrtDisc) / (2.0 * a)
+        let t2 = (-b + sqrtDisc) / (2.0 * a)
+        let lower = max(0.0, t1)
+        let upper = min(1.0, t2)
+        guard lower < upper else { return nil }
+        return (lower, upper)
+    }
+
+    private static func interpolateCoordinate(
+        _ start: RedactedGeoPoint,
+        _ end: RedactedGeoPoint,
+        t: Double
+    ) -> RedactedGeoPoint {
+        RedactedGeoPoint(
+            latDeg: start.latDeg + (end.latDeg - start.latDeg) * t,
+            lonDeg: start.lonDeg + (end.lonDeg - start.lonDeg) * t
+        )
+    }
+
     public static func filterCells(
         _ cells: [FogCellInput],
-        excluding zones: [NativeCircle]
+        excluding zones: [NativeCircle],
+        extraTrimMeters: Double? = nil
     ) -> [FogCellInput] {
         guard !zones.isEmpty else { return cells }
+        let trimMeters = resolvePerExportTrimMeters(extraTrimMeters)
         return cells.filter { cell in
-            !isCoordinate(RedactedGeoPoint(latDeg: cell.centerLat, lonDeg: cell.centerLon), insideAny: zones)
+            !isCoordinate(
+                RedactedGeoPoint(latDeg: cell.centerLat, lonDeg: cell.centerLon),
+                insideAny: zones,
+                extraRadiusMeters: trimMeters
+            )
         }
     }
 
@@ -567,14 +699,14 @@ private struct AtlasMapView: UIViewRepresentable {
             style.addSource(circleSource)
 
             let fillLayer = MLNFillStyleLayer(identifier: Self.privacyFillLayerId, source: circleSource)
-            fillLayer.fillColor = NSExpression(
-                forConstantValue: UIColor(view.theme.colors.mapPrivacyZone).withAlphaComponent(1.0)
-            )
+            let baseFillColor: UIColor = .init(view.theme.colors.mapPrivacyZone)
+            fillLayer.fillColor = NSExpression(forConstantValue: baseFillColor.withAlphaComponent(1.0))
             fillLayer.fillOpacity = NSExpression(forConstantValue: view.theme.rawColors.mapPrivacyZone.alpha)
             style.addLayer(fillLayer)
 
             let strokeLayer = MLNLineStyleLayer(identifier: Self.privacyStrokeLayerId, source: circleSource)
-            strokeLayer.lineColor = NSExpression(forConstantValue: UIColor(view.theme.colors.accentCorridor))
+            let strokeColor: UIColor = .init(view.theme.colors.accentCorridor)
+            strokeLayer.lineColor = NSExpression(forConstantValue: strokeColor)
             strokeLayer.lineWidth = NSExpression(forConstantValue: 2.5)
             strokeLayer.lineDashPattern = NSExpression(forConstantValue: [6, 4])
             style.addLayer(strokeLayer)
@@ -583,9 +715,11 @@ private struct AtlasMapView: UIViewRepresentable {
             style.addSource(centerSource)
 
             let centerLayer = MLNCircleStyleLayer(identifier: Self.privacyCenterLayerId, source: centerSource)
+            let centerFillColor: UIColor = .init(view.theme.colors.surfaceInversePill)
+            let centerStrokeColor: UIColor = .init(view.theme.colors.surfaceDock)
             centerLayer.circleRadius = NSExpression(forConstantValue: 7.0)
-            centerLayer.circleColor = NSExpression(forConstantValue: UIColor(view.theme.colors.surfaceInversePill))
-            centerLayer.circleStrokeColor = NSExpression(forConstantValue: UIColor(view.theme.colors.surfaceDock))
+            centerLayer.circleColor = NSExpression(forConstantValue: centerFillColor)
+            centerLayer.circleStrokeColor = NSExpression(forConstantValue: centerStrokeColor)
             centerLayer.circleStrokeWidth = NSExpression(forConstantValue: 2.5)
             style.addLayer(centerLayer)
         }
