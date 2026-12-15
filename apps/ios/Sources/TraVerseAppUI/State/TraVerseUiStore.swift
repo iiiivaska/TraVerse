@@ -26,9 +26,15 @@ public final class TraVerseUiStore: ObservableObject {
     @Published public var lastGpxExportStatus: String?
     @Published public var lastGpxExportError: String?
     @Published public var lastHealthKitPromptCount: Int = 0
+    @Published public var activePackTotalBytes: Int64?
+    @Published public var activePackDownloadedBytes: Int64?
+    @Published public var activeRegionPackTotalHexCount: Int?
+    @Published public private(set) var isRegionPackDownloading: Bool = false
+    @Published public private(set) var recenterRequestID: UInt64 = 0
 
     public let appGraph: TraVerseAppGraph?
     public let mapViewportProvider: (any TraVerseMapViewportProviding)?
+    public var onRefreshTerritoryStats: (@MainActor () async -> Void)?
     private let refreshMapCells: (@MainActor () async throws -> Void)?
     private let backupPort: (any TraVerseAtlasBackupPort)?
     private let activityImportPort: (any TraVerseActivityImportPort)?
@@ -38,6 +44,26 @@ public final class TraVerseUiStore: ObservableObject {
     private let onRegionPackInstalled: (@MainActor (String) async -> Void)?
     private let billingPort: (any TraVerseBillingPort)?
     private let intentForwarder: (any TraVerseKmpIntentForwarding)?
+
+    private var hasPendingQuestStart: Bool = false
+    private var pendingQuestTitle: String?
+    private var rideElapsedTimerTask: Task<Void, Never>?
+    private var rideAccumulatedActiveMs: Int64 = 0
+    private var rideActiveSegmentStartUptimeNs: UInt64?
+    internal var rideTimerTickNanoseconds: UInt64 = 1_000_000_000
+    internal var monotonicUptimeNs: () -> UInt64 = { DispatchTime.now().uptimeNanoseconds }
+
+    internal var isRideElapsedTimerActive: Bool {
+        rideElapsedTimerTask != nil
+    }
+
+    internal var hasPendingDeferredQuestStart: Bool {
+        hasPendingQuestStart
+    }
+
+    deinit {
+        rideElapsedTimerTask?.cancel()
+    }
 
     public init(
         appGraph: TraVerseAppGraph? = nil,
@@ -131,6 +157,7 @@ public final class TraVerseUiStore: ObservableObject {
         case .postRideShareCard:
             preparePostcardExportPreview()
         case .settingsPrivacyZoneEdit:
+            (mapViewportProvider as? LiveMapLibreViewportProvider)?.setPrivacyZonePreviewCenter(privacyZone.selectedCenter)
             appGraph?.privacyZone.loadZones()
         case .garageBikeDetail:
             appGraph?.bikeGarage.loadGarage()
@@ -144,18 +171,61 @@ public final class TraVerseUiStore: ObservableObject {
         }
     }
 
+    public func recenterMap() {
+        recenterRequestID &+= 1
+        (mapViewportProvider as? LiveMapLibreViewportProvider)?.requestRecenter()
+        refreshTerritoryCellsOnly()
+    }
+
     public func refreshTerritory() {
+        recenterRequestID &+= 1
+        (mapViewportProvider as? LiveMapLibreViewportProvider)?.requestRecenter()
+        refreshTerritoryCellsOnly()
+    }
+
+    private func refreshTerritoryCellsOnly() {
         appGraph?.atlasMap.refreshTerritory()
-        if refreshMapCells != nil { Task { await reloadMapCells() } }
+        if refreshMapCells != nil || onRefreshTerritoryStats != nil {
+            Task { await reloadMapCells() }
+        }
+    }
+
+    public func updateUnlockedTerritoryStats(unlockedHexCount: Int, totalHexCount: Int? = nil) {
+        if let totalHexCount, totalHexCount > 0 {
+            activeRegionPackTotalHexCount = totalHexCount
+        }
+        let clampedUnlocked = max(0, unlockedHexCount)
+        atlasMap.unlockedHexCount = clampedUnlocked
+        if let knownTotal = activeRegionPackTotalHexCount, knownTotal > 0 {
+            atlasMap.unlockedPercent = min(100, Int((Double(clampedUnlocked) / Double(knownTotal) * 100.0).rounded()))
+        } else if clampedUnlocked == 0 {
+            atlasMap.unlockedPercent = 0
+        }
     }
 
     private func reloadMapCells() async {
-        do { try await refreshMapCells?() }
-        catch { atlasMap.errorMessage = "Не удалось обновить открытые гексы на карте." }
+        if let refreshMapCells {
+            do {
+                try await refreshMapCells()
+                if let liveMap = mapViewportProvider as? LiveMapLibreViewportProvider {
+                    updateUnlockedTerritoryStats(unlockedHexCount: liveMap.cells.count)
+                }
+            } catch {
+                atlasMap.errorMessage = "Не удалось обновить открытые гексы на карте."
+            }
+        }
+        if let onRefreshTerritoryStats {
+            await onRefreshTerritoryStats()
+        }
     }
 
     public func retryRegionPackDownload() async {
+        guard !isRegionPackDownloading else { return }
+        isRegionPackDownloading = true
+        defer { isRegionPackDownloading = false }
+
         atlasMap.errorMessage = nil
+        atlasMap.hasOfflineDownloadInterruption = false
         if let downloadPort = regionPackDownloadPort {
             do {
                 let result = try await downloadPort.resumeDownload(packName: atlasMap.activePackName)
@@ -240,17 +310,25 @@ public final class TraVerseUiStore: ObservableObject {
                 atlasMap.locationAuthorization = graph.locationSession.authorizationStatus
             } catch LiveCoreLocationError.permissionNotDetermined {
                 atlasMap.locationAuthorization = graph.locationSession.authorizationStatus
-                atlasMap.errorMessage = "Разрешите доступ к геолокации, чтобы начать офлайн-запись 1 Гц."
+                hasPendingQuestStart = true
+                pendingQuestTitle = questTitle
                 return
             } catch LiveCoreLocationError.permissionDenied, LiveCoreLocationError.permissionRestricted {
+                hasPendingQuestStart = false
+                pendingQuestTitle = nil
                 atlasMap.locationAuthorization = graph.locationSession.authorizationStatus
                 atlasMap.errorMessage = "Доступ к GPS отключён — включите геолокацию в Настройках для записи заезда."
                 return
             } catch {
+                hasPendingQuestStart = false
+                pendingQuestTitle = nil
                 atlasMap.locationAuthorization = graph.locationSession.authorizationStatus
                 atlasMap.errorMessage = "Не удалось запустить фоновую запись GPS: проверьте разрешение геолокации."
                 return
             }
+
+            hasPendingQuestStart = false
+            pendingQuestTitle = nil
 
             if let forwarder = intentForwarder {
                 let dispatched = forwarder.startRide(title: questTitle ?? atlasMap.questTitleLight)
@@ -270,10 +348,16 @@ public final class TraVerseUiStore: ObservableObject {
             activeRide.avgSpeedKmhFormatted = "0.0"
             activeRide.newHexesFormatted = "000"
             activeRide.walSavedPointsCount = 0
+        } else {
+            hasPendingQuestStart = false
+            pendingQuestTitle = nil
         }
 
+        rideAccumulatedActiveMs = 0
+        activeRide.elapsedFormatted = TraVerseUiFormatters.formatElapsed(milliseconds: 0)
         activeRide.phase = .recording
         activeRide.isGpsSignalLost = false
+        startRideElapsedTimer()
         navigate(to: .rideHudActiveSunlight)
     }
 
@@ -282,9 +366,29 @@ public final class TraVerseUiStore: ObservableObject {
         accuracy: LocationAccuracyLevel
     ) {
         atlasMap.locationAuthorization = status
-        if (status == .denied || status == .restricted) && activeRide.phase == .recording {
-            activeRide.phase = .paused
-            activeRide.errorMessage = "Доступ к GPS отозван — WAL сохранён, запись на паузе."
+
+        if (status == .authorizedWhenInUse || status == .authorizedAlways) && hasPendingQuestStart {
+            let deferredTitle = pendingQuestTitle
+            hasPendingQuestStart = false
+            pendingQuestTitle = nil
+            startQuestRide(questTitle: deferredTitle)
+            if accuracy == .reduced && activeRide.phase == .recording {
+                activeRide.errorMessage = "Включена приблизительная геолокация — для точного открытия гексов включите точную позицию."
+            }
+            return
+        }
+
+        if status == .denied || status == .restricted {
+            if hasPendingQuestStart {
+                hasPendingQuestStart = false
+                pendingQuestTitle = nil
+                atlasMap.errorMessage = "Доступ к GPS отключён — включите геолокацию в Настройках для записи заезда."
+            }
+            if activeRide.phase == .recording {
+                pauseRideElapsedTimer()
+                activeRide.phase = .paused
+                activeRide.errorMessage = "Доступ к GPS отозван — WAL сохранён, запись на паузе."
+            }
         } else if accuracy == .reduced && activeRide.phase == .recording {
             activeRide.errorMessage = "Включена приблизительная геолокация — для точного открытия гексов включите точную позицию."
         }
@@ -295,15 +399,71 @@ public final class TraVerseUiStore: ObservableObject {
         elapsedMs: Int64,
         newHexCount: Int
     ) {
+        let timerElapsedMs = currentActiveRideElapsedMs()
+        let effectiveElapsedMs = max(elapsedMs, timerElapsedMs)
+        if elapsedMs > timerElapsedMs {
+            rideAccumulatedActiveMs = elapsedMs
+            if rideActiveSegmentStartUptimeNs != nil {
+                rideActiveSegmentStartUptimeNs = monotonicUptimeNs()
+            }
+        }
         activeRide.walSavedPointsCount += 1
-        activeRide.elapsedFormatted = TraVerseUiFormatters.formatElapsed(milliseconds: elapsedMs)
+        activeRide.elapsedFormatted = TraVerseUiFormatters.formatElapsed(milliseconds: effectiveElapsedMs)
         activeRide.distanceKmFormatted = String(format: "%.2f", max(0.0, distanceMeters) / 1000.0)
         activeRide.avgSpeedKmhFormatted = TraVerseUiFormatters.formatAverageSpeedKmh(
             distanceMeters: distanceMeters,
-            elapsedActiveMs: elapsedMs
+            elapsedActiveMs: elapsedMs > 0 ? elapsedMs : effectiveElapsedMs
         )
         activeRide.newHexesFormatted = String(format: "%03d", max(0, newHexCount))
         activeRide.isGpsSignalLost = false
+    }
+
+    private func startRideElapsedTimer() {
+        rideElapsedTimerTask?.cancel()
+        rideActiveSegmentStartUptimeNs = monotonicUptimeNs()
+        let tickNs = max(1_000_000, rideTimerTickNanoseconds)
+        rideElapsedTimerTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(nanoseconds: tickNs)
+                } catch {
+                    break
+                }
+                guard !Task.isCancelled, let self, self.activeRide.phase == .recording else {
+                    break
+                }
+                let elapsedMs = self.currentActiveRideElapsedMs()
+                self.activeRide.elapsedFormatted = TraVerseUiFormatters.formatElapsed(milliseconds: elapsedMs)
+            }
+        }
+    }
+
+    private func currentActiveRideElapsedMs() -> Int64 {
+        guard let startNs = rideActiveSegmentStartUptimeNs else {
+            return rideAccumulatedActiveMs
+        }
+        let nowNs = monotonicUptimeNs()
+        let deltaNs = nowNs >= startNs ? (nowNs - startNs) : 0
+        return rideAccumulatedActiveMs + Int64(deltaNs / 1_000_000)
+    }
+
+    private func pauseRideElapsedTimer() {
+        if let startNs = rideActiveSegmentStartUptimeNs {
+            let nowNs = monotonicUptimeNs()
+            let deltaNs = nowNs >= startNs ? (nowNs - startNs) : 0
+            rideAccumulatedActiveMs += Int64(deltaNs / 1_000_000)
+            rideActiveSegmentStartUptimeNs = nil
+        }
+        rideElapsedTimerTask?.cancel()
+        rideElapsedTimerTask = nil
+        activeRide.elapsedFormatted = TraVerseUiFormatters.formatElapsed(milliseconds: rideAccumulatedActiveMs)
+    }
+
+    private func stopAndResetRideElapsedTimer() {
+        rideElapsedTimerTask?.cancel()
+        rideElapsedTimerTask = nil
+        rideActiveSegmentStartUptimeNs = nil
+        rideAccumulatedActiveMs = 0
     }
 
     public func applyRecoveredWalRide(_ recovered: RecoveredWalRide) {
@@ -311,6 +471,7 @@ public final class TraVerseUiStore: ObservableObject {
         postRide.errorMessage = nil
         postRide.acceptedDistanceKm = String(format: "%.1f", max(0.0, recovered.distanceMeters) / 1000.0)
         postRide.acceptedHexCount = recovered.unlockedCells.count
+        postRide.postcardHeroHexes = recovered.unlockedCells.count
         switch recovered.integrityFlag {
         case .clean:
             postRide.integrity = .clean
@@ -325,7 +486,11 @@ public final class TraVerseUiStore: ObservableObject {
             postRide.quarantinedSegmentCount = 0
             postRide.canOverrideDescent = false
         }
-        refreshTerritory()
+        if refreshMapCells == nil && onRefreshTerritoryStats == nil {
+            updateUnlockedTerritoryStats(unlockedHexCount: max(atlasMap.unlockedHexCount, recovered.unlockedCells.count))
+        }
+        postRide.districtSummaryTitle = "\(atlasMap.locationTitle) · Открыто \(atlasMap.unlockedPercent)%"
+        refreshTerritoryCellsOnly()
     }
 
     @discardableResult
@@ -358,8 +523,10 @@ public final class TraVerseUiStore: ObservableObject {
         switch activeRide.phase {
         case .paused:
             activeRide.phase = .recording
+            startRideElapsedTimer()
             appGraph?.activeRideHud.resumeRide()
         case .recording:
+            pauseRideElapsedTimer()
             activeRide.phase = .paused
             appGraph?.activeRideHud.pauseRide()
         case .idle, .finalizing, .summary:
@@ -384,12 +551,14 @@ public final class TraVerseUiStore: ObservableObject {
     public func finishActiveRide() {
         guard !activeRide.isScreenLocked,
               activeRide.phase == .recording || activeRide.phase == .paused else { return }
+        pauseRideElapsedTimer()
         activeRide.errorMessage = nil
         activeRide.phase = .finalizing
         appGraph?.activeRideHud.finishRide()
 
         if appGraph != nil {
             if let completedId = activeRide.completedRideId {
+                stopAndResetRideElapsedTimer()
                 appGraph?.locationSession.stopBackgroundSession()
                 intentForwarder?.loadPostRideSummary(rideId: completedId)
                 activeRide.phase = .summary
@@ -398,11 +567,13 @@ public final class TraVerseUiStore: ObservableObject {
             return
         }
 
+        stopAndResetRideElapsedTimer()
         activeRide.phase = .summary
         navigate(to: .postRideAntiCheat)
     }
 
     public func notifyCompletedRideAvailable(rideId: String) {
+        stopAndResetRideElapsedTimer()
         activeRide.completedRideId = rideId
         activeRide.phase = .summary
         activeRide.errorMessage = nil
@@ -421,6 +592,7 @@ public final class TraVerseUiStore: ObservableObject {
     }
 
     public func notifyRideDiscardedEmpty() {
+        stopAndResetRideElapsedTimer()
         activeRide.phase = .idle
         activeRide.completedRideId = nil
         activeRide.errorMessage = nil
@@ -431,6 +603,7 @@ public final class TraVerseUiStore: ObservableObject {
     }
 
     public func notifyRideStartFailed(message: String) {
+        stopAndResetRideElapsedTimer()
         activeRide.phase = .idle
         activeRide.completedRideId = nil
         activeRide.errorMessage = message
@@ -442,6 +615,7 @@ public final class TraVerseUiStore: ObservableObject {
     }
 
     public func notifyRideFinalizationFailed(message: String) {
+        stopAndResetRideElapsedTimer()
         activeRide.phase = .idle
         activeRide.completedRideId = nil
         activeRide.errorMessage = message
@@ -601,6 +775,7 @@ public final class TraVerseUiStore: ObservableObject {
         }
         privacyZone.selectedCenter = center
         privacyZone.errorMessage = nil
+        (mapViewportProvider as? LiveMapLibreViewportProvider)?.setPrivacyZonePreviewCenter(center)
     }
 
     public func savePrivacyZoneAndOpenGarage() {
