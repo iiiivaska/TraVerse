@@ -1,4 +1,4 @@
-"""Unit tests for scripts/arch-council.py (headless agy + safe context inlining)."""
+"""Unit tests for scripts/arch-council.py (Gemini-only headless agy + safe context inlining)."""
 
 from __future__ import annotations
 
@@ -56,6 +56,30 @@ class ContextFileInliningTests(unittest.TestCase):
         self.assertEqual([m["path"] for m in meta], ["CONTEXT.md", "docs/spec.md"])
         self.assertTrue(all(not m["truncated"] for m in meta))
 
+    def test_distinct_lenses_inject_different_focus_instructions(self) -> None:
+        carbon_prompt = arch_council.build_council_prompt(
+            topic="SQLite Dual-DB",
+            kind="adr",
+            proposal_text="Use two SQLite files.",
+            context_files=["CONTEXT.md"],
+            question=None,
+            lens="carbon",
+            repo_root=self.root,
+        )
+        neon_prompt = arch_council.build_council_prompt(
+            topic="SQLite Dual-DB",
+            kind="adr",
+            proposal_text="Use two SQLite files.",
+            context_files=["CONTEXT.md"],
+            question=None,
+            lens="neon",
+            repo_root=self.root,
+        )
+        self.assertIn("Adversarial Risk & Failure-Mode Audit", carbon_prompt)
+        self.assertNotIn("Systems Architecture, Simplicity & Alternatives", carbon_prompt)
+        self.assertIn("Systems Architecture, Simplicity & Alternatives", neon_prompt)
+        self.assertNotIn("Adversarial Risk & Failure-Mode Audit", neon_prompt)
+
     def test_deduplicates_repeated_context_files(self) -> None:
         prompt, meta = arch_council.build_council_prompt(
             topic="Dedup test",
@@ -85,9 +109,6 @@ class ContextFileInliningTests(unittest.TestCase):
             max_context_total_chars=100,
             return_metadata=True,
         )
-        # a.md -> 60 chars (truncated by per-file limit)
-        # b.md -> 40 chars (truncated by remaining total budget)
-        # c.md -> 0 chars (total budget exhausted)
         self.assertEqual([m["includedChars"] for m in meta], [60, 40, 0])
         self.assertEqual([m["truncated"] for m in meta], [True, True, True])
         self.assertIn("[truncated", prompt)
@@ -162,7 +183,6 @@ class ContextFileInliningTests(unittest.TestCase):
         (self.root / "blob.bin").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
         with self.assertRaises(ValueError):
             arch_council.load_context_files(["blob.bin"], repo_root=self.root)
-        # Non-UTF-8 binary without NUL byte and non-binary extension
         (self.root / "corrupt.txt").write_bytes(b"\xff\xfe\xfd\xfc\x80\x81")
         with self.assertRaises(ValueError):
             arch_council.load_context_files(["corrupt.txt"], repo_root=self.root)
@@ -178,7 +198,7 @@ class ContextFileInliningTests(unittest.TestCase):
 
 
 class AdvisorExecutionTests(unittest.TestCase):
-    def test_claude_and_astra_commands_strip_api_keys_and_use_stdin(self) -> None:
+    def test_carbon_and_neon_commands_strip_api_keys_and_use_stdin_via_agy(self) -> None:
         captured: dict[str, Any] = {}
         large_prompt = "Proposal " + ("X" * 50_000)
 
@@ -190,99 +210,91 @@ class AdvisorExecutionTests(unittest.TestCase):
             stdin_text: str | None = None,
             timeout: int = 300,
         ) -> tuple[int, str, str]:
-            if cmd[0] == "agy":
-                captured["claude_cmd"] = cmd
-                captured["claude_env"] = env
-                captured["claude_stdin"] = stdin_text
-                ndjson = "\n".join([
-                    json.dumps({"event": "init", "conversation_id": "cid-1"}),
-                    json.dumps({
-                        "event": "result",
-                        "result": {
-                            "conversation_id": "cid-1",
-                            "status": "SUCCESS",
-                            "response": "### 5. Вердикт\nAPPROVE — всё чисто.",
-                        },
-                    }),
-                ])
-                return 0, ndjson, ""
-            if cmd[0] == "codex":
-                captured["astra_cmd"] = cmd
-                captured["astra_env"] = env
-                captured["astra_stdin"] = stdin_text
-                out_idx = cmd.index("-o") + 1
-                Path(cmd[out_idx]).write_text("### 5. Вердикт\nAPPROVE — ок.", encoding="utf-8")
-                return 0, "", ""
-            raise AssertionError(f"Unexpected cmd: {cmd}")
+            self.assertEqual(cmd[0], "agy")
+            model = cmd[cmd.index("--model") + 1]
+            key = "carbon" if "carbon" in model else "neon"
+            captured[f"{key}_cmd"] = cmd
+            captured[f"{key}_env"] = env
+            captured[f"{key}_stdin"] = stdin_text
+            ndjson = "\n".join([
+                json.dumps({"event": "init", "conversation_id": f"cid-{key}"}),
+                json.dumps({
+                    "event": "result",
+                    "result": {
+                        "conversation_id": f"cid-{key}",
+                        "status": "SUCCESS",
+                        "response": f"### 5. Вердикт\nAPPROVE — {key} чисто.",
+                    },
+                }),
+            ])
+            return 0, ndjson, ""
 
-        os.environ["ANTHROPIC_API_KEY"] = "dummy-anthropic-value"
-        os.environ["OPENAI_API_KEY"] = "dummy-openai-value"
+        os.environ["GEMINI_API_KEY"] = "dummy-gemini-value"
+        os.environ["GOOGLE_API_KEY"] = "dummy-google-value"
         try:
-            claude_res = arch_council._run_claude_advisor(
+            carbon_res = arch_council._run_gemini_advisor(
+                advisor="carbon",
                 prompt=large_prompt,
-                model="claude-opus-5-5",
-                effort="medium",
+                model="gemini-4-carbon",
+                effort="high",
                 timeout=180,
                 runner=fake_runner,
             )
-            astra_res = arch_council._run_astra_advisor(
+            neon_res = arch_council._run_gemini_advisor(
+                advisor="neon",
                 prompt=large_prompt,
-                model="gpt-6.2-astra",
+                model="gemini-4-neon",
                 effort="high",
                 timeout=180,
                 runner=fake_runner,
             )
         finally:
-            os.environ.pop("ANTHROPIC_API_KEY", None)
-            os.environ.pop("OPENAI_API_KEY", None)
+            os.environ.pop("GEMINI_API_KEY", None)
+            os.environ.pop("GOOGLE_API_KEY", None)
 
-        # Claude checks: no -p argv prompt (immune to ARG_MAX), uses stream-json over stdin
-        self.assertTrue(claude_res["ok"])
-        self.assertIn("APPROVE — всё чисто.", claude_res["response"])
-        self.assertNotIn("ANTHROPIC_API_KEY", captured["claude_env"])
-        self.assertNotIn("-p", captured["claude_cmd"])
-        self.assertNotIn(large_prompt, captured["claude_cmd"])
-        self.assertIn("--input-format", captured["claude_cmd"])
-        self.assertIn("stream-json", captured["claude_cmd"])
-        self.assertIn("--output-format", captured["claude_cmd"])
-        self.assertIn("--disable-slash-commands", captured["claude_cmd"])
-        self.assertIn("--mode", captured["claude_cmd"])
-        self.assertIn("plan", captured["claude_cmd"])
-        self.assertIn("--sandbox", captured["claude_cmd"])
-        payload = json.loads(captured["claude_stdin"].strip())
-        self.assertEqual(payload["event"], "user")
-        self.assertEqual(payload["message"]["content"], large_prompt)
+        for key, res in (("carbon", carbon_res), ("neon", neon_res)):
+            with self.subTest(advisor=key):
+                self.assertTrue(res["ok"])
+                self.assertIn(f"APPROVE — {key} чисто.", res["response"])
+                self.assertNotIn("GEMINI_API_KEY", captured[f"{key}_env"])
+                self.assertNotIn("GOOGLE_API_KEY", captured[f"{key}_env"])
+                self.assertNotIn("-p", captured[f"{key}_cmd"])
+                self.assertNotIn(large_prompt, captured[f"{key}_cmd"])
+                self.assertIn("--input-format", captured[f"{key}_cmd"])
+                self.assertIn("stream-json", captured[f"{key}_cmd"])
+                self.assertIn("--output-format", captured[f"{key}_cmd"])
+                self.assertIn("--disable-slash-commands", captured[f"{key}_cmd"])
+                self.assertIn("--mode", captured[f"{key}_cmd"])
+                self.assertIn("plan", captured[f"{key}_cmd"])
+                self.assertIn("--sandbox", captured[f"{key}_cmd"])
+                payload = json.loads(captured[f"{key}_stdin"].strip())
+                self.assertEqual(payload["event"], "user")
+                self.assertEqual(payload["message"]["content"], large_prompt)
 
-        # Astra checks: reads prompt via stdin `-`, strips OPENAI_API_KEY
-        self.assertTrue(astra_res["ok"])
-        self.assertIn("APPROVE — ок.", astra_res["response"])
-        self.assertNotIn("OPENAI_API_KEY", captured["astra_env"])
-        self.assertEqual(captured["astra_cmd"][-1], "-")
-        self.assertEqual(captured["astra_stdin"], large_prompt)
-
-    def test_claude_surfaces_stream_json_error_result(self) -> None:
+    def test_surfaces_stream_json_error_result(self) -> None:
         def error_runner(cmd, **kwargs):
             ndjson = json.dumps({
                 "event": "result",
                 "result": {
                     "status": "ERROR",
                     "response": "",
-                    "error": "weekly quota exceeded",
+                    "error": "rate limit exceeded",
                 },
             })
             return 1, ndjson, ""
 
-        res = arch_council._run_claude_advisor(
+        res = arch_council._run_gemini_advisor(
+            advisor="carbon",
             prompt="test",
-            model="claude-opus-5-5",
-            effort="medium",
+            model="gemini-4-carbon",
+            effort="high",
             timeout=60,
             runner=error_runner,
         )
         self.assertFalse(res["ok"])
-        self.assertIn("weekly quota exceeded", res["error"])
+        self.assertIn("rate limit exceeded", res["error"])
 
-    def test_claude_stream_json_delta_fallback_and_zero_exit_error_status(self) -> None:
+    def test_stream_json_delta_fallback_and_zero_exit_error_status(self) -> None:
         def delta_runner(cmd, **kwargs):
             ndjson = "\n".join([
                 json.dumps({
@@ -300,10 +312,11 @@ class AdvisorExecutionTests(unittest.TestCase):
             ])
             return 0, ndjson, ""
 
-        ok_res = arch_council._run_claude_advisor(
+        ok_res = arch_council._run_gemini_advisor(
+            advisor="neon",
             prompt="test",
-            model="claude-opus-5-5",
-            effort="medium",
+            model="gemini-4-neon",
+            effort="high",
             timeout=60,
             runner=delta_runner,
         )
@@ -317,10 +330,11 @@ class AdvisorExecutionTests(unittest.TestCase):
             })
             return 0, ndjson, ""
 
-        err_res = arch_council._run_claude_advisor(
+        err_res = arch_council._run_gemini_advisor(
+            advisor="carbon",
             prompt="test",
-            model="claude-opus-5-5",
-            effort="medium",
+            model="gemini-4-carbon",
+            effort="high",
             timeout=60,
             runner=rc0_error_runner,
         )
@@ -329,7 +343,7 @@ class AdvisorExecutionTests(unittest.TestCase):
 
 
 class DryRunCliTests(unittest.TestCase):
-    def test_dry_run_cli_outputs_inlined_prompt_and_both_commands(self) -> None:
+    def test_dry_run_cli_outputs_inlined_prompts_and_both_gemini_agy_commands(self) -> None:
         with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as prop:
             prop.write("# Proposal\nEvaluate offline H3 cache.\n")
             prop_path = Path(prop.name)
@@ -347,10 +361,10 @@ class DryRunCliTests(unittest.TestCase):
                     "--context-files",
                     "PRODUCT.md",
                     "CONTEXT.md",
-                    "--claude-model",
-                    "claude-opus-5-5",
-                    "--astra-model",
-                    "gpt-6.2-astra",
+                    "--carbon-model",
+                    "gemini-4-carbon",
+                    "--neon-model",
+                    "gemini-4-neon",
                     "--dry-run",
                 ],
                 cwd=str(REPO_ROOT),
@@ -363,16 +377,21 @@ class DryRunCliTests(unittest.TestCase):
             self.assertTrue(data["ok"])
             self.assertTrue(data["dryRun"])
             self.assertIn("prompt", data)
+            self.assertIn("prompts", data)
             self.assertIn("НЕ вызывай никаких инструментов", data["prompt"])
             self.assertIn("PRODUCT.md", data["prompt"])
             self.assertIn("CONTEXT.md", data["prompt"])
+            self.assertIn("Adversarial Risk & Failure-Mode Audit", data["prompts"]["carbon"])
+            self.assertIn("Systems Architecture, Simplicity & Alternatives", data["prompts"]["neon"])
             self.assertEqual(len(data["contextFiles"]), 2)
             advisors = {a["advisor"]: a for a in data["advisors"]}
-            self.assertIn("claude", advisors)
-            self.assertIn("astra", advisors)
-            self.assertEqual(advisors["claude"]["command"][0], "agy")
-            self.assertIn("--input-format", advisors["claude"]["command"])
-            self.assertEqual(advisors["astra"]["command"][:2], ["codex", "exec"])
+            self.assertEqual(set(advisors.keys()), {"carbon", "neon"})
+            self.assertEqual(advisors["carbon"]["command"][0], "agy")
+            self.assertIn("gemini-4-carbon", advisors["carbon"]["command"])
+            self.assertIn("--input-format", advisors["carbon"]["command"])
+            self.assertEqual(advisors["neon"]["command"][0], "agy")
+            self.assertIn("gemini-4-neon", advisors["neon"]["command"])
+            self.assertIn("--input-format", advisors["neon"]["command"])
         finally:
             prop_path.unlink(missing_ok=True)
 
@@ -391,10 +410,10 @@ class DryRunCliTests(unittest.TestCase):
                     str(prop_path),
                     "--context-files",
                     "/etc/hosts",
-                    "--claude-model",
-                    "claude-opus-5-5",
-                    "--astra-model",
-                    "gpt-6.2-astra",
+                    "--carbon-model",
+                    "gemini-4-carbon",
+                    "--neon-model",
+                    "gemini-4-neon",
                     "--dry-run",
                 ],
                 cwd=str(REPO_ROOT),

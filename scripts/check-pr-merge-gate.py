@@ -5,7 +5,7 @@ Evaluates whether a Pull Request is eligible to merge:
   1. PR is OPEN, non-draft, and not merge-conflicting.
   2. All CI checks/statuses on headRefOid (excluding 'AI Code Review Gate' and
      legacy 'Codex Code Review Gate') passed.
-  3. Antigravity AI Code Review (Claude Opus 5.5 / Gemini 4 Neon) posted a valid
+  3. Antigravity AI Code Review (Gemini 4 Carbon / Gemini 4 Neon) posted a valid
      marker matching headRefOid with verdict=APPROVE:
      `<!-- ai-review:antigravity head=<SHA> reviewer=<model> verdict=<APPROVE|REQUEST_CHANGES> -->`
   4. Zero unresolved GitHub PR review threads (`reviewThreads` with `isResolved == false`).
@@ -852,7 +852,7 @@ def main() -> int:
     parser.add_argument("--review-only", action="store_true", help="Check only AI Code Review / threads (ignore other CI checks)")
     parser.add_argument("--github-status", action="store_true", help="Output JSON for GitHub Commit Status API")
     parser.add_argument("--post-review", action="store_true", help="Post a structured Antigravity AI Code Review comment to the PR")
-    parser.add_argument("--reviewer", help="Reviewer model slug for --post-review (e.g. claude-opus-5-5 or gemini-4-neon)")
+    parser.add_argument("--reviewer", help="Reviewer model slug for --post-review (e.g. gemini-4-carbon or gemini-4-neon)")
     parser.add_argument("--verdict", choices=["APPROVE", "REQUEST_CHANGES", "approve", "request_changes"], help="Verdict for --post-review")
     parser.add_argument("--body", default="", help="Review markdown body for --post-review")
     parser.add_argument("--body-file", help="Path to markdown file with review body for --post-review")

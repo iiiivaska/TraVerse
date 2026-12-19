@@ -1,8 +1,8 @@
 # AI Code Review Guidelines & Closed-Loop Protocol
 
-Canonical review constitution for **all** AI PR reviewers in **TraVerse** (tiered to conserve weekly `Claude Opus 5.5` quota; per founder decision **D-86 A**, neither OpenAI Codex GitHub App nor local Codex CLI is used):
-- **Selective High-Risk AI PR Reviewer**: Antigravity on **`claude-opus-5-5`** (`--effort medium` by default, read-only PR review, publishing the structured marker below) — used selectively for large or high-risk PRs: new core modules, C++/JNI/KMP/SQLite/cryptography/anti-cheat, security/secrets/privacy, architecture/ADRs, and large multi-module features.
-- **Standard AI PR Reviewer**: Antigravity on **`gemini-4-neon`** (`--effort medium`–`high`, separate read-only worker, publishing the structured marker below) — used for small fixes, CI/YAML/`Info.plist`/script tweaks, unit tests, and docs/chore PRs.
+Canonical review constitution for **all** AI PR reviewers in **TraVerse** (**100% Antigravity / Gemini-only** — no Claude, no Codex, and no OpenAI):
+- **High-Risk AI PR Reviewer**: Antigravity on **`gemini-4-carbon`** (`--effort high`, via QA bot / separate read-only worker, publishing the structured marker below) — used for high-risk PRs: new core modules, C++/JNI/KMP/SQLite/cryptography/anti-cheat, security/secrets/privacy, architecture/ADRs, and multi-module features.
+- **Standard AI PR Reviewer**: Antigravity on **`gemini-4-neon`** (`--effort high`, separate read-only worker, publishing the structured marker below) — used for smaller UI, docs, CI/YAML/`Info.plist`/script tweaks, unit tests, and chore PRs.
 - **Author Self-Review**: `code-review` skill (Standards + Spec) before opening the PR.
 
 ---
@@ -76,18 +76,18 @@ End with a 1-line summary:
 Every Antigravity AI Code Review comment MUST include this exact HTML comment marker on the evaluated PR head commit:
 
 ```markdown
-<!-- ai-review:antigravity head=<SHA> reviewer=<claude-opus-5-5|gemini-4-neon> verdict=<APPROVE|REQUEST_CHANGES> -->
+<!-- ai-review:antigravity head=<SHA> reviewer=<gemini-4-carbon|gemini-4-neon> verdict=<APPROVE|REQUEST_CHANGES> -->
 ```
 
 - `head`: 7–40 hex characters matching the PR's current `headRefOid` prefix.
-- `reviewer`: non-empty model slug (`claude-opus-5-5` selectively for large/high-risk PRs — new core modules, C++/JNI/KMP/SQLite/crypto/anti-cheat, security/secrets/privacy, architecture/ADRs, large multi-module features; `gemini-4-neon` for small fixes, CI/YAML/`Info.plist`/script tweaks, unit tests, and docs/chore PRs).
+- `reviewer`: non-empty model slug (`gemini-4-carbon` for high-risk / SQLite / native / security / architecture / multi-module PRs; `gemini-4-neon` for smaller UI, docs, CI/YAML/`Info.plist`/script tweaks, unit tests, and chore PRs).
 - `verdict`: `APPROVE` (zero blocking `P0`/`P1` findings) or `REQUEST_CHANGES` (blocking `P0`/`P1` findings remain).
 
 Recommended helper (auto-resolves PR `headRefOid`, runs `scripts/check-secrets.py`, and posts the comment):
 
 ```bash
 python3 scripts/check-pr-merge-gate.py <PR_NUM> --post-review \
-  --reviewer claude-opus-5-5 \
+  --reviewer gemini-4-carbon \
   --verdict APPROVE \
   --body-file /tmp/pr-review.md
 ```
@@ -96,15 +96,15 @@ python3 scripts/check-pr-merge-gate.py <PR_NUM> --post-review \
 
 ## 5. Closed-Loop Agent Response Protocol & Hard Merge Blocker
 
-**AI Code Review is a hard merge blocker** enforced at two layers (Codex GitHub App and local Codex CLI are **not** used per founder decision D-86 A):
+**AI Code Review is a hard merge blocker** enforced at two layers (**100% Antigravity / Gemini-only** — no Claude, Codex, or OpenAI):
 - **GitHub UI Commit Status (`.github/workflows/ai-review-gate.yml`)**: publishes **`AI Code Review Gate`** directly on the PR's head SHA (`🟡 Pending` until an Antigravity review marker exists for the latest SHA, `❌ Failure` on `verdict=REQUEST_CHANGES` or unresolved review threads, `✅ Success` only when the latest valid marker on `headRefOid` has `verdict=APPROVE` with 0 unresolved threads). Legacy `Codex Code Review Gate` statuses on previously opened PRs are ignored.
-- **Cross-agent Pre-Tool Hook (`.agents/hooks/secret-guard.py` → `scripts/check-pr-merge-gate.py`)**: physically **denies `gh pr merge`** across Antigravity, Claude Code, Codex, Gemini CLI, and Cursor while CI is not green, Antigravity AI Code Review is missing/stale/requested changes, or any unresolved review thread remains.
+- **Pre-Tool Hook (`.agents/hooks/secret-guard.py` → `scripts/check-pr-merge-gate.py`)**: physically **denies `gh pr merge`** while CI is not green, Antigravity AI Code Review is missing/stale/requested changes, or any unresolved review thread remains.
 
-When a local agent (Antigravity, Claude Code, Gemini CLI, Cursor, Orca worker) opens or maintains a PR:
+When a local agent (Antigravity / Gemini CLI / Orca worker) opens or maintains a PR:
 
 1. **Wait for CI + Antigravity AI Code Review**: Run `python3 scripts/check-pr-merge-gate.py <PR> --wait` (waits until CI checks and Antigravity AI Code Review complete on the latest `headRefOid`, returning exit `0` only when clear to merge or exit `1` immediately on failures/`REQUEST_CHANGES`).
    - Also inspect PR comments (`gh pr view <PR> --comments`) and inline review threads (`gh api repos/iiiivaska/TraVerse/pulls/<PR>/comments`).
-   - Never invoke local `codex` or comment `@codex review` — Antigravity reviewers (`claude-opus-5-5` / `gemini-4-neon`) publish the `<!-- ai-review:antigravity ... -->` marker directly.
+   - Independent Antigravity Gemini reviewers (`gemini-4-carbon` / `gemini-4-neon`) publish the `<!-- ai-review:antigravity ... -->` marker directly.
 2. **Mandatory Critical Triage of Every AI Review Comment**:
    - Evaluate every finding against actual source code, tests, `CONTEXT.md`, and accepted `docs/adr/` specs before touching code — **never edit code blindly "just to appease a reviewer"**.
    - **Valid `[P0]` / `[P1]`**: fix the root cause on the **same PR branch**, add a focused regression test (`tdd`), re-run local checks (`verification-before-completion`), push, reply in the PR thread with the fix summary + commit SHA, resolve the thread, request Round 2 Antigravity re-review on the new SHA, and re-watch CI + `check-pr-merge-gate.py <PR> --wait`.

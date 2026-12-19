@@ -1,6 +1,6 @@
 # Delivery, Ticket & Self-Verification Workflow
 
-Canonical contract for every engineering, architecture, prototype, or behavioral product task in TraVerse. Every agent (Gemini/Antigravity, Claude Code, Codex, Orca workers) follows this loop from ticket authoring through PR publication.
+Canonical contract for every engineering, architecture, prototype, or behavioral product task in TraVerse. Every agent (Antigravity / Gemini, Gemini CLI, Orca workers) follows this loop from ticket authoring through PR publication.
 
 Pair this workflow with `tdd`, `verification-before-completion`, `code-review`, `diagnosing-bugs`, and `webapp-testing` (plus Stage 2 mobile simulator/device MCPs once app code begins).
 
@@ -72,8 +72,8 @@ Before opening a Pull Request or claiming a task is complete, execute every step
   1. Fetch the exact failing log (`gh run view <RUN_ID> --log-failed`) and identify the root cause.
   2. Fix the issue locally, re-run affected verification commands (`verification-before-completion`), sync with `origin/main` if `main` moved (prefer `git merge origin/main` on already-published PR branches since PRs Squash-merge anyway, or obtain approval for `git push --force-with-lease` after a rebase), push the update, and re-run `gh pr checks <PR_NUM> --watch` on the new commit SHA until **every check passes** (`0 failing, 0 pending`).
   3. **Escalation cap**: if a failure is an external/repo-wide infrastructure issue outside the PR's scope or still fails after 3 targeted fix cycles on the same root cause, leave the PR as `--draft`, post the exact failing run URL + root-cause diagnosis, and escalate to the coordinator/founder — **never merge red CI**.
-- **Antigravity AI PR review & hard merge blocker** (enforced by `.github/workflows/ai-review-gate.yml` + `scripts/check-pr-merge-gate.py` in the cross-agent `PreToolUse` hook; per founder decision D-86 A, local Codex CLI and Codex GitHub App are not used; full rubric in `docs/agents/review-guidelines.md`):
-  1. Wait for both CI and Antigravity AI Code Review (tiered to conserve weekly Claude quota: `claude-opus-5-5` at `--effort medium` by default selectively for large/high-risk PRs — new core modules, C++/JNI/KMP/SQLite/crypto/anti-cheat, security/secrets/privacy, architecture/ADRs, large multi-module features; `gemini-4-neon` at `--effort medium`–`high` in a separate read-only worker for small fixes, CI/YAML/`Info.plist`/script tweaks, unit tests, and docs/chore PRs) to complete on the latest commit SHA with marker `<!-- ai-review:antigravity head=<SHA> reviewer=<model> verdict=APPROVE -->`:
+- **Antigravity AI PR review & hard merge blocker** (enforced by `.github/workflows/ai-review-gate.yml` + `scripts/check-pr-merge-gate.py` in `.agents/hooks/secret-guard.py`; 100% Antigravity / Gemini-only — no Claude, Codex, or OpenAI; full rubric in `docs/agents/review-guidelines.md`):
+  1. Wait for both CI and Antigravity AI Code Review (`gemini-4-carbon` at `--effort high` via QA bot / separate read-only worker for high-risk PRs — new core modules, C++/JNI/KMP/SQLite/crypto/anti-cheat, security/secrets/privacy, architecture/ADRs, large multi-module features; `gemini-4-neon` at `--effort high` in a separate read-only worker for smaller UI, docs, CI/YAML/`Info.plist`/script tweaks, unit tests, and chore PRs) to complete on the latest commit SHA with marker `<!-- ai-review:antigravity head=<SHA> reviewer=<model> verdict=APPROVE -->`:
      ```bash
      python3 scripts/check-pr-merge-gate.py <PR_NUM> --wait
      ```

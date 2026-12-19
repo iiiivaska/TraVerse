@@ -4,9 +4,9 @@
 Zero external pip dependencies (Python 3 stdlib only).
 Modes:
   1. Custom notes override (--custom-notes)
-  2. AI editor via Gemini (GEMINI_API_KEY -> gemini-2.5-flash) or OpenAI
-     (OPENAI_API_KEY -> gpt-4o-mini) with strict timeout and guaranteed
-     graceful fallback to deterministic mode on any network/HTTP/schema error.
+  2. AI editor via Gemini (GEMINI_API_KEY -> gemini-2.5-flash) with strict
+     timeout and guaranteed graceful fallback to deterministic mode on any
+     network/HTTP/schema error.
   3. Deterministic Conventional Commits parser ($0, zero API keys).
 """
 
@@ -473,32 +473,6 @@ def generate_ai_notes(
         if not parts or not isinstance(parts[0].get("text"), str):
             raise ValueError("Gemini response missing text part")
         locales = _parse_llm_locales(parts[0]["text"])
-    elif provider == "openai":
-        url = "https://api.openai.com/v1/chat/completions"
-        headers = {
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {api_key}",
-        }
-        payload = {
-            "model": "gpt-4o-mini",
-            "temperature": 0.2,
-            "response_format": {"type": "json_object"},
-            "messages": [
-                {"role": "system", "content": "Output valid JSON with keys 'ru' and 'en-US' only."},
-                {"role": "user", "content": prompt},
-            ],
-        }
-        status, body = http_post_fn(url, headers, payload, timeout)
-        if status < 200 or status >= 300:
-            raise RuntimeError(f"OpenAI API HTTP {status}")
-        data = json.loads(body)
-        choices = data.get("choices") or []
-        if not choices:
-            raise ValueError("OpenAI response has no choices")
-        content = (choices[0].get("message") or {}).get("content")
-        if not isinstance(content, str):
-            raise ValueError("OpenAI response missing message content")
-        locales = _parse_llm_locales(content)
     else:
         raise ValueError(f"Unsupported AI provider: {provider}")
 
@@ -549,15 +523,8 @@ def build_notes_payload(
         mode = "custom"
     else:
         gemini_key = (effective_env.get("GEMINI_API_KEY") or "").strip()
-        openai_key = (effective_env.get("OPENAI_API_KEY") or "").strip()
-        ai_provider: Optional[str] = None
-        ai_key = ""
-        if gemini_key:
-            ai_provider = "gemini"
-            ai_key = gemini_key
-        elif openai_key:
-            ai_provider = "openai"
-            ai_key = openai_key
+        ai_provider: Optional[str] = "gemini" if gemini_key else None
+        ai_key = gemini_key
 
         locales = None
         if ai_provider:
