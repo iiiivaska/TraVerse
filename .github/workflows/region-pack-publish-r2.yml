@@ -26,7 +26,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: region-pack-publish-r2-${{ inputs.config_file }}
+  group: region-pack-publish-r2
   cancel-in-progress: false
 
 jobs:
@@ -51,15 +51,31 @@ jobs:
           CONFIG_FILE: ${{ inputs.config_file }}
         run: |
           python3 - <<'PY'
-          import json, os
+          import json, os, sys
           from pathlib import Path
 
-          cfg_path = Path(os.environ["CONFIG_FILE"])
+          repo_root = Path.cwd().resolve()
+          config_root = (repo_root / "pipelines/region-pack-builder/config").resolve()
+          raw_cfg_path = repo_root / os.environ["CONFIG_FILE"]
+          if raw_cfg_path.is_symlink():
+              raise SystemExit(f"Symlink config path is forbidden: {raw_cfg_path}")
+          cfg_path = raw_cfg_path.resolve()
+          try:
+              cfg_path.relative_to(config_root)
+          except ValueError as exc:
+              raise SystemExit(f"Config path escapes {config_root}: {cfg_path}") from exc
           if not cfg_path.is_file():
               raise SystemExit(f"Missing config file: {cfg_path}")
+
+          sys.path.insert(0, str(repo_root / "pipelines/region-pack-builder"))
+          from region_pack_builder.catalog import validate_strict_pack_id
+
           cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
-          pack_id = cfg["pack_id"]
-          display_name = cfg.get("display_name") or ""
+          pack_id = validate_strict_pack_id(cfg.get("pack_id"))
+          raw_display_name = cfg.get("display_name") or ""
+          if not isinstance(raw_display_name, str):
+              raise SystemExit(f"Invalid display_name type: {type(raw_display_name).__name__}")
+          display_name = raw_display_name.replace("\r", "").replace("\n", "").strip()
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
               out.write(f"pack_id={pack_id}\n")
               out.write(f"display_name={display_name}\n")

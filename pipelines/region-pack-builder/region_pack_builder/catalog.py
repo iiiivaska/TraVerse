@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -7,8 +8,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.parse import urljoin, urlparse
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from region_pack_builder.epoch import BBox, EpochConfigError, sha256_file
 from region_pack_builder.manifest import ManifestError, validate_region_pack
@@ -258,23 +259,44 @@ def validate_remote_catalog_url(raw_url: str) -> str:
     )
 
 
-def fetch_remote_catalog(url: str, *, timeout: float = 30.0) -> dict[str, Any]:
+class _ValidatedRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        resolved = urljoin(req.full_url, newurl)
+        validate_remote_catalog_url(resolved)
+        orig_scheme = urlparse(req.full_url).scheme.lower()
+        new_scheme = urlparse(resolved).scheme.lower()
+        if orig_scheme == "https" and new_scheme != "https":
+            raise CatalogError(
+                f"Refusing insecure redirect downgrade from {req.full_url!r} to {resolved!r}"
+            )
+        return super().redirect_request(req, fp, code, msg, headers, resolved)
+
+
+def fetch_remote_catalog(
+    url: str,
+    *,
+    timeout: float = 30.0,
+    require_non_empty: bool = True,
+) -> dict[str, Any]:
     validated_url = validate_remote_catalog_url(url)
     request = Request(
         validated_url,
         headers={
             "User-Agent": "TraVerse-RegionPackBuilder/1 (github.com/iiiivaska/TraVerse)",
             "Accept": "application/json",
+            "Cache-Control": "no-cache",
+            "Pragma": "no-cache",
         },
     )
+    opener = build_opener(_ValidatedRedirectHandler())
     try:
-        with urlopen(request, timeout=timeout) as response:
+        with opener.open(request, timeout=timeout) as response:
             raw_bytes = response.read(_MAX_REMOTE_CATALOG_BYTES + 1)
     except HTTPError as exc:
         raise CatalogError(
             f"Failed to fetch remote catalog {validated_url}: HTTP {exc.code}"
         ) from exc
-    except (URLError, TimeoutError, OSError) as exc:
+    except (URLError, TimeoutError, http.client.HTTPException, OSError) as exc:
         raise CatalogError(
             f"Failed to fetch remote catalog {validated_url}: {exc}"
         ) from exc
@@ -289,14 +311,23 @@ def fetch_remote_catalog(url: str, *, timeout: float = 30.0) -> dict[str, Any]:
         raise CatalogError(
             f"Remote catalog {validated_url} is not valid UTF-8 JSON: {exc}"
         ) from exc
-    return validate_catalog_dict(parsed)
+    validated = validate_catalog_dict(parsed)
+    if require_non_empty and not validated["packs"]:
+        raise CatalogError(
+            f"Remote catalog {validated_url} contains an empty 'packs' list; refusing to merge"
+        )
+    return validated
 
 
 def merge_catalog_packs(
     local_packs: Sequence[Mapping[str, Any]],
     remote_catalog: Mapping[str, Any],
+    *,
+    require_non_empty_remote: bool = False,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     validated_remote = validate_catalog_dict(remote_catalog)
+    if require_non_empty_remote and not validated_remote["packs"]:
+        raise CatalogError("Remote catalog contains an empty 'packs' list; refusing to merge")
     merged: dict[str, dict[str, Any]] = {
         entry["pack_id"]: dict(entry) for entry in validated_remote["packs"]
     }
@@ -331,10 +362,13 @@ def build_catalog_from_packs_dir(
         display_names=display_names,
     )
     packs = [entry for entry, _pack_dir, _manifest in entries_with_dirs]
-    if merge_remote_catalog_url:
+    if merge_remote_catalog_url is not None:
+        validated_url = validate_remote_catalog_url(merge_remote_catalog_url)
         fetcher = remote_catalog_fetcher or fetch_remote_catalog
-        remote_catalog = fetcher(merge_remote_catalog_url)
-        packs, _preserved = merge_catalog_packs(packs, remote_catalog)
+        remote_catalog = fetcher(validated_url)
+        packs, _preserved = merge_catalog_packs(
+            packs, remote_catalog, require_non_empty_remote=True
+        )
 
     timestamp = generated_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     catalog = validate_catalog_dict(
