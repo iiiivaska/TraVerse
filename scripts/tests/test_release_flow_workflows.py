@@ -4,9 +4,11 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
@@ -47,6 +49,13 @@ def _workflow_on(doc: dict[str, Any]) -> dict[str, Any]:
         if key in doc:
             return doc[key]
     raise AssertionError("Workflow missing 'on' trigger block")
+
+
+def _extract_step_run(steps: list[dict[str, Any]], name: str) -> str:
+    for step in steps:
+        if step.get("name") == name:
+            return str(step["run"])
+    raise AssertionError(f"Step {name!r} not found")
 
 
 class ReleaseFlowWorkflowsTest(unittest.TestCase):
@@ -105,11 +114,16 @@ class ReleaseFlowWorkflowsTest(unittest.TestCase):
         self.assertEqual(doc.get("permissions"), {})
 
         jobs = doc["jobs"]
-        self.assertIn("release-please", jobs)
-        self.assertIn("staging-android", jobs)
-        self.assertIn("deploy-staging", jobs)
-        self.assertIn("promote-production", jobs)
-        self.assertIn("promote-testflight-rc", jobs)
+        for expected in (
+            "release-please",
+            "staging-android",
+            "deploy-staging",
+            "production-android",
+            "deploy-production-site",
+            "promote-production",
+            "promote-testflight-rc",
+        ):
+            self.assertIn(expected, jobs)
 
         self.assertEqual(
             jobs["release-please"]["permissions"],
@@ -119,24 +133,66 @@ class ReleaseFlowWorkflowsTest(unittest.TestCase):
             jobs["staging-android"]["uses"],
             "./.github/workflows/android-release-reusable.yml",
         )
+        self.assertEqual(jobs["staging-android"]["with"]["environment_name"], "staging")
+        self.assertFalse(jobs["staging-android"]["with"]["require_signed"])
         self.assertIn("needs.release-please.outputs.release_created == 'true'", jobs["staging-android"]["if"])
         self.assertEqual(jobs["deploy-staging"]["environment"], "staging")
-        self.assertEqual(jobs["promote-production"]["environment"], "production")
-        self.assertIn("deploy-staging", jobs["promote-production"]["needs"])
+
+        # Single 1-Click Approval frontier on `production` for Android signed build + site deploy + optional TestFlight RC.
+        expected_frontier = ["release-please", "staging-android", "deploy-staging"]
+        self.assertEqual(jobs["production-android"]["needs"], expected_frontier)
+        self.assertEqual(
+            jobs["production-android"]["uses"],
+            "./.github/workflows/android-release-reusable.yml",
+        )
+        self.assertEqual(jobs["production-android"]["with"]["environment_name"], "production")
+        self.assertEqual(
+            jobs["production-android"]["with"]["require_signed"],
+            "${{ needs.release-please.outputs.dry_run != 'true' }}",
+        )
+        self.assertIn("android-production-", jobs["production-android"]["with"]["artifact_name"])
+
+        self.assertEqual(jobs["deploy-production-site"]["needs"], expected_frontier)
+        self.assertEqual(jobs["deploy-production-site"]["environment"], "production")
+        self.assertEqual(jobs["promote-testflight-rc"]["needs"], expected_frontier)
+
+        # promote-production runs after the frontier with no second environment approval prompt,
+        # downloads strictly the production artifact, and forbids *-unsigned.apk on live releases.
+        self.assertNotIn("environment", jobs["promote-production"])
+        self.assertEqual(
+            jobs["promote-production"]["needs"],
+            ["release-please", "production-android", "deploy-production-site"],
+        )
+        promote_steps = jobs["promote-production"]["steps"]
+        dl_step = next(s for s in promote_steps if s.get("uses", "").startswith("actions/download-artifact@"))
+        self.assertIn("android-production-", dl_step["with"]["name"])
+        upload_run = _extract_step_run(
+            promote_steps,
+            "Verify signed production assets and upload to GitHub Release",
+        )
+        self.assertIn("*-unsigned.apk", upload_run)
+        self.assertIn("sha256sum -c SHA256SUMS.txt", upload_run)
+        self.assertIn("android-release.apk", upload_run)
 
         raw_text = (WORKFLOWS_DIR / "release-please.yml").read_text(encoding="utf-8")
         self.assertIn("https://traverse-bike.pages.dev", raw_text)
         self.assertIn("/privacy/", raw_text)
         self.assertIn("/terms/", raw_text)
         self.assertIn("form-action 'none'", raw_text)
-        self.assertIn("wrangler@3 pages deployment rollback", raw_text)
+        # Pinned wrangler 3.x.y (no floating `wrangler@3 `) and non-interactive rollback `--yes`.
+        self.assertNotRegex(raw_text, r"wrangler@3(?:\s|$)")
+        self.assertIn("wrangler@3.114.17 pages deploy site", raw_text)
+        self.assertIn("wrangler@3.114.17 pages deployment rollback", raw_text)
+        self.assertIn("--yes </dev/null", raw_text)
 
-    def test_android_release_reusable_contract(self) -> None:
+    def test_android_release_reusable_contract_and_trusted_ref_step_order(self) -> None:
         doc = _load_yaml(WORKFLOWS_DIR / "android-release-reusable.yml")
         triggers = _workflow_on(doc)
         self.assertIn("workflow_call", triggers)
         self.assertIn("workflow_dispatch", triggers)
         self.assertNotIn("pull_request", triggers)
+        self.assertIn("require_signed", triggers["workflow_call"]["inputs"])
+        self.assertIn("require_signed", triggers["workflow_dispatch"]["inputs"])
 
         job = doc["jobs"]["android-release"]
         self.assertEqual(job["environment"], "${{ inputs.environment_name }}")
@@ -144,12 +200,131 @@ class ReleaseFlowWorkflowsTest(unittest.TestCase):
             job["permissions"],
             {"contents": "read", "id-token": "write", "attestations": "write"},
         )
+
+        steps = job["steps"]
+        step_names = [s.get("name") for s in steps]
+        checkout_idx = step_names.index("Checkout repository")
+        verify_idx = step_names.index("Verify checked-out commit belongs to trusted origin ref")
+        keystore_idx = step_names.index("Stage temporary Android release keystore (when signing secrets configured)")
+        build_idx = step_names.index("Build Android Release APK & AAB + Gate 3 + Store Compliance")
+
+        self.assertEqual(steps[checkout_idx]["with"].get("fetch-depth"), 0)
+        self.assertEqual(verify_idx, checkout_idx + 1)
+        self.assertLess(verify_idx, keystore_idx)
+        self.assertLess(verify_idx, build_idx)
+
         raw_text = (WORKFLOWS_DIR / "android-release-reusable.yml").read_text(encoding="utf-8")
         self.assertIn("build-android-valhalla-sdk.sh --print-cache-key", raw_text)
         self.assertIn("./scripts/build-android-release.sh --both", raw_text)
         self.assertIn("scripts/check-symbol-hygiene.py", raw_text)
         self.assertIn("actions/attest-build-provenance@v2", raw_text)
         self.assertIn("rm -rf \"${RUNNER_TEMP}/android-signing\"", raw_text)
+        self.assertIn("refs/trusted/heads/main", raw_text)
+        self.assertIn("merge-base --is-ancestor", raw_text)
+
+    def test_ios_testflight_reusable_verifies_trusted_ref_before_secrets_and_build(self) -> None:
+        doc = _load_yaml(WORKFLOWS_DIR / "ios-testflight-reusable.yml")
+        steps = doc["jobs"]["testflight-deploy"]["steps"]
+        step_names = [s.get("name") for s in steps]
+
+        checkout_idx = step_names.index("Checkout repository")
+        verify_idx = step_names.index("Verify checked-out commit belongs to trusted origin ref")
+        compliance_idx = step_names.index("Store Pre-Submission Compliance Guard (iOS)")
+        asc_idx = step_names.index("Stage App Store Connect API Key (.p8)")
+        signing_idx = step_names.index("Configure temporary macOS signing keychain & provisioning profile")
+        build_idx = step_names.index("Build iOS iphoneos arm64 archive (+ signed IPA)")
+
+        self.assertEqual(steps[checkout_idx]["with"].get("fetch-depth"), 0)
+        self.assertEqual(verify_idx, checkout_idx + 1)
+        self.assertLess(verify_idx, compliance_idx)
+        self.assertLess(verify_idx, asc_idx)
+        self.assertLess(verify_idx, signing_idx)
+        self.assertLess(verify_idx, build_idx)
+
+    def test_trusted_origin_ref_verification_blocks_fork_pr_sha_and_allows_official_refs(self) -> None:
+        doc = _load_yaml(WORKFLOWS_DIR / "android-release-reusable.yml")
+        script = _extract_step_run(
+            doc["jobs"]["android-release"]["steps"],
+            "Verify checked-out commit belongs to trusted origin ref",
+        )
+        # Ensure iOS reusable workflow uses the exact same trusted-ref check logic.
+        ios_doc = _load_yaml(WORKFLOWS_DIR / "ios-testflight-reusable.yml")
+        ios_script = _extract_step_run(
+            ios_doc["jobs"]["testflight-deploy"]["steps"],
+            "Verify checked-out commit belongs to trusted origin ref",
+        )
+        self.assertEqual(script, ios_script)
+
+        with tempfile.TemporaryDirectory(prefix="trv-trusted-ref-") as tmp:
+            root = Path(tmp)
+            origin = root / "origin.git"
+            work = root / "work"
+            git_env = {
+                **os.environ,
+                "GIT_AUTHOR_NAME": "Test",
+                "GIT_AUTHOR_EMAIL": "test@example.com",
+                "GIT_COMMITTER_NAME": "Test",
+                "GIT_COMMITTER_EMAIL": "test@example.com",
+            }
+
+            subprocess.run(["git", "init", "--bare", "-b", "main", str(origin)], check=True, capture_output=True)
+            subprocess.run(["git", "clone", str(origin), str(work)], check=True, capture_output=True)
+
+            def commit(msg: str, filename: str) -> str:
+                (work / filename).write_text(msg + "\n", encoding="utf-8")
+                subprocess.run(["git", "-C", str(work), "add", filename], check=True, env=git_env)
+                subprocess.run(["git", "-C", str(work), "commit", "-m", msg], check=True, env=git_env, capture_output=True)
+                return subprocess.check_output(["git", "-C", str(work), "rev-parse", "HEAD"], text=True).strip()
+
+            main_c1 = commit("initial main", "a.txt")
+            main_c2 = commit("second main", "b.txt")
+            subprocess.run(["git", "-C", str(work), "push", "origin", "main"], check=True, capture_output=True)
+
+            # Annotated release tag v1.0.0 on main_c2.
+            subprocess.run(
+                ["git", "-C", str(work), "tag", "-a", "v1.0.0", "-m", "Release v1.0.0"],
+                check=True,
+                env=git_env,
+            )
+            subprocess.run(["git", "-C", str(work), "push", "origin", "refs/tags/v1.0.0"], check=True, capture_output=True)
+
+            # Release branch release/v1.0 (intentionally zero hotfix/v* branches on origin).
+            subprocess.run(["git", "-C", str(work), "checkout", "-b", "release/v1.0", main_c2], check=True, capture_output=True)
+            rel_c1 = commit("release stabilization", "rel.txt")
+            subprocess.run(["git", "-C", str(work), "push", "origin", "release/v1.0"], check=True, capture_output=True)
+
+            # Simulate untrusted fork PR commit present in origin's object database under refs/pull/99/head.
+            subprocess.run(["git", "-C", str(work), "checkout", "-b", "untrusted-pr", main_c1], check=True, capture_output=True)
+            pr_sha = commit("untrusted fork PR payload", "evil.txt")
+            subprocess.run(
+                ["git", "-C", str(work), "push", "origin", f"{pr_sha}:refs/pull/99/head"],
+                check=True,
+                capture_output=True,
+            )
+
+            def check_ref(target_ref: str) -> subprocess.CompletedProcess[str]:
+                clone_dir = root / f"check-{abs(hash(target_ref)) % 100000}"
+                shutil.rmtree(clone_dir, ignore_errors=True)
+                subprocess.run(["git", "clone", str(origin), str(clone_dir)], check=True, capture_output=True)
+                subprocess.run(["git", "-C", str(clone_dir), "fetch", "origin", target_ref], check=True, capture_output=True)
+                subprocess.run(["git", "-C", str(clone_dir), "checkout", "--detach", "FETCH_HEAD"], check=True, capture_output=True)
+                return subprocess.run(
+                    ["bash", "-c", script],
+                    cwd=str(clone_dir),
+                    env={**git_env, "INPUT_REF": target_ref, "GITHUB_TOKEN": "dummy-local-token"},
+                    capture_output=True,
+                    text=True,
+                )
+
+            for allowed in (main_c1, main_c2, rel_c1, "v1.0.0"):
+                res = check_ref(allowed)
+                self.assertEqual(res.returncode, 0, f"Expected trusted ref {allowed} to pass: {res.stdout}\n{res.stderr}")
+                self.assertIn("Verified trusted ref:", res.stdout)
+
+            # Raw commit SHA from untrusted fork PR MUST be rejected!
+            blocked = check_ref(pr_sha)
+            self.assertNotEqual(blocked.returncode, 0, f"Untrusted fork PR SHA {pr_sha} MUST fail")
+            self.assertIn("Untrusted inputs.ref", blocked.stdout + blocked.stderr)
 
     def test_existing_workflows_environment_bindings(self) -> None:
         ios_reusable = _load_yaml(WORKFLOWS_DIR / "ios-testflight-reusable.yml")
@@ -196,6 +371,7 @@ class ReleaseFlowWorkflowsTest(unittest.TestCase):
         readme_step = next(s for s in steps if s["name"].startswith("Verify root README.md sync"))
         for step in (template_step, readme_step):
             cond = step["if"]
+            self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", cond)
             self.assertIn("github-actions[bot]", cond)
             self.assertIn("startsWith(github.event.pull_request.head.ref, 'release-please--')", cond)
 

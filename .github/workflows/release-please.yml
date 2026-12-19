@@ -116,8 +116,9 @@ jobs:
     with:
       ref: ${{ needs.release-please.outputs.tag_name }}
       environment_name: staging
-      artifact_name: android-release-${{ needs.release-please.outputs.tag_name }}
+      artifact_name: android-staging-${{ needs.release-please.outputs.tag_name }}
       attest_provenance: true
+      require_signed: false
     secrets: inherit
 
   deploy-staging:
@@ -169,7 +170,7 @@ jobs:
             echo "Cloudflare staging secrets not configured; skipping preview deploy."
             exit 0
           fi
-          npx --yes wrangler@3 pages deploy site \
+          npx --yes wrangler@3.114.17 pages deploy site \
             --project-name "$PROJECT" \
             --branch staging
           echo "status=deployed" >> "$GITHUB_OUTPUT"
@@ -246,51 +247,40 @@ jobs:
             echo "| **Следующий шаг** | Ожидается 1-Click Approval на окружении \`production\` |"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  promote-production:
-    name: "Production · 1-Click Approval, Release Assets & Live Smoke Check"
+  production-android:
+    name: "Production · Signed Android Release APK/AAB & OIDC Attestation"
+    needs: [release-please, staging-android, deploy-staging]
+    if: needs.release-please.outputs.release_created == 'true'
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/android-release-reusable.yml
+    with:
+      ref: ${{ needs.release-please.outputs.tag_name }}
+      environment_name: production
+      artifact_name: android-production-${{ needs.release-please.outputs.tag_name }}
+      attest_provenance: true
+      require_signed: ${{ needs.release-please.outputs.dry_run != 'true' }}
+    secrets: inherit
+
+  deploy-production-site:
+    name: "Production · Cloudflare Pages Deploy, Smoke Check & Auto-Rollback"
     needs: [release-please, staging-android, deploy-staging]
     if: needs.release-please.outputs.release_created == 'true'
     runs-on: ubuntu-latest
     environment: production
     permissions:
-      contents: write
+      contents: read
       id-token: write
+    outputs:
+      cf_status: ${{ steps.cf_prod.outputs.status }}
     steps:
       - name: Checkout release tag
         uses: actions/checkout@v7
         with:
           ref: ${{ needs.release-please.outputs.tag_name }}
           persist-credentials: false
-
-      - name: Download attested Android release artifacts
-        uses: actions/download-artifact@v8
-        with:
-          name: android-release-${{ needs.release-please.outputs.tag_name }}
-          path: dist/android
-
-      - name: Upload Android artifacts to GitHub Release
-        id: upload_release
-        env:
-          DRY_RUN: ${{ needs.release-please.outputs.dry_run }}
-          TAG_NAME: ${{ needs.release-please.outputs.tag_name }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          ls -lh dist/android
-          if [[ "$DRY_RUN" == "true" ]]; then
-            echo "status=dry-run" >> "$GITHUB_OUTPUT"
-            echo "Dry-run enabled: skipping GitHub Release asset upload for ${TAG_NAME}."
-            exit 0
-          fi
-          gh release view "$TAG_NAME" >/dev/null
-          shopt -s nullglob
-          ASSETS=(dist/android/*.apk dist/android/*.aab dist/android/SHA256SUMS.txt)
-          if [[ "${#ASSETS[@]}" -eq 0 ]]; then
-            echo "::error::No Android release artifacts found in dist/android."
-            exit 1
-          fi
-          gh release upload "$TAG_NAME" "${ASSETS[@]}" --clobber
-          echo "status=uploaded" >> "$GITHUB_OUTPUT"
 
       - name: Deploy Cloudflare Pages production with smoke check & auto-rollback
         id: cf_prod
@@ -355,7 +345,7 @@ jobs:
           PY
           )"
 
-          npx --yes wrangler@3 pages deploy site \
+          npx --yes wrangler@3.114.17 pages deploy site \
             --project-name "$PROJECT" \
             --branch main
 
@@ -363,11 +353,70 @@ jobs:
             echo "::error::Production smoke check failed after deploy!"
             if [[ -n "$PREV_ID" ]]; then
               echo "Rolling back Cloudflare Pages project '${PROJECT}' to deployment '${PREV_ID}'..."
-              npx --yes wrangler@3 pages deployment rollback "$PREV_ID" --project-name "$PROJECT"
+              npx --yes wrangler@3.114.17 pages deployment rollback "$PREV_ID" \
+                --project-name "$PROJECT" \
+                --yes </dev/null
             fi
             exit 1
           fi
           echo "status=deployed-verified" >> "$GITHUB_OUTPUT"
+
+  # Runs immediately after the single-approval production frontier without re-declaring
+  # `environment: production` (avoids a second manual approval click while keeping zero
+  # production secrets in this release-asset publishing job).
+  promote-production:
+    name: "Production · Publish Signed Android Release Assets"
+    needs: [release-please, production-android, deploy-production-site]
+    if: needs.release-please.outputs.release_created == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download attested production Android release artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: android-production-${{ needs.release-please.outputs.tag_name }}
+          path: dist/android
+
+      - name: Verify signed production assets and upload to GitHub Release
+        id: upload_release
+        env:
+          DRY_RUN: ${{ needs.release-please.outputs.dry_run }}
+          TAG_NAME: ${{ needs.release-please.outputs.tag_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ls -lh dist/android
+          if [[ "$DRY_RUN" == "true" ]]; then
+            echo "status=dry-run" >> "$GITHUB_OUTPUT"
+            echo "Dry-run enabled: skipping GitHub Release asset upload for ${TAG_NAME}."
+            exit 0
+          fi
+
+          shopt -s nullglob
+          UNSIGNED=(dist/android/*-unsigned.apk dist/android/*-unsigned*)
+          if [[ "${#UNSIGNED[@]}" -gt 0 ]]; then
+            echo "::error::Refusing to publish unsigned Android artifact(s) to production GitHub Release ${TAG_NAME}: ${UNSIGNED[*]}"
+            exit 1
+          fi
+
+          SIGNED_APK="dist/android/android-release.apk"
+          SIGNED_AAB="dist/android/android-release.aab"
+          CHECKSUMS="dist/android/SHA256SUMS.txt"
+          for required in "$SIGNED_APK" "$SIGNED_AAB" "$CHECKSUMS"; do
+            if [[ ! -f "$required" ]]; then
+              echo "::error::Missing required signed production release asset: ${required}"
+              exit 1
+            fi
+          done
+          (
+            cd dist/android
+            sha256sum -c SHA256SUMS.txt
+          )
+
+          gh release view "$TAG_NAME" >/dev/null
+          gh release upload "$TAG_NAME" "$SIGNED_APK" "$SIGNED_AAB" "$CHECKSUMS" --clobber
+          echo "status=uploaded" >> "$GITHUB_OUTPUT"
 
       - name: Write Production Promotion Summary
         if: always()
@@ -376,7 +425,7 @@ jobs:
           VERSION: ${{ needs.release-please.outputs.version }}
           DRY_RUN: ${{ needs.release-please.outputs.dry_run }}
           RELEASE_STATUS: ${{ steps.upload_release.outputs.status }}
-          CF_STATUS: ${{ steps.cf_prod.outputs.status }}
+          CF_STATUS: ${{ needs.deploy-production-site.outputs.cf_status }}
           JOB_STATUS: ${{ job.status }}
         run: |
           {

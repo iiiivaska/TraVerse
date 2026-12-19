@@ -103,8 +103,8 @@ jobs:
           IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
         run: |
           set -euo pipefail
-          if [[ -n "$INPUT_REF" && "$INPUT_REF" == refs/pull/* ]]; then
-            echo "::error::Refusing to publish untrusted pull request ref '$INPUT_REF' (refs/pull/* is forbidden)."
+          if [[ -n "$INPUT_REF" && ( "$INPUT_REF" == -* || "$INPUT_REF" == refs/pull/* ) ]]; then
+            echo "::error::Refusing to publish untrusted or malformed ref '$INPUT_REF'."
             exit 1
           fi
           if [[ ! "$GROUP_SLUG" =~ ^[a-z0-9-]+$ ]]; then
@@ -162,6 +162,49 @@ jobs:
           ref: ${{ inputs.ref || github.ref }}
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Verify checked-out commit belongs to trusted origin ref
+        if: inputs.ref != ''
+        env:
+          INPUT_REF: ${{ inputs.ref }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          HEAD_SHA="$(git rev-parse --verify 'HEAD^{commit}')"
+          AUTH_HEADER="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\r\n')"
+          echo "::add-mask::${AUTH_HEADER}"
+
+          # INVARIANT: fetch official refs into an isolated namespace so raw fork/PR SHAs cannot bypass environment branch policies.
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" \
+            fetch --no-tags --prune origin \
+            "+refs/heads/main:refs/trusted/heads/main" \
+            "+refs/heads/release/v*:refs/trusted/heads/release/v*" \
+            "+refs/heads/hotfix/v*:refs/trusted/heads/hotfix/v*" \
+            "+refs/tags/v*:refs/trusted/tags/v*"
+
+          TRUSTED=0
+          MATCHED_REF=""
+          while IFS= read -r refname; do
+            [[ -n "$refname" ]] || continue
+            REF_COMMIT="$(git rev-parse --verify "${refname}^{commit}" 2>/dev/null || true)"
+            [[ -n "$REF_COMMIT" ]] || continue
+            if [[ "$HEAD_SHA" == "$REF_COMMIT" ]]; then
+              TRUSTED=1
+              MATCHED_REF="${refname#refs/trusted/} (exact)"
+              break
+            fi
+            if [[ "$refname" == refs/trusted/heads/* ]] && git merge-base --is-ancestor "$HEAD_SHA" "$REF_COMMIT" 2>/dev/null; then
+              TRUSTED=1
+              MATCHED_REF="${refname#refs/trusted/} (ancestor)"
+              break
+            fi
+          done < <(git for-each-ref --format='%(refname)' refs/trusted/)
+
+          if [[ "$TRUSTED" -ne 1 ]]; then
+            echo "::error::Untrusted inputs.ref '${INPUT_REF}' resolved to ${HEAD_SHA}, which is not an exact trusted v* tag or ancestor of origin/main, origin/release/v*, or origin/hotfix/v*."
+            exit 1
+          fi
+          echo "Verified trusted ref: ${INPUT_REF} -> ${HEAD_SHA} matched ${MATCHED_REF}"
 
       - name: Select and verify Xcode >= 26 (iOS 26+ SDK)
         id: xcode

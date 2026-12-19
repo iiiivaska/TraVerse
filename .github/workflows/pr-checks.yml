@@ -45,7 +45,7 @@ jobs:
           printf '%s\n%s\n' "$PR_TITLE" "$PR_BODY" | python3 scripts/check-secrets.py --text-stdin
 
       - name: Verify PR template sections (on non-draft, non-Dependabot, non-release-please PRs)
-        if: ${{ !github.event.pull_request.draft && github.event.pull_request.user.login != 'dependabot[bot]' && !(github.event.pull_request.user.login == 'github-actions[bot]' && startsWith(github.event.pull_request.head.ref, 'release-please--')) }}
+        if: ${{ !github.event.pull_request.draft && github.event.pull_request.user.login != 'dependabot[bot]' && !(github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'github-actions[bot]' && startsWith(github.event.pull_request.head.ref, 'release-please--')) }}
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
         run: |
@@ -70,7 +70,7 @@ jobs:
           PY
 
       - name: Verify root README.md sync (on non-draft, non-Dependabot, non-release-please PRs)
-        if: ${{ !github.event.pull_request.draft && github.event.pull_request.user.login != 'dependabot[bot]' && !(github.event.pull_request.user.login == 'github-actions[bot]' && startsWith(github.event.pull_request.head.ref, 'release-please--')) }}
+        if: ${{ !github.event.pull_request.draft && github.event.pull_request.user.login != 'dependabot[bot]' && !(github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'github-actions[bot]' && startsWith(github.event.pull_request.head.ref, 'release-please--')) }}
         run: |
           python3 scripts/check-readme-sync.py --check-structure --diff-base "origin/${{ github.event.pull_request.base.ref }}"
 

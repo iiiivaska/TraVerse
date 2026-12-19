@@ -25,6 +25,11 @@ on:
         required: false
         default: true
         type: boolean
+      require_signed:
+        description: "Fail fast unless production Android release signing secrets are configured and produce a signed APK"
+        required: false
+        default: false
+        type: boolean
     secrets:
       ANDROID_KEYSTORE_BASE64:
         required: false
@@ -66,6 +71,11 @@ on:
         required: false
         default: true
         type: boolean
+      require_signed:
+        description: "Требовать подписанную release-сборку (упасть, если ANDROID_KEYSTORE_* не настроены)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -93,14 +103,15 @@ jobs:
           INPUT_REF: ${{ inputs.ref }}
           ENV_NAME: ${{ inputs.environment_name }}
           ARTIFACT_NAME: ${{ inputs.artifact_name }}
+          REQUIRE_SIGNED: ${{ inputs.require_signed }}
           KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          if [[ -n "$INPUT_REF" && "$INPUT_REF" == refs/pull/* ]]; then
-            echo "::error::Refusing to build untrusted pull request ref '$INPUT_REF' (refs/pull/* is forbidden)."
+          if [[ -n "$INPUT_REF" && ( "$INPUT_REF" == -* || "$INPUT_REF" == refs/pull/* ) ]]; then
+            echo "::error::Refusing to build untrusted or malformed ref '$INPUT_REF'."
             exit 1
           fi
           case "$ENV_NAME" in
@@ -119,6 +130,10 @@ jobs:
           if [[ -n "$KS_B64" && -n "$KS_PASS" && -n "$KEY_ALIAS" && -n "$KEY_PASS" ]]; then
             HAS_KEYSTORE=1
           fi
+          if [[ "$REQUIRE_SIGNED" == "true" && "$HAS_KEYSTORE" -ne 1 ]]; then
+            echo "::error::require_signed=true requires ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD secrets in environment '${ENV_NAME:-default}'."
+            exit 1
+          fi
           echo "has_keystore=${HAS_KEYSTORE}" >> "$GITHUB_OUTPUT"
           echo "signing_mode=$([[ "$HAS_KEYSTORE" -eq 1 ]] && echo signed || echo unsigned)" >> "$GITHUB_OUTPUT"
 
@@ -126,7 +141,51 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || github.ref }}
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Verify checked-out commit belongs to trusted origin ref
+        if: inputs.ref != ''
+        env:
+          INPUT_REF: ${{ inputs.ref }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          HEAD_SHA="$(git rev-parse --verify 'HEAD^{commit}')"
+          AUTH_HEADER="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\r\n')"
+          echo "::add-mask::${AUTH_HEADER}"
+
+          # INVARIANT: fetch official refs into an isolated namespace so raw fork/PR SHAs cannot bypass environment branch policies.
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" \
+            fetch --no-tags --prune origin \
+            "+refs/heads/main:refs/trusted/heads/main" \
+            "+refs/heads/release/v*:refs/trusted/heads/release/v*" \
+            "+refs/heads/hotfix/v*:refs/trusted/heads/hotfix/v*" \
+            "+refs/tags/v*:refs/trusted/tags/v*"
+
+          TRUSTED=0
+          MATCHED_REF=""
+          while IFS= read -r refname; do
+            [[ -n "$refname" ]] || continue
+            REF_COMMIT="$(git rev-parse --verify "${refname}^{commit}" 2>/dev/null || true)"
+            [[ -n "$REF_COMMIT" ]] || continue
+            if [[ "$HEAD_SHA" == "$REF_COMMIT" ]]; then
+              TRUSTED=1
+              MATCHED_REF="${refname#refs/trusted/} (exact)"
+              break
+            fi
+            if [[ "$refname" == refs/trusted/heads/* ]] && git merge-base --is-ancestor "$HEAD_SHA" "$REF_COMMIT" 2>/dev/null; then
+              TRUSTED=1
+              MATCHED_REF="${refname#refs/trusted/} (ancestor)"
+              break
+            fi
+          done < <(git for-each-ref --format='%(refname)' refs/trusted/)
+
+          if [[ "$TRUSTED" -ne 1 ]]; then
+            echo "::error::Untrusted inputs.ref '${INPUT_REF}' resolved to ${HEAD_SHA}, which is not an exact trusted v* tag or ancestor of origin/main, origin/release/v*, or origin/hotfix/v*."
+            exit 1
+          fi
+          echo "Verified trusted ref: ${INPUT_REF} -> ${HEAD_SHA} matched ${MATCHED_REF}"
 
       - name: Checkout pinned mjmirza/app-store-compliance (v2.5.7)
         uses: actions/checkout@v7
@@ -254,6 +313,8 @@ jobs:
 
       - name: Stage release artifacts & SHA-256 checksums
         id: stage_dist
+        env:
+          REQUIRE_SIGNED: ${{ inputs.require_signed }}
         run: |
           set -euo pipefail
           DIST_DIR="${RUNNER_TEMP}/android-release-dist"
@@ -261,7 +322,12 @@ jobs:
           mkdir -p "$DIST_DIR"
 
           APK_SRC="apps/android/build/outputs/apk/release/android-release.apk"
-          if [[ ! -f "$APK_SRC" ]]; then
+          if [[ "$REQUIRE_SIGNED" == "true" ]]; then
+            if [[ ! -f "$APK_SRC" ]]; then
+              echo "::error::require_signed=true but signed APK '${APK_SRC}' was not produced (refusing unsigned fallback)."
+              exit 1
+            fi
+          elif [[ ! -f "$APK_SRC" ]]; then
             APK_SRC="apps/android/build/outputs/apk/release/android-release-unsigned.apk"
           fi
           AAB_SRC="apps/android/build/outputs/bundle/release/android-release.aab"
