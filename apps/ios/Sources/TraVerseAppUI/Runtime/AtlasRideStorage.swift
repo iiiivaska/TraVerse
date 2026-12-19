@@ -329,6 +329,7 @@ public enum TrackClassificationMapper {
 public struct AtlasMainRideRecord: Sendable {
     public let rideId: String
     public let riderId: String
+    public let bikeId: String?
     public let title: String?
     public let startedAtMs: Int64
     public let endedAtMs: Int64
@@ -345,6 +346,7 @@ public struct AtlasMainRideRecord: Sendable {
     public init(
         rideId: String,
         riderId: String,
+        bikeId: String? = nil,
         title: String? = nil,
         startedAtMs: Int64,
         endedAtMs: Int64,
@@ -360,6 +362,7 @@ public struct AtlasMainRideRecord: Sendable {
     ) {
         self.rideId = rideId
         self.riderId = riderId
+        self.bikeId = bikeId
         self.title = title
         self.startedAtMs = max(0, startedAtMs)
         self.endedAtMs = max(max(0, startedAtMs), endedAtMs)
@@ -462,6 +465,9 @@ public struct AtlasMainRideRecord: Sendable {
                 "segments": segments,
             ] as [String: Any],
         ]
+        if let bikeId, TraVerseUuidV7Generator.isValid(bikeId) {
+            ride["bikeId"] = bikeId
+        }
         if let title, !title.isEmpty {
             ride["title"] = title
         }
@@ -470,21 +476,111 @@ public struct AtlasMainRideRecord: Sendable {
     }
 }
 
+public enum BikeValhallaProfile: String, CaseIterable, Codable, Equatable, Hashable, Sendable, Identifiable {
+    case city = "CITY"
+    case lightGravel = "LIGHT_GRAVEL"
+    case road = "ROAD"
+    case mtb = "MTB"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .city: return "Город"
+        case .lightGravel: return "Лёгкий гревел"
+        case .road: return "Шоссе"
+        case .mtb: return "MTB"
+        }
+    }
+
+    public var upperTag: String {
+        switch self {
+        case .city: return "ГОРОД"
+        case .lightGravel: return "ЛЁГКИЙ ГРЕВЕЛ"
+        case .road: return "ШОССЕ"
+        case .mtb: return "MTB"
+        }
+    }
+}
+
+public struct PersistedBike: Codable, Equatable, Hashable, Sendable, Identifiable {
+    public let id: String
+    public let name: String
+    public let valhallaProfile: BikeValhallaProfile
+    public let chainKmOffset: Double
+    public let chainKmLimit: Double
+    public let padsKmOffset: Double
+    public let padsKmLimit: Double
+    public let isDefault: Bool
+    public let createdAtMs: Int64
+
+    public init(
+        id: String = TraVerseUuidV7Generator.generate(),
+        name: String,
+        valhallaProfile: BikeValhallaProfile = .city,
+        chainKmOffset: Double = 0.0,
+        chainKmLimit: Double = 300.0,
+        padsKmOffset: Double = 0.0,
+        padsKmLimit: Double = 1500.0,
+        isDefault: Bool = true,
+        createdAtMs: Int64 = Int64(Date().timeIntervalSince1970 * 1_000.0)
+    ) {
+        self.id = id
+        self.name = name
+        self.valhallaProfile = valhallaProfile
+        self.chainKmOffset = chainKmOffset.isFinite ? max(0.0, chainKmOffset) : 0.0
+        self.chainKmLimit = (chainKmLimit.isFinite && chainKmLimit > 0.0) ? chainKmLimit : 300.0
+        self.padsKmOffset = padsKmOffset.isFinite ? max(0.0, padsKmOffset) : 0.0
+        self.padsKmLimit = (padsKmLimit.isFinite && padsKmLimit > 0.0) ? padsKmLimit : 1500.0
+        self.isDefault = isDefault
+        self.createdAtMs = max(0, createdAtMs)
+    }
+}
+
+public struct PersistedBikeWithMileage: Equatable, Hashable, Sendable, Identifiable {
+    public let bike: PersistedBike
+    public let totalDistanceMeters: Double
+    public let rideCount: Int
+
+    public var id: String { bike.id }
+
+    public var totalDistanceKm: Double {
+        max(0.0, totalDistanceMeters) / 1000.0
+    }
+
+    public var chainKmCurrent: Int {
+        max(0, Int((totalDistanceKm - bike.chainKmOffset).rounded()))
+    }
+
+    public var padsKmCurrent: Int {
+        max(0, Int((totalDistanceKm - bike.padsKmOffset).rounded()))
+    }
+
+    public init(bike: PersistedBike, totalDistanceMeters: Double, rideCount: Int) {
+        self.bike = bike
+        self.totalDistanceMeters = totalDistanceMeters.isFinite ? max(0.0, totalDistanceMeters) : 0.0
+        self.rideCount = max(0, rideCount)
+    }
+}
+
 public struct AtlasDatabaseSummary: Equatable, Sendable {
     public let rideCount: Int
     public let unlockedHexCount: Int
     public let activePrivacyZoneCount: Int
+    public let bikeCount: Int
     public let databaseSizeBytes: Int64
 
     public init(
         rideCount: Int = 0,
         unlockedHexCount: Int = 0,
         activePrivacyZoneCount: Int = 0,
+        bikeCount: Int = 0,
         databaseSizeBytes: Int64 = 0
     ) {
         self.rideCount = max(0, rideCount)
         self.unlockedHexCount = max(0, unlockedHexCount)
         self.activePrivacyZoneCount = max(0, activePrivacyZoneCount)
+        self.bikeCount = max(0, bikeCount)
         self.databaseSizeBytes = max(0, databaseSizeBytes)
     }
 
@@ -500,6 +596,21 @@ public protocol AtlasRidePersistencePort: Sendable {
     func savePrivacyZoneSync(_ zone: PersistedPrivacyZone) throws
     func activePrivacyZonesSync() throws -> [PersistedPrivacyZone]
     func deletePrivacyZoneSync(zoneId: String) throws -> Bool
+    func listBikesSync() throws -> [PersistedBike]
+    func saveBikeSync(_ bike: PersistedBike) throws
+    @discardableResult
+    func deleteBikeSync(bikeId: String) throws -> Bool
+    func listBikesWithMileageSync() throws -> [PersistedBikeWithMileage]
+    func databaseSummarySync() throws -> AtlasDatabaseSummary
+}
+
+public extension AtlasRidePersistencePort {
+    func listBikesSync() throws -> [PersistedBike] { [] }
+    func saveBikeSync(_ bike: PersistedBike) throws {}
+    @discardableResult
+    func deleteBikeSync(bikeId: String) throws -> Bool { false }
+    func listBikesWithMileageSync() throws -> [PersistedBikeWithMileage] { [] }
+    func databaseSummarySync() throws -> AtlasDatabaseSummary { .empty }
 }
 
 public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Sendable {
@@ -591,7 +702,23 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
                 created_at_ms INTEGER NOT NULL,
                 active INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS bikes (
+                id TEXT NOT NULL PRIMARY KEY,
+                name TEXT NOT NULL,
+                brand TEXT,
+                model TEXT,
+                is_primary INTEGER NOT NULL DEFAULT 0,
+                cumulative_distance_meters REAL NOT NULL DEFAULT 0.0,
+                created_at_ms INTEGER NOT NULL,
+                valhalla_profile TEXT NOT NULL DEFAULT 'CITY',
+                chain_km_offset REAL NOT NULL DEFAULT 0.0,
+                chain_km_limit REAL NOT NULL DEFAULT 300.0,
+                pads_km_offset REAL NOT NULL DEFAULT 0.0,
+                pads_km_limit REAL NOT NULL DEFAULT 1500.0,
+                is_default INTEGER NOT NULL DEFAULT 0
+            );
             """)
+        try Self.ensureBikesSchema(db: handle)
     }
 
     public func hasPersistedRideSync(rideId: String) throws -> Bool {
@@ -718,13 +845,32 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
         let rideCount = try queryCount(db: db, sql: "SELECT COUNT(*) FROM rides;")
         let unlockedHexCount = try queryCount(db: db, sql: "SELECT COUNT(DISTINCT h3_res10) FROM ride_hex_witness;")
         let activePrivacyZoneCount = try queryCount(db: db, sql: "SELECT COUNT(*) FROM privacy_zones WHERE active != 0;")
+        let bikeCount = tableExists(db: db, name: "bikes")
+            ? (try queryCount(db: db, sql: "SELECT COUNT(*) FROM bikes;"))
+            : 0
         let databaseSizeBytes = sqliteFileSizeBytes(at: databaseURL)
         return AtlasDatabaseSummary(
             rideCount: rideCount,
             unlockedHexCount: unlockedHexCount,
             activePrivacyZoneCount: activePrivacyZoneCount,
+            bikeCount: bikeCount,
             databaseSizeBytes: databaseSizeBytes
         )
+    }
+
+    private static func tableExists(db: OpaquePointer, name: String) -> Bool {
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(
+            db,
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1;",
+            -1, &stmt, nil
+        ) == SQLITE_OK else {
+            return false
+        }
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        sqlite3_bind_text(stmt, 1, name, -1, transient)
+        return sqlite3_step(stmt) == SQLITE_ROW
     }
 
     internal static func sqliteFileSizeBytes(at databaseURL: URL) -> Int64 {
@@ -893,24 +1039,25 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
         defer { sqlite3_finalize(upsert) }
         let sql = """
             INSERT OR REPLACE INTO rides(
-                id, rider_id, title, started_at_ms, ended_at_ms, distance_meters,
+                id, rider_id, bike_id, title, started_at_ms, ended_at_ms, distance_meters,
                 start_h3_res8, h3_library_version, hex_set_format_version, track_json,
                 source_provider, integrity_flag, social_visibility_eligible
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, 4, 1, ?, ?, ?, 1);
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 4, 1, ?, ?, ?, 1);
             """
         guard sqlite3_prepare_v2(db, sql, -1, &upsert, nil) == SQLITE_OK else {
             throw CocoaError(.fileWriteUnknown)
         }
         bindText(upsert, index: 1, value: record.rideId)
         bindText(upsert, index: 2, value: record.riderId)
-        if let title = record.title { bindText(upsert, index: 3, value: title) } else { sqlite3_bind_null(upsert, 3) }
-        sqlite3_bind_int64(upsert, 4, record.startedAtMs)
-        sqlite3_bind_int64(upsert, 5, record.endedAtMs)
-        sqlite3_bind_double(upsert, 6, record.distanceMeters)
-        sqlite3_bind_int64(upsert, 7, Int64(bitPattern: record.startH3Res8))
-        bindText(upsert, index: 8, value: trackJSON)
-        bindText(upsert, index: 9, value: record.sourceProvider)
-        bindText(upsert, index: 10, value: record.integrityFlag.rawValue)
+        if let bikeId = record.bikeId, !bikeId.isEmpty { bindText(upsert, index: 3, value: bikeId) } else { sqlite3_bind_null(upsert, 3) }
+        if let title = record.title { bindText(upsert, index: 4, value: title) } else { sqlite3_bind_null(upsert, 4) }
+        sqlite3_bind_int64(upsert, 5, record.startedAtMs)
+        sqlite3_bind_int64(upsert, 6, record.endedAtMs)
+        sqlite3_bind_double(upsert, 7, record.distanceMeters)
+        sqlite3_bind_int64(upsert, 8, Int64(bitPattern: record.startH3Res8))
+        bindText(upsert, index: 9, value: trackJSON)
+        bindText(upsert, index: 10, value: record.sourceProvider)
+        bindText(upsert, index: 11, value: record.integrityFlag.rawValue)
         guard sqlite3_step(upsert) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
 
         var insWitness: OpaquePointer?
@@ -1076,6 +1223,453 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
         }
     }
 
+    public func listBikesSync() throws -> [PersistedBike] {
+        try lock.withLock {
+            guard let db else { throw CocoaError(.fileReadUnknown) }
+            return try Self.listBikes(from: db)
+        }
+    }
+
+    public func saveBikeSync(_ bike: PersistedBike) throws {
+        try lock.withLock {
+            guard let db else { throw CocoaError(.fileWriteUnknown) }
+            try Self.saveBike(bike, into: db)
+        }
+    }
+
+    @discardableResult
+    public func deleteBikeSync(bikeId: String) throws -> Bool {
+        try lock.withLock {
+            guard let db else { throw CocoaError(.fileWriteUnknown) }
+            return try Self.deleteBike(bikeId: bikeId, from: db)
+        }
+    }
+
+    public func listBikesWithMileageSync() throws -> [PersistedBikeWithMileage] {
+        try lock.withLock {
+            guard let db else { throw CocoaError(.fileReadUnknown) }
+            return try Self.listBikesWithMileage(from: db)
+        }
+    }
+
+    public func exportBackupEntriesSync(exportedAtMs: Int64 = Int64(Date().timeIntervalSince1970 * 1_000.0)) throws -> [String: String] {
+        try AtlasBackupPreconditionValidator.assertNotHealthKitPath(databaseURL)
+        return try lock.withLock {
+            guard let db else { throw CocoaError(.fileReadUnknown) }
+            let bikesWithMileage = try Self.listBikesWithMileage(from: db)
+            let zones = try activePrivacyZonesLocked(db: db)
+
+            var rideRows: [[String: Any]] = []
+            var rideStmt: OpaquePointer?
+            defer { sqlite3_finalize(rideStmt) }
+            let rideSql = """
+                SELECT id, rider_id, bike_id, title, started_at_ms, ended_at_ms, distance_meters,
+                       start_h3_res8, source_provider, integrity_flag
+                FROM rides
+                ORDER BY started_at_ms ASC, id ASC;
+                """
+            guard sqlite3_prepare_v2(db, rideSql, -1, &rideStmt, nil) == SQLITE_OK else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            while sqlite3_step(rideStmt) == SQLITE_ROW {
+                let provider = readText(rideStmt, index: 8)
+                guard provider != "APPLE_HEALTHKIT" else {
+                    throw TraVerseAtlasBackupError.healthKitPhiPathForbidden
+                }
+                var obj: [String: Any] = [
+                    "id": readText(rideStmt, index: 0),
+                    "riderId": readText(rideStmt, index: 1),
+                    "startedAtMs": sqlite3_column_int64(rideStmt, 4),
+                    "endedAtMs": sqlite3_column_int64(rideStmt, 5),
+                    "distanceMeters": sqlite3_column_double(rideStmt, 6),
+                    "startH3Res8": sqlite3_column_int64(rideStmt, 7),
+                    "sourceProvider": provider,
+                    "integrityFlag": readText(rideStmt, index: 9),
+                ]
+                if sqlite3_column_type(rideStmt, 2) != SQLITE_NULL {
+                    obj["bikeId"] = readText(rideStmt, index: 2)
+                }
+                if sqlite3_column_type(rideStmt, 3) != SQLITE_NULL {
+                    obj["title"] = readText(rideStmt, index: 3)
+                }
+                rideRows.append(obj)
+            }
+
+            let bikeRows: [[String: Any]] = bikesWithMileage.map { item in
+                [
+                    "id": item.bike.id,
+                    "name": item.bike.name,
+                    "brand": item.bike.valhallaProfile.rawValue,
+                    "valhallaProfile": item.bike.valhallaProfile.rawValue,
+                    "chainKmOffset": item.bike.chainKmOffset,
+                    "chainKmLimit": item.bike.chainKmLimit,
+                    "padsKmOffset": item.bike.padsKmOffset,
+                    "padsKmLimit": item.bike.padsKmLimit,
+                    "isPrimary": item.bike.isDefault,
+                    "cumulativeDistanceMeters": item.totalDistanceMeters,
+                    "createdAtMs": item.bike.createdAtMs,
+                ]
+            }
+
+            let manifest: [String: Any] = [
+                "formatVersion": 1,
+                "exportedAtMs": max(0, exportedAtMs),
+                "includesHealthKitData": false,
+                "rideCount": rideRows.count,
+                "rideChunkCount": 1,
+                "bikeCount": bikeRows.count,
+                "privacyZoneCount": zones.count,
+                "regionPackCount": 0,
+            ]
+
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            let manifestJson = String(decoding: try JSONSerialization.data(withJSONObject: manifest, options: [.sortedKeys]), as: UTF8.self)
+            let ridesJson = String(decoding: try JSONSerialization.data(withJSONObject: rideRows, options: [.sortedKeys]), as: UTF8.self)
+            let bikesJson = String(decoding: try JSONSerialization.data(withJSONObject: bikeRows, options: [.sortedKeys]), as: UTF8.self)
+            let zonesJson = String(decoding: try encoder.encode(zones), as: UTF8.self)
+
+            return [
+                "manifest.json": manifestJson,
+                "rides.json": ridesJson,
+                "bikes.json": bikesJson,
+                "privacy_zones.json": zonesJson,
+            ]
+        }
+    }
+
+    private func activePrivacyZonesLocked(db: OpaquePointer) throws -> [PersistedPrivacyZone] {
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        let sql = """
+            SELECT id, name, kind, center_lat_deg, center_lon_deg, radius_meters,
+                   jitter_lat_deg, jitter_lon_deg, created_at_ms, active
+            FROM privacy_zones
+            WHERE active != 0
+            ORDER BY created_at_ms ASC, id ASC;
+            """
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        var zones = [PersistedPrivacyZone]()
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            zones.append(PersistedPrivacyZone(
+                id: readText(stmt, index: 0),
+                name: readText(stmt, index: 1),
+                kind: readText(stmt, index: 2),
+                centerLatDeg: sqlite3_column_double(stmt, 3),
+                centerLonDeg: sqlite3_column_double(stmt, 4),
+                radiusMeters: sqlite3_column_double(stmt, 5),
+                jitterLatDeg: sqlite3_column_double(stmt, 6),
+                jitterLonDeg: sqlite3_column_double(stmt, 7),
+                createdAtMs: sqlite3_column_int64(stmt, 8),
+                active: sqlite3_column_int64(stmt, 9) != 0
+            ))
+        }
+        return zones
+    }
+
+    // INVARIANT: Keep positional compatibility with KMP MainDatabase.sq (id, name, brand, model, is_primary, cumulative_distance_meters, created_at_ms)
+    // while safely migrating existing main.sqlite databases with garage columns via ALTER TABLE.
+    internal static func ensureBikesSchema(db: OpaquePointer) throws {
+        try execSQLStatic(db, """
+            CREATE TABLE IF NOT EXISTS bikes (
+                id TEXT NOT NULL PRIMARY KEY,
+                name TEXT NOT NULL,
+                brand TEXT,
+                model TEXT,
+                is_primary INTEGER NOT NULL DEFAULT 0,
+                cumulative_distance_meters REAL NOT NULL DEFAULT 0.0,
+                created_at_ms INTEGER NOT NULL,
+                valhalla_profile TEXT NOT NULL DEFAULT 'CITY',
+                chain_km_offset REAL NOT NULL DEFAULT 0.0,
+                chain_km_limit REAL NOT NULL DEFAULT 300.0,
+                pads_km_offset REAL NOT NULL DEFAULT 0.0,
+                pads_km_limit REAL NOT NULL DEFAULT 1500.0,
+                is_default INTEGER NOT NULL DEFAULT 0
+            );
+            """)
+
+        var existingColumns = Set<String>()
+        var infoStmt: OpaquePointer?
+        defer { sqlite3_finalize(infoStmt) }
+        guard sqlite3_prepare_v2(db, "PRAGMA table_info(bikes);", -1, &infoStmt, nil) == SQLITE_OK else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        while sqlite3_step(infoStmt) == SQLITE_ROW {
+            if let ptr = sqlite3_column_text(infoStmt, 1) {
+                existingColumns.insert(String(cString: ptr).lowercased())
+            }
+        }
+
+        let requiredColumns: [(String, String)] = [
+            ("brand", "TEXT"),
+            ("model", "TEXT"),
+            ("is_primary", "INTEGER NOT NULL DEFAULT 0"),
+            ("cumulative_distance_meters", "REAL NOT NULL DEFAULT 0.0"),
+            ("valhalla_profile", "TEXT NOT NULL DEFAULT 'CITY'"),
+            ("chain_km_offset", "REAL NOT NULL DEFAULT 0.0"),
+            ("chain_km_limit", "REAL NOT NULL DEFAULT 300.0"),
+            ("pads_km_offset", "REAL NOT NULL DEFAULT 0.0"),
+            ("pads_km_limit", "REAL NOT NULL DEFAULT 1500.0"),
+            ("is_default", "INTEGER NOT NULL DEFAULT 0"),
+        ]
+        for (column, spec) in requiredColumns where !existingColumns.contains(column) {
+            try execSQLStatic(db, "ALTER TABLE bikes ADD COLUMN \(column) \(spec);")
+        }
+    }
+
+    internal static func withReadWriteDatabase<T>(at databaseURL: URL, _ body: (OpaquePointer) throws -> T) throws -> T {
+        var handle: OpaquePointer?
+        guard sqlite3_open_v2(
+            databaseURL.path,
+            &handle,
+            SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX,
+            nil
+        ) == SQLITE_OK, let handle else {
+            if let handle { sqlite3_close(handle) }
+            throw CocoaError(.fileWriteUnknown)
+        }
+        defer { sqlite3_close(handle) }
+        sqlite3_busy_timeout(handle, 2_000)
+        try ensureBikesSchema(db: handle)
+        return try body(handle)
+    }
+
+    internal static func listBikes(from db: OpaquePointer) throws -> [PersistedBike] {
+        try ensureBikesSchema(db: db)
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        let sql = """
+            SELECT id, name, brand, valhalla_profile, chain_km_offset, chain_km_limit,
+                   pads_km_offset, pads_km_limit, is_default, is_primary, created_at_ms
+            FROM bikes
+            ORDER BY CASE WHEN is_default != 0 OR is_primary != 0 THEN 0 ELSE 1 END ASC,
+                     created_at_ms ASC, id ASC;
+            """
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        var bikes = [PersistedBike]()
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            let id = readTextStatic(stmt, index: 0)
+            let name = readTextStatic(stmt, index: 1)
+            let brandRaw = sqlite3_column_type(stmt, 2) == SQLITE_NULL ? nil : readTextStatic(stmt, index: 2)
+            let profileRaw = readTextStatic(stmt, index: 3)
+            let profile = BikeValhallaProfile(rawValue: profileRaw)
+                ?? brandRaw.flatMap(BikeValhallaProfile.init(rawValue:))
+                ?? .city
+            let isDefault = (sqlite3_column_int64(stmt, 8) != 0) || (sqlite3_column_int64(stmt, 9) != 0)
+            bikes.append(PersistedBike(
+                id: id,
+                name: name,
+                valhallaProfile: profile,
+                chainKmOffset: sqlite3_column_double(stmt, 4),
+                chainKmLimit: sqlite3_column_double(stmt, 5),
+                padsKmOffset: sqlite3_column_double(stmt, 6),
+                padsKmLimit: sqlite3_column_double(stmt, 7),
+                isDefault: isDefault,
+                createdAtMs: sqlite3_column_int64(stmt, 10)
+            ))
+        }
+        return bikes
+    }
+
+    internal static func saveBike(_ bike: PersistedBike, into db: OpaquePointer) throws {
+        let trimmedName = bike.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty, TraVerseUuidV7Generator.isValid(bike.id) else {
+            throw CocoaError(.validationInvalidDate)
+        }
+        try ensureBikesSchema(db: db)
+        try execSQLStatic(db, "BEGIN IMMEDIATE TRANSACTION;")
+        do {
+            let existingCount = try queryCount(db: db, sql: "SELECT COUNT(*) FROM bikes;")
+            let effectiveDefault = bike.isDefault || existingCount == 0
+            if effectiveDefault {
+                var clearStmt: OpaquePointer?
+                defer { sqlite3_finalize(clearStmt) }
+                guard sqlite3_prepare_v2(db, "UPDATE bikes SET is_default = 0, is_primary = 0 WHERE id != ?;", -1, &clearStmt, nil) == SQLITE_OK else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                bindTextStatic(clearStmt, index: 1, value: bike.id)
+                guard sqlite3_step(clearStmt) == SQLITE_DONE else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+            }
+
+            var stmt: OpaquePointer?
+            defer { sqlite3_finalize(stmt) }
+            let sql = """
+                INSERT INTO bikes(
+                    id, name, brand, model, is_primary, cumulative_distance_meters, created_at_ms,
+                    valhalla_profile, chain_km_offset, chain_km_limit, pads_km_offset, pads_km_limit, is_default
+                ) VALUES (?, ?, ?, NULL, ?, 0.0, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    name = excluded.name,
+                    brand = excluded.brand,
+                    is_primary = excluded.is_primary,
+                    valhalla_profile = excluded.valhalla_profile,
+                    chain_km_offset = excluded.chain_km_offset,
+                    chain_km_limit = excluded.chain_km_limit,
+                    pads_km_offset = excluded.pads_km_offset,
+                    pads_km_limit = excluded.pads_km_limit,
+                    is_default = excluded.is_default;
+                """
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            bindTextStatic(stmt, index: 1, value: bike.id)
+            bindTextStatic(stmt, index: 2, value: trimmedName)
+            bindTextStatic(stmt, index: 3, value: bike.valhallaProfile.rawValue)
+            sqlite3_bind_int64(stmt, 4, effectiveDefault ? 1 : 0)
+            sqlite3_bind_int64(stmt, 5, bike.createdAtMs)
+            bindTextStatic(stmt, index: 6, value: bike.valhallaProfile.rawValue)
+            sqlite3_bind_double(stmt, 7, bike.chainKmOffset)
+            sqlite3_bind_double(stmt, 8, bike.chainKmLimit)
+            sqlite3_bind_double(stmt, 9, bike.padsKmOffset)
+            sqlite3_bind_double(stmt, 10, bike.padsKmLimit)
+            sqlite3_bind_int64(stmt, 11, effectiveDefault ? 1 : 0)
+            guard sqlite3_step(stmt) == SQLITE_DONE else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+
+            try syncCumulativeDistancesInCurrentTransaction(db: db)
+            try execSQLStatic(db, "COMMIT;")
+        } catch {
+            try? execSQLStatic(db, "ROLLBACK;")
+            throw error
+        }
+    }
+
+    internal static func deleteBike(bikeId: String, from db: OpaquePointer) throws -> Bool {
+        try ensureBikesSchema(db: db)
+        try execSQLStatic(db, "BEGIN IMMEDIATE TRANSACTION;")
+        do {
+            var stmt: OpaquePointer?
+            defer { sqlite3_finalize(stmt) }
+            guard sqlite3_prepare_v2(db, "DELETE FROM bikes WHERE id = ?;", -1, &stmt, nil) == SQLITE_OK else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            bindTextStatic(stmt, index: 1, value: bikeId)
+            guard sqlite3_step(stmt) == SQLITE_DONE else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            let deleted = sqlite3_changes(db) > 0
+            if deleted {
+                let defaultCount = try queryCount(db: db, sql: "SELECT COUNT(*) FROM bikes WHERE is_default != 0 OR is_primary != 0;")
+                if defaultCount == 0 {
+                    try execSQLStatic(db, """
+                        UPDATE bikes
+                        SET is_default = 1, is_primary = 1
+                        WHERE id = (SELECT id FROM bikes ORDER BY created_at_ms ASC, id ASC LIMIT 1);
+                        """)
+                }
+                try syncCumulativeDistancesInCurrentTransaction(db: db)
+            }
+            try execSQLStatic(db, "COMMIT;")
+            return deleted
+        } catch {
+            try? execSQLStatic(db, "ROLLBACK;")
+            throw error
+        }
+    }
+
+    internal static func listBikesWithMileage(from db: OpaquePointer) throws -> [PersistedBikeWithMileage] {
+        let bikes = try listBikes(from: db)
+        guard !bikes.isEmpty else { return [] }
+        let stats = try computeRideMileageByBike(db: db, bikes: bikes)
+        return bikes.map { bike in
+            let entry = stats[bike.id] ?? (0.0, 0)
+            return PersistedBikeWithMileage(
+                bike: bike,
+                totalDistanceMeters: entry.distanceMeters,
+                rideCount: entry.rideCount
+            )
+        }
+    }
+
+    internal static func recalculateAndPersistBikeMileage(in db: OpaquePointer) throws -> [PersistedBikeWithMileage] {
+        try ensureBikesSchema(db: db)
+        try execSQLStatic(db, "BEGIN IMMEDIATE TRANSACTION;")
+        do {
+            try syncCumulativeDistancesInCurrentTransaction(db: db)
+            let updated = try listBikesWithMileage(from: db)
+            try execSQLStatic(db, "COMMIT;")
+            return updated
+        } catch {
+            try? execSQLStatic(db, "ROLLBACK;")
+            throw error
+        }
+    }
+
+    private static func computeRideMileageByBike(
+        db: OpaquePointer,
+        bikes: [PersistedBike]
+    ) throws -> [String: (distanceMeters: Double, rideCount: Int)] {
+        guard tableExists(db: db, name: "rides"), let defaultBikeId = (bikes.first(where: \.isDefault) ?? bikes.first)?.id else {
+            return [:]
+        }
+        let knownBikeIds = Set(bikes.map(\.id))
+        var totals: [String: (distanceMeters: Double, rideCount: Int)] = [:]
+
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, "SELECT bike_id, distance_meters FROM rides;", -1, &stmt, nil) == SQLITE_OK else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            let distance = sqlite3_column_double(stmt, 1)
+            let safeDistance = distance.isFinite ? max(0.0, distance) : 0.0
+            let rawBikeId = sqlite3_column_type(stmt, 0) == SQLITE_NULL ? nil : readTextStatic(stmt, index: 0)
+            let targetBikeId: String
+            if let rawBikeId, knownBikeIds.contains(rawBikeId) {
+                targetBikeId = rawBikeId
+            } else {
+                targetBikeId = defaultBikeId
+            }
+            let current = totals[targetBikeId] ?? (0.0, 0)
+            totals[targetBikeId] = (current.distanceMeters + safeDistance, current.rideCount + 1)
+        }
+        return totals
+    }
+
+    private static func syncCumulativeDistancesInCurrentTransaction(db: OpaquePointer) throws {
+        let bikes = try listBikes(from: db)
+        guard !bikes.isEmpty else { return }
+        let totals = try computeRideMileageByBike(db: db, bikes: bikes)
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, "UPDATE bikes SET cumulative_distance_meters = ? WHERE id = ?;", -1, &stmt, nil) == SQLITE_OK else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        for bike in bikes {
+            sqlite3_reset(stmt)
+            let distance = totals[bike.id]?.distanceMeters ?? 0.0
+            sqlite3_bind_double(stmt, 1, distance)
+            bindTextStatic(stmt, index: 2, value: bike.id)
+            guard sqlite3_step(stmt) == SQLITE_DONE else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+        }
+    }
+
+    private static func execSQLStatic(_ db: OpaquePointer, _ sql: String) throws {
+        var errMsg: UnsafeMutablePointer<CChar>?
+        let rc = sqlite3_exec(db, sql, nil, nil, &errMsg)
+        if let errMsg { sqlite3_free(errMsg) }
+        guard rc == SQLITE_OK else { throw CocoaError(.fileWriteUnknown) }
+    }
+
+    private static func bindTextStatic(_ stmt: OpaquePointer?, index: Int32, value: String) {
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        sqlite3_bind_text(stmt, index, value, -1, transient)
+    }
+
+    private static func readTextStatic(_ stmt: OpaquePointer?, index: Int32) -> String {
+        guard let ptr = sqlite3_column_text(stmt, index) else { return "" }
+        return String(cString: ptr)
+    }
+
     private func executeDDL(_ sql: String) throws {
         guard let db else { throw CocoaError(.fileWriteUnknown) }
         try execSQL(db, sql)
@@ -1140,6 +1734,9 @@ public final class LiveAtlasRideStorage: AtlasRideStorage, AtlasRidePersistenceP
         let json = try record.encodeRideJSON()
         try lock.withLock {
             try openLocked().saveMainRide(json: json)
+            _ = try? SqliteAtlasMainStore.withReadWriteDatabase(at: paths.mainSqliteURL) { db in
+                try SqliteAtlasMainStore.recalculateAndPersistBikeMileage(in: db)
+            }
         }
     }
 
@@ -1147,7 +1744,11 @@ public final class LiveAtlasRideStorage: AtlasRideStorage, AtlasRidePersistenceP
     public func ingestMainRideSync(record: AtlasMainRideRecord) throws -> String {
         let json = try record.encodeRideJSON()
         return try lock.withLock {
-            try openLocked().ingestMainRide(json: json)
+            let result = try openLocked().ingestMainRide(json: json)
+            _ = try? SqliteAtlasMainStore.withReadWriteDatabase(at: paths.mainSqliteURL) { db in
+                try SqliteAtlasMainStore.recalculateAndPersistBikeMileage(in: db)
+            }
+            return result
         }
     }
 
@@ -1172,6 +1773,43 @@ public final class LiveAtlasRideStorage: AtlasRideStorage, AtlasRidePersistenceP
         }
     }
 
+    public func listBikesSync() throws -> [PersistedBike] {
+        try lock.withLock {
+            _ = try openLocked()
+            return try SqliteAtlasMainStore.withReadWriteDatabase(at: paths.mainSqliteURL) { db in
+                try SqliteAtlasMainStore.listBikes(from: db)
+            }
+        }
+    }
+
+    public func saveBikeSync(_ bike: PersistedBike) throws {
+        try lock.withLock {
+            _ = try openLocked()
+            try SqliteAtlasMainStore.withReadWriteDatabase(at: paths.mainSqliteURL) { db in
+                try SqliteAtlasMainStore.saveBike(bike, into: db)
+            }
+        }
+    }
+
+    @discardableResult
+    public func deleteBikeSync(bikeId: String) throws -> Bool {
+        try lock.withLock {
+            _ = try openLocked()
+            return try SqliteAtlasMainStore.withReadWriteDatabase(at: paths.mainSqliteURL) { db in
+                try SqliteAtlasMainStore.deleteBike(bikeId: bikeId, from: db)
+            }
+        }
+    }
+
+    public func listBikesWithMileageSync() throws -> [PersistedBikeWithMileage] {
+        try lock.withLock {
+            _ = try openLocked()
+            return try SqliteAtlasMainStore.withReadWriteDatabase(at: paths.mainSqliteURL) { db in
+                try SqliteAtlasMainStore.listBikesWithMileage(from: db)
+            }
+        }
+    }
+
     public func hasExternalWorkout(_ id: UUID) async throws -> Bool {
         try lock.withLock {
             try openLocked().hasExternalWorkout(externalId: id.uuidString)
@@ -1188,7 +1826,11 @@ public final class LiveAtlasRideStorage: AtlasRideStorage, AtlasRidePersistenceP
     public func exportAtlasEntries(from mainDatabase: URL) async throws -> [String: String] {
         guard mainDatabase.standardizedFileURL == paths.mainSqliteURL else { throw CocoaError(.fileReadNoPermission) }
         return try lock.withLock {
-            try openLocked().exportAtlasEntries(exportedAtMs: Int64(Date().timeIntervalSince1970 * 1000))
+            let handle = try openLocked()
+            _ = try? SqliteAtlasMainStore.withReadWriteDatabase(at: paths.mainSqliteURL) { db in
+                try SqliteAtlasMainStore.recalculateAndPersistBikeMileage(in: db)
+            }
+            return try handle.exportAtlasEntries(exportedAtMs: Int64(Date().timeIntervalSince1970 * 1000))
         }
     }
 

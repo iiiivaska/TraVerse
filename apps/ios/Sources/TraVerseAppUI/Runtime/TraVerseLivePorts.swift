@@ -19,7 +19,16 @@ public extension TraVerseUiStore {
         additionalUnlockedCellIDs: (@Sendable () -> [UInt64])? = nil,
         persistImportedActivities: @escaping @Sendable ([ImportedActivity]) throws -> Void,
         plannedRoute: @escaping @Sendable () throws -> [NativeTrackPoint],
-        activeZones: @escaping @Sendable () throws -> [NativeCircle]
+        activeZones: @escaping @Sendable () throws -> [NativeCircle],
+        atlasMap: AtlasMapUiSnapshot = .liveEmpty,
+        activeRide: ActiveRideHudUiSnapshot = .liveEmpty,
+        postRide: PostRideSummaryUiSnapshot = .liveEmpty,
+        bulkImport: BulkImportUiSnapshot = .liveEmpty,
+        privacyZone: PrivacyZoneUiSnapshot = .liveEmpty,
+        bikeGarage: BikeGarageUiSnapshot = .liveEmpty,
+        manualBackup: ManualBackupUiSnapshot = .liveEmpty,
+        paywall: PaywallUiSnapshot = .liveEmpty,
+        healthKitOnboarding: HealthKitOnboardingUiSnapshot = .liveEmpty
     ) {
         let storage = storage ?? LiveAtlasRideStorage(paths: graph.storagePaths)
         let demProvider = RegionPackDemProvider(
@@ -70,7 +79,16 @@ public extension TraVerseUiStore {
                 trialReminderScheduler: IosTrialReminderScheduler(center: SystemUserNotificationCenterPort(), redactor: graph.redactor),
                 redactor: graph.redactor
             ),
-            intentForwarder: intentForwarder
+            intentForwarder: intentForwarder,
+            atlasMap: atlasMap,
+            activeRide: activeRide,
+            postRide: postRide,
+            bulkImport: bulkImport,
+            privacyZone: privacyZone,
+            bikeGarage: bikeGarage,
+            manualBackup: manualBackup,
+            paywall: paywall,
+            healthKitOnboarding: healthKitOnboarding
         )
         refreshTerritory()
     }

@@ -458,24 +458,59 @@ struct TraVerseElevationProfileChart: View {
     @Environment(\.tvTheme) private var theme
 
     let peakLabel: String
+    var elevationSamples: [Double] = []
+
+    static func normalizedChartPoints(samples: [Double]) -> (points: [(x: Double, y: Double)], peakIndex: Int?) {
+        let finite = samples.filter(\.isFinite)
+        guard finite.count >= 2 else {
+            return ([(0.0, 0.72), (1.0, 0.72)], nil)
+        }
+        guard let minVal = finite.min(), let maxVal = finite.max() else {
+            return ([(0.0, 0.72), (1.0, 0.72)], nil)
+        }
+        let span = maxVal - minVal
+        let denom = Double(finite.count - 1)
+        guard denom > 0 else {
+            return ([(0.0, 0.72), (1.0, 0.72)], nil)
+        }
+
+        if span <= 1e-6 {
+            let flat = finite.indices.map { idx in
+                (x: Double(idx) / denom, y: 0.56)
+            }
+            return (flat, finite.count / 2)
+        }
+
+        var peakIdx = 0
+        var peakVal = finite[0]
+        var pts: [(x: Double, y: Double)] = []
+        pts.reserveCapacity(finite.count)
+        for (idx, value) in finite.enumerated() {
+            if value > peakVal {
+                peakVal = value
+                peakIdx = idx
+            }
+            let x = Double(idx) / denom
+            let normalized = (value - minVal) / span
+            let y = 0.84 - normalized * 0.60
+            pts.append((x: x, y: min(max(y, 0.20), 0.88)))
+        }
+        return (pts, peakIdx)
+    }
 
     var body: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
         let shape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
+        let normalized = Self.normalizedChartPoints(samples: elevationSamples)
 
         ZStack(alignment: .topTrailing) {
             Canvas { context, size in
                 let w = size.width
                 let h = size.height
-                let pts: [CGPoint] = [
-                    CGPoint(x: 0, y: h * 0.82),
-                    CGPoint(x: w * 0.18, y: h * 0.74),
-                    CGPoint(x: w * 0.38, y: h * 0.44),
-                    CGPoint(x: w * 0.54, y: h * 0.52),
-                    CGPoint(x: w * 0.69, y: h * 0.28),
-                    CGPoint(x: w * 0.85, y: h * 0.54),
-                    CGPoint(x: w, y: h * 0.68),
-                ]
+                guard w > 0, h > 0 else { return }
+
+                let pts = normalized.points.map { CGPoint(x: w * $0.x, y: h * $0.y) }
+                guard pts.count >= 2 else { return }
 
                 var area = Path()
                 area.move(to: CGPoint(x: 0, y: h))
@@ -492,11 +527,13 @@ struct TraVerseElevationProfileChart: View {
                 }
                 context.stroke(ridge, with: .color(theme.colors.inkPrimary), style: StrokeStyle(lineWidth: sizing.borderStrong, lineCap: .round, lineJoin: .round))
 
-                let peak = pts[4]
-                let dotR = theme.metrics.spacingXs + sizing.hairline
-                let dotRect = CGRect(x: peak.x - dotR, y: peak.y - dotR, width: dotR * 2, height: dotR * 2)
-                context.fill(Path(ellipseIn: dotRect), with: .color(theme.colors.accentAmber))
-                context.stroke(Path(ellipseIn: dotRect), with: .color(theme.colors.inkPrimary), lineWidth: sizing.hairline)
+                if let peakIdx = normalized.peakIndex, pts.indices.contains(peakIdx) {
+                    let peak = pts[peakIdx]
+                    let dotR = theme.metrics.spacingXs + sizing.hairline
+                    let dotRect = CGRect(x: peak.x - dotR, y: peak.y - dotR, width: dotR * 2, height: dotR * 2)
+                    context.fill(Path(ellipseIn: dotRect), with: .color(theme.colors.accentAmber))
+                    context.stroke(Path(ellipseIn: dotRect), with: .color(theme.colors.inkPrimary), lineWidth: sizing.hairline)
+                }
             }
 
             Text(peakLabel)

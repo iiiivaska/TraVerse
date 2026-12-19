@@ -59,6 +59,11 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         revision &+= 1
     }
 
+    public func updateRoute(_ route: [RedactedGeoPoint]) {
+        self.route = route
+        revision &+= 1
+    }
+
     public static func firstInstalledPackDirectory(in regionPacksRoot: URL) -> URL? {
         let fm = FileManager.default
         let root = regionPacksRoot.resolvingSymlinksInPath().standardizedFileURL

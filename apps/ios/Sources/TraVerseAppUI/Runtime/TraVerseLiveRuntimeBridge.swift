@@ -12,6 +12,8 @@ public final class TraVerseLiveScreenPort: AtlasMapScreenPort, ActiveRideHudScre
     private let onFinishRide: (@Sendable () -> Void)?
     private let onLoadPaywall: (@Sendable (Bool) -> Void)?
     private let onRestorePurchases: (@Sendable () -> Void)?
+    private let onLoadGarage: (@Sendable () -> Void)?
+    private let onRecalculateMileage: (@Sendable () -> Void)?
 
     public init(
         id: String,
@@ -20,7 +22,9 @@ public final class TraVerseLiveScreenPort: AtlasMapScreenPort, ActiveRideHudScre
         onResumeRide: (@Sendable () -> Void)? = nil,
         onFinishRide: (@Sendable () -> Void)? = nil,
         onLoadPaywall: (@Sendable (Bool) -> Void)? = nil,
-        onRestorePurchases: (@Sendable () -> Void)? = nil
+        onRestorePurchases: (@Sendable () -> Void)? = nil,
+        onLoadGarage: (@Sendable () -> Void)? = nil,
+        onRecalculateMileage: (@Sendable () -> Void)? = nil
     ) {
         self.screenIdentifier = id
         self.onClearRoute = onClearRoute
@@ -29,6 +33,8 @@ public final class TraVerseLiveScreenPort: AtlasMapScreenPort, ActiveRideHudScre
         self.onFinishRide = onFinishRide
         self.onLoadPaywall = onLoadPaywall
         self.onRestorePurchases = onRestorePurchases
+        self.onLoadGarage = onLoadGarage
+        self.onRecalculateMileage = onRecalculateMileage
     }
 
     public var isCleared: Bool { lock.withLock { cleared } }
@@ -44,8 +50,8 @@ public final class TraVerseLiveScreenPort: AtlasMapScreenPort, ActiveRideHudScre
     public func cancelImport() {}
     public func reset() {}
     public func loadZones() {}
-    public func loadGarage() {}
-    public func recalculateMileage() {}
+    public func loadGarage() { onLoadGarage?() }
+    public func recalculateMileage() { onRecalculateMileage?() }
     public func load(isRideActive: Bool) { onLoadPaywall?(isRideActive) }
     public func refreshEntitlement(isRideActive: Bool) { onLoadPaywall?(isRideActive) }
     public func restorePurchases() { onRestorePurchases?() }
@@ -78,6 +84,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     private var rideBaselineCells = Set<UInt64>()
     private var unlockedCells = Set<UInt64>()
     private var persistedPrivacyZones: [PersistedPrivacyZone] = []
+    private var cachedBikes: [PersistedBikeWithMileage] = []
     private var activeOverrideTarget: PostRideOverrideTarget?
     private var currentPlannedRoute: [NativeTrackPoint] = []
     private var _lastDescentOverrideError: String?
@@ -113,9 +120,11 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     public func loadPersistedState() throws {
         let loadedCells = try persistence.unlockedCellIDsSync()
         let loadedZones = try persistence.activePrivacyZonesSync()
+        let loadedBikes = (try? persistence.listBikesWithMileageSync()) ?? []
         lock.withLock {
             unlockedCells = Set(loadedCells)
             persistedPrivacyZones = loadedZones
+            cachedBikes = loadedBikes
         }
     }
 
@@ -170,6 +179,140 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     public func clearPlannedRoute() {
         lock.withLock {
             currentPlannedRoute = []
+        }
+    }
+
+    public func computeQuestMetrics(
+        for routePoints: [RedactedGeoPoint],
+        regionName: String,
+        sectorTitle: String? = nil
+    ) -> QuestRouteMetrics {
+        let unlocked = Set(allUnlockedCellIDs())
+        let profile = activeBikeProfile()
+        return QuestRouteMetricsCalculator.compute(
+            routePoints: routePoints,
+            alreadyUnlockedCells: unlocked,
+            nativeCore: nativeCore,
+            elevationProvider: elevationProvider,
+            profile: profile,
+            regionName: regionName,
+            sectorTitle: sectorTitle
+        )
+    }
+
+    public func activeDefaultBikeId() -> String? {
+        if let bikes = try? persistence.listBikesSync(), !bikes.isEmpty {
+            return (bikes.first(where: \.isDefault) ?? bikes.first)?.id
+        }
+        return lock.withLock {
+            (cachedBikes.first(where: { $0.bike.isDefault }) ?? cachedBikes.first)?.id
+        }
+    }
+
+    public func activeBikeProfile() -> BikeValhallaProfile {
+        if let bikes = try? persistence.listBikesSync(), !bikes.isEmpty {
+            return (bikes.first(where: \.isDefault) ?? bikes.first)?.valhallaProfile ?? .city
+        }
+        return lock.withLock {
+            (cachedBikes.first(where: { $0.bike.isDefault }) ?? cachedBikes.first)?.bike.valhallaProfile ?? .city
+        }
+    }
+
+    public func persistedBikesWithMileageSnapshot() -> [PersistedBikeWithMileage] {
+        if let fresh = try? persistence.listBikesWithMileageSync() {
+            lock.withLock { cachedBikes = fresh }
+            return fresh
+        }
+        return lock.withLock { cachedBikes }
+    }
+
+    public func loadGarage() {
+        do {
+            let items = try persistence.listBikesWithMileageSync()
+            let storeRef = lock.withLock { () -> TraVerseUiStore? in
+                cachedBikes = items
+                return store
+            }
+            Task { @MainActor in
+                storeRef?.applyGarageBikes(items)
+                storeRef?.refreshDatabaseSummary()
+            }
+        } catch {
+            let storeRef = lock.withLock { store }
+            Task { @MainActor in
+                storeRef?.bikeGarage.errorMessage = "Не удалось загрузить Гараж из main.sqlite."
+            }
+        }
+    }
+
+    public func recalculateGarageMileage() {
+        loadGarage()
+    }
+
+    public func saveBike(
+        id: String?,
+        name: String,
+        profile: BikeValhallaProfile,
+        chainKmOffset: Double?,
+        isDefault: Bool
+    ) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let existing = (try? persistence.listBikesSync())?.first(where: { $0.id == id })
+        let bikeId: String
+        if let id, TraVerseUuidV7Generator.isValid(id) {
+            bikeId = id
+        } else {
+            bikeId = TraVerseUuidV7Generator.generate()
+        }
+        let bike = PersistedBike(
+            id: bikeId,
+            name: trimmed,
+            valhallaProfile: profile,
+            chainKmOffset: chainKmOffset ?? existing?.chainKmOffset ?? 0.0,
+            chainKmLimit: existing?.chainKmLimit ?? 300.0,
+            padsKmOffset: existing?.padsKmOffset ?? 0.0,
+            padsKmLimit: existing?.padsKmLimit ?? 1500.0,
+            isDefault: isDefault,
+            createdAtMs: existing?.createdAtMs ?? Int64(Date().timeIntervalSince1970 * 1_000.0)
+        )
+        do {
+            try persistence.saveBikeSync(bike)
+            let updated = try persistence.listBikesWithMileageSync()
+            let storeRef = lock.withLock { () -> TraVerseUiStore? in
+                cachedBikes = updated
+                return store
+            }
+            Task { @MainActor in
+                storeRef?.bikeGarage.selectedBikeId = bikeId
+                storeRef?.applyGarageBikes(updated)
+                storeRef?.refreshDatabaseSummary()
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    public func deleteBike(id: String) -> Bool {
+        do {
+            let deleted = try persistence.deleteBikeSync(bikeId: id)
+            guard deleted else { return false }
+            let updated = try persistence.listBikesWithMileageSync()
+            let storeRef = lock.withLock { () -> TraVerseUiStore? in
+                cachedBikes = updated
+                return store
+            }
+            Task { @MainActor in
+                if storeRef?.bikeGarage.selectedBikeId == id {
+                    storeRef?.bikeGarage.selectedBikeId = nil
+                }
+                storeRef?.applyGarageBikes(updated)
+                storeRef?.refreshDatabaseSummary()
+            }
+            return true
+        } catch {
+            return false
         }
     }
 
@@ -237,7 +380,15 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             postRideSummary: TraVerseLiveScreenPort(id: "PostRideSummaryViewModel"),
             bulkImport: TraVerseLiveScreenPort(id: "BulkImportViewModel"),
             privacyZone: TraVerseLiveScreenPort(id: "PrivacyZoneViewModel"),
-            bikeGarage: TraVerseLiveScreenPort(id: "BikeGarageViewModel"),
+            bikeGarage: TraVerseLiveScreenPort(
+                id: "BikeGarageViewModel",
+                onLoadGarage: { [weak self] in
+                    self?.loadGarage()
+                },
+                onRecalculateMileage: { [weak self] in
+                    self?.recalculateGarageMileage()
+                }
+            ),
             paywall: TraVerseLiveScreenPort(
                 id: "PaywallViewModel",
                 onLoadPaywall: { [weak self] isRideActive in
@@ -293,6 +444,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         let record = AtlasMainRideRecord(
             rideId: ride.rideId,
             riderId: riderID,
+            bikeId: activeDefaultBikeId(),
             title: title,
             startedAtMs: ride.startedAtMs,
             endedAtMs: ride.endedAtMs,
@@ -308,9 +460,17 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         )
         // INVARIANT: ADR-003 §2.1–2.3 — commit Ride/Track/Hex to main.sqlite before removing WAL; never clobber Quest planned Route with completed Track.
         try persistence.saveMainRideSync(record: record)
-        lock.withLock {
+        let refreshedBikes = (try? persistence.listBikesWithMileageSync()) ?? []
+        let storeRef = lock.withLock { () -> TraVerseUiStore? in
             unlockedCells.formUnion(record.unlockedHexIds)
+            cachedBikes = refreshedBikes
             activeOverrideTarget = .recordedRide(ride, title: title)
+            return store
+        }
+        if let storeRef {
+            Task { @MainActor in
+                storeRef.applyGarageBikes(refreshedBikes)
+            }
         }
         return record
     }
@@ -348,6 +508,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             let record = AtlasMainRideRecord(
                 rideId: rideId,
                 riderId: riderID,
+                bikeId: activeDefaultBikeId(),
                 title: nil,
                 startedAtMs: startMs,
                 endedAtMs: endMs,
@@ -364,8 +525,10 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             // INVARIANT: ADR-003 §2.4 — deduplicate and commit to main.sqlite BEFORE updating in-memory unlockedCells.
             let canonicalRideId = try persistence.ingestMainRideSync(record: record)
             let persistedHexes = try persistence.unlockedCellIDsSync()
+            let refreshedBikes = (try? persistence.listBikesWithMileageSync()) ?? []
             lock.withLock {
                 unlockedCells = Set(persistedHexes)
+                cachedBikes = refreshedBikes
             }
             processedCount += 1
             if canonicalRideId == rideId {
@@ -374,6 +537,13 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         }
         guard processedCount > 0 else {
             throw CocoaError(.fileReadCorruptFile)
+        }
+        let (storeRefAfterImport, latestBikes) = lock.withLock { (store, cachedBikes) }
+        if let storeRefAfterImport {
+            Task { @MainActor in
+                storeRefAfterImport.applyGarageBikes(latestBikes)
+                storeRefAfterImport.refreshDatabaseSummary()
+            }
         }
         guard let (last, lastRideId, startMs, endMs) = lastPersisted else { return }
         lock.withLock {
@@ -530,6 +700,8 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             Task { @MainActor in
                 storeRef?.atlasMap.privacyZoneMasked = !updatedZones.isEmpty
                 storeRef?.privacyZone.activeZoneCount = updatedZones.count
+                storeRef?.postRide.activePrivacyZoneCount = updatedZones.count
+                storeRef?.refreshDatabaseSummary()
             }
             return true
         } catch {

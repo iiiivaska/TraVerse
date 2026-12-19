@@ -35,6 +35,8 @@ public final class TraVerseUiStore: ObservableObject {
     public let appGraph: TraVerseAppGraph?
     public let mapViewportProvider: (any TraVerseMapViewportProviding)?
     public var onRefreshTerritoryStats: (@MainActor () async -> Void)?
+    public var onRefreshDatabaseSummary: (@MainActor () async -> Void)?
+    public var onRegenerateQuest: (@MainActor () async -> Void)?
     private let refreshMapCells: (@MainActor () async throws -> Void)?
     private let backupPort: (any TraVerseAtlasBackupPort)?
     private let activityImportPort: (any TraVerseActivityImportPort)?
@@ -157,10 +159,15 @@ public final class TraVerseUiStore: ObservableObject {
         case .postRideShareCard:
             preparePostcardExportPreview()
         case .settingsPrivacyZoneEdit:
+            privacyZone.statusMessage = nil
             (mapViewportProvider as? LiveMapLibreViewportProvider)?.setPrivacyZonePreviewCenter(privacyZone.selectedCenter)
             appGraph?.privacyZone.loadZones()
+            refreshDatabaseSummary()
         case .garageBikeDetail:
+            bikeGarage.statusMessage = nil
             appGraph?.bikeGarage.loadGarage()
+        case .settingsBackupManualZip:
+            refreshDatabaseSummary()
         case .paywallProOffer, .paywallProFreeComparison:
             appGraph?.paywall.load(isRideActive: activeRide.isRideActive)
             if billingPort != nil {
@@ -216,6 +223,80 @@ public final class TraVerseUiStore: ObservableObject {
         }
         if let onRefreshTerritoryStats {
             await onRefreshTerritoryStats()
+        }
+        if let onRefreshDatabaseSummary {
+            await onRefreshDatabaseSummary()
+        }
+    }
+
+    public func refreshDatabaseSummary() {
+        guard let onRefreshDatabaseSummary else { return }
+        Task { @MainActor in
+            await onRefreshDatabaseSummary()
+        }
+    }
+
+    public func applyDatabaseSummary(_ summary: AtlasDatabaseSummary) {
+        let sizeText = Self.formatDatabaseSize(summary.databaseSizeBytes)
+        manualBackup.mainSqliteRidesSummary = "\(summary.rideCount) RIDE · \(sizeText)"
+        manualBackup.unlockedHexSummary = "\(Self.formatGroupedInt(summary.unlockedHexCount)) \(Self.russianHexWordUpper(summary.unlockedHexCount))"
+        manualBackup.garageAndPrivacySummary = "\(summary.bikeCount) BIKE · \(Self.formatZoneCountUpper(summary.activePrivacyZoneCount))"
+        atlasMap.privacyZoneMasked = summary.activePrivacyZoneCount > 0
+        privacyZone.activeZoneCount = summary.activePrivacyZoneCount
+        postRide.activePrivacyZoneCount = summary.activePrivacyZoneCount
+    }
+
+    public func applyQuestMetrics(_ metrics: QuestRouteMetrics) {
+        atlasMap.isRoutingInProgress = false
+        atlasMap.questEstimatedMinutes = metrics.estimatedMinutes
+        let distText = String(format: "%.1f", metrics.distanceKm)
+        let hexLabel = Self.russianHexWordUpper(metrics.newHexCount)
+        let primaryMeta = "\(distText) КМ · +\(metrics.newHexCount) \(hexLabel) H3"
+        let secondaryMeta = "VALHALLA · \(metrics.profile.upperTag)"
+
+        if metrics.distanceMeters > 0 {
+            atlasMap.questEyebrowLight = "ВЕЛОКВЕСТ · \(metrics.estimatedMinutes) МИН · ОФЛАЙН ОК"
+            atlasMap.questEyebrowDark = "ВЕЧЕРНИЙ · \(metrics.estimatedMinutes) МИН · ОФЛАЙН"
+        } else {
+            atlasMap.questEyebrowLight = "ВЕЛОКВЕСТ · ОФЛАЙН"
+            atlasMap.questEyebrowDark = "ВЕЧЕРНИЙ ВЫЕЗД · ОФЛАЙН"
+        }
+        atlasMap.questTitleLight = metrics.questTitle
+        atlasMap.questSubtitleLight = metrics.questSubtitle
+        atlasMap.questPrimaryMetaLight = primaryMeta
+        atlasMap.questSecondaryMetaLight = secondaryMeta
+
+        atlasMap.questTitleDark = metrics.questTitle
+        atlasMap.questSubtitleDark = metrics.questSubtitle
+        atlasMap.questPrimaryMetaDark = primaryMeta
+        atlasMap.questSecondaryMetaDark = secondaryMeta
+
+        if metrics.hasDemData {
+            let gainInt = Int(metrics.elevationGainMeters.rounded())
+            atlasMap.reliefElevationGainText = "+\(gainInt) М"
+            atlasMap.reliefMaxGradeText = String(format: "МАКС %.1f%%", metrics.maxGradePercent)
+            if let peak = metrics.peakElevationMeters {
+                atlasMap.reliefPeakLabel = "\(Int(peak.rounded())) М · ПИК"
+            } else {
+                atlasMap.reliefPeakLabel = "—"
+            }
+            atlasMap.reliefSurfaceText = "+\(gainInt) М · DEM \(metrics.profile.upperTag)"
+            atlasMap.reliefElevationSamplesMeters = metrics.elevationProfileMeters
+        } else {
+            atlasMap.reliefElevationGainText = "0 М"
+            atlasMap.reliefMaxGradeText = "МАКС 0.0%"
+            atlasMap.reliefPeakLabel = "НЕТ DEM"
+            atlasMap.reliefSurfaceText = "НЕТ ДАННЫХ РЕЛЬЕФА"
+            atlasMap.reliefElevationSamplesMeters = []
+        }
+    }
+
+    public func regenerateQuest() {
+        guard let onRegenerateQuest else { return }
+        atlasMap.errorMessage = nil
+        atlasMap.isRoutingInProgress = true
+        Task { @MainActor in
+            await onRegenerateQuest()
         }
     }
 
@@ -491,6 +572,7 @@ public final class TraVerseUiStore: ObservableObject {
         }
         postRide.districtSummaryTitle = "\(atlasMap.locationTitle) · Открыто \(atlasMap.unlockedPercent)%"
         refreshTerritoryCellsOnly()
+        refreshDatabaseSummary()
     }
 
     @discardableResult
@@ -766,6 +848,7 @@ public final class TraVerseUiStore: ObservableObject {
             PrivacyZoneUiSnapshot.minHomeRadiusMeters,
             min(stepped, PrivacyZoneUiSnapshot.maxRadiusMeters)
         )
+        privacyZone.statusMessage = nil
     }
 
     public func selectPrivacyZoneCenter(_ center: RedactedGeoPoint) {
@@ -775,11 +858,13 @@ public final class TraVerseUiStore: ObservableObject {
         }
         privacyZone.selectedCenter = center
         privacyZone.errorMessage = nil
+        privacyZone.statusMessage = nil
         (mapViewportProvider as? LiveMapLibreViewportProvider)?.setPrivacyZonePreviewCenter(center)
     }
 
-    public func savePrivacyZoneAndOpenGarage() {
+    public func savePrivacyZone() {
         privacyZone.errorMessage = nil
+        privacyZone.statusMessage = nil
         privacyZone.isSaving = true
         defer { privacyZone.isSaving = false }
 
@@ -795,7 +880,11 @@ public final class TraVerseUiStore: ObservableObject {
                     : "Не удалось сохранить Privacy Zone."
                 return
             }
-            navigate(to: .garageBikeDetail)
+            privacyZone.activeZoneCount = max(1, privacyZone.activeZoneCount)
+            atlasMap.privacyZoneMasked = true
+            postRide.activePrivacyZoneCount = privacyZone.activeZoneCount
+            privacyZone.statusMessage = "Privacy Zone «\(privacyZone.zoneName)» сохранена (\(privacyZone.formattedRadiusLower))"
+            refreshDatabaseSummary()
             return
         }
 
@@ -804,20 +893,233 @@ public final class TraVerseUiStore: ObservableObject {
             return
         }
 
-        navigate(to: .garageBikeDetail)
+        privacyZone.activeZoneCount = max(1, privacyZone.activeZoneCount)
+        atlasMap.privacyZoneMasked = true
+        postRide.activePrivacyZoneCount = privacyZone.activeZoneCount
+        privacyZone.statusMessage = "Privacy Zone «\(privacyZone.zoneName)» сохранена (\(privacyZone.formattedRadiusLower))"
+    }
+
+    public func savePrivacyZoneAndOpenGarage() {
+        savePrivacyZone()
     }
 
     public func selectGarageTab(_ selection: TvPillSelection) {
         bikeGarage.selectedTab = (selection == .left) ? .maintenance : .rides
     }
 
+    public func applyGarageBikes(_ items: [PersistedBikeWithMileage]) {
+        bikeGarage.bikes = items
+        bikeGarage.bikeCount = items.count
+        guard !items.isEmpty else {
+            bikeGarage.selectedBikeId = nil
+            bikeGarage.bikeName = "Мой велосипед"
+            bikeGarage.valhallaProfile = .city
+            bikeGarage.valhallaProfileSubtitle = "Valhalla: Город · По умолч."
+            bikeGarage.valhallaProfileTag = "ГОРОД"
+            bikeGarage.totalDistanceLabel = "0 КМ"
+            bikeGarage.rideCount = 0
+            bikeGarage.chainKmCurrent = 0
+            bikeGarage.chainKmLimit = 300
+            bikeGarage.padsKmCurrent = 0
+            bikeGarage.padsKmLimit = 1500
+            return
+        }
+        let active: PersistedBikeWithMileage
+        if let selectedId = bikeGarage.selectedBikeId,
+           let matched = items.first(where: { $0.id == selectedId }) {
+            active = matched
+        } else {
+            active = items.first(where: { $0.bike.isDefault }) ?? items[0]
+        }
+        applySelectedGarageBike(active)
+    }
+
+    public func selectGarageBike(id: String) {
+        guard let matched = bikeGarage.bikes.first(where: { $0.id == id }) else { return }
+        applySelectedGarageBike(matched)
+    }
+
+    @discardableResult
+    public func saveGarageBike(
+        id: String? = nil,
+        name: String,
+        profile: BikeValhallaProfile,
+        isDefault: Bool = true
+    ) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            bikeGarage.errorMessage = "Введите название велосипеда."
+            return false
+        }
+        bikeGarage.errorMessage = nil
+        bikeGarage.statusMessage = nil
+        bikeGarage.isSaving = true
+        defer { bikeGarage.isSaving = false }
+
+        let existing = id.flatMap { targetId in bikeGarage.bikes.first(where: { $0.id == targetId }) }
+        if let forwarder = intentForwarder {
+            let saved = forwarder.saveBike(
+                id: id,
+                name: trimmed,
+                profile: profile,
+                chainKmOffset: existing?.bike.chainKmOffset,
+                isDefault: isDefault
+            )
+            guard saved else {
+                bikeGarage.errorMessage = "Не удалось сохранить велосипед в main.sqlite."
+                return false
+            }
+            bikeGarage.statusMessage = "Велосипед «\(trimmed)» сохранён (\(profile.displayName))"
+            refreshDatabaseSummary()
+            return true
+        }
+
+        let bikeId = id ?? TraVerseUuidV7Generator.generate()
+        let persisted = PersistedBike(
+            id: bikeId,
+            name: trimmed,
+            valhallaProfile: profile,
+            chainKmOffset: existing?.bike.chainKmOffset ?? 0.0,
+            chainKmLimit: existing?.bike.chainKmLimit ?? 300.0,
+            padsKmOffset: existing?.bike.padsKmOffset ?? 0.0,
+            padsKmLimit: existing?.bike.padsKmLimit ?? 1500.0,
+            isDefault: isDefault,
+            createdAtMs: existing?.bike.createdAtMs ?? Int64(Date().timeIntervalSince1970 * 1_000.0)
+        )
+        var updated = bikeGarage.bikes.filter { $0.id != bikeId }
+        if isDefault {
+            updated = updated.map { item in
+                PersistedBikeWithMileage(
+                    bike: PersistedBike(
+                        id: item.bike.id,
+                        name: item.bike.name,
+                        valhallaProfile: item.bike.valhallaProfile,
+                        chainKmOffset: item.bike.chainKmOffset,
+                        chainKmLimit: item.bike.chainKmLimit,
+                        padsKmOffset: item.bike.padsKmOffset,
+                        padsKmLimit: item.bike.padsKmLimit,
+                        isDefault: false,
+                        createdAtMs: item.bike.createdAtMs
+                    ),
+                    totalDistanceMeters: item.totalDistanceMeters,
+                    rideCount: item.rideCount
+                )
+            }
+        }
+        let wrapped = PersistedBikeWithMileage(
+            bike: persisted,
+            totalDistanceMeters: existing?.totalDistanceMeters ?? 0.0,
+            rideCount: existing?.rideCount ?? 0
+        )
+        updated.insert(wrapped, at: 0)
+        bikeGarage.selectedBikeId = bikeId
+        applyGarageBikes(updated)
+        bikeGarage.statusMessage = "Велосипед «\(trimmed)» сохранён (\(profile.displayName))"
+        return true
+    }
+
+    @discardableResult
+    public func deleteGarageBike(id: String) -> Bool {
+        bikeGarage.errorMessage = nil
+        bikeGarage.statusMessage = nil
+        if let forwarder = intentForwarder {
+            let deleted = forwarder.deleteBike(id: id)
+            guard deleted else {
+                bikeGarage.errorMessage = "Не удалось удалить велосипед."
+                return false
+            }
+            if bikeGarage.selectedBikeId == id {
+                bikeGarage.selectedBikeId = nil
+            }
+            bikeGarage.statusMessage = "Велосипед удалён · история заездов сохранена"
+            refreshDatabaseSummary()
+            return true
+        }
+        let remaining = bikeGarage.bikes.filter { $0.id != id }
+        if bikeGarage.selectedBikeId == id {
+            bikeGarage.selectedBikeId = nil
+        }
+        applyGarageBikes(remaining)
+        bikeGarage.statusMessage = "Велосипед удалён · история заездов сохранена"
+        return true
+    }
+
+    private func applySelectedGarageBike(_ item: PersistedBikeWithMileage) {
+        bikeGarage.selectedBikeId = item.id
+        bikeGarage.bikeName = item.bike.name
+        bikeGarage.valhallaProfile = item.bike.valhallaProfile
+        let defaultSuffix = item.bike.isDefault ? " · По умолч." : ""
+        bikeGarage.valhallaProfileSubtitle = "Valhalla: \(item.bike.valhallaProfile.displayName)\(defaultSuffix)"
+        bikeGarage.valhallaProfileTag = item.bike.valhallaProfile.upperTag
+        bikeGarage.totalDistanceLabel = Self.formatGarageDistanceKm(item.totalDistanceKm)
+        bikeGarage.rideCount = item.rideCount
+        bikeGarage.chainKmCurrent = item.chainKmCurrent
+        bikeGarage.chainKmLimit = max(1, Int(item.bike.chainKmLimit.rounded()))
+        bikeGarage.padsKmCurrent = item.padsKmCurrent
+        bikeGarage.padsKmLimit = max(1, Int(item.bike.padsKmLimit.rounded()))
+    }
+
     public func updateChainWearScrubber(_ normalizedValue: Double) {
         let clamped = min(max(normalizedValue, 0.0), 1.0)
         bikeGarage.chainKmCurrent = Int((Double(bikeGarage.chainKmLimit) * clamped).rounded())
+        if let selectedId = bikeGarage.selectedBikeId,
+           let item = bikeGarage.bikes.first(where: { $0.id == selectedId }),
+           let forwarder = intentForwarder {
+            let desiredOffset = max(0.0, item.totalDistanceKm - Double(bikeGarage.chainKmCurrent))
+            _ = forwarder.saveBike(
+                id: item.id,
+                name: item.bike.name,
+                profile: item.bike.valhallaProfile,
+                chainKmOffset: desiredOffset,
+                isDefault: item.bike.isDefault
+            )
+        }
     }
 
     public func recalculateGarageMileage() {
         appGraph?.bikeGarage.recalculateMileage()
+    }
+
+    public static func formatGarageDistanceKm(_ distanceKm: Double) -> String {
+        guard distanceKm.isFinite, distanceKm > 0.0 else { return "0 КМ" }
+        if distanceKm < 10.0 {
+            return String(format: "%.1f КМ", max(0.1, distanceKm))
+        }
+        return "\(formatGroupedInt(Int(distanceKm.rounded()))) КМ"
+    }
+
+    public static func formatDatabaseSize(_ bytes: Int64) -> String {
+        guard bytes > 0 else { return "0 МБ" }
+        if bytes < 1_048_576 {
+            let kb = max(1, Int((Double(bytes) / 1024.0).rounded()))
+            return "\(kb) КБ"
+        }
+        return String(format: "%.1f МБ", Double(bytes) / (1024.0 * 1024.0))
+    }
+
+    public static func formatGroupedInt(_ value: Int) -> String {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.groupingSeparator = " "
+        return formatter.string(from: NSNumber(value: max(0, value))) ?? "\(max(0, value))"
+    }
+
+    public static func russianHexWordUpper(_ count: Int) -> String {
+        let absCount = abs(count)
+        let mod100 = absCount % 100
+        let mod10 = absCount % 10
+        if mod10 == 1 && mod100 != 11 { return "ГЕКС" }
+        if (2...4).contains(mod10) && !(12...14).contains(mod100) { return "ГЕКСА" }
+        return "ГЕКСОВ"
+    }
+
+    public static func formatZoneCountUpper(_ count: Int) -> String {
+        let absCount = abs(count)
+        let mod100 = absCount % 100
+        let mod10 = absCount % 10
+        if mod10 == 1 && mod100 != 11 { return "\(count) ЗОНА" }
+        if (2...4).contains(mod10) && !(12...14).contains(mod100) { return "\(count) ЗОНЫ" }
+        return "\(count) ЗОН"
     }
 
     public func exportManualAtlasZip(destinationDirectoryURL: URL? = nil) async {
@@ -1123,4 +1425,16 @@ public protocol TraVerseKmpIntentForwarding: AnyObject, Sendable {
     func selectPaywallSku(_ sku: TraVersePaywallSku)
     func purchaseSelectedSku()
     func continueFree()
+    func saveBike(id: String?, name: String, profile: BikeValhallaProfile, chainKmOffset: Double?, isDefault: Bool) -> Bool
+    func deleteBike(id: String) -> Bool
+}
+
+public extension TraVerseKmpIntentForwarding {
+    func saveBike(id: String?, name: String, profile: BikeValhallaProfile, chainKmOffset: Double?, isDefault: Bool) -> Bool {
+        false
+    }
+
+    func deleteBike(id: String) -> Bool {
+        false
+    }
 }
