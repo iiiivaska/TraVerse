@@ -34,6 +34,23 @@ public final class RegionPackDemProvider: @unchecked Sendable {
             self.elevations = elevations
         }
 
+        func containsCell(_ cellId: UInt64) -> Bool {
+            var lo = 0
+            var hi = h3Ids.count - 1
+            while lo <= hi {
+                let mid = (lo + hi) >> 1
+                let current = h3Ids[mid]
+                if current < cellId {
+                    lo = mid + 1
+                } else if current > cellId {
+                    hi = mid - 1
+                } else {
+                    return true
+                }
+            }
+            return false
+        }
+
         func lookupValidElevation(_ cellId: UInt64) -> Int16? {
             var lo = 0
             var hi = h3Ids.count - 1
@@ -62,10 +79,12 @@ public final class RegionPackDemProvider: @unchecked Sendable {
     private final class DemSnapshot: Sendable {
         let fingerprints: [FileFingerprint]
         let tables: [HexDemTable]
+        let tablesByPackId: [String: HexDemTable]
 
-        init(fingerprints: [FileFingerprint], tables: [HexDemTable]) {
+        init(fingerprints: [FileFingerprint], tables: [HexDemTable], tablesByPackId: [String: HexDemTable]) {
             self.fingerprints = fingerprints
             self.tables = tables
+            self.tablesByPackId = tablesByPackId
         }
 
         func lookupValidElevation(_ cellId: UInt64) -> Int16? {
@@ -82,7 +101,7 @@ public final class RegionPackDemProvider: @unchecked Sendable {
     private let nativeCore: any NativeCoreBridging
     private let lock = NSLock()
     private let reloadLock = NSLock()
-    private var cachedSnapshot = DemSnapshot(fingerprints: [], tables: [])
+    private var cachedSnapshot = DemSnapshot(fingerprints: [], tables: [], tablesByPackId: [:])
     private var _reloadCount = 0
     private var _fileReadCount = 0
 
@@ -111,6 +130,29 @@ public final class RegionPackDemProvider: @unchecked Sendable {
 
     public func loadedHexCount() -> Int {
         loadSnapshotIfNeeded().tables.reduce(0) { $0 + $1.h3Ids.count }
+    }
+
+    public func countUnlockedHexesInPack(packId: String, unlockedHexIds: Set<UInt64>) -> Int? {
+        guard Self.isSafePackLookupId(packId) else { return nil }
+        guard let table = loadSnapshotIfNeeded().tablesByPackId[packId] else { return nil }
+        var matched = 0
+        for cellId in unlockedHexIds where table.containsCell(cellId) {
+            matched += 1
+        }
+        return matched
+    }
+
+    public func totalRideableHexCount(packId: String) -> Int? {
+        guard Self.isSafePackLookupId(packId) else { return nil }
+        return loadSnapshotIfNeeded().tablesByPackId[packId]?.h3Ids.count
+    }
+
+    private static func isSafePackLookupId(_ packId: String) -> Bool {
+        !packId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            !packId.contains("/") &&
+            !packId.contains("\\") &&
+            packId != "." &&
+            packId != ".."
     }
 
     public func elevationMeters(latitude latDeg: Double, longitude lonDeg: Double) -> Double? {
@@ -193,17 +235,22 @@ public final class RegionPackDemProvider: @unchecked Sendable {
         lock.unlock()
 
         var tables = [HexDemTable]()
+        var tablesByPackId = [String: HexDemTable]()
         var fingerprints = [FileFingerprint]()
         for (file, observedFp) in latestPairs {
             if let (table, actualFp) = readAndParseWithRetry(file: file) {
                 tables.append(table)
+                let packName = file.deletingLastPathComponent().lastPathComponent
+                if Self.isSafePackLookupId(packName) {
+                    tablesByPackId[packName] = table
+                }
                 fingerprints.append(actualFp)
             } else if FileManager.default.fileExists(atPath: file.path) {
                 // INVARIANT: negative-cache corrupt/unreadable pack fingerprint so repeated lookups never thrash disk/CPU until the file changes.
                 fingerprints.append(observedFp)
             }
         }
-        let next = DemSnapshot(fingerprints: fingerprints, tables: tables)
+        let next = DemSnapshot(fingerprints: fingerprints, tables: tables, tablesByPackId: tablesByPackId)
         lock.lock()
         cachedSnapshot = next
         lock.unlock()

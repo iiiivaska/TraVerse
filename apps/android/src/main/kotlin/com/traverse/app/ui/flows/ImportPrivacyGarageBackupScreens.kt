@@ -1,6 +1,7 @@
 package com.traverse.app.ui.flows
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -9,8 +10,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -30,6 +33,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -44,11 +52,14 @@ import com.traverse.app.ui.components.TraVerseCompactChipButton
 import com.traverse.app.ui.components.TraVerseSecondaryTopBar
 import com.traverse.app.ui.components.TraVerseTintedInfoCard
 import com.traverse.app.ui.components.hairlineBorder
+import com.traverse.app.ui.io.MilestonePostcardSpec
+import com.traverse.app.ui.io.PostcardGeometryLayout
 import com.traverse.app.ui.model.AtlasDisplayProjection
 import com.traverse.app.ui.model.BikeGarageIntentFactory
 import com.traverse.app.ui.model.BulkImportDisplayProjection
 import com.traverse.app.ui.model.GarageDisplayProjection
 import com.traverse.app.ui.model.PrivacyZoneDisplayProjection
+import com.traverse.app.ui.model.TerritoryDashboardProjection
 import com.traverse.app.ui.model.TraVerseUiProjector
 import com.traverse.app.ui.support.TraVerseLegalLinksRow
 import com.traverse.designsystem.components.TvDownloadRowCard
@@ -56,6 +67,7 @@ import com.traverse.designsystem.components.TvDownloadRowState
 import com.traverse.designsystem.components.TvInverseHeaderPill
 import com.traverse.designsystem.components.TvLeaderRow
 import com.traverse.designsystem.components.TvLeaderRowAccent
+import com.traverse.designsystem.components.TvOverlayBadge
 import com.traverse.designsystem.components.TvPillSelection
 import com.traverse.designsystem.components.TvPillSwitcher
 import com.traverse.designsystem.components.TvPrimaryButton
@@ -69,8 +81,12 @@ import com.traverse.designsystem.components.TvToastTone
 import com.traverse.designsystem.generated.LocalTvTheme
 import com.traverse.domain.model.UuidV7
 import com.traverse.domain.quest.BikeValhallaProfile
+import com.traverse.domain.territory.TerritoryMilestoneEvaluator
 import com.traverse.presentation.imports.BulkImportPhase
 import com.traverse.storage.AtlasDatabaseSummary
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 @Composable
 fun ImportLocalBulkZipScreen(
@@ -364,6 +380,7 @@ fun GarageBikeDetailDefaultScreen(
     onPadsSliderChange: (Float) -> Unit,
     onPadsSliderCommit: () -> Unit,
     onResetChainLubrication: () -> Unit,
+    onResetPadsWear: () -> Unit = {},
     onRecalculateMileage: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -512,7 +529,7 @@ fun GarageBikeDetailDefaultScreen(
             }
         }
 
-        // Tactile wear scrubbers: Chain + Brake Pads persisted via AndroidFileMaintenanceStore
+        // Tactile wear scrubbers: Chain (300 km) + Brake Pads (1 500 km) persisted in SQLite maintenance_schedules
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(theme.metrics.radiusLg),
@@ -526,7 +543,7 @@ fun GarageBikeDetailDefaultScreen(
                 verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
             ) {
                 TvInverseHeaderPill(
-                    title = "ОБСЛУЖИВАНИЕ КОМПОНЕНТОВ",
+                    title = "ОБСЛУЖИВАНИЕ · MAIN.SQLITE",
                     value = garage.chainRemainingText,
                 )
                 TvLeaderRow(
@@ -559,6 +576,10 @@ fun GarageBikeDetailDefaultScreen(
                     TvSecondaryButton(
                         title = "СМАЗАНО · СБРОСИТЬ ЦЕПЬ В 0 КМ",
                         onClick = onResetChainLubrication,
+                    )
+                    TvSecondaryButton(
+                        title = "СБРОСИТЬ ТО / КОЛОДКИ В 0 КМ",
+                        onClick = onResetPadsWear,
                     )
                 }
             }
@@ -751,11 +772,13 @@ fun GarageEditBikeScreen(
 
 @Composable
 fun DataHubScreen(
+    territoryDashboard: TerritoryDashboardProjection,
     bulkImport: BulkImportDisplayProjection,
     databaseSummary: AtlasDatabaseSummary,
     backupStatusMessage: String?,
     backupStatusTone: TvToastTone,
     isBackupBusy: Boolean,
+    onOpenMilestonePostcard: () -> Unit,
     onPickImportFiles: () -> Unit,
     onOpenImportDetails: () -> Unit,
     onExportAtlasZip: () -> Unit,
@@ -780,10 +803,210 @@ fun DataHubScreen(
             color = theme.colors.inkPrimary,
         )
         Text(
-            text = "Импорт треков и ручной бэкап Атласа работают на 100% локально на Android (SAF) — без облачной привязки.",
+            text = "Остров территории, достижения по 4 столпам, локальный импорт треков и .zip бэкап Атласа.",
             style = theme.typography.bodyRegular.textStyle,
             color = theme.colors.inkSecondary,
         )
+
+        // Territory Island & 4 Achievement Pillars Dashboard Card
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(theme.metrics.radiusLg),
+            color = theme.colors.surfaceAtlasDock,
+            border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(theme.metrics.spacingMd),
+                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+            ) {
+                TvInverseHeaderPill(
+                    title = "ОСТРОВ TERRITORY · H3 BFS",
+                    value = "${territoryDashboard.masteryPercentInt}% · ${territoryDashboard.regionName.uppercase()}",
+                )
+
+                // Active region exploration & 25/50/75/90% milestone pills
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = territoryDashboard.nextMilestoneText,
+                            style = theme.typography.bodyMedium.textStyle.copy(fontWeight = FontWeight.SemiBold),
+                            color = theme.colors.inkPrimary,
+                        )
+                        Text(
+                            text = "${TraVerseUiProjector.formatIntSpaced(territoryDashboard.shareableHexCount)} H3",
+                            style = theme.typography.monoCapsule.textStyle,
+                            color = theme.colors.accentCorridor,
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(theme.metrics.spacingSm)
+                            .clip(RoundedCornerShape(theme.metrics.radiusPill))
+                            .background(theme.colors.surfaceAtlasCard),
+                    ) {
+                        val barFraction = territoryDashboard.masteryProgressFraction.coerceIn(0f, 1f)
+                        if (barFraction > 0f) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(barFraction)
+                                    .fillMaxHeight()
+                                    .clip(RoundedCornerShape(theme.metrics.radiusPill))
+                                    .background(theme.colors.accentAmber),
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                    ) {
+                        TerritoryMilestoneEvaluator.REGION_MASTERY_PERCENT_THRESHOLDS.forEach { threshold ->
+                            val reached = territoryDashboard.masteryPercentInt >= threshold
+                            Surface(
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(theme.metrics.radiusSm),
+                                color = if (reached) theme.colors.surfaceInversePill else theme.colors.surfaceAtlasCard,
+                                border = BorderStroke(
+                                    theme.hairlineBorder,
+                                    if (reached) theme.colors.accentAmber else theme.colors.borderAtlasSubtle,
+                                ),
+                            ) {
+                                Text(
+                                    text = "$threshold%",
+                                    style = theme.typography.monoCapsule.textStyle,
+                                    color = if (reached) theme.colors.accentAmber else theme.colors.inkMuted,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = theme.metrics.spacingXs),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Largest connected Territory Island stat
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(theme.metrics.radiusMd),
+                    color = theme.colors.surfaceAtlasCard,
+                    border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(theme.metrics.spacingMd),
+                        verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                    ) {
+                        TvLeaderRow(
+                            label = "ОСТРОВ ТЕРРИТОРИИ (СВЯЗНЫЙ H3)",
+                            value = "${TraVerseUiProjector.formatIntSpaced(territoryDashboard.largestIslandCount)} ГЕКСОВ",
+                            accent = TvLeaderRowAccent.Amber,
+                        )
+                        TvLeaderRow(
+                            label = "ВСЕГО ОСТРОВОВ · ДОСТИЖЕНИЯ",
+                            value = "${territoryDashboard.totalIslandCount} ОСТР. · ${territoryDashboard.unlockedAchievementsCount}/${territoryDashboard.totalAchievementsCount}",
+                            accent = TvLeaderRowAccent.Cobalt,
+                        )
+                    }
+                }
+
+                // 4 Achievement Pillars progress badges
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                ) {
+                    Text(
+                        text = "4 СТОЛПА ДОСТИЖЕНИЙ",
+                        style = theme.typography.monoCapsule.textStyle,
+                        color = theme.colors.inkMuted,
+                    )
+                    territoryDashboard.pillars.chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                        ) {
+                            pair.forEach { pillarUi ->
+                                Surface(
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(theme.metrics.radiusMd),
+                                    color = theme.colors.surfaceAtlasCard,
+                                    border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(theme.metrics.spacingSm),
+                                        verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = pillarUi.titleRu,
+                                                style = theme.typography.bodyCaption.textStyle.copy(fontWeight = FontWeight.SemiBold),
+                                                color = theme.colors.inkPrimary,
+                                                maxLines = 1,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            Text(
+                                                text = pillarUi.badgeSummary,
+                                                style = theme.typography.monoCapsule.textStyle,
+                                                color = if (pillarUi.unlockedCount > 0) theme.colors.accentAmber else theme.colors.inkMuted,
+                                            )
+                                        }
+                                        Text(
+                                            text = pillarUi.progressLabel,
+                                            style = theme.typography.monoCapsule.textStyle,
+                                            color = theme.colors.inkSecondary,
+                                            maxLines = 1,
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(theme.metrics.spacingXs)
+                                                .clip(RoundedCornerShape(theme.metrics.radiusPill))
+                                                .background(theme.colors.surfaceBase),
+                                        ) {
+                                            val frac = pillarUi.progressFraction.coerceIn(0f, 1f)
+                                            if (frac > 0f) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth(frac)
+                                                        .fillMaxHeight()
+                                                        .clip(RoundedCornerShape(theme.metrics.radiusPill))
+                                                        .background(
+                                                            if (pillarUi.unlockedCount > 0) theme.colors.accentAmber else theme.colors.accentCorridor,
+                                                        ),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                TvPrimaryButton(
+                    title = "ОТКРЫТКА ВЕХИ 9:16",
+                    onClick = onOpenMilestonePostcard,
+                )
+            }
+        }
 
         // Local Bulk Import section (Android-honest, zero Apple HealthKit CTA)
         Surface(
@@ -1168,6 +1391,226 @@ fun SettingsBackupManualZipScreen(
             )
 
             TraVerseLegalLinksRow()
+        }
+    }
+}
+
+@Composable
+fun DataMilestoneShareCardScreen(
+    spec: MilestonePostcardSpec,
+    statusMessage: String?,
+    statusTone: TvToastTone,
+    isRenderingPng: Boolean,
+    onShareMilestonePostcard: () -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val theme = LocalTvTheme.current
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(theme.colors.surfaceBase),
+    ) {
+        TraVerseSecondaryTopBar(
+            parentLabel = "Данные",
+            screenTitle = "Открытка вехи 9:16",
+            onBack = onBack,
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .navigationBarsPadding()
+                .padding(horizontal = theme.metrics.safeAreaSide, vertical = theme.metrics.spacingMd),
+            verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+        ) {
+            TvInverseHeaderPill(
+                title = "TRAVERSE · ВЕХА АТЛАСА",
+                value = spec.headerBadgeText,
+            )
+
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                shape = RoundedCornerShape(theme.metrics.radiusXl),
+                color = theme.colors.surfaceCard,
+                border = BorderStroke(theme.hairlineBorder, theme.colors.borderSubtle),
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                    ) {
+                        val gridColor = theme.colors.borderSubtle
+                        val corridorColor = theme.mapFog.corridorStroke
+                        val amberColor = theme.colors.accentAmber
+                        val haloColor = theme.colors.inkInverse
+                        val privacyFill = theme.mapFog.privacyZone
+                        val privacyStroke = theme.colors.borderFocus
+
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val w = size.width
+                            val h = size.height
+                            val cols = 6
+                            val rows = 8
+                            for (c in 1 until cols) {
+                                val x = w * (c.toFloat() / cols.toFloat())
+                                drawLine(color = gridColor, start = Offset(x, 0f), end = Offset(x, h), strokeWidth = 1f)
+                            }
+                            for (r in 1 until rows) {
+                                val y = h * (r.toFloat() / rows.toFloat())
+                                drawLine(color = gridColor, start = Offset(0f, y), end = Offset(w, y), strokeWidth = 1f)
+                            }
+
+                            val scaleX = w / (PostcardGeometryLayout.POSTCARD_WIDTH_PX - 128f)
+                            val scaleY = h / 1144f
+
+                            if (spec.showPrivacyZoneChip) {
+                                val markers = spec.constellation.privacyZoneMarkers
+                                for (marker in markers) {
+                                    val cx = (marker.x - 64f) * scaleX
+                                    val cy = (marker.y - 176f) * scaleY
+                                    val radius = w * 0.08f
+                                    drawCircle(color = privacyFill, radius = radius, center = Offset(cx, cy))
+                                    drawCircle(
+                                        color = privacyStroke,
+                                        radius = radius,
+                                        center = Offset(cx, cy),
+                                        style = Stroke(
+                                            width = 2.5f,
+                                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f),
+                                        ),
+                                    )
+                                }
+                            }
+
+                            val dotRadius = when {
+                                spec.constellation.dots.size <= 30 -> w * 0.028f
+                                spec.constellation.dots.size <= 150 -> w * 0.019f
+                                else -> w * 0.012f
+                            }
+                            for (dot in spec.constellation.dots) {
+                                val cx = (dot.x - 64f) * scaleX
+                                val cy = (dot.y - 176f) * scaleY
+                                val r = if (dot.isLargestIsland) dotRadius * 1.1f else dotRadius
+                                val path = Path().apply {
+                                    for (i in 0 until 6) {
+                                        val angle = (PI / 3.0) * i - (PI / 6.0)
+                                        val px = cx + (r * cos(angle)).toFloat()
+                                        val py = cy + (r * sin(angle)).toFloat()
+                                        if (i == 0) moveTo(px, py) else lineTo(px, py)
+                                    }
+                                    close()
+                                }
+                                if (dot.isLargestIsland) {
+                                    drawPath(
+                                        path = path,
+                                        color = if (dot.isFrontier) amberColor.copy(alpha = 0.85f) else corridorColor.copy(alpha = 0.78f),
+                                    )
+                                    drawPath(
+                                        path = path,
+                                        color = if (dot.isFrontier) amberColor else haloColor,
+                                        style = Stroke(width = if (dot.isFrontier) 2.5f else 1.2f),
+                                    )
+                                } else {
+                                    drawPath(path = path, color = corridorColor.copy(alpha = 0.45f))
+                                }
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(theme.metrics.spacingMd)
+                                .clip(RoundedCornerShape(theme.metrics.radiusPill))
+                                .background(theme.colors.surfaceInversePill)
+                                .padding(horizontal = theme.metrics.spacingMd, vertical = theme.metrics.spacingXs),
+                        ) {
+                            Text(
+                                text = spec.achievementBadgeText,
+                                style = theme.typography.monoCapsule.textStyle,
+                                color = theme.colors.inkInverse,
+                            )
+                        }
+
+                        if (spec.showPrivacyZoneChip) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(
+                                        start = theme.metrics.spacingMd,
+                                        bottom = theme.metrics.touchHudPrimary + theme.metrics.spacingMd,
+                                    )
+                                    .clip(RoundedCornerShape(theme.metrics.radiusSm))
+                                    .background(theme.colors.borderFocus)
+                                    .padding(horizontal = theme.metrics.spacingSm, vertical = theme.metrics.spacingXs),
+                            ) {
+                                Text(
+                                    text = "PRIVACY ZONE",
+                                    style = theme.typography.monoCapsule.textStyle,
+                                    color = theme.colors.inkOnAccent,
+                                )
+                            }
+                        }
+
+                        TvOverlayBadge(
+                            leadingText = spec.privacyBadgeText,
+                            trailingText = spec.attributionText,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(horizontal = theme.metrics.spacingMd, vertical = theme.metrics.spacingMd),
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(theme.colors.surfaceDock)
+                            .padding(theme.metrics.spacingLg),
+                        verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                    ) {
+                        Text(
+                            text = spec.islandStatText,
+                            style = theme.typography.headingH1.textStyle.copy(fontWeight = FontWeight.Bold),
+                            color = theme.colors.accentAmber,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = spec.headlineText,
+                            style = theme.typography.headingH2.textStyle.copy(fontWeight = FontWeight.SemiBold),
+                            color = theme.colors.inkPrimary,
+                        )
+                        TvLeaderRow(
+                            label = spec.unlockedHexesText,
+                            value = "H3 RES 10",
+                            accent = TvLeaderRowAccent.Cobalt,
+                        )
+                        Text(
+                            text = spec.privacySummaryText,
+                            style = theme.typography.bodyCaption.textStyle,
+                            color = theme.colors.inkSecondary,
+                        )
+                    }
+                }
+            }
+
+            if (!statusMessage.isNullOrBlank()) {
+                TvToast(message = statusMessage, tone = statusTone)
+            }
+
+            TvPrimaryButton(
+                title = "ПОДЕЛИТЬСЯ",
+                onClick = onShareMilestonePostcard,
+                state = if (isRenderingPng) TvPrimaryButtonState.Loading else TvPrimaryButtonState.Default,
+            )
+            TvSecondaryButton(
+                title = "ВЕРНУТЬСЯ В ДАННЫЕ",
+                onClick = onBack,
+            )
         }
     }
 }

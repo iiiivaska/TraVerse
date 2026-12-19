@@ -88,6 +88,8 @@ public struct TraVerseRootView: View {
             PostRideShareCardView(store: store)
         case .dataHub:
             DataHubView(store: store)
+        case .dataMilestoneShareCard:
+            DataMilestoneShareCardView(store: store)
         case .settingsHub:
             SettingsHubView(store: store)
         case .importLocalBulkZip:

@@ -40,6 +40,7 @@ public enum TraVerseScreenRoute: String, CaseIterable, Sendable, Equatable, Hash
     case postRideShareCard = "PostRide/ShareCard/PrivacyZone"
 
     case dataHub = "Data/Hub/Light"
+    case dataMilestoneShareCard = "Data/MilestoneShareCard/9x16"
     case settingsHub = "Settings/Hub/Light"
     case importLocalBulkZip = "Import/Local/BulkZip"
     case settingsPrivacyZoneEdit = "Settings/PrivacyZone/Edit"
@@ -60,7 +61,7 @@ public enum TraVerseScreenRoute: String, CaseIterable, Sendable, Equatable, Hash
             return .atlasMap
         case .rideHudActiveSunlight, .rideHudActiveNight, .rideHudGpsLostTunnel, .postRideAntiCheat, .postRideShareCard:
             return .activeRide
-        case .dataHub, .settingsHub, .importLocalBulkZip, .settingsPrivacyZoneEdit, .garageBikeDetail, .garageEditBike, .settingsBackupManualZip:
+        case .dataHub, .dataMilestoneShareCard, .settingsHub, .importLocalBulkZip, .settingsPrivacyZoneEdit, .garageBikeDetail, .garageEditBike, .settingsBackupManualZip:
             return .importPrivacyGarageBackup
         case .paywallProOffer, .paywallProFreeComparison:
             return .paywall
@@ -84,6 +85,7 @@ public enum TraVerseScreenRoute: String, CaseIterable, Sendable, Equatable, Hash
         case .postRideAntiCheat: return "88:772"
         case .postRideShareCard: return "88:839"
         case .dataHub: return "179:1135"
+        case .dataMilestoneShareCard: return "179:1136"
         case .settingsHub: return "179:1208"
         case .importLocalBulkZip: return "88:898"
         case .settingsPrivacyZoneEdit: return "88:958"

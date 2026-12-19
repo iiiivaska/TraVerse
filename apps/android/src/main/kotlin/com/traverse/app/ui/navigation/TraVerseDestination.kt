@@ -145,6 +145,12 @@ enum class TraVerseDestination(
         figmaNodeId = "179:1135",
         defaultThemeMode = TvThemeMode.AtlasLight,
     ),
+    DataMilestoneShareCard(
+        flow = TraVerseFlow.IMPORT_PRIVACY_GARAGE_BACKUP,
+        figmaScreenName = "Data/MilestoneShareCard/9x16",
+        figmaNodeId = "179:1136",
+        defaultThemeMode = TvThemeMode.AtlasDark,
+    ),
     SettingsHub(
         flow = TraVerseFlow.IMPORT_PRIVACY_GARAGE_BACKUP,
         figmaScreenName = "Settings/Hub/Light",
@@ -200,6 +206,7 @@ enum class TraVerseDestination(
             GarageEditBike,
             -> RootTab.GARAGE
             DataHub,
+            DataMilestoneShareCard,
             ImportLocalBulkZip,
             SettingsBackupManualZip,
             -> RootTab.DATA

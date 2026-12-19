@@ -1,0 +1,509 @@
+import Foundation
+import SQLite3
+import TraVerseAppCore
+import TraVerseAppUI
+import TraVerseDesignSystem
+import XCTest
+
+final class MaintenanceIslandAndMilestonePostcardTests: XCTestCase {
+    private func makeTempDir(_ label: String) throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("traverse-pr6-\(label)-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    func testSqliteMaintenanceSchedulesMigrationCascadeAndBackupV2AndV1Restore() throws {
+        let dir1 = try makeTempDir("sqlite-maint-src")
+        let dir2 = try makeTempDir("sqlite-maint-dst-v2")
+        let dir3 = try makeTempDir("sqlite-maint-dst-v1")
+        defer {
+            try? FileManager.default.removeItem(at: dir1)
+            try? FileManager.default.removeItem(at: dir2)
+            try? FileManager.default.removeItem(at: dir3)
+        }
+
+        let db1URL = dir1.appendingPathComponent("main.sqlite")
+        let store1 = try SqliteAtlasMainStore(mainSqliteURL: db1URL)
+        defer { store1.close() }
+
+        let bikeKeepId = TraVerseUuidV7Generator.generate()
+        let bikeDeleteId = TraVerseUuidV7Generator.generate()
+        try store1.saveBikeSync(PersistedBike(
+            id: bikeKeepId,
+            name: "Canyon Grizl CF 7",
+            valhallaProfile: .lightGravel,
+            chainKmOffset: -195.0,
+            chainKmLimit: 300.0,
+            padsKmOffset: -640.0,
+            padsKmLimit: 1500.0,
+            isDefault: true,
+            createdAtMs: 1_760_000_000_000
+        ))
+        try store1.saveBikeSync(PersistedBike(
+            id: bikeDeleteId,
+            name: "Commuter",
+            valhallaProfile: .city,
+            chainKmOffset: 10.0,
+            chainKmLimit: 300.0,
+            padsKmOffset: 20.0,
+            padsKmLimit: 1500.0,
+            isDefault: false,
+            createdAtMs: 1_760_000_000_001
+        ))
+
+        // Verify maintenance_schedules rows are created in SQLite for both bikes
+        let keepSchedules = try store1.listMaintenanceSchedulesSync(bikeId: bikeKeepId)
+        XCTAssertEqual(keepSchedules.count, 2)
+        let deleteSchedulesBefore = try store1.listMaintenanceSchedulesSync(bikeId: bikeDeleteId)
+        XCTAssertEqual(deleteSchedulesBefore.count, 2)
+
+        // Verify ON DELETE CASCADE removes bikeDeleteId schedules automatically
+        XCTAssertTrue(try store1.deleteBikeSync(bikeId: bikeDeleteId))
+        let deleteSchedulesAfter = try store1.listMaintenanceSchedulesSync(bikeId: bikeDeleteId)
+        XCTAssertEqual(deleteSchedulesAfter.count, 0)
+
+        // Export v2 backup entries and verify manifest formatVersion == 2 + maintenance_schedules.json
+        let v2Entries = try store1.exportBackupEntriesSync(exportedAtMs: 1_760_000_100_000)
+        XCTAssertNotNil(v2Entries["maintenance_schedules.json"])
+        let manifestObj = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(XCTUnwrap(v2Entries["manifest.json"]).utf8)) as? [String: Any]
+        )
+        XCTAssertEqual(manifestObj["formatVersion"] as? Int, 2)
+        XCTAssertEqual(manifestObj["maintenanceScheduleCount"] as? Int, 2)
+        XCTAssertEqual(manifestObj["includesHealthKitData"] as? Bool, false)
+
+        // Restore v2 backup into fresh DB and verify signed chain/pads wear survives 100%
+        let store2 = try SqliteAtlasMainStore(mainSqliteURL: dir2.appendingPathComponent("main.sqlite"))
+        defer { store2.close() }
+        _ = try store2.restoreBackupEntriesSync(v2Entries)
+        let restoredBikesV2 = try store2.listBikesSync()
+        let restoredKeep = try XCTUnwrap(restoredBikesV2.first(where: { $0.id == bikeKeepId }))
+        XCTAssertEqual(restoredKeep.chainKmOffset, -195.0, accuracy: 0.001)
+        XCTAssertEqual(restoredKeep.padsKmOffset, -640.0, accuracy: 0.001)
+        XCTAssertEqual(try store2.listMaintenanceSchedulesSync(bikeId: bikeKeepId).count, 2)
+
+        // Restore legacy v1 backup (without maintenance_schedules.json) cleanly and verify automatic migration
+        var v1Entries = v2Entries
+        v1Entries.removeValue(forKey: "maintenance_schedules.json")
+        var v1Manifest = manifestObj
+        v1Manifest["formatVersion"] = 1
+        v1Manifest.removeValue(forKey: "maintenanceScheduleCount")
+        v1Entries["manifest.json"] = String(
+            decoding: try JSONSerialization.data(withJSONObject: v1Manifest, options: [.sortedKeys]),
+            as: UTF8.self
+        )
+        let store3 = try SqliteAtlasMainStore(mainSqliteURL: dir3.appendingPathComponent("main.sqlite"))
+        defer { store3.close() }
+        _ = try store3.restoreBackupEntriesSync(v1Entries)
+        let restoredBikesV1 = try store3.listBikesSync()
+        let migratedBike = try XCTUnwrap(restoredBikesV1.first(where: { $0.id == bikeKeepId }))
+        XCTAssertEqual(migratedBike.chainKmOffset, -195.0, accuracy: 0.001)
+        XCTAssertEqual(try store3.listMaintenanceSchedulesSync(bikeId: bikeKeepId).count, 2)
+    }
+
+    func testIterativeH3BfsTerritoryIslandAchievementsAndPrivacyMaskedMilestoneSpec() {
+        // 1. Iterative BFS over a 2,000-hex chain + a separate 50-hex cluster
+        let chainIds = Set((1...2000).map(UInt64.init))
+        let secondCluster = Set((10_000...10_049).map(UInt64.init))
+        let allHexes = chainIds.union(secondCluster)
+
+        let stats = TerritoryMilestoneEvaluator.computeIslands(hexIds: allHexes) { cell in
+            var neighbors: [UInt64] = [cell]
+            if cell > 1 { neighbors.append(cell - 1) }
+            neighbors.append(cell + 1)
+            return neighbors
+        }
+        XCTAssertEqual(stats.largestIslandCount, 2000)
+        XCTAssertEqual(stats.secondLargestIslandCount, 50)
+        XCTAssertEqual(stats.totalIslandCount, 2)
+        XCTAssertEqual(stats.description, "TerritoryIslandStats(<redacted>)")
+
+        // 2. Dashboard & 25/50/75/90% milestone evaluation
+        let c1: UInt64 = 101
+        let c2: UInt64 = 102
+        let c3: UInt64 = 103
+        let smallSet: Set<UInt64> = [c1, c2, c3]
+        let neighbors: (UInt64) -> [UInt64] = { cell in
+            switch cell {
+            case c1: return [c1, c2]
+            case c2: return [c1, c2, c3]
+            case c3: return [c2, c3]
+            default: return [cell]
+            }
+        }
+        let coords: [UInt64: RedactedGeoPoint] = [
+            c1: RedactedGeoPoint(latDeg: 55.7500, lonDeg: 37.6100), // inside home zone
+            c2: RedactedGeoPoint(latDeg: 55.7700, lonDeg: 37.6300),
+            c3: RedactedGeoPoint(latDeg: 55.7720, lonDeg: 37.6350),
+        ]
+
+        let dash = TerritoryMilestoneEvaluator.evaluateDashboard(
+            shareableHexIds: smallSet,
+            regionName: "Москва",
+            activePackTotalRideableHexCount: 10,
+            exploredPackCount: 1,
+            completedQuestsCount: 2,
+            neighborsOf: neighbors
+        )
+        XCTAssertEqual(dash.shareableHexCount, 3)
+        XCTAssertEqual(dash.masteryPercentInt, 30)
+        XCTAssertEqual(dash.reachedMilestonePercent, 25)
+        XCTAssertEqual(dash.nextMilestonePercent, 50)
+        XCTAssertEqual(dash.largestIslandCount, 3)
+        XCTAssertEqual(dash.pillars.count, 4)
+
+        let homeZone = PersistedPrivacyZone(
+            id: TraVerseUuidV7Generator.generate(),
+            name: "Дом",
+            kind: "HOME",
+            centerLatDeg: 55.7500,
+            centerLonDeg: 37.6100,
+            radiusMeters: 500.0,
+            jitterLatDeg: 0.0,
+            jitterLonDeg: 0.0,
+            createdAtMs: 1_000,
+            active: true
+        )
+
+        let specWithZone = TerritoryMilestoneEvaluator.buildMilestonePostcardSpec(
+            dashboard: dash,
+            shareableHexIds: smallSet,
+            activePrivacyZones: [homeZone],
+            hexCenterResolver: { coords[$0] },
+            neighborsOf: neighbors
+        )
+        XCTAssertEqual(specWithZone.headerBadgeText, "ДОМ СКРЫТ")
+        XCTAssertTrue(specWithZone.showPrivacyZoneChip)
+        XCTAssertEqual(specWithZone.attributionText, "© OpenStreetMap contributors")
+        XCTAssertEqual(specWithZone.dots.count, 2)
+        XCTAssertEqual(specWithZone.maskedOutHexCount, 1)
+        XCTAssertTrue(specWithZone.headlineText.contains("25%"))
+        XCTAssertEqual(specWithZone.description, "MilestonePostcardSpec(<redacted>)")
+
+        let specWithoutZone = TerritoryMilestoneEvaluator.buildMilestonePostcardSpec(
+            dashboard: dash,
+            shareableHexIds: smallSet,
+            activePrivacyZones: [],
+            hexCenterResolver: { coords[$0] },
+            neighborsOf: neighbors
+        )
+        XCTAssertEqual(specWithoutZone.headerBadgeText, "ЗОНА НЕ ЗАДАНА")
+        XCTAssertFalse(specWithoutZone.showPrivacyZoneChip)
+        XCTAssertEqual(specWithoutZone.dots.count, 3)
+        XCTAssertEqual(specWithoutZone.maskedOutHexCount, 0)
+    }
+
+    @MainActor
+    func testMilestonePostcardRendersExact1080x1920PngInLightAndDarkThemes() throws {
+        let dash = TerritoryDashboardSnapshot(
+            regionName: "Москва",
+            shareableHexCount: 37,
+            masteryPercentInt: 31,
+            masteryProgressFraction: 0.31,
+            reachedMilestonePercent: 25,
+            nextMilestonePercent: 50,
+            nextMilestoneText: "Следующая веха: 50% региона",
+            largestIslandCount: 37,
+            totalIslandCount: 1,
+            unlockedAchievementsCount: 3,
+            totalAchievementsCount: 21,
+            pillars: TerritoryDashboardSnapshot.defaultEmptyPillars,
+            islandStats: TerritoryIslandStats(
+                largestIslandHexIds: [1, 2, 3],
+                largestIslandCount: 3,
+                totalIslandCount: 1,
+                secondLargestIslandCount: 0
+            )
+        )
+        let spec = MilestonePostcardSpec(
+            regionName: "Москва",
+            headlineText: "МОСКВА · ОСВОЕНО 25%",
+            islandStatText: "ОСТРОВ · 37 ГЕКСОВ",
+            unlockedHexesText: "37 ГЕКСОВ H3 · 1 ОСТР.",
+            achievementBadgeText: "ВЕХА 25% · 3/21 ДОСТИЖЕНИЙ",
+            headerBadgeText: "ДОМ СКРЫТ",
+            privacyBadgeText: "Privacy Zone скрыта",
+            privacySummaryText: "Зона «Дом» скрыта (+100 м буфер) · без данных Apple Health",
+            showPrivacyZoneChip: true,
+            attributionText: "© OpenStreetMap contributors",
+            dots: [
+                MilestoneHexDot(normalizedX: 0.45, normalizedY: 0.45, isLargestIsland: true, isFrontier: false),
+                MilestoneHexDot(normalizedX: 0.55, normalizedY: 0.50, isLargestIsland: true, isFrontier: true),
+            ],
+            privacyZoneMarkers: [MilestoneNormalizedPoint(x: 0.28, y: 0.70)],
+            maskedOutHexCount: 2
+        )
+
+        for mode in [TvThemeMode.atlasLight, TvThemeMode.atlasDark] {
+            let url = try XCTUnwrap(
+                DataMilestoneShareCardView.renderMilestonePostcardPng(spec: spec, theme: TvTheme.resolve(mode))
+            )
+            XCTAssertEqual(url.lastPathComponent, "traverse-milestone-9x16.png")
+            let data = try Data(contentsOf: url)
+            XCTAssertGreaterThan(data.count, 1024)
+            // PNG signature + IHDR width/height bytes (big-endian at offsets 16..23)
+            let pngSig: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+            XCTAssertEqual(Array(data.prefix(8)), pngSig)
+            let width = data.subdata(in: 16..<20).withUnsafeBytes { $0.load(as: UInt32.self).bigEndian }
+            let height = data.subdata(in: 20..<24).withUnsafeBytes { $0.load(as: UInt32.self).bigEndian }
+            XCTAssertEqual(width, 1080)
+            XCTAssertEqual(height, 1920)
+        }
+        // Repeated share taps must overwrite the same fixed temporary file without creating UUID clutter.
+        let firstURL = try XCTUnwrap(
+            DataMilestoneShareCardView.renderMilestonePostcardPng(spec: spec, theme: TvTheme.resolve(.atlasLight))
+        )
+        let secondURL = try XCTUnwrap(
+            DataMilestoneShareCardView.renderMilestonePostcardPng(spec: spec, theme: TvTheme.resolve(.atlasDark))
+        )
+        XCTAssertEqual(firstURL, secondURL)
+        XCTAssertEqual(secondURL.lastPathComponent, "traverse-milestone-9x16.png")
+        try? FileManager.default.removeItem(at: secondURL)
+        _ = dash
+    }
+
+    @MainActor
+    func testQuestRidePersistsQuestIdUnlocksQuestsPillarAndRefreshesDashboardOnFinishAndImport() async throws {
+        let dir = try makeTempDir("quest-pillar")
+        let restoreDir = try makeTempDir("quest-pillar-restore")
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            try? FileManager.default.removeItem(at: restoreDir)
+        }
+
+        let storeDb = try SqliteAtlasMainStore(mainSqliteURL: dir.appendingPathComponent("main.sqlite"))
+        defer { storeDb.close() }
+
+        let riderId = TraVerseUuidV7Generator.generate()
+        let questId = TraVerseUuidV7Generator.generate()
+        let freeRideId = TraVerseUuidV7Generator.generate()
+        let questRideId = TraVerseUuidV7Generator.generate()
+
+        try storeDb.saveMainRideSync(record: AtlasMainRideRecord(
+            rideId: freeRideId,
+            riderId: riderId,
+            questId: nil,
+            title: "Свободный заезд",
+            startedAtMs: 1_760_000_000_000,
+            endedAtMs: 1_760_000_600_000,
+            distanceMeters: 2_000,
+            startH3Res8: 0x881f1d4817fffff,
+            unlockedHexIds: [0x8a1f1d481707fff],
+            res7FilterHexIds: [0x871f1d481ffffff],
+            fixes: []
+        ))
+        XCTAssertEqual(try storeDb.completedQuestsCountSync(), 0)
+
+        try storeDb.saveMainRideSync(record: AtlasMainRideRecord(
+            rideId: questRideId,
+            riderId: riderId,
+            questId: questId,
+            title: "Квест: Центр",
+            startedAtMs: 1_760_001_000_000,
+            endedAtMs: 1_760_001_600_000,
+            distanceMeters: 3_500,
+            startH3Res8: 0x881f1d4817fffff,
+            unlockedHexIds: [0x8a1f1d481717fff],
+            res7FilterHexIds: [0x871f1d481ffffff],
+            fixes: []
+        ))
+        XCTAssertEqual(try storeDb.completedQuestsCountSync(), 1)
+
+        // Verify v2 backup round-trip preserves quest_id
+        let backupEntries = try storeDb.exportBackupEntriesSync(exportedAtMs: 1_760_002_000_000)
+        let restoredDb = try SqliteAtlasMainStore(mainSqliteURL: restoreDir.appendingPathComponent("main.sqlite"))
+        defer { restoredDb.close() }
+        _ = try restoredDb.restoreBackupEntriesSync(backupEntries)
+        XCTAssertEqual(try restoredDb.completedQuestsCountSync(), 1)
+
+        // Verify TraVerseUiStore forwards questId on startQuestRide and refreshes territoryDashboard on completion + import
+        final class CapturingForwarder: TraVerseKmpIntentForwarding, @unchecked Sendable {
+            private let lock = NSLock()
+            private var _capturedQuestId: String?
+            var capturedQuestId: String? { lock.withLock { _capturedQuestId } }
+
+            func startRide(title: String?) -> Bool { true }
+            func startRide(title: String?, questId: String?) -> Bool {
+                lock.withLock { _capturedQuestId = questId }
+                return true
+            }
+            func loadPostRideSummary(rideId: String) {}
+            func loadCompletedRideSummaryIfAvailable() {}
+            func prepareExportPreview(seed: Int64, forSocialShare: Bool) {}
+            func savePrivacyZone(name: String, radiusMeters: Double, center: RedactedGeoPoint?) -> Bool { true }
+            func startActivityImport(fileURLs: [URL]) -> Bool { true }
+            func overrideQuarantinedDescent() {}
+            func selectPaywallSku(_ sku: TraVersePaywallSku) {}
+            func purchaseSelectedSku() {}
+            func continueFree() {}
+        }
+        struct StubImportPort: TraVerseActivityImportPort {
+            func startImport(fileURLs: [URL]) async throws -> ActivityImportDispatchResult {
+                ActivityImportDispatchResult(archiveName: "import.gpx", queuedFileCount: 1, completedHexCount: 2)
+            }
+        }
+        final class StubLocationSession: LocationSessionPort, @unchecked Sendable {
+            var authorizationStatus: LocationAuthorizationStatus = .authorizedAlways
+            func startBackgroundSession(rideId: String) throws {}
+            func stopBackgroundSession() {}
+        }
+        final class StubNativeCore: NativeCoreBridging, @unchecked Sendable {
+            func abiSnapshot() throws -> NativeCoreABISnapshot {
+                NativeCoreABISnapshot(recAbiVersion: 1, recH3PinMajor: 4, routeAbiVersion: 1, fogAbiVersion: 1, fogH3PinMajor: 4)
+            }
+            func close() {}
+        }
+        final class StubHealthKit: HealthKitPort, @unchecked Sendable {
+            func purgeAllHealthKitData() {}
+        }
+        final class StubEntitlements: RevenueCatEntitlementPort, @unchecked Sendable {
+            func fetchRemoteCustomerIdIfOnline() async -> String? { nil }
+        }
+
+        let forwarder = CapturingForwarder()
+        let screens = PresentationScreenBundle(
+            atlasMap: TraVerseLiveScreenPort(id: "atlas"),
+            activeRideHud: TraVerseLiveScreenPort(id: "hud"),
+            postRideSummary: TraVerseLiveScreenPort(id: "summary"),
+            bulkImport: TraVerseLiveScreenPort(id: "import"),
+            privacyZone: TraVerseLiveScreenPort(id: "privacy"),
+            bikeGarage: TraVerseLiveScreenPort(id: "garage"),
+            paywall: TraVerseLiveScreenPort(id: "paywall")
+        )
+        let graph = try TraVerseAppGraph(
+            storagePaths: try TraVerseStoragePaths.defaultContainer(baseDirectory: dir),
+            nativeCore: StubNativeCore(),
+            locationSession: StubLocationSession(),
+            healthKit: StubHealthKit(),
+            entitlements: StubEntitlements(),
+            redactor: TraVerseProductionRedactor(),
+            screens: screens
+        )
+        defer { graph.close() }
+        let uiStore = TraVerseUiStore(
+            appGraph: graph,
+            activityImportPort: StubImportPort(),
+            intentForwarder: forwarder
+        )
+        var questCount = 0
+        var shareableCells: Set<UInt64> = []
+        uiStore.onCompletedQuestsCount = { questCount }
+        uiStore.onShareableUnlockedHexIds = { shareableCells }
+        uiStore.setActiveQuestRoute(
+            [RedactedGeoPoint(latDeg: 55.75, lonDeg: 37.61), RedactedGeoPoint(latDeg: 55.76, lonDeg: 37.62)],
+            totalDistanceMeters: 1_500,
+            questId: questId
+        )
+        uiStore.startQuestRide(questTitle: "Квест: Центр")
+        XCTAssertEqual(forwarder.capturedQuestId, questId)
+
+        // Finishing the quest ride refreshes territoryDashboard automatically
+        questCount = 1
+        shareableCells = [0x8a1f1d481717fff]
+        uiStore.notifyCompletedRideAvailable(rideId: questRideId)
+        let questsPillar = try XCTUnwrap(uiStore.territoryDashboard.pillars.first(where: { $0.pillar == .questsCompleted }))
+        XCTAssertEqual(questsPillar.unlockedCount, 1)
+
+        // Completing a bulk track import also refreshes territoryDashboard automatically
+        shareableCells = [0x8a1f1d481717fff, 0x8a1f1d481727fff, 0x8a1f1d481737fff]
+        await uiStore.handleImportedActivityFiles([dir.appendingPathComponent("ride.gpx")])
+        XCTAssertEqual(uiStore.territoryDashboard.shareableHexCount, 3)
+    }
+
+    @MainActor
+    func testCrossRegionHexesDoNotInflateActivePackMasteryAndNewChapterRequiresRealHexesInBothPacks() throws {
+        let packsRoot = try makeTempDir("tvhx-multipack")
+        defer { try? FileManager.default.removeItem(at: packsRoot) }
+
+        final class MinimalNativeCore: NativeCoreBridging, @unchecked Sendable {
+            func abiSnapshot() throws -> NativeCoreABISnapshot {
+                NativeCoreABISnapshot(recAbiVersion: 1, recH3PinMajor: 4, routeAbiVersion: 1, fogAbiVersion: 1, fogH3PinMajor: 4)
+            }
+            func decompressZstd(_ data: Data, maxOutputBytes: Int) throws -> Data { data }
+            func close() {}
+        }
+
+        // Build real uncompressed TVHX v1 hex_index.bin.zst files for SPb (10 hexes) and Moscow (10 hexes)
+        let spbPackHexes: [UInt64] = (1...10).map { 0x8a2200000000000 + UInt64($0) }
+        let moscowPackHexes: [UInt64] = (1...10).map { 0x8a1100000000000 + UInt64($0) }
+        try writeTvhxIndex(cells: spbPackHexes, to: packsRoot.appendingPathComponent("ru-spe-spb/hex_index.bin.zst"))
+        try writeTvhxIndex(cells: moscowPackHexes, to: packsRoot.appendingPathComponent("ru-mow-moscow/hex_index.bin.zst"))
+
+        let demProvider = RegionPackDemProvider(regionPacksDirectory: packsRoot, nativeCore: MinimalNativeCore())
+        XCTAssertEqual(demProvider.totalRideableHexCount(packId: "ru-spe-spb"), 10)
+        XCTAssertEqual(demProvider.totalRideableHexCount(packId: "ru-mow-moscow"), 10)
+
+        let uiStore = TraVerseUiStore()
+        uiStore.atlasMap.activePackName = "Санкт-Петербург"
+        uiStore.activeRegionPackTotalHexCount = 10
+        uiStore.regionPackManager = RegionPackManagerSnapshot(
+            packs: [
+                RegionPackManagerItemSnapshot(packId: "ru-spe-spb", displayName: "Санкт-Петербург", sizeBytes: 60_000_000, hexCount: 10, isDownloaded: true, isActive: true, isHomePack: true),
+                RegionPackManagerItemSnapshot(packId: "ru-mow-moscow", displayName: "Москва", sizeBytes: 94_000_000, hexCount: 10, isDownloaded: true, isActive: false, isHomePack: false),
+            ],
+            activePackId: "ru-spe-spb",
+            homePackId: "ru-spe-spb"
+        )
+        uiStore.onCountHexesInPack = { packId, ids in
+            demProvider.countUnlockedHexesInPack(packId: packId, unlockedHexIds: ids)
+        }
+        uiStore.onInstalledRegionPacks = {
+            [
+                InstalledRegionPackDescriptor(packId: "ru-spe-spb", totalRideableHexCount: 10),
+                InstalledRegionPackDescriptor(packId: "ru-mow-moscow", totalRideableHexCount: 10),
+            ]
+        }
+
+        // Case A: 2 downloaded packs, but user only has 5 shareable Moscow hexes (0 in active SPb)
+        var currentHexes = Set(moscowPackHexes.prefix(5))
+        uiStore.onShareableUnlockedHexIds = { currentHexes }
+        uiStore.refreshTerritoryDashboard()
+        XCTAssertEqual(uiStore.territoryDashboard.masteryPercentInt, 0, "Moscow hexes must NOT inflate SPb mastery %")
+        let masteryPillarA = try XCTUnwrap(uiStore.territoryDashboard.pillars.first(where: { $0.pillar == .regionMastery }))
+        XCTAssertEqual(masteryPillarA.unlockedCount, 0, "NEW_CHAPTER must stay locked when 2nd pack has 0 unlocked hexes")
+
+        // Case B: user unlocks 2 SPb hexes + 5 Moscow hexes -> SPb is 20% (NOT 70%), NEW_CHAPTER unlocks (1/5 in regionMastery)!
+        currentHexes.formUnion(spbPackHexes.prefix(2))
+        uiStore.refreshTerritoryDashboard()
+        XCTAssertEqual(uiStore.territoryDashboard.masteryPercentInt, 20, "SPb mastery must be strictly 2/10 = 20%, not 7/10 = 70%")
+        let masteryPillarB = try XCTUnwrap(uiStore.territoryDashboard.pillars.first(where: { $0.pillar == .regionMastery }))
+        XCTAssertEqual(masteryPillarB.unlockedCount, 1, "NEW_CHAPTER must unlock when both installed packs have real shareable hexes")
+    }
+
+    private func writeTvhxIndex(cells: [UInt64], to fileURL: URL) throws {
+        try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let sorted = cells.sorted()
+        var records = Data()
+        records.reserveCapacity(sorted.count * 12)
+        for cell in sorted {
+            var leCell = cell.littleEndian
+            withUnsafeBytes(of: &leCell) { records.append(contentsOf: $0) }
+            var elev = Int16(25).littleEndian
+            withUnsafeBytes(of: &elev) { records.append(contentsOf: $0) }
+            records.append(contentsOf: [0, 0])
+        }
+        var crc: UInt32 = 0xFFFF_FFFF
+        for byte in records {
+            crc ^= UInt32(byte)
+            for _ in 0..<8 {
+                let mask = UInt32(bitPattern: -Int32(crc & 1))
+                crc = (crc >> 1) ^ (0xEDB8_8320 & mask)
+            }
+        }
+        crc = ~crc
+
+        var payload = Data()
+        payload.append(contentsOf: [0x54, 0x56, 0x48, 0x58]) // "TVHX"
+        var version = UInt16(1).littleEndian
+        withUnsafeBytes(of: &version) { payload.append(contentsOf: $0) }
+        payload.append(contentsOf: [10, 0]) // res=10, flags=0
+        var count = UInt32(sorted.count).littleEndian
+        withUnsafeBytes(of: &count) { payload.append(contentsOf: $0) }
+        payload.append(contentsOf: [UInt8](repeating: 0, count: 8)) // reserved
+        var leCrc = crc.littleEndian
+        withUnsafeBytes(of: &leCrc) { payload.append(contentsOf: $0) }
+        payload.append(records)
+        try payload.write(to: fileURL, options: .atomic)
+    }
+}

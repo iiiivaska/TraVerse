@@ -243,6 +243,30 @@ object AndroidShareExportGateway {
         context.startActivity(chooser)
     }
 
+    fun launchMilestonePostcardSharesheet(
+        context: Context,
+        pngFile: File,
+        headline: String,
+        summaryText: String,
+    ) {
+        val authority = "${context.packageName}.fileprovider"
+        val contentUri = FileProvider.getUriForFile(context, authority, pngFile)
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "image/png"
+            putExtra(Intent.EXTRA_SUBJECT, "TraVerse · $headline")
+            putExtra(Intent.EXTRA_TEXT, summaryText)
+            putExtra(Intent.EXTRA_STREAM, contentUri)
+            clipData = ClipData.newRawUri("TraVerse Milestone Postcard 9:16", contentUri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(sendIntent, "Поделиться открыткой вехи 9:16").apply {
+            if (context !is Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        context.startActivity(chooser)
+    }
+
     private fun escapeXml(value: String): String =
         value
             .replace("&", "&amp;")
