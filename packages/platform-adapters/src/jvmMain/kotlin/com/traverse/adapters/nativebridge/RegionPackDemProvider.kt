@@ -1,5 +1,6 @@
 package com.traverse.adapters.nativebridge
 
+import com.traverse.domain.model.HexId
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -34,6 +35,21 @@ class RegionPackDemProvider(
         val h3Ids: LongArray,
         val elevations: ShortArray,
     ) {
+        fun containsCell(cellId: Long): Boolean {
+            var lo = 0
+            var hi = h3Ids.size - 1
+            while (lo <= hi) {
+                val mid = (lo + hi) ushr 1
+                val cmp = java.lang.Long.compareUnsigned(h3Ids[mid], cellId)
+                when {
+                    cmp < 0 -> lo = mid + 1
+                    cmp > 0 -> hi = mid - 1
+                    else -> return true
+                }
+            }
+            return false
+        }
+
         fun lookupValidElevation(cellId: Long): Int? {
             var lo = 0
             var hi = h3Ids.size - 1
@@ -56,6 +72,7 @@ class RegionPackDemProvider(
     private class DemSnapshot(
         val fingerprints: List<FileFingerprint>,
         val tables: List<HexDemTable>,
+        val tablesByPackId: Map<String, HexDemTable>,
     ) {
         fun lookupValidElevation(cellId: Long): Int? {
             for (table in tables) {
@@ -71,7 +88,7 @@ class RegionPackDemProvider(
     private val fileReadCounter = AtomicInteger(0)
 
     @Volatile
-    private var cachedSnapshot: DemSnapshot = DemSnapshot(emptyList(), emptyList())
+    private var cachedSnapshot: DemSnapshot = DemSnapshot(emptyList(), emptyList(), emptyMap())
 
     val reloadCount: Int
         get() = reloadCounter.get()
@@ -140,6 +157,30 @@ class RegionPackDemProvider(
 
     fun loadedHexCount(): Int = loadSnapshotIfNeeded().tables.sumOf { it.h3Ids.size }
 
+    fun countUnlockedHexesInPack(packId: String, unlockedHexIds: Set<HexId>): Int? {
+        if (!isSafePackLookupId(packId)) return null
+        val table = loadSnapshotIfNeeded().tablesByPackId[packId] ?: return null
+        var matched = 0
+        for (hex in unlockedHexIds) {
+            if (table.containsCell(hex.raw)) {
+                matched++
+            }
+        }
+        return matched
+    }
+
+    fun totalRideableHexCount(packId: String): Long? {
+        if (!isSafePackLookupId(packId)) return null
+        return loadSnapshotIfNeeded().tablesByPackId[packId]?.h3Ids?.size?.toLong()
+    }
+
+    private fun isSafePackLookupId(packId: String): Boolean =
+        packId.isNotBlank() &&
+            !packId.contains('/') &&
+            !packId.contains('\\') &&
+            packId != "." &&
+            packId != ".."
+
     private fun loadSnapshotIfNeeded(): DemSnapshot {
         val currentFiles = discoverHexIndexFiles()
         val currentFingerprints = currentFiles.map { file ->
@@ -159,6 +200,7 @@ class RegionPackDemProvider(
             }
             reloadCounter.incrementAndGet()
             val loadedTables = ArrayList<HexDemTable>(latestFiles.size)
+            val tablesByPackId = LinkedHashMap<String, HexDemTable>(latestFiles.size)
             val resolvedFingerprints = ArrayList<FileFingerprint>(latestFiles.size)
             for (idx in latestFiles.indices) {
                 val file = latestFiles[idx]
@@ -166,6 +208,9 @@ class RegionPackDemProvider(
                 val parsed = readAndParseWithRetry(file)
                 if (parsed != null) {
                     loadedTables.add(parsed.first)
+                    file.parentFile?.name?.let { packName ->
+                        tablesByPackId[packName] = parsed.first
+                    }
                     resolvedFingerprints.add(parsed.second)
                 } else if (file.exists()) {
                     // INVARIANT: negative-cache unreadable/corrupt pack fingerprint so repeated lookups never thrash disk/CPU until the file changes.
@@ -175,6 +220,7 @@ class RegionPackDemProvider(
             val next = DemSnapshot(
                 fingerprints = resolvedFingerprints,
                 tables = loadedTables,
+                tablesByPackId = tablesByPackId,
             )
             cachedSnapshot = next
             return next

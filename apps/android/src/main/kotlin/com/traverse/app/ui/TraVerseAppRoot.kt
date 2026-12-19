@@ -25,9 +25,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.traverse.adapters.healthkit.HealthKitImportOutcome
 import com.traverse.app.di.BillingStorefrontCatalog
 import com.traverse.app.di.TraVerseAppGraph
+import com.traverse.app.ui.components.LocalMapHost
 import com.traverse.app.ui.components.moscowQuestWaypoints
 import com.traverse.app.ui.flows.GarageBikeDetailDefaultScreen
 import com.traverse.app.ui.flows.ImportLocalBulkZipScreen
@@ -107,7 +107,6 @@ fun TraVerseAppRoot(
             ),
         )
     }
-    var healthImportMessage by remember { mutableStateOf<String?>(null) }
     var fallbackDescentOverridden by remember { mutableStateOf(false) }
     var editingPrivacyZoneId by rememberSaveable { mutableStateOf<String?>(null) }
     var choosingPrivacyZone by rememberSaveable { mutableStateOf(false) }
@@ -134,6 +133,17 @@ fun TraVerseAppRoot(
     var pendingRideTitle by remember { mutableStateOf<String?>(null) }
     var billingCatalog by remember { mutableStateOf(BillingStorefrontCatalog.offlineDefault()) }
     val uiScope = rememberCoroutineScope()
+    val mapHost = LocalMapHost.current
+
+    LaunchedEffect(mapHost, hasLocationPermission) {
+        mapHost?.updateLocationPermission(hasLocationPermission)
+    }
+
+    LaunchedEffect(navState.current, usePreviewFixtures) {
+        if (!usePreviewFixtures && navState.current.isMapHomeDestination) {
+            appGraph.localPreferences.isOnboardingCompleted = true
+        }
+    }
 
     val syncLocationAuthorization: () -> Unit = {
         val snapshot = locationController.readPermissionSnapshot(isAppInForeground = true)
@@ -351,6 +361,7 @@ fun TraVerseAppRoot(
         val recoveredRides = withContext(Dispatchers.IO) {
             runCatching { AndroidWalCrashRecovery.recoverPendingRides(appGraph) }.getOrDefault(emptyList())
         }
+        appGraph.regionPackInstallCoordinator.prefetchCatalog()
         appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.Load)
         appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
         appGraph.privacyZoneViewModel.onIntent(PrivacyZoneIntent.Load)
@@ -483,7 +494,7 @@ fun TraVerseAppRoot(
                     PostRideSummaryEffect.ShareBlockedHealthKit -> {
                         shareStatusTone = TvToastTone.Error
                         shareStatusMessage =
-                            "Треки HealthKit / Health Connect нельзя публиковать социально (Apple 5.1.3)"
+                            "Треки из изолированного хранилища здоровья нельзя публиковать социально"
                     }
 
                     PostRideSummaryEffect.DescentOverridden -> {
@@ -620,37 +631,43 @@ fun TraVerseAppRoot(
 
             TraVerseDestination.OnboardingRegionPackDownloading -> {
                 val atlasState by appGraph.atlasMapViewModel.uiState.collectAsStateWithLifecycle()
+                val downloadState by appGraph.regionPackInstallCoordinator.uiState.collectAsStateWithLifecycle()
+                val catalog by appGraph.regionPackInstallCoordinator.catalog.collectAsStateWithLifecycle()
+                val activePackId = appGraph.localPreferences.activeRegionPackId
+                val catalogEntry = remember(catalog, activePackId) {
+                    catalog?.packs?.firstOrNull { it.packId == activePackId }
+                }
+                LaunchedEffect(activePackId, usePreviewFixtures) {
+                    if (!usePreviewFixtures) {
+                        appGraph.regionPackInstallCoordinator.startOrResume(activePackId)
+                    }
+                }
                 val atlas = remember(atlasState, usePreviewFixtures) {
                     TraVerseUiProjector.projectAtlas(atlasState, usePreviewFixtures)
                 }
                 OnboardingRegionPackDownloadingScreen(
                     atlas = atlas,
+                    downloadState = downloadState,
+                    catalogPackName = catalogEntry?.displayName,
+                    catalogTotalBytes = catalogEntry?.totalBytes,
                     onContinueToImport = { navigateTo(TraVerseDestination.OnboardingImportHealthOneTap) },
                     onDeferToWifi = { navigateTo(TraVerseDestination.OnboardingImportHealthOneTap) },
-                    onRetryOfflinePack = { appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.Load) },
+                    onRetryOfflinePack = {
+                        appGraph.regionPackInstallCoordinator.startOrResume(activePackId)
+                    },
                 )
             }
 
             TraVerseDestination.OnboardingImportHealthOneTap -> {
                 OnboardingImportHealthOneTapScreen(
-                    healthImportStatus = healthImportMessage,
-                    onConnectHealth = {
-                        uiScope.launch {
-                            val outcome = appGraph.healthKitAdapter.importCyclingWorkouts(appGraph.riderId)
-                            healthImportMessage = when (outcome) {
-                                is HealthKitImportOutcome.Completed ->
-                                    "Импортировано ${outcome.importedCount} поездок в изолированный hk.sqlite"
-                                HealthKitImportOutcome.DeferredDeviceLocked ->
-                                    "Хранилище Health временно заблокировано — разблокируйте устройство и повторите"
-                                HealthKitImportOutcome.AuthorizationUnavailable ->
-                                    "Health-источник недоступен на этом устройстве — используйте импорт .fit/.gpx/.zip"
-                                is HealthKitImportOutcome.Failed ->
-                                    "Не удалось прочитать Health (${outcome.errorCode})"
-                            }
+                    onPickLocalImport = {
+                        navigateTo(TraVerseDestination.ImportLocalBulkZip)
+                        if (AndroidActivityImportBuilder.canStartNewImportSelection(appGraph.bulkImportViewModel.uiState.value.phase)) {
+                            importReadErrorMessage = null
+                            activityImportLauncher.launch(arrayOf("*/*"))
                         }
                     },
                     onStartFirstQuestCold = { navigateTo(TraVerseDestination.MapHomeColdStartFog) },
-                    onOpenBulkZipImport = { navigateTo(TraVerseDestination.ImportLocalBulkZip) },
                     onSkipToTrial = { navigateTo(TraVerseDestination.OnboardingTrialSoftSkip) },
                 )
             }
@@ -682,7 +699,10 @@ fun TraVerseAppRoot(
                     atlas = atlas,
                     onOpenDarkTheme = { navigateTo(TraVerseDestination.MapHomeDark) },
                     onOpenReliefMode = { navigateTo(TraVerseDestination.MapReliefModeToggle) },
-                    onRecenter = { appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory) },
+                    onRecenter = {
+                        mapHost?.requestRecenter()
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory)
+                    },
                     onStartQuest = { startQuestAndEnterHud("Ботанический квартал") },
                     onOpenGarage = { navigateTo(TraVerseDestination.GarageBikeDetailDefault) },
                     onOpenImport = { navigateTo(TraVerseDestination.ImportLocalBulkZip) },
@@ -700,7 +720,10 @@ fun TraVerseAppRoot(
                     atlas = atlas,
                     onOpenLightTheme = { navigateTo(TraVerseDestination.MapHomeDefault) },
                     onOpenReliefMode = { navigateTo(TraVerseDestination.MapReliefModeToggle) },
-                    onRecenter = { appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory) },
+                    onRecenter = {
+                        mapHost?.requestRecenter()
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory)
+                    },
                     onStartEveningQuest = { startQuestAndEnterHud("Набережная и старый шлюз") },
                     onOpenOffline = {
                         appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.SetOfflineStatus(true))
@@ -723,7 +746,10 @@ fun TraVerseAppRoot(
                         navigateTo(TraVerseDestination.MapHomeDefault)
                     },
                     onStartOfflineRide = { startQuestAndEnterHud("Офлайн-квест") },
-                    onRecenter = { appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory) },
+                    onRecenter = {
+                        mapHost?.requestRecenter()
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory)
+                    },
                 )
             }
 
@@ -747,7 +773,10 @@ fun TraVerseAppRoot(
                 MapReliefModeToggleScreen(
                     onSwitchToAtlas = { navigateTo(TraVerseDestination.MapHomeDefault) },
                     onStartReliefRide = { startQuestAndEnterHud("Рельефный квест") },
-                    onRecenter = { appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory) },
+                    onRecenter = {
+                        mapHost?.requestRecenter()
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory)
+                    },
                 )
             }
 

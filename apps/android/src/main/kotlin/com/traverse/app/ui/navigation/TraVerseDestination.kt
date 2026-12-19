@@ -140,7 +140,23 @@ enum class TraVerseDestination(
         defaultThemeMode = TvThemeMode.AtlasLight,
     );
 
+    val isMapHomeDestination: Boolean
+        get() = when (this) {
+            MapHomeDefault,
+            MapHomeDark,
+            MapHomeOffline,
+            MapHomeColdStartFog,
+            -> true
+            else -> false
+        }
+
     companion object {
+        fun resolveInitialForColdLaunch(
+            isOnboardingCompleted: Boolean,
+            debugOverrideDestination: TraVerseDestination? = null,
+        ): TraVerseDestination = debugOverrideDestination
+            ?: if (isOnboardingCompleted) MapHomeDefault else OnboardingWelcomeZeroLogin
+
         fun fromRouteName(raw: String?): TraVerseDestination? {
             if (raw.isNullOrBlank()) return null
             val trimmed = raw.trim()
@@ -210,7 +226,10 @@ data class TraVerseNavigationState(
             initialDestination: TraVerseDestination,
             isRideActive: Boolean,
         ): TraVerseNavigationState =
-            if (isRideActive && initialDestination == TraVerseDestination.OnboardingWelcomeZeroLogin) {
+            if (isRideActive &&
+                (initialDestination == TraVerseDestination.OnboardingWelcomeZeroLogin ||
+                    initialDestination == TraVerseDestination.MapHomeDefault)
+            ) {
                 TraVerseNavigationState(
                     backStack = listOf(
                         TraVerseDestination.MapHomeDefault,

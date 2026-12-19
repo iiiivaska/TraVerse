@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.traverse.designsystem.components.TvOverlayBadge
 import com.traverse.designsystem.generated.LocalTvTheme
 import com.traverse.designsystem.generated.TvTheme
@@ -78,20 +80,38 @@ fun AtlasMapBackdrop(
 ) {
     val host = LocalMapHost.current
     val theme = LocalTvTheme.current
+    val downloadState = host?.downloadState?.collectAsStateWithLifecycle()?.value
+    val installedPackDir = remember(host, downloadState) {
+        if (host != null && downloadState != null) {
+            host.resolveInstalledPackDir(downloadState)
+        } else {
+            null
+        }
+    }
+    val isLiveMapLibreActive = host != null &&
+        style != AtlasBackdropStyle.SHARE_POSTCARD &&
+        installedPackDir != null
+
     Box(modifier.fillMaxSize()) {
-        if (host != null && style != AtlasBackdropStyle.SHARE_POSTCARD && host.packAvailable) {
-            TraVerseLiveMapLibreHost(host, style, privacyCenter, privacyRadiusMeters)
+        if (isLiveMapLibreActive && installedPackDir != null) {
+            TraVerseLiveMapLibreHost(
+                host = host!!,
+                installedPackDir = installedPackDir,
+                backdrop = style,
+                privacyCenter = privacyCenter,
+                privacyRadiusMeters = privacyRadiusMeters,
+            )
         } else {
             IllustratedMapBackdrop(style, privacyRadiusFraction)
         }
         if (overlayLabel != null) {
             TvOverlayBadge(
                 leadingText = overlayLabel,
-                trailingText = OSM_ATTRIBUTION,
+                trailingText = if (isLiveMapLibreActive) null else OSM_ATTRIBUTION,
                 modifier = Modifier.align(Alignment.BottomCenter)
                     .padding(horizontal = theme.metrics.safeAreaSide, vertical = theme.metrics.spacingMd),
             )
-        } else if (style != AtlasBackdropStyle.SHARE_POSTCARD) {
+        } else if (!isLiveMapLibreActive && style != AtlasBackdropStyle.SHARE_POSTCARD) {
             Text(
                 text = OSM_ATTRIBUTION,
                 style = theme.typography.bodyCaption.textStyle,

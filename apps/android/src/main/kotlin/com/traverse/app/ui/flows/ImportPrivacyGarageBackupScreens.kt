@@ -453,7 +453,7 @@ fun SettingsBackupManualZipScreen(
         verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
     ) {
         TvInverseHeaderPill(
-            title = "АТЛАС-БЭКАП · D-47 A",
+            title = "АТЛАС-БЭКАП · ОФЛАЙН .ZIP",
             value = "100% ЛОКАЛЬНО",
         )
         Text(
@@ -462,7 +462,7 @@ fun SettingsBackupManualZipScreen(
             color = theme.colors.inkPrimary,
         )
         Text(
-            text = "Сохрани свой многолетний Атлас на новый телефон через Файлы (iOS) или SAF (Android) — всегда бесплатно и без облачных подписок.",
+            text = "Сохрани свой многолетний Атлас на новый телефон через системный проводник Android (SAF) — всегда бесплатно и без облачных подписок.",
             style = theme.typography.bodyRegular.textStyle,
             color = theme.colors.inkSecondary,
         )
