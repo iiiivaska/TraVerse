@@ -332,6 +332,7 @@ private final class TraVerseAppController: ObservableObject {
         )
         weakStore = uiStore
         bridge.attach(store: uiStore)
+        uiStore.attachVoiceAnnouncer(IosOfflineVoiceAnnouncer())
         uiStore.onRefreshTerritoryStats = { [weak self] in
             await self?.recalculateTerritoryStats()
         }

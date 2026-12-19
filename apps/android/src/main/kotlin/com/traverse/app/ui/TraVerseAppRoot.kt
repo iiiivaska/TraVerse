@@ -215,6 +215,8 @@ fun TraVerseAppRoot(
     val hudActiveTimer = remember(appGraph) { RideHudActiveTimer() }
     var liveHudElapsedMs by remember(appGraph) { mutableStateOf(0L) }
     val lastLiveCoordinate by appGraph.lastLiveCoordinate.collectAsStateWithLifecycle()
+    val isHudVoiceEnabled by appGraph.voiceGuidanceController.isVoiceEnabled.collectAsStateWithLifecycle()
+    val liveRouteProgress by appGraph.voiceGuidanceController.routeProgress.collectAsStateWithLifecycle()
     var databaseSummary by remember {
         mutableStateOf(
             AtlasDatabaseSummary(
@@ -1514,6 +1516,8 @@ fun TraVerseAppRoot(
                     liveQuestRoutePoints,
                     lastLiveCoordinate,
                     questProjection.questTitle,
+                    isHudVoiceEnabled,
+                    liveRouteProgress,
                 ) {
                     val base = TraVerseUiProjector.projectRideHud(
                         state = hudState,
@@ -1523,6 +1527,8 @@ fun TraVerseAppRoot(
                         plannedRoutePoints = liveQuestRoutePoints,
                         lastLiveCoordinate = lastLiveCoordinate,
                         questTitle = questProjection.questTitle,
+                        isVoiceEnabled = isHudVoiceEnabled,
+                        routeProgress = liveRouteProgress,
                     )
                     if (locationPermissionDenied && !hasLocationPermission) {
                         base.copy(statusChipLabel = "НЕТ ДОСТУПА К GPS · РАЗРЕШИТЕ ГЕОЛОКАЦИЮ")
@@ -1561,6 +1567,9 @@ fun TraVerseAppRoot(
                             TraVerseDestination.RideHudActiveNight
                         }
                         navState = navState.navigateTo(nextHud, replaceTop = true)
+                    },
+                    onToggleVoiceGuidance = {
+                        appGraph.voiceGuidanceController.toggleVoiceEnabled()
                     },
                 )
             }

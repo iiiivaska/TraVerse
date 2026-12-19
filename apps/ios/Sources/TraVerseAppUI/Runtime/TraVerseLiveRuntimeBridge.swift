@@ -732,10 +732,17 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             return nil
         }
 
+        let sessionNewHexCount = lock.withLock {
+            Set(recovered.unlockedCells).subtracting(rideBaselineCells).count
+        }
         walRecorder.removeWalFile(rideId: recovered.rideId)
         pauseControllerRef?.stopBackgroundSession()
         Task { @MainActor in
-            storeRef?.notifyCompletedRideAvailable(rideId: recovered.rideId)
+            storeRef?.notifyCompletedRideAvailable(
+                rideId: recovered.rideId,
+                distanceMeters: recovered.distanceMeters,
+                newHexCount: sessionNewHexCount
+            )
             storeRef?.applyRecoveredWalRide(recovered)
         }
         return recovered

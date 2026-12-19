@@ -87,6 +87,12 @@ class TraVerseRideRecordingService : Service() {
                 appGraph.activeRideHudViewModel.onIntent(
                     ActiveRideHudIntent.RecordFix(point = point, discoveredHexId = discoveredHex),
                 )
+                // Drive RouteManeuverExtractor + RideVoiceCueEngine inside FGS so offline TTS works with screen off.
+                appGraph.voiceGuidanceController.onLiveFix(
+                    coordinate = coord,
+                    newHexCount = appGraph.activeRideHudViewModel.uiState.value.newHexCount,
+                    nowMs = appGraph.clock.nowEpochMs(),
+                )
             },
             onPermissionRevoked = {
                 val latest = locationController.readPermissionSnapshot(isAppInForeground = false)

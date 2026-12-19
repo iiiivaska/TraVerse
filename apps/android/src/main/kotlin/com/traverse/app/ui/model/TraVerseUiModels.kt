@@ -15,6 +15,9 @@ import com.traverse.domain.model.PrivacyZoneKind
 import com.traverse.domain.model.RegionPack
 import com.traverse.domain.model.Route
 import com.traverse.domain.model.UuidV7
+import com.traverse.domain.navigation.RouteManeuverExtractor
+import com.traverse.domain.navigation.RouteManeuverType
+import com.traverse.domain.navigation.RouteProgress
 import com.traverse.domain.quest.BikeValhallaProfile
 import com.traverse.domain.quest.ManualHexRoutePlanner
 import com.traverse.domain.quest.QuestRouteMetrics
@@ -272,7 +275,11 @@ object RideHudRouteBannerCalculator {
         plannedRoutePoints: List<GeoCoordinate>,
         currentLocation: GeoCoordinate?,
         questTitle: String? = null,
+        routeProgress: RouteProgress? = null,
     ): HudRouteBannerState {
+        if (routeProgress != null) {
+            return formatFromProgress(routeProgress, questTitle)
+        }
         if (plannedRoutePoints.size < 2) {
             return HudRouteBannerState(
                 distanceText = FREE_RIDE_DISTANCE_LABEL,
@@ -282,34 +289,40 @@ object RideHudRouteBannerCalculator {
             )
         }
         val anchor = currentLocation ?: plannedRoutePoints.first()
-        var nearestIdx = 0
-        var nearestDist = Double.POSITIVE_INFINITY
-        for (idx in plannedRoutePoints.indices) {
-            val d = haversineMeters(anchor, plannedRoutePoints[idx])
-            if (d < nearestDist) {
-                nearestDist = d
-                nearestIdx = idx
-            }
+        val maneuvers = RouteManeuverExtractor.extractFromPoints(plannedRoutePoints)
+        val computedProgress = RouteManeuverExtractor.computeProgress(
+            location = anchor,
+            routePoints = plannedRoutePoints,
+            maneuvers = maneuvers,
+        )
+        if (computedProgress != null) {
+            return formatFromProgress(computedProgress, questTitle)
         }
+        return HudRouteBannerState(
+            distanceText = FREE_RIDE_DISTANCE_LABEL,
+            instructionText = FREE_RIDE_INSTRUCTION_LABEL,
+            direction = HudBannerDirection.STRAIGHT,
+            hasPlannedRoute = false,
+        )
+    }
 
-        // Advance to next waypoint >= 35 m ahead along the planned route (or destination).
-        var targetIdx = (nearestIdx + 1).coerceAtMost(plannedRoutePoints.lastIndex)
-        var distanceAheadMeters = haversineMeters(anchor, plannedRoutePoints[targetIdx])
-        while (targetIdx < plannedRoutePoints.lastIndex && distanceAheadMeters < 35.0) {
-            targetIdx++
-            distanceAheadMeters = haversineMeters(anchor, plannedRoutePoints[targetIdx])
+    fun formatFromProgress(
+        progress: RouteProgress,
+        questTitle: String? = null,
+    ): HudRouteBannerState {
+        val next = progress.nextManeuver
+        val distanceMeters = progress.distanceToNextManeuverMeters ?: progress.remainingRouteMeters
+        val distanceText = formatBannerDistanceRu(distanceMeters)
+        val (direction, turnLabel) = when (next?.type) {
+            RouteManeuverType.TURN_RIGHT -> HudBannerDirection.TURN_RIGHT to "НАПРАВО"
+            RouteManeuverType.KEEP_RIGHT -> HudBannerDirection.TURN_RIGHT to "ДЕРЖИТЕСЬ ПРАВЕЕ"
+            RouteManeuverType.TURN_LEFT -> HudBannerDirection.TURN_LEFT to "НАЛЕВО"
+            RouteManeuverType.KEEP_LEFT -> HudBannerDirection.TURN_LEFT to "ДЕРЖИТЕСЬ ЛЕВЕЕ"
+            RouteManeuverType.U_TURN -> HudBannerDirection.TURN_LEFT to "РАЗВОРОТ"
+            RouteManeuverType.ARRIVE_GOAL -> HudBannerDirection.STRAIGHT to "К ФИНИШУ КВЕСТА"
+            null -> HudBannerDirection.STRAIGHT to "ПРЯМО"
         }
-
-        val targetPoint = plannedRoutePoints[targetIdx]
-        val distanceText = formatBannerDistanceRu(distanceAheadMeters)
-        val bearingToTarget = bearingDegrees(anchor, targetPoint)
-        val (direction, turnLabel) = if (nearestIdx > 0 && nearestIdx < plannedRoutePoints.lastIndex) {
-            val prevBearing = bearingDegrees(plannedRoutePoints[nearestIdx - 1], plannedRoutePoints[nearestIdx])
-            classifyTurn(prevBearing, bearingToTarget)
-        } else {
-            HudBannerDirection.STRAIGHT to cardinalDirectionRu(bearingToTarget)
-        }
-        val suffix = if (targetIdx == plannedRoutePoints.lastIndex && distanceAheadMeters < 80.0) {
+        val instruction = if (next?.type == RouteManeuverType.ARRIVE_GOAL) {
             "К ФИНИШУ КВЕСТА"
         } else {
             val shortTitle = questTitle?.substringBefore('·')?.trim()?.takeIf { it.isNotEmpty() }
@@ -317,7 +330,7 @@ object RideHudRouteBannerCalculator {
         }
         return HudRouteBannerState(
             distanceText = distanceText,
-            instructionText = suffix,
+            instructionText = instruction,
             direction = direction,
             hasPlannedRoute = true,
         )
@@ -330,48 +343,6 @@ object RideHudRouteBannerCalculator {
             safe >= 100.0 -> "${((safe / 10.0).roundToInt() * 10)} М"
             else -> "${safe.roundToInt().coerceAtLeast(10)} М"
         }
-    }
-
-    private fun classifyTurn(prevBearing: Double, nextBearing: Double): Pair<HudBannerDirection, String> {
-        val delta = ((nextBearing - prevBearing + 540.0) % 360.0) - 180.0
-        return when {
-            delta >= 30.0 -> HudBannerDirection.TURN_RIGHT to "НАПРАВО"
-            delta <= -30.0 -> HudBannerDirection.TURN_LEFT to "НАЛЕВО"
-            else -> HudBannerDirection.STRAIGHT to "ПРЯМО"
-        }
-    }
-
-    private fun cardinalDirectionRu(bearing: Double): String = when {
-        bearing >= 337.5 || bearing < 22.5 -> "НА СЕВЕР"
-        bearing < 67.5 -> "НА СЕВЕРО-ВОСТОК"
-        bearing < 112.5 -> "НА ВОСТОК"
-        bearing < 157.5 -> "НА ЮГО-ВОСТОК"
-        bearing < 202.5 -> "НА ЮГ"
-        bearing < 247.5 -> "НА ЮГО-ЗАПАД"
-        bearing < 292.5 -> "НА ЗАПАД"
-        else -> "НА СЕВЕРО-ЗАПАД"
-    }
-
-    private fun bearingDegrees(from: GeoCoordinate, to: GeoCoordinate): Double {
-        val lat1 = Math.toRadians(from.latDeg)
-        val lat2 = Math.toRadians(to.latDeg)
-        val dLon = Math.toRadians(to.lonDeg - from.lonDeg)
-        val y = sin(dLon) * cos(lat2)
-        val x = cos(lat1) * sin(lat2) - sin(lat1) * cos(lat2) * cos(dLon)
-        val deg = Math.toDegrees(atan2(y, x))
-        return (deg + 360.0) % 360.0
-    }
-
-    private fun haversineMeters(a: GeoCoordinate, b: GeoCoordinate): Double {
-        val r = 6_371_000.0
-        val dLat = Math.toRadians(b.latDeg - a.latDeg)
-        val dLon = Math.toRadians(b.lonDeg - a.lonDeg)
-        val lat1 = Math.toRadians(a.latDeg)
-        val lat2 = Math.toRadians(b.latDeg)
-        val sinLat = sin(dLat * 0.5)
-        val sinLon = sin(dLon * 0.5)
-        val h = (sinLat * sinLat + cos(lat1) * cos(lat2) * sinLon * sinLon).coerceIn(0.0, 1.0)
-        return 2.0 * r * atan2(sqrt(h), sqrt((1.0 - h).coerceAtLeast(0.0)))
     }
 }
 
@@ -395,6 +366,7 @@ data class RideHudDisplayProjection(
     val bannerInstructionText: String = RideHudRouteBannerCalculator.FREE_RIDE_INSTRUCTION_LABEL,
     val bannerDirection: HudBannerDirection = HudBannerDirection.STRAIGHT,
     val hasPlannedRoute: Boolean = false,
+    val isVoiceEnabled: Boolean = true,
     val canFinishRide: Boolean = false,
 )
 
@@ -829,6 +801,8 @@ object TraVerseUiProjector {
         plannedRoutePoints: List<GeoCoordinate> = emptyList(),
         lastLiveCoordinate: GeoCoordinate? = null,
         questTitle: String? = null,
+        isVoiceEnabled: Boolean = true,
+        routeProgress: RouteProgress? = null,
     ): RideHudDisplayProjection {
         val effectiveElapsedMs = maxOf(state.elapsedActiveMs, liveElapsedMs.coerceAtLeast(0L))
         val hasLiveFixes = state.confirmedFixCount > 0 || state.distanceMeters > 0.0
@@ -900,6 +874,7 @@ object TraVerseUiProjector {
             plannedRoutePoints = plannedRoutePoints,
             currentLocation = lastLiveCoordinate,
             questTitle = questTitle ?: state.rideTitle,
+            routeProgress = routeProgress,
         )
 
         return RideHudDisplayProjection(
@@ -921,6 +896,7 @@ object TraVerseUiProjector {
             bannerInstructionText = banner.instructionText,
             bannerDirection = banner.direction,
             hasPlannedRoute = banner.hasPlannedRoute,
+            isVoiceEnabled = isVoiceEnabled,
             canFinishRide = state.phase == RideRecordingPhase.RECORDING || state.phase == RideRecordingPhase.PAUSED || showDemo,
         )
     }

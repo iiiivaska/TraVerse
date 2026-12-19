@@ -79,18 +79,18 @@ fun RideHudActiveSunlightScreen(
     onFinishRide: () -> Unit,
     modifier: Modifier = Modifier,
     onToggleNightHud: (() -> Unit)? = null,
+    onToggleVoiceGuidance: () -> Unit = {},
 ) {
     val theme = LocalTvTheme.current
     val fontScale = LocalDensity.current.fontScale
     val isNightHud = theme.mode == TvThemeMode.AtlasDark
     var screenLocked by remember { mutableStateOf(false) }
-    var voiceEnabled by remember { mutableStateOf(true) }
     val bannerIcon = when (hud.bannerDirection) {
         HudBannerDirection.TURN_RIGHT -> TvIcon.TurnRight
         HudBannerDirection.TURN_LEFT -> TvIcon.TurnLeft
         HudBannerDirection.STRAIGHT -> TvIcon.Straight
     }
-    val bannerInstruction = if (hud.hasPlannedRoute && !voiceEnabled) {
+    val bannerInstruction = if (!hud.isVoiceEnabled) {
         "${hud.bannerInstructionText} · БЕЗ ГОЛОСА"
     } else {
         hud.bannerInstructionText
@@ -362,10 +362,10 @@ fun RideHudActiveSunlightScreen(
                     )
                     TvRoundHudButton(
                         icon = TvIcon.Voice,
-                        contentDescription = if (voiceEnabled) "Выключить голосовые подсказки" else "Включить голосовые подсказки",
+                        contentDescription = if (hud.isVoiceEnabled) "Выключить голосовые подсказки" else "Включить голосовые подсказки",
                         onClick = {
                             if (!screenLocked) {
-                                voiceEnabled = !voiceEnabled
+                                onToggleVoiceGuidance()
                             }
                         },
                         role = TvRoundHudButtonRole.Secondary,

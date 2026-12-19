@@ -11,6 +11,7 @@ import UIKit
 @MainActor
 public final class TraVerseUiStore: ObservableObject {
     public static let themePreferenceDefaultsKey = "traverse.ui.theme_preference.v1"
+    public static let voiceGuidanceEnabledDefaultsKey = "traverse.hud.voice_enabled.v1"
     public static let homePackQuotaIdDefaultsKey = "traverse.quota.home_region_pack_id.v1"
     public static let homePackSwitchEpochDefaultsKey = "traverse.quota.last_home_pack_switch_epoch_ms.v1"
     public static let homePackMaxWallClockDefaultsKey = "traverse.quota.max_seen_wall_clock_ms.v1"
@@ -58,6 +59,7 @@ public final class TraVerseUiStore: ObservableObject {
     public let isDevProUnlockActive: Bool
     public let appGraph: TraVerseAppGraph?
     public let mapViewportProvider: (any TraVerseMapViewportProviding)?
+    public let voiceGuidance: IosRideVoiceGuidanceController
     public var onRefreshTerritoryStats: (@MainActor () async -> Void)?
     public var onRefreshDatabaseSummary: (@MainActor () async -> Void)?
     public var onRegenerateQuest: (@MainActor () async -> Void)?
@@ -95,6 +97,10 @@ public final class TraVerseUiStore: ObservableObject {
     private var activeQuestRoutePoints: [RedactedGeoPoint] = []
     private var activeQuestTotalDistanceMeters: Double = 0.0
     private var activeQuestId: String?
+    private var activeRideTitleForBanner: String?
+    private var hasActiveVoiceRideSession: Bool = false
+    private var lastActiveRideDistanceMeters: Double = 0.0
+    private var lastActiveRideNewHexCount: Int = 0
     private var hasPendingQuestStart: Bool = false
     private var pendingQuestTitle: String?
     private var isAwaitingCreatedPrivacyZoneSync: Bool = false
@@ -112,6 +118,7 @@ public final class TraVerseUiStore: ObservableObject {
     private var rideActiveSegmentStartUptimeNs: UInt64?
     internal var rideTimerTickNanoseconds: UInt64 = 1_000_000_000
     internal var monotonicUptimeNs: () -> UInt64 = { DispatchTime.now().uptimeNanoseconds }
+    internal var voiceClockEpochMs: () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1_000.0) }
 
     internal var isRideElapsedTimerActive: Bool {
         rideElapsedTimerTask != nil
@@ -156,7 +163,9 @@ public final class TraVerseUiStore: ObservableObject {
         bikeGarage: BikeGarageUiSnapshot = .previewDefault,
         manualBackup: ManualBackupUiSnapshot = .previewDefault,
         paywall: PaywallUiSnapshot = .previewDefault,
-        healthKitOnboarding: HealthKitOnboardingUiSnapshot = .previewDefault
+        healthKitOnboarding: HealthKitOnboardingUiSnapshot = .previewDefault,
+        voiceAnnouncer: any RideVoiceAnnouncing = NoOpIosVoiceAnnouncer(),
+        voiceLocaleProvider: @escaping @Sendable () -> VoiceLocale = { VoiceLocale.currentSystemDefault() }
     ) {
         self.appGraph = appGraph
         self.userDefaults = userDefaults
@@ -207,8 +216,21 @@ public final class TraVerseUiStore: ObservableObject {
         if let graph = appGraph {
             initialAtlas.locationAuthorization = graph.locationSession.authorizationStatus
         }
+        let restoredVoiceEnabled: Bool = {
+            if let userDefaults, userDefaults.object(forKey: Self.voiceGuidanceEnabledDefaultsKey) != nil {
+                return userDefaults.bool(forKey: Self.voiceGuidanceEnabledDefaultsKey)
+            }
+            return activeRide.isVoiceGuidanceEnabled
+        }()
+        var initialActiveRide = activeRide
+        initialActiveRide.isVoiceGuidanceEnabled = restoredVoiceEnabled
         self.atlasMap = initialAtlas
-        self.activeRide = activeRide
+        self.activeRide = initialActiveRide
+        self.voiceGuidance = IosRideVoiceGuidanceController(
+            announcer: voiceAnnouncer,
+            isVoiceEnabled: restoredVoiceEnabled,
+            localeProvider: voiceLocaleProvider
+        )
         self.postRide = postRide
         self.bulkImport = bulkImport
         self.privacyZone = privacyZone
@@ -466,12 +488,17 @@ public final class TraVerseUiStore: ObservableObject {
         onUserLocationUpdated?(point)
     }
 
+    public func attachVoiceAnnouncer(_ announcer: any RideVoiceAnnouncing) {
+        voiceGuidance.replaceAnnouncer(announcer)
+    }
+
     public func setActiveQuestRoute(
         _ points: [RedactedGeoPoint],
         totalDistanceMeters: Double? = nil,
         questId: String? = nil
     ) {
         activeQuestRoutePoints = points
+        voiceGuidance.updatePlannedRoute(points)
         if points.count >= 2 {
             let trimmedQuestId = questId?.trimmingCharacters(in: .whitespacesAndNewlines)
             if let trimmedQuestId, !trimmedQuestId.isEmpty {
@@ -492,11 +519,41 @@ public final class TraVerseUiStore: ObservableObject {
             ) ?? 0.0
         }
         if activeRide.isRideActive {
-            updateRemainingQuestGoalDistance(currentLocation: latestUserLocation)
+            if let progress = voiceGuidance.currentRouteProgress(for: latestUserLocation) {
+                applyRouteProgressToHud(progress)
+            } else {
+                updateRemainingQuestGoalDistance(currentLocation: latestUserLocation)
+            }
+        }
+    }
+
+    private func applyRouteProgressToHud(_ progress: RouteProgress) {
+        let banner = RouteManeuverExtractor.formatHudBanner(
+            progress: progress,
+            questTitle: activeRideTitleForBanner ?? atlasMap.questTitleLight
+        )
+        activeRide.maneuverDistanceText = banner.distanceText
+        activeRide.maneuverInstructionText = banner.instructionText
+        activeRide.maneuverIcon = banner.icon
+
+        let offRoutePenalty = progress.crossTrackMeters > RideVoiceCueEngine.maxOnRouteCrossTrackMeters
+            ? progress.crossTrackMeters
+            : 0.0
+        let remainingMeters = max(0.0, progress.remainingRouteMeters + offRoutePenalty)
+        activeRide.toQuestGoalKmFormatted = String(format: "%.1f", remainingMeters / 1000.0)
+        let totalMeters = max(activeQuestTotalDistanceMeters, progress.totalRouteMeters)
+        if totalMeters > 1.0 {
+            let covered = max(0.0, totalMeters - remainingMeters)
+            activeRide.progressFraction = min(max(covered / totalMeters, 0.0), 1.0)
         }
     }
 
     private func updateRemainingQuestGoalDistance(currentLocation: RedactedGeoPoint?) {
+        if activeQuestRoutePoints.count >= 2,
+           let progress = voiceGuidance.currentRouteProgress(for: currentLocation) {
+            applyRouteProgressToHud(progress)
+            return
+        }
         guard let remainingMeters = QuestRouteMetricsCalculator.remainingDistanceMeters(
             from: currentLocation,
             along: activeQuestRoutePoints,
@@ -1145,24 +1202,31 @@ public final class TraVerseUiStore: ObservableObject {
             activeRide.isScreenLocked = false
             activeRide.maneuverDistanceText = nil
             activeRide.maneuverInstructionText = nil
+            activeRide.maneuverIcon = .straight
             activeRide.elapsedFormatted = TraVerseUiFormatters.formatElapsed(milliseconds: 0)
             activeRide.distanceKmFormatted = "0.00"
             activeRide.avgSpeedKmhFormatted = "0.0"
             activeRide.newHexesFormatted = "000"
             activeRide.walSavedPointsCount = 0
+            activeRideTitleForBanner = questTitle ?? atlasMap.questTitleLight
             updateRemainingQuestGoalDistance(currentLocation: latestUserLocation)
         } else {
             hasPendingQuestStart = false
             pendingQuestTitle = nil
+            activeRideTitleForBanner = questTitle ?? atlasMap.questTitleLight
             if !activeQuestRoutePoints.isEmpty || activeQuestTotalDistanceMeters > 0 {
                 updateRemainingQuestGoalDistance(currentLocation: latestUserLocation)
             }
         }
 
         rideAccumulatedActiveMs = 0
+        lastActiveRideDistanceMeters = 0.0
+        lastActiveRideNewHexCount = 0
+        hasActiveVoiceRideSession = true
         activeRide.elapsedFormatted = TraVerseUiFormatters.formatElapsed(milliseconds: 0)
         activeRide.phase = .recording
         activeRide.isGpsSignalLost = false
+        voiceGuidance.onRideStarted()
         startRideElapsedTimer()
         let startNightHud = (currentRoute == .mapHomeDark || resolvedThemeMode == .atlasDark)
         navigate(to: startNightHud ? .rideHudActiveNight : .rideHudActiveSunlight)
@@ -1233,18 +1297,30 @@ public final class TraVerseUiStore: ObservableObject {
                 rideActiveSegmentStartUptimeNs = monotonicUptimeNs()
             }
         }
+        let clampedDistance = max(0.0, distanceMeters)
+        let clampedNewHexes = max(0, newHexCount)
+        lastActiveRideDistanceMeters = clampedDistance
+        lastActiveRideNewHexCount = clampedNewHexes
         activeRide.walSavedPointsCount += 1
         activeRide.elapsedFormatted = TraVerseUiFormatters.formatElapsed(milliseconds: effectiveElapsedMs)
-        activeRide.distanceKmFormatted = String(format: "%.2f", max(0.0, distanceMeters) / 1000.0)
+        activeRide.distanceKmFormatted = String(format: "%.2f", clampedDistance / 1000.0)
         activeRide.avgSpeedKmhFormatted = TraVerseUiFormatters.formatAverageSpeedKmh(
             distanceMeters: distanceMeters,
             elapsedActiveMs: elapsedMs > 0 ? elapsedMs : effectiveElapsedMs
         )
-        activeRide.newHexesFormatted = String(format: "%03d", max(0, newHexCount))
+        activeRide.newHexesFormatted = String(format: "%03d", clampedNewHexes)
         activeRide.isGpsSignalLost = false
+        let resolvedLocation = currentLocation ?? latestUserLocation
         if let currentLocation {
             handleLiveUserLocationUpdate(currentLocation)
-        } else {
+        }
+        if let progress = voiceGuidance.evaluateLiveFix(
+            location: resolvedLocation,
+            newHexCount: clampedNewHexes,
+            nowMs: voiceClockEpochMs()
+        ) {
+            applyRouteProgressToHud(progress)
+        } else if currentLocation == nil {
             updateRemainingQuestGoalDistance(currentLocation: latestUserLocation)
         }
     }
@@ -1357,10 +1433,12 @@ public final class TraVerseUiStore: ObservableObject {
         case .paused:
             activeRide.phase = .recording
             startRideElapsedTimer()
+            voiceGuidance.onRideResumed()
             appGraph?.activeRideHud.resumeRide()
         case .recording:
             pauseRideElapsedTimer()
             activeRide.phase = .paused
+            voiceGuidance.onRidePaused()
             appGraph?.activeRideHud.pauseRide()
         case .idle, .finalizing, .summary:
             return
@@ -1373,7 +1451,13 @@ public final class TraVerseUiStore: ObservableObject {
 
     public func toggleRideVoiceGuidance() {
         guard !activeRide.isScreenLocked else { return }
-        activeRide.isVoiceGuidanceEnabled.toggle()
+        setRideVoiceGuidanceEnabled(!activeRide.isVoiceGuidanceEnabled)
+    }
+
+    public func setRideVoiceGuidanceEnabled(_ enabled: Bool) {
+        activeRide.isVoiceGuidanceEnabled = enabled
+        userDefaults?.set(enabled, forKey: Self.voiceGuidanceEnabledDefaultsKey)
+        voiceGuidance.setVoiceEnabled(enabled)
     }
 
     public func updateRideProgressScrubber(_ normalizedValue: Double) {
@@ -1392,6 +1476,7 @@ public final class TraVerseUiStore: ObservableObject {
         if appGraph != nil {
             if let completedId = activeRide.completedRideId {
                 stopAndResetRideElapsedTimer()
+                announceRideFinishedIfActive(distanceMeters: lastActiveRideDistanceMeters, newHexCount: lastActiveRideNewHexCount)
                 appGraph?.locationSession.stopBackgroundSession()
                 intentForwarder?.loadPostRideSummary(rideId: completedId)
                 activeRide.phase = .summary
@@ -1401,12 +1486,27 @@ public final class TraVerseUiStore: ObservableObject {
         }
 
         stopAndResetRideElapsedTimer()
+        announceRideFinishedIfActive(distanceMeters: lastActiveRideDistanceMeters, newHexCount: lastActiveRideNewHexCount)
         activeRide.phase = .summary
         navigate(to: .postRideAntiCheat)
     }
 
-    public func notifyCompletedRideAvailable(rideId: String) {
+    private func announceRideFinishedIfActive(distanceMeters: Double, newHexCount: Int) {
+        guard hasActiveVoiceRideSession else { return }
+        hasActiveVoiceRideSession = false
+        voiceGuidance.onRideFinished(distanceMeters: distanceMeters, newHexCount: newHexCount)
+    }
+
+    public func notifyCompletedRideAvailable(
+        rideId: String,
+        distanceMeters: Double? = nil,
+        newHexCount: Int? = nil
+    ) {
         stopAndResetRideElapsedTimer()
+        announceRideFinishedIfActive(
+            distanceMeters: distanceMeters ?? lastActiveRideDistanceMeters,
+            newHexCount: newHexCount ?? lastActiveRideNewHexCount
+        )
         activeRide.completedRideId = rideId
         activeRide.phase = .summary
         activeRide.errorMessage = nil
@@ -1427,6 +1527,8 @@ public final class TraVerseUiStore: ObservableObject {
 
     public func notifyRideDiscardedEmpty() {
         stopAndResetRideElapsedTimer()
+        hasActiveVoiceRideSession = false
+        voiceGuidance.onRideDiscarded()
         activeRide.phase = .idle
         activeRide.completedRideId = nil
         activeRide.errorMessage = nil
@@ -1438,6 +1540,8 @@ public final class TraVerseUiStore: ObservableObject {
 
     public func notifyRideStartFailed(message: String) {
         stopAndResetRideElapsedTimer()
+        hasActiveVoiceRideSession = false
+        voiceGuidance.onRideDiscarded()
         activeRide.phase = .idle
         activeRide.completedRideId = nil
         activeRide.errorMessage = message
@@ -1450,6 +1554,8 @@ public final class TraVerseUiStore: ObservableObject {
 
     public func notifyRideFinalizationFailed(message: String) {
         stopAndResetRideElapsedTimer()
+        hasActiveVoiceRideSession = false
+        voiceGuidance.onRideDiscarded()
         activeRide.phase = .idle
         activeRide.completedRideId = nil
         activeRide.errorMessage = message
