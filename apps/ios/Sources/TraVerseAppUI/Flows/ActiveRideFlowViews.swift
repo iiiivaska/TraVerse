@@ -7,17 +7,36 @@ import UIKit
 import ImageIO
 #endif
 
-public struct RideHudActiveSunlightView: View {
+private struct ActiveRideHudShellView: View {
     @Environment(\.tvTheme) private var theme
-    @ObservedObject private var store: TraVerseUiStore
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ObservedObject var store: TraVerseUiStore
+    let isNight: Bool
 
-    public init(store: TraVerseUiStore) {
-        self.store = store
-    }
-
-    public var body: some View {
+    var body: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
         let isPaused = store.activeRide.phase == .paused
+        let bannerShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
+        let iconBoxShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
+        let dockShape = RoundedRectangle(cornerRadius: theme.metrics.radiusXl, style: .continuous)
+        let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
+        let toggleShape = RoundedRectangle(cornerRadius: theme.metrics.radiusPill, style: .continuous)
+        let consoleBorder = isNight ? theme.colors.hudManeuverBg : theme.colors.borderStrong
+
+        let headlineText: String = {
+            if let dist = store.activeRide.maneuverDistanceText, !dist.isEmpty {
+                return dist
+            }
+            if store.activeRide.toQuestGoalKmFormatted != "--" {
+                return "\(store.activeRide.toQuestGoalKmFormatted) КМ · КВЕСТ"
+            }
+            return "ВПЕРЁД · В ТУМАН"
+        }()
+
+        let subtitleText: String = {
+            let base = store.activeRide.maneuverInstructionText ?? store.atlasMap.questTitleLight
+            return store.activeRide.isVoiceGuidanceEnabled ? base : "\(base) · БЕЗ ГОЛОСА"
+        }()
 
         ZStack(alignment: .bottom) {
             VStack(spacing: 0) {
@@ -25,125 +44,219 @@ public struct RideHudActiveSunlightView: View {
                     context: store.makeMapViewportContext(for: .sunlightActiveRide),
                     provider: store.mapViewportProvider
                 )
-                    .frame(maxWidth: .infinity, minHeight: sizing.mapShortHeroHeight)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay(alignment: .top) {
-                        if let distanceText = store.activeRide.maneuverDistanceText,
-                           let instructionText = store.activeRide.maneuverInstructionText {
-                            TvManeuverBanner(
-                                distanceText: distanceText,
-                                instructionText: instructionText,
-                                icon: store.activeRide.maneuverIcon
+                        // Strictly opaque amber-black maneuver banner (>11.3:1 contrast)
+                        HStack(spacing: theme.metrics.spacingSm) {
+                            TvIconView(
+                                store.activeRide.maneuverIcon,
+                                size: theme.metrics.spacing2xl,
+                                color: theme.colors.hudManeuverBg
                             )
-                            .padding(.horizontal, theme.metrics.safeAreaSide)
-                            .padding(.top, theme.metrics.spacingMd)
+                            .frame(width: theme.metrics.touchHudSecondary, height: theme.metrics.touchHudSecondary)
+                            .background(theme.colors.hudManeuverInk, in: iconBoxShape)
+
+                            VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
+                                Text(headlineText)
+                                    .tvTextStyle(theme.typography.displayHudManeuver)
+                                    .foregroundStyle(theme.colors.hudManeuverInk)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.58)
+
+                                Text(subtitleText.uppercased())
+                                    .tvTextStyle(theme.typography.monoCapsule)
+                                    .foregroundStyle(theme.colors.hudManeuverInk)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                            Button {
+                                store.toggleRideHudTheme()
+                            } label: {
+                                Text(isNight ? "☀" : "☾")
+                                    .tvTextStyle(theme.typography.headingH2)
+                                    .foregroundStyle(theme.colors.hudManeuverBg)
+                                    .frame(width: theme.metrics.touchMin, height: theme.metrics.touchMin)
+                                    .background(theme.colors.hudManeuverInk, in: toggleShape)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(isNight ? "Дневной Sunlight HUD" : "Ночной HUD")
                         }
+                        .padding(.horizontal, theme.metrics.spacingMd)
+                        .padding(.vertical, theme.metrics.spacingMd)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(theme.colors.hudManeuverBg, in: bannerShape)
+                        .overlay(bannerShape.strokeBorder(theme.colors.hudManeuverInk, lineWidth: sizing.borderStrong))
+                        .padding(.horizontal, theme.metrics.safeAreaSide)
+                        .padding(.top, theme.metrics.spacingMd)
                     }
-                Spacer(minLength: 0)
             }
 
             VStack(spacing: theme.metrics.spacingSm) {
                 TvStatusChip(
                     label: store.activeRide.isScreenLocked
                         ? "ЭКРАН ЗАБЛОКИРОВАН · НАЖМИ ЗАМОК"
-                        : (isPaused ? "ПАУЗА · WAL 1 ГЦ СОХРАНЁН" : "ЗАПИСЬ · ОФЛАЙН · WAL 1 ГЦ"),
+                        : (isPaused ? "ПАУЗА · WAL 1 ГЦ СОХРАНЁН" : "ЗАПИСЬ · ОФЛАЙН · 1 ГЦ WAL"),
                     state: isPaused ? .paused : .active
                 )
 
-                // INVARIANT: SunlightHUD dock is strictly opaque (no blur/glass) for outdoor direct sunlight contrast.
-                TvTactileDock(
-                    showGrabHandle: false,
-                    surfacePreference: store.surfaceGlassPreference,
-                    overrideReduceTransparency: store.overrideReduceTransparency
-                ) {
-                    VStack(spacing: theme.metrics.spacingMd) {
-                        TvInverseHeaderPill(
-                            title: isPaused ? "ЗАЕЗД НА ПАУЗЕ · ОФЛАЙН" : "АКТИВНЫЙ ЗАЕЗД · ОФЛАЙН",
-                            value: store.activeRide.elapsedFormatted
-                        )
+                // INVARIANT: Sunlight & Night HUD console is strictly opaque (>12:1 contrast, 0 glass/blur, Tab Bar hidden).
+                VStack(spacing: theme.metrics.spacingMd) {
+                    // Hero 58pt Speed + 30pt Red Timer
+                    HStack(alignment: .bottom, spacing: theme.metrics.spacingMd) {
+                        VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
+                            Text(store.activeRide.isScreenLocked ? "ЭКРАН ЗАБЛОКИРОВАН" : "СКОРОСТЬ · КМ/Ч")
+                                .tvTextStyle(theme.typography.monoCapsule)
+                                .foregroundStyle(theme.colors.inkSecondary)
+                                .lineLimit(1)
 
-                        HStack(spacing: theme.metrics.spacingLg) {
-                            TvMetricCell(
-                                value: store.activeRide.distanceKmFormatted,
-                                unit: "КМ",
-                                label: "ДИСТАНЦИЯ",
-                                accent: .primary
-                            )
-                            TvMetricCell(
-                                value: store.activeRide.avgSpeedKmhFormatted,
-                                unit: "КМ/Ч",
-                                label: "СРЕДНЯЯ",
-                                accent: .primary
-                            )
+                            Text(store.activeRide.avgSpeedKmhFormatted)
+                                .tvTextStyle(theme.typography.displayHudSpeed)
+                                .foregroundStyle(theme.colors.inkPrimary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
 
-                        HStack(spacing: theme.metrics.spacingLg) {
-                            TvMetricCell(
-                                value: store.activeRide.newHexesFormatted,
-                                unit: "H3",
-                                label: "НОВЫХ ГЕКСОВ",
-                                accent: .cobalt
-                            )
-                            TvMetricCell(
-                                value: store.activeRide.toQuestGoalKmFormatted,
-                                unit: "КМ",
-                                label: "ДО ЦЕЛИ КВЕСТА",
-                                accent: .red
-                            )
-                        }
+                        VStack(alignment: .trailing, spacing: theme.metrics.spacingXs) {
+                            Text("ВРЕМЯ ЗАЕЗДА")
+                                .tvTextStyle(theme.typography.monoCapsule)
+                                .foregroundStyle(theme.colors.inkSecondary)
+                                .lineLimit(1)
 
-                        TvLeaderRow(
-                            label: "ЖУРНАЛ WAL 1 ГЦ",
-                            value: "\(store.activeRide.walSavedPointsCount) ТОЧЕК",
-                            accent: .cobalt
-                        )
+                            Text(store.activeRide.elapsedFormatted)
+                                .tvTextStyle(theme.typography.monoMetricXl)
+                                .foregroundStyle(theme.colors.hudTimerRed)
+                                .lineLimit(1)
 
-                        HStack(spacing: theme.metrics.spacing3xl) {
-                            TvRoundHudButton(
-                                icon: .lock,
-                                role: .secondary,
-                                accessibilityLabel: store.activeRide.isScreenLocked ? "Разблокировать экран" : "Блокировка экрана"
-                            ) {
-                                store.toggleRideScreenLock()
-                            }
-
-                            TvRoundHudButton(
-                                icon: isPaused ? .play : .pause,
-                                role: .primary,
-                                accessibilityLabel: isPaused ? "Продолжить запись" : "Пауза записи"
-                            ) {
-                                store.toggleRidePause()
-                            }
-                            .disabled(store.activeRide.isScreenLocked || store.activeRide.phase == .finalizing)
-
-                            TvRoundHudButton(
-                                icon: .voice,
-                                role: .secondary,
-                                accessibilityLabel: store.activeRide.isVoiceGuidanceEnabled ? "Выключить голос" : "Включить голос"
-                            ) {
-                                store.toggleRideVoiceGuidance()
-                            }
-                            .disabled(store.activeRide.isScreenLocked)
-                        }
-                        .frame(maxWidth: .infinity)
-
-                        if let errorMessage = store.activeRide.errorMessage {
-                            TvToast(message: errorMessage, tone: .error)
-                        }
-
-                        if isPaused || store.activeRide.phase == .finalizing {
-                            TvPrimaryButton(
-                                title: "ЗАВЕРШИТЬ ЗАЕЗД",
-                                state: store.activeRide.phase == .finalizing ? .loading : .default
-                            ) {
-                                store.finishActiveRide()
-                            }
-                            .disabled(store.activeRide.isScreenLocked || store.activeRide.phase == .finalizing)
+                            Text("\(store.activeRide.distanceKmFormatted) КМ ПРОЙДЕНО")
+                                .tvTextStyle(theme.typography.monoCapsule)
+                                .foregroundStyle(theme.colors.inkSecondary)
+                                .lineLimit(1)
                         }
                     }
+
+                    // Separate telemetry cards: До финиша квеста + Открыто гексов
+                    HStack(spacing: theme.metrics.spacingSm) {
+                        VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
+                            Text("ДО ФИНИША КВЕСТА")
+                                .tvTextStyle(theme.typography.monoCapsule)
+                                .foregroundStyle(theme.colors.inkSecondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+
+                            Text("\(store.activeRide.toQuestGoalKmFormatted) КМ")
+                                .tvTextStyle(theme.typography.monoMetricMd)
+                                .foregroundStyle(theme.colors.inkPrimary)
+                                .lineLimit(1)
+                        }
+                        .padding(theme.metrics.spacingMd)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(theme.colors.surfaceAtlasCard, in: cardShape)
+                        .overlay(cardShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
+
+                        VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
+                            Text("ОТКРЫТО ГЕКСОВ")
+                                .tvTextStyle(theme.typography.monoCapsule)
+                                .foregroundStyle(theme.colors.inkSecondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+
+                            Text("+\(store.activeRide.newHexesFormatted) H3")
+                                .tvTextStyle(theme.typography.monoMetricMd)
+                                .foregroundStyle(theme.colors.hudMetricAccent)
+                                .lineLimit(1)
+                        }
+                        .padding(theme.metrics.spacingMd)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(theme.colors.surfaceAtlasCard, in: cardShape)
+                        .overlay(cardShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
+                    }
+
+                    // Glove-friendly controls: 52pt Lock + 64pt Amber Pause/Play + 52pt Audio
+                    HStack(spacing: theme.metrics.spacing3xl) {
+                        TvRoundHudButton(
+                            icon: .lock,
+                            role: .secondary,
+                            accessibilityLabel: store.activeRide.isScreenLocked ? "Разблокировать экран" : "Блокировка экрана"
+                        ) {
+                            store.toggleRideScreenLock()
+                        }
+
+                        Button {
+                            store.toggleRidePause()
+                        } label: {
+                            TvIconView(
+                                isPaused ? .play : .pause,
+                                size: theme.metrics.spacing2xl,
+                                color: theme.colors.hudManeuverInk
+                            )
+                            .frame(width: theme.metrics.touchHudPrimary, height: theme.metrics.touchHudPrimary)
+                            .background(theme.colors.hudManeuverBg, in: Circle())
+                            .overlay(Circle().strokeBorder(theme.colors.hudManeuverInk, lineWidth: sizing.borderStrong))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(store.activeRide.isScreenLocked || store.activeRide.phase == .finalizing)
+                        .accessibilityLabel(isPaused ? "Продолжить запись" : "Пауза записи")
+
+                        TvRoundHudButton(
+                            icon: .voice,
+                            role: .secondary,
+                            accessibilityLabel: store.activeRide.isVoiceGuidanceEnabled ? "Выключить голос" : "Включить голос"
+                        ) {
+                            store.toggleRideVoiceGuidance()
+                        }
+                        .disabled(store.activeRide.isScreenLocked)
+                    }
+                    .frame(maxWidth: .infinity)
+
+                    if let errorMessage = store.activeRide.errorMessage {
+                        TvToast(message: errorMessage, tone: .error)
+                    }
+
+                    if isPaused || store.activeRide.phase == .finalizing {
+                        TvPrimaryButton(
+                            title: "ЗАВЕРШИТЬ ЗАЕЗД",
+                            state: store.activeRide.phase == .finalizing ? .loading : .default
+                        ) {
+                            store.finishActiveRide()
+                        }
+                        .disabled(store.activeRide.isScreenLocked || store.activeRide.phase == .finalizing)
+                    }
                 }
+                .padding(.horizontal, theme.metrics.safeAreaSide)
+                .padding(.vertical, theme.metrics.spacingLg)
+                .frame(maxWidth: .infinity)
+                .background(theme.colors.surfaceAtlasDock, in: dockShape)
+                .overlay(dockShape.strokeBorder(consoleBorder, lineWidth: sizing.borderStrong))
             }
         }
-        .background(theme.colors.surfaceBase)
+        .background(theme.mapFog.ground.color)
+    }
+}
+
+public struct RideHudActiveSunlightView: View {
+    @ObservedObject private var store: TraVerseUiStore
+
+    public init(store: TraVerseUiStore) {
+        self.store = store
+    }
+
+    public var body: some View {
+        ActiveRideHudShellView(store: store, isNight: false)
+    }
+}
+
+public struct RideHudActiveNightView: View {
+    @ObservedObject private var store: TraVerseUiStore
+
+    public init(store: TraVerseUiStore) {
+        self.store = store
+    }
+
+    public var body: some View {
+        ActiveRideHudShellView(store: store, isNight: true)
     }
 }
 
@@ -524,7 +637,8 @@ public struct PostRideShareCardView: View {
 
         TraVerseScrollableColumn {
             TraVerseNavigationBackBar(
-                title: "ОТКРЫТКА 9:16",
+                parentLabel: store.backParentTitle,
+                title: "Открытка 9:16",
                 trailingBadge: store.isDevProUnlockActive ? "DEV PRO" : nil,
                 onBack: { store.navigateBack() }
             )

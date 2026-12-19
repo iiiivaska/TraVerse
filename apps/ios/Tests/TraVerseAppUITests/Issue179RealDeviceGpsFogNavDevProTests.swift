@@ -478,12 +478,12 @@ final class Issue179RealDeviceGpsFogNavDevProTests: XCTestCase {
         XCTAssertEqual(store.activePrimaryTab, .garage)
 
         store.selectTab(.importBackup)
-        XCTAssertEqual(store.currentRoute, .importLocalBulkZip)
+        XCTAssertEqual(store.currentRoute, .dataHub)
         XCTAssertTrue(store.showsBottomTabBar)
-        XCTAssertEqual(store.activePrimaryTab, .importBackup)
+        XCTAssertEqual(store.activePrimaryTab, .data)
 
         store.selectTab(.settings)
-        XCTAssertEqual(store.currentRoute, .settingsPrivacyZoneEdit)
+        XCTAssertEqual(store.currentRoute, .settingsHub)
         XCTAssertTrue(store.showsBottomTabBar)
         XCTAssertEqual(store.activePrimaryTab, .settings)
 
@@ -502,9 +502,9 @@ final class Issue179RealDeviceGpsFogNavDevProTests: XCTestCase {
         store.navigateBack()
         XCTAssertEqual(store.currentRoute, .mapHomeDark)
 
-        // Active Ride HUD hides Tab Bar.
+        // Active Ride HUD hides Tab Bar (starting from Dark Atlas opens Night Hybrid HUD).
         store.startQuestRide(questTitle: "Тест")
-        XCTAssertEqual(store.currentRoute, .rideHudActiveSunlight)
+        XCTAssertEqual(store.currentRoute, .rideHudActiveNight)
         XCTAssertFalse(store.showsBottomTabBar)
         store.finishActiveRide()
 

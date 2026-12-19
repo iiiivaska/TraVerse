@@ -539,7 +539,7 @@ public struct PersistedBike: Codable, Equatable, Hashable, Sendable, Identifiabl
         self.valhallaProfile = valhallaProfile
         self.chainKmOffset = chainKmOffset.isFinite ? chainKmOffset : 0.0
         self.chainKmLimit = (chainKmLimit.isFinite && chainKmLimit > 0.0) ? chainKmLimit : 300.0
-        self.padsKmOffset = padsKmOffset.isFinite ? max(0.0, padsKmOffset) : 0.0
+        self.padsKmOffset = padsKmOffset.isFinite ? padsKmOffset : 0.0
         self.padsKmLimit = (padsKmLimit.isFinite && padsKmLimit > 0.0) ? padsKmLimit : 1500.0
         self.isDefault = isDefault
         self.createdAtMs = max(0, createdAtMs)

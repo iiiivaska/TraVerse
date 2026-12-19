@@ -262,6 +262,28 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         chainKmOffset: Double?,
         isDefault: Bool
     ) -> Bool {
+        saveBike(
+            id: id,
+            name: name,
+            profile: profile,
+            chainKmOffset: chainKmOffset,
+            chainKmLimit: nil,
+            padsKmOffset: nil,
+            padsKmLimit: nil,
+            isDefault: isDefault
+        )
+    }
+
+    public func saveBike(
+        id: String?,
+        name: String,
+        profile: BikeValhallaProfile,
+        chainKmOffset: Double?,
+        chainKmLimit: Double?,
+        padsKmOffset: Double?,
+        padsKmLimit: Double?,
+        isDefault: Bool
+    ) -> Bool {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
         let existing = (try? persistence.listBikesSync())?.first(where: { $0.id == id })
@@ -276,9 +298,9 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             name: trimmed,
             valhallaProfile: profile,
             chainKmOffset: chainKmOffset ?? existing?.chainKmOffset ?? 0.0,
-            chainKmLimit: existing?.chainKmLimit ?? 300.0,
-            padsKmOffset: existing?.padsKmOffset ?? 0.0,
-            padsKmLimit: existing?.padsKmLimit ?? 1500.0,
+            chainKmLimit: chainKmLimit ?? existing?.chainKmLimit ?? 300.0,
+            padsKmOffset: padsKmOffset ?? existing?.padsKmOffset ?? 0.0,
+            padsKmLimit: padsKmLimit ?? existing?.padsKmLimit ?? 1500.0,
             isDefault: isDefault,
             createdAtMs: existing?.createdAtMs ?? Int64(Date().timeIntervalSince1970 * 1_000.0)
         )
@@ -743,6 +765,9 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             Task { @MainActor in
                 storeRef?.atlasMap.privacyZoneMasked = !updatedZones.isEmpty
                 storeRef?.privacyZone.activeZoneCount = updatedZones.count
+                if let storeRef, !storeRef.effectiveHasProAccess && !updatedZones.isEmpty {
+                    storeRef.privacyZone.isExistingZoneCenterLocked = true
+                }
                 storeRef?.postRide.activePrivacyZoneCount = updatedZones.count
                 storeRef?.refreshDatabaseSummary()
             }

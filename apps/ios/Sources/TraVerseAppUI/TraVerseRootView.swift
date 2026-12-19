@@ -3,6 +3,7 @@ import TraVerseDesignSystem
 
 public struct TraVerseRootView: View {
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject private var store: TraVerseUiStore
 
     public init(store: TraVerseUiStore) {
@@ -20,6 +21,12 @@ public struct TraVerseRootView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(store.resolvedTheme.colors.surfaceBase)
         .tvTheme(store.resolvedTheme)
+        .onAppear {
+            store.systemColorScheme = colorScheme
+        }
+        .onChange(of: colorScheme) { newScheme in
+            store.systemColorScheme = newScheme
+        }
         .onChange(of: scenePhase) { newPhase in
             switch newPhase {
             case .background:
@@ -71,18 +78,26 @@ public struct TraVerseRootView: View {
             MapReliefModeToggleView(store: store)
         case .rideHudActiveSunlight:
             RideHudActiveSunlightView(store: store)
+        case .rideHudActiveNight:
+            RideHudActiveNightView(store: store)
         case .rideHudGpsLostTunnel:
             RideHudGpsLostTunnelView(store: store)
         case .postRideAntiCheat:
             PostRideAntiCheatView(store: store)
         case .postRideShareCard:
             PostRideShareCardView(store: store)
+        case .dataHub:
+            DataHubView(store: store)
+        case .settingsHub:
+            SettingsHubView(store: store)
         case .importLocalBulkZip:
             ImportLocalBulkZipView(store: store)
         case .settingsPrivacyZoneEdit:
             SettingsPrivacyZoneEditView(store: store)
         case .garageBikeDetail:
             GarageBikeDetailView(store: store)
+        case .garageEditBike:
+            GarageEditBikeView(store: store)
         case .settingsBackupManualZip:
             SettingsBackupManualZipView(store: store)
         case .paywallProOffer:
