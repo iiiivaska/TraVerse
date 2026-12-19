@@ -32,6 +32,16 @@
       "$value": "{color.primitives.slate.950}",
       "$type": "color",
       "$description": "Strictly opaque maximum-contrast inverted capsule header"
+    },
+    "atlas-dock": {
+      "$value": "{color.primitives.porcelain.0}",
+      "$type": "color",
+      "$description": "Strictly opaque white HUD dock surface"
+    },
+    "atlas-card": {
+      "$value": "{color.primitives.atlas.paper-card}",
+      "$type": "color",
+      "$description": "Strictly opaque warm paper HUD card surface"
     }
   },
   "border": {
@@ -49,6 +59,11 @@
       "$value": "{color.primitives.cobalt.600}",
       "$type": "color",
       "$description": "High-contrast control focus ring"
+    },
+    "atlas-subtle": {
+      "$value": "{color.primitives.slate.900}",
+      "$type": "color",
+      "$description": "High-contrast bezel border for sunlight HUD"
     }
   },
   "ink": {
@@ -150,6 +165,93 @@
       "$value": "{color.primitives.cobalt.600}",
       "$type": "color",
       "$description": "Explored corridor outline stroke on map canvas"
+    },
+    "ground": {
+      "$value": "{color.primitives.atlas.paper-ground}",
+      "$type": "color",
+      "$description": "Warm paper topographic basemap background"
+    },
+    "park": {
+      "$value": "{color.primitives.atlas.park-light}",
+      "$type": "color",
+      "$description": "Parks, greens, and woodland fill"
+    },
+    "water": {
+      "$value": "{color.primitives.atlas.water-light}",
+      "$type": "color",
+      "$description": "Rivers, canals, and lakes fill"
+    },
+    "water-stroke": {
+      "$value": "{color.primitives.atlas.water-stroke-light}",
+      "$type": "color",
+      "$description": "Water shoreline casing stroke"
+    },
+    "road-fill": {
+      "$value": "{color.primitives.porcelain.0}",
+      "$type": "color",
+      "$description": "Primary and secondary road fill"
+    },
+    "road-casing": {
+      "$value": "{color.primitives.atlas.road-casing-light}",
+      "$type": "color",
+      "$description": "Sun-readable road casing outline"
+    },
+    "cycleway": {
+      "$value": "{color.primitives.atlas.cycleway-light}",
+      "$type": "color",
+      "$description": "Dashed cycleway and cycling lane stroke"
+    },
+    "contour": {
+      "$value": "{color.primitives.atlas.contour-light}",
+      "$type": "color",
+      "$description": "Topographic relief contour line at 55% opacity"
+    },
+    "frontier-stroke": {
+      "$value": "{color.primitives.atlas.frontier-light}",
+      "$type": "color",
+      "$description": "Outer frontier boundary stroke on revealed fog perimeter"
+    },
+    "frontier-halo": {
+      "$value": "{color.primitives.atlas.frontier-halo-light}",
+      "$type": "color",
+      "$description": "Soft outer amber halo along fog frontier"
+    },
+    "track": {
+      "$value": "{color.primitives.slate.900}",
+      "$type": "color",
+      "$description": "Recorded and active track stroke"
+    },
+    "planned-route": {
+      "$value": "{color.primitives.atlas.route-light}",
+      "$type": "color",
+      "$description": "Dashed planned exploration route into fog"
+    },
+    "hex-interior-opacity": {
+      "$value": 0.0,
+      "$type": "number",
+      "$description": "Zero interior H3 grid opacity inside revealed area (frontier-only boundary rule)"
+    }
+  },
+  "hud": {
+    "maneuver-bg": {
+      "$value": "{color.primitives.amber.400}",
+      "$type": "color",
+      "$description": "Strictly opaque amber turn maneuver banner background"
+    },
+    "maneuver-ink": {
+      "$value": "{color.primitives.slate.950}",
+      "$type": "color",
+      "$description": "Maximum-contrast ink on maneuver banner"
+    },
+    "timer-red": {
+      "$value": "{color.primitives.vermilion.600}",
+      "$type": "color",
+      "$description": "High-legibility red ride timer readout"
+    },
+    "metric-accent": {
+      "$value": "{color.primitives.atlas.metric-amber-light}",
+      "$type": "color",
+      "$description": "Amber HUD secondary metric highlight"
     }
   }
 }

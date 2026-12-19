@@ -62,6 +62,17 @@ internal object FogLayerNative {
             shimmerEnabled = style.shimmerEnabled && budget.allowsContinuousAnimation,
             budgetMode = budget.nativeCode,
         )
+        nativeUpdateFrontier(
+            stateHandle = stateHandle,
+            strokeR = style.frontierStrokeRgba.clampedR,
+            strokeG = style.frontierStrokeRgba.clampedG,
+            strokeB = style.frontierStrokeRgba.clampedB,
+            strokeA = style.frontierStrokeRgba.clampedA,
+            haloR = style.frontierHaloRgba.clampedR,
+            haloG = style.frontierHaloRgba.clampedG,
+            haloB = style.frontierHaloRgba.clampedB,
+            haloA = style.frontierHaloRgba.clampedA,
+        )
     }
 
     fun notifyStyleReload(stateHandle: Long) {
@@ -145,6 +156,19 @@ internal object FogLayerNative {
         edgeSoftness: Float,
         shimmerEnabled: Boolean,
         budgetMode: Int,
+    )
+
+    @JvmStatic
+    private external fun nativeUpdateFrontier(
+        stateHandle: Long,
+        strokeR: Float,
+        strokeG: Float,
+        strokeB: Float,
+        strokeA: Float,
+        haloR: Float,
+        haloG: Float,
+        haloB: Float,
+        haloA: Float,
     )
 
     @JvmStatic

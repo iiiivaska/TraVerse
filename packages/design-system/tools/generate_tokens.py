@@ -31,8 +31,12 @@ from typing import Any
 
 GENERATED_HEADER = "// DO NOT EDIT — GENERATED FROM tokens/"
 EXPECTED_FIGMA_FILE_ID = "qUk9Mi2T6aDBg2O11pd6We"
-EXPECTED_CHANGELOG_REV = "rev-004"
-EXPECTED_TOTAL_VARIABLES = 147
+EXPECTED_CHANGELOG_REV = "rev-008"
+EXPECTED_PRIMITIVE_COUNT = 64
+EXPECTED_THEME_TOKEN_COUNT = 47
+EXPECTED_TYPOGRAPHY_VAR_COUNT = 12
+EXPECTED_TEXT_STYLE_COUNT = 12
+EXPECTED_TOTAL_VARIABLES = 235
 
 THEME_FILES = (
     ("atlas-light", "Theme/AtlasLight", "atlasLight", "AtlasLight", "themes/atlas-light.json"),
@@ -40,8 +44,8 @@ THEME_FILES = (
     ("sunlight-hud", "Theme/SunlightHUD", "sunlightHud", "SunlightHud", "themes/sunlight-hud.json"),
 )
 
-THEME_GROUPS = ("surface", "border", "ink", "accent", "map")
-SUNLIGHT_OPAQUE_GROUPS = ("surface", "border", "ink", "accent")
+THEME_GROUPS = ("surface", "border", "ink", "accent", "hud", "map")
+SUNLIGHT_OPAQUE_GROUPS = ("surface", "border", "ink", "accent", "hud")
 
 ALIAS_RE = re.compile(r"^\{([a-z0-9._-]+)\}$")
 HEX_RE = re.compile(r"^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$")
@@ -217,6 +221,7 @@ class ResolvedTheme:
     opaque_surfaces_required: bool
     tokens: dict[str, RGBA]
     aliases: dict[str, str]
+    scalars: dict[str, float]
     contrast_report: dict[str, float]
 
 
@@ -248,7 +253,16 @@ def _verify_theme_wcag(theme_slug: str, resolved: dict[str, RGBA]) -> dict[str, 
                 )
 
     # Ensure backing surfaces themselves are opaque before contrast verification
-    for bg_key in ("surface.base", "surface.dock", "surface.card", "surface.inverse-pill", "accent.amber"):
+    for bg_key in (
+        "surface.base",
+        "surface.dock",
+        "surface.card",
+        "surface.atlas-dock",
+        "surface.atlas-card",
+        "surface.inverse-pill",
+        "accent.amber",
+        "hud.maneuver-bg",
+    ):
         bg_rgba = resolved[bg_key]
         if bg_rgba.a != 255:
             raise TokenValidationError(
@@ -259,16 +273,25 @@ def _verify_theme_wcag(theme_slug: str, resolved: dict[str, RGBA]) -> dict[str, 
         ("ink.primary", "surface.base", 15.0 if is_sunlight else 12.0),
         ("ink.primary", "surface.dock", 15.0 if is_sunlight else 12.0),
         ("ink.primary", "surface.card", 15.0 if is_sunlight else 12.0),
+        ("ink.primary", "surface.atlas-dock", 15.0 if is_sunlight else 12.0),
+        ("ink.primary", "surface.atlas-card", 15.0 if is_sunlight else 12.0),
         ("ink.secondary", "surface.base", 12.0 if is_sunlight else 7.0),
         ("ink.secondary", "surface.dock", 12.0 if is_sunlight else 7.0),
         ("ink.secondary", "surface.card", 12.0 if is_sunlight else 7.0),
+        ("ink.secondary", "surface.atlas-dock", 12.0 if is_sunlight else 7.0),
+        ("ink.secondary", "surface.atlas-card", 11.5 if is_sunlight else 6.5),
         ("ink.muted", "surface.base", 7.0 if is_sunlight else 4.5),
         ("ink.muted", "surface.dock", 7.0 if is_sunlight else 4.5),
         ("ink.muted", "surface.card", 7.0 if is_sunlight else 4.5),
+        ("ink.muted", "surface.atlas-dock", 7.0 if is_sunlight else 4.5),
+        ("ink.muted", "surface.atlas-card", 6.5 if is_sunlight else 4.5),
         ("ink.inverse", "surface.inverse-pill", 15.0 if is_sunlight else 12.0),
         # Instrument amber #F5A600 + #0A0C0F = 9.64:1 (exceeds WCAG AAA 7.0:1);
         # Dark #FFB81C + #0A0C0F = 11.31:1.
         ("accent.amber-ink", "accent.amber", 9.0),
+        ("hud.maneuver-ink", "hud.maneuver-bg", 11.0),
+        ("hud.timer-red", "surface.atlas-dock", 4.5),
+        ("hud.metric-accent", "surface.atlas-dock", 3.0),
         ("ink.on-accent", "accent.corridor", 4.5),
         ("ink.on-accent", "accent.record-green", 4.5),
         ("ink.on-accent", "accent.timer-red", 4.5),
@@ -316,8 +339,10 @@ def validate_tokens(package_root: Path) -> ValidatedTokens:
         key: parse_hex_color(meta["$value"], f"primitives.{key}")
         for key, meta in prim_flat.items()
     }
-    if len(primitives) != 37:
-        raise TokenValidationError(f"Expected 37 Color/Primitives tokens, found {len(primitives)}")
+    if len(primitives) != EXPECTED_PRIMITIVE_COUNT:
+        raise TokenValidationError(
+            f"Expected {EXPECTED_PRIMITIVE_COUNT} Color/Primitives tokens, found {len(primitives)}"
+        )
 
     # 2. Themes (27 x 3 = 81) + 100% key parity + alias resolution + WCAG/opacity
     raw_themes: dict[str, dict[str, dict[str, Any]]] = {}
@@ -352,19 +377,26 @@ def validate_tokens(package_root: Path) -> ValidatedTokens:
     if parity_errors:
         raise TokenValidationError("\n".join(parity_errors))
 
-    if len(reference_keys) != 27:
+    if len(reference_keys) != EXPECTED_THEME_TOKEN_COUNT:
         raise TokenValidationError(
-            f"Expected 27 semantic tokens per theme, found {len(reference_keys)}"
+            f"Expected {EXPECTED_THEME_TOKEN_COUNT} semantic tokens per theme, found {len(reference_keys)}"
         )
 
-    # Resolve aliases & verify WCAG + SunlightHUD opacity
+    # Resolve aliases & scalars, and verify WCAG + SunlightHUD opacity
     resolved_themes: dict[str, ResolvedTheme] = {}
     for slug, figma_col, swift_name, kotlin_name, _ in THEME_FILES:
         flat = raw_themes[slug]
         resolved_colors: dict[str, RGBA] = {}
         aliases: dict[str, str] = {}
+        scalars: dict[str, float] = {}
         for key, meta in flat.items():
             raw_val = meta["$value"]
+            token_type = meta.get("$type", "color")
+            if token_type == "number":
+                if not isinstance(raw_val, (int, float)) or isinstance(raw_val, bool):
+                    raise TokenValidationError(f"themes/{slug}: '{key}' must be a numeric float")
+                scalars[key] = float(raw_val)
+                continue
             if not isinstance(raw_val, str):
                 raise TokenValidationError(f"themes/{slug}: '{key}' must be an alias string")
             alias_match = ALIAS_RE.match(raw_val.strip())
@@ -381,6 +413,11 @@ def validate_tokens(package_root: Path) -> ValidatedTokens:
             resolved_colors[key] = primitives[target]
             aliases[key] = target
 
+        if scalars.get("map.hex-interior-opacity", -1.0) != 0.0:
+            raise TokenValidationError(
+                f"themes/{slug}: 'map.hex-interior-opacity' must be strictly 0.0 (C2 frontier-only invariant)"
+            )
+
         contrast_report = _verify_theme_wcag(slug, resolved_colors)
         _, _, _, opaque_req = theme_meta[slug]
         resolved_themes[slug] = ResolvedTheme(
@@ -391,6 +428,7 @@ def validate_tokens(package_root: Path) -> ValidatedTokens:
             opaque_surfaces_required=opaque_req,
             tokens=resolved_colors,
             aliases=aliases,
+            scalars=scalars,
             contrast_report=contrast_report,
         )
 
@@ -435,14 +473,16 @@ def validate_tokens(package_root: Path) -> ValidatedTokens:
             font_sizes[key] = float(val)
         else:
             raise TokenValidationError(f"Unexpected typography variable group in '{key}'")
-    if len(font_families) + len(font_sizes) != 11:
+    if len(font_families) + len(font_sizes) != EXPECTED_TYPOGRAPHY_VAR_COUNT:
         raise TokenValidationError(
-            f"Expected 11 Typography variables, found {len(font_families) + len(font_sizes)}"
+            f"Expected {EXPECTED_TYPOGRAPHY_VAR_COUNT} Typography variables, found {len(font_families) + len(font_sizes)}"
         )
 
     raw_text_styles = typography_raw.get("textStyles")
-    if not isinstance(raw_text_styles, dict) or len(raw_text_styles) != 11:
-        raise TokenValidationError("tokens/typography.json must define exactly 11 textStyles")
+    if not isinstance(raw_text_styles, dict) or len(raw_text_styles) != EXPECTED_TEXT_STYLE_COUNT:
+        raise TokenValidationError(
+            f"tokens/typography.json must define exactly {EXPECTED_TEXT_STYLE_COUNT} textStyles"
+        )
 
     resolved_text_styles: dict[str, dict[str, Any]] = {}
     for style_key, style in raw_text_styles.items():
@@ -497,11 +537,13 @@ def validate_tokens(package_root: Path) -> ValidatedTokens:
     if float(surface_glass.get("reduceTransparencyFallback", {}).get("opacity", 0.0)) != 1.0:
         raise TokenValidationError("surfaceGlass.reduceTransparencyFallback.opacity must be 1.0")
 
-    # 6. Total variable count & Figma sync manifest parity (147)
+    # 6. Total variable count & Figma sync manifest parity
     all_source_paths: set[str] = set()
     all_source_paths.update(primitives.keys())
     for slug, rt in resolved_themes.items():
         for k in rt.tokens.keys():
+            all_source_paths.add(f"themes.{slug}.{k}")
+        for k in rt.scalars.keys():
             all_source_paths.add(f"themes.{slug}.{k}")
     all_source_paths.update(metrics.keys())
     all_source_paths.update(font_families.keys())
@@ -559,6 +601,13 @@ def validate_tokens(package_root: Path) -> ValidatedTokens:
                     raise TokenValidationError(
                         f"figma-sync-manifest.json alias drift at '{tpath}': "
                         f"manifest has '{entry.get('aliasOf')}', theme has '{expected_alias}'"
+                    )
+            elif theme_slug in resolved_themes and semantic_key in resolved_themes[theme_slug].scalars:
+                expected_scalar = resolved_themes[theme_slug].scalars[semantic_key]
+                if float(entry.get("value", -1.0)) != expected_scalar:
+                    raise TokenValidationError(
+                        f"figma-sync-manifest.json scalar drift at '{tpath}': "
+                        f"manifest has {entry.get('value')!r}, theme has {expected_scalar}"
                     )
 
     missing_in_manifest = sorted(all_source_paths - manifest_paths)
@@ -622,6 +671,7 @@ def render_compiled_tokens_json(vt: ValidatedTokens) -> str:
                     }
                     for tk, rgba in sorted(rt.tokens.items())
                 },
+                "scalars": {k: v for k, v in sorted(rt.scalars.items())},
             }
             for slug, rt in vt.themes.items()
         },
@@ -643,6 +693,18 @@ def render_map_tokens_json(vt: ValidatedTokens) -> str:
         ("privacyZone", "map.privacy-zone"),
         ("routeHighlight", "map.route-highlight"),
         ("corridorStroke", "map.corridor-stroke"),
+        ("ground", "map.ground"),
+        ("park", "map.park"),
+        ("water", "map.water"),
+        ("waterStroke", "map.water-stroke"),
+        ("roadFill", "map.road-fill"),
+        ("roadCasing", "map.road-casing"),
+        ("cycleway", "map.cycleway"),
+        ("contour", "map.contour"),
+        ("frontierStroke", "map.frontier-stroke"),
+        ("frontierHalo", "map.frontier-halo"),
+        ("track", "map.track"),
+        ("plannedRoute", "map.planned-route"),
     )
     themes_out: dict[str, Any] = {}
     for slug, rt in vt.themes.items():
@@ -659,10 +721,11 @@ def render_map_tokens_json(vt: ValidatedTokens) -> str:
                 "alpha": rgba.alpha,
                 "rgbaArray": [rgba.red, rgba.green, rgba.blue, rgba.alpha],
             }
+        theme_map["hexInteriorOpacity"] = rt.scalars["map.hex-interior-opacity"]
         themes_out[slug] = theme_map
 
     payload = {
-        "schemaVersion": "1.0.0",
+        "schemaVersion": "1.1.0",
         "generatedNote": "DO NOT EDIT — GENERATED FROM tokens/",
         "figmaChangelogRev": vt.manifest["changelogRev"],
         "themes": themes_out,
@@ -1025,6 +1088,19 @@ def render_swift(vt: ValidatedTokens) -> str:
         "    public let privacyZone: TvColorRGBA",
         "    public let routeHighlight: TvColorRGBA",
         "    public let corridorStroke: TvColorRGBA",
+        "    public let ground: TvColorRGBA",
+        "    public let park: TvColorRGBA",
+        "    public let water: TvColorRGBA",
+        "    public let waterStroke: TvColorRGBA",
+        "    public let roadFill: TvColorRGBA",
+        "    public let roadCasing: TvColorRGBA",
+        "    public let cycleway: TvColorRGBA",
+        "    public let contour: TvColorRGBA",
+        "    public let frontierStroke: TvColorRGBA",
+        "    public let frontierHalo: TvColorRGBA",
+        "    public let track: TvColorRGBA",
+        "    public let plannedRoute: TvColorRGBA",
+        "    public let hexInteriorOpacity: Double",
         "}",
         "",
         "public struct TvTheme: Sendable, Equatable {",
@@ -1045,7 +1121,8 @@ def render_swift(vt: ValidatedTokens) -> str:
         "        rawColors: TvColorRGBATokens,",
         "        metrics: TvMetricTokens,",
         "        typography: TvTypographyTokens,",
-        "        elevation: TvElevationTokens",
+        "        elevation: TvElevationTokens,",
+        "        hexInteriorOpacity: Double = 0.0",
         "    ) {",
         "        self.mode = mode",
         "        self.rawColors = rawColors",
@@ -1059,7 +1136,20 @@ def render_swift(vt: ValidatedTokens) -> str:
         "            fog: rawColors.mapFog,",
         "            privacyZone: rawColors.mapPrivacyZone,",
         "            routeHighlight: rawColors.mapRouteHighlight,",
-        "            corridorStroke: rawColors.mapCorridorStroke",
+        "            corridorStroke: rawColors.mapCorridorStroke,",
+        "            ground: rawColors.mapGround,",
+        "            park: rawColors.mapPark,",
+        "            water: rawColors.mapWater,",
+        "            waterStroke: rawColors.mapWaterStroke,",
+        "            roadFill: rawColors.mapRoadFill,",
+        "            roadCasing: rawColors.mapRoadCasing,",
+        "            cycleway: rawColors.mapCycleway,",
+        "            contour: rawColors.mapContour,",
+        "            frontierStroke: rawColors.mapFrontierStroke,",
+        "            frontierHalo: rawColors.mapFrontierHalo,",
+        "            track: rawColors.mapTrack,",
+        "            plannedRoute: rawColors.mapPlannedRoute,",
+        "            hexInteriorOpacity: hexInteriorOpacity",
         "        )",
         "    }",
         "",
@@ -1099,7 +1189,8 @@ def render_swift(vt: ValidatedTokens) -> str:
                 "            )"
             )
         lines.append(",\n".join(elev_items))
-        lines.append("        )")
+        lines.append("        ),")
+        lines.append(f"        hexInteriorOpacity: {rt.scalars['map.hex-interior-opacity']:.1f}")
         lines.append("    )")
         lines.append("")
 
@@ -1342,12 +1433,40 @@ def render_kotlin(vt: ValidatedTokens) -> str:
         "data class TvMapFogTokens(",
         "    val fog: Color,",
         "    val fogHex: String,",
+        "    val fogHexRgb: String,",
         "    val fogAlpha: Float,",
         "    val privacyZone: Color,",
         "    val privacyZoneHex: String,",
         "    val privacyZoneAlpha: Float,",
         "    val routeHighlight: Color,",
         "    val corridorStroke: Color,",
+        "    val ground: Color,",
+        "    val groundHex: String,",
+        "    val park: Color,",
+        "    val parkHex: String,",
+        "    val water: Color,",
+        "    val waterHex: String,",
+        "    val waterStroke: Color,",
+        "    val waterStrokeHex: String,",
+        "    val roadFill: Color,",
+        "    val roadFillHex: String,",
+        "    val roadCasing: Color,",
+        "    val roadCasingHex: String,",
+        "    val cycleway: Color,",
+        "    val cyclewayHex: String,",
+        "    val contour: Color,",
+        "    val contourHexRgb: String,",
+        "    val contourAlpha: Float,",
+        "    val frontierStroke: Color,",
+        "    val frontierStrokeHex: String,",
+        "    val frontierHalo: Color,",
+        "    val frontierHaloHex: String,",
+        "    val frontierHaloAlpha: Float,",
+        "    val track: Color,",
+        "    val trackHex: String,",
+        "    val plannedRoute: Color,",
+        "    val plannedRouteHex: String,",
+        "    val hexInteriorOpacity: Float,",
         ")",
         "",
         "@Immutable",
@@ -1374,6 +1493,19 @@ def render_kotlin(vt: ValidatedTokens) -> str:
         priv = rt.tokens["map.privacy-zone"]
         route = rt.tokens["map.route-highlight"]
         corr = rt.tokens["map.corridor-stroke"]
+        ground = rt.tokens["map.ground"]
+        park = rt.tokens["map.park"]
+        water = rt.tokens["map.water"]
+        water_stroke = rt.tokens["map.water-stroke"]
+        road_fill = rt.tokens["map.road-fill"]
+        road_casing = rt.tokens["map.road-casing"]
+        cycleway = rt.tokens["map.cycleway"]
+        contour = rt.tokens["map.contour"]
+        frontier_stroke = rt.tokens["map.frontier-stroke"]
+        frontier_halo = rt.tokens["map.frontier-halo"]
+        track = rt.tokens["map.track"]
+        planned_route = rt.tokens["map.planned-route"]
+        hex_interior_opacity = rt.scalars["map.hex-interior-opacity"]
         lines.append(f"        val {kotlin_name} = TvTheme(")
         lines.append(f"            mode = TvThemeMode.{kotlin_name},")
         lines.append("            colors = TvColorTokens(")
@@ -1397,12 +1529,40 @@ def render_kotlin(vt: ValidatedTokens) -> str:
         lines.append("            mapFog = TvMapFogTokens(")
         lines.append(f"                fog = Color({fog.android_argb_hex}),")
         lines.append(f'                fogHex = "{fog.hex_canonical}",')
+        lines.append(f'                fogHexRgb = "{fog.hex_rgb}",')
         lines.append(f"                fogAlpha = {fog.alpha:.6f}f,")
         lines.append(f"                privacyZone = Color({priv.android_argb_hex}),")
         lines.append(f'                privacyZoneHex = "{priv.hex_canonical}",')
         lines.append(f"                privacyZoneAlpha = {priv.alpha:.6f}f,")
         lines.append(f"                routeHighlight = Color({route.android_argb_hex}),")
         lines.append(f"                corridorStroke = Color({corr.android_argb_hex}),")
+        lines.append(f"                ground = Color({ground.android_argb_hex}),")
+        lines.append(f'                groundHex = "{ground.hex_rgb}",')
+        lines.append(f"                park = Color({park.android_argb_hex}),")
+        lines.append(f'                parkHex = "{park.hex_rgb}",')
+        lines.append(f"                water = Color({water.android_argb_hex}),")
+        lines.append(f'                waterHex = "{water.hex_rgb}",')
+        lines.append(f"                waterStroke = Color({water_stroke.android_argb_hex}),")
+        lines.append(f'                waterStrokeHex = "{water_stroke.hex_rgb}",')
+        lines.append(f"                roadFill = Color({road_fill.android_argb_hex}),")
+        lines.append(f'                roadFillHex = "{road_fill.hex_rgb}",')
+        lines.append(f"                roadCasing = Color({road_casing.android_argb_hex}),")
+        lines.append(f'                roadCasingHex = "{road_casing.hex_rgb}",')
+        lines.append(f"                cycleway = Color({cycleway.android_argb_hex}),")
+        lines.append(f'                cyclewayHex = "{cycleway.hex_rgb}",')
+        lines.append(f"                contour = Color({contour.android_argb_hex}),")
+        lines.append(f'                contourHexRgb = "{contour.hex_rgb}",')
+        lines.append(f"                contourAlpha = {contour.alpha:.6f}f,")
+        lines.append(f"                frontierStroke = Color({frontier_stroke.android_argb_hex}),")
+        lines.append(f'                frontierStrokeHex = "{frontier_stroke.hex_rgb}",')
+        lines.append(f"                frontierHalo = Color({frontier_halo.android_argb_hex}),")
+        lines.append(f'                frontierHaloHex = "{frontier_halo.hex_canonical}",')
+        lines.append(f"                frontierHaloAlpha = {frontier_halo.alpha:.6f}f,")
+        lines.append(f"                track = Color({track.android_argb_hex}),")
+        lines.append(f'                trackHex = "{track.hex_rgb}",')
+        lines.append(f"                plannedRoute = Color({planned_route.android_argb_hex}),")
+        lines.append(f'                plannedRouteHex = "{planned_route.hex_rgb}",')
+        lines.append(f"                hexInteriorOpacity = {hex_interior_opacity:.1f}f,")
         lines.append("            ),")
         lines.append("        )")
         lines.append("")

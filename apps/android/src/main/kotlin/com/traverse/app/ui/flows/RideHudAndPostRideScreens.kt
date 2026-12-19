@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
@@ -33,8 +34,10 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import com.traverse.app.ui.components.AtlasBackdropStyle
 import com.traverse.app.ui.components.AtlasMapBackdrop
+import com.traverse.app.ui.components.TraVerseCompactChipButton
 import com.traverse.app.ui.components.hairlineBorder
 import com.traverse.app.ui.components.strongBorder
 import com.traverse.app.ui.io.PostcardGeometryLayout
@@ -45,10 +48,10 @@ import com.traverse.domain.privacy.UnifiedExportSnapshot
 import com.traverse.designsystem.components.TvAlertBanner
 import com.traverse.designsystem.components.TvFloatingBarAction
 import com.traverse.designsystem.components.TvIcon
+import com.traverse.designsystem.components.TvIconView
 import com.traverse.designsystem.components.TvInverseHeaderPill
 import com.traverse.designsystem.components.TvLeaderRow
 import com.traverse.designsystem.components.TvLeaderRowAccent
-import com.traverse.designsystem.components.TvManeuverBanner
 import com.traverse.designsystem.components.TvMetricAccent
 import com.traverse.designsystem.components.TvMetricCell
 import com.traverse.designsystem.components.TvOverlayBadge
@@ -66,6 +69,7 @@ import com.traverse.designsystem.components.TvToastTone
 import com.traverse.designsystem.components.TvTopFloatingBar
 import com.traverse.designsystem.components.TvWarningActionCard
 import com.traverse.designsystem.generated.LocalTvTheme
+import com.traverse.designsystem.generated.TvThemeMode
 
 @Composable
 fun RideHudActiveSunlightScreen(
@@ -74,8 +78,11 @@ fun RideHudActiveSunlightScreen(
     onOpenGpsLostTunnel: () -> Unit,
     onFinishRide: () -> Unit,
     modifier: Modifier = Modifier,
+    onToggleNightHud: (() -> Unit)? = null,
 ) {
     val theme = LocalTvTheme.current
+    val fontScale = LocalDensity.current.fontScale
+    val isNightHud = theme.mode == TvThemeMode.AtlasDark
     var screenLocked by remember { mutableStateOf(false) }
     var voiceEnabled by remember { mutableStateOf(true) }
     val bannerIcon = when (hud.bannerDirection) {
@@ -88,11 +95,12 @@ fun RideHudActiveSunlightScreen(
     } else {
         hud.bannerInstructionText
     }
+    val hudBorderColor = if (isNightHud) theme.colors.hudManeuverBg else theme.colors.borderAtlasSubtle
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(theme.colors.surfaceBase),
+            .background(theme.colors.surfaceAtlasDock),
     ) {
         Box(
             modifier = Modifier
@@ -101,15 +109,64 @@ fun RideHudActiveSunlightScreen(
         ) {
             AtlasMapBackdrop(style = AtlasBackdropStyle.SUNLIGHT_NAVIGATION)
 
-            TvManeuverBanner(
-                distanceText = hud.bannerDistanceText,
-                instructionText = bannerInstruction,
-                icon = bannerIcon,
+            // Strictly opaque amber-black turn maneuver banner (>11.3:1 contrast)
+            Surface(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
+                    .fillMaxWidth()
                     .statusBarsPadding()
                     .padding(horizontal = theme.metrics.safeAreaSide, vertical = theme.metrics.spacingMd),
-            )
+                shape = RoundedCornerShape(theme.metrics.radiusLg),
+                color = theme.colors.hudManeuverBg,
+                border = BorderStroke(theme.strongBorder, theme.colors.hudManeuverInk),
+                shadowElevation = 0.dp,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingMd),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+                ) {
+                    Surface(
+                        modifier = Modifier.size(theme.metrics.touchHudSecondary),
+                        shape = RoundedCornerShape(theme.metrics.radiusMd),
+                        color = theme.colors.hudManeuverInk,
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            TvIconView(
+                                icon = bannerIcon,
+                                size = theme.metrics.spacing2xl,
+                                tint = theme.colors.hudManeuverBg,
+                            )
+                        }
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                    ) {
+                        Text(
+                            text = hud.bannerDistanceText,
+                            style = theme.typography.displayHudManeuver.resolvedForFontScale(fontScale),
+                            color = theme.colors.hudManeuverInk,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = bannerInstruction,
+                            style = theme.typography.monoCapsule.textStyle,
+                            color = theme.colors.hudManeuverInk,
+                            maxLines = 1,
+                        )
+                    }
+                    if (onToggleNightHud != null) {
+                        TraVerseCompactChipButton(
+                            label = if (isNightHud) "☀" else "☾",
+                            inverted = true,
+                            onClick = onToggleNightHud,
+                        )
+                    }
+                }
+            }
 
             TvStatusChip(
                 label = hud.statusChipLabel,
@@ -123,118 +180,207 @@ fun RideHudActiveSunlightScreen(
             )
         }
 
-        TvTactileDock(
-            showGrabHandle = false,
-            modifier = Modifier.navigationBarsPadding(),
+        // Strictly opaque high-contrast HUD console (>12:1, 0 glass/blur, NavigationBar hidden)
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(
+                topStart = theme.metrics.radiusXl,
+                topEnd = theme.metrics.radiusXl,
+                bottomStart = 0.dp,
+                bottomEnd = 0.dp,
+            ),
+            color = theme.colors.surfaceAtlasDock,
+            border = BorderStroke(theme.strongBorder, hudBorderColor),
+            shadowElevation = 0.dp,
         ) {
-            TvInverseHeaderPill(
-                title = if (screenLocked) "ЭКРАН ЗАБЛОКИРОВАН · ОФЛАЙН" else "АКТИВНЫЙ ЗАЕЗД · ОФЛАЙН",
-                value = hud.elapsedText,
-            )
-
-            if (hud.isMidRideEntitlementProtected) {
-                TvToast(
-                    message = "Заезд защищён: смена тарифа отложена до финиша (ADR-004)",
-                    tone = TvToastTone.Info,
-                )
-            }
-
-            if (!hud.errorMessage.isNullOrBlank()) {
-                TvToast(
-                    message = hud.errorMessage,
-                    tone = TvToastTone.Error,
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingLg),
-            ) {
-                TvMetricCell(
-                    value = hud.distanceKmText,
-                    unit = "КМ",
-                    label = "ДИСТАНЦИЯ",
-                    accent = TvMetricAccent.Primary,
-                    modifier = Modifier.weight(1f),
-                )
-                TvMetricCell(
-                    value = hud.speedKmhText,
-                    unit = "КМ/Ч",
-                    label = "СРЕДНЯЯ",
-                    accent = TvMetricAccent.Primary,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingLg),
-            ) {
-                TvMetricCell(
-                    value = hud.newHexesText,
-                    unit = "H3",
-                    label = "НОВЫХ ГЕКСОВ",
-                    accent = TvMetricAccent.Cobalt,
-                    modifier = Modifier.weight(1f),
-                )
-                TvMetricCell(
-                    value = hud.remainingQuestKmText,
-                    unit = "КМ",
-                    label = "ДО ЦЕЛИ КВЕСТА",
-                    accent = TvMetricAccent.Red,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-
-            TvTactileScrubber(
-                value = hud.progressFraction,
-                valueLabel = hud.questScrubberLabel,
-                onValueChange = {},
-                enabled = false,
-                contentDescription = "Прогресс квеста",
-            )
-
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = theme.metrics.spacingXs),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
+                    .navigationBarsPadding()
+                    .padding(
+                        horizontal = theme.metrics.safeAreaSide,
+                        vertical = theme.metrics.spacingMd,
+                    ),
+                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
             ) {
-                TvRoundHudButton(
-                    icon = TvIcon.Lock,
-                    contentDescription = if (screenLocked) "Разблокировать HUD" else "Заблокировать HUD от дождя",
-                    onClick = { screenLocked = !screenLocked },
-                    role = TvRoundHudButtonRole.Secondary,
-                )
-                TvRoundHudButton(
-                    icon = if (hud.isPaused) TvIcon.Play else TvIcon.Pause,
-                    contentDescription = if (hud.isPaused) "Продолжить запись" else "Пауза записи",
-                    onClick = {
-                        if (!screenLocked) onTogglePauseResume()
-                    },
-                    role = TvRoundHudButtonRole.Primary,
-                )
-                TvRoundHudButton(
-                    icon = TvIcon.Voice,
-                    contentDescription = if (voiceEnabled) "Выключить голосовые подсказки" else "Включить голосовые подсказки",
-                    onClick = {
-                        if (!screenLocked) {
-                            voiceEnabled = !voiceEnabled
-                        }
-                    },
-                    role = TvRoundHudButtonRole.Secondary,
-                )
-            }
+                if (hud.isMidRideEntitlementProtected) {
+                    TvToast(
+                        message = "Заезд защищён: смена тарифа отложена до финиша (ADR-004)",
+                        tone = TvToastTone.Info,
+                    )
+                }
 
-            if (hud.canFinishRide) {
-                TvPrimaryButton(
-                    title = "ЗАВЕРШИТЬ ЗАЕЗД",
-                    onClick = {
-                        if (!screenLocked) onFinishRide()
-                    },
-                    state = if (screenLocked) TvPrimaryButtonState.Disabled else TvPrimaryButtonState.Default,
+                if (!hud.errorMessage.isNullOrBlank()) {
+                    TvToast(
+                        message = hud.errorMessage,
+                        tone = TvToastTone.Error,
+                    )
+                }
+
+                // Hero 58sp Speed + 30sp Red Timer row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (screenLocked) "ЭКРАН ЗАБЛОКИРОВАН" else "СКОРОСТЬ · КМ/Ч",
+                            style = theme.typography.monoCapsule.textStyle,
+                            color = theme.colors.inkSecondary,
+                            maxLines = 1,
+                        )
+                        Row(
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                        ) {
+                            Text(
+                                text = hud.speedKmhText,
+                                style = theme.typography.displayHudSpeed.resolvedForFontScale(fontScale),
+                                color = theme.colors.inkPrimary,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = "КМ/Ч",
+                                style = theme.typography.monoLabel.textStyle.copy(fontWeight = FontWeight.Bold),
+                                color = theme.colors.inkSecondary,
+                                modifier = Modifier.padding(bottom = theme.metrics.spacingSm),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = "ТАЙМЕР",
+                            style = theme.typography.monoCapsule.textStyle,
+                            color = theme.colors.inkSecondary,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = hud.elapsedText,
+                            style = theme.typography.monoMetricXl.resolvedForFontScale(fontScale),
+                            color = theme.colors.hudTimerRed,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = "${hud.distanceKmText} КМ",
+                            style = theme.typography.monoCapsule.textStyle,
+                            color = theme.colors.inkSecondary,
+                            maxLines = 1,
+                        )
+                    }
+                }
+
+                // Separate opaque telemetry cards: До финиша квеста + Открыто гексов
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                ) {
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(theme.metrics.radiusMd),
+                        color = theme.colors.surfaceAtlasCard,
+                        border = BorderStroke(theme.strongBorder, hudBorderColor),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(theme.metrics.spacingMd),
+                            verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                        ) {
+                            Text(
+                                text = "ДО ФИНИША КВЕСТА",
+                                style = theme.typography.monoCapsule.textStyle,
+                                color = theme.colors.inkSecondary,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = "${hud.remainingQuestKmText} КМ",
+                                style = theme.typography.monoMetricMd.resolvedForFontScale(fontScale),
+                                color = theme.colors.inkPrimary,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(theme.metrics.radiusMd),
+                        color = theme.colors.surfaceAtlasCard,
+                        border = BorderStroke(theme.strongBorder, hudBorderColor),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(theme.metrics.spacingMd),
+                            verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                        ) {
+                            Text(
+                                text = "ОТКРЫТО ГЕКСОВ",
+                                style = theme.typography.monoCapsule.textStyle,
+                                color = theme.colors.inkSecondary,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = "+${hud.newHexesText} H3",
+                                style = theme.typography.monoMetricMd.resolvedForFontScale(fontScale),
+                                color = theme.colors.hudMetricAccent,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+
+                TvTactileScrubber(
+                    value = hud.progressFraction,
+                    valueLabel = hud.questScrubberLabel,
+                    onValueChange = {},
+                    enabled = false,
+                    contentDescription = "Прогресс квеста",
                 )
+
+                // Glove-ready controls: 52dp Lock + 64dp Pause/Play + 52dp Audio
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = theme.metrics.spacingXs),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TvRoundHudButton(
+                        icon = TvIcon.Lock,
+                        contentDescription = if (screenLocked) "Разблокировать HUD" else "Заблокировать HUD от дождя",
+                        onClick = { screenLocked = !screenLocked },
+                        role = TvRoundHudButtonRole.Secondary,
+                    )
+                    TvRoundHudButton(
+                        icon = if (hud.isPaused) TvIcon.Play else TvIcon.Pause,
+                        contentDescription = if (hud.isPaused) "Продолжить запись" else "Пауза записи",
+                        onClick = {
+                            if (!screenLocked) onTogglePauseResume()
+                        },
+                        role = TvRoundHudButtonRole.Primary,
+                    )
+                    TvRoundHudButton(
+                        icon = TvIcon.Voice,
+                        contentDescription = if (voiceEnabled) "Выключить голосовые подсказки" else "Включить голосовые подсказки",
+                        onClick = {
+                            if (!screenLocked) {
+                                voiceEnabled = !voiceEnabled
+                            }
+                        },
+                        role = TvRoundHudButtonRole.Secondary,
+                    )
+                }
+
+                if (hud.canFinishRide) {
+                    TvPrimaryButton(
+                        title = "ЗАВЕРШИТЬ ЗАЕЗД",
+                        onClick = {
+                            if (!screenLocked) onFinishRide()
+                        },
+                        state = if (screenLocked) TvPrimaryButtonState.Disabled else TvPrimaryButtonState.Default,
+                    )
+                }
             }
         }
     }

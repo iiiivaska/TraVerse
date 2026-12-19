@@ -2,7 +2,7 @@
   "schemaVersion": "1.0.0",
   "figmaFileId": "qUk9Mi2T6aDBg2O11pd6We",
   "figmaUrl": "https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse",
-  "changelogRev": "rev-004",
+  "changelogRev": "rev-008",
   "pages": {
     "tokens": "12:2"
   },
@@ -11,14 +11,14 @@
     "typography": "18:110",
     "metrics": "18:111"
   },
-  "expectedVariableCount": 147,
+  "expectedVariableCount": 235,
   "collectionCounts": {
-    "Color/Primitives": 37,
-    "Theme/AtlasLight": 27,
-    "Theme/AtlasDark": 27,
-    "Theme/SunlightHUD": 27,
+    "Color/Primitives": 64,
+    "Theme/AtlasLight": 47,
+    "Theme/AtlasDark": 47,
+    "Theme/SunlightHUD": 47,
     "Metrics": 18,
-    "Typography": 11
+    "Typography": 12
   },
   "variables": [
     {
@@ -607,7 +607,7 @@
       "type": "COLOR",
       "hiddenFromPublishing": true,
       "scopes": [],
-      "value": "#D6DCE6C7",
+      "value": "#DFD9CCC7",
       "aliasOf": null,
       "codeSyntax": {
         "WEB": "--tv-primitive-fog-light",
@@ -625,7 +625,7 @@
       "type": "COLOR",
       "hiddenFromPublishing": true,
       "scopes": [],
-      "value": "#0B0E14CC",
+      "value": "#090D14D6",
       "aliasOf": null,
       "codeSyntax": {
         "WEB": "--tv-primitive-fog-dark",
@@ -643,7 +643,7 @@
       "type": "COLOR",
       "hiddenFromPublishing": true,
       "scopes": [],
-      "value": "#C8D0DCB8",
+      "value": "#DFD9CCBD",
       "aliasOf": null,
       "codeSyntax": {
         "WEB": "--tv-primitive-fog-sunlight",
@@ -3028,6 +3028,1814 @@
         "iOS": "theme.typography.fontSizeCapsule",
         "ANDROID": "LocalTvTheme.current.typography.fontSizeCapsule"
       }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "atlas/paper-dock",
+      "tokenPath": "color.primitives.atlas.paper-dock",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#FCFBF8",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-atlas-paper-dock",
+        "iOS": "/* private */ atlasPaperDock",
+        "ANDROID": "/* private */ atlasPaperDock"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "atlas/paper-card",
+      "tokenPath": "color.primitives.atlas.paper-card",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#F2EEE5",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-atlas-paper-card",
+        "iOS": "/* private */ atlasPaperCard",
+        "ANDROID": "/* private */ atlasPaperCard"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "atlas/paper-border",
+      "tokenPath": "color.primitives.atlas.paper-border",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#DDD5C5",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-atlas-paper-border",
+        "iOS": "/* private */ atlasPaperBorder",
+        "ANDROID": "/* private */ atlasPaperBorder"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "atlas/paper-ground",
+      "tokenPath": "color.primitives.atlas.paper-ground",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#F3EFE6",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-atlas-paper-ground",
+        "iOS": "/* private */ atlasPaperGround",
+        "ANDROID": "/* private */ atlasPaperGround"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "atlas/night-dock",
+      "tokenPath": "color.primitives.atlas.night-dock",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#141A24",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-atlas-night-dock",
+        "iOS": "/* private */ atlasNightDock",
+        "ANDROID": "/* private */ atlasNightDock"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "atlas/night-card",
+      "tokenPath": "color.primitives.atlas.night-card",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#1C2432",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-atlas-night-card",
+        "iOS": "/* private */ atlasNightCard",
+        "ANDROID": "/* private */ atlasNightCard"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "atlas/night-border",
+      "tokenPath": "color.primitives.atlas.night-border",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#2A3548",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-atlas-night-border",
+        "iOS": "/* private */ atlasNightBorder",
+        "ANDROID": "/* private */ atlasNightBorder"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "atlas/night-ground",
+      "tokenPath": "color.primitives.atlas.night-ground",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#121821",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-atlas-night-ground",
+        "iOS": "/* private */ atlasNightGround",
+        "ANDROID": "/* private */ atlasNightGround"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "atlas/park-light",
+      "tokenPath": "color.primitives.atlas.park-light",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#C6E2BE",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-atlas-park-light",
+        "iOS": "/* private */ atlasParkLight",
+        "ANDROID": "/* private */ atlasParkLight"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "atlas/park-dark",
+      "tokenPath": "color.primitives.atlas.park-dark",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#173328",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-atlas-park-dark",
+        "iOS": "/* private */ atlasParkDark",
+        "ANDROID": "/* private */ atlasParkDark"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "atlas/water-light",
+      "tokenPath": "color.primitives.atlas.water-light",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#8FC4EE",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-atlas-water-light",
+        "iOS": "/* private */ atlasWaterLight",
+        "ANDROID": "/* private */ atlasWaterLight"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "atlas/water-dark",
+      "tokenPath": "color.primitives.atlas.water-dark",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#102C49",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-atlas-water-dark",
+        "iOS": "/* private */ atlasWaterDark",
+        "ANDROID": "/* private */ atlasWaterDark"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "atlas/water-stroke-light",
+      "tokenPath": "color.primitives.atlas.water-stroke-light",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#5FA0D6",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-atlas-water-stroke-light",
+        "iOS": "/* private */ atlasWaterStrokeLight",
+        "ANDROID": "/* private */ atlasWaterStrokeLight"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "atlas/water-stroke-dark",
+      "tokenPath": "color.primitives.atlas.water-stroke-dark",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#1D4D7B",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-atlas-water-stroke-dark",
+        "iOS": "/* private */ atlasWaterStrokeDark",
+        "ANDROID": "/* private */ atlasWaterStrokeDark"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "atlas/road-fill-dark",
+      "tokenPath": "color.primitives.atlas.road-fill-dark",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#293445",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-atlas-road-fill-dark",
+        "iOS": "/* private */ atlasRoadFillDark",
+        "ANDROID": "/* private */ atlasRoadFillDark"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "atlas/road-casing-light",
+      "tokenPath": "color.primitives.atlas.road-casing-light",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#C9C2B4",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-atlas-road-casing-light",
+        "iOS": "/* private */ atlasRoadCasingLight",
+        "ANDROID": "/* private */ atlasRoadCasingLight"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "atlas/road-casing-dark",
+      "tokenPath": "color.primitives.atlas.road-casing-dark",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#090D12",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-atlas-road-casing-dark",
+        "iOS": "/* private */ atlasRoadCasingDark",
+        "ANDROID": "/* private */ atlasRoadCasingDark"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "atlas/cycleway-light",
+      "tokenPath": "color.primitives.atlas.cycleway-light",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#147D3F",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-atlas-cycleway-light",
+        "iOS": "/* private */ atlasCyclewayLight",
+        "ANDROID": "/* private */ atlasCyclewayLight"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "atlas/cycleway-dark",
+      "tokenPath": "color.primitives.atlas.cycleway-dark",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#34D399",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-atlas-cycleway-dark",
+        "iOS": "/* private */ atlasCyclewayDark",
+        "ANDROID": "/* private */ atlasCyclewayDark"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "atlas/contour-light",
+      "tokenPath": "color.primitives.atlas.contour-light",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#B59B728C",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-atlas-contour-light",
+        "iOS": "/* private */ atlasContourLight",
+        "ANDROID": "/* private */ atlasContourLight"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "atlas/contour-dark",
+      "tokenPath": "color.primitives.atlas.contour-dark",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#4755698C",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-atlas-contour-dark",
+        "iOS": "/* private */ atlasContourDark",
+        "ANDROID": "/* private */ atlasContourDark"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "atlas/frontier-light",
+      "tokenPath": "color.primitives.atlas.frontier-light",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#D98B00",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-atlas-frontier-light",
+        "iOS": "/* private */ atlasFrontierLight",
+        "ANDROID": "/* private */ atlasFrontierLight"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "atlas/frontier-halo-light",
+      "tokenPath": "color.primitives.atlas.frontier-halo-light",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#F5A6002E",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-atlas-frontier-halo-light",
+        "iOS": "/* private */ atlasFrontierHaloLight",
+        "ANDROID": "/* private */ atlasFrontierHaloLight"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "atlas/frontier-halo-dark",
+      "tokenPath": "color.primitives.atlas.frontier-halo-dark",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#FFB81C3D",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-atlas-frontier-halo-dark",
+        "iOS": "/* private */ atlasFrontierHaloDark",
+        "ANDROID": "/* private */ atlasFrontierHaloDark"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "atlas/track-dark",
+      "tokenPath": "color.primitives.atlas.track-dark",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#F8FAFC",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-atlas-track-dark",
+        "iOS": "/* private */ atlasTrackDark",
+        "ANDROID": "/* private */ atlasTrackDark"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "atlas/route-light",
+      "tokenPath": "color.primitives.atlas.route-light",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#D97706",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-atlas-route-light",
+        "iOS": "/* private */ atlasRouteLight",
+        "ANDROID": "/* private */ atlasRouteLight"
+      }
+    },
+    {
+      "collection": "Color/Primitives",
+      "collectionId": "VariableCollectionId:60:2",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "atlas/metric-amber-light",
+      "tokenPath": "color.primitives.atlas.metric-amber-light",
+      "type": "COLOR",
+      "hiddenFromPublishing": true,
+      "scopes": [],
+      "value": "#C87D00",
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "--tv-primitive-atlas-metric-amber-light",
+        "iOS": "/* private */ atlasMetricAmberLight",
+        "ANDROID": "/* private */ atlasMetricAmberLight"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "surface/atlas-dock",
+      "tokenPath": "themes.atlas-light.surface.atlas-dock",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.paper-dock",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-surface-atlas-dock)",
+        "iOS": "theme.colors.surfaceAtlasDock",
+        "ANDROID": "LocalTvTheme.current.colors.surfaceAtlasDock"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "surface/atlas-card",
+      "tokenPath": "themes.atlas-light.surface.atlas-card",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.paper-card",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-surface-atlas-card)",
+        "iOS": "theme.colors.surfaceAtlasCard",
+        "ANDROID": "LocalTvTheme.current.colors.surfaceAtlasCard"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "border/atlas-subtle",
+      "tokenPath": "themes.atlas-light.border.atlas-subtle",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.paper-border",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-border-atlas-subtle)",
+        "iOS": "theme.colors.borderAtlasSubtle",
+        "ANDROID": "LocalTvTheme.current.colors.borderAtlasSubtle"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "hud/maneuver-bg",
+      "tokenPath": "themes.atlas-light.hud.maneuver-bg",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.amber.400",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-hud-maneuver-bg)",
+        "iOS": "theme.colors.hudManeuverBg",
+        "ANDROID": "LocalTvTheme.current.colors.hudManeuverBg"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "hud/maneuver-ink",
+      "tokenPath": "themes.atlas-light.hud.maneuver-ink",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.slate.950",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-hud-maneuver-ink)",
+        "iOS": "theme.colors.hudManeuverInk",
+        "ANDROID": "LocalTvTheme.current.colors.hudManeuverInk"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "hud/timer-red",
+      "tokenPath": "themes.atlas-light.hud.timer-red",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.vermilion.600",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-hud-timer-red)",
+        "iOS": "theme.colors.hudTimerRed",
+        "ANDROID": "LocalTvTheme.current.colors.hudTimerRed"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "hud/metric-accent",
+      "tokenPath": "themes.atlas-light.hud.metric-accent",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.metric-amber-light",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-hud-metric-accent)",
+        "iOS": "theme.colors.hudMetricAccent",
+        "ANDROID": "LocalTvTheme.current.colors.hudMetricAccent"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/ground",
+      "tokenPath": "themes.atlas-light.map.ground",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.paper-ground",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-map-ground)",
+        "iOS": "theme.colors.mapGround",
+        "ANDROID": "LocalTvTheme.current.colors.mapGround"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/park",
+      "tokenPath": "themes.atlas-light.map.park",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.park-light",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-map-park)",
+        "iOS": "theme.colors.mapPark",
+        "ANDROID": "LocalTvTheme.current.colors.mapPark"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/water",
+      "tokenPath": "themes.atlas-light.map.water",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.water-light",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-map-water)",
+        "iOS": "theme.colors.mapWater",
+        "ANDROID": "LocalTvTheme.current.colors.mapWater"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/water-stroke",
+      "tokenPath": "themes.atlas-light.map.water-stroke",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.water-stroke-light",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-map-water-stroke)",
+        "iOS": "theme.colors.mapWaterStroke",
+        "ANDROID": "LocalTvTheme.current.colors.mapWaterStroke"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/road-fill",
+      "tokenPath": "themes.atlas-light.map.road-fill",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.porcelain.0",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-map-road-fill)",
+        "iOS": "theme.colors.mapRoadFill",
+        "ANDROID": "LocalTvTheme.current.colors.mapRoadFill"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/road-casing",
+      "tokenPath": "themes.atlas-light.map.road-casing",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.road-casing-light",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-map-road-casing)",
+        "iOS": "theme.colors.mapRoadCasing",
+        "ANDROID": "LocalTvTheme.current.colors.mapRoadCasing"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/cycleway",
+      "tokenPath": "themes.atlas-light.map.cycleway",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.cycleway-light",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-map-cycleway)",
+        "iOS": "theme.colors.mapCycleway",
+        "ANDROID": "LocalTvTheme.current.colors.mapCycleway"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/contour",
+      "tokenPath": "themes.atlas-light.map.contour",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.contour-light",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-map-contour)",
+        "iOS": "theme.colors.mapContour",
+        "ANDROID": "LocalTvTheme.current.colors.mapContour"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/frontier-stroke",
+      "tokenPath": "themes.atlas-light.map.frontier-stroke",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.frontier-light",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-map-frontier-stroke)",
+        "iOS": "theme.colors.mapFrontierStroke",
+        "ANDROID": "LocalTvTheme.current.colors.mapFrontierStroke"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/frontier-halo",
+      "tokenPath": "themes.atlas-light.map.frontier-halo",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.frontier-halo-light",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-map-frontier-halo)",
+        "iOS": "theme.colors.mapFrontierHalo",
+        "ANDROID": "LocalTvTheme.current.colors.mapFrontierHalo"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/track",
+      "tokenPath": "themes.atlas-light.map.track",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.slate.900",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-map-track)",
+        "iOS": "theme.colors.mapTrack",
+        "ANDROID": "LocalTvTheme.current.colors.mapTrack"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/planned-route",
+      "tokenPath": "themes.atlas-light.map.planned-route",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.route-light",
+      "codeSyntax": {
+        "WEB": "var(--tv-light-map-planned-route)",
+        "iOS": "theme.colors.mapPlannedRoute",
+        "ANDROID": "LocalTvTheme.current.colors.mapPlannedRoute"
+      }
+    },
+    {
+      "collection": "Theme/AtlasLight",
+      "collectionId": "VariableCollectionId:60:3",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/hex-interior-opacity",
+      "tokenPath": "themes.atlas-light.map.hex-interior-opacity",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "OPACITY"
+      ],
+      "value": 0.0,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "var(--tv-light-map-hex-interior-opacity)",
+        "iOS": "theme.mapFog.hexInteriorOpacity",
+        "ANDROID": "LocalTvTheme.current.mapFog.hexInteriorOpacity"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "surface/atlas-dock",
+      "tokenPath": "themes.atlas-dark.surface.atlas-dock",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.night-dock",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-surface-atlas-dock)",
+        "iOS": "theme.colors.surfaceAtlasDock",
+        "ANDROID": "LocalTvTheme.current.colors.surfaceAtlasDock"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "surface/atlas-card",
+      "tokenPath": "themes.atlas-dark.surface.atlas-card",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.night-card",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-surface-atlas-card)",
+        "iOS": "theme.colors.surfaceAtlasCard",
+        "ANDROID": "LocalTvTheme.current.colors.surfaceAtlasCard"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "border/atlas-subtle",
+      "tokenPath": "themes.atlas-dark.border.atlas-subtle",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.night-border",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-border-atlas-subtle)",
+        "iOS": "theme.colors.borderAtlasSubtle",
+        "ANDROID": "LocalTvTheme.current.colors.borderAtlasSubtle"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "hud/maneuver-bg",
+      "tokenPath": "themes.atlas-dark.hud.maneuver-bg",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.amber.400",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-hud-maneuver-bg)",
+        "iOS": "theme.colors.hudManeuverBg",
+        "ANDROID": "LocalTvTheme.current.colors.hudManeuverBg"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "hud/maneuver-ink",
+      "tokenPath": "themes.atlas-dark.hud.maneuver-ink",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.slate.950",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-hud-maneuver-ink)",
+        "iOS": "theme.colors.hudManeuverInk",
+        "ANDROID": "LocalTvTheme.current.colors.hudManeuverInk"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "hud/timer-red",
+      "tokenPath": "themes.atlas-dark.hud.timer-red",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.vermilion.400",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-hud-timer-red)",
+        "iOS": "theme.colors.hudTimerRed",
+        "ANDROID": "LocalTvTheme.current.colors.hudTimerRed"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "hud/metric-accent",
+      "tokenPath": "themes.atlas-dark.hud.metric-accent",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.amber.400",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-hud-metric-accent)",
+        "iOS": "theme.colors.hudMetricAccent",
+        "ANDROID": "LocalTvTheme.current.colors.hudMetricAccent"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/ground",
+      "tokenPath": "themes.atlas-dark.map.ground",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.night-ground",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-map-ground)",
+        "iOS": "theme.colors.mapGround",
+        "ANDROID": "LocalTvTheme.current.colors.mapGround"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/park",
+      "tokenPath": "themes.atlas-dark.map.park",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.park-dark",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-map-park)",
+        "iOS": "theme.colors.mapPark",
+        "ANDROID": "LocalTvTheme.current.colors.mapPark"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/water",
+      "tokenPath": "themes.atlas-dark.map.water",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.water-dark",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-map-water)",
+        "iOS": "theme.colors.mapWater",
+        "ANDROID": "LocalTvTheme.current.colors.mapWater"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/water-stroke",
+      "tokenPath": "themes.atlas-dark.map.water-stroke",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.water-stroke-dark",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-map-water-stroke)",
+        "iOS": "theme.colors.mapWaterStroke",
+        "ANDROID": "LocalTvTheme.current.colors.mapWaterStroke"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/road-fill",
+      "tokenPath": "themes.atlas-dark.map.road-fill",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.road-fill-dark",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-map-road-fill)",
+        "iOS": "theme.colors.mapRoadFill",
+        "ANDROID": "LocalTvTheme.current.colors.mapRoadFill"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/road-casing",
+      "tokenPath": "themes.atlas-dark.map.road-casing",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.road-casing-dark",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-map-road-casing)",
+        "iOS": "theme.colors.mapRoadCasing",
+        "ANDROID": "LocalTvTheme.current.colors.mapRoadCasing"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/cycleway",
+      "tokenPath": "themes.atlas-dark.map.cycleway",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.cycleway-dark",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-map-cycleway)",
+        "iOS": "theme.colors.mapCycleway",
+        "ANDROID": "LocalTvTheme.current.colors.mapCycleway"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/contour",
+      "tokenPath": "themes.atlas-dark.map.contour",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.contour-dark",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-map-contour)",
+        "iOS": "theme.colors.mapContour",
+        "ANDROID": "LocalTvTheme.current.colors.mapContour"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/frontier-stroke",
+      "tokenPath": "themes.atlas-dark.map.frontier-stroke",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.amber.400",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-map-frontier-stroke)",
+        "iOS": "theme.colors.mapFrontierStroke",
+        "ANDROID": "LocalTvTheme.current.colors.mapFrontierStroke"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/frontier-halo",
+      "tokenPath": "themes.atlas-dark.map.frontier-halo",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.frontier-halo-dark",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-map-frontier-halo)",
+        "iOS": "theme.colors.mapFrontierHalo",
+        "ANDROID": "LocalTvTheme.current.colors.mapFrontierHalo"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/track",
+      "tokenPath": "themes.atlas-dark.map.track",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.track-dark",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-map-track)",
+        "iOS": "theme.colors.mapTrack",
+        "ANDROID": "LocalTvTheme.current.colors.mapTrack"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/planned-route",
+      "tokenPath": "themes.atlas-dark.map.planned-route",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.amber.400",
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-map-planned-route)",
+        "iOS": "theme.colors.mapPlannedRoute",
+        "ANDROID": "LocalTvTheme.current.colors.mapPlannedRoute"
+      }
+    },
+    {
+      "collection": "Theme/AtlasDark",
+      "collectionId": "VariableCollectionId:60:4",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/hex-interior-opacity",
+      "tokenPath": "themes.atlas-dark.map.hex-interior-opacity",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "OPACITY"
+      ],
+      "value": 0.0,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "var(--tv-dark-map-hex-interior-opacity)",
+        "iOS": "theme.mapFog.hexInteriorOpacity",
+        "ANDROID": "LocalTvTheme.current.mapFog.hexInteriorOpacity"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "surface/atlas-dock",
+      "tokenPath": "themes.sunlight-hud.surface.atlas-dock",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.porcelain.0",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-surface-atlas-dock)",
+        "iOS": "theme.colors.surfaceAtlasDock",
+        "ANDROID": "LocalTvTheme.current.colors.surfaceAtlasDock"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "surface/atlas-card",
+      "tokenPath": "themes.sunlight-hud.surface.atlas-card",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.paper-card",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-surface-atlas-card)",
+        "iOS": "theme.colors.surfaceAtlasCard",
+        "ANDROID": "LocalTvTheme.current.colors.surfaceAtlasCard"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "border/atlas-subtle",
+      "tokenPath": "themes.sunlight-hud.border.atlas-subtle",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.slate.900",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-border-atlas-subtle)",
+        "iOS": "theme.colors.borderAtlasSubtle",
+        "ANDROID": "LocalTvTheme.current.colors.borderAtlasSubtle"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "hud/maneuver-bg",
+      "tokenPath": "themes.sunlight-hud.hud.maneuver-bg",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.amber.400",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-hud-maneuver-bg)",
+        "iOS": "theme.colors.hudManeuverBg",
+        "ANDROID": "LocalTvTheme.current.colors.hudManeuverBg"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "hud/maneuver-ink",
+      "tokenPath": "themes.sunlight-hud.hud.maneuver-ink",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.slate.950",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-hud-maneuver-ink)",
+        "iOS": "theme.colors.hudManeuverInk",
+        "ANDROID": "LocalTvTheme.current.colors.hudManeuverInk"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "hud/timer-red",
+      "tokenPath": "themes.sunlight-hud.hud.timer-red",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.vermilion.600",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-hud-timer-red)",
+        "iOS": "theme.colors.hudTimerRed",
+        "ANDROID": "LocalTvTheme.current.colors.hudTimerRed"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "hud/metric-accent",
+      "tokenPath": "themes.sunlight-hud.hud.metric-accent",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "TEXT_FILL"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.metric-amber-light",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-hud-metric-accent)",
+        "iOS": "theme.colors.hudMetricAccent",
+        "ANDROID": "LocalTvTheme.current.colors.hudMetricAccent"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/ground",
+      "tokenPath": "themes.sunlight-hud.map.ground",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.paper-ground",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-map-ground)",
+        "iOS": "theme.colors.mapGround",
+        "ANDROID": "LocalTvTheme.current.colors.mapGround"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/park",
+      "tokenPath": "themes.sunlight-hud.map.park",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.park-light",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-map-park)",
+        "iOS": "theme.colors.mapPark",
+        "ANDROID": "LocalTvTheme.current.colors.mapPark"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/water",
+      "tokenPath": "themes.sunlight-hud.map.water",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.water-light",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-map-water)",
+        "iOS": "theme.colors.mapWater",
+        "ANDROID": "LocalTvTheme.current.colors.mapWater"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/water-stroke",
+      "tokenPath": "themes.sunlight-hud.map.water-stroke",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.water-stroke-light",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-map-water-stroke)",
+        "iOS": "theme.colors.mapWaterStroke",
+        "ANDROID": "LocalTvTheme.current.colors.mapWaterStroke"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/road-fill",
+      "tokenPath": "themes.sunlight-hud.map.road-fill",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.porcelain.0",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-map-road-fill)",
+        "iOS": "theme.colors.mapRoadFill",
+        "ANDROID": "LocalTvTheme.current.colors.mapRoadFill"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/road-casing",
+      "tokenPath": "themes.sunlight-hud.map.road-casing",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.road-casing-light",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-map-road-casing)",
+        "iOS": "theme.colors.mapRoadCasing",
+        "ANDROID": "LocalTvTheme.current.colors.mapRoadCasing"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/cycleway",
+      "tokenPath": "themes.sunlight-hud.map.cycleway",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.cycleway-light",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-map-cycleway)",
+        "iOS": "theme.colors.mapCycleway",
+        "ANDROID": "LocalTvTheme.current.colors.mapCycleway"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/contour",
+      "tokenPath": "themes.sunlight-hud.map.contour",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.contour-light",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-map-contour)",
+        "iOS": "theme.colors.mapContour",
+        "ANDROID": "LocalTvTheme.current.colors.mapContour"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/frontier-stroke",
+      "tokenPath": "themes.sunlight-hud.map.frontier-stroke",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.frontier-light",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-map-frontier-stroke)",
+        "iOS": "theme.colors.mapFrontierStroke",
+        "ANDROID": "LocalTvTheme.current.colors.mapFrontierStroke"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/frontier-halo",
+      "tokenPath": "themes.sunlight-hud.map.frontier-halo",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.frontier-halo-light",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-map-frontier-halo)",
+        "iOS": "theme.colors.mapFrontierHalo",
+        "ANDROID": "LocalTvTheme.current.colors.mapFrontierHalo"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/track",
+      "tokenPath": "themes.sunlight-hud.map.track",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.slate.900",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-map-track)",
+        "iOS": "theme.colors.mapTrack",
+        "ANDROID": "LocalTvTheme.current.colors.mapTrack"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/planned-route",
+      "tokenPath": "themes.sunlight-hud.map.planned-route",
+      "type": "COLOR",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL",
+        "STROKE_COLOR"
+      ],
+      "value": null,
+      "aliasOf": "color.primitives.atlas.route-light",
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-map-planned-route)",
+        "iOS": "theme.colors.mapPlannedRoute",
+        "ANDROID": "LocalTvTheme.current.colors.mapPlannedRoute"
+      }
+    },
+    {
+      "collection": "Theme/SunlightHUD",
+      "collectionId": "VariableCollectionId:60:5",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "map/hex-interior-opacity",
+      "tokenPath": "themes.sunlight-hud.map.hex-interior-opacity",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "OPACITY"
+      ],
+      "value": 0.0,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "var(--tv-sunlight-map-hex-interior-opacity)",
+        "iOS": "theme.mapFog.hexInteriorOpacity",
+        "ANDROID": "LocalTvTheme.current.mapFog.hexInteriorOpacity"
+      }
+    },
+    {
+      "collection": "Typography",
+      "collectionId": "VariableCollectionId:60:7",
+      "figmaNodeId": "180:1239",
+      "mode": "Default",
+      "name": "font-size/hud-speed",
+      "tokenPath": "typography.font-size.hud-speed",
+      "type": "FLOAT",
+      "hiddenFromPublishing": false,
+      "scopes": [
+        "FONT_SIZE"
+      ],
+      "value": 58,
+      "aliasOf": null,
+      "codeSyntax": {
+        "WEB": "var(--tv-type-font-size-hud-speed)",
+        "iOS": "theme.typography.fontSizeHudSpeed",
+        "ANDROID": "LocalTvTheme.current.typography.fontSizeHudSpeed"
+      }
     }
   ],
   "textStyles": [
@@ -3085,6 +4893,11 @@
       "key": "body-caption",
       "figmaStyle": "Body/Caption",
       "figmaNodeId": "18:110"
+    },
+    {
+      "key": "display-hud-speed",
+      "figmaStyle": "Display/HUDSpeed",
+      "figmaNodeId": "180:1239"
     }
   ],
   "effectStyles": [

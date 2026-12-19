@@ -167,6 +167,37 @@ class AndroidFileMaintenanceStore(
         updated
     }
 
+    fun setPadsWearFraction(
+        bikeId: UuidV7,
+        bikeTotalKm: Double,
+        wearFraction: Float,
+    ): BikeWearOffsets = synchronized(lock) {
+        val current = offsetsByBikeId[bikeId.value] ?: BikeWearOffsets()
+        val updatedOffset = BikeWearOffsets.offsetForDesiredWear(
+            bikeTotalKm = bikeTotalKm,
+            desiredWearFraction = wearFraction,
+            limitKm = current.padsLimitKm,
+        )
+        val updated = current.copy(padsKmOffset = updatedOffset).normalized()
+        offsetsByBikeId[bikeId.value] = updated
+        persistLocked()
+        _wearOffsets.value = offsetsByBikeId.toMap()
+        updated
+    }
+
+    fun resetPadsWear(
+        bikeId: UuidV7,
+        bikeTotalKm: Double,
+    ): BikeWearOffsets = synchronized(lock) {
+        val safeTotal = if (bikeTotalKm.isFinite()) maxOf(0.0, bikeTotalKm) else 0.0
+        val current = offsetsByBikeId[bikeId.value] ?: BikeWearOffsets()
+        val updated = current.copy(padsKmOffset = safeTotal).normalized()
+        offsetsByBikeId[bikeId.value] = updated
+        persistLocked()
+        _wearOffsets.value = offsetsByBikeId.toMap()
+        updated
+    }
+
     private fun loadFromDisk() {
         synchronized(lock) {
             if (!storageFile.isFile) return

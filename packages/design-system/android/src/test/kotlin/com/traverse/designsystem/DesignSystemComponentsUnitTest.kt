@@ -109,6 +109,14 @@ class DesignSystemComponentsUnitTest {
     @Test
     fun hudTypographyClampsAt200PercentFontScale() {
         val typo = TvTheme.SunlightHud.typography
+        val scaledSpeed = typo.displayHudSpeed.resolvedForFontScale(2.0f)
+        assertEquals(58f * (1.25f / 2.0f), scaledSpeed.fontSize.value, 0.05f)
+        assertEquals(0.0f, TvTheme.AtlasLight.mapFog.hexInteriorOpacity, 0.0001f)
+        assertEquals("#F3EFE6", TvTheme.AtlasLight.mapFog.groundHex)
+        assertEquals("#121821", TvTheme.AtlasDark.mapFog.groundHex)
+        assertEquals("#D98B00", TvTheme.AtlasLight.mapFog.frontierStrokeHex)
+        assertEquals("#FFB81C", TvTheme.AtlasDark.mapFog.frontierStrokeHex)
+
         val scaledManeuver = typo.displayHudManeuver.resolvedForFontScale(2.0f)
         assertEquals(36f * (1.30f / 2.0f), scaledManeuver.fontSize.value, 0.05f)
 

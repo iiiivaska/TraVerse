@@ -16,6 +16,8 @@ internal struct FogPass1UniformsPayload {
 /// Pass 2 uniforms matching `FogPass2Uniforms` in `Shaders/FogOfWar.metal`.
 internal struct FogPass2UniformsPayload {
     var fogTintRgba: SIMD4<Float>
+    var frontierStrokeRgba: SIMD4<Float>
+    var frontierHaloRgba: SIMD4<Float>
     var opacity: Float
     var shimmerTime: Float
     var shimmerAmplitude: Float
@@ -435,6 +437,18 @@ public final class MetalFogPipeline {
                 visualConfig.fogTintRgba.g,
                 visualConfig.fogTintRgba.b,
                 visualConfig.fogTintRgba.a
+            ),
+            frontierStrokeRgba: SIMD4<Float>(
+                visualConfig.frontierStrokeRgba.r,
+                visualConfig.frontierStrokeRgba.g,
+                visualConfig.frontierStrokeRgba.b,
+                visualConfig.frontierStrokeRgba.a
+            ),
+            frontierHaloRgba: SIMD4<Float>(
+                visualConfig.frontierHaloRgba.r,
+                visualConfig.frontierHaloRgba.g,
+                visualConfig.frontierHaloRgba.b,
+                visualConfig.frontierHaloRgba.a
             ),
             opacity: Float(visualConfig.opacity),
             shimmerTime: animateShimmer ? shimmerTimeSeconds : 0.0,

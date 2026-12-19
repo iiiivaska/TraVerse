@@ -55,19 +55,23 @@ class TraVerseUiNavigationAndProjectionTest {
     private val idGen = UuidV7Generator(Clock { 1_770_000_000_000L }, Random(102))
 
     @Test
-    fun coversAllFiveFlowsAndNineteenCanonicalFigmaScreens() {
-        assertEquals(19, TraVerseDestination.entries.size)
+    fun coversAllFiveFlowsAndCanonicalFigmaScreensIncludingV11() {
+        assertEquals(23, TraVerseDestination.entries.size)
         val countsByFlow = TraVerseDestination.entries.groupingBy { it.flow }.eachCount()
         assertEquals(4, countsByFlow[TraVerseFlow.ONBOARDING])
         assertEquals(5, countsByFlow[TraVerseFlow.ATLAS_MAP])
-        assertEquals(4, countsByFlow[TraVerseFlow.RIDE_HUD_AND_POST_RIDE])
-        assertEquals(4, countsByFlow[TraVerseFlow.IMPORT_PRIVACY_GARAGE_BACKUP])
+        assertEquals(5, countsByFlow[TraVerseFlow.RIDE_HUD_AND_POST_RIDE])
+        assertEquals(7, countsByFlow[TraVerseFlow.IMPORT_PRIVACY_GARAGE_BACKUP])
         assertEquals(2, countsByFlow[TraVerseFlow.PAYWALL])
 
         val figmaNodeIds = TraVerseDestination.entries.map { it.figmaNodeId }.toSet()
-        assertEquals(19, figmaNodeIds.size)
+        assertEquals(23, figmaNodeIds.size)
         assertNotNull(TraVerseDestination.fromRouteName("Map/Home/Dark"))
         assertEquals(TraVerseDestination.MapHomeDark, TraVerseDestination.fromRouteName("MapHomeDark"))
+        assertEquals(TraVerseDestination.DataHub, TraVerseDestination.fromRouteName("DataHub"))
+        assertEquals(TraVerseDestination.SettingsHub, TraVerseDestination.fromRouteName("SettingsHub"))
+        assertEquals(TraVerseDestination.GarageEditBike, TraVerseDestination.fromRouteName("GarageEditBike"))
+        assertEquals(TraVerseDestination.RideHudActiveNight, TraVerseDestination.fromRouteName("RideHudActiveNight"))
         assertNull(TraVerseDestination.fromRouteName("UnknownScreen"))
     }
 
