@@ -56,6 +56,7 @@ private struct TraVerseAppShellView: View {
 private final class TraVerseAppController: ObservableObject {
     private static let onboardingCompletedKey = "traverse.onboarding.completed.v1"
     private static let riderIdKey = "traverse.local.rider_id.v1"
+    private static let manuallySelectedPackIdKey = "traverse.region_pack.manually_selected_id.v1"
     private static let defaultPackId = "ru-mow-moscow-center"
 
     @Published private(set) var store: TraVerseUiStore?
@@ -173,7 +174,20 @@ private final class TraVerseAppController: ObservableObject {
             demProvider: demProvider
         )
 
-        let installedPack = LiveMapLibreViewportProvider.firstInstalledPackDirectory(in: paths.regionPacksDirectoryURL)
+        let installedDirs = LiveMapLibreViewportProvider.installedPackDirectories(in: paths.regionPacksDirectoryURL)
+        let persistedManualPackId = UserDefaults.standard.string(forKey: Self.manuallySelectedPackIdKey)
+            .flatMap { RegionPackPathValidator.isValidPackID($0) ? $0 : nil }
+        let installedPack = RegionPackCatalogSelector.resolveInitialInstalledPackDirectory(
+            installedDirectories: installedDirs,
+            manuallySelectedPackId: persistedManualPackId,
+            fallbackFirst: LiveMapLibreViewportProvider.firstInstalledPackDirectory(in: paths.regionPacksDirectoryURL)
+        )
+        if let persistedManualPackId, installedDirs.contains(where: { $0.lastPathComponent == persistedManualPackId }) {
+            self.manuallySelectedPackId = persistedManualPackId
+        } else if persistedManualPackId != nil {
+            UserDefaults.standard.removeObject(forKey: Self.manuallySelectedPackIdKey)
+            self.manuallySelectedPackId = nil
+        }
         let provider: LiveMapLibreViewportProvider
         if let installedPack {
             let center = Self.packCenter(at: installedPack) ?? LiveMapLibreViewportProvider.defaultOverviewCenter
@@ -275,10 +289,13 @@ private final class TraVerseAppController: ObservableObject {
         // INVARIANT: Single LiveRegionPackDownloadAdapter actor serializes onboarding, background auto-upgrade, and Region Pack Manager on regionPacksDirectoryURL (shared jobs[] & 150 MiB WAL budget).
         self.regionPackDownloadAdapter = downloadAdapter
 
+        // INVARIANT: ADR-004 §2.3 — persist Free home-pack cooldown and monotonic high-water clock in device-only iOS Keychain so reinstall cannot bypass quotas.
+        let keychainQuotaStore = IosKeychainQuotaStore()
         let uiStore = TraVerseUiStore(
             liveGraph: graph,
             riderID: riderID,
             initialRoute: initialRoute,
+            quotaStore: keychainQuotaStore,
             map: provider,
             storage: storage,
             regionPackCatalogClient: catalog,
@@ -764,6 +781,15 @@ private final class TraVerseAppController: ObservableObject {
         )
     }
 
+    private func setManuallySelectedPackId(_ packId: String?) {
+        manuallySelectedPackId = packId
+        if let packId, RegionPackPathValidator.isValidPackID(packId) {
+            UserDefaults.standard.set(packId, forKey: Self.manuallySelectedPackIdKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: Self.manuallySelectedPackIdKey)
+        }
+    }
+
     private func downloadManagedRegionPack(
         packId: String,
         onProgress: @escaping @MainActor (Double) -> Void
@@ -777,7 +803,7 @@ private final class TraVerseAppController: ObservableObject {
             reportDefaultProgress: false
         )
         if result.isComplete {
-            manuallySelectedPackId = packId
+            setManuallySelectedPackId(packId)
             await handleRegionPackInstalled(packKey: packId)
             return true
         }
@@ -791,7 +817,7 @@ private final class TraVerseAppController: ObservableObject {
         guard FileManager.default.fileExists(atPath: targetDir.appendingPathComponent("basemap.pmtiles").path) else {
             return false
         }
-        manuallySelectedPackId = packId
+        setManuallySelectedPackId(packId)
         let entry = catalogEntries.first(where: { $0.packId == packId })
         await applyInstalledPack(at: targetDir, to: store, catalogEntry: entry)
         return true
@@ -810,7 +836,7 @@ private final class TraVerseAppController: ObservableObject {
                 try FileManager.default.removeItem(at: target)
             }
             if manuallySelectedPackId == packId {
-                manuallySelectedPackId = nil
+                setManuallySelectedPackId(nil)
             }
             let wasActive = (activePackDirectory?.lastPathComponent == packId)
             if wasActive {

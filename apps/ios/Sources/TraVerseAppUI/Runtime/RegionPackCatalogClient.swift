@@ -87,6 +87,19 @@ public enum RegionPackCatalogSelector {
         return fallbackFirst
     }
 
+    public static func resolveInitialInstalledPackDirectory(
+        installedDirectories: [URL],
+        manuallySelectedPackId: String?,
+        fallbackFirst: URL?
+    ) -> URL? {
+        if let manualId = manuallySelectedPackId,
+           RegionPackPathValidator.isValidPackID(manualId),
+           let matched = installedDirectories.first(where: { $0.lastPathComponent == manualId }) {
+            return matched
+        }
+        return fallbackFirst
+    }
+
     public static func selectInstalledPackToMount(
         installedPackIds: Set<String>,
         activePackId: String?,

@@ -73,6 +73,7 @@ public final class TraVerseUiStore: ObservableObject {
     private let billingPort: (any TraVerseBillingPort)?
     private let intentForwarder: (any TraVerseKmpIntentForwarding)?
     private let userDefaults: UserDefaults?
+    private let quotaStore: IosKeychainQuotaStore?
 
     private var activeQuestRoutePoints: [RedactedGeoPoint] = []
     private var activeQuestTotalDistanceMeters: Double = 0.0
@@ -114,6 +115,7 @@ public final class TraVerseUiStore: ObservableObject {
         overrideReduceTransparency: Bool? = nil,
         isDevProUnlockActive: Bool = TraVerseBuildEntitlementPolicy.isCompileTimeDevProUnlockEnabled,
         userDefaults: UserDefaults? = nil,
+        quotaStore: IosKeychainQuotaStore? = nil,
         mapViewportProvider: (any TraVerseMapViewportProviding)? = nil,
         refreshMapCells: (@MainActor () async throws -> Void)? = nil,
         backupPort: (any TraVerseAtlasBackupPort)? = nil,
@@ -136,6 +138,7 @@ public final class TraVerseUiStore: ObservableObject {
     ) {
         self.appGraph = appGraph
         self.userDefaults = userDefaults
+        self.quotaStore = quotaStore
         let restoredThemePreference: TraVerseThemePreference = {
             if let raw = userDefaults?.string(forKey: Self.themePreferenceDefaultsKey),
                let parsed = TraVerseThemePreference(rawValue: raw) {
@@ -192,13 +195,7 @@ public final class TraVerseUiStore: ObservableObject {
         self.paywall = paywall
         self.healthKitOnboarding = healthKitOnboarding
         self.intentForwarder = intentForwarder ?? Self.makeKmpIntentForwarder(graph: appGraph)
-        if let defaults = userDefaults {
-            self.regionPackManager.homePackId = defaults.string(forKey: Self.homePackQuotaIdDefaultsKey)
-            let savedSwitch = defaults.object(forKey: Self.homePackSwitchEpochDefaultsKey) as? NSNumber
-            self.regionPackManager.lastHomePackSwitchEpochMs = savedSwitch?.int64Value
-            let savedClock = defaults.object(forKey: Self.homePackMaxWallClockDefaultsKey) as? NSNumber
-            self.regionPackManager.maxSeenWallClockMs = savedClock?.int64Value ?? 0
-        }
+        restoreRegionPackQuotaWithKeychainMigration()
         applyDevProEntitlementOverrideIfNeeded()
     }
 
@@ -1798,7 +1795,59 @@ public final class TraVerseUiStore: ObservableObject {
         }
     }
 
+    private func restoreRegionPackQuotaWithKeychainMigration() {
+        let kcState = quotaStore?.loadQuotaState()
+        let legacyHomeId = userDefaults?.string(forKey: Self.homePackQuotaIdDefaultsKey)
+        let legacySwitchMs = (userDefaults?.object(forKey: Self.homePackSwitchEpochDefaultsKey) as? NSNumber)?.int64Value
+        let legacyMaxClock = (userDefaults?.object(forKey: Self.homePackMaxWallClockDefaultsKey) as? NSNumber)?.int64Value ?? 0
+
+        let mergedHomeId = kcState?.homeRegionPackId ?? legacyHomeId
+        let mergedSwitchMs = kcState?.lastHomePackSwitchEpochMs ?? legacySwitchMs
+        let mergedMaxClock = max(kcState?.maxSeenWallClockMs ?? 0, legacyMaxClock)
+
+        regionPackManager.homePackId = mergedHomeId
+        regionPackManager.lastHomePackSwitchEpochMs = mergedSwitchMs
+        regionPackManager.maxSeenWallClockMs = mergedMaxClock
+
+        // INVARIANT: ADR-004 §2.3 — Migrate legacy UserDefaults quota into device-only Keychain so reinstall cannot bypass 30d cooldown.
+        if let quotaStore,
+           (legacyHomeId != nil || legacySwitchMs != nil || legacyMaxClock > 0) {
+            var updated = kcState ?? KeychainQuotaState()
+            var changed = false
+            if updated.homeRegionPackId == nil, let mergedHomeId {
+                updated.homeRegionPackId = mergedHomeId
+                changed = true
+            }
+            if updated.lastHomePackSwitchEpochMs == nil, let mergedSwitchMs {
+                updated.lastHomePackSwitchEpochMs = mergedSwitchMs
+                changed = true
+            }
+            if mergedMaxClock > updated.maxSeenWallClockMs {
+                updated.maxSeenWallClockMs = mergedMaxClock
+                changed = true
+            }
+            if changed {
+                try? quotaStore.saveQuotaState(updated)
+            }
+            userDefaults?.removeObject(forKey: Self.homePackQuotaIdDefaultsKey)
+            userDefaults?.removeObject(forKey: Self.homePackSwitchEpochDefaultsKey)
+            userDefaults?.removeObject(forKey: Self.homePackMaxWallClockDefaultsKey)
+        }
+    }
+
     private func persistRegionPackQuota() {
+        if let quotaStore {
+            var state = quotaStore.loadQuotaState()
+            if let homeId = regionPackManager.homePackId {
+                state.homeRegionPackId = homeId
+            }
+            if let switchMs = regionPackManager.lastHomePackSwitchEpochMs {
+                state.lastHomePackSwitchEpochMs = switchMs
+            }
+            state.maxSeenWallClockMs = max(state.maxSeenWallClockMs, regionPackManager.maxSeenWallClockMs)
+            try? quotaStore.saveQuotaState(state)
+            return
+        }
         guard let defaults = userDefaults else { return }
         if let homeId = regionPackManager.homePackId {
             defaults.set(homeId, forKey: Self.homePackQuotaIdDefaultsKey)

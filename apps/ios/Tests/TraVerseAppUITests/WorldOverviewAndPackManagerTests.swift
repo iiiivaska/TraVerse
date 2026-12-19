@@ -524,6 +524,95 @@ final class WorldOverviewAndPackManagerTests: XCTestCase {
             .filter { $0.hasPrefix(".partial-") } ?? []
         XCTAssertTrue(remainingPartials.isEmpty, "cancelDownload must clean up .partial-* staging directory")
     }
+
+    @MainActor
+    func testRegionPackQuotaSurvivesUserDefaultsWipeAndMigratesLegacyDefaultsToKeychain() async {
+        let suiteName = "com.traverse.tests.quota.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let t0: Int64 = 1_700_000_000_000
+        let keychainBacking = InMemoryKeychainBackingStore()
+        let quotaStore = IosKeychainQuotaStore(backing: keychainBacking, clock: { t0 })
+
+        // 1. Seed legacy UserDefaults values (pre-Keychain migration).
+        defaults.set("ru-mow-moscow", forKey: TraVerseUiStore.homePackQuotaIdDefaultsKey)
+        defaults.set(NSNumber(value: t0), forKey: TraVerseUiStore.homePackSwitchEpochDefaultsKey)
+        defaults.set(NSNumber(value: t0 + 2 * RegionPackManagerSnapshot.dayMs), forKey: TraVerseUiStore.homePackMaxWallClockDefaultsKey)
+
+        // 2. First store init migrates legacy UserDefaults into Keychain and clears UserDefaults keys.
+        let store1 = TraVerseUiStore(
+            initialRoute: .mapHomeOffline,
+            isDevProUnlockActive: false,
+            userDefaults: defaults,
+            quotaStore: quotaStore,
+            paywall: PaywallUiSnapshot(accessTier: .free)
+        )
+        XCTAssertEqual(store1.regionPackManager.homePackId, "ru-mow-moscow")
+        XCTAssertEqual(store1.regionPackManager.lastHomePackSwitchEpochMs, t0)
+        XCTAssertEqual(store1.regionPackManager.maxSeenWallClockMs, t0 + 2 * RegionPackManagerSnapshot.dayMs)
+        XCTAssertNil(defaults.string(forKey: TraVerseUiStore.homePackQuotaIdDefaultsKey))
+        XCTAssertEqual(quotaStore.loadQuotaState().homeRegionPackId, "ru-mow-moscow")
+        XCTAssertEqual(quotaStore.loadQuotaState().lastHomePackSwitchEpochMs, t0)
+
+        // 3. Simulate app reinstall: wipe UserDefaults completely while Keychain backing persists!
+        defaults.removePersistentDomain(forName: suiteName)
+        let freshDefaults = UserDefaults(suiteName: suiteName)!
+        let storeAfterReinstall = TraVerseUiStore(
+            initialRoute: .mapHomeOffline,
+            isDevProUnlockActive: false,
+            userDefaults: freshDefaults,
+            quotaStore: quotaStore,
+            paywall: PaywallUiSnapshot(accessTier: .free)
+        )
+        storeAfterReinstall.configureRegionPackCatalog(
+            entries: [],
+            installedPackIds: [],
+            activePackId: nil,
+            nowEpochMs: t0 + 5 * RegionPackManagerSnapshot.dayMs
+        )
+
+        XCTAssertEqual(storeAfterReinstall.regionPackManager.homePackId, "ru-mow-moscow")
+        XCTAssertEqual(storeAfterReinstall.regionPackManager.lastHomePackSwitchEpochMs, t0)
+        XCTAssertEqual(storeAfterReinstall.regionPackManager.maxSeenWallClockMs, t0 + 2 * RegionPackManagerSnapshot.dayMs)
+
+        // 4. Attempting to switch city after reinstall (even with rolled-back clock!) MUST still be blocked by 30d cooldown.
+        await storeAfterReinstall.downloadManagedRegionPack(
+            packId: "ru-spe-saint-petersburg",
+            nowEpochMs: t0 - 10 * RegionPackManagerSnapshot.dayMs
+        )
+        XCTAssertEqual(storeAfterReinstall.currentRoute, .paywallProOffer)
+        XCTAssertEqual(storeAfterReinstall.regionPackManager.homePackCooldownDaysRemaining, 28)
+        XCTAssertEqual(storeAfterReinstall.regionPackManager.downloadedPackCount, 0)
+    }
+
+    func testInitialInstalledPackRestoresPersistedManualSelectionOverAlphabeticalFirstAndProtectsAgainstGps() {
+        let moscowDir = URL(fileURLWithPath: "/tmp/region_packs/ru-mow-moscow")
+        let spbDir = URL(fileURLWithPath: "/tmp/region_packs/ru-spe-saint-petersburg")
+
+        let restored = RegionPackCatalogSelector.resolveInitialInstalledPackDirectory(
+            installedDirectories: [moscowDir, spbDir],
+            manuallySelectedPackId: "ru-spe-saint-petersburg",
+            fallbackFirst: moscowDir
+        )
+        XCTAssertEqual(restored?.lastPathComponent, "ru-spe-saint-petersburg")
+
+        // When persisted manual pack was removed from disk, cleanly fall back to fallbackFirst.
+        let fallback = RegionPackCatalogSelector.resolveInitialInstalledPackDirectory(
+            installedDirectories: [moscowDir],
+            manuallySelectedPackId: "ru-spe-saint-petersburg",
+            fallbackFirst: moscowDir
+        )
+        XCTAssertEqual(fallback?.lastPathComponent, "ru-mow-moscow")
+
+        // Invalid / traversal persisted value is rejected safely.
+        let safeFallback = RegionPackCatalogSelector.resolveInitialInstalledPackDirectory(
+            installedDirectories: [moscowDir, spbDir],
+            manuallySelectedPackId: "../escape",
+            fallbackFirst: moscowDir
+        )
+        XCTAssertEqual(safeFallback?.lastPathComponent, "ru-mow-moscow")
+    }
 }
 
 private final class SlowStallingPackURLProtocol: URLProtocol, @unchecked Sendable {
