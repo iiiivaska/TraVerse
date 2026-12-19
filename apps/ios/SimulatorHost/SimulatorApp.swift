@@ -76,6 +76,9 @@ private struct SimulatorAtlas: View {
                     },
                     onAuthorizationChange: { [weak runtimeBridge] status, accuracy in
                         runtimeBridge?.notifyAuthorizationChanged(status, accuracy: accuracy)
+                    },
+                    onUserLocationUpdate: { [weak runtimeBridge] location in
+                        runtimeBridge?.notifyUserLocationUpdated(location)
                     }
                 )
                 let graph = try TraVerseAppGraph(
@@ -121,7 +124,21 @@ private struct SimulatorAtlas: View {
                 }
                 let manifest = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: installed.appendingPathComponent("manifest.json")))
                 result.atlasMap.unlockedPercent = Int((Double(cells.count) / Double(max(1, manifest.artifacts.hex_index_bin_zst.hex_count)) * 100).rounded())
+                let routeMetrics = QuestRouteMetricsCalculator.compute(
+                    routePoints: points,
+                    alreadyUnlockedCells: Set(cells.map(\.cellId)),
+                    nativeCore: core,
+                    elevationProvider: retainedElevationProvider,
+                    profile: .city,
+                    regionName: "Москва"
+                )
+                result.setActiveQuestRoute(points, totalDistanceMeters: routeMetrics.distanceMeters)
+                result.applyQuestMetrics(routeMetrics, originNotice: "Квест от вашей геопозиции", isUsingUserLocation: true)
                 result.activeRide.newHexesFormatted = String(cells.count)
+                if screen == .rideHudActiveSunlight {
+                    result.activeRide.phase = .recording
+                    result.setActiveQuestRoute(points, totalDistanceMeters: routeMetrics.distanceMeters)
+                }
                 result.navigate(to: screen)
 
                 if let recovered = try? await walRecorder.recoverPendingRides(into: runtimeBridge).last {
@@ -298,11 +315,13 @@ private final class SimulatorLiveRuntimeBridge: TraVerseKmpIntentForwarding, Rec
             let elapsed = max(0, point.timestampMs - (activeStartedAtMs ?? point.timestampMs))
             return (activeDistanceMeters, elapsed, activeCells.count, store)
         }
+        let currentLocation = RedactedGeoPoint(latDeg: point.lat, lonDeg: point.lon)
         Task { @MainActor in
             storeRef?.handleLiveWalFixRecorded(
                 distanceMeters: distance,
                 elapsedMs: elapsedMs,
-                newHexCount: hexCount
+                newHexCount: hexCount,
+                currentLocation: currentLocation
             )
         }
     }
@@ -311,6 +330,13 @@ private final class SimulatorLiveRuntimeBridge: TraVerseKmpIntentForwarding, Rec
         let storeRef = lock.withLock { store }
         Task { @MainActor in
             storeRef?.handleLiveLocationAuthorizationChange(status, accuracy: accuracy)
+        }
+    }
+
+    func notifyUserLocationUpdated(_ location: RedactedGeoPoint) {
+        let storeRef = lock.withLock { store }
+        Task { @MainActor in
+            storeRef?.handleLiveUserLocationUpdate(location)
         }
     }
 

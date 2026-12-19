@@ -59,17 +59,21 @@ private struct ThemeToggleChip: View {
     }
 }
 
-public struct MapHomeDefaultView: View {
+private struct AtlasHomeShellView: View {
     @Environment(\.tvTheme) private var theme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @ObservedObject private var store: TraVerseUiStore
+    @ObservedObject var store: TraVerseUiStore
+    let isDark: Bool
 
-    public init(store: TraVerseUiStore) {
-        self.store = store
-    }
-
-    public var body: some View {
+    var body: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        let questEyebrow = isDark ? store.atlasMap.questEyebrowDark : store.atlasMap.questEyebrowLight
+        let questTitle = isDark ? store.atlasMap.questTitleDark : store.atlasMap.questTitleLight
+        let questSubtitle = isDark ? store.atlasMap.questSubtitleDark : store.atlasMap.questSubtitleLight
+        let questPrimaryMeta = isDark ? store.atlasMap.questPrimaryMetaDark : store.atlasMap.questPrimaryMetaLight
+        let questSecondaryMeta = isDark ? store.atlasMap.questSecondaryMetaDark : store.atlasMap.questSecondaryMetaLight
+        let headerTitle = isDark ? "НОЧНОЙ АТЛАС" : "ОТКРЫТО РАЙОНА"
+        let proButtonTitle = store.isDevProUnlockActive ? "DEV PRO" : "PRO"
 
         ZStack(alignment: .bottom) {
             VStack(spacing: 0) {
@@ -88,7 +92,7 @@ public struct MapHomeDefaultView: View {
                                         store.navigate(to: .mapReliefModeToggle)
                                     },
                                     TvFloatingBarAction(id: "recenter", icon: .recenter, accessibilityLabel: "Центрировать карту") {
-                                        store.refreshTerritory()
+                                        store.recenterMap()
                                     },
                                 ],
                                 surfacePreference: store.surfaceGlassPreference,
@@ -106,19 +110,32 @@ public struct MapHomeDefaultView: View {
 
                                 Spacer(minLength: theme.metrics.spacingXs)
 
-                                ThemeToggleChip(label: "НОЧЬ ☾") {
-                                    store.navigate(to: .mapHomeDark)
+                                if store.isDevProUnlockActive {
+                                    TraVerseDevProBadge()
+                                }
+
+                                ThemeToggleChip(label: isDark ? "ДЕНЬ ☀" : "НОЧЬ ☾") {
+                                    store.navigate(to: isDark ? .mapHomeDefault : .mapHomeDark)
                                 }
                             }
                             .padding(.horizontal, theme.metrics.safeAreaSide)
 
                             if store.atlasMap.locationAuthorization == .denied || store.atlasMap.locationAuthorization == .restricted {
-                                TvStatusBanner(
-                                    title: "ДОСТУП К GPS ОТКЛЮЧЁН",
-                                    message: "Просмотр Атласа и офлайн-квестов работает. Включи геолокацию в Настройках для записи заезда.",
-                                    tone: .amber
+                                TraVerseLocationDeniedBanner {
+                                    store.openAppSettings()
+                                }
+                                .padding(.horizontal, theme.metrics.safeAreaSide)
+                            } else if store.atlasMap.isUserOutsideInstalledPackBounds {
+                                TvToast(
+                                    message: "Вне зоны «\(store.atlasMap.activePackName)»: тайлы дорог появятся после загрузки пака района.",
+                                    tone: .info
                                 )
                                 .padding(.horizontal, theme.metrics.safeAreaSide)
+                            }
+
+                            if let statusNotice = store.atlasMap.locationStatusNotice {
+                                TvToast(message: statusNotice, tone: .info)
+                                    .padding(.horizontal, theme.metrics.safeAreaSide)
                             }
                         }
                         .padding(.top, theme.metrics.spacingMd)
@@ -143,20 +160,21 @@ public struct MapHomeDefaultView: View {
                 ) {
                     VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
                         TvInverseHeaderPill(
-                            title: "ОТКРЫТО РАЙОНА",
+                            title: headerTitle,
                             value: "\(store.atlasMap.unlockedPercent)% · \(store.atlasMap.unlockedHexCount) ГЕКС"
                         )
 
                         if store.atlasMap.isLoading {
                             TvLoadingSkeleton(lineCount: 4)
                         } else {
-                            Button(action: { store.navigate(to: .garageBikeDetail) }) {
+                            let effectiveSubtitle = store.atlasMap.questOriginNotice ?? questSubtitle
+                            Button(action: { store.selectTab(.garage) }) {
                                 TvMediaSummaryCard(
-                                    eyebrow: store.atlasMap.questEyebrowLight,
-                                    title: store.atlasMap.questTitleLight,
-                                    subtitle: store.atlasMap.questSubtitleLight,
-                                    primaryMeta: store.atlasMap.questPrimaryMetaLight,
-                                    secondaryMeta: store.atlasMap.questSecondaryMetaLight,
+                                    eyebrow: questEyebrow,
+                                    title: questTitle,
+                                    subtitle: effectiveSubtitle,
+                                    primaryMeta: questPrimaryMeta,
+                                    secondaryMeta: questSecondaryMeta,
                                     status: .ready,
                                     mediaTag: "Гараж ›"
                                 ) {
@@ -174,7 +192,7 @@ public struct MapHomeDefaultView: View {
                             ? "НАЧАТЬ КВЕСТ · \(store.atlasMap.questEstimatedMinutes) МИН"
                             : "НАЧАТЬ ЗАЕЗД"
                         TvPrimaryButton(title: ctaTitle) {
-                            store.startQuestRide(questTitle: store.atlasMap.questTitleLight)
+                            store.startQuestRide(questTitle: questTitle)
                         }
 
                         if store.onRegenerateQuest != nil {
@@ -193,9 +211,9 @@ public struct MapHomeDefaultView: View {
                         }
 
                         quickActionGrid(
-                            first: ("ИМПОРТ", { store.navigate(to: .importLocalBulkZip) }),
-                            second: ("ПРИВАТНОСТЬ", { store.navigate(to: .settingsPrivacyZoneEdit) }),
-                            third: ("PRO", { store.navigate(to: .paywallProOffer) })
+                            first: ("ОФЛАЙН", { store.navigate(to: .mapHomeOffline) }),
+                            second: ("БЭКАП", { store.navigate(to: .settingsBackupManualZip) }),
+                            third: (proButtonTitle, { store.navigate(to: .paywallProOffer) })
                         )
                     }
                 }
@@ -226,9 +244,7 @@ public struct MapHomeDefaultView: View {
     }
 }
 
-public struct MapHomeDarkView: View {
-    @Environment(\.tvTheme) private var theme
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+public struct MapHomeDefaultView: View {
     @ObservedObject private var store: TraVerseUiStore
 
     public init(store: TraVerseUiStore) {
@@ -236,124 +252,19 @@ public struct MapHomeDarkView: View {
     }
 
     public var body: some View {
-        let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        AtlasHomeShellView(store: store, isDark: false)
+    }
+}
 
-        ZStack(alignment: .bottom) {
-            VStack(spacing: 0) {
-                TraVerseMapViewportBackdrop(
-                    context: store.makeMapViewportContext(for: .atlasCorridor),
-                    provider: store.mapViewportProvider
-                )
-                    .frame(maxWidth: .infinity, minHeight: sizing.mapHeroHeight)
-                    .overlay(alignment: .top) {
-                        VStack(spacing: theme.metrics.spacingSm) {
-                            TvTopFloatingBar(
-                                title: store.atlasMap.locationTitle,
-                                leadingIcon: .hexagon,
-                                actions: [
-                                    TvFloatingBarAction(id: "layers", icon: .layers, accessibilityLabel: "Слои карты") {
-                                        store.navigate(to: .mapReliefModeToggle)
-                                    },
-                                    TvFloatingBarAction(id: "recenter", icon: .recenter, accessibilityLabel: "Центрировать карту") {
-                                        store.refreshTerritory()
-                                    },
-                                ],
-                                surfacePreference: store.surfaceGlassPreference,
-                                overrideReduceTransparency: store.overrideReduceTransparency
-                            )
+public struct MapHomeDarkView: View {
+    @ObservedObject private var store: TraVerseUiStore
 
-                            HStack(spacing: theme.metrics.spacingSm) {
-                                TvPillSwitcher(
-                                    leftTitle: "АТЛАС",
-                                    rightTitle: "РЕЛЬЕФ",
-                                    selection: .left,
-                                    onSelect: { store.toggleAtlasRelief(selection: $0) }
-                                )
-                                .frame(maxWidth: sizing.switcherMaxWidth)
+    public init(store: TraVerseUiStore) {
+        self.store = store
+    }
 
-                                Spacer(minLength: theme.metrics.spacingXs)
-
-                                ThemeToggleChip(label: "ДЕНЬ ☀") {
-                                    store.navigate(to: .mapHomeDefault)
-                                }
-                            }
-                            .padding(.horizontal, theme.metrics.safeAreaSide)
-                        }
-                        .padding(.top, theme.metrics.spacingMd)
-                    }
-                Spacer(minLength: 0)
-            }
-
-            VStack(spacing: theme.metrics.spacingSm) {
-                TvOverlayBadge(
-                    leadingText: store.atlasMap.privacyZoneMasked ? "Privacy Zone скрыта" : "Privacy Zone не задана",
-                    trailingText: "© OpenStreetMap contributors",
-                    icon: .shield,
-                    surfacePreference: store.surfaceGlassPreference,
-                    overrideReduceTransparency: store.overrideReduceTransparency
-                )
-                .padding(.horizontal, theme.metrics.safeAreaSide)
-
-                TvTactileDock(
-                    showGrabHandle: true,
-                    surfacePreference: store.surfaceGlassPreference,
-                    overrideReduceTransparency: store.overrideReduceTransparency
-                ) {
-                    VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
-                        TvInverseHeaderPill(
-                            title: "НОЧНОЙ АТЛАС · ЦЕНТР",
-                            value: "\(store.atlasMap.unlockedPercent)% · \(store.atlasMap.unlockedHexCount) ГЕКС"
-                        )
-
-                        Button(action: { store.navigate(to: .garageBikeDetail) }) {
-                            TvMediaSummaryCard(
-                                eyebrow: store.atlasMap.questEyebrowDark,
-                                title: store.atlasMap.questTitleDark,
-                                subtitle: store.atlasMap.questSubtitleDark,
-                                primaryMeta: store.atlasMap.questPrimaryMetaDark,
-                                secondaryMeta: store.atlasMap.questSecondaryMetaDark,
-                                status: .ready,
-                                mediaTag: "Гараж ›"
-                            ) {
-                                TraVerseMiniGarageThumbnail()
-                            }
-                        }
-                        .buttonStyle(.plain)
-
-                        let darkCtaTitle = store.atlasMap.questEstimatedMinutes > 0
-                            ? "НАЧАТЬ КВЕСТ · \(store.atlasMap.questEstimatedMinutes) МИН"
-                            : "НАЧАТЬ ЗАЕЗД"
-                        TvPrimaryButton(title: darkCtaTitle) {
-                            store.startQuestRide(questTitle: store.atlasMap.questTitleDark)
-                        }
-
-                        if store.onRegenerateQuest != nil {
-                            TvSecondaryButton(
-                                title: store.atlasMap.isRoutingInProgress ? "ПОДБИРАЕМ КВЕСТ…" : "НОВЫЙ КВЕСТ В ТУМАН",
-                                state: store.atlasMap.isRoutingInProgress ? .disabled : .default
-                            ) {
-                                store.regenerateQuest()
-                            }
-                        }
-
-                        if dynamicTypeSize.isAccessibilitySize {
-                            VStack(spacing: theme.metrics.spacingSm) {
-                                QuickActionPillButton(title: "ОФЛАЙН") { store.navigate(to: .mapHomeOffline) }
-                                QuickActionPillButton(title: "0% ТУМАН") { store.navigate(to: .mapHomeColdStartFog) }
-                                QuickActionPillButton(title: "ГАРАЖ") { store.navigate(to: .garageBikeDetail) }
-                            }
-                        } else {
-                            HStack(spacing: theme.metrics.spacingSm) {
-                                QuickActionPillButton(title: "ОФЛАЙН") { store.navigate(to: .mapHomeOffline) }
-                                QuickActionPillButton(title: "0% ТУМАН") { store.navigate(to: .mapHomeColdStartFog) }
-                                QuickActionPillButton(title: "ГАРАЖ") { store.navigate(to: .garageBikeDetail) }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .background(theme.colors.surfaceBase)
+    public var body: some View {
+        AtlasHomeShellView(store: store, isDark: true)
     }
 }
 
@@ -390,20 +301,12 @@ public struct MapHomeOfflineView: View {
                     .frame(maxWidth: .infinity, minHeight: sizing.mapShortHeroHeight)
                     .overlay(alignment: .top) {
                         VStack(spacing: theme.metrics.spacingSm) {
-                            TvTopFloatingBar(
+                            TraVerseNavigationBackBar(
                                 title: "АВИАРЕЖИМ · ОФЛАЙН",
-                                leadingIcon: .hexagon,
-                                actions: [
-                                    TvFloatingBarAction(id: "layers", icon: .layers, accessibilityLabel: "Слои карты") {
-                                        store.navigate(to: .mapReliefModeToggle)
-                                    },
-                                    TvFloatingBarAction(id: "recenter", icon: .recenter, accessibilityLabel: "Центрировать карту") {
-                                        store.refreshTerritory()
-                                    },
-                                ],
-                                surfacePreference: store.surfaceGlassPreference,
-                                overrideReduceTransparency: store.overrideReduceTransparency
+                                trailingBadge: store.isDevProUnlockActive ? "DEV PRO" : nil,
+                                onBack: { store.navigateBack() }
                             )
+                            .padding(.horizontal, theme.metrics.safeAreaSide)
 
                             TvStatusBanner(
                                 title: "ОФЛАЙН-РЕЖИМ · ЛОКАЛЬНЫЙ VALHALLA АКТИВЕН",
@@ -511,20 +414,12 @@ public struct MapHomeColdStartFogView: View {
                 )
                     .frame(maxWidth: .infinity, minHeight: sizing.mapHeroHeight)
                     .overlay(alignment: .top) {
-                        TvTopFloatingBar(
+                        TraVerseNavigationBackBar(
                             title: "0% ОТКРЫТО · СТАРТ",
-                            leadingIcon: .hexagon,
-                            actions: [
-                                TvFloatingBarAction(id: "layers", icon: .layers, accessibilityLabel: "Слои карты") {
-                                    store.navigate(to: .mapHomeDefault)
-                                },
-                                TvFloatingBarAction(id: "recenter", icon: .recenter, accessibilityLabel: "Центрировать карту") {
-                                    store.refreshTerritory()
-                                },
-                            ],
-                            surfacePreference: store.surfaceGlassPreference,
-                            overrideReduceTransparency: store.overrideReduceTransparency
+                            trailingBadge: store.isDevProUnlockActive ? "DEV PRO" : nil,
+                            onBack: { store.navigateBack() }
                         )
+                        .padding(.horizontal, theme.metrics.safeAreaSide)
                         .padding(.top, theme.metrics.spacingMd)
                     }
                 Spacer(minLength: 0)
@@ -582,28 +477,35 @@ public struct MapReliefModeToggleView: View {
                     .frame(maxWidth: .infinity, minHeight: sizing.mapHeroHeight)
                     .overlay(alignment: .top) {
                         VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
-                            TvTopFloatingBar(
+                            TraVerseNavigationBackBar(
                                 title: store.mapViewportProvider is LiveMapLibreViewportProvider ? "РЕЛЬЕФ · 3D" : "СЛОЙ РЕЛЬЕФА · HILLSHADE",
-                                leadingIcon: .hexagon,
-                                actions: [
-                                    TvFloatingBarAction(id: "layers", icon: .layers, accessibilityLabel: "Атлас") {
-                                        store.navigate(to: .mapHomeDefault)
-                                    },
-                                    TvFloatingBarAction(id: "recenter", icon: .recenter, accessibilityLabel: "Центрировать") {
-                                        store.refreshTerritory()
-                                    },
-                                ],
-                                surfacePreference: store.surfaceGlassPreference,
-                                overrideReduceTransparency: store.overrideReduceTransparency
+                                trailingBadge: store.isDevProUnlockActive ? "DEV PRO" : nil,
+                                onBack: { store.navigateBack() }
                             )
+                            .padding(.horizontal, theme.metrics.safeAreaSide)
 
-                            TvPillSwitcher(
-                                leftTitle: "АТЛАС",
-                                rightTitle: "РЕЛЬЕФ",
-                                selection: .right,
-                                onSelect: { store.toggleAtlasRelief(selection: $0) }
-                            )
-                            .frame(maxWidth: sizing.switcherMaxWidth)
+                            HStack(spacing: theme.metrics.spacingSm) {
+                                TvPillSwitcher(
+                                    leftTitle: "АТЛАС",
+                                    rightTitle: "РЕЛЬЕФ",
+                                    selection: .right,
+                                    onSelect: { store.toggleAtlasRelief(selection: $0) }
+                                )
+                                .frame(maxWidth: sizing.switcherMaxWidth)
+
+                                Spacer(minLength: theme.metrics.spacingXs)
+
+                                Button(action: { store.recenterMap() }) {
+                                    TvIconView(.recenter, size: theme.metrics.spacingLg, color: theme.colors.inkPrimary)
+                                        .frame(width: theme.metrics.touchMin, height: theme.metrics.touchMin)
+                                        .background(
+                                            theme.colors.surfaceDock,
+                                            in: RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Центрировать карту")
+                            }
                             .padding(.horizontal, theme.metrics.safeAreaSide)
                         }
                         .padding(.top, theme.metrics.spacingMd)

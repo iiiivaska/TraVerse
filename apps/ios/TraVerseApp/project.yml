@@ -95,6 +95,11 @@ targets:
         FRAMEWORK_SEARCH_PATHS: $(inherited) "$(TRAVERSE_IOS_STORAGE_FRAMEWORK_DIR)"
         OTHER_LDFLAGS: $(inherited) -framework TraVerseStorage
         LD_RUNPATH_SEARCH_PATHS: $(inherited) @executable_path/Frameworks
+      configs:
+        Debug:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) DEBUG TRAVERSE_DEV_PRO_UNLOCK
+        Release:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited)
     dependencies:
       - sdk: libsqlite3.tbd
       - package: Shell
@@ -164,5 +169,15 @@ schemes:
     build:
       targets:
         TraVerseApp: all
+    run:
+      config: Debug
     archive:
       config: Release
+  TraVerseApp-DevPro:
+    build:
+      targets:
+        TraVerseApp: all
+    run:
+      config: Debug
+    archive:
+      config: Debug

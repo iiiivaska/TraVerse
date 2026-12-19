@@ -1,4 +1,70 @@
 import Foundation
+import TraVerseAppCore
+
+public enum RegionPackCatalogSelector {
+    public static let preferredFullMoscowPackId = "ru-mow-moscow"
+    public static let legacyMoscowCenterPackId = "ru-mow-moscow-center"
+
+    public static func bboxArea(of bbox: RegionPackCatalogBBox) -> Double {
+        let latSpan = max(0.0, bbox.maxLat - bbox.minLat)
+        let lonSpan = max(0.0, bbox.maxLon - bbox.minLon)
+        return latSpan * lonSpan
+    }
+
+    public static func contains(point: RedactedGeoPoint, bbox: RegionPackCatalogBBox) -> Bool {
+        guard point.latDeg.isFinite, point.lonDeg.isFinite else { return false }
+        return point.latDeg >= bbox.minLat && point.latDeg <= bbox.maxLat
+            && point.lonDeg >= bbox.minLon && point.lonDeg <= bbox.maxLon
+    }
+
+    public static func selectPreferredPack(
+        from packs: [RegionPackCatalogEntry],
+        userLocation: RedactedGeoPoint? = nil
+    ) -> RegionPackCatalogEntry? {
+        guard !packs.isEmpty else { return nil }
+        if let userLocation {
+            let matching = packs.filter { contains(point: userLocation, bbox: $0.bbox) }
+            if let bestMatching = matching.max(by: { lhs, rhs in
+                let lhsArea = bboxArea(of: lhs.bbox)
+                let rhsArea = bboxArea(of: rhs.bbox)
+                if abs(lhsArea - rhsArea) > 1e-9 {
+                    return lhsArea < rhsArea
+                }
+                return lhs.packId > rhs.packId
+            }) {
+                return bestMatching
+            }
+        }
+        if let fullMoscow = packs.first(where: { $0.packId == preferredFullMoscowPackId }) {
+            return fullMoscow
+        }
+        if let moscowCenter = packs.first(where: { $0.packId == legacyMoscowCenterPackId }) {
+            return moscowCenter
+        }
+        return packs.max(by: { bboxArea(of: $0.bbox) < bboxArea(of: $1.bbox) })
+    }
+
+    public static func selectUpgradeCandidate(
+        installedPackIds: Set<String>,
+        catalogPacks: [RegionPackCatalogEntry],
+        userLocation: RedactedGeoPoint? = nil
+    ) -> RegionPackCatalogEntry? {
+        guard !catalogPacks.isEmpty else { return nil }
+        if let userLocation {
+            let matching = catalogPacks.filter { contains(point: userLocation, bbox: $0.bbox) }
+            if let bestMatching = matching.max(by: { bboxArea(of: $0.bbox) < bboxArea(of: $1.bbox) }),
+               !installedPackIds.contains(bestMatching.packId) {
+                return bestMatching
+            }
+        }
+        if installedPackIds.contains(legacyMoscowCenterPackId),
+           !installedPackIds.contains(preferredFullMoscowPackId),
+           let fullMoscow = catalogPacks.first(where: { $0.packId == preferredFullMoscowPackId }) {
+            return fullMoscow
+        }
+        return nil
+    }
+}
 
 public enum RegionPackCatalogError: Error, Equatable, Sendable {
     case unconfiguredBaseURL

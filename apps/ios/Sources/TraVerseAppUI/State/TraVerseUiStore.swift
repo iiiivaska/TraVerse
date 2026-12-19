@@ -2,6 +2,9 @@ import Foundation
 import SwiftUI
 import TraVerseAppCore
 import TraVerseDesignSystem
+#if canImport(UIKit)
+import UIKit
+#endif
 
 // INVARIANT: ADR-001 §2 — Thin UI store holds presentation snapshots and routes every user intent
 // to TraVerseAppGraph ports / KMP ViewModels without embedding domain, H3, routing, or billing logic.
@@ -11,6 +14,9 @@ public final class TraVerseUiStore: ObservableObject {
     @Published public var themeModeOverride: TvThemeMode?
     @Published public var surfaceGlassPreference: TvSurfaceGlassPreference
     @Published public var overrideReduceTransparency: Bool?
+    @Published public private(set) var navigationHistory: [TraVerseScreenRoute] = []
+    @Published public private(set) var preferredAtlasRoute: TraVerseScreenRoute = .mapHomeDefault
+    @Published public private(set) var latestUserLocation: RedactedGeoPoint?
 
     @Published public var atlasMap: AtlasMapUiSnapshot
     @Published public var activeRide: ActiveRideHudUiSnapshot
@@ -32,11 +38,14 @@ public final class TraVerseUiStore: ObservableObject {
     @Published public private(set) var isRegionPackDownloading: Bool = false
     @Published public private(set) var recenterRequestID: UInt64 = 0
 
+    public let isDevProUnlockActive: Bool
     public let appGraph: TraVerseAppGraph?
     public let mapViewportProvider: (any TraVerseMapViewportProviding)?
     public var onRefreshTerritoryStats: (@MainActor () async -> Void)?
     public var onRefreshDatabaseSummary: (@MainActor () async -> Void)?
     public var onRegenerateQuest: (@MainActor () async -> Void)?
+    public var onOpenAppSettings: (@MainActor () -> Void)?
+    public var onUserLocationUpdated: (@MainActor (RedactedGeoPoint) -> Void)?
     private let refreshMapCells: (@MainActor () async throws -> Void)?
     private let backupPort: (any TraVerseAtlasBackupPort)?
     private let activityImportPort: (any TraVerseActivityImportPort)?
@@ -47,6 +56,8 @@ public final class TraVerseUiStore: ObservableObject {
     private let billingPort: (any TraVerseBillingPort)?
     private let intentForwarder: (any TraVerseKmpIntentForwarding)?
 
+    private var activeQuestRoutePoints: [RedactedGeoPoint] = []
+    private var activeQuestTotalDistanceMeters: Double = 0.0
     private var hasPendingQuestStart: Bool = false
     private var pendingQuestTitle: String?
     private var rideElapsedTimerTask: Task<Void, Never>?
@@ -75,6 +86,7 @@ public final class TraVerseUiStore: ObservableObject {
         themeModeOverride: TvThemeMode? = nil,
         surfaceGlassPreference: TvSurfaceGlassPreference = .ios26Glass,
         overrideReduceTransparency: Bool? = nil,
+        isDevProUnlockActive: Bool = TraVerseBuildEntitlementPolicy.isCompileTimeDevProUnlockEnabled,
         mapViewportProvider: (any TraVerseMapViewportProviding)? = nil,
         refreshMapCells: (@MainActor () async throws -> Void)? = nil,
         backupPort: (any TraVerseAtlasBackupPort)? = nil,
@@ -97,9 +109,11 @@ public final class TraVerseUiStore: ObservableObject {
     ) {
         self.appGraph = appGraph
         self.currentRoute = initialRoute
+        self.preferredAtlasRoute = (initialRoute == .mapHomeDark) ? .mapHomeDark : .mapHomeDefault
         self.themeModeOverride = themeModeOverride
         self.surfaceGlassPreference = surfaceGlassPreference
         self.overrideReduceTransparency = overrideReduceTransparency
+        self.isDevProUnlockActive = isDevProUnlockActive
         self.mapViewportProvider = mapViewportProvider
         self.refreshMapCells = refreshMapCells
         self.backupPort = backupPort
@@ -124,6 +138,21 @@ public final class TraVerseUiStore: ObservableObject {
         self.paywall = paywall
         self.healthKitOnboarding = healthKitOnboarding
         self.intentForwarder = intentForwarder ?? Self.makeKmpIntentForwarder(graph: appGraph)
+        applyDevProEntitlementOverrideIfNeeded()
+    }
+
+    public var effectiveHasProAccess: Bool {
+        isDevProUnlockActive || paywall.accessTier.hasProAccess
+    }
+
+    internal func applyDevProEntitlementOverrideIfNeeded() {
+        guard isDevProUnlockActive else { return }
+        paywall.accessTier = .proActive
+        paywall.isPurchasePending = false
+        paywall.showOfflineRecheckBanner = false
+        bikeGarage.accessTier = .proActive
+        privacyZone.accessTier = .proActive
+        privacyZone.canCreateMore = true
     }
 
     public var resolvedThemeMode: TvThemeMode {
@@ -132,6 +161,136 @@ public final class TraVerseUiStore: ObservableObject {
 
     public var resolvedTheme: TvTheme {
         TvTheme.resolve(resolvedThemeMode)
+    }
+
+    public var activePrimaryTab: TraVersePrimaryTab {
+        switch currentRoute {
+        case .garageBikeDetail:
+            return .garage
+        case .importLocalBulkZip, .settingsBackupManualZip:
+            return .importBackup
+        case .settingsPrivacyZoneEdit, .paywallProOffer, .paywallProFreeComparison:
+            return .settings
+        default:
+            return .atlas
+        }
+    }
+
+    public var showsBottomTabBar: Bool {
+        switch currentRoute {
+        case .mapHomeDefault, .mapHomeDark, .garageBikeDetail, .importLocalBulkZip, .settingsPrivacyZoneEdit:
+            return true
+        default:
+            return false
+        }
+    }
+
+    public var showsBackButton: Bool {
+        switch currentRoute {
+        case .mapHomeOffline, .mapHomeColdStartFog, .mapReliefModeToggle,
+             .paywallProOffer, .paywallProFreeComparison, .settingsBackupManualZip,
+             .postRideShareCard:
+            return true
+        default:
+            return false
+        }
+    }
+
+    public func selectTab(_ tab: TraVersePrimaryTab) {
+        navigationHistory.removeAll()
+        switch tab {
+        case .atlas:
+            navigate(to: preferredAtlasRoute, recordHistory: false)
+        case .garage:
+            navigate(to: .garageBikeDetail, recordHistory: false)
+        case .importBackup:
+            navigate(to: .importLocalBulkZip, recordHistory: false)
+        case .settings:
+            navigate(to: .settingsPrivacyZoneEdit, recordHistory: false)
+        }
+    }
+
+    public func navigateBack() {
+        if let previous = navigationHistory.popLast() {
+            navigate(to: previous, recordHistory: false)
+        } else {
+            navigate(to: preferredAtlasRoute, recordHistory: false)
+        }
+    }
+
+    public func openAppSettings() {
+        if let onOpenAppSettings {
+            onOpenAppSettings()
+            return
+        }
+        #if canImport(UIKit)
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        UIApplication.shared.open(url)
+        #endif
+    }
+
+    public func requestLocationAuthorizationAndStartForegroundTrackingIfNeeded() {
+        // INVARIANT: #166/#173 — Never trigger the iOS GPS permission prompt during Onboarding/Welcome.
+        guard currentRoute.flow != .onboarding else { return }
+        guard let session = appGraph?.locationSession else { return }
+        let currentStatus = session.authorizationStatus
+        atlasMap.locationAuthorization = currentStatus
+        if let foregroundSession = session as? any ForegroundLocationSessionPort {
+            foregroundSession.startForegroundLocationMonitoring()
+            atlasMap.locationAuthorization = session.authorizationStatus
+            if let existing = foregroundSession.latestUserLocation {
+                handleLiveUserLocationUpdate(existing)
+            }
+        }
+    }
+
+    public func handleLiveUserLocationUpdate(_ point: RedactedGeoPoint) {
+        guard point.latDeg.isFinite, point.lonDeg.isFinite,
+              (-90.0...90.0).contains(point.latDeg),
+              (-180.0...180.0).contains(point.lonDeg),
+              !(point.latDeg == 0 && point.lonDeg == 0) else {
+            return
+        }
+        latestUserLocation = point
+        atlasMap.locationStatusNotice = nil
+        (mapViewportProvider as? LiveMapLibreViewportProvider)?.updateUserLocation(point)
+        if activeRide.isRideActive {
+            updateRemainingQuestGoalDistance(currentLocation: point)
+        }
+        onUserLocationUpdated?(point)
+    }
+
+    public func setActiveQuestRoute(_ points: [RedactedGeoPoint], totalDistanceMeters: Double? = nil) {
+        activeQuestRoutePoints = points
+        if let totalDistanceMeters, totalDistanceMeters.isFinite, totalDistanceMeters >= 0 {
+            activeQuestTotalDistanceMeters = totalDistanceMeters
+        } else {
+            activeQuestTotalDistanceMeters = QuestRouteMetricsCalculator.remainingDistanceMeters(
+                from: nil,
+                along: points,
+                fallbackTotalMeters: 0.0
+            ) ?? 0.0
+        }
+        if activeRide.isRideActive {
+            updateRemainingQuestGoalDistance(currentLocation: latestUserLocation)
+        }
+    }
+
+    private func updateRemainingQuestGoalDistance(currentLocation: RedactedGeoPoint?) {
+        guard let remainingMeters = QuestRouteMetricsCalculator.remainingDistanceMeters(
+            from: currentLocation,
+            along: activeQuestRoutePoints,
+            fallbackTotalMeters: activeQuestTotalDistanceMeters
+        ) else {
+            activeRide.toQuestGoalKmFormatted = "--"
+            return
+        }
+        let remainingKm = max(0.0, remainingMeters) / 1000.0
+        activeRide.toQuestGoalKmFormatted = String(format: "%.1f", remainingKm)
+        if activeQuestTotalDistanceMeters > 1.0 {
+            let covered = max(0.0, activeQuestTotalDistanceMeters - remainingMeters)
+            activeRide.progressFraction = min(max(covered / activeQuestTotalDistanceMeters, 0.0), 1.0)
+        }
     }
 
     public func makeMapViewportContext(for style: TraVerseMapBackdropStyle) -> TraVerseMapViewportContext {
@@ -155,12 +314,44 @@ public final class TraVerseUiStore: ObservableObject {
     }
 
     public func navigate(to route: TraVerseScreenRoute) {
+        navigate(to: route, recordHistory: true)
+    }
+
+    private func navigate(to route: TraVerseScreenRoute, recordHistory: Bool) {
+        let previous = currentRoute
+        if recordHistory && previous != route {
+            let isSecondaryPush: Bool = {
+                switch route {
+                case .mapHomeOffline, .mapHomeColdStartFog, .mapReliefModeToggle,
+                     .paywallProOffer, .paywallProFreeComparison, .settingsBackupManualZip,
+                     .postRideShareCard:
+                    return true
+                default:
+                    return false
+                }
+            }()
+            if isSecondaryPush {
+                if navigationHistory.last != previous {
+                    navigationHistory.append(previous)
+                }
+            } else {
+                navigationHistory.removeAll()
+            }
+        }
+
         currentRoute = route
         switch route {
-        case .mapHomeDefault, .mapHomeDark, .mapHomeOffline, .mapHomeColdStartFog, .mapReliefModeToggle:
+        case .mapHomeDefault, .mapHomeDark:
+            preferredAtlasRoute = route
+            atlasMap.isOffline = false
+            atlasMap.isReliefMode = false
+            appGraph?.atlasMap.loadAtlas()
+            requestLocationAuthorizationAndStartForegroundTrackingIfNeeded()
+        case .mapHomeOffline, .mapHomeColdStartFog, .mapReliefModeToggle:
             atlasMap.isOffline = (route == .mapHomeOffline)
             atlasMap.isReliefMode = (route == .mapReliefModeToggle)
             appGraph?.atlasMap.loadAtlas()
+            requestLocationAuthorizationAndStartForegroundTrackingIfNeeded()
         case .postRideShareCard:
             preparePostcardExportPreview()
         case .settingsPrivacyZoneEdit:
@@ -185,14 +376,32 @@ public final class TraVerseUiStore: ObservableObject {
 
     public func recenterMap() {
         recenterRequestID &+= 1
+        if currentRoute.flow != .onboarding, let session = appGraph?.locationSession {
+            atlasMap.locationAuthorization = session.authorizationStatus
+            switch session.authorizationStatus {
+            case .notDetermined:
+                atlasMap.errorMessage = nil
+                atlasMap.locationStatusNotice = "Запрашиваем доступ к геопозиции…"
+                requestLocationAuthorizationAndStartForegroundTrackingIfNeeded()
+            case .denied, .restricted:
+                atlasMap.locationStatusNotice = nil
+                atlasMap.errorMessage = "Доступ к GPS отключён — откройте Настройки, чтобы увидеть вашу позицию."
+            case .authorizedWhenInUse, .authorizedAlways:
+                atlasMap.errorMessage = nil
+                requestLocationAuthorizationAndStartForegroundTrackingIfNeeded()
+                atlasMap.locationStatusNotice = latestUserLocation == nil ? "Определяем вашу геопозицию…" : nil
+            }
+        }
         (mapViewportProvider as? LiveMapLibreViewportProvider)?.requestRecenter()
         refreshTerritoryCellsOnly()
     }
 
-    public func refreshTerritory() {
-        recenterRequestID &+= 1
-        (mapViewportProvider as? LiveMapLibreViewportProvider)?.requestRecenter()
+    public func reloadTerritoryCells() {
         refreshTerritoryCellsOnly()
+    }
+
+    public func refreshTerritory() {
+        recenterMap()
     }
 
     private func refreshTerritoryCellsOnly() {
@@ -251,9 +460,24 @@ public final class TraVerseUiStore: ObservableObject {
         postRide.activePrivacyZoneCount = summary.activePrivacyZoneCount
     }
 
-    public func applyQuestMetrics(_ metrics: QuestRouteMetrics) {
+    public func applyQuestMetrics(
+        _ metrics: QuestRouteMetrics,
+        originNotice: String? = nil,
+        isUsingUserLocation: Bool? = nil,
+        isOutsideInstalledPackBounds: Bool? = nil
+    ) {
         atlasMap.isRoutingInProgress = false
         atlasMap.questEstimatedMinutes = metrics.estimatedMinutes
+        activeQuestTotalDistanceMeters = metrics.distanceMeters
+        if let originNotice {
+            atlasMap.questOriginNotice = originNotice
+        }
+        if let isUsingUserLocation {
+            atlasMap.isQuestUsingUserLocation = isUsingUserLocation
+        }
+        if let isOutsideInstalledPackBounds {
+            atlasMap.isUserOutsideInstalledPackBounds = isOutsideInstalledPackBounds
+        }
         let distText = String(format: "%.1f", metrics.distanceKm)
         let hexLabel = Self.russianHexWordUpper(metrics.newHexCount)
         let primaryMeta = "\(distText) КМ · +\(metrics.newHexCount) \(hexLabel) H3"
@@ -428,15 +652,18 @@ public final class TraVerseUiStore: ObservableObject {
             activeRide.isScreenLocked = false
             activeRide.maneuverDistanceText = nil
             activeRide.maneuverInstructionText = nil
-            activeRide.toQuestGoalKmFormatted = "--"
             activeRide.elapsedFormatted = TraVerseUiFormatters.formatElapsed(milliseconds: 0)
             activeRide.distanceKmFormatted = "0.00"
             activeRide.avgSpeedKmhFormatted = "0.0"
             activeRide.newHexesFormatted = "000"
             activeRide.walSavedPointsCount = 0
+            updateRemainingQuestGoalDistance(currentLocation: latestUserLocation)
         } else {
             hasPendingQuestStart = false
             pendingQuestTitle = nil
+            if !activeQuestRoutePoints.isEmpty || activeQuestTotalDistanceMeters > 0 {
+                updateRemainingQuestGoalDistance(currentLocation: latestUserLocation)
+            }
         }
 
         rideAccumulatedActiveMs = 0
@@ -453,18 +680,31 @@ public final class TraVerseUiStore: ObservableObject {
     ) {
         atlasMap.locationAuthorization = status
 
-        if (status == .authorizedWhenInUse || status == .authorizedAlways) && hasPendingQuestStart {
-            let deferredTitle = pendingQuestTitle
-            hasPendingQuestStart = false
-            pendingQuestTitle = nil
-            startQuestRide(questTitle: deferredTitle)
-            if accuracy == .reduced && activeRide.phase == .recording {
-                activeRide.errorMessage = "Включена приблизительная геолокация — для точного открытия гексов включите точную позицию."
+        if status == .authorizedWhenInUse || status == .authorizedAlways {
+            if atlasMap.errorMessage?.contains("GPS") == true {
+                atlasMap.errorMessage = nil
+            }
+            if atlasMap.locationStatusNotice == "Запрашиваем доступ к геопозиции…" {
+                atlasMap.locationStatusNotice = latestUserLocation == nil ? "Определяем вашу геопозицию…" : nil
+            }
+            if hasPendingQuestStart {
+                let deferredTitle = pendingQuestTitle
+                hasPendingQuestStart = false
+                pendingQuestTitle = nil
+                startQuestRide(questTitle: deferredTitle)
+                if accuracy == .reduced && activeRide.phase == .recording {
+                    activeRide.errorMessage = "Включена приблизительная геолокация — для точного открытия гексов включите точную позицию."
+                }
+                return
+            }
+            if currentRoute.flow == .atlasMap {
+                requestLocationAuthorizationAndStartForegroundTrackingIfNeeded()
             }
             return
         }
 
         if status == .denied || status == .restricted {
+            atlasMap.locationStatusNotice = nil
             if hasPendingQuestStart {
                 hasPendingQuestStart = false
                 pendingQuestTitle = nil
@@ -483,7 +723,8 @@ public final class TraVerseUiStore: ObservableObject {
     public func handleLiveWalFixRecorded(
         distanceMeters: Double,
         elapsedMs: Int64,
-        newHexCount: Int
+        newHexCount: Int,
+        currentLocation: RedactedGeoPoint? = nil
     ) {
         let timerElapsedMs = currentActiveRideElapsedMs()
         let effectiveElapsedMs = max(elapsedMs, timerElapsedMs)
@@ -502,6 +743,11 @@ public final class TraVerseUiStore: ObservableObject {
         )
         activeRide.newHexesFormatted = String(format: "%03d", max(0, newHexCount))
         activeRide.isGpsSignalLost = false
+        if let currentLocation {
+            handleLiveUserLocationUpdate(currentLocation)
+        } else {
+            updateRemainingQuestGoalDistance(currentLocation: latestUserLocation)
+        }
     }
 
     private func startRideElapsedTimer() {
@@ -1391,6 +1637,7 @@ public final class TraVerseUiStore: ObservableObject {
         if !paywall.showFoundingLifetimeOffer && paywall.selectedSku == .foundingLifetime {
             paywall.selectedSku = .proAnnual
         }
+        applyDevProEntitlementOverrideIfNeeded()
     }
 
     private func mapToBillingSku(_ sku: TraVersePaywallSku) -> BillingSkuId {

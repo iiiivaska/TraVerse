@@ -523,6 +523,12 @@ public struct PostRideShareCardView: View {
         )
 
         TraVerseScrollableColumn {
+            TraVerseNavigationBackBar(
+                title: "ОТКРЫТКА 9:16",
+                trailingBadge: store.isDevProUnlockActive ? "DEV PRO" : nil,
+                onBack: { store.navigateBack() }
+            )
+
             TvInverseHeaderPill(title: "ОТКРЫТКА ФИНИША · 9:16", value: privacyCopy.headerPillValue)
 
                 VStack(spacing: 0) {

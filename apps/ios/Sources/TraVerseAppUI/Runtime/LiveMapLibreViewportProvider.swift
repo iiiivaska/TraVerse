@@ -4,6 +4,45 @@ import SwiftUI
 import TraVerseAppCore
 import TraVerseDesignSystem
 
+public enum FogViewportCoveragePolicy {
+    public static let overscanSpanMultiplier: Double = 2.0
+    public static let submissionPadRatio: Double = 1.0
+    public static let lodZoomThreshold: Double = 10.0
+    public static let zoomRefreshDelta: Double = 1.25
+
+    public static func expandedBounds(for visible: GeoBoundingBox) -> GeoBoundingBox {
+        let latSpan = max(0.002, visible.maxLat - visible.minLat)
+        let lonSpan = max(0.002, visible.maxLon - visible.minLon)
+        let latPad = latSpan * overscanSpanMultiplier
+        let lonPad = lonSpan * overscanSpanMultiplier
+        return GeoBoundingBox(
+            minLat: max(-85.0, visible.minLat - latPad),
+            maxLat: min(85.0, visible.maxLat + latPad),
+            minLon: max(-180.0, visible.minLon - lonPad),
+            maxLon: min(180.0, visible.maxLon + lonPad)
+        )
+    }
+
+    public static func shouldSubmitDuringGesture(
+        visible: GeoBoundingBox,
+        zoom: Double,
+        coveredBounds: GeoBoundingBox?,
+        lastZoom: Double?
+    ) -> Bool {
+        guard let coveredBounds, let lastZoom else { return true }
+        if (zoom < lodZoomThreshold) != (lastZoom < lodZoomThreshold) {
+            return true
+        }
+        if abs(zoom - lastZoom) >= zoomRefreshDelta {
+            return true
+        }
+        return visible.minLat < coveredBounds.minLat
+            || visible.maxLat > coveredBounds.maxLat
+            || visible.minLon < coveredBounds.minLon
+            || visible.maxLon > coveredBounds.maxLon
+    }
+}
+
 @MainActor
 public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, ObservableObject {
     public nonisolated static let defaultOverviewCenter = RedactedGeoPoint(latDeg: 55.751244, lonDeg: 37.618423)
@@ -14,6 +53,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     private(set) var cells: [FogCellInput]
     @Published private(set) var revision: UInt64 = 0
     @Published public private(set) var recenterRevision: UInt64 = 0
+    @Published public private(set) var latestUserLocation: RedactedGeoPoint?
     @Published public private(set) var privacyZonePreviewCenter: RedactedGeoPoint?
     public private(set) var maskedPrivacyZones: [NativeCircle] = []
     private var reloadID: UInt64 = 0
@@ -28,6 +68,33 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         isLocationAuthorized: Bool
     ) -> Bool {
         style != .sharePostcard && isLocationAuthorized
+    }
+
+    public nonisolated static func resolveRecenterTarget(
+        mapUserLocation: RedactedGeoPoint?,
+        latestUserLocation: RedactedGeoPoint?,
+        fallbackCenter: RedactedGeoPoint
+    ) -> (coordinate: RedactedGeoPoint, usedRealLocation: Bool) {
+        if let mapUserLocation, Self.isValidCoordinate(mapUserLocation) {
+            return (mapUserLocation, true)
+        }
+        if let latestUserLocation, Self.isValidCoordinate(latestUserLocation) {
+            return (latestUserLocation, true)
+        }
+        return (fallbackCenter, false)
+    }
+
+    private nonisolated static func isValidCoordinate(_ point: RedactedGeoPoint) -> Bool {
+        point.latDeg.isFinite && point.lonDeg.isFinite
+            && (-90.0...90.0).contains(point.latDeg)
+            && (-180.0...180.0).contains(point.lonDeg)
+            && !(point.latDeg == 0 && point.lonDeg == 0)
+    }
+
+    public func updateUserLocation(_ point: RedactedGeoPoint?) {
+        if let point, !Self.isValidCoordinate(point) { return }
+        guard latestUserLocation != point else { return }
+        latestUserLocation = point
     }
 
     public var hasInstalledPack: Bool { basemap != nil }
@@ -71,7 +138,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         revision &+= 1
     }
 
-    public static func firstInstalledPackDirectory(in regionPacksRoot: URL) -> URL? {
+    public static func installedPackDirectories(in regionPacksRoot: URL) -> [URL] {
         let fm = FileManager.default
         let root = regionPacksRoot.resolvingSymlinksInPath().standardizedFileURL
         guard let children = try? fm.contentsOfDirectory(
@@ -79,18 +146,53 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
             includingPropertiesForKeys: [.isDirectoryKey],
             options: [.skipsHiddenFiles]
         ) else {
-            return nil
+            return []
         }
-        for candidate in children.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+        return children.filter { candidate in
             let isDir = (try? candidate.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-            guard isDir else { continue }
+            guard isDir else { return false }
             let manifestURL = candidate.appendingPathComponent("manifest.json")
-            if fm.fileExists(atPath: manifestURL.path),
-               (try? validatedBasemapURL(installedPack: candidate, regionPacksRoot: root)) != nil {
-                return candidate
-            }
+            return fm.fileExists(atPath: manifestURL.path)
+                && (try? validatedBasemapURL(installedPack: candidate, regionPacksRoot: root)) != nil
         }
-        return nil
+    }
+
+    public static func firstInstalledPackDirectory(in regionPacksRoot: URL) -> URL? {
+        let valid = installedPackDirectories(in: regionPacksRoot)
+        guard !valid.isEmpty else { return nil }
+        return valid.max { lhs, rhs in
+            let lhsArea = manifestBBoxArea(at: lhs)
+            let rhsArea = manifestBBoxArea(at: rhs)
+            if abs(lhsArea - rhsArea) > 1e-9 {
+                return lhsArea < rhsArea
+            }
+            if lhs.lastPathComponent == RegionPackCatalogSelector.preferredFullMoscowPackId {
+                return false
+            }
+            if rhs.lastPathComponent == RegionPackCatalogSelector.preferredFullMoscowPackId {
+                return true
+            }
+            return lhs.lastPathComponent > rhs.lastPathComponent
+        }
+    }
+
+    private static func manifestBBoxArea(at packDirectory: URL) -> Double {
+        struct ManifestBBox: Decodable {
+            struct BBox: Decodable {
+                let min_lat: Double
+                let max_lat: Double
+                let min_lon: Double
+                let max_lon: Double
+            }
+            let bbox: BBox?
+        }
+        let manifestURL = packDirectory.appendingPathComponent("manifest.json")
+        guard let data = try? Data(contentsOf: manifestURL),
+              let parsed = try? JSONDecoder().decode(ManifestBBox.self, from: data),
+              let bbox = parsed.bbox else {
+            return 0.0
+        }
+        return max(0.0, bbox.max_lat - bbox.min_lat) * max(0.0, bbox.max_lon - bbox.min_lon)
     }
 
     private static func validatedBasemapURL(installedPack: URL, regionPacksRoot: URL) throws -> URL {
@@ -401,25 +503,58 @@ final class AtlasFogViewport {
     let controller: MapFogEngineController
     let excludesPrivacyZones: Bool
     var redraw: (() -> Void)?
-    private var camera: (bounds: GeoBoundingBox, zoom: Double, pitch: Double)?
+    private var camera: (visibleBounds: GeoBoundingBox, zoom: Double, pitch: Double, overscan: Bool)?
+    private(set) var coveredBounds: GeoBoundingBox?
+    private(set) var lastSubmittedZoom: Double?
     private var pendingGeneration: UInt64?
+    private var waitTask: Task<Void, Never>?
 
     init(controller: MapFogEngineController, excludesPrivacyZones: Bool = false) {
         self.controller = controller
         self.excludesPrivacyZones = excludesPrivacyZones
     }
 
+    deinit {
+        waitTask?.cancel()
+    }
+
     @discardableResult
-    func submit(bounds: GeoBoundingBox, zoom: Double, pitch: Double) throws -> UInt64 {
-        camera = (bounds, zoom, pitch)
-        let generation = try controller.submitViewport(bbox: bounds, zoom: zoom, pitchDeg: pitch)
+    func submitIfNeededForGesture(visibleBounds: GeoBoundingBox, zoom: Double, pitch: Double) throws -> UInt64? {
+        guard FogViewportCoveragePolicy.shouldSubmitDuringGesture(
+            visible: visibleBounds,
+            zoom: zoom,
+            coveredBounds: coveredBounds,
+            lastZoom: lastSubmittedZoom
+        ) else {
+            return nil
+        }
+        return try submit(bounds: visibleBounds, zoom: zoom, pitch: pitch, overscan: true)
+    }
+
+    @discardableResult
+    func submit(bounds: GeoBoundingBox, zoom: Double, pitch: Double, overscan: Bool = false) throws -> UInt64 {
+        camera = (bounds, zoom, pitch, overscan)
+        let targetBounds = overscan ? FogViewportCoveragePolicy.expandedBounds(for: bounds) : bounds
+        let padRatio = overscan ? FogViewportCoveragePolicy.submissionPadRatio : 0.15
+        let generation = try controller.submitViewport(
+            bbox: targetBounds,
+            zoom: zoom,
+            pitchDeg: pitch,
+            padRatio: padRatio
+        )
+        coveredBounds = overscan ? targetBounds : nil
+        lastSubmittedZoom = zoom
         pendingGeneration = generation
         if redraw != nil {
-            Task { [weak self, controller] in
+            waitTask?.cancel()
+            waitTask = Task { [weak self, controller] in
                 let ready = await Task.detached {
                     controller.waitLatestGeometry(minGenerationId: generation) != nil
                 }.value
-                if ready, let self, self.pendingGeneration == generation { self.redraw?() }
+                guard !Task.isCancelled else { return }
+                if ready, let self, self.pendingGeneration == generation {
+                    self.redraw?()
+                }
             }
         }
         return generation
@@ -428,7 +563,10 @@ final class AtlasFogViewport {
     func replaceCells(_ cells: [FogCellInput]) throws {
         try controller.setExploredCells(cells)
         controller.invalidateVisibilityMask()
-        if let camera { try submit(bounds: camera.bounds, zoom: camera.zoom, pitch: camera.pitch) }
+        coveredBounds = nil
+        if let camera {
+            try submit(bounds: camera.visibleBounds, zoom: camera.zoom, pitch: camera.pitch, overscan: camera.overscan)
+        }
     }
 }
 
@@ -485,6 +623,7 @@ private struct LiveAtlasMapHost: View {
             provider: provider,
             basemap: provider.basemap,
             center: provider.center,
+            latestUserLocation: provider.latestUserLocation,
             revision: provider.revision,
             recenterRevision: provider.recenterRevision,
             privacyPreviewCenter: provider.privacyZonePreviewCenter,
@@ -500,15 +639,21 @@ private struct AtlasMapView: UIViewRepresentable {
     let provider: LiveMapLibreViewportProvider
     let basemap: URL?
     let center: RedactedGeoPoint
+    let latestUserLocation: RedactedGeoPoint?
     let revision: UInt64
     let recenterRevision: UInt64
     let privacyPreviewCenter: RedactedGeoPoint?
     let settings: TraVerseMapViewportContext
     let select: ((RedactedGeoPoint) -> Void)?
 
+    private var viewTopInset: CGFloat {
+        0
+    }
+
     private var viewDockInset: CGFloat {
         switch settings.style {
-        case .atlasCorridor, .sunlightActiveRide, .reliefHillshade: return theme.metrics.touchHudPrimary * 3
+        case .atlasCorridor, .reliefHillshade: return theme.metrics.touchHudPrimary * 5.2
+        case .sunlightActiveRide: return theme.metrics.touchHudPrimary * 3.5
         default: return 0
         }
     }
@@ -532,8 +677,10 @@ private struct AtlasMapView: UIViewRepresentable {
         map.delegate = context.coordinator
         context.coordinator.viewport?.redraw = { [weak map] in
             (map?.style?.layer(withIdentifier: "fog") as? MLNCustomStyleLayer)?.setNeedsDisplay()
+            map?.setNeedsDisplay()
         }
         map.automaticallyAdjustsContentInset = false
+        map.contentInset.top = viewTopInset
         map.contentInset.bottom = viewDockInset
         let isPostcard = settings.style == .sharePostcard
         // INVARIANT: Never enable showsUserLocation while .notDetermined — MapLibre's MLNLocationManager would prematurely trigger the iOS GPS prompt on Welcome and bypass #166 delayed start.
@@ -547,9 +694,19 @@ private struct AtlasMapView: UIViewRepresentable {
         map.isZoomEnabled = !isPostcard
         map.isRotateEnabled = !isPostcard
         map.isPitchEnabled = !isPostcard
+        let initialTarget: (coordinate: RedactedGeoPoint, usedRealLocation: Bool) = (!isPostcard && settings.style != .privacyZoneEditor)
+            ? LiveMapLibreViewportProvider.resolveRecenterTarget(
+                mapUserLocation: nil,
+                latestUserLocation: latestUserLocation,
+                fallbackCenter: center
+            )
+            : (coordinate: center, usedRealLocation: false)
+        if initialTarget.usedRealLocation {
+            context.coordinator.hasAutoCenteredOnUserLocation = true
+        }
         map.setCenter(
-            CLLocationCoordinate2D(latitude: center.latDeg, longitude: center.lonDeg),
-            zoomLevel: basemap == nil ? 10 : (isPostcard ? 13 : 15),
+            CLLocationCoordinate2D(latitude: initialTarget.coordinate.latDeg, longitude: initialTarget.coordinate.lonDeg),
+            zoomLevel: basemap == nil ? 12 : (isPostcard ? 13 : 15),
             animated: false
         )
         provider.registerMapView(map, style: settings.style)
@@ -562,26 +719,33 @@ private struct AtlasMapView: UIViewRepresentable {
         let delegate = context.coordinator
         let previous = delegate.view
         let basemapChanged = previous.basemap != basemap
-        let styleModeChanged = (previous.settings.style == .sharePostcard) != (settings.style == .sharePostcard) ||
-            (previous.settings.style == .sunlightActiveRide) != (settings.style == .sunlightActiveRide) ||
-            previous.settings.privacyZoneMasked != settings.privacyZoneMasked
-        let changed = previous.theme.mode != theme.mode || previous.settings.isReliefMode != settings.isReliefMode ||
-            previous.settings.isFogOverlayVisible != settings.isFogOverlayVisible || previous.provider !== provider ||
-            basemapChanged || previous.revision != revision || styleModeChanged
+        // INVARIANT: Reloading map.styleJSON tears down PMTiles vector tiles and causes blank-map flashes; only reload styleJSON when basemap, theme mode, relief 3D style, or provider identity changes.
+        let styleReloadNeeded = previous.theme.mode != theme.mode
+            || previous.settings.isReliefMode != settings.isReliefMode
+            || previous.provider !== provider
+            || basemapChanged
+        let overlayRefreshNeeded = previous.settings.isFogOverlayVisible != settings.isFogOverlayVisible
+            || previous.revision != revision
+            || previous.settings.style != settings.style
+            || previous.settings.privacyZoneMasked != settings.privacyZoneMasked
+            || previous.privacyPreviewCenter != privacyPreviewCenter
+            || previous.settings.privacyRadiusMeters != settings.privacyRadiusMeters
+            || previous.latestUserLocation != latestUserLocation
+            || previous.settings.isLocationAuthorized != settings.isLocationAuthorized
         let recenterRequested = previous.recenterRevision != recenterRevision
-        let privacyOverlayChanged = previous.settings.style != settings.style ||
-            previous.privacyPreviewCenter != privacyPreviewCenter ||
-            previous.settings.privacyRadiusMeters != settings.privacyRadiusMeters
 
         delegate.view = self
         provider.registerMapView(map, style: settings.style)
 
         let isPostcard = settings.style == .sharePostcard
         // INVARIANT: Never enable showsUserLocation while .notDetermined — MapLibre's MLNLocationManager would prematurely trigger the iOS GPS prompt on Welcome and bypass #166 delayed start.
-        map.showsUserLocation = LiveMapLibreViewportProvider.shouldShowUserLocation(
+        let shouldShowLocation = LiveMapLibreViewportProvider.shouldShowUserLocation(
             style: settings.style,
             isLocationAuthorized: settings.isLocationAuthorized
         )
+        if map.showsUserLocation != shouldShowLocation {
+            map.showsUserLocation = shouldShowLocation
+        }
         map.logoView.isHidden = isPostcard
         map.attributionButton.isHidden = isPostcard
         map.isScrollEnabled = !isPostcard
@@ -589,37 +753,77 @@ private struct AtlasMapView: UIViewRepresentable {
         map.isRotateEnabled = !isPostcard
         map.isPitchEnabled = !isPostcard
         if previous.settings.style != settings.style {
+            map.contentInset.top = viewTopInset
             map.contentInset.bottom = viewDockInset
         }
 
-        if changed {
+        if styleReloadNeeded {
             map.styleJSON = delegate.style(self)
-            if basemapChanged, basemap != nil {
+            if basemapChanged, basemap != nil, !delegate.hasAutoCenteredOnUserLocation {
+                let target = LiveMapLibreViewportProvider.resolveRecenterTarget(
+                    mapUserLocation: Self.validCoordinate(from: map.userLocation?.location),
+                    latestUserLocation: latestUserLocation,
+                    fallbackCenter: center
+                )
+                if target.usedRealLocation {
+                    delegate.hasAutoCenteredOnUserLocation = true
+                }
                 map.setCenter(
-                    CLLocationCoordinate2D(latitude: center.latDeg, longitude: center.lonDeg),
+                    CLLocationCoordinate2D(latitude: target.coordinate.latDeg, longitude: target.coordinate.lonDeg),
                     zoomLevel: 14,
                     animated: false
                 )
             }
-        } else if privacyOverlayChanged {
-            delegate.syncPrivacyZoneOverlay(on: map)
+        } else if overlayRefreshNeeded {
+            delegate.syncDynamicOverlays(on: map)
+        }
+
+        if !isPostcard,
+           settings.style != .privacyZoneEditor,
+           !delegate.hasAutoCenteredOnUserLocation,
+           let liveUser = Self.validCoordinate(from: map.userLocation?.location) ?? latestUserLocation {
+            delegate.hasAutoCenteredOnUserLocation = true
+            map.setCenter(
+                CLLocationCoordinate2D(latitude: liveUser.latDeg, longitude: liveUser.lonDeg),
+                zoomLevel: max(map.zoomLevel, 14),
+                animated: true
+            )
         }
 
         if recenterRequested {
-            let targetCoordinate: CLLocationCoordinate2D
-            if let userLocation = map.userLocation?.location,
-               userLocation.horizontalAccuracy > 0,
-               CLLocationCoordinate2DIsValid(userLocation.coordinate),
-               !(userLocation.coordinate.latitude == 0 && userLocation.coordinate.longitude == 0) {
-                targetCoordinate = userLocation.coordinate
-            } else {
-                targetCoordinate = CLLocationCoordinate2D(latitude: center.latDeg, longitude: center.lonDeg)
+            let resolved = LiveMapLibreViewportProvider.resolveRecenterTarget(
+                mapUserLocation: Self.validCoordinate(from: map.userLocation?.location),
+                latestUserLocation: latestUserLocation,
+                fallbackCenter: center
+            )
+            if resolved.usedRealLocation {
+                delegate.hasAutoCenteredOnUserLocation = true
             }
-            map.setCenter(targetCoordinate, zoomLevel: 14, animated: true)
+            map.setCenter(
+                CLLocationCoordinate2D(latitude: resolved.coordinate.latDeg, longitude: resolved.coordinate.lonDeg),
+                zoomLevel: max(map.zoomLevel, 14),
+                animated: true
+            )
         }
     }
 
+    private static func validCoordinate(from location: CLLocation?) -> RedactedGeoPoint? {
+        guard let location,
+              location.horizontalAccuracy > 0,
+              CLLocationCoordinate2DIsValid(location.coordinate),
+              !(location.coordinate.latitude == 0 && location.coordinate.longitude == 0) else {
+            return nil
+        }
+        return RedactedGeoPoint(latDeg: location.coordinate.latitude, lonDeg: location.coordinate.longitude)
+    }
+
     @MainActor final class Coordinator: NSObject, @preconcurrency MLNMapViewDelegate {
+        private static let fogLayerId = "fog"
+        private static let routeSourceId = "planned-route"
+        private static let routeLayerId = "route"
+        private static let userLocationSourceId = "user-location-source"
+        private static let userLocationHaloLayerId = "user-location-halo"
+        private static let userLocationDotLayerId = "user-location-dot"
         private static let privacyCircleSourceId = "privacy-zone-circle-source"
         private static let privacyFillLayerId = "privacy-zone-fill"
         private static let privacyStrokeLayerId = "privacy-zone-stroke"
@@ -628,6 +832,8 @@ private struct AtlasMapView: UIViewRepresentable {
 
         var view: AtlasMapView
         let viewport: AtlasFogViewport?
+        var hasAutoCenteredOnUserLocation = false
+
         init(_ view: AtlasMapView) {
             self.view = view
             let shouldMaskPrivacy = view.settings.style == .sharePostcard && view.settings.privacyZoneMasked
@@ -648,46 +854,159 @@ private struct AtlasMapView: UIViewRepresentable {
             view.select?(geoPoint)
         }
 
+        func mapViewRegionIsChanging(_ map: MLNMapView) {
+            let bounds = map.visibleCoordinateBounds
+            let visible = GeoBoundingBox(
+                minLat: bounds.sw.latitude,
+                maxLat: bounds.ne.latitude,
+                minLon: bounds.sw.longitude,
+                maxLon: bounds.ne.longitude
+            )
+            _ = try? viewport?.submitIfNeededForGesture(
+                visibleBounds: visible,
+                zoom: map.zoomLevel,
+                pitch: map.camera.pitch
+            )
+        }
+
         func mapView(_ map: MLNMapView, regionDidChangeAnimated animated: Bool) {
             let bounds = map.visibleCoordinateBounds
-            _ = try? viewport?.submit(bounds: .init(minLat: bounds.sw.latitude, maxLat: bounds.ne.latitude,
-                minLon: bounds.sw.longitude, maxLon: bounds.ne.longitude), zoom: map.zoomLevel, pitch: map.camera.pitch)
+            _ = try? viewport?.submit(
+                bounds: .init(
+                    minLat: bounds.sw.latitude,
+                    maxLat: bounds.ne.latitude,
+                    minLon: bounds.sw.longitude,
+                    maxLon: bounds.ne.longitude
+                ),
+                zoom: map.zoomLevel,
+                pitch: map.camera.pitch,
+                overscan: true
+            )
         }
 
         func mapView(_ map: MLNMapView, didFinishLoading style: MLNStyle) {
-            if style.layer(withIdentifier: "route") == nil && style.layer(withIdentifier: "fog") == nil {
-                let camera = map.camera
-                camera.pitch = view.settings.isReliefMode ? 42 : 0
-                map.camera = camera
-                if view.settings.isFogOverlayVisible, let controller = viewport?.controller {
-                    let tint = view.theme.mapFog.fog
-                    controller.setRenderBudget(view.settings.style == .sunlightActiveRide ? .hudCruise20Fps : .interactive60Fps)
-                    controller.setFogStyle(.init(opacity: tint.alpha, fogTintRgba: .init(r: Float(tint.red), g: Float(tint.green), b: Float(tint.blue)),
-                        isRecordingActive: view.settings.style == .sunlightActiveRide))
-                    let layer = AtlasFogLayer(controller)
-                    style.addLayer(layer)
-                    mapView(map, regionDidChangeAnimated: false)
-                }
-                let shouldMaskPrivacy = view.settings.style == .sharePostcard && view.settings.privacyZoneMasked
-                let routeSegments: [[RedactedGeoPoint]] = shouldMaskPrivacy
-                    ? LiveMapLibreViewportProvider.filterRouteSegments(view.provider.route, excluding: view.provider.maskedPrivacyZones)
-                    : (view.provider.route.count >= 2 ? [view.provider.route] : [])
-                if !routeSegments.isEmpty {
-                    let polylines = routeSegments.map { segment -> MLNPolyline in
-                        let coords = segment.map { CLLocationCoordinate2D(latitude: $0.latDeg, longitude: $0.lonDeg) }
-                        return MLNPolyline(coordinates: coords, count: UInt(coords.count))
-                    }
-                    let shape: MLNShape = polylines.count == 1 ? polylines[0] : MLNMultiPolyline(polylines: polylines)
-                    let source = MLNShapeSource(identifier: "planned-route", shape: shape, options: nil)
-                    style.addSource(source)
-                    let layer = MLNLineStyleLayer(identifier: "route", source: source)
-                    let stroke: UIColor = .init(view.theme.colors.mapCorridorStroke)
-                    layer.lineColor = NSExpression(forConstantValue: stroke)
-                    layer.lineWidth = NSExpression(forConstantValue: view.theme.metrics.spacingXs)
-                    style.addLayer(layer)
-                }
-            }
+            let camera = map.camera
+            camera.pitch = view.settings.isReliefMode ? 42 : 0
+            map.camera = camera
+            syncDynamicOverlays(on: map, style: style)
+        }
+
+        func syncDynamicOverlays(on map: MLNMapView, style overrideStyle: MLNStyle? = nil) {
+            guard let style = overrideStyle ?? map.style else { return }
+            syncFogOverlay(on: map, style: style)
+            syncRouteOverlay(on: style)
             syncPrivacyZoneOverlay(on: map, style: style)
+            syncUserLocationPuck(on: map, style: style)
+        }
+
+        private func syncUserLocationPuck(on map: MLNMapView, style: MLNStyle) {
+            let showPuck = LiveMapLibreViewportProvider.shouldShowUserLocation(
+                style: view.settings.style,
+                isLocationAuthorized: view.settings.isLocationAuthorized
+            )
+            let coord = AtlasMapView.validCoordinate(from: map.userLocation?.location) ?? view.latestUserLocation
+            guard showPuck, let coord else {
+                for layerId in [Self.userLocationDotLayerId, Self.userLocationHaloLayerId] {
+                    if let layer = style.layer(withIdentifier: layerId) {
+                        style.removeLayer(layer)
+                    }
+                }
+                if let source = style.source(withIdentifier: Self.userLocationSourceId) {
+                    style.removeSource(source)
+                }
+                return
+            }
+
+            let feature = MLNPointFeature()
+            feature.coordinate = CLLocationCoordinate2D(latitude: coord.latDeg, longitude: coord.lonDeg)
+
+            if let source = style.source(withIdentifier: Self.userLocationSourceId) as? MLNShapeSource {
+                source.shape = feature
+                return
+            }
+
+            let source = MLNShapeSource(identifier: Self.userLocationSourceId, shape: feature, options: nil)
+            style.addSource(source)
+
+            let haloLayer = MLNCircleStyleLayer(identifier: Self.userLocationHaloLayerId, source: source)
+            let accentColor: UIColor = .init(view.theme.colors.accentCorridor)
+            let ringColor: UIColor = .init(view.theme.colors.surfaceDock)
+            haloLayer.circleRadius = NSExpression(forConstantValue: 18.0)
+            haloLayer.circleColor = NSExpression(forConstantValue: accentColor)
+            haloLayer.circleOpacity = NSExpression(forConstantValue: 0.22)
+            style.addLayer(haloLayer)
+
+            let dotLayer = MLNCircleStyleLayer(identifier: Self.userLocationDotLayerId, source: source)
+            dotLayer.circleRadius = NSExpression(forConstantValue: 8.0)
+            dotLayer.circleColor = NSExpression(forConstantValue: accentColor)
+            dotLayer.circleStrokeColor = NSExpression(forConstantValue: ringColor)
+            dotLayer.circleStrokeWidth = NSExpression(forConstantValue: 3.0)
+            style.addLayer(dotLayer)
+        }
+
+        private func syncFogOverlay(on map: MLNMapView, style: MLNStyle) {
+            if view.settings.isFogOverlayVisible, let controller = viewport?.controller {
+                let tint = view.theme.mapFog.fog
+                controller.setRenderBudget(view.settings.style == .sunlightActiveRide ? .hudCruise20Fps : .interactive60Fps)
+                controller.setFogStyle(.init(
+                    opacity: tint.alpha,
+                    fogTintRgba: .init(r: Float(tint.red), g: Float(tint.green), b: Float(tint.blue)),
+                    isRecordingActive: view.settings.style == .sunlightActiveRide
+                ))
+                if style.layer(withIdentifier: Self.fogLayerId) == nil {
+                    let layer = AtlasFogLayer(controller)
+                    if let routeLayer = style.layer(withIdentifier: Self.routeLayerId) {
+                        style.insertLayer(layer, below: routeLayer)
+                    } else {
+                        style.addLayer(layer)
+                    }
+                }
+                mapView(map, regionDidChangeAnimated: false)
+                (style.layer(withIdentifier: Self.fogLayerId) as? MLNCustomStyleLayer)?.setNeedsDisplay()
+            } else if let existingFog = style.layer(withIdentifier: Self.fogLayerId) {
+                style.removeLayer(existingFog)
+            }
+        }
+
+        private func syncRouteOverlay(on style: MLNStyle) {
+            let shouldMaskPrivacy = view.settings.style == .sharePostcard && view.settings.privacyZoneMasked
+            let routeSegments: [[RedactedGeoPoint]] = shouldMaskPrivacy
+                ? LiveMapLibreViewportProvider.filterRouteSegments(view.provider.route, excluding: view.provider.maskedPrivacyZones)
+                : (view.provider.route.count >= 2 ? [view.provider.route] : [])
+
+            guard !routeSegments.isEmpty else {
+                if let existingLayer = style.layer(withIdentifier: Self.routeLayerId) {
+                    style.removeLayer(existingLayer)
+                }
+                if let existingSource = style.source(withIdentifier: Self.routeSourceId) {
+                    style.removeSource(existingSource)
+                }
+                return
+            }
+
+            let polylines = routeSegments.map { segment -> MLNPolyline in
+                let coords = segment.map { CLLocationCoordinate2D(latitude: $0.latDeg, longitude: $0.lonDeg) }
+                return MLNPolyline(coordinates: coords, count: UInt(coords.count))
+            }
+            let shape: MLNShape = polylines.count == 1 ? polylines[0] : MLNMultiPolyline(polylines: polylines)
+
+            if let existingSource = style.source(withIdentifier: Self.routeSourceId) as? MLNShapeSource {
+                existingSource.shape = shape
+                if let existingLayer = style.layer(withIdentifier: Self.routeLayerId) as? MLNLineStyleLayer {
+                    let stroke: UIColor = .init(view.theme.colors.mapCorridorStroke)
+                    existingLayer.lineColor = NSExpression(forConstantValue: stroke)
+                    existingLayer.lineWidth = NSExpression(forConstantValue: view.theme.metrics.spacingXs)
+                }
+                return
+            }
+
+            let source = MLNShapeSource(identifier: Self.routeSourceId, shape: shape, options: nil)
+            style.addSource(source)
+            let layer = MLNLineStyleLayer(identifier: Self.routeLayerId, source: source)
+            let stroke: UIColor = .init(view.theme.colors.mapCorridorStroke)
+            layer.lineColor = NSExpression(forConstantValue: stroke)
+            layer.lineWidth = NSExpression(forConstantValue: view.theme.metrics.spacingXs)
+            style.addLayer(layer)
         }
 
         func syncPrivacyZoneOverlay(on map: MLNMapView, style overrideStyle: MLNStyle? = nil) {
