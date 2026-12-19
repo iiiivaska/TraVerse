@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import TraVerseAppCore
 import TraVerseDesignSystem
@@ -337,4 +338,253 @@ final class WorldOverviewAndPackManagerTests: XCTestCase {
         )
         XCTAssertEqual(resolvedFallback?.lastPathComponent, "ru-mow-moscow")
     }
+
+    @MainActor
+    func testDeletingActivePackMountsFallbackEvenWhenDeleteHandlerResyncsCatalogWithoutMounting() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("trv-delete-fallback-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let moscowDir = root.appendingPathComponent("ru-mow-moscow", isDirectory: true)
+        let spbDir = root.appendingPathComponent("ru-spe-saint-petersburg", isDirectory: true)
+        for dir in [moscowDir, spbDir] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try Data("pmtiles".utf8).write(to: dir.appendingPathComponent("basemap.pmtiles"))
+            try Data("{}".utf8).write(to: dir.appendingPathComponent("manifest.json"))
+        }
+
+        let provider = try LiveMapLibreViewportProvider(
+            installedPack: spbDir,
+            regionPacksRoot: root,
+            route: [],
+            cells: [],
+            center: RedactedGeoPoint(latDeg: 59.93, lonDeg: 30.31)
+        )
+        let store = TraVerseUiStore(
+            initialRoute: .mapHomeOffline,
+            isDevProUnlockActive: true,
+            mapViewportProvider: provider
+        )
+        store.configureRegionPackCatalog(
+            entries: [],
+            installedPackIds: ["ru-mow-moscow", "ru-spe-saint-petersburg"],
+            activePackId: "ru-spe-saint-petersburg"
+        )
+
+        var activatedPackIds: [String] = []
+        store.onActivateManagedRegionPack = { packId in
+            activatedPackIds.append(packId)
+            let dir = root.appendingPathComponent(packId, isDirectory: true)
+            guard (try? provider.mountInstalledPack(dir)) != nil else { return false }
+            return true
+        }
+        store.onDeleteManagedRegionPack = { packId in
+            let dir = root.appendingPathComponent(packId, isDirectory: true)
+            try? FileManager.default.removeItem(at: dir)
+            provider.unmountInstalledPack()
+            // Reproduces Codex PRRT_kwDOWJDyy87GjRrT: handler updates catalog activePackId WITHOUT mounting fallback.
+            let remaining = Set(LiveMapLibreViewportProvider.installedPackDirectories(in: root).map(\.lastPathComponent))
+            store.configureRegionPackCatalog(entries: [], installedPackIds: remaining, activePackId: nil)
+            return true
+        }
+
+        // Delete active SPb -> MUST still mount fallback Moscow on mapViewportProvider!
+        await store.deleteManagedRegionPack(packId: "ru-spe-saint-petersburg")
+        XCTAssertEqual(activatedPackIds, ["ru-mow-moscow"])
+        XCTAssertEqual(store.regionPackManager.activePackId, "ru-mow-moscow")
+        XCTAssertEqual(provider.basemap?.deletingLastPathComponent().lastPathComponent, "ru-mow-moscow")
+
+        // Delete last remaining pack (Moscow) -> cleanly unmounted back to global z0-z6 overview.
+        await store.deleteManagedRegionPack(packId: "ru-mow-moscow")
+        XCTAssertNil(store.regionPackManager.activePackId)
+        XCTAssertFalse(provider.hasInstalledPack)
+    }
+
+    func testSingleDownloadAdapterActorSupportsPerCallProgressAndRealCancellationWithoutAtomicSwap() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("trv-cancel-download-\(UUID().uuidString)", isDirectory: true)
+        let sourceA = FileManager.default.temporaryDirectory
+            .appendingPathComponent("trv-src-mow-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: sourceA, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: sourceA)
+        }
+
+        func sha256Hex(_ data: Data) -> String {
+            SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        }
+
+        let baseBytes = Data(repeating: 0x11, count: 4096)
+        let routeBytes = Data(repeating: 0x22, count: 4096)
+        let hexBytes = Data(repeating: 0x33, count: 2048)
+
+        // Build local file source for ru-mow-moscow (verifies per-call onProgress + isolated default progress).
+        try baseBytes.write(to: sourceA.appendingPathComponent("basemap.pmtiles"))
+        try routeBytes.write(to: sourceA.appendingPathComponent("routing.tar"))
+        try hexBytes.write(to: sourceA.appendingPathComponent("hex_index.bin.zst"))
+        let moscowManifest = """
+        {
+          "schema_version": 1,
+          "pack_id": "ru-mow-moscow",
+          "artifacts": {
+            "basemap_pmtiles": {"filename": "basemap.pmtiles", "bytes": \(baseBytes.count), "sha256": "\(sha256Hex(baseBytes))"},
+            "routing_tar": {"filename": "routing.tar", "bytes": \(routeBytes.count), "sha256": "\(sha256Hex(routeBytes))"},
+            "hex_index_bin_zst": {"filename": "hex_index.bin.zst", "bytes": \(hexBytes.count), "sha256": "\(sha256Hex(hexBytes))"}
+          }
+        }
+        """
+        try Data(moscowManifest.utf8).write(to: sourceA.appendingPathComponent("manifest.json"))
+
+        // Build stalled HTTPS URLProtocol source for ru-spe-saint-petersburg to test live cancelDownload(packName:).
+        let spbManifest = Data("""
+        {
+          "schema_version": 1,
+          "pack_id": "ru-spe-saint-petersburg",
+          "artifacts": {
+            "basemap_pmtiles": {"filename": "basemap.pmtiles", "bytes": \(baseBytes.count), "sha256": "\(sha256Hex(baseBytes))"},
+            "routing_tar": {"filename": "routing.tar", "bytes": \(routeBytes.count), "sha256": "\(sha256Hex(routeBytes))"},
+            "hex_index_bin_zst": {"filename": "hex_index.bin.zst", "bytes": \(hexBytes.count), "sha256": "\(sha256Hex(hexBytes))"}
+          }
+        }
+        """.utf8)
+        let spbBaseURL = URL(string: "https://packs.traverse.test/ru-spe-saint-petersburg")!
+        let artifactStarted = XCTestExpectation(description: "SPb artifact stream started")
+        SlowStallingPackURLProtocol.configure(
+            manifestURL: spbBaseURL.appendingPathComponent("manifest.json"),
+            manifestData: spbManifest,
+            stalledArtifactURL: spbBaseURL.appendingPathComponent("basemap.pmtiles"),
+            initialChunk: Data(repeating: 0x11, count: 1024),
+            onArtifactStarted: { artifactStarted.fulfill() }
+        )
+        defer { SlowStallingPackURLProtocol.reset() }
+
+        let sessionConfig = URLSessionConfiguration.ephemeral
+        sessionConfig.protocolClasses = [SlowStallingPackURLProtocol.self]
+        let session = URLSession(configuration: sessionConfig)
+
+        final class LockedBox<T>: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value: T
+            init(_ value: T) { self.value = value }
+            func mutate(_ body: (inout T) -> Void) { lock.withLock { body(&value) } }
+            var current: T { lock.withLock { value } }
+        }
+
+        let defaultProgressEvents = LockedBox<[Double]>([])
+        let managerProgressEvents = LockedBox<[Double]>([])
+        let adapter = LiveRegionPackDownloadAdapter(
+            root: root,
+            sources: [
+                "ru-mow-moscow": sourceA,
+                "ru-spe-saint-petersburg": spbBaseURL,
+            ],
+            session: session,
+            availableCapacity: { _ in 500 * 1024 * 1024 },
+            progress: { value in defaultProgressEvents.mutate { $0.append(value) } }
+        )
+
+        // 1. Per-call onProgress with reportDefaultProgress=false delivers progress to manager without polluting onboarding progress.
+        let installed = try await adapter.resumeDownload(
+            packName: "ru-mow-moscow",
+            onProgress: { value in managerProgressEvents.mutate { $0.append(value) } },
+            reportDefaultProgress: false
+        )
+        XCTAssertTrue(installed.isComplete)
+        XCTAssertEqual(defaultProgressEvents.current, [])
+        XCTAssertEqual(managerProgressEvents.current.last, 1.0)
+
+        // 2. Cancelling an in-flight download cancels the internal actor Task, prevents atomic swap, and removes .partial-*.
+        let downloadTask = Task {
+            try await adapter.resumeDownload(
+                packName: "ru-spe-saint-petersburg",
+                onProgress: { _ in },
+                reportDefaultProgress: false
+            )
+        }
+        await fulfillment(of: [artifactStarted], timeout: 5.0)
+
+        await adapter.cancelDownload(packName: "ru-spe-saint-petersburg", cleanupPartial: true)
+
+        do {
+            _ = try await downloadTask.value
+            XCTFail("Expected cancelled download to throw")
+        } catch {
+            // Expected cancellation error.
+        }
+
+        let spbInstalledDir = root.appendingPathComponent("ru-spe-saint-petersburg")
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: spbInstalledDir.path),
+            "Cancelled download must NEVER atomic-swap into final pack directory"
+        )
+        let remainingPartials = (try? FileManager.default.contentsOfDirectory(atPath: root.path))?
+            .filter { $0.hasPrefix(".partial-") } ?? []
+        XCTAssertTrue(remainingPartials.isEmpty, "cancelDownload must clean up .partial-* staging directory")
+    }
+}
+
+private final class SlowStallingPackURLProtocol: URLProtocol, @unchecked Sendable {
+    private static let lock = NSLock()
+    private static var manifestURL: URL?
+    private static var manifestData: Data?
+    private static var stalledArtifactURL: URL?
+    private static var initialChunk: Data?
+    private static var onArtifactStarted: (@Sendable () -> Void)?
+
+    static func configure(
+        manifestURL: URL,
+        manifestData: Data,
+        stalledArtifactURL: URL,
+        initialChunk: Data,
+        onArtifactStarted: @escaping @Sendable () -> Void
+    ) {
+        lock.withLock {
+            self.manifestURL = manifestURL
+            self.manifestData = manifestData
+            self.stalledArtifactURL = stalledArtifactURL
+            self.initialChunk = initialChunk
+            self.onArtifactStarted = onArtifactStarted
+        }
+    }
+
+    static func reset() {
+        lock.withLock {
+            manifestURL = nil
+            manifestData = nil
+            stalledArtifactURL = nil
+            initialChunk = nil
+            onArtifactStarted = nil
+        }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url else { return }
+        let snapshot = Self.lock.withLock {
+            (Self.manifestURL, Self.manifestData, Self.stalledArtifactURL, Self.initialChunk, Self.onArtifactStarted)
+        }
+        if url == snapshot.0, let data = snapshot.1 {
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
+        if url == snapshot.2, let chunk = snapshot.3 {
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: chunk)
+            snapshot.4?()
+            // Deliberately keep response open until URLSession cancels the task!
+            return
+        }
+        client?.urlProtocol(self, didFailWithError: URLError(.fileDoesNotExist))
+    }
+
+    override func stopLoading() {}
 }

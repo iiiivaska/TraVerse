@@ -1707,6 +1707,8 @@ public final class TraVerseUiStore: ObservableObject {
         packId: String,
         nowEpochMs: Int64 = Int64(Date().timeIntervalSince1970 * 1_000.0)
     ) async {
+        // INVARIANT: capture active state BEFORE awaiting onDeleteManagedRegionPack because the handler may resync regionPackManager.activePackId before mounting a fallback pack.
+        let wasDeletingActive = (regionPackManager.activePackId == packId)
         if regionPackManager.downloadingPackId == packId {
             cancelManagedRegionPackDownload(packId: packId)
         }
@@ -1730,9 +1732,23 @@ public final class TraVerseUiStore: ObservableObject {
             return copy
         }
 
-        if regionPackManager.activePackId == packId {
+        if wasDeletingActive || regionPackManager.activePackId == packId {
             if let fallback = regionPackManager.packs.first(where: \.isDownloaded) {
-                await activateManagedRegionPack(packId: fallback.packId)
+                let mountedFallbackId = (mapViewportProvider as? LiveMapLibreViewportProvider)?
+                    .basemap?
+                    .deletingLastPathComponent()
+                    .lastPathComponent
+                let alreadyMountedOnViewport = (mountedFallbackId == fallback.packId)
+                if !alreadyMountedOnViewport {
+                    await activateManagedRegionPack(packId: fallback.packId)
+                } else {
+                    regionPackManager.activePackId = fallback.packId
+                    regionPackManager.packs = regionPackManager.packs.map { item in
+                        var copy = item
+                        copy.isActive = copy.isDownloaded && copy.packId == fallback.packId
+                        return copy
+                    }
+                }
             } else {
                 regionPackManager.activePackId = nil
                 atlasMap.activePackName = "Глобальная карта z0–z6"

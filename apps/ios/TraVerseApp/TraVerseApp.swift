@@ -79,7 +79,6 @@ private final class TraVerseAppController: ObservableObject {
     private var mapProvider: LiveMapLibreViewportProvider?
     private var catalogClient: RegionPackCatalogClient?
     private var regionPackDownloadAdapter: LiveRegionPackDownloadAdapter?
-    private var backgroundUpgradeDownloadAdapter: LiveRegionPackDownloadAdapter?
     private var storagePaths: TraVerseStoragePaths?
     private var atlasStorage: LiveAtlasRideStorage?
     private var catalogEntries: [RegionPackCatalogEntry] = []
@@ -273,14 +272,8 @@ private final class TraVerseAppController: ObservableObject {
                 }
             }
         )
-        // INVARIANT: Keep background auto-upgrade isolated from foreground onboarding progress so an already-installed pack never displays "СКАЧАТЬ ОФЛАЙН-КАРТУ".
-        let upgradeAdapter = LiveRegionPackDownloadAdapter(
-            root: paths.regionPacksDirectoryURL,
-            catalogClient: catalog
-        )
-
+        // INVARIANT: Single LiveRegionPackDownloadAdapter actor serializes onboarding, background auto-upgrade, and Region Pack Manager on regionPacksDirectoryURL (shared jobs[] & 150 MiB WAL budget).
         self.regionPackDownloadAdapter = downloadAdapter
-        self.backgroundUpgradeDownloadAdapter = upgradeAdapter
 
         let uiStore = TraVerseUiStore(
             liveGraph: graph,
@@ -333,6 +326,11 @@ private final class TraVerseAppController: ObservableObject {
         }
         uiStore.onDownloadManagedRegionPack = { [weak self] packId, onProgress in
             try await self?.downloadManagedRegionPack(packId: packId, onProgress: onProgress) ?? false
+        }
+        uiStore.onCancelManagedRegionPackDownload = { [weak self] packId in
+            Task { [weak self] in
+                await self?.regionPackDownloadAdapter?.cancelDownload(packName: packId, cleanupPartial: true)
+            }
         }
         uiStore.onActivateManagedRegionPack = { [weak self] packId in
             await self?.activateManagedRegionPack(packId: packId) ?? false
@@ -543,7 +541,7 @@ private final class TraVerseAppController: ObservableObject {
     ) async {
         guard let store,
               !store.activeRide.isRideActive,
-              let upgradeAdapter = backgroundUpgradeDownloadAdapter,
+              let downloadAdapter = regionPackDownloadAdapter,
               let paths = storagePaths else { return }
         guard let upgrade = RegionPackCatalogSelector.selectUpgradeCandidate(
             installedPackIds: installedIds,
@@ -561,7 +559,11 @@ private final class TraVerseAppController: ObservableObject {
         autoUpgradePolicy.beginAttempt(packId: upgrade.packId)
         store.atlasMap.locationStatusNotice = "Обновляем офлайн-карту до «\(upgrade.displayName)»…"
         do {
-            let result = try await upgradeAdapter.resumeDownload(packName: upgrade.packId)
+            let result = try await downloadAdapter.resumeDownload(
+                packName: upgrade.packId,
+                onProgress: nil,
+                reportDefaultProgress: false
+            )
             if result.isComplete {
                 let targetDir = paths.regionPacksDirectoryURL.appendingPathComponent(upgrade.packId, isDirectory: true)
                 if FileManager.default.fileExists(atPath: targetDir.appendingPathComponent("basemap.pmtiles").path) {
@@ -766,15 +768,14 @@ private final class TraVerseAppController: ObservableObject {
         packId: String,
         onProgress: @escaping @MainActor (Double) -> Void
     ) async throws -> Bool {
-        guard let paths = storagePaths, let catalog = catalogClient else { return false }
-        let adapter = LiveRegionPackDownloadAdapter(
-            root: paths.regionPacksDirectoryURL,
-            catalogClient: catalog,
-            progress: { fraction in
+        guard let downloadAdapter = regionPackDownloadAdapter else { return false }
+        let result = try await downloadAdapter.resumeDownload(
+            packName: packId,
+            onProgress: { fraction in
                 Task { @MainActor in onProgress(fraction) }
-            }
+            },
+            reportDefaultProgress: false
         )
-        let result = try await adapter.resumeDownload(packName: packId)
         if result.isComplete {
             manuallySelectedPackId = packId
             await handleRegionPackInstalled(packKey: packId)
@@ -799,6 +800,8 @@ private final class TraVerseAppController: ObservableObject {
     private func deleteManagedRegionPack(packId: String) async -> Bool {
         guard let paths = storagePaths,
               RegionPackPathValidator.isValidPackID(packId) else { return false }
+        // INVARIANT: cancel and await any in-flight download for packId before deleting files so atomic swap never races with deletion.
+        await regionPackDownloadAdapter?.cancelDownload(packName: packId, cleanupPartial: true)
         let root = paths.regionPacksDirectoryURL.resolvingSymlinksInPath().standardizedFileURL
         let target = root.appendingPathComponent(packId, isDirectory: true).resolvingSymlinksInPath().standardizedFileURL
         guard target.deletingLastPathComponent().path == root.path else { return false }
@@ -809,7 +812,17 @@ private final class TraVerseAppController: ObservableObject {
             if manuallySelectedPackId == packId {
                 manuallySelectedPackId = nil
             }
-            if activePackDirectory?.lastPathComponent == packId {
+            let wasActive = (activePackDirectory?.lastPathComponent == packId)
+            if wasActive {
+                if let store,
+                   let fallbackDir = LiveMapLibreViewportProvider.bestInstalledPackDirectory(
+                       in: root,
+                       for: store.latestUserLocation
+                   ) {
+                    let fallbackEntry = catalogEntries.first(where: { $0.packId == fallbackDir.lastPathComponent })
+                    await applyInstalledPack(at: fallbackDir, to: store, catalogEntry: fallbackEntry)
+                    return true
+                }
                 activePackDirectory = nil
                 activePackBBox = nil
                 activePackCenter = nil
