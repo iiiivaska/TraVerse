@@ -1,0 +1,391 @@
+name: Android Release Pipeline (APK + AAB)
+
+# Security: workflow_call (invoked by release-please promotion) and manual workflow_dispatch.
+# Never triggered by untrusted pull_request events in this public repository.
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: "Optional git ref (branch, tag, or commit SHA); defaults to current ref"
+        required: false
+        default: ""
+        type: string
+      environment_name:
+        description: "GitHub Environment name ('' | internal | staging | production)"
+        required: false
+        default: ""
+        type: string
+      artifact_name:
+        description: "Optional artifact name override (defaults to android-release-<short-sha>)"
+        required: false
+        default: ""
+        type: string
+      attest_provenance:
+        description: "Generate GitHub OIDC SLSA build provenance attestation for APK and AAB"
+        required: false
+        default: true
+        type: boolean
+      require_signed:
+        description: "Fail fast unless production Android release signing secrets are configured and produce a signed APK"
+        required: false
+        default: false
+        type: boolean
+    secrets:
+      ANDROID_KEYSTORE_BASE64:
+        required: false
+      ANDROID_KEYSTORE_PASSWORD:
+        required: false
+      ANDROID_KEY_ALIAS:
+        required: false
+      ANDROID_KEY_PASSWORD:
+        required: false
+      TRAVERSE_REVENUECAT_ANDROID_KEY:
+        required: false
+      TRAVERSE_SENTRY_EU_DSN:
+        required: false
+      TRAVERSE_REGION_PACK_CDN_URL:
+        required: false
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Ветка, тег или SHA коммита (пусто = текущая ветка)"
+        required: false
+        default: ""
+        type: string
+      environment_name:
+        description: "GitHub Environment для сборки (internal | staging | production)"
+        required: false
+        default: "internal"
+        type: choice
+        options:
+          - internal
+          - staging
+          - production
+      artifact_name:
+        description: "Имя артефакта (пусто = android-release-<short-sha>)"
+        required: false
+        default: ""
+        type: string
+      attest_provenance:
+        description: "Выпустить OIDC build provenance attestation (actions/attest-build-provenance)"
+        required: false
+        default: true
+        type: boolean
+      require_signed:
+        description: "Требовать подписанную release-сборку (упасть, если ANDROID_KEYSTORE_* не настроены)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: android-release-${{ inputs.environment_name || 'default' }}-${{ inputs.ref || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  android-release:
+    name: "Build, Gate 3 & Attest Android Release (${{ inputs.environment_name || 'default' }})"
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment_name }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Validate inputs and signing mode
+        id: preflight
+        env:
+          INPUT_REF: ${{ inputs.ref }}
+          ENV_NAME: ${{ inputs.environment_name }}
+          ARTIFACT_NAME: ${{ inputs.artifact_name }}
+          REQUIRE_SIGNED: ${{ inputs.require_signed }}
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$INPUT_REF" && ( "$INPUT_REF" == -* || "$INPUT_REF" == refs/pull/* ) ]]; then
+            echo "::error::Refusing to build untrusted or malformed ref '$INPUT_REF'."
+            exit 1
+          fi
+          case "$ENV_NAME" in
+            ""|internal|staging|production) ;;
+            *)
+              echo "::error::Unsupported environment_name '$ENV_NAME' (expected '', internal, staging, or production)."
+              exit 1
+              ;;
+          esac
+          if [[ -n "$ARTIFACT_NAME" && ! "$ARTIFACT_NAME" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::Invalid artifact_name '$ARTIFACT_NAME' (allowed: [A-Za-z0-9._-]+)."
+            exit 1
+          fi
+
+          HAS_KEYSTORE=0
+          if [[ -n "$KS_B64" && -n "$KS_PASS" && -n "$KEY_ALIAS" && -n "$KEY_PASS" ]]; then
+            HAS_KEYSTORE=1
+          fi
+          if [[ "$REQUIRE_SIGNED" == "true" && "$HAS_KEYSTORE" -ne 1 ]]; then
+            echo "::error::require_signed=true requires ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD secrets in environment '${ENV_NAME:-default}'."
+            exit 1
+          fi
+          echo "has_keystore=${HAS_KEYSTORE}" >> "$GITHUB_OUTPUT"
+          echo "signing_mode=$([[ "$HAS_KEYSTORE" -eq 1 ]] && echo signed || echo unsigned)" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify checked-out commit belongs to trusted origin ref
+        if: inputs.ref != ''
+        env:
+          INPUT_REF: ${{ inputs.ref }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          HEAD_SHA="$(git rev-parse --verify 'HEAD^{commit}')"
+          AUTH_HEADER="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\r\n')"
+          echo "::add-mask::${AUTH_HEADER}"
+
+          # INVARIANT: fetch official refs into an isolated namespace so raw fork/PR SHAs cannot bypass environment branch policies.
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" \
+            fetch --no-tags --prune origin \
+            "+refs/heads/main:refs/trusted/heads/main" \
+            "+refs/heads/release/v*:refs/trusted/heads/release/v*" \
+            "+refs/heads/hotfix/v*:refs/trusted/heads/hotfix/v*" \
+            "+refs/tags/v*:refs/trusted/tags/v*"
+
+          TRUSTED=0
+          MATCHED_REF=""
+          while IFS= read -r refname; do
+            [[ -n "$refname" ]] || continue
+            REF_COMMIT="$(git rev-parse --verify "${refname}^{commit}" 2>/dev/null || true)"
+            [[ -n "$REF_COMMIT" ]] || continue
+            if [[ "$HEAD_SHA" == "$REF_COMMIT" ]]; then
+              TRUSTED=1
+              MATCHED_REF="${refname#refs/trusted/} (exact)"
+              break
+            fi
+            if [[ "$refname" == refs/trusted/heads/* ]] && git merge-base --is-ancestor "$HEAD_SHA" "$REF_COMMIT" 2>/dev/null; then
+              TRUSTED=1
+              MATCHED_REF="${refname#refs/trusted/} (ancestor)"
+              break
+            fi
+          done < <(git for-each-ref --format='%(refname)' refs/trusted/)
+
+          if [[ "$TRUSTED" -ne 1 ]]; then
+            echo "::error::Untrusted inputs.ref '${INPUT_REF}' resolved to ${HEAD_SHA}, which is not an exact trusted v* tag or ancestor of origin/main, origin/release/v*, or origin/hotfix/v*."
+            exit 1
+          fi
+          echo "Verified trusted ref: ${INPUT_REF} -> ${HEAD_SHA} matched ${MATCHED_REF}"
+
+      - name: Checkout pinned mjmirza/app-store-compliance (v2.5.7)
+        uses: actions/checkout@v7
+        with:
+          repository: mjmirza/app-store-compliance
+          # Pinned immutable commit SHA (v2.5.7, 2026-12-07) for supply-chain safety
+          ref: ad37ccff08d6aeb3d0eb7eeb8ab4e8145412eade
+          path: .tmp-app-store-compliance
+          persist-credentials: false
+
+      - name: Record checked-out revision & artifact name
+        id: git_meta
+        env:
+          INPUT_ARTIFACT_NAME: ${{ inputs.artifact_name }}
+        run: |
+          SHORT_SHA="$(git rev-parse --short HEAD)"
+          FULL_SHA="$(git rev-parse HEAD)"
+          RESOLVED_NAME="${INPUT_ARTIFACT_NAME:-android-release-${SHORT_SHA}}"
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "full_sha=${FULL_SHA}" >> "$GITHUB_OUTPUT"
+          echo "artifact_name=${RESOLVED_NAME}" >> "$GITHUB_OUTPUT"
+          echo "Checked out ${SHORT_SHA} (${FULL_SHA}), artifact=${RESOLVED_NAME}"
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Android NDK 28.0.13004108, build-tools 35.0.0 & CMake 3.22.1
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          test -x "${SDKMANAGER}"
+          yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses >/dev/null 2>&1 || true
+          "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --install \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;28.0.13004108" \
+            "cmake;3.22.1"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "${GITHUB_ENV}"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "${GITHUB_ENV}"
+          echo "${SDK_ROOT}/build-tools/35.0.0" >> "${GITHUB_PATH}"
+
+      - name: Compute Android Static Valhalla SDK cache key
+        id: valhalla-sdk-key
+        run: |
+          SDK_DIR="${RUNNER_TEMP}/traverse-android-valhalla-sdk/3.9.3-ndk28-arm64-v8a"
+          KEY="$(./scripts/build-android-valhalla-sdk.sh --print-cache-key)"
+          echo "cache_key=${KEY}" >> "${GITHUB_OUTPUT}"
+          echo "TRAVERSE_ANDROID_VALHALLA_SDK_DIR=${SDK_DIR}" >> "${GITHUB_ENV}"
+
+      - name: Restore Android Static Valhalla 3.9.3 SDK from GitHub Actions Cache
+        id: valhalla-sdk-cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ env.TRAVERSE_ANDROID_VALHALLA_SDK_DIR }}
+          key: ${{ steps.valhalla-sdk-key.outputs.cache_key }}
+
+      - name: Build Android Static Valhalla 3.9.3 SDK (fallback on cache miss)
+        if: steps.valhalla-sdk-cache.outputs.cache-hit != 'true'
+        run: |
+          ./scripts/build-android-valhalla-sdk.sh \
+            --output-dir "${TRAVERSE_ANDROID_VALHALLA_SDK_DIR}" \
+            --work-dir "${RUNNER_TEMP}/valhalla-sdk-work" \
+            --clean-work-dir
+
+      - name: Verify Android Static Valhalla 3.9.3 SDK
+        run: |
+          ./scripts/build-android-valhalla-sdk.sh \
+            --verify-only \
+            --output-dir "${TRAVERSE_ANDROID_VALHALLA_SDK_DIR}"
+
+      - name: Set up Gradle 8.13
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: "8.13"
+
+      - name: Stage temporary Android release keystore (when signing secrets configured)
+        if: steps.preflight.outputs.has_keystore == '1'
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          KS_DIR="${RUNNER_TEMP}/android-signing"
+          mkdir -p "$KS_DIR"
+          chmod 700 "$KS_DIR"
+          KS_FILE="${KS_DIR}/release.jks"
+          printf '%s' "$KS_B64" | tr -d '[:space:]' | base64 --decode > "$KS_FILE"
+          chmod 600 "$KS_FILE"
+          echo "TRAVERSE_ANDROID_KEYSTORE_PATH=${KS_FILE}" >> "$GITHUB_ENV"
+
+      - name: Build Android Release APK & AAB + Gate 3 + Store Compliance
+        env:
+          APP_STORE_COMPLIANCE_DIR: ${{ github.workspace }}/.tmp-app-store-compliance
+          TRAVERSE_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          TRAVERSE_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          TRAVERSE_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          TRAVERSE_REVENUECAT_ANDROID_KEY: ${{ secrets.TRAVERSE_REVENUECAT_ANDROID_KEY }}
+          TRAVERSE_SENTRY_EU_DSN: ${{ secrets.TRAVERSE_SENTRY_EU_DSN }}
+          TRAVERSE_REGION_PACK_CDN_URL: ${{ secrets.TRAVERSE_REGION_PACK_CDN_URL }}
+        run: ./scripts/build-android-release.sh --both
+
+      - name: Gate 3 — Verify Valhalla link map & native symbol hygiene
+        run: |
+          set -euo pipefail
+          APK_PATH="apps/android/build/outputs/apk/release/android-release.apk"
+          if [[ ! -f "$APK_PATH" ]]; then
+            APK_PATH="apps/android/build/outputs/apk/release/android-release-unsigned.apk"
+          fi
+          test -f "$APK_PATH"
+          RELEASE_MAP="$(find apps/android/.cxx/RelWithDebInfo -name 'libtraverse_native_core.map' | head -1)"
+          test -f "${RELEASE_MAP}"
+          grep -q "libvalhalla.a" "${RELEASE_MAP}"
+          TMPD="$(mktemp -d)"
+          trap 'rm -rf "${TMPD}"' EXIT
+          unzip -q -o "${APK_PATH}" 'lib/arm64-v8a/libtraverse_native_core.so' -d "${TMPD}"
+          python3 scripts/check-symbol-hygiene.py \
+            "${TMPD}/lib/arm64-v8a/libtraverse_native_core.so" \
+            --link-map "${RELEASE_MAP}" \
+            --require-symbol tv_rec_abi_version \
+            --require-symbol tv_route_abi_version \
+            --require-symbol tv_fog_abi_version \
+            --require-symbol JNI_OnLoad
+
+      - name: Stage release artifacts & SHA-256 checksums
+        id: stage_dist
+        env:
+          REQUIRE_SIGNED: ${{ inputs.require_signed }}
+        run: |
+          set -euo pipefail
+          DIST_DIR="${RUNNER_TEMP}/android-release-dist"
+          rm -rf "$DIST_DIR"
+          mkdir -p "$DIST_DIR"
+
+          APK_SRC="apps/android/build/outputs/apk/release/android-release.apk"
+          if [[ "$REQUIRE_SIGNED" == "true" ]]; then
+            if [[ ! -f "$APK_SRC" ]]; then
+              echo "::error::require_signed=true but signed APK '${APK_SRC}' was not produced (refusing unsigned fallback)."
+              exit 1
+            fi
+          elif [[ ! -f "$APK_SRC" ]]; then
+            APK_SRC="apps/android/build/outputs/apk/release/android-release-unsigned.apk"
+          fi
+          AAB_SRC="apps/android/build/outputs/bundle/release/android-release.aab"
+          test -f "$APK_SRC"
+          test -f "$AAB_SRC"
+
+          cp "$APK_SRC" "$DIST_DIR/$(basename "$APK_SRC")"
+          cp "$AAB_SRC" "$DIST_DIR/$(basename "$AAB_SRC")"
+          (
+            cd "$DIST_DIR"
+            sha256sum "$(basename "$APK_SRC")" "$(basename "$AAB_SRC")" > SHA256SUMS.txt
+          )
+          ls -lh "$DIST_DIR"
+          cat "$DIST_DIR/SHA256SUMS.txt"
+          echo "dist_dir=${DIST_DIR}" >> "$GITHUB_OUTPUT"
+          echo "apk_file=${DIST_DIR}/$(basename "$APK_SRC")" >> "$GITHUB_OUTPUT"
+          echo "aab_file=${DIST_DIR}/$(basename "$AAB_SRC")" >> "$GITHUB_OUTPUT"
+
+      - name: Attest Android release artifact provenance (GitHub OIDC)
+        if: inputs.attest_provenance == true
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            ${{ steps.stage_dist.outputs.apk_file }}
+            ${{ steps.stage_dist.outputs.aab_file }}
+
+      - name: Upload verified Android release artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.git_meta.outputs.artifact_name }}
+          path: ${{ steps.stage_dist.outputs.dist_dir }}
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Write Android Release Summary
+        if: always()
+        env:
+          ENV_NAME: ${{ inputs.environment_name }}
+          SHORT_SHA: ${{ steps.git_meta.outputs.short_sha }}
+          ARTIFACT_NAME: ${{ steps.git_meta.outputs.artifact_name }}
+          SIGNING_MODE: ${{ steps.preflight.outputs.signing_mode }}
+          ATTEST_PROVENANCE: ${{ inputs.attest_provenance }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          {
+            echo "## Android Release Pipeline (\`${ENV_NAME:-default}\`)"
+            echo ""
+            echo "| Параметр | Значение |"
+            echo "| --- | --- |"
+            echo "| **Статус** | \`${JOB_STATUS}\` |"
+            echo "| **Ревизия** | \`${SHORT_SHA:-unknown}\` |"
+            echo "| **Подпись** | \`${SIGNING_MODE:-unknown}\` |"
+            echo "| **OIDC Provenance Attestation** | \`${ATTEST_PROVENANCE}\` |"
+            echo "| **Артефакт** | \`${ARTIFACT_NAME:-n/a}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Cleanup temporary Android signing keystore
+        if: always()
+        run: |
+          rm -rf "${RUNNER_TEMP}/android-signing"
+          echo "Android signing cleanup completed."

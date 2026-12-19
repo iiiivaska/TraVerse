@@ -1,0 +1,30 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "release-type": "simple",
+  "include-component-in-tag": false,
+  "include-v-in-tag": true,
+  "changelog-path": "CHANGELOG.md",
+  "pull-request-title-pattern": "chore(release): выпустить v${version}",
+  "changelog-sections": [
+    { "type": "feat", "section": "Добавлено" },
+    { "type": "fix", "section": "Исправлено" },
+    { "type": "perf", "section": "Производительность" },
+    { "type": "refactor", "section": "Внутренние улучшения", "hidden": false },
+    { "type": "docs", "section": "Документация", "hidden": true },
+    { "type": "test", "section": "Тесты", "hidden": true },
+    { "type": "ci", "section": "Инфраструктура и CI", "hidden": false },
+    { "type": "chore", "section": "Прочее", "hidden": true }
+  ],
+  "packages": {
+    ".": {
+      "version-file": "VERSION",
+      "extra-files": [
+        {
+          "type": "yaml",
+          "path": "apps/ios/TraVerseApp/project.yml",
+          "jsonpath": "$.targets.TraVerseApp.settings.base.MARKETING_VERSION"
+        }
+      ]
+    }
+  }
+}

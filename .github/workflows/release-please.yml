@@ -1,0 +1,458 @@
+name: Release Please & Unified Promotion
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      promote_tag:
+        description: "Optional existing SemVer tag (e.g. v1.1.0) to promote through staging -> production"
+        required: false
+        default: ""
+        type: string
+      dry_run:
+        description: "Dry-run promotion (smoke checks & build only; skips GitHub Release upload and Cloudflare Pages deploy)"
+        required: false
+        default: true
+        type: boolean
+      run_testflight_rc:
+        description: "Also run iOS TestFlight Release Candidate workflow behind production approval"
+        required: false
+        default: false
+        type: boolean
+
+permissions: {}
+
+# Serialize releases on main so rolling Release PRs and promotion runs never race.
+concurrency:
+  group: release-please-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    name: "Release Please (Rolling Release PR / Tag)"
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      release_created: ${{ steps.resolve.outputs.release_created }}
+      tag_name: ${{ steps.resolve.outputs.tag_name }}
+      version: ${{ steps.resolve.outputs.version }}
+      marketing_version: ${{ steps.resolve.outputs.marketing_version }}
+      dry_run: ${{ steps.resolve.outputs.dry_run }}
+    steps:
+      - name: Checkout tags for manual tag validation
+        if: github.event_name == 'workflow_dispatch' && inputs.promote_tag != ''
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Run release-please
+        id: release
+        if: github.event_name == 'push' || inputs.promote_tag == ''
+        uses: googleapis/release-please-action@v4
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+      - name: Resolve release promotion outputs
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PROMOTE_TAG: ${{ inputs.promote_tag }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          RP_CREATED: ${{ steps.release.outputs.release_created }}
+          RP_TAG: ${{ steps.release.outputs.tag_name }}
+          RP_VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && -n "$PROMOTE_TAG" ]]; then
+            if [[ ! "$PROMOTE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::Invalid promote_tag '$PROMOTE_TAG' (expected SemVer tag like v1.1.0)."
+              exit 1
+            fi
+            if ! git rev-parse --verify "refs/tags/${PROMOTE_TAG}" >/dev/null 2>&1; then
+              echo "::error::Tag '${PROMOTE_TAG}' does not exist in repository."
+              exit 1
+            fi
+            VERSION_NO_V="${PROMOTE_TAG#v}"
+            MARKETING_VER="${VERSION_NO_V%%-*}"
+            echo "release_created=true" >> "$GITHUB_OUTPUT"
+            echo "tag_name=${PROMOTE_TAG}" >> "$GITHUB_OUTPUT"
+            echo "version=${VERSION_NO_V}" >> "$GITHUB_OUTPUT"
+            echo "marketing_version=${MARKETING_VER}" >> "$GITHUB_OUTPUT"
+            echo "dry_run=${INPUT_DRY_RUN:-true}" >> "$GITHUB_OUTPUT"
+            echo "Manual promotion queued for tag=${PROMOTE_TAG} (version=${VERSION_NO_V}, marketing_version=${MARKETING_VER}, dry_run=${INPUT_DRY_RUN:-true})"
+          else
+            CREATED="false"
+            if [[ "$RP_CREATED" == "true" ]]; then
+              CREATED="true"
+            fi
+            DRY="false"
+            if [[ "$EVENT_NAME" == "workflow_dispatch" && "$INPUT_DRY_RUN" == "true" ]]; then
+              DRY="true"
+            fi
+            MARKETING_VER="${RP_VERSION%%-*}"
+            echo "release_created=${CREATED}" >> "$GITHUB_OUTPUT"
+            echo "tag_name=${RP_TAG}" >> "$GITHUB_OUTPUT"
+            echo "version=${RP_VERSION}" >> "$GITHUB_OUTPUT"
+            echo "marketing_version=${MARKETING_VER}" >> "$GITHUB_OUTPUT"
+            echo "dry_run=${DRY}" >> "$GITHUB_OUTPUT"
+            echo "release-please result: release_created=${CREATED}, tag=${RP_TAG:-none}, dry_run=${DRY}"
+          fi
+
+  staging-android:
+    name: "Staging · Android Release APK/AAB & OIDC Attestation"
+    needs: [release-please]
+    if: needs.release-please.outputs.release_created == 'true'
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/android-release-reusable.yml
+    with:
+      ref: ${{ needs.release-please.outputs.tag_name }}
+      environment_name: staging
+      artifact_name: android-staging-${{ needs.release-please.outputs.tag_name }}
+      attest_provenance: true
+      require_signed: false
+    secrets: inherit
+
+  deploy-staging:
+    name: "Staging · Compliance, Preview Deploy & Site Smoke Check"
+    needs: [release-please, staging-android]
+    if: needs.release-please.outputs.release_created == 'true'
+    runs-on: ubuntu-latest
+    environment: staging
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
+          persist-credentials: false
+
+      - name: Checkout pinned mjmirza/app-store-compliance (v2.5.7)
+        uses: actions/checkout@v7
+        with:
+          repository: mjmirza/app-store-compliance
+          ref: ad37ccff08d6aeb3d0eb7eeb8ab4e8145412eade
+          path: .tmp-app-store-compliance
+          persist-credentials: false
+
+      - name: Run Store Pre-Submission Compliance Guard (iOS & Android)
+        env:
+          APP_STORE_COMPLIANCE_DIR: ${{ github.workspace }}/.tmp-app-store-compliance
+        run: ./scripts/check-store-compliance.sh --platform both
+
+      - name: Deploy Cloudflare Pages staging preview (when staging secrets configured)
+        id: cf_staging
+        env:
+          DRY_RUN: ${{ needs.release-please.outputs.dry_run }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_PAGES_PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT }}
+        run: |
+          set -euo pipefail
+          PROJECT="${CLOUDFLARE_PAGES_PROJECT:-traverse-bike}"
+          if [[ "$DRY_RUN" == "true" ]]; then
+            echo "status=dry-run" >> "$GITHUB_OUTPUT"
+            echo "Dry-run enabled: skipping Cloudflare Pages staging deploy."
+            exit 0
+          fi
+          if [[ -z "$CLOUDFLARE_API_TOKEN" || -z "$CLOUDFLARE_ACCOUNT_ID" ]]; then
+            echo "status=skipped-no-credentials" >> "$GITHUB_OUTPUT"
+            echo "Cloudflare staging secrets not configured; skipping preview deploy."
+            exit 0
+          fi
+          npx --yes wrangler@3.114.17 pages deploy site \
+            --project-name "$PROJECT" \
+            --branch staging
+          echo "status=deployed" >> "$GITHUB_OUTPUT"
+
+      - name: Run Site & R2 Catalog HTTPS Smoke Healthcheck
+        env:
+          SITE_BASE_URL: ${{ vars.TRAVERSE_SITE_URL }}
+          CDN_BASE_URL: ${{ vars.TRAVERSE_REGION_PACK_CDN_URL }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+          import urllib.error
+          import urllib.request
+
+          site_base = (os.environ.get("SITE_BASE_URL") or "https://traverse-bike.pages.dev").rstrip("/")
+          cdn_base = (os.environ.get("CDN_BASE_URL") or "https://pub-6cadd738390a47a6b63ecbd2a703a593.r2.dev").rstrip("/")
+          endpoints = ["/", "/privacy/", "/terms/"]
+
+          for path in endpoints:
+              url = f"{site_base}{path}"
+              req = urllib.request.Request(url, headers={"User-Agent": "TraVerse-Release-Smoke/1.0"})
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  status = resp.getcode()
+                  if status != 200:
+                      raise SystemExit(f"Smoke check failed: {url} returned HTTP {status}")
+                  csp = resp.headers.get("Content-Security-Policy", "")
+                  ref_policy = resp.headers.get("Referrer-Policy", "")
+                  if "form-action 'none'" not in csp:
+                      raise SystemExit(f"Smoke check failed: {url} missing CSP form-action 'none' (got: {csp!r})")
+                  if "no-referrer" not in ref_policy.lower():
+                      raise SystemExit(f"Smoke check failed: {url} missing Referrer-Policy no-referrer (got: {ref_policy!r})")
+                  body = resp.read(4096)
+                  if not body.strip():
+                      raise SystemExit(f"Smoke check failed: {url} returned empty body")
+                  print(f"[PASS] {url} -> HTTP {status}, CSP form-action 'none', Referrer-Policy={ref_policy}")
+
+          catalog_url = f"{cdn_base}/catalog.json"
+          try:
+              req = urllib.request.Request(catalog_url, headers={"User-Agent": "TraVerse-Release-Smoke/1.0"})
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  if resp.getcode() != 200:
+                      raise SystemExit(f"R2 catalog check failed: {catalog_url} -> HTTP {resp.getcode()}")
+                  catalog = json.loads(resp.read().decode("utf-8"))
+                  if not isinstance(catalog, dict) or not isinstance(catalog.get("packs"), list):
+                      raise SystemExit(f"R2 catalog schema invalid at {catalog_url}: expected object with 'packs' list")
+                  print(f"[PASS] {catalog_url} -> {len(catalog['packs'])} pack(s)")
+          except urllib.error.HTTPError as exc:
+              if exc.code == 404:
+                  print(f"[WARN] {catalog_url} returned 404 (no published packs yet)")
+              else:
+                  raise
+          PY
+
+      - name: Write Staging Promotion Summary
+        if: always()
+        env:
+          TAG_NAME: ${{ needs.release-please.outputs.tag_name }}
+          VERSION: ${{ needs.release-please.outputs.version }}
+          DRY_RUN: ${{ needs.release-please.outputs.dry_run }}
+          CF_STATUS: ${{ steps.cf_staging.outputs.status }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          {
+            echo "## Staging Promotion · \`${TAG_NAME}\`"
+            echo ""
+            echo "| Параметр | Значение |"
+            echo "| --- | --- |"
+            echo "| **Статус** | \`${JOB_STATUS}\` |"
+            echo "| **Тег / Версия** | \`${TAG_NAME}\` (\`${VERSION}\`) |"
+            echo "| **Dry-Run** | \`${DRY_RUN}\` |"
+            echo "| **Cloudflare Pages Staging** | \`${CF_STATUS:-unknown}\` |"
+            echo "| **Следующий шаг** | Ожидается 1-Click Approval на окружении \`production\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  production-android:
+    name: "Production · Signed Android Release APK/AAB & OIDC Attestation"
+    needs: [release-please, staging-android, deploy-staging]
+    if: needs.release-please.outputs.release_created == 'true'
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/android-release-reusable.yml
+    with:
+      ref: ${{ needs.release-please.outputs.tag_name }}
+      environment_name: production
+      artifact_name: android-production-${{ needs.release-please.outputs.tag_name }}
+      attest_provenance: true
+      require_signed: ${{ needs.release-please.outputs.dry_run != 'true' }}
+    secrets: inherit
+
+  deploy-production-site:
+    name: "Production · Cloudflare Pages Deploy, Smoke Check & Auto-Rollback"
+    needs: [release-please, staging-android, deploy-staging]
+    if: needs.release-please.outputs.release_created == 'true'
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      cf_status: ${{ steps.cf_prod.outputs.status }}
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
+          persist-credentials: false
+
+      - name: Deploy Cloudflare Pages production with smoke check & auto-rollback
+        id: cf_prod
+        env:
+          DRY_RUN: ${{ needs.release-please.outputs.dry_run }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_PAGES_PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT }}
+          SITE_BASE_URL: ${{ vars.TRAVERSE_SITE_URL }}
+        run: |
+          set -euo pipefail
+          PROJECT="${CLOUDFLARE_PAGES_PROJECT:-traverse-bike}"
+          SITE_URL="${SITE_BASE_URL:-https://traverse-bike.pages.dev}"
+
+          run_site_smoke() {
+            SITE_URL="$SITE_URL" python3 - <<'PY'
+          import os, urllib.request
+
+          base = os.environ["SITE_URL"].rstrip("/")
+          for path in ("/", "/privacy/", "/terms/"):
+              url = f"{base}{path}"
+              req = urllib.request.Request(url, headers={"User-Agent": "TraVerse-Prod-Smoke/1.0"})
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  if resp.getcode() != 200:
+                      raise SystemExit(f"Prod smoke failed: {url} -> HTTP {resp.getcode()}")
+                  csp = resp.headers.get("Content-Security-Policy", "")
+                  if "form-action 'none'" not in csp:
+                      raise SystemExit(f"Prod smoke failed: {url} missing CSP form-action 'none'")
+                  print(f"[PASS] Production {url} -> HTTP 200")
+          PY
+          }
+
+          if [[ "$DRY_RUN" == "true" ]]; then
+            run_site_smoke
+            echo "status=dry-run" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [[ -z "$CLOUDFLARE_API_TOKEN" || -z "$CLOUDFLARE_ACCOUNT_ID" ]]; then
+            run_site_smoke
+            echo "status=skipped-no-credentials" >> "$GITHUB_OUTPUT"
+            echo "Cloudflare production secrets not configured; verified live site smoke check only."
+            exit 0
+          fi
+
+          PREV_ID="$(python3 - <<'PY'
+          import json, os, urllib.request
+
+          acct = os.environ["CLOUDFLARE_ACCOUNT_ID"]
+          proj = os.environ.get("CLOUDFLARE_PAGES_PROJECT") or "traverse-bike"
+          token = os.environ["CLOUDFLARE_API_TOKEN"]
+          url = f"https://api.cloudflare.com/client/v4/accounts/{acct}/pages/projects/{proj}/deployments?env=production&per_page=1"
+          req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+          try:
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  data = json.loads(resp.read().decode("utf-8"))
+                  results = data.get("result") or []
+                  if results and isinstance(results[0].get("id"), str):
+                      print(results[0]["id"])
+          except Exception:
+              pass
+          PY
+          )"
+
+          npx --yes wrangler@3.114.17 pages deploy site \
+            --project-name "$PROJECT" \
+            --branch main
+
+          if ! run_site_smoke; then
+            echo "::error::Production smoke check failed after deploy!"
+            if [[ -n "$PREV_ID" ]]; then
+              echo "Rolling back Cloudflare Pages project '${PROJECT}' to deployment '${PREV_ID}'..."
+              npx --yes wrangler@3.114.17 pages deployment rollback "$PREV_ID" \
+                --project-name "$PROJECT" \
+                --yes </dev/null
+            fi
+            exit 1
+          fi
+          echo "status=deployed-verified" >> "$GITHUB_OUTPUT"
+
+  # Runs immediately after the single-approval production frontier without re-declaring
+  # `environment: production` (avoids a second manual approval click while keeping zero
+  # production secrets in this release-asset publishing job).
+  promote-production:
+    name: "Production · Publish Signed Android Release Assets"
+    needs: [release-please, production-android, deploy-production-site]
+    if: needs.release-please.outputs.release_created == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download attested production Android release artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: android-production-${{ needs.release-please.outputs.tag_name }}
+          path: dist/android
+
+      - name: Verify signed production assets and upload to GitHub Release
+        id: upload_release
+        env:
+          DRY_RUN: ${{ needs.release-please.outputs.dry_run }}
+          TAG_NAME: ${{ needs.release-please.outputs.tag_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ls -lh dist/android
+          if [[ "$DRY_RUN" == "true" ]]; then
+            echo "status=dry-run" >> "$GITHUB_OUTPUT"
+            echo "Dry-run enabled: skipping GitHub Release asset upload for ${TAG_NAME}."
+            exit 0
+          fi
+
+          shopt -s nullglob
+          UNSIGNED=(dist/android/*-unsigned.apk dist/android/*-unsigned*)
+          if [[ "${#UNSIGNED[@]}" -gt 0 ]]; then
+            echo "::error::Refusing to publish unsigned Android artifact(s) to production GitHub Release ${TAG_NAME}: ${UNSIGNED[*]}"
+            exit 1
+          fi
+
+          SIGNED_APK="dist/android/android-release.apk"
+          SIGNED_AAB="dist/android/android-release.aab"
+          CHECKSUMS="dist/android/SHA256SUMS.txt"
+          for required in "$SIGNED_APK" "$SIGNED_AAB" "$CHECKSUMS"; do
+            if [[ ! -f "$required" ]]; then
+              echo "::error::Missing required signed production release asset: ${required}"
+              exit 1
+            fi
+          done
+          (
+            cd dist/android
+            sha256sum -c SHA256SUMS.txt
+          )
+
+          gh release view "$TAG_NAME" >/dev/null
+          gh release upload "$TAG_NAME" "$SIGNED_APK" "$SIGNED_AAB" "$CHECKSUMS" --clobber
+          echo "status=uploaded" >> "$GITHUB_OUTPUT"
+
+      - name: Write Production Promotion Summary
+        if: always()
+        env:
+          TAG_NAME: ${{ needs.release-please.outputs.tag_name }}
+          VERSION: ${{ needs.release-please.outputs.version }}
+          DRY_RUN: ${{ needs.release-please.outputs.dry_run }}
+          RELEASE_STATUS: ${{ steps.upload_release.outputs.status }}
+          CF_STATUS: ${{ needs.deploy-production-site.outputs.cf_status }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          {
+            echo "## Production Promotion · \`${TAG_NAME}\`"
+            echo ""
+            echo "| Параметр | Значение |"
+            echo "| --- | --- |"
+            echo "| **Статус** | \`${JOB_STATUS}\` |"
+            echo "| **Тег / Версия** | \`${TAG_NAME}\` (\`${VERSION}\`) |"
+            echo "| **Dry-Run** | \`${DRY_RUN}\` |"
+            echo "| **GitHub Release Assets** | \`${RELEASE_STATUS:-unknown}\` |"
+            echo "| **Cloudflare Pages Production** | \`${CF_STATUS:-unknown}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  promote-testflight-rc:
+    name: "Production · iOS TestFlight Release Candidate (Opt-in)"
+    needs: [release-please, staging-android, deploy-staging]
+    if: needs.release-please.outputs.release_created == 'true' && inputs.run_testflight_rc == true
+    permissions:
+      contents: write
+    uses: ./.github/workflows/ios-testflight-reusable.yml
+    with:
+      group_slug: rc
+      group_name: Release Candidate
+      submit_beta_review: true
+      ref: ${{ needs.release-please.outputs.tag_name }}
+      upload_to_asc: ${{ needs.release-please.outputs.dry_run != 'true' }}
+      marketing_version: ${{ needs.release-please.outputs.marketing_version }}
+      environment_name: ${{ needs.release-please.outputs.dry_run != 'true' && 'production' || 'staging' }}
+    secrets: inherit
