@@ -595,11 +595,13 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             return (activeDistanceMeters, activeElapsedMs, activeCells.subtracting(rideBaselineCells).count, store)
         }
         guard let storeRef else { return }
+        let currentLocation = RedactedGeoPoint(latDeg: point.lat, lonDeg: point.lon)
         Task { @MainActor in
             storeRef.handleLiveWalFixRecorded(
                 distanceMeters: distance,
                 elapsedMs: elapsedMs,
-                newHexCount: hexCount
+                newHexCount: hexCount,
+                currentLocation: currentLocation
             )
         }
     }
@@ -608,6 +610,13 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         let storeRef = lock.withLock { store }
         Task { @MainActor in
             storeRef?.handleLiveLocationAuthorizationChange(status, accuracy: accuracy)
+        }
+    }
+
+    public func notifyUserLocationUpdated(_ location: RedactedGeoPoint) {
+        let storeRef = lock.withLock { store }
+        Task { @MainActor in
+            storeRef?.handleLiveUserLocationUpdate(location)
         }
     }
 

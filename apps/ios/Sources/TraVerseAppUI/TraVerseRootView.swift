@@ -9,13 +9,30 @@ public struct TraVerseRootView: View {
     }
 
     public var body: some View {
-        screenContent
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(store.resolvedTheme.colors.surfaceBase)
-            .tvTheme(store.resolvedTheme)
-            .task(id: store.appGraph != nil) {
-                await store.observeKmpStateStreams()
+        VStack(spacing: 0) {
+            screenContent
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if store.showsBottomTabBar {
+                TraVerseBottomTabBar(store: store)
             }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(store.resolvedTheme.colors.surfaceBase)
+        .tvTheme(store.resolvedTheme)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 24, coordinateSpace: .local)
+                .onEnded { value in
+                    guard store.showsBackButton else { return }
+                    let startedNearLeftEdge = value.startLocation.x <= 32
+                    let swipedRight = value.translation.width > 72 && abs(value.translation.height) < 56
+                    if startedNearLeftEdge && swipedRight {
+                        store.navigateBack()
+                    }
+                }
+        )
+        .task(id: store.appGraph != nil) {
+            await store.observeKmpStateStreams()
+        }
     }
 
     @ViewBuilder

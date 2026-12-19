@@ -505,7 +505,14 @@ public protocol RideRecordingPauseControlling: AnyObject, Sendable {
     func stopBackgroundSession()
 }
 
-public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, RideRecordingPauseControlling, CLLocationManagerDelegate, @unchecked Sendable {
+public protocol ForegroundLocationSessionPort: AnyObject, Sendable {
+    var latestUserLocation: RedactedGeoPoint? { get }
+    func requestWhenInUseAuthorization()
+    func startForegroundLocationMonitoring()
+    func stopForegroundLocationMonitoring()
+}
+
+public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, ForegroundLocationSessionPort, RideRecordingPauseControlling, CLLocationManagerDelegate, @unchecked Sendable {
     public override var description: String { "LiveCoreLocationAdapter(<redacted>)" }
     public override var debugDescription: String { "LiveCoreLocationAdapter(<redacted>)" }
 
@@ -519,10 +526,13 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, RideR
     private let onAcceptedFix: (@Sendable (NativeTrackPoint) -> Void)?
     private let onRejectedFix: (@Sendable (LocationFixRejectionReason) -> Void)?
     private let onAuthorizationChange: (@Sendable (LocationAuthorizationStatus, LocationAccuracyLevel) -> Void)?
+    private let onUserLocationUpdate: (@Sendable (RedactedGeoPoint) -> Void)?
 
     private var _authorizationStatus: LocationAuthorizationStatus
     private var _accuracyAuthorization: LocationAccuracyLevel
     private var _isUpdatingLocation = false
+    private var _isMonitoringForegroundLocation = false
+    private var _latestUserLocation: RedactedGeoPoint?
     private var _backgroundLocationEnabled = false
     private var _activeRideId: String?
     private var _isPaused = false
@@ -539,7 +549,8 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, RideR
         walRecorder: LiveWalRideRecorder? = nil,
         onAcceptedFix: (@Sendable (NativeTrackPoint) -> Void)? = nil,
         onRejectedFix: (@Sendable (LocationFixRejectionReason) -> Void)? = nil,
-        onAuthorizationChange: (@Sendable (LocationAuthorizationStatus, LocationAccuracyLevel) -> Void)? = nil
+        onAuthorizationChange: (@Sendable (LocationAuthorizationStatus, LocationAccuracyLevel) -> Void)? = nil,
+        onUserLocationUpdate: (@Sendable (RedactedGeoPoint) -> Void)? = nil
     ) {
         let resolvedManager = manager ?? CLLocationManager()
         self.manager = resolvedManager
@@ -549,6 +560,7 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, RideR
         self.onAcceptedFix = onAcceptedFix
         self.onRejectedFix = onRejectedFix
         self.onAuthorizationChange = onAuthorizationChange
+        self.onUserLocationUpdate = onUserLocationUpdate
         self._authorizationStatus = Self.mapAuthorizationStatus(resolvedManager.authorizationStatus)
         self._accuracyAuthorization = Self.mapAccuracyAuthorization(resolvedManager.accuracyAuthorization)
         super.init()
@@ -614,6 +626,14 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, RideR
         lock.withLock { _isUpdatingLocation }
     }
 
+    public var isMonitoringForegroundLocation: Bool {
+        lock.withLock { _isMonitoringForegroundLocation }
+    }
+
+    public var latestUserLocation: RedactedGeoPoint? {
+        lock.withLock { _latestUserLocation }
+    }
+
     public var isPaused: Bool {
         lock.withLock { _isPaused }
     }
@@ -652,6 +672,37 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, RideR
 
     public func requestAlwaysAuthorization() {
         manager.requestAlwaysAuthorization()
+    }
+
+    public func startForegroundLocationMonitoring() {
+        let currentStatus = refreshAuthorizationFromManager()
+        switch currentStatus {
+        case .notDetermined:
+            lock.withLock { _isMonitoringForegroundLocation = true }
+            manager.requestWhenInUseAuthorization()
+        case .authorizedWhenInUse, .authorizedAlways:
+            let shouldStart = lock.withLock { () -> Bool in
+                let alreadyActive = _isMonitoringForegroundLocation || _isUpdatingLocation
+                _isMonitoringForegroundLocation = true
+                return !alreadyActive
+            }
+            if shouldStart {
+                manager.startUpdatingLocation()
+            }
+        case .denied, .restricted:
+            lock.withLock { _isMonitoringForegroundLocation = false }
+        }
+    }
+
+    public func stopForegroundLocationMonitoring() {
+        let shouldStop = lock.withLock { () -> Bool in
+            let wasMonitoring = _isMonitoringForegroundLocation
+            _isMonitoringForegroundLocation = false
+            return wasMonitoring && !_isUpdatingLocation
+        }
+        if shouldStop {
+            manager.stopUpdatingLocation()
+        }
     }
 
     public func requestAuthorizationIfNeeded() {
@@ -789,20 +840,50 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, RideR
     ) {
         let mappedStatus = Self.mapAuthorizationStatus(status)
         let mappedAccuracy = Self.mapAccuracyAuthorization(accuracy)
-        let shouldStop = lock.withLock { () -> Bool in
+        let (shouldStop, shouldStopForegroundOnly, shouldStartForeground) = lock.withLock { () -> (Bool, Bool, Bool) in
             _authorizationStatus = mappedStatus
             _accuracyAuthorization = mappedAccuracy
-            return _isUpdatingLocation && (mappedStatus == .denied || mappedStatus == .restricted)
+            if mappedStatus == .denied || mappedStatus == .restricted {
+                let wasRecording = _isUpdatingLocation
+                let wasForeground = _isMonitoringForegroundLocation
+                _isMonitoringForegroundLocation = false
+                return (wasRecording, !wasRecording && wasForeground, false)
+            }
+            let canStartFg = (mappedStatus == .authorizedWhenInUse || mappedStatus == .authorizedAlways)
+                && _isMonitoringForegroundLocation
+                && !_isUpdatingLocation
+            return (false, false, canStartFg)
         }
         if shouldStop {
             // INVARIANT: ADR-003 §2.3 — stop active GPS updates cleanly on mid-ride permission revocation while preserving confirmed WAL frames.
             stopBackgroundSession()
+        } else if shouldStopForegroundOnly {
+            manager.stopUpdatingLocation()
+        } else if shouldStartForeground {
+            manager.startUpdatingLocation()
         }
         onAuthorizationChange?(mappedStatus, mappedAccuracy)
     }
 
     public func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard lock.withLock({ _isUpdatingLocation }), !locations.isEmpty else { return }
+        guard !locations.isEmpty else { return }
+        let (isRecording, isMonitoring) = lock.withLock { (_isUpdatingLocation, _isMonitoringForegroundLocation) }
+        guard isRecording || isMonitoring else { return }
+
+        if let best = locations.reversed().first(where: { loc in
+            loc.horizontalAccuracy > 0
+                && loc.coordinate.latitude.isFinite
+                && loc.coordinate.longitude.isFinite
+                && (-90.0...90.0).contains(loc.coordinate.latitude)
+                && (-180.0...180.0).contains(loc.coordinate.longitude)
+                && !(loc.coordinate.latitude == 0 && loc.coordinate.longitude == 0)
+        }) {
+            let point = RedactedGeoPoint(latDeg: best.coordinate.latitude, lonDeg: best.coordinate.longitude)
+            lock.withLock { _latestUserLocation = point }
+            onUserLocationUpdate?(point)
+        }
+
+        guard isRecording else { return }
         walQueue.async { [weak self] in
             guard let self, self.lock.withLock({ self._isUpdatingLocation }) else { return }
             for location in locations {
