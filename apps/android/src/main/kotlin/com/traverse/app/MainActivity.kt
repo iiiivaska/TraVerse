@@ -19,7 +19,7 @@ import com.traverse.app.ui.navigation.TraVerseDestination
 import com.traverse.designsystem.generated.TvThemeMode
 
 class MainActivity : ComponentActivity() {
-    private var requestedDestination by mutableStateOf(TraVerseDestination.OnboardingWelcomeZeroLogin)
+    private var requestedDebugDestination by mutableStateOf<TraVerseDestination?>(null)
     private var requestedThemeOverride by mutableStateOf<TvThemeMode?>(null)
     private var requestedPreviewFixtures by mutableStateOf(false)
 
@@ -31,10 +31,16 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val mapHost = remember(appGraph, requestedPreviewFixtures) { LiveMapHost(appGraph, requestedPreviewFixtures) }
+            val resolvedDestination = remember(requestedDebugDestination, appGraph) {
+                TraVerseDestination.resolveInitialForColdLaunch(
+                    isOnboardingCompleted = appGraph.localPreferences.isOnboardingCompleted,
+                    debugOverrideDestination = requestedDebugDestination,
+                )
+            }
             CompositionLocalProvider(LocalMapHost provides mapHost) {
                 TraVerseAppRoot(
                     appGraph = appGraph,
-                    initialDestination = requestedDestination,
+                    initialDestination = resolvedDestination,
                     initialThemeOverride = requestedThemeOverride,
                     usePreviewFixtures = requestedPreviewFixtures,
                     onActiveThemeChanged = { mode ->
@@ -61,7 +67,7 @@ class MainActivity : ComponentActivity() {
         if (!isDebuggable || intent == null) return
 
         TraVerseDestination.fromRouteName(intent.getStringExtra(EXTRA_START_SCREEN))?.let {
-            requestedDestination = it
+            requestedDebugDestination = it
         }
         val rawTheme = intent.getStringExtra(EXTRA_THEME_MODE)
         requestedThemeOverride = TvThemeMode.entries.firstOrNull {

@@ -1,15 +1,24 @@
 package com.traverse.app.di
 
+import com.traverse.domain.model.RegionPack
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -17,9 +26,177 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.util.UUID
 
+data class InstalledRegionPackMetadata(
+    val packId: String,
+    val displayName: String,
+    val packVersion: String,
+    val graphEpochId: String,
+    val hexDenominatorVersion: Int,
+    val valhallaTileIds: List<String>,
+    val totalRideableHexCount: Long,
+    val sizeBytes: Long,
+    val bbox: RegionPackCatalogBBox?,
+    val packDirectory: File,
+) {
+    fun toRegionPack(
+        downloadedAtMs: Long,
+        isHomePack: Boolean = true,
+        fallbackHexCount: Long? = null,
+    ): RegionPack = RegionPack(
+        packId = packId,
+        name = displayName,
+        packVersion = packVersion,
+        graphEpochId = graphEpochId,
+        hexDenominatorVersion = hexDenominatorVersion.coerceAtLeast(1),
+        valhallaTileIds = valhallaTileIds,
+        totalRideableHexCount = if (totalRideableHexCount > 0L) {
+            totalRideableHexCount
+        } else {
+            (fallbackHexCount ?: 0L).coerceAtLeast(0L)
+        },
+        sizeBytes = sizeBytes.coerceAtLeast(0L),
+        isDownloaded = true,
+        isHomePack = isHomePack,
+        downloadedAtMs = downloadedAtMs,
+    )
+
+    override fun toString(): String = "InstalledRegionPackMetadata(<redacted>)"
+}
+
+object RegionPackManifestParser {
+    private val KNOWN_DISPLAY_NAMES = mapOf(
+        "ru-mow-moscow-center" to "Москва · Центр",
+    )
+
+    fun defaultDisplayNameFor(packId: String): String =
+        KNOWN_DISPLAY_NAMES[packId] ?: packId
+
+    fun parseFromManifestObject(
+        manifestObj: JsonObject,
+        packDirectory: File,
+        manifestByteSize: Long,
+        catalogEntry: RegionPackCatalogEntry? = null,
+        fallbackHexCount: Long? = null,
+    ): InstalledRegionPackMetadata {
+        val packId = manifestObj.requireString("pack_id")
+        val displayName = catalogEntry?.displayName?.takeIf { it.isNotBlank() }
+            ?: manifestObj.optionalString("display_name")
+            ?: defaultDisplayNameFor(packId)
+        val packVersion = manifestObj.optionalString("pack_version") ?: "v1"
+        val graphEpochId = manifestObj.optionalString("graph_epoch_id")
+            ?: catalogEntry?.epoch?.takeIf { it.isNotBlank() }
+            ?: "epoch-default"
+        val hexDenominatorVersion = manifestObj.optionalInt("hex_denominator_version")?.coerceAtLeast(1) ?: 1
+        val valhallaTileIds = (manifestObj["owned_l2_tile_ids"] as? JsonArray)
+            ?.mapNotNull { element ->
+                val primitive = element as? JsonPrimitive ?: return@mapNotNull null
+                if (primitive is JsonNull || primitive.booleanOrNull != null) return@mapNotNull null
+                when {
+                    primitive.isString -> primitive.content.trim().takeIf(String::isNotEmpty)
+                    primitive.longOrNull != null -> primitive.content
+                    else -> null
+                }
+            }
+            .orEmpty()
+
+        val artifactsObj = manifestObj["artifacts"] as? JsonObject
+        val hexArtifactObj = artifactsObj?.get("hex_index_bin_zst") as? JsonObject
+        val manifestHexCount = hexArtifactObj?.optionalLong("hex_count")
+            ?: manifestObj.optionalLong("hex_count")
+        val resolvedHexCount = listOfNotNull(
+            manifestHexCount?.takeIf { it > 0L },
+            catalogEntry?.hexCount?.toLong()?.takeIf { it > 0L },
+            fallbackHexCount?.takeIf { it > 0L },
+        ).firstOrNull() ?: 0L
+
+        // WHY: sum only the downloaded artifacts (exclude optional routing_tar_zst that Android does not fetch).
+        val artifactBytesSum = AndroidRegionPackDownloadAdapter.REQUIRED_ARTIFACT_KEYS.sumOf { key ->
+            (artifactsObj?.get(key) as? JsonObject)?.optionalLong("bytes")?.coerceAtLeast(0L) ?: 0L
+        }
+        val computedTotalBytes = (artifactBytesSum + manifestByteSize.coerceAtLeast(0L)).coerceAtLeast(0L)
+        val resolvedTotalBytes = if (computedTotalBytes > 0L) {
+            computedTotalBytes
+        } else {
+            catalogEntry?.totalBytes?.coerceAtLeast(0L) ?: 0L
+        }
+
+        val parsedBBox = parseOptionalBBox(manifestObj["bbox"] as? JsonObject) ?: catalogEntry?.bbox
+
+        return InstalledRegionPackMetadata(
+            packId = packId,
+            displayName = displayName,
+            packVersion = packVersion,
+            graphEpochId = graphEpochId,
+            hexDenominatorVersion = hexDenominatorVersion,
+            valhallaTileIds = valhallaTileIds,
+            totalRideableHexCount = resolvedHexCount,
+            sizeBytes = resolvedTotalBytes,
+            bbox = parsedBBox,
+            packDirectory = packDirectory,
+        )
+    }
+
+    fun parseInstalledDirectory(
+        packDirectory: File,
+        catalogEntry: RegionPackCatalogEntry? = null,
+        fallbackHexCount: Long? = null,
+    ): InstalledRegionPackMetadata? {
+        val manifestFile = File(packDirectory, "manifest.json")
+        if (!manifestFile.isFile) return null
+        val bytes = runCatching { manifestFile.readBytes() }.getOrNull() ?: return null
+        val root = runCatching {
+            Json.parseToJsonElement(bytes.decodeToString()) as? JsonObject
+        }.getOrNull() ?: return null
+        return runCatching {
+            parseFromManifestObject(
+                manifestObj = root,
+                packDirectory = packDirectory,
+                manifestByteSize = bytes.size.toLong(),
+                catalogEntry = catalogEntry,
+                fallbackHexCount = fallbackHexCount,
+            )
+        }.getOrNull()
+    }
+
+    private fun parseOptionalBBox(obj: JsonObject?): RegionPackCatalogBBox? {
+        if (obj == null) return null
+        val minLon = obj.optionalDouble("min_lon") ?: return null
+        val minLat = obj.optionalDouble("min_lat") ?: return null
+        val maxLon = obj.optionalDouble("max_lon") ?: return null
+        val maxLat = obj.optionalDouble("max_lat") ?: return null
+        val bbox = RegionPackCatalogBBox(minLon = minLon, minLat = minLat, maxLon = maxLon, maxLat = maxLat)
+        return runCatching { bbox.validate(); bbox }.getOrNull()
+    }
+
+    private fun JsonObject.optionalString(key: String): String? {
+        val primitive = this[key] as? JsonPrimitive ?: return null
+        if (!primitive.isString) return null
+        return primitive.content.trim().takeIf { it.isNotEmpty() }
+    }
+
+    private fun JsonObject.optionalInt(key: String): Int? {
+        val primitive = this[key] as? JsonPrimitive ?: return null
+        if (primitive.isString || primitive.booleanOrNull != null) return null
+        return primitive.intOrNull
+    }
+
+    private fun JsonObject.optionalLong(key: String): Long? {
+        val primitive = this[key] as? JsonPrimitive ?: return null
+        if (primitive.isString || primitive.booleanOrNull != null) return null
+        return primitive.longOrNull
+    }
+
+    private fun JsonObject.optionalDouble(key: String): Double? {
+        val primitive = this[key] as? JsonPrimitive ?: return null
+        if (primitive.isString || primitive.booleanOrNull != null) return null
+        return primitive.doubleOrNull
+    }
+}
+
 data class RegionPackDownloadResult(
     val progressFraction: Double,
     val isComplete: Boolean,
+    val installedMetadata: InstalledRegionPackMetadata? = null,
 )
 
 class InsufficientDiskSpaceException(message: String) : IOException(message)
@@ -39,6 +216,8 @@ class AndroidRegionPackDownloadAdapter(
     ),
     private val availableCapacity: (File) -> Long = { dir -> dir.usableSpace },
     private val onProgress: (Double) -> Unit = {},
+    private val onByteProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
+    private val onPackInstalled: (suspend (InstalledRegionPackMetadata) -> Unit)? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private data class ArtifactSpec(
@@ -52,6 +231,7 @@ class AndroidRegionPackDownloadAdapter(
         val baseUrl: String,
         val expectedPackId: String?,
         val expectedManifestSha256: String?,
+        val catalogEntry: RegionPackCatalogEntry?,
     )
 
     private val jobsMutex = Mutex()
@@ -82,8 +262,13 @@ class AndroidRegionPackDownloadAdapter(
             val resolved = resolveSource(packName)
             val result = installMutex.withLock {
                 withContext(ioDispatcher) {
-                    install(resolved)
+                    val activeJob = coroutineContext[Job]
+                    install(resolved, isCancelled = { activeJob?.isActive == false })
                 }
+            }
+            val metadata = result.installedMetadata
+            if (metadata != null) {
+                onPackInstalled?.invoke(metadata)
             }
             deferred.complete(result)
             result
@@ -104,7 +289,12 @@ class AndroidRegionPackDownloadAdapter(
     private suspend fun resolveSource(packName: String): ResolvedSource {
         val direct = sources[packName]
         if (direct != null) {
-            return ResolvedSource(baseUrl = direct.trimEnd('/'), expectedPackId = null, expectedManifestSha256 = null)
+            return ResolvedSource(
+                baseUrl = direct.trimEnd('/'),
+                expectedPackId = null,
+                expectedManifestSha256 = null,
+                catalogEntry = null,
+            )
         }
         val client = catalogClient
             ?: throw IOException("No source or catalog configured for Region Pack '$packName'")
@@ -113,10 +303,14 @@ class AndroidRegionPackDownloadAdapter(
             baseUrl = client.packSourceBaseUrl(entry).trimEnd('/'),
             expectedPackId = entry.packId,
             expectedManifestSha256 = entry.manifestSha256,
+            catalogEntry = entry,
         )
     }
 
-    private fun install(source: ResolvedSource): RegionPackDownloadResult {
+    private fun install(
+        source: ResolvedSource,
+        isCancelled: () -> Boolean = { false },
+    ): RegionPackDownloadResult {
         if (!RegionPackPathValidator.isAllowedRemoteUrl(source.baseUrl, allowInsecureLoopbackForTesting)) {
             throw CorruptRegionPackException("Non-HTTPS Region Pack source URL rejected")
         }
@@ -227,15 +421,56 @@ class AndroidRegionPackDownloadAdapter(
             throw IOException("Failed to create staging directory")
         }
 
-        for ((index, spec) in artifacts.withIndex()) {
+        val totalPackBytes = artifacts.sumOf { it.bytes }
+        val missingFilenames = missing.mapTo(HashSet()) { it.filename }
+        var completedBytes = artifacts.sumOf { spec ->
+            if (spec.filename in missingFilenames) 0L else spec.bytes
+        }
+        val initialPartialBytes = artifacts.sumOf { spec ->
+            if (spec.filename !in missingFilenames) {
+                0L
+            } else {
+                val partFile = File(staging, "${spec.filename}.part")
+                if (partFile.isFile) partFile.length().coerceIn(0L, spec.bytes) else 0L
+            }
+        }
+
+        fun reportBytes(downloadedBytes: Long, final: Boolean = false) {
+            val clampedBytes = downloadedBytes.coerceIn(0L, totalPackBytes)
+            val fraction = if (final) {
+                1.0
+            } else {
+                (clampedBytes.toDouble() / totalPackBytes.coerceAtLeast(1L).toDouble()).coerceIn(0.0, 0.99)
+            }
+            onByteProgress(if (final) totalPackBytes else clampedBytes, totalPackBytes)
+            onProgress(fraction)
+        }
+
+        reportBytes(completedBytes + initialPartialBytes)
+
+        for (spec in artifacts) {
+            if (isCancelled()) {
+                throw CancellationException("Region Pack download cancelled")
+            }
             if (missing.firstOrNull()?.filename == spec.filename) {
                 checkSpace()
                 val target = File(staging, spec.filename)
                 val artifactUrl = "${source.baseUrl}/${spec.filename}"
-                downloadArtifactWithRangeResume(artifactUrl, spec, staging, target)
+                val baseBytes = completedBytes
+                downloadArtifactWithRangeResume(
+                    url = artifactUrl,
+                    spec = spec,
+                    staging = staging,
+                    target = target,
+                    onArtifactBytesWritten = { artifactBytes ->
+                        reportBytes(baseBytes + artifactBytes)
+                    },
+                    isCancelled = isCancelled,
+                )
                 missing.removeAt(0)
+                completedBytes += spec.bytes
             }
-            onProgress((index + 1).toDouble() / artifacts.size.toDouble())
+            reportBytes(completedBytes)
         }
 
         checkSpace()
@@ -249,7 +484,18 @@ class AndroidRegionPackDownloadAdapter(
         atomicMove(tmpManifest, stagedManifest)
 
         swapStagingIntoDestination(canonicalRoot, staging, destination, packId)
-        return RegionPackDownloadResult(progressFraction = 1.0, isComplete = true)
+        reportBytes(totalPackBytes, final = true)
+        val installedMetadata = RegionPackManifestParser.parseFromManifestObject(
+            manifestObj = manifestObj,
+            packDirectory = destination,
+            manifestByteSize = manifestBytes.size.toLong(),
+            catalogEntry = source.catalogEntry,
+        )
+        return RegionPackDownloadResult(
+            progressFraction = 1.0,
+            isComplete = true,
+            installedMetadata = installedMetadata,
+        )
     }
 
     private fun fetchManifestBytes(manifestUrl: String): ByteArray {
@@ -270,6 +516,8 @@ class AndroidRegionPackDownloadAdapter(
         spec: ArtifactSpec,
         staging: File,
         target: File,
+        onArtifactBytesWritten: (Long) -> Unit,
+        isCancelled: () -> Boolean = { false },
     ) {
         val partFile = File(staging, "${spec.filename}.part")
 
@@ -280,6 +528,7 @@ class AndroidRegionPackDownloadAdapter(
             if (existingOffset >= spec.bytes) {
                 if (matches(partFile, spec)) {
                     atomicMove(partFile, target)
+                    onArtifactBytesWritten(spec.bytes)
                     return
                 }
                 partFile.delete()
@@ -320,11 +569,16 @@ class AndroidRegionPackDownloadAdapter(
                 }
 
                 var totalWritten = existingOffset
+                var lastReportedBytes = existingOffset
+                var lastReportedAtNanos = System.nanoTime()
                 var exceededLimit = false
                 val buffer = ByteArray(STREAM_BUFFER_BYTES)
                 FileOutputStream(partFile, appendMode).use { out ->
                     try {
                         while (true) {
+                            if (isCancelled()) {
+                                throw CancellationException("Region Pack download cancelled")
+                            }
                             val read = resp.bodyStream.read(buffer)
                             if (read == -1) break
                             totalWritten += read.toLong()
@@ -333,6 +587,14 @@ class AndroidRegionPackDownloadAdapter(
                                 break
                             }
                             out.write(buffer, 0, read)
+                            val nowNanos = System.nanoTime()
+                            if (totalWritten - lastReportedBytes >= PROGRESS_THROTTLE_BYTES ||
+                                nowNanos - lastReportedAtNanos >= PROGRESS_THROTTLE_NANOS
+                            ) {
+                                lastReportedBytes = totalWritten
+                                lastReportedAtNanos = nowNanos
+                                onArtifactBytesWritten(totalWritten)
+                            }
                         }
                     } finally {
                         runCatching {
@@ -340,6 +602,9 @@ class AndroidRegionPackDownloadAdapter(
                             out.fd.sync()
                         }
                     }
+                }
+                if (totalWritten > lastReportedBytes && !exceededLimit) {
+                    onArtifactBytesWritten(totalWritten)
                 }
                 if (exceededLimit) {
                     partFile.delete()
@@ -412,6 +677,14 @@ class AndroidRegionPackDownloadAdapter(
         const val WAL_RESERVE_BYTES: Long = 150L * 1024L * 1024L
         private const val MAX_MANIFEST_BYTES: Int = 4 * 1024 * 1024
         private const val STREAM_BUFFER_BYTES: Int = 64 * 1024
+        private const val PROGRESS_THROTTLE_BYTES: Long = 64L * 1024L
+        private const val PROGRESS_THROTTLE_NANOS: Long = 50_000_000L
+
+        internal val REQUIRED_ARTIFACT_KEYS: List<String> = listOf(
+            "basemap_pmtiles",
+            "routing_tar",
+            "hex_index_bin_zst",
+        )
 
         private val REQUIRED_ARTIFACTS = listOf(
             "basemap_pmtiles" to "basemap.pmtiles",

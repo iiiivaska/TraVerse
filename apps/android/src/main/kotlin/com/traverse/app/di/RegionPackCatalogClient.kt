@@ -184,6 +184,8 @@ data class RegionPackCatalogBBox(
             throw RegionPackCatalogException("Empty or inverted bbox")
         }
     }
+
+    override fun toString(): String = "RegionPackCatalogBBox(<redacted>)"
 }
 
 data class RegionPackCatalogEntry(

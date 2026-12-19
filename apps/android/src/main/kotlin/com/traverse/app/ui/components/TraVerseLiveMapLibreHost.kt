@@ -1,7 +1,11 @@
 package com.traverse.app.ui.components
 
+import android.annotation.SuppressLint
 import android.content.ComponentCallbacks
+import android.content.Context
 import android.content.res.Configuration
+import android.location.Location
+import android.location.LocationManager
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,6 +21,8 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.traverse.adapters.nativebridge.*
+import com.traverse.app.di.RegionPackCatalogBBox
+import com.traverse.app.di.RegionPackDownloadUiState
 import com.traverse.app.di.TraVerseAppGraph
 import com.traverse.designsystem.generated.LocalTvTheme
 import com.traverse.designsystem.generated.TvTheme
@@ -26,10 +32,16 @@ import com.traverse.presentation.atlas.FogDisplayMode
 import java.io.File
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.location.LocationComponentActivationOptions
+import org.maplibre.android.location.modes.CameraMode
+import org.maplibre.android.location.modes.RenderMode
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
@@ -41,9 +53,71 @@ import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
 
+internal object LiveMapCameraPolicy {
+    const val DEFAULT_RECENTER_ZOOM: Double = 13.5
+    val DEFAULT_FALLBACK_CENTER: GeoCoordinate = GeoCoordinate(55.7245, 37.5845)
+
+    fun shouldActivateLocationComponent(
+        hasLocationPermission: Boolean,
+        isStyleLoaded: Boolean,
+    ): Boolean = hasLocationPermission && isStyleLoaded
+
+    fun resolveRecenterTarget(
+        hasLocationPermission: Boolean,
+        lastKnownUserLocation: GeoCoordinate?,
+        installedPackBBox: RegionPackCatalogBBox?,
+    ): GeoCoordinate {
+        if (hasLocationPermission && lastKnownUserLocation != null) {
+            return lastKnownUserLocation
+        }
+        if (installedPackBBox != null) {
+            return GeoCoordinate(
+                latDeg = (installedPackBBox.minLat + installedPackBBox.maxLat) * 0.5,
+                lonDeg = (installedPackBBox.minLon + installedPackBBox.maxLon) * 0.5,
+            )
+        }
+        return DEFAULT_FALLBACK_CENTER
+    }
+}
+
 internal class LiveMapHost(val graph: TraVerseAppGraph, val preview: Boolean) {
-    val tiles = File(graph.regionPackDirectory, "basemap.pmtiles")
-    val packAvailable = tiles.isFile
+    val downloadState: StateFlow<RegionPackDownloadUiState>
+        get() = graph.regionPackInstallCoordinator.uiState
+
+    private val _recenterTrigger = MutableStateFlow(0L)
+    val recenterTrigger: StateFlow<Long> = _recenterTrigger.asStateFlow()
+
+    private val _hasLocationPermission = MutableStateFlow(false)
+    val hasLocationPermission: StateFlow<Boolean> = _hasLocationPermission.asStateFlow()
+
+    fun updateLocationPermission(granted: Boolean) {
+        _hasLocationPermission.value = granted
+    }
+
+    fun requestRecenter() {
+        _recenterTrigger.value = _recenterTrigger.value + 1L
+    }
+
+    fun resolveInstalledPackDir(state: RegionPackDownloadUiState): File? {
+        if (state is RegionPackDownloadUiState.Installed) {
+            if (File(state.packDir, "basemap.pmtiles").isFile) {
+                return state.packDir
+            }
+        }
+        val fallback = graph.regionPackDirectory
+        return if (File(fallback, "basemap.pmtiles").isFile) fallback else null
+    }
+
+    fun resolvePackBBox(state: RegionPackDownloadUiState): RegionPackCatalogBBox? {
+        if (state is RegionPackDownloadUiState.Installed && state.bbox != null) {
+            return state.bbox
+        }
+        val activePackId = graph.localPreferences.activeRegionPackId
+        return graph.regionPackInstallCoordinator.catalog.value
+            ?.packs
+            ?.firstOrNull { it.packId == activePackId }
+            ?.bbox
+    }
 }
 
 internal val LocalMapHost = staticCompositionLocalOf<LiveMapHost?> { null }
@@ -103,6 +177,7 @@ internal fun offlineStyle(tiles: File, theme: TvTheme, relief: Boolean): String 
 @Composable
 internal fun TraVerseLiveMapLibreHost(
     host: LiveMapHost,
+    installedPackDir: File,
     backdrop: AtlasBackdropStyle,
     privacyCenter: GeoCoordinate?,
     privacyRadiusMeters: Double,
@@ -110,6 +185,10 @@ internal fun TraVerseLiveMapLibreHost(
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val theme = LocalTvTheme.current
+    val tilesFile = remember(installedPackDir) { File(installedPackDir, "basemap.pmtiles") }
+    val downloadState by host.downloadState.collectAsStateWithLifecycle()
+    val hasLocationPermission by host.hasLocationPermission.collectAsStateWithLifecycle()
+    val recenterTrigger by host.recenterTrigger.collectAsStateWithLifecycle()
     val view =
         remember(context, owner) {
             MapView(context, MapEngineController.defaultSurfaceViewOptions()).apply {
@@ -185,7 +264,7 @@ internal fun TraVerseLiveMapLibreHost(
             controller.close()
         }
     }
-    DisposableEffect(map, theme, relief) {
+    DisposableEffect(map, theme, relief, tilesFile) {
         val active = map
         var valid = true
         style = null
@@ -208,16 +287,28 @@ internal fun TraVerseLiveMapLibreHost(
             }
         if (active != null) {
             active.uiSettings.isLogoEnabled = false
-            active.uiSettings.isAttributionEnabled = false
+            // INVARIANT: ADR-002 §5.1 — keep native MapLibre ODbL attribution enabled whenever live OSM vector tiles render.
+            active.uiSettings.isAttributionEnabled = true
             active.addOnCameraIdleListener(idle)
             val camera = active.cameraPosition
+            val defaultTarget = LiveMapCameraPolicy.resolveRecenterTarget(
+                hasLocationPermission = false,
+                lastKnownUserLocation = null,
+                installedPackBBox = host.resolvePackBBox(downloadState),
+            )
             active.cameraPosition =
                 CameraPosition.Builder(camera)
-                    .target(if (camera.zoom < 1) LatLng(55.7245, 37.5845) else camera.target)
-                    .zoom(if (camera.zoom < 1) 13.5 else camera.zoom)
+                    .target(
+                        if (camera.zoom < 1) {
+                            LatLng(defaultTarget.latDeg, defaultTarget.lonDeg)
+                        } else {
+                            camera.target
+                        },
+                    )
+                    .zoom(if (camera.zoom < 1) LiveMapCameraPolicy.DEFAULT_RECENTER_ZOOM else camera.zoom)
                     .tilt(if (relief) 48.0 else 0.0)
                     .build()
-            active.setStyle(Style.Builder().fromJson(offlineStyle(host.tiles, theme, relief))) {
+            active.setStyle(Style.Builder().fromJson(offlineStyle(tilesFile, theme, relief))) {
                 loaded ->
                 if (valid) {
                     controller.onStyleReloaded()
@@ -241,6 +332,36 @@ internal fun TraVerseLiveMapLibreHost(
             valid = false
             active?.removeOnCameraIdleListener(idle)
         }
+    }
+    LaunchedEffect(map, style, hasLocationPermission) {
+        val active = map ?: return@LaunchedEffect
+        val loaded = style ?: return@LaunchedEffect
+        syncLocationComponent(
+            context = context,
+            map = active,
+            style = loaded,
+            hasLocationPermission = hasLocationPermission,
+        )
+    }
+    LaunchedEffect(map, style, recenterTrigger) {
+        if (recenterTrigger <= 0L) return@LaunchedEffect
+        val active = map ?: return@LaunchedEffect
+        if (style == null) return@LaunchedEffect
+        val userLocation = if (hasLocationPermission) {
+            resolveLastKnownUserLocation(context, active)
+        } else {
+            null
+        }
+        val target = LiveMapCameraPolicy.resolveRecenterTarget(
+            hasLocationPermission = hasLocationPermission,
+            lastKnownUserLocation = userLocation,
+            installedPackBBox = host.resolvePackBBox(downloadState),
+        )
+        val nextCamera = CameraPosition.Builder(active.cameraPosition)
+            .target(LatLng(target.latDeg, target.lonDeg))
+            .zoom(LiveMapCameraPolicy.DEFAULT_RECENTER_ZOOM)
+            .build()
+        active.animateCamera(CameraUpdateFactory.newCameraPosition(nextCamera))
     }
     LaunchedEffect(style, atlas.isFogOverlayVisible, atlas.fogDisplayMode) {
         val visible = atlas.isFogOverlayVisible && atlas.fogDisplayMode != FogDisplayMode.CLEAN_MAP
@@ -369,4 +490,56 @@ internal fun TraVerseLiveMapLibreHost(
                 viewportHeightPx = view.height,
             )
     }
+}
+
+@SuppressLint("MissingPermission")
+private fun syncLocationComponent(
+    context: Context,
+    map: MapLibreMap,
+    style: Style,
+    hasLocationPermission: Boolean,
+) {
+    val locationComponent = map.locationComponent
+    if (LiveMapCameraPolicy.shouldActivateLocationComponent(hasLocationPermission, isStyleLoaded = true)) {
+        runCatching {
+            if (!locationComponent.isLocationComponentActivated) {
+                val options = LocationComponentActivationOptions.builder(context, style)
+                    .useDefaultLocationEngine(true)
+                    .build()
+                locationComponent.activateLocationComponent(options)
+            }
+            locationComponent.isLocationComponentEnabled = true
+            locationComponent.renderMode = RenderMode.COMPASS
+            locationComponent.cameraMode = CameraMode.NONE
+        }
+    } else if (locationComponent.isLocationComponentActivated) {
+        runCatching {
+            locationComponent.isLocationComponentEnabled = false
+        }
+    }
+}
+
+@SuppressLint("MissingPermission")
+private fun resolveLastKnownUserLocation(
+    context: Context,
+    map: MapLibreMap,
+): GeoCoordinate? {
+    val fromComponent: Location? = runCatching {
+        if (map.locationComponent.isLocationComponentActivated) {
+            map.locationComponent.lastKnownLocation
+        } else {
+            null
+        }
+    }.getOrNull()
+    val fromManager: Location? = fromComponent ?: runCatching {
+        val manager = context.applicationContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            ?: return@runCatching null
+        listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+            .mapNotNull { provider -> runCatching { manager.getLastKnownLocation(provider) }.getOrNull() }
+            .maxByOrNull { it.time }
+    }.getOrNull()
+    val loc = fromManager ?: return null
+    if (!loc.latitude.isFinite() || !loc.longitude.isFinite()) return null
+    if (loc.latitude !in -90.0..90.0 || loc.longitude !in -180.0..180.0) return null
+    return GeoCoordinate(latDeg = loc.latitude, lonDeg = loc.longitude)
 }

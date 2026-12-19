@@ -59,6 +59,7 @@ import com.traverse.domain.model.UuidV7
 import com.traverse.domain.model.UuidV7Generator
 import com.traverse.domain.ports.Clock
 import com.traverse.domain.ports.RecordingPort
+import com.traverse.presentation.atlas.AtlasMapIntent
 import com.traverse.presentation.atlas.AtlasMapViewModel
 import com.traverse.presentation.atlas.RegionPackHexIndexPort
 import com.traverse.presentation.garage.BikeGarageViewModel
@@ -89,6 +90,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.random.Random
 
 data class TraVerseStoragePaths(
@@ -160,6 +162,7 @@ data class TraVerseNativeBridges(
 
 class TraVerseAppGraph private constructor(
     val riderId: UuidV7,
+    val localPreferences: AndroidLocalPreferences,
     val storagePaths: TraVerseStoragePaths,
     private val storageHandle: TraVerseStorageHandle,
     val redactor: TraVerseRedactor,
@@ -192,6 +195,7 @@ class TraVerseAppGraph private constructor(
     val regionPacksRoot: File,
     val regionPackCatalogClient: RegionPackCatalogClient,
     val regionPackDownloader: AndroidRegionPackDownloadAdapter,
+    val regionPackInstallCoordinator: RegionPackInstallCoordinator,
     private val activityTracker: CurrentActivityTracker?,
     private val uncaughtExceptionBridge: AndroidUncaughtExceptionHandlerBridge,
     private val appScope: CoroutineScope,
@@ -199,8 +203,8 @@ class TraVerseAppGraph private constructor(
 ) : AutoCloseable {
     private val closed = AtomicBoolean(false)
 
-    internal val regionPackDirectory =
-        File(regionPacksRoot, "ru-mow-moscow-center")
+    internal val regionPackDirectory: File
+        get() = File(regionPacksRoot, localPreferences.activeRegionPackId)
 
     private val regionPackRouting = RegionPackRouting(
         regionPackDirectory, storagePaths.cacheDbFile.absoluteFile.parentFile?.let { it.parentFile ?: it } ?: storagePaths.cacheDbFile.absoluteFile, routingAdapter,
@@ -233,6 +237,7 @@ class TraVerseAppGraph private constructor(
         fun createForAndroid(
             context: Context,
             riderId: UuidV7? = null,
+            localPreferences: AndroidLocalPreferences? = null,
             revenueCatApiKey: String = BuildConfig.TRAVERSE_REVENUECAT_ANDROID_KEY,
             revenueCatClient: RevenueCatClient? = null,
             healthKitClient: HealthKitSourceClient = UnavailableHealthKitClient,
@@ -240,7 +245,7 @@ class TraVerseAppGraph private constructor(
             trialReminderScheduler: AndroidTrialReminderScheduler? = null,
             clock: Clock = Clock { System.currentTimeMillis() },
             dispatcher: CoroutineDispatcher = Dispatchers.Default,
-            regionPackHexIndex: RegionPackHexIndexPort = RegionPackHexIndexPort { _, _ -> null },
+            regionPackHexIndex: RegionPackHexIndexPort? = null,
             demElevationProvider: DemElevationProvider? = null,
             startCellResolver: StartCellResolverPort? = null,
             trackHexResolver: TrackHexResolverPort? = null,
@@ -345,8 +350,12 @@ class TraVerseAppGraph private constructor(
                 redactor = redactor,
             )
 
+            val resolvedPrefs = localPreferences ?: AndroidLocalPreferences(context)
+            val resolvedRiderId = riderId ?: resolvedPrefs.getOrCreateRiderId(idGen)
+
             return create(
-                riderId = riderId ?: idGen.next(),
+                riderId = resolvedRiderId,
+                localPreferences = resolvedPrefs,
                 storageHandle = storageHandle,
                 nativeBridges = nativeBridges,
                 revenueCatClient = revenueCatClient ?: liveBillingClient ?: FailOpenOfflineRevenueCatClient,
@@ -432,6 +441,7 @@ class TraVerseAppGraph private constructor(
             riderId: UuidV7,
             storageHandle: TraVerseStorageHandle,
             nativeBridges: TraVerseNativeBridges,
+            localPreferences: AndroidLocalPreferences = AndroidLocalPreferences.inMemory(),
             revenueCatClient: RevenueCatClient = FailOpenOfflineRevenueCatClient,
             healthKitClient: HealthKitSourceClient = UnavailableHealthKitClient,
             billingActions: BillingActionPort = UnconfiguredBillingActionPort,
@@ -442,7 +452,7 @@ class TraVerseAppGraph private constructor(
             random: Random = Random.Default,
             parentScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
             ownsScope: Boolean = true,
-            regionPackHexIndex: RegionPackHexIndexPort = RegionPackHexIndexPort { _, _ -> null },
+            regionPackHexIndex: RegionPackHexIndexPort? = null,
             demElevationProvider: DemElevationProvider? = null,
             startCellResolver: StartCellResolverPort? = null,
             trackHexResolver: TrackHexResolverPort? = null,
@@ -528,16 +538,30 @@ class TraVerseAppGraph private constructor(
                 cacheFile = File(regionPacksRoot, ".catalog-cache.json"),
                 transport = resolvedRegionPackTransport,
             )
+            val installCoordinatorRef = AtomicReference<RegionPackInstallCoordinator?>(null)
             val regionPackDownloader = AndroidRegionPackDownloadAdapter(
                 root = regionPacksRoot,
                 catalogClient = regionPackCatalogClient,
                 transport = resolvedRegionPackTransport,
+                onByteProgress = { downloadedBytes, totalBytes ->
+                    installCoordinatorRef.get()?.onByteProgress(downloadedBytes, totalBytes)
+                },
+                onPackInstalled = { metadata ->
+                    installCoordinatorRef.get()?.persistInstalledPack(metadata)
+                },
             )
             val resolvedDemProvider = demElevationProvider ?: RegionPackDemProvider(
                 regionPacksRoot = regionPacksRoot,
                 bridge = observedRecordingBridge,
                 onDiagnostic = diagnosticHook,
             )
+            val resolvedRegionPackHexIndex = regionPackHexIndex
+                ?: (resolvedDemProvider as? RegionPackDemProvider)?.let { dem ->
+                    RegionPackHexIndexPort { packId, unlocked ->
+                        dem.countUnlockedHexesInPack(packId, unlocked)
+                    }
+                }
+                ?: RegionPackHexIndexPort { _, _ -> null }
             val h3 = NativeH3Resolver(observedRecordingBridge)
             val resolvedStart = startCellResolver ?: StartCellResolverPort { point ->
                 h3.cell(GeoCoordinate(point.latDeg, point.lonDeg), 8)
@@ -600,8 +624,23 @@ class TraVerseAppGraph private constructor(
                 routingEngine = routingAdapter,
                 redactor = redactor,
                 scope = vmScope,
-                regionPackHexIndex = regionPackHexIndex,
+                regionPackHexIndex = resolvedRegionPackHexIndex,
             )
+            val regionPackInstallCoordinator = RegionPackInstallCoordinator(
+                regionPacksRoot = regionPacksRoot,
+                defaultPackId = localPreferences.activeRegionPackId,
+                catalogClient = regionPackCatalogClient,
+                downloadPack = regionPackDownloader::resumeDownload,
+                storage = storageHandle.repository,
+                clock = clock,
+                redactor = redactor,
+                scope = vmScope,
+                onAtlasReload = { atlasMapViewModel.onIntent(AtlasMapIntent.Load) },
+                demHexCountProvider = { packId ->
+                    (resolvedDemProvider as? RegionPackDemProvider)?.totalRideableHexCount(packId)
+                },
+            )
+            installCoordinatorRef.set(regionPackInstallCoordinator)
             val activeRideHudViewModel = ActiveRideHudViewModel(
                 recordingPort = lifecycleRecordingPort,
                 storagePort = storageHandle.repository,
@@ -684,6 +723,7 @@ class TraVerseAppGraph private constructor(
 
             return TraVerseAppGraph(
                 riderId = riderId,
+                localPreferences = localPreferences,
                 storagePaths = storageHandle.paths,
                 storageHandle = storageHandle,
                 redactor = redactor,
@@ -716,6 +756,7 @@ class TraVerseAppGraph private constructor(
                 regionPacksRoot = regionPacksRoot,
                 regionPackCatalogClient = regionPackCatalogClient,
                 regionPackDownloader = regionPackDownloader,
+                regionPackInstallCoordinator = regionPackInstallCoordinator,
                 activityTracker = activityTracker,
                 uncaughtExceptionBridge = uncaughtExceptionBridge,
                 appScope = if (ownsScope) parentScope else vmScope,

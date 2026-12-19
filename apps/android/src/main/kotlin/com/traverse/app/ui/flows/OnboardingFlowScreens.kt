@@ -18,10 +18,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -29,6 +25,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import com.traverse.app.di.RegionPackDownloadUiState
 import com.traverse.app.ui.components.AtlasBackdropStyle
 import com.traverse.app.ui.components.AtlasMapBackdrop
 import com.traverse.app.ui.components.TraVerseGarageThumbSlot
@@ -58,6 +55,97 @@ import com.traverse.designsystem.components.TvTierBadgeTone
 import com.traverse.designsystem.components.TvToast
 import com.traverse.designsystem.components.TvToastTone
 import com.traverse.designsystem.generated.LocalTvTheme
+import kotlin.math.roundToInt
+
+internal data class OnboardingDownloadCardProjection(
+    val title: String,
+    val subtitle: String,
+    val actionLabel: String,
+    val state: TvDownloadRowState,
+    val progress: Float,
+    val isActionClickable: Boolean,
+)
+
+internal fun projectOnboardingDownloadCard(
+    atlas: AtlasDisplayProjection,
+    downloadState: RegionPackDownloadUiState,
+    catalogPackName: String? = null,
+    catalogTotalBytes: Long? = null,
+): OnboardingDownloadCardProjection {
+    val packTitle = catalogPackName?.takeIf { it.isNotBlank() }
+        ?: atlas.activePackName.takeUnless { it == "Нет загруженного пака" }
+        ?: "Москва · Центр"
+    val catalogMb = catalogTotalBytes?.takeIf { it > 0L }?.let(::bytesToDisplayMb)
+
+    return when (downloadState) {
+        RegionPackDownloadUiState.Idle -> {
+            val subtitle = if (catalogMb != null) {
+                "$catalogMb МБ · Карта PMTiles + Valhalla + H3"
+            } else {
+                "Карта PMTiles + Valhalla + H3 Res 10"
+            }
+            OnboardingDownloadCardProjection(
+                title = packTitle,
+                subtitle = subtitle,
+                actionLabel = "СКАЧАТЬ",
+                state = TvDownloadRowState.Default,
+                progress = 0f,
+                isActionClickable = true,
+            )
+        }
+
+        is RegionPackDownloadUiState.Downloading -> {
+            val pct = (downloadState.fraction * 100.0).roundToInt().coerceIn(0, 100)
+            val totalBytes = downloadState.totalBytes.takeIf { it > 0L } ?: catalogTotalBytes ?: 0L
+            val subtitle = if (totalBytes > 0L) {
+                val downloadedMb = bytesToDisplayMb(downloadState.downloadedBytes)
+                val totalMb = bytesToDisplayMb(totalBytes).coerceAtLeast(1)
+                "$downloadedMb МБ из $totalMb МБ · $pct%"
+            } else {
+                "Подготовка загрузки Region Pack · $pct%"
+            }
+            OnboardingDownloadCardProjection(
+                title = packTitle,
+                subtitle = subtitle,
+                actionLabel = "$pct%",
+                state = TvDownloadRowState.Downloading,
+                progress = downloadState.fraction.toFloat().coerceIn(0f, 1f),
+                isActionClickable = false,
+            )
+        }
+
+        is RegionPackDownloadUiState.Installed -> {
+            val sizeMb = atlas.activePackSizeMb.takeIf { it > 0 } ?: catalogMb
+            val subtitle = if (sizeMb != null) {
+                "$sizeMb МБ · Офлайн-карта, Valhalla и H3 готовы"
+            } else {
+                "Офлайн-карта, Valhalla и H3 готовы"
+            }
+            OnboardingDownloadCardProjection(
+                title = packTitle,
+                subtitle = subtitle,
+                actionLabel = "ГОТОВ",
+                state = TvDownloadRowState.Installed,
+                progress = 1f,
+                isActionClickable = false,
+            )
+        }
+
+        is RegionPackDownloadUiState.Failed -> {
+            OnboardingDownloadCardProjection(
+                title = packTitle,
+                subtitle = downloadState.redactedMessage,
+                actionLabel = "ПОВТОРИТЬ",
+                state = TvDownloadRowState.OfflineError,
+                progress = downloadState.lastFraction.toFloat().coerceIn(0f, 1f),
+                isActionClickable = true,
+            )
+        }
+    }
+}
+
+private fun bytesToDisplayMb(bytes: Long): Int =
+    (bytes.coerceAtLeast(0L).toDouble() / (1024.0 * 1024.0)).roundToInt()
 
 @Composable
 fun OnboardingWelcomeZeroLoginScreen(
@@ -128,13 +216,22 @@ fun OnboardingWelcomeZeroLoginScreen(
 @Composable
 fun OnboardingRegionPackDownloadingScreen(
     atlas: AtlasDisplayProjection,
+    downloadState: RegionPackDownloadUiState,
     onContinueToImport: () -> Unit,
     onDeferToWifi: () -> Unit,
     onRetryOfflinePack: () -> Unit,
     modifier: Modifier = Modifier,
+    catalogPackName: String? = null,
+    catalogTotalBytes: Long? = null,
 ) {
     val theme = LocalTvTheme.current
-    var retryConfirmed by remember { mutableStateOf(false) }
+    val card = projectOnboardingDownloadCard(
+        atlas = atlas,
+        downloadState = downloadState,
+        catalogPackName = catalogPackName,
+        catalogTotalBytes = catalogTotalBytes,
+    )
+    val isInstalled = downloadState is RegionPackDownloadUiState.Installed
 
     Column(
         modifier = modifier
@@ -147,7 +244,7 @@ fun OnboardingRegionPackDownloadingScreen(
         verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
     ) {
         TvInverseHeaderPill(
-            title = "ШАГ 1 ИЗ 3 · ПРЕВЬЮ 45 С",
+            title = "ШАГ 1 ИЗ 3 · ОФЛАЙН-АТЛАС",
             value = "REGION PACK",
         )
         Text(
@@ -161,31 +258,12 @@ fun OnboardingRegionPackDownloadingScreen(
             color = theme.colors.inkSecondary,
         )
         TvDownloadRowCard(
-            title = atlas.activePackName,
-            subtitle = "46 МБ из ${atlas.activePackSizeMb} МБ · Карта + Valhalla + H3",
-            actionLabel = "68%",
-            state = TvDownloadRowState.Downloading,
-            progress = 0.68f,
-        )
-        Text(
-            text = "ЕСЛИ СЕТЬ ПРЕРВАЛАСЬ (ОФЛАЙН-ВОССТАНОВЛЕНИЕ):",
-            style = theme.typography.monoCapsule.textStyle,
-            color = theme.colors.inkMuted,
-        )
-        TvDownloadRowCard(
-            title = atlas.activePackName,
-            subtitle = if (retryConfirmed) {
-                "Возобновлено с 68% · Прогресс сохранён"
-            } else {
-                "Сеть прервана на 68% · Прогресс сохранён"
-            },
-            actionLabel = if (retryConfirmed) "68%" else "ПОВТОРИТЬ",
-            state = if (retryConfirmed) TvDownloadRowState.Downloading else TvDownloadRowState.OfflineError,
-            progress = 0.68f,
-            onActionClick = {
-                retryConfirmed = true
-                onRetryOfflinePack()
-            },
+            title = card.title,
+            subtitle = card.subtitle,
+            actionLabel = card.actionLabel,
+            state = card.state,
+            progress = card.progress,
+            onActionClick = if (card.isActionClickable) onRetryOfflinePack else null,
         )
         TvStatusBanner(
             title = "ЗАПИСЬ GPS РАБОТАЕТ СРАЗУ БЕЗ ПАКА",
@@ -198,22 +276,22 @@ fun OnboardingRegionPackDownloadingScreen(
             showIcon = false,
         )
         TvPrimaryButton(
-            title = "ДАЛЕЕ · ПОКА КАЧАЕТСЯ",
+            title = if (isInstalled) "ДАЛЕЕ" else "ДАЛЕЕ · ПОКА КАЧАЕТСЯ",
             onClick = onContinueToImport,
         )
-        TvSecondaryButton(
-            title = "ДОКАЧАТЬ ПО WI-FI ПОЗЖЕ",
-            onClick = onDeferToWifi,
-        )
+        if (!isInstalled) {
+            TvSecondaryButton(
+                title = "ДОКАЧАТЬ ПО WI-FI ПОЗЖЕ",
+                onClick = onDeferToWifi,
+            )
+        }
     }
 }
 
 @Composable
 fun OnboardingImportHealthOneTapScreen(
-    healthImportStatus: String?,
-    onConnectHealth: () -> Unit,
+    onPickLocalImport: () -> Unit,
     onStartFirstQuestCold: () -> Unit,
-    onOpenBulkZipImport: () -> Unit,
     onSkipToTrial: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -230,11 +308,11 @@ fun OnboardingImportHealthOneTapScreen(
         verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
     ) {
         TvInverseHeaderPill(
-            title = "ШАГ 2 ИЗ 3 · ИСТОРИЯ ЗАЕЗДОВ",
-            value = "IOS / ANDROID",
+            title = "ШАГ 2 ИЗ 3 · ИСТОРИЯ ЗАЕЗДОВ · ANDROID",
+            value = "LOCAL-FIRST",
         )
         Text(
-            text = "Раскрой прошлые\nпоездки за 1 тап",
+            text = "Раскрой прошлые\nпоездки с устройства",
             style = theme.typography.headingH1.textStyle.copy(fontWeight = FontWeight.Bold),
             color = theme.colors.inkPrimary,
         )
@@ -252,47 +330,40 @@ fun OnboardingImportHealthOneTapScreen(
                 verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
             ) {
                 Text(
-                    text = "HEALTH CONNECT / HEALTHKIT · ТОЛЬКО ЧТЕНИЕ",
+                    text = "ЛОКАЛЬНЫЙ ИМПОРТ · ANDROID SAF",
                     style = theme.typography.monoCapsule.textStyle,
                     color = theme.colors.accentCorridor,
                 )
                 Text(
-                    text = "Найдём вело-треки из часов и фитнес-приложений",
+                    text = "Импортируй треки из Strava, Garmin или файлов",
                     style = theme.typography.headingH2.textStyle.copy(fontWeight = FontWeight.Bold),
                     color = theme.colors.inkPrimary,
                 )
                 Text(
-                    text = "Хранится изолированно в hk.sqlite без облачного бэкапа (Apple 5.1.3 / PHI-изоляция). Ни один байт не уходит на сервер.",
+                    text = "Поддерживаются .FIT, .GPX, .TCX и архивы .ZIP. Файлы обрабатываются 100% на устройстве с автоматической дедупликацией гексов H3.",
                     style = theme.typography.bodyCaption.textStyle,
                     color = theme.colors.inkSecondary,
                 )
                 TvPrimaryButton(
-                    title = "РАСКРЫТЬ ИЗ HEALTH",
-                    onClick = onConnectHealth,
+                    title = "ИМПОРТ .FIT / .GPX / STRAVA ZIP",
+                    onClick = onPickLocalImport,
                 )
             }
         }
 
-        if (!healthImportStatus.isNullOrBlank()) {
-            TvToast(
-                message = healthImportStatus,
-                tone = TvToastTone.Info,
-            )
-        }
-
         TvEmptyStateCard(
-            eyebrow = "0 ТРЕКОВ В HEALTH / ANDROID / GARMIN",
-            title = "Начнём с чистого листа — без ошибок",
-            message = "Владельцам Android и Garmin Edge сразу доступен готовый Первый квест от дома или импорт .fit/.gpx/ZIP.",
-            primaryActionLabel = "Квест 15 мин (+8 гексов)",
+            eyebrow = "СТАРТ С ЧИСТОГО ЛИСТА",
+            title = "Готовый офлайн-квест прямо от точки старта",
+            message = "Если прошлых архивов под рукой нет, начни с короткого 15-минутного велоквеста и открой первые гексы рядом.",
+            primaryActionLabel = "Первый квест 15 мин",
             secondaryActionLabel = "Импорт треков",
             onPrimaryAction = onStartFirstQuestCold,
-            onSecondaryAction = onOpenBulkZipImport,
+            onSecondaryAction = onPickLocalImport,
         )
 
         TvSecondaryButton(
-            title = "ИМПОРТ .FIT / .GPX / STRAVA ZIP",
-            onClick = onOpenBulkZipImport,
+            title = "Первый квест 15 мин",
+            onClick = onStartFirstQuestCold,
         )
 
         Box(
@@ -304,7 +375,7 @@ fun OnboardingImportHealthOneTapScreen(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = "Пропустить и перейти к Первому квесту →",
+                text = "Пропустить и перейти дальше →",
                 style = theme.typography.bodyMedium.textStyle.copy(fontWeight = FontWeight.SemiBold),
                 color = theme.colors.accentCorridor,
                 textAlign = TextAlign.Center,

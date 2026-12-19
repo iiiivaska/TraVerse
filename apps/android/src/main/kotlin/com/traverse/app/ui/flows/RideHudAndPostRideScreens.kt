@@ -514,7 +514,7 @@ fun PostRideShareCardPrivacyZoneScreen(
 
         if (!summary.isSocialShareEligible) {
             TvToast(
-                message = "Треки HealthKit / Health Connect нельзя публиковать социально (Apple 5.1.3)",
+                message = "Треки из изолированного хранилища здоровья нельзя публиковать социально",
                 tone = TvToastTone.Error,
             )
         } else if (!shareStatusMessage.isNullOrBlank()) {

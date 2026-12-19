@@ -453,7 +453,7 @@ fun SettingsBackupManualZipScreen(
         verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
     ) {
         TvInverseHeaderPill(
-            title = "АТЛАС-БЭКАП · D-47 A",
+            title = "АТЛАС-БЭКАП · ОФЛАЙН .ZIP",
             value = "100% ЛОКАЛЬНО",
         )
         Text(
@@ -462,13 +462,13 @@ fun SettingsBackupManualZipScreen(
             color = theme.colors.inkPrimary,
         )
         Text(
-            text = "Сохрани свой многолетний Атлас на новый телефон через Файлы (iOS) или SAF (Android) — всегда бесплатно и без облачных подписок.",
+            text = "Сохрани свой многолетний Атлас на новый телефон через системный проводник Android (SAF) — всегда бесплатно и без облачных подписок.",
             style = theme.typography.bodyRegular.textStyle,
             color = theme.colors.inkSecondary,
         )
 
         TraVerseTintedInfoCard(
-            eyebrow = "БЕЗ HEALTHKIT PHI · 100% ЛОКАЛЬНО (APPLE 5.1.3)",
+            eyebrow = "БЕЗ ВНЕШНИХ ПДН · 100% ЛОКАЛЬНО",
             body = "Архив собирается строго из main.sqlite (нативные GPS-треки, импорты файлов, Bike, Privacy Zone). Записи Health (hk.sqlite) не попадают в .zip и облачный бэкап — на новом устройстве они подтянутся за 1 тап.",
             isBlueInfo = true,
         )
