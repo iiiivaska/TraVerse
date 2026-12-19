@@ -1,12 +1,11 @@
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <fstream>
-#include <regex>
-#include <sstream>
-#include <string>
+#include <cstring>
+#include <string_view>
 
 #include "../fog_gl_shaders.hpp"
 
@@ -293,41 +292,96 @@ int main() {
     tv_fog_gl_state_destroy(state);
 
     // Verify GLESv3 shader sources contain zero inverted smoothstep(edge0, edge1, ...) bounds (GLSL ES 3.00 §8.3 UB).
-    auto verify_monotonic_smoothstep = [](const std::string& source, const char* label) -> bool {
-        const std::regex pattern(R"(smoothstep\s*\(\s*([+-]?[0-9]*\.?[0-9]+)[fF]?\s*,\s*([+-]?[0-9]*\.?[0-9]+)[fF]?\s*,)");
-        auto begin = std::sregex_iterator(source.begin(), source.end(), pattern);
-        auto end = std::sregex_iterator();
-        int numeric_pairs = 0;
-        for (auto it = begin; it != end; ++it) {
-            const double edge0 = std::stod((*it)[1].str());
-            const double edge1 = std::stod((*it)[2].str());
-            if (edge0 >= edge1) {
-                std::fprintf(stderr, "Inverted smoothstep(%f, %f, ...) in %s\n", edge0, edge1, label);
-                return false;
-            }
-            ++numeric_pairs;
+    auto parse_numeric_literal = [](std::string_view token, double& out_val) noexcept -> bool {
+        while (!token.empty() && std::isspace(static_cast<unsigned char>(token.front())) != 0) {
+            token.remove_prefix(1u);
         }
-        if (numeric_pairs < 3) {
-            std::fprintf(stderr, "Expected >= 3 numeric smoothstep calls in %s, found %d\n", label, numeric_pairs);
+        while (!token.empty() && std::isspace(static_cast<unsigned char>(token.back())) != 0) {
+            token.remove_suffix(1u);
+        }
+        if (!token.empty() && (token.back() == 'f' || token.back() == 'F')) {
+            token.remove_suffix(1u);
+        }
+        if (token.empty() || token.size() >= 63u) {
             return false;
         }
-        return source.find("1.0 - smoothstep(0.35, 0.65, m)") != std::string::npos;
+        std::array<char, 64> buf{};
+        std::memcpy(buf.data(), token.data(), token.size());
+        buf[token.size()] = '\0';
+        char* endptr = nullptr;
+        const double parsed = std::strtod(buf.data(), &endptr);
+        if (endptr == buf.data() || *endptr != '\0' || !std::isfinite(parsed)) {
+            return false;
+        }
+        out_val = parsed;
+        return true;
     };
 
-    const std::string gl_pass2_src(traverse::fog::gl::kPass2CompositeFragmentShader);
-    REQUIRE(verify_monotonic_smoothstep(gl_pass2_src, "fog_gl_shaders.hpp"),
-            "fog_gl_shaders.hpp must have strictly monotonic smoothstep bounds");
+    auto verify_monotonic_smoothstep = [&](std::string_view source, const char* label, int min_pairs, bool require_frontier) noexcept -> bool {
+        constexpr std::string_view kNeedle = "smoothstep(";
+        std::size_t pos = 0u;
+        int numeric_pairs = 0;
+        while ((pos = source.find(kNeedle, pos)) != std::string_view::npos) {
+            const std::size_t args_start = pos + kNeedle.size();
+            const std::size_t comma1 = source.find(',', args_start);
+            if (comma1 == std::string_view::npos) {
+                break;
+            }
+            const std::size_t comma2 = source.find(',', comma1 + 1u);
+            if (comma2 == std::string_view::npos) {
+                break;
+            }
+            double edge0 = 0.0;
+            double edge1 = 0.0;
+            const std::string_view arg0(source.data() + args_start, comma1 - args_start);
+            const std::string_view arg1(source.data() + comma1 + 1u, comma2 - (comma1 + 1u));
+            if (parse_numeric_literal(arg0, edge0) && parse_numeric_literal(arg1, edge1)) {
+                if (edge0 >= edge1) {
+                    std::fprintf(stderr, "Inverted smoothstep(%f, %f, ...) in %s\n", edge0, edge1, label);
+                    return false;
+                }
+                ++numeric_pairs;
+            }
+            pos = args_start;
+        }
+        if (numeric_pairs < min_pairs) {
+            std::fprintf(stderr, "Expected >= %d numeric smoothstep calls in %s, found %d\n", min_pairs, label, numeric_pairs);
+            return false;
+        }
+        if (require_frontier && source.find("1.0 - smoothstep(0.35, 0.65, m)") == std::string_view::npos) {
+            std::fprintf(stderr, "Missing monotonic frontier smoothstep in %s\n", label);
+            return false;
+        }
+        return true;
+    };
 
-    std::string test_file_path(__FILE__);
-    const std::size_t slash_pos = test_file_path.find_last_of("/\\");
-    const std::string glsl_doc_path =
-        (slash_pos == std::string::npos ? std::string(".") : test_file_path.substr(0, slash_pos)) +
-        "/../shaders/fog_of_war_gles3.glsl";
-    std::ifstream glsl_file(glsl_doc_path);
-    REQUIRE(glsl_file.is_open(), "Failed to open shaders/fog_of_war_gles3.glsl for smoothstep check");
-    std::ostringstream glsl_buf;
-    glsl_buf << glsl_file.rdbuf();
-    REQUIRE(verify_monotonic_smoothstep(glsl_buf.str(), "fog_of_war_gles3.glsl"),
+    REQUIRE(verify_monotonic_smoothstep(traverse::fog::gl::kPass1CutoutFragmentShader, "fog_gl_shaders.hpp(pass1)", 0, false),
+            "fog_gl_shaders.hpp pass1 must have no inverted smoothstep bounds");
+    REQUIRE(verify_monotonic_smoothstep(traverse::fog::gl::kPass2CompositeFragmentShader, "fog_gl_shaders.hpp(pass2)", 3, true),
+            "fog_gl_shaders.hpp pass2 must have strictly monotonic smoothstep bounds");
+
+    constexpr std::string_view kTestFile(__FILE__);
+    const std::size_t slash_pos = kTestFile.find_last_of("/\\");
+    const std::string_view test_dir = (slash_pos == std::string_view::npos)
+        ? std::string_view(".")
+        : std::string_view(kTestFile.data(), slash_pos);
+    std::array<char, 4096> glsl_doc_path{};
+    const int path_len = std::snprintf(
+        glsl_doc_path.data(),
+        glsl_doc_path.size(),
+        "%.*s/../shaders/fog_of_war_gles3.glsl",
+        static_cast<int>(test_dir.size()),
+        test_dir.data()
+    );
+    REQUIRE(path_len > 0 && static_cast<std::size_t>(path_len) < glsl_doc_path.size(),
+            "Failed to build shaders/fog_of_war_gles3.glsl path");
+    std::FILE* glsl_file = std::fopen(glsl_doc_path.data(), "rb");
+    REQUIRE(glsl_file != nullptr, "Failed to open shaders/fog_of_war_gles3.glsl for smoothstep check");
+    std::array<char, 16384> glsl_buf{};
+    const std::size_t bytes_read = std::fread(glsl_buf.data(), 1u, glsl_buf.size() - 1u, glsl_file);
+    std::fclose(glsl_file);
+    REQUIRE(bytes_read > 0u, "Failed to read shaders/fog_of_war_gles3.glsl");
+    REQUIRE(verify_monotonic_smoothstep(std::string_view(glsl_buf.data(), bytes_read), "fog_of_war_gles3.glsl", 3, true),
             "fog_of_war_gles3.glsl must have strictly monotonic smoothstep bounds");
 
     // 3. Soak test: 1000 lifecycle cycles of create/upload/styleReload/surfaceRecreate/destroy under ASan/LSan.
