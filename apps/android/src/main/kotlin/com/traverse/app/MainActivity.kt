@@ -8,6 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import com.traverse.app.ui.components.DebugCameraOverride
 import com.traverse.app.ui.components.LocalMapHost
 import com.traverse.app.ui.components.LiveMapHost
 import androidx.compose.runtime.getValue
@@ -22,6 +23,7 @@ class MainActivity : ComponentActivity() {
     private var requestedDebugDestination by mutableStateOf<TraVerseDestination?>(null)
     private var requestedThemeOverride by mutableStateOf<TvThemeMode?>(null)
     private var requestedPreviewFixtures by mutableStateOf(false)
+    private var requestedDebugCamera by mutableStateOf<DebugCameraOverride?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -30,7 +32,9 @@ class MainActivity : ComponentActivity() {
         val appGraph = (application as TraVerseApplication).appGraph
 
         setContent {
-            val mapHost = remember(appGraph, requestedPreviewFixtures) { LiveMapHost(appGraph, requestedPreviewFixtures) }
+            val mapHost = remember(appGraph, requestedPreviewFixtures, requestedDebugCamera) {
+                LiveMapHost(appGraph, requestedPreviewFixtures, requestedDebugCamera)
+            }
             val resolvedDestination = remember(requestedDebugDestination, appGraph) {
                 TraVerseDestination.resolveInitialForColdLaunch(
                     isOnboardingCompleted = appGraph.localPreferences.isOnboardingCompleted,
@@ -74,11 +78,22 @@ class MainActivity : ComponentActivity() {
             it.name.equals(rawTheme, ignoreCase = true) || it.id.equals(rawTheme, ignoreCase = true)
         }
         requestedPreviewFixtures = intent.getBooleanExtra(EXTRA_PREVIEW_FIXTURES, false)
+        val camLat = intent.getDoubleExtra(EXTRA_DEBUG_CAMERA_LAT, Double.NaN)
+        val camLon = intent.getDoubleExtra(EXTRA_DEBUG_CAMERA_LON, Double.NaN)
+        val camZoom = intent.getDoubleExtra(EXTRA_DEBUG_CAMERA_ZOOM, Double.NaN)
+        requestedDebugCamera = if (camLat.isFinite() && camLon.isFinite() && camZoom.isFinite()) {
+            DebugCameraOverride(latDeg = camLat, lonDeg = camLon, zoom = camZoom)
+        } else {
+            null
+        }
     }
 
     companion object {
         const val EXTRA_START_SCREEN: String = "start_screen"
         const val EXTRA_THEME_MODE: String = "theme_mode"
         const val EXTRA_PREVIEW_FIXTURES: String = "preview_fixtures"
+        const val EXTRA_DEBUG_CAMERA_LAT: String = "debug_camera_lat"
+        const val EXTRA_DEBUG_CAMERA_LON: String = "debug_camera_lon"
+        const val EXTRA_DEBUG_CAMERA_ZOOM: String = "debug_camera_zoom"
     }
 }

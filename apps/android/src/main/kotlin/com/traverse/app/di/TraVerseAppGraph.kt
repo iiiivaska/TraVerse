@@ -66,6 +66,10 @@ import com.traverse.presentation.garage.BikeGarageViewModel
 import com.traverse.presentation.garage.MaintenanceScheduleStore
 import com.traverse.presentation.imports.BulkImportViewModel
 import com.traverse.presentation.imports.ImportCheckpointStore
+import com.traverse.presentation.packs.RegionPackCatalogDescriptor
+import com.traverse.presentation.packs.RegionPackDownloadOutcome
+import com.traverse.presentation.packs.RegionPackManagerViewModel
+import com.traverse.presentation.packs.RegionPackTransferPort
 import com.traverse.presentation.paywall.BillingActionPort
 import com.traverse.presentation.paywall.BillingActionResult
 import com.traverse.presentation.paywall.PaywallViewModel
@@ -80,6 +84,7 @@ import com.traverse.storage.backup.JvmZipArchiveCodec
 import com.traverse.storage.db.cache.UnlockedHexCacheDatabase
 import com.traverse.storage.db.hk.HealthKitDatabase
 import com.traverse.storage.db.main.MainDatabase
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -199,6 +204,7 @@ class TraVerseAppGraph private constructor(
     val privacyZoneViewModel: PrivacyZoneViewModel,
     val bikeGarageViewModel: BikeGarageViewModel,
     val paywallViewModel: PaywallViewModel,
+    val regionPackManagerViewModel: RegionPackManagerViewModel,
     val regionPacksRoot: File,
     val regionPackCatalogClient: RegionPackCatalogClient,
     val regionPackDownloader: AndroidRegionPackDownloadAdapter,
@@ -749,6 +755,104 @@ class TraVerseAppGraph private constructor(
                 redactor = redactor,
                 scope = vmScope,
             )
+            val regionPackTransferPort = object : RegionPackTransferPort {
+                override suspend fun loadCatalog(): List<RegionPackCatalogDescriptor> {
+                    val catalog = runCatching { regionPackCatalogClient.fetchCatalog() }.getOrNull()
+                        ?: runCatching { regionPackCatalogClient.loadCachedCatalog() }.getOrNull()
+                        ?: return emptyList()
+                    return catalog.packs.map { entry ->
+                        RegionPackCatalogDescriptor(
+                            packId = entry.packId,
+                            displayName = entry.displayName,
+                            sizeBytes = entry.totalBytes,
+                            totalRideableHexCount = entry.hexCount.toLong(),
+                            packVersion = entry.epoch,
+                            graphEpochId = entry.epoch,
+                        )
+                    }
+                }
+
+                override suspend fun downloadPack(
+                    packId: String,
+                    onProgress: (Double) -> Unit,
+                ): RegionPackDownloadOutcome {
+                    val progressJob = vmScope.launch {
+                        regionPackInstallCoordinator.uiState.collect { st ->
+                            if (st is RegionPackDownloadUiState.Downloading) {
+                                onProgress(st.fraction)
+                            }
+                        }
+                    }
+                    return try {
+                        val result = regionPackDownloader.resumeDownload(packId)
+                        if (!result.isComplete) {
+                            RegionPackDownloadOutcome.Cancelled
+                        } else {
+                            val packDir = File(regionPacksRoot, packId)
+                            val catalogEntry = regionPackInstallCoordinator.catalog.value
+                                ?.packs
+                                ?.firstOrNull { it.packId == packId }
+                            val metadata = result.installedMetadata
+                                ?: RegionPackManifestParser.parseInstalledDirectory(
+                                    packDirectory = packDir,
+                                    catalogEntry = catalogEntry,
+                                    fallbackHexCount = (resolvedDemProvider as? RegionPackDemProvider)?.totalRideableHexCount(packId),
+                                )
+                            if (metadata != null) {
+                                RegionPackDownloadOutcome.Installed(
+                                    metadata.toRegionPack(
+                                        downloadedAtMs = clock.nowEpochMs(),
+                                        isHomePack = false,
+                                        fallbackHexCount = (resolvedDemProvider as? RegionPackDemProvider)?.totalRideableHexCount(packId),
+                                    ),
+                                )
+                            } else {
+                                RegionPackDownloadOutcome.Failure("Не удалось прочитать manifest.json пака $packId")
+                            }
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (err: Throwable) {
+                        RegionPackDownloadOutcome.Failure(
+                            redactor.redactMessage(err.message ?: "Не удалось загрузить регион"),
+                        )
+                    } finally {
+                        progressJob.cancel()
+                    }
+                }
+
+                override fun cancelDownload(packId: String) {
+                    regionPackInstallCoordinator.deferToWifi()
+                }
+
+                override suspend fun activatePack(packId: String): Boolean {
+                    // INVARIANT: close previous Valhalla tile reader before mounting newly activated pack.
+                    runCatching { routingAdapter.close() }
+                    val activated = regionPackInstallCoordinator.activateInstalledPack(packId)
+                    if (activated) {
+                        atlasMapViewModel.onIntent(AtlasMapIntent.SelectRegionPack(packId))
+                    }
+                    return activated
+                }
+
+                override suspend fun deletePackFiles(packId: String): Boolean {
+                    if (localPreferences.activeRegionPackId == packId) {
+                        runCatching { routingAdapter.close() }
+                    }
+                    val deleted = regionPackDownloader.deletePackFiles(packId)
+                    if (deleted) {
+                        regionPackInstallCoordinator.handlePackDeleted(packId)
+                    }
+                    return deleted
+                }
+            }
+            val regionPackManagerViewModel = RegionPackManagerViewModel(
+                storagePort = storageHandle.repository,
+                transferPort = regionPackTransferPort,
+                entitlementEngine = entitlementEngine,
+                redactor = redactor,
+                scope = vmScope,
+            )
             if (trialReminderScheduler != null) {
                 // INVARIANT: ADR-004 §3 — keep Day-11 local trial reminder synced with trial start/conversion/cancellation.
                 vmScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
@@ -793,6 +897,7 @@ class TraVerseAppGraph private constructor(
                 privacyZoneViewModel = privacyZoneViewModel,
                 bikeGarageViewModel = bikeGarageViewModel,
                 paywallViewModel = paywallViewModel,
+                regionPackManagerViewModel = regionPackManagerViewModel,
                 regionPacksRoot = regionPacksRoot,
                 regionPackCatalogClient = regionPackCatalogClient,
                 regionPackDownloader = regionPackDownloader,

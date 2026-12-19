@@ -145,6 +145,17 @@ android {
         }
     }
 
+    androidResources {
+        // INVARIANT: keep bundled world-overview-z0-z6.pmtiles uncompressed in APK so AssetManager.openFd works and APK overhead stays minimal.
+        noCompress += "pmtiles"
+    }
+
+    sourceSets {
+        getByName("main") {
+            assets.srcDirs("src/main/assets", "../../assets/basemap")
+        }
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true

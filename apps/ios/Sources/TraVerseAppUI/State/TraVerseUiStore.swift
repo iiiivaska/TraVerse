@@ -11,6 +11,9 @@ import UIKit
 @MainActor
 public final class TraVerseUiStore: ObservableObject {
     public static let themePreferenceDefaultsKey = "traverse.ui.theme_preference.v1"
+    public static let homePackQuotaIdDefaultsKey = "traverse.quota.home_region_pack_id.v1"
+    public static let homePackSwitchEpochDefaultsKey = "traverse.quota.last_home_pack_switch_epoch_ms.v1"
+    public static let homePackMaxWallClockDefaultsKey = "traverse.quota.max_seen_wall_clock_ms.v1"
 
     @Published public var currentRoute: TraVerseScreenRoute
     @Published public var themeModeOverride: TvThemeMode?
@@ -36,6 +39,7 @@ public final class TraVerseUiStore: ObservableObject {
     @Published public var manualBackup: ManualBackupUiSnapshot
     @Published public var paywall: PaywallUiSnapshot
     @Published public var healthKitOnboarding: HealthKitOnboardingUiSnapshot
+    @Published public var regionPackManager: RegionPackManagerSnapshot = .defaultCatalog
 
     @Published public private(set) var lastSharedGpxFileURL: URL?
     @Published public var lastGpxExportStatus: String?
@@ -55,6 +59,10 @@ public final class TraVerseUiStore: ObservableObject {
     public var onRegenerateQuest: (@MainActor () async -> Void)?
     public var onOpenAppSettings: (@MainActor () -> Void)?
     public var onUserLocationUpdated: (@MainActor (RedactedGeoPoint) -> Void)?
+    public var onDownloadManagedRegionPack: (@MainActor (String, @escaping @MainActor (Double) -> Void) async throws -> Bool)?
+    public var onCancelManagedRegionPackDownload: (@MainActor (String) -> Void)?
+    public var onActivateManagedRegionPack: (@MainActor (String) async -> Bool)?
+    public var onDeleteManagedRegionPack: (@MainActor (String) async -> Bool)?
     private let refreshMapCells: (@MainActor () async throws -> Void)?
     private let backupPort: (any TraVerseAtlasBackupPort)?
     private let activityImportPort: (any TraVerseActivityImportPort)?
@@ -70,6 +78,11 @@ public final class TraVerseUiStore: ObservableObject {
     private var activeQuestTotalDistanceMeters: Double = 0.0
     private var hasPendingQuestStart: Bool = false
     private var pendingQuestTitle: String?
+    private var isAwaitingCreatedPrivacyZoneSync: Bool = false
+    private var knownPrivacyZoneIds: Set<String> = []
+    private var knownPrivacyZoneIdsBeforeCreate: Set<String> = []
+    private var pendingCreatedPrivacyZoneName: String?
+    private var managedPackDownloadTask: Task<Void, Never>?
     private var rideElapsedTimerTask: Task<Void, Never>?
     private var chainWearCommitTask: Task<Void, Never>?
     private var padsWearCommitTask: Task<Void, Never>?
@@ -90,6 +103,7 @@ public final class TraVerseUiStore: ObservableObject {
         rideElapsedTimerTask?.cancel()
         chainWearCommitTask?.cancel()
         padsWearCommitTask?.cancel()
+        managedPackDownloadTask?.cancel()
     }
 
     public init(
@@ -178,6 +192,13 @@ public final class TraVerseUiStore: ObservableObject {
         self.paywall = paywall
         self.healthKitOnboarding = healthKitOnboarding
         self.intentForwarder = intentForwarder ?? Self.makeKmpIntentForwarder(graph: appGraph)
+        if let defaults = userDefaults {
+            self.regionPackManager.homePackId = defaults.string(forKey: Self.homePackQuotaIdDefaultsKey)
+            let savedSwitch = defaults.object(forKey: Self.homePackSwitchEpochDefaultsKey) as? NSNumber
+            self.regionPackManager.lastHomePackSwitchEpochMs = savedSwitch?.int64Value
+            let savedClock = defaults.object(forKey: Self.homePackMaxWallClockDefaultsKey) as? NSNumber
+            self.regionPackManager.maxSeenWallClockMs = savedClock?.int64Value ?? 0
+        }
         applyDevProEntitlementOverrideIfNeeded()
     }
 
@@ -1369,6 +1390,15 @@ public final class TraVerseUiStore: ObservableObject {
             }
             if let savedZoneId = saveResult.zoneId {
                 privacyZone.editingZoneId = savedZoneId
+                isAwaitingCreatedPrivacyZoneSync = false
+                pendingCreatedPrivacyZoneName = nil
+                knownPrivacyZoneIds.insert(savedZoneId)
+            } else if !isUpdatingExisting {
+                // INVARIANT: CreateZone completes asynchronously in KMP; wait for the next emitted zones snapshot instead of binding to a stale zone ID.
+                privacyZone.editingZoneId = nil
+                isAwaitingCreatedPrivacyZoneSync = true
+                knownPrivacyZoneIdsBeforeCreate = knownPrivacyZoneIds
+                pendingCreatedPrivacyZoneName = privacyZone.zoneName
             }
             privacyZone.isExistingZoneCenterLocked = true
             atlasMap.privacyZoneMasked = true
@@ -1394,6 +1424,373 @@ public final class TraVerseUiStore: ObservableObject {
 
     public func savePrivacyZoneAndOpenGarage() {
         savePrivacyZone()
+    }
+
+    public func applyObservedPrivacyZones(
+        _ zones: [ObservedPrivacyZoneSnapshot],
+        canCreateMore: Bool,
+        isLoading: Bool = false,
+        isSaving: Bool = false,
+        errorMessage: String? = nil
+    ) {
+        privacyZone.isLoading = isLoading
+        privacyZone.isSaving = isSaving
+        privacyZone.activeZoneCount = zones.count
+        privacyZone.canCreateMore = canCreateMore
+
+        let selected: ObservedPrivacyZoneSnapshot? = {
+            if isAwaitingCreatedPrivacyZoneSync {
+                let newlyAdded = zones.filter { !knownPrivacyZoneIdsBeforeCreate.contains($0.id) }
+                if let exactByName = newlyAdded.last(where: { $0.name == pendingCreatedPrivacyZoneName }) {
+                    return exactByName
+                }
+                if let lastNew = newlyAdded.last {
+                    return lastNew
+                }
+                return nil
+            }
+            if let editingId = privacyZone.editingZoneId,
+               let match = zones.first(where: { $0.id == editingId }) {
+                return match
+            }
+            if !privacyZone.isExistingZoneCenterLocked && privacyZone.selectedCenter != nil {
+                return nil
+            }
+            return zones.first
+        }()
+
+        knownPrivacyZoneIds = Set(zones.map(\.id))
+
+        if let selected {
+            isAwaitingCreatedPrivacyZoneSync = false
+            pendingCreatedPrivacyZoneName = nil
+            privacyZone.editingZoneId = selected.id
+            privacyZone.isExistingZoneCenterLocked = true
+            privacyZone.zoneName = selected.name
+            privacyZone.radiusMeters = max(
+                PrivacyZoneUiSnapshot.minHomeRadiusMeters,
+                Int(selected.radiusMeters.rounded())
+            )
+            privacyZone.selectedCenter = RedactedGeoPoint(
+                latDeg: selected.centerLatDeg,
+                lonDeg: selected.centerLonDeg
+            )
+        } else if zones.isEmpty && !isAwaitingCreatedPrivacyZoneSync {
+            privacyZone.editingZoneId = nil
+            privacyZone.isExistingZoneCenterLocked = false
+        }
+        privacyZone.errorMessage = errorMessage
+    }
+
+    // MARK: - Multi-Pack Region Manager (v1.1-A)
+
+    public func configureRegionPackCatalog(
+        entries: [RegionPackCatalogEntry],
+        installedPackIds: Set<String>,
+        activePackId: String?,
+        nowEpochMs: Int64 = Int64(Date().timeIntervalSince1970 * 1_000.0)
+    ) {
+        let baseItems: [RegionPackManagerItemSnapshot]
+        if entries.isEmpty {
+            baseItems = RegionPackManagerSnapshot.defaultFallbackPacks
+        } else {
+            var seen = Set<String>()
+            var merged: [RegionPackManagerItemSnapshot] = []
+            for entry in entries where seen.insert(entry.packId).inserted {
+                merged.append(
+                    RegionPackManagerItemSnapshot(
+                        packId: entry.packId,
+                        displayName: entry.displayName,
+                        sizeBytes: entry.totalBytes,
+                        hexCount: entry.hexCount,
+                        epoch: entry.epoch
+                    )
+                )
+            }
+            for fallback in RegionPackManagerSnapshot.defaultFallbackPacks where seen.insert(fallback.packId).inserted {
+                merged.append(fallback)
+            }
+            baseItems = merged
+        }
+
+        let resolvedActiveId = activePackId.flatMap { installedPackIds.contains($0) ? $0 : nil }
+            ?? installedPackIds.sorted().first
+        if regionPackManager.homePackId == nil, let resolvedActiveId {
+            regionPackManager.homePackId = resolvedActiveId
+            persistRegionPackQuota()
+        }
+        let homeId = regionPackManager.homePackId
+        let downloadingId = regionPackManager.downloadingPackId
+        let existingProgress = Dictionary(
+            uniqueKeysWithValues: regionPackManager.packs.map { ($0.packId, $0.downloadFraction) }
+        )
+
+        regionPackManager.activePackId = resolvedActiveId
+        regionPackManager.packs = baseItems.map { item in
+            let isDownloaded = installedPackIds.contains(item.packId)
+            let isDownloading = downloadingId == item.packId
+            return RegionPackManagerItemSnapshot(
+                packId: item.packId,
+                displayName: item.displayName,
+                sizeBytes: item.sizeBytes,
+                hexCount: item.hexCount,
+                epoch: item.epoch,
+                isDownloaded: isDownloaded,
+                isActive: isDownloaded && item.packId == resolvedActiveId,
+                isHomePack: item.packId == homeId,
+                isDownloading: isDownloading,
+                downloadFraction: isDownloading ? (existingProgress[item.packId] ?? 0.0) : (isDownloaded ? 1.0 : 0.0)
+            )
+        }
+        refreshRegionPackQuotaBanner(nowEpochMs: nowEpochMs)
+    }
+
+    public func downloadManagedRegionPack(
+        packId: String,
+        nowEpochMs: Int64 = Int64(Date().timeIntervalSince1970 * 1_000.0)
+    ) async {
+        regionPackManager.errorMessage = nil
+        guard regionPackManager.downloadingPackId == nil else {
+            if regionPackManager.downloadingPackId != packId {
+                regionPackManager.errorMessage = "Дождитесь завершения текущей загрузки или отмените её."
+            }
+            return
+        }
+        if let existing = regionPackManager.packs.first(where: { $0.packId == packId }), existing.isDownloaded {
+            await activateManagedRegionPack(packId: packId)
+            return
+        }
+
+        let effectiveNow = max(max(0, nowEpochMs), regionPackManager.maxSeenWallClockMs)
+        regionPackManager.maxSeenWallClockMs = effectiveNow
+        persistRegionPackQuota()
+
+        let hasPro = effectiveHasProAccess
+        if !hasPro && regionPackManager.downloadedPackCount >= RegionPackManagerSnapshot.freeMaxDownloadedPacks {
+            refreshRegionPackQuotaBanner(nowEpochMs: effectiveNow)
+            navigate(to: .paywallProOffer)
+            return
+        }
+
+        var pendingHomeId = regionPackManager.homePackId
+        var pendingSwitchEpochMs = regionPackManager.lastHomePackSwitchEpochMs
+        if !hasPro {
+            if let currentHome = regionPackManager.homePackId, currentHome != packId {
+                if let lastSwitch = regionPackManager.lastHomePackSwitchEpochMs {
+                    let elapsed = effectiveNow - lastSwitch
+                    if elapsed < RegionPackManagerSnapshot.homePackSwitchCooldownMs {
+                        let remainingMs = RegionPackManagerSnapshot.homePackSwitchCooldownMs - elapsed
+                        let days = Int(max(1, (remainingMs + RegionPackManagerSnapshot.dayMs - 1) / RegionPackManagerSnapshot.dayMs))
+                        regionPackManager.homePackCooldownDaysRemaining = days
+                        regionPackManager.freeLimitBannerMessage =
+                            "Смена домашнего региона на Free доступна через \(days) дн. Свой домашний пак можно перекачать бесплатно, или откройте безлимит в TraVerse Pro."
+                        navigate(to: .paywallProOffer)
+                        return
+                    }
+                }
+                pendingHomeId = packId
+                pendingSwitchEpochMs = effectiveNow
+            } else if regionPackManager.homePackId == nil {
+                pendingHomeId = packId
+            }
+        } else if regionPackManager.homePackId == nil {
+            pendingHomeId = packId
+        }
+
+        regionPackManager.downloadingPackId = packId
+        updateManagedPackItem(packId: packId) { item in
+            item.isDownloading = true
+            item.downloadFraction = 0.0
+        }
+
+        let task = Task<Void, Never> { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.regionPackManager.downloadingPackId == packId {
+                    self.regionPackManager.downloadingPackId = nil
+                }
+                self.updateManagedPackItem(packId: packId) { item in
+                    item.isDownloading = false
+                }
+            }
+
+            do {
+                let completed: Bool
+                if let handler = self.onDownloadManagedRegionPack {
+                    completed = try await handler(packId) { [weak self] fraction in
+                        self?.updateManagedPackItem(packId: packId) { item in
+                            item.isDownloading = true
+                            item.downloadFraction = min(max(fraction, 0.0), 1.0)
+                        }
+                    }
+                } else if let downloadPort = self.regionPackDownloadPort {
+                    let res = try await downloadPort.resumeDownload(packName: packId)
+                    completed = res.isComplete
+                    if completed, let onInstalled = self.onRegionPackInstalled {
+                        await onInstalled(packId)
+                    }
+                } else {
+                    completed = true
+                }
+
+                guard !Task.isCancelled else { return }
+                if completed {
+                    self.regionPackManager.homePackId = pendingHomeId
+                    self.regionPackManager.lastHomePackSwitchEpochMs = pendingSwitchEpochMs
+                    self.persistRegionPackQuota()
+                    self.regionPackManager.activePackId = packId
+                    self.regionPackManager.packs = self.regionPackManager.packs.map { item in
+                        var copy = item
+                        if copy.packId == packId {
+                            copy.isDownloaded = true
+                            copy.downloadFraction = 1.0
+                        }
+                        copy.isActive = copy.isDownloaded && copy.packId == packId
+                        copy.isHomePack = copy.packId == pendingHomeId
+                        return copy
+                    }
+                    if let installedItem = self.regionPackManager.packs.first(where: { $0.packId == packId }) {
+                        self.atlasMap.activePackName = installedItem.displayName
+                        self.atlasMap.activePackSizeLabel = installedItem.sizeLabel
+                        self.atlasMap.activeDownloadProgress = 1.0
+                    }
+                    self.refreshRegionPackQuotaBanner(nowEpochMs: effectiveNow)
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                self.regionPackManager.errorMessage = "Не удалось скачать регион. Проверьте сеть и повторите попытку."
+            }
+        }
+        managedPackDownloadTask = task
+        await task.value
+    }
+
+    public func cancelManagedRegionPackDownload(packId: String) {
+        guard regionPackManager.downloadingPackId == packId else { return }
+        onCancelManagedRegionPackDownload?(packId)
+        managedPackDownloadTask?.cancel()
+        managedPackDownloadTask = nil
+        regionPackManager.downloadingPackId = nil
+        updateManagedPackItem(packId: packId) { item in
+            item.isDownloading = false
+            item.downloadFraction = 0.0
+        }
+    }
+
+    public func activateManagedRegionPack(packId: String) async {
+        guard let target = regionPackManager.packs.first(where: { $0.packId == packId }),
+              target.isDownloaded else {
+            regionPackManager.errorMessage = "Регион ещё не скачан на устройство."
+            return
+        }
+        if let handler = onActivateManagedRegionPack {
+            let ok = await handler(packId)
+            guard ok else {
+                regionPackManager.errorMessage = "Не удалось переключить активный регион."
+                return
+            }
+        }
+        regionPackManager.activePackId = packId
+        regionPackManager.packs = regionPackManager.packs.map { item in
+            var copy = item
+            copy.isActive = copy.isDownloaded && copy.packId == packId
+            return copy
+        }
+        atlasMap.activePackName = target.displayName
+        atlasMap.activePackSizeLabel = target.sizeLabel
+        atlasMap.locationTitle = target.displayName
+        atlasMap.activeDownloadProgress = 1.0
+    }
+
+    public func deleteManagedRegionPack(
+        packId: String,
+        nowEpochMs: Int64 = Int64(Date().timeIntervalSince1970 * 1_000.0)
+    ) async {
+        if regionPackManager.downloadingPackId == packId {
+            cancelManagedRegionPackDownload(packId: packId)
+        }
+        if let handler = onDeleteManagedRegionPack {
+            let deleted = await handler(packId)
+            guard deleted else {
+                regionPackManager.errorMessage = "Не удалось удалить файлы региона с диска."
+                return
+            }
+        }
+
+        // INVARIANT: ADR-004 §2.3 anti-abuse — deleting pack files clears isDownloaded only;
+        // homePackId and lastHomePackSwitchEpochMs MUST remain preserved.
+        regionPackManager.packs = regionPackManager.packs.map { item in
+            var copy = item
+            if copy.packId == packId {
+                copy.isDownloaded = false
+                copy.isActive = false
+                copy.downloadFraction = 0.0
+            }
+            return copy
+        }
+
+        if regionPackManager.activePackId == packId {
+            if let fallback = regionPackManager.packs.first(where: \.isDownloaded) {
+                await activateManagedRegionPack(packId: fallback.packId)
+            } else {
+                regionPackManager.activePackId = nil
+                atlasMap.activePackName = "Глобальная карта z0–z6"
+                atlasMap.activePackSizeLabel = "2.2 МБ"
+                atlasMap.activeDownloadProgress = 0.0
+                (mapViewportProvider as? LiveMapLibreViewportProvider)?.unmountInstalledPack()
+            }
+        }
+        refreshRegionPackQuotaBanner(nowEpochMs: nowEpochMs)
+    }
+
+    public func refreshRegionPackQuotaBanner(
+        nowEpochMs: Int64 = Int64(Date().timeIntervalSince1970 * 1_000.0)
+    ) {
+        if effectiveHasProAccess {
+            regionPackManager.homePackCooldownDaysRemaining = nil
+            regionPackManager.freeLimitBannerMessage = nil
+            return
+        }
+        let effectiveNow = max(max(0, nowEpochMs), regionPackManager.maxSeenWallClockMs)
+        var cooldownDays: Int?
+        if let lastSwitch = regionPackManager.lastHomePackSwitchEpochMs {
+            let elapsed = effectiveNow - lastSwitch
+            if elapsed < RegionPackManagerSnapshot.homePackSwitchCooldownMs {
+                let remainingMs = RegionPackManagerSnapshot.homePackSwitchCooldownMs - elapsed
+                cooldownDays = Int(max(1, (remainingMs + RegionPackManagerSnapshot.dayMs - 1) / RegionPackManagerSnapshot.dayMs))
+            }
+        }
+        regionPackManager.homePackCooldownDaysRemaining = cooldownDays
+        if let cooldownDays {
+            regionPackManager.freeLimitBannerMessage =
+                "Смена домашнего региона на Free доступна через \(cooldownDays) дн. Свой домашний пак можно перекачать бесплатно, или откройте безлимит в TraVerse Pro."
+        } else if regionPackManager.downloadedPackCount >= RegionPackManagerSnapshot.freeMaxDownloadedPacks {
+            regionPackManager.freeLimitBannerMessage =
+                "Free: 1 скачанный регион одновременно. Удалите текущий (смена раз в 30 дн.) или откройте безлимит в TraVerse Pro."
+        } else {
+            regionPackManager.freeLimitBannerMessage = nil
+        }
+    }
+
+    private func updateManagedPackItem(packId: String, mutate: (inout RegionPackManagerItemSnapshot) -> Void) {
+        regionPackManager.packs = regionPackManager.packs.map { item in
+            guard item.packId == packId else { return item }
+            var copy = item
+            mutate(&copy)
+            return copy
+        }
+    }
+
+    private func persistRegionPackQuota() {
+        guard let defaults = userDefaults else { return }
+        if let homeId = regionPackManager.homePackId {
+            defaults.set(homeId, forKey: Self.homePackQuotaIdDefaultsKey)
+        }
+        if let switchMs = regionPackManager.lastHomePackSwitchEpochMs {
+            defaults.set(NSNumber(value: switchMs), forKey: Self.homePackSwitchEpochDefaultsKey)
+        }
+        defaults.set(NSNumber(value: regionPackManager.maxSeenWallClockMs), forKey: Self.homePackMaxWallClockDefaultsKey)
     }
 
     public func selectGarageTab(_ selection: TvPillSelection) {

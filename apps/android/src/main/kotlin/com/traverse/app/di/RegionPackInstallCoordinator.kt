@@ -75,6 +75,14 @@ class RegionPackInstallCoordinator(
     private var lastTotalBytes: Long = 0L
     private var lastFraction: Double = 0.0
 
+    fun installedPackIdsOnDisk(): Set<String> =
+        regionPacksRoot.listFiles()
+            ?.asSequence()
+            ?.filter { it.isDirectory && RegionPackPathValidator.isValidPackId(it.name) && isPackInstalledOnDisk(it) }
+            ?.map { it.name }
+            ?.toSet()
+            ?: emptySet()
+
     private fun findBestInstalledPackIdOnDisk(): String? {
         val candidates = linkedSetOf<String>()
         if (defaultPackId == AndroidLocalPreferences.FULL_MOSCOW_PACK_ID ||
@@ -84,9 +92,10 @@ class RegionPackInstallCoordinator(
         }
         candidates.add(defaultPackId)
         candidates.add(AndroidLocalPreferences.LEGACY_MOSCOW_CENTER_PACK_ID)
-        return candidates.firstOrNull { id ->
+        candidates.firstOrNull { id ->
             RegionPackPathValidator.isValidPackId(id) && isPackInstalledOnDisk(File(regionPacksRoot, id))
-        }
+        }?.let { return it }
+        return installedPackIdsOnDisk().sorted().firstOrNull()
     }
 
     private fun resolveInitialState(): RegionPackDownloadUiState {
@@ -236,6 +245,51 @@ class RegionPackInstallCoordinator(
                     // Keep legacy ru-mow-moscow-center mounted and untouched on soft background upgrade failure.
                 }
             }
+        }
+    }
+
+    suspend fun activateInstalledPack(packId: String): Boolean {
+        if (!RegionPackPathValidator.isValidPackId(packId)) return false
+        val packDir = File(regionPacksRoot, packId)
+        if (!isPackInstalledOnDisk(packDir)) return false
+        val catalogEntry = _catalog.value?.packs?.firstOrNull { it.packId == packId }
+        val metadata = RegionPackManifestParser.parseInstalledDirectory(
+            packDirectory = packDir,
+            catalogEntry = catalogEntry,
+            fallbackHexCount = demHexCountProvider(packId),
+        )
+        onActivePackIdChanged(packId)
+        synchronized(stateLock) {
+            lastFraction = 1.0
+            _uiState.value = RegionPackDownloadUiState.Installed(
+                packDir = packDir,
+                bbox = metadata?.bbox ?: catalogEntry?.bbox,
+            )
+        }
+        onAtlasReload()
+        if (metadata != null) {
+            onPackMounted?.invoke(metadata)
+        }
+        return true
+    }
+
+    suspend fun handlePackDeleted(packId: String) {
+        val currentlyMountedId = synchronized(stateLock) {
+            (_uiState.value as? RegionPackDownloadUiState.Installed)?.packDir?.name
+        }
+        if (currentlyMountedId == packId) {
+            val fallbackId = installedPackIdsOnDisk().firstOrNull { it != packId }
+            if (fallbackId != null) {
+                activateInstalledPack(fallbackId)
+                return
+            }
+            synchronized(stateLock) {
+                lastDownloadedBytes = 0L
+                lastTotalBytes = 0L
+                lastFraction = 0.0
+                _uiState.value = RegionPackDownloadUiState.Idle
+            }
+            onAtlasReload()
         }
     }
 

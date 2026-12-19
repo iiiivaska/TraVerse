@@ -21,6 +21,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.traverse.adapters.nativebridge.*
+import com.traverse.app.di.OverviewBasemapExtractor
 import com.traverse.app.di.RegionPackCatalogBBox
 import com.traverse.app.di.RegionPackDownloadUiState
 import com.traverse.app.di.TraVerseAppGraph
@@ -80,7 +81,17 @@ internal object LiveMapCameraPolicy {
     }
 }
 
-internal class LiveMapHost(val graph: TraVerseAppGraph, val preview: Boolean) {
+internal data class DebugCameraOverride(
+    val latDeg: Double,
+    val lonDeg: Double,
+    val zoom: Double,
+)
+
+internal class LiveMapHost(
+    val graph: TraVerseAppGraph,
+    val preview: Boolean,
+    val debugCameraOverride: DebugCameraOverride? = null,
+) {
     val downloadState: StateFlow<RegionPackDownloadUiState>
         get() = graph.regionPackInstallCoordinator.uiState
 
@@ -135,61 +146,153 @@ internal val moscowQuestWaypoints =
 private fun Color.css() =
     "rgb(${(red * 255).toInt()},${(green * 255).toInt()},${(blue * 255).toInt()})"
 
-internal fun offlineStyle(tiles: File, theme: TvTheme, relief: Boolean): String {
+internal fun offlineStyle(tiles: File, theme: TvTheme, relief: Boolean): String =
+    offlineStyle(
+        overviewTiles = null,
+        regionalTiles = tiles,
+        regionalPackBBox = null,
+        theme = theme,
+        relief = relief,
+    )
+
+internal fun offlineStyle(
+    overviewTiles: File?,
+    regionalTiles: File?,
+    regionalPackBBox: RegionPackCatalogBBox?,
+    theme: TvTheme,
+    relief: Boolean,
+): String {
     val m = theme.mapFog
-    fun layer(id: String, type: String, source: String, paint: String, filter: String = "") =
-        """{"id":"$id","type":"$type","source":"moscow","source-layer":"$source",$filter"paint":{$paint}}"""
-    val layers =
-        listOf(
-            """{"id":"ground","type":"background","paint":{"background-color":"${m.groundHex}"}}""",
-            layer("landuse", "fill", "landuse", """"fill-color":"${m.groundHex}""""),
-            layer(
-                "parks",
-                "fill",
-                "park",
-                """"fill-color":"${m.parkHex}","fill-opacity":0.92""",
-            ),
-            layer("water", "fill", "water", """"fill-color":"${m.waterHex}""""),
-            layer(
-                "water-stroke",
-                "line",
-                "water",
-                """"line-color":"${m.waterStrokeHex}","line-width":1.5""",
-            ),
-            layer(
-                "roads-casing",
-                "line",
-                "transportation",
-                """"line-color":"${m.roadCasingHex}","line-width":["interpolate",["linear"],["zoom"],11,1.6,16,6.2]""",
-            ),
-            layer(
-                "roads",
-                "line",
-                "transportation",
-                """"line-color":"${m.roadFillHex}","line-width":["interpolate",["linear"],["zoom"],11,0.8,16,4.0]""",
-            ),
-            layer(
-                "cycleways",
-                "line",
-                "transportation",
-                """"line-color":"${m.cyclewayHex}","line-width":2.8,"line-dasharray":[6,4]""",
-                """"filter":["==","class","cycleway"],""",
-            ),
-            layer(
-                "buildings-3d",
-                "fill-extrusion",
-                "building",
-                """"fill-extrusion-color":"${m.roadCasingHex}","fill-extrusion-opacity":0.45,"fill-extrusion-height":["*",["to-number",["get","render_height"],4],${if (relief) 1.5 else 1.0}]""",
-            ),
-            """{"id":"planned-route","type":"line","source":"route","paint":{"line-color":"${m.plannedRouteHex}","line-width":3.6,"line-dasharray":[7,6]}}""",
+    fun layer(
+        id: String,
+        type: String,
+        sourceId: String,
+        sourceLayer: String,
+        paint: String,
+        filter: String = "",
+        minZoom: Int? = null,
+    ): String {
+        val minZoomFragment = if (minZoom != null) """"minzoom":$minZoom,""" else ""
+        return """{"id":"$id","type":"$type","source":"$sourceId","source-layer":"$sourceLayer",$minZoomFragment$filter"paint":{$paint}}"""
+    }
+
+    val sources = mutableListOf<String>()
+    if (overviewTiles != null) {
+        sources += """"overview":{"type":"vector","url":"pmtiles://file://${overviewTiles.absolutePath}","attribution":"$OSM_ATTRIBUTION"}"""
+    }
+    if (regionalTiles != null) {
+        sources += """"regional":{"type":"vector","url":"pmtiles://file://${regionalTiles.absolutePath}","attribution":"$OSM_ATTRIBUTION"}"""
+    }
+    if (regionalTiles != null && regionalPackBBox != null) {
+        val minLon = regionalPackBBox.minLon
+        val minLat = regionalPackBBox.minLat
+        val maxLon = regionalPackBBox.maxLon
+        val maxLat = regionalPackBBox.maxLat
+        sources += """"regional-mask":{"type":"geojson","data":{"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[$minLon,$minLat],[$maxLon,$minLat],[$maxLon,$maxLat],[$minLon,$maxLat],[$minLon,$minLat]]]}}}"""
+    }
+    sources += """"route":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
+
+    val layers = mutableListOf<String>()
+    layers += """{"id":"ground","type":"background","paint":{"background-color":"${m.groundHex}"}}"""
+
+    if (overviewTiles != null) {
+        // INVARIANT: no maxzoom cap on overview layers so MapLibre overzooms z6 everywhere outside a downloaded regional pack.
+        layers += layer("overview-landcover", "fill", "overview", "landcover", """"fill-color":"${m.groundHex}","fill-opacity":0.65""")
+        layers += layer("overview-landuse", "fill", "overview", "landuse", """"fill-color":"${m.groundHex}"""")
+        layers += layer("overview-parks", "fill", "overview", "park", """"fill-color":"${m.parkHex}","fill-opacity":0.85""")
+        layers += layer("overview-water", "fill", "overview", "water", """"fill-color":"${m.waterHex}"""")
+        layers += layer("overview-waterways", "line", "overview", "waterway", """"line-color":"${m.waterStrokeHex}","line-width":1.0""")
+        layers += layer(
+            "overview-boundaries",
+            "line",
+            "overview",
+            "boundary",
+            """"line-color":"${m.roadCasingHex}","line-width":1.0,"line-dasharray":[4,3]""",
         )
-    return """{"version":8,"sources":{"moscow":{"type":"vector","url":"pmtiles://file://${tiles.absolutePath}","attribution":"$OSM_ATTRIBUTION"},"route":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}},"layers":[${layers.joinToString()}]}"""
+        layers += layer(
+            "overview-roads",
+            "line",
+            "overview",
+            "transportation",
+            """"line-color":"${m.roadFillHex}","line-width":["interpolate",["linear"],["zoom"],2,0.5,6,1.6,10,2.4]""",
+        )
+        layers += layer(
+            "overview-places",
+            "circle",
+            "overview",
+            "place",
+            """"circle-color":"${theme.colors.inkSecondary.css()}","circle-radius":["interpolate",["linear"],["zoom"],1,1.5,6,3.2]""",
+        )
+    }
+
+    if (regionalTiles != null && regionalPackBBox != null) {
+        // INVARIANT: cover coarse z6 overview vectors strictly inside packBBox at street zooms z7+.
+        layers += """{"id":"regional-ground","type":"fill","source":"regional-mask","minzoom":7,"paint":{"fill-color":"${m.groundHex}","fill-opacity":1.0}}"""
+    }
+
+    if (regionalTiles != null) {
+        val regionalMinZoom = if (overviewTiles != null) 7 else null
+        layers += layer("landuse", "fill", "regional", "landuse", """"fill-color":"${m.groundHex}"""", minZoom = regionalMinZoom)
+        layers += layer(
+            "parks",
+            "fill",
+            "regional",
+            "park",
+            """"fill-color":"${m.parkHex}","fill-opacity":0.92""",
+            minZoom = regionalMinZoom,
+        )
+        layers += layer("water", "fill", "regional", "water", """"fill-color":"${m.waterHex}"""", minZoom = regionalMinZoom)
+        layers += layer(
+            "water-stroke",
+            "line",
+            "regional",
+            "water",
+            """"line-color":"${m.waterStrokeHex}","line-width":1.5""",
+            minZoom = regionalMinZoom,
+        )
+        layers += layer(
+            "roads-casing",
+            "line",
+            "regional",
+            "transportation",
+            """"line-color":"${m.roadCasingHex}","line-width":["interpolate",["linear"],["zoom"],11,1.6,16,6.2]""",
+            minZoom = regionalMinZoom,
+        )
+        layers += layer(
+            "roads",
+            "line",
+            "regional",
+            "transportation",
+            """"line-color":"${m.roadFillHex}","line-width":["interpolate",["linear"],["zoom"],11,0.8,16,4.0]""",
+            minZoom = regionalMinZoom,
+        )
+        layers += layer(
+            "cycleways",
+            "line",
+            "regional",
+            "transportation",
+            """"line-color":"${m.cyclewayHex}","line-width":2.8,"line-dasharray":[6,4]""",
+            """"filter":["==","class","cycleway"],""",
+            minZoom = regionalMinZoom,
+        )
+        layers += layer(
+            "buildings-3d",
+            "fill-extrusion",
+            "regional",
+            "building",
+            """"fill-extrusion-color":"${m.roadCasingHex}","fill-extrusion-opacity":0.45,"fill-extrusion-height":["*",["to-number",["get","render_height"],4],${if (relief) 1.5 else 1.0}]""",
+            minZoom = regionalMinZoom,
+        )
+    }
+
+    layers += """{"id":"planned-route","type":"line","source":"route","paint":{"line-color":"${m.plannedRouteHex}","line-width":3.6,"line-dasharray":[7,6]}}"""
+    return """{"version":8,"sources":{${sources.joinToString()}},"layers":[${layers.joinToString()}]}"""
 }
 
 @Composable
 internal fun TraVerseLiveMapLibreHost(
     host: LiveMapHost,
-    installedPackDir: File,
+    installedPackDir: File?,
     backdrop: AtlasBackdropStyle,
     privacyCenter: GeoCoordinate?,
     privacyRadiusMeters: Double,
@@ -197,8 +300,27 @@ internal fun TraVerseLiveMapLibreHost(
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val theme = LocalTvTheme.current
-    val tilesFile = remember(installedPackDir) { File(installedPackDir, "basemap.pmtiles") }
+    val tilesFile = remember(installedPackDir) {
+        installedPackDir?.let { File(it, "basemap.pmtiles").takeIf(File::isFile) }
+    }
+    var overviewTilesFile by remember(context) {
+        mutableStateOf(
+            OverviewBasemapExtractor.destinationFile(context.noBackupFilesDir)
+                .takeIf { it.isFile && it.length() > 0L },
+        )
+    }
+    LaunchedEffect(context) {
+        val extracted = withContext(Dispatchers.IO) {
+            OverviewBasemapExtractor.ensureExtracted(context)
+        }
+        if (extracted != null && extracted.absolutePath != overviewTilesFile?.absolutePath) {
+            overviewTilesFile = extracted
+        }
+    }
     val downloadState by host.downloadState.collectAsStateWithLifecycle()
+    val packBBox = remember(host, downloadState, installedPackDir) {
+        if (tilesFile != null) host.resolvePackBBox(downloadState) else null
+    }
     val hasLocationPermission by host.hasLocationPermission.collectAsStateWithLifecycle()
     val recenterTrigger by host.recenterTrigger.collectAsStateWithLifecycle()
     val view =
@@ -276,7 +398,7 @@ internal fun TraVerseLiveMapLibreHost(
             controller.close()
         }
     }
-    DisposableEffect(map, theme, relief, tilesFile) {
+    DisposableEffect(map, theme, relief, tilesFile, overviewTilesFile, packBBox) {
         val active = map
         var valid = true
         style = null
@@ -303,28 +425,48 @@ internal fun TraVerseLiveMapLibreHost(
             active.uiSettings.isAttributionEnabled = true
             active.addOnCameraIdleListener(idle)
             val camera = active.cameraPosition
+            val debugCamera = host.debugCameraOverride
             val defaultTarget = LiveMapCameraPolicy.resolveRecenterTarget(
                 hasLocationPermission = false,
                 lastKnownUserLocation = null,
-                installedPackBBox = host.resolvePackBBox(downloadState),
+                installedPackBBox = packBBox,
             )
+            val initialZoom = if (tilesFile != null) LiveMapCameraPolicy.DEFAULT_RECENTER_ZOOM else 4.5
             active.cameraPosition =
                 CameraPosition.Builder(camera)
                     .target(
-                        if (camera.zoom < 1) {
-                            LatLng(defaultTarget.latDeg, defaultTarget.lonDeg)
-                        } else {
-                            camera.target
+                        when {
+                            debugCamera != null && camera.zoom < 1 -> LatLng(debugCamera.latDeg, debugCamera.lonDeg)
+                            camera.zoom < 1 -> LatLng(defaultTarget.latDeg, defaultTarget.lonDeg)
+                            else -> camera.target
                         },
                     )
-                    .zoom(if (camera.zoom < 1) LiveMapCameraPolicy.DEFAULT_RECENTER_ZOOM else camera.zoom)
+                    .zoom(
+                        when {
+                            debugCamera != null && camera.zoom < 1 -> debugCamera.zoom
+                            camera.zoom < 1 -> initialZoom
+                            else -> camera.zoom
+                        },
+                    )
                     .tilt(if (relief) 48.0 else 0.0)
                     .build()
-            active.setStyle(Style.Builder().fromJson(offlineStyle(tilesFile, theme, relief))) {
+            val styleJson = offlineStyle(
+                overviewTiles = overviewTilesFile,
+                regionalTiles = tilesFile,
+                regionalPackBBox = packBBox,
+                theme = theme,
+                relief = relief,
+            )
+            val fogAnchorLayerId = when {
+                tilesFile != null -> "buildings-3d"
+                overviewTilesFile != null -> "overview-roads"
+                else -> "ground"
+            }
+            active.setStyle(Style.Builder().fromJson(styleJson)) {
                 loaded ->
                 if (valid) {
                     controller.onStyleReloaded()
-                    controller.attachToMap(active, loaded, aboveLayerId = "buildings-3d")
+                    controller.attachToMap(active, loaded, aboveLayerId = fogAnchorLayerId)
                     val fog = theme.mapFog.fog
                     val frontierStroke = theme.mapFog.frontierStroke
                     val frontierHalo = theme.mapFog.frontierHalo

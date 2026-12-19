@@ -128,9 +128,9 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         }
     }
 
-    public func updateInstalledPackDirectory(_ directory: URL) {
+    public func updateInstalledPackDirectory(_ directory: URL?) {
         lock.withLock {
-            if installedPackDirectory?.standardizedFileURL != directory.standardizedFileURL {
+            if installedPackDirectory?.standardizedFileURL != directory?.standardizedFileURL {
                 currentPlannedRoute = []
             }
             installedPackDirectory = directory

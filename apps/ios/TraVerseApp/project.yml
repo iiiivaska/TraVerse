@@ -41,6 +41,8 @@ targets:
       - path: Resources/tzdata.tar
         buildPhase: resources
         optional: true
+      - path: ../../../assets/basemap/world-overview-z0-z6.pmtiles
+        buildPhase: resources
     info:
       path: Info.plist
       properties:

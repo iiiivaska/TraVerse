@@ -330,6 +330,16 @@ private final class TraVerseAppController: ObservableObject {
         uiStore.onUserLocationUpdated = { [weak self] location in
             self?.handleUserLocationUpdate(location)
         }
+        uiStore.onDownloadManagedRegionPack = { [weak self] packId, onProgress in
+            try await self?.downloadManagedRegionPack(packId: packId, onProgress: onProgress) ?? false
+        }
+        uiStore.onActivateManagedRegionPack = { [weak self] packId in
+            await self?.activateManagedRegionPack(packId: packId) ?? false
+        }
+        uiStore.onDeleteManagedRegionPack = { [weak self] packId in
+            await self?.deleteManagedRegionPack(packId: packId) ?? false
+        }
+        syncRegionPackManagerState(for: uiStore)
 
         let restoredPersistedZones = bridge.persistedZonesSnapshot()
         let restoredZones = restoredPersistedZones.map { $0.toNativeCircle() }
@@ -473,6 +483,7 @@ private final class TraVerseAppController: ObservableObject {
         }
         guard let catalog = fetched, !catalog.packs.isEmpty else { return }
         catalogEntries = catalog.packs
+        syncRegionPackManagerState(for: store)
         guard let primary = RegionPackCatalogSelector.selectPreferredPack(
             from: catalog.packs,
             userLocation: store.latestUserLocation
@@ -631,7 +642,15 @@ private final class TraVerseAppController: ObservableObject {
 
         if let (routedCoords, metrics) = result {
             if updatePackMount {
-                try? mapProvider?.mountInstalledPack(packDirectory, center: packCenter, route: routedCoords)
+                let catalogBBox = bbox.map {
+                    RegionPackCatalogBBox(minLon: $0.minLon, minLat: $0.minLat, maxLon: $0.maxLon, maxLat: $0.maxLat)
+                }
+                try? mapProvider?.mountInstalledPack(
+                    packDirectory,
+                    center: packCenter,
+                    route: routedCoords,
+                    packBBox: catalogBBox
+                )
             } else {
                 mapProvider?.updateRoute(routedCoords)
             }
@@ -684,7 +703,10 @@ private final class TraVerseAppController: ObservableObject {
             center = LiveMapLibreViewportProvider.defaultOverviewCenter
         }
 
-        let packName = catalogEntry?.displayName ?? packDirectory.lastPathComponent
+        let packName = RegionPackDisplayNameResolver.localizedName(
+            packId: packDirectory.lastPathComponent,
+            fallback: catalogEntry?.displayName
+        )
         activePackDirectory = packDirectory
         activePackBBox = resolvedBBox
         activePackCenter = center
@@ -707,9 +729,78 @@ private final class TraVerseAppController: ObservableObject {
         let totalHexCount = catalogEntry?.hexCount ?? Self.manifestHexCount(at: packDirectory) ?? activePackTotalHexCount ?? 1
         activePackTotalHexCount = totalHexCount
         store.activeRegionPackTotalHexCount = totalHexCount
+        syncRegionPackManagerState(for: store)
         await recalculateTerritoryStats(for: store)
         await refreshDatabaseSummary(for: store)
         store.reloadTerritoryCells()
+    }
+
+    private func syncRegionPackManagerState(for targetStore: TraVerseUiStore? = nil) {
+        guard let store = targetStore ?? self.store,
+              let packsRoot = storagePaths?.regionPacksDirectoryURL else { return }
+        let installedDirs = LiveMapLibreViewportProvider.installedPackDirectories(in: packsRoot)
+        let installedIds = Set(installedDirs.map(\.lastPathComponent))
+        store.configureRegionPackCatalog(
+            entries: catalogEntries,
+            installedPackIds: installedIds,
+            activePackId: activePackDirectory?.lastPathComponent
+        )
+    }
+
+    private func downloadManagedRegionPack(
+        packId: String,
+        onProgress: @escaping @MainActor (Double) -> Void
+    ) async throws -> Bool {
+        guard let paths = storagePaths, let catalog = catalogClient else { return false }
+        let adapter = LiveRegionPackDownloadAdapter(
+            root: paths.regionPacksDirectoryURL,
+            catalogClient: catalog,
+            progress: { fraction in
+                Task { @MainActor in onProgress(fraction) }
+            }
+        )
+        let result = try await adapter.resumeDownload(packName: packId)
+        if result.isComplete {
+            await handleRegionPackInstalled(packKey: packId)
+            return true
+        }
+        return false
+    }
+
+    private func activateManagedRegionPack(packId: String) async -> Bool {
+        guard let paths = storagePaths, let store else { return false }
+        guard RegionPackPathValidator.isValidPackID(packId) else { return false }
+        let targetDir = paths.regionPacksDirectoryURL.appendingPathComponent(packId, isDirectory: true)
+        guard FileManager.default.fileExists(atPath: targetDir.appendingPathComponent("basemap.pmtiles").path) else {
+            return false
+        }
+        let entry = catalogEntries.first(where: { $0.packId == packId })
+        await applyInstalledPack(at: targetDir, to: store, catalogEntry: entry)
+        return true
+    }
+
+    private func deleteManagedRegionPack(packId: String) async -> Bool {
+        guard let paths = storagePaths,
+              RegionPackPathValidator.isValidPackID(packId) else { return false }
+        let root = paths.regionPacksDirectoryURL.resolvingSymlinksInPath().standardizedFileURL
+        let target = root.appendingPathComponent(packId, isDirectory: true).resolvingSymlinksInPath().standardizedFileURL
+        guard target.deletingLastPathComponent().path == root.path else { return false }
+        do {
+            if FileManager.default.fileExists(atPath: target.path) {
+                try FileManager.default.removeItem(at: target)
+            }
+            if activePackDirectory?.lastPathComponent == packId {
+                activePackDirectory = nil
+                activePackBBox = nil
+                activePackCenter = nil
+                runtimeBridge?.updateInstalledPackDirectory(nil)
+                mapProvider?.unmountInstalledPack()
+            }
+            syncRegionPackManagerState()
+            return true
+        } catch {
+            return false
+        }
     }
 
     private static func loadOrCreateLocalRiderID() -> String {

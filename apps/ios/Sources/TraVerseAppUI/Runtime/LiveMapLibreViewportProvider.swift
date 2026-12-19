@@ -121,6 +121,9 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
 
     private let regionPacksRoot: URL
     public private(set) var basemap: URL?
+    public private(set) var packBBox: RegionPackCatalogBBox?
+    public let overviewBasemap: URL?
+    public var debugInitialZoomLevel: Double?
     public private(set) var route: [RedactedGeoPoint]
     private(set) var cells: [FogCellInput]
     @Published private(set) var revision: UInt64 = 0
@@ -200,10 +203,20 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
 
     public var hasInstalledPack: Bool { basemap != nil }
 
-    public init(installedPack: URL, regionPacksRoot: URL, route: [RedactedGeoPoint], cells: [FogCellInput], center: RedactedGeoPoint) throws {
+    public init(
+        installedPack: URL,
+        regionPacksRoot: URL,
+        route: [RedactedGeoPoint],
+        cells: [FogCellInput],
+        center: RedactedGeoPoint,
+        packBBox: RegionPackCatalogBBox? = nil,
+        overviewBasemap: URL? = nil
+    ) throws {
         let root = regionPacksRoot.resolvingSymlinksInPath().standardizedFileURL
         self.regionPacksRoot = root
         self.basemap = try Self.validatedBasemapURL(installedPack: installedPack, regionPacksRoot: root)
+        self.packBBox = packBBox ?? Self.manifestBBox(at: installedPack)
+        self.overviewBasemap = overviewBasemap ?? OfflineAtlasStyle.bundledOverviewURL()
         self.route = route
         self.cells = cells
         self.center = center
@@ -213,10 +226,13 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         regionPacksRoot: URL,
         route: [RedactedGeoPoint] = [],
         cells: [FogCellInput] = [],
-        center: RedactedGeoPoint = LiveMapLibreViewportProvider.defaultOverviewCenter
+        center: RedactedGeoPoint = LiveMapLibreViewportProvider.defaultOverviewCenter,
+        overviewBasemap: URL? = nil
     ) {
         self.regionPacksRoot = regionPacksRoot.resolvingSymlinksInPath().standardizedFileURL
         self.basemap = nil
+        self.packBBox = nil
+        self.overviewBasemap = overviewBasemap ?? OfflineAtlasStyle.bundledOverviewURL()
         self.route = route
         self.cells = cells
         self.center = center
@@ -225,12 +241,22 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     public func mountInstalledPack(
         _ installedPack: URL,
         center: RedactedGeoPoint? = nil,
-        route: [RedactedGeoPoint]? = nil
+        route: [RedactedGeoPoint]? = nil,
+        packBBox: RegionPackCatalogBBox? = nil
     ) throws {
         let validated = try Self.validatedBasemapURL(installedPack: installedPack, regionPacksRoot: regionPacksRoot)
         self.basemap = validated
+        self.packBBox = packBBox ?? Self.manifestBBox(at: installedPack)
         if let center { self.center = center }
         if let route { self.route = route }
+        revision &+= 1
+    }
+
+    public func unmountInstalledPack() {
+        guard basemap != nil || packBBox != nil else { return }
+        self.basemap = nil
+        self.packBBox = nil
+        self.route = []
         revision &+= 1
     }
 
@@ -753,6 +779,8 @@ private struct LiveAtlasMapHost: View {
         AtlasMapView(
             provider: provider,
             basemap: provider.basemap,
+            packBBox: provider.packBBox,
+            overviewBasemap: provider.overviewBasemap,
             center: provider.center,
             latestUserLocation: provider.latestUserLocation,
             revision: provider.revision,
@@ -769,6 +797,8 @@ private struct AtlasMapView: UIViewRepresentable {
     @Environment(\.tvTheme) var theme
     let provider: LiveMapLibreViewportProvider
     let basemap: URL?
+    let packBBox: RegionPackCatalogBBox?
+    let overviewBasemap: URL?
     let center: RedactedGeoPoint
     let latestUserLocation: RedactedGeoPoint?
     let revision: UInt64
@@ -835,9 +865,18 @@ private struct AtlasMapView: UIViewRepresentable {
         if initialTarget.usedRealLocation {
             context.coordinator.hasAutoCenteredOnUserLocation = true
         }
+        let initialZoom: Double = {
+            if let debugZoom = provider.debugInitialZoomLevel {
+                return debugZoom
+            }
+            if basemap == nil {
+                return overviewBasemap != nil ? 4.5 : 12.0
+            }
+            return isPostcard ? 13.0 : 15.0
+        }()
         map.setCenter(
             CLLocationCoordinate2D(latitude: initialTarget.coordinate.latDeg, longitude: initialTarget.coordinate.lonDeg),
-            zoomLevel: basemap == nil ? 12 : (isPostcard ? 13 : 15),
+            zoomLevel: initialZoom,
             animated: false
         )
         provider.registerMapView(map, style: settings.style)
@@ -849,7 +888,7 @@ private struct AtlasMapView: UIViewRepresentable {
     func updateUIView(_ map: MLNMapView, context: Context) {
         let delegate = context.coordinator
         let previous = delegate.view
-        let basemapChanged = previous.basemap != basemap
+        let basemapChanged = previous.basemap != basemap || previous.packBBox != packBBox || previous.overviewBasemap != overviewBasemap
         // INVARIANT: Reloading map.styleJSON tears down PMTiles vector tiles and causes blank-map flashes; only reload styleJSON when basemap, theme mode, relief 3D style, or provider identity changes.
         // Pure 1Hz GPS ticks and Privacy Zone radius drags update only their MLNShapeSource in-place without triggering fog submitViewport overscan.
         let syncPlan = MapOverlaySyncPlan.compute(
@@ -975,7 +1014,13 @@ private struct AtlasMapView: UIViewRepresentable {
         }
 
         func style(_ view: AtlasMapView) -> String {
-            (try? OfflineAtlasStyle.json(basemap: view.basemap, theme: view.theme, relief: view.settings.isReliefMode)) ?? "{}"
+            (try? OfflineAtlasStyle.json(
+                basemap: view.basemap,
+                packBBox: view.packBBox,
+                overviewBasemap: view.overviewBasemap,
+                theme: view.theme,
+                relief: view.settings.isReliefMode
+            )) ?? "{}"
         }
 
         @objc func tapped(_ gesture: UITapGestureRecognizer) {
