@@ -301,8 +301,11 @@ private struct AtlasManualRouteBuilderDock: View {
                 .accessibilityLabel("Закрыть конструктор маршрута")
             }
 
-            if let toast = store.atlasMap.manualRouteToastMessage {
-                TvToast(message: toast, tone: store.atlasMap.manualRouteToastIsError ? .error : .info)
+            if let toast = store.atlasMap.manualRouteToastMessage ?? store.atlasMap.errorMessage {
+                let isError = store.atlasMap.manualRouteToastMessage != nil
+                    ? store.atlasMap.manualRouteToastIsError
+                    : true
+                TvToast(message: toast, tone: isError ? .error : .info)
             }
 
             ScrollView(.horizontal, showsIndicators: false) {

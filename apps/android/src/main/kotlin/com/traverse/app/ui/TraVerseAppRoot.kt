@@ -74,6 +74,7 @@ import com.traverse.app.ui.io.TraVerseRideRecordingService
 import com.traverse.app.ui.model.BikeGarageIntentFactory
 import com.traverse.app.ui.model.BikeProfileRouteSyncPolicy
 import com.traverse.app.ui.model.InitialQuestTriggerPolicy
+import com.traverse.app.ui.model.ManualRoutePackChangePolicy
 import com.traverse.app.ui.model.PrivacyZoneChooserAction
 import com.traverse.app.ui.model.PrivacyZoneEditorCoordinator
 import com.traverse.app.ui.model.RideHudActiveTimer
@@ -864,6 +865,11 @@ fun TraVerseAppRoot(
                     is RegionPackManagerEffect.PackActivated,
                     is RegionPackManagerEffect.PackDeleted,
                     -> {
+                        if (ManualRoutePackChangePolicy.shouldClearManualRoute(effect)) {
+                            manualRouteExportStatusMessage = null
+                            appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.ClearManualRoute)
+                            appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.SetManualRouteBuilderActive(false))
+                        }
                         appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.Load)
                         refreshDatabaseSummary()
                     }
@@ -1268,7 +1274,11 @@ fun TraVerseAppRoot(
                     onRemoveManualRouteHex = removeManualRouteHex,
                     onToggleManualRouteLoop = toggleManualRouteLoop,
                     onClearManualRoute = clearManualRoute,
-                    onStartManualRouteRide = { startQuestAndEnterHud(manualRouteProjection.routeTitle) },
+                    onStartManualRouteRide = {
+                        // INVARIANT: Deactivate builder before entering Active Ride HUD while preserving plannedRoute.
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.SetManualRouteBuilderActive(false))
+                        startQuestAndEnterHud(manualRouteProjection.routeTitle)
+                    },
                     onExportManualRouteGpx = exportManualRouteGpx,
                 )
             }
@@ -1300,7 +1310,10 @@ fun TraVerseAppRoot(
                     onRemoveManualRouteHex = removeManualRouteHex,
                     onToggleManualRouteLoop = toggleManualRouteLoop,
                     onClearManualRoute = clearManualRoute,
-                    onStartManualRouteRide = { startQuestAndEnterHud(manualRouteProjection.routeTitle) },
+                    onStartManualRouteRide = {
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.SetManualRouteBuilderActive(false))
+                        startQuestAndEnterHud(manualRouteProjection.routeTitle)
+                    },
                     onExportManualRouteGpx = exportManualRouteGpx,
                 )
             }

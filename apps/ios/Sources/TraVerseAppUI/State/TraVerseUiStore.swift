@@ -63,7 +63,7 @@ public final class TraVerseUiStore: ObservableObject {
     public var onCancelManagedRegionPackDownload: (@MainActor (String) -> Void)?
     public var onActivateManagedRegionPack: (@MainActor (String) async -> Bool)?
     public var onDeleteManagedRegionPack: (@MainActor (String) async -> Bool)?
-    public var onComputeManualRoute: (@MainActor (_ waypoints: [RedactedGeoPoint], _ selectedHexes: [ManualSelectedRouteHex], _ returnToOrigin: Bool) async -> ManualComputedRouteResult?)?
+    public var onComputeManualRoute: (@MainActor (_ waypoints: [RedactedGeoPoint], _ selectedHexes: [ManualSelectedRouteHex], _ returnToOrigin: Bool, _ profile: BikeValhallaProfile) async -> ManualComputedRouteResult?)?
     public var onRestoreAutoQuest: (@MainActor () async -> Void)?
     public var onResolveH3Cell: ((RedactedGeoPoint) -> UInt64?)?
     public var onResolveH3Center: ((UInt64) -> RedactedGeoPoint?)?
@@ -870,6 +870,10 @@ public final class TraVerseUiStore: ObservableObject {
         guard atlasMap.manualRouteHasComputedRoute, manualRoutePoints.count >= 2 else { return }
         setActiveQuestRoute(manualRoutePoints, totalDistanceMeters: atlasMap.manualRouteDistanceKm * 1000.0)
         startQuestRide(questTitle: atlasMap.manualRouteTitle)
+        if !activeRide.isRideActive, let rideError = atlasMap.errorMessage, !rideError.isEmpty {
+            atlasMap.manualRouteToastIsError = true
+            atlasMap.manualRouteToastMessage = rideError
+        }
     }
 
     @discardableResult
@@ -943,7 +947,8 @@ public final class TraVerseUiStore: ObservableObject {
         atlasMap.manualRouteHasComputedRoute = false
         atlasMap.manualRouteToastMessage = nil
         atlasMap.manualRouteToastIsError = false
-        atlasMap.manualRouteProfileTag = "VALHALLA · \(bikeGarage.valhallaProfile.upperTag)"
+        let activeProfile = bikeGarage.valhallaProfile
+        atlasMap.manualRouteProfileTag = "VALHALLA · \(activeProfile.upperTag)"
 
         guard let compute = onComputeManualRoute else {
             atlasMap.isRoutingInProgress = false
@@ -951,7 +956,7 @@ public final class TraVerseUiStore: ObservableObject {
         }
 
         manualRouteTask = Task { @MainActor [weak self] in
-            let computed = await compute(waypoints, selected, returnToOrigin)
+            let computed = await compute(waypoints, selected, returnToOrigin, activeProfile)
             guard !Task.isCancelled, let self, self.manualRouteGeneration == generation else { return }
             self.atlasMap.isRoutingInProgress = false
             guard let computed, computed.routePoints.count >= 2 else {
@@ -2148,7 +2153,8 @@ public final class TraVerseUiStore: ObservableObject {
 
     @discardableResult
     public func switchActiveBikeValhallaProfile(_ profile: BikeValhallaProfile) -> Bool {
-        guard bikeGarage.valhallaProfile != profile else { return true }
+        let previousProfile = bikeGarage.valhallaProfile
+        guard previousProfile != profile else { return true }
         let currentItem = bikeGarage.bikes.first(where: { $0.id == bikeGarage.selectedBikeId })
         let saved: Bool
         if let currentItem {
@@ -2162,9 +2168,10 @@ public final class TraVerseUiStore: ObservableObject {
             bikeGarage.valhallaProfile = profile
             bikeGarage.valhallaProfileSubtitle = "Valhalla: \(profile.displayName) · По умолч."
             bikeGarage.valhallaProfileTag = profile.upperTag
+            syncManualRouteWithActiveBikeProfile(previousProfile: previousProfile)
             saved = true
         }
-        if saved {
+        if saved && !atlasMap.isManualRouteBuilderActive && atlasMap.manualSelectedHexes.isEmpty {
             regenerateQuest()
         }
         return saved
@@ -2211,6 +2218,7 @@ public final class TraVerseUiStore: ObservableObject {
         let resolvedPadsOffset = existing?.bike.padsKmOffset ?? 0.0
 
         if let forwarder = intentForwarder {
+            let previousProfile = bikeGarage.valhallaProfile
             let saved = forwarder.saveBike(
                 id: id,
                 name: trimmed,
@@ -2224,6 +2232,13 @@ public final class TraVerseUiStore: ObservableObject {
             guard saved else {
                 bikeGarage.errorMessage = "Не удалось сохранить велосипед в main.sqlite."
                 return false
+            }
+            if id == nil || id == bikeGarage.selectedBikeId || isDefault {
+                bikeGarage.valhallaProfile = profile
+                let defaultSuffix = isDefault ? " · По умолч." : ""
+                bikeGarage.valhallaProfileSubtitle = "Valhalla: \(profile.displayName)\(defaultSuffix)"
+                bikeGarage.valhallaProfileTag = profile.upperTag
+                syncManualRouteWithActiveBikeProfile(previousProfile: previousProfile)
             }
             bikeGarage.statusMessage = "Велосипед «\(trimmed)» сохранён (\(profile.displayName))"
             refreshDatabaseSummary()
@@ -2301,6 +2316,7 @@ public final class TraVerseUiStore: ObservableObject {
     }
 
     private func applySelectedGarageBike(_ item: PersistedBikeWithMileage) {
+        let previousProfile = bikeGarage.valhallaProfile
         bikeGarage.selectedBikeId = item.id
         bikeGarage.bikeName = item.bike.name
         bikeGarage.valhallaProfile = item.bike.valhallaProfile
@@ -2313,6 +2329,20 @@ public final class TraVerseUiStore: ObservableObject {
         bikeGarage.chainKmLimit = max(1, Int(item.bike.chainKmLimit.rounded()))
         bikeGarage.padsKmCurrent = item.padsKmCurrent
         bikeGarage.padsKmLimit = max(1, Int(item.bike.padsKmLimit.rounded()))
+        syncManualRouteWithActiveBikeProfile(previousProfile: previousProfile)
+    }
+
+    private func syncManualRouteWithActiveBikeProfile(previousProfile: BikeValhallaProfile) {
+        let nextProfile = bikeGarage.valhallaProfile
+        if atlasMap.isManualRouteBuilderActive || !atlasMap.manualSelectedHexes.isEmpty {
+            atlasMap.manualRouteProfileTag = "VALHALLA · \(nextProfile.upperTag)"
+        }
+        if previousProfile != nextProfile && !atlasMap.manualSelectedHexes.isEmpty {
+            launchManualRouteComputation(
+                selected: atlasMap.manualSelectedHexes,
+                returnToOrigin: atlasMap.manualRouteReturnToOrigin
+            )
+        }
     }
 
     public func updateChainWearScrubber(_ normalizedValue: Double) {

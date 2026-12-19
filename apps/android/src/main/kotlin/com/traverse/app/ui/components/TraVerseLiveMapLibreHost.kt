@@ -69,6 +69,21 @@ import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
 import org.maplibre.geojson.Polygon
 
+internal object ManualRouteMapInteractionPolicy {
+    fun shouldHandleBuilderMapClick(
+        backdrop: AtlasBackdropStyle,
+        isManualRouteBuilderActive: Boolean,
+    ): Boolean = backdrop == AtlasBackdropStyle.STANDARD_QUEST && isManualRouteBuilderActive
+
+    fun shouldShowManualHexOverlays(
+        backdrop: AtlasBackdropStyle,
+        isManualRouteBuilderActive: Boolean,
+        selectedHexCount: Int,
+    ): Boolean = selectedHexCount > 0 &&
+        backdrop == AtlasBackdropStyle.STANDARD_QUEST &&
+        isManualRouteBuilderActive
+}
+
 internal object LiveMapCameraPolicy {
     const val DEFAULT_RECENTER_ZOOM: Double = 13.5
     val DEFAULT_FALLBACK_CENTER: GeoCoordinate = GeoCoordinate(55.7245, 37.5845)
@@ -684,6 +699,7 @@ internal fun TraVerseLiveMapLibreHost(
         }
     }
     val tapScope = rememberCoroutineScope()
+    val latestBackdrop by rememberUpdatedState(backdrop)
     val latestIsManualBuilderActive by rememberUpdatedState(atlas.isManualRouteBuilderActive)
     val latestPackBBox by rememberUpdatedState(packBBox)
     val latestHasLocationPermission by rememberUpdatedState(hasLocationPermission)
@@ -691,7 +707,11 @@ internal fun TraVerseLiveMapLibreHost(
     DisposableEffect(map, host) {
         val active = map
         val clickListener = MapLibreMap.OnMapClickListener { latLng ->
-            if (!latestIsManualBuilderActive) {
+            if (!ManualRouteMapInteractionPolicy.shouldHandleBuilderMapClick(
+                    backdrop = latestBackdrop,
+                    isManualRouteBuilderActive = latestIsManualBuilderActive,
+                )
+            ) {
                 return@OnMapClickListener false
             }
             val tapCoord = GeoCoordinate(latDeg = latLng.latitude, lonDeg = latLng.longitude)
@@ -724,12 +744,22 @@ internal fun TraVerseLiveMapLibreHost(
             active?.removeOnMapClickListener(clickListener)
         }
     }
-    LaunchedEffect(style, atlas.selectedRouteHexes) {
+    LaunchedEffect(style, backdrop, atlas.isManualRouteBuilderActive, atlas.selectedRouteHexes) {
         val loaded = style ?: return@LaunchedEffect
+        val visibleHexes = if (ManualRouteMapInteractionPolicy.shouldShowManualHexOverlays(
+                backdrop = backdrop,
+                isManualRouteBuilderActive = atlas.isManualRouteBuilderActive,
+                selectedHexCount = atlas.selectedRouteHexes.size,
+            )
+        ) {
+            atlas.selectedRouteHexes
+        } else {
+            emptyList()
+        }
         loaded.getSourceAs<GeoJsonSource>("manual-hex-polygons")
-            ?.setGeoJson(buildManualHexPolygonFeatures(atlas.selectedRouteHexes))
+            ?.setGeoJson(buildManualHexPolygonFeatures(visibleHexes))
         loaded.getSourceAs<GeoJsonSource>("manual-hex-pins")
-            ?.setGeoJson(buildManualHexPinFeatures(atlas.selectedRouteHexes))
+            ?.setGeoJson(buildManualHexPinFeatures(visibleHexes))
     }
     var previewLine by remember(host) { mutableStateOf<LineString?>(null) }
     LaunchedEffect(host, owner) {

@@ -23,6 +23,7 @@ import com.traverse.presentation.garage.BikeGarageIntent
 import com.traverse.presentation.garage.BikeGarageUiState
 import com.traverse.presentation.imports.BulkImportPhase
 import com.traverse.presentation.imports.BulkImportUiState
+import com.traverse.presentation.packs.RegionPackManagerEffect
 import com.traverse.presentation.paywall.PaywallUiState
 import com.traverse.presentation.privacy.PrivacyZoneUiState
 import com.traverse.presentation.ride.ActiveRideHudUiState
@@ -160,6 +161,16 @@ class RideHudActiveTimer {
         val segStart = activeSegmentStartMonoMs
         val runningDelta = if (segStart != null) (nowMonoMs - segStart).coerceAtLeast(0L) else 0L
         return accumulatedActiveMs + runningDelta
+    }
+}
+
+object ManualRoutePackChangePolicy {
+    fun shouldClearManualRoute(effect: RegionPackManagerEffect): Boolean = when (effect) {
+        is RegionPackManagerEffect.PackInstalled,
+        is RegionPackManagerEffect.PackActivated,
+        is RegionPackManagerEffect.PackDeleted,
+        -> true
+        is RegionPackManagerEffect.PaywallRequired -> false
     }
 }
 

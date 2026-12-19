@@ -1,6 +1,8 @@
 package com.traverse.app.ui
 
 import com.traverse.app.di.RegionPackCatalogBBox
+import com.traverse.app.ui.components.AtlasBackdropStyle
+import com.traverse.app.ui.components.ManualRouteMapInteractionPolicy
 import com.traverse.app.ui.components.buildManualHexPinFeatures
 import com.traverse.app.ui.components.buildManualHexPolygonFeatures
 import com.traverse.app.ui.components.manualHexMarkerPinId
@@ -8,6 +10,7 @@ import com.traverse.app.ui.components.manualHexPolygonCoordinates
 import com.traverse.app.ui.components.offlineStyle
 import com.traverse.app.ui.io.AndroidShareExportGateway
 import com.traverse.app.ui.model.InitialQuestTriggerPolicy
+import com.traverse.app.ui.model.ManualRoutePackChangePolicy
 import com.traverse.app.ui.model.TraVerseUiProjector
 import com.traverse.designsystem.components.TvToastTone
 import com.traverse.designsystem.generated.TvTheme
@@ -22,6 +25,8 @@ import com.traverse.domain.quest.QuestRouteMetrics
 import com.traverse.domain.quest.SelectedRouteHex
 import com.traverse.presentation.atlas.AtlasMapUiState
 import com.traverse.presentation.atlas.ManualRouteBuilderStatus
+import com.traverse.presentation.packs.RegionPackManagerEffect
+import com.traverse.presentation.packs.RegionPackPaywallReason
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -182,5 +187,81 @@ class ManualRouteBuilderUiTest {
         } finally {
             cacheDir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun manualRouteMapInteractionPolicyGuardsNonAtlasBackdropsAndInactiveBuilder() {
+        assertTrue(
+            ManualRouteMapInteractionPolicy.shouldHandleBuilderMapClick(
+                backdrop = AtlasBackdropStyle.STANDARD_QUEST,
+                isManualRouteBuilderActive = true,
+            ),
+        )
+        assertFalse(
+            ManualRouteMapInteractionPolicy.shouldHandleBuilderMapClick(
+                backdrop = AtlasBackdropStyle.STANDARD_QUEST,
+                isManualRouteBuilderActive = false,
+            ),
+        )
+        assertTrue(
+            ManualRouteMapInteractionPolicy.shouldShowManualHexOverlays(
+                backdrop = AtlasBackdropStyle.STANDARD_QUEST,
+                isManualRouteBuilderActive = true,
+                selectedHexCount = 2,
+            ),
+        )
+        assertFalse(
+            ManualRouteMapInteractionPolicy.shouldShowManualHexOverlays(
+                backdrop = AtlasBackdropStyle.STANDARD_QUEST,
+                isManualRouteBuilderActive = false,
+                selectedHexCount = 2,
+            ),
+        )
+        assertFalse(
+            ManualRouteMapInteractionPolicy.shouldShowManualHexOverlays(
+                backdrop = AtlasBackdropStyle.STANDARD_QUEST,
+                isManualRouteBuilderActive = true,
+                selectedHexCount = 0,
+            ),
+        )
+
+        val restrictedBackdrops = listOf(
+            AtlasBackdropStyle.SUNLIGHT_NAVIGATION,
+            AtlasBackdropStyle.GPS_LOST_TUNNEL,
+            AtlasBackdropStyle.QUARANTINE_TAIL,
+            AtlasBackdropStyle.PRIVACY_ZONE_EDIT,
+            AtlasBackdropStyle.SHARE_POSTCARD,
+            AtlasBackdropStyle.RELIEF_HILLSHADE,
+            AtlasBackdropStyle.COLD_START_FOG,
+        )
+        for (backdrop in restrictedBackdrops) {
+            assertFalse(
+                ManualRouteMapInteractionPolicy.shouldHandleBuilderMapClick(
+                    backdrop = backdrop,
+                    isManualRouteBuilderActive = true,
+                ),
+                "Builder map clicks must be blocked on $backdrop",
+            )
+            assertFalse(
+                ManualRouteMapInteractionPolicy.shouldShowManualHexOverlays(
+                    backdrop = backdrop,
+                    isManualRouteBuilderActive = true,
+                    selectedHexCount = 3,
+                ),
+                "Manual hex overlays must be hidden on $backdrop",
+            )
+        }
+    }
+
+    @Test
+    fun manualRoutePackChangePolicyClearsOnInstallActivateDeleteOnly() {
+        assertTrue(ManualRoutePackChangePolicy.shouldClearManualRoute(RegionPackManagerEffect.PackInstalled("ru-spe-saint-petersburg")))
+        assertTrue(ManualRoutePackChangePolicy.shouldClearManualRoute(RegionPackManagerEffect.PackActivated("ru-spe-saint-petersburg")))
+        assertTrue(ManualRoutePackChangePolicy.shouldClearManualRoute(RegionPackManagerEffect.PackDeleted("ru-mow-moscow-center")))
+        assertFalse(
+            ManualRoutePackChangePolicy.shouldClearManualRoute(
+                RegionPackManagerEffect.PaywallRequired(reason = RegionPackPaywallReason.FREE_PACK_LIMIT_REACHED),
+            ),
+        )
     }
 }

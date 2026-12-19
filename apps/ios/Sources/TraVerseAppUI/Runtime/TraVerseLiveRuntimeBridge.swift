@@ -195,16 +195,17 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     public func computeQuestMetrics(
         for routePoints: [RedactedGeoPoint],
         regionName: String,
-        sectorTitle: String? = nil
+        sectorTitle: String? = nil,
+        profile: BikeValhallaProfile? = nil
     ) -> QuestRouteMetrics {
         let unlocked = Set(allUnlockedCellIDs())
-        let profile = activeBikeProfile()
+        let resolvedProfile = profile ?? activeBikeProfile()
         return QuestRouteMetricsCalculator.compute(
             routePoints: routePoints,
             alreadyUnlockedCells: unlocked,
             nativeCore: nativeCore,
             elevationProvider: elevationProvider,
-            profile: profile,
+            profile: resolvedProfile,
             regionName: regionName,
             sectorTitle: sectorTitle
         )

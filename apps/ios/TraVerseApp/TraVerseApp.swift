@@ -375,11 +375,12 @@ private final class TraVerseAppController: ObservableObject {
         uiStore.onUnlockedHexIds = { [weak bridge] in
             Set(bridge?.allUnlockedCellIDs() ?? [])
         }
-        uiStore.onComputeManualRoute = { [weak self] waypoints, selectedHexes, returnToOrigin in
+        uiStore.onComputeManualRoute = { [weak self] waypoints, selectedHexes, returnToOrigin, profile in
             await self?.computeManualRoute(
                 waypoints: waypoints,
                 selectedHexes: selectedHexes,
-                returnToOrigin: returnToOrigin
+                returnToOrigin: returnToOrigin,
+                profile: profile
             )
         }
         uiStore.onRestoreAutoQuest = { [weak self] in
@@ -701,7 +702,8 @@ private final class TraVerseAppController: ObservableObject {
     private func computeManualRoute(
         waypoints: [RedactedGeoPoint],
         selectedHexes: [ManualSelectedRouteHex],
-        returnToOrigin: Bool
+        returnToOrigin: Bool,
+        profile: BikeValhallaProfile
     ) async -> ManualComputedRouteResult? {
         guard let packDirectory = activePackDirectory,
               let bridge = runtimeBridge,
@@ -716,7 +718,8 @@ private final class TraVerseAppController: ObservableObject {
         return await Task.detached(priority: .userInitiated) {
             guard let routed = try? bridge.computeQuestPlannedRoute(
                 waypoints: waypoints,
-                packDirectory: packDirectory
+                packDirectory: packDirectory,
+                profile: profile
             ), routed.count >= 2 else {
                 return nil
             }
@@ -724,7 +727,8 @@ private final class TraVerseAppController: ObservableObject {
             let metrics = bridge.computeQuestMetrics(
                 for: coords,
                 regionName: regionName,
-                sectorTitle: sectorTitle
+                sectorTitle: sectorTitle,
+                profile: profile
             )
             return ManualComputedRouteResult(routePoints: coords, metrics: metrics)
         }.value

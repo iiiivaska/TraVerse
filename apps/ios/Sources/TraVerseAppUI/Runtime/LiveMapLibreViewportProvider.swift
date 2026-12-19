@@ -1139,7 +1139,7 @@ private struct AtlasMapView: UIViewRepresentable {
 
         private func syncManualHexOverlays(on style: MLNStyle) {
             let selected = view.provider.manualSelectedHexes
-            guard view.settings.style != .sharePostcard, !selected.isEmpty else {
+            guard view.settings.style == .atlasCorridor, !selected.isEmpty else {
                 for layerId in [Self.manualHexPinsLayerId, Self.manualHexStrokeLayerId, Self.manualHexFillLayerId] {
                     if let layer = style.layer(withIdentifier: layerId) {
                         style.removeLayer(layer)

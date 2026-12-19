@@ -178,7 +178,7 @@ final class ManualHexRouteBuilderTests: XCTestCase {
                 lonDeg: Double(cell % 1_000_000) / 10_000.0
             )
         }
-        store.onComputeManualRoute = { waypoints, selected, returnToOrigin in
+        store.onComputeManualRoute = { waypoints, selected, returnToOrigin, profile in
             let metrics = QuestRouteMetrics(
                 distanceMeters: Double(waypoints.count) * 1_500.0,
                 estimatedMinutes: waypoints.count * 5,
@@ -189,7 +189,7 @@ final class ManualHexRouteBuilderTests: XCTestCase {
                 peakElevationMeters: 162.0,
                 elevationProfileMeters: [130.0, 162.0],
                 hasDemData: true,
-                profile: .city,
+                profile: profile,
                 questTitle: ManualHexRoutePlanner.sectorTitle(hexCount: selected.count, returnToOrigin: returnToOrigin),
                 questSubtitle: "Офлайн-маршрут"
             )
@@ -245,7 +245,7 @@ final class ManualHexRouteBuilderTests: XCTestCase {
                 lonDeg: Double(cell % 1_000_000) / 10_000.0
             )
         }
-        store.onComputeManualRoute = { waypoints, selected, returnToOrigin in
+        store.onComputeManualRoute = { waypoints, selected, returnToOrigin, profile in
             // First tap sleeps longer than second tap to simulate out-of-order Valhalla responses.
             if selected.count == 1 {
                 try? await Task.sleep(nanoseconds: 120_000_000)
@@ -262,7 +262,7 @@ final class ManualHexRouteBuilderTests: XCTestCase {
                 peakElevationMeters: 150.0,
                 elevationProfileMeters: [138.0, 150.0],
                 hasDemData: true,
-                profile: .city,
+                profile: profile,
                 questTitle: ManualHexRoutePlanner.sectorTitle(hexCount: selected.count, returnToOrigin: returnToOrigin),
                 questSubtitle: "Офлайн-маршрут"
             )
@@ -278,5 +278,192 @@ final class ManualHexRouteBuilderTests: XCTestCase {
         XCTAssertTrue(store.atlasMap.manualRouteHasComputedRoute)
         XCTAssertEqual(store.atlasMap.manualRouteDistanceKm, 4.0, accuracy: 1e-6)
         XCTAssertEqual(store.atlasMap.manualRouteNewHexCount, 10)
+    }
+
+    @MainActor
+    func testBikeProfileSwitchSelectAndSavePreserveManualHexesAndPassSelectedProfile() async throws {
+        let store = TraVerseUiStore(
+            initialRoute: .mapHomeDefault,
+            isDevProUnlockActive: true,
+            atlasMap: .liveEmpty,
+            bikeGarage: .liveEmpty
+        )
+        let bbox = RegionPackCatalogBBox(minLon: 37.3, minLat: 55.5, maxLon: 37.9, maxLat: 55.9)
+        store.onActivePackBBox = { bbox }
+        store.onResolveH3Cell = { pt in
+            UInt64(abs(Int((pt.latDeg * 10_000).rounded()))) * 1_000_000
+                + UInt64(abs(Int((pt.lonDeg * 10_000).rounded())))
+        }
+        store.onResolveH3Center = { cell in
+            RedactedGeoPoint(
+                latDeg: Double(cell / 1_000_000) / 10_000.0,
+                lonDeg: Double(cell % 1_000_000) / 10_000.0
+            )
+        }
+
+        var regenerateQuestCallCount = 0
+        store.onRegenerateQuest = {
+            regenerateQuestCallCount += 1
+        }
+        var computedProfiles: [BikeValhallaProfile] = []
+        store.onComputeManualRoute = { waypoints, selected, returnToOrigin, profile in
+            computedProfiles.append(profile)
+            let metrics = QuestRouteMetrics(
+                distanceMeters: 3_200.0,
+                estimatedMinutes: 10,
+                newHexCount: selected.count * 3,
+                totalRouteHexCount: selected.count * 4,
+                elevationGainMeters: 24.0,
+                maxGradePercent: 2.0,
+                peakElevationMeters: 150.0,
+                elevationProfileMeters: [130.0, 150.0],
+                hasDemData: true,
+                profile: profile,
+                questTitle: ManualHexRoutePlanner.sectorTitle(hexCount: selected.count, returnToOrigin: returnToOrigin),
+                questSubtitle: "Офлайн-маршрут"
+            )
+            return ManualComputedRouteResult(routePoints: waypoints, metrics: metrics)
+        }
+
+        let defaultCityBike = PersistedBikeWithMileage(
+            bike: PersistedBike(id: TraVerseUuidV7Generator.generate(), name: "City Bike", valhallaProfile: .city, isDefault: true),
+            totalDistanceMeters: 100_000,
+            rideCount: 5
+        )
+        let secondaryMtbBike = PersistedBikeWithMileage(
+            bike: PersistedBike(id: TraVerseUuidV7Generator.generate(), name: "Trail MTB", valhallaProfile: .mtb, isDefault: false),
+            totalDistanceMeters: 50_000,
+            rideCount: 2
+        )
+        store.applyGarageBikes([defaultCityBike, secondaryMtbBike])
+
+        // Activate builder and select 2 hexes under City profile
+        store.setManualRouteBuilderActive(true)
+        store.handleManualRouteMapTap(at: RedactedGeoPoint(latDeg: 55.74, lonDeg: 37.61))
+        store.handleManualRouteMapTap(at: RedactedGeoPoint(latDeg: 55.75, lonDeg: 37.62))
+        try await Task.sleep(nanoseconds: 60_000_000)
+        XCTAssertEqual(store.atlasMap.manualSelectedHexes.count, 2)
+        XCTAssertEqual(computedProfiles.last, .city)
+        XCTAssertEqual(store.atlasMap.manualRouteProfileTag, "VALHALLA · ГОРОД")
+
+        // 1. switchActiveBikeValhallaProfile(.road) keeps manual hexes, does NOT call regenerateQuest(), and recomputes with .road
+        XCTAssertTrue(store.switchActiveBikeValhallaProfile(.road))
+        try await Task.sleep(nanoseconds: 60_000_000)
+        XCTAssertEqual(regenerateQuestCallCount, 0)
+        XCTAssertEqual(store.atlasMap.manualSelectedHexes.count, 2)
+        XCTAssertEqual(computedProfiles.last, .road)
+        XCTAssertEqual(store.atlasMap.manualRouteProfileTag, "VALHALLA · ШОССЕ")
+
+        // 2. selectGarageBike(secondaryMtbBike) switches to non-default MTB bike and recomputes with .mtb
+        store.selectGarageBike(id: secondaryMtbBike.id)
+        try await Task.sleep(nanoseconds: 60_000_000)
+        XCTAssertEqual(regenerateQuestCallCount, 0)
+        XCTAssertEqual(store.atlasMap.manualSelectedHexes.count, 2)
+        XCTAssertEqual(computedProfiles.last, .mtb)
+        XCTAssertEqual(store.atlasMap.manualRouteProfileTag, "VALHALLA · MTB")
+
+        // 3. saveGarageBike updating selected bike profile to .lightGravel updates tag and recomputes with .lightGravel
+        XCTAssertTrue(
+            store.saveGarageBike(
+                id: secondaryMtbBike.id,
+                name: "Trail MTB",
+                profile: .lightGravel,
+                isDefault: false
+            )
+        )
+        try await Task.sleep(nanoseconds: 60_000_000)
+        XCTAssertEqual(regenerateQuestCallCount, 0)
+        XCTAssertEqual(store.atlasMap.manualSelectedHexes.count, 2)
+        XCTAssertEqual(computedProfiles.last, .lightGravel)
+        XCTAssertEqual(store.atlasMap.manualRouteProfileTag, "VALHALLA · ЛЁГКИЙ ГРЕВЕЛ")
+    }
+
+    @MainActor
+    func testStartManualRouteRideSurfacesGpsDeniedErrorInBuilderToast() async throws {
+        let baseDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("trv-manual-gps-denied-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: baseDir) }
+        let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: baseDir)
+        let graph = try TraVerseAppGraph(
+            storagePaths: paths,
+            nativeCore: ManualBuilderStubNativeCore(),
+            locationSession: DeniedManualRideLocationSession(),
+            healthKit: ManualBuilderStubHealthKit(),
+            entitlements: ManualBuilderStubEntitlements(),
+            redactor: TraVerseProductionRedactor(),
+            screens: ManualBuilderStubScreens.bundle()
+        )
+        let store = TraVerseUiStore(
+            appGraph: graph,
+            initialRoute: .mapHomeDefault,
+            atlasMap: .liveEmpty,
+            activeRide: .liveEmpty
+        )
+        let bbox = RegionPackCatalogBBox(minLon: 37.3, minLat: 55.5, maxLon: 37.9, maxLat: 55.9)
+        store.onActivePackBBox = { bbox }
+        store.onResolveH3Cell = { _ in 0x8a11aa688007fff }
+        store.onResolveH3Center = { _ in RedactedGeoPoint(latDeg: 55.75, lonDeg: 37.62) }
+        store.onComputeManualRoute = { waypoints, selected, returnToOrigin, profile in
+            let metrics = QuestRouteMetrics(
+                distanceMeters: 2_500.0,
+                estimatedMinutes: 8,
+                newHexCount: 6,
+                totalRouteHexCount: 8,
+                elevationGainMeters: 15.0,
+                maxGradePercent: 1.5,
+                peakElevationMeters: 145.0,
+                elevationProfileMeters: [130.0, 145.0],
+                hasDemData: true,
+                profile: profile,
+                questTitle: ManualHexRoutePlanner.sectorTitle(hexCount: selected.count, returnToOrigin: returnToOrigin),
+                questSubtitle: "Офлайн-маршрут"
+            )
+            return ManualComputedRouteResult(routePoints: waypoints, metrics: metrics)
+        }
+
+        store.setManualRouteBuilderActive(true)
+        store.handleManualRouteMapTap(at: RedactedGeoPoint(latDeg: 55.75, lonDeg: 37.62))
+        try await Task.sleep(nanoseconds: 60_000_000)
+        XCTAssertTrue(store.atlasMap.manualRouteHasComputedRoute)
+
+        store.startManualRouteRide()
+        XCTAssertFalse(store.activeRide.isRideActive)
+        XCTAssertTrue(store.atlasMap.manualRouteToastIsError)
+        XCTAssertTrue(store.atlasMap.manualRouteToastMessage?.contains("Доступ к GPS отключён") == true)
+    }
+}
+
+private final class DeniedManualRideLocationSession: LocationSessionPort, @unchecked Sendable {
+    var authorizationStatus: LocationAuthorizationStatus { .denied }
+    func startBackgroundSession(rideId: String) throws { throw LiveCoreLocationError.permissionDenied }
+    func stopBackgroundSession() {}
+}
+
+private final class ManualBuilderStubNativeCore: NativeCoreBridging, @unchecked Sendable {
+    func abiSnapshot() throws -> NativeCoreABISnapshot {
+        NativeCoreABISnapshot(recAbiVersion: 1, recH3PinMajor: 4, routeAbiVersion: 1, fogAbiVersion: 1, fogH3PinMajor: 4)
+    }
+    func close() {}
+}
+
+private final class ManualBuilderStubHealthKit: HealthKitPort, @unchecked Sendable {
+    func purgeAllHealthKitData() {}
+}
+
+private final class ManualBuilderStubEntitlements: RevenueCatEntitlementPort, @unchecked Sendable {
+    func fetchRemoteCustomerIdIfOnline() async -> String? { nil }
+}
+
+private enum ManualBuilderStubScreens {
+    static func bundle() -> PresentationScreenBundle {
+        PresentationScreenBundle(
+            atlasMap: TraVerseLiveScreenPort(id: "atlas"),
+            activeRideHud: TraVerseLiveScreenPort(id: "hud"),
+            postRideSummary: TraVerseLiveScreenPort(id: "summary"),
+            bulkImport: TraVerseLiveScreenPort(id: "import"),
+            privacyZone: TraVerseLiveScreenPort(id: "privacy"),
+            bikeGarage: TraVerseLiveScreenPort(id: "garage"),
+            paywall: TraVerseLiveScreenPort(id: "paywall")
+        )
     }
 }
