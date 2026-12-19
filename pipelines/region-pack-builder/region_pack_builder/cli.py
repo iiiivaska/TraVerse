@@ -83,6 +83,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Optional pack_id=Display Name override (repeatable)",
     )
     p_cat.add_argument("--generated-at", default=None, help="Optional UTC ISO-8601 timestamp override")
+    p_cat.add_argument(
+        "--merge-remote-catalog-url",
+        default=None,
+        help="Optional remote catalog.json URL whose non-overlapping packs are validated and preserved",
+    )
     p_cat.add_argument("--validate-only", default=None, help="Validate an existing catalog.json file")
 
     p_pub = sub.add_parser("publish-r2", help="Publish validated Region Packs and catalog.json to Cloudflare R2")
@@ -103,6 +108,11 @@ def _build_parser() -> argparse.ArgumentParser:
         type=int,
         default=DEFAULT_CATALOG_TTL_SECONDS,
         help=f"Cache-Control max-age seconds for catalog.json (default: {DEFAULT_CATALOG_TTL_SECONDS})",
+    )
+    p_pub.add_argument(
+        "--merge-remote-catalog-url",
+        default=None,
+        help="Optional remote catalog.json URL whose non-overlapping packs are validated and preserved",
     )
     p_pub.add_argument("--dry-run", action="store_true", help="Validate and print ordered upload plan without network calls")
 
@@ -201,6 +211,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 path_prefix=args.path_prefix,
                 display_names=display_names,
                 generated_at=args.generated_at,
+                merge_remote_catalog_url=args.merge_remote_catalog_url,
             )
             sys.stdout.write(json.dumps(catalog, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
             return 0
@@ -217,6 +228,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 display_names=display_names,
                 generated_at=args.generated_at,
                 catalog_ttl_seconds=args.catalog_ttl,
+                merge_remote_catalog_url=args.merge_remote_catalog_url,
             )
             sys.stdout.write(json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
             return 0

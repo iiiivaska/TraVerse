@@ -5,7 +5,10 @@ import os
 import re
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlparse
+from urllib.request import Request, urlopen
 
 from region_pack_builder.epoch import BBox, EpochConfigError, sha256_file
 from region_pack_builder.manifest import ManifestError, validate_region_pack
@@ -17,8 +20,11 @@ _SAFE_PATH_SEGMENT_RE = re.compile(r"\A[a-zA-Z0-9._-]{1,128}\Z")
 _HEX64_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 
 _DEFAULT_DISPLAY_NAMES: dict[str, str] = {
+    "ru-mow-moscow": "Москва",
     "ru-mow-moscow-center": "Moscow Center",
 }
+_MAX_REMOTE_CATALOG_BYTES = 10 * 1024 * 1024
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 class CatalogError(ValueError):
@@ -233,6 +239,82 @@ def build_catalog_entries_with_dirs(
     return results
 
 
+def validate_remote_catalog_url(raw_url: str) -> str:
+    if not isinstance(raw_url, str) or not raw_url.strip():
+        raise CatalogError("Remote catalog URL must be a non-empty string")
+    url = raw_url.strip()
+    parsed = urlparse(url)
+    if parsed.username or parsed.password:
+        raise CatalogError("Remote catalog URL must not embed credentials")
+    host = (parsed.hostname or "").lower()
+    if not host:
+        raise CatalogError(f"Remote catalog URL is missing host: {url!r}")
+    if parsed.scheme == "https":
+        return url
+    if parsed.scheme == "http" and host in _LOOPBACK_HOSTS:
+        return url
+    raise CatalogError(
+        f"Remote catalog URL must use https:// (or http:// on loopback), got {url!r}"
+    )
+
+
+def fetch_remote_catalog(url: str, *, timeout: float = 30.0) -> dict[str, Any]:
+    validated_url = validate_remote_catalog_url(url)
+    request = Request(
+        validated_url,
+        headers={
+            "User-Agent": "TraVerse-RegionPackBuilder/1 (github.com/iiiivaska/TraVerse)",
+            "Accept": "application/json",
+        },
+    )
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            raw_bytes = response.read(_MAX_REMOTE_CATALOG_BYTES + 1)
+    except HTTPError as exc:
+        raise CatalogError(
+            f"Failed to fetch remote catalog {validated_url}: HTTP {exc.code}"
+        ) from exc
+    except (URLError, TimeoutError, OSError) as exc:
+        raise CatalogError(
+            f"Failed to fetch remote catalog {validated_url}: {exc}"
+        ) from exc
+
+    if len(raw_bytes) > _MAX_REMOTE_CATALOG_BYTES:
+        raise CatalogError(
+            f"Remote catalog {validated_url} exceeds max size ({_MAX_REMOTE_CATALOG_BYTES} bytes)"
+        )
+    try:
+        parsed = json.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise CatalogError(
+            f"Remote catalog {validated_url} is not valid UTF-8 JSON: {exc}"
+        ) from exc
+    return validate_catalog_dict(parsed)
+
+
+def merge_catalog_packs(
+    local_packs: Sequence[Mapping[str, Any]],
+    remote_catalog: Mapping[str, Any],
+) -> tuple[list[dict[str, Any]], list[str]]:
+    validated_remote = validate_catalog_dict(remote_catalog)
+    merged: dict[str, dict[str, Any]] = {
+        entry["pack_id"]: dict(entry) for entry in validated_remote["packs"]
+    }
+    local_ids: set[str] = set()
+    for entry in local_packs:
+        pack_id = validate_strict_pack_id(entry.get("pack_id"))
+        local_ids.add(pack_id)
+        merged[pack_id] = dict(entry)
+
+    preserved_remote_ids = sorted(
+        entry["pack_id"]
+        for entry in validated_remote["packs"]
+        if entry["pack_id"] not in local_ids
+    )
+    ordered = [merged[pid] for pid in sorted(merged)]
+    return ordered, preserved_remote_ids
+
+
 def build_catalog_from_packs_dir(
     packs_dir: Path,
     *,
@@ -240,18 +322,26 @@ def build_catalog_from_packs_dir(
     path_prefix: str = "packs",
     display_names: Mapping[str, str] | None = None,
     generated_at: str | None = None,
+    merge_remote_catalog_url: str | None = None,
+    remote_catalog_fetcher: Callable[[str], Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     entries_with_dirs = build_catalog_entries_with_dirs(
         packs_dir,
         path_prefix=path_prefix,
         display_names=display_names,
     )
+    packs = [entry for entry, _pack_dir, _manifest in entries_with_dirs]
+    if merge_remote_catalog_url:
+        fetcher = remote_catalog_fetcher or fetch_remote_catalog
+        remote_catalog = fetcher(merge_remote_catalog_url)
+        packs, _preserved = merge_catalog_packs(packs, remote_catalog)
+
     timestamp = generated_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     catalog = validate_catalog_dict(
         {
             "schema_version": CATALOG_SCHEMA_VERSION,
             "generated_at": timestamp,
-            "packs": [entry for entry, _pack_dir, _manifest in entries_with_dirs],
+            "packs": packs,
         }
     )
     if output_path is not None:

@@ -1,0 +1,17 @@
+{
+  "pack_id": "ru-mow-moscow",
+  "display_name": "Москва",
+  "epoch_name": "moscow",
+  "bbox": [37.32, 55.57, 37.88, 55.92],
+  "checkpoints_lat_lon": {
+    "gorky_park": [55.7298, 37.6014],
+    "luzhniki": [55.7158, 37.5537],
+    "krylatskoe": [55.7586, 37.4106],
+    "izmailovo": [55.7887, 37.7809],
+    "mitino": [55.8458, 37.3614],
+    "chertanovo": [55.6122, 37.6042]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.bbbike.org/osm/bbbike/Moscow/Moscow.osm.pbf",
+  "dem_source": "https://s3.amazonaws.com/elevation-tiles-prod/skadi/N55/N55E037.hgt.gz"
+}

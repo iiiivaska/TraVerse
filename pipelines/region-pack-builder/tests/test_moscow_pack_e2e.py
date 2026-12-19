@@ -36,6 +36,63 @@ class MoscowInputTest(unittest.TestCase):
             [0, 1, 2, 1440, 1441, 1442, 2880, 2881, 2882],
         )
 
+    def test_full_moscow_config_owns_all_six_l2_tiles(self):
+        from region_pack_builder.routing_tar import owned_l2_tiles_for_bbox
+
+        cfg = json.loads((PIPELINE / "config/moscow.json").read_text(encoding="utf-8"))
+        self.assertEqual(cfg["pack_id"], "ru-mow-moscow")
+        self.assertEqual(cfg["display_name"], "Москва")
+        self.assertEqual(cfg["bbox"], [37.32, 55.57, 37.88, 55.92])
+        self.assertEqual(
+            owned_l2_tiles_for_bbox(cfg["bbox"]),
+            [838949, 838950, 838951, 840389, 840390, 840391],
+        )
+        # Tight MKAD max_lon=37.85 excludes eastern L2 centers at 37.875 deg.
+        self.assertEqual(
+            owned_l2_tiles_for_bbox([37.36, 55.57, 37.85, 55.91]),
+            [838949, 838950, 840389, 840390],
+        )
+
+    def test_offline_fixture_supports_explicit_config_and_rejects_moscow_full(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_ok = Path(tmp) / "center"
+            res_ok = subprocess.run(
+                [
+                    sys.executable,
+                    SCRIPT,
+                    "--config",
+                    PIPELINE / "config/moscow-center.json",
+                    "--offline-fixture",
+                    "--output-dir",
+                    out_ok,
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res_ok.returncode, 0, res_ok.stderr)
+            self.assertEqual(
+                json.loads((out_ok / "manifest.json").read_text(encoding="utf-8"))["pack_id"],
+                "ru-mow-moscow-center",
+            )
+
+            res_bad = subprocess.run(
+                [
+                    sys.executable,
+                    SCRIPT,
+                    "--config",
+                    PIPELINE / "config/moscow.json",
+                    "--offline-fixture",
+                    "--output-dir",
+                    Path(tmp) / "full",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(res_bad.returncode, 0)
+            self.assertIn("fixture SHA-256", res_bad.stderr)
+
     def test_srtm_repairs_voids_and_clamps_coordinates(self):
         from region_pack_builder.hex_index import sample_srtm_elevation
 
