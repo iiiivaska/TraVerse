@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "asset": "world-overview-z0-z6.pmtiles",
+  "size_bytes": 2280913,
+  "max_bytes": 2621440,
+  "sha256": "00461b699a55829ce48c429a80fd80899f022745454d89654523e211f5137632",
+  "min_zoom": 0,
+  "max_zoom": 6,
+  "bounds": [
+    -180.0,
+    -85.0511287,
+    180.0,
+    85.0511287
+  ],
+  "num_addressed_tiles": 5461,
+  "num_tile_contents": 2795,
+  "vector_layers": [
+    "boundary",
+    "landcover",
+    "landuse",
+    "park",
+    "place",
+    "transportation",
+    "water",
+    "waterway"
+  ],
+  "source_tilejson": "https://tiles.openfreemap.org/planet",
+  "source_tiles_template": "https://tiles.openfreemap.org/planet/20261214_190122_pt/{z}/{x}/{y}.pbf",
+  "attribution": "OpenFreeMap © OpenMapTiles © OpenStreetMap contributors",
+  "license": "ODbL-1.0 (OpenStreetMap data) / BSD-3-Clause & CC-BY-4.0 (OpenMapTiles schema) / OpenFreeMap"
+}
