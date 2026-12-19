@@ -431,6 +431,63 @@ final class ManualHexRouteBuilderTests: XCTestCase {
         XCTAssertTrue(store.atlasMap.manualRouteToastIsError)
         XCTAssertTrue(store.atlasMap.manualRouteToastMessage?.contains("Доступ к GPS отключён") == true)
     }
+
+    func testStaleAutoQuestResultDiscardedWhenManualBuilderActiveOrSuperseded() {
+        XCTAssertTrue(
+            ManualHexRoutePlanner.shouldApplyAutoQuestResult(
+                updatePackMount: false,
+                startedGeneration: 4,
+                currentGeneration: 4,
+                isManualRouteBuilderActive: false,
+                hasManualSelectedHexes: false
+            )
+        )
+        XCTAssertFalse(
+            ManualHexRoutePlanner.shouldApplyAutoQuestResult(
+                updatePackMount: false,
+                startedGeneration: 4,
+                currentGeneration: 4,
+                isManualRouteBuilderActive: true,
+                hasManualSelectedHexes: false
+            )
+        )
+        XCTAssertFalse(
+            ManualHexRoutePlanner.shouldApplyAutoQuestResult(
+                updatePackMount: false,
+                startedGeneration: 4,
+                currentGeneration: 4,
+                isManualRouteBuilderActive: false,
+                hasManualSelectedHexes: true
+            )
+        )
+        XCTAssertFalse(
+            ManualHexRoutePlanner.shouldApplyAutoQuestResult(
+                updatePackMount: false,
+                startedGeneration: 4,
+                currentGeneration: 5,
+                isManualRouteBuilderActive: false,
+                hasManualSelectedHexes: false
+            )
+        )
+        XCTAssertTrue(
+            ManualHexRoutePlanner.shouldApplyAutoQuestResult(
+                updatePackMount: true,
+                startedGeneration: 6,
+                currentGeneration: 6,
+                isManualRouteBuilderActive: false,
+                hasManualSelectedHexes: false
+            )
+        )
+        XCTAssertFalse(
+            ManualHexRoutePlanner.shouldApplyAutoQuestResult(
+                updatePackMount: true,
+                startedGeneration: 5,
+                currentGeneration: 6,
+                isManualRouteBuilderActive: false,
+                hasManualSelectedHexes: false
+            )
+        )
+    }
 }
 
 private final class DeniedManualRideLocationSession: LocationSessionPort, @unchecked Sendable {

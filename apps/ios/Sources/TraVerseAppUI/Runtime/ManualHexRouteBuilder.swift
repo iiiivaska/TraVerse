@@ -290,6 +290,20 @@ public enum ManualHexRoutePlanner {
         return xml
     }
 
+    public static func shouldApplyAutoQuestResult(
+        updatePackMount: Bool,
+        startedGeneration: UInt64,
+        currentGeneration: UInt64,
+        isManualRouteBuilderActive: Bool,
+        hasManualSelectedHexes: Bool
+    ) -> Bool {
+        guard startedGeneration == currentGeneration else { return false }
+        if updatePackMount {
+            return true
+        }
+        return !isManualRouteBuilderActive && !hasManualSelectedHexes
+    }
+
     private static func contains(_ point: RedactedGeoPoint, in bbox: RegionPackCatalogBBox) -> Bool {
         point.latDeg >= bbox.minLat && point.latDeg <= bbox.maxLat
             && point.lonDeg >= bbox.minLon && point.lonDeg <= bbox.maxLon

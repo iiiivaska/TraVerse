@@ -75,6 +75,7 @@ private final class TraVerseAppController: ObservableObject {
     private var activePackDisplayName: String = "Region Pack"
     private var lastQuestOriginUserLocation: RedactedGeoPoint?
     private var questVariantIndex: Int = 0
+    private var questGeneration: UInt64 = 0
     private var appGraph: TraVerseAppGraph?
     private var runtimeBridge: TraVerseLiveRuntimeBridge?
     private var mapProvider: LiveMapLibreViewportProvider?
@@ -705,6 +706,7 @@ private final class TraVerseAppController: ObservableObject {
         returnToOrigin: Bool,
         profile: BikeValhallaProfile
     ) async -> ManualComputedRouteResult? {
+        questGeneration &+= 1
         guard let packDirectory = activePackDirectory,
               let bridge = runtimeBridge,
               waypoints.count >= 2 else {
@@ -755,6 +757,8 @@ private final class TraVerseAppController: ObservableObject {
         )
         let questCenter = originResolution.origin
         let nativeCore = appGraph?.nativeCore
+        questGeneration &+= 1
+        let generation = questGeneration
         let result: ([RedactedGeoPoint], QuestRouteMetrics)? = await Task.detached(priority: .userInitiated) {
             let unlocked = Set(bridge.allUnlockedCellIDs())
             let plan = QuestRouteMetricsCalculator.fogQuestWaypoints(
@@ -775,6 +779,16 @@ private final class TraVerseAppController: ObservableObject {
             )
             return (routedPoints, metrics)
         }.value
+
+        guard ManualHexRoutePlanner.shouldApplyAutoQuestResult(
+            updatePackMount: updatePackMount,
+            startedGeneration: generation,
+            currentGeneration: questGeneration,
+            isManualRouteBuilderActive: store.atlasMap.isManualRouteBuilderActive,
+            hasManualSelectedHexes: !store.atlasMap.manualSelectedHexes.isEmpty
+        ) else {
+            return
+        }
 
         if let (routedCoords, metrics) = result {
             if updatePackMount {
