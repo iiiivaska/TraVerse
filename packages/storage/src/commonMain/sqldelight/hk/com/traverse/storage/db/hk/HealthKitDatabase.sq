@@ -71,6 +71,34 @@ SELECT * FROM hk_rides WHERE id = ?;
 selectAllHkRides:
 SELECT * FROM hk_rides ORDER BY started_at_ms ASC, id ASC;
 
+selectAllHkRideSummaries:
+SELECT
+    id,
+    rider_id,
+    bike_id,
+    quest_id,
+    title,
+    started_at_ms,
+    ended_at_ms,
+    distance_meters,
+    source_provider,
+    device_manufacturer,
+    device_model,
+    external_source_id,
+    external_source_bundle_id,
+    integrity_flag,
+    social_visibility_eligible,
+    imported_at_ms,
+    (SELECT COUNT(*) FROM hk_hex_witness w WHERE w.ride_id = hk_rides.id) AS unlocked_hex_count
+FROM hk_rides
+ORDER BY started_at_ms DESC, id DESC;
+
+selectHkRideExistsById:
+SELECT id FROM hk_rides WHERE id = ?;
+
+updateHkRideMetadata:
+UPDATE hk_rides SET title = ?, bike_id = ? WHERE id = ?;
+
 deleteHkRideById:
 DELETE FROM hk_rides WHERE id = ?;
 

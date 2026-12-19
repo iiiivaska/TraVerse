@@ -47,6 +47,7 @@ class RedactedToStringTest {
             track = track,
             provenance = provenance,
         )
+        val rideSummary = RideSummary.fromRide(ride)
         val route = Route(
             id = id(),
             name = "Home Loop",
@@ -124,6 +125,7 @@ class RedactedToStringTest {
         assertEquals("Track(<redacted>)", track.toString())
         assertEquals("RideProvenance(<redacted>)", provenance.toString())
         assertEquals("Ride(<redacted>)", ride.toString())
+        assertEquals("RideSummary(<redacted>)", rideSummary.toString())
         assertEquals("Route(<redacted>)", route.toString())
         assertEquals("PrivacyZone(<redacted>)", zone.toString())
         assertEquals("RegionPack(<redacted>)", pack.toString())
@@ -143,7 +145,7 @@ class RedactedToStringTest {
         assertEquals("HexTapOutcome.Updated(<redacted>)", hexTapUpdated.toString())
 
         val combined = listOf(
-            hexId, hex, coord, point, segment, track, provenance, ride, route,
+            hexId, hex, coord, point, segment, track, provenance, ride, rideSummary, route,
             zone, pack, quest, bike, importRec, territory, quota,
             clipCircle, clipResult, corridor, snapshot,
             islandStats, packProgress, milestoneEval,
@@ -155,6 +157,7 @@ class RedactedToStringTest {
             "HomeSweetHome", "de-berlin-brandenburg", "Berlin & Brandenburg",
             "HKWorkout", "WatchUltra2", "Secret Home Commute", "_p~iF",
             "MyCustomCarbonBike", "/Users/alice", "fit-secret-123",
+            rideId.value, ride.riderId.value, "12345", "1000", "5000",
         )
         for (token in forbiddenTokens) {
             assertFalse(combined.contains(token), "Redacted toString() leaked '$token' in: $combined")
