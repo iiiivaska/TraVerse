@@ -94,8 +94,19 @@ class DomainModelsTest {
             bikeId = bike.id,
             componentName = "Chain",
             intervalMeters = 3_000_000.0,
+            lastServicedOdometerMeters = -179_900.0,
         )
         assertEquals(bike.id, schedule.bikeId)
+        assertEquals(-179_900.0, schedule.lastServicedOdometerMeters, 1e-6)
+        assertFailsWith<IllegalArgumentException> {
+            MaintenanceSchedule(
+                id = id(),
+                bikeId = bike.id,
+                componentName = "Chain",
+                intervalMeters = 300_000.0,
+                lastServicedOdometerMeters = Double.NaN,
+            )
+        }
 
         val route = Route(
             id = id(),

@@ -56,6 +56,20 @@ CREATE TABLE bikes (
     created_at_ms INTEGER NOT NULL
 );
 
+CREATE TABLE maintenance_schedules (
+    id TEXT NOT NULL PRIMARY KEY,
+    bike_id TEXT NOT NULL,
+    component_name TEXT NOT NULL,
+    interval_meters REAL,
+    interval_days INTEGER,
+    last_serviced_at_ms INTEGER,
+    last_serviced_odometer_meters REAL NOT NULL DEFAULT 0.0,
+    FOREIGN KEY (bike_id) REFERENCES bikes(id) ON DELETE CASCADE
+);
+
+CREATE INDEX idx_maintenance_schedules_bike_id
+ON maintenance_schedules(bike_id);
+
 CREATE TABLE privacy_zones (
     id TEXT NOT NULL PRIMARY KEY,
     name TEXT NOT NULL,
@@ -174,6 +188,28 @@ SELECT * FROM bikes ORDER BY created_at_ms ASC, id ASC;
 
 deleteBikeById:
 DELETE FROM bikes WHERE id = ?;
+
+-- MaintenanceSchedule queries
+upsertMaintenanceSchedule:
+INSERT OR REPLACE INTO maintenance_schedules(
+    id, bike_id, component_name, interval_meters, interval_days,
+    last_serviced_at_ms, last_serviced_odometer_meters
+) VALUES (?, ?, ?, ?, ?, ?, ?);
+
+selectMaintenanceScheduleById:
+SELECT * FROM maintenance_schedules WHERE id = ?;
+
+selectAllMaintenanceSchedules:
+SELECT * FROM maintenance_schedules ORDER BY bike_id ASC, id ASC;
+
+selectMaintenanceSchedulesByBikeId:
+SELECT * FROM maintenance_schedules WHERE bike_id = ? ORDER BY id ASC;
+
+deleteMaintenanceScheduleById:
+DELETE FROM maintenance_schedules WHERE id = ?;
+
+deleteMaintenanceSchedulesByBikeId:
+DELETE FROM maintenance_schedules WHERE bike_id = ?;
 
 -- PrivacyZone queries
 upsertPrivacyZone:
