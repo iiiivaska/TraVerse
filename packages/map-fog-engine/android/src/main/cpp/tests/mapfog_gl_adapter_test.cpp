@@ -292,22 +292,25 @@ int main() {
     tv_fog_gl_state_destroy(state);
 
     // Verify GLESv3 shader sources contain zero inverted smoothstep(edge0, edge1, ...) bounds (GLSL ES 3.00 §8.3 UB).
-    auto parse_numeric_literal = [](std::string_view token, double& out_val) noexcept -> bool {
-        while (!token.empty() && std::isspace(static_cast<unsigned char>(token.front())) != 0) {
-            token.remove_prefix(1u);
+    auto parse_numeric_literal = [](std::string_view source, std::size_t start, std::size_t end, double& out_val) noexcept -> bool {
+        while (start < end && std::isspace(static_cast<unsigned char>(source[start])) != 0) {
+            ++start;
         }
-        while (!token.empty() && std::isspace(static_cast<unsigned char>(token.back())) != 0) {
-            token.remove_suffix(1u);
+        while (end > start && std::isspace(static_cast<unsigned char>(source[end - 1u])) != 0) {
+            --end;
         }
-        if (!token.empty() && (token.back() == 'f' || token.back() == 'F')) {
-            token.remove_suffix(1u);
+        if (end > start && (source[end - 1u] == 'f' || source[end - 1u] == 'F')) {
+            --end;
         }
-        if (token.empty() || token.size() >= 63u) {
+        const std::size_t len = end - start;
+        if (len == 0u || len >= 63u) {
             return false;
         }
         std::array<char, 64> buf{};
-        std::memcpy(buf.data(), token.data(), token.size());
-        buf[token.size()] = '\0';
+        for (std::size_t i = 0u; i < len; ++i) {
+            buf[i] = source[start + i];
+        }
+        buf[len] = '\0';
         char* endptr = nullptr;
         const double parsed = std::strtod(buf.data(), &endptr);
         if (endptr == buf.data() || *endptr != '\0' || !std::isfinite(parsed)) {
@@ -333,9 +336,8 @@ int main() {
             }
             double edge0 = 0.0;
             double edge1 = 0.0;
-            const std::string_view arg0(source.data() + args_start, comma1 - args_start);
-            const std::string_view arg1(source.data() + comma1 + 1u, comma2 - (comma1 + 1u));
-            if (parse_numeric_literal(arg0, edge0) && parse_numeric_literal(arg1, edge1)) {
+            if (parse_numeric_literal(source, args_start, comma1, edge0) &&
+                parse_numeric_literal(source, comma1 + 1u, comma2, edge1)) {
                 if (edge0 >= edge1) {
                     std::fprintf(stderr, "Inverted smoothstep(%f, %f, ...) in %s\n", edge0, edge1, label);
                     return false;
@@ -360,21 +362,23 @@ int main() {
     REQUIRE(verify_monotonic_smoothstep(traverse::fog::gl::kPass2CompositeFragmentShader, "fog_gl_shaders.hpp(pass2)", 3, true),
             "fog_gl_shaders.hpp pass2 must have strictly monotonic smoothstep bounds");
 
-    constexpr std::string_view kTestFile(__FILE__);
-    const std::size_t slash_pos = kTestFile.find_last_of("/\\");
-    const std::string_view test_dir = (slash_pos == std::string_view::npos)
-        ? std::string_view(".")
-        : std::string_view(kTestFile.data(), slash_pos);
+    const char* const kTestFile = __FILE__;
+    const char* const last_slash = std::strrchr(kTestFile, '/');
+    const char* const last_backslash = std::strrchr(kTestFile, '\\');
+    const char* const sep =
+        (last_backslash != nullptr && (last_slash == nullptr || last_backslash > last_slash))
+            ? last_backslash
+            : last_slash;
+    const char* const dir_ptr = (sep != nullptr) ? kTestFile : ".";
+    const std::size_t dir_len = (sep != nullptr) ? static_cast<std::size_t>(sep - kTestFile) : 1u;
+    constexpr char kRelativeGlslPath[] = "/../shaders/fog_of_war_gles3.glsl";
+    constexpr std::size_t kSuffixLen = sizeof(kRelativeGlslPath) - 1u;
     std::array<char, 4096> glsl_doc_path{};
-    const int path_len = std::snprintf(
-        glsl_doc_path.data(),
-        glsl_doc_path.size(),
-        "%.*s/../shaders/fog_of_war_gles3.glsl",
-        static_cast<int>(test_dir.size()),
-        test_dir.data()
-    );
-    REQUIRE(path_len > 0 && static_cast<std::size_t>(path_len) < glsl_doc_path.size(),
+    REQUIRE(dir_len + kSuffixLen + 1u <= glsl_doc_path.size(),
             "Failed to build shaders/fog_of_war_gles3.glsl path");
+    std::memcpy(glsl_doc_path.data(), dir_ptr, dir_len);
+    std::memcpy(glsl_doc_path.data() + dir_len, kRelativeGlslPath, kSuffixLen);
+    glsl_doc_path[dir_len + kSuffixLen] = '\0';
     std::FILE* glsl_file = std::fopen(glsl_doc_path.data(), "rb");
     REQUIRE(glsl_file != nullptr, "Failed to open shaders/fog_of_war_gles3.glsl for smoothstep check");
     std::array<char, 16384> glsl_buf{};

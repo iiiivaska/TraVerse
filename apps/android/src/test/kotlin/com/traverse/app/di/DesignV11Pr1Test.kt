@@ -344,17 +344,36 @@ class DesignV11Pr1Test {
 
     @Test
     fun bikeProfileSyncDoesNotOverwriteLastRoutedProfileWhileRoutingInProgress() {
-        // 1. Initial sync settles on CITY with no route yet
-        val initDecision = BikeProfileRouteSyncPolicy.evaluate(
+        // 1. Before any planned route exists, evaluate MUST preserve previousProfile (null -> null, CITY -> CITY).
+        val noRouteInitial = BikeProfileRouteSyncPolicy.evaluate(
             previousProfile = null,
             currentProfile = BikeValhallaProfile.CITY,
             hasPlannedRoute = false,
             isRoutingInProgress = false,
         )
+        assertEquals(null, noRouteInitial.nextLastRoutedProfile)
+        assertFalse(noRouteInitial.shouldRecompute)
+
+        val noRoutePreservePrevious = BikeProfileRouteSyncPolicy.evaluate(
+            previousProfile = BikeValhallaProfile.CITY,
+            currentProfile = BikeValhallaProfile.MTB,
+            hasPlannedRoute = false,
+            isRoutingInProgress = false,
+        )
+        assertEquals(BikeValhallaProfile.CITY, noRoutePreservePrevious.nextLastRoutedProfile)
+        assertFalse(noRoutePreservePrevious.shouldRecompute)
+
+        // 2. Once a planned route exists, initial baseline records CITY without redundant recompute.
+        val initDecision = BikeProfileRouteSyncPolicy.evaluate(
+            previousProfile = null,
+            currentProfile = BikeValhallaProfile.CITY,
+            hasPlannedRoute = true,
+            isRoutingInProgress = false,
+        )
         assertEquals(BikeValhallaProfile.CITY, initDecision.nextLastRoutedProfile)
         assertFalse(initDecision.shouldRecompute)
 
-        // 2. User rapidly switches CITY -> ROAD -> MTB while routing is in progress:
+        // 3. User rapidly switches CITY -> ROAD -> MTB while routing is in progress:
         //    lastRoutedBikeProfile MUST remain CITY and must NOT be overwritten.
         var lastRouted = initDecision.nextLastRoutedProfile
         val midFlightRoad = BikeProfileRouteSyncPolicy.evaluate(
@@ -377,7 +396,7 @@ class DesignV11Pr1Test {
         assertFalse(midFlightMtb.shouldRecompute)
         lastRouted = midFlightMtb.nextLastRoutedProfile
 
-        // 3. Once in-flight routing finishes (isRoutingInProgress -> false), policy MUST
+        // 4. Once in-flight routing finishes (isRoutingInProgress -> false), policy MUST
         //    recompute for MTB and advance lastRoutedBikeProfile to MTB.
         val settledMtb = BikeProfileRouteSyncPolicy.evaluate(
             previousProfile = lastRouted,

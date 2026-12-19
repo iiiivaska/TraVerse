@@ -174,7 +174,7 @@ object BikeProfileRouteSyncPolicy {
         hasPlannedRoute: Boolean,
         isRoutingInProgress: Boolean,
     ): SyncDecision {
-        if (isRoutingInProgress) {
+        if (isRoutingInProgress || !hasPlannedRoute) {
             return SyncDecision(
                 nextLastRoutedProfile = previousProfile,
                 shouldRecompute = false,
@@ -183,7 +183,7 @@ object BikeProfileRouteSyncPolicy {
         val shouldRecompute = shouldRecomputePlannedRoute(
             previousProfile = previousProfile,
             currentProfile = currentProfile,
-            hasPlannedRoute = hasPlannedRoute,
+            hasPlannedRoute = true,
             isRoutingInProgress = false,
         )
         return SyncDecision(
