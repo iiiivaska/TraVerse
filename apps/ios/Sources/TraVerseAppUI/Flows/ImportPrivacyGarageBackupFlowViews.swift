@@ -600,14 +600,14 @@ public struct SettingsBackupManualZipView: View {
 
     public var body: some View {
         TraVerseScrollableColumn {
-            TvInverseHeaderPill(title: "АТЛАС-БЭКАП · D-47 A", value: "100% ЛОКАЛЬНО")
+            TvInverseHeaderPill(title: "АТЛАС-БЭКАП · .ZIP", value: "100% ЛОКАЛЬНО")
 
                 Text("Ручной бэкап и перенос\nАтласа (.zip)")
                     .tvTextStyle(theme.typography.headingH1)
                     .foregroundStyle(theme.colors.inkPrimary)
                     .fixedSize(horizontal: false, vertical: true)
 
-                Text("Сохрани свой многолетний Атлас на новый телефон через Файлы (iOS) или SAF (Android) — всегда бесплатно и без облачных подписок.")
+                Text("Сохрани свой многолетний Атлас на новый iPhone через «Файлы» — всегда бесплатно и без облачных подписок.")
                     .tvTextStyle(theme.typography.bodyRegular)
                     .foregroundStyle(theme.colors.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)

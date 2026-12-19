@@ -244,15 +244,25 @@ public enum QuestRouteMetricsCalculator {
             (330.0, "Северо-западный коридор"),
         ]
 
+        let goalPoint: (Int) -> RedactedGeoPoint = { idx in
+            let rad = directions[idx].angleDeg * .pi / 180.0
+            var goalLat = center.latDeg + cos(rad) * latSpan
+            var goalLon = center.lonDeg + sin(rad) * lonSpan
+            if let bbox {
+                let latMargin = max(0.0005, (bbox.maxLat - bbox.minLat) * 0.08)
+                let lonMargin = max(0.0005, (bbox.maxLon - bbox.minLon) * 0.08)
+                goalLat = min(max(goalLat, bbox.minLat + latMargin), bbox.maxLat - latMargin)
+                goalLon = min(max(goalLon, bbox.minLon + lonMargin), bbox.maxLon - lonMargin)
+            }
+            return RedactedGeoPoint(latDeg: goalLat, lonDeg: goalLon)
+        }
+
         let normalizedStart = ((variantIndex % directions.count) + directions.count) % directions.count
         var orderedIndices = (0..<directions.count).map { (normalizedStart + $0) % directions.count }
-        if variantIndex == 0, let nativeCore, !unlockedCells.isEmpty {
-            // Prefer the first direction whose goal lies in unexplored fog.
+        if let nativeCore, !unlockedCells.isEmpty {
             if let fogIdx = orderedIndices.first(where: { idx in
-                let rad = directions[idx].angleDeg * .pi / 180.0
-                let goalLat = center.latDeg + cos(rad) * latSpan
-                let goalLon = center.lonDeg + sin(rad) * lonSpan
-                guard let cell = try? nativeCore.latLngToCell(lat: goalLat, lon: goalLon, resolution: 10), cell != 0 else {
+                let candidate = goalPoint(idx)
+                guard let cell = try? nativeCore.latLngToCell(lat: candidate.latDeg, lon: candidate.lonDeg, resolution: 10), cell != 0 else {
                     return true
                 }
                 return !unlockedCells.contains(cell)
@@ -262,18 +272,10 @@ public enum QuestRouteMetricsCalculator {
             }
         }
 
-        let chosen = directions[orderedIndices[0]]
-        let rad = chosen.angleDeg * .pi / 180.0
-        var goalLat = center.latDeg + cos(rad) * latSpan
-        var goalLon = center.lonDeg + sin(rad) * lonSpan
-        if let bbox {
-            let latMargin = max(0.0005, (bbox.maxLat - bbox.minLat) * 0.08)
-            let lonMargin = max(0.0005, (bbox.maxLon - bbox.minLon) * 0.08)
-            goalLat = min(max(goalLat, bbox.minLat + latMargin), bbox.maxLat - latMargin)
-            goalLon = min(max(goalLon, bbox.minLon + lonMargin), bbox.maxLon - lonMargin)
-        }
+        let chosenIndex = orderedIndices[0]
+        let chosen = directions[chosenIndex]
         let start = center
-        let goal = RedactedGeoPoint(latDeg: goalLat, lonDeg: goalLon)
+        let goal = goalPoint(chosenIndex)
         return ([start, goal], chosen.label)
     }
 

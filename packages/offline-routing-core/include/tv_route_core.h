@@ -69,7 +69,11 @@ typedef struct tv_route_coord_t {
 } tv_route_coord_t;
 
 typedef enum tv_route_costing_t {
-    TV_ROUTE_COSTING_BICYCLE = 0
+    TV_ROUTE_COSTING_BICYCLE = 0,
+    TV_ROUTE_COSTING_BICYCLE_ROAD = 1,
+    TV_ROUTE_COSTING_BICYCLE_GRAVEL = 2,
+    TV_ROUTE_COSTING_BICYCLE_MTB = 3,
+    TV_ROUTE_COSTING_BICYCLE_CITY = 4
 } tv_route_costing_t;
 
 typedef struct tv_route_request_t {

@@ -211,9 +211,22 @@ public:
         });
     }
 
+    static bool is_valid_bicycle_costing(tv_route_costing_t costing) noexcept {
+        switch (costing) {
+            case TV_ROUTE_COSTING_BICYCLE:
+            case TV_ROUTE_COSTING_BICYCLE_ROAD:
+            case TV_ROUTE_COSTING_BICYCLE_GRAVEL:
+            case TV_ROUTE_COSTING_BICYCLE_MTB:
+            case TV_ROUTE_COSTING_BICYCLE_CITY:
+                return true;
+            default:
+                return false;
+        }
+    }
+
     tv_route_status_t route(const tv_route_request_t* req, tv_route_response_t* out_resp) {
         if (req == nullptr || out_resp == nullptr || req->waypoints == nullptr ||
-            req->waypoint_count < 2u || req->costing != TV_ROUTE_COSTING_BICYCLE ||
+            req->waypoint_count < 2u || !is_valid_bicycle_costing(req->costing) ||
             !std::isfinite(req->search_cutoff_m) || !std::isfinite(req->steps_factor)) {
             return TV_ROUTE_ERR_INVALID_ARG;
         }
@@ -225,12 +238,13 @@ public:
         std::memset(out_resp, 0, sizeof(*out_resp));
 
         std::vector<tv_route_coord_t> waypoints(req->waypoints, req->waypoints + req->waypoint_count);
+        const tv_route_costing_t costing = req->costing;
         const double cutoff_m = effective_search_cutoff(req->search_cutoff_m);
         const double steps_factor =
             (req->steps_factor <= 0.0) ? TV_ROUTE_DEFAULT_STEPS_FACTOR : req->steps_factor;
 
-        return submit([this, waypoints = std::move(waypoints), cutoff_m, steps_factor, out_resp]() {
-            return route_on_worker(waypoints, cutoff_m, steps_factor, out_resp);
+        return submit([this, waypoints = std::move(waypoints), costing, cutoff_m, steps_factor, out_resp]() {
+            return route_on_worker(waypoints, costing, cutoff_m, steps_factor, out_resp);
         });
     }
 
@@ -647,6 +661,7 @@ private:
 
     tv_route_status_t route_on_worker(
         const std::vector<tv_route_coord_t>& waypoints,
+        tv_route_costing_t costing,
         double cutoff_m,
         double steps_factor,
         tv_route_response_t* out_resp
@@ -657,7 +672,7 @@ private:
         }
         try {
             const std::string req_json =
-                build_valhalla_route_request_json(waypoints, cutoff_m, steps_factor);
+                build_valhalla_route_request_json(waypoints, cutoff_m, steps_factor, costing);
             const std::string raw_json = valhalla_actor_->route(req_json);
             return parse_valhalla_route_json(raw_json, waypoints, out_resp);
         } catch (const valhalla::valhalla_exception_t& ex) {
@@ -667,6 +682,7 @@ private:
             return TV_ROUTE_ERR_NO_PATH;
         }
 #else
+        (void)costing;
         (void)steps_factor;
 
         // 1. Locate all waypoints strictly on installed Level 2 tiles within search_cutoff_m.

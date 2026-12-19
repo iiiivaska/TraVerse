@@ -1180,8 +1180,8 @@ final class TraVerseAppUITests: XCTestCase {
     #endif
 
     func testLegalLinksDefaultToCanonicalHttpsUrlsAndRejectInvalidOverrides() {
-        XCTAssertEqual(TraVerseLegalLinks.privacyPolicyURL().absoluteString, "https://traverse.bike/privacy")
-        XCTAssertEqual(TraVerseLegalLinks.termsOfUseURL().absoluteString, "https://traverse.bike/terms")
+        XCTAssertEqual(TraVerseLegalLinks.privacyPolicyURL().absoluteString, "https://traverse-bike.pages.dev/privacy")
+        XCTAssertEqual(TraVerseLegalLinks.termsOfUseURL().absoluteString, "https://traverse-bike.pages.dev/terms")
 
         XCTAssertEqual(
             TraVerseLegalLinks.privacyPolicyURL(overrideRaw: "https://legal.traverse.bike/privacy").absoluteString,
@@ -1195,11 +1195,11 @@ final class TraVerseAppUITests: XCTestCase {
         // Non-HTTPS or blank overrides must safely fall back to canonical HTTPS defaults
         XCTAssertEqual(
             TraVerseLegalLinks.privacyPolicyURL(overrideRaw: "http://traverse.bike/privacy").absoluteString,
-            "https://traverse.bike/privacy"
+            "https://traverse-bike.pages.dev/privacy"
         )
         XCTAssertEqual(
             TraVerseLegalLinks.termsOfUseURL(overrideRaw: "   ").absoluteString,
-            "https://traverse.bike/terms"
+            "https://traverse-bike.pages.dev/terms"
         )
     }
 }

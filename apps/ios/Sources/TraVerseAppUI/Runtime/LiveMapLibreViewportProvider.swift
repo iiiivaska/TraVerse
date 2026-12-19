@@ -23,6 +23,13 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     private weak var latestPostcardMapView: MLNMapView?
     #endif
 
+    public nonisolated static func shouldShowUserLocation(
+        style: TraVerseMapBackdropStyle,
+        isLocationAuthorized: Bool
+    ) -> Bool {
+        style != .sharePostcard && isLocationAuthorized
+    }
+
     public var hasInstalledPack: Bool { basemap != nil }
 
     public init(installedPack: URL, regionPacksRoot: URL, route: [RedactedGeoPoint], cells: [FogCellInput], center: RedactedGeoPoint) throws {
@@ -529,7 +536,13 @@ private struct AtlasMapView: UIViewRepresentable {
         map.automaticallyAdjustsContentInset = false
         map.contentInset.bottom = viewDockInset
         let isPostcard = settings.style == .sharePostcard
-        map.showsUserLocation = !isPostcard
+        // INVARIANT: Never enable showsUserLocation while .notDetermined — MapLibre's MLNLocationManager would prematurely trigger the iOS GPS prompt on Welcome and bypass #166 delayed start.
+        map.showsUserLocation = LiveMapLibreViewportProvider.shouldShowUserLocation(
+            style: settings.style,
+            isLocationAuthorized: settings.isLocationAuthorized
+        )
+        map.logoView.isHidden = isPostcard
+        map.attributionButton.isHidden = isPostcard
         map.isScrollEnabled = !isPostcard
         map.isZoomEnabled = !isPostcard
         map.isRotateEnabled = !isPostcard
@@ -564,7 +577,13 @@ private struct AtlasMapView: UIViewRepresentable {
         provider.registerMapView(map, style: settings.style)
 
         let isPostcard = settings.style == .sharePostcard
-        map.showsUserLocation = !isPostcard
+        // INVARIANT: Never enable showsUserLocation while .notDetermined — MapLibre's MLNLocationManager would prematurely trigger the iOS GPS prompt on Welcome and bypass #166 delayed start.
+        map.showsUserLocation = LiveMapLibreViewportProvider.shouldShowUserLocation(
+            style: settings.style,
+            isLocationAuthorized: settings.isLocationAuthorized
+        )
+        map.logoView.isHidden = isPostcard
+        map.attributionButton.isHidden = isPostcard
         map.isScrollEnabled = !isPostcard
         map.isZoomEnabled = !isPostcard
         map.isRotateEnabled = !isPostcard

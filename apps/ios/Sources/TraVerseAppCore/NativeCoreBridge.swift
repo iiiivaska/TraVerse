@@ -190,6 +190,18 @@ public struct NativeWalRecoveryResult: Sendable {
     }
 }
 
+public enum NativeBicycleRoutingProfile: Int32, Sendable, Equatable {
+    case defaultBicycle = 0
+    case road = 1
+    case gravel = 2
+    case mtb = 3
+    case city = 4
+
+    internal var cCosting: tv_route_costing_t {
+        tv_route_costing_t(rawValue: UInt32(rawValue))
+    }
+}
+
 public protocol NativeCoreBridging: Sendable {
     func abiSnapshot() throws -> NativeCoreABISnapshot
     func latLngToCell(lat: Double, lon: Double, resolution: Int32) throws -> UInt64
@@ -205,6 +217,11 @@ public protocol NativeCoreBridging: Sendable {
     func streamImportZip(fd: Int32) throws -> [NativeParsedTrack]
     func clipCircles(_ points: [NativeTrackPoint], circles: [NativeCircle]) throws -> [NativeTrackPoint]
     func bicycleRoute(packDirectory: URL, waypoints: [RedactedGeoPoint]) throws -> [RedactedGeoPoint]
+    func bicycleRoute(
+        packDirectory: URL,
+        waypoints: [RedactedGeoPoint],
+        profile: NativeBicycleRoutingProfile
+    ) throws -> [RedactedGeoPoint]
     func openWal(path: String) throws -> UInt64
     func appendWalFix(handle: UInt64, point: NativeTrackPoint) throws
     func recoverWal(path: String, gapBreakMs: UInt64) throws -> NativeWalRecoveryResult
@@ -214,6 +231,13 @@ public protocol NativeCoreBridging: Sendable {
 
 public extension NativeCoreBridging {
     func bicycleRoute(packDirectory: URL, waypoints: [RedactedGeoPoint]) throws -> [RedactedGeoPoint] { throw NativeCoreBridgeError.unavailable }
+    func bicycleRoute(
+        packDirectory: URL,
+        waypoints: [RedactedGeoPoint],
+        profile: NativeBicycleRoutingProfile
+    ) throws -> [RedactedGeoPoint] {
+        try bicycleRoute(packDirectory: packDirectory, waypoints: waypoints)
+    }
     func openWal(path: String) throws -> UInt64 { throw NativeCoreBridgeError.unavailable }
     func appendWalFix(handle: UInt64, point: NativeTrackPoint) throws { throw NativeCoreBridgeError.unavailable }
     func recoverWal(path: String, gapBreakMs: UInt64) throws -> NativeWalRecoveryResult { throw NativeCoreBridgeError.unavailable }
@@ -591,6 +615,14 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
     }
 
     public func bicycleRoute(packDirectory: URL, waypoints: [RedactedGeoPoint]) throws -> [RedactedGeoPoint] {
+        try bicycleRoute(packDirectory: packDirectory, waypoints: waypoints, profile: .defaultBicycle)
+    }
+
+    public func bicycleRoute(
+        packDirectory: URL,
+        waypoints: [RedactedGeoPoint],
+        profile: NativeBicycleRoutingProfile
+    ) throws -> [RedactedGeoPoint] {
         struct Metadata: Decodable { let graph_epoch_id: String }
         let metadata = try JSONDecoder().decode(Metadata.self, from: Data(contentsOf: packDirectory.appendingPathComponent("manifest.json")))
         let destination = packDirectory.appendingPathComponent("routing")
@@ -624,9 +656,20 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
             var result = tv_route_response_t()
             defer { free(&result) }
             try coords.withUnsafeBufferPointer {
-                var request = tv_route_request_t(waypoints: $0.baseAddress, waypoint_count: $0.count, costing: TV_ROUTE_COSTING_BICYCLE,
-                    search_cutoff_m: 500, steps_factor: 50)
-                try check(Int32(route(actor, &request, &result).rawValue))
+                var request = tv_route_request_t(
+                    waypoints: $0.baseAddress,
+                    waypoint_count: $0.count,
+                    costing: profile.cCosting,
+                    search_cutoff_m: 500,
+                    steps_factor: 50
+                )
+                var status = Int32(route(actor, &request, &result).rawValue)
+                // INVARIANT: Backwards-compatible fallback if an older TraVerseNativeCore dylib rejects extended bicycle costing enum values.
+                if status == Int32(TV_ROUTE_ERR_INVALID_ARG.rawValue), profile != .defaultBicycle {
+                    request.costing = TV_ROUTE_COSTING_BICYCLE
+                    status = Int32(route(actor, &request, &result).rawValue)
+                }
+                try check(status)
             }
             return UnsafeBufferPointer(start: result.geometry_points, count: Int(result.point_count)).map {
                 RedactedGeoPoint(latDeg: $0.lat, lonDeg: $0.lon)

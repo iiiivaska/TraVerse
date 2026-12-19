@@ -141,4 +141,48 @@ final class AtlasStorageTests: XCTestCase {
         XCTAssertEqual(soloist.rideCount, 1)
         XCTAssertEqual(soloist.chainKmCurrent, 20)
     }
+
+    func testNegativeChainKmOffsetPersistsAcrossSqliteAndBackupRestore() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("neg-chain-offset-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
+        let storage = LiveAtlasRideStorage(paths: paths)
+
+        let bikeId = TraVerseUuidV7Generator.generate()
+        // New bike with 0.1 km ridden in TraVerse, rider sets chain wear scrubber to 180 km -> offset = -179.9
+        try storage.saveBikeSync(PersistedBike(
+            id: bikeId,
+            name: "Trek Checkpoint Pro",
+            valhallaProfile: .road,
+            chainKmOffset: -179.9,
+            chainKmLimit: 300.0,
+            padsKmOffset: 0.0,
+            padsKmLimit: 1500.0,
+            isDefault: true,
+            createdAtMs: 1_700_000_000_000
+        ))
+        _ = try storage.ingestMainRideSync(record: AtlasMainRideRecord(
+            rideId: TraVerseUuidV7Generator.generate(),
+            riderId: TraVerseUuidV7Generator.generate(),
+            bikeId: bikeId,
+            title: "First short spin",
+            startedAtMs: 1_700_010_000_000,
+            endedAtMs: 1_700_010_600_000,
+            distanceMeters: 100.0,
+            startH3Res8: 0x881f1d4817fffff,
+            unlockedHexIds: [0x8a1f1d481707fff],
+            res7FilterHexIds: [0x871f1d481ffffff],
+            sourceProvider: "NATIVE_GPS",
+            fixes: [NativeTrackPoint(timestampMs: 1_700_010_000_000, lat: 55.75, lon: 37.62)]
+        ))
+
+        let backup = LiveAtlasBackupAdapter(storage: storage)
+        let exported = try await backup.exportAtlasZip(mainSqliteURL: paths.mainSqliteURL, destinationDirectoryURL: base)
+        _ = try await backup.restoreAtlasZip(archiveURL: exported.archiveURL, mainSqliteURL: paths.mainSqliteURL)
+
+        let bikes = try storage.listBikesWithMileageSync()
+        let restored = try XCTUnwrap(bikes.first(where: { $0.id == bikeId }))
+        XCTAssertEqual(restored.bike.chainKmOffset, -179.9, accuracy: 0.001)
+        XCTAssertEqual(restored.chainKmCurrent, 180)
+    }
 }

@@ -382,6 +382,7 @@ private struct PostcardExportCanvasView: View {
     let regionTitle: String
     let unlockedPercent: Int
     let unlockedHexCount: Int
+    let isPrivacyZoneMasked: Bool
     let privacyZoneName: String
     #if canImport(UIKit)
     let mapSnapshotImage: UIImage?
@@ -392,6 +393,10 @@ private struct PostcardExportCanvasView: View {
         let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusXl, style: .continuous)
         let pillShape = RoundedRectangle(cornerRadius: theme.metrics.radiusPill, style: .continuous)
         let hexWord = PostRideShareCardView.russianHexWord(for: acceptedHexCount)
+        let privacyCopy = PostRideShareCardView.privacyCopy(
+            isPrivacyZoneMasked: isPrivacyZoneMasked,
+            privacyZoneName: privacyZoneName
+        )
 
         VStack(spacing: 0) {
             ZStack(alignment: .bottom) {
@@ -412,7 +417,7 @@ private struct PostcardExportCanvasView: View {
                 .clipped()
 
                 TvOverlayBadge(
-                    leadingText: "Privacy Zone скрыта",
+                    leadingText: privacyCopy.overlayLeadingText,
                     trailingText: "© OpenStreetMap contributors",
                     icon: .shield,
                     surfacePreference: .opaqueFallback,
@@ -454,7 +459,7 @@ private struct PostcardExportCanvasView: View {
                         .foregroundStyle(theme.colors.accentCorridor)
                 }
 
-                Text("Зона «\(privacyZoneName)» скрыта (jitter 50–150 м) · 100% локально")
+                Text(privacyCopy.footerText)
                     .tvTextStyle(theme.typography.bodyCaption)
                     .foregroundStyle(theme.colors.inkMuted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -480,14 +485,45 @@ public struct PostRideShareCardView: View {
         self.store = store
     }
 
+    public struct PostcardPrivacyCopy: Equatable, Sendable {
+        public let headerPillValue: String
+        public let overlayLeadingText: String
+        public let showMapPrivacyPill: Bool
+        public let footerText: String
+    }
+
+    public static func privacyCopy(
+        isPrivacyZoneMasked: Bool,
+        privacyZoneName: String
+    ) -> PostcardPrivacyCopy {
+        if isPrivacyZoneMasked {
+            return PostcardPrivacyCopy(
+                headerPillValue: "ДОМ СКРЫТ",
+                overlayLeadingText: "Privacy Zone скрыта",
+                showMapPrivacyPill: true,
+                footerText: "Зона «\(privacyZoneName)» скрыта (jitter 50–150 м) · 100% локально"
+            )
+        }
+        return PostcardPrivacyCopy(
+            headerPillValue: "АТЛАС · ЛОКАЛЬНО",
+            overlayLeadingText: "Privacy Zone не задана",
+            showMapPrivacyPill: false,
+            footerText: "Privacy Zone не задана · настрой защиту дома в разделе «Приватность»"
+        )
+    }
+
     public var body: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
         let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusXl, style: .continuous)
         let pillShape = RoundedRectangle(cornerRadius: theme.metrics.radiusPill, style: .continuous)
         let hexWord = Self.russianHexWord(for: store.postRide.acceptedHexCount)
+        let privacyCopy = Self.privacyCopy(
+            isPrivacyZoneMasked: store.atlasMap.privacyZoneMasked,
+            privacyZoneName: store.postRide.privacyZoneName
+        )
 
         TraVerseScrollableColumn {
-            TvInverseHeaderPill(title: "ОТКРЫТКА ФИНИША · 9:16", value: "ДОМ СКРЫТ")
+            TvInverseHeaderPill(title: "ОТКРЫТКА ФИНИША · 9:16", value: privacyCopy.headerPillValue)
 
                 VStack(spacing: 0) {
                     ZStack(alignment: .bottom) {
@@ -497,19 +533,21 @@ public struct PostRideShareCardView: View {
                         )
                             .frame(maxWidth: .infinity, minHeight: sizing.postcardMapHeight, maxHeight: sizing.postcardMapHeight)
                             .overlay(alignment: .bottomLeading) {
-                                Text("PRIVACY ZONE")
-                                    .tvTextStyle(theme.typography.monoCapsule)
-                                    .foregroundStyle(theme.colors.inkPrimary)
-                                    .padding(.horizontal, theme.metrics.spacingSm)
-                                    .padding(.vertical, theme.metrics.spacingXs)
-                                    .background(theme.colors.surfaceDock, in: pillShape)
-                                    .overlay(pillShape.strokeBorder(theme.colors.borderFocus, lineWidth: sizing.hairline))
-                                    .padding(.leading, theme.metrics.spacing3xl)
-                                    .padding(.bottom, theme.metrics.spacing3xl + theme.metrics.spacing2xl)
+                                if privacyCopy.showMapPrivacyPill {
+                                    Text("PRIVACY ZONE")
+                                        .tvTextStyle(theme.typography.monoCapsule)
+                                        .foregroundStyle(theme.colors.inkPrimary)
+                                        .padding(.horizontal, theme.metrics.spacingSm)
+                                        .padding(.vertical, theme.metrics.spacingXs)
+                                        .background(theme.colors.surfaceDock, in: pillShape)
+                                        .overlay(pillShape.strokeBorder(theme.colors.borderFocus, lineWidth: sizing.hairline))
+                                        .padding(.leading, theme.metrics.spacing3xl)
+                                        .padding(.bottom, theme.metrics.spacing3xl + theme.metrics.spacing2xl)
+                                }
                             }
 
                         TvOverlayBadge(
-                            leadingText: "Privacy Zone скрыта",
+                            leadingText: privacyCopy.overlayLeadingText,
                             trailingText: "© OpenStreetMap contributors",
                             icon: .shield,
                             surfacePreference: store.surfaceGlassPreference,
@@ -540,7 +578,7 @@ public struct PostRideShareCardView: View {
                                 .foregroundStyle(theme.colors.accentCorridor)
                         }
 
-                        Text("Зона «\(store.postRide.privacyZoneName)» скрыта (jitter 50–150 м) · 100% локально")
+                        Text(privacyCopy.footerText)
                             .tvTextStyle(theme.typography.bodyCaption)
                             .foregroundStyle(theme.colors.inkMuted)
                             .fixedSize(horizontal: false, vertical: true)
@@ -633,6 +671,7 @@ public struct PostRideShareCardView: View {
             regionTitle: store.atlasMap.locationTitle,
             unlockedPercent: store.atlasMap.unlockedPercent,
             unlockedHexCount: store.atlasMap.unlockedHexCount,
+            isPrivacyZoneMasked: store.atlasMap.privacyZoneMasked,
             privacyZoneName: store.postRide.privacyZoneName,
             mapSnapshotImage: mapSnapshot
         )
@@ -645,6 +684,7 @@ public struct PostRideShareCardView: View {
             regionTitle: store.atlasMap.locationTitle,
             unlockedPercent: store.atlasMap.unlockedPercent,
             unlockedHexCount: store.atlasMap.unlockedHexCount,
+            isPrivacyZoneMasked: store.atlasMap.privacyZoneMasked,
             privacyZoneName: store.postRide.privacyZoneName
         )
         #endif

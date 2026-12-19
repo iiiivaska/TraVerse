@@ -96,7 +96,7 @@ public struct PaywallProOfferView: View {
                     store.navigate(to: .paywallProFreeComparison)
                 }
 
-            Text("14 дней бесплатно, затем автопродление \(store.paywall.annualPriceDisplay)/год.\nОтмена в настройках Apple ID / Google Play за 24 ч до продления.")
+            Text("14 дней бесплатно, затем автопродление \(store.paywall.annualPriceDisplay)/год.\nОтмена в настройках Apple ID за 24 ч до продления.")
                 .tvTextStyle(theme.typography.bodyCaption)
                 .foregroundStyle(theme.colors.inkMuted)
                 .multilineTextAlignment(.center)
