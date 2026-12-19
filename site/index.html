@@ -1,11 +1,16 @@
 <!DOCTYPE html>
-<html lang="en" data-title-en="TraVerse: Cycling Atlas — Offline Fog of War & Cycling Quests" data-title-ru="TraVerse: Cycling Atlas — Офлайн вело-атлас с туманом войны и квестами">
+<html lang="en" data-title-en="TraVerse: Cycling Atlas — Free Winter Beta (Offline Fog of War)" data-title-ru="TraVerse: Cycling Atlas — Бесплатная Зимняя Бета (Офлайн вело-атлас и Туман войны)">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>TraVerse: Cycling Atlas — Offline Fog of War &amp; Cycling Quests</title>
-  <meta name="description" content="Offline-first, zero-login cycling exploration app for iOS and Android. Reveal Fog of War across H3 Res 10 hexes, follow on-device Valhalla cycling Quests, and keep 100% of your GPS data on your phone.">
-  <meta name="theme-color" content="#F7F8FA">
+  <title>TraVerse: Cycling Atlas — Free Winter Beta (Offline Fog of War)</title>
+  <meta name="description" content="Free Winter Beta (Dec 2026 – Feb 2027). Offline-first, zero-login cycling exploration app for iOS and Android. Uncover Fog of War with frontier-only H3 Res 10 hexes, on-device Valhalla cycling Quests, and 100% local GPS storage.">
+  <meta name="theme-color" content="#F3EFE6">
+  <link rel="canonical" href="https://traverse-bike.pages.dev/">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://traverse-bike.pages.dev/">
+  <meta property="og:title" content="TraVerse: Cycling Atlas — Free Winter Beta (Offline Fog of War)">
+  <meta property="og:description" content="Free Winter Beta (Dec 2026 – Feb 2027). Offline cycling atlas with frontier-only Fog of War, on-device Valhalla Quests, and 100% local privacy. Zero login.">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="stylesheet" href="/styles.css">
   <script src="/site.js"></script>
@@ -29,6 +34,10 @@
           <a class="nav-link" href="/" aria-current="page">
             <span data-lang="en">Overview</span>
             <span data-lang="ru">Обзор</span>
+          </a>
+          <a class="nav-link" href="#beta">
+            <span data-lang="en">Winter Beta</span>
+            <span data-lang="ru">Зимняя Бета</span>
           </a>
           <a class="nav-link" href="/privacy">
             <span data-lang="en">Privacy</span>
@@ -64,14 +73,27 @@
       <div class="hero-wash">
         <div class="container hero-grid">
           <div class="hero-copy">
+            <p class="beta-eyebrow">
+              <span class="status-dot status-dot-amber" aria-hidden="true"></span>
+              <span data-lang="en">Free Winter Beta · Dec 2026 – Feb 2027</span>
+              <span data-lang="ru">Бесплатная Зимняя Бета · дек 2026 — фев 2027</span>
+            </p>
+
             <h1 class="hero-title">
               <span data-lang="en">Turn your city into a personal cycling atlas</span>
               <span data-lang="ru">Преврати мир вокруг дома в личный вело-атлас</span>
             </h1>
 
             <p class="hero-lead">
-              <span data-lang="en">TraVerse is an offline-first cycling exploration app for iOS and Android. Every Ride parts the Fog of War along your street, unlocks H3 Res 10 hexes, and opens one-tap cycling Quests toward roads you have never ridden—without accounts, feeds, or cloud tracking.</span>
-              <span data-lang="ru">TraVerse — offline-first приложение для велоисследований на iOS и Android. Каждая поездка рассеивает Туман войны вдоль маршрута, открывает уличные гексы H3 Res 10 и предлагает готовые квесты в неизведанные улицы — без регистрации, соцленты и облачного трекинга.</span>
+              <span data-lang="en">TraVerse is an offline-first cycling exploration app for iOS and Android. Every Ride parts the Fog of War with a clean amber frontier edge, tracks H3 Res 10 hexes, and runs on-device Valhalla Quests—without accounts, feeds, or cloud tracking.</span>
+              <span data-lang="ru">TraVerse — offline-first приложение для велоисследований на iOS и Android. Каждая поездка рассеивает Туман войны с чистой янтарной кромкой фронта H3 Res 10 и строит локальные велоквесты Valhalla — без регистрации, соцленты и облачного трекинга.</span>
+            </p>
+
+            <p class="winter-couch-note">
+              <strong data-lang="en">Snow outside? Try the winter "couch test":</strong>
+              <strong data-lang="ru">На улице снег? Попробуйте зимний «диванный» тест:</strong>
+              <span data-lang="en"> import past <code>.FIT</code>, <code>.GPX</code>, <code>.TCX</code>, bulk <code>.ZIP</code> archives, or read-only Apple Health workouts on iOS to reveal your personal Fog of War atlas indoors.</span>
+              <span data-lang="ru"> импортируйте прошлые поездки <code>.FIT</code>, <code>.GPX</code>, <code>.TCX</code>, массовый <code>.ZIP</code> или Apple Health (только чтение на iOS), чтобы открыть карту своих улиц прямо дома.</span>
             </p>
 
             <ul class="platform-strip" aria-label="Platform and architecture">
@@ -80,72 +102,70 @@
                 <span>iOS 16.4+ &amp; Android 9+</span>
               </li>
               <li class="platform-chip">
-                <span class="status-dot status-dot-cobalt" aria-hidden="true"></span>
+                <span class="status-dot status-dot-amber" aria-hidden="true"></span>
                 <span data-lang="en">100% Offline-First</span>
                 <span data-lang="ru">100% Offline-First</span>
               </li>
               <li class="platform-chip">
-                <span class="status-dot status-dot-amber" aria-hidden="true"></span>
-                <span data-lang="en">Zero Login</span>
-                <span data-lang="ru">Без регистрации</span>
+                <span class="status-dot status-dot-emerald" aria-hidden="true"></span>
+                <span data-lang="en">Zero Login · $0 Beta</span>
+                <span data-lang="ru">Без логина · Бета $0</span>
               </li>
             </ul>
 
             <div class="hero-actions">
-              <a class="btn btn-primary" href="#features">
-                <span data-lang="en">Explore v1.0.0</span>
-                <span data-lang="ru">Возможности v1.0.0</span>
+              <a class="btn btn-amber" href="#beta">
+                <span data-lang="en">Join Free Winter Beta</span>
+                <span data-lang="ru">Присоединиться к Зимней Бете</span>
+              </a>
+              <a class="btn btn-secondary" href="#features">
+                <span data-lang="en">How it works</span>
+                <span data-lang="ru">Как это работает</span>
               </a>
               <a class="btn btn-secondary" href="/privacy">
                 <span data-lang="en">Privacy Policy</span>
                 <span data-lang="ru">Приватность</span>
-              </a>
-              <a class="btn btn-secondary" href="/terms">
-                <span data-lang="en">Terms of Use</span>
-                <span data-lang="ru">Условия</span>
               </a>
             </div>
           </div>
 
           <figure class="atlas-frame">
             <div class="atlas-topbar">
-              <span class="atlas-coord">52.3702 N, 4.8952 E · H3 RES 10</span>
+              <span class="atlas-coord">55.7558 N, 37.6173 E · H3 RES 10</span>
               <span class="atlas-live-pill">
                 <span class="status-dot" aria-hidden="true"></span>
-                <span data-lang="en">1HZ WAL · OFFLINE</span>
-                <span data-lang="ru">1HZ WAL · ОФЛАЙН</span>
+                <span data-lang="en">FRONTIER · OFFLINE</span>
+                <span data-lang="ru">ФРОНТ H3 · ОФЛАЙН</span>
               </span>
             </div>
 
             <div class="atlas-svg-wrap">
-              <svg class="atlas-svg" viewBox="0 0 620 430" role="img" aria-label="TraVerse cartographic atlas illustrating Fog of War parted along a cobalt cycling corridor, H3 Res 10 hexes, a 500 m Privacy Zone, and an amber cycling Quest route into unexplored territory">
+              <svg class="atlas-svg" viewBox="0 0 620 430" role="img" aria-label="TraVerse Topo-Paper and Amber cartographic atlas showing clean explored territory with emerald cycleways, a glowing amber H3 frontier edge with zero interior hex clutter, a 500 m Privacy Zone, and an amber cycling Quest route into the Fog of War">
                 <defs>
+                  <path id="explored-frontier" d="M150.6 347 L129 359.5 L107.3 347 L107.3 322 L85.7 309.5 L85.7 284.5 L107.3 272 L107.3 247 L129 234.5 L129 209.5 L150.6 197 L172.3 209.5 L193.9 197 L193.9 172 L215.6 159.5 L237.2 172 L258.9 159.5 L258.9 134.5 L280.5 122 L302.2 134.5 L323.8 122 L345.5 134.5 L367.1 122 L388.8 134.5 L388.8 159.5 L367.1 172 L345.5 159.5 L323.8 172 L323.8 197 L302.2 209.5 L280.5 197 L258.9 209.5 L258.9 234.5 L237.2 247 L237.2 272 L215.6 284.5 L215.6 309.5 L193.9 322 L193.9 347 L172.3 359.5 Z"/>
                   <mask id="fog-cutout">
                     <rect x="0" y="0" width="620" height="430" fill="#FFFFFF"/>
-                    <path d="M96 346 C140 314 176 286 220 264 C264 242 294 214 334 198 C362 187 386 196 410 176" fill="none" stroke="#000000" stroke-width="88" stroke-linecap="round" stroke-linejoin="round"/>
-                    <circle cx="96" cy="346" r="56" fill="#000000"/>
-                    <circle cx="230" cy="256" r="46" fill="#000000"/>
-                    <circle cx="338" cy="198" r="44" fill="#000000"/>
-                    <circle cx="410" cy="176" r="36" fill="#000000"/>
+                    <use href="#explored-frontier" fill="#000000"/>
                   </mask>
                 </defs>
 
-                <!-- Cartographic base map -->
+                <!-- Cartographic base map (Swiss Topo-Paper / Deep Indigo) -->
                 <rect class="svg-ground" x="0" y="0" width="620" height="430"/>
 
-                <!-- Parks & green corridors -->
-                <polygon class="svg-park" points="350,36 560,26 594,168 468,214 388,150"/>
-                <polygon class="svg-park" points="48,142 184,116 226,204 114,240"/>
+                <!-- Sage / Dark Pine parks & green corridors -->
+                <polygon class="svg-park" points="352,24 576,18 604,162 464,206 382,138"/>
+                <polygon class="svg-park" points="44,126 192,102 238,198 106,238"/>
+                <polygon class="svg-park" points="196,266 322,238 358,318 228,348"/>
 
-                <!-- River / canal -->
-                <path class="svg-water" d="M-10 388 C118 352 212 374 334 334 C448 296 520 248 630 232 L630 268 C524 284 452 332 338 368 C214 408 122 388 -10 422 Z"/>
+                <!-- Azure / Sapphire river with bank contour -->
+                <path class="svg-water" d="M-12 374 C112 340 208 362 332 322 C448 284 522 236 632 220 L632 256 C526 272 452 320 338 356 C214 396 118 376 -12 408 Z"/>
 
                 <!-- Topographic contour lines -->
-                <path class="svg-contour" d="M-10 92 C110 74 220 128 340 82 C446 42 544 68 630 46"/>
-                <path class="svg-contour" d="M-10 156 C132 132 238 188 366 138 C472 98 552 122 630 104"/>
-                <path class="svg-contour" d="M-10 282 C120 250 250 302 396 246 C498 206 568 188 630 182"/>
+                <path class="svg-contour" d="M-10 88 C110 70 220 124 340 78 C446 38 544 64 630 42"/>
+                <path class="svg-contour" d="M-10 154 C132 130 238 186 366 136 C472 96 552 120 630 102"/>
+                <path class="svg-contour" d="M-10 280 C120 248 250 300 396 244 C498 204 568 186 630 180"/>
 
-                <!-- Minor & major street grid -->
+                <!-- Minor & cased major road network -->
                 <g class="svg-road-minor">
                   <path d="M40 30 L170 400"/>
                   <path d="M138 18 L272 412"/>
@@ -156,64 +176,54 @@
                   <path d="M18 204 L602 154"/>
                   <path d="M16 292 L606 238"/>
                 </g>
+                <g class="svg-road-casing">
+                  <path d="M22 362 C110 326 176 286 240 254 C308 220 382 192 496 116 L590 62"/>
+                  <path d="M88 416 C158 310 218 228 292 146 L388 30"/>
+                  <path d="M174 282 C256 268 352 296 470 258 L602 204"/>
+                </g>
                 <g class="svg-road-major">
                   <path d="M22 362 C110 326 176 286 240 254 C308 220 382 192 496 116 L590 62"/>
                   <path d="M88 416 C158 310 218 228 292 146 L388 30"/>
                   <path d="M174 282 C256 268 352 296 470 258 L602 204"/>
                 </g>
 
-                <!-- Unlocked H3 Res 10 hexes inside revealed corridor -->
-                <g class="svg-hex-unlocked">
-                  <polygon points="154,284 176,271 198,284 198,310 176,323 154,310"/>
-                  <polygon points="198,258 220,245 242,258 242,284 220,297 198,284"/>
-                  <polygon points="242,232 264,219 286,232 286,258 264,271 242,258"/>
-                  <polygon points="286,206 308,193 330,206 330,232 308,245 286,232"/>
-                  <polygon points="330,180 352,167 374,180 374,206 352,219 330,206"/>
-                  <polygon points="374,154 396,141 418,154 418,180 396,193 374,180"/>
-                  <polygon points="198,206 220,193 242,206 242,232 220,245 198,232"/>
-                  <polygon points="242,180 264,167 286,180 286,206 264,219 242,206"/>
+                <!-- Dedicated dashed emerald / mint cycleways -->
+                <g class="svg-cycleway">
+                  <path d="M98 338 C144 294 186 248 238 220 C294 190 342 154 416 116"/>
+                  <path d="M162 184 C208 202 258 242 324 278"/>
                 </g>
 
-                <!-- Fog of War layer with smooth corridor cutout -->
+                <!-- Fog of War layer with clean explored H3 union cutout (ZERO interior hex grid!) -->
                 <rect class="svg-fog-layer" x="0" y="0" width="620" height="430" mask="url(#fog-cutout)"/>
 
-                <!-- Faint unrevealed H3 hex lattice across Fog of War -->
-                <g class="svg-hex-fog">
-                  <polygon points="418,128 440,115 462,128 462,154 440,167 418,154"/>
-                  <polygon points="462,102 484,89 506,102 506,128 484,141 462,128"/>
-                  <polygon points="506,76 528,63 550,76 550,102 528,115 506,102"/>
-                  <polygon points="462,154 484,141 506,154 506,180 484,193 462,180"/>
-                  <polygon points="506,128 528,115 550,128 550,154 528,167 506,154"/>
-                  <polygon points="66,180 88,167 110,180 110,206 88,219 66,206"/>
-                  <polygon points="110,154 132,141 154,154 154,180 132,193 110,180"/>
-                  <polygon points="418,232 440,219 462,232 462,258 440,271 418,258"/>
-                  <polygon points="462,206 484,193 506,206 506,232 484,245 462,232"/>
-                </g>
+                <!-- Glowing amber H3 outer frontier edge (Design v1.1 Hybrid C1 + C2) -->
+                <use href="#explored-frontier" class="svg-frontier-halo"/>
+                <use href="#explored-frontier" class="svg-frontier-stroke"/>
 
-                <!-- Privacy Zone 500m+ circle around origin -->
-                <circle class="svg-privacy-fill" cx="98" cy="344" r="46"/>
+                <!-- Privacy Zone 500m+ circle around ride origin -->
+                <circle class="svg-privacy-fill" cx="136" cy="316" r="36"/>
 
-                <!-- Explored cobalt cycling corridor -->
-                <path class="svg-corridor-glow" d="M126 324 C162 296 196 276 232 256 C272 234 300 212 340 196 C366 186 388 192 410 176"/>
-                <path class="svg-corridor" d="M126 324 C162 296 196 276 232 256 C272 234 300 212 340 196 C366 186 388 192 410 176"/>
+                <!-- Recorded Ride Track (high-contrast cased ink) -->
+                <path class="svg-track-casing" d="M158 296 C182 264 208 238 242 218 C278 196 314 176 367 147"/>
+                <path class="svg-track" d="M158 296 C182 264 208 238 242 218 C278 196 314 176 367 147"/>
 
-                <!-- Smart Quest route crossing Fog of War edge -->
-                <path class="svg-quest-route" d="M410 176 C444 152 468 128 504 106 L530 90"/>
+                <!-- Smart Quest route crossing the amber frontier into unexplored fog -->
+                <path class="svg-quest-route" d="M367 147 C416 126 458 112 524 92"/>
 
                 <!-- Rider current frontier marker -->
-                <circle class="svg-rider-outer" cx="410" cy="176" r="9"/>
-                <circle class="svg-rider-inner" cx="410" cy="176" r="4"/>
+                <circle class="svg-rider-outer" cx="367" cy="147" r="8.5"/>
+                <circle class="svg-rider-inner" cx="367" cy="147" r="3.8"/>
 
                 <!-- Quest destination marker inside fog -->
-                <circle class="svg-quest-pin" cx="530" cy="90" r="8"/>
+                <circle class="svg-quest-pin" cx="524" cy="92" r="8"/>
 
                 <!-- Cartographic callout tags -->
-                <g transform="translate(20, 256)">
-                  <rect class="svg-map-label-bg" x="0" y="0" width="154" height="26" rx="6"/>
-                  <text class="svg-map-label-muted" x="12" y="16">PRIVACY ZONE 500M+</text>
+                <g transform="translate(18, 378)">
+                  <rect class="svg-map-label-bg" x="0" y="0" width="160" height="28" rx="7"/>
+                  <text class="svg-map-label-muted" x="12" y="18">PRIVACY ZONE 500M+</text>
                 </g>
-                <g transform="translate(406, 34)">
-                  <rect class="svg-map-label-bg" x="0" y="0" width="190" height="28" rx="6"/>
+                <g transform="translate(402, 28)">
+                  <rect class="svg-map-label-bg" x="0" y="0" width="194" height="28" rx="7"/>
                   <text class="svg-map-label-text" x="12" y="18">QUEST · +9 HEX · 18 MIN</text>
                 </g>
               </svg>
@@ -223,8 +233,8 @@
               <div class="atlas-metric">
                 <span class="atlas-metric-value">152 m</span>
                 <span class="atlas-metric-label">
-                  <span data-lang="en">H3 Res 10 street hex</span>
-                  <span data-lang="ru">Уличный гекс H3 Res 10</span>
+                  <span data-lang="en">Frontier-only H3 Res 10</span>
+                  <span data-lang="ru">Фронт H3 Res 10 без сетки</span>
                 </span>
               </div>
               <div class="atlas-metric">
@@ -247,7 +257,90 @@
       </div>
     </section>
 
-    <section id="features" class="section">
+    <section id="beta" class="section section-bordered">
+      <div class="container">
+        <div class="section-head">
+          <h2 class="section-title">
+            <span data-lang="en">Free Winter Beta (Dec 2026 – Feb 2027)</span>
+            <span data-lang="ru">Бесплатная Зимняя Бета (дек 2026 — фев 2027)</span>
+          </h2>
+          <p class="section-intro">
+            <span data-lang="en">We are testing real-world offline Valhalla routing, Topo-Paper &amp; Amber Fog of War rendering, and battery life with early riders on iOS and Android before the Spring 2027 release. No waitlist forms, no email collection, no ads.</span>
+            <span data-lang="ru">Мы тестируем офлайн-роутинг Valhalla, новый стиль «Топо-Бумага и Янтарь» и расход батареи вместе с первыми райдерами на iOS и Android к весеннему сезону 2027 года. Без форм waitlist, сбора почты и рекламы.</span>
+          </p>
+        </div>
+
+        <div class="beta-grid">
+          <article class="beta-card">
+            <span class="feature-spec-tag feature-spec-amber">IOS 16.4+ · TESTFLIGHT EXTERNAL</span>
+            <h3 class="beta-card-title">
+              <span data-lang="en">iOS TestFlight Beta</span>
+              <span data-lang="ru">iOS · TestFlight External</span>
+            </h3>
+            <p class="beta-card-desc">
+              <span data-lang="en">Native SwiftUI atlas with Metal frontier-only Fog of War, offline Valhalla Region Packs, high-contrast Sunlight HUD, 1Hz WAL recording, and optional read-only Apple HealthKit import (isolated in <code>hk.sqlite</code>).</span>
+              <span data-lang="ru">Нативный SwiftUI-атлас с Metal-рендером янтарного фронта, офлайн Region Pack с Valhalla, контрастным Sunlight HUD, 1Hz WAL-записью и опциональным чтением Apple HealthKit (изолировано в <code>hk.sqlite</code>).</span>
+            </p>
+            <div class="beta-card-actions">
+              <a class="btn btn-primary" href="https://github.com/iiiivaska/TraVerse/issues" rel="noopener noreferrer">
+                <span data-lang="en">Request TestFlight / Report Bug (GitHub)</span>
+                <span data-lang="ru">Запросить TestFlight / Сообщить о баге</span>
+              </a>
+            </div>
+          </article>
+
+          <article class="beta-card">
+            <span class="feature-spec-tag feature-spec-green">ANDROID 9+ · CLOSED TESTING (12×14 DAYS)</span>
+            <h3 class="beta-card-title">
+              <span data-lang="en">Android Google Play Closed Testing</span>
+              <span data-lang="ru">Android · Google Play Closed Testing</span>
+            </h3>
+            <p class="beta-card-desc">
+              <span data-lang="en">Native Jetpack Compose Material 3 app with GLESv3 Fog of War, on-device Valhalla C++, 1Hz foreground service recording, and local <code>.FIT/.GPX/.TCX/.ZIP</code> imports. Help us complete Google Play's 12 testers × 14 days closed testing milestone.</span>
+              <span data-lang="ru">Нативное приложение на Jetpack Compose Material 3 с GLESv3 Туманом войны, локальным Valhalla C++, 1Hz записью и импортом <code>.FIT/.GPX/.TCX/.ZIP</code>. Помогите пройти обязательный этап Google Play (12 тестировщиков × 14 дней).</span>
+            </p>
+            <div class="beta-card-actions">
+              <a class="btn btn-amber" href="https://github.com/iiiivaska/TraVerse/issues" rel="noopener noreferrer">
+                <span data-lang="en">Join Closed Testing / Support (GitHub)</span>
+                <span data-lang="ru">Участвовать в Closed Testing (GitHub)</span>
+              </a>
+            </div>
+          </article>
+        </div>
+
+        <div class="couch-test-band">
+          <div class="couch-test-head">
+            <span class="feature-spec-tag">WINTER "COUCH TEST" WORKFLOW</span>
+            <h3 class="couch-test-title">
+              <span data-lang="en">What you can test indoors today — even in snow</span>
+              <span data-lang="ru">Что можно проверить дома уже сегодня — даже если на улице снег</span>
+            </h3>
+          </div>
+          <ol class="couch-steps">
+            <li>
+              <strong data-lang="en">Import your riding history:</strong>
+              <strong data-lang="ru">Импортируйте архив поездок:</strong>
+              <span data-lang="en"> load past <code>.FIT</code>, <code>.GPX</code>, <code>.TCX</code>, or bulk <code>.ZIP</code> files (plus optional read-only Apple Health on iOS) and watch your real city Territory emerge inside the amber H3 frontier.</span>
+              <span data-lang="ru"> загрузите прошлые <code>.FIT</code>, <code>.GPX</code>, <code>.TCX</code> или массовый <code>.ZIP</code> (на iOS — опционально Apple Health) и посмотрите реальную карту открытых улиц вашего города.</span>
+            </li>
+            <li>
+              <strong data-lang="en">Test airplane-mode Quests:</strong>
+              <strong data-lang="ru">Проверьте квесты в авиарежиме:</strong>
+              <span data-lang="en"> download a city Region Pack, switch on airplane mode, and generate a cycling Route straight to the nearest unexplored street.</span>
+              <span data-lang="ru"> скачайте Region Pack города, включите авиарежим и постройте велоквест к ближайшей неизведанной улице.</span>
+            </li>
+            <li>
+              <strong data-lang="en">Check Privacy Zones &amp; HUD:</strong>
+              <strong data-lang="ru">Проверьте Privacy Zone и HUD:</strong>
+              <span data-lang="en"> set a 500 m+ Privacy Zone around home, preview a masked finish postcard, and compare Topo-Paper Day, Night Indigo, and Sunlight HUD readability.</span>
+              <span data-lang="ru"> задайте зону приватности от 500 м вокруг дома, проверьте маскировку на открытке финиша и оцените читаемость дневной, ночной тем и Sunlight HUD.</span>
+            </li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <section id="features" class="section section-bordered">
       <div class="container">
         <div class="section-head">
           <h2 class="section-title">
@@ -255,21 +348,21 @@
             <span data-lang="ru">Создано для спокойного исследования дорог, а не гонки за секундами</span>
           </h2>
           <p class="section-intro">
-            <span data-lang="en">Version 1.0.0 ships as a self-contained solo cycling atlas: map rendering, Fog of War math, cycling routing, and GPS storage all run natively on your phone.</span>
-            <span data-lang="ru">Версия 1.0.0 — полностью автономный личный вело-атлас: карта, расчёт Тумана войны, велороутинг и хранение GPS работают локально на вашем смартфоне.</span>
+            <span data-lang="en">During the Free Winter Beta (Dec 2026 – Feb 2027), TraVerse runs as a self-contained solo cycling atlas: map rendering, Fog of War math, cycling routing, and GPS storage all run natively on your phone.</span>
+            <span data-lang="ru">В бесплатной Зимней Бете (дек 2026 — фев 2027) TraVerse работает как полностью автономный личный вело-атлас: карта, расчёт Тумана войны, велороутинг и хранение GPS выполняются локально на вашем смартфоне.</span>
           </p>
         </div>
 
         <div class="feature-ledger">
           <article class="feature-row">
-            <span class="feature-spec-tag feature-spec-cobalt">H3 RES 10 · ~152 M</span>
+            <span class="feature-spec-tag feature-spec-amber">FRONTIER-ONLY H3 · ~152 M</span>
             <h3 class="feature-title">
-              <span data-lang="en">Fog of War and hexagonal territory</span>
-              <span data-lang="ru">Туман войны и сетка уличных гексов</span>
+              <span data-lang="en">Fog of War with a clean amber frontier</span>
+              <span data-lang="ru">Туман войны с чистой янтарной границей</span>
             </h3>
             <p class="feature-desc">
-              <span data-lang="en">At street zoom, your Track cuts a clean revealed corridor through the Fog of War. Zoom out to see your Territory measured in global H3 Res 10 hexes with calm exploration Achievements and zero punishing streaks.</span>
-              <span data-lang="ru">На уличном зуме трек рассеивает туман плавным коридором вдоль дороги, а на обзоре Атласа прогресс и спокойные достижения считаются по глобальной сетке H3 Res 10 — без токсичных ежедневных стриков.</span>
+              <span data-lang="en">Explored streets stay completely clear of noisy interior hex grids—only the outer H3 Res 10 frontier glows in warm amber, inviting you to cross into uncharted Territory with calm Achievements and zero punishing streaks.</span>
+              <span data-lang="ru">Открытые улицы остаются чистыми без визуального шума внутренней сетки — подсвечивается только внешняя янтарная кромка фронта H3 Res 10. Спокойные достижения без токсичных ежедневных стриков.</span>
             </p>
           </article>
 
@@ -298,14 +391,14 @@
           </article>
 
           <article class="feature-row">
-            <span class="feature-spec-tag">1HZ WAL · E-BIKE SAFE</span>
+            <span class="feature-spec-tag">1HZ WAL · SUNLIGHT HUD</span>
             <h3 class="feature-title">
-              <span data-lang="en">Crash-safe 1Hz WAL GPS recording</span>
-              <span data-lang="ru">Надёжная 1Hz WAL-запись треков и античит</span>
+              <span data-lang="en">Crash-safe 1Hz WAL GPS recording &amp; Sunlight HUD</span>
+              <span data-lang="ru">Надёжная 1Hz WAL-запись и дневной Sunlight HUD</span>
             </h3>
             <p class="feature-desc">
-              <span data-lang="en">Every GPS fix appends directly to a crash-resilient write-ahead log while your phone stays locked in a jersey pocket or mounted in high-contrast Sunlight HUD mode. Segment anti-cheat filters car or train speed spikes while honoring e-bikes.</span>
-              <span data-lang="ru">Координаты пишутся раз в секунду в отказоустойчивый WAL-журнал в кармане или в контрастном дневном Sunlight HUD на руле. Сегментная проверка отсекает случайную поездку на авто или поезде, корректно засчитывая e-bike.</span>
+              <span data-lang="en">Every GPS fix appends directly to a crash-resilient write-ahead log while your phone stays locked in a pocket or mounted in opaque, glare-free Sunlight HUD mode. Segment anti-cheat filters car or train speed spikes while honoring e-bikes.</span>
+              <span data-lang="ru">Координаты пишутся раз в секунду в отказоустойчивый WAL-журнал в кармане или в непрозрачном контрастном Sunlight HUD на руле. Сегментная проверка отсекает случайные поездки на авто или поезде, корректно засчитывая e-bike.</span>
             </p>
           </article>
 
@@ -346,8 +439,8 @@
                 <span data-lang="ru">Приватность на уровне архитектуры, а не на словах</span>
               </h2>
               <p class="section-intro">
-                <span data-lang="en">TraVerse v1.0.0 runs with no user accounts and no cloud location database. Even this website loads zero cookies, zero third-party scripts, and zero analytics trackers.</span>
-                <span data-lang="ru">В TraVerse v1.0.0 нет учётных записей и облачных баз геолокации. Даже этот сайт работает без cookies, без сторонних скриптов и без счётчиков аналитики.</span>
+                <span data-lang="en">TraVerse runs with no user accounts and no cloud location database. Even this static website loads zero forms, zero cookies, zero third-party scripts, and zero analytics trackers.</span>
+                <span data-lang="ru">В TraVerse нет учётных записей и облачных баз геолокации. Даже этот статический сайт работает без форм сбора данных, без cookies, без сторонних скриптов и без счётчиков аналитики.</span>
               </p>
 
               <div class="privacy-cta-row">
@@ -401,110 +494,112 @@
       <div class="container">
         <div class="section-head">
           <h2 class="section-title">
-            <span data-lang="en">Simple pricing with Zero Data Lock-In</span>
-            <span data-lang="ru">Прозрачная подписка без блокировки данных</span>
+            <span data-lang="en">100% Free during Winter Beta — Zero Data Lock-In</span>
+            <span data-lang="ru">100% бесплатно в Зимней Бете — без блокировки данных</span>
           </h2>
           <p class="section-intro">
-            <span data-lang="en">Start riding for free in your home region. Upgrade only when you want unlimited smart Quests and multi-region exploration.</span>
-            <span data-lang="ru">Начните исследовать домашний регион бесплатно. Переходите на Pro только тогда, когда нужны безлимитные умные квесты и дополнительные регионы.</span>
+            <span data-lang="en">During the Free Winter Beta (December 2026 – February 2027), all core offline exploration features are open at $0 with no active commercial checkout. Final Free + TraVerse Pro packaging is planned for Spring 2027 after beta validation.</span>
+            <span data-lang="ru">На время бесплатной Зимней Беты (декабрь 2026 — февраль 2027) все ключевые функции офлайн-исследования открыты за $0 без платного оформления. Финальная модель Free + TraVerse Pro планируется к весне 2027 года по итогам беты.</span>
           </p>
         </div>
 
         <div class="pricing-grid">
-          <article class="plan-sheet">
+          <article class="plan-sheet plan-sheet-beta">
             <div class="plan-header">
               <div>
                 <h3 class="plan-name">
-                  <span data-lang="en">Free Forever</span>
-                  <span data-lang="ru">Free Forever</span>
+                  <span data-lang="en">Free Winter Beta</span>
+                  <span data-lang="ru">Бесплатная Зимняя Бета</span>
                 </h3>
                 <p class="plan-subtitle">
-                  <span data-lang="en">Everything needed for local rides</span>
-                  <span data-lang="ru">Всё необходимое для поездок рядом с домом</span>
+                  <span data-lang="en">Dec 2026 – Feb 2027 · Active now</span>
+                  <span data-lang="ru">Дек 2026 — фев 2027 · Открыта сейчас</span>
                 </p>
               </div>
               <div class="plan-price-block">
                 <span class="plan-price">$0</span>
                 <span class="plan-cadence">
-                  <span data-lang="en">no trial required</span>
-                  <span data-lang="ru">бесплатно навсегда</span>
+                  <span data-lang="en">all core features unlocked</span>
+                  <span data-lang="ru">все базовые функции открыты</span>
                 </span>
               </div>
             </div>
 
             <ul class="plan-list">
               <li>
-                <span data-lang="en">1 Home Region Pack with full offline map and Valhalla routing (changeable every 30 days)</span>
-                <span data-lang="ru">1 домашний Region Pack с офлайн-картой и роутингом Valhalla (смена раз в 30 дней)</span>
+                <span data-lang="en">Offline city Region Packs with Topo-Paper &amp; Amber map tiles and on-device Valhalla routing</span>
+                <span data-lang="ru">Офлайн Region Pack с картой «Топо-Бумага и Янтарь» и локальным роутингом Valhalla</span>
               </li>
               <li>
-                <span data-lang="en">Unlimited 1Hz WAL GPS recording, Fog of War reveal, and H3 Res 10 tracking</span>
-                <span data-lang="ru">Безлимитная 1Hz WAL запись треков, Туман войны и учёт гексов H3 Res 10</span>
+                <span data-lang="en">Unlimited 1Hz WAL GPS recording, frontier-only Fog of War, and H3 Res 10 tracking</span>
+                <span data-lang="ru">Безлимитная 1Hz WAL-запись треков, янтарный фронт Тумана войны и учёт гексов H3 Res 10</span>
               </li>
               <li>
-                <span data-lang="en">First Quest included plus 3 smart Quests per month</span>
-                <span data-lang="ru">«Первый квест» + 3 умных квеста каждый месяц</span>
+                <span data-lang="en">Unlimited local .FIT, .GPX, .TCX, bulk .ZIP, and iOS Apple HealthKit imports</span>
+                <span data-lang="ru">Безлимитный локальный импорт .FIT, .GPX, .TCX, массовых .ZIP и Apple HealthKit на iOS</span>
               </li>
               <li>
-                <span data-lang="en">Unlimited local .FIT, .GPX, .TCX, .ZIP, and iOS HealthKit imports</span>
-                <span data-lang="ru">Безлимитный локальный импорт .FIT, .GPX, .TCX, .ZIP и Apple HealthKit на iOS</span>
+                <span data-lang="en">One-tap offline cycling Quests, Sunlight &amp; Night HUD, Bike Garage, and Privacy Zones (500 m+)</span>
+                <span data-lang="ru">Офлайн-велоквесты в один тап, Sunlight и Night HUD, велогараж и зоны приватности (500 м+)</span>
               </li>
               <li>
-                <span data-lang="en">1 Privacy Zone (500 m+), 1 Bike in Garage, and manual .zip Atlas Backup</span>
-                <span data-lang="ru">1 Privacy Zone (500 м+), 1 велосипед в гараже и ручной .zip бэкап Атласа</span>
+                <span data-lang="en">Manual .zip Atlas Backup and zero ads, zero login, zero tracking</span>
+                <span data-lang="ru">Ручной .zip бэкап Атласа, 0 рекламы, 0 логина и 0 трекинга</span>
               </li>
             </ul>
 
             <p class="plan-footnote">
-              <span data-lang="en">No countdown banners, no ads, and an immediate Continue Free option on every paywall.</span>
-              <span data-lang="ru">Без рекламы, фальшивых таймеров и скрытых крестиков — кнопка «Продолжить бесплатно» видна сразу.</span>
+              <span data-lang="en">No payment card required, no countdown banners, and no waitlist form. Share beta feedback via <a href="https://github.com/iiiivaska/TraVerse/issues" rel="noopener noreferrer">Support &amp; Issue Tracker (GitHub)</a>.</span>
+              <span data-lang="ru">Банковская карта не требуется, нет таймеров и форм waitlist. Делитесь отзывами через <a href="https://github.com/iiiivaska/TraVerse/issues" rel="noopener noreferrer">Поддержка и баг-репорты (GitHub Issues)</a>.</span>
             </p>
           </article>
 
-          <article class="plan-sheet plan-sheet-pro">
+          <article class="plan-sheet">
             <div class="plan-header">
               <div>
-                <h3 class="plan-name">TraVerse Pro</h3>
+                <h3 class="plan-name">
+                  <span data-lang="en">TraVerse Pro (Planned)</span>
+                  <span data-lang="ru">TraVerse Pro (в планах)</span>
+                </h3>
                 <p class="plan-subtitle">
-                  <span data-lang="en">14-day free trial on annual plan</span>
-                  <span data-lang="ru">14 дней бесплатного триала на годовом плане</span>
+                  <span data-lang="en">Planned for Spring 2027 after beta validation</span>
+                  <span data-lang="ru">Планируется весной 2027 после валидации беты</span>
                 </p>
               </div>
               <div class="plan-price-block">
-                <span class="plan-price">$29.99/yr</span>
+                <span class="plan-price">
+                  <span data-lang="en">Spring 2027</span>
+                  <span data-lang="ru">Весна 2027</span>
+                </span>
                 <span class="plan-cadence">
-                  <span data-lang="en">or $4.99/mo · localized in store</span>
-                  <span data-lang="ru">или $4.99/мес · локальная цена в сторе</span>
+                  <span data-lang="en">not yet on sale · pricing TBD</span>
+                  <span data-lang="ru">сейчас не продаётся · цена после беты</span>
                 </span>
               </div>
             </div>
 
             <ul class="plan-list">
               <li>
-                <span data-lang="en">Unlimited smart cycling Quests across every downloaded region</span>
-                <span data-lang="ru">Безлимитные умные велоквесты во всех загруженных регионах</span>
+                <span data-lang="en">A permanent <strong>Free Forever</strong> tier will always keep 1 Home Region Pack, unlimited recording, and unlimited local imports</span>
+                <span data-lang="ru">Постоянный бесплатный тариф <strong>Free Forever</strong> навсегда сохранит 1 домашний Region Pack, безлимитную запись и локальный импорт</span>
               </li>
               <li>
-                <span data-lang="en">Download unlimited offline Region Packs for bikepacking and travel</span>
-                <span data-lang="ru">Неограниченное число офлайн Region Pack для путешествий и байкпакинга</span>
+                <span data-lang="en">Future Pro will focus on unlimited smart cycling Quests and unlimited multi-region travel packs</span>
+                <span data-lang="ru">Будущий Pro откроет безлимитные умные велоквесты и неограниченное число Region Pack для поездок и путешествий</span>
               </li>
               <li>
-                <span data-lang="en">Up to 3 Privacy Zones and multiple Bikes in your Bike Garage</span>
-                <span data-lang="ru">До 3 зон приватности и несколько велосипедов в велогараже</span>
+                <span data-lang="en">Multiple Bikes in Garage, expanded Privacy Zones, and a 14-day offline entitlement grace period</span>
+                <span data-lang="ru">Несколько велосипедов в гараже, расширенные зоны приватности и 14-дневный офлайн-grace период</span>
               </li>
               <li>
-                <span data-lang="en">14-day offline entitlement grace period for multi-day off-grid trips</span>
-                <span data-lang="ru">14-дневный офлайн-grace период для многодневных поездок без связи</span>
-              </li>
-              <li>
-                <span data-lang="en">Optional Day-11 reminder before your 14-day trial renews</span>
-                <span data-lang="ru">Спокойное напоминание на 11-й день за 3 дня до конца пробного периода</span>
+                <span data-lang="en">Final subscription &amp; one-time pricing will be shaped directly by Winter Beta rider feedback</span>
+                <span data-lang="ru">Финальные тарифы (подписка / разовая покупка) будут утверждены по обратной связи участников Зимней Беты</span>
               </li>
             </ul>
 
             <p class="plan-footnote">
-              <span data-lang="en">Billed through Apple App Store or Google Play; cancel anytime at least 24 hours before renewal. A limited non-consumable Founding Lifetime option ($79.99 one-time) may also be offered during launch windows. See <a href="/terms">Terms of Use</a> for full billing terms.</span>
-              <span data-lang="ru">Оплата и управление подпиской через Apple App Store или Google Play; отмена в любой момент не позднее чем за 24 часа до продления. В период запуска также может быть доступен лимитированный разовый тариф Founding Lifetime ($79.99). Подробности — в <a href="/terms">Условиях использования</a>.</span>
+              <span data-lang="en">Commercial purchases are not active yet. When launched through Apple App Store and Google Play, full store billing terms will apply as outlined in our <a href="/terms">Terms of Use</a>.</span>
+              <span data-lang="ru">Коммерческая оплата сейчас не активна. После запуска через Apple App Store и Google Play будут действовать прозрачные правила сторов из <a href="/terms">Условий использования</a>.</span>
             </p>
           </article>
         </div>
@@ -515,8 +610,8 @@
             <span data-lang="ru">Гарантия Zero Data Lock-In</span>
           </h3>
           <p class="lockin-desc">
-            <span data-lang="en">Canceling TraVerse Pro never locks, hides, or deletes your recorded Rides, revealed Hexes, Achievements, previously downloaded Region Packs, active Privacy Zones, or manual .zip Atlas Backups. Your personal atlas belongs to you.</span>
-            <span data-lang="ru">Отмена TraVerse Pro никогда не блокирует и не удаляет ваши поездки, открытые гексы, достижения, ранее скачанные Region Pack, активные Privacy Zone и ручные .zip бэкапы. Ваш личный атлас всегда остаётся вашим.</span>
+            <span data-lang="en">Your recorded Rides, revealed Hexes, Achievements, previously downloaded Region Packs, active Privacy Zones, and manual .zip Atlas Backups always remain yours on your phone—during beta and forever after.</span>
+            <span data-lang="ru">Ваши записанные поездки, открытые гексы, достижения, скачанные Region Pack, активные Privacy Zone и ручные .zip бэкапы всегда остаются на вашем устройстве — во время беты и навсегда после неё.</span>
           </p>
         </div>
       </div>
@@ -526,10 +621,10 @@
   <footer class="site-footer">
     <div class="container footer-grid">
       <div class="footer-brand-col">
-        <p class="footer-title">TraVerse: Cycling Atlas</p>
+        <p class="footer-title">TraVerse: Cycling Atlas · Free Winter Beta</p>
         <p class="footer-note">
-          <span data-lang="en">Map and cycling routing data &copy; <a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">OpenStreetMap contributors</a> (ODbL). Built with MapLibre, Valhalla, and Uber H3. Zero cookies, zero ads, zero tracking.</span>
-          <span data-lang="ru">Картографические данные и граф маршрутизации &copy; <a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">участники OpenStreetMap</a> (ODbL). Построено на MapLibre, Valhalla и Uber H3. Без cookies, рекламы и трекинга.</span>
+          <span data-lang="en">Map and cycling routing data &copy; <a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">OpenStreetMap contributors</a> (ODbL). Built with MapLibre, Valhalla, and Uber H3. Zero forms, zero cookies, zero ads, zero tracking.</span>
+          <span data-lang="ru">Картографические данные и граф маршрутизации &copy; <a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">участники OpenStreetMap</a> (ODbL). Построено на MapLibre, Valhalla и Uber H3. Без форм, cookies, рекламы и трекинга.</span>
         </p>
       </div>
 
@@ -542,7 +637,10 @@
           <span data-lang="en">Terms of Use</span>
           <span data-lang="ru">Условия использования</span>
         </a>
-        <a class="footer-link" href="mailto:support@traverse.bike">support@traverse.bike</a>
+        <a class="footer-link" href="https://github.com/iiiivaska/TraVerse/issues" rel="noopener noreferrer">
+          <span data-lang="en">Support &amp; Issue Tracker (GitHub)</span>
+          <span data-lang="ru">Поддержка и баг-репорты (GitHub Issues)</span>
+        </a>
       </nav>
     </div>
   </footer>

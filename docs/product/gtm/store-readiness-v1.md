@@ -1,6 +1,8 @@
-# Store Readiness v1.0.0 — Apple App Store (TestFlight) & Google Play (Internal / Production)
+# Store Readiness v1.0.0 (Free Winter Beta) — Apple App Store (TestFlight) & Google Play (Internal / Closed Testing)
 
-Канонический пакет предрелизной готовности `TraVerse: Cycling Atlas` (`v1.0.0`) к публикации в **TestFlight Internal** и **Google Play Internal / Closed Testing**, согласованный с [ASO и метаданными витрин](./aso-and-store-listing.md), [ADR-003](../../adr/003-local-storage-wal-gps-provenance-and-imports.md), [ADR-004](../../adr/004-billing-entitlements-and-offline-grace.md), [ADR-006](../../adr/006-enterprise-observability-logging-and-flight-recorder.md), [политикой версионирования](../../agents/branching-and-versioning.md) и автоматизированным сканером [`scripts/check-store-compliance.sh`](../../../scripts/check-store-compliance.sh).
+Канонический пакет предрелизной готовности `TraVerse: Cycling Atlas` (`v1.0.0` / **бесплатная Зимняя Бета, декабрь 2026 — февраль 2027**) к публикации в **TestFlight Internal / External** и **Google Play Internal / Closed Testing (`12 testers × 14 дней`)**, согласованный с [ASO и метаданными витрин](./aso-and-store-listing.md), [ADR-003](../../adr/003-local-storage-wal-gps-provenance-and-imports.md), [ADR-004](../../adr/004-billing-entitlements-and-offline-grace.md), [ADR-006](../../adr/006-enterprise-observability-logging-and-flight-recorder.md), [политикой версионирования](../../agents/branching-and-versioning.md) и автоматизированным сканером [`scripts/check-store-compliance.sh`](../../../scripts/check-store-compliance.sh).
+
+> **Статус запуска (Зимняя Бета, дек 2026 — фев 2027):** в период Зимней Беты все ключевые функции офлайн-исследования открыты бесплатно (`$0`, без активной коммерческой подписки). Коммерческий запуск `TraVerse Pro` / `Founding Lifetime` планируется к весеннему сезону 2027 года после валидации удержания и готовности платить в бете.
 
 ---
 
@@ -8,15 +10,18 @@
 
 ### 1.1 Обязательные публичные ссылки (iOS + Android)
 
-- **Privacy Policy**: `https://traverse.bike/privacy`
-- **Terms of Use (EULA)**: `https://traverse.bike/terms`
+- **Landing / Marketing URL**: `https://traverse-bike.pages.dev`
+- **Privacy Policy**: `https://traverse-bike.pages.dev/privacy`
+- **Terms of Use (EULA)**: `https://traverse-bike.pages.dev/terms`
+- **Support URL (Apple Guideline 1.5 / Google Play)**: `https://github.com/iiiivaska/TraVerse/issues` *(публичный трекер поддержки и баг-репортов — без риска `NXDOMAIN` и без раскрытия личного email)*
+- *Примечание о кастомном домене:* будущий кастомный домен `https://traverse.bike` ещё не зарегистрирован, поэтому во всех сторах, в мобильных сборках и на статическом сайте используются живые URL `https://traverse-bike.pages.dev` и GitHub Issues до покупки и настройки DNS/MX кастомного домена.
 - **Подключение в коде**:
-  - **iOS**: `apps/ios/Sources/TraVerseAppUI/Support/TraVerseLegalLinks.swift` (`TraVerseLegalLinks.privacyPolicyURL()`, `TraVerseLegalLinks.termsOfUseURL()`, с поддержкой переопределения через `Info.plist` ключи `TraVersePrivacyPolicyURL` / `TraVerseTermsOfUseURL` в `apps/ios/SimulatorHost/project.yml` и безопасным fallback на канонические HTTPS URL); интерактивные ссылки `Link` отображаются на экранах `PaywallProOfferView` и `SettingsBackupManualZipView` с минимальной областью касания `theme.metrics.touchMin` (`≥ 44 pt`).
-  - **Android**: `apps/android/src/main/kotlin/com/traverse/app/ui/support/TraVerseLegalLinks.kt` (`TraVerseLegalLinks.privacyPolicyUrl`, `TraVerseLegalLinks.termsOfUseUrl`); интерактивные ссылки через `LocalUriHandler` отображаются на экранах `PaywallProOfferScreen` и `SettingsBackupManualZipScreen` с минимальной областью касания `theme.metrics.touchMin` (`≥ 48 dp`).
+  - **iOS**: `apps/ios/Sources/TraVerseAppUI/Support/TraVerseLegalLinks.swift` (`TraVerseLegalLinks.privacyPolicyURL()`, `TraVerseLegalLinks.termsOfUseURL()`, с поддержкой переопределения через `Info.plist` ключи `TraVersePrivacyPolicyURL` / `TraVerseTermsOfUseURL` в `apps/ios/TraVerseApp/project.yml` и безопасным fallback на `https://traverse-bike.pages.dev/{privacy,terms}`); интерактивные ссылки `Link` отображаются на экранах `PaywallProOfferView` и `SettingsBackupManualZipView` с минимальной областью касания `theme.metrics.touchMin` (`≥ 44 pt`).
+  - **Android**: `apps/android/src/main/kotlin/com/traverse/app/ui/support/TraVerseLegalLinks.kt` (`TraVerseLegalLinks.privacyPolicyUrl`, `TraVerseLegalLinks.termsOfUseUrl`, указывающие на `https://traverse-bike.pages.dev/{privacy,terms}`); интерактивные ссылки через `LocalUriHandler` отображаются на экранах `PaywallProOfferScreen` и `SettingsBackupManualZipScreen` с минимальной областью касания `theme.metrics.touchMin` (`≥ 48 dp`).
 - **Сверка с `ADR-004` §4 (Apple `3.1.2` / Google Play Subscriptions)**:
-  - До покупки показаны срок, локализованная цена из StoreKit 2 / Play Billing (`$29.99/год` с 14-дневным триалом, `$4.99/мес`, `Founding Lifetime $79.99` с remote-gate по умолчанию выкл.), автопродление и правила отмены.
-  - На Paywall сразу видны кнопка **`Продолжить бесплатно ×`** (0 задержки, без манипуляций и фальшивых таймеров) и рабочая кнопка **`Восстановить покупки`**.
-  - **Zero Data Lock-In**: все записанные и импортированные `Ride`, `Track`, раскрытые `Hex`, `Bike`, скачанные `Region Pack` и существующие `Privacy Zone` остаются доступными после отмены подписки или истечения 14-дневного офлайн-grace.
+  - В период **Free Winter Beta (Dec 2026 — Feb 2027)** коммерческий чекаут не продвигается; все базовые офлайн-функции доступны бесплатно (`$0`).
+  - При активации платного `TraVerse Pro` весной 2027 года до покупки показываются срок, локализованная цена из StoreKit 2 / Play Billing, автопродление и правила отмены, кнопка **`Продолжить бесплатно ×`** (0 задержки) и кнопка **`Восстановить покупки`**.
+  - **Zero Data Lock-In**: все записанные и импортированные `Ride`, `Track`, раскрытые `Hex`, `Bike`, скачанные `Region Pack` и существующие `Privacy Zone` остаются доступными навсегда.
 
 ### 1.2 Триаж автоматического сканера `check-store-compliance.sh`
 
@@ -84,16 +89,16 @@
   - `Gate 9`: `0` утечек синтетических канареек GPS/H3/Path/HealthKit в Sentry EU и Diagnostic `.zip`; R8 `isMinifyEnabled = true` и `-assumenosideeffects` вырезают `Log.v/d/i`;
   - `./scripts/check-store-compliance.sh --bootstrap --platform both`: `exit 0`, **`critical=0, high=0`** на обеих платформах (`apps/ios` и `apps/android`), оставшиеся `[MEDIUM]` пункты задокументированы в §1.2.
 - [ ] Загрузить символы отладки в Sentry EU из CI (`ADR-006 §6.4`): iOS dSYMs (`TraVerse` + `TraVerseNativeCore.xcframework` + KMP framework), Android unstripped NDK `.so` + R8 `mapping.txt`.
-- [ ] Опубликовать реальные страницы `https://traverse.bike/privacy` и `https://traverse.bike/terms` и проверить HTTP `200 OK` без редиректов на битые URL.
+- [x] Опубликованы и проверены (`HTTP 200 OK`, строгий CSP `form-action 'none'`, 0 форм и cookies) реальные страницы `https://traverse-bike.pages.dev/`, `https://traverse-bike.pages.dev/privacy` и `https://traverse-bike.pages.dev/terms`, а поддержка ведёт на живой трекер `https://github.com/iiiivaska/TraVerse/issues`.
 
-### 3.2 TestFlight Internal (App Store Connect)
+### 3.2 TestFlight Internal / External (App Store Connect — Free Winter Beta)
 
-- [ ] Загрузить подписанный архив `v1.0.0` в App Store Connect (`xcrun altool` / `asc` CLI).
+- [ ] Загрузить подписанный архив `v1.0.0` (Free Winter Beta) в App Store Connect (`xcrun altool` / `asc` CLI).
 - [ ] Заполнить **Export Compliance**: `ITSAppUsesNonExemptEncryption = NO` (только стандартное HTTPS/TLS шифрование ОС).
-- [ ] Указать Privacy Policy URL (`https://traverse.bike/privacy`), Support URL и заполнить App Privacy Nutrition Label (§2.1) + Age Rating 2026 (`4+`).
-- [ ] Настроить продукты StoreKit / App Store Connect (`traverse_pro_annual` с 14-дневным Free Trial, `traverse_pro_monthly`, `traverse_founding_lifetime`) и проверить Sandbox-покупку, отмену, `Restore Purchases` и Day-11 уведомление.
+- [ ] Указать Privacy Policy URL (`https://traverse-bike.pages.dev/privacy`), Terms URL (`https://traverse-bike.pages.dev/terms`), Support URL (`https://github.com/iiiivaska/TraVerse/issues`) и заполнить App Privacy Nutrition Label (§2.1) + Age Rating 2026 (`4+`).
+- [ ] *(Отложено до весеннего платного запуска `v1.0.0`)* Настроить коммерческие продукты StoreKit / App Store Connect (`traverse_pro_annual`, `traverse_pro_monthly`, `traverse_founding_lifetime`) и проверить Sandbox-покупку, отмену, `Restore Purchases` и Day-11 уведомление.
 - [ ] Вставить английский блок **Apple App Review Notes** (§4.1) в карточку версии и приложить/указать ссылку на тестовый `.gpx` трек.
-- [ ] Распространить сборку в группу **TestFlight Internal** и выполнить физический прогон (§3.4).
+- [ ] Распространить сборку в группы **TestFlight Internal** и **TestFlight External** (Free Winter Beta) и выполнить физический прогон (§3.4).
 
 ### 3.2.1 Автоматический 1-Click TestFlight CI/CD (GitHub Actions)
 
@@ -126,13 +131,13 @@
 | `TRAVERSE_SENTRY_EU_DSN` | Опционально | Sentry EU DSN `*.ingest.de.sentry.io` (пусто → локальный spool). |
 | `TRAVERSE_REGION_PACK_CDN_URL` | Опционально | Переопределение CDN URL (по умолчанию live Cloudflare R2). |
 
-### 3.3 Google Play Internal & Closed Testing (Play Console)
+### 3.3 Google Play Internal & Closed Testing (Play Console — Free Winter Beta)
 
-- [ ] Загрузить подписанный `.aab` `v1.0.0` в трек **Internal testing** (`gplay` CLI / Play Console).
-- [ ] Указать Privacy Policy URL (`https://traverse.bike/privacy`), заполнить **Data Safety** (§2.2), **Content Rating (IARC)**, **Target Audience** и **EEA/UK Trader Status**.
+- [ ] Загрузить подписанный `.aab` `v1.0.0` (Free Winter Beta) в трек **Internal testing** (`gplay` CLI / Play Console).
+- [ ] Указать Privacy Policy URL (`https://traverse-bike.pages.dev/privacy`), Support URL (`https://github.com/iiiivaska/TraVerse/issues`), заполнить **Data Safety** (§2.2), **Content Rating (IARC)**, **Target Audience** и **EEA/UK Trader Status**.
 - [ ] Заполнить **Foreground Service (`location`) Permissions Declaration** с короткой видео-демонстрацией старта велозаезда (`Start Ride` → активное уведомление записи → `Finish Ride`) и вставить английский блок **Google Play Review Notes** (§4.2).
-- [ ] Настроить SKU в Play Console (`traverse_pro_annual` + 14-day Free Trial base plan/offer, `traverse_pro_monthly`, `traverse_founding_lifetime`) и проверить через License Testers покупку, отмену и `Restore Purchases`.
-- [ ] Пройти **Closed Testing** (минимум 12 активных тестировщиков × 14 непрерывных дней при личном аккаунте разработчика) перед переводом в Production.
+- [ ] *(Отложено до весеннего платного запуска)* Настроить коммерческие SKU в Play Console (`traverse_pro_annual`, `traverse_pro_monthly`, `traverse_founding_lifetime`) и проверить через License Testers покупку, отмену и `Restore Purchases`.
+- [ ] Пройти **Closed Testing** (минимум 12 активных тестировщиков × 14 непрерывных дней при личном аккаунте разработчика) в рамках бесплатной Зимней Беты перед переводом в Production.
 
 ### 3.4 Физическое 2-часовое профилирование и приемка (`ADR-006 §8.2`)
 
@@ -154,19 +159,19 @@
 ### 4.1 Apple App Store Review Notes (EN)
 
 ```text
-App Review Notes — TraVerse: Cycling Atlas (v1.0.0)
+App Review Notes — TraVerse: Cycling Atlas (Free Winter Beta / v1.0.0)
 
 1. No Account / Zero-Login Architecture (Guideline 5.1.1):
-TraVerse is a 100% local-first, offline-first cycling atlas with NO user accounts, NO sign-up, NO login, and NO user-data backend servers in v1.0.0. Reviewers can test every feature immediately after launch without credentials.
+TraVerse is a 100% local-first, offline-first cycling atlas with NO user accounts, NO sign-up, NO login, and NO user-data backend servers. Reviewers can test every feature immediately after launch without credentials.
 Because no account is created anywhere in the app, Guideline 5.1.1(v) (in-app account deletion) does not apply. All locally stored rides and preferences are deleted when the app is uninstalled, and HealthKit-derived data can also be purged independently from Settings.
 
 2. Step-by-Step Review Walkthrough:
 - Launch the app -> tap through the zero-login welcome screen directly to your local Atlas.
 - Download a Region Pack (or test offline browsing if GPS is denied — the Atlas remains usable even if Location permission is declined).
 - Tap a nearby cycling Quest to preview an offline cycling Route, or start a live Ride to verify 1Hz GPS recording and Sunlight HUD mode.
-- To test Activity Import without riding outdoors: open Settings / Import -> "Add .FIT / .GPX / .TCX" and select any standard cycling .gpx/.fit/.tcx file from the Files app; the file is parsed 100% on-device and unlocks Fog of War hexes locally.
+- To test Activity Import without riding outdoors (winter "couch test"): open Data / Import -> "Add .FIT / .GPX / .TCX" and select any standard cycling .gpx/.fit/.tcx/.zip file from the Files app; the file is parsed 100% on-device and unlocks Fog of War hexes locally.
 - Open Privacy Zone settings to verify the 500 m+ home masking radius (persisted jitter + per-export trim) and preview a masked finish postcard.
-- Open the Paywall to verify localized StoreKit 2 pricing, 14-day free trial disclosure, immediate "Continue Free" button (no timer/delay), "Restore Purchases", Privacy Policy (https://traverse.bike/privacy), and Terms of Use (https://traverse.bike/terms).
+- Verify legal links in Settings / Paywall: Privacy Policy (https://traverse-bike.pages.dev/privacy) and Terms of Use (https://traverse-bike.pages.dev/terms).
 
 3. Background Location Justification (UIBackgroundModes: location):
 Continuous background location (CLBackgroundActivitySession on iOS 17+) is active ONLY while a Rider has explicitly started recording a cycling Ride, so 1Hz GPS points continue recording accurately when the phone is locked in a jersey pocket or backpack. Background location stops immediately when the Ride is finished.
@@ -177,20 +182,22 @@ HealthKit integration is strictly optional and read-only (cycling workouts and r
 - Manual .zip Atlas Backups strictly exclude hk.sqlite.
 - Zero HealthKit data, workout counts, durations, distances, or GPS coordinates are sent to analytics, crash reporting (Sentry EU), billing (RevenueCat), or advertising SDKs (no ad SDKs are included).
 
-5. Subscriptions & Zero Data Lock-In (Guideline 3.1.2):
-TraVerse Pro offers an auto-renewable annual subscription (with 14-day free trial) and monthly subscription, plus an optional non-consumable Founding Lifetime offer when enabled. Canceling Pro never locks or deletes recorded Rides, revealed Hexes, downloaded Region Packs, Privacy Zones, or manual .zip Atlas Backups.
+5. Free Winter Beta & Zero Data Lock-In (Guideline 3.1.2):
+During the Free Winter Beta (December 2026 – February 2027), all core offline exploration features are open free of charge ($0) with no active paid checkout required. When optional TraVerse Pro subscriptions launch in Spring 2027, canceling Pro will never lock or delete recorded Rides, revealed Hexes, downloaded Region Packs, Privacy Zones, or manual .zip Atlas Backups.
 
-Privacy Policy: https://traverse.bike/privacy
-Terms of Use (EULA): https://traverse.bike/terms
+Website: https://traverse-bike.pages.dev
+Privacy Policy: https://traverse-bike.pages.dev/privacy
+Terms of Use (EULA): https://traverse-bike.pages.dev/terms
+Support & Issue Tracker: https://github.com/iiiivaska/TraVerse/issues
 ```
 
 ### 4.2 Google Play Console Review & Permissions Notes (EN)
 
 ```text
-Google Play Review Notes — TraVerse: Cycling Atlas (v1.0.0)
+Google Play Review Notes — TraVerse: Cycling Atlas (Free Winter Beta / v1.0.0)
 
 1. No Login Required (100% Local-First):
-TraVerse v1.0.0 requires no account creation or sign-in. Reviewers can launch directly into the Atlas and evaluate all core features (Fog of War map, Region Pack download, offline cycling Quests, live Ride recording, local .fit/.gpx/.tcx Activity Import, Privacy Zones, manual .zip Atlas Backup via SAF, and Google Play Billing paywall) without demo credentials.
+TraVerse requires no account creation or sign-in. Reviewers can launch directly into the Atlas and evaluate all core features (Fog of War map, Region Pack download, offline cycling Quests, live Ride recording, local .fit/.gpx/.tcx/.zip Activity Import, Privacy Zones, and manual .zip Atlas Backup via SAF) without demo credentials.
 
 2. Foreground Service (FOREGROUND_SERVICE_LOCATION) & Location Access:
 ACCESS_FINE_LOCATION / ACCESS_COARSE_LOCATION are requested dynamically at runtime with an explanation before starting a live Ride. When the Rider taps "Start Ride", TraVerse starts a non-exported foreground service (TraVerseRideRecordingService, foregroundServiceType="location") displaying an ongoing notification so 1Hz GPS recording continues reliably with the screen off during a bike ride. Stopping the Ride immediately stops the foreground service and location updates. If the Rider denies location permission, the app degrades gracefully: the Atlas, offline Region Packs, and local file imports remain usable.
@@ -199,12 +206,14 @@ ACCESS_FINE_LOCATION / ACCESS_COARSE_LOCATION are requested dynamically at runti
 - Zero GPS tracks, zero H3 hexes, zero imported activity files, and zero personal profile data leave the device.
 - No advertising or marketing attribution SDKs are bundled.
 - Optional anonymous crash diagnostics (Sentry EU, de.sentry.io) operate in strict allowlist mode (symbolic stack traces only — zero PII, zero IP retention, zero minidumps, zero coordinates) and can be disabled in Settings.
-- Subscription status is verified via Google Play Billing / RevenueCat using an anonymous random appUserId.
-- Health Connect is not used in v1.0.0.
+- When paid tiers are active, subscription status is verified via Google Play Billing / RevenueCat using an anonymous random appUserId.
+- Health Connect is not used on Android.
 
-4. Subscriptions & Zero Data Lock-In:
-TraVerse Pro (Annual with 14-day free trial, Monthly) and optional Founding Lifetime non-consumable purchase display localized Play Billing pricing, renewal terms, "Restore Purchases", immediate "Continue Free", Terms of Use (https://traverse.bike/terms), and Privacy Policy (https://traverse.bike/privacy). All recorded rides, hexes, downloaded packs, privacy zones, and manual .zip backups remain accessible after cancellation.
+4. Free Winter Beta & Zero Data Lock-In:
+During the Free Winter Beta (December 2026 – February 2027), all core features are open at $0 during Google Play Closed Testing. All recorded rides, hexes, downloaded packs, privacy zones, and manual .zip backups remain permanently accessible under our Terms of Use (https://traverse-bike.pages.dev/terms) and Privacy Policy (https://traverse-bike.pages.dev/privacy).
 
-Privacy Policy: https://traverse.bike/privacy
-Terms of Use: https://traverse.bike/terms
+Website: https://traverse-bike.pages.dev
+Privacy Policy: https://traverse-bike.pages.dev/privacy
+Terms of Use: https://traverse-bike.pages.dev/terms
+Support & Issue Tracker: https://github.com/iiiivaska/TraVerse/issues
 ```

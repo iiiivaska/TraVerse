@@ -78,6 +78,11 @@
       safeSet(STORAGE_THEME, normalized);
     }
 
+    var themeMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeMeta) {
+      themeMeta.setAttribute('content', normalized === 'dark' ? '#121821' : '#F3EFE6');
+    }
+
     var toggle = document.querySelector('[data-toggle-theme]');
     if (toggle) {
       var isDark = normalized === 'dark';
