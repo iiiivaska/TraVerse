@@ -310,6 +310,20 @@ class JvmJniNativeBridge private constructor() {
             waypoints: List<GeoCoordinate>,
             searchCutoffMeters: Double,
             stepsFactor: Double,
+        ): NativeRouteResponse = route(
+            actorHandle = actorHandle,
+            waypoints = waypoints,
+            searchCutoffMeters = searchCutoffMeters,
+            stepsFactor = stepsFactor,
+            costing = TvRouteCosting.BICYCLE,
+        )
+
+        override fun route(
+            actorHandle: Long,
+            waypoints: List<GeoCoordinate>,
+            searchCutoffMeters: Double,
+            stepsFactor: Double,
+            costing: TvRouteCosting,
         ): NativeRouteResponse {
             if (actorHandle <= 0L || waypoints.size < 2 || waypoints.size > MAX_WAYPOINTS) {
                 return NativeRouteResponse(status = TvRouteStatus.ERR_INVALID_ARG)
@@ -320,7 +334,14 @@ class JvmJniNativeBridge private constructor() {
                 flatWaypoints[i * 2 + 1] = waypoints[i].lonDeg
             }
             val outMetrics = DoubleArray(5)
-            val polyline = routeComputeNative(actorHandle, flatWaypoints, searchCutoffMeters, stepsFactor, outMetrics)
+            val polyline = routeComputeWithCostingNative(
+                actorHandle,
+                flatWaypoints,
+                searchCutoffMeters,
+                stepsFactor,
+                costing.code,
+                outMetrics,
+            )
             return NativeRouteResponse(
                 status = TvRouteStatus.fromCode(outMetrics[0].toInt()),
                 distanceMeters = outMetrics[1],
@@ -607,6 +628,16 @@ class JvmJniNativeBridge private constructor() {
             waypointLatLons: DoubleArray,
             searchCutoffM: Double,
             stepsFactor: Double,
+            outMetrics: DoubleArray,
+        ): String?
+
+        @JvmStatic
+        private external fun routeComputeWithCostingNative(
+            handle: Long,
+            waypointLatLons: DoubleArray,
+            searchCutoffM: Double,
+            stepsFactor: Double,
+            costingCode: Int,
             outMetrics: DoubleArray,
         ): String?
 

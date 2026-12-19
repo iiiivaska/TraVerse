@@ -79,8 +79,10 @@ class TraVerseRideRecordingService : Service() {
 
         val listening = locationController.startListening(
             onFix = { point ->
+                val coord = GeoCoordinate(point.latDeg, point.lonDeg)
+                appGraph.updateLastLiveCoordinate(coord)
                 val discoveredHex = runCatching {
-                    appGraph.h3.cell(GeoCoordinate(point.latDeg, point.lonDeg), 10)
+                    appGraph.h3.cell(coord, 10)
                 }.getOrNull()
                 appGraph.activeRideHudViewModel.onIntent(
                     ActiveRideHudIntent.RecordFix(point = point, discoveredHexId = discoveredHex),

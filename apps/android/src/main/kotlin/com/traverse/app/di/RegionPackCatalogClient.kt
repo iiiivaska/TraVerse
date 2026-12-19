@@ -1,5 +1,6 @@
 package com.traverse.app.di
 
+import com.traverse.domain.model.GeoCoordinate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -185,6 +186,12 @@ data class RegionPackCatalogBBox(
         }
     }
 
+    fun contains(coord: GeoCoordinate): Boolean =
+        coord.lonDeg in minLon..maxLon && coord.latDeg in minLat..maxLat
+
+    val areaDegreesSq: Double
+        get() = (maxLon - minLon).coerceAtLeast(0.0) * (maxLat - minLat).coerceAtLeast(0.0)
+
     override fun toString(): String = "RegionPackCatalogBBox(<redacted>)"
 }
 
@@ -299,6 +306,9 @@ class RegionPackCatalogClient(
     ),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
+    val hasConfiguredRemoteUrl: Boolean
+        get() = !baseUrl.isNullOrBlank()
+
     suspend fun fetchCatalog(): RegionPackCatalog = withContext(ioDispatcher) {
         val normalizedBase = baseUrl?.trim()?.trimEnd('/')
         if (normalizedBase.isNullOrEmpty()) {

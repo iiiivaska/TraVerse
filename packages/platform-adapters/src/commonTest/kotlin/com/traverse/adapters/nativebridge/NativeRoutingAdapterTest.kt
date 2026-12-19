@@ -4,6 +4,7 @@ import com.traverse.adapters.redactor.TraVerseRedactor
 import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.UuidV7Generator
 import com.traverse.domain.ports.Clock
+import com.traverse.domain.quest.BikeValhallaProfile
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -85,5 +86,40 @@ class NativeRoutingAdapterTest {
         assertFalse(adapter.open("/var/tmp/active_tiles_abc123.tar"))
         assertFalse(adapter.isOpen())
         assertEquals(1, bridge.closeCount)
+    }
+
+    @Test
+    fun mapsAllBikeValhallaProfilesToTvRouteCostingAndDefaultsToBicycle() = runTest {
+        val bridge = FakeNativeRoutingBridge()
+        val adapter = NativeRoutingAdapter(
+            bridge = bridge,
+            clock = clock,
+            uuidGenerator = uuidGen,
+            redactor = redactor,
+        )
+        assertTrue(adapter.open("/var/tmp/active_tiles_abc123.tar"))
+        val waypoints = listOf(GeoCoordinate(55.7510, 37.6170), GeoCoordinate(55.7600, 37.6300))
+
+        assertNotNull(adapter.computeRoute(waypoints))
+        assertEquals(TvRouteCosting.BICYCLE, bridge.lastCosting)
+
+        val expectedByProfile = mapOf(
+            BikeValhallaProfile.CITY to TvRouteCosting.CITY,
+            BikeValhallaProfile.LIGHT_GRAVEL to TvRouteCosting.GRAVEL,
+            BikeValhallaProfile.ROAD to TvRouteCosting.ROAD,
+            BikeValhallaProfile.MTB to TvRouteCosting.MTB,
+        )
+        for ((profile, expectedCosting) in expectedByProfile) {
+            assertNotNull(adapter.computeRoute(waypoints, profile))
+            assertEquals(expectedCosting, bridge.lastCosting)
+            assertEquals(expectedCosting, TvRouteCosting.fromBikeProfile(profile))
+            assertEquals(expectedCosting, TvRouteCosting.fromCode(expectedCosting.code))
+        }
+        assertEquals(TvRouteCosting.BICYCLE, TvRouteCosting.fromCode(999))
+
+        adapter.setDefaultBikeProfile(BikeValhallaProfile.LIGHT_GRAVEL)
+        assertEquals(TvRouteCosting.GRAVEL, adapter.currentDefaultCosting())
+        assertNotNull(adapter.computeRoute(waypoints))
+        assertEquals(TvRouteCosting.GRAVEL, bridge.lastCosting)
     }
 }

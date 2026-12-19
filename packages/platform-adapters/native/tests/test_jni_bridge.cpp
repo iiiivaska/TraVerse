@@ -43,6 +43,8 @@ JNIEXPORT jint JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridg
 JNIEXPORT jint JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeAbiVersionNative(JNIEnv*, jclass);
 JNIEXPORT jstring JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeComputeNative(
     JNIEnv*, jclass, jlong, jdoubleArray, jdouble, jdouble, jdoubleArray);
+JNIEXPORT jstring JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeComputeWithCostingNative(
+    JNIEnv*, jclass, jlong, jdoubleArray, jdouble, jdouble, jint, jdoubleArray);
 JNIEXPORT jint JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogAbiVersionNative(JNIEnv*, jclass);
 JNIEXPORT jint JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogH3PinMajorNative(JNIEnv*, jclass);
 JNIEXPORT jlong JNICALL Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_fogCreateNative(JNIEnv*, jclass);
@@ -507,6 +509,24 @@ int run_jni_tests() {
         reinterpret_cast<jdoubleArray>(route_metrics));
     CHECK(stale_route == nullptr && !jni.exception_pending, "stale actor handle must return null cleanly");
     CHECK(static_cast<int>(route_metrics->doubles[0]) == TV_ROUTE_ERR_INVALID_ARG, "stale actor status");
+
+    jstring valid_costing_stale = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeComputeWithCostingNative(
+        env, nullptr, 999999,
+        reinterpret_cast<jdoubleArray>(bad_wps),
+        500.0, 50.0, static_cast<jint>(TV_ROUTE_COSTING_BICYCLE_GRAVEL),
+        reinterpret_cast<jdoubleArray>(route_metrics));
+    CHECK(valid_costing_stale == nullptr && !jni.exception_pending, "valid costing with stale actor must return null cleanly");
+    CHECK(static_cast<int>(route_metrics->doubles[0]) == TV_ROUTE_ERR_INVALID_ARG, "valid costing stale actor status");
+
+    jstring invalid_costing = Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeComputeWithCostingNative(
+        env, nullptr, 999999,
+        reinterpret_cast<jdoubleArray>(bad_wps),
+        500.0, 50.0, 99,
+        reinterpret_cast<jdoubleArray>(route_metrics));
+    CHECK(invalid_costing == nullptr && jni.exception_pending, "invalid costing code must throw IAE");
+    CHECK(jni.last_exception_class == "java/lang/IllegalArgumentException", "invalid costing exception class");
+    jni.clear_exception();
+
     jni.release_ref(reinterpret_cast<jobject>(bad_wps));
     jni.release_ref(reinterpret_cast<jobject>(route_metrics));
 

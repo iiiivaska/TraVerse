@@ -350,6 +350,103 @@ jlongArray import_tracks(JNIEnv* env, jint fd, int format) {
     }
 }
 
+jstring route_compute_impl(
+    JNIEnv* env,
+    jlong handle,
+    jdoubleArray waypoint_lat_lons,
+    jdouble search_cutoff_m,
+    jdouble steps_factor,
+    tv_route_costing_t costing,
+    jdoubleArray out_metrics
+) {
+    if (env == nullptr || waypoint_lat_lons == nullptr || out_metrics == nullptr) {
+        throw_java_exception(env, "java/lang/IllegalArgumentException", "Route arrays must not be null");
+        return nullptr;
+    }
+    const jsize wp_len = env->GetArrayLength(waypoint_lat_lons);
+    const jsize metrics_len = env->GetArrayLength(out_metrics);
+    if (wp_len < 4 || (wp_len % 2) != 0 || (wp_len / 2) > kMaxWaypoints || metrics_len < 5) {
+        throw_java_exception(env, "java/lang/IllegalArgumentException", "Waypoint or metrics array bounds invalid");
+        return nullptr;
+    }
+    if (!std::isfinite(search_cutoff_m) || search_cutoff_m <= 0.0 ||
+        !std::isfinite(steps_factor) || steps_factor <= 0.0) {
+        throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid routing cutoff or steps factor");
+        return nullptr;
+    }
+
+    std::vector<jdouble> wp_buf(static_cast<size_t>(wp_len));
+    env->GetDoubleArrayRegion(waypoint_lat_lons, 0, wp_len, wp_buf.data());
+    if (env->ExceptionCheck()) return nullptr;
+
+    const jsize wp_count = wp_len / 2;
+    std::vector<tv_route_coord_t> coords(static_cast<size_t>(wp_count));
+    for (jsize i = 0; i < wp_count; ++i) {
+        const double lat = wp_buf[static_cast<size_t>(i) * 2u];
+        const double lon = wp_buf[static_cast<size_t>(i) * 2u + 1u];
+        if (!is_valid_lat_lon(lat, lon)) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid waypoint coordinate");
+            return nullptr;
+        }
+        coords[static_cast<size_t>(i)] = tv_route_coord_t{lat, lon};
+    }
+
+    jdouble metrics[5] = {static_cast<jdouble>(TV_ROUTE_ERR_INVALID_ARG), 0.0, 0.0, 0.0, 0.0};
+    auto entry = actor_registry().get(handle);
+    if (!entry) {
+        env->SetDoubleArrayRegion(out_metrics, 0, 5, metrics);
+        return nullptr;
+    }
+
+    ScopedRouteResponse resp;
+    tv_route_status_t st = TV_ROUTE_ERR_INVALID_ARG;
+    {
+        std::lock_guard<std::mutex> lock(entry->op_mu);
+        if (entry->raw != nullptr) {
+            tv_route_request_t req{};
+            req.waypoints = coords.data();
+            req.waypoint_count = coords.size();
+            req.costing = costing;
+            req.search_cutoff_m = std::min(search_cutoff_m, TV_ROUTE_MAX_SEARCH_CUTOFF_M);
+            req.steps_factor = steps_factor;
+            st = tv_route_actor_route(entry->raw, &req, &resp.value);
+        }
+    }
+
+    metrics[0] = static_cast<jdouble>(st);
+    metrics[1] = resp.value.distance_m;
+    metrics[2] = resp.value.duration_s;
+    metrics[3] = resp.value.max_snap_distance_m;
+    metrics[4] = static_cast<jdouble>(resp.value.tiles_traversed);
+    env->SetDoubleArrayRegion(out_metrics, 0, 5, metrics);
+    if (env->ExceptionCheck() || st != TV_ROUTE_OK || resp.value.polyline6 == nullptr) {
+        return nullptr;
+    }
+    return new_sanitized_ascii_jstring(env, resp.value.polyline6);
+}
+
+bool decode_route_costing(jint code, tv_route_costing_t& out) noexcept {
+    switch (code) {
+        case static_cast<jint>(TV_ROUTE_COSTING_BICYCLE):
+            out = TV_ROUTE_COSTING_BICYCLE;
+            return true;
+        case static_cast<jint>(TV_ROUTE_COSTING_BICYCLE_ROAD):
+            out = TV_ROUTE_COSTING_BICYCLE_ROAD;
+            return true;
+        case static_cast<jint>(TV_ROUTE_COSTING_BICYCLE_GRAVEL):
+            out = TV_ROUTE_COSTING_BICYCLE_GRAVEL;
+            return true;
+        case static_cast<jint>(TV_ROUTE_COSTING_BICYCLE_MTB):
+            out = TV_ROUTE_COSTING_BICYCLE_MTB;
+            return true;
+        case static_cast<jint>(TV_ROUTE_COSTING_BICYCLE_CITY):
+            out = TV_ROUTE_COSTING_BICYCLE_CITY;
+            return true;
+        default:
+            return false;
+    }
+}
+
 }  // namespace traverse::adapters::jni_detail
 
 using namespace traverse::adapters::jni_detail;
@@ -1063,70 +1160,47 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeComputeNative(
     jdoubleArray out_metrics
 ) {
     try {
-        if (env == nullptr || waypoint_lat_lons == nullptr || out_metrics == nullptr) {
-            throw_java_exception(env, "java/lang/IllegalArgumentException", "Route arrays must not be null");
+        return route_compute_impl(
+            env,
+            handle,
+            waypoint_lat_lons,
+            search_cutoff_m,
+            steps_factor,
+            TV_ROUTE_COSTING_BICYCLE,
+            out_metrics
+        );
+    } catch (...) {
+        throw_java_exception(env, "java/lang/RuntimeException", "Native route compute failure");
+        return nullptr;
+    }
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeComputeWithCostingNative(
+    JNIEnv* env,
+    jclass /*clazz*/,
+    jlong handle,
+    jdoubleArray waypoint_lat_lons,
+    jdouble search_cutoff_m,
+    jdouble steps_factor,
+    jint costing_code,
+    jdoubleArray out_metrics
+) {
+    try {
+        tv_route_costing_t costing = TV_ROUTE_COSTING_BICYCLE;
+        if (!decode_route_costing(costing_code, costing)) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid route costing code");
             return nullptr;
         }
-        const jsize wp_len = env->GetArrayLength(waypoint_lat_lons);
-        const jsize metrics_len = env->GetArrayLength(out_metrics);
-        if (wp_len < 4 || (wp_len % 2) != 0 || (wp_len / 2) > kMaxWaypoints || metrics_len < 5) {
-            throw_java_exception(env, "java/lang/IllegalArgumentException", "Waypoint or metrics array bounds invalid");
-            return nullptr;
-        }
-        if (!std::isfinite(search_cutoff_m) || search_cutoff_m <= 0.0 ||
-            !std::isfinite(steps_factor) || steps_factor <= 0.0) {
-            throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid routing cutoff or steps factor");
-            return nullptr;
-        }
-
-        std::vector<jdouble> wp_buf(static_cast<size_t>(wp_len));
-        env->GetDoubleArrayRegion(waypoint_lat_lons, 0, wp_len, wp_buf.data());
-        if (env->ExceptionCheck()) return nullptr;
-
-        const jsize wp_count = wp_len / 2;
-        std::vector<tv_route_coord_t> coords(static_cast<size_t>(wp_count));
-        for (jsize i = 0; i < wp_count; ++i) {
-            const double lat = wp_buf[static_cast<size_t>(i) * 2u];
-            const double lon = wp_buf[static_cast<size_t>(i) * 2u + 1u];
-            if (!is_valid_lat_lon(lat, lon)) {
-                throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid waypoint coordinate");
-                return nullptr;
-            }
-            coords[static_cast<size_t>(i)] = tv_route_coord_t{lat, lon};
-        }
-
-        jdouble metrics[5] = {static_cast<jdouble>(TV_ROUTE_ERR_INVALID_ARG), 0.0, 0.0, 0.0, 0.0};
-        auto entry = actor_registry().get(handle);
-        if (!entry) {
-            env->SetDoubleArrayRegion(out_metrics, 0, 5, metrics);
-            return nullptr;
-        }
-
-        ScopedRouteResponse resp;
-        tv_route_status_t st = TV_ROUTE_ERR_INVALID_ARG;
-        {
-            std::lock_guard<std::mutex> lock(entry->op_mu);
-            if (entry->raw != nullptr) {
-                tv_route_request_t req{};
-                req.waypoints = coords.data();
-                req.waypoint_count = coords.size();
-                req.costing = TV_ROUTE_COSTING_BICYCLE;
-                req.search_cutoff_m = std::min(search_cutoff_m, TV_ROUTE_MAX_SEARCH_CUTOFF_M);
-                req.steps_factor = steps_factor;
-                st = tv_route_actor_route(entry->raw, &req, &resp.value);
-            }
-        }
-
-        metrics[0] = static_cast<jdouble>(st);
-        metrics[1] = resp.value.distance_m;
-        metrics[2] = resp.value.duration_s;
-        metrics[3] = resp.value.max_snap_distance_m;
-        metrics[4] = static_cast<jdouble>(resp.value.tiles_traversed);
-        env->SetDoubleArrayRegion(out_metrics, 0, 5, metrics);
-        if (env->ExceptionCheck() || st != TV_ROUTE_OK || resp.value.polyline6 == nullptr) {
-            return nullptr;
-        }
-        return new_sanitized_ascii_jstring(env, resp.value.polyline6);
+        return route_compute_impl(
+            env,
+            handle,
+            waypoint_lat_lons,
+            search_cutoff_m,
+            steps_factor,
+            costing,
+            out_metrics
+        );
     } catch (...) {
         throw_java_exception(env, "java/lang/RuntimeException", "Native route compute failure");
         return nullptr;
