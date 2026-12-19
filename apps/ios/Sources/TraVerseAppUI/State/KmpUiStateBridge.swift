@@ -54,15 +54,57 @@ final class LiveKmpIntentForwarder: TraVerseKmpIntentForwarding, @unchecked Send
 
     // INVARIANT: ADR-003 §2.5 — Never fabricate (0, 0) center for a new Privacy Zone; require an explicit center coordinate.
     func savePrivacyZone(name: String, radiusMeters: Double, center: RedactedGeoPoint?) -> Bool {
-        guard let privacyZone else { return false }
+        let hasExisting = privacyZone?.currentState?.zones.first != nil
+        return savePrivacyZoneReturningId(
+            name: name,
+            radiusMeters: radiusMeters,
+            center: center,
+            updateExisting: hasExisting,
+            targetZoneId: nil
+        ).saved
+    }
+
+    func savePrivacyZone(
+        name: String,
+        radiusMeters: Double,
+        center: RedactedGeoPoint?,
+        updateExisting: Bool
+    ) -> Bool {
+        savePrivacyZoneReturningId(
+            name: name,
+            radiusMeters: radiusMeters,
+            center: center,
+            updateExisting: updateExisting,
+            targetZoneId: nil
+        ).saved
+    }
+
+    func savePrivacyZoneReturningId(
+        name: String,
+        radiusMeters: Double,
+        center: RedactedGeoPoint?,
+        updateExisting: Bool,
+        targetZoneId: String?
+    ) -> TraVersePrivacyZoneSaveResult {
+        guard let privacyZone else { return TraVersePrivacyZoneSaveResult(saved: false, zoneId: nil) }
         let clampedRadius = max(Double(PrivacyZoneUiSnapshot.minHomeRadiusMeters), radiusMeters)
-        if let existing = privacyZone.currentState?.zones.first {
+        if updateExisting {
+            let zones = privacyZone.currentState?.zones ?? []
+            let matchedExisting: PrivacyZone? = {
+                if let targetZoneId {
+                    return zones.first(where: { $0.id == targetZoneId })
+                }
+                return zones.first
+            }()
+            guard let existing = matchedExisting else {
+                return TraVersePrivacyZoneSaveResult(saved: false, zoneId: nil)
+            }
             // INVARIANT: ADR-003 §2.5 — UpdateZone preserves persisted jitter; reject mismatched center moves instead of silently ignoring them.
             if let center {
                 let latDelta = abs(center.latDeg - existing.centerLatDeg)
                 let lonDelta = abs(center.lonDeg - existing.centerLonDeg)
                 guard latDelta <= 1e-6 && lonDelta <= 1e-6 else {
-                    return false
+                    return TraVersePrivacyZoneSaveResult(saved: false, zoneId: nil)
                 }
             }
             privacyZone.dispatch(
@@ -73,13 +115,13 @@ final class LiveKmpIntentForwarder: TraVerseKmpIntentForwarding, @unchecked Send
                     active: existing.active
                 )
             )
-            return true
+            return TraVersePrivacyZoneSaveResult(saved: true, zoneId: existing.id)
         }
         guard let center,
               center.latDeg.isFinite, center.lonDeg.isFinite,
               (-90.0...90.0).contains(center.latDeg),
               (-180.0...180.0).contains(center.lonDeg) else {
-            return false
+            return TraVersePrivacyZoneSaveResult(saved: false, zoneId: nil)
         }
         privacyZone.dispatch(
             PrivacyZoneIntentCreateZone(
@@ -90,7 +132,7 @@ final class LiveKmpIntentForwarder: TraVerseKmpIntentForwarding, @unchecked Send
                 radiusMeters: clampedRadius
             )
         )
-        return true
+        return TraVersePrivacyZoneSaveResult(saved: true, zoneId: privacyZone.currentState?.zones.last?.id)
     }
 
     // INVARIANT: Fail closed when no native TraVerseActivityImportPort parser binding is injected;
@@ -282,11 +324,25 @@ extension TraVerseUiStore {
         privacyZone.isSaving = state.isSaving
         privacyZone.activeZoneCount = state.zones.count
         privacyZone.canCreateMore = state.canCreateMore
-        privacyZone.isExistingZoneCenterLocked = (state.zones.first != nil)
-        if let first = state.zones.first {
-            privacyZone.zoneName = first.name
-            privacyZone.radiusMeters = max(PrivacyZoneUiSnapshot.minHomeRadiusMeters, Int(first.radiusMeters.rounded()))
-            privacyZone.selectedCenter = RedactedGeoPoint(latDeg: first.centerLatDeg, lonDeg: first.centerLonDeg)
+        let selected: PrivacyZone? = {
+            if let editingId = privacyZone.editingZoneId,
+               let match = state.zones.first(where: { $0.id == editingId }) {
+                return match
+            }
+            if !privacyZone.isExistingZoneCenterLocked && privacyZone.selectedCenter != nil {
+                return nil
+            }
+            return state.zones.first
+        }()
+        if let selected {
+            privacyZone.editingZoneId = selected.id
+            privacyZone.isExistingZoneCenterLocked = true
+            privacyZone.zoneName = selected.name
+            privacyZone.radiusMeters = max(PrivacyZoneUiSnapshot.minHomeRadiusMeters, Int(selected.radiusMeters.rounded()))
+            privacyZone.selectedCenter = RedactedGeoPoint(latDeg: selected.centerLatDeg, lonDeg: selected.centerLonDeg)
+        } else if state.zones.isEmpty {
+            privacyZone.editingZoneId = nil
+            privacyZone.isExistingZoneCenterLocked = false
         }
         privacyZone.errorMessage = state.errorMessage
     }

@@ -331,7 +331,8 @@ private final class TraVerseAppController: ObservableObject {
             self?.handleUserLocationUpdate(location)
         }
 
-        let restoredZones = bridge.activePrivacyZones()
+        let restoredPersistedZones = bridge.persistedZonesSnapshot()
+        let restoredZones = restoredPersistedZones.map { $0.toNativeCircle() }
         let restoredHexCount = bridge.allUnlockedCellIDs().count
         provider.updateMaskedPrivacyZones(restoredZones)
         uiStore.atlasMap.hasOfflineDownloadInterruption = false
@@ -341,6 +342,18 @@ private final class TraVerseAppController: ObservableObject {
         uiStore.atlasMap.privacyZoneMasked = !restoredZones.isEmpty
         uiStore.privacyZone.activeZoneCount = restoredZones.count
         uiStore.privacyZone.isExistingZoneCenterLocked = !restoredZones.isEmpty
+        if let firstZone = restoredPersistedZones.first {
+            uiStore.privacyZone.editingZoneId = firstZone.id
+            uiStore.privacyZone.zoneName = firstZone.name
+            uiStore.privacyZone.radiusMeters = max(
+                PrivacyZoneUiSnapshot.minHomeRadiusMeters,
+                min(Int(firstZone.radiusMeters.rounded()), PrivacyZoneUiSnapshot.maxRadiusMeters)
+            )
+            uiStore.privacyZone.selectedCenter = RedactedGeoPoint(
+                latDeg: firstZone.centerLatDeg,
+                lonDeg: firstZone.centerLonDeg
+            )
+        }
         uiStore.postRide.activePrivacyZoneCount = restoredZones.count
         uiStore.atlasMap.activePackName = Self.defaultPackId
         if installedPack == nil {

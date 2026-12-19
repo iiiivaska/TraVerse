@@ -488,10 +488,83 @@ final class DesignV11Pr2IosTests: XCTestCase {
         // Tapping "+ Зона" unlocks center and creates zone 2 cleanly on Pro.
         proStore.beginAddingNewPrivacyZone()
         XCTAssertFalse(proStore.privacyZone.isExistingZoneCenterLocked)
+        XCTAssertNil(proStore.privacyZone.editingZoneId)
         proStore.selectPrivacyZoneCenter(RedactedGeoPoint(latDeg: 55.7900, lonDeg: 37.6500))
         proStore.savePrivacyZone()
         XCTAssertTrue(proStore.privacyZone.isExistingZoneCenterLocked)
+        XCTAssertNotNil(proStore.privacyZone.editingZoneId)
         XCTAssertEqual(proStore.privacyZone.activeZoneCount, 2)
         XCTAssertEqual(try sqlite.activePrivacyZonesSync().count, 2)
+    }
+
+    @MainActor
+    func testProEditingSecondPrivacyZoneRadiusUpdatesSecondZoneWithoutMutatingFirst() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent("design-v11-pro-pz-second-edit-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+        let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: tempRoot)
+        let sqlite = try SqliteAtlasMainStore(mainSqliteURL: paths.mainSqliteURL)
+
+        let core = StubCore()
+        let wal = LiveWalRideRecorder(walDirectoryURL: paths.walDirectoryURL, nativeCore: core)
+        let bridge = TraVerseLiveRuntimeBridge(
+            persistence: sqlite,
+            riderID: TraVerseUuidV7Generator.generate(),
+            nativeCore: core,
+            walRecorder: wal
+        )
+
+        let proStore = TraVerseUiStore(
+            initialRoute: .settingsPrivacyZoneEdit,
+            isDevProUnlockActive: true,
+            intentForwarder: bridge,
+            privacyZone: .liveEmpty,
+            paywall: .liveEmpty
+        )
+        bridge.attach(store: proStore)
+
+        // 1. Create 1st Privacy Zone at 500 m.
+        proStore.privacyZone.zoneName = "Дом"
+        proStore.selectPrivacyZoneCenter(RedactedGeoPoint(latDeg: 55.7512, lonDeg: 37.6184))
+        proStore.updatePrivacyZoneRadius(normalizedValue: 0.0)
+        XCTAssertEqual(proStore.privacyZone.radiusMeters, 500)
+        proStore.savePrivacyZone()
+
+        let zone1AfterCreate = try XCTUnwrap(try sqlite.activePrivacyZonesSync().first)
+        XCTAssertEqual(proStore.privacyZone.editingZoneId, zone1AfterCreate.id)
+        XCTAssertEqual(zone1AfterCreate.radiusMeters, 500.0, accuracy: 1.0)
+
+        // 2. Tap "+ Зона" and create 2nd Privacy Zone at 600 m.
+        proStore.beginAddingNewPrivacyZone()
+        XCTAssertNil(proStore.privacyZone.editingZoneId)
+        XCTAssertFalse(proStore.privacyZone.isExistingZoneCenterLocked)
+        proStore.privacyZone.zoneName = "Офис"
+        proStore.selectPrivacyZoneCenter(RedactedGeoPoint(latDeg: 55.7900, lonDeg: 37.6500))
+        proStore.updatePrivacyZoneRadius(normalizedValue: 0.1)
+        XCTAssertEqual(proStore.privacyZone.radiusMeters, 600)
+        proStore.savePrivacyZone()
+
+        let zonesAfterSecondCreate = try sqlite.activePrivacyZonesSync()
+        XCTAssertEqual(zonesAfterSecondCreate.count, 2)
+        let zone2AfterCreate = try XCTUnwrap(zonesAfterSecondCreate.first(where: { $0.id != zone1AfterCreate.id }))
+        XCTAssertEqual(proStore.privacyZone.editingZoneId, zone2AfterCreate.id)
+        XCTAssertTrue(proStore.privacyZone.isExistingZoneCenterLocked)
+        XCTAssertEqual(zone2AfterCreate.radiusMeters, 600.0, accuracy: 1.0)
+
+        // 3. Adjust 2nd zone radius to 1200 m and tap Save again -> MUST update zone 2, leaving zone 1 untouched at 500 m!
+        proStore.updatePrivacyZoneRadius(normalizedValue: 0.7)
+        XCTAssertEqual(proStore.privacyZone.radiusMeters, 1200)
+        proStore.savePrivacyZone()
+
+        let zonesAfterSecondEdit = try sqlite.activePrivacyZonesSync()
+        XCTAssertEqual(zonesAfterSecondEdit.count, 2)
+        let zone1Final = try XCTUnwrap(zonesAfterSecondEdit.first(where: { $0.id == zone1AfterCreate.id }))
+        let zone2Final = try XCTUnwrap(zonesAfterSecondEdit.first(where: { $0.id == zone2AfterCreate.id }))
+        XCTAssertEqual(zone1Final.radiusMeters, 500.0, accuracy: 1.0, "Editing zone 2 must NEVER mutate zone 1 radius")
+        XCTAssertEqual(zone1Final.name, "Дом")
+        XCTAssertEqual(zone1Final.jitterLatDeg, zone1AfterCreate.jitterLatDeg, accuracy: 1e-9)
+        XCTAssertEqual(zone2Final.radiusMeters, 1200.0, accuracy: 1.0, "Editing zone 2 must update zone 2 radius to 1200 m")
+        XCTAssertEqual(zone2Final.jitterLatDeg, zone2AfterCreate.jitterLatDeg, accuracy: 1e-9)
+        XCTAssertEqual(zone2Final.jitterLonDeg, zone2AfterCreate.jitterLonDeg, accuracy: 1e-9)
+        XCTAssertEqual(proStore.privacyZone.editingZoneId, zone2AfterCreate.id)
     }
 }

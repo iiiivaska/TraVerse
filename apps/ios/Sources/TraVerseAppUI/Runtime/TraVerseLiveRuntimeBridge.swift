@@ -718,7 +718,13 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     }
 
     public func savePrivacyZone(name: String, radiusMeters: Double, center: RedactedGeoPoint?) -> Bool {
-        savePrivacyZone(name: name, radiusMeters: radiusMeters, center: center, updateExisting: false)
+        savePrivacyZoneReturningId(
+            name: name,
+            radiusMeters: radiusMeters,
+            center: center,
+            updateExisting: false,
+            targetZoneId: nil
+        ).saved
     }
 
     public func savePrivacyZone(
@@ -727,8 +733,35 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         center: RedactedGeoPoint?,
         updateExisting: Bool
     ) -> Bool {
+        savePrivacyZoneReturningId(
+            name: name,
+            radiusMeters: radiusMeters,
+            center: center,
+            updateExisting: updateExisting,
+            targetZoneId: nil
+        ).saved
+    }
+
+    public func savePrivacyZoneReturningId(
+        name: String,
+        radiusMeters: Double,
+        center: RedactedGeoPoint?,
+        updateExisting: Bool,
+        targetZoneId: String?
+    ) -> TraVersePrivacyZoneSaveResult {
         let zone: PersistedPrivacyZone
-        if updateExisting, let existing = (try? persistence.activePrivacyZonesSync())?.first ?? lock.withLock({ persistedPrivacyZones.first }) {
+        if updateExisting {
+            let activeZones = (try? persistence.activePrivacyZonesSync()) ?? lock.withLock { persistedPrivacyZones }
+            // INVARIANT: match exact targetZoneId; fallback to first zone ONLY when targetZoneId == nil so editing zone N never mutates zone 1.
+            let matchedExisting: PersistedPrivacyZone? = {
+                if let targetZoneId {
+                    return activeZones.first(where: { $0.id == targetZoneId })
+                }
+                return activeZones.first
+            }()
+            guard let existing = matchedExisting else {
+                return TraVersePrivacyZoneSaveResult(saved: false, zoneId: nil)
+            }
             let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
             let clampedRadius = existing.kind == "HOME" ? max(500.0, radiusMeters) : max(100.0, radiusMeters)
             zone = PersistedPrivacyZone(
@@ -744,14 +777,16 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
                 active: existing.active
             )
         } else {
-            guard let center else { return false }
+            guard let center else {
+                return TraVersePrivacyZoneSaveResult(saved: false, zoneId: nil)
+            }
             guard let created = try? PersistedPrivacyZone.createWithPersistedJitter(
                 name: name,
                 kind: "HOME",
                 center: center,
                 radiusMeters: radiusMeters
             ) else {
-                return false
+                return TraVersePrivacyZoneSaveResult(saved: false, zoneId: nil)
             }
             zone = created
         }
@@ -765,13 +800,12 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             Task { @MainActor in
                 storeRef?.atlasMap.privacyZoneMasked = !updatedZones.isEmpty
                 storeRef?.privacyZone.activeZoneCount = updatedZones.count
-                storeRef?.privacyZone.isExistingZoneCenterLocked = !updatedZones.isEmpty
                 storeRef?.postRide.activePrivacyZoneCount = updatedZones.count
                 storeRef?.refreshDatabaseSummary()
             }
-            return true
+            return TraVersePrivacyZoneSaveResult(saved: true, zoneId: zone.id)
         } catch {
-            return false
+            return TraVersePrivacyZoneSaveResult(saved: false, zoneId: nil)
         }
     }
 

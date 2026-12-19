@@ -1325,6 +1325,7 @@ public final class TraVerseUiStore: ObservableObject {
             navigate(to: .paywallProOffer)
             return
         }
+        privacyZone.editingZoneId = nil
         privacyZone.isExistingZoneCenterLocked = false
         privacyZone.selectedCenter = nil
         privacyZone.errorMessage = nil
@@ -1347,15 +1348,17 @@ public final class TraVerseUiStore: ObservableObject {
         defer { privacyZone.isSaving = false }
 
         let isUpdatingExisting = privacyZone.isExistingZoneCenterLocked && privacyZone.activeZoneCount >= 1
+        let targetZoneId = isUpdatingExisting ? privacyZone.editingZoneId : nil
 
         if let forwarder = intentForwarder {
-            let saved = forwarder.savePrivacyZone(
+            let saveResult = forwarder.savePrivacyZoneReturningId(
                 name: privacyZone.zoneName,
                 radiusMeters: Double(privacyZone.radiusMeters),
                 center: privacyZone.selectedCenter,
-                updateExisting: isUpdatingExisting
+                updateExisting: isUpdatingExisting,
+                targetZoneId: targetZoneId
             )
-            guard saved else {
+            guard saveResult.saved else {
                 privacyZone.errorMessage = privacyZone.selectedCenter == nil
                     ? "Выберите центр Privacy Zone на карте перед сохранением."
                     : "Не удалось сохранить Privacy Zone."
@@ -1363,6 +1366,9 @@ public final class TraVerseUiStore: ObservableObject {
             }
             if !isUpdatingExisting {
                 privacyZone.activeZoneCount += 1
+            }
+            if let savedZoneId = saveResult.zoneId {
+                privacyZone.editingZoneId = savedZoneId
             }
             privacyZone.isExistingZoneCenterLocked = true
             atlasMap.privacyZoneMasked = true
@@ -2085,6 +2091,16 @@ public final class TraVerseUiStore: ObservableObject {
     }
 }
 
+public struct TraVersePrivacyZoneSaveResult: Sendable, Equatable {
+    public let saved: Bool
+    public let zoneId: String?
+
+    public init(saved: Bool, zoneId: String? = nil) {
+        self.saved = saved
+        self.zoneId = zoneId
+    }
+}
+
 public protocol TraVerseKmpIntentForwarding: AnyObject, Sendable {
     func startRide(title: String?) -> Bool
     func loadPostRideSummary(rideId: String)
@@ -2092,6 +2108,13 @@ public protocol TraVerseKmpIntentForwarding: AnyObject, Sendable {
     func prepareExportPreview(seed: Int64, forSocialShare: Bool)
     func savePrivacyZone(name: String, radiusMeters: Double, center: RedactedGeoPoint?) -> Bool
     func savePrivacyZone(name: String, radiusMeters: Double, center: RedactedGeoPoint?, updateExisting: Bool) -> Bool
+    func savePrivacyZoneReturningId(
+        name: String,
+        radiusMeters: Double,
+        center: RedactedGeoPoint?,
+        updateExisting: Bool,
+        targetZoneId: String?
+    ) -> TraVersePrivacyZoneSaveResult
     func startActivityImport(fileURLs: [URL]) -> Bool
     func overrideQuarantinedDescent()
     func selectPaywallSku(_ sku: TraVersePaywallSku)
@@ -2114,6 +2137,22 @@ public protocol TraVerseKmpIntentForwarding: AnyObject, Sendable {
 public extension TraVerseKmpIntentForwarding {
     func savePrivacyZone(name: String, radiusMeters: Double, center: RedactedGeoPoint?, updateExisting: Bool) -> Bool {
         savePrivacyZone(name: name, radiusMeters: radiusMeters, center: center)
+    }
+
+    func savePrivacyZoneReturningId(
+        name: String,
+        radiusMeters: Double,
+        center: RedactedGeoPoint?,
+        updateExisting: Bool,
+        targetZoneId: String?
+    ) -> TraVersePrivacyZoneSaveResult {
+        let ok = savePrivacyZone(
+            name: name,
+            radiusMeters: radiusMeters,
+            center: center,
+            updateExisting: updateExisting
+        )
+        return TraVersePrivacyZoneSaveResult(saved: ok, zoneId: ok ? targetZoneId : nil)
     }
 
     func saveBike(id: String?, name: String, profile: BikeValhallaProfile, chainKmOffset: Double?, isDefault: Bool) -> Bool {
