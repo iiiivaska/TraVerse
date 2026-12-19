@@ -96,6 +96,7 @@ public struct TraVerseMapViewportContext: Sendable, Equatable {
     public let privacyRadiusMeters: Int
     public let privacyRadiusFraction: Double
     public let isGpsSignalLost: Bool
+    public let isLocationAuthorized: Bool
     public let mapFogTokens: TvMapFogTokens
 
     public init(
@@ -110,6 +111,7 @@ public struct TraVerseMapViewportContext: Sendable, Equatable {
         privacyRadiusMeters: Int,
         privacyRadiusFraction: Double,
         isGpsSignalLost: Bool,
+        isLocationAuthorized: Bool = false,
         mapFogTokens: TvMapFogTokens
     ) {
         self.style = style
@@ -123,6 +125,7 @@ public struct TraVerseMapViewportContext: Sendable, Equatable {
         self.privacyRadiusMeters = privacyRadiusMeters
         self.privacyRadiusFraction = privacyRadiusFraction
         self.isGpsSignalLost = isGpsSignalLost
+        self.isLocationAuthorized = isLocationAuthorized
         self.mapFogTokens = mapFogTokens
     }
 }

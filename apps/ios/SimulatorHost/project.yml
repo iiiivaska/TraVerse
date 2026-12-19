@@ -15,6 +15,9 @@ packages:
   ZIP:
     url: https://github.com/weichsel/ZIPFoundation.git
     exactVersion: 0.9.20
+  RevenueCat:
+    url: https://github.com/RevenueCat/purchases-ios-spm.git
+    exactVersion: 5.107.0
 targets:
   AtlasSimulator:
     type: application
@@ -54,6 +57,8 @@ targets:
         product: MapFogEngine
       - package: ZIP
         product: ZIPFoundation
+      - package: RevenueCat
+        product: RevenueCat
     postBuildScripts:
       - name: Embed simulator native core
         script: |

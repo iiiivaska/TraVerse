@@ -3,6 +3,9 @@ options:
   bundleIdPrefix: com.iiiivaska
   deploymentTarget:
     iOS: "16.4"
+  knownRegions:
+    - en
+    - ru
 packages:
   Shell:
     path: ..
@@ -31,6 +34,10 @@ targets:
       - path: ../Sources/TraVerseAppUI/PrivacyInfo.xcprivacy
         buildPhase: resources
       - path: Assets.xcassets
+      - path: en.lproj/InfoPlist.strings
+        buildPhase: resources
+      - path: ru.lproj/InfoPlist.strings
+        buildPhase: resources
       - path: Resources/tzdata.tar
         buildPhase: resources
         optional: true

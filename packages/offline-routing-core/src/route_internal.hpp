@@ -106,7 +106,8 @@ std::string build_valhalla_locate_request_json(double lat, double lon, double cu
 std::string build_valhalla_route_request_json(
     const std::vector<tv_route_coord_t>& waypoints,
     double cutoff_m,
-    double steps_factor
+    double steps_factor,
+    tv_route_costing_t costing = TV_ROUTE_COSTING_BICYCLE
 );
 std::string build_valhalla_trace_request_json(
     const std::vector<tv_route_coord_t>& shape,

@@ -205,11 +205,24 @@ void test_build_valhalla_request_json_schemas() {
     REQUIRE(route_req.find("\"search_cutoff\":500}") != std::string::npos);
     REQUIRE(route_req.find("\"steps_factor\":50.00}") != std::string::npos);
 
+    const std::string road_req = build_valhalla_route_request_json(shape, 500.0, 50.0, TV_ROUTE_COSTING_BICYCLE_ROAD);
+    REQUIRE(road_req.find("\"bicycle_type\":\"Road\"") != std::string::npos);
+    const std::string gravel_req = build_valhalla_route_request_json(shape, 500.0, 50.0, TV_ROUTE_COSTING_BICYCLE_GRAVEL);
+    REQUIRE(gravel_req.find("\"bicycle_type\":\"Cross\"") != std::string::npos);
+    const std::string mtb_req = build_valhalla_route_request_json(shape, 500.0, 50.0, TV_ROUTE_COSTING_BICYCLE_MTB);
+    REQUIRE(mtb_req.find("\"bicycle_type\":\"Mountain\"") != std::string::npos);
+    const std::string city_req = build_valhalla_route_request_json(shape, 500.0, 50.0, TV_ROUTE_COSTING_BICYCLE_CITY);
+    REQUIRE(city_req.find("\"bicycle_type\":\"Hybrid\"") != std::string::npos);
+
     // Confirm all generated requests are valid JSON
     tv_route_trace_result_t dummy{};
     REQUIRE(parse_valhalla_trace_json(trace_custom, &dummy) == TV_ROUTE_ERR_NO_SUITABLE_EDGES);
     REQUIRE(parse_valhalla_trace_json(locate_req, &dummy) == TV_ROUTE_ERR_NO_SUITABLE_EDGES);
     REQUIRE(parse_valhalla_trace_json(route_req, &dummy) == TV_ROUTE_ERR_NO_SUITABLE_EDGES);
+    REQUIRE(parse_valhalla_trace_json(road_req, &dummy) == TV_ROUTE_ERR_NO_SUITABLE_EDGES);
+    REQUIRE(parse_valhalla_trace_json(gravel_req, &dummy) == TV_ROUTE_ERR_NO_SUITABLE_EDGES);
+    REQUIRE(parse_valhalla_trace_json(mtb_req, &dummy) == TV_ROUTE_ERR_NO_SUITABLE_EDGES);
+    REQUIRE(parse_valhalla_trace_json(city_req, &dummy) == TV_ROUTE_ERR_NO_SUITABLE_EDGES);
 }
 
 } // namespace

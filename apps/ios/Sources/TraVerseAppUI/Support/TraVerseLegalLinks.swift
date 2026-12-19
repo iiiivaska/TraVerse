@@ -3,8 +3,8 @@ import SwiftUI
 import TraVerseDesignSystem
 
 public enum TraVerseLegalLinks {
-    public static let defaultPrivacyPolicyURLString = "https://traverse.bike/privacy"
-    public static let defaultTermsOfUseURLString = "https://traverse.bike/terms"
+    public static let defaultPrivacyPolicyURLString = "https://traverse-bike.pages.dev/privacy"
+    public static let defaultTermsOfUseURLString = "https://traverse-bike.pages.dev/terms"
     public static let privacyPolicyInfoKey = "TraVersePrivacyPolicyURL"
     public static let termsOfUseInfoKey = "TraVerseTermsOfUseURL"
 

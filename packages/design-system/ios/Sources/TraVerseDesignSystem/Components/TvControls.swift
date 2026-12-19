@@ -383,9 +383,13 @@ public struct TvTactileScrubber: View {
             let step = 1.0 / Double(max(tickCount - 1, 1))
             switch direction {
             case .increment:
-                onValueChange(min(clamped + step, 1.0))
+                let next = min(clamped + step, 1.0)
+                onValueChange(next)
+                onValueChangeEnded?(next)
             case .decrement:
-                onValueChange(max(clamped - step, 0.0))
+                let next = max(clamped - step, 0.0)
+                onValueChange(next)
+                onValueChangeEnded?(next)
             @unknown default:
                 break
             }

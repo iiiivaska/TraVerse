@@ -562,7 +562,8 @@ std::string build_valhalla_locate_request_json(double lat, double lon, double cu
 std::string build_valhalla_route_request_json(
     const std::vector<tv_route_coord_t>& waypoints,
     double cutoff_m,
-    double steps_factor
+    double steps_factor,
+    tv_route_costing_t costing
 ) {
     const auto cutoff_u = static_cast<unsigned int>(std::max<long>(1L, std::lround(cutoff_m)));
     std::string req_json = "{\"locations\":[";
@@ -580,13 +581,42 @@ std::string build_valhalla_route_request_json(
             cutoff_u);
         req_json += loc_buf;
     }
-    char tail_buf[128]{};
-    std::snprintf(
-        tail_buf,
-        sizeof(tail_buf),
-        "],\"costing\":\"bicycle\",\"units\":\"kilometers\","
-        "\"costing_options\":{\"bicycle\":{\"steps_factor\":%.2f}}}",
-        steps_factor);
+    const char* bicycle_type = nullptr;
+    switch (costing) {
+        case TV_ROUTE_COSTING_BICYCLE_ROAD:
+            bicycle_type = "Road";
+            break;
+        case TV_ROUTE_COSTING_BICYCLE_GRAVEL:
+            bicycle_type = "Cross";
+            break;
+        case TV_ROUTE_COSTING_BICYCLE_MTB:
+            bicycle_type = "Mountain";
+            break;
+        case TV_ROUTE_COSTING_BICYCLE_CITY:
+            bicycle_type = "Hybrid";
+            break;
+        case TV_ROUTE_COSTING_BICYCLE:
+        default:
+            bicycle_type = nullptr;
+            break;
+    }
+    char tail_buf[192]{};
+    if (bicycle_type != nullptr) {
+        std::snprintf(
+            tail_buf,
+            sizeof(tail_buf),
+            "],\"costing\":\"bicycle\",\"units\":\"kilometers\","
+            "\"costing_options\":{\"bicycle\":{\"bicycle_type\":\"%s\",\"steps_factor\":%.2f}}}",
+            bicycle_type,
+            steps_factor);
+    } else {
+        std::snprintf(
+            tail_buf,
+            sizeof(tail_buf),
+            "],\"costing\":\"bicycle\",\"units\":\"kilometers\","
+            "\"costing_options\":{\"bicycle\":{\"steps_factor\":%.2f}}}",
+            steps_factor);
+    }
     req_json += tail_buf;
     return req_json;
 }

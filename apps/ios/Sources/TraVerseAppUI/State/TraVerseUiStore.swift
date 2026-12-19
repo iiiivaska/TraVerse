@@ -135,7 +135,9 @@ public final class TraVerseUiStore: ObservableObject {
     }
 
     public func makeMapViewportContext(for style: TraVerseMapBackdropStyle) -> TraVerseMapViewportContext {
-        TraVerseMapViewportContext(
+        let isLocationAuthorized = atlasMap.locationAuthorization == .authorizedWhenInUse
+            || atlasMap.locationAuthorization == .authorizedAlways
+        return TraVerseMapViewportContext(
             style: style,
             regionPackName: atlasMap.activePackName,
             unlockedPercent: atlasMap.unlockedPercent,
@@ -147,6 +149,7 @@ public final class TraVerseUiStore: ObservableObject {
             privacyRadiusMeters: privacyZone.radiusMeters,
             privacyRadiusFraction: privacyZone.normalizedRadius,
             isGpsSignalLost: activeRide.isGpsSignalLost,
+            isLocationAuthorized: isLocationAuthorized,
             mapFogTokens: resolvedTheme.mapFog
         )
     }
@@ -1079,7 +1082,7 @@ public final class TraVerseUiStore: ObservableObject {
         let bikeName = item.bike.name
         let profile = item.bike.valhallaProfile
         let isDefault = item.bike.isDefault
-        let desiredOffset = max(0.0, item.totalDistanceKm - Double(bikeGarage.chainKmCurrent))
+        let desiredOffset = item.totalDistanceKm - Double(bikeGarage.chainKmCurrent)
 
         chainWearCommitTask?.cancel()
         chainWearCommitTask = Task.detached(priority: .utility) {

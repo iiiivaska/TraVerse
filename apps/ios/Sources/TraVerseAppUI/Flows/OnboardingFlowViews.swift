@@ -217,7 +217,7 @@ public struct OnboardingImportHealthKitView: View {
         let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
 
         TraVerseScrollableColumn {
-            TvInverseHeaderPill(title: "ШАГ 2 ИЗ 3 · ИСТОРИЯ ЗАЕЗДОВ", value: "iOS / ANDROID")
+            TvInverseHeaderPill(title: "ШАГ 2 ИЗ 3 · ИСТОРИЯ ЗАЕЗДОВ", value: "APPLE HEALTH")
 
                 Text("Раскрой прошлые\nпоездки за 1 тап")
                     .tvTextStyle(theme.typography.headingH1)
@@ -263,9 +263,9 @@ public struct OnboardingImportHealthKitView: View {
                 .overlay(cardShape.strokeBorder(theme.colors.borderStrong, lineWidth: sizing.borderMedium))
 
                 TvEmptyStateCard(
-                    eyebrow: "0 ТРЕКОВ В HEALTH / ANDROID / GARMIN",
+                    eyebrow: "0 ТРЕКОВ В HEALTH / GARMIN",
                     title: "Начнём с чистого листа — без ошибок",
-                    message: "Владельцам Android и Garmin Edge сразу доступен готовый Первый квест от дома или импорт .fit/.gpx/ZIP.",
+                    message: "Даже без истории в Apple Health или с велокомпьютером Garmin Edge сразу доступен Первый квест от дома или импорт .fit/.gpx/ZIP.",
                     primaryActionLabel: "Квест 15 мин (+8 гексов)",
                     secondaryActionLabel: "Импорт треков",
                     onPrimaryAction: { store.navigate(to: .mapHomeColdStartFog) },

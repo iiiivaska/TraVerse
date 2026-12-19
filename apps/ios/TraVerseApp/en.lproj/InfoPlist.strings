@@ -1,0 +1,4 @@
+"NSLocationWhenInUseUsageDescription" = "TraVerse uses your location to show your position on the offline cycling atlas, reveal Fog of War hexes along your ride, and generate nearby cycling Quests.";
+"NSLocationAlwaysAndWhenInUseUsageDescription" = "Allow background location so TraVerse can continuously record your 1Hz cycling Track and reveal Fog of War even when your screen is locked in your pocket.";
+"NSHealthShareUsageDescription" = "TraVerse reads selected cycling workouts and workout routes from Apple Health on-device so past rides reveal Fog of War hexes in your personal atlas. Health data never leaves your device.";
+"NSHealthUpdateUsageDescription" = "TraVerse requests Apple Health permissions only when you choose to import cycling workouts to reveal Fog of War hexes on-device; TraVerse does not write Health data unless you explicitly opt in, and health data never leaves your device.";

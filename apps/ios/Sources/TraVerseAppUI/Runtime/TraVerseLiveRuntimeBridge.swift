@@ -154,7 +154,8 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     @discardableResult
     public func computeQuestPlannedRoute(
         waypoints: [RedactedGeoPoint],
-        packDirectory: URL? = nil
+        packDirectory: URL? = nil,
+        profile: BikeValhallaProfile? = nil
     ) throws -> [NativeTrackPoint] {
         guard waypoints.count >= 2 else {
             throw NativeCoreBridgeError.unavailable
@@ -163,7 +164,12 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         guard let resolvedPackDirectory else {
             throw NativeCoreBridgeError.unavailable
         }
-        let routed = try nativeCore.bicycleRoute(packDirectory: resolvedPackDirectory, waypoints: waypoints)
+        let resolvedProfile = profile ?? activeBikeProfile()
+        let routed = try nativeCore.bicycleRoute(
+            packDirectory: resolvedPackDirectory,
+            waypoints: waypoints,
+            profile: resolvedProfile.nativeRoutingProfile
+        )
         guard routed.count >= 2 else {
             throw NativeCoreBridgeError.unavailable
         }

@@ -501,6 +501,15 @@ public enum BikeValhallaProfile: String, CaseIterable, Codable, Equatable, Hasha
         case .mtb: return "MTB"
         }
     }
+
+    public var nativeRoutingProfile: NativeBicycleRoutingProfile {
+        switch self {
+        case .city: return .city
+        case .lightGravel: return .gravel
+        case .road: return .road
+        case .mtb: return .mtb
+        }
+    }
 }
 
 public struct PersistedBike: Codable, Equatable, Hashable, Sendable, Identifiable {
@@ -528,7 +537,7 @@ public struct PersistedBike: Codable, Equatable, Hashable, Sendable, Identifiabl
         self.id = id
         self.name = name
         self.valhallaProfile = valhallaProfile
-        self.chainKmOffset = chainKmOffset.isFinite ? max(0.0, chainKmOffset) : 0.0
+        self.chainKmOffset = chainKmOffset.isFinite ? chainKmOffset : 0.0
         self.chainKmLimit = (chainKmLimit.isFinite && chainKmLimit > 0.0) ? chainKmLimit : 300.0
         self.padsKmOffset = padsKmOffset.isFinite ? max(0.0, padsKmOffset) : 0.0
         self.padsKmLimit = (padsKmLimit.isFinite && padsKmLimit > 0.0) ? padsKmLimit : 1500.0
