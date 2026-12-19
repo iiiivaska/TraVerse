@@ -153,6 +153,11 @@ object InitialQuestTriggerPolicy {
 }
 
 object BikeProfileRouteSyncPolicy {
+    data class SyncDecision(
+        val nextLastRoutedProfile: BikeValhallaProfile?,
+        val shouldRecompute: Boolean,
+    )
+
     fun shouldRecomputePlannedRoute(
         previousProfile: BikeValhallaProfile?,
         currentProfile: BikeValhallaProfile,
@@ -162,6 +167,30 @@ object BikeProfileRouteSyncPolicy {
         previousProfile != currentProfile &&
         hasPlannedRoute &&
         !isRoutingInProgress
+
+    fun evaluate(
+        previousProfile: BikeValhallaProfile?,
+        currentProfile: BikeValhallaProfile,
+        hasPlannedRoute: Boolean,
+        isRoutingInProgress: Boolean,
+    ): SyncDecision {
+        if (isRoutingInProgress) {
+            return SyncDecision(
+                nextLastRoutedProfile = previousProfile,
+                shouldRecompute = false,
+            )
+        }
+        val shouldRecompute = shouldRecomputePlannedRoute(
+            previousProfile = previousProfile,
+            currentProfile = currentProfile,
+            hasPlannedRoute = hasPlannedRoute,
+            isRoutingInProgress = false,
+        )
+        return SyncDecision(
+            nextLastRoutedProfile = currentProfile,
+            shouldRecompute = shouldRecompute,
+        )
+    }
 }
 
 object BikeGarageIntentFactory {

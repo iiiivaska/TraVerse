@@ -103,7 +103,8 @@
 //         max_halo = max(max_halo, m_halo);
 //     }
 //     float edge_core = smoothstep(0.15, 0.55, abs(max_core - min_core));
-//     float fog_side = smoothstep(0.65, 0.35, m);
+//     // INVARIANT: GLSL ES 3.00 §8.3 requires edge0 < edge1 for smoothstep (inverted bounds are UB).
+//     float fog_side = 1.0 - smoothstep(0.35, 0.65, m);
 //     float edge_halo = smoothstep(0.05, 0.45, max_halo - m) * fog_side;
 //     float wave = sin(v_uv.x * 14.0 + u_shimmer_time) * cos(v_uv.y * 11.0 - u_shimmer_time * 0.7);
 //     float fog_coverage = (m > 0.5) ? 0.0 : mask;

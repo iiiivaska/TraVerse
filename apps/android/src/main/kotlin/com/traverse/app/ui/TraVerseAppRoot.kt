@@ -281,22 +281,22 @@ fun TraVerseAppRoot(
                 runCatching { appGraph.ensureRoutingOpenForPack() }.getOrDefault(false)
             }
             if (routingOpened || appGraph.routingAdapter.isOpen()) {
+                lastRoutedBikeProfile = activeBikeProfile
                 appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.CalculateRoute(plan.waypoints))
             }
         }
     }
 
-    LaunchedEffect(activeBikeProfile) {
+    LaunchedEffect(activeBikeProfile, atlasRootState.isRoutingInProgress) {
         appGraph.routingAdapter.setDefaultBikeProfile(activeBikeProfile)
-        val previous = lastRoutedBikeProfile
-        lastRoutedBikeProfile = activeBikeProfile
-        if (BikeProfileRouteSyncPolicy.shouldRecomputePlannedRoute(
-                previousProfile = previous,
-                currentProfile = activeBikeProfile,
-                hasPlannedRoute = atlasRootState.plannedRoute != null,
-                isRoutingInProgress = atlasRootState.isRoutingInProgress,
-            )
-        ) {
+        val decision = BikeProfileRouteSyncPolicy.evaluate(
+            previousProfile = lastRoutedBikeProfile,
+            currentProfile = activeBikeProfile,
+            hasPlannedRoute = atlasRootState.plannedRoute != null,
+            isRoutingInProgress = atlasRootState.isRoutingInProgress,
+        )
+        lastRoutedBikeProfile = decision.nextLastRoutedProfile
+        if (decision.shouldRecompute) {
             requestQuestCalculation(questVariantIndex)
         }
     }
@@ -682,7 +682,7 @@ fun TraVerseAppRoot(
                         withContext(Dispatchers.IO) {
                             AndroidWalCrashRecovery.deleteWalFile(appGraph.storagePaths.walDirectory, effect.rideId)
                         }
-                        navState = navState.applyActiveRideEffect(effect)
+                        navState = navState.applyActiveRideEffect(effect, isDarkTheme = userDarkThemeEnabled)
                     }
 
                     else -> Unit
@@ -692,7 +692,7 @@ fun TraVerseAppRoot(
         launch {
             appGraph.paywallViewModel.effects.collect { effect ->
                 if (effect is PaywallEffect.Dismissed) {
-                    navState = navState.resetTo(TraVerseDestination.MapHomeDefault)
+                    navState = navState.selectRootTab(RootTab.ATLAS, isDarkTheme = userDarkThemeEnabled)
                 }
             }
         }

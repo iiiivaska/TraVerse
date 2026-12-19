@@ -3,6 +3,12 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <regex>
+#include <sstream>
+#include <string>
+
+#include "../fog_gl_shaders.hpp"
 
 extern "C" {
 
@@ -285,6 +291,44 @@ int main() {
     tv_fog_gl_update_frontier(nullptr, &dark_frontier);
 
     tv_fog_gl_state_destroy(state);
+
+    // Verify GLESv3 shader sources contain zero inverted smoothstep(edge0, edge1, ...) bounds (GLSL ES 3.00 §8.3 UB).
+    auto verify_monotonic_smoothstep = [](const std::string& source, const char* label) -> bool {
+        const std::regex pattern(R"(smoothstep\s*\(\s*([+-]?[0-9]*\.?[0-9]+)[fF]?\s*,\s*([+-]?[0-9]*\.?[0-9]+)[fF]?\s*,)");
+        auto begin = std::sregex_iterator(source.begin(), source.end(), pattern);
+        auto end = std::sregex_iterator();
+        int numeric_pairs = 0;
+        for (auto it = begin; it != end; ++it) {
+            const double edge0 = std::stod((*it)[1].str());
+            const double edge1 = std::stod((*it)[2].str());
+            if (edge0 >= edge1) {
+                std::fprintf(stderr, "Inverted smoothstep(%f, %f, ...) in %s\n", edge0, edge1, label);
+                return false;
+            }
+            ++numeric_pairs;
+        }
+        if (numeric_pairs < 3) {
+            std::fprintf(stderr, "Expected >= 3 numeric smoothstep calls in %s, found %d\n", label, numeric_pairs);
+            return false;
+        }
+        return source.find("1.0 - smoothstep(0.35, 0.65, m)") != std::string::npos;
+    };
+
+    const std::string gl_pass2_src(traverse::fog::gl::kPass2CompositeFragmentShader);
+    REQUIRE(verify_monotonic_smoothstep(gl_pass2_src, "fog_gl_shaders.hpp"),
+            "fog_gl_shaders.hpp must have strictly monotonic smoothstep bounds");
+
+    std::string test_file_path(__FILE__);
+    const std::size_t slash_pos = test_file_path.find_last_of("/\\");
+    const std::string glsl_doc_path =
+        (slash_pos == std::string::npos ? std::string(".") : test_file_path.substr(0, slash_pos)) +
+        "/../shaders/fog_of_war_gles3.glsl";
+    std::ifstream glsl_file(glsl_doc_path);
+    REQUIRE(glsl_file.is_open(), "Failed to open shaders/fog_of_war_gles3.glsl for smoothstep check");
+    std::ostringstream glsl_buf;
+    glsl_buf << glsl_file.rdbuf();
+    REQUIRE(verify_monotonic_smoothstep(glsl_buf.str(), "fog_of_war_gles3.glsl"),
+            "fog_of_war_gles3.glsl must have strictly monotonic smoothstep bounds");
 
     // 3. Soak test: 1000 lifecycle cycles of create/upload/styleReload/surfaceRecreate/destroy under ASan/LSan.
     for (uint32_t cycle = 0u; cycle < 1000u; ++cycle) {

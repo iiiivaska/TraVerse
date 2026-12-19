@@ -341,4 +341,88 @@ class DesignV11Pr1Test {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun bikeProfileSyncDoesNotOverwriteLastRoutedProfileWhileRoutingInProgress() {
+        // 1. Initial sync settles on CITY with no route yet
+        val initDecision = BikeProfileRouteSyncPolicy.evaluate(
+            previousProfile = null,
+            currentProfile = BikeValhallaProfile.CITY,
+            hasPlannedRoute = false,
+            isRoutingInProgress = false,
+        )
+        assertEquals(BikeValhallaProfile.CITY, initDecision.nextLastRoutedProfile)
+        assertFalse(initDecision.shouldRecompute)
+
+        // 2. User rapidly switches CITY -> ROAD -> MTB while routing is in progress:
+        //    lastRoutedBikeProfile MUST remain CITY and must NOT be overwritten.
+        var lastRouted = initDecision.nextLastRoutedProfile
+        val midFlightRoad = BikeProfileRouteSyncPolicy.evaluate(
+            previousProfile = lastRouted,
+            currentProfile = BikeValhallaProfile.ROAD,
+            hasPlannedRoute = true,
+            isRoutingInProgress = true,
+        )
+        assertEquals(BikeValhallaProfile.CITY, midFlightRoad.nextLastRoutedProfile)
+        assertFalse(midFlightRoad.shouldRecompute)
+        lastRouted = midFlightRoad.nextLastRoutedProfile
+
+        val midFlightMtb = BikeProfileRouteSyncPolicy.evaluate(
+            previousProfile = lastRouted,
+            currentProfile = BikeValhallaProfile.MTB,
+            hasPlannedRoute = true,
+            isRoutingInProgress = true,
+        )
+        assertEquals(BikeValhallaProfile.CITY, midFlightMtb.nextLastRoutedProfile)
+        assertFalse(midFlightMtb.shouldRecompute)
+        lastRouted = midFlightMtb.nextLastRoutedProfile
+
+        // 3. Once in-flight routing finishes (isRoutingInProgress -> false), policy MUST
+        //    recompute for MTB and advance lastRoutedBikeProfile to MTB.
+        val settledMtb = BikeProfileRouteSyncPolicy.evaluate(
+            previousProfile = lastRouted,
+            currentProfile = BikeValhallaProfile.MTB,
+            hasPlannedRoute = true,
+            isRoutingInProgress = false,
+        )
+        assertEquals(BikeValhallaProfile.MTB, settledMtb.nextLastRoutedProfile)
+        assertTrue(settledMtb.shouldRecompute)
+    }
+
+    @Test
+    fun paywallDismissAndEmptyRideDiscardPreserveDarkThemeOnAtlasReturn() {
+        val idGen = UuidV7Generator(Clock { 1_770_600_000_000L }, Random(14))
+        val rideId = idGen.next()
+
+        // EmptyRideDiscarded from Night HUD with Dark theme enabled returns to MapHomeDark
+        val nightHud = TraVerseNavigationState(
+            backStack = listOf(TraVerseDestination.MapHomeDark, TraVerseDestination.RideHudActiveNight),
+        )
+        val afterDiscardDark = nightHud.applyActiveRideEffect(
+            effect = com.traverse.presentation.ride.ActiveRideHudEffect.EmptyRideDiscarded(rideId),
+            isDarkTheme = true,
+        )
+        assertEquals(TraVerseDestination.MapHomeDark, afterDiscardDark.current)
+        assertEquals(TvThemeMode.AtlasDark, afterDiscardDark.resolveThemeMode(TvThemeMode.AtlasDark))
+
+        // EmptyRideDiscarded with Light theme enabled returns to MapHomeDefault
+        val afterDiscardLight = nightHud.applyActiveRideEffect(
+            effect = com.traverse.presentation.ride.ActiveRideHudEffect.EmptyRideDiscarded(rideId),
+            isDarkTheme = false,
+        )
+        assertEquals(TraVerseDestination.MapHomeDefault, afterDiscardLight.current)
+        assertEquals(TvThemeMode.AtlasLight, afterDiscardLight.resolveThemeMode(TvThemeMode.AtlasLight))
+
+        // PaywallEffect.Dismissed via selectRootTab(RootTab.ATLAS, isDarkTheme = true) preserves Dark theme
+        val onPaywall = TraVerseNavigationState(
+            backStack = listOf(TraVerseDestination.SettingsHub, TraVerseDestination.PaywallProOffer),
+        )
+        val afterPaywallDismissDark = onPaywall.selectRootTab(RootTab.ATLAS, isDarkTheme = true)
+        assertEquals(TraVerseDestination.MapHomeDark, afterPaywallDismissDark.current)
+        assertEquals(TvThemeMode.AtlasDark, afterPaywallDismissDark.resolveThemeMode(TvThemeMode.AtlasDark))
+
+        val afterPaywallDismissLight = onPaywall.selectRootTab(RootTab.ATLAS, isDarkTheme = false)
+        assertEquals(TraVerseDestination.MapHomeDefault, afterPaywallDismissLight.current)
+        assertEquals(TvThemeMode.AtlasLight, afterPaywallDismissLight.resolveThemeMode(TvThemeMode.AtlasLight))
+    }
 }

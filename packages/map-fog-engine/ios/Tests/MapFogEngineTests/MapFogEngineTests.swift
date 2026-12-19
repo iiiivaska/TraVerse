@@ -384,4 +384,45 @@ final class MapFogEngineTests: XCTestCase {
             statusCode: 500
         )
     }
+
+    func testMetalShaderHasStrictlyMonotonicSmoothstepBounds() throws {
+        let testFileURL = URL(fileURLWithPath: #filePath)
+        let shaderURL = testFileURL
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources/MapFogEngine/Shaders/FogOfWar.metal")
+        let source = try String(contentsOf: shaderURL, encoding: .utf8)
+
+        XCTAssertTrue(
+            source.contains("1.0f - smoothstep(0.35f, 0.65f, m)"),
+            "Expected monotonic fogSideWeight smoothstep in FogOfWar.metal"
+        )
+
+        let pattern = try NSRegularExpression(
+            pattern: #"smoothstep\s*\(\s*([^,]+?)\s*,\s*([^,]+?)\s*,"#,
+            options: []
+        )
+        let fullRange = NSRange(source.startIndex..<source.endIndex, in: source)
+        let matches = pattern.matches(in: source, options: [], range: fullRange)
+        XCTAssertGreaterThanOrEqual(matches.count, 4, "Expected at least 4 smoothstep calls in FogOfWar.metal")
+
+        for match in matches {
+            guard let r0 = Range(match.range(at: 1), in: source),
+                  let r1 = Range(match.range(at: 2), in: source) else {
+                continue
+            }
+            let raw0 = source[r0].trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "fF"))
+            let raw1 = source[r1].trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "fF"))
+            if let edge0 = Double(raw0), let edge1 = Double(raw1) {
+                XCTAssertLessThan(
+                    edge0,
+                    edge1,
+                    "Metal Shading Language §6.4 UB: inverted smoothstep(\(raw0), \(raw1), ...) detected"
+                )
+            }
+        }
+    }
 }

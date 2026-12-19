@@ -278,10 +278,13 @@ data class TraVerseNavigationState(
         return copy(backStack = backStack.dropLast(1))
     }
 
-    fun applyActiveRideEffect(effect: ActiveRideHudEffect): TraVerseNavigationState =
+    fun applyActiveRideEffect(
+        effect: ActiveRideHudEffect,
+        isDarkTheme: Boolean = false,
+    ): TraVerseNavigationState =
         when (effect) {
             is ActiveRideHudEffect.RideFinalized -> navigateTo(TraVerseDestination.PostRideAntiCheatQuarantine)
-            is ActiveRideHudEffect.EmptyRideDiscarded -> resetTo(TraVerseDestination.MapHomeDefault)
+            is ActiveRideHudEffect.EmptyRideDiscarded -> selectRootTab(RootTab.ATLAS, isDarkTheme = isDarkTheme)
             else -> this
         }
 

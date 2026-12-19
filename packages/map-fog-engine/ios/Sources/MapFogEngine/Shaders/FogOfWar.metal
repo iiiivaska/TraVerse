@@ -188,9 +188,10 @@ fragment float4 fog_pass2_composite_fragment(
     }
 
     // Strictly outer perimeter of merged revealed cutouts; interior neighbors share m == 1.0 -> gradient 0.
-    float edgeCore = smoothstep(0.15, 0.55, abs(maxNeighborCore - minNeighborCore));
-    float fogSideWeight = smoothstep(0.65, 0.35, m);
-    float edgeHalo = smoothstep(0.05, 0.45, maxNeighborHalo - m) * fogSideWeight;
+    float edgeCore = smoothstep(0.15f, 0.55f, abs(maxNeighborCore - minNeighborCore));
+    // INVARIANT: Metal Shading Language §6.4 requires edge0 < edge1 for smoothstep (inverted bounds are UB).
+    float fogSideWeight = 1.0f - smoothstep(0.35f, 0.65f, m);
+    float edgeHalo = smoothstep(0.05f, 0.45f, maxNeighborHalo - m) * fogSideWeight;
 
     // Subtle atmospheric shimmer strictly gated off during recording (shimmerAmplitude == 0.0).
     float shimmerWave = sin(in.uv.x * 14.0 + uniforms.shimmerTime) *
