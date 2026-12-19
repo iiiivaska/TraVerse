@@ -13,6 +13,7 @@ import com.traverse.domain.model.MaintenanceSchedule
 import com.traverse.domain.model.PrivacyZone
 import com.traverse.domain.model.RegionPack
 import com.traverse.domain.model.Ride
+import com.traverse.domain.model.RideSummary
 import com.traverse.domain.model.Route
 import com.traverse.domain.model.Track
 import com.traverse.domain.model.TrackPoint
@@ -126,6 +127,17 @@ interface StoragePort {
     suspend fun getRideById(rideId: UuidV7): Ride?
 
     suspend fun getAllRides(): List<Ride>
+
+    suspend fun getAllRideSummaries(): List<RideSummary> =
+        getAllRides()
+            .map(RideSummary::fromRide)
+            .sortedWith(compareByDescending<RideSummary> { it.startedAtMs }.thenByDescending { it.id })
+
+    suspend fun updateRideMetadata(
+        rideId: UuidV7,
+        title: String?,
+        bikeId: UuidV7?,
+    ): Boolean = false
 
     suspend fun getMainRidesOnly(): List<Ride>
 

@@ -36,6 +36,19 @@ class IosAtlasStorage @Throws(Exception::class) constructor(mainPath: String, hk
     fun hasRide(rideId: String): Boolean = repository.hasRideBlocking(rideId)
 
     @Throws(Exception::class)
+    fun allRideSummariesJson(): String = repository.allRideSummariesJsonBlocking()
+
+    @Throws(Exception::class)
+    fun rideByIdJson(rideId: String): String? = repository.rideByIdJsonBlocking(rideId)
+
+    @Throws(Exception::class)
+    fun updateRideMetadata(rideId: String, title: String?, bikeId: String?): Boolean =
+        repository.updateRideMetadataBlocking(rideId, title, bikeId)
+
+    @Throws(Exception::class)
+    fun deleteRide(rideId: String): Boolean = repository.deleteRideBlocking(rideId)
+
+    @Throws(Exception::class)
     fun saveMainRide(json: String) {
         val ride = StorageRepository.BRIDGE_JSON.decodeFromString<Ride>(json)
         require(!ride.provenance.sourceProvider.isHealthKit) {

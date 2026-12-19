@@ -15,6 +15,7 @@ import com.traverse.domain.model.PrivacyZoneKind
 import com.traverse.domain.model.RegionPack
 import com.traverse.domain.model.Ride
 import com.traverse.domain.model.RideProvenance
+import com.traverse.domain.model.RideSummary
 import com.traverse.domain.model.SourceProvider
 import com.traverse.domain.model.Track
 import com.traverse.domain.model.UuidV7
@@ -22,9 +23,11 @@ import com.traverse.domain.ports.StoragePort
 import com.traverse.storage.db.cache.UnlockedHexCacheDatabase
 import com.traverse.storage.db.hk.HealthKitDatabase
 import com.traverse.storage.db.hk.Hk_rides
+import com.traverse.storage.db.hk.SelectAllHkRideSummaries
 import com.traverse.storage.db.main.MainDatabase
 import com.traverse.storage.db.main.Maintenance_schedules
 import com.traverse.storage.db.main.Rides
+import com.traverse.storage.db.main.SelectAllRideSummaries
 import com.traverse.storage.backup.AtlasBackupService
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
@@ -123,6 +126,28 @@ class StorageRepository(
 
     internal fun deleteMaintenanceSchedulesForBikeBlocking(bikeId: String) = mainDb.transaction {
         runBlocking { deleteMaintenanceSchedulesForBike(UuidV7(bikeId)) }
+    }
+
+    internal fun allRideSummariesJsonBlocking(): String = mainDb.transactionWithResult {
+        hkDb.transactionWithResult {
+            BRIDGE_JSON.encodeToString(runBlocking { getAllRideSummaries() })
+        }
+    }
+
+    internal fun rideByIdJsonBlocking(rideId: String): String? {
+        val parsedId = UuidV7.parseOrNull(rideId) ?: return null
+        return runBlocking { getRideById(parsedId) }?.let { BRIDGE_JSON.encodeToString(it) }
+    }
+
+    internal fun updateRideMetadataBlocking(rideId: String, title: String?, bikeId: String?): Boolean {
+        val parsedRideId = UuidV7.parseOrNull(rideId) ?: return false
+        val parsedBikeId = if (bikeId == null) null else UuidV7.parseOrNull(bikeId) ?: return false
+        return runBlocking { updateRideMetadata(parsedRideId, title, parsedBikeId) }
+    }
+
+    internal fun deleteRideBlocking(rideId: String): Boolean {
+        val parsedRideId = UuidV7.parseOrNull(rideId) ?: return false
+        return storageTransaction { deleteRide(parsedRideId) }
     }
 
     internal fun importHealthKitRide(ride: Ride): Set<HexId>? = storageTransaction {
@@ -456,6 +481,68 @@ class StorageRepository(
         return (visibleMainRides + getHealthKitRidesOnly()).sortedWith(
             compareBy<Ride> { it.startedAtMs }.thenBy { it.id },
         )
+    }
+
+    override suspend fun getAllRideSummaries(): List<RideSummary> {
+        val supersededMainIds = hkDb.healthKitDatabaseQueries
+            .selectAllSupersededMainRideIds()
+            .executeAsList()
+            .toHashSet()
+        val visibleMainSummaries = mainDb.mainDatabaseQueries
+            .selectAllRideSummaries()
+            .executeAsList()
+            .asSequence()
+            .filterNot { it.id in supersededMainIds }
+            .map(::mapMainRideSummary)
+            .toList()
+        val hkSummaries = hkDb.healthKitDatabaseQueries
+            .selectAllHkRideSummaries()
+            .executeAsList()
+            .map(::mapHkRideSummary)
+        return (visibleMainSummaries + hkSummaries).sortedWith(
+            compareByDescending<RideSummary> { it.startedAtMs }.thenByDescending { it.id },
+        )
+    }
+
+    override suspend fun updateRideMetadata(
+        rideId: UuidV7,
+        title: String?,
+        bikeId: UuidV7?,
+    ): Boolean {
+        val rideIdStr = rideId.value
+        val mainResult = mainDb.transactionWithResult {
+            val existing = mainDb.mainDatabaseQueries
+                .selectRideMetadataById(rideIdStr)
+                .executeAsOneOrNull() ?: return@transactionWithResult null
+            if (bikeId != null && mainDb.mainDatabaseQueries.selectBikeById(bikeId.value).executeAsOneOrNull() == null) {
+                return@transactionWithResult false
+            }
+            val oldBikeId = existing.bike_id?.let(::UuidV7)
+            mainDb.mainDatabaseQueries.updateRideMetadata(
+                title = title,
+                bike_id = bikeId?.value,
+                id = rideIdStr,
+            )
+            if (oldBikeId != bikeId) {
+                adjustMainBikeDistanceInCurrentTransaction(oldBikeId, -existing.distance_meters)
+                adjustMainBikeDistanceInCurrentTransaction(bikeId, existing.distance_meters)
+            }
+            true
+        }
+        if (mainResult != null) return mainResult
+
+        // INVARIANT: Apple 5.1.3 / ADR-003 §2.1 — hk.sqlite metadata edits NEVER touch main.sqlite or bikes odometer.
+        return hkDb.transactionWithResult {
+            if (hkDb.healthKitDatabaseQueries.selectHkRideExistsById(rideIdStr).executeAsOneOrNull() == null) {
+                return@transactionWithResult false
+            }
+            hkDb.healthKitDatabaseQueries.updateHkRideMetadata(
+                title = title,
+                bike_id = bikeId?.value,
+                id = rideIdStr,
+            )
+            true
+        }
     }
 
     override suspend fun getMainRidesOnly(): List<Ride> =
@@ -956,6 +1043,50 @@ class StorageRepository(
             lastServicedAtMs = row.last_serviced_at_ms,
             lastServicedOdometerMeters = row.last_serviced_odometer_meters,
         )
+
+    private fun mapMainRideSummary(row: SelectAllRideSummaries): RideSummary = RideSummary(
+        id = UuidV7(row.id),
+        riderId = UuidV7(row.rider_id),
+        bikeId = row.bike_id?.let { UuidV7(it) },
+        questId = row.quest_id?.let { UuidV7(it) },
+        title = row.title,
+        startedAtMs = row.started_at_ms,
+        endedAtMs = row.ended_at_ms,
+        distanceMeters = row.distance_meters,
+        unlockedHexCount = row.unlocked_hex_count.toInt(),
+        provenance = RideProvenance(
+            sourceProvider = SourceProvider.valueOf(row.source_provider),
+            deviceManufacturer = row.device_manufacturer,
+            deviceModel = row.device_model,
+            externalSourceId = row.external_source_id,
+            externalSourceBundleId = row.external_source_bundle_id,
+            integrityFlag = IntegrityFlag.valueOf(row.integrity_flag),
+            socialVisibilityEligible = row.social_visibility_eligible != 0L,
+            importedAtMs = row.imported_at_ms,
+        ),
+    )
+
+    private fun mapHkRideSummary(row: SelectAllHkRideSummaries): RideSummary = RideSummary(
+        id = UuidV7(row.id),
+        riderId = UuidV7(row.rider_id),
+        bikeId = row.bike_id?.let { UuidV7(it) },
+        questId = row.quest_id?.let { UuidV7(it) },
+        title = row.title,
+        startedAtMs = row.started_at_ms,
+        endedAtMs = row.ended_at_ms,
+        distanceMeters = row.distance_meters,
+        unlockedHexCount = row.unlocked_hex_count.toInt(),
+        provenance = RideProvenance(
+            sourceProvider = SourceProvider.valueOf(row.source_provider),
+            deviceManufacturer = row.device_manufacturer,
+            deviceModel = row.device_model,
+            externalSourceId = row.external_source_id,
+            externalSourceBundleId = row.external_source_bundle_id,
+            integrityFlag = IntegrityFlag.valueOf(row.integrity_flag),
+            socialVisibilityEligible = false,
+            importedAtMs = row.imported_at_ms,
+        ),
+    )
 
     private fun mapMainRide(row: Rides): Ride {
         val hexIds = mainDb.mainDatabaseQueries
