@@ -226,6 +226,67 @@ class RegionPackManagerViewModelTest {
     }
 
     @Test
+    fun onboardingPackWithoutQuotaStateStarts30DayCooldownOnFirstSwitchAndBlocksSecondSwitch() = runTest {
+        val clock = FakeClock(1_700_000_000_000L)
+        val storage = FakeStoragePort().apply {
+            // Simulates onboarding install where region_packs.isHomePack=true was saved before quota_state.homeRegionPackId.
+            regionPacks["ru-mow-moscow"] = RegionPack(
+                packId = "ru-mow-moscow",
+                name = "Москва",
+                packVersion = "v1",
+                graphEpochId = "epoch-2026",
+                hexDenominatorVersion = 1,
+                valhallaTileIds = emptyList(),
+                totalRideableHexCount = 72_000L,
+                sizeBytes = 94L * 1024L * 1024L,
+                isDownloaded = true,
+                isHomePack = true,
+                downloadedAtMs = clock.currentMs,
+            )
+            quotaState = QuotaState(
+                homeRegionPackId = null,
+                lastHomePackSwitchEpochMs = null,
+                maxSeenWallClockMs = clock.currentMs,
+            )
+        }
+        val transfer = FakeTransferPort()
+        val vm = createVm(this, storage = storage, transfer = transfer, clock = clock)
+        val effects = mutableListOf<RegionPackManagerEffect>()
+        val collectJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vm.effects.collect { effects += it }
+        }
+
+        vm.onIntent(RegionPackManagerIntent.Load())
+        advanceUntilIdle()
+
+        // Delete onboarding pack from disk; isHomePack remains true on stored record.
+        vm.onIntent(RegionPackManagerIntent.DeletePack("ru-mow-moscow"))
+        advanceUntilIdle()
+        assertEquals(false, storage.regionPacks["ru-mow-moscow"]?.isDownloaded)
+        assertEquals(true, storage.regionPacks["ru-mow-moscow"]?.isHomePack)
+
+        // First switch (Moscow -> SPb) must record lastHomePackSwitchEpochMs and start 30-day cooldown.
+        vm.onIntent(RegionPackManagerIntent.DownloadPack("ru-spe-saint-petersburg"))
+        advanceUntilIdle()
+        assertEquals("ru-spe-saint-petersburg", storage.quotaState.homeRegionPackId)
+        assertEquals(clock.currentMs, storage.quotaState.lastHomePackSwitchEpochMs)
+        assertEquals(1, transfer.downloadRequests.size)
+
+        // Deleting SPb and immediately trying a 2nd switch (SPb -> Moscow) MUST be blocked by 30d cooldown.
+        vm.onIntent(RegionPackManagerIntent.DeletePack("ru-spe-saint-petersburg"))
+        advanceUntilIdle()
+        vm.onIntent(RegionPackManagerIntent.DownloadPack("ru-mow-moscow"))
+        advanceUntilIdle()
+
+        assertEquals(1, transfer.downloadRequests.size, "Second switch right after onboarding switch must be blocked")
+        val cooldown = effects.filterIsInstance<RegionPackManagerEffect.PaywallRequired>()
+            .lastOrNull { it.reason == RegionPackPaywallReason.HOME_PACK_SWITCH_COOLDOWN }
+        assertNotNull(cooldown)
+        assertEquals(30, cooldown.remainingCooldownDays)
+        collectJob.cancel()
+    }
+
+    @Test
     fun proAndDevProUnlockUnlimitedMultiPackDownloadsAndActiveSwitching() = runTest {
         val clock = FakeClock(1_700_000_000_000L)
         val storage = FakeStoragePort().apply {

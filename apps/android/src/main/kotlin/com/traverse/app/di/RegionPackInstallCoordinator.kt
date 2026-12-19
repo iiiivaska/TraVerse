@@ -65,6 +65,9 @@ class RegionPackInstallCoordinator(
     private val _uiState = MutableStateFlow(resolveInitialState())
     val uiState: StateFlow<RegionPackDownloadUiState> = _uiState.asStateFlow()
 
+    private val _secondaryDownloadFraction = MutableStateFlow<Double?>(null)
+    val secondaryDownloadFraction: StateFlow<Double?> = _secondaryDownloadFraction.asStateFlow()
+
     private val stateLock = Any()
     private var catalogJob: Job? = null
     private var downloadJob: Job? = null
@@ -74,6 +77,9 @@ class RegionPackInstallCoordinator(
     private var lastDownloadedBytes: Long = 0L
     private var lastTotalBytes: Long = 0L
     private var lastFraction: Double = 0.0
+
+    internal val isDeferredToWifiState: Boolean
+        get() = synchronized(stateLock) { isDeferredToWifi }
 
     fun installedPackIdsOnDisk(): Set<String> =
         regionPacksRoot.listFiles()
@@ -130,6 +136,7 @@ class RegionPackInstallCoordinator(
             lastDownloadedBytes = safeDownloaded
             lastTotalBytes = safeTotal
             lastFraction = fraction
+            _secondaryDownloadFraction.value = fraction
             if (_uiState.value !is RegionPackDownloadUiState.Installed) {
                 _uiState.value = RegionPackDownloadUiState.Downloading(
                     downloadedBytes = safeDownloaded,
@@ -147,15 +154,29 @@ class RegionPackInstallCoordinator(
                 runCatching { storage.saveRegionPack(existing.copy(isHomePack = false)) }
             }
         }
+        val nowMs = clock.nowEpochMs().coerceAtLeast(0L)
         val regionPack = metadata.toRegionPack(
-            downloadedAtMs = clock.nowEpochMs(),
+            downloadedAtMs = nowMs,
             isHomePack = true,
             fallbackHexCount = demHexCountProvider(metadata.packId),
         )
         storage.saveRegionPack(regionPack)
+        // INVARIANT: ADR-004 §2.3 — initialize quota_state.home_region_pack_id on first install so onboarding->switch cannot bypass 30d cooldown.
+        val currentQuota = runCatching { storage.getQuotaState() }.getOrNull()
+        if (currentQuota != null && currentQuota.homeRegionPackId == null) {
+            runCatching {
+                storage.saveQuotaState(
+                    currentQuota.copy(
+                        homeRegionPackId = metadata.packId,
+                        maxSeenWallClockMs = maxOf(currentQuota.maxSeenWallClockMs, nowMs),
+                    ),
+                )
+            }
+        }
         onActivePackIdChanged(metadata.packId)
         synchronized(stateLock) {
             lastFraction = 1.0
+            _secondaryDownloadFraction.value = null
             _uiState.value = RegionPackDownloadUiState.Installed(
                 packDir = metadata.packDirectory,
                 bbox = metadata.bbox,
@@ -291,6 +312,30 @@ class RegionPackInstallCoordinator(
             }
             onAtlasReload()
         }
+    }
+
+    fun cancelPackDownload(packId: String) {
+        val normalized = packId.trim()
+        if (normalized.isEmpty()) return
+        val jobToCancel: Job?
+        synchronized(stateLock) {
+            // INVARIANT: cancelling a single Region Pack download must NOT flip isDeferredToWifi = true for future downloads.
+            _secondaryDownloadFraction.value = null
+            if (activePackId == normalized) {
+                jobToCancel = downloadJob
+                downloadJob = null
+                activePackId = null
+                lastDownloadedBytes = 0L
+                lastTotalBytes = 0L
+                lastFraction = 0.0
+                if (_uiState.value !is RegionPackDownloadUiState.Installed) {
+                    _uiState.value = RegionPackDownloadUiState.Idle
+                }
+            } else {
+                jobToCancel = null
+            }
+        }
+        jobToCancel?.cancel()
     }
 
     fun deferToWifi() {

@@ -68,6 +68,7 @@ private final class TraVerseAppController: ObservableObject {
     private var activePackTotalBytes: Int64?
     private var activePackTotalHexCount: Int?
     private var activePackDirectory: URL?
+    private var manuallySelectedPackId: String?
     private var activePackBBox: (minLat: Double, maxLat: Double, minLon: Double, maxLon: Double)?
     private var activePackCenter: RedactedGeoPoint?
     private var activePackDisplayName: String = "Region Pack"
@@ -416,7 +417,8 @@ private final class TraVerseAppController: ObservableObject {
                 installedPackIds: installedIds,
                 activePackId: activePackId,
                 catalogPacks: catalogEntries,
-                userLocation: location
+                userLocation: location,
+                manuallySelectedPackId: manuallySelectedPackId
             ), let targetDir = installedDirs.first(where: { $0.lastPathComponent == switchEntry.packId }) {
                 Task { @MainActor [weak self] in
                     guard let self, let currentStore = self.store else { return }
@@ -425,7 +427,12 @@ private final class TraVerseAppController: ObservableObject {
                 return
             }
 
-            if store.atlasMap.isUserOutsideInstalledPackBounds,
+            let allowGpsAutoMount = RegionPackCatalogSelector.shouldAllowOfflineGpsAutoMount(
+                manuallySelectedPackId: manuallySelectedPackId,
+                installedPackIds: installedIds
+            )
+            if allowGpsAutoMount,
+               store.atlasMap.isUserOutsideInstalledPackBounds,
                let offlineDir = LiveMapLibreViewportProvider.bestInstalledPackDirectory(in: packsRoot, for: location),
                offlineDir.lastPathComponent != activePackId,
                let offlineBBox = Self.packBBox(at: offlineDir),
@@ -438,7 +445,8 @@ private final class TraVerseAppController: ObservableObject {
                 return
             }
 
-            if store.atlasMap.isUserOutsideInstalledPackBounds,
+            if allowGpsAutoMount,
+               store.atlasMap.isUserOutsideInstalledPackBounds,
                !catalogEntries.isEmpty,
                let candidate = RegionPackCatalogSelector.selectUpgradeCandidate(
                    installedPackIds: installedIds,
@@ -504,17 +512,24 @@ private final class TraVerseAppController: ObservableObject {
 
         let installedDirs = LiveMapLibreViewportProvider.installedPackDirectories(in: packsRoot)
         let installedIds = Set(installedDirs.map(\.lastPathComponent))
-        if let installedDir = LiveMapLibreViewportProvider.firstInstalledPackDirectory(in: packsRoot),
-           let match = catalog.packs.first(where: { $0.packId == installedDir.lastPathComponent }) {
+        if let activeDir = RegionPackCatalogSelector.resolveActiveInstalledPackDirectory(
+            activePackDirectory: activePackDirectory,
+            installedDirectories: installedDirs,
+            fallbackFirst: LiveMapLibreViewportProvider.firstInstalledPackDirectory(in: packsRoot)
+        ), let match = catalog.packs.first(where: { $0.packId == activeDir.lastPathComponent }) {
+            let localizedName = RegionPackDisplayNameResolver.localizedName(
+                packId: match.packId,
+                fallback: match.displayName
+            )
             activePackTotalBytes = match.totalBytes
             activePackTotalHexCount = match.hexCount
-            activePackDisplayName = match.displayName
+            activePackDisplayName = localizedName
             store.activePackTotalBytes = match.totalBytes
             store.activeRegionPackTotalHexCount = match.hexCount
-            store.atlasMap.activePackName = match.displayName
+            store.atlasMap.activePackName = localizedName
             store.atlasMap.activePackSizeLabel = Self.formatMegabytes(match.totalBytes)
             store.atlasMap.activePackVersion = match.epoch
-            store.atlasMap.locationTitle = match.displayName
+            store.atlasMap.locationTitle = localizedName
             await recalculateTerritoryStats()
             await computeAndApplyQuest(for: store, variantIndex: questVariantIndex, updatePackMount: false)
         }
@@ -761,6 +776,7 @@ private final class TraVerseAppController: ObservableObject {
         )
         let result = try await adapter.resumeDownload(packName: packId)
         if result.isComplete {
+            manuallySelectedPackId = packId
             await handleRegionPackInstalled(packKey: packId)
             return true
         }
@@ -774,6 +790,7 @@ private final class TraVerseAppController: ObservableObject {
         guard FileManager.default.fileExists(atPath: targetDir.appendingPathComponent("basemap.pmtiles").path) else {
             return false
         }
+        manuallySelectedPackId = packId
         let entry = catalogEntries.first(where: { $0.packId == packId })
         await applyInstalledPack(at: targetDir, to: store, catalogEntry: entry)
         return true
@@ -788,6 +805,9 @@ private final class TraVerseAppController: ObservableObject {
         do {
             if FileManager.default.fileExists(atPath: target.path) {
                 try FileManager.default.removeItem(at: target)
+            }
+            if manuallySelectedPackId == packId {
+                manuallySelectedPackId = nil
             }
             if activePackDirectory?.lastPathComponent == packId {
                 activePackDirectory = nil

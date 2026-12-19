@@ -266,17 +266,24 @@ public class RegionPackManagerViewModel(
                 }
 
                 val quota = storagePort.getQuotaState()
+                val effectiveHomePackId = quota.homeRegionPackId
+                    ?: storedPacks.firstOrNull { it.isHomePack }?.packId
+                val effectiveQuota = if (effectiveHomePackId != null && quota.homeRegionPackId == null) {
+                    quota.copy(homeRegionPackId = effectiveHomePackId)
+                } else {
+                    quota
+                }
                 val effectiveAccess = resolveEffectiveAccess()
                 val downloadedCount = storedPacks.count { it.isDownloaded }
 
                 if (!entitlementEngine.canDownloadNewRegionPack(effectiveAccess, downloadedCount)) {
                     return@runCancellableCatching DownloadGateDecision.FreeLimitReached(
-                        quota = quota,
+                        quota = effectiveQuota,
                         effectiveAccess = effectiveAccess,
                     )
                 }
 
-                when (val switchResult = entitlementEngine.switchHomeRegionPack(effectiveAccess, quota, packId)) {
+                when (val switchResult = entitlementEngine.switchHomeRegionPack(effectiveAccess, effectiveQuota, packId)) {
                     is HomePackSwitchResult.CooldownActive -> {
                         // INVARIANT: ADR-004 §2.3 — persist ratcheted maxSeenWallClockMs even when cooldown blocks switch.
                         storagePort.saveQuotaState(switchResult.updatedQuota)

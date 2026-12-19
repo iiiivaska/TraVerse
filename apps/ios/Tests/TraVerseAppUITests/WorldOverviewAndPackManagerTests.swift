@@ -249,4 +249,92 @@ final class WorldOverviewAndPackManagerTests: XCTestCase {
         XCTAssertEqual(store.privacyZone.zoneName, "Офис")
         XCTAssertEqual(store.privacyZone.radiusMeters, 650)
     }
+
+    func testManuallySelectedPackIsNotOverriddenByGpsTicksOrCatalogRefresh() {
+        let moscowBBox = RegionPackCatalogBBox(minLon: 37.30, minLat: 55.55, maxLon: 37.90, maxLat: 55.95)
+        let spbBBox = RegionPackCatalogBBox(minLon: 29.62, minLat: 59.78, maxLon: 30.63, maxLat: 60.13)
+        let sha = String(repeating: "a", count: 64)
+        let moscowEntry = RegionPackCatalogEntry(
+            packId: "ru-mow-moscow",
+            displayName: "Moscow",
+            bbox: moscowBBox,
+            totalBytes: 94 * 1024 * 1024,
+            hexCount: 72_000,
+            manifestPath: "packs/ru-mow-moscow/v1/manifest.json",
+            manifestSha256: sha,
+            epoch: "2026-12"
+        )
+        let spbEntry = RegionPackCatalogEntry(
+            packId: "ru-spe-saint-petersburg",
+            displayName: "Saint Petersburg",
+            bbox: spbBBox,
+            totalBytes: 98 * 1024 * 1024,
+            hexCount: 54_000,
+            manifestPath: "packs/ru-spe-saint-petersburg/v1/manifest.json",
+            manifestSha256: sha,
+            epoch: "2026-12"
+        )
+        let moscowGps = RedactedGeoPoint(latDeg: 55.7512, lonDeg: 37.6184)
+        let installedIds: Set<String> = ["ru-mow-moscow", "ru-spe-saint-petersburg"]
+
+        // Without manual override, Moscow GPS auto-mounts Moscow over SPb.
+        let autoPick = RegionPackCatalogSelector.selectInstalledPackToMount(
+            installedPackIds: installedIds,
+            activePackId: "ru-spe-saint-petersburg",
+            catalogPacks: [moscowEntry, spbEntry],
+            userLocation: moscowGps,
+            manuallySelectedPackId: nil
+        )
+        XCTAssertEqual(autoPick?.packId, "ru-mow-moscow")
+        XCTAssertTrue(
+            RegionPackCatalogSelector.shouldAllowOfflineGpsAutoMount(
+                manuallySelectedPackId: nil,
+                installedPackIds: installedIds
+            )
+        )
+
+        // When user explicitly activates SPb, Moscow 1Hz GPS ticks MUST NOT revert to Moscow.
+        let manualLockedPick = RegionPackCatalogSelector.selectInstalledPackToMount(
+            installedPackIds: installedIds,
+            activePackId: "ru-spe-saint-petersburg",
+            catalogPacks: [moscowEntry, spbEntry],
+            userLocation: moscowGps,
+            manuallySelectedPackId: "ru-spe-saint-petersburg"
+        )
+        XCTAssertNil(manualLockedPick)
+        XCTAssertFalse(
+            RegionPackCatalogSelector.shouldAllowOfflineGpsAutoMount(
+                manuallySelectedPackId: "ru-spe-saint-petersburg",
+                installedPackIds: installedIds
+            )
+        )
+
+        // After deleting SPb, auto-mount resumes seamlessly for remaining Moscow pack.
+        let afterDeletePick = RegionPackCatalogSelector.selectInstalledPackToMount(
+            installedPackIds: ["ru-mow-moscow"],
+            activePackId: nil,
+            catalogPacks: [moscowEntry, spbEntry],
+            userLocation: moscowGps,
+            manuallySelectedPackId: "ru-spe-saint-petersburg"
+        )
+        XCTAssertEqual(afterDeletePick?.packId, "ru-mow-moscow")
+
+        // Catalog refresh MUST preserve activePackDirectory (SPb) instead of overwriting with firstInstalledPackDirectory (Moscow).
+        let moscowDir = URL(fileURLWithPath: "/tmp/region_packs/ru-mow-moscow")
+        let spbDir = URL(fileURLWithPath: "/tmp/region_packs/ru-spe-saint-petersburg")
+        let resolvedActive = RegionPackCatalogSelector.resolveActiveInstalledPackDirectory(
+            activePackDirectory: spbDir,
+            installedDirectories: [moscowDir, spbDir],
+            fallbackFirst: moscowDir
+        )
+        XCTAssertEqual(resolvedActive?.lastPathComponent, "ru-spe-saint-petersburg")
+
+        // If activePackDirectory was deleted, fall back cleanly to firstInstalledPackDirectory.
+        let resolvedFallback = RegionPackCatalogSelector.resolveActiveInstalledPackDirectory(
+            activePackDirectory: spbDir,
+            installedDirectories: [moscowDir],
+            fallbackFirst: moscowDir
+        )
+        XCTAssertEqual(resolvedFallback?.lastPathComponent, "ru-mow-moscow")
+    }
 }

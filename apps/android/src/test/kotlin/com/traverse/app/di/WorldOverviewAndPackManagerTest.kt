@@ -2,6 +2,19 @@ package com.traverse.app.di
 
 import com.traverse.app.ui.components.offlineStyle
 import com.traverse.designsystem.generated.TvTheme
+import com.traverse.domain.entitlements.PersistedEntitlementState
+import com.traverse.domain.entitlements.QuotaState
+import com.traverse.domain.model.Bike
+import com.traverse.domain.model.Hex
+import com.traverse.domain.model.PrivacyZone
+import com.traverse.domain.model.RegionPack
+import com.traverse.domain.model.Ride
+import com.traverse.domain.model.UuidV7
+import com.traverse.domain.ports.Clock
+import com.traverse.domain.ports.RedactorPort
+import com.traverse.domain.ports.StoragePort
+import com.traverse.domain.dedup.DeduplicationDecision
+import com.traverse.domain.dedup.MultiSourceDeduplicator
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -164,5 +177,104 @@ class WorldOverviewAndPackManagerTest {
         } finally {
             root.deleteRecursively()
         }
+    }
+
+    @Test
+    fun persistInstalledPackInitializesQuotaHomePackOnceAndSecondaryProgressAndCancelStayClean() = runTest {
+        val root = Files.createTempDirectory("trv-coord-p1-p2").toFile()
+        try {
+            val pack1Dir = File(root, "ru-mow-moscow").apply { mkdirs() }
+            File(pack1Dir, "basemap.pmtiles").writeBytes(byteArrayOf(1))
+            File(pack1Dir, "routing.tar").writeBytes(byteArrayOf(2))
+            File(pack1Dir, "hex_index.bin.zst").writeBytes(byteArrayOf(3))
+            File(pack1Dir, "manifest.json").writeText("""{"pack_id":"ru-mow-moscow"}""")
+
+            val storage = InMemoryRegionPackStorage()
+            val catalogClient = RegionPackCatalogClient(
+                baseUrl = null,
+                cacheFile = File(root, ".catalog-cache.json"),
+            )
+            val coordinator = RegionPackInstallCoordinator(
+                regionPacksRoot = root,
+                defaultPackId = "ru-mow-moscow",
+                catalogClient = catalogClient,
+                downloadPack = { RegionPackDownloadResult(progressFraction = 1.0, isComplete = true) },
+                storage = storage,
+                clock = Clock { 1_700_000_000_000L },
+                redactor = object : RedactorPort {
+                    override fun redactMessage(raw: String): String = raw
+                    override fun redactAttributes(attributes: Map<String, String>): Map<String, String> = attributes
+                },
+                scope = backgroundScope,
+                onAtlasReload = {},
+            )
+
+            // P1 regression: onboarding persistInstalledPack initializes quota_state.home_region_pack_id when null.
+            val meta1 = InstalledRegionPackMetadata(
+                packId = "ru-mow-moscow",
+                displayName = "Москва",
+                packVersion = "v1",
+                graphEpochId = "epoch-1",
+                hexDenominatorVersion = 1,
+                valhallaTileIds = emptyList(),
+                totalRideableHexCount = 10_000L,
+                sizeBytes = 94L * 1024L * 1024L,
+                bbox = null,
+                packDirectory = pack1Dir,
+            )
+            coordinator.persistInstalledPack(meta1)
+            assertEquals("ru-mow-moscow", storage.quotaState.homeRegionPackId)
+            assertTrue(coordinator.uiState.value is RegionPackDownloadUiState.Installed)
+
+            // P2 regression: while pack #1 is Installed, byte progress for pack #2 is emitted separately without breaking Installed state.
+            coordinator.onByteProgress(downloadedBytes = 25L, totalBytes = 100L)
+            assertEquals(0.25, coordinator.secondaryDownloadFraction.value)
+            assertTrue(coordinator.uiState.value is RegionPackDownloadUiState.Installed)
+
+            // P2 regression: cancelPackDownload cancels cleanly without leaving isDeferredToWifi = true.
+            coordinator.cancelPackDownload("ru-spe-saint-petersburg")
+            assertFalse(coordinator.isDeferredToWifiState)
+            assertNull(coordinator.secondaryDownloadFraction.value)
+
+            // Subsequent progress updates after cancel MUST still flow immediately.
+            coordinator.onByteProgress(downloadedBytes = 60L, totalBytes = 100L)
+            assertEquals(0.60, coordinator.secondaryDownloadFraction.value)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    private class InMemoryRegionPackStorage : StoragePort {
+        val packs = linkedMapOf<String, RegionPack>()
+        var quotaState: QuotaState = QuotaState()
+
+        override suspend fun saveRide(ride: Ride) {}
+        override suspend fun ingestRideWithDeduplication(incoming: Ride, deduplicator: MultiSourceDeduplicator): DeduplicationDecision =
+            DeduplicationDecision.KeepAsDistinct(incoming)
+        override suspend fun getRideById(rideId: UuidV7): Ride? = null
+        override suspend fun getAllRides(): List<Ride> = emptyList()
+        override suspend fun getMainRidesOnly(): List<Ride> = emptyList()
+        override suspend fun getHealthKitRidesOnly(): List<Ride> = emptyList()
+        override suspend fun deleteRide(rideId: UuidV7): Boolean = false
+        override suspend fun saveBike(bike: Bike) {}
+        override suspend fun getBikeById(bikeId: UuidV7): Bike? = null
+        override suspend fun getAllBikes(): List<Bike> = emptyList()
+        override suspend fun deleteBike(bikeId: UuidV7): Boolean = false
+        override suspend fun savePrivacyZone(zone: PrivacyZone) {}
+        override suspend fun getAllPrivacyZones(): List<PrivacyZone> = emptyList()
+        override suspend fun deletePrivacyZone(zoneId: UuidV7): Boolean = false
+        override suspend fun saveRegionPack(pack: RegionPack) {
+            packs[pack.packId] = pack
+        }
+        override suspend fun getAllRegionPacks(): List<RegionPack> = packs.values.toList()
+        override suspend fun saveEntitlementState(state: PersistedEntitlementState) {}
+        override suspend fun getEntitlementState(): PersistedEntitlementState = PersistedEntitlementState()
+        override suspend fun saveQuotaState(state: QuotaState) {
+            quotaState = state
+        }
+        override suspend fun getQuotaState(): QuotaState = quotaState
+        override suspend fun getLiveUnlockedHexes(): Set<Hex> = emptySet()
+        override suspend fun rebuildUnlockedHexes(): Set<Hex> = emptySet()
+        override suspend fun deleteAllHealthKitData() {}
     }
 }

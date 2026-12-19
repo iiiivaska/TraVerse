@@ -572,11 +572,16 @@ class TraVerseAppGraph private constructor(
                 transport = resolvedRegionPackTransport,
             )
             val installCoordinatorRef = AtomicReference<RegionPackInstallCoordinator?>(null)
+            val activeManagerProgressSink = AtomicReference<((Double) -> Unit)?>(null)
             val regionPackDownloader = AndroidRegionPackDownloadAdapter(
                 root = regionPacksRoot,
                 catalogClient = regionPackCatalogClient,
                 transport = resolvedRegionPackTransport,
                 onByteProgress = { downloadedBytes, totalBytes ->
+                    if (totalBytes > 0L) {
+                        val fraction = (downloadedBytes.toDouble() / totalBytes.toDouble()).coerceIn(0.0, 1.0)
+                        activeManagerProgressSink.get()?.invoke(fraction)
+                    }
                     installCoordinatorRef.get()?.onByteProgress(downloadedBytes, totalBytes)
                 },
                 onPackInstalled = { metadata ->
@@ -776,13 +781,7 @@ class TraVerseAppGraph private constructor(
                     packId: String,
                     onProgress: (Double) -> Unit,
                 ): RegionPackDownloadOutcome {
-                    val progressJob = vmScope.launch {
-                        regionPackInstallCoordinator.uiState.collect { st ->
-                            if (st is RegionPackDownloadUiState.Downloading) {
-                                onProgress(st.fraction)
-                            }
-                        }
-                    }
+                    activeManagerProgressSink.set(onProgress)
                     return try {
                         val result = regionPackDownloader.resumeDownload(packId)
                         if (!result.isComplete) {
@@ -817,12 +816,13 @@ class TraVerseAppGraph private constructor(
                             redactor.redactMessage(err.message ?: "Не удалось загрузить регион"),
                         )
                     } finally {
-                        progressJob.cancel()
+                        activeManagerProgressSink.compareAndSet(onProgress, null)
                     }
                 }
 
                 override fun cancelDownload(packId: String) {
-                    regionPackInstallCoordinator.deferToWifi()
+                    activeManagerProgressSink.set(null)
+                    regionPackInstallCoordinator.cancelPackDownload(packId)
                 }
 
                 override suspend fun activatePack(packId: String): Boolean {
