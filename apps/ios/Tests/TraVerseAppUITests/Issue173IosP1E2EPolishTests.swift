@@ -174,7 +174,6 @@ final class Issue173IosP1E2EPolishTests: XCTestCase {
 
         let dir0 = QuestRouteMetricsCalculator.fogQuestWaypoints(center: center, bbox: bbox, unlockedCells: [], nativeCore: core, variantIndex: 0)
         let dir1 = QuestRouteMetricsCalculator.fogQuestWaypoints(center: center, bbox: bbox, unlockedCells: [], nativeCore: core, variantIndex: 1)
-        let dir2 = QuestRouteMetricsCalculator.fogQuestWaypoints(center: center, bbox: bbox, unlockedCells: [], nativeCore: core, variantIndex: 2)
 
         let cell0 = try core.latLngToCell(lat: dir0.waypoints[1].latDeg, lon: dir0.waypoints[1].lonDeg, resolution: 10)
         let cell1 = try core.latLngToCell(lat: dir1.waypoints[1].latDeg, lon: dir1.waypoints[1].lonDeg, resolution: 10)
@@ -187,8 +186,43 @@ final class Issue173IosP1E2EPolishTests: XCTestCase {
             nativeCore: core,
             variantIndex: 1
         )
-        XCTAssertEqual(picked.sectorTitle, dir2.sectorTitle)
+        XCTAssertNotEqual(picked.sectorTitle, dir0.sectorTitle)
         XCTAssertNotEqual(picked.sectorTitle, dir1.sectorTitle)
+    }
+
+    func testFogQuestWaypointsCycleThroughDistinctFogSectorsWithoutRepetition() throws {
+        let center = RedactedGeoPoint(latDeg: 55.751244, lonDeg: 37.618423)
+        let bbox = (minLat: 55.70, maxLat: 55.80, minLon: 37.55, maxLon: 37.69)
+        let core = SpyRoutingNativeCore()
+
+        let allDirs = (0..<6).map { idx in
+            QuestRouteMetricsCalculator.fogQuestWaypoints(center: center, bbox: bbox, unlockedCells: [], nativeCore: core, variantIndex: idx)
+        }
+        // Mark sectors 0..2 unlocked; sectors 3..5 remain in fog.
+        let unlocked = Set(try (0..<3).map { idx in
+            try core.latLngToCell(lat: allDirs[idx].waypoints[1].latDeg, lon: allDirs[idx].waypoints[1].lonDeg, resolution: 10)
+        })
+
+        let pickedTitles = (0..<3).map { variant in
+            QuestRouteMetricsCalculator.fogQuestWaypoints(
+                center: center,
+                bbox: bbox,
+                unlockedCells: unlocked,
+                nativeCore: core,
+                variantIndex: variant
+            ).sectorTitle
+        }
+        XCTAssertEqual(pickedTitles, [allDirs[3].sectorTitle, allDirs[4].sectorTitle, allDirs[5].sectorTitle])
+        XCTAssertEqual(Set(pickedTitles).count, 3)
+
+        // When all 6 sectors are unlocked, fall back deterministically to normalizedStart.
+        let allUnlocked = Set(try (0..<6).map { idx in
+            try core.latLngToCell(lat: allDirs[idx].waypoints[1].latDeg, lon: allDirs[idx].waypoints[1].lonDeg, resolution: 10)
+        })
+        XCTAssertEqual(
+            QuestRouteMetricsCalculator.fogQuestWaypoints(center: center, bbox: bbox, unlockedCells: allUnlocked, nativeCore: core, variantIndex: 2).sectorTitle,
+            allDirs[2].sectorTitle
+        )
     }
 
     // MARK: - QA P1-B Pass Active Garage Bike Profile to Valhalla Routing

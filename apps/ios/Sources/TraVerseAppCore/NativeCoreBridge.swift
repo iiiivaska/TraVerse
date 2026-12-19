@@ -197,9 +197,11 @@ public enum NativeBicycleRoutingProfile: Int32, Sendable, Equatable {
     case mtb = 3
     case city = 4
 
+    #if canImport(RecABI)
     internal var cCosting: tv_route_costing_t {
         tv_route_costing_t(rawValue: UInt32(rawValue))
     }
+    #endif
 }
 
 public protocol NativeCoreBridging: Sendable {

@@ -258,21 +258,25 @@ public enum QuestRouteMetricsCalculator {
         }
 
         let normalizedStart = ((variantIndex % directions.count) + directions.count) % directions.count
-        var orderedIndices = (0..<directions.count).map { (normalizedStart + $0) % directions.count }
+        let chosenIndex: Int
         if let nativeCore, !unlockedCells.isEmpty {
-            if let fogIdx = orderedIndices.first(where: { idx in
+            let fogIndices = (0..<directions.count).filter { idx in
                 let candidate = goalPoint(idx)
                 guard let cell = try? nativeCore.latLngToCell(lat: candidate.latDeg, lon: candidate.lonDeg, resolution: 10), cell != 0 else {
                     return true
                 }
                 return !unlockedCells.contains(cell)
-            }) {
-                orderedIndices.removeAll { $0 == fogIdx }
-                orderedIndices.insert(fogIdx, at: 0)
             }
+            if !fogIndices.isEmpty {
+                let fogSlot = ((variantIndex % fogIndices.count) + fogIndices.count) % fogIndices.count
+                chosenIndex = fogIndices[fogSlot]
+            } else {
+                chosenIndex = normalizedStart
+            }
+        } else {
+            chosenIndex = normalizedStart
         }
 
-        let chosenIndex = orderedIndices[0]
         let chosen = directions[chosenIndex]
         let start = center
         let goal = goalPoint(chosenIndex)
