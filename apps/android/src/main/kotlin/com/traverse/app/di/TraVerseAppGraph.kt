@@ -63,7 +63,6 @@ import com.traverse.presentation.atlas.AtlasMapIntent
 import com.traverse.presentation.atlas.AtlasMapViewModel
 import com.traverse.presentation.atlas.RegionPackHexIndexPort
 import com.traverse.presentation.garage.BikeGarageViewModel
-import com.traverse.presentation.garage.InMemoryMaintenanceScheduleStore
 import com.traverse.presentation.garage.MaintenanceScheduleStore
 import com.traverse.presentation.imports.BulkImportViewModel
 import com.traverse.presentation.imports.ImportCheckpointStore
@@ -106,6 +105,10 @@ data class TraVerseStoragePaths(
         mainDbFile.parentFile?.parentFile ?: mainDbFile.parentFile,
         "TraVerseDiagnostics",
     ),
+    val maintenanceStoreFile: File = File(
+        mainDbFile.parentFile,
+        AndroidFileMaintenanceStore.DEFAULT_FILENAME,
+    ),
 ) {
     init {
         val mainCanonical = mainDbFile.canonicalFile
@@ -136,6 +139,7 @@ data class TraVerseStoragePaths(
                 walDirectory = File(context.filesDir, "wal"),
                 importCheckpointsFile = File(File(context.filesDir, "import_checkpoints"), "checkpoints.tsv"),
                 diagnosticsDirectory = File(context.noBackupFilesDir, "TraVerseDiagnostics"),
+                maintenanceStoreFile = File(File(context.filesDir, "storage"), AndroidFileMaintenanceStore.DEFAULT_FILENAME),
             )
     }
 }
@@ -196,6 +200,7 @@ class TraVerseAppGraph private constructor(
     val regionPackCatalogClient: RegionPackCatalogClient,
     val regionPackDownloader: AndroidRegionPackDownloadAdapter,
     val regionPackInstallCoordinator: RegionPackInstallCoordinator,
+    val maintenanceStore: AndroidFileMaintenanceStore?,
     private val activityTracker: CurrentActivityTracker?,
     private val uncaughtExceptionBridge: AndroidUncaughtExceptionHandlerBridge,
     private val appScope: CoroutineScope,
@@ -210,6 +215,16 @@ class TraVerseAppGraph private constructor(
         regionPackDirectory, storagePaths.cacheDbFile.absoluteFile.parentFile?.let { it.parentFile ?: it } ?: storagePaths.cacheDbFile.absoluteFile, routingAdapter,
     )
     internal val foregroundRouting = ForegroundRoutingSession(regionPackRouting::open, routingAdapter::close)
+
+    suspend fun ensureRoutingOpenForPack(): Boolean = regionPackRouting.open()
+
+    fun computeMainDatabaseSizeBytes(): Long {
+        val dbFile = storagePaths.mainDbFile
+        val dbBytes = if (dbFile.isFile) dbFile.length() else 0L
+        val walFile = File(dbFile.parentFile, "${dbFile.name}-wal")
+        val walBytes = if (walFile.isFile) walFile.length() else 0L
+        return (dbBytes + walBytes).coerceAtLeast(0L)
+    }
 
     val storage: StorageRepository
         get() = storageHandle.repository
@@ -352,6 +367,7 @@ class TraVerseAppGraph private constructor(
 
             val resolvedPrefs = localPreferences ?: AndroidLocalPreferences(context)
             val resolvedRiderId = riderId ?: resolvedPrefs.getOrCreateRiderId(idGen)
+            val fileMaintenanceStore = AndroidFileMaintenanceStore(paths.maintenanceStoreFile)
 
             return create(
                 riderId = resolvedRiderId,
@@ -373,6 +389,7 @@ class TraVerseAppGraph private constructor(
                 trackHexResolver = trackHexResolver,
                 hexCenterResolver = hexCenterResolver,
                 checkpointStore = FileImportCheckpointStore(paths.importCheckpointsFile),
+                scheduleStore = fileMaintenanceStore,
                 observabilityHub = obsHub,
                 regionPackCdnBaseUrl = resolvedCdnUrl,
                 regionPackHttpTransport = regionPackHttpTransport,
@@ -458,7 +475,7 @@ class TraVerseAppGraph private constructor(
             trackHexResolver: TrackHexResolverPort? = null,
             hexCenterResolver: ((HexId) -> GeoCoordinate?)? = null,
             checkpointStore: ImportCheckpointStore = FileImportCheckpointStore(storageHandle.paths.importCheckpointsFile),
-            scheduleStore: MaintenanceScheduleStore = InMemoryMaintenanceScheduleStore(),
+            scheduleStore: MaintenanceScheduleStore = AndroidFileMaintenanceStore(storageHandle.paths.maintenanceStoreFile),
             observabilityHub: ObservabilityHub? = null,
             nativeFlightRecorder: NativeFlightRecorderPort? = null,
             sentryEuDsn: String = SentryEuOptions.UNCONFIGURED_LOCAL_SPOOL_DSN,
@@ -757,6 +774,7 @@ class TraVerseAppGraph private constructor(
                 regionPackCatalogClient = regionPackCatalogClient,
                 regionPackDownloader = regionPackDownloader,
                 regionPackInstallCoordinator = regionPackInstallCoordinator,
+                maintenanceStore = scheduleStore as? AndroidFileMaintenanceStore,
                 activityTracker = activityTracker,
                 uncaughtExceptionBridge = uncaughtExceptionBridge,
                 appScope = if (ownsScope) parentScope else vmScope,

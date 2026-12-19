@@ -17,6 +17,7 @@ import com.traverse.designsystem.components.TvStatusBannerTone
 import com.traverse.designsystem.components.TvStatusChipState
 import com.traverse.designsystem.components.TvTierBadgeTone
 import com.traverse.designsystem.components.TvToastTone
+import com.traverse.designsystem.components.clampScrubberValue
 import com.traverse.designsystem.components.nextMetricScaleFactor
 import com.traverse.designsystem.components.resolveLeaderRowValueColor
 import com.traverse.designsystem.components.resolveMediaSummaryEyebrowColor
@@ -151,5 +152,14 @@ class DesignSystemComponentsUnitTest {
         )
         assertEquals("wear-1", item.id)
         assertEquals(0.8f, item.progress)
+    }
+
+    @Test
+    fun scrubberValueClampsFiniteAndNonFiniteInputs() {
+        assertEquals(0f, clampScrubberValue(-0.5f), 0.0001f)
+        assertEquals(0.45f, clampScrubberValue(0.45f), 0.0001f)
+        assertEquals(1f, clampScrubberValue(1.8f), 0.0001f)
+        assertEquals(0f, clampScrubberValue(Float.NaN), 0.0001f)
+        assertEquals(0f, clampScrubberValue(Float.POSITIVE_INFINITY), 0.0001f)
     }
 }

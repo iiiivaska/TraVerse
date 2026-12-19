@@ -88,7 +88,11 @@ object AndroidAtlasBackupGateway {
     }
 }
 
-data class StagedImportBatch(val batchDir: File, val candidates: List<ImportCandidate>)
+data class StagedImportBatch(
+    val batchDir: File,
+    val candidates: List<ImportCandidate>,
+    val displayLabel: String? = null,
+)
 
 internal object AndroidImportArchive {
     private external fun extractNative(fd: Int, directory: String, limit: Long): Int
@@ -279,7 +283,12 @@ object AndroidActivityImportBuilder {
                 expanded.deleteRecursively()
                 source.delete()
             }
-            return Result.success(StagedImportBatch(directory, candidates))
+            val displayLabel = when {
+                documents.isEmpty() -> null
+                documents.size == 1 -> documents.single().first.substringAfterLast('/').substringAfterLast('\\')
+                else -> "${documents.size} файла (.fit/.gpx/.tcx/.zip)"
+            }
+            return Result.success(StagedImportBatch(directory, candidates, displayLabel = displayLabel))
         } catch (e: CancellationException) {
             directory.deleteRecursively()
             throw e

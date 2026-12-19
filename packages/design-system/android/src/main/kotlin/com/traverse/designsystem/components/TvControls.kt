@@ -28,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -353,6 +354,9 @@ private fun PillSegment(
     }
 }
 
+internal fun clampScrubberValue(value: Float): Float =
+    if (value.isFinite()) value.coerceIn(0f, 1f) else 0f
+
 @Composable
 fun TvTactileScrubber(
     value: Float,
@@ -361,11 +365,15 @@ fun TvTactileScrubber(
     modifier: Modifier = Modifier,
     tickCount: Int = 11,
     contentDescription: String = "Scrubber",
+    enabled: Boolean = true,
+    onValueChangeFinished: (() -> Unit)? = null,
 ) {
     val theme = LocalTvTheme.current
     val sizing = TvComponentSizing(theme)
-    val clamped = value.coerceIn(0f, 1f)
+    val clamped = clampScrubberValue(value)
     val safeTicks = tickCount.coerceAtLeast(2)
+    val latestOnValueChange by rememberUpdatedState(onValueChange)
+    val latestOnValueChangeFinished by rememberUpdatedState(onValueChangeFinished)
 
     val trackBg = theme.colors.surfaceElevated
     val trackActive = theme.colors.surfaceInversePill
@@ -373,15 +381,41 @@ fun TvTactileScrubber(
     val inactiveTickColor = theme.colors.inkMuted
     val thumbRingColor = theme.colors.surfaceDock
 
+    val canvasInteractionModifier = if (!enabled) {
+        Modifier
+    } else {
+        Modifier
+            .pointerInput(enabled) {
+                detectTapGestures { offset ->
+                    val next = clampScrubberValue(offset.x / size.width.coerceAtLeast(1))
+                    latestOnValueChange(next)
+                    latestOnValueChangeFinished?.invoke()
+                }
+            }
+            .pointerInput(enabled) {
+                detectHorizontalDragGestures(
+                    onDragEnd = { latestOnValueChangeFinished?.invoke() },
+                    onDragCancel = { latestOnValueChangeFinished?.invoke() },
+                ) { change, _ ->
+                    change.consume()
+                    val next = clampScrubberValue(change.position.x / size.width.coerceAtLeast(1))
+                    latestOnValueChange(next)
+                }
+            }
+    }
+
     Row(
         modifier = modifier
             .fillMaxWidth()
             .semantics(mergeDescendants = true) {
                 this.contentDescription = "$contentDescription, $valueLabel"
                 progressBarRangeInfo = ProgressBarRangeInfo(clamped, 0f..1f)
-                setProgress { target ->
-                    onValueChange(target.coerceIn(0f, 1f))
-                    true
+                if (enabled) {
+                    setProgress { target ->
+                        latestOnValueChange(clampScrubberValue(target))
+                        latestOnValueChangeFinished?.invoke()
+                        true
+                    }
                 }
             },
         horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
@@ -391,19 +425,7 @@ fun TvTactileScrubber(
             modifier = Modifier
                 .weight(1f)
                 .height(theme.metrics.touchMin)
-                .pointerInput(onValueChange) {
-                    detectTapGestures { offset ->
-                        val next = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                        onValueChange(next)
-                    }
-                }
-                .pointerInput(onValueChange) {
-                    detectHorizontalDragGestures { change, _ ->
-                        change.consume()
-                        val next = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                        onValueChange(next)
-                    }
-                },
+                .then(canvasInteractionModifier),
         ) {
             val midY = size.height / 2f
             val trackH = sizing.progressHeight.toPx()

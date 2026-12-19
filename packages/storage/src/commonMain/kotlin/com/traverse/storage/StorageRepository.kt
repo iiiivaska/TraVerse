@@ -28,6 +28,15 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
+data class AtlasDatabaseSummary(
+    val mainRideCount: Int,
+    val totalRideCount: Int,
+    val unlockedHexCount: Int,
+    val activePrivacyZoneCount: Int,
+    val bikeCount: Int,
+    val mainDatabaseSizeBytes: Long,
+)
+
 /**
  * Layer-2 SQLDelight implementation of [StoragePort] (ADR-001 §4.2 & ADR-003 §§2.1–2.2).
  *
@@ -518,6 +527,34 @@ class StorageRepository(
         if (!exists) return false
         mainDb.mainDatabaseQueries.deleteBikeById(bikeId.value)
         return true
+    }
+
+    suspend fun getDatabaseSummary(mainDatabaseSizeBytes: Long = 0L): AtlasDatabaseSummary {
+        val mainRides = getMainRidesOnly()
+        val totalRides = getAllRides()
+        val unlockedHexes = getLiveUnlockedHexes()
+        val privacyZones = getAllPrivacyZones()
+        val bikes = getAllBikes()
+        return AtlasDatabaseSummary(
+            mainRideCount = mainRides.size,
+            totalRideCount = totalRides.size,
+            unlockedHexCount = unlockedHexes.size,
+            activePrivacyZoneCount = privacyZones.count { it.active },
+            bikeCount = bikes.size,
+            mainDatabaseSizeBytes = mainDatabaseSizeBytes.coerceAtLeast(0L),
+        )
+    }
+
+    suspend fun assignUnownedMainRidesToBike(bikeId: UuidV7): Int = mainDb.transactionWithResult {
+        if (mainDb.mainDatabaseQueries.selectBikeById(bikeId.value).executeAsOneOrNull() == null) {
+            return@transactionWithResult 0
+        }
+        val unowned = mainDb.mainDatabaseQueries.selectAllRides().executeAsList().filter { it.bike_id == null }
+        if (unowned.isEmpty()) return@transactionWithResult 0
+        val addedMeters = unowned.sumOf { it.distance_meters.coerceAtLeast(0.0) }
+        mainDb.mainDatabaseQueries.assignUnownedRidesToBike(bike_id = bikeId.value)
+        adjustMainBikeDistanceInCurrentTransaction(bikeId = bikeId, deltaMeters = addedMeters)
+        unowned.size
     }
 
     override suspend fun savePrivacyZone(zone: PrivacyZone) {

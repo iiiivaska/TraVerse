@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import androidx.core.content.FileProvider
+import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.privacy.UnifiedExportSnapshot
 import java.io.File
 import java.time.Instant
@@ -102,6 +103,78 @@ object AndroidShareExportGateway {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         val chooser = Intent.createChooser(sendIntent, "Поделиться заездом TraVerse").apply {
+            if (context !is Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        context.startActivity(chooser)
+    }
+
+    fun buildPlannedRouteGpxXml(
+        questTitle: String,
+        routePoints: List<GeoCoordinate>,
+    ): String {
+        val safeTitle = escapeXml(questTitle.ifBlank { "TraVerse Quest" })
+        val sb = StringBuilder(2048)
+        sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+        sb.append("<gpx version=\"1.1\" creator=\"TraVerse\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n")
+        sb.append("  <rte>\n")
+        sb.append("    <name>").append(safeTitle).append("</name>\n")
+        for (pt in routePoints) {
+            sb.append("    <rtept lat=\"")
+                .append(String.format(Locale.US, "%.6f", pt.latDeg))
+                .append("\" lon=\"")
+                .append(String.format(Locale.US, "%.6f", pt.lonDeg))
+                .append("\" />\n")
+        }
+        sb.append("  </rte>\n")
+        sb.append("  <trk>\n")
+        sb.append("    <name>").append(safeTitle).append("</name>\n")
+        if (routePoints.isNotEmpty()) {
+            sb.append("    <trkseg>\n")
+            for (pt in routePoints) {
+                sb.append("      <trkpt lat=\"")
+                    .append(String.format(Locale.US, "%.6f", pt.latDeg))
+                    .append("\" lon=\"")
+                    .append(String.format(Locale.US, "%.6f", pt.lonDeg))
+                    .append("\" />\n")
+            }
+            sb.append("    </trkseg>\n")
+        }
+        sb.append("  </trk>\n")
+        sb.append("</gpx>\n")
+        return sb.toString()
+    }
+
+    fun preparePlannedRouteGpx(
+        cacheDir: File,
+        questTitle: String,
+        routePoints: List<GeoCoordinate>,
+    ): File {
+        require(routePoints.size >= 2) { "Маршрут квеста ещё не построен" }
+        val exportDir = File(cacheDir, SHARED_EXPORTS_DIR)
+        exportDir.mkdirs()
+        val gpxFile = File(exportDir, "traverse-quest.gpx")
+        gpxFile.writeText(buildPlannedRouteGpxXml(questTitle, routePoints), Charsets.UTF_8)
+        return gpxFile
+    }
+
+    fun launchQuestGpxSharesheet(
+        context: Context,
+        gpxFile: File,
+        questTitle: String,
+    ) {
+        val authority = "${context.packageName}.fileprovider"
+        val contentUri = FileProvider.getUriForFile(context, authority, gpxFile)
+        val safeTitle = questTitle.ifBlank { "Велоквест TraVerse" }
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/gpx+xml"
+            putExtra(Intent.EXTRA_SUBJECT, "TraVerse · $safeTitle")
+            putExtra(Intent.EXTRA_TEXT, "$safeTitle · GPX для Garmin / Wahoo · TraVerse")
+            putExtra(Intent.EXTRA_STREAM, contentUri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(sendIntent, "Экспорт квеста .GPX").apply {
             if (context !is Activity) {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }

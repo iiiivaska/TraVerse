@@ -4,6 +4,16 @@ import android.annotation.SuppressLint
 import android.content.Context
 import com.traverse.domain.model.UuidV7
 import com.traverse.domain.model.UuidV7Generator
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.put
+import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 interface LocalPreferencesBackingStore {
     fun getString(key: String): String?
@@ -64,8 +74,13 @@ class InMemoryLocalPreferencesStore : LocalPreferencesBackingStore {
 
 class AndroidLocalPreferences(
     private val store: LocalPreferencesBackingStore,
+    private val riderProfileMirrorFile: File? = null,
 ) {
-    constructor(context: Context) : this(SharedPreferencesLocalStore(context))
+    // INVARIANT: data_extraction_rules.xml backs up files/storage/ only; mirror rider_profile_v1.json there so restored main.sqlite keeps the same riderId.
+    constructor(context: Context) : this(
+        store = SharedPreferencesLocalStore(context),
+        riderProfileMirrorFile = File(File(context.filesDir, "storage"), RIDER_PROFILE_MIRROR_FILENAME),
+    )
 
     @Synchronized
     fun getOrCreateRiderId(idGenerator: UuidV7Generator): UuidV7 {
@@ -73,12 +88,66 @@ class AndroidLocalPreferences(
         if (!raw.isNullOrEmpty()) {
             val parsed = runCatching { UuidV7(raw) }.getOrNull()
             if (parsed != null) {
+                ensureMirrorSynced(parsed)
                 return parsed
             }
         }
+        val mirrored = readMirroredRiderId()
+        if (mirrored != null) {
+            store.putString(KEY_RIDER_ID, mirrored.value)
+            return mirrored
+        }
         val created = idGenerator.next()
+        writeMirroredRiderId(created)
         store.putString(KEY_RIDER_ID, created.value)
         return created
+    }
+
+    private fun readMirroredRiderId(): UuidV7? {
+        val file = riderProfileMirrorFile ?: return null
+        if (!file.isFile) return null
+        return runCatching {
+            val root = MIRROR_JSON.parseToJsonElement(file.readText(Charsets.UTF_8)) as? JsonObject
+                ?: return@runCatching null
+            val rawId = (root["riderId"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            if (rawId.isEmpty()) null else UuidV7(rawId)
+        }.getOrNull()
+    }
+
+    private fun ensureMirrorSynced(riderId: UuidV7) {
+        val file = riderProfileMirrorFile ?: return
+        val existing = readMirroredRiderId()
+        if (existing != riderId || !file.isFile) {
+            writeMirroredRiderId(riderId)
+        }
+    }
+
+    private fun writeMirroredRiderId(riderId: UuidV7) {
+        val file = riderProfileMirrorFile ?: return
+        runCatching {
+            val parent = file.parentFile
+            if (parent != null && !parent.exists()) {
+                parent.mkdirs()
+            }
+            val tmpFile = File(file.parentFile, "${file.name}.tmp")
+            val jsonObj = buildJsonObject {
+                put("schemaVersion", 1)
+                put("riderId", riderId.value)
+            }
+            tmpFile.writeText(jsonObj.toString(), Charsets.UTF_8)
+            try {
+                Files.move(
+                    tmpFile.toPath(),
+                    file.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+            } catch (_: UnsupportedOperationException) {
+                Files.move(tmpFile.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(tmpFile.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+        }
     }
 
     var isOnboardingCompleted: Boolean
@@ -114,7 +183,13 @@ class AndroidLocalPreferences(
         const val KEY_ONBOARDING_COMPLETED: String = "traverse.onboarding.completed.v1"
         const val KEY_ACTIVE_REGION_PACK_ID: String = "traverse.active.region_pack_id.v1"
         const val DEFAULT_REGION_PACK_ID: String = "ru-mow-moscow-center"
+        const val RIDER_PROFILE_MIRROR_FILENAME: String = "rider_profile_v1.json"
 
-        fun inMemory(): AndroidLocalPreferences = AndroidLocalPreferences(InMemoryLocalPreferencesStore())
+        private val MIRROR_JSON: Json = Json {
+            ignoreUnknownKeys = true
+        }
+
+        fun inMemory(riderProfileMirrorFile: File? = null): AndroidLocalPreferences =
+            AndroidLocalPreferences(InMemoryLocalPreferencesStore(), riderProfileMirrorFile)
     }
 }

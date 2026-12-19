@@ -452,9 +452,13 @@ private fun IllustratedMapBackdrop(style: AtlasBackdropStyle, privacyRadiusFract
 fun TraVerseElevationChart(
     peakLabel: String,
     modifier: Modifier = Modifier,
+    elevationProfileMeters: List<Double> = emptyList(),
 ) {
     val theme = LocalTvTheme.current
     val chartHeight = theme.metrics.touchHudPrimary + theme.metrics.touchMin
+    val safeSamples = remember(elevationProfileMeters) {
+        elevationProfileMeters.filter { it.isFinite() }
+    }
 
     Box(
         modifier = modifier
@@ -469,15 +473,38 @@ fun TraVerseElevationChart(
                 val hairlinePx = theme.hairlineBorder.toPx()
                 val spacingSmPx = theme.metrics.spacingSm.toPx()
 
-                val points = listOf(
-                    Offset(0f, h * 0.84f),
-                    Offset(w * 0.16f, h * 0.72f),
-                    Offset(w * 0.34f, h * 0.56f),
-                    Offset(w * 0.52f, h * 0.44f),
-                    Offset(w * 0.68f, h * 0.28f),
-                    Offset(w * 0.84f, h * 0.46f),
-                    Offset(w, h * 0.58f),
-                )
+                val points: List<Offset>
+                val peak: Offset?
+                if (safeSamples.size >= 2) {
+                    val minElev = safeSamples.min()
+                    val maxElev = safeSamples.max()
+                    val span = (maxElev - minElev).takeIf { it > 0.01 } ?: 1.0
+                    var peakIdx = 0
+                    var peakVal = safeSamples[0]
+                    val built = ArrayList<Offset>(safeSamples.size)
+                    val lastIdx = (safeSamples.size - 1).coerceAtLeast(1)
+                    for (idx in safeSamples.indices) {
+                        val elev = safeSamples[idx]
+                        if (elev > peakVal) {
+                            peakVal = elev
+                            peakIdx = idx
+                        }
+                        val x = w * (idx.toFloat() / lastIdx.toFloat())
+                        val normalized = if (maxElev - minElev <= 0.01) {
+                            0.5f
+                        } else {
+                            ((elev - minElev) / span).toFloat().coerceIn(0f, 1f)
+                        }
+                        val y = h * (0.85f - normalized * 0.63f)
+                        built.add(Offset(x, y))
+                    }
+                    points = built
+                    peak = built[peakIdx]
+                } else {
+                    points = listOf(Offset(0f, h * 0.72f), Offset(w, h * 0.72f))
+                    peak = null
+                }
+
                 val linePath = Path().apply {
                     moveTo(points.first().x, points.first().y)
                     for (idx in 1 until points.size) {
@@ -496,7 +523,6 @@ fun TraVerseElevationChart(
                         theme.colors.inkPrimary.copy(alpha = 0.04f),
                     ),
                 )
-                val peak = points[4]
 
                 onDrawBehind {
                     drawLine(
@@ -511,8 +537,10 @@ fun TraVerseElevationChart(
                         color = theme.colors.inkPrimary,
                         style = Stroke(width = strongPx, cap = StrokeCap.Round, join = StrokeJoin.Round),
                     )
-                    drawCircle(color = theme.colors.surfaceDock, radius = spacingSmPx * 0.9f, center = peak)
-                    drawCircle(color = theme.colors.accentAmber, radius = spacingSmPx * 0.6f, center = peak)
+                    if (peak != null) {
+                        drawCircle(color = theme.colors.surfaceDock, radius = spacingSmPx * 0.9f, center = peak)
+                        drawCircle(color = theme.colors.accentAmber, radius = spacingSmPx * 0.6f, center = peak)
+                    }
                 }
             },
     ) {
