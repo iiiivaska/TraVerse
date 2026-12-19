@@ -64,6 +64,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     }
 
     private let lock = NSLock()
+    private let routingLock = NSLock()
     private let persistence: any AtlasRidePersistencePort
     private let riderID: String
     private let nativeCore: any NativeCoreBridging
@@ -165,11 +166,14 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             throw NativeCoreBridgeError.unavailable
         }
         let resolvedProfile = profile ?? activeBikeProfile()
-        let routed = try nativeCore.bicycleRoute(
-            packDirectory: resolvedPackDirectory,
-            waypoints: waypoints,
-            profile: resolvedProfile.nativeRoutingProfile
-        )
+        // INVARIANT: Serialize native Valhalla pack assembly/routing so rapid manual hex taps never race on <pack>/routing/.
+        let routed = try routingLock.withLock {
+            try nativeCore.bicycleRoute(
+                packDirectory: resolvedPackDirectory,
+                waypoints: waypoints,
+                profile: resolvedProfile.nativeRoutingProfile
+            )
+        }
         guard routed.count >= 2 else {
             throw NativeCoreBridgeError.unavailable
         }

@@ -2,11 +2,14 @@ package com.traverse.app.ui.flows
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -27,7 +30,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.traverse.app.ui.components.AtlasBackdropStyle
 import com.traverse.app.ui.components.AtlasMapBackdrop
@@ -36,7 +43,9 @@ import com.traverse.app.ui.components.TraVerseElevationChart
 import com.traverse.app.ui.components.TraVerseSecondaryTopBar
 import com.traverse.app.ui.components.hairlineBorder
 import com.traverse.app.ui.model.AtlasDisplayProjection
+import com.traverse.app.ui.model.ManualRouteBuilderProjection
 import com.traverse.app.ui.model.QuestDisplayProjection
+import com.traverse.domain.model.HexId
 import com.traverse.presentation.packs.RegionPackItemUiModel
 import com.traverse.presentation.packs.RegionPackManagerUiState
 import java.util.Locale
@@ -68,8 +77,15 @@ private fun AtlasCompactQuestDock(
     headerTitle: String,
     atlas: AtlasDisplayProjection,
     quest: QuestDisplayProjection,
+    manualRoute: ManualRouteBuilderProjection,
     onStartQuest: () -> Unit,
     onGenerateNewQuest: () -> Unit,
+    onToggleManualRouteBuilder: () -> Unit,
+    onRemoveManualRouteHex: (HexId) -> Unit,
+    onToggleManualRouteLoop: () -> Unit,
+    onClearManualRoute: () -> Unit,
+    onStartManualRouteRide: () -> Unit,
+    onExportManualRouteGpx: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
@@ -86,78 +102,329 @@ private fun AtlasCompactQuestDock(
         border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
         shadowElevation = 0.dp,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(
-                    horizontal = theme.metrics.safeAreaSide,
-                    vertical = theme.metrics.spacingMd,
-                ),
-            verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+        if (manualRoute.isActive) {
+            AtlasManualRouteBuilderDockContent(
+                manualRoute = manualRoute,
+                onCloseBuilder = onToggleManualRouteBuilder,
+                onRemoveHex = onRemoveManualRouteHex,
+                onToggleLoop = onToggleManualRouteLoop,
+                onClear = onClearManualRoute,
+                onStartRide = onStartManualRouteRide,
+                onExportGpx = onExportManualRouteGpx,
+            )
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        horizontal = theme.metrics.safeAreaSide,
+                        vertical = theme.metrics.spacingMd,
+                    ),
+                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+            ) {
+                TvInverseHeaderPill(
+                    title = headerTitle,
+                    value = atlas.districtProgressValue,
+                )
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(theme.metrics.radiusMd),
+                    color = theme.colors.surfaceAtlasCard,
+                    border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(theme.metrics.spacingMd),
+                        verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                    ) {
+                        Text(
+                            text = quest.eyebrowLabel,
+                            style = theme.typography.monoCapsule.textStyle,
+                            color = theme.colors.hudMetricAccent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = quest.questTitle,
+                            style = theme.typography.headingH2.textStyle.copy(fontWeight = FontWeight.Bold),
+                            color = theme.colors.inkPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = quest.questSubtitle,
+                            style = theme.typography.bodyCaption.textStyle,
+                            color = theme.colors.inkSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = quest.primaryMeta,
+                                style = theme.typography.monoLabel.textStyle.copy(fontWeight = FontWeight.Bold),
+                                color = theme.colors.inkPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = quest.secondaryMeta,
+                                style = theme.typography.monoCapsule.textStyle,
+                                color = theme.colors.inkMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                TvPrimaryButton(
+                    title = quest.startButtonLabel,
+                    onClick = onStartQuest,
+                    state = if (atlas.isRoutingInProgress) TvPrimaryButtonState.Loading else TvPrimaryButtonState.Default,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                ) {
+                    TvSecondaryButton(
+                        title = "НОВЫЙ КВЕСТ",
+                        onClick = onGenerateNewQuest,
+                        state = if (atlas.isRoutingInProgress) TvSecondaryButtonState.Disabled else TvSecondaryButtonState.Default,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TvSecondaryButton(
+                        title = "КОНСТРУКТОР",
+                        onClick = onToggleManualRouteBuilder,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AtlasManualRouteBuilderDockContent(
+    manualRoute: ManualRouteBuilderProjection,
+    onCloseBuilder: () -> Unit,
+    onRemoveHex: (HexId) -> Unit,
+    onToggleLoop: () -> Unit,
+    onClear: () -> Unit,
+    onStartRide: () -> Unit,
+    onExportGpx: () -> Unit,
+) {
+    val theme = LocalTvTheme.current
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+                horizontal = theme.metrics.safeAreaSide,
+                vertical = theme.metrics.spacingMd,
+            ),
+        verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             TvInverseHeaderPill(
-                title = headerTitle,
-                value = atlas.districtProgressValue,
+                title = "КОНСТРУКТОР",
+                value = "${manualRoute.selectedHexes.size}/${manualRoute.maxHexes} ГЕКСОВ",
+                modifier = Modifier.weight(1f),
             )
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(theme.metrics.radiusMd),
-                color = theme.colors.surfaceAtlasCard,
-                border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
+            TraVerseCompactChipButton(
+                label = "ЗАКРЫТЬ",
+                inverted = false,
+                onClick = onCloseBuilder,
+            )
+        }
+
+        if (!manualRoute.toastMessage.isNullOrBlank()) {
+            TvToast(
+                message = manualRoute.toastMessage,
+                tone = manualRoute.toastTone,
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (manualRoute.selectedHexes.isEmpty()) {
+                Text(
+                    text = "Тапните 1–5 гексов на карте",
+                    style = theme.typography.bodyCaption.textStyle,
+                    color = theme.colors.inkSecondary,
+                    maxLines = 1,
+                )
+            } else {
+                manualRoute.selectedHexes.forEach { chip ->
+                    ManualHexOrderChip(
+                        number = chip.number,
+                        onClick = { onRemoveHex(chip.hexId) },
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.padding(horizontal = theme.metrics.spacingXs))
+
+            ManualBuilderToggleChip(
+                label = if (manualRoute.returnToOrigin) "↺ ПЕТЛЯ ✓" else "↺ ПЕТЛЯ",
+                selected = manualRoute.returnToOrigin,
+                onClick = onToggleLoop,
+            )
+
+            if (manualRoute.selectedHexes.isNotEmpty()) {
+                TraVerseCompactChipButton(
+                    label = "СБРОСИТЬ",
+                    inverted = false,
+                    onClick = onClear,
+                )
+            }
+        }
+
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(theme.metrics.radiusMd),
+            color = theme.colors.surfaceAtlasCard,
+            border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(theme.metrics.spacingMd),
+                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(theme.metrics.spacingMd),
-                    verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = quest.eyebrowLabel,
+                        text = if (manualRoute.returnToOrigin) "РУЧНАЯ ПЕТЛЯ · ОФЛАЙН" else "РУЧНОЙ МАРШРУТ · ОФЛАЙН",
                         style = theme.typography.monoCapsule.textStyle,
                         color = theme.colors.hudMetricAccent,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = quest.questTitle,
-                        style = theme.typography.headingH2.textStyle.copy(fontWeight = FontWeight.Bold),
-                        color = theme.colors.inkPrimary,
+                        text = manualRoute.profileTag,
+                        style = theme.typography.monoCapsule.textStyle,
+                        color = theme.colors.inkMuted,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    Text(
-                        text = quest.questSubtitle,
-                        style = theme.typography.bodyCaption.textStyle,
-                        color = theme.colors.inkSecondary,
-                        maxLines = 2,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = quest.primaryMeta,
-                            style = theme.typography.monoLabel.textStyle.copy(fontWeight = FontWeight.Bold),
-                            color = theme.colors.inkPrimary,
-                            maxLines = 1,
-                        )
-                        Text(
-                            text = quest.secondaryMeta,
-                            style = theme.typography.monoCapsule.textStyle,
-                            color = theme.colors.inkMuted,
-                            maxLines = 1,
-                        )
-                    }
                 }
+                Text(
+                    text = manualRoute.metricsHeadline,
+                    style = theme.typography.monoLabel.textStyle.copy(fontWeight = FontWeight.Bold),
+                    color = theme.colors.inkPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val primaryState = when {
+                manualRoute.isRoutingInProgress -> TvPrimaryButtonState.Loading
+                manualRoute.hasComputedRoute -> TvPrimaryButtonState.Default
+                else -> TvPrimaryButtonState.Disabled
             }
             TvPrimaryButton(
-                title = quest.startButtonLabel,
-                onClick = onStartQuest,
-                state = if (atlas.isRoutingInProgress) TvPrimaryButtonState.Loading else TvPrimaryButtonState.Default,
+                title = "ПОЕХАТЬ",
+                onClick = onStartRide,
+                state = primaryState,
+                modifier = Modifier.weight(1.4f),
             )
             TvSecondaryButton(
-                title = "НОВЫЙ КВЕСТ В ТУМАН",
-                onClick = onGenerateNewQuest,
-                state = if (atlas.isRoutingInProgress) TvSecondaryButtonState.Disabled else TvSecondaryButtonState.Default,
+                title = "ЭКСПОРТ .GPX",
+                onClick = onExportGpx,
+                state = if (manualRoute.hasComputedRoute && !manualRoute.isRoutingInProgress) {
+                    TvSecondaryButtonState.Default
+                } else {
+                    TvSecondaryButtonState.Disabled
+                },
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ManualHexOrderChip(
+    number: Int,
+    onClick: () -> Unit,
+) {
+    val theme = LocalTvTheme.current
+    Surface(
+        modifier = Modifier
+            .defaultMinSize(minWidth = theme.metrics.touchMin, minHeight = theme.metrics.touchMin)
+            .semantics { role = Role.Button },
+        shape = RoundedCornerShape(theme.metrics.radiusPill),
+        color = theme.colors.accentAmber,
+        border = BorderStroke(theme.hairlineBorder, theme.colors.accentAmberBorder),
+    ) {
+        Box(
+            modifier = Modifier
+                .defaultMinSize(minWidth = theme.metrics.touchMin, minHeight = theme.metrics.touchMin)
+                .clickable(onClick = onClick)
+                .padding(horizontal = theme.metrics.spacingSm, vertical = theme.metrics.spacingXs),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "$number ×",
+                style = theme.typography.monoCapsule.textStyle.copy(fontWeight = FontWeight.Bold),
+                color = theme.colors.hudManeuverInk,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ManualBuilderToggleChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val theme = LocalTvTheme.current
+    val bgColor = if (selected) theme.colors.accentAmber else theme.colors.surfaceAtlasCard
+    val fgColor = if (selected) theme.colors.hudManeuverInk else theme.colors.inkPrimary
+    val borderColor = if (selected) theme.colors.accentAmberBorder else theme.colors.borderAtlasSubtle
+    Surface(
+        modifier = Modifier
+            .defaultMinSize(minWidth = theme.metrics.touchMin, minHeight = theme.metrics.touchMin)
+            .semantics { role = Role.Button },
+        shape = RoundedCornerShape(theme.metrics.radiusPill),
+        color = bgColor,
+        border = BorderStroke(theme.hairlineBorder, borderColor),
+    ) {
+        Box(
+            modifier = Modifier
+                .defaultMinSize(minWidth = theme.metrics.touchMin, minHeight = theme.metrics.touchMin)
+                .clickable(onClick = onClick)
+                .padding(horizontal = theme.metrics.spacingMd, vertical = theme.metrics.spacingXs),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style = theme.typography.monoCapsule.textStyle.copy(fontWeight = FontWeight.Bold),
+                color = fgColor,
+                maxLines = 1,
             )
         }
     }
@@ -172,6 +439,13 @@ fun MapHomeDefaultScreen(
     onRecenter: () -> Unit,
     onStartQuest: () -> Unit,
     onGenerateNewQuest: () -> Unit,
+    manualRoute: ManualRouteBuilderProjection = ManualRouteBuilderProjection(),
+    onToggleManualRouteBuilder: () -> Unit = {},
+    onRemoveManualRouteHex: (HexId) -> Unit = {},
+    onToggleManualRouteLoop: () -> Unit = {},
+    onClearManualRoute: () -> Unit = {},
+    onStartManualRouteRide: () -> Unit = onStartQuest,
+    onExportManualRouteGpx: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
@@ -234,8 +508,15 @@ fun MapHomeDefaultScreen(
             headerTitle = "ОТКРЫТО РАЙОНА",
             atlas = atlas,
             quest = quest,
+            manualRoute = manualRoute,
             onStartQuest = onStartQuest,
             onGenerateNewQuest = onGenerateNewQuest,
+            onToggleManualRouteBuilder = onToggleManualRouteBuilder,
+            onRemoveManualRouteHex = onRemoveManualRouteHex,
+            onToggleManualRouteLoop = onToggleManualRouteLoop,
+            onClearManualRoute = onClearManualRoute,
+            onStartManualRouteRide = onStartManualRouteRide,
+            onExportManualRouteGpx = onExportManualRouteGpx,
         )
     }
 }
@@ -249,6 +530,13 @@ fun MapHomeDarkScreen(
     onRecenter: () -> Unit,
     onStartEveningQuest: () -> Unit,
     onGenerateNewQuest: () -> Unit,
+    manualRoute: ManualRouteBuilderProjection = ManualRouteBuilderProjection(),
+    onToggleManualRouteBuilder: () -> Unit = {},
+    onRemoveManualRouteHex: (HexId) -> Unit = {},
+    onToggleManualRouteLoop: () -> Unit = {},
+    onClearManualRoute: () -> Unit = {},
+    onStartManualRouteRide: () -> Unit = onStartEveningQuest,
+    onExportManualRouteGpx: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
@@ -311,8 +599,15 @@ fun MapHomeDarkScreen(
             headerTitle = "ОТКРЫТО РАЙОНА",
             atlas = atlas,
             quest = quest,
+            manualRoute = manualRoute,
             onStartQuest = onStartEveningQuest,
             onGenerateNewQuest = onGenerateNewQuest,
+            onToggleManualRouteBuilder = onToggleManualRouteBuilder,
+            onRemoveManualRouteHex = onRemoveManualRouteHex,
+            onToggleManualRouteLoop = onToggleManualRouteLoop,
+            onClearManualRoute = onClearManualRoute,
+            onStartManualRouteRide = onStartManualRouteRide,
+            onExportManualRouteGpx = onExportManualRouteGpx,
         )
     }
 }

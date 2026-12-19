@@ -3,17 +3,22 @@ package com.traverse.app.ui.model
 import androidx.compose.runtime.Immutable
 import com.traverse.app.di.BikeWearOffsets
 import com.traverse.app.di.BillingStorefrontCatalog
+import com.traverse.designsystem.components.TvToastTone
 import com.traverse.domain.entitlements.ProductSku
 import com.traverse.domain.model.GeoCoordinate
+import com.traverse.domain.model.HexId
 import com.traverse.domain.model.IntegrityFlag
 import com.traverse.domain.model.PrivacyZone
 import com.traverse.domain.model.PrivacyZoneKind
 import com.traverse.domain.model.UuidV7
 import com.traverse.domain.quest.BikeValhallaProfile
+import com.traverse.domain.quest.ManualHexRoutePlanner
 import com.traverse.domain.quest.QuestRouteMetrics
+import com.traverse.domain.quest.SelectedRouteHex
 import com.traverse.presentation.privacy.PrivacyZoneIntent
 import com.traverse.domain.model.TrackSegment
 import com.traverse.presentation.atlas.AtlasMapUiState
+import com.traverse.presentation.atlas.ManualRouteBuilderStatus
 import com.traverse.presentation.garage.BikeGarageIntent
 import com.traverse.presentation.garage.BikeGarageUiState
 import com.traverse.presentation.imports.BulkImportPhase
@@ -48,6 +53,28 @@ data class AtlasDisplayProjection(
     val privacyOverlayLabel: String?
         get() = if (activePrivacyZoneCount > 0) "Privacy Zone скрыта" else null
 }
+
+@Immutable
+data class ManualRouteHexChipItem(
+    val number: Int,
+    val hexId: HexId,
+    val isUnexplored: Boolean,
+)
+
+@Immutable
+data class ManualRouteBuilderProjection(
+    val isActive: Boolean = false,
+    val selectedHexes: List<ManualRouteHexChipItem> = emptyList(),
+    val maxHexes: Int = ManualHexRoutePlanner.MAX_SELECTED_HEXES,
+    val returnToOrigin: Boolean = false,
+    val isRoutingInProgress: Boolean = false,
+    val hasComputedRoute: Boolean = false,
+    val metricsHeadline: String = "Выберите 1–5 гексов тапом по карте",
+    val profileTag: String = "VALHALLA · ГОРОД",
+    val routeTitle: String = "Ручной маршрут",
+    val toastMessage: String? = null,
+    val toastTone: TvToastTone = TvToastTone.Info,
+)
 
 @Immutable
 data class QuestDisplayProjection(
@@ -144,12 +171,14 @@ object InitialQuestTriggerPolicy {
         isAtlasLoading: Boolean,
         hasPlannedRoute: Boolean,
         isRoutingInProgress: Boolean,
+        isManualRouteBuilderActive: Boolean = false,
     ): Boolean = !usePreviewFixtures &&
         isPackInstalled &&
         hasAtlasLoadedOnce &&
         !isAtlasLoading &&
         !hasPlannedRoute &&
-        !isRoutingInProgress
+        !isRoutingInProgress &&
+        !isManualRouteBuilderActive
 }
 
 object BikeProfileRouteSyncPolicy {
@@ -638,6 +667,85 @@ object TraVerseUiProjector {
             hasRoute = hasRoute,
             hasDemData = metrics.hasDemData,
         )
+    }
+
+    fun projectManualRouteBuilder(
+        state: AtlasMapUiState,
+        exportToastMessage: String? = null,
+        exportToastTone: TvToastTone = TvToastTone.Info,
+    ): ManualRouteBuilderProjection {
+        val chips = state.selectedRouteHexes.mapIndexed { idx, hex ->
+            ManualRouteHexChipItem(
+                number = idx + 1,
+                hexId = hex.hexId,
+                isUnexplored = hex.isUnexplored,
+            )
+        }
+        val metrics = state.plannedRouteMetrics
+        val hasComputedRoute = state.plannedRoute != null && state.selectedRouteHexes.isNotEmpty()
+        val metricsHeadline = when {
+            state.isRoutingInProgress -> "Расчёт офлайн-маршрута Valhalla…"
+            hasComputedRoute && metrics != null -> {
+                val kmText = formatDecimal(metrics.distanceKm, 1)
+                val newHexNoun = russianNewHexPhrase(metrics.newHexCount)
+                val demPart = if (metrics.hasDemData) {
+                    " · +${metrics.elevationGainMeters.roundToInt()} м"
+                } else {
+                    ""
+                }
+                "$kmText км · ${metrics.estimatedMinutes} мин · +$newHexNoun$demPart"
+            }
+            hasComputedRoute -> {
+                val kmText = formatDecimal((state.plannedRoute?.distanceMeters ?: 0.0) / 1000.0, 1)
+                "$kmText км · маршрут готов"
+            }
+            chips.isEmpty() -> "Тапните 1–5 гексов на карте"
+            else -> "Выберите ещё гекс или переключите «Петля»"
+        }
+        val (statusToast, statusTone) = when (state.manualRouteBuilderStatus) {
+            ManualRouteBuilderStatus.LIMIT_REACHED ->
+                "Максимум ${ManualHexRoutePlanner.MAX_SELECTED_HEXES} гексов в маршруте" to TvToastTone.Info
+            ManualRouteBuilderStatus.OUTSIDE_REGION_PACK ->
+                "Точка вне границ активного пака" to TvToastTone.Info
+            ManualRouteBuilderStatus.UNRESOLVABLE_COORDINATE ->
+                "Не удалось определить гекс по координате" to TvToastTone.Error
+            ManualRouteBuilderStatus.ROUTE_UNAVAILABLE ->
+                "Офлайн-маршрут Valhalla недоступен для этих точек" to TvToastTone.Error
+            ManualRouteBuilderStatus.NO_ROUTE_TO_EXPORT ->
+                "Сначала постройте маршрут для экспорта в .GPX" to TvToastTone.Info
+            null -> null to TvToastTone.Info
+        }
+        val resolvedToast = statusToast ?: exportToastMessage
+        val resolvedTone = if (statusToast != null) statusTone else exportToastTone
+        val routeTitle = metrics?.questTitle?.takeIf { it.isNotBlank() }
+            ?: state.plannedRoute?.name?.takeIf { it.isNotBlank() }
+            ?: "Ручной маршрут"
+
+        return ManualRouteBuilderProjection(
+            isActive = state.isManualRouteBuilderActive,
+            selectedHexes = chips,
+            maxHexes = ManualHexRoutePlanner.MAX_SELECTED_HEXES,
+            returnToOrigin = state.manualRouteReturnToOrigin,
+            isRoutingInProgress = state.isRoutingInProgress,
+            hasComputedRoute = hasComputedRoute,
+            metricsHeadline = metricsHeadline,
+            profileTag = "VALHALLA · ${state.activeBikeProfile.upperTagRu}",
+            routeTitle = routeTitle,
+            toastMessage = resolvedToast,
+            toastTone = resolvedTone,
+        )
+    }
+
+    private fun russianNewHexPhrase(count: Int): String {
+        val abs = count.coerceAtLeast(0)
+        val mod100 = abs % 100
+        val mod10 = abs % 10
+        return when {
+            mod100 in 11..14 -> "$abs новых гексов"
+            mod10 == 1 -> "$abs новый гекс"
+            mod10 in 2..4 -> "$abs новых гекса"
+            else -> "$abs новых гексов"
+        }
     }
 
     fun projectRideHud(

@@ -330,6 +330,19 @@ public struct AtlasMapUiSnapshot: Sendable, Equatable {
     public var reliefSurfaceText: String
     public var reliefElevationSamplesMeters: [Double]
     public var errorMessage: String?
+    public var isManualRouteBuilderActive: Bool
+    public var manualSelectedHexes: [ManualSelectedRouteHex]
+    public var manualRouteReturnToOrigin: Bool
+    public var manualRouteDistanceKm: Double
+    public var manualRouteEstimatedMinutes: Int
+    public var manualRouteNewHexCount: Int
+    public var manualRouteElevationGainMeters: Double
+    public var manualRouteHasDemData: Bool
+    public var manualRouteHasComputedRoute: Bool
+    public var manualRouteProfileTag: String
+    public var manualRouteTitle: String
+    public var manualRouteToastMessage: String?
+    public var manualRouteToastIsError: Bool
 
     public init(
         isLoading: Bool = false,
@@ -368,7 +381,20 @@ public struct AtlasMapUiSnapshot: Sendable, Equatable {
         reliefPeakLabel: String = "118 М · ПИК",
         reliefSurfaceText: String = "+142 М · 82% АСФАЛЬТ",
         reliefElevationSamplesMeters: [Double] = [84, 90, 108, 103, 118, 101, 93],
-        errorMessage: String? = nil
+        errorMessage: String? = nil,
+        isManualRouteBuilderActive: Bool = false,
+        manualSelectedHexes: [ManualSelectedRouteHex] = [],
+        manualRouteReturnToOrigin: Bool = false,
+        manualRouteDistanceKm: Double = 0.0,
+        manualRouteEstimatedMinutes: Int = 0,
+        manualRouteNewHexCount: Int = 0,
+        manualRouteElevationGainMeters: Double = 0.0,
+        manualRouteHasDemData: Bool = false,
+        manualRouteHasComputedRoute: Bool = false,
+        manualRouteProfileTag: String = "VALHALLA · ГОРОД",
+        manualRouteTitle: String = "Ручной маршрут",
+        manualRouteToastMessage: String? = nil,
+        manualRouteToastIsError: Bool = false
     ) {
         self.isLoading = isLoading
         self.locationTitle = locationTitle
@@ -407,6 +433,19 @@ public struct AtlasMapUiSnapshot: Sendable, Equatable {
         self.reliefSurfaceText = reliefSurfaceText
         self.reliefElevationSamplesMeters = reliefElevationSamplesMeters
         self.errorMessage = errorMessage
+        self.isManualRouteBuilderActive = isManualRouteBuilderActive
+        self.manualSelectedHexes = manualSelectedHexes
+        self.manualRouteReturnToOrigin = manualRouteReturnToOrigin
+        self.manualRouteDistanceKm = max(0.0, manualRouteDistanceKm)
+        self.manualRouteEstimatedMinutes = max(0, manualRouteEstimatedMinutes)
+        self.manualRouteNewHexCount = max(0, manualRouteNewHexCount)
+        self.manualRouteElevationGainMeters = max(0.0, manualRouteElevationGainMeters)
+        self.manualRouteHasDemData = manualRouteHasDemData
+        self.manualRouteHasComputedRoute = manualRouteHasComputedRoute
+        self.manualRouteProfileTag = manualRouteProfileTag
+        self.manualRouteTitle = manualRouteTitle
+        self.manualRouteToastMessage = manualRouteToastMessage
+        self.manualRouteToastIsError = manualRouteToastIsError
     }
 
     public static let previewDefault = AtlasMapUiSnapshot()

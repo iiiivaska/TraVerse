@@ -656,6 +656,7 @@ class TraVerseAppGraph private constructor(
 
             val vmScope = CoroutineScope(parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[kotlinx.coroutines.Job]))
 
+            val resolvedHexCenter = hexCenterResolver ?: h3::center
             val atlasMapViewModel = AtlasMapViewModel(
                 riderId = riderId,
                 storagePort = storageHandle.repository,
@@ -663,6 +664,9 @@ class TraVerseAppGraph private constructor(
                 redactor = redactor,
                 scope = vmScope,
                 regionPackHexIndex = resolvedRegionPackHexIndex,
+                cellResolver = { coord -> runCatching { h3.cell(coord, 10) }.getOrNull() },
+                hexCenterResolver = resolvedHexCenter,
+                elevationResolver = { lat, lon -> resolvedDemProvider.elevationMeters(lat, lon) },
             )
             val lastLiveCoordFlow = MutableStateFlow<GeoCoordinate?>(null)
             val graphRef = AtomicReference<TraVerseAppGraph?>(null)
