@@ -91,7 +91,9 @@ private struct SimulatorAtlas: View {
                     screens: runtimeBridge.makeScreenBundle()
                 )
                 let riderID = TraVerseUuidV7Generator.generate()
-                let screen = ProcessInfo.processInfo.arguments.compactMap(TraVerseScreenRoute.init(rawValue:)).first ?? .mapHomeDefault
+                let args = ProcessInfo.processInfo.arguments
+                let screen = args.compactMap(TraVerseScreenRoute.init(rawValue:)).first ?? .mapHomeDefault
+                let forceDark = args.contains("--dark")
                 let plannedTrackPoints = points.enumerated().map { idx, coord in
                     NativeTrackPoint(timestampMs: Int64(idx) * 1_000, lat: coord.latDeg, lon: coord.lonDeg)
                 }
@@ -99,6 +101,7 @@ private struct SimulatorAtlas: View {
                     liveGraph: graph,
                     riderID: riderID,
                     initialRoute: screen,
+                    userDefaults: nil,
                     map: provider,
                     regionPackSources: sources,
                     elevationProvider: retainedElevationProvider,
@@ -115,6 +118,8 @@ private struct SimulatorAtlas: View {
                 runtimeBridge.attach(store: result)
 
                 result.atlasMap.activePackName = "Москва"
+                result.atlasMap.activePackSizeLabel = "20 МБ"
+                result.atlasMap.activeDownloadProgress = 1.0
                 result.atlasMap.locationTitle = "Москва"
                 result.atlasMap.unlockedHexCount = cells.count
                 struct Manifest: Decodable {
@@ -129,15 +134,60 @@ private struct SimulatorAtlas: View {
                     alreadyUnlockedCells: Set(cells.map(\.cellId)),
                     nativeCore: core,
                     elevationProvider: retainedElevationProvider,
-                    profile: .city,
+                    profile: .lightGravel,
                     regionName: "Москва"
                 )
                 result.setActiveQuestRoute(points, totalDistanceMeters: routeMetrics.distanceMeters)
                 result.applyQuestMetrics(routeMetrics, originNotice: "Квест от вашей геопозиции", isUsingUserLocation: true)
+                result.applyDatabaseSummary(AtlasDatabaseSummary(
+                    rideCount: 12,
+                    unlockedHexCount: cells.count,
+                    activePrivacyZoneCount: 1,
+                    bikeCount: 2,
+                    databaseSizeBytes: 1_940_000
+                ))
+                result.applyGarageBikes([
+                    PersistedBikeWithMileage(
+                        bike: PersistedBike(
+                            id: TraVerseUuidV7Generator.generate(),
+                            name: "Canyon Grizl CF 7",
+                            valhallaProfile: .lightGravel,
+                            chainKmOffset: 1237.0,
+                            chainKmLimit: 300.0,
+                            padsKmOffset: 862.0,
+                            padsKmLimit: 1500.0,
+                            isDefault: true
+                        ),
+                        totalDistanceMeters: 1_482_000.0,
+                        rideCount: 12
+                    ),
+                    PersistedBikeWithMileage(
+                        bike: PersistedBike(
+                            id: TraVerseUuidV7Generator.generate(),
+                            name: "Trek Checkpoint",
+                            valhallaProfile: .road,
+                            chainKmOffset: 200.0,
+                            chainKmLimit: 300.0,
+                            padsKmOffset: 100.0,
+                            padsKmLimit: 1500.0,
+                            isDefault: false
+                        ),
+                        totalDistanceMeters: 310_000.0,
+                        rideCount: 4
+                    ),
+                ])
                 result.activeRide.newHexesFormatted = String(cells.count)
-                if screen == .rideHudActiveSunlight {
+                result.activeRide.avgSpeedKmhFormatted = "26.4"
+                result.activeRide.elapsedFormatted = "28:14"
+                result.activeRide.distanceKmFormatted = "4.62"
+                result.activeRide.maneuverDistanceText = "150 М · НАПРАВО"
+                result.activeRide.maneuverInstructionText = "Набережная Академика Туполева"
+                if screen == .rideHudActiveSunlight || screen == .rideHudActiveNight {
                     result.activeRide.phase = .recording
                     result.setActiveQuestRoute(points, totalDistanceMeters: routeMetrics.distanceMeters)
+                }
+                if forceDark {
+                    result.setThemePreference(.dark)
                 }
                 result.navigate(to: screen)
 

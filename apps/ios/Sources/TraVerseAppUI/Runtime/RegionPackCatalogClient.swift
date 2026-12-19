@@ -64,6 +64,34 @@ public enum RegionPackCatalogSelector {
         }
         return nil
     }
+
+    public static func selectInstalledPackToMount(
+        installedPackIds: Set<String>,
+        activePackId: String?,
+        catalogPacks: [RegionPackCatalogEntry],
+        userLocation: RedactedGeoPoint?
+    ) -> RegionPackCatalogEntry? {
+        guard let userLocation, !installedPackIds.isEmpty, !catalogPacks.isEmpty else {
+            return nil
+        }
+        let matchingInstalled = catalogPacks.filter { entry in
+            installedPackIds.contains(entry.packId) && contains(point: userLocation, bbox: entry.bbox)
+        }
+        guard let bestInstalled = matchingInstalled.max(by: { lhs, rhs in
+            let lhsArea = bboxArea(of: lhs.bbox)
+            let rhsArea = bboxArea(of: rhs.bbox)
+            if abs(lhsArea - rhsArea) > 1e-9 {
+                return lhsArea < rhsArea
+            }
+            return lhs.packId > rhs.packId
+        }) else {
+            return nil
+        }
+        guard bestInstalled.packId != activePackId else {
+            return nil
+        }
+        return bestInstalled
+    }
 }
 
 public struct RegionPackAutoUpgradePolicy: Sendable, Equatable {

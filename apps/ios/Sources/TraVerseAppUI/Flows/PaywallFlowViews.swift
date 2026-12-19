@@ -16,7 +16,8 @@ public struct PaywallProOfferView: View {
 
         TraVerseScrollableColumn {
             TraVerseNavigationBackBar(
-                title: "TRAVERSE PRO",
+                parentLabel: store.backParentTitle,
+                title: "TraVerse Pro",
                 trailingBadge: store.isDevProUnlockActive ? "DEV PRO" : nil,
                 onBack: { store.navigateBack() }
             )
@@ -194,7 +195,8 @@ public struct PaywallProFreeComparisonView: View {
 
         TraVerseScrollableColumn {
             TraVerseNavigationBackBar(
-                title: "FREE VS PRO",
+                parentLabel: store.backParentTitle,
+                title: "Free vs Pro",
                 trailingBadge: store.isDevProUnlockActive ? "DEV PRO" : nil,
                 onBack: { store.navigateBack() }
             )

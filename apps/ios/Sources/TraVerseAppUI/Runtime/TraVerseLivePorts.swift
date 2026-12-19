@@ -8,6 +8,7 @@ public extension TraVerseUiStore {
         liveGraph graph: TraVerseAppGraph,
         riderID: String,
         initialRoute: TraVerseScreenRoute = .onboardingWelcome,
+        userDefaults: UserDefaults? = .standard,
         map: LiveMapLibreViewportProvider,
         storage: LiveAtlasRideStorage? = nil,
         regionPackSources: [String: URL] = [:],
@@ -49,6 +50,7 @@ public extension TraVerseUiStore {
         self.init(
             appGraph: graph,
             initialRoute: initialRoute,
+            userDefaults: userDefaults,
             mapViewportProvider: map,
             refreshMapCells: {
                 try await map.reloadExploredCells(nativeCore: graph.nativeCore) {

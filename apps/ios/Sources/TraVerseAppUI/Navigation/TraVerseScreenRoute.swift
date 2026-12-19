@@ -34,13 +34,17 @@ public enum TraVerseScreenRoute: String, CaseIterable, Sendable, Equatable, Hash
     case mapReliefModeToggle = "Map/ReliefMode/Toggle"
 
     case rideHudActiveSunlight = "RideHUD/Active/SunlightHighContrast"
+    case rideHudActiveNight = "RideHUD/Active/NightHybrid"
     case rideHudGpsLostTunnel = "RideHUD/Anomaly/GpsLostTunnel"
     case postRideAntiCheat = "PostRide/AntiCheat/SuspectedMotorized"
     case postRideShareCard = "PostRide/ShareCard/PrivacyZone"
 
+    case dataHub = "Data/Hub/Light"
+    case settingsHub = "Settings/Hub/Light"
     case importLocalBulkZip = "Import/Local/BulkZip"
     case settingsPrivacyZoneEdit = "Settings/PrivacyZone/Edit"
     case garageBikeDetail = "Garage/BikeDetail/Default"
+    case garageEditBike = "Garage/EditBike/SecondaryBack"
     case settingsBackupManualZip = "Settings/Backup/ManualZip"
 
     case paywallProOffer = "Paywall/Pro/Offer"
@@ -54,9 +58,9 @@ public enum TraVerseScreenRoute: String, CaseIterable, Sendable, Equatable, Hash
             return .onboarding
         case .mapHomeDefault, .mapHomeDark, .mapHomeOffline, .mapHomeColdStartFog, .mapReliefModeToggle:
             return .atlasMap
-        case .rideHudActiveSunlight, .rideHudGpsLostTunnel, .postRideAntiCheat, .postRideShareCard:
+        case .rideHudActiveSunlight, .rideHudActiveNight, .rideHudGpsLostTunnel, .postRideAntiCheat, .postRideShareCard:
             return .activeRide
-        case .importLocalBulkZip, .settingsPrivacyZoneEdit, .garageBikeDetail, .settingsBackupManualZip:
+        case .dataHub, .settingsHub, .importLocalBulkZip, .settingsPrivacyZoneEdit, .garageBikeDetail, .garageEditBike, .settingsBackupManualZip:
             return .importPrivacyGarageBackup
         case .paywallProOffer, .paywallProFreeComparison:
             return .paywall
@@ -69,18 +73,22 @@ public enum TraVerseScreenRoute: String, CaseIterable, Sendable, Equatable, Hash
         case .onboardingRegionPack: return "88:63"
         case .onboardingImportHealthKit: return "88:118"
         case .onboardingTrialSoftSkip: return "88:161"
-        case .mapHomeDefault: return "88:234"
-        case .mapHomeDark: return "88:318"
+        case .mapHomeDefault: return "180:959"
+        case .mapHomeDark: return "180:1036"
         case .mapHomeOffline: return "88:402"
         case .mapHomeColdStartFog: return "88:481"
         case .mapReliefModeToggle: return "88:538"
-        case .rideHudActiveSunlight: return "88:619"
+        case .rideHudActiveSunlight: return "180:1113"
+        case .rideHudActiveNight: return "180:1176"
         case .rideHudGpsLostTunnel: return "88:711"
         case .postRideAntiCheat: return "88:772"
         case .postRideShareCard: return "88:839"
+        case .dataHub: return "179:1135"
+        case .settingsHub: return "179:1208"
         case .importLocalBulkZip: return "88:898"
         case .settingsPrivacyZoneEdit: return "88:958"
-        case .garageBikeDetail: return "88:1037"
+        case .garageBikeDetail: return "179:867"
+        case .garageEditBike: return "179:1087"
         case .settingsBackupManualZip: return "88:1122"
         case .paywallProOffer: return "88:1180"
         case .paywallProFreeComparison: return "88:1242"
@@ -89,7 +97,7 @@ public enum TraVerseScreenRoute: String, CaseIterable, Sendable, Equatable, Hash
 
     public var defaultThemeMode: TvThemeMode {
         switch self {
-        case .mapHomeDark, .postRideShareCard:
+        case .mapHomeDark, .rideHudActiveNight, .postRideShareCard:
             return .atlasDark
         case .rideHudActiveSunlight, .rideHudGpsLostTunnel:
             return .sunlightHud

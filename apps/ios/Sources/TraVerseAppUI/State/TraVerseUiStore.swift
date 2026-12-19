@@ -10,8 +10,17 @@ import UIKit
 // to TraVerseAppGraph ports / KMP ViewModels without embedding domain, H3, routing, or billing logic.
 @MainActor
 public final class TraVerseUiStore: ObservableObject {
+    public static let themePreferenceDefaultsKey = "traverse.ui.theme_preference.v1"
+
     @Published public var currentRoute: TraVerseScreenRoute
     @Published public var themeModeOverride: TvThemeMode?
+    @Published public var themePreference: TraVerseThemePreference = .auto
+    @Published public var systemColorScheme: ColorScheme? {
+        didSet {
+            guard oldValue != systemColorScheme else { return }
+            syncAutoThemeWithSystemColorScheme()
+        }
+    }
     @Published public var surfaceGlassPreference: TvSurfaceGlassPreference
     @Published public var overrideReduceTransparency: Bool?
     @Published public private(set) var navigationHistory: [TraVerseScreenRoute] = []
@@ -55,6 +64,7 @@ public final class TraVerseUiStore: ObservableObject {
     private let onRegionPackInstalled: (@MainActor (String) async -> Void)?
     private let billingPort: (any TraVerseBillingPort)?
     private let intentForwarder: (any TraVerseKmpIntentForwarding)?
+    private let userDefaults: UserDefaults?
 
     private var activeQuestRoutePoints: [RedactedGeoPoint] = []
     private var activeQuestTotalDistanceMeters: Double = 0.0
@@ -62,6 +72,7 @@ public final class TraVerseUiStore: ObservableObject {
     private var pendingQuestTitle: String?
     private var rideElapsedTimerTask: Task<Void, Never>?
     private var chainWearCommitTask: Task<Void, Never>?
+    private var padsWearCommitTask: Task<Void, Never>?
     private var rideAccumulatedActiveMs: Int64 = 0
     private var rideActiveSegmentStartUptimeNs: UInt64?
     internal var rideTimerTickNanoseconds: UInt64 = 1_000_000_000
@@ -78,6 +89,7 @@ public final class TraVerseUiStore: ObservableObject {
     deinit {
         rideElapsedTimerTask?.cancel()
         chainWearCommitTask?.cancel()
+        padsWearCommitTask?.cancel()
     }
 
     public init(
@@ -87,6 +99,7 @@ public final class TraVerseUiStore: ObservableObject {
         surfaceGlassPreference: TvSurfaceGlassPreference = .ios26Glass,
         overrideReduceTransparency: Bool? = nil,
         isDevProUnlockActive: Bool = TraVerseBuildEntitlementPolicy.isCompileTimeDevProUnlockEnabled,
+        userDefaults: UserDefaults? = nil,
         mapViewportProvider: (any TraVerseMapViewportProviding)? = nil,
         refreshMapCells: (@MainActor () async throws -> Void)? = nil,
         backupPort: (any TraVerseAtlasBackupPort)? = nil,
@@ -108,8 +121,35 @@ public final class TraVerseUiStore: ObservableObject {
         healthKitOnboarding: HealthKitOnboardingUiSnapshot = .previewDefault
     ) {
         self.appGraph = appGraph
-        self.currentRoute = initialRoute
-        self.preferredAtlasRoute = (initialRoute == .mapHomeDark) ? .mapHomeDark : .mapHomeDefault
+        self.userDefaults = userDefaults
+        let restoredThemePreference: TraVerseThemePreference = {
+            if let raw = userDefaults?.string(forKey: Self.themePreferenceDefaultsKey),
+               let parsed = TraVerseThemePreference(rawValue: raw) {
+                return parsed
+            }
+            return .auto
+        }()
+        self.themePreference = restoredThemePreference
+        let resolvedInitialRoute: TraVerseScreenRoute = {
+            guard themeModeOverride == nil else { return initialRoute }
+            if initialRoute == .mapHomeDefault || initialRoute == .mapHomeDark {
+                switch restoredThemePreference {
+                case .dark: return .mapHomeDark
+                case .light: return .mapHomeDefault
+                case .auto: return initialRoute
+                }
+            }
+            return initialRoute
+        }()
+        self.currentRoute = resolvedInitialRoute
+        switch restoredThemePreference {
+        case .dark:
+            self.preferredAtlasRoute = .mapHomeDark
+        case .light:
+            self.preferredAtlasRoute = .mapHomeDefault
+        case .auto:
+            self.preferredAtlasRoute = (resolvedInitialRoute == .mapHomeDark) ? .mapHomeDark : .mapHomeDefault
+        }
         self.themeModeOverride = themeModeOverride
         self.surfaceGlassPreference = surfaceGlassPreference
         self.overrideReduceTransparency = overrideReduceTransparency
@@ -164,7 +204,65 @@ public final class TraVerseUiStore: ObservableObject {
     }
 
     public var resolvedThemeMode: TvThemeMode {
-        themeModeOverride ?? currentRoute.defaultThemeMode
+        if let themeModeOverride {
+            return themeModeOverride
+        }
+        switch currentRoute {
+        case .rideHudActiveSunlight, .rideHudGpsLostTunnel:
+            return .sunlightHud
+        case .rideHudActiveNight, .postRideShareCard:
+            return .atlasDark
+        default:
+            switch themePreference {
+            case .dark:
+                return .atlasDark
+            case .light:
+                return .atlasLight
+            case .auto:
+                if let systemColorScheme {
+                    return systemColorScheme == .dark ? .atlasDark : .atlasLight
+                }
+                if currentRoute == .mapHomeDark || preferredAtlasRoute == .mapHomeDark {
+                    return .atlasDark
+                }
+                return currentRoute.defaultThemeMode
+            }
+        }
+    }
+
+    public func updateSystemColorScheme(_ colorScheme: ColorScheme) {
+        if systemColorScheme != colorScheme {
+            systemColorScheme = colorScheme
+        } else {
+            syncAutoThemeWithSystemColorScheme()
+        }
+    }
+
+    private func syncAutoThemeWithSystemColorScheme() {
+        guard themeModeOverride == nil, themePreference == .auto, let systemColorScheme else { return }
+        let targetAtlas: TraVerseScreenRoute = (systemColorScheme == .dark) ? .mapHomeDark : .mapHomeDefault
+        if preferredAtlasRoute != targetAtlas {
+            preferredAtlasRoute = targetAtlas
+        }
+        if (currentRoute == .mapHomeDefault || currentRoute == .mapHomeDark) && currentRoute != targetAtlas {
+            currentRoute = targetAtlas
+        }
+    }
+
+    public func setThemePreference(_ preference: TraVerseThemePreference) {
+        themePreference = preference
+        userDefaults?.set(preference.rawValue, forKey: Self.themePreferenceDefaultsKey)
+        switch preference {
+        case .dark:
+            preferredAtlasRoute = .mapHomeDark
+        case .light:
+            preferredAtlasRoute = .mapHomeDefault
+        case .auto:
+            preferredAtlasRoute = (systemColorScheme == .dark) ? .mapHomeDark : .mapHomeDefault
+        }
+        if themeModeOverride == nil && (currentRoute == .mapHomeDefault || currentRoute == .mapHomeDark) {
+            currentRoute = preferredAtlasRoute
+        }
     }
 
     public var resolvedTheme: TvTheme {
@@ -173,11 +271,11 @@ public final class TraVerseUiStore: ObservableObject {
 
     public var activePrimaryTab: TraVersePrimaryTab {
         switch currentRoute {
-        case .garageBikeDetail:
+        case .garageBikeDetail, .garageEditBike:
             return .garage
-        case .importLocalBulkZip, .settingsBackupManualZip:
-            return .importBackup
-        case .settingsPrivacyZoneEdit, .paywallProOffer, .paywallProFreeComparison:
+        case .dataHub, .importLocalBulkZip, .settingsBackupManualZip:
+            return .data
+        case .settingsHub, .settingsPrivacyZoneEdit, .mapHomeOffline, .paywallProOffer, .paywallProFreeComparison:
             return .settings
         default:
             return .atlas
@@ -186,7 +284,7 @@ public final class TraVerseUiStore: ObservableObject {
 
     public var showsBottomTabBar: Bool {
         switch currentRoute {
-        case .mapHomeDefault, .mapHomeDark, .garageBikeDetail, .importLocalBulkZip, .settingsPrivacyZoneEdit:
+        case .mapHomeDefault, .mapHomeDark, .garageBikeDetail, .dataHub, .settingsHub:
             return true
         default:
             return false
@@ -197,6 +295,7 @@ public final class TraVerseUiStore: ObservableObject {
         switch currentRoute {
         case .mapHomeOffline, .mapHomeColdStartFog, .mapReliefModeToggle,
              .paywallProOffer, .paywallProFreeComparison, .settingsBackupManualZip,
+             .importLocalBulkZip, .settingsPrivacyZoneEdit, .garageEditBike,
              .postRideShareCard:
             return true
         default:
@@ -204,17 +303,54 @@ public final class TraVerseUiStore: ObservableObject {
         }
     }
 
+    public var backParentTitle: String {
+        if let previous = navigationHistory.last {
+            return Self.parentLabel(for: previous)
+        }
+        switch currentRoute {
+        case .garageEditBike:
+            return "Гараж"
+        case .importLocalBulkZip, .settingsBackupManualZip:
+            return "Данные"
+        case .settingsPrivacyZoneEdit, .mapHomeOffline, .paywallProOffer, .paywallProFreeComparison:
+            return "Настройки"
+        default:
+            return "Атлас"
+        }
+    }
+
+    private static func parentLabel(for route: TraVerseScreenRoute) -> String {
+        switch route {
+        case .garageBikeDetail, .garageEditBike:
+            return "Гараж"
+        case .dataHub, .importLocalBulkZip, .settingsBackupManualZip:
+            return "Данные"
+        case .settingsHub, .settingsPrivacyZoneEdit, .mapHomeOffline:
+            return "Настройки"
+        case .paywallProOffer:
+            return "TraVerse Pro"
+        case .postRideAntiCheat:
+            return "Финиш"
+        default:
+            return "Атлас"
+        }
+    }
+
     public func selectTab(_ tab: TraVersePrimaryTab) {
+        if tab == .atlas && (currentRoute == .mapHomeDefault || currentRoute == .mapHomeDark) {
+            recenterMap()
+            return
+        }
         navigationHistory.removeAll()
         switch tab {
         case .atlas:
             navigate(to: preferredAtlasRoute, recordHistory: false)
         case .garage:
             navigate(to: .garageBikeDetail, recordHistory: false)
-        case .importBackup:
-            navigate(to: .importLocalBulkZip, recordHistory: false)
+        case .data:
+            navigate(to: .dataHub, recordHistory: false)
         case .settings:
-            navigate(to: .settingsPrivacyZoneEdit, recordHistory: false)
+            navigate(to: .settingsHub, recordHistory: false)
         }
     }
 
@@ -354,6 +490,7 @@ public final class TraVerseUiStore: ObservableObject {
                 switch route {
                 case .mapHomeOffline, .mapHomeColdStartFog, .mapReliefModeToggle,
                      .paywallProOffer, .paywallProFreeComparison, .settingsBackupManualZip,
+                     .importLocalBulkZip, .settingsPrivacyZoneEdit, .garageEditBike,
                      .postRideShareCard:
                     return true
                 default:
@@ -369,10 +506,27 @@ public final class TraVerseUiStore: ObservableObject {
             }
         }
 
-        currentRoute = route
-        switch route {
+        let effectiveRoute: TraVerseScreenRoute = {
+            guard themeModeOverride == nil, route == .mapHomeDefault || route == .mapHomeDark else {
+                return route
+            }
+            switch themePreference {
+            case .dark:
+                return .mapHomeDark
+            case .light:
+                return .mapHomeDefault
+            case .auto:
+                if let systemColorScheme {
+                    return systemColorScheme == .dark ? .mapHomeDark : .mapHomeDefault
+                }
+                return route
+            }
+        }()
+
+        currentRoute = effectiveRoute
+        switch effectiveRoute {
         case .mapHomeDefault, .mapHomeDark:
-            preferredAtlasRoute = route
+            preferredAtlasRoute = effectiveRoute
             atlasMap.isOffline = false
             atlasMap.isReliefMode = false
             appGraph?.atlasMap.loadAtlas()
@@ -395,7 +549,10 @@ public final class TraVerseUiStore: ObservableObject {
             stopForegroundLocationTrackingIfIdle()
             bikeGarage.statusMessage = nil
             appGraph?.bikeGarage.loadGarage()
-        case .settingsBackupManualZip:
+        case .garageEditBike:
+            stopForegroundLocationTrackingIfIdle()
+            bikeGarage.errorMessage = nil
+        case .dataHub, .settingsHub, .settingsBackupManualZip:
             stopForegroundLocationTrackingIfIdle()
             refreshDatabaseSummary()
         case .paywallProOffer, .paywallProFreeComparison:
@@ -489,6 +646,10 @@ public final class TraVerseUiStore: ObservableObject {
 
     public func applyDatabaseSummary(_ summary: AtlasDatabaseSummary) {
         let sizeText = Self.formatDatabaseSize(summary.databaseSizeBytes)
+        manualBackup.rideCount = summary.rideCount
+        manualBackup.unlockedHexCount = summary.unlockedHexCount
+        manualBackup.bikeCount = summary.bikeCount
+        manualBackup.activePrivacyZoneCount = summary.activePrivacyZoneCount
         manualBackup.mainSqliteRidesSummary = "\(summary.rideCount) RIDE · \(sizeText)"
         manualBackup.unlockedHexSummary = "\(Self.formatGroupedInt(summary.unlockedHexCount)) \(Self.russianHexWordUpper(summary.unlockedHexCount))"
         manualBackup.garageAndPrivacySummary = "\(summary.bikeCount) BIKE · \(Self.formatZoneCountUpper(summary.activePrivacyZoneCount))"
@@ -709,7 +870,13 @@ public final class TraVerseUiStore: ObservableObject {
         activeRide.phase = .recording
         activeRide.isGpsSignalLost = false
         startRideElapsedTimer()
-        navigate(to: .rideHudActiveSunlight)
+        let startNightHud = (currentRoute == .mapHomeDark || resolvedThemeMode == .atlasDark)
+        navigate(to: startNightHud ? .rideHudActiveNight : .rideHudActiveSunlight)
+    }
+
+    public func toggleRideHudTheme() {
+        guard currentRoute == .rideHudActiveSunlight || currentRoute == .rideHudActiveNight else { return }
+        currentRoute = (currentRoute == .rideHudActiveNight) ? .rideHudActiveSunlight : .rideHudActiveNight
     }
 
     public func handleLiveLocationAuthorizationChange(
@@ -957,7 +1124,7 @@ public final class TraVerseUiStore: ObservableObject {
         }
         appGraph?.locationSession.stopBackgroundSession()
         intentForwarder?.loadPostRideSummary(rideId: rideId)
-        if currentRoute == .rideHudActiveSunlight || currentRoute == .rideHudGpsLostTunnel {
+        if currentRoute == .rideHudActiveSunlight || currentRoute == .rideHudActiveNight || currentRoute == .rideHudGpsLostTunnel {
             navigate(to: .postRideAntiCheat)
         }
     }
@@ -968,8 +1135,8 @@ public final class TraVerseUiStore: ObservableObject {
         activeRide.completedRideId = nil
         activeRide.errorMessage = nil
         appGraph?.locationSession.stopBackgroundSession()
-        if currentRoute == .rideHudActiveSunlight || currentRoute == .rideHudGpsLostTunnel {
-            navigate(to: .mapHomeDefault)
+        if currentRoute == .rideHudActiveSunlight || currentRoute == .rideHudActiveNight || currentRoute == .rideHudGpsLostTunnel {
+            navigate(to: preferredAtlasRoute)
         }
     }
 
@@ -979,8 +1146,8 @@ public final class TraVerseUiStore: ObservableObject {
         activeRide.completedRideId = nil
         activeRide.errorMessage = message
         appGraph?.locationSession.stopBackgroundSession()
-        if currentRoute == .rideHudActiveSunlight || currentRoute == .rideHudGpsLostTunnel {
-            navigate(to: .mapHomeDefault)
+        if currentRoute == .rideHudActiveSunlight || currentRoute == .rideHudActiveNight || currentRoute == .rideHudGpsLostTunnel {
+            navigate(to: preferredAtlasRoute)
         }
         atlasMap.errorMessage = message
     }
@@ -991,8 +1158,8 @@ public final class TraVerseUiStore: ObservableObject {
         activeRide.completedRideId = nil
         activeRide.errorMessage = message
         appGraph?.locationSession.stopBackgroundSession()
-        if currentRoute == .rideHudActiveSunlight || currentRoute == .rideHudGpsLostTunnel {
-            navigate(to: .mapHomeDefault)
+        if currentRoute == .rideHudActiveSunlight || currentRoute == .rideHudActiveNight || currentRoute == .rideHudGpsLostTunnel {
+            navigate(to: preferredAtlasRoute)
         }
         atlasMap.errorMessage = message
     }
@@ -1068,7 +1235,7 @@ public final class TraVerseUiStore: ObservableObject {
         postRide.isExportPreviewReady = false
         postRide.exportConfirmed = false
         appGraph?.postRideSummary.clearExportPreview()
-        navigate(to: .mapHomeDefault)
+        navigate(to: preferredAtlasRoute)
     }
 
     public func handleImportedActivityFiles(_ urls: [URL]) async {
@@ -1151,6 +1318,21 @@ public final class TraVerseUiStore: ObservableObject {
         (mapViewportProvider as? LiveMapLibreViewportProvider)?.setPrivacyZonePreviewCenter(center)
     }
 
+    public func beginAddingNewPrivacyZone() {
+        if !effectiveHasProAccess && privacyZone.activeZoneCount >= 1 {
+            privacyZone.errorMessage = nil
+            privacyZone.statusMessage = nil
+            navigate(to: .paywallProOffer)
+            return
+        }
+        privacyZone.editingZoneId = nil
+        privacyZone.isExistingZoneCenterLocked = false
+        privacyZone.selectedCenter = nil
+        privacyZone.errorMessage = nil
+        privacyZone.statusMessage = nil
+        (mapViewportProvider as? LiveMapLibreViewportProvider)?.setPrivacyZonePreviewCenter(nil)
+    }
+
     public func savePrivacyZone() {
         // INVARIANT: ADR-004 — Free tier allows 1 Privacy Zone (editing that existing zone remains allowed); adding a 2nd+ zone requires Pro.
         if !effectiveHasProAccess && privacyZone.activeZoneCount >= 1 && !privacyZone.isExistingZoneCenterLocked {
@@ -1166,15 +1348,17 @@ public final class TraVerseUiStore: ObservableObject {
         defer { privacyZone.isSaving = false }
 
         let isUpdatingExisting = privacyZone.isExistingZoneCenterLocked && privacyZone.activeZoneCount >= 1
+        let targetZoneId = isUpdatingExisting ? privacyZone.editingZoneId : nil
 
         if let forwarder = intentForwarder {
-            let saved = forwarder.savePrivacyZone(
+            let saveResult = forwarder.savePrivacyZoneReturningId(
                 name: privacyZone.zoneName,
                 radiusMeters: Double(privacyZone.radiusMeters),
                 center: privacyZone.selectedCenter,
-                updateExisting: isUpdatingExisting
+                updateExisting: isUpdatingExisting,
+                targetZoneId: targetZoneId
             )
-            guard saved else {
+            guard saveResult.saved else {
                 privacyZone.errorMessage = privacyZone.selectedCenter == nil
                     ? "Выберите центр Privacy Zone на карте перед сохранением."
                     : "Не удалось сохранить Privacy Zone."
@@ -1183,6 +1367,10 @@ public final class TraVerseUiStore: ObservableObject {
             if !isUpdatingExisting {
                 privacyZone.activeZoneCount += 1
             }
+            if let savedZoneId = saveResult.zoneId {
+                privacyZone.editingZoneId = savedZoneId
+            }
+            privacyZone.isExistingZoneCenterLocked = true
             atlasMap.privacyZoneMasked = true
             postRide.activePrivacyZoneCount = privacyZone.activeZoneCount
             privacyZone.statusMessage = "Privacy Zone «\(privacyZone.zoneName)» сохранена (\(privacyZone.formattedRadiusLower))"
@@ -1198,6 +1386,7 @@ public final class TraVerseUiStore: ObservableObject {
         if !isUpdatingExisting {
             privacyZone.activeZoneCount += 1
         }
+        privacyZone.isExistingZoneCenterLocked = true
         atlasMap.privacyZoneMasked = true
         postRide.activePrivacyZoneCount = privacyZone.activeZoneCount
         privacyZone.statusMessage = "Privacy Zone «\(privacyZone.zoneName)» сохранена (\(privacyZone.formattedRadiusLower))"
@@ -1243,12 +1432,60 @@ public final class TraVerseUiStore: ObservableObject {
         applySelectedGarageBike(matched)
     }
 
+    public func openCreateBikeScreen() {
+        guard canCreateAdditionalGarageBike else {
+            navigate(to: .paywallProOffer)
+            return
+        }
+        bikeGarage.editingBikeId = nil
+        bikeGarage.editingBikeIsCreating = true
+        navigate(to: .garageEditBike)
+    }
+
+    public func openEditBikeScreen() {
+        guard bikeGarage.bikeCount > 0 || !bikeGarage.bikes.isEmpty else {
+            openCreateBikeScreen()
+            return
+        }
+        let currentBikeId = bikeGarage.bikes.first(where: { $0.id == bikeGarage.selectedBikeId })?.id ?? bikeGarage.selectedBikeId
+        bikeGarage.editingBikeId = currentBikeId
+        bikeGarage.editingBikeIsCreating = false
+        navigate(to: .garageEditBike)
+    }
+
+    @discardableResult
+    public func switchActiveBikeValhallaProfile(_ profile: BikeValhallaProfile) -> Bool {
+        guard bikeGarage.valhallaProfile != profile else { return true }
+        let currentItem = bikeGarage.bikes.first(where: { $0.id == bikeGarage.selectedBikeId })
+        let saved: Bool
+        if let currentItem {
+            saved = saveGarageBike(
+                id: currentItem.id,
+                name: currentItem.bike.name,
+                profile: profile,
+                isDefault: currentItem.bike.isDefault
+            )
+        } else {
+            bikeGarage.valhallaProfile = profile
+            bikeGarage.valhallaProfileSubtitle = "Valhalla: \(profile.displayName) · По умолч."
+            bikeGarage.valhallaProfileTag = profile.upperTag
+            saved = true
+        }
+        if saved {
+            regenerateQuest()
+        }
+        return saved
+    }
+
     @discardableResult
     public func saveGarageBike(
         id: String? = nil,
         name: String,
         profile: BikeValhallaProfile,
-        isDefault: Bool = true
+        isDefault: Bool = true,
+        chainKmLimit: Double? = nil,
+        padsKmLimit: Double? = nil,
+        currentChainKm: Int? = nil
     ) -> Bool {
         // INVARIANT: ADR-004 — Free tier allows 1 bike in Garage (editing that existing bike remains allowed); adding a 2nd+ bike requires Pro.
         if id == nil && !effectiveHasProAccess && (!bikeGarage.bikes.isEmpty || bikeGarage.bikeCount >= 1) {
@@ -1269,12 +1506,26 @@ public final class TraVerseUiStore: ObservableObject {
         defer { bikeGarage.isSaving = false }
 
         let existing = id.flatMap { targetId in bikeGarage.bikes.first(where: { $0.id == targetId }) }
+        let resolvedChainOffset: Double? = {
+            if let currentChainKm {
+                let totalKm = existing?.totalDistanceKm ?? 0.0
+                return totalKm - Double(max(0, currentChainKm))
+            }
+            return existing?.bike.chainKmOffset
+        }()
+        let resolvedChainLimit = chainKmLimit ?? existing?.bike.chainKmLimit ?? 300.0
+        let resolvedPadsLimit = padsKmLimit ?? existing?.bike.padsKmLimit ?? 1500.0
+        let resolvedPadsOffset = existing?.bike.padsKmOffset ?? 0.0
+
         if let forwarder = intentForwarder {
             let saved = forwarder.saveBike(
                 id: id,
                 name: trimmed,
                 profile: profile,
-                chainKmOffset: existing?.bike.chainKmOffset,
+                chainKmOffset: resolvedChainOffset,
+                chainKmLimit: resolvedChainLimit,
+                padsKmOffset: resolvedPadsOffset,
+                padsKmLimit: resolvedPadsLimit,
                 isDefault: isDefault
             )
             guard saved else {
@@ -1291,10 +1542,10 @@ public final class TraVerseUiStore: ObservableObject {
             id: bikeId,
             name: trimmed,
             valhallaProfile: profile,
-            chainKmOffset: existing?.bike.chainKmOffset ?? 0.0,
-            chainKmLimit: existing?.bike.chainKmLimit ?? 300.0,
-            padsKmOffset: existing?.bike.padsKmOffset ?? 0.0,
-            padsKmLimit: existing?.bike.padsKmLimit ?? 1500.0,
+            chainKmOffset: resolvedChainOffset ?? 0.0,
+            chainKmLimit: resolvedChainLimit,
+            padsKmOffset: resolvedPadsOffset,
+            padsKmLimit: resolvedPadsLimit,
             isDefault: isDefault,
             createdAtMs: existing?.bike.createdAtMs ?? Int64(Date().timeIntervalSince1970 * 1_000.0)
         )
@@ -1381,24 +1632,47 @@ public final class TraVerseUiStore: ObservableObject {
             updateChainWearScrubber(normalizedValue)
         }
         guard let selectedId = bikeGarage.selectedBikeId,
-              let item = bikeGarage.bikes.first(where: { $0.id == selectedId }),
-              let forwarder = intentForwarder else {
+              let idx = bikeGarage.bikes.firstIndex(where: { $0.id == selectedId }) else {
             return
         }
+        let item = bikeGarage.bikes[idx]
         let bikeId = item.id
         let bikeName = item.bike.name
         let profile = item.bike.valhallaProfile
         let isDefault = item.bike.isDefault
         let desiredOffset = item.totalDistanceKm - Double(bikeGarage.chainKmCurrent)
 
+        // Synchronously update local snapshot on @MainActor so concurrent edits never read stale offsets.
+        bikeGarage.bikes[idx] = PersistedBikeWithMileage(
+            bike: PersistedBike(
+                id: item.bike.id,
+                name: item.bike.name,
+                valhallaProfile: item.bike.valhallaProfile,
+                chainKmOffset: desiredOffset,
+                chainKmLimit: item.bike.chainKmLimit,
+                padsKmOffset: item.bike.padsKmOffset,
+                padsKmLimit: item.bike.padsKmLimit,
+                isDefault: item.bike.isDefault,
+                createdAtMs: item.bike.createdAtMs
+            ),
+            totalDistanceMeters: item.totalDistanceMeters,
+            rideCount: item.rideCount
+        )
+
+        guard let forwarder = intentForwarder else { return }
+        let pendingPadsTask = padsWearCommitTask
         chainWearCommitTask?.cancel()
         chainWearCommitTask = Task.detached(priority: .utility) {
+            await pendingPadsTask?.value
             guard !Task.isCancelled else { return }
             _ = forwarder.saveBike(
                 id: bikeId,
                 name: bikeName,
                 profile: profile,
                 chainKmOffset: desiredOffset,
+                chainKmLimit: nil,
+                padsKmOffset: nil,
+                padsKmLimit: nil,
                 isDefault: isDefault
             )
         }
@@ -1406,6 +1680,76 @@ public final class TraVerseUiStore: ObservableObject {
 
     internal func waitForPendingChainWearCommit() async {
         await chainWearCommitTask?.value
+    }
+
+    public func updatePadsWearScrubber(_ normalizedValue: Double) {
+        let clamped = min(max(normalizedValue, 0.0), 1.0)
+        bikeGarage.padsKmCurrent = Int((Double(bikeGarage.padsKmLimit) * clamped).rounded())
+    }
+
+    public func commitPadsWearScrubber(_ normalizedValue: Double? = nil) {
+        if let normalizedValue {
+            updatePadsWearScrubber(normalizedValue)
+        }
+        guard let selectedId = bikeGarage.selectedBikeId,
+              let idx = bikeGarage.bikes.firstIndex(where: { $0.id == selectedId }) else {
+            return
+        }
+        let item = bikeGarage.bikes[idx]
+        let bikeId = item.id
+        let bikeName = item.bike.name
+        let profile = item.bike.valhallaProfile
+        let isDefault = item.bike.isDefault
+        let desiredPadsOffset = item.totalDistanceKm - Double(bikeGarage.padsKmCurrent)
+
+        // Synchronously update local snapshot on @MainActor and pass nil for chain fields so rapid Chain -> Pads drags never overwrite chainKmOffset.
+        bikeGarage.bikes[idx] = PersistedBikeWithMileage(
+            bike: PersistedBike(
+                id: item.bike.id,
+                name: item.bike.name,
+                valhallaProfile: item.bike.valhallaProfile,
+                chainKmOffset: item.bike.chainKmOffset,
+                chainKmLimit: item.bike.chainKmLimit,
+                padsKmOffset: desiredPadsOffset,
+                padsKmLimit: item.bike.padsKmLimit,
+                isDefault: item.bike.isDefault,
+                createdAtMs: item.bike.createdAtMs
+            ),
+            totalDistanceMeters: item.totalDistanceMeters,
+            rideCount: item.rideCount
+        )
+
+        guard let forwarder = intentForwarder else { return }
+        let pendingChainTask = chainWearCommitTask
+        padsWearCommitTask?.cancel()
+        padsWearCommitTask = Task.detached(priority: .utility) {
+            await pendingChainTask?.value
+            guard !Task.isCancelled else { return }
+            _ = forwarder.saveBike(
+                id: bikeId,
+                name: bikeName,
+                profile: profile,
+                chainKmOffset: nil,
+                chainKmLimit: nil,
+                padsKmOffset: desiredPadsOffset,
+                padsKmLimit: nil,
+                isDefault: isDefault
+            )
+        }
+    }
+
+    internal func waitForPendingPadsWearCommit() async {
+        await padsWearCommitTask?.value
+    }
+
+    public func resetChainLubrication() {
+        commitChainWearScrubber(0.0)
+        bikeGarage.statusMessage = "Смазка цепи сброшена в 0 км"
+    }
+
+    public func resetBrakePads() {
+        commitPadsWearScrubber(0.0)
+        bikeGarage.statusMessage = "Износ тормозных колодок сброшен в 0 км"
     }
 
     public func recalculateGarageMileage() {
@@ -1613,7 +1957,7 @@ public final class TraVerseUiStore: ObservableObject {
 
     public func continueFreeFromPaywall() {
         intentForwarder?.continueFree()
-        navigate(to: .mapHomeDefault)
+        navigate(to: preferredAtlasRoute)
     }
 
     internal func syncBillingTrialReminderFromKmp(
@@ -1747,6 +2091,16 @@ public final class TraVerseUiStore: ObservableObject {
     }
 }
 
+public struct TraVersePrivacyZoneSaveResult: Sendable, Equatable {
+    public let saved: Bool
+    public let zoneId: String?
+
+    public init(saved: Bool, zoneId: String? = nil) {
+        self.saved = saved
+        self.zoneId = zoneId
+    }
+}
+
 public protocol TraVerseKmpIntentForwarding: AnyObject, Sendable {
     func startRide(title: String?) -> Bool
     func loadPostRideSummary(rideId: String)
@@ -1754,12 +2108,29 @@ public protocol TraVerseKmpIntentForwarding: AnyObject, Sendable {
     func prepareExportPreview(seed: Int64, forSocialShare: Bool)
     func savePrivacyZone(name: String, radiusMeters: Double, center: RedactedGeoPoint?) -> Bool
     func savePrivacyZone(name: String, radiusMeters: Double, center: RedactedGeoPoint?, updateExisting: Bool) -> Bool
+    func savePrivacyZoneReturningId(
+        name: String,
+        radiusMeters: Double,
+        center: RedactedGeoPoint?,
+        updateExisting: Bool,
+        targetZoneId: String?
+    ) -> TraVersePrivacyZoneSaveResult
     func startActivityImport(fileURLs: [URL]) -> Bool
     func overrideQuarantinedDescent()
     func selectPaywallSku(_ sku: TraVersePaywallSku)
     func purchaseSelectedSku()
     func continueFree()
     func saveBike(id: String?, name: String, profile: BikeValhallaProfile, chainKmOffset: Double?, isDefault: Bool) -> Bool
+    func saveBike(
+        id: String?,
+        name: String,
+        profile: BikeValhallaProfile,
+        chainKmOffset: Double?,
+        chainKmLimit: Double?,
+        padsKmOffset: Double?,
+        padsKmLimit: Double?,
+        isDefault: Bool
+    ) -> Bool
     func deleteBike(id: String) -> Bool
 }
 
@@ -1768,8 +2139,37 @@ public extension TraVerseKmpIntentForwarding {
         savePrivacyZone(name: name, radiusMeters: radiusMeters, center: center)
     }
 
+    func savePrivacyZoneReturningId(
+        name: String,
+        radiusMeters: Double,
+        center: RedactedGeoPoint?,
+        updateExisting: Bool,
+        targetZoneId: String?
+    ) -> TraVersePrivacyZoneSaveResult {
+        let ok = savePrivacyZone(
+            name: name,
+            radiusMeters: radiusMeters,
+            center: center,
+            updateExisting: updateExisting
+        )
+        return TraVersePrivacyZoneSaveResult(saved: ok, zoneId: ok ? targetZoneId : nil)
+    }
+
     func saveBike(id: String?, name: String, profile: BikeValhallaProfile, chainKmOffset: Double?, isDefault: Bool) -> Bool {
         false
+    }
+
+    func saveBike(
+        id: String?,
+        name: String,
+        profile: BikeValhallaProfile,
+        chainKmOffset: Double?,
+        chainKmLimit: Double?,
+        padsKmOffset: Double?,
+        padsKmLimit: Double?,
+        isDefault: Bool
+    ) -> Bool {
+        saveBike(id: id, name: name, profile: profile, chainKmOffset: chainKmOffset, isDefault: isDefault)
     }
 
     func deleteBike(id: String) -> Bool {

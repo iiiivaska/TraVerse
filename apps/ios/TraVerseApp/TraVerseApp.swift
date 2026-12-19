@@ -331,7 +331,8 @@ private final class TraVerseAppController: ObservableObject {
             self?.handleUserLocationUpdate(location)
         }
 
-        let restoredZones = bridge.activePrivacyZones()
+        let restoredPersistedZones = bridge.persistedZonesSnapshot()
+        let restoredZones = restoredPersistedZones.map { $0.toNativeCircle() }
         let restoredHexCount = bridge.allUnlockedCellIDs().count
         provider.updateMaskedPrivacyZones(restoredZones)
         uiStore.atlasMap.hasOfflineDownloadInterruption = false
@@ -340,6 +341,19 @@ private final class TraVerseAppController: ObservableObject {
         uiStore.atlasMap.unlockedPercent = 0
         uiStore.atlasMap.privacyZoneMasked = !restoredZones.isEmpty
         uiStore.privacyZone.activeZoneCount = restoredZones.count
+        uiStore.privacyZone.isExistingZoneCenterLocked = !restoredZones.isEmpty
+        if let firstZone = restoredPersistedZones.first {
+            uiStore.privacyZone.editingZoneId = firstZone.id
+            uiStore.privacyZone.zoneName = firstZone.name
+            uiStore.privacyZone.radiusMeters = max(
+                PrivacyZoneUiSnapshot.minHomeRadiusMeters,
+                min(Int(firstZone.radiusMeters.rounded()), PrivacyZoneUiSnapshot.maxRadiusMeters)
+            )
+            uiStore.privacyZone.selectedCenter = RedactedGeoPoint(
+                latDeg: firstZone.centerLatDeg,
+                lonDeg: firstZone.centerLonDeg
+            )
+        }
         uiStore.postRide.activePrivacyZoneCount = restoredZones.count
         uiStore.atlasMap.activePackName = Self.defaultPackId
         if installedPack == nil {
@@ -382,20 +396,49 @@ private final class TraVerseAppController: ObservableObject {
         } else {
             store.atlasMap.isUserOutsideInstalledPackBounds = false
         }
-        if store.atlasMap.isUserOutsideInstalledPackBounds,
-           !store.activeRide.isRideActive,
-           !catalogEntries.isEmpty,
+        if !store.activeRide.isRideActive,
            let packsRoot = storagePaths?.regionPacksDirectoryURL {
-            let installedIds = Set(LiveMapLibreViewportProvider.installedPackDirectories(in: packsRoot).map(\.lastPathComponent))
-            if let candidate = RegionPackCatalogSelector.selectUpgradeCandidate(
+            let installedDirs = LiveMapLibreViewportProvider.installedPackDirectories(in: packsRoot)
+            let installedIds = Set(installedDirs.map(\.lastPathComponent))
+            let activePackId = activePackDirectory?.lastPathComponent
+
+            if let switchEntry = RegionPackCatalogSelector.selectInstalledPackToMount(
                 installedPackIds: installedIds,
+                activePackId: activePackId,
                 catalogPacks: catalogEntries,
                 userLocation: location
-            ), autoUpgradePolicy.canStartAutomaticUpgrade(
-                packId: candidate.packId,
-                isRideActive: store.activeRide.isRideActive,
-                nowSec: Date().timeIntervalSince1970
-            ) {
+            ), let targetDir = installedDirs.first(where: { $0.lastPathComponent == switchEntry.packId }) {
+                Task { @MainActor [weak self] in
+                    guard let self, let currentStore = self.store else { return }
+                    await self.applyInstalledPack(at: targetDir, to: currentStore, catalogEntry: switchEntry)
+                }
+                return
+            }
+
+            if store.atlasMap.isUserOutsideInstalledPackBounds,
+               let offlineDir = LiveMapLibreViewportProvider.bestInstalledPackDirectory(in: packsRoot, for: location),
+               offlineDir.lastPathComponent != activePackId,
+               let offlineBBox = Self.packBBox(at: offlineDir),
+               QuestRouteMetricsCalculator.isPoint(location, inside: offlineBBox) {
+                let matchedEntry = catalogEntries.first(where: { $0.packId == offlineDir.lastPathComponent })
+                Task { @MainActor [weak self] in
+                    guard let self, let currentStore = self.store else { return }
+                    await self.applyInstalledPack(at: offlineDir, to: currentStore, catalogEntry: matchedEntry)
+                }
+                return
+            }
+
+            if store.atlasMap.isUserOutsideInstalledPackBounds,
+               !catalogEntries.isEmpty,
+               let candidate = RegionPackCatalogSelector.selectUpgradeCandidate(
+                   installedPackIds: installedIds,
+                   catalogPacks: catalogEntries,
+                   userLocation: location
+               ), autoUpgradePolicy.canStartAutomaticUpgrade(
+                   packId: candidate.packId,
+                   isRideActive: store.activeRide.isRideActive,
+                   nowSec: Date().timeIntervalSince1970
+               ) {
                 let entries = catalogEntries
                 Task { @MainActor [weak self] in
                     await self?.triggerAutomaticPackUpgradeIfNeeded(installedIds: installedIds, catalogPacks: entries)

@@ -68,9 +68,11 @@ struct TraVerseUiLayoutMetrics {
     var mapShortHeroHeight: TvDimension { metrics.touchHudPrimary * 6 }
     var postcardMapHeight: TvDimension { metrics.touchHudPrimary * 5 }
     var garageBackdropHeight: TvDimension { metrics.touchHudPrimary * 5 + metrics.spacing2xl }
+    var bikeShowcaseHeight: TvDimension { metrics.touchHudPrimary * 2 + metrics.spacingXs + borderStrong }
     var elevationChartHeight: TvDimension { metrics.touchHudSecondary * 2 }
     var switcherMaxWidth: TvDimension { metrics.touchHudPrimary * 3 + metrics.spacingLg }
     var compactPillMinWidth: TvDimension { metrics.touchMin + metrics.spacing2xl }
+    var tabIconSize: TvDimension { metrics.spacingLg + borderStrong }
 }
 
 public enum TraVerseMapBackdropStyle: Sendable, Equatable {
@@ -172,19 +174,23 @@ struct TraVerseMapViewportBackdrop: View {
             case .atlasCorridor:
                 if context.isFogOverlayVisible {
                     let revealR = min(w, h) * (0.20 + unlockRatio * 0.28)
-                    drawFogLayer(context: &graphics, size: size, opacity: 0.72, revealCenter: CGPoint(x: w * 0.52, y: h * 0.36), revealRadius: revealR)
+                    let center = CGPoint(x: w * 0.52, y: h * 0.36)
+                    drawFogLayer(context: &graphics, size: size, opacity: theme.mapFog.fog.alpha, revealCenter: center, revealRadius: revealR)
+                    drawFrontierOutline(context: &graphics, center: center, radius: revealR)
                 }
-                drawHexGridAccent(context: &graphics, size: size, strokeColor: theme.colors.mapCorridorStroke.opacity(0.28))
-                drawCorridorAndQuestRoute(context: &graphics, size: size, strokeWidth: sizing.borderStrong * 2.5)
+                drawCorridorAndQuestRoute(context: &graphics, size: size, strokeWidth: sizing.borderStrong * 2.2)
             case .coldStartFog:
                 graphics.fill(Path(baseRect), with: .color(theme.colors.mapFog))
                 drawColdStartSpark(context: &graphics, size: size, borderWidth: sizing.borderStrong)
             case .reliefHillshade:
                 drawReliefContours(context: &graphics, size: size, strokeWidth: sizing.hairline)
-                drawCorridorAndQuestRoute(context: &graphics, size: size, strokeWidth: sizing.borderStrong * 2.5)
+                drawCorridorAndQuestRoute(context: &graphics, size: size, strokeWidth: sizing.borderStrong * 2.2)
             case .sunlightActiveRide:
-                drawHexGridAccent(context: &graphics, size: size, strokeColor: theme.colors.borderSubtle.opacity(0.65))
-                drawSunlightRideVector(context: &graphics, size: size, strokeWidth: sizing.borderStrong * 3, isSunlight: isSunlight)
+                let revealR = min(w, h) * 0.30
+                let center = CGPoint(x: w * 0.50, y: h * 0.38)
+                drawFogLayer(context: &graphics, size: size, opacity: theme.mapFog.fog.alpha, revealCenter: center, revealRadius: revealR)
+                drawFrontierOutline(context: &graphics, center: center, radius: revealR)
+                drawSunlightRideVector(context: &graphics, size: size, strokeWidth: sizing.borderStrong * 2.5, isSunlight: isSunlight)
             case .tunnelGpsLost:
                 drawFogLayer(context: &graphics, size: size, opacity: 0.45, revealCenter: CGPoint(x: w * 0.5, y: h * 0.38), revealRadius: min(w, h) * 0.25)
                 drawTunnelSegment(context: &graphics, size: size, strokeWidth: sizing.borderStrong * 2.5)
@@ -193,7 +199,10 @@ struct TraVerseMapViewportBackdrop: View {
             case .privacyZoneEditor:
                 drawPrivacyZoneCircle(context: &graphics, size: size, radiusFraction: context.privacyRadiusFraction, strokeWidth: sizing.borderStrong)
             case .sharePostcard:
-                drawFogLayer(context: &graphics, size: size, opacity: 0.76, revealCenter: CGPoint(x: w * 0.56, y: h * 0.44), revealRadius: min(w, h) * 0.36)
+                let center = CGPoint(x: w * 0.56, y: h * 0.44)
+                let revealR = min(w, h) * 0.36
+                drawFogLayer(context: &graphics, size: size, opacity: theme.mapFog.fog.alpha, revealCenter: center, revealRadius: revealR)
+                drawFrontierOutline(context: &graphics, center: center, radius: revealR)
                 drawSharePostcardTrackAndPrivacy(context: &graphics, size: size, strokeWidth: sizing.borderStrong * 2.5)
             }
         }
@@ -203,19 +212,29 @@ struct TraVerseMapViewportBackdrop: View {
     private func backdropBaseColor(isDark: Bool) -> Color {
         switch context.style {
         case .reliefHillshade:
-            return theme.colors.accentRecordGreenTint
-        case .sharePostcard:
-            return theme.colors.surfaceBase
+            return theme.mapFog.park.color
         default:
-            return isDark ? theme.colors.surfaceDock : theme.colors.surfaceCard
+            return theme.mapFog.ground.color
         }
     }
 
     private func drawStreetBlocks(context: inout GraphicsContext, size: CGSize, isDark: Bool) {
         let w = size.width
         let h = size.height
-        let blockColor = isDark ? theme.colors.surfaceElevated : theme.colors.surfaceDock
-        let roadColor = isDark ? theme.colors.surfaceBase : theme.colors.borderSubtle
+
+        // C1 Topo-Paper & Amber: sage/pine park & azure/sapphire water accents
+        let parkRect = CGRect(x: w * 0.08, y: h * 0.14, width: w * 0.34, height: h * 0.26)
+        context.fill(Path(roundedRect: parkRect, cornerRadius: 16), with: .color(theme.mapFog.park.color))
+
+        var river = Path()
+        river.move(to: CGPoint(x: 0, y: h * 0.62))
+        river.addCurve(
+            to: CGPoint(x: w, y: h * 0.42),
+            control1: CGPoint(x: w * 0.34, y: h * 0.54),
+            control2: CGPoint(x: w * 0.66, y: h * 0.60)
+        )
+        context.stroke(river, with: .color(theme.mapFog.waterStroke.color), style: StrokeStyle(lineWidth: 16, lineCap: .round))
+        context.stroke(river, with: .color(theme.mapFog.water.color), style: StrokeStyle(lineWidth: 12, lineCap: .round))
 
         var roads = Path()
         for step in 1..<7 {
@@ -225,16 +244,17 @@ struct TraVerseMapViewportBackdrop: View {
             roads.move(to: CGPoint(x: w * frac, y: 0))
             roads.addLine(to: CGPoint(x: w * frac - h * 0.06, y: h))
         }
-        context.stroke(roads, with: .color(roadColor.opacity(0.65)), lineWidth: 2)
+        context.stroke(roads, with: .color(theme.mapFog.roadCasing.color), lineWidth: 4.5)
+        context.stroke(roads, with: .color(theme.mapFog.roadFill.color), lineWidth: 2.5)
 
-        for row in 0..<5 {
-            for col in 0..<5 {
-                let x = w * (0.06 + CGFloat(col) * 0.19)
-                let y = h * (0.08 + CGFloat(row) * 0.18)
-                let rect = CGRect(x: x, y: y, width: w * 0.12, height: h * 0.10)
-                context.fill(Path(roundedRect: rect, cornerRadius: 4), with: .color(blockColor.opacity(0.75)))
-            }
-        }
+        var cycleway = Path()
+        cycleway.move(to: CGPoint(x: w * 0.18, y: h * 0.56))
+        cycleway.addQuadCurve(to: CGPoint(x: w * 0.78, y: h * 0.26), control: CGPoint(x: w * 0.48, y: h * 0.34))
+        context.stroke(
+            cycleway,
+            with: .color(theme.mapFog.cycleway.color),
+            style: StrokeStyle(lineWidth: 2.8, lineCap: .round, dash: [6, 4])
+        )
     }
 
     private func drawFogLayer(
@@ -256,27 +276,20 @@ struct TraVerseMapViewportBackdrop: View {
         context.fill(fogPath, with: .color(theme.colors.mapFog.opacity(opacity)), style: FillStyle(eoFill: true))
     }
 
-    private func drawHexGridAccent(context: inout GraphicsContext, size: CGSize, strokeColor: Color) {
-        let r = min(size.width, size.height) * 0.075
-        let centers = [
-            CGPoint(x: size.width * 0.42, y: size.height * 0.30),
-            CGPoint(x: size.width * 0.56, y: size.height * 0.30),
-            CGPoint(x: size.width * 0.49, y: size.height * 0.39),
-            CGPoint(x: size.width * 0.63, y: size.height * 0.39),
-        ]
-        for center in centers {
-            var hex = Path()
-            for idx in 0..<6 {
-                let angle = (Double(idx) * 60.0 - 30.0) * .pi / 180.0
-                let pt = CGPoint(
-                    x: center.x + r * CGFloat(Foundation.cos(angle)),
-                    y: center.y + r * CGFloat(Foundation.sin(angle))
-                )
-                if idx == 0 { hex.move(to: pt) } else { hex.addLine(to: pt) }
-            }
-            hex.closeSubpath()
-            context.stroke(hex, with: .color(strokeColor), lineWidth: 1.5)
-        }
+    private func drawFrontierOutline(
+        context: inout GraphicsContext,
+        center: CGPoint,
+        radius: CGFloat
+    ) {
+        // INVARIANT: Rule C2 (hexInteriorOpacity == 0.0) — draw amber frontier outline ONLY on outer boundary, zero interior H3 grid.
+        let hole = CGRect(
+            x: center.x - radius,
+            y: center.y - radius,
+            width: radius * 2,
+            height: radius * 2
+        )
+        context.stroke(Path(ellipseIn: hole), with: .color(theme.colors.mapFrontierHalo), lineWidth: 6.5)
+        context.stroke(Path(ellipseIn: hole), with: .color(theme.colors.mapFrontierStroke), lineWidth: 2.6)
     }
 
     private func drawCorridorAndQuestRoute(context: inout GraphicsContext, size: CGSize, strokeWidth: CGFloat) {
@@ -584,9 +597,28 @@ struct TraVerseDevProBadge: View {
 struct TraVerseNavigationBackBar: View {
     @Environment(\.tvTheme) private var theme
 
+    let parentLabel: String
     let title: String
     var trailingBadge: String? = nil
+    var trailingActionTitle: String? = nil
+    var onTrailingAction: (() -> Void)? = nil
     let onBack: () -> Void
+
+    init(
+        parentLabel: String = "Назад",
+        title: String,
+        trailingBadge: String? = nil,
+        trailingActionTitle: String? = nil,
+        onTrailingAction: (() -> Void)? = nil,
+        onBack: @escaping () -> Void
+    ) {
+        self.parentLabel = parentLabel
+        self.title = title
+        self.trailingBadge = trailingBadge
+        self.trailingActionTitle = trailingActionTitle
+        self.onTrailingAction = onTrailingAction
+        self.onBack = onBack
+    }
 
     var body: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
@@ -595,33 +627,127 @@ struct TraVerseNavigationBackBar: View {
         HStack(spacing: theme.metrics.spacingSm) {
             Button(action: onBack) {
                 HStack(spacing: theme.metrics.spacingXs) {
-                    Text("←")
+                    Text("‹")
+                        .tvTextStyle(theme.typography.headingH2)
+                        .foregroundStyle(theme.colors.accentCorridor)
+                    Text(parentLabel)
                         .tvTextStyle(theme.typography.bodyMedium)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(theme.colors.inkPrimary)
-                    Text("Назад")
-                        .tvTextStyle(theme.typography.bodyCaption)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(theme.colors.inkPrimary)
+                        .foregroundStyle(theme.colors.accentCorridor)
+                        .lineLimit(1)
                 }
                 .padding(.horizontal, theme.metrics.spacingMd)
                 .frame(minWidth: theme.metrics.touchMin, minHeight: theme.metrics.touchMin)
-                .background(theme.colors.surfaceDock, in: pillShape)
-                .overlay(pillShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
+                .background(theme.colors.surfaceAtlasDock, in: pillShape)
+                .overlay(pillShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Назад")
+            .accessibilityLabel("Назад: \(parentLabel)")
 
             Text(title)
-                .tvTextStyle(theme.typography.monoCapsule)
+                .tvTextStyle(theme.typography.headingH2)
                 .foregroundStyle(theme.colors.inkPrimary)
                 .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .minimumScaleFactor(0.85)
+                .frame(maxWidth: .infinity, alignment: .center)
 
-            if let trailingBadge {
+            if let trailingActionTitle, let onTrailingAction {
+                Button(action: onTrailingAction) {
+                    Text(trailingActionTitle)
+                        .tvTextStyle(theme.typography.bodyMedium)
+                        .foregroundStyle(theme.colors.accentCorridor)
+                        .padding(.horizontal, theme.metrics.spacingMd)
+                        .frame(minWidth: theme.metrics.touchMin, minHeight: theme.metrics.touchMin)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(trailingActionTitle)
+            } else if let trailingBadge {
                 TraVerseDevProBadge(label: trailingBadge)
+            } else {
+                Spacer()
+                    .frame(width: theme.metrics.touchMin, height: theme.metrics.touchMin)
             }
         }
+    }
+}
+
+private struct TraVerseTabIconView: View {
+    @Environment(\.tvTheme) private var theme
+
+    let tab: TraVersePrimaryTab
+    let size: TvDimension
+    let color: Color
+
+    var body: some View {
+        let strokeWidth = TraVerseUiLayoutMetrics(theme: theme).borderStrong
+
+        Canvas { context, canvasSize in
+            let w = canvasSize.width
+            let h = canvasSize.height
+            let style = StrokeStyle(lineWidth: strokeWidth * 0.85, lineCap: .round, lineJoin: .round)
+
+            switch tab {
+            case .atlas:
+                var hex = Path()
+                for idx in 0..<6 {
+                    let angle = (Double(idx) * 60.0 - 90.0) * .pi / 180.0
+                    let pt = CGPoint(
+                        x: w * 0.50 + w * 0.38 * cos(angle),
+                        y: h * 0.50 + h * 0.38 * sin(angle)
+                    )
+                    if idx == 0 { hex.move(to: pt) } else { hex.addLine(to: pt) }
+                }
+                hex.closeSubpath()
+                context.stroke(hex, with: .color(color), style: style)
+                let dot = CGRect(x: w * 0.38, y: h * 0.38, width: w * 0.24, height: h * 0.24)
+                context.stroke(Path(ellipseIn: dot), with: .color(color), style: style)
+
+            case .garage:
+                let r = w * 0.17
+                let leftWheel = CGRect(x: w * 0.24 - r, y: h * 0.66 - r, width: r * 2, height: r * 2)
+                let rightWheel = CGRect(x: w * 0.76 - r, y: h * 0.66 - r, width: r * 2, height: r * 2)
+                context.stroke(Path(ellipseIn: leftWheel), with: .color(color), style: style)
+                context.stroke(Path(ellipseIn: rightWheel), with: .color(color), style: style)
+
+                var frame = Path()
+                frame.move(to: CGPoint(x: w * 0.24, y: h * 0.66))
+                frame.addLine(to: CGPoint(x: w * 0.44, y: h * 0.42))
+                frame.addLine(to: CGPoint(x: w * 0.66, y: h * 0.42))
+                frame.addLine(to: CGPoint(x: w * 0.76, y: h * 0.66))
+                frame.move(to: CGPoint(x: w * 0.44, y: h * 0.42))
+                frame.addLine(to: CGPoint(x: w * 0.50, y: h * 0.66))
+                frame.addLine(to: CGPoint(x: w * 0.24, y: h * 0.66))
+                frame.move(to: CGPoint(x: w * 0.62, y: h * 0.34))
+                frame.addLine(to: CGPoint(x: w * 0.72, y: h * 0.34))
+                context.stroke(frame, with: .color(color), style: style)
+
+            case .data:
+                var tray = Path()
+                tray.move(to: CGPoint(x: w * 0.50, y: h * 0.18))
+                tray.addLine(to: CGPoint(x: w * 0.50, y: h * 0.62))
+                tray.move(to: CGPoint(x: w * 0.34, y: h * 0.48))
+                tray.addLine(to: CGPoint(x: w * 0.50, y: h * 0.64))
+                tray.addLine(to: CGPoint(x: w * 0.66, y: h * 0.48))
+                tray.move(to: CGPoint(x: w * 0.20, y: h * 0.68))
+                tray.addLine(to: CGPoint(x: w * 0.20, y: h * 0.80))
+                tray.addLine(to: CGPoint(x: w * 0.80, y: h * 0.80))
+                tray.addLine(to: CGPoint(x: w * 0.80, y: h * 0.68))
+                context.stroke(tray, with: .color(color), style: style)
+
+            case .settings:
+                let innerR = w * 0.17
+                let innerCircle = CGRect(x: w * 0.50 - innerR, y: h * 0.50 - innerR, width: innerR * 2, height: innerR * 2)
+                context.stroke(Path(ellipseIn: innerCircle), with: .color(color), style: style)
+                var rays = Path()
+                for idx in 0..<8 {
+                    let angle = (Double(idx) * 45.0) * .pi / 180.0
+                    rays.move(to: CGPoint(x: w * 0.50 + w * 0.26 * cos(angle), y: h * 0.50 + h * 0.26 * sin(angle)))
+                    rays.addLine(to: CGPoint(x: w * 0.50 + w * 0.39 * cos(angle), y: h * 0.50 + h * 0.39 * sin(angle)))
+                }
+                context.stroke(rays, with: .color(color), style: style)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
     }
 }
 
@@ -636,7 +762,7 @@ struct TraVerseBottomTabBar: View {
 
         VStack(spacing: 0) {
             Rectangle()
-                .fill(theme.colors.borderSubtle)
+                .fill(theme.colors.borderAtlasSubtle)
                 .frame(height: sizing.hairline)
 
             HStack(spacing: theme.metrics.spacingXs) {
@@ -646,28 +772,22 @@ struct TraVerseBottomTabBar: View {
                         store.selectTab(tab)
                     } label: {
                         VStack(spacing: theme.metrics.spacingXs) {
-                            TvIconView(
-                                tab.icon,
-                                size: theme.metrics.spacingLg,
-                                color: isSelected ? theme.colors.accentCorridor : theme.colors.inkMuted
+                            TraVerseTabIconView(
+                                tab: tab,
+                                size: sizing.tabIconSize,
+                                color: isSelected ? theme.colors.inkInverse : theme.colors.inkMuted
                             )
                             Text(tab.title)
                                 .tvTextStyle(theme.typography.monoCapsule)
-                                .foregroundStyle(isSelected ? theme.colors.inkPrimary : theme.colors.inkMuted)
+                                .foregroundStyle(isSelected ? theme.colors.inkInverse : theme.colors.inkMuted)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                         }
                         .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin)
                         .padding(.vertical, theme.metrics.spacingXs)
                         .background(
-                            isSelected ? theme.colors.surfaceCard : Color.clear,
+                            isSelected ? theme.colors.surfaceInversePill : Color.clear,
                             in: pillShape
-                        )
-                        .overlay(
-                            pillShape.strokeBorder(
-                                isSelected ? theme.colors.borderSubtle : Color.clear,
-                                lineWidth: sizing.hairline
-                            )
                         )
                     }
                     .buttonStyle(.plain)
@@ -676,9 +796,9 @@ struct TraVerseBottomTabBar: View {
                 }
             }
             .padding(.horizontal, theme.metrics.spacingSm)
-            .padding(.top, theme.metrics.spacingXs)
+            .padding(.top, theme.metrics.spacingSm)
             .padding(.bottom, theme.metrics.spacingSm)
-            .background(theme.colors.surfaceDock)
+            .background(theme.colors.surfaceAtlasDock)
         }
     }
 }
@@ -708,68 +828,233 @@ struct TraVerseLocationDeniedBanner: View {
     }
 }
 
+struct BikeShowcaseSlot3DReady: View {
+    @Environment(\.tvTheme) private var theme
+
+    let profile: BikeValhallaProfile
+    let onEdit: () -> Void
+
+    var body: some View {
+        let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        let slotShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
+        let badgeShape = RoundedRectangle(cornerRadius: theme.metrics.radiusPill, style: .continuous)
+        let isDark = theme.mode == .atlasDark
+
+        ZStack {
+            Canvas { context, size in
+                let w = size.width
+                let h = size.height
+                let wheelR = min(h * 0.25, w * 0.095)
+                let groundY = h * 0.80
+                let axleY = groundY - wheelR
+                let rearX = w * 0.34
+                let frontX = w * 0.66
+                let bbX = w * 0.47
+                let bbY = axleY + wheelR * 0.08
+                let seatTopX = w * 0.42
+                let seatTopY = h * 0.36
+                let headTopX = w * 0.59
+                let headTopY = h * 0.36
+                let headBotX = w * 0.605
+                let headBotY = h * 0.46
+
+                let wheelStroke = StrokeStyle(lineWidth: sizing.borderStrong, lineCap: .round, lineJoin: .round)
+                let frameStroke = StrokeStyle(lineWidth: sizing.borderStrong, lineCap: .round, lineJoin: .round)
+                let subtleStroke = StrokeStyle(lineWidth: sizing.hairline, lineCap: .round, dash: [4, 4])
+
+                // Dashed ground horizon line
+                var ground = Path()
+                ground.move(to: CGPoint(x: w * 0.16, y: groundY))
+                ground.addLine(to: CGPoint(x: w * 0.84, y: groundY))
+                context.stroke(ground, with: .color(theme.colors.borderAtlasSubtle), style: subtleStroke)
+
+                // Tires + inner rims + hubs
+                for cx in [rearX, frontX] {
+                    let outer = CGRect(x: cx - wheelR, y: axleY - wheelR, width: wheelR * 2, height: wheelR * 2)
+                    let innerR = wheelR * 0.78
+                    let inner = CGRect(x: cx - innerR, y: axleY - innerR, width: innerR * 2, height: innerR * 2)
+                    let hubR = wheelR * 0.12
+                    let hub = CGRect(x: cx - hubR, y: axleY - hubR, width: hubR * 2, height: hubR * 2)
+                    context.stroke(Path(ellipseIn: outer), with: .color(theme.colors.inkPrimary), style: wheelStroke)
+                    context.stroke(Path(ellipseIn: inner), with: .color(theme.colors.inkMuted.opacity(0.45)), lineWidth: sizing.hairline)
+                    context.fill(Path(ellipseIn: hub), with: .color(theme.colors.inkPrimary))
+                }
+
+                // Technical diamond frame + fork + saddle + bars
+                var frame = Path()
+                // Rear triangle
+                frame.move(to: CGPoint(x: rearX, y: axleY))
+                frame.addLine(to: CGPoint(x: bbX, y: bbY))
+                frame.addLine(to: CGPoint(x: seatTopX, y: seatTopY))
+                frame.addLine(to: CGPoint(x: rearX, y: axleY))
+                // Front triangle
+                frame.move(to: CGPoint(x: seatTopX, y: seatTopY))
+                frame.addLine(to: CGPoint(x: headTopX, y: headTopY))
+                frame.addLine(to: CGPoint(x: headBotX, y: headBotY))
+                frame.addLine(to: CGPoint(x: bbX, y: bbY))
+                // Fork
+                frame.move(to: CGPoint(x: headBotX, y: headBotY))
+                frame.addLine(to: CGPoint(x: frontX, y: axleY))
+                // Seatpost + saddle
+                frame.move(to: CGPoint(x: seatTopX, y: seatTopY))
+                frame.addLine(to: CGPoint(x: seatTopX - w * 0.015, y: seatTopY - h * 0.08))
+                frame.move(to: CGPoint(x: seatTopX - w * 0.055, y: seatTopY - h * 0.08))
+                frame.addLine(to: CGPoint(x: seatTopX + w * 0.025, y: seatTopY - h * 0.08))
+                // Stem + handlebar (drop bar for gravel/road, flat bar for city/mtb)
+                let stemTop = CGPoint(x: headTopX + w * 0.02, y: headTopY - h * 0.07)
+                frame.move(to: CGPoint(x: headTopX, y: headTopY))
+                frame.addLine(to: stemTop)
+                switch profile {
+                case .lightGravel, .road:
+                    frame.addLine(to: CGPoint(x: stemTop.x + w * 0.035, y: stemTop.y))
+                    frame.addQuadCurve(
+                        to: CGPoint(x: stemTop.x + w * 0.025, y: stemTop.y + h * 0.11),
+                        control: CGPoint(x: stemTop.x + w * 0.065, y: stemTop.y + h * 0.05)
+                    )
+                case .city, .mtb:
+                    frame.addLine(to: CGPoint(x: stemTop.x + w * 0.04, y: stemTop.y - h * 0.02))
+                }
+                context.stroke(frame, with: .color(theme.colors.inkPrimary), style: frameStroke)
+
+                // Crankset ring
+                let crankR = wheelR * 0.24
+                let crankRect = CGRect(x: bbX - crankR, y: bbY - crankR, width: crankR * 2, height: crankR * 2)
+                context.stroke(Path(ellipseIn: crankRect), with: .color(theme.colors.hudMetricAccent), lineWidth: sizing.borderMedium)
+            }
+            .accessibilityHidden(true)
+
+            VStack {
+                HStack(alignment: .center) {
+                    Text("СЛОТ 3D · v1.1")
+                        .tvTextStyle(theme.typography.monoCapsule)
+                        .foregroundStyle(theme.colors.inkMuted)
+                        .padding(.horizontal, theme.metrics.spacingSm)
+                        .padding(.vertical, theme.metrics.spacingXs)
+
+                    Spacer(minLength: theme.metrics.spacingSm)
+
+                    Button(action: onEdit) {
+                        Text("Изм.")
+                            .tvTextStyle(theme.typography.monoCapsule)
+                            .foregroundStyle(theme.colors.inkPrimary)
+                            .padding(.horizontal, theme.metrics.spacingMd)
+                            .padding(.vertical, theme.metrics.spacingXs)
+                            .background(theme.colors.surfaceAtlasDock, in: badgeShape)
+                            .overlay(badgeShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
+                            .frame(minWidth: theme.metrics.touchMin, minHeight: theme.metrics.touchMin)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Изменить велосипед")
+                }
+                .padding(.horizontal, theme.metrics.spacingSm)
+                Spacer(minLength: 0)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: sizing.bikeShowcaseHeight, maxHeight: sizing.bikeShowcaseHeight)
+        .background(isDark ? theme.colors.surfaceBase : theme.colors.surfaceAtlasCard, in: slotShape)
+        .overlay(slotShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
+    }
+}
+
 struct TraVerseGarageBikeHeroCard: View {
     @Environment(\.tvTheme) private var theme
 
     let bikeName: String
-    let profileTag: String
-    let profileSubtitle: String
+    let profile: BikeValhallaProfile
     let totalDistanceLabel: String
     let rideCount: Int
     let isDefault: Bool
+    let onEdit: () -> Void
+    let onSelectProfile: (BikeValhallaProfile) -> Void
 
     var body: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
         let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
         let pillShape = RoundedRectangle(cornerRadius: theme.metrics.radiusPill, style: .continuous)
+        let segmentShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
+        let subtitlePrefix = isDefault ? "Основной · " : ""
 
         VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
             HStack(alignment: .top, spacing: theme.metrics.spacingSm) {
                 VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
-                    HStack(spacing: theme.metrics.spacingXs) {
-                        Text(profileTag)
-                            .tvTextStyle(theme.typography.monoCapsule)
-                            .foregroundStyle(theme.colors.accentCorridor)
-                            .padding(.horizontal, theme.metrics.spacingSm)
-                            .padding(.vertical, theme.metrics.spacingXs)
-                            .background(theme.colors.accentCobaltTint, in: pillShape)
-
-                        if isDefault {
-                            Text("ПО УМОЛЧ.")
-                                .tvTextStyle(theme.typography.monoCapsule)
-                                .foregroundStyle(theme.colors.inkSecondary)
-                                .padding(.horizontal, theme.metrics.spacingSm)
-                                .padding(.vertical, theme.metrics.spacingXs)
-                                .background(theme.colors.surfaceElevated, in: pillShape)
-                        }
-                    }
-
                     Text(bikeName)
-                        .tvTextStyle(theme.typography.headingH1)
+                        .tvTextStyle(theme.typography.headingH2)
                         .foregroundStyle(theme.colors.inkPrimary)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    Text(profileSubtitle)
+                    Text("\(subtitlePrefix)\(rideCount) заездов")
                         .tvTextStyle(theme.typography.bodyCaption)
                         .foregroundStyle(theme.colors.inkSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                VStack(alignment: .trailing, spacing: theme.metrics.spacingXs) {
-                    Text(totalDistanceLabel)
-                        .tvTextStyle(theme.typography.headingH2)
-                        .foregroundStyle(theme.colors.inkPrimary)
-                    Text("\(rideCount) RIDE")
+                Text(totalDistanceLabel)
+                    .tvTextStyle(theme.typography.monoCapsule)
+                    .foregroundStyle(theme.colors.inkPrimary)
+                    .padding(.horizontal, theme.metrics.spacingSm)
+                    .padding(.vertical, theme.metrics.spacingXs)
+                    .background(theme.colors.surfaceAtlasCard, in: pillShape)
+                    .overlay(pillShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
+            }
+
+            BikeShowcaseSlot3DReady(profile: profile, onEdit: onEdit)
+
+            VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
+                HStack {
+                    Text("ПРОФИЛЬ VALHALLA")
                         .tvTextStyle(theme.typography.monoCapsule)
                         .foregroundStyle(theme.colors.inkMuted)
+                    Spacer(minLength: theme.metrics.spacingSm)
+                    Text("Для квестов")
+                        .tvTextStyle(theme.typography.bodyCaption)
+                        .foregroundStyle(theme.colors.inkMuted)
+                }
+
+                HStack(spacing: theme.metrics.spacingXs) {
+                    ForEach([BikeValhallaProfile.lightGravel, .road, .city, .mtb]) { item in
+                        let isSelected = item == profile
+                        let shortTitle: String = {
+                            switch item {
+                            case .lightGravel: return "Гравел"
+                            case .road: return "Шоссе"
+                            case .city: return "Город"
+                            case .mtb: return "MTB"
+                            }
+                        }()
+
+                        Button {
+                            onSelectProfile(item)
+                        } label: {
+                            Text(shortTitle)
+                                .tvTextStyle(theme.typography.bodyCaption)
+                                .fontWeight(isSelected ? .semibold : .medium)
+                                .foregroundStyle(isSelected ? theme.colors.accentCorridor : theme.colors.inkSecondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                                .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin)
+                                .background(
+                                    isSelected ? theme.colors.accentCobaltTint : theme.colors.surfaceAtlasCard,
+                                    in: segmentShape
+                                )
+                                .overlay(
+                                    segmentShape.strokeBorder(
+                                        isSelected ? theme.colors.borderFocus : theme.colors.borderAtlasSubtle,
+                                        lineWidth: isSelected ? sizing.borderMedium : sizing.hairline
+                                    )
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Профиль Valhalla: \(shortTitle)")
+                        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+                    }
                 }
             }
         }
         .padding(theme.metrics.spacingLg)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(theme.colors.surfaceCard, in: cardShape)
-        .overlay(cardShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
+        .background(theme.colors.surfaceAtlasDock, in: cardShape)
+        .overlay(cardShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
     }
 }
 

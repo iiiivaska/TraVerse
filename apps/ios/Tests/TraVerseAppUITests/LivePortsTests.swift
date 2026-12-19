@@ -304,7 +304,10 @@ final class LivePortsTests: XCTestCase {
             XCTAssertTrue(json.contains("© OpenStreetMap contributors"))
             let layers = try XCTUnwrap(style["layers"] as? [[String: Any]])
             XCTAssertEqual(layers.first { $0["id"] as? String == "buildings-3d" }?["type"] as? String, "fill-extrusion")
-            XCTAssertTrue(json.contains(theme.rawColors.surfaceBase.hex))
+            XCTAssertTrue(json.contains(theme.mapFog.ground.hex))
+            XCTAssertTrue(json.contains(theme.mapFog.park.hex))
+            XCTAssertTrue(json.contains(theme.mapFog.water.hex))
+            XCTAssertTrue(json.contains(theme.mapFog.cycleway.hex))
         }
     }
     func testStandaloneGzipAndZipUseNativeFITParser() async throws {

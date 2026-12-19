@@ -135,6 +135,35 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     private weak var latestPostcardMapView: MLNMapView?
     #endif
 
+    public nonisolated static func makeFogVisualConfig(
+        theme: TvTheme,
+        isRecordingActive: Bool
+    ) -> FogVisualConfig {
+        let mapFog = theme.mapFog
+        return FogVisualConfig(
+            opacity: mapFog.fog.alpha,
+            fogTintRgba: FogTintRGBA(
+                r: Float(mapFog.fog.red),
+                g: Float(mapFog.fog.green),
+                b: Float(mapFog.fog.blue),
+                a: Float(mapFog.fog.alpha)
+            ),
+            isRecordingActive: isRecordingActive,
+            frontierStrokeRgba: FogTintRGBA(
+                r: Float(mapFog.frontierStroke.red),
+                g: Float(mapFog.frontierStroke.green),
+                b: Float(mapFog.frontierStroke.blue),
+                a: Float(mapFog.frontierStroke.alpha)
+            ),
+            frontierHaloRgba: FogTintRGBA(
+                r: Float(mapFog.frontierHalo.red),
+                g: Float(mapFog.frontierHalo.green),
+                b: Float(mapFog.frontierHalo.blue),
+                a: Float(mapFog.frontierHalo.alpha)
+            )
+        )
+    }
+
     public nonisolated static func shouldShowUserLocation(
         style: TraVerseMapBackdropStyle,
         isLocationAuthorized: Bool
@@ -230,9 +259,29 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     }
 
     public static func firstInstalledPackDirectory(in regionPacksRoot: URL) -> URL? {
+        bestInstalledPackDirectory(in: regionPacksRoot, for: nil)
+    }
+
+    public static func bestInstalledPackDirectory(
+        in regionPacksRoot: URL,
+        for userLocation: RedactedGeoPoint?
+    ) -> URL? {
         let valid = installedPackDirectories(in: regionPacksRoot)
         guard !valid.isEmpty else { return nil }
-        return valid.max { lhs, rhs in
+        if let userLocation, isValidCoordinate(userLocation) {
+            let matching = valid.filter { candidate in
+                guard let bbox = manifestBBox(at: candidate) else { return false }
+                return RegionPackCatalogSelector.contains(point: userLocation, bbox: bbox)
+            }
+            if let bestMatching = pickLargestPackDirectory(from: matching) {
+                return bestMatching
+            }
+        }
+        return pickLargestPackDirectory(from: valid)
+    }
+
+    private static func pickLargestPackDirectory(from directories: [URL]) -> URL? {
+        directories.max { lhs, rhs in
             let lhsArea = manifestBBoxArea(at: lhs)
             let rhsArea = manifestBBoxArea(at: rhs)
             if abs(lhsArea - rhsArea) > 1e-9 {
@@ -248,7 +297,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         }
     }
 
-    private static func manifestBBoxArea(at packDirectory: URL) -> Double {
+    private static func manifestBBox(at packDirectory: URL) -> RegionPackCatalogBBox? {
         struct ManifestBBox: Decodable {
             struct BBox: Decodable {
                 let min_lat: Double
@@ -262,9 +311,19 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         guard let data = try? Data(contentsOf: manifestURL),
               let parsed = try? JSONDecoder().decode(ManifestBBox.self, from: data),
               let bbox = parsed.bbox else {
-            return 0.0
+            return nil
         }
-        return max(0.0, bbox.max_lat - bbox.min_lat) * max(0.0, bbox.max_lon - bbox.min_lon)
+        return RegionPackCatalogBBox(
+            minLon: bbox.min_lon,
+            minLat: bbox.min_lat,
+            maxLon: bbox.max_lon,
+            maxLat: bbox.max_lat
+        )
+    }
+
+    private static func manifestBBoxArea(at packDirectory: URL) -> Double {
+        guard let bbox = manifestBBox(at: packDirectory) else { return 0.0 }
+        return RegionPackCatalogSelector.bboxArea(of: bbox)
     }
 
     private static func validatedBasemapURL(installedPack: URL, regionPacksRoot: URL) throws -> URL {
@@ -724,7 +783,7 @@ private struct AtlasMapView: UIViewRepresentable {
 
     private var viewDockInset: CGFloat {
         switch settings.style {
-        case .atlasCorridor, .reliefHillshade: return theme.metrics.touchHudPrimary * 5.2
+        case .atlasCorridor, .reliefHillshade: return theme.metrics.touchHudPrimary * 3.8
         case .sunlightActiveRide: return theme.metrics.touchHudPrimary * 3.5
         default: return 0
         }
@@ -1033,13 +1092,14 @@ private struct AtlasMapView: UIViewRepresentable {
 
         private func syncFogOverlay(on map: MLNMapView, style: MLNStyle) {
             if view.settings.isFogOverlayVisible, let controller = viewport?.controller {
-                let tint = view.theme.mapFog.fog
-                controller.setRenderBudget(view.settings.style == .sunlightActiveRide ? .hudCruise20Fps : .interactive60Fps)
-                controller.setFogStyle(.init(
-                    opacity: tint.alpha,
-                    fogTintRgba: .init(r: Float(tint.red), g: Float(tint.green), b: Float(tint.blue)),
-                    isRecordingActive: view.settings.style == .sunlightActiveRide
-                ))
+                let isRecording = view.settings.style == .sunlightActiveRide
+                controller.setRenderBudget(isRecording ? .hudCruise20Fps : .interactive60Fps)
+                controller.setFogStyle(
+                    LiveMapLibreViewportProvider.makeFogVisualConfig(
+                        theme: view.theme,
+                        isRecordingActive: isRecording
+                    )
+                )
                 if style.layer(withIdentifier: Self.fogLayerId) == nil {
                     let layer = AtlasFogLayer(controller)
                     let layerIds = style.layers.map(\.identifier)
@@ -1078,13 +1138,18 @@ private struct AtlasMapView: UIViewRepresentable {
                 return MLNPolyline(coordinates: coords, count: UInt(coords.count))
             }
             let shape: MLNShape = polylines.count == 1 ? polylines[0] : MLNMultiPolyline(polylines: polylines)
+            let isPostcardTrack = view.settings.style == .sharePostcard
+            let stroke: UIColor = isPostcardTrack
+                ? .init(view.theme.colors.mapTrack)
+                : .init(view.theme.colors.mapPlannedRoute)
+            let lineWidth: NSNumber = isPostcardTrack ? 4.5 : 3.6
 
             if let existingSource = style.source(withIdentifier: Self.routeSourceId) as? MLNShapeSource {
                 existingSource.shape = shape
                 if let existingLayer = style.layer(withIdentifier: Self.routeLayerId) as? MLNLineStyleLayer {
-                    let stroke: UIColor = .init(view.theme.colors.mapCorridorStroke)
                     existingLayer.lineColor = NSExpression(forConstantValue: stroke)
-                    existingLayer.lineWidth = NSExpression(forConstantValue: view.theme.metrics.spacingXs)
+                    existingLayer.lineWidth = NSExpression(forConstantValue: lineWidth)
+                    existingLayer.lineDashPattern = isPostcardTrack ? nil : NSExpression(forConstantValue: [7, 6])
                 }
                 return
             }
@@ -1092,9 +1157,13 @@ private struct AtlasMapView: UIViewRepresentable {
             let source = MLNShapeSource(identifier: Self.routeSourceId, shape: shape, options: nil)
             style.addSource(source)
             let layer = MLNLineStyleLayer(identifier: Self.routeLayerId, source: source)
-            let stroke: UIColor = .init(view.theme.colors.mapCorridorStroke)
             layer.lineColor = NSExpression(forConstantValue: stroke)
-            layer.lineWidth = NSExpression(forConstantValue: view.theme.metrics.spacingXs)
+            layer.lineWidth = NSExpression(forConstantValue: lineWidth)
+            layer.lineCap = NSExpression(forConstantValue: "round")
+            layer.lineJoin = NSExpression(forConstantValue: "round")
+            if !isPostcardTrack {
+                layer.lineDashPattern = NSExpression(forConstantValue: [7, 6])
+            }
             style.addLayer(layer)
         }
 

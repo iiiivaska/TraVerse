@@ -381,7 +381,7 @@ public struct OnboardingTrialSoftSkipView: View {
                     )
 
                     TvPrimaryButton(title: "ОТКРЫТЬ АТЛАС (DEV PRO)") {
-                        store.navigate(to: .mapHomeDefault)
+                        store.navigate(to: store.preferredAtlasRoute)
                     }
                 } else {
                     TvPrimaryButton(
@@ -405,7 +405,7 @@ public struct OnboardingTrialSoftSkipView: View {
         }
         .onChange(of: store.paywall.accessTier) { tier in
             if tier.hasProAccess {
-                store.navigate(to: .mapHomeDefault)
+                store.navigate(to: store.preferredAtlasRoute)
             }
         }
     }

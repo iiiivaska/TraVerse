@@ -39,11 +39,29 @@ public enum TraVerseBuildEntitlementPolicy {
     }
 }
 
+public enum TraVerseThemePreference: String, CaseIterable, Identifiable, Sendable, Equatable, Hashable {
+    case auto
+    case light
+    case dark
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .auto: return "Авто"
+        case .light: return "День"
+        case .dark: return "Ночь"
+        }
+    }
+}
+
 public enum TraVersePrimaryTab: String, CaseIterable, Identifiable, Sendable, Equatable, Hashable {
     case atlas
     case garage
-    case importBackup
+    case data
     case settings
+
+    public static let importBackup: TraVersePrimaryTab = .data
 
     public var id: String { rawValue }
 
@@ -51,8 +69,8 @@ public enum TraVersePrimaryTab: String, CaseIterable, Identifiable, Sendable, Eq
         switch self {
         case .atlas: return "Атлас"
         case .garage: return "Гараж"
-        case .importBackup: return "Импорт"
-        case .settings: return "Приватность"
+        case .data: return "Данные"
+        case .settings: return "Настройки"
         }
     }
 
@@ -60,7 +78,7 @@ public enum TraVersePrimaryTab: String, CaseIterable, Identifiable, Sendable, Eq
         switch self {
         case .atlas: return .hexagon
         case .garage: return .layers
-        case .importBackup: return .refresh
+        case .data: return .refresh
         case .settings: return .shield
         }
     }
@@ -555,6 +573,7 @@ public struct PrivacyZoneUiSnapshot: Sendable, Equatable {
     public var zoneName: String
     public var radiusMeters: Int
     public var selectedCenter: RedactedGeoPoint?
+    public var editingZoneId: String?
     public var isExistingZoneCenterLocked: Bool
     public var activeZoneCount: Int
     public var accessTier: TraVerseAccessTier
@@ -593,6 +612,7 @@ public struct PrivacyZoneUiSnapshot: Sendable, Equatable {
         zoneName: String = "Дом",
         radiusMeters: Int = 500,
         selectedCenter: RedactedGeoPoint? = nil,
+        editingZoneId: String? = nil,
         isExistingZoneCenterLocked: Bool = false,
         activeZoneCount: Int = 1,
         accessTier: TraVerseAccessTier = .free,
@@ -605,6 +625,7 @@ public struct PrivacyZoneUiSnapshot: Sendable, Equatable {
         self.zoneName = zoneName
         self.radiusMeters = max(Self.minHomeRadiusMeters, min(radiusMeters, Self.maxRadiusMeters))
         self.selectedCenter = selectedCenter
+        self.editingZoneId = editingZoneId
         self.isExistingZoneCenterLocked = isExistingZoneCenterLocked
         self.activeZoneCount = activeZoneCount
         self.accessTier = accessTier
@@ -621,6 +642,7 @@ public struct PrivacyZoneUiSnapshot: Sendable, Equatable {
         zoneName: "Дом",
         radiusMeters: 500,
         selectedCenter: nil,
+        editingZoneId: nil,
         isExistingZoneCenterLocked: false,
         activeZoneCount: 0,
         accessTier: .free,
@@ -664,6 +686,13 @@ public struct BikeGarageUiSnapshot: Sendable, Equatable {
     public var chainRemainingKm: Int {
         max(0, chainKmLimit - chainKmCurrent)
     }
+
+    public var padsRemainingKm: Int {
+        max(0, padsKmLimit - padsKmCurrent)
+    }
+
+    public var editingBikeId: String?
+    public var editingBikeIsCreating: Bool = false
 
     public init(
         isLoading: Bool = false,
@@ -733,6 +762,10 @@ public struct BikeGarageUiSnapshot: Sendable, Equatable {
 }
 
 public struct ManualBackupUiSnapshot: Sendable, Equatable {
+    public var rideCount: Int
+    public var unlockedHexCount: Int
+    public var bikeCount: Int
+    public var activePrivacyZoneCount: Int
     public var mainSqliteRidesSummary: String
     public var unlockedHexSummary: String
     public var garageAndPrivacySummary: String
@@ -744,6 +777,10 @@ public struct ManualBackupUiSnapshot: Sendable, Equatable {
     public var errorMessage: String?
 
     public init(
+        rideCount: Int = 48,
+        unlockedHexCount: Int = 1822,
+        bikeCount: Int = 1,
+        activePrivacyZoneCount: Int = 1,
         mainSqliteRidesSummary: String = "48 RIDE · 1.9 МБ",
         unlockedHexSummary: String = "1 822 ГЕКСА",
         garageAndPrivacySummary: String = "1 BIKE · 1 ЗОНА",
@@ -754,6 +791,10 @@ public struct ManualBackupUiSnapshot: Sendable, Equatable {
         lastExportedArchiveURL: URL? = nil,
         errorMessage: String? = nil
     ) {
+        self.rideCount = max(0, rideCount)
+        self.unlockedHexCount = max(0, unlockedHexCount)
+        self.bikeCount = max(0, bikeCount)
+        self.activePrivacyZoneCount = max(0, activePrivacyZoneCount)
         self.mainSqliteRidesSummary = mainSqliteRidesSummary
         self.unlockedHexSummary = unlockedHexSummary
         self.garageAndPrivacySummary = garageAndPrivacySummary
@@ -768,6 +809,10 @@ public struct ManualBackupUiSnapshot: Sendable, Equatable {
     public static let previewDefault = ManualBackupUiSnapshot()
 
     public static let liveEmpty = ManualBackupUiSnapshot(
+        rideCount: 0,
+        unlockedHexCount: 0,
+        bikeCount: 0,
+        activePrivacyZoneCount: 0,
         mainSqliteRidesSummary: "0 RIDE · 0 МБ",
         unlockedHexSummary: "0 ГЕКСОВ",
         garageAndPrivacySummary: "0 BIKE · 0 ЗОН",
