@@ -673,7 +673,11 @@ class TraVerseAppGraph private constructor(
                 },
                 lastKnownLocationProvider = { lastLiveCoordFlow.value },
                 onPackMounted = {
-                    runCatching { graphRef.get()?.ensureRoutingOpenForPack() }
+                    val opened = runCatching { graphRef.get()?.ensureRoutingOpenForPack() == true }
+                        .getOrDefault(false)
+                    if (!opened) {
+                        diagnosticHook("region-pack-routing: pack mounted but routing actor did not open")
+                    }
                 },
             )
             installCoordinatorRef.set(regionPackInstallCoordinator)

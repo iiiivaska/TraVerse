@@ -72,6 +72,17 @@ final class MapFogEngineTests: XCTestCase {
         XCTAssertTrue(source.contains("fog_pass1_cutout_fragment"))
         XCTAssertTrue(source.contains("fog_pass2_fullscreen_vertex"))
         XCTAssertTrue(source.contains("fog_pass2_composite_fragment"))
+        XCTAssertTrue(source.contains("frontierStrokeRgba"))
+        XCTAssertTrue(source.contains("frontierHaloRgba"))
+        XCTAssertTrue(source.contains("edgeCore"))
+        XCTAssertTrue(source.contains("edgeHalo"))
+
+        let lightConfig = FogVisualConfig(fogTintRgba: .atlasLightFog)
+        XCTAssertEqual(lightConfig.frontierStrokeRgba, .atlasLightFrontierStroke)
+        XCTAssertEqual(lightConfig.frontierHaloRgba, .atlasLightFrontierHalo)
+        let darkConfig = FogVisualConfig(fogTintRgba: .atlasDarkFog)
+        XCTAssertEqual(darkConfig.frontierStrokeRgba, .atlasDarkFrontierStroke)
+        XCTAssertEqual(darkConfig.frontierHaloRgba, .atlasDarkFrontierHalo)
 
         #if canImport(Metal)
         if MTLCreateSystemDefaultDevice() != nil {

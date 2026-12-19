@@ -33,10 +33,18 @@ public data class FogTintRgba(
     public val clampedA: Float = a.coerceIn(0.0f, 1.0f)
 
     public companion object {
-        public val ATLAS_LIGHT_FOG: FogTintRgba = FogTintRgba(0.839216f, 0.862745f, 0.901961f, 0.780392f)
-        public val ATLAS_DARK_FOG: FogTintRgba = FogTintRgba(0.043137f, 0.054902f, 0.078431f, 0.80f)
-        public val SUNLIGHT_HUD_FOG: FogTintRgba = FogTintRgba(0.784314f, 0.815686f, 0.862745f, 0.721569f)
+        public val ATLAS_LIGHT_FOG: FogTintRgba = FogTintRgba(0.874510f, 0.850980f, 0.800000f, 0.780392f)
+        public val ATLAS_DARK_FOG: FogTintRgba = FogTintRgba(0.035294f, 0.050980f, 0.078431f, 0.839216f)
+        public val SUNLIGHT_HUD_FOG: FogTintRgba = FogTintRgba(0.874510f, 0.850980f, 0.800000f, 0.741176f)
+
+        public val ATLAS_LIGHT_FRONTIER_STROKE: FogTintRgba = FogTintRgba(0.850980f, 0.545098f, 0.0f, 1.0f)
+        public val ATLAS_DARK_FRONTIER_STROKE: FogTintRgba = FogTintRgba(1.0f, 0.721569f, 0.109804f, 1.0f)
+        public val ATLAS_LIGHT_FRONTIER_HALO: FogTintRgba = FogTintRgba(0.960784f, 0.650980f, 0.0f, 0.180392f)
+        public val ATLAS_DARK_FRONTIER_HALO: FogTintRgba = FogTintRgba(1.0f, 0.721569f, 0.109804f, 0.239216f)
     }
+
+    internal val isDarkLuminance: Boolean
+        get() = (0.2126f * clampedR + 0.7152f * clampedG + 0.0722f * clampedB) < 0.35f
 }
 
 /**
@@ -49,9 +57,15 @@ public class FogVisualConfig(
     public val fogTintRgba: FogTintRgba = FogTintRgba.ATLAS_LIGHT_FOG,
     public val isRecordingActive: Boolean = false,
     shimmerEnabled: Boolean = false,
+    frontierStrokeRgba: FogTintRgba? = null,
+    frontierHaloRgba: FogTintRgba? = null,
 ) {
     public val opacity: Double = opacity.coerceIn(MIN_OPACITY, MAX_OPACITY)
     public val edgeSoftness: Double = edgeSoftness.coerceIn(0.0, 1.0)
+    public val frontierStrokeRgba: FogTintRgba = frontierStrokeRgba
+        ?: if (fogTintRgba.isDarkLuminance) FogTintRgba.ATLAS_DARK_FRONTIER_STROKE else FogTintRgba.ATLAS_LIGHT_FRONTIER_STROKE
+    public val frontierHaloRgba: FogTintRgba = frontierHaloRgba
+        ?: if (fogTintRgba.isDarkLuminance) FogTintRgba.ATLAS_DARK_FRONTIER_HALO else FogTintRgba.ATLAS_LIGHT_FRONTIER_HALO
     public val requestedShimmerEnabled: Boolean = shimmerEnabled
 
     /** Effective shimmer flag: ALWAYS `false` while `isRecordingActive == true` (static fog). */
@@ -65,6 +79,8 @@ public class FogVisualConfig(
             fogTintRgba = fogTintRgba,
             isRecordingActive = active,
             shimmerEnabled = requestedShimmerEnabled,
+            frontierStrokeRgba = frontierStrokeRgba,
+            frontierHaloRgba = frontierHaloRgba,
         )
 
     override fun equals(other: Any?): Boolean {
@@ -73,6 +89,8 @@ public class FogVisualConfig(
         return opacity == other.opacity &&
             edgeSoftness == other.edgeSoftness &&
             fogTintRgba == other.fogTintRgba &&
+            frontierStrokeRgba == other.frontierStrokeRgba &&
+            frontierHaloRgba == other.frontierHaloRgba &&
             isRecordingActive == other.isRecordingActive &&
             requestedShimmerEnabled == other.requestedShimmerEnabled
     }
@@ -81,6 +99,8 @@ public class FogVisualConfig(
         var result = opacity.hashCode()
         result = 31 * result + edgeSoftness.hashCode()
         result = 31 * result + fogTintRgba.hashCode()
+        result = 31 * result + frontierStrokeRgba.hashCode()
+        result = 31 * result + frontierHaloRgba.hashCode()
         result = 31 * result + isRecordingActive.hashCode()
         result = 31 * result + requestedShimmerEnabled.hashCode()
         return result

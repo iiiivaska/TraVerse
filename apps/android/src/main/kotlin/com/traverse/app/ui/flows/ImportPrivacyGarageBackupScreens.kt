@@ -1,21 +1,26 @@
 package com.traverse.app.ui.flows
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -25,14 +30,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import com.traverse.app.BuildConfig
 import com.traverse.app.ui.components.AtlasBackdropStyle
 import com.traverse.app.ui.components.AtlasMapBackdrop
-import com.traverse.app.ui.components.GarageDioramaBackdrop
+import com.traverse.app.ui.components.BikeShowcaseSlot3DReady
 import com.traverse.app.ui.components.TraVerseCompactChipButton
-import com.traverse.app.ui.components.TraVerseDockActionChip
+import com.traverse.app.ui.components.TraVerseSecondaryTopBar
 import com.traverse.app.ui.components.TraVerseTintedInfoCard
+import com.traverse.app.ui.components.hairlineBorder
+import com.traverse.app.ui.model.AtlasDisplayProjection
+import com.traverse.app.ui.model.BikeGarageIntentFactory
 import com.traverse.app.ui.model.BulkImportDisplayProjection
 import com.traverse.app.ui.model.GarageDisplayProjection
 import com.traverse.app.ui.model.PrivacyZoneDisplayProjection
@@ -40,8 +53,6 @@ import com.traverse.app.ui.model.TraVerseUiProjector
 import com.traverse.app.ui.support.TraVerseLegalLinksRow
 import com.traverse.designsystem.components.TvDownloadRowCard
 import com.traverse.designsystem.components.TvDownloadRowState
-import com.traverse.designsystem.components.TvFloatingBarAction
-import com.traverse.designsystem.components.TvIcon
 import com.traverse.designsystem.components.TvInverseHeaderPill
 import com.traverse.designsystem.components.TvLeaderRow
 import com.traverse.designsystem.components.TvLeaderRowAccent
@@ -49,16 +60,12 @@ import com.traverse.designsystem.components.TvPillSelection
 import com.traverse.designsystem.components.TvPillSwitcher
 import com.traverse.designsystem.components.TvPrimaryButton
 import com.traverse.designsystem.components.TvPrimaryButtonState
-import com.traverse.designsystem.components.TvProfileMetricItem
-import com.traverse.designsystem.components.TvProfileMetricTone
-import com.traverse.designsystem.components.TvProfileSummaryCard
 import com.traverse.designsystem.components.TvSecondaryButton
 import com.traverse.designsystem.components.TvSecondaryButtonState
 import com.traverse.designsystem.components.TvTactileDock
 import com.traverse.designsystem.components.TvTactileScrubber
 import com.traverse.designsystem.components.TvToast
 import com.traverse.designsystem.components.TvToastTone
-import com.traverse.designsystem.components.TvTopFloatingBar
 import com.traverse.designsystem.generated.LocalTvTheme
 import com.traverse.domain.model.UuidV7
 import com.traverse.domain.quest.BikeValhallaProfile
@@ -85,25 +92,21 @@ fun ImportLocalBulkZipScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(theme.colors.surfaceBase)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(vertical = theme.metrics.spacingMd),
-        verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+            .background(theme.colors.surfaceBase),
     ) {
-        TvTopFloatingBar(
-            title = "← К АТЛАСУ",
-            onChipClick = onBackToAtlas,
-            actions = listOf(
-                TvFloatingBarAction("atlas", TvIcon.Layers, "К атласу", onBackToAtlas),
-            ),
+        TraVerseSecondaryTopBar(
+            parentLabel = "Данные",
+            screenTitle = "Импорт треков",
+            onBack = onBackToAtlas,
         )
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = theme.metrics.safeAreaSide),
+                .weight(1f)
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = theme.metrics.safeAreaSide, vertical = theme.metrics.spacingMd),
             verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
         ) {
             TvInverseHeaderPill(
@@ -168,17 +171,17 @@ fun ImportLocalBulkZipScreen(
             )
 
             TvPrimaryButton(
-                title = "НАСТРОИТЬ PRIVACY ZONE",
-                onClick = onOpenPrivacyZone,
-            )
-            TvSecondaryButton(
-                title = "ДОБАВИТЬ .FIT / .GPX / .TCX / .ZIP",
+                title = "ВЫБРАТЬ .FIT / .GPX / .TCX / .ZIP",
                 onClick = onPickSingleFile,
                 state = if (bulkImport.phase == BulkImportPhase.RUNNING) {
-                    TvSecondaryButtonState.Disabled
+                    TvPrimaryButtonState.Loading
                 } else {
-                    TvSecondaryButtonState.Default
+                    TvPrimaryButtonState.Default
                 },
+            )
+            TvSecondaryButton(
+                title = "НАСТРОИТЬ PRIVACY ZONE",
+                onClick = onOpenPrivacyZone,
             )
         }
     }
@@ -208,6 +211,12 @@ fun SettingsPrivacyZoneEditScreen(
             .fillMaxSize()
             .background(theme.colors.surfaceBase),
     ) {
+        TraVerseSecondaryTopBar(
+            parentLabel = "Настройки",
+            screenTitle = "Зона «${privacy.activeZoneName}»",
+            onBack = onBackToAtlas,
+        )
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -218,19 +227,6 @@ fun SettingsPrivacyZoneEditScreen(
                 privacyRadiusFraction = privacy.radiusSliderFraction,
                 privacyCenter = privacy.center,
                 privacyRadiusMeters = privacy.radiusMeters,
-            )
-
-            TvTopFloatingBar(
-                title = "PRIVACY ZONE · ${privacy.activeZoneName.uppercase()}",
-                onChipClick = onBackToAtlas,
-                actions = listOf(
-                    TvFloatingBarAction("layers", TvIcon.Layers, "К атласу", onBackToAtlas),
-                    TvFloatingBarAction("recenter", TvIcon.Recenter, "Центр карты", onUseMapOrPackCenter),
-                ),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = theme.metrics.spacingMd),
             )
         }
 
@@ -360,149 +356,266 @@ fun SettingsPrivacyZoneEditScreen(
 fun GarageBikeDetailDefaultScreen(
     garage: GarageDisplayProjection,
     onSelectBike: (UuidV7) -> Unit,
-    onAddBike: (name: String, profile: BikeValhallaProfile, makePrimary: Boolean) -> Unit,
-    onUpdateBike: (bikeId: UuidV7, name: String, profile: BikeValhallaProfile, makePrimary: Boolean) -> Unit,
-    onDeleteBike: (UuidV7) -> Unit,
+    onOpenAddBike: () -> Unit,
+    onOpenEditBike: () -> Unit,
+    onSelectValhallaProfile: (BikeValhallaProfile) -> Unit,
     onChainSliderChange: (Float) -> Unit,
     onChainSliderCommit: () -> Unit,
+    onPadsSliderChange: (Float) -> Unit,
+    onPadsSliderCommit: () -> Unit,
     onResetChainLubrication: () -> Unit,
     onRecalculateMileage: () -> Unit,
-    onOpenManualBackup: () -> Unit,
-    onBackToAtlas: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
-    var activeTab by remember { mutableStateOf(TvPillSelection.Left) }
-    var showBikeEditor by remember { mutableStateOf(false) }
-    var editingBikeId by remember { mutableStateOf<UuidV7?>(null) }
-    var draftBikeName by remember { mutableStateOf("") }
-    var draftBikeProfile by remember { mutableStateOf(BikeValhallaProfile.CITY) }
-    var draftMakePrimary by remember { mutableStateOf(true) }
-    var showDeleteConfirm by remember { mutableStateOf(false) }
 
-    val openAddBikeDialog: () -> Unit = {
-        editingBikeId = null
-        draftBikeName = ""
-        draftBikeProfile = BikeValhallaProfile.CITY
-        draftMakePrimary = garage.bikes.isEmpty()
-        showBikeEditor = true
-    }
-
-    val openEditBikeDialog: () -> Unit = {
-        val activeId = garage.activeBikeId
-        if (activeId != null) {
-            editingBikeId = activeId
-            draftBikeName = garage.bikeName
-            draftBikeProfile = garage.activeBikeProfile
-            draftMakePrimary = garage.activeBikeIsPrimary
-            showBikeEditor = true
-        }
-    }
-
-    if (showBikeEditor) {
-        val isEditing = editingBikeId != null
-        AlertDialog(
-            onDismissRequest = { showBikeEditor = false },
-            title = {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(theme.colors.surfaceBase)
+            .statusBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = theme.metrics.safeAreaSide, vertical = theme.metrics.spacingMd),
+        verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (isEditing) "Изменить велосипед" else "Новый велосипед",
-                    style = theme.typography.headingH2.textStyle.copy(fontWeight = FontWeight.Bold),
+                    text = "ГАРАЖ",
+                    style = theme.typography.headingH1.textStyle.copy(fontWeight = FontWeight.Bold),
                     color = theme.colors.inkPrimary,
                 )
-            },
-            text = {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+                Text(
+                    text = if (garage.hasBikes) {
+                        "${garage.bikeOdometerText} · ${garage.rideCount} заездов"
+                    } else {
+                        "Добавьте велосипед для профиля Valhalla"
+                    },
+                    style = theme.typography.bodyCaption.textStyle,
+                    color = theme.colors.inkSecondary,
+                )
+            }
+            TraVerseCompactChipButton(
+                label = "+ БАЙК",
+                inverted = true,
+                onClick = onOpenAddBike,
+            )
+        }
+
+        // Bike switcher pills
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            garage.bikes.forEach { bikeItem ->
+                TraVerseCompactChipButton(
+                    label = if (bikeItem.isPrimary) "★ ${bikeItem.name}" else bikeItem.name,
+                    inverted = bikeItem.id == garage.activeBikeId,
+                    onClick = { onSelectBike(bikeItem.id) },
+                )
+            }
+            if (garage.bikes.isEmpty()) {
+                TraVerseCompactChipButton(
+                    label = "+ ДОБАВИТЬ ПЕРВЫЙ БАЙК",
+                    inverted = true,
+                    onClick = onOpenAddBike,
+                )
+            }
+        }
+
+        // Clean technical bike vector silhouette slot (3D-ready container, 0 map backdrop)
+        BikeShowcaseSlot3DReady(
+            bikeName = garage.bikeName,
+            profile = garage.activeBikeProfile,
+            odometerText = garage.bikeOdometerText,
+        )
+
+        // 1-tap Valhalla routing profile segments
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(theme.metrics.radiusLg),
+            color = theme.colors.surfaceAtlasDock,
+            border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(theme.metrics.spacingMd),
+                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    OutlinedTextField(
-                        value = draftBikeName,
-                        onValueChange = { draftBikeName = it },
-                        label = {
-                            Text(
-                                text = "Название",
-                                style = theme.typography.bodyCaption.textStyle,
-                            )
-                        },
-                        singleLine = true,
-                        textStyle = theme.typography.bodyMedium.textStyle,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
                     Text(
                         text = "ПРОФИЛЬ VALHALLA",
                         style = theme.typography.monoCapsule.textStyle,
                         color = theme.colors.inkMuted,
                     )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
-                    ) {
-                        BikeValhallaProfile.entries.forEach { profile ->
-                            TraVerseCompactChipButton(
-                                label = profile.displayNameRu,
-                                inverted = draftBikeProfile == profile,
-                                onClick = { draftBikeProfile = profile },
-                            )
-                        }
-                    }
-                    if (com.traverse.app.ui.model.BikeGarageIntentFactory.shouldShowPrimaryToggleInBikeEditor(
-                            isEditing = isEditing,
-                            activeBikeIsPrimary = garage.activeBikeIsPrimary,
-                        )
-                    ) {
-                        TvPillSwitcher(
-                            leftTitle = "ПО УМОЛЧ.",
-                            rightTitle = "ДОПОЛНИТ.",
-                            selection = if (draftMakePrimary) TvPillSelection.Left else TvPillSelection.Right,
-                            onSelect = { selection ->
-                                draftMakePrimary = selection == TvPillSelection.Left
-                            },
-                        )
-                    }
+                    Text(
+                        text = garage.activeBikeProfile.upperTagRu,
+                        style = theme.typography.monoCapsule.textStyle,
+                        color = theme.colors.hudMetricAccent,
+                    )
                 }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = draftBikeName.trim().isNotEmpty(),
-                    onClick = {
-                        val trimmed = draftBikeName.trim()
-                        if (trimmed.isNotEmpty()) {
-                            val targetId = editingBikeId
-                            if (targetId != null) {
-                                onUpdateBike(targetId, trimmed, draftBikeProfile, draftMakePrimary)
-                            } else {
-                                onAddBike(trimmed, draftBikeProfile, draftMakePrimary)
-                            }
-                            showBikeEditor = false
-                        }
-                    },
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
                 ) {
-                    Text(
-                        text = "Сохранить",
-                        style = theme.typography.monoLabel.textStyle.copy(fontWeight = FontWeight.Bold),
-                        color = theme.colors.accentCorridor,
-                    )
+                    BikeValhallaProfile.entries.forEach { profile ->
+                        val selected = garage.activeBikeProfile == profile
+                        val shortLabel = when (profile) {
+                            BikeValhallaProfile.CITY -> "Город"
+                            BikeValhallaProfile.LIGHT_GRAVEL -> "Гревел"
+                            BikeValhallaProfile.ROAD -> "Шоссе"
+                            BikeValhallaProfile.MTB -> "MTB"
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = theme.metrics.touchMin)
+                                .semantics { role = Role.Button },
+                            shape = RoundedCornerShape(theme.metrics.radiusMd),
+                            color = if (selected) theme.colors.surfaceInversePill else theme.colors.surfaceAtlasCard,
+                            border = BorderStroke(
+                                theme.hairlineBorder,
+                                if (selected) theme.colors.borderStrong else theme.colors.borderAtlasSubtle,
+                            ),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = theme.metrics.touchMin)
+                                    .clickable(enabled = garage.hasBikes) { onSelectValhallaProfile(profile) }
+                                    .padding(horizontal = theme.metrics.spacingXs),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = shortLabel,
+                                    style = theme.typography.monoCapsule.textStyle,
+                                    color = if (selected) theme.colors.inkInverse else theme.colors.inkPrimary,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { showBikeEditor = false }) {
-                    Text(
-                        text = "Отмена",
-                        style = theme.typography.monoLabel.textStyle,
-                        color = theme.colors.inkSecondary,
-                    )
-                }
-            },
-        )
-    }
+            }
+        }
 
-    if (showDeleteConfirm && garage.activeBikeId != null) {
+        // Tactile wear scrubbers: Chain + Brake Pads persisted via AndroidFileMaintenanceStore
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(theme.metrics.radiusLg),
+            color = theme.colors.surfaceAtlasDock,
+            border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(theme.metrics.spacingMd),
+                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+            ) {
+                TvInverseHeaderPill(
+                    title = "ОБСЛУЖИВАНИЕ КОМПОНЕНТОВ",
+                    value = garage.chainRemainingText,
+                )
+                TvLeaderRow(
+                    label = garage.chainLabel,
+                    value = garage.chainPercentText,
+                    accent = TvLeaderRowAccent.Amber,
+                )
+                TvTactileScrubber(
+                    value = garage.chainWearFraction,
+                    valueLabel = garage.chainScrubberLabel,
+                    onValueChange = onChainSliderChange,
+                    onValueChangeFinished = onChainSliderCommit,
+                    enabled = garage.hasBikes,
+                    contentDescription = "Износ цепи",
+                )
+                TvLeaderRow(
+                    label = garage.padsLabel,
+                    value = garage.padsPercentText,
+                    accent = TvLeaderRowAccent.Cobalt,
+                )
+                TvTactileScrubber(
+                    value = garage.padsWearFraction,
+                    valueLabel = garage.padsScrubberLabel,
+                    onValueChange = onPadsSliderChange,
+                    onValueChangeFinished = onPadsSliderCommit,
+                    enabled = garage.hasBikes,
+                    contentDescription = "Износ колодок",
+                )
+                if (garage.hasBikes) {
+                    TvSecondaryButton(
+                        title = "СМАЗАНО · СБРОСИТЬ ЦЕПЬ В 0 КМ",
+                        onClick = onResetChainLubrication,
+                    )
+                }
+            }
+        }
+
+        if (!garage.errorMessage.isNullOrBlank()) {
+            TvToast(message = garage.errorMessage, tone = TvToastTone.Error)
+        }
+
+        if (garage.hasBikes) {
+            TvPrimaryButton(
+                title = "ИЗМЕНИТЬ ВЕЛОСИПЕД",
+                onClick = onOpenEditBike,
+            )
+            TvSecondaryButton(
+                title = "ПЕРЕСЧИТАТЬ ПРОБЕГ (${garage.rideCount} ЗАЕЗДОВ)",
+                onClick = onRecalculateMileage,
+            )
+        } else {
+            TvPrimaryButton(
+                title = "ДОБАВИТЬ ВЕЛОСИПЕД",
+                onClick = onOpenAddBike,
+            )
+        }
+    }
+}
+
+@Composable
+fun GarageEditBikeScreen(
+    isEditing: Boolean,
+    initialBikeName: String,
+    initialProfile: BikeValhallaProfile,
+    initialIsPrimary: Boolean,
+    bikeId: UuidV7?,
+    onBack: () -> Unit,
+    onSave: (name: String, profile: BikeValhallaProfile, makePrimary: Boolean) -> Unit,
+    onDelete: ((UuidV7) -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val theme = LocalTvTheme.current
+    var draftName by remember(bikeId, initialBikeName, isEditing) {
+        mutableStateOf(if (isEditing) initialBikeName else "")
+    }
+    var draftProfile by remember(bikeId, initialProfile, isEditing) {
+        mutableStateOf(initialProfile)
+    }
+    var draftMakePrimary by remember(bikeId, initialIsPrimary, isEditing) {
+        mutableStateOf(initialIsPrimary)
+    }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+
+    if (showDeleteConfirm && bikeId != null && onDelete != null) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
             title = {
                 Text(
-                    text = "Удалить «${garage.bikeName}»?",
+                    text = "Удалить «$initialBikeName»?",
                     style = theme.typography.headingH2.textStyle.copy(fontWeight = FontWeight.Bold),
                     color = theme.colors.inkPrimary,
                 )
@@ -517,9 +630,8 @@ fun GarageBikeDetailDefaultScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        val targetId = garage.activeBikeId
                         showDeleteConfirm = false
-                        onDeleteBike(targetId)
+                        onDelete(bikeId)
                     },
                 ) {
                     Text(
@@ -546,34 +658,44 @@ fun GarageBikeDetailDefaultScreen(
             .fillMaxSize()
             .background(theme.colors.surfaceBase),
     ) {
-        Box(
+        TraVerseSecondaryTopBar(
+            parentLabel = "Гараж",
+            screenTitle = if (isEditing) "Редактировать байк" else "Новый байк",
+            onBack = onBack,
+        )
+
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f),
-        ) {
-            GarageDioramaBackdrop()
-
-            TvTopFloatingBar(
-                title = garage.topBarTitle,
-                onChipClick = onBackToAtlas,
-                actions = listOf(
-                    TvFloatingBarAction("layers", TvIcon.Layers, "К атласу", onBackToAtlas),
-                    TvFloatingBarAction("recenter", TvIcon.Recenter, "Пересчитать пробег", onRecalculateMileage),
-                ),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = theme.metrics.spacingMd),
-            )
-        }
-
-        TvTactileDock(
-            showGrabHandle = false,
-            modifier = Modifier.navigationBarsPadding(),
+                .weight(1f)
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = theme.metrics.safeAreaSide, vertical = theme.metrics.spacingMd),
+            verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
         ) {
             TvInverseHeaderPill(
-                title = garage.bikeName.uppercase(),
-                value = garage.bikeOdometerText,
+                title = if (isEditing) "ПРОФИЛЬ ВЕЛОСИПЕДА" else "ДОБАВЛЕНИЕ В ГАРАЖ",
+                value = draftProfile.upperTagRu,
+            )
+
+            OutlinedTextField(
+                value = draftName,
+                onValueChange = { draftName = it },
+                label = {
+                    Text(
+                        text = "Название велосипеда",
+                        style = theme.typography.bodyCaption.textStyle,
+                    )
+                },
+                singleLine = true,
+                textStyle = theme.typography.bodyMedium.textStyle,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Text(
+                text = "ПРОФИЛЬ МАРШРУТИЗАЦИИ VALHALLA",
+                style = theme.typography.monoCapsule.textStyle,
+                color = theme.colors.inkMuted,
             )
 
             Row(
@@ -581,124 +703,362 @@ fun GarageBikeDetailDefaultScreen(
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
-                verticalAlignment = Alignment.CenterVertically,
             ) {
-                garage.bikes.forEach { bikeItem ->
+                BikeValhallaProfile.entries.forEach { profile ->
                     TraVerseCompactChipButton(
-                        label = if (bikeItem.isPrimary) "★ ${bikeItem.name}" else bikeItem.name,
-                        inverted = bikeItem.id == garage.activeBikeId,
-                        onClick = { onSelectBike(bikeItem.id) },
+                        label = profile.displayNameRu,
+                        inverted = draftProfile == profile,
+                        onClick = { draftProfile = profile },
                     )
                 }
-                TraVerseCompactChipButton(
-                    label = "+ БАЙК",
-                    inverted = !garage.hasBikes,
-                    onClick = openAddBikeDialog,
-                )
             }
 
-            TvPillSwitcher(
-                leftTitle = "ОБСЛУЖИВАНИЕ",
-                rightTitle = "ЗАЕЗДЫ (${garage.rideCount})",
-                selection = activeTab,
-                onSelect = { activeTab = it },
-            )
-
-            if (activeTab == TvPillSelection.Left) {
-                val subtitleSuffix = if (garage.hasBikes && garage.activeBikeIsPrimary) " · По умолч." else ""
-                TvProfileSummaryCard(
-                    title = garage.bikeName,
-                    subtitle = "Valhalla: ${garage.activeBikeProfile.displayNameRu}$subtitleSuffix",
-                    badgeText = garage.bikeOdometerText,
-                    metrics = listOf(
-                        TvProfileMetricItem(
-                            id = "chain",
-                            label = garage.chainLabel,
-                            value = garage.chainPercentText,
-                            progress = garage.chainWearFraction,
-                            tone = TvProfileMetricTone.Amber,
-                        ),
-                        TvProfileMetricItem(
-                            id = "pads",
-                            label = garage.padsLabel,
-                            value = garage.padsPercentText,
-                            progress = garage.padsWearFraction,
-                            tone = TvProfileMetricTone.Green,
-                        ),
-                    ),
+            if (BikeGarageIntentFactory.shouldShowPrimaryToggleInBikeEditor(
+                    isEditing = isEditing,
+                    activeBikeIsPrimary = initialIsPrimary,
                 )
-                TvLeaderRow(
-                    label = "СМАЗКА ЦЕПИ",
-                    value = garage.chainRemainingText,
-                    accent = TvLeaderRowAccent.Amber,
-                )
-                TvLeaderRow(
-                    label = "ПРОФИЛЬ VALHALLA",
-                    value = garage.activeBikeProfile.upperTagRu,
-                    accent = TvLeaderRowAccent.Cobalt,
-                )
-                TvTactileScrubber(
-                    value = garage.chainWearFraction,
-                    valueLabel = garage.chainScrubberLabel,
-                    onValueChange = onChainSliderChange,
-                    onValueChangeFinished = onChainSliderCommit,
-                    enabled = garage.hasBikes,
-                    contentDescription = "Износ цепи",
-                )
-                if (garage.hasBikes) {
-                    TvSecondaryButton(
-                        title = "СМАЗАНО · СБРОСИТЬ 0 КМ",
-                        onClick = onResetChainLubrication,
-                    )
-                }
-            } else {
-                TvLeaderRow(
-                    label = "ВСЕГО ЗАЕЗДОВ НА BIKE",
-                    value = "${garage.rideCount} RIDE",
-                    accent = TvLeaderRowAccent.Default,
-                )
-                TvLeaderRow(
-                    label = "ОДОМЕТР (MAIN.SQLITE)",
-                    value = garage.bikeOdometerText,
-                    accent = TvLeaderRowAccent.Cobalt,
-                )
-                TvSecondaryButton(
-                    title = "ПЕРЕСЧИТАТЬ ПРОБЕГ",
-                    onClick = onRecalculateMileage,
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
             ) {
-                TraVerseDockActionChip(
-                    label = "+ ДОБАВИТЬ",
-                    onClick = openAddBikeDialog,
-                    modifier = Modifier.weight(1f),
+                TvPillSwitcher(
+                    leftTitle = "ПО УМОЛЧ.",
+                    rightTitle = "ДОПОЛНИТ.",
+                    selection = if (draftMakePrimary) TvPillSelection.Left else TvPillSelection.Right,
+                    onSelect = { selection ->
+                        draftMakePrimary = selection == TvPillSelection.Left
+                    },
                 )
-                if (garage.hasBikes) {
-                    TraVerseDockActionChip(
-                        label = "ИЗМЕНИТЬ",
-                        onClick = openEditBikeDialog,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TraVerseDockActionChip(
-                        label = "УДАЛИТЬ",
-                        onClick = { showDeleteConfirm = true },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-
-            if (!garage.errorMessage.isNullOrBlank()) {
-                TvToast(message = garage.errorMessage, tone = TvToastTone.Error)
             }
 
             TvPrimaryButton(
-                title = "БЭКАП АТЛАСА (.ZIP)",
-                onClick = onOpenManualBackup,
+                title = "СОХРАНИТЬ",
+                onClick = {
+                    val trimmed = draftName.trim()
+                    if (trimmed.isNotEmpty()) {
+                        onSave(trimmed, draftProfile, draftMakePrimary)
+                    }
+                },
+                state = if (draftName.trim().isNotEmpty()) TvPrimaryButtonState.Default else TvPrimaryButtonState.Disabled,
             )
+
+            if (isEditing && bikeId != null && onDelete != null) {
+                TvSecondaryButton(
+                    title = "УДАЛИТЬ ВЕЛОСИПЕД",
+                    onClick = { showDeleteConfirm = true },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun DataHubScreen(
+    bulkImport: BulkImportDisplayProjection,
+    databaseSummary: AtlasDatabaseSummary,
+    backupStatusMessage: String?,
+    backupStatusTone: TvToastTone,
+    isBackupBusy: Boolean,
+    onPickImportFiles: () -> Unit,
+    onOpenImportDetails: () -> Unit,
+    onExportAtlasZip: () -> Unit,
+    onRestoreAtlasZip: () -> Unit,
+    onOpenBackupDetails: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val theme = LocalTvTheme.current
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(theme.colors.surfaceBase)
+            .statusBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = theme.metrics.safeAreaSide, vertical = theme.metrics.spacingMd),
+        verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+    ) {
+        Text(
+            text = "Данные",
+            style = theme.typography.headingH1.textStyle.copy(fontWeight = FontWeight.Bold),
+            color = theme.colors.inkPrimary,
+        )
+        Text(
+            text = "Импорт треков и ручной бэкап Атласа работают на 100% локально на Android (SAF) — без облачной привязки.",
+            style = theme.typography.bodyRegular.textStyle,
+            color = theme.colors.inkSecondary,
+        )
+
+        // Local Bulk Import section (Android-honest, zero Apple HealthKit CTA)
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(theme.metrics.radiusLg),
+            color = theme.colors.surfaceAtlasDock,
+            border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(theme.metrics.spacingMd),
+                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+            ) {
+                TvInverseHeaderPill(
+                    title = "ИМПОРТ ТРЕКОВ · ANDROID SAF",
+                    value = bulkImport.progressBadgeText,
+                )
+                Text(
+                    text = "Распакуйте локальные .fit / .gpx / .tcx или Strava/Garmin Bulk ZIP с автоматической дедупликацией (H3 ≥ 60%).",
+                    style = theme.typography.bodyCaption.textStyle,
+                    color = theme.colors.inkSecondary,
+                )
+                TvLeaderRow(
+                    label = "ПОСЛЕДНИЙ ИМПОРТ",
+                    value = bulkImport.newlyUnlockedHexesText,
+                    accent = TvLeaderRowAccent.Cobalt,
+                )
+                TvLeaderRow(
+                    label = "КАРАНТИН СЕГМЕНТОВ",
+                    value = bulkImport.quarantinedCountText,
+                    accent = TvLeaderRowAccent.Amber,
+                )
+                TvPrimaryButton(
+                    title = "ИМПОРТ .FIT / .GPX / .TCX / .ZIP",
+                    onClick = onPickImportFiles,
+                    state = if (bulkImport.phase == BulkImportPhase.RUNNING) {
+                        TvPrimaryButtonState.Loading
+                    } else {
+                        TvPrimaryButtonState.Default
+                    },
+                )
+                TvSecondaryButton(
+                    title = "ПОДРОБНЕЕ ОБ ИМПОРТЕ",
+                    onClick = onOpenImportDetails,
+                )
+            }
+        }
+
+        // Manual .zip Atlas Backup + live main.sqlite summary
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(theme.metrics.radiusLg),
+            color = theme.colors.surfaceAtlasDock,
+            border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(theme.metrics.spacingMd),
+                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+            ) {
+                TvInverseHeaderPill(
+                    title = "БЭКАП АТЛАСА · MAIN.SQLITE",
+                    value = TraVerseUiProjector.formatDatabaseSize(databaseSummary.mainDatabaseSizeBytes),
+                )
+                TvLeaderRow(
+                    label = "ЗАЕЗДЫ В MAIN.SQLITE",
+                    value = "${databaseSummary.mainRideCount} RIDE",
+                    accent = TvLeaderRowAccent.Default,
+                )
+                TvLeaderRow(
+                    label = "ОТКРЫТЫЕ ГЕКСЫ H3",
+                    value = "${TraVerseUiProjector.formatIntSpaced(databaseSummary.unlockedHexCount)} ГЕКСОВ",
+                    accent = TvLeaderRowAccent.Cobalt,
+                )
+                TvLeaderRow(
+                    label = "ВЕЛОСИПЕДЫ И ЗОНЫ",
+                    value = "${databaseSummary.bikeCount} BIKE · ${databaseSummary.activePrivacyZoneCount} ЗОН",
+                    accent = TvLeaderRowAccent.Default,
+                )
+                if (!backupStatusMessage.isNullOrBlank()) {
+                    TvToast(message = backupStatusMessage, tone = backupStatusTone)
+                }
+                TvPrimaryButton(
+                    title = "ЭКСПОРТ АТЛАСА (.ZIP)",
+                    onClick = onExportAtlasZip,
+                    state = if (isBackupBusy) TvPrimaryButtonState.Loading else TvPrimaryButtonState.Default,
+                )
+                TvSecondaryButton(
+                    title = "ВОССТАНОВИТЬ ИЗ .ZIP",
+                    onClick = onRestoreAtlasZip,
+                    state = if (isBackupBusy) TvSecondaryButtonState.Disabled else TvSecondaryButtonState.Default,
+                )
+                TvSecondaryButton(
+                    title = "ПОДРОБНЕЕ О БЭКАПЕ И SHA-256",
+                    onClick = onOpenBackupDetails,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun SettingsHubScreen(
+    atlas: AtlasDisplayProjection,
+    isDarkTheme: Boolean,
+    hasProAccess: Boolean,
+    onOpenPrivacyZones: () -> Unit,
+    onOpenOfflinePacks: () -> Unit,
+    onToggleDarkTheme: (Boolean) -> Unit,
+    onOpenPaywall: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val theme = LocalTvTheme.current
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(theme.colors.surfaceBase)
+            .statusBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = theme.metrics.safeAreaSide, vertical = theme.metrics.spacingMd),
+        verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+    ) {
+        Text(
+            text = "Настройки",
+            style = theme.typography.headingH1.textStyle.copy(fontWeight = FontWeight.Bold),
+            color = theme.colors.inkPrimary,
+        )
+
+        // Theme switch (Day / Night) synced across all 4 tabs
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(theme.metrics.radiusLg),
+            color = theme.colors.surfaceAtlasDock,
+            border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(theme.metrics.spacingMd),
+                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+            ) {
+                Text(
+                    text = "ТЕМА ОФОРМЛЕНИЯ",
+                    style = theme.typography.monoCapsule.textStyle,
+                    color = theme.colors.inkMuted,
+                )
+                TvPillSwitcher(
+                    leftTitle = "ДЕНЬ · БУМАГА",
+                    rightTitle = "НОЧЬ · ИНДИГО",
+                    selection = if (isDarkTheme) TvPillSelection.Right else TvPillSelection.Left,
+                    onSelect = { selection ->
+                        onToggleDarkTheme(selection == TvPillSelection.Right)
+                    },
+                )
+            }
+        }
+
+        // Privacy Zones
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(theme.metrics.radiusLg),
+            color = theme.colors.surfaceAtlasDock,
+            border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(theme.metrics.spacingMd),
+                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+            ) {
+                TvLeaderRow(
+                    label = "ЗОНЫ ПРИВАТНОСТИ",
+                    value = if (atlas.activePrivacyZoneCount > 0) "${atlas.activePrivacyZoneCount} АКТИВНО" else "НЕ НАСТРОЕНЫ",
+                    accent = if (atlas.activePrivacyZoneCount > 0) TvLeaderRowAccent.Cobalt else TvLeaderRowAccent.Amber,
+                )
+                Text(
+                    text = "Скрытие домашнего адреса на карте, в .gpx и на открытках 9:16 (jitter 50–150 м).",
+                    style = theme.typography.bodyCaption.textStyle,
+                    color = theme.colors.inkSecondary,
+                )
+                TvSecondaryButton(
+                    title = "НАСТРОИТЬ ЗОНЫ ПРИВАТНОСТИ",
+                    onClick = onOpenPrivacyZones,
+                )
+            }
+        }
+
+        // Offline Region Packs (accessible in both Light & Dark themes!)
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(theme.metrics.radiusLg),
+            color = theme.colors.surfaceAtlasDock,
+            border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(theme.metrics.spacingMd),
+                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+            ) {
+                TvLeaderRow(
+                    label = "ОФЛАЙН-ПАКИ (REGION PACKS)",
+                    value = if (atlas.activePackSizeMb > 0) "${atlas.activePackSizeMb} МБ" else "НЕТ ПАКА",
+                    accent = TvLeaderRowAccent.Cobalt,
+                )
+                Text(
+                    text = "${atlas.activePackName} · ${atlas.activePackSummary}",
+                    style = theme.typography.bodyCaption.textStyle,
+                    color = theme.colors.inkSecondary,
+                )
+                TvSecondaryButton(
+                    title = "УПРАВЛЕНИЕ ОФЛАЙН-ПАКАМИ И GPX",
+                    onClick = onOpenOfflinePacks,
+                )
+            }
+        }
+
+        // TraVerse Pro / Paywall
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(theme.metrics.radiusLg),
+            color = theme.colors.surfaceAtlasDock,
+            border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(theme.metrics.spacingMd),
+                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+            ) {
+                TvLeaderRow(
+                    label = "TRAVERSE PRO",
+                    value = if (hasProAccess) "АКТИВЕН" else "FREE ТАРИФ",
+                    accent = if (hasProAccess) TvLeaderRowAccent.Cobalt else TvLeaderRowAccent.Amber,
+                )
+                Text(
+                    text = "Весь мир офлайн, безлимитные квесты в туман, до 3 зон приватности и неограниченный Гараж. Zero Data Lock-In.",
+                    style = theme.typography.bodyCaption.textStyle,
+                    color = theme.colors.inkSecondary,
+                )
+                TvPrimaryButton(
+                    title = if (hasProAccess) "СТАТУС TRAVERSE PRO" else "ПОПРОБОВАТЬ TRAVERSE PRO",
+                    onClick = onOpenPaywall,
+                )
+            }
+        }
+
+        // About app
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(theme.metrics.radiusLg),
+            color = theme.colors.surfaceAtlasCard,
+            border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(theme.metrics.spacingMd),
+                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+            ) {
+                TvLeaderRow(
+                    label = "О ПРИЛОЖЕНИИ",
+                    value = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                    accent = TvLeaderRowAccent.Default,
+                )
+                Text(
+                    text = "TraVerse · Офлайн-атлас велоисследований. Картография © OpenStreetMap contributors.",
+                    style = theme.typography.bodyCaption.textStyle,
+                    color = theme.colors.inkSecondary,
+                )
+                TraVerseLegalLinksRow()
+            }
         }
     }
 }
@@ -719,25 +1079,21 @@ fun SettingsBackupManualZipScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(theme.colors.surfaceBase)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(vertical = theme.metrics.spacingMd),
-        verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+            .background(theme.colors.surfaceBase),
     ) {
-        TvTopFloatingBar(
-            title = "← К АТЛАСУ",
-            onChipClick = onBackToAtlas,
-            actions = listOf(
-                TvFloatingBarAction("atlas", TvIcon.Layers, "К атласу", onBackToAtlas),
-            ),
+        TraVerseSecondaryTopBar(
+            parentLabel = "Данные",
+            screenTitle = "Бэкап Атласа (.zip)",
+            onBack = onBackToAtlas,
         )
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = theme.metrics.safeAreaSide),
+                .weight(1f)
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = theme.metrics.safeAreaSide, vertical = theme.metrics.spacingMd),
             verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
         ) {
             TvInverseHeaderPill(

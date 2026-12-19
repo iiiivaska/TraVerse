@@ -74,6 +74,8 @@ inline constexpr const char* kPass2CompositeFragmentShader = R"GLSL(#version 300
 precision highp float;
 uniform sampler2D u_r8_mask;
 uniform vec4 u_fog_tint_rgba;
+uniform vec4 u_frontier_stroke_rgba;
+uniform vec4 u_frontier_halo_rgba;
 uniform float u_opacity;
 uniform float u_shimmer_time;
 uniform float u_shimmer_amplitude;
@@ -81,10 +83,56 @@ in vec2 v_uv;
 out vec4 o_color;
 void main() {
     float mask = texture(u_r8_mask, v_uv).r;
+    float m = 1.0 - mask;
     float base_alpha = clamp(u_opacity, 0.70, 0.85);
+
+    ivec2 tex_dim = textureSize(u_r8_mask, 0);
+    vec2 texel_size = vec2(1.0 / max(1.0, float(tex_dim.x)), 1.0 / max(1.0, float(tex_dim.y)));
+
+    const vec2 dirs[8] = vec2[8](
+        vec2( 1.0,  0.0), vec2(-1.0,  0.0),
+        vec2( 0.0,  1.0), vec2( 0.0, -1.0),
+        vec2( 0.70710678,  0.70710678), vec2(-0.70710678,  0.70710678),
+        vec2( 0.70710678, -0.70710678), vec2(-0.70710678, -0.70710678)
+    );
+
+    vec2 core_step = texel_size * 1.3;
+    vec2 halo_step = texel_size * 3.5;
+
+    float max_core = m;
+    float min_core = m;
+    float max_halo = m;
+
+    for (int i = 0; i < 8; ++i) {
+        float m_core = 1.0 - texture(u_r8_mask, v_uv + dirs[i] * core_step).r;
+        max_core = max(max_core, m_core);
+        min_core = min(min_core, m_core);
+
+        float m_halo = 1.0 - texture(u_r8_mask, v_uv + dirs[i] * halo_step).r;
+        max_halo = max(max_halo, m_halo);
+    }
+
+    float edge_core = smoothstep(0.15, 0.55, abs(max_core - min_core));
+    float fog_side = smoothstep(0.65, 0.35, m);
+    float edge_halo = smoothstep(0.05, 0.45, max_halo - m) * fog_side;
+
     float wave = sin(v_uv.x * 14.0 + u_shimmer_time) * cos(v_uv.y * 11.0 - u_shimmer_time * 0.7);
-    float alpha = clamp(base_alpha * mask + u_shimmer_amplitude * wave * mask, 0.0, 0.90);
-    o_color = vec4(u_fog_tint_rgba.rgb, alpha);
+    float fog_coverage = (m > 0.5) ? 0.0 : mask;
+    float fog_alpha = clamp(base_alpha * fog_coverage + u_shimmer_amplitude * wave * mask * fog_side, 0.0, 0.90);
+
+    float halo_alpha = clamp(edge_halo * u_frontier_halo_rgba.a, 0.0, 1.0);
+    float out_alpha = halo_alpha + fog_alpha * (1.0 - halo_alpha);
+    vec3 out_rgb = (out_alpha > 1e-5)
+        ? (u_frontier_halo_rgba.rgb * halo_alpha + u_fog_tint_rgba.rgb * fog_alpha * (1.0 - halo_alpha)) / out_alpha
+        : u_fog_tint_rgba.rgb;
+
+    float core_alpha = clamp(edge_core * u_frontier_stroke_rgba.a, 0.0, 1.0);
+    float final_alpha = core_alpha + out_alpha * (1.0 - core_alpha);
+    vec3 final_rgb = (final_alpha > 1e-5)
+        ? (u_frontier_stroke_rgba.rgb * core_alpha + out_rgb * out_alpha * (1.0 - core_alpha)) / final_alpha
+        : out_rgb;
+
+    o_color = vec4(final_rgb, final_alpha);
 }
 )GLSL";
 

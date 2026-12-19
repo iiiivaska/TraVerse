@@ -56,12 +56,24 @@ typedef struct tv_fog_gl_diag_stats_t {
 
 typedef void (*tv_fog_gl_log_sink_fn)(const tv_fog_gl_diag_record_t* record, void* ctx);
 
+typedef struct tv_fog_gl_frontier_t {
+    float stroke_r;
+    float stroke_g;
+    float stroke_b;
+    float stroke_a;
+    float halo_r;
+    float halo_g;
+    float halo_b;
+    float halo_a;
+} tv_fog_gl_frontier_t;
+
 uint32_t tv_fog_gl_adapter_abi_version(void);
 uint32_t tv_fog_gl_register_log_sink(tv_fog_gl_log_sink_fn fn, void* ctx);
 void tv_fog_gl_get_diag_stats(void* state_handle, tv_fog_gl_diag_stats_t* out_stats);
 void* tv_fog_gl_state_create(void);
 void tv_fog_gl_state_destroy(void* state_handle);
 uint32_t tv_fog_gl_upload_geometry(void* state_handle, const tv_fog_gl_geometry_view_t* geom);
+void tv_fog_gl_update_frontier(void* state_handle, const tv_fog_gl_frontier_t* frontier);
 void tv_fog_gl_notify_style_reload(void* state_handle);
 void tv_fog_gl_notify_surface_recreate(void* state_handle);
 uint32_t tv_fog_gl_evaluate_pass1_mvp(
@@ -262,6 +274,15 @@ int main() {
             "GL numeric diag stats mismatch");
     REQUIRE(diag_cap.count >= 8u && diag_cap.style_reloads == 1u && diag_cap.context_losses == 1u,
             "GL numeric POD sink did not capture expected lifecycle events");
+
+    // Verify additive frontier uniform update API does not crash on valid or null inputs.
+    const tv_fog_gl_frontier_t dark_frontier = {
+        1.0f, 0.721569f, 0.109804f, 1.0f,
+        1.0f, 0.721569f, 0.109804f, 0.239216f
+    };
+    tv_fog_gl_update_frontier(state, &dark_frontier);
+    tv_fog_gl_update_frontier(state, nullptr);
+    tv_fog_gl_update_frontier(nullptr, &dark_frontier);
 
     tv_fog_gl_state_destroy(state);
 

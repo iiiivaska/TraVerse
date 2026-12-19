@@ -1,7 +1,7 @@
 package com.traverse.app.ui.flows
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,15 +12,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import com.traverse.app.ui.components.AtlasBackdropStyle
 import com.traverse.app.ui.components.AtlasMapBackdrop
 import com.traverse.app.ui.components.TraVerseCompactChipButton
-import com.traverse.app.ui.components.TraVerseDockActionChip
 import com.traverse.app.ui.components.TraVerseElevationChart
-import com.traverse.app.ui.components.TraVerseGarageThumbSlot
+import com.traverse.app.ui.components.TraVerseSecondaryTopBar
+import com.traverse.app.ui.components.hairlineBorder
 import com.traverse.app.ui.model.AtlasDisplayProjection
 import com.traverse.app.ui.model.QuestDisplayProjection
 import com.traverse.designsystem.components.TvDownloadRowCard
@@ -31,8 +36,6 @@ import com.traverse.designsystem.components.TvIcon
 import com.traverse.designsystem.components.TvInverseHeaderPill
 import com.traverse.designsystem.components.TvLeaderRow
 import com.traverse.designsystem.components.TvLeaderRowAccent
-import com.traverse.designsystem.components.TvMediaSummaryCard
-import com.traverse.designsystem.components.TvMediaSummaryStatus
 import com.traverse.designsystem.components.TvPillSelection
 import com.traverse.designsystem.components.TvPillSwitcher
 import com.traverse.designsystem.components.TvPrimaryButton
@@ -48,6 +51,106 @@ import com.traverse.designsystem.components.TvTopFloatingBar
 import com.traverse.designsystem.generated.LocalTvTheme
 
 @Composable
+private fun AtlasCompactQuestDock(
+    headerTitle: String,
+    atlas: AtlasDisplayProjection,
+    quest: QuestDisplayProjection,
+    onStartQuest: () -> Unit,
+    onGenerateNewQuest: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val theme = LocalTvTheme.current
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(
+            topStart = theme.metrics.radiusXl,
+            topEnd = theme.metrics.radiusXl,
+            bottomStart = 0.dp,
+            bottomEnd = 0.dp,
+        ),
+        color = theme.colors.surfaceAtlasDock,
+        border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
+        shadowElevation = 0.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    horizontal = theme.metrics.safeAreaSide,
+                    vertical = theme.metrics.spacingMd,
+                ),
+            verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+        ) {
+            TvInverseHeaderPill(
+                title = headerTitle,
+                value = atlas.districtProgressValue,
+            )
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(theme.metrics.radiusMd),
+                color = theme.colors.surfaceAtlasCard,
+                border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(theme.metrics.spacingMd),
+                    verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                ) {
+                    Text(
+                        text = quest.eyebrowLabel,
+                        style = theme.typography.monoCapsule.textStyle,
+                        color = theme.colors.hudMetricAccent,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = quest.questTitle,
+                        style = theme.typography.headingH2.textStyle.copy(fontWeight = FontWeight.Bold),
+                        color = theme.colors.inkPrimary,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = quest.questSubtitle,
+                        style = theme.typography.bodyCaption.textStyle,
+                        color = theme.colors.inkSecondary,
+                        maxLines = 2,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = quest.primaryMeta,
+                            style = theme.typography.monoLabel.textStyle.copy(fontWeight = FontWeight.Bold),
+                            color = theme.colors.inkPrimary,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = quest.secondaryMeta,
+                            style = theme.typography.monoCapsule.textStyle,
+                            color = theme.colors.inkMuted,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+            TvPrimaryButton(
+                title = quest.startButtonLabel,
+                onClick = onStartQuest,
+                state = if (atlas.isRoutingInProgress) TvPrimaryButtonState.Loading else TvPrimaryButtonState.Default,
+            )
+            TvSecondaryButton(
+                title = "НОВЫЙ КВЕСТ В ТУМАН",
+                onClick = onGenerateNewQuest,
+                state = if (atlas.isRoutingInProgress) TvSecondaryButtonState.Disabled else TvSecondaryButtonState.Default,
+            )
+        }
+    }
+}
+
+@Composable
 fun MapHomeDefaultScreen(
     atlas: AtlasDisplayProjection,
     quest: QuestDisplayProjection,
@@ -56,10 +159,6 @@ fun MapHomeDefaultScreen(
     onRecenter: () -> Unit,
     onStartQuest: () -> Unit,
     onGenerateNewQuest: () -> Unit,
-    onOpenGarage: () -> Unit,
-    onOpenImport: () -> Unit,
-    onOpenPrivacy: () -> Unit,
-    onOpenPaywall: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
@@ -67,7 +166,7 @@ fun MapHomeDefaultScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(theme.colors.surfaceBase),
+            .background(theme.mapFog.ground),
     ) {
         Box(
             modifier = Modifier
@@ -87,7 +186,7 @@ fun MapHomeDefaultScreen(
                 verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
             ) {
                 TvTopFloatingBar(
-                    title = "TRAVERSE · ЦЕНТР",
+                    title = "TRAVERSE",
                     actions = listOf(
                         TvFloatingBarAction("layers", TvIcon.Layers, "Рельеф", onOpenReliefMode),
                         TvFloatingBarAction("recenter", TvIcon.Recenter, "Обновить атлас", onRecenter),
@@ -118,43 +217,13 @@ fun MapHomeDefaultScreen(
             }
         }
 
-        TvTactileDock(
-            modifier = Modifier.navigationBarsPadding(),
-        ) {
-            TvInverseHeaderPill(
-                title = "ОТКРЫТО РАЙОНА",
-                value = atlas.districtProgressValue,
-            )
-            TvMediaSummaryCard(
-                eyebrow = quest.eyebrowLabel,
-                title = quest.questTitle,
-                subtitle = quest.questSubtitle,
-                primaryMeta = quest.primaryMeta,
-                secondaryMeta = quest.secondaryMeta,
-                status = if (atlas.isRoutingInProgress) TvMediaSummaryStatus.Downloading else TvMediaSummaryStatus.Ready,
-                mediaTag = "Гараж ›",
-                mediaSlot = { TraVerseGarageThumbSlot() },
-                modifier = Modifier.clickable(onClick = onOpenGarage),
-            )
-            TvPrimaryButton(
-                title = quest.startButtonLabel,
-                onClick = onStartQuest,
-                state = if (atlas.isRoutingInProgress) TvPrimaryButtonState.Loading else TvPrimaryButtonState.Default,
-            )
-            TvSecondaryButton(
-                title = "НОВЫЙ КВЕСТ В ТУМАН",
-                onClick = onGenerateNewQuest,
-                state = if (atlas.isRoutingInProgress) TvSecondaryButtonState.Disabled else TvSecondaryButtonState.Default,
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
-            ) {
-                TraVerseDockActionChip("ИМПОРТ", onOpenImport, Modifier.weight(1f))
-                TraVerseDockActionChip("ПРИВАТНОСТЬ", onOpenPrivacy, Modifier.weight(1f))
-                TraVerseDockActionChip("PRO", onOpenPaywall, Modifier.weight(1f))
-            }
-        }
+        AtlasCompactQuestDock(
+            headerTitle = "ОТКРЫТО РАЙОНА",
+            atlas = atlas,
+            quest = quest,
+            onStartQuest = onStartQuest,
+            onGenerateNewQuest = onGenerateNewQuest,
+        )
     }
 }
 
@@ -167,9 +236,6 @@ fun MapHomeDarkScreen(
     onRecenter: () -> Unit,
     onStartEveningQuest: () -> Unit,
     onGenerateNewQuest: () -> Unit,
-    onOpenOffline: () -> Unit,
-    onOpenColdStartFog: () -> Unit,
-    onOpenGarage: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
@@ -177,7 +243,7 @@ fun MapHomeDarkScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(theme.colors.surfaceBase),
+            .background(theme.mapFog.ground),
     ) {
         Box(
             modifier = Modifier
@@ -197,7 +263,7 @@ fun MapHomeDarkScreen(
                 verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
             ) {
                 TvTopFloatingBar(
-                    title = "TRAVERSE · ЦЕНТР",
+                    title = "TRAVERSE",
                     actions = listOf(
                         TvFloatingBarAction("layers", TvIcon.Layers, "Рельеф", onOpenReliefMode),
                         TvFloatingBarAction("recenter", TvIcon.Recenter, "Обновить атлас", onRecenter),
@@ -228,43 +294,13 @@ fun MapHomeDarkScreen(
             }
         }
 
-        TvTactileDock(
-            modifier = Modifier.navigationBarsPadding(),
-        ) {
-            TvInverseHeaderPill(
-                title = "НОЧНОЙ АТЛАС · ЦЕНТР",
-                value = atlas.districtProgressValue,
-            )
-            TvMediaSummaryCard(
-                eyebrow = quest.eyebrowLabel,
-                title = quest.questTitle,
-                subtitle = quest.questSubtitle,
-                primaryMeta = quest.primaryMeta,
-                secondaryMeta = quest.secondaryMeta,
-                status = if (atlas.isRoutingInProgress) TvMediaSummaryStatus.Downloading else TvMediaSummaryStatus.Ready,
-                mediaTag = "Гараж ›",
-                mediaSlot = { TraVerseGarageThumbSlot() },
-                modifier = Modifier.clickable(onClick = onOpenGarage),
-            )
-            TvPrimaryButton(
-                title = quest.startButtonLabel,
-                onClick = onStartEveningQuest,
-                state = if (atlas.isRoutingInProgress) TvPrimaryButtonState.Loading else TvPrimaryButtonState.Default,
-            )
-            TvSecondaryButton(
-                title = "НОВЫЙ КВЕСТ В ТУМАН",
-                onClick = onGenerateNewQuest,
-                state = if (atlas.isRoutingInProgress) TvSecondaryButtonState.Disabled else TvSecondaryButtonState.Default,
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
-            ) {
-                TraVerseDockActionChip("ОФЛАЙН", onOpenOffline, Modifier.weight(1f))
-                TraVerseDockActionChip("0% ТУМАН", onOpenColdStartFog, Modifier.weight(1f))
-                TraVerseDockActionChip("ГАРАЖ", onOpenGarage, Modifier.weight(1f))
-            }
-        }
+        AtlasCompactQuestDock(
+            headerTitle = "ОТКРЫТО РАЙОНА",
+            atlas = atlas,
+            quest = quest,
+            onStartQuest = onStartEveningQuest,
+            onGenerateNewQuest = onGenerateNewQuest,
+        )
     }
 }
 
@@ -287,6 +323,11 @@ fun MapHomeOfflineScreen(
             .fillMaxSize()
             .background(theme.colors.surfaceBase),
     ) {
+        TraVerseSecondaryTopBar(
+            parentLabel = "Настройки",
+            screenTitle = "Офлайн-паки",
+            onBack = onBackToOnlineMap,
+        )
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -297,31 +338,18 @@ fun MapHomeOfflineScreen(
                 overlayLabel = atlas.privacyOverlayLabel,
             )
 
-            Column(
+            TvStatusBanner(
+                title = "ОФЛАЙН-РЕЖИМ · ЛОКАЛЬНЫЙ VALHALLA АКТИВЕН",
+                message = "Region Pack «${atlas.activePackName}» на устройстве: квесты, туман и запись GPS работают на 100% без сети.",
+                tone = TvStatusBannerTone.Amber,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = theme.metrics.spacingMd),
-                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
-            ) {
-                TvTopFloatingBar(
-                    title = "АВИАРЕЖИМ · ОФЛАЙН",
-                    onChipClick = onBackToOnlineMap,
-                    actions = listOf(
-                        TvFloatingBarAction("layers", TvIcon.Layers, "К карте", onBackToOnlineMap),
-                        TvFloatingBarAction("recenter", TvIcon.Recenter, "Обновить", onRecenter),
-                    ),
-                )
-                TvStatusBanner(
-                    title = "ОФЛАЙН-РЕЖИМ · ЛОКАЛЬНЫЙ VALHALLA АКТИВЕН",
-                    message = "Region Pack «${atlas.activePackName}» на устройстве: квесты, туман и запись GPS работают на 100% без сети.",
-                    tone = TvStatusBannerTone.Amber,
-                    modifier = Modifier.padding(horizontal = theme.metrics.safeAreaSide),
-                )
-            }
+                    .padding(horizontal = theme.metrics.safeAreaSide, vertical = theme.metrics.spacingMd),
+            )
         }
 
         TvTactileDock(
+            showGrabHandle = false,
             modifier = Modifier.navigationBarsPadding(),
         ) {
             TvInverseHeaderPill(
@@ -333,6 +361,7 @@ fun MapHomeOfflineScreen(
                 subtitle = atlas.activePackSummary,
                 actionLabel = if (atlas.activePackSizeMb > 0) "ГОТОВ" else "НЕТ",
                 state = if (atlas.activePackSizeMb > 0) TvDownloadRowState.Installed else TvDownloadRowState.Default,
+                onActionClick = onRecenter,
             )
             TvLeaderRow(
                 label = "АКТИВНЫЙ КВЕСТ",
@@ -387,7 +416,7 @@ fun MapHomeColdStartFogScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(theme.colors.surfaceBase),
+            .background(theme.mapFog.ground),
     ) {
         Box(
             modifier = Modifier
@@ -409,9 +438,7 @@ fun MapHomeColdStartFogScreen(
             )
         }
 
-        TvTactileDock(
-            modifier = Modifier.navigationBarsPadding(),
-        ) {
+        TvTactileDock {
             TvInverseHeaderPill(
                 title = "ЛИЧНЫЙ АТЛАС · 0 ГЕКСОВ",
                 value = "ГОТОВ К СТАРТУ",
@@ -446,7 +473,7 @@ fun MapReliefModeToggleScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(theme.colors.surfaceBase),
+            .background(theme.mapFog.ground),
     ) {
         Box(
             modifier = Modifier
@@ -488,9 +515,7 @@ fun MapReliefModeToggleScreen(
             }
         }
 
-        TvTactileDock(
-            modifier = Modifier.navigationBarsPadding(),
-        ) {
+        TvTactileDock {
             TvInverseHeaderPill(
                 title = "ПРОФИЛЬ ВЫСОТ КВЕСТА",
                 value = quest.reliefHeaderValue,

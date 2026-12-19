@@ -17,6 +17,14 @@ class MapEngineControllerTest {
         assertEquals(0.85, recording.opacity, 1e-6)
         assertFalse(recording.shimmerEnabled)
         assertTrue(recording.requestedShimmerEnabled)
+
+        val lightCfg = FogVisualConfig(fogTintRgba = FogTintRgba.ATLAS_LIGHT_FOG)
+        assertEquals(FogTintRgba.ATLAS_LIGHT_FRONTIER_STROKE, lightCfg.frontierStrokeRgba)
+        assertEquals(FogTintRgba.ATLAS_LIGHT_FRONTIER_HALO, lightCfg.frontierHaloRgba)
+
+        val darkCfg = FogVisualConfig(fogTintRgba = FogTintRgba.ATLAS_DARK_FOG)
+        assertEquals(FogTintRgba.ATLAS_DARK_FRONTIER_STROKE, darkCfg.frontierStrokeRgba)
+        assertEquals(FogTintRgba.ATLAS_DARK_FRONTIER_HALO, darkCfg.frontierHaloRgba)
     }
 
     @Test

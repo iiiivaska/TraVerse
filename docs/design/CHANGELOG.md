@@ -24,6 +24,24 @@
 
 ---
 
+## [2026-12-19] · rev-008 — TraVerse Design v1.1 PR-1: аддитивные токены C1+C2, frontier-only шейдер тумана (Metal + GLESv3) и Android UI/навигация/Гараж/HUD
+- **Автор / Агент**: Dev-агент (Antigravity) по утверждённой спецификации `[READY FOR DEV]` Флоу 6–8
+- **Тикет / PR**: #186
+- **Страница(ы) Figma**: `03 · Готово к разработке` (`14:3`, секции `178:875`, `179:865`, `180:957`), `01 · Дизайн-токены` (`12:2`)
+- **Ссылки на узлы**:
+  - Заголовок релиза `v1.1 [READY FOR DEV]`: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=178-865
+  - `[READY FOR DEV]` Флоу 6 · Единая навигация (`Tab Bar + Back + HUD Rule`): https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=178-875
+  - `[READY FOR DEV]` Флоу 7 · Чистый Гараж (3D-слот), Back, Данные и Настройки: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=179-865
+  - `[READY FOR DEV]` Флоу 8 · Карта C1+C2, Fog of War и Sunlight/Night HUD: https://www.figma.com/design/qUk9Mi2T6aDBg2O11pd6We/TraVerse?node-id=180-957
+- **Смена статуса**: `READY FOR DEV → В реализации (PR-1: токены + шейдер + Android; iOS — отдельный PR-2)`
+- **Ломающие изменения токенов / компонентов**: `Нет` *(строго аддитивное расширение `packages/design-system` с 147 до 235 переменных; сохранена 100% обратная совместимость v1.0 токенов и API `packages/map-fog-engine` для `apps/ios`)*
+- **Что изменилось**:
+  - В `packages/design-system/tokens/` добавлены семантические токены Гибрида C1+C2 (`map.ground/park/water/water-stroke/road-fill/road-casing/cycleway/contour/frontier-stroke/frontier-halo/track/planned-route`, `map.hex-interior-opacity = 0.0`, `surface.atlas-dock`, `surface.atlas-card`, `border.atlas-subtle`, `hud.maneuver-bg/maneuver-ink/timer-red/metric-accent`, `typography.font-size.hud-speed = 58` / `Display/HUDSpeed`), перегенерированы Swift, Kotlin и `map-tokens.json` (`0` нарушений `check_zero_hardcode.py` и Gate 1).
+  - В `packages/map-fog-engine` обновлён однопроходный фрагментный шейдер Fog of War (Metal iOS + GLESv3 Android) на правило C2: `0%` внутренних рёбер H3 и янтарный контур `~2.6px` + мягкий ореол `6–7px` строго по внешнему периметру раскрытых ячеек и Privacy Zone.
+  - В `apps/android` внедрены: картография C1 «Топо-Бумага и Янтарь» (День/Ночь), единый Material 3 `NavigationBar` (`80dp`, 4 вкладки `Атлас / Гараж / Данные / Настройки`) с авто-скрытием в Онбординге, `Active Ride HUD` и push-экранах, чистый Atlas Dock, чистый нативный Гараж со слотом `BikeShowcaseSlot3DReady` и скрабберами цепи/колодок, push-экран `GarageEditBike`, вкладки `Данные` и `Настройки`, а также непрозрачный Sunlight & Night HUD (`>12:1`, `58sp` скорость, красный таймер `30sp`, карточки `До финиша квеста` и `Открыто гексов`, `64dp` Пауза).
+
+---
+
 ## [2026-12-08] · rev-007 — Финализация `[IMPLEMENTED]` всех 5 флоу и выделение Team Library `TraVerse · Design System` (3 нативных режима, Figma Professional)
 - **Автор / Агент**: Design-агент (Antigravity)
 - **Тикет / PR**: #106 (фиксация мерджа `#101 · PR #104` iOS SwiftUI и `#102 · PR #105` Android Jetpack Compose)

@@ -32,6 +32,16 @@
       "$value": "{color.primitives.porcelain.50}",
       "$type": "color",
       "$description": "High-contrast inverted header capsule background"
+    },
+    "atlas-dock": {
+      "$value": "{color.primitives.atlas.night-dock}",
+      "$type": "color",
+      "$description": "Deep indigo matte dock surface for night topo map"
+    },
+    "atlas-card": {
+      "$value": "{color.primitives.atlas.night-card}",
+      "$type": "color",
+      "$description": "Deep indigo nested card surface inside dock"
     }
   },
   "border": {
@@ -49,6 +59,11 @@
       "$value": "{color.primitives.cobalt.400}",
       "$type": "color",
       "$description": "Keyboard and selected control focus ring"
+    },
+    "atlas-subtle": {
+      "$value": "{color.primitives.atlas.night-border}",
+      "$type": "color",
+      "$description": "Deep indigo subtle card border"
     }
   },
   "ink": {
@@ -150,6 +165,93 @@
       "$value": "{color.primitives.cobalt.400}",
       "$type": "color",
       "$description": "Explored corridor outline stroke on map canvas"
+    },
+    "ground": {
+      "$value": "{color.primitives.atlas.night-ground}",
+      "$type": "color",
+      "$description": "Deep indigo night basemap background"
+    },
+    "park": {
+      "$value": "{color.primitives.atlas.park-dark}",
+      "$type": "color",
+      "$description": "Night parks, greens, and pine woodland fill"
+    },
+    "water": {
+      "$value": "{color.primitives.atlas.water-dark}",
+      "$type": "color",
+      "$description": "Night sapphire rivers, canals, and lakes fill"
+    },
+    "water-stroke": {
+      "$value": "{color.primitives.atlas.water-stroke-dark}",
+      "$type": "color",
+      "$description": "Night water shoreline casing stroke"
+    },
+    "road-fill": {
+      "$value": "{color.primitives.atlas.road-fill-dark}",
+      "$type": "color",
+      "$description": "Night primary and secondary road fill"
+    },
+    "road-casing": {
+      "$value": "{color.primitives.atlas.road-casing-dark}",
+      "$type": "color",
+      "$description": "Night road casing outline"
+    },
+    "cycleway": {
+      "$value": "{color.primitives.atlas.cycleway-dark}",
+      "$type": "color",
+      "$description": "Night mint dashed cycleway stroke"
+    },
+    "contour": {
+      "$value": "{color.primitives.atlas.contour-dark}",
+      "$type": "color",
+      "$description": "Night topographic relief contour line at 55% opacity"
+    },
+    "frontier-stroke": {
+      "$value": "{color.primitives.amber.400}",
+      "$type": "color",
+      "$description": "Night outer frontier boundary stroke on revealed fog perimeter"
+    },
+    "frontier-halo": {
+      "$value": "{color.primitives.atlas.frontier-halo-dark}",
+      "$type": "color",
+      "$description": "Night soft outer amber halo along fog frontier"
+    },
+    "track": {
+      "$value": "{color.primitives.atlas.track-dark}",
+      "$type": "color",
+      "$description": "Night recorded and active track stroke"
+    },
+    "planned-route": {
+      "$value": "{color.primitives.amber.400}",
+      "$type": "color",
+      "$description": "Night dashed planned exploration route into fog"
+    },
+    "hex-interior-opacity": {
+      "$value": 0.0,
+      "$type": "number",
+      "$description": "Zero interior H3 grid opacity inside revealed area (frontier-only boundary rule)"
+    }
+  },
+  "hud": {
+    "maneuver-bg": {
+      "$value": "{color.primitives.amber.400}",
+      "$type": "color",
+      "$description": "High-contrast amber turn maneuver banner background"
+    },
+    "maneuver-ink": {
+      "$value": "{color.primitives.slate.950}",
+      "$type": "color",
+      "$description": "Deep graphite ink on maneuver banner"
+    },
+    "timer-red": {
+      "$value": "{color.primitives.vermilion.400}",
+      "$type": "color",
+      "$description": "High-legibility night red ride timer readout"
+    },
+    "metric-accent": {
+      "$value": "{color.primitives.amber.400}",
+      "$type": "color",
+      "$description": "Amber HUD secondary metric highlight"
     }
   }
 }

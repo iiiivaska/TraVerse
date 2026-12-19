@@ -176,19 +176,19 @@
       },
       "fog": {
         "light": {
-          "$value": "#D6DCE6C7",
+          "$value": "#DFD9CCC7",
           "$type": "color",
-          "$description": "AtlasLight GPU fog overlay tint at 78% opacity"
+          "$description": "AtlasLight warm parchment GPU fog overlay tint at 78% opacity"
         },
         "dark": {
-          "$value": "#0B0E14CC",
+          "$value": "#090D14D6",
           "$type": "color",
-          "$description": "AtlasDark GPU fog overlay tint at 80% opacity"
+          "$description": "AtlasDark deep indigo GPU fog overlay tint at 84% opacity"
         },
         "sunlight": {
-          "$value": "#C8D0DCB8",
+          "$value": "#DFD9CCBD",
           "$type": "color",
-          "$description": "SunlightHUD GPU fog overlay tint at 72% opacity"
+          "$description": "SunlightHUD warm parchment GPU fog overlay tint at 74% opacity"
         }
       },
       "privacy": {
@@ -201,6 +201,143 @@
           "$value": "#A78BFA47",
           "$type": "color",
           "$description": "Dark mode map privacy mask overlay at 28% opacity"
+        }
+      },
+      "atlas": {
+        "paper-dock": {
+          "$value": "#FCFBF8",
+          "$type": "color",
+          "$description": "Warm paper light dock surface"
+        },
+        "paper-card": {
+          "$value": "#F2EEE5",
+          "$type": "color",
+          "$description": "Warm paper light nested card surface"
+        },
+        "paper-border": {
+          "$value": "#DDD5C5",
+          "$type": "color",
+          "$description": "Warm paper light subtle hairline border"
+        },
+        "paper-ground": {
+          "$value": "#F3EFE6",
+          "$type": "color",
+          "$description": "Swiss topo warm paper basemap ground"
+        },
+        "night-dock": {
+          "$value": "#141A24",
+          "$type": "color",
+          "$description": "Deep indigo dark dock surface"
+        },
+        "night-card": {
+          "$value": "#1C2432",
+          "$type": "color",
+          "$description": "Deep indigo dark nested card surface"
+        },
+        "night-border": {
+          "$value": "#2A3548",
+          "$type": "color",
+          "$description": "Deep indigo dark subtle border"
+        },
+        "night-ground": {
+          "$value": "#121821",
+          "$type": "color",
+          "$description": "Deep indigo dark basemap ground"
+        },
+        "park-light": {
+          "$value": "#C6E2BE",
+          "$type": "color",
+          "$description": "Daylight basemap park and woodland fill"
+        },
+        "park-dark": {
+          "$value": "#173328",
+          "$type": "color",
+          "$description": "Night basemap pine park and woodland fill"
+        },
+        "water-light": {
+          "$value": "#8FC4EE",
+          "$type": "color",
+          "$description": "Daylight basemap river and lake fill"
+        },
+        "water-dark": {
+          "$value": "#102C49",
+          "$type": "color",
+          "$description": "Night basemap sapphire river and lake fill"
+        },
+        "water-stroke-light": {
+          "$value": "#5FA0D6",
+          "$type": "color",
+          "$description": "Daylight basemap water shoreline stroke"
+        },
+        "water-stroke-dark": {
+          "$value": "#1D4D7B",
+          "$type": "color",
+          "$description": "Night basemap water shoreline stroke"
+        },
+        "road-fill-dark": {
+          "$value": "#293445",
+          "$type": "color",
+          "$description": "Night basemap road fill"
+        },
+        "road-casing-light": {
+          "$value": "#C9C2B4",
+          "$type": "color",
+          "$description": "Daylight basemap road casing for sun contrast"
+        },
+        "road-casing-dark": {
+          "$value": "#090D12",
+          "$type": "color",
+          "$description": "Night basemap road casing"
+        },
+        "cycleway-light": {
+          "$value": "#147D3F",
+          "$type": "color",
+          "$description": "Daylight dashed cycleway highlight"
+        },
+        "cycleway-dark": {
+          "$value": "#34D399",
+          "$type": "color",
+          "$description": "Night mint dashed cycleway highlight"
+        },
+        "contour-light": {
+          "$value": "#B59B728C",
+          "$type": "color",
+          "$description": "Daylight topographic elevation contour at 55% opacity"
+        },
+        "contour-dark": {
+          "$value": "#4755698C",
+          "$type": "color",
+          "$description": "Night topographic elevation contour at 55% opacity"
+        },
+        "frontier-light": {
+          "$value": "#D98B00",
+          "$type": "color",
+          "$description": "Daylight outer frontier boundary stroke"
+        },
+        "frontier-halo-light": {
+          "$value": "#F5A6002E",
+          "$type": "color",
+          "$description": "Daylight outer frontier soft halo at 18% opacity"
+        },
+        "frontier-halo-dark": {
+          "$value": "#FFB81C3D",
+          "$type": "color",
+          "$description": "Night outer frontier soft halo at 24% opacity"
+        },
+        "track-dark": {
+          "$value": "#F8FAFC",
+          "$type": "color",
+          "$description": "Night recorded track high-contrast stroke"
+        },
+        "route-light": {
+          "$value": "#D97706",
+          "$type": "color",
+          "$description": "Daylight dashed planned route into fog"
+        },
+        "metric-amber-light": {
+          "$value": "#C87D00",
+          "$type": "color",
+          "$description": "Daylight high-legibility HUD metric amber accent"
         }
       }
     }

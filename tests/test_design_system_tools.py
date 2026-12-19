@@ -39,14 +39,16 @@ def _copy_design_system(dst: Path) -> Path:
 class TestDesignSystemTokenSSOT(unittest.TestCase):
     def test_live_tokens_valid_and_zero_drift(self) -> None:
         vt = token_gen.validate_tokens(DS_ROOT)
-        self.assertEqual(vt.variable_count, 147)
-        self.assertEqual(len(vt.primitives), 37)
+        self.assertEqual(vt.variable_count, 235)
+        self.assertEqual(len(vt.primitives), 64)
         self.assertEqual(len(vt.themes), 3)
         for theme in vt.themes.values():
-            self.assertEqual(len(theme.tokens), 27)
+            self.assertEqual(len(theme.tokens), 46)
+            self.assertEqual(theme.scalars.get("map.hex-interior-opacity"), 0.0)
         self.assertEqual(len(vt.metrics), 18)
-        self.assertEqual(len(vt.font_families) + len(vt.font_sizes), 11)
-        self.assertEqual(len(vt.text_styles), 11)
+        self.assertEqual(len(vt.font_families) + len(vt.font_sizes), 12)
+        self.assertEqual(len(vt.text_styles), 12)
+        self.assertEqual(vt.font_sizes.get("typography.font-size.hud-speed"), 58.0)
         self.assertEqual(len(vt.elevation), 3)
         self.assertEqual(token_gen.run_generator(DS_ROOT, check=True), 0)
 

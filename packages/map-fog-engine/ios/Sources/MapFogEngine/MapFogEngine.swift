@@ -47,12 +47,25 @@ public struct FogTintRGBA: Sendable, Equatable {
         self.a = min(max(a, 0.0), 1.0)
     }
 
-    /// Atlas Light fog preset (`#D6DCE6C7`, alpha `0.78`).
-    public static let atlasLightFog = FogTintRGBA(r: 0.839216, g: 0.862745, b: 0.901961, a: 0.780392)
-    /// Atlas Dark fog preset (`#0B0E14CC`, alpha `0.80`).
-    public static let atlasDarkFog = FogTintRGBA(r: 0.043137, g: 0.054902, b: 0.078431, a: 0.80)
-    /// High-contrast Sunlight HUD fog preset (`#C8D0DCB8`, alpha `0.72`).
-    public static let sunlightHudFog = FogTintRGBA(r: 0.784314, g: 0.815686, b: 0.862745, a: 0.721569)
+    /// Atlas Light warm parchment fog preset (`#DFD9CCC7`, alpha `0.78`).
+    public static let atlasLightFog = FogTintRGBA(r: 0.874510, g: 0.850980, b: 0.800000, a: 0.780392)
+    /// Atlas Dark deep indigo fog preset (`#090D14D6`, alpha `0.84`).
+    public static let atlasDarkFog = FogTintRGBA(r: 0.035294, g: 0.050980, b: 0.078431, a: 0.839216)
+    /// High-contrast Sunlight HUD warm parchment fog preset (`#DFD9CCBD`, alpha `0.74`).
+    public static let sunlightHudFog = FogTintRGBA(r: 0.874510, g: 0.850980, b: 0.800000, a: 0.741176)
+
+    /// Daylight outer frontier stroke (`#D98B00`).
+    public static let atlasLightFrontierStroke = FogTintRGBA(r: 0.850980, g: 0.545098, b: 0.0, a: 1.0)
+    /// Night outer frontier stroke (`#FFB81C`).
+    public static let atlasDarkFrontierStroke = FogTintRGBA(r: 1.0, g: 0.721569, b: 0.109804, a: 1.0)
+    /// Daylight outer frontier halo (`#F5A600` @ `0.18`).
+    public static let atlasLightFrontierHalo = FogTintRGBA(r: 0.960784, g: 0.650980, b: 0.0, a: 0.180392)
+    /// Night outer frontier halo (`#FFB81C` @ `0.24`).
+    public static let atlasDarkFrontierHalo = FogTintRGBA(r: 1.0, g: 0.721569, b: 0.109804, a: 0.239216)
+
+    internal var isDarkLuminance: Bool {
+        (0.2126 * r + 0.7152 * g + 0.0722 * b) < 0.35
+    }
 }
 
 /// Visual configuration for the single-pass Fog of War composite.
@@ -64,6 +77,8 @@ public struct FogVisualConfig: Sendable, Equatable {
     public let opacity: Double
     public let edgeSoftness: Double
     public let fogTintRgba: FogTintRGBA
+    public let frontierStrokeRgba: FogTintRGBA
+    public let frontierHaloRgba: FogTintRGBA
     public let isRecordingActive: Bool
     public let requestedShimmerEnabled: Bool
 
@@ -77,11 +92,17 @@ public struct FogVisualConfig: Sendable, Equatable {
         edgeSoftness: Double = 0.25,
         fogTintRgba: FogTintRGBA = .atlasLightFog,
         isRecordingActive: Bool = false,
-        shimmerEnabled: Bool = false
+        shimmerEnabled: Bool = false,
+        frontierStrokeRgba: FogTintRGBA? = nil,
+        frontierHaloRgba: FogTintRGBA? = nil
     ) {
         self.opacity = min(max(opacity, Self.minOpacity), Self.maxOpacity)
         self.edgeSoftness = min(max(edgeSoftness, 0.0), 1.0)
         self.fogTintRgba = fogTintRgba
+        self.frontierStrokeRgba = frontierStrokeRgba
+            ?? (fogTintRgba.isDarkLuminance ? .atlasDarkFrontierStroke : .atlasLightFrontierStroke)
+        self.frontierHaloRgba = frontierHaloRgba
+            ?? (fogTintRgba.isDarkLuminance ? .atlasDarkFrontierHalo : .atlasLightFrontierHalo)
         self.isRecordingActive = isRecordingActive
         self.requestedShimmerEnabled = shimmerEnabled
     }
@@ -93,7 +114,9 @@ public struct FogVisualConfig: Sendable, Equatable {
             edgeSoftness: edgeSoftness,
             fogTintRgba: fogTintRgba,
             isRecordingActive: active,
-            shimmerEnabled: requestedShimmerEnabled
+            shimmerEnabled: requestedShimmerEnabled,
+            frontierStrokeRgba: frontierStrokeRgba,
+            frontierHaloRgba: frontierHaloRgba
         )
     }
 }

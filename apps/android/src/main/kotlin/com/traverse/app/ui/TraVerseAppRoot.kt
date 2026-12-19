@@ -5,10 +5,15 @@ import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -22,6 +27,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -33,7 +39,10 @@ import com.traverse.app.di.RegionPackInstallCoordinator
 import com.traverse.app.di.TraVerseAppGraph
 import com.traverse.app.ui.components.LiveMapCameraPolicy
 import com.traverse.app.ui.components.LocalMapHost
+import com.traverse.app.ui.components.TraVerseBottomNavigationBar
+import com.traverse.app.ui.flows.DataHubScreen
 import com.traverse.app.ui.flows.GarageBikeDetailDefaultScreen
+import com.traverse.app.ui.flows.GarageEditBikeScreen
 import com.traverse.app.ui.flows.ImportLocalBulkZipScreen
 import com.traverse.app.ui.flows.MapHomeColdStartFogScreen
 import com.traverse.app.ui.flows.MapHomeDarkScreen
@@ -51,6 +60,7 @@ import com.traverse.app.ui.flows.PostRideShareCardPrivacyZoneScreen
 import com.traverse.app.ui.flows.RideHudActiveSunlightScreen
 import com.traverse.app.ui.flows.RideHudGpsLostTunnelScreen
 import com.traverse.app.ui.flows.SettingsBackupManualZipScreen
+import com.traverse.app.ui.flows.SettingsHubScreen
 import com.traverse.app.ui.flows.SettingsPrivacyZoneEditScreen
 import com.traverse.app.ui.io.AndroidActivityImportBuilder
 import com.traverse.app.ui.io.AndroidAtlasBackupGateway
@@ -62,15 +72,18 @@ import com.traverse.app.ui.io.AndroidShareExportGateway
 import com.traverse.app.ui.io.AndroidWalCrashRecovery
 import com.traverse.app.ui.io.TraVerseRideRecordingService
 import com.traverse.app.ui.model.BikeGarageIntentFactory
+import com.traverse.app.ui.model.BikeProfileRouteSyncPolicy
 import com.traverse.app.ui.model.InitialQuestTriggerPolicy
 import com.traverse.app.ui.model.PrivacyZoneChooserAction
 import com.traverse.app.ui.model.PrivacyZoneEditorCoordinator
 import com.traverse.app.ui.model.RideHudActiveTimer
 import com.traverse.app.ui.model.TraVerseUiProjector
+import com.traverse.app.ui.navigation.RootTab
 import com.traverse.app.ui.navigation.TraVerseDestination
 import com.traverse.app.ui.navigation.TraVerseNavigationState
 import com.traverse.designsystem.TvThemeProvider
 import com.traverse.designsystem.components.TvToastTone
+import com.traverse.designsystem.generated.LocalTvTheme
 import com.traverse.designsystem.generated.TvTheme
 import com.traverse.designsystem.generated.TvThemeMode
 import com.traverse.domain.entitlements.ProductSku
@@ -139,6 +152,17 @@ fun TraVerseAppRoot(
     var privacyStatusMessage by remember { mutableStateOf<String?>(null) }
     var privacyStatusTone by remember { mutableStateOf(TvToastTone.Info) }
     var chainWearSliderOverride by remember { mutableStateOf<Float?>(null) }
+    var padsWearSliderOverride by remember { mutableStateOf<Float?>(null) }
+    var editingGarageBikeId by rememberSaveable { mutableStateOf<String?>(null) }
+    var isEditingExistingBike by rememberSaveable { mutableStateOf(false) }
+    var userDarkThemeEnabled by rememberSaveable(initialThemeOverride, initialDestination) {
+        mutableStateOf(
+            initialThemeOverride == TvThemeMode.AtlasDark ||
+                initialDestination == TraVerseDestination.MapHomeDark ||
+                initialDestination == TraVerseDestination.RideHudActiveNight,
+        )
+    }
+    var lastRoutedBikeProfile by remember { mutableStateOf<BikeValhallaProfile?>(null) }
     var pendingPromotePrimaryBikeId by remember { mutableStateOf<UuidV7?>(null) }
     var backupStatusMessage by remember { mutableStateOf<String?>(null) }
     var backupStatusTone by remember { mutableStateOf(TvToastTone.Info) }
@@ -253,15 +277,28 @@ fun TraVerseAppRoot(
             }
             currentQuestSectorTitle = plan.sectorTitleRu
             appGraph.routingAdapter.setDefaultBikeProfile(activeBikeProfile)
-            withContext(Dispatchers.IO) {
-                runCatching { appGraph.ensureRoutingOpenForPack() }
+            val routingOpened = withContext(Dispatchers.IO) {
+                runCatching { appGraph.ensureRoutingOpenForPack() }.getOrDefault(false)
             }
-            appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.CalculateRoute(plan.waypoints))
+            if (routingOpened || appGraph.routingAdapter.isOpen()) {
+                appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.CalculateRoute(plan.waypoints))
+            }
         }
     }
 
     LaunchedEffect(activeBikeProfile) {
         appGraph.routingAdapter.setDefaultBikeProfile(activeBikeProfile)
+        val previous = lastRoutedBikeProfile
+        lastRoutedBikeProfile = activeBikeProfile
+        if (BikeProfileRouteSyncPolicy.shouldRecomputePlannedRoute(
+                previousProfile = previous,
+                currentProfile = activeBikeProfile,
+                hasPlannedRoute = atlasRootState.plannedRoute != null,
+                isRoutingInProgress = atlasRootState.isRoutingInProgress,
+            )
+        ) {
+            requestQuestCalculation(questVariantIndex)
+        }
     }
 
     LaunchedEffect(activeHudState.phase, activeHudState.startedAtMs) {
@@ -355,7 +392,8 @@ fun TraVerseAppRoot(
     }
 
     LaunchedEffect(navState.current) {
-        if (navState.current == TraVerseDestination.ImportLocalBulkZip ||
+        if (navState.current == TraVerseDestination.DataHub ||
+            navState.current == TraVerseDestination.ImportLocalBulkZip ||
             navState.current == TraVerseDestination.SettingsBackupManualZip
         ) {
             refreshDatabaseSummary()
@@ -396,6 +434,14 @@ fun TraVerseAppRoot(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val preferredHudDestination: () -> TraVerseDestination = {
+        if (userDarkThemeEnabled || navState.current == TraVerseDestination.MapHomeDark) {
+            TraVerseDestination.RideHudActiveNight
+        } else {
+            TraVerseDestination.RideHudActiveSunlight
+        }
+    }
+
     val beginRideAndEnterHud: (String) -> Unit = { title ->
         val activeBikeId = appGraph.bikeGarageViewModel.uiState.value.activeBikeId
         val hudPhase = appGraph.activeRideHudViewModel.uiState.value.phase
@@ -408,7 +454,7 @@ fun TraVerseAppRoot(
                 ),
             )
         }
-        navState = navState.navigateTo(TraVerseDestination.RideHudActiveSunlight)
+        navState = navState.navigateTo(preferredHudDestination())
     }
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
@@ -426,7 +472,7 @@ fun TraVerseAppRoot(
             if (granted) {
                 beginRideAndEnterHud(requestedTitle)
             } else {
-                navState = navState.navigateTo(TraVerseDestination.RideHudActiveSunlight)
+                navState = navState.navigateTo(preferredHudDestination())
             }
         }
     }
@@ -713,10 +759,12 @@ fun TraVerseAppRoot(
                     }
                     is BikeGarageEffect.BikeDeleted -> {
                         chainWearSliderOverride = null
+                        padsWearSliderOverride = null
                         refreshDatabaseSummary()
                     }
                     is BikeGarageEffect.ActiveBikeChanged -> {
                         chainWearSliderOverride = null
+                        padsWearSliderOverride = null
                     }
                     is BikeGarageEffect.PaywallRequired -> {
                         navState = navState.navigateTo(TraVerseDestination.PaywallProOffer)
@@ -802,12 +850,20 @@ fun TraVerseAppRoot(
         navState = navState.popBack()
     }
 
-    val activeThemeMode = navState.resolveThemeMode(initialThemeOverride)
+    val preferredThemeMode = if (userDarkThemeEnabled) TvThemeMode.AtlasDark else TvThemeMode.AtlasLight
+    val activeThemeMode = navState.resolveThemeMode(initialThemeOverride ?: preferredThemeMode)
     LaunchedEffect(activeThemeMode, onActiveThemeChanged) {
         onActiveThemeChanged?.invoke(activeThemeMode)
     }
     val navigateTo: (TraVerseDestination) -> Unit = { target ->
         navState = navState.navigateTo(target)
+    }
+    val navigateBackOrToTab: (RootTab) -> Unit = { fallbackTab ->
+        navState = if (navState.canGoBack) {
+            navState.popBack()
+        } else {
+            navState.selectRootTab(fallbackTab, isDarkTheme = userDarkThemeEnabled)
+        }
     }
 
     val openPrivacyEditor: (String?) -> Unit = { id ->
@@ -914,7 +970,27 @@ fun TraVerseAppRoot(
                 dismissButton = { TextButton(onClick = { choosingPrivacyZone = false }) { Text("Отмена") } },
             )
         }
-        when (navState.current) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = LocalTvTheme.current.colors.surfaceBase,
+            contentWindowInsets = WindowInsets(0.dp),
+            bottomBar = {
+                if (navState.isTabBarVisible) {
+                    TraVerseBottomNavigationBar(
+                        activeTab = navState.activeRootTab,
+                        onSelectTab = { tab ->
+                            navState = navState.selectRootTab(tab, isDarkTheme = userDarkThemeEnabled)
+                        },
+                    )
+                }
+            },
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+            ) {
+                when (navState.current) {
             TraVerseDestination.OnboardingWelcomeZeroLogin -> {
                 OnboardingWelcomeZeroLoginScreen(
                     onOpenAtlas = { navigateTo(TraVerseDestination.OnboardingRegionPackDownloading) },
@@ -984,9 +1060,9 @@ fun TraVerseAppRoot(
                     },
                     onContinueFree = {
                         appGraph.paywallViewModel.onIntent(PaywallIntent.ContinueFree)
-                        navState = navState.resetTo(TraVerseDestination.MapHomeDefault)
+                        navState = navState.selectRootTab(RootTab.ATLAS, isDarkTheme = userDarkThemeEnabled)
                     },
-                    onOpenGarage = { navigateTo(TraVerseDestination.GarageBikeDetailDefault) },
+                    onOpenGarage = { navState = navState.selectRootTab(RootTab.GARAGE, isDarkTheme = userDarkThemeEnabled) },
                     onRestorePurchases = { appGraph.paywallViewModel.onIntent(PaywallIntent.RestorePurchases) },
                 )
             }
@@ -998,7 +1074,10 @@ fun TraVerseAppRoot(
                 MapHomeDefaultScreen(
                     atlas = atlas,
                     quest = questProjection,
-                    onOpenDarkTheme = { navigateTo(TraVerseDestination.MapHomeDark) },
+                    onOpenDarkTheme = {
+                        userDarkThemeEnabled = true
+                        navState = navState.selectRootTab(RootTab.ATLAS, isDarkTheme = true)
+                    },
                     onOpenReliefMode = { navigateTo(TraVerseDestination.MapReliefModeToggle) },
                     onRecenter = {
                         mapHost?.requestRecenter()
@@ -1010,10 +1089,6 @@ fun TraVerseAppRoot(
                         questVariantIndex = nextVariant
                         requestQuestCalculation(nextVariant)
                     },
-                    onOpenGarage = { navigateTo(TraVerseDestination.GarageBikeDetailDefault) },
-                    onOpenImport = { navigateTo(TraVerseDestination.ImportLocalBulkZip) },
-                    onOpenPrivacy = choosePrivacyZone,
-                    onOpenPaywall = { navigateTo(TraVerseDestination.PaywallProOffer) },
                 )
             }
 
@@ -1024,7 +1099,10 @@ fun TraVerseAppRoot(
                 MapHomeDarkScreen(
                     atlas = atlas,
                     quest = questProjection,
-                    onOpenLightTheme = { navigateTo(TraVerseDestination.MapHomeDefault) },
+                    onOpenLightTheme = {
+                        userDarkThemeEnabled = false
+                        navState = navState.selectRootTab(RootTab.ATLAS, isDarkTheme = false)
+                    },
                     onOpenReliefMode = { navigateTo(TraVerseDestination.MapReliefModeToggle) },
                     onRecenter = {
                         mapHost?.requestRecenter()
@@ -1036,13 +1114,6 @@ fun TraVerseAppRoot(
                         questVariantIndex = nextVariant
                         requestQuestCalculation(nextVariant)
                     },
-                    onOpenOffline = {
-                        questExportStatusMessage = null
-                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.SetOfflineStatus(true))
-                        navigateTo(TraVerseDestination.MapHomeOffline)
-                    },
-                    onOpenColdStartFog = { navigateTo(TraVerseDestination.MapHomeColdStartFog) },
-                    onOpenGarage = { navigateTo(TraVerseDestination.GarageBikeDetailDefault) },
                 )
             }
 
@@ -1057,7 +1128,7 @@ fun TraVerseAppRoot(
                     questExportStatusTone = questExportStatusTone,
                     onBackToOnlineMap = {
                         appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.SetOfflineStatus(false))
-                        navigateTo(TraVerseDestination.MapHomeDefault)
+                        navigateBackOrToTab(RootTab.SETTINGS)
                     },
                     onStartOfflineRide = { startQuestAndEnterHud(questProjection.questTitle) },
                     onExportQuestGpx = {
@@ -1109,16 +1180,20 @@ fun TraVerseAppRoot(
                     onOpenImport = { navigateTo(TraVerseDestination.ImportLocalBulkZip) },
                     onBuildFirstQuest = {
                         requestQuestCalculation(questVariantIndex)
-                        navigateTo(TraVerseDestination.MapHomeDefault)
+                        navState = navState.selectRootTab(RootTab.ATLAS, isDarkTheme = userDarkThemeEnabled)
                     },
-                    onOpenDefaultMap = { navigateTo(TraVerseDestination.MapHomeDefault) },
+                    onOpenDefaultMap = {
+                        navState = navState.selectRootTab(RootTab.ATLAS, isDarkTheme = userDarkThemeEnabled)
+                    },
                 )
             }
 
             TraVerseDestination.MapReliefModeToggle -> {
                 MapReliefModeToggleScreen(
                     quest = questProjection,
-                    onSwitchToAtlas = { navigateTo(TraVerseDestination.MapHomeDefault) },
+                    onSwitchToAtlas = {
+                        navState = navState.selectRootTab(RootTab.ATLAS, isDarkTheme = userDarkThemeEnabled)
+                    },
                     onStartReliefRide = { startQuestAndEnterHud(questProjection.questTitle) },
                     onRecenter = {
                         mapHost?.requestRecenter()
@@ -1127,7 +1202,9 @@ fun TraVerseAppRoot(
                 )
             }
 
-            TraVerseDestination.RideHudActiveSunlight -> {
+            TraVerseDestination.RideHudActiveSunlight,
+            TraVerseDestination.RideHudActiveNight,
+            -> {
                 val hudState = activeHudState
                 val questTargetKm = liveQuestMetrics.distanceKm.takeIf { it > 0.0 }
                 val projectedHud = remember(
@@ -1180,6 +1257,14 @@ fun TraVerseAppRoot(
                     onFinishRide = {
                         appGraph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.FinishRide)
                     },
+                    onToggleNightHud = {
+                        val nextHud = if (navState.current == TraVerseDestination.RideHudActiveNight) {
+                            TraVerseDestination.RideHudActiveSunlight
+                        } else {
+                            TraVerseDestination.RideHudActiveNight
+                        }
+                        navState = navState.navigateTo(nextHud, replaceTop = true)
+                    },
                 )
             }
 
@@ -1190,7 +1275,7 @@ fun TraVerseAppRoot(
                     if (hudState.phase == RideRecordingPhase.RECORDING &&
                         hudState.confirmedFixCount > fixCountOnTunnelEntry
                     ) {
-                        navigateTo(TraVerseDestination.RideHudActiveSunlight)
+                        navigateTo(preferredHudDestination())
                     }
                 }
                 val hud = remember(
@@ -1220,7 +1305,7 @@ fun TraVerseAppRoot(
                         if (hudState.phase == RideRecordingPhase.PAUSED) {
                             appGraph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.ResumeRide)
                         }
-                        navigateTo(TraVerseDestination.RideHudActiveSunlight)
+                        navigateTo(preferredHudDestination())
                     },
                 )
             }
@@ -1252,7 +1337,9 @@ fun TraVerseAppRoot(
                         }
                         navigateTo(TraVerseDestination.PostRideShareCardPrivacyZone)
                     },
-                    onBackToAtlas = { navState = navState.resetTo(TraVerseDestination.MapHomeDefault) },
+                    onBackToAtlas = {
+                        navState = navState.selectRootTab(RootTab.ATLAS, isDarkTheme = userDarkThemeEnabled)
+                    },
                 )
             }
 
@@ -1283,7 +1370,70 @@ fun TraVerseAppRoot(
                             appGraph.postRideSummaryViewModel.onIntent(PostRideSummaryIntent.ConfirmExport)
                         }
                     },
-                    onBackToAtlas = { navState = navState.resetTo(TraVerseDestination.MapHomeDefault) },
+                    onBackToAtlas = {
+                        navState = navState.selectRootTab(RootTab.ATLAS, isDarkTheme = userDarkThemeEnabled)
+                    },
+                )
+            }
+
+            TraVerseDestination.DataHub -> {
+                val importState by appGraph.bulkImportViewModel.uiState.collectAsStateWithLifecycle()
+                val bulkImport = remember(
+                    importState,
+                    usePreviewFixtures,
+                    importReadErrorMessage,
+                    selectedImportArchiveName,
+                    activeBikeItem?.bike?.name,
+                ) {
+                    val base = TraVerseUiProjector.projectBulkImport(
+                        state = importState,
+                        usePreviewFixtures = usePreviewFixtures,
+                        selectedArchiveName = selectedImportArchiveName,
+                        activeBikeName = activeBikeItem?.bike?.name,
+                    )
+                    if (!importReadErrorMessage.isNullOrBlank()) {
+                        base.copy(errorMessage = importReadErrorMessage)
+                    } else {
+                        base
+                    }
+                }
+                DataHubScreen(
+                    bulkImport = bulkImport,
+                    databaseSummary = databaseSummary,
+                    backupStatusMessage = backupStatusMessage,
+                    backupStatusTone = backupStatusTone,
+                    isBackupBusy = isBackupBusy,
+                    onPickImportFiles = {
+                        if (AndroidActivityImportBuilder.canStartNewImportSelection(importState.phase)) {
+                            importReadErrorMessage = null
+                            activityImportLauncher.launch(arrayOf("*/*"))
+                        }
+                    },
+                    onOpenImportDetails = { navigateTo(TraVerseDestination.ImportLocalBulkZip) },
+                    onExportAtlasZip = { exportBackupLauncher.launch("traverse-atlas-backup.zip") },
+                    onRestoreAtlasZip = {
+                        restoreBackupLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
+                    },
+                    onOpenBackupDetails = { navigateTo(TraVerseDestination.SettingsBackupManualZip) },
+                )
+            }
+
+            TraVerseDestination.SettingsHub -> {
+                val atlas = remember(atlasRootState, usePreviewFixtures, activePrivacyZoneCount) {
+                    TraVerseUiProjector.projectAtlas(atlasRootState, usePreviewFixtures, activePrivacyZoneCount)
+                }
+                val paywallState by appGraph.paywallViewModel.uiState.collectAsStateWithLifecycle()
+                SettingsHubScreen(
+                    atlas = atlas,
+                    isDarkTheme = userDarkThemeEnabled,
+                    hasProAccess = paywallState.accessState.hasProAccess,
+                    onOpenPrivacyZones = choosePrivacyZone,
+                    onOpenOfflinePacks = {
+                        questExportStatusMessage = null
+                        navigateTo(TraVerseDestination.MapHomeOffline)
+                    },
+                    onToggleDarkTheme = { dark -> userDarkThemeEnabled = dark },
+                    onOpenPaywall = { navigateTo(TraVerseDestination.PaywallProOffer) },
                 )
             }
 
@@ -1311,7 +1461,7 @@ fun TraVerseAppRoot(
                 ImportLocalBulkZipScreen(
                     bulkImport = bulkImport,
                     databaseSummary = databaseSummary,
-                    onBackToAtlas = { navigateTo(TraVerseDestination.MapHomeDefault) },
+                    onBackToAtlas = { navigateBackOrToTab(RootTab.DATA) },
                     onOpenPrivacyZone = choosePrivacyZone,
                     onPickSingleFile = {
                         if (AndroidActivityImportBuilder.canStartNewImportSelection(importState.phase)) {
@@ -1391,7 +1541,7 @@ fun TraVerseAppRoot(
                         appGraph.privacyZoneViewModel.onIntent(PrivacyZoneIntent.DeleteZone(targetId))
                     },
                     onOpenManualBackup = { navigateTo(TraVerseDestination.SettingsBackupManualZip) },
-                    onBackToAtlas = { navigateTo(TraVerseDestination.MapHomeDefault) },
+                    onBackToAtlas = { navigateBackOrToTab(RootTab.SETTINGS) },
                 )
             }
 
@@ -1399,6 +1549,7 @@ fun TraVerseAppRoot(
                 val garage = remember(
                     garageRootState,
                     chainWearSliderOverride,
+                    padsWearSliderOverride,
                     usePreviewFixtures,
                     wearOffsetsByBikeId,
                 ) {
@@ -1407,38 +1558,36 @@ fun TraVerseAppRoot(
                         chainSliderOverride = chainWearSliderOverride,
                         usePreviewFixtures = usePreviewFixtures,
                         wearOffsetsByBikeId = wearOffsetsByBikeId,
+                        padsSliderOverride = padsWearSliderOverride,
                     )
                 }
                 GarageBikeDetailDefaultScreen(
                     garage = garage,
                     onSelectBike = { bikeId ->
                         chainWearSliderOverride = null
+                        padsWearSliderOverride = null
                         appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.SelectActiveBike(bikeId))
                     },
-                    onAddBike = { name, profile, makePrimary ->
-                        appGraph.bikeGarageViewModel.onIntent(
-                            BikeGarageIntent.AddBike(
-                                name = name,
-                                brand = profile.storageCode,
-                                makePrimary = makePrimary,
-                            ),
-                        )
+                    onOpenAddBike = {
+                        editingGarageBikeId = null
+                        isEditingExistingBike = false
+                        navigateTo(TraVerseDestination.GarageEditBike)
                     },
-                    onUpdateBike = { bikeId, name, profile, makePrimary ->
-                        if (makePrimary && !garage.activeBikeIsPrimary) {
-                            pendingPromotePrimaryBikeId = bikeId
-                        }
+                    onOpenEditBike = {
+                        editingGarageBikeId = garage.activeBikeId?.value
+                        isEditingExistingBike = garage.activeBikeId != null
+                        navigateTo(TraVerseDestination.GarageEditBike)
+                    },
+                    onSelectValhallaProfile = { profile ->
+                        val activeId = garage.activeBikeId ?: return@GarageBikeDetailDefaultScreen
                         appGraph.bikeGarageViewModel.onIntent(
                             BikeGarageIntentFactory.buildUpdateBikeIntent(
                                 state = garageRootState,
-                                bikeId = bikeId,
-                                name = name,
+                                bikeId = activeId,
+                                name = garage.bikeName,
                                 profile = profile,
                             ),
                         )
-                    },
-                    onDeleteBike = { bikeId ->
-                        appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.DeleteBike(bikeId))
                     },
                     onChainSliderChange = { chainWearSliderOverride = it },
                     onChainSliderCommit = {
@@ -1453,6 +1602,19 @@ fun TraVerseAppRoot(
                         }
                         chainWearSliderOverride = null
                     },
+                    onPadsSliderChange = { padsWearSliderOverride = it },
+                    onPadsSliderCommit = {
+                        val targetBikeId = garage.activeBikeId
+                        val committedFraction = padsWearSliderOverride ?: garage.padsWearFraction
+                        if (targetBikeId != null) {
+                            appGraph.maintenanceStore?.setPadsWearFraction(
+                                bikeId = targetBikeId,
+                                bikeTotalKm = garage.activeBikeTotalKm,
+                                wearFraction = committedFraction,
+                            )
+                        }
+                        padsWearSliderOverride = null
+                    },
                     onResetChainLubrication = {
                         val targetBikeId = garage.activeBikeId
                         if (targetBikeId != null) {
@@ -1466,8 +1628,70 @@ fun TraVerseAppRoot(
                     onRecalculateMileage = {
                         appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.RecalculateMileage)
                     },
-                    onOpenManualBackup = { navigateTo(TraVerseDestination.SettingsBackupManualZip) },
-                    onBackToAtlas = { navigateTo(TraVerseDestination.MapHomeDefault) },
+                )
+            }
+
+            TraVerseDestination.GarageEditBike -> {
+                val garage = remember(
+                    garageRootState,
+                    usePreviewFixtures,
+                    wearOffsetsByBikeId,
+                ) {
+                    TraVerseUiProjector.projectGarage(
+                        state = garageRootState,
+                        chainSliderOverride = null,
+                        usePreviewFixtures = usePreviewFixtures,
+                        wearOffsetsByBikeId = wearOffsetsByBikeId,
+                    )
+                }
+                val targetBikeId = remember(editingGarageBikeId, garage.activeBikeId, isEditingExistingBike) {
+                    if (isEditingExistingBike) {
+                        editingGarageBikeId?.let { raw -> runCatching { UuidV7(raw) }.getOrNull() }
+                            ?: garage.activeBikeId
+                    } else {
+                        null
+                    }
+                }
+                val isEditing = targetBikeId != null
+                GarageEditBikeScreen(
+                    isEditing = isEditing,
+                    initialBikeName = if (isEditing) garage.bikeName else "",
+                    initialProfile = if (isEditing) garage.activeBikeProfile else BikeValhallaProfile.CITY,
+                    initialIsPrimary = if (isEditing) garage.activeBikeIsPrimary else garage.bikes.isEmpty(),
+                    bikeId = targetBikeId,
+                    onBack = { navigateBackOrToTab(RootTab.GARAGE) },
+                    onSave = { name, profile, makePrimary ->
+                        if (targetBikeId != null) {
+                            if (makePrimary && !garage.activeBikeIsPrimary) {
+                                pendingPromotePrimaryBikeId = targetBikeId
+                            }
+                            appGraph.bikeGarageViewModel.onIntent(
+                                BikeGarageIntentFactory.buildUpdateBikeIntent(
+                                    state = garageRootState,
+                                    bikeId = targetBikeId,
+                                    name = name,
+                                    profile = profile,
+                                ),
+                            )
+                        } else {
+                            appGraph.bikeGarageViewModel.onIntent(
+                                BikeGarageIntent.AddBike(
+                                    name = name,
+                                    brand = profile.storageCode,
+                                    makePrimary = makePrimary,
+                                ),
+                            )
+                        }
+                        navigateBackOrToTab(RootTab.GARAGE)
+                    },
+                    onDelete = if (targetBikeId != null) {
+                        { idToDelete ->
+                            appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.DeleteBike(idToDelete))
+                            navigateBackOrToTab(RootTab.GARAGE)
+                        }
+                    } else {
+                        null
+                    },
                 )
             }
 
@@ -1477,7 +1701,7 @@ fun TraVerseAppRoot(
                     backupStatusMessage = backupStatusMessage,
                     backupStatusTone = backupStatusTone,
                     isBackupBusy = isBackupBusy,
-                    onBackToAtlas = { navigateTo(TraVerseDestination.MapHomeDefault) },
+                    onBackToAtlas = { navigateBackOrToTab(RootTab.DATA) },
                     onExportAtlasZip = {
                         exportBackupLauncher.launch("traverse-atlas-backup.zip")
                     },
@@ -1507,7 +1731,7 @@ fun TraVerseAppRoot(
                     onRestorePurchases = { appGraph.paywallViewModel.onIntent(PaywallIntent.RestorePurchases) },
                     onContinueFree = {
                         appGraph.paywallViewModel.onIntent(PaywallIntent.ContinueFree)
-                        navState = navState.resetTo(TraVerseDestination.MapHomeDefault)
+                        navigateBackOrToTab(RootTab.SETTINGS)
                     },
                     onOpenFreeComparison = { navigateTo(TraVerseDestination.PaywallProFreeComparison) },
                 )
@@ -1515,9 +1739,13 @@ fun TraVerseAppRoot(
 
             TraVerseDestination.PaywallProFreeComparison -> {
                 PaywallProFreeComparisonScreen(
-                    onBackToOffer = { navigateTo(TraVerseDestination.PaywallProOffer) },
-                    onStayFreeBackToAtlas = { navState = navState.resetTo(TraVerseDestination.MapHomeDefault) },
+                    onBackToOffer = { navigateBackOrToTab(RootTab.SETTINGS) },
+                    onStayFreeBackToAtlas = {
+                        navState = navState.selectRootTab(RootTab.ATLAS, isDarkTheme = userDarkThemeEnabled)
+                    },
                 )
+            }
+                }
             }
         }
     }

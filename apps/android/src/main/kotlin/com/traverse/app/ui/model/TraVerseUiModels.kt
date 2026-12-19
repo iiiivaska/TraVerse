@@ -152,6 +152,18 @@ object InitialQuestTriggerPolicy {
         !isRoutingInProgress
 }
 
+object BikeProfileRouteSyncPolicy {
+    fun shouldRecomputePlannedRoute(
+        previousProfile: BikeValhallaProfile?,
+        currentProfile: BikeValhallaProfile,
+        hasPlannedRoute: Boolean,
+        isRoutingInProgress: Boolean,
+    ): Boolean = previousProfile != null &&
+        previousProfile != currentProfile &&
+        hasPlannedRoute &&
+        !isRoutingInProgress
+}
+
 object BikeGarageIntentFactory {
     fun buildUpdateBikeIntent(
         state: BikeGarageUiState,
@@ -464,6 +476,7 @@ data class GarageDisplayProjection(
     val padsWearFraction: Float,
     val chainRemainingText: String,
     val chainScrubberLabel: String,
+    val padsScrubberLabel: String = "0 КМ",
     val isSaving: Boolean,
     val errorMessage: String?,
     val bikes: List<GarageBikePillItem> = emptyList(),
@@ -631,7 +644,22 @@ object TraVerseUiProjector {
             showDemo -> 38L * 60L + 4L
             else -> 0L
         }
+        val routePolylineTotalKm = if (plannedRoutePoints.size >= 2) {
+            var meters = 0.0
+            for (idx in 1 until plannedRoutePoints.size) {
+                meters += haversineMeters(
+                    plannedRoutePoints[idx - 1].latDeg,
+                    plannedRoutePoints[idx - 1].lonDeg,
+                    plannedRoutePoints[idx].latDeg,
+                    plannedRoutePoints[idx].lonDeg,
+                )
+            }
+            (meters / 1000.0).takeIf { it.isFinite() && it > 0.0 }
+        } else {
+            null
+        }
         val resolvedTargetKm = questTargetKm?.takeIf { it.isFinite() && it > 0.0 }
+            ?: routePolylineTotalKm
             ?: if (showDemo) QUEST_TARGET_KM else null
         val remainingKm = if (resolvedTargetKm != null) {
             (resolvedTargetKm - distanceKm).coerceAtLeast(0.0)
@@ -683,7 +711,7 @@ object TraVerseUiProjector {
             bannerInstructionText = banner.instructionText,
             bannerDirection = banner.direction,
             hasPlannedRoute = banner.hasPlannedRoute,
-            canFinishRide = state.phase == RideRecordingPhase.RECORDING || state.phase == RideRecordingPhase.PAUSED,
+            canFinishRide = state.phase == RideRecordingPhase.RECORDING || state.phase == RideRecordingPhase.PAUSED || showDemo,
         )
     }
 
@@ -902,6 +930,7 @@ object TraVerseUiProjector {
         chainSliderOverride: Float?,
         usePreviewFixtures: Boolean = false,
         wearOffsetsByBikeId: Map<String, BikeWearOffsets> = emptyMap(),
+        padsSliderOverride: Float? = null,
     ): GarageDisplayProjection {
         val activeItem = state.bikes.firstOrNull { it.bike.id == state.activeBikeId } ?: state.bikes.firstOrNull()
         val showDemo = activeItem == null && usePreviewFixtures
@@ -929,7 +958,8 @@ object TraVerseUiProjector {
 
         val padsSchedule = activeItem?.maintenanceStatuses?.getOrNull(1)
         val padsLimitKm = (persistedOffsets?.padsLimitKm ?: BikeWearOffsets.DEFAULT_PADS_LIMIT_KM).roundToInt()
-        val padsFraction = persistedOffsets?.padsWearFraction(bikeTotalKm)
+        val padsFraction = padsSliderOverride
+            ?: persistedOffsets?.padsWearFraction(bikeTotalKm)
             ?: padsSchedule?.wearFraction?.toFloat()?.coerceIn(0f, 1f)
             ?: if (showDemo) (1100f / 1500f) else 0f
         val padsKm = (padsFraction * padsLimitKm.toFloat()).roundToInt().coerceIn(0, padsLimitKm)
@@ -959,6 +989,7 @@ object TraVerseUiProjector {
             padsWearFraction = padsFraction,
             chainRemainingText = if (chainRemainingKm == 0) "ПОРА СМАЗАТЬ" else "ОСТАЛОСЬ $chainRemainingKm КМ",
             chainScrubberLabel = "$chainKm КМ",
+            padsScrubberLabel = "$padsKm КМ",
             isSaving = state.isSaving,
             errorMessage = state.errorMessage,
             bikes = bikePills,

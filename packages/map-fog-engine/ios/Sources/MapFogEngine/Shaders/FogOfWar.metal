@@ -121,10 +121,12 @@ fragment float fog_pass1_cutout_fragment(FogPass1Out in [[stage_in]]) {
 // ----------------------------------------------------------------------------
 
 struct FogPass2Uniforms {
-    float4 fogTintRgba;     // Token-sourced map/fog RGBA (RGB tint + base alpha)
-    float opacity;          // Clamped [0.70, 0.85] per ADR-002 §2.2
-    float shimmerTime;      // Frozen at 0.0 whenever shimmerEnabled == false / recording active
-    float shimmerAmplitude; // 0.0 when static fog; subtle <= 0.03 during interactive browse
+    float4 fogTintRgba;         // Token-sourced map/fog RGBA (RGB tint + base alpha)
+    float4 frontierStrokeRgba;  // Token-sourced map/frontier-stroke RGBA (~2.6px outer boundary)
+    float4 frontierHaloRgba;    // Token-sourced map/frontier-halo RGBA (6-7px fog-side halo)
+    float opacity;              // Clamped [0.70, 0.85] per ADR-002 §2.2
+    float shimmerTime;          // Frozen at 0.0 whenever shimmerEnabled == false / recording active
+    float shimmerAmplitude;     // 0.0 when static fog; subtle <= 0.03 during interactive browse
     float padding;
 };
 
@@ -145,6 +147,8 @@ vertex FogPass2Out fog_pass2_fullscreen_vertex(uint vertexId [[vertex_id]]) {
     return out;
 }
 
+// Single-pass frontier-only fog composite (0% interior cell grid lines).
+// Pass 1 stores 0.0 for revealed regions and 1.0 for unexplored fog, so m = 1.0 - mask.
 fragment float4 fog_pass2_composite_fragment(
     FogPass2Out in [[stage_in]],
     texture2d<float, access::sample> r8VisibilityMask [[texture(0)]],
@@ -152,13 +156,61 @@ fragment float4 fog_pass2_composite_fragment(
     constant FogPass2Uniforms& uniforms [[buffer(0)]]
 ) {
     float maskValue = r8VisibilityMask.sample(linearSampler, in.uv).r;
+    float m = 1.0 - maskValue;
     float baseAlpha = clamp(uniforms.opacity, 0.70, 0.85);
+
+    float2 texelSize = float2(
+        1.0 / max(1.0, float(r8VisibilityMask.get_width())),
+        1.0 / max(1.0, float(r8VisibilityMask.get_height()))
+    );
+
+    constexpr float2 kDirs[8] = {
+        float2( 1.0,  0.0), float2(-1.0,  0.0),
+        float2( 0.0,  1.0), float2( 0.0, -1.0),
+        float2( 0.70710678,  0.70710678), float2(-0.70710678,  0.70710678),
+        float2( 0.70710678, -0.70710678), float2(-0.70710678, -0.70710678)
+    };
+
+    float2 coreStep = texelSize * 1.3;
+    float2 haloStep = texelSize * 3.5;
+
+    float maxNeighborCore = m;
+    float minNeighborCore = m;
+    float maxNeighborHalo = m;
+
+    for (int i = 0; i < 8; ++i) {
+        float mCore = 1.0 - r8VisibilityMask.sample(linearSampler, in.uv + kDirs[i] * coreStep).r;
+        maxNeighborCore = max(maxNeighborCore, mCore);
+        minNeighborCore = min(minNeighborCore, mCore);
+
+        float mHalo = 1.0 - r8VisibilityMask.sample(linearSampler, in.uv + kDirs[i] * haloStep).r;
+        maxNeighborHalo = max(maxNeighborHalo, mHalo);
+    }
+
+    // Strictly outer perimeter of merged revealed cutouts; interior neighbors share m == 1.0 -> gradient 0.
+    float edgeCore = smoothstep(0.15, 0.55, abs(maxNeighborCore - minNeighborCore));
+    float fogSideWeight = smoothstep(0.65, 0.35, m);
+    float edgeHalo = smoothstep(0.05, 0.45, maxNeighborHalo - m) * fogSideWeight;
 
     // Subtle atmospheric shimmer strictly gated off during recording (shimmerAmplitude == 0.0).
     float shimmerWave = sin(in.uv.x * 14.0 + uniforms.shimmerTime) *
                         cos(in.uv.y * 11.0 - uniforms.shimmerTime * 0.7);
     float shimmerOffset = uniforms.shimmerAmplitude * shimmerWave * maskValue;
 
-    float finalAlpha = clamp(baseAlpha * maskValue + shimmerOffset, 0.0, 0.90);
-    return float4(uniforms.fogTintRgba.rgb, finalAlpha);
+    float fogCoverage = (m > 0.5) ? 0.0 : maskValue;
+    float fogAlpha = clamp(baseAlpha * fogCoverage + shimmerOffset * fogSideWeight, 0.0, 0.90);
+
+    float haloAlpha = clamp(edgeHalo * uniforms.frontierHaloRgba.a, 0.0, 1.0);
+    float outAlpha = haloAlpha + fogAlpha * (1.0 - haloAlpha);
+    float3 outRgb = (outAlpha > 1e-5)
+        ? (uniforms.frontierHaloRgba.rgb * haloAlpha + uniforms.fogTintRgba.rgb * fogAlpha * (1.0 - haloAlpha)) / outAlpha
+        : uniforms.fogTintRgba.rgb;
+
+    float coreAlpha = clamp(edgeCore * uniforms.frontierStrokeRgba.a, 0.0, 1.0);
+    float finalAlpha = coreAlpha + outAlpha * (1.0 - coreAlpha);
+    float3 finalRgb = (finalAlpha > 1e-5)
+        ? (uniforms.frontierStrokeRgba.rgb * coreAlpha + outRgb * outAlpha * (1.0 - coreAlpha)) / finalAlpha
+        : outRgb;
+
+    return float4(finalRgb, finalAlpha);
 }

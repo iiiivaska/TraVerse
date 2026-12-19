@@ -136,40 +136,52 @@ private fun Color.css() =
     "rgb(${(red * 255).toInt()},${(green * 255).toInt()},${(blue * 255).toInt()})"
 
 internal fun offlineStyle(tiles: File, theme: TvTheme, relief: Boolean): String {
-    val c = theme.colors
+    val m = theme.mapFog
     fun layer(id: String, type: String, source: String, paint: String, filter: String = "") =
         """{"id":"$id","type":"$type","source":"moscow","source-layer":"$source",$filter"paint":{$paint}}"""
     val layers =
         listOf(
-            """{"id":"ground","type":"background","paint":{"background-color":"${c.surfaceBase.css()}"}}""",
-            layer("landuse", "fill", "landuse", """"fill-color":"${c.surfaceCard.css()}""""),
+            """{"id":"ground","type":"background","paint":{"background-color":"${m.groundHex}"}}""",
+            layer("landuse", "fill", "landuse", """"fill-color":"${m.groundHex}""""),
             layer(
                 "parks",
                 "fill",
                 "park",
-                """"fill-color":"${c.accentRecordGreen.css()}","fill-opacity":0.55""",
+                """"fill-color":"${m.parkHex}","fill-opacity":0.92""",
             ),
-            layer("water", "fill", "water", """"fill-color":"${c.accentCorridor.css()}""""),
+            layer("water", "fill", "water", """"fill-color":"${m.waterHex}""""),
+            layer(
+                "water-stroke",
+                "line",
+                "water",
+                """"line-color":"${m.waterStrokeHex}","line-width":1.5""",
+            ),
+            layer(
+                "roads-casing",
+                "line",
+                "transportation",
+                """"line-color":"${m.roadCasingHex}","line-width":["interpolate",["linear"],["zoom"],11,1.6,16,6.2]""",
+            ),
             layer(
                 "roads",
                 "line",
                 "transportation",
-                """"line-color":"${c.inkSecondary.css()}","line-width":["interpolate",["linear"],["zoom"],11,0.6,16,3.8]""",
+                """"line-color":"${m.roadFillHex}","line-width":["interpolate",["linear"],["zoom"],11,0.8,16,4.0]""",
             ),
             layer(
                 "cycleways",
                 "line",
                 "transportation",
-                """"line-color":"${c.accentRecordGreen.css()}","line-width":2""",
+                """"line-color":"${m.cyclewayHex}","line-width":2.8,"line-dasharray":[6,4]""",
                 """"filter":["==","class","cycleway"],""",
             ),
             layer(
                 "buildings-3d",
                 "fill-extrusion",
                 "building",
-                """"fill-extrusion-color":"${c.borderStrong.css()}","fill-extrusion-height":["*",["to-number",["get","render_height"],4],${if(relief) 1.5 else 1.0}]""",
+                """"fill-extrusion-color":"${m.roadCasingHex}","fill-extrusion-opacity":0.45,"fill-extrusion-height":["*",["to-number",["get","render_height"],4],${if (relief) 1.5 else 1.0}]""",
             ),
-            """{"id":"planned-route","type":"line","source":"route","paint":{"line-color":"${theme.mapFog.routeHighlight.css()}","line-width":5}}""",
+            """{"id":"planned-route","type":"line","source":"route","paint":{"line-color":"${m.plannedRouteHex}","line-width":3.6,"line-dasharray":[7,6]}}""",
         )
     return """{"version":8,"sources":{"moscow":{"type":"vector","url":"pmtiles://file://${tiles.absolutePath}","attribution":"$OSM_ATTRIBUTION"},"route":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}},"layers":[${layers.joinToString()}]}"""
 }
@@ -314,11 +326,25 @@ internal fun TraVerseLiveMapLibreHost(
                     controller.onStyleReloaded()
                     controller.attachToMap(active, loaded, aboveLayerId = "buildings-3d")
                     val fog = theme.mapFog.fog
+                    val frontierStroke = theme.mapFog.frontierStroke
+                    val frontierHalo = theme.mapFog.frontierHalo
                     controller.setFogStyle(
                         FogVisualConfig(
-                            theme.mapFog.fogAlpha.toDouble(),
-                            fogTintRgba = FogTintRgba(fog.red, fog.green, fog.blue),
-                        )
+                            opacity = theme.mapFog.fogAlpha.toDouble(),
+                            fogTintRgba = FogTintRgba(fog.red, fog.green, fog.blue, theme.mapFog.fogAlpha),
+                            frontierStrokeRgba = FogTintRgba(
+                                frontierStroke.red,
+                                frontierStroke.green,
+                                frontierStroke.blue,
+                                frontierStroke.alpha,
+                            ),
+                            frontierHaloRgba = FogTintRgba(
+                                frontierHalo.red,
+                                frontierHalo.green,
+                                frontierHalo.blue,
+                                theme.mapFog.frontierHaloAlpha,
+                            ),
+                        ),
                     )
                     controller.setRecordingActive(
                         backdrop == AtlasBackdropStyle.SUNLIGHT_NAVIGATION

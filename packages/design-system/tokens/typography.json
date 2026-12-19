@@ -58,6 +58,11 @@
         "$value": 11,
         "$type": "dimension",
         "$description": "Uppercase monospace capsule and status chip size (11pt)"
+      },
+      "hud-speed": {
+        "$value": 58,
+        "$type": "dimension",
+        "$description": "Handlebar primary speed display size (58pt)"
       }
     }
   },
@@ -204,6 +209,19 @@
       "uppercase": false,
       "swiftTextStyle": "caption",
       "hudDynamicTypeMaxScale": null
+    },
+    "display-hud-speed": {
+      "figmaStyle": "Display/HUDSpeed",
+      "fontFamily": "{typography.font-family.display}",
+      "fontWeight": 700,
+      "fontSize": "{typography.font-size.hud-speed}",
+      "lineHeight": 60,
+      "letterSpacing": 0.0,
+      "tabularNums": true,
+      "slashedZero": false,
+      "uppercase": true,
+      "swiftTextStyle": "largeTitle",
+      "hudDynamicTypeMaxScale": 1.25
     }
   }
 }

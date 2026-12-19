@@ -6,11 +6,18 @@ import androidx.compose.runtime.saveable.listSaver
 import com.traverse.designsystem.generated.TvThemeMode
 import com.traverse.presentation.ride.ActiveRideHudEffect
 
+enum class RootTab(val labelRu: String) {
+    ATLAS("Атлас"),
+    GARAGE("Гараж"),
+    DATA("Данные"),
+    SETTINGS("Настройки"),
+}
+
 enum class TraVerseFlow(val figmaSectionId: String) {
     ONBOARDING("18:126"),
-    ATLAS_MAP("88:226"),
-    RIDE_HUD_AND_POST_RIDE("88:611"),
-    IMPORT_PRIVACY_GARAGE_BACKUP("88:890"),
+    ATLAS_MAP("180:957"),
+    RIDE_HUD_AND_POST_RIDE("180:957"),
+    IMPORT_PRIVACY_GARAGE_BACKUP("179:865"),
     PAYWALL("88:1172"),
 }
 
@@ -49,13 +56,13 @@ enum class TraVerseDestination(
     MapHomeDefault(
         flow = TraVerseFlow.ATLAS_MAP,
         figmaScreenName = "Map/Home/Default",
-        figmaNodeId = "88:234",
+        figmaNodeId = "180:959",
         defaultThemeMode = TvThemeMode.AtlasLight,
     ),
     MapHomeDark(
         flow = TraVerseFlow.ATLAS_MAP,
         figmaScreenName = "Map/Home/Dark",
-        figmaNodeId = "88:318",
+        figmaNodeId = "180:1036",
         defaultThemeMode = TvThemeMode.AtlasDark,
     ),
     MapHomeOffline(
@@ -80,8 +87,14 @@ enum class TraVerseDestination(
     RideHudActiveSunlight(
         flow = TraVerseFlow.RIDE_HUD_AND_POST_RIDE,
         figmaScreenName = "RideHUD/Active/SunlightHighContrast",
-        figmaNodeId = "88:619",
+        figmaNodeId = "180:1113",
         defaultThemeMode = TvThemeMode.SunlightHud,
+    ),
+    RideHudActiveNight(
+        flow = TraVerseFlow.RIDE_HUD_AND_POST_RIDE,
+        figmaScreenName = "RideHUD/Active/NightHybrid",
+        figmaNodeId = "180:1176",
+        defaultThemeMode = TvThemeMode.AtlasDark,
     ),
     RideHudGpsLostTunnel(
         flow = TraVerseFlow.RIDE_HUD_AND_POST_RIDE,
@@ -117,7 +130,25 @@ enum class TraVerseDestination(
     GarageBikeDetailDefault(
         flow = TraVerseFlow.IMPORT_PRIVACY_GARAGE_BACKUP,
         figmaScreenName = "Garage/BikeDetail/Default",
-        figmaNodeId = "88:1037",
+        figmaNodeId = "179:867",
+        defaultThemeMode = TvThemeMode.AtlasLight,
+    ),
+    GarageEditBike(
+        flow = TraVerseFlow.IMPORT_PRIVACY_GARAGE_BACKUP,
+        figmaScreenName = "Garage/EditBike/SecondaryBack",
+        figmaNodeId = "179:1087",
+        defaultThemeMode = TvThemeMode.AtlasLight,
+    ),
+    DataHub(
+        flow = TraVerseFlow.IMPORT_PRIVACY_GARAGE_BACKUP,
+        figmaScreenName = "Data/Hub/Light",
+        figmaNodeId = "179:1135",
+        defaultThemeMode = TvThemeMode.AtlasLight,
+    ),
+    SettingsHub(
+        flow = TraVerseFlow.IMPORT_PRIVACY_GARAGE_BACKUP,
+        figmaScreenName = "Settings/Hub/Light",
+        figmaNodeId = "179:1208",
         defaultThemeMode = TvThemeMode.AtlasLight,
     ),
     SettingsBackupManualZip(
@@ -148,6 +179,37 @@ enum class TraVerseDestination(
             MapHomeColdStartFog,
             -> true
             else -> false
+        }
+
+    val isTabBarVisible: Boolean
+        get() = when (this) {
+            MapHomeDefault,
+            MapHomeDark,
+            MapHomeColdStartFog,
+            MapReliefModeToggle,
+            GarageBikeDetailDefault,
+            DataHub,
+            SettingsHub,
+            -> true
+            else -> false
+        }
+
+    val rootTab: RootTab
+        get() = when (this) {
+            GarageBikeDetailDefault,
+            GarageEditBike,
+            -> RootTab.GARAGE
+            DataHub,
+            ImportLocalBulkZip,
+            SettingsBackupManualZip,
+            -> RootTab.DATA
+            SettingsHub,
+            SettingsPrivacyZoneEdit,
+            MapHomeOffline,
+            PaywallProOffer,
+            PaywallProFreeComparison,
+            -> RootTab.SETTINGS
+            else -> RootTab.ATLAS
         }
 
     companion object {
@@ -182,6 +244,12 @@ data class TraVerseNavigationState(
     val canGoBack: Boolean
         get() = backStack.size > 1
 
+    val isTabBarVisible: Boolean
+        get() = current.isTabBarVisible
+
+    val activeRootTab: RootTab
+        get() = current.rootTab
+
     fun navigateTo(destination: TraVerseDestination, replaceTop: Boolean = false): TraVerseNavigationState {
         if (current == destination) return this
         val nextStack = if (replaceTop) {
@@ -190,6 +258,16 @@ data class TraVerseNavigationState(
             backStack + destination
         }
         return copy(backStack = nextStack)
+    }
+
+    fun selectRootTab(tab: RootTab, isDarkTheme: Boolean = false): TraVerseNavigationState {
+        val target = when (tab) {
+            RootTab.ATLAS -> if (isDarkTheme) TraVerseDestination.MapHomeDark else TraVerseDestination.MapHomeDefault
+            RootTab.GARAGE -> TraVerseDestination.GarageBikeDetailDefault
+            RootTab.DATA -> TraVerseDestination.DataHub
+            RootTab.SETTINGS -> TraVerseDestination.SettingsHub
+        }
+        return TraVerseNavigationState(backStack = listOf(target))
     }
 
     fun resetTo(destination: TraVerseDestination): TraVerseNavigationState =
@@ -212,7 +290,10 @@ data class TraVerseNavigationState(
         if (current.defaultThemeMode == TvThemeMode.SunlightHud) {
             return TvThemeMode.SunlightHud
         }
-        if (current == TraVerseDestination.MapHomeDark || current == TraVerseDestination.PostRideShareCardPrivacyZone) {
+        if (current == TraVerseDestination.RideHudActiveNight ||
+            current == TraVerseDestination.MapHomeDark ||
+            current == TraVerseDestination.PostRideShareCardPrivacyZone
+        ) {
             return TvThemeMode.AtlasDark
         }
         if (current == TraVerseDestination.MapHomeDefault) {

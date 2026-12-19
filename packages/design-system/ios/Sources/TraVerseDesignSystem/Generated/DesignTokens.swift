@@ -1,5 +1,5 @@
 // DO NOT EDIT — GENERATED FROM tokens/
-// Source: Figma qUk9Mi2T6aDBg2O11pd6We (rev-004), 147 variables.
+// Source: Figma qUk9Mi2T6aDBg2O11pd6We (rev-008), 235 variables.
 
 import Foundation
 #if canImport(CoreGraphics)
@@ -55,11 +55,14 @@ public struct TvColorRGBA: Sendable, Equatable, Hashable {
 }
 
 public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
+    public let surfaceAtlasCard: TvColorRGBA
+    public let surfaceAtlasDock: TvColorRGBA
     public let surfaceBase: TvColorRGBA
     public let surfaceCard: TvColorRGBA
     public let surfaceDock: TvColorRGBA
     public let surfaceElevated: TvColorRGBA
     public let surfaceInversePill: TvColorRGBA
+    public let borderAtlasSubtle: TvColorRGBA
     public let borderFocus: TvColorRGBA
     public let borderStrong: TvColorRGBA
     public let borderSubtle: TvColorRGBA
@@ -78,17 +81,36 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
     public let accentRecordGreenTint: TvColorRGBA
     public let accentTimerRed: TvColorRGBA
     public let accentTimerRedTint: TvColorRGBA
+    public let hudManeuverBg: TvColorRGBA
+    public let hudManeuverInk: TvColorRGBA
+    public let hudMetricAccent: TvColorRGBA
+    public let hudTimerRed: TvColorRGBA
+    public let mapContour: TvColorRGBA
     public let mapCorridorStroke: TvColorRGBA
+    public let mapCycleway: TvColorRGBA
     public let mapFog: TvColorRGBA
+    public let mapFrontierHalo: TvColorRGBA
+    public let mapFrontierStroke: TvColorRGBA
+    public let mapGround: TvColorRGBA
+    public let mapPark: TvColorRGBA
+    public let mapPlannedRoute: TvColorRGBA
     public let mapPrivacyZone: TvColorRGBA
+    public let mapRoadCasing: TvColorRGBA
+    public let mapRoadFill: TvColorRGBA
     public let mapRouteHighlight: TvColorRGBA
+    public let mapTrack: TvColorRGBA
+    public let mapWater: TvColorRGBA
+    public let mapWaterStroke: TvColorRGBA
 
     public init(
+        surfaceAtlasCard: TvColorRGBA,
+        surfaceAtlasDock: TvColorRGBA,
         surfaceBase: TvColorRGBA,
         surfaceCard: TvColorRGBA,
         surfaceDock: TvColorRGBA,
         surfaceElevated: TvColorRGBA,
         surfaceInversePill: TvColorRGBA,
+        borderAtlasSubtle: TvColorRGBA,
         borderFocus: TvColorRGBA,
         borderStrong: TvColorRGBA,
         borderSubtle: TvColorRGBA,
@@ -107,16 +129,35 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
         accentRecordGreenTint: TvColorRGBA,
         accentTimerRed: TvColorRGBA,
         accentTimerRedTint: TvColorRGBA,
+        hudManeuverBg: TvColorRGBA,
+        hudManeuverInk: TvColorRGBA,
+        hudMetricAccent: TvColorRGBA,
+        hudTimerRed: TvColorRGBA,
+        mapContour: TvColorRGBA,
         mapCorridorStroke: TvColorRGBA,
+        mapCycleway: TvColorRGBA,
         mapFog: TvColorRGBA,
+        mapFrontierHalo: TvColorRGBA,
+        mapFrontierStroke: TvColorRGBA,
+        mapGround: TvColorRGBA,
+        mapPark: TvColorRGBA,
+        mapPlannedRoute: TvColorRGBA,
         mapPrivacyZone: TvColorRGBA,
-        mapRouteHighlight: TvColorRGBA
+        mapRoadCasing: TvColorRGBA,
+        mapRoadFill: TvColorRGBA,
+        mapRouteHighlight: TvColorRGBA,
+        mapTrack: TvColorRGBA,
+        mapWater: TvColorRGBA,
+        mapWaterStroke: TvColorRGBA
     ) {
+        self.surfaceAtlasCard = surfaceAtlasCard
+        self.surfaceAtlasDock = surfaceAtlasDock
         self.surfaceBase = surfaceBase
         self.surfaceCard = surfaceCard
         self.surfaceDock = surfaceDock
         self.surfaceElevated = surfaceElevated
         self.surfaceInversePill = surfaceInversePill
+        self.borderAtlasSubtle = borderAtlasSubtle
         self.borderFocus = borderFocus
         self.borderStrong = borderStrong
         self.borderSubtle = borderSubtle
@@ -135,13 +176,31 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
         self.accentRecordGreenTint = accentRecordGreenTint
         self.accentTimerRed = accentTimerRed
         self.accentTimerRedTint = accentTimerRedTint
+        self.hudManeuverBg = hudManeuverBg
+        self.hudManeuverInk = hudManeuverInk
+        self.hudMetricAccent = hudMetricAccent
+        self.hudTimerRed = hudTimerRed
+        self.mapContour = mapContour
         self.mapCorridorStroke = mapCorridorStroke
+        self.mapCycleway = mapCycleway
         self.mapFog = mapFog
+        self.mapFrontierHalo = mapFrontierHalo
+        self.mapFrontierStroke = mapFrontierStroke
+        self.mapGround = mapGround
+        self.mapPark = mapPark
+        self.mapPlannedRoute = mapPlannedRoute
         self.mapPrivacyZone = mapPrivacyZone
+        self.mapRoadCasing = mapRoadCasing
+        self.mapRoadFill = mapRoadFill
         self.mapRouteHighlight = mapRouteHighlight
+        self.mapTrack = mapTrack
+        self.mapWater = mapWater
+        self.mapWaterStroke = mapWaterStroke
     }
 
     public var surfaceValues: [(name: String, value: TvColorRGBA)] {[
+        ("surface/atlas-card", surfaceAtlasCard),
+        ("surface/atlas-dock", surfaceAtlasDock),
         ("surface/base", surfaceBase),
         ("surface/card", surfaceCard),
         ("surface/dock", surfaceDock),
@@ -158,11 +217,14 @@ public struct TvColorTokens: Sendable, Equatable {
         self.raw = raw
     }
 
+    public var surfaceAtlasCard: Color { raw.surfaceAtlasCard.color }
+    public var surfaceAtlasDock: Color { raw.surfaceAtlasDock.color }
     public var surfaceBase: Color { raw.surfaceBase.color }
     public var surfaceCard: Color { raw.surfaceCard.color }
     public var surfaceDock: Color { raw.surfaceDock.color }
     public var surfaceElevated: Color { raw.surfaceElevated.color }
     public var surfaceInversePill: Color { raw.surfaceInversePill.color }
+    public var borderAtlasSubtle: Color { raw.borderAtlasSubtle.color }
     public var borderFocus: Color { raw.borderFocus.color }
     public var borderStrong: Color { raw.borderStrong.color }
     public var borderSubtle: Color { raw.borderSubtle.color }
@@ -181,10 +243,26 @@ public struct TvColorTokens: Sendable, Equatable {
     public var accentRecordGreenTint: Color { raw.accentRecordGreenTint.color }
     public var accentTimerRed: Color { raw.accentTimerRed.color }
     public var accentTimerRedTint: Color { raw.accentTimerRedTint.color }
+    public var hudManeuverBg: Color { raw.hudManeuverBg.color }
+    public var hudManeuverInk: Color { raw.hudManeuverInk.color }
+    public var hudMetricAccent: Color { raw.hudMetricAccent.color }
+    public var hudTimerRed: Color { raw.hudTimerRed.color }
+    public var mapContour: Color { raw.mapContour.color }
     public var mapCorridorStroke: Color { raw.mapCorridorStroke.color }
+    public var mapCycleway: Color { raw.mapCycleway.color }
     public var mapFog: Color { raw.mapFog.color }
+    public var mapFrontierHalo: Color { raw.mapFrontierHalo.color }
+    public var mapFrontierStroke: Color { raw.mapFrontierStroke.color }
+    public var mapGround: Color { raw.mapGround.color }
+    public var mapPark: Color { raw.mapPark.color }
+    public var mapPlannedRoute: Color { raw.mapPlannedRoute.color }
     public var mapPrivacyZone: Color { raw.mapPrivacyZone.color }
+    public var mapRoadCasing: Color { raw.mapRoadCasing.color }
+    public var mapRoadFill: Color { raw.mapRoadFill.color }
     public var mapRouteHighlight: Color { raw.mapRouteHighlight.color }
+    public var mapTrack: Color { raw.mapTrack.color }
+    public var mapWater: Color { raw.mapWater.color }
+    public var mapWaterStroke: Color { raw.mapWaterStroke.color }
 }
 #endif
 
@@ -339,6 +417,7 @@ public struct TvTypographyTokens: Sendable, Equatable, Hashable {
     public let fontSizeH2: TvDimension
     public let fontSizeHero: TvDimension
     public let fontSizeHudManeuver: TvDimension
+    public let fontSizeHudSpeed: TvDimension
     public let fontSizeMetricMd: TvDimension
     public let fontSizeMetricXl: TvDimension
     public let displayHero: TvTextStyleToken
@@ -352,6 +431,7 @@ public struct TvTypographyTokens: Sendable, Equatable, Hashable {
     public let bodyMedium: TvTextStyleToken
     public let bodyRegular: TvTextStyleToken
     public let bodyCaption: TvTextStyleToken
+    public let displayHudSpeed: TvTextStyleToken
 
     public static let standard = TvTypographyTokens(
         fontFamilyDisplay: "Oswald",
@@ -363,6 +443,7 @@ public struct TvTypographyTokens: Sendable, Equatable, Hashable {
         fontSizeH2: 17.0,
         fontSizeHero: 42.0,
         fontSizeHudManeuver: 36.0,
+        fontSizeHudSpeed: 58.0,
         fontSizeMetricMd: 20.0,
         fontSizeMetricXl: 30.0,
         displayHero: TvTextStyleToken(
@@ -507,6 +588,19 @@ public struct TvTypographyTokens: Sendable, Equatable, Hashable {
             uppercase: false,
             relativeStyle: .caption,
             hudDynamicTypeMaxScale: nil
+        ),
+        displayHudSpeed: TvTextStyleToken(
+            figmaStyle: "Display/HUDSpeed",
+            fontFamily: "Oswald",
+            fontWeight: 700,
+            fontSize: 58.0,
+            lineHeight: 60.0,
+            letterSpacing: 0.0,
+            tabularNums: true,
+            slashedZero: false,
+            uppercase: true,
+            relativeStyle: .largeTitle,
+            hudDynamicTypeMaxScale: 1.25
         )
     )
 }
@@ -588,6 +682,19 @@ public struct TvMapFogTokens: Sendable, Equatable, Hashable {
     public let privacyZone: TvColorRGBA
     public let routeHighlight: TvColorRGBA
     public let corridorStroke: TvColorRGBA
+    public let ground: TvColorRGBA
+    public let park: TvColorRGBA
+    public let water: TvColorRGBA
+    public let waterStroke: TvColorRGBA
+    public let roadFill: TvColorRGBA
+    public let roadCasing: TvColorRGBA
+    public let cycleway: TvColorRGBA
+    public let contour: TvColorRGBA
+    public let frontierStroke: TvColorRGBA
+    public let frontierHalo: TvColorRGBA
+    public let track: TvColorRGBA
+    public let plannedRoute: TvColorRGBA
+    public let hexInteriorOpacity: Double
 }
 
 public struct TvTheme: Sendable, Equatable {
@@ -608,7 +715,8 @@ public struct TvTheme: Sendable, Equatable {
         rawColors: TvColorRGBATokens,
         metrics: TvMetricTokens,
         typography: TvTypographyTokens,
-        elevation: TvElevationTokens
+        elevation: TvElevationTokens,
+        hexInteriorOpacity: Double = 0.0
     ) {
         self.mode = mode
         self.rawColors = rawColors
@@ -622,22 +730,38 @@ public struct TvTheme: Sendable, Equatable {
             fog: rawColors.mapFog,
             privacyZone: rawColors.mapPrivacyZone,
             routeHighlight: rawColors.mapRouteHighlight,
-            corridorStroke: rawColors.mapCorridorStroke
+            corridorStroke: rawColors.mapCorridorStroke,
+            ground: rawColors.mapGround,
+            park: rawColors.mapPark,
+            water: rawColors.mapWater,
+            waterStroke: rawColors.mapWaterStroke,
+            roadFill: rawColors.mapRoadFill,
+            roadCasing: rawColors.mapRoadCasing,
+            cycleway: rawColors.mapCycleway,
+            contour: rawColors.mapContour,
+            frontierStroke: rawColors.mapFrontierStroke,
+            frontierHalo: rawColors.mapFrontierHalo,
+            track: rawColors.mapTrack,
+            plannedRoute: rawColors.mapPlannedRoute,
+            hexInteriorOpacity: hexInteriorOpacity
         )
     }
 
     public static let figmaFileId = "qUk9Mi2T6aDBg2O11pd6We"
-    public static let figmaChangelogRev = "rev-004"
-    public static let totalVariableCount = 147
+    public static let figmaChangelogRev = "rev-008"
+    public static let totalVariableCount = 235
 
     public static let atlasLight = TvTheme(
         mode: .atlasLight,
         rawColors: TvColorRGBATokens(
+            surfaceAtlasCard: TvColorRGBA(red: 0.949020, green: 0.933333, blue: 0.898039, alpha: 1.000000, hex: "#F2EEE5"),
+            surfaceAtlasDock: TvColorRGBA(red: 0.988235, green: 0.984314, blue: 0.972549, alpha: 1.000000, hex: "#FCFBF8"),
             surfaceBase: TvColorRGBA(red: 0.968627, green: 0.972549, blue: 0.980392, alpha: 1.000000, hex: "#F7F8FA"),
             surfaceCard: TvColorRGBA(red: 0.945098, green: 0.952941, blue: 0.964706, alpha: 1.000000, hex: "#F1F3F6"),
             surfaceDock: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             surfaceElevated: TvColorRGBA(red: 0.901961, green: 0.913725, blue: 0.937255, alpha: 1.000000, hex: "#E6E9EF"),
             surfaceInversePill: TvColorRGBA(red: 0.066667, green: 0.074510, blue: 0.090196, alpha: 1.000000, hex: "#111317"),
+            borderAtlasSubtle: TvColorRGBA(red: 0.866667, green: 0.835294, blue: 0.772549, alpha: 1.000000, hex: "#DDD5C5"),
             borderFocus: TvColorRGBA(red: 0.113725, green: 0.305882, blue: 0.847059, alpha: 1.000000, hex: "#1D4ED8"),
             borderStrong: TvColorRGBA(red: 0.066667, green: 0.074510, blue: 0.090196, alpha: 1.000000, hex: "#111317"),
             borderSubtle: TvColorRGBA(red: 0.835294, green: 0.854902, blue: 0.890196, alpha: 1.000000, hex: "#D5DAE3"),
@@ -656,10 +780,26 @@ public struct TvTheme: Sendable, Equatable {
             accentRecordGreenTint: TvColorRGBA(red: 0.901961, green: 0.968627, blue: 0.929412, alpha: 1.000000, hex: "#E6F7ED"),
             accentTimerRed: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
             accentTimerRedTint: TvColorRGBA(red: 0.996078, green: 0.925490, blue: 0.921569, alpha: 1.000000, hex: "#FEECEB"),
+            hudManeuverBg: TvColorRGBA(red: 1.000000, green: 0.721569, blue: 0.109804, alpha: 1.000000, hex: "#FFB81C"),
+            hudManeuverInk: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F"),
+            hudMetricAccent: TvColorRGBA(red: 0.784314, green: 0.490196, blue: 0.000000, alpha: 1.000000, hex: "#C87D00"),
+            hudTimerRed: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
+            mapContour: TvColorRGBA(red: 0.709804, green: 0.607843, blue: 0.447059, alpha: 0.549020, hex: "#B59B728C"),
             mapCorridorStroke: TvColorRGBA(red: 0.113725, green: 0.305882, blue: 0.847059, alpha: 1.000000, hex: "#1D4ED8"),
-            mapFog: TvColorRGBA(red: 0.839216, green: 0.862745, blue: 0.901961, alpha: 0.780392, hex: "#D6DCE6C7"),
+            mapCycleway: TvColorRGBA(red: 0.078431, green: 0.490196, blue: 0.247059, alpha: 1.000000, hex: "#147D3F"),
+            mapFog: TvColorRGBA(red: 0.874510, green: 0.850980, blue: 0.800000, alpha: 0.780392, hex: "#DFD9CCC7"),
+            mapFrontierHalo: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.000000, alpha: 0.180392, hex: "#F5A6002E"),
+            mapFrontierStroke: TvColorRGBA(red: 0.850980, green: 0.545098, blue: 0.000000, alpha: 1.000000, hex: "#D98B00"),
+            mapGround: TvColorRGBA(red: 0.952941, green: 0.937255, blue: 0.901961, alpha: 1.000000, hex: "#F3EFE6"),
+            mapPark: TvColorRGBA(red: 0.776471, green: 0.886275, blue: 0.745098, alpha: 1.000000, hex: "#C6E2BE"),
+            mapPlannedRoute: TvColorRGBA(red: 0.850980, green: 0.466667, blue: 0.023529, alpha: 1.000000, hex: "#D97706"),
             mapPrivacyZone: TvColorRGBA(red: 0.486275, green: 0.227451, blue: 0.929412, alpha: 0.219608, hex: "#7C3AED38"),
-            mapRouteHighlight: TvColorRGBA(red: 0.784314, green: 0.509804, blue: 0.000000, alpha: 1.000000, hex: "#C88200")
+            mapRoadCasing: TvColorRGBA(red: 0.788235, green: 0.760784, blue: 0.705882, alpha: 1.000000, hex: "#C9C2B4"),
+            mapRoadFill: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRouteHighlight: TvColorRGBA(red: 0.784314, green: 0.509804, blue: 0.000000, alpha: 1.000000, hex: "#C88200"),
+            mapTrack: TvColorRGBA(red: 0.066667, green: 0.074510, blue: 0.090196, alpha: 1.000000, hex: "#111317"),
+            mapWater: TvColorRGBA(red: 0.560784, green: 0.768627, blue: 0.933333, alpha: 1.000000, hex: "#8FC4EE"),
+            mapWaterStroke: TvColorRGBA(red: 0.372549, green: 0.627451, blue: 0.839216, alpha: 1.000000, hex: "#5FA0D6")
         ),
         metrics: .standard,
         typography: .standard,
@@ -691,17 +831,21 @@ public struct TvTheme: Sendable, Equatable {
                 sunlightBorderWidth: 1.0,
                 shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
             )
-        )
+        ),
+        hexInteriorOpacity: 0.0
     )
 
     public static let atlasDark = TvTheme(
         mode: .atlasDark,
         rawColors: TvColorRGBATokens(
+            surfaceAtlasCard: TvColorRGBA(red: 0.109804, green: 0.141176, blue: 0.196078, alpha: 1.000000, hex: "#1C2432"),
+            surfaceAtlasDock: TvColorRGBA(red: 0.078431, green: 0.101961, blue: 0.141176, alpha: 1.000000, hex: "#141A24"),
             surfaceBase: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F"),
             surfaceCard: TvColorRGBA(red: 0.117647, green: 0.133333, blue: 0.164706, alpha: 1.000000, hex: "#1E222A"),
             surfaceDock: TvColorRGBA(red: 0.086275, green: 0.098039, blue: 0.121569, alpha: 1.000000, hex: "#16191F"),
             surfaceElevated: TvColorRGBA(red: 0.164706, green: 0.184314, blue: 0.227451, alpha: 1.000000, hex: "#2A2F3A"),
             surfaceInversePill: TvColorRGBA(red: 0.968627, green: 0.972549, blue: 0.980392, alpha: 1.000000, hex: "#F7F8FA"),
+            borderAtlasSubtle: TvColorRGBA(red: 0.164706, green: 0.207843, blue: 0.282353, alpha: 1.000000, hex: "#2A3548"),
             borderFocus: TvColorRGBA(red: 0.321569, green: 0.545098, blue: 1.000000, alpha: 1.000000, hex: "#528BFF"),
             borderStrong: TvColorRGBA(red: 0.968627, green: 0.972549, blue: 0.980392, alpha: 1.000000, hex: "#F7F8FA"),
             borderSubtle: TvColorRGBA(red: 0.164706, green: 0.184314, blue: 0.227451, alpha: 1.000000, hex: "#2A2F3A"),
@@ -720,10 +864,26 @@ public struct TvTheme: Sendable, Equatable {
             accentRecordGreenTint: TvColorRGBA(red: 0.058824, green: 0.160784, blue: 0.101961, alpha: 1.000000, hex: "#0F291A"),
             accentTimerRed: TvColorRGBA(red: 1.000000, green: 0.352941, blue: 0.305882, alpha: 1.000000, hex: "#FF5A4E"),
             accentTimerRedTint: TvColorRGBA(red: 0.200000, green: 0.078431, blue: 0.070588, alpha: 1.000000, hex: "#331412"),
+            hudManeuverBg: TvColorRGBA(red: 1.000000, green: 0.721569, blue: 0.109804, alpha: 1.000000, hex: "#FFB81C"),
+            hudManeuverInk: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F"),
+            hudMetricAccent: TvColorRGBA(red: 1.000000, green: 0.721569, blue: 0.109804, alpha: 1.000000, hex: "#FFB81C"),
+            hudTimerRed: TvColorRGBA(red: 1.000000, green: 0.352941, blue: 0.305882, alpha: 1.000000, hex: "#FF5A4E"),
+            mapContour: TvColorRGBA(red: 0.278431, green: 0.333333, blue: 0.411765, alpha: 0.549020, hex: "#4755698C"),
             mapCorridorStroke: TvColorRGBA(red: 0.321569, green: 0.545098, blue: 1.000000, alpha: 1.000000, hex: "#528BFF"),
-            mapFog: TvColorRGBA(red: 0.043137, green: 0.054902, blue: 0.078431, alpha: 0.800000, hex: "#0B0E14CC"),
+            mapCycleway: TvColorRGBA(red: 0.203922, green: 0.827451, blue: 0.600000, alpha: 1.000000, hex: "#34D399"),
+            mapFog: TvColorRGBA(red: 0.035294, green: 0.050980, blue: 0.078431, alpha: 0.839216, hex: "#090D14D6"),
+            mapFrontierHalo: TvColorRGBA(red: 1.000000, green: 0.721569, blue: 0.109804, alpha: 0.239216, hex: "#FFB81C3D"),
+            mapFrontierStroke: TvColorRGBA(red: 1.000000, green: 0.721569, blue: 0.109804, alpha: 1.000000, hex: "#FFB81C"),
+            mapGround: TvColorRGBA(red: 0.070588, green: 0.094118, blue: 0.129412, alpha: 1.000000, hex: "#121821"),
+            mapPark: TvColorRGBA(red: 0.090196, green: 0.200000, blue: 0.156863, alpha: 1.000000, hex: "#173328"),
+            mapPlannedRoute: TvColorRGBA(red: 1.000000, green: 0.721569, blue: 0.109804, alpha: 1.000000, hex: "#FFB81C"),
             mapPrivacyZone: TvColorRGBA(red: 0.654902, green: 0.545098, blue: 0.980392, alpha: 0.278431, hex: "#A78BFA47"),
-            mapRouteHighlight: TvColorRGBA(red: 1.000000, green: 0.721569, blue: 0.109804, alpha: 1.000000, hex: "#FFB81C")
+            mapRoadCasing: TvColorRGBA(red: 0.035294, green: 0.050980, blue: 0.070588, alpha: 1.000000, hex: "#090D12"),
+            mapRoadFill: TvColorRGBA(red: 0.160784, green: 0.203922, blue: 0.270588, alpha: 1.000000, hex: "#293445"),
+            mapRouteHighlight: TvColorRGBA(red: 1.000000, green: 0.721569, blue: 0.109804, alpha: 1.000000, hex: "#FFB81C"),
+            mapTrack: TvColorRGBA(red: 0.972549, green: 0.980392, blue: 0.988235, alpha: 1.000000, hex: "#F8FAFC"),
+            mapWater: TvColorRGBA(red: 0.062745, green: 0.172549, blue: 0.286275, alpha: 1.000000, hex: "#102C49"),
+            mapWaterStroke: TvColorRGBA(red: 0.113725, green: 0.301961, blue: 0.482353, alpha: 1.000000, hex: "#1D4D7B")
         ),
         metrics: .standard,
         typography: .standard,
@@ -755,17 +915,21 @@ public struct TvTheme: Sendable, Equatable {
                 sunlightBorderWidth: 1.0,
                 shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
             )
-        )
+        ),
+        hexInteriorOpacity: 0.0
     )
 
     public static let sunlightHud = TvTheme(
         mode: .sunlightHud,
         rawColors: TvColorRGBATokens(
+            surfaceAtlasCard: TvColorRGBA(red: 0.949020, green: 0.933333, blue: 0.898039, alpha: 1.000000, hex: "#F2EEE5"),
+            surfaceAtlasDock: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             surfaceBase: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             surfaceCard: TvColorRGBA(red: 0.945098, green: 0.952941, blue: 0.964706, alpha: 1.000000, hex: "#F1F3F6"),
             surfaceDock: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             surfaceElevated: TvColorRGBA(red: 0.901961, green: 0.913725, blue: 0.937255, alpha: 1.000000, hex: "#E6E9EF"),
             surfaceInversePill: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F"),
+            borderAtlasSubtle: TvColorRGBA(red: 0.066667, green: 0.074510, blue: 0.090196, alpha: 1.000000, hex: "#111317"),
             borderFocus: TvColorRGBA(red: 0.113725, green: 0.305882, blue: 0.847059, alpha: 1.000000, hex: "#1D4ED8"),
             borderStrong: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F"),
             borderSubtle: TvColorRGBA(red: 0.725490, green: 0.756863, blue: 0.807843, alpha: 1.000000, hex: "#B9C1CE"),
@@ -784,10 +948,26 @@ public struct TvTheme: Sendable, Equatable {
             accentRecordGreenTint: TvColorRGBA(red: 0.901961, green: 0.968627, blue: 0.929412, alpha: 1.000000, hex: "#E6F7ED"),
             accentTimerRed: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
             accentTimerRedTint: TvColorRGBA(red: 0.996078, green: 0.925490, blue: 0.921569, alpha: 1.000000, hex: "#FEECEB"),
+            hudManeuverBg: TvColorRGBA(red: 1.000000, green: 0.721569, blue: 0.109804, alpha: 1.000000, hex: "#FFB81C"),
+            hudManeuverInk: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F"),
+            hudMetricAccent: TvColorRGBA(red: 0.784314, green: 0.490196, blue: 0.000000, alpha: 1.000000, hex: "#C87D00"),
+            hudTimerRed: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
+            mapContour: TvColorRGBA(red: 0.709804, green: 0.607843, blue: 0.447059, alpha: 0.549020, hex: "#B59B728C"),
             mapCorridorStroke: TvColorRGBA(red: 0.113725, green: 0.305882, blue: 0.847059, alpha: 1.000000, hex: "#1D4ED8"),
-            mapFog: TvColorRGBA(red: 0.784314, green: 0.815686, blue: 0.862745, alpha: 0.721569, hex: "#C8D0DCB8"),
+            mapCycleway: TvColorRGBA(red: 0.078431, green: 0.490196, blue: 0.247059, alpha: 1.000000, hex: "#147D3F"),
+            mapFog: TvColorRGBA(red: 0.874510, green: 0.850980, blue: 0.800000, alpha: 0.741176, hex: "#DFD9CCBD"),
+            mapFrontierHalo: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.000000, alpha: 0.180392, hex: "#F5A6002E"),
+            mapFrontierStroke: TvColorRGBA(red: 0.850980, green: 0.545098, blue: 0.000000, alpha: 1.000000, hex: "#D98B00"),
+            mapGround: TvColorRGBA(red: 0.952941, green: 0.937255, blue: 0.901961, alpha: 1.000000, hex: "#F3EFE6"),
+            mapPark: TvColorRGBA(red: 0.776471, green: 0.886275, blue: 0.745098, alpha: 1.000000, hex: "#C6E2BE"),
+            mapPlannedRoute: TvColorRGBA(red: 0.850980, green: 0.466667, blue: 0.023529, alpha: 1.000000, hex: "#D97706"),
             mapPrivacyZone: TvColorRGBA(red: 0.486275, green: 0.227451, blue: 0.929412, alpha: 0.219608, hex: "#7C3AED38"),
-            mapRouteHighlight: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.000000, alpha: 1.000000, hex: "#F5A600")
+            mapRoadCasing: TvColorRGBA(red: 0.788235, green: 0.760784, blue: 0.705882, alpha: 1.000000, hex: "#C9C2B4"),
+            mapRoadFill: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRouteHighlight: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.000000, alpha: 1.000000, hex: "#F5A600"),
+            mapTrack: TvColorRGBA(red: 0.066667, green: 0.074510, blue: 0.090196, alpha: 1.000000, hex: "#111317"),
+            mapWater: TvColorRGBA(red: 0.560784, green: 0.768627, blue: 0.933333, alpha: 1.000000, hex: "#8FC4EE"),
+            mapWaterStroke: TvColorRGBA(red: 0.372549, green: 0.627451, blue: 0.839216, alpha: 1.000000, hex: "#5FA0D6")
         ),
         metrics: .standard,
         typography: .standard,
@@ -819,7 +999,8 @@ public struct TvTheme: Sendable, Equatable {
                 sunlightBorderWidth: 1.0,
                 shadowColor: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F")
             )
-        )
+        ),
+        hexInteriorOpacity: 0.0
     )
 
     public static func resolve(_ mode: TvThemeMode) -> TvTheme {

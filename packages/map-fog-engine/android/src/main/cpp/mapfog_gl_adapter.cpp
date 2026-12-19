@@ -57,6 +57,17 @@ typedef struct tv_fog_gl_style_t {
     uint32_t budget_mode;   // 0=60fps, 1=20fps, 2=0fps
 } tv_fog_gl_style_t;
 
+typedef struct tv_fog_gl_frontier_t {
+    float stroke_r;
+    float stroke_g;
+    float stroke_b;
+    float stroke_a;
+    float halo_r;
+    float halo_g;
+    float halo_b;
+    float halo_a;
+} tv_fog_gl_frontier_t;
+
 typedef struct tv_fog_gl_lifecycle_stats_t {
     uint64_t pass1_render_count;
     uint64_t pass1_skip_count;
@@ -109,6 +120,9 @@ static_assert(std::is_standard_layout_v<tv_fog_gl_style_t>,
               "Style POD layout required across .so boundary");
 static_assert(std::is_trivially_copyable_v<tv_fog_gl_style_t>,
               "Style POD must be trivially copyable");
+static_assert(std::is_standard_layout_v<tv_fog_gl_frontier_t> &&
+                  std::is_trivially_copyable_v<tv_fog_gl_frontier_t>,
+              "Frontier POD must remain trivially copyable");
 static_assert(sizeof(tv_fog_gl_diag_record_t) == 40u,
               "tv_fog_gl_diag_record_t POD size must remain 40 bytes");
 static_assert(std::is_standard_layout_v<tv_fog_gl_diag_record_t> &&
@@ -253,9 +267,14 @@ struct FogSharedState {
     bool has_geometry{false};
 
     tv_fog_gl_style_t style{
-        0.839216f, 0.862745f, 0.901961f, 0.780392f,
+        0.874510f, 0.850980f, 0.800000f, 0.780392f,
         0.78f, 0.25f, 0u, 0u
     };
+    tv_fog_gl_frontier_t frontier{
+        0.850980f, 0.545098f, 0.0f, 1.0f,
+        0.960784f, 0.650980f, 0.0f, 0.180392f
+    };
+    bool has_explicit_frontier{false};
 
     // Lifecycle & Pass 1 dirty invalidation counters (Gate 8 verification).
     bool force_pass1_redraw{true};
@@ -343,6 +362,33 @@ struct FogSharedState {
         style.budget_mode = next.budget_mode;
         // Continuous shimmer only permitted under interactive 60fps budget (mode 0).
         style.shimmer_enabled = (next.budget_mode == 0u && next.shimmer_enabled != 0u) ? 1u : 0u;
+        if (!has_explicit_frontier) {
+            const float lum = 0.2126f * style.tint_r + 0.7152f * style.tint_g + 0.0722f * style.tint_b;
+            if (lum < 0.35f) {
+                frontier = tv_fog_gl_frontier_t{
+                    1.0f, 0.721569f, 0.109804f, 1.0f,
+                    1.0f, 0.721569f, 0.109804f, 0.239216f
+                };
+            } else {
+                frontier = tv_fog_gl_frontier_t{
+                    0.850980f, 0.545098f, 0.0f, 1.0f,
+                    0.960784f, 0.650980f, 0.0f, 0.180392f
+                };
+            }
+        }
+    }
+
+    void update_frontier(const tv_fog_gl_frontier_t& next) noexcept {
+        std::lock_guard<std::mutex> lock(mutex);
+        frontier.stroke_r = std::clamp(next.stroke_r, 0.0f, 1.0f);
+        frontier.stroke_g = std::clamp(next.stroke_g, 0.0f, 1.0f);
+        frontier.stroke_b = std::clamp(next.stroke_b, 0.0f, 1.0f);
+        frontier.stroke_a = std::clamp(next.stroke_a, 0.0f, 1.0f);
+        frontier.halo_r = std::clamp(next.halo_r, 0.0f, 1.0f);
+        frontier.halo_g = std::clamp(next.halo_g, 0.0f, 1.0f);
+        frontier.halo_b = std::clamp(next.halo_b, 0.0f, 1.0f);
+        frontier.halo_a = std::clamp(next.halo_a, 0.0f, 1.0f);
+        has_explicit_frontier = true;
     }
 
     void notify_style_reload() noexcept {
@@ -593,12 +639,14 @@ public:
         const auto frame_t0 = std::chrono::steady_clock::now();
 
         tv_fog_gl_style_t style_copy{};
+        tv_fog_gl_frontier_t frontier_copy{};
         GeometrySnapshot geom_copy{};
         std::array<float, 16> anchored_mvp{};
         bool run_pass1 = false;
         {
             std::lock_guard<std::mutex> lock(state_->mutex);
             style_copy = state_->style;
+            frontier_copy = state_->frontier;
             if (style_copy.budget_mode == 2u) { // BACKGROUND_0FPS
                 return;
             }
@@ -742,6 +790,14 @@ public:
             glUniform4f(
                 glGetUniformLocation(pass2_program_, "u_fog_tint_rgba"),
                 style_copy.tint_r, style_copy.tint_g, style_copy.tint_b, style_copy.tint_a
+            );
+            glUniform4f(
+                glGetUniformLocation(pass2_program_, "u_frontier_stroke_rgba"),
+                frontier_copy.stroke_r, frontier_copy.stroke_g, frontier_copy.stroke_b, frontier_copy.stroke_a
+            );
+            glUniform4f(
+                glGetUniformLocation(pass2_program_, "u_frontier_halo_rgba"),
+                frontier_copy.halo_r, frontier_copy.halo_g, frontier_copy.halo_b, frontier_copy.halo_a
             );
             glUniform1f(glGetUniformLocation(pass2_program_, "u_opacity"), style_copy.opacity);
 
@@ -985,6 +1041,17 @@ void tv_fog_gl_update_style(void* state_handle, const tv_fog_gl_style_t* style) 
     auto* ptr = static_cast<std::shared_ptr<traverse::fog::gl::FogSharedState>*>(state_handle);
     if (*ptr) {
         (*ptr)->update_style(*style);
+    }
+}
+
+__attribute__((visibility("default")))
+void tv_fog_gl_update_frontier(void* state_handle, const tv_fog_gl_frontier_t* frontier) {
+    if (state_handle == nullptr || frontier == nullptr) {
+        return;
+    }
+    auto* ptr = static_cast<std::shared_ptr<traverse::fog::gl::FogSharedState>*>(state_handle);
+    if (*ptr) {
+        (*ptr)->update_frontier(*frontier);
     }
 }
 
@@ -1349,6 +1416,36 @@ Java_com_traverse_mapfog_FogLayerNative_nativeUpdateStyle(
         static_cast<uint32_t>(std::max(0, static_cast<int>(budget_mode)))
     };
     tv_fog_gl_update_style(reinterpret_cast<void*>(handle), &style);
+}
+
+JNIEXPORT void JNICALL
+Java_com_traverse_mapfog_FogLayerNative_nativeUpdateFrontier(
+    JNIEnv*,
+    jclass,
+    jlong handle,
+    jfloat stroke_r,
+    jfloat stroke_g,
+    jfloat stroke_b,
+    jfloat stroke_a,
+    jfloat halo_r,
+    jfloat halo_g,
+    jfloat halo_b,
+    jfloat halo_a
+) {
+    if (handle == 0) {
+        return;
+    }
+    tv_fog_gl_frontier_t frontier{
+        static_cast<float>(stroke_r),
+        static_cast<float>(stroke_g),
+        static_cast<float>(stroke_b),
+        static_cast<float>(stroke_a),
+        static_cast<float>(halo_r),
+        static_cast<float>(halo_g),
+        static_cast<float>(halo_b),
+        static_cast<float>(halo_a)
+    };
+    tv_fog_gl_update_frontier(reinterpret_cast<void*>(handle), &frontier);
 }
 
 JNIEXPORT void JNICALL
