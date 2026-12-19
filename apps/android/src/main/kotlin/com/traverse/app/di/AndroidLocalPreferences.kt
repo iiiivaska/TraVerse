@@ -182,7 +182,9 @@ class AndroidLocalPreferences(
         const val KEY_RIDER_ID: String = "traverse.local.rider_id.v1"
         const val KEY_ONBOARDING_COMPLETED: String = "traverse.onboarding.completed.v1"
         const val KEY_ACTIVE_REGION_PACK_ID: String = "traverse.active.region_pack_id.v1"
-        const val DEFAULT_REGION_PACK_ID: String = "ru-mow-moscow-center"
+        const val FULL_MOSCOW_PACK_ID: String = "ru-mow-moscow"
+        const val LEGACY_MOSCOW_CENTER_PACK_ID: String = "ru-mow-moscow-center"
+        const val DEFAULT_REGION_PACK_ID: String = FULL_MOSCOW_PACK_ID
         const val RIDER_PROFILE_MIRROR_FILENAME: String = "rider_profile_v1.json"
 
         private val MIRROR_JSON: Json = Json {

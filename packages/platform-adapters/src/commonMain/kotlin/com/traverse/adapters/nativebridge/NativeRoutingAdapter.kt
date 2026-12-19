@@ -6,6 +6,7 @@ import com.traverse.domain.model.UuidV7Generator
 import com.traverse.domain.ports.Clock
 import com.traverse.domain.ports.RedactorPort
 import com.traverse.domain.ports.RoutingEnginePort
+import com.traverse.domain.quest.BikeValhallaProfile
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -43,6 +44,7 @@ class NativeRoutingAdapter(
 ) : RoutingEnginePort {
     private val mutex = Mutex()
     private var actorHandle: Long = 0L
+    private var defaultCosting: TvRouteCosting = TvRouteCosting.BICYCLE
 
     init {
         require(searchCutoffMeters.isFinite() && searchCutoffMeters > 0.0 && searchCutoffMeters <= MAX_SEARCH_CUTOFF_METERS) {
@@ -83,8 +85,28 @@ class NativeRoutingAdapter(
 
     suspend fun close() = mutex.withLock { closeLocked() }
 
+    suspend fun setDefaultCosting(costing: TvRouteCosting) = mutex.withLock {
+        defaultCosting = costing
+    }
+
+    suspend fun setDefaultBikeProfile(profile: BikeValhallaProfile) =
+        setDefaultCosting(TvRouteCosting.fromBikeProfile(profile))
+
+    suspend fun currentDefaultCosting(): TvRouteCosting = mutex.withLock { defaultCosting }
+
     override suspend fun computeRoute(waypoints: List<GeoCoordinate>): Route? =
-        when (val outcome = computeRouteDetailed(waypoints)) {
+        computeRouteWithCosting(waypoints, costing = null)
+
+    suspend fun computeRoute(
+        waypoints: List<GeoCoordinate>,
+        profile: BikeValhallaProfile,
+    ): Route? = computeRouteWithCosting(waypoints, costing = TvRouteCosting.fromBikeProfile(profile))
+
+    private suspend fun computeRouteWithCosting(
+        waypoints: List<GeoCoordinate>,
+        costing: TvRouteCosting?,
+    ): Route? =
+        when (val outcome = computeRouteDetailed(waypoints = waypoints, costing = costing)) {
             is RoutingOutcome.Success -> outcome.route
             RoutingOutcome.NoSuitableEdges,
             RoutingOutcome.NoPath,
@@ -99,6 +121,7 @@ class NativeRoutingAdapter(
     suspend fun computeRouteDetailed(
         waypoints: List<GeoCoordinate>,
         routeName: String = DEFAULT_ROUTE_NAME,
+        costing: TvRouteCosting? = null,
     ): RoutingOutcome = mutex.withLock {
         if (waypoints.size < 2 || routeName.isBlank()) {
             return@withLock RoutingOutcome.InvalidInput
@@ -107,12 +130,23 @@ class NativeRoutingAdapter(
         if (handle <= 0L) {
             return@withLock RoutingOutcome.ActorClosed
         }
-        val response = bridge.route(
-            actorHandle = handle,
-            waypoints = waypoints,
-            searchCutoffMeters = searchCutoffMeters,
-            stepsFactor = stepsFactor,
-        )
+        val resolvedCosting = costing ?: defaultCosting
+        val response = if (resolvedCosting == TvRouteCosting.BICYCLE) {
+            bridge.route(
+                actorHandle = handle,
+                waypoints = waypoints,
+                searchCutoffMeters = searchCutoffMeters,
+                stepsFactor = stepsFactor,
+            )
+        } else {
+            bridge.route(
+                actorHandle = handle,
+                waypoints = waypoints,
+                searchCutoffMeters = searchCutoffMeters,
+                stepsFactor = stepsFactor,
+                costing = resolvedCosting,
+            )
+        }
         when (response.status) {
             TvRouteStatus.OK -> {
                 if (response.polyline6.isBlank() ||

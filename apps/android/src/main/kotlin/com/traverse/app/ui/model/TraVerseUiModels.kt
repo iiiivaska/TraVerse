@@ -14,6 +14,7 @@ import com.traverse.domain.quest.QuestRouteMetrics
 import com.traverse.presentation.privacy.PrivacyZoneIntent
 import com.traverse.domain.model.TrackSegment
 import com.traverse.presentation.atlas.AtlasMapUiState
+import com.traverse.presentation.garage.BikeGarageIntent
 import com.traverse.presentation.garage.BikeGarageUiState
 import com.traverse.presentation.imports.BulkImportPhase
 import com.traverse.presentation.imports.BulkImportUiState
@@ -68,6 +69,222 @@ data class QuestDisplayProjection(
     val hasDemData: Boolean,
 )
 
+enum class HudBannerDirection {
+    STRAIGHT,
+    TURN_RIGHT,
+    TURN_LEFT,
+}
+
+@Immutable
+data class HudRouteBannerState(
+    val distanceText: String,
+    val instructionText: String,
+    val direction: HudBannerDirection,
+    val hasPlannedRoute: Boolean,
+)
+
+class RideHudActiveTimer {
+    private var sessionKeyMs: Long? = null
+    private var accumulatedActiveMs: Long = 0L
+    private var activeSegmentStartMonoMs: Long? = null
+
+    @Synchronized
+    fun onStateChanged(
+        phase: RideRecordingPhase,
+        startedAtMs: Long?,
+        nowMonoMs: Long,
+    ): Long {
+        if (phase == RideRecordingPhase.IDLE || phase == RideRecordingPhase.SUMMARY || startedAtMs == null) {
+            sessionKeyMs = null
+            accumulatedActiveMs = 0L
+            activeSegmentStartMonoMs = null
+            return 0L
+        }
+        if (sessionKeyMs != startedAtMs) {
+            sessionKeyMs = startedAtMs
+            accumulatedActiveMs = 0L
+            activeSegmentStartMonoMs = if (phase == RideRecordingPhase.RECORDING) nowMonoMs else null
+            return 0L
+        }
+        when (phase) {
+            RideRecordingPhase.RECORDING -> {
+                if (activeSegmentStartMonoMs == null) {
+                    activeSegmentStartMonoMs = nowMonoMs
+                }
+            }
+            RideRecordingPhase.PAUSED,
+            RideRecordingPhase.FINALIZING,
+            -> {
+                val segStart = activeSegmentStartMonoMs
+                if (segStart != null) {
+                    accumulatedActiveMs += (nowMonoMs - segStart).coerceAtLeast(0L)
+                    activeSegmentStartMonoMs = null
+                }
+            }
+            RideRecordingPhase.IDLE,
+            RideRecordingPhase.SUMMARY,
+            -> Unit
+        }
+        return elapsedActiveMs(nowMonoMs)
+    }
+
+    @Synchronized
+    fun elapsedActiveMs(nowMonoMs: Long): Long {
+        val segStart = activeSegmentStartMonoMs
+        val runningDelta = if (segStart != null) (nowMonoMs - segStart).coerceAtLeast(0L) else 0L
+        return accumulatedActiveMs + runningDelta
+    }
+}
+
+object InitialQuestTriggerPolicy {
+    fun shouldAutoGenerateQuest(
+        usePreviewFixtures: Boolean,
+        isPackInstalled: Boolean,
+        hasAtlasLoadedOnce: Boolean,
+        isAtlasLoading: Boolean,
+        hasPlannedRoute: Boolean,
+        isRoutingInProgress: Boolean,
+    ): Boolean = !usePreviewFixtures &&
+        isPackInstalled &&
+        hasAtlasLoadedOnce &&
+        !isAtlasLoading &&
+        !hasPlannedRoute &&
+        !isRoutingInProgress
+}
+
+object BikeGarageIntentFactory {
+    fun buildUpdateBikeIntent(
+        state: BikeGarageUiState,
+        bikeId: UuidV7,
+        name: String,
+        profile: BikeValhallaProfile,
+    ): BikeGarageIntent.UpdateBike {
+        val existingModel = state.bikes.firstOrNull { it.bike.id == bikeId }?.bike?.model
+        return BikeGarageIntent.UpdateBike(
+            bikeId = bikeId,
+            name = name,
+            brand = profile.storageCode,
+            model = existingModel,
+        )
+    }
+
+    fun shouldShowPrimaryToggleInBikeEditor(
+        isEditing: Boolean,
+        activeBikeIsPrimary: Boolean,
+    ): Boolean = !(isEditing && activeBikeIsPrimary)
+}
+
+object RideHudRouteBannerCalculator {
+    const val FREE_RIDE_DISTANCE_LABEL: String = "ОФЛАЙН"
+    const val FREE_RIDE_INSTRUCTION_LABEL: String = "ЗАПИСЬ ТРЕКА · ОФЛАЙН WAL 1 ГЦ"
+
+    fun compute(
+        plannedRoutePoints: List<GeoCoordinate>,
+        currentLocation: GeoCoordinate?,
+        questTitle: String? = null,
+    ): HudRouteBannerState {
+        if (plannedRoutePoints.size < 2) {
+            return HudRouteBannerState(
+                distanceText = FREE_RIDE_DISTANCE_LABEL,
+                instructionText = FREE_RIDE_INSTRUCTION_LABEL,
+                direction = HudBannerDirection.STRAIGHT,
+                hasPlannedRoute = false,
+            )
+        }
+        val anchor = currentLocation ?: plannedRoutePoints.first()
+        var nearestIdx = 0
+        var nearestDist = Double.POSITIVE_INFINITY
+        for (idx in plannedRoutePoints.indices) {
+            val d = haversineMeters(anchor, plannedRoutePoints[idx])
+            if (d < nearestDist) {
+                nearestDist = d
+                nearestIdx = idx
+            }
+        }
+
+        // Advance to next waypoint >= 35 m ahead along the planned route (or destination).
+        var targetIdx = (nearestIdx + 1).coerceAtMost(plannedRoutePoints.lastIndex)
+        var distanceAheadMeters = haversineMeters(anchor, plannedRoutePoints[targetIdx])
+        while (targetIdx < plannedRoutePoints.lastIndex && distanceAheadMeters < 35.0) {
+            targetIdx++
+            distanceAheadMeters = haversineMeters(anchor, plannedRoutePoints[targetIdx])
+        }
+
+        val targetPoint = plannedRoutePoints[targetIdx]
+        val distanceText = formatBannerDistanceRu(distanceAheadMeters)
+        val bearingToTarget = bearingDegrees(anchor, targetPoint)
+        val (direction, turnLabel) = if (nearestIdx > 0 && nearestIdx < plannedRoutePoints.lastIndex) {
+            val prevBearing = bearingDegrees(plannedRoutePoints[nearestIdx - 1], plannedRoutePoints[nearestIdx])
+            classifyTurn(prevBearing, bearingToTarget)
+        } else {
+            HudBannerDirection.STRAIGHT to cardinalDirectionRu(bearingToTarget)
+        }
+        val suffix = if (targetIdx == plannedRoutePoints.lastIndex && distanceAheadMeters < 80.0) {
+            "К ФИНИШУ КВЕСТА"
+        } else {
+            val shortTitle = questTitle?.substringBefore('·')?.trim()?.takeIf { it.isNotEmpty() }
+            if (shortTitle != null) "$turnLabel · ${shortTitle.uppercase()}" else "$turnLabel · ПО МАРШРУТУ"
+        }
+        return HudRouteBannerState(
+            distanceText = distanceText,
+            instructionText = suffix,
+            direction = direction,
+            hasPlannedRoute = true,
+        )
+    }
+
+    private fun formatBannerDistanceRu(meters: Double): String {
+        val safe = meters.coerceAtLeast(0.0)
+        return when {
+            safe >= 1_000.0 -> "${TraVerseUiProjector.formatDecimal(safe / 1_000.0, 1)} КМ"
+            safe >= 100.0 -> "${((safe / 10.0).roundToInt() * 10)} М"
+            else -> "${safe.roundToInt().coerceAtLeast(10)} М"
+        }
+    }
+
+    private fun classifyTurn(prevBearing: Double, nextBearing: Double): Pair<HudBannerDirection, String> {
+        val delta = ((nextBearing - prevBearing + 540.0) % 360.0) - 180.0
+        return when {
+            delta >= 30.0 -> HudBannerDirection.TURN_RIGHT to "НАПРАВО"
+            delta <= -30.0 -> HudBannerDirection.TURN_LEFT to "НАЛЕВО"
+            else -> HudBannerDirection.STRAIGHT to "ПРЯМО"
+        }
+    }
+
+    private fun cardinalDirectionRu(bearing: Double): String = when {
+        bearing >= 337.5 || bearing < 22.5 -> "НА СЕВЕР"
+        bearing < 67.5 -> "НА СЕВЕРО-ВОСТОК"
+        bearing < 112.5 -> "НА ВОСТОК"
+        bearing < 157.5 -> "НА ЮГО-ВОСТОК"
+        bearing < 202.5 -> "НА ЮГ"
+        bearing < 247.5 -> "НА ЮГО-ЗАПАД"
+        bearing < 292.5 -> "НА ЗАПАД"
+        else -> "НА СЕВЕРО-ЗАПАД"
+    }
+
+    private fun bearingDegrees(from: GeoCoordinate, to: GeoCoordinate): Double {
+        val lat1 = Math.toRadians(from.latDeg)
+        val lat2 = Math.toRadians(to.latDeg)
+        val dLon = Math.toRadians(to.lonDeg - from.lonDeg)
+        val y = sin(dLon) * cos(lat2)
+        val x = cos(lat1) * sin(lat2) - sin(lat1) * cos(lat2) * cos(dLon)
+        val deg = Math.toDegrees(atan2(y, x))
+        return (deg + 360.0) % 360.0
+    }
+
+    private fun haversineMeters(a: GeoCoordinate, b: GeoCoordinate): Double {
+        val r = 6_371_000.0
+        val dLat = Math.toRadians(b.latDeg - a.latDeg)
+        val dLon = Math.toRadians(b.lonDeg - a.lonDeg)
+        val lat1 = Math.toRadians(a.latDeg)
+        val lat2 = Math.toRadians(b.latDeg)
+        val sinLat = sin(dLat * 0.5)
+        val sinLon = sin(dLon * 0.5)
+        val h = (sinLat * sinLat + cos(lat1) * cos(lat2) * sinLon * sinLon).coerceIn(0.0, 1.0)
+        return 2.0 * r * atan2(sqrt(h), sqrt((1.0 - h).coerceAtLeast(0.0)))
+    }
+}
+
 @Immutable
 data class RideHudDisplayProjection(
     val phase: RideRecordingPhase,
@@ -83,6 +300,12 @@ data class RideHudDisplayProjection(
     val statusChipLabel: String,
     val isMidRideEntitlementProtected: Boolean,
     val errorMessage: String?,
+    val questScrubberLabel: String = "СВОБОДНЫЙ ЗАЕЗД",
+    val bannerDistanceText: String = RideHudRouteBannerCalculator.FREE_RIDE_DISTANCE_LABEL,
+    val bannerInstructionText: String = RideHudRouteBannerCalculator.FREE_RIDE_INSTRUCTION_LABEL,
+    val bannerDirection: HudBannerDirection = HudBannerDirection.STRAIGHT,
+    val hasPlannedRoute: Boolean = false,
+    val canFinishRide: Boolean = false,
 )
 
 @Immutable
@@ -378,42 +601,56 @@ object TraVerseUiProjector {
     fun projectRideHud(
         state: ActiveRideHudUiState,
         usePreviewFixtures: Boolean = false,
+        liveElapsedMs: Long = 0L,
+        questTargetKm: Double? = null,
+        plannedRoutePoints: List<GeoCoordinate> = emptyList(),
+        lastLiveCoordinate: GeoCoordinate? = null,
+        questTitle: String? = null,
     ): RideHudDisplayProjection {
-        val hasLiveRide = state.confirmedFixCount > 0 || state.distanceMeters > 0.0 || state.elapsedActiveMs > 0L
+        val effectiveElapsedMs = maxOf(state.elapsedActiveMs, liveElapsedMs.coerceAtLeast(0L))
+        val hasLiveFixes = state.confirmedFixCount > 0 || state.distanceMeters > 0.0
+        val hasLiveRide = hasLiveFixes || effectiveElapsedMs > 0L
         val showDemo = !hasLiveRide && usePreviewFixtures
         val distanceKm = when {
-            hasLiveRide -> state.distanceMeters / 1000.0
+            hasLiveFixes -> state.distanceMeters / 1000.0
             showDemo -> 14.20
             else -> 0.0
         }
         val speedKmh = when {
-            hasLiveRide -> (state.currentSpeedMps * 3.6).coerceAtLeast(0.0)
+            hasLiveFixes -> (state.currentSpeedMps * 3.6).coerceAtLeast(0.0)
             showDemo && state.phase != RideRecordingPhase.PAUSED -> 23.8
             else -> 0.0
         }
         val newHexes = when {
-            hasLiveRide -> state.newHexCount
+            hasLiveFixes -> state.newHexCount
             showDemo -> 18
             else -> 0
         }
         val elapsedSeconds = when {
-            hasLiveRide -> (state.elapsedActiveMs / 1000L).coerceAtLeast(0L)
+            hasLiveRide -> (effectiveElapsedMs / 1000L).coerceAtLeast(0L)
             showDemo -> 38L * 60L + 4L
             else -> 0L
         }
-        val remainingKm = if (hasLiveRide || showDemo) {
-            (QUEST_TARGET_KM - distanceKm).coerceAtLeast(0.0)
+        val resolvedTargetKm = questTargetKm?.takeIf { it.isFinite() && it > 0.0 }
+            ?: if (showDemo) QUEST_TARGET_KM else null
+        val remainingKm = if (resolvedTargetKm != null) {
+            (resolvedTargetKm - distanceKm).coerceAtLeast(0.0)
         } else {
             0.0
         }
-        val progress = if (hasLiveRide || showDemo) {
-            (distanceKm / QUEST_TARGET_KM).toFloat().coerceIn(0f, 1f)
+        val progress = if (resolvedTargetKm != null && resolvedTargetKm > 0.0) {
+            (distanceKm / resolvedTargetKm).toFloat().coerceIn(0f, 1f)
         } else {
             0f
         }
+        val questScrubberLabel = if (resolvedTargetKm != null) {
+            "${formatDecimal(resolvedTargetKm, decimals = 1)} КМ"
+        } else {
+            "СВОБОДНЫЙ ЗАЕЗД"
+        }
         val isPaused = state.phase == RideRecordingPhase.PAUSED
-        val isAwaitingGps = !hasLiveRide && !showDemo
-        val fixCount = if (hasLiveRide || !showDemo) state.confirmedFixCount else 2358
+        val isAwaitingGps = !hasLiveFixes && !showDemo
+        val fixCount = if (hasLiveFixes || !showDemo) state.confirmedFixCount else 2358
 
         val statusLabel = when {
             isPaused -> "ПАУЗА · WAL 1 ГЦ СОХРАНЁН"
@@ -421,6 +658,11 @@ object TraVerseUiProjector {
             isAwaitingGps -> "ОЖИДАНИЕ GPS · WAL 1 ГЦ ГОТОВ"
             else -> "ЗАПИСЬ · ОФЛАЙН · WAL 1 ГЦ"
         }
+        val banner = RideHudRouteBannerCalculator.compute(
+            plannedRoutePoints = plannedRoutePoints,
+            currentLocation = lastLiveCoordinate,
+            questTitle = questTitle ?: state.rideTitle,
+        )
 
         return RideHudDisplayProjection(
             phase = state.phase,
@@ -436,6 +678,12 @@ object TraVerseUiProjector {
             statusChipLabel = statusLabel,
             isMidRideEntitlementProtected = state.isMidRideEntitlementProtected,
             errorMessage = state.errorMessage,
+            questScrubberLabel = questScrubberLabel,
+            bannerDistanceText = banner.distanceText,
+            bannerInstructionText = banner.instructionText,
+            bannerDirection = banner.direction,
+            hasPlannedRoute = banner.hasPlannedRoute,
+            canFinishRide = state.phase == RideRecordingPhase.RECORDING || state.phase == RideRecordingPhase.PAUSED,
         )
     }
 

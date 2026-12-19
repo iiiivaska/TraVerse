@@ -24,13 +24,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import com.traverse.app.ui.components.AtlasBackdropStyle
 import com.traverse.app.ui.components.AtlasMapBackdrop
 import com.traverse.app.ui.components.hairlineBorder
+import com.traverse.app.ui.components.strongBorder
+import com.traverse.app.ui.io.PostcardGeometryLayout
+import com.traverse.app.ui.model.HudBannerDirection
 import com.traverse.app.ui.model.PostRideDisplayProjection
 import com.traverse.app.ui.model.RideHudDisplayProjection
+import com.traverse.domain.privacy.UnifiedExportSnapshot
 import com.traverse.designsystem.components.TvAlertBanner
 import com.traverse.designsystem.components.TvFloatingBarAction
 import com.traverse.designsystem.components.TvIcon
@@ -67,7 +78,16 @@ fun RideHudActiveSunlightScreen(
     val theme = LocalTvTheme.current
     var screenLocked by remember { mutableStateOf(false) }
     var voiceEnabled by remember { mutableStateOf(true) }
-    var userScrubOverride by remember(hud.progressFraction) { mutableStateOf<Float?>(null) }
+    val bannerIcon = when (hud.bannerDirection) {
+        HudBannerDirection.TURN_RIGHT -> TvIcon.TurnRight
+        HudBannerDirection.TURN_LEFT -> TvIcon.TurnLeft
+        HudBannerDirection.STRAIGHT -> TvIcon.Straight
+    }
+    val bannerInstruction = if (hud.hasPlannedRoute && !voiceEnabled) {
+        "${hud.bannerInstructionText} · БЕЗ ГОЛОСА"
+    } else {
+        hud.bannerInstructionText
+    }
 
     Column(
         modifier = modifier
@@ -82,9 +102,9 @@ fun RideHudActiveSunlightScreen(
             AtlasMapBackdrop(style = AtlasBackdropStyle.SUNLIGHT_NAVIGATION)
 
             TvManeuverBanner(
-                distanceText = "150 М",
-                instructionText = if (voiceEnabled) "НАПРАВО · НАБЕРЕЖНАЯ" else "НАПРАВО · БЕЗ ГОЛОСА",
-                icon = TvIcon.TurnRight,
+                distanceText = hud.bannerDistanceText,
+                instructionText = bannerInstruction,
+                icon = bannerIcon,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
@@ -167,9 +187,10 @@ fun RideHudActiveSunlightScreen(
             }
 
             TvTactileScrubber(
-                value = userScrubOverride ?: hud.progressFraction,
-                valueLabel = "60 МИН",
-                onValueChange = { userScrubOverride = it },
+                value = hud.progressFraction,
+                valueLabel = hud.questScrubberLabel,
+                onValueChange = {},
+                enabled = false,
                 contentDescription = "Прогресс квеста",
             )
 
@@ -196,14 +217,23 @@ fun RideHudActiveSunlightScreen(
                 )
                 TvRoundHudButton(
                     icon = TvIcon.Voice,
-                    contentDescription = "Голосовые подсказки и финиш",
+                    contentDescription = if (voiceEnabled) "Выключить голосовые подсказки" else "Включить голосовые подсказки",
                     onClick = {
                         if (!screenLocked) {
                             voiceEnabled = !voiceEnabled
-                            if (hud.isPaused) onFinishRide()
                         }
                     },
                     role = TvRoundHudButtonRole.Secondary,
+                )
+            }
+
+            if (hud.canFinishRide) {
+                TvPrimaryButton(
+                    title = "ЗАВЕРШИТЬ ЗАЕЗД",
+                    onClick = {
+                        if (!screenLocked) onFinishRide()
+                    },
+                    state = if (screenLocked) TvPrimaryButtonState.Disabled else TvPrimaryButtonState.Default,
                 )
             }
         }
@@ -419,9 +449,12 @@ fun PostRideShareCardPrivacyZoneScreen(
     onSharePostcard: () -> Unit,
     onBackToAtlas: () -> Unit,
     modifier: Modifier = Modifier,
+    exportPreview: UnifiedExportSnapshot? = null,
 ) {
     val theme = LocalTvTheme.current
     val fontScale = LocalDensity.current.fontScale
+    val hasActivePrivacyZone = summary.activePrivacyZoneCount > 0 ||
+        (exportPreview != null && exportPreview.appliedZoneIds.isNotEmpty())
 
     Column(
         modifier = modifier
@@ -434,7 +467,7 @@ fun PostRideShareCardPrivacyZoneScreen(
     ) {
         TvInverseHeaderPill(
             title = "ОТКРЫТКА ФИНИША · 9:16",
-            value = "ДОМ СКРЫТ",
+            value = if (hasActivePrivacyZone) "ДОМ СКРЫТ" else "ЗОНА НЕ ЗАДАНА",
         )
 
         Surface(
@@ -451,29 +484,38 @@ fun PostRideShareCardPrivacyZoneScreen(
                         .fillMaxWidth()
                         .weight(1f),
                 ) {
-                    AtlasMapBackdrop(style = AtlasBackdropStyle.SHARE_POSTCARD)
-
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(
-                                start = theme.metrics.spacing3xl,
-                                bottom = theme.metrics.touchHudPrimary + theme.metrics.touchHudPrimary,
-                            )
-                            .clip(RoundedCornerShape(theme.metrics.radiusSm))
-                            .background(theme.colors.borderFocus)
-                            .padding(horizontal = theme.metrics.spacingSm, vertical = theme.metrics.spacingXs),
-                    ) {
-                        Text(
-                            text = "PRIVACY ZONE",
-                            style = theme.typography.monoCapsule.textStyle,
-                            color = theme.colors.inkOnAccent,
+                    if (exportPreview != null) {
+                        PostcardMaskedTrackCanvas(
+                            snapshot = exportPreview,
+                            showPrivacyZoneIndicator = hasActivePrivacyZone,
                         )
+                    } else {
+                        AtlasMapBackdrop(style = AtlasBackdropStyle.SHARE_POSTCARD)
+                    }
+
+                    if (hasActivePrivacyZone) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(
+                                    start = theme.metrics.spacing3xl,
+                                    bottom = theme.metrics.touchHudPrimary + theme.metrics.touchHudPrimary,
+                                )
+                                .clip(RoundedCornerShape(theme.metrics.radiusSm))
+                                .background(theme.colors.borderFocus)
+                                .padding(horizontal = theme.metrics.spacingSm, vertical = theme.metrics.spacingXs),
+                        ) {
+                            Text(
+                                text = "PRIVACY ZONE",
+                                style = theme.typography.monoCapsule.textStyle,
+                                color = theme.colors.inkOnAccent,
+                            )
+                        }
                     }
 
                     TvOverlayBadge(
-                        leadingText = "Privacy Zone скрыта",
-                        trailingText = "© OpenStreetMap contributors",
+                        leadingText = if (hasActivePrivacyZone) "Privacy Zone скрыта" else "Privacy Zone не задана",
+                        trailingText = PostcardGeometryLayout.OSM_ATTRIBUTION_TEXT,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(horizontal = theme.metrics.spacingMd, vertical = theme.metrics.spacingMd),
@@ -546,4 +588,106 @@ fun PostRideShareCardPrivacyZoneScreen(
             )
         }
     }
+}
+
+@Composable
+private fun PostcardMaskedTrackCanvas(
+    snapshot: UnifiedExportSnapshot,
+    showPrivacyZoneIndicator: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val theme = LocalTvTheme.current
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(theme.colors.surfaceCard)
+            .drawWithCache {
+                val w = size.width
+                val h = size.height
+                val hairlinePx = theme.hairlineBorder.toPx()
+                val strongPx = theme.strongBorder.toPx()
+                val spacingSmPx = theme.metrics.spacingSm.toPx()
+                val dashEffect = PathEffect.dashPathEffect(floatArrayOf(spacingSmPx * 1.4f, spacingSmPx), 0f)
+                val geometry = PostcardGeometryLayout.projectMaskedTrack(
+                    snapshot = snapshot,
+                    left = 0f,
+                    top = 0f,
+                    width = w,
+                    height = h,
+                    paddingRatio = 0.14f,
+                )
+                val segmentPaths = geometry.segments.mapNotNull { seg ->
+                    if (seg.size < 2) {
+                        null
+                    } else {
+                        Path().apply {
+                            moveTo(seg[0].x, seg[0].y)
+                            for (idx in 1 until seg.size) {
+                                lineTo(seg[idx].x, seg[idx].y)
+                            }
+                        }
+                    }
+                }
+                val singlePoints = geometry.segments.filter { it.size == 1 }.map { it.first() }
+                val firstPoint = geometry.segments.firstOrNull()?.firstOrNull()
+                val lastPoint = geometry.segments.lastOrNull()?.lastOrNull()
+                val gridColor = theme.colors.borderSubtle
+                val haloColor = theme.colors.inkInverse
+                val corridorColor = theme.mapFog.corridorStroke
+                val amberColor = theme.colors.accentAmber
+                val privacyFill = theme.mapFog.privacyZone
+                val privacyStroke = theme.colors.borderFocus
+
+                onDrawBehind {
+                    val cols = 6
+                    val rows = 6
+                    for (c in 1 until cols) {
+                        val x = w * (c.toFloat() / cols.toFloat())
+                        drawLine(gridColor, Offset(x, 0f), Offset(x, h), strokeWidth = hairlinePx)
+                    }
+                    for (r in 1 until rows) {
+                        val y = h * (r.toFloat() / rows.toFloat())
+                        drawLine(gridColor, Offset(0f, y), Offset(w, y), strokeWidth = hairlinePx)
+                    }
+
+                    if (showPrivacyZoneIndicator) {
+                        val zoneMarkers = geometry.gapMarkers.ifEmpty {
+                            listOf(com.traverse.app.ui.io.PostcardCanvasPoint(w * 0.28f, h * 0.66f))
+                        }
+                        val zoneRadius = minOf(w, h) * 0.14f
+                        for (pt in zoneMarkers) {
+                            val center = Offset(pt.x, pt.y)
+                            drawCircle(color = privacyFill, radius = zoneRadius, center = center)
+                            drawCircle(
+                                color = privacyStroke,
+                                radius = zoneRadius,
+                                center = center,
+                                style = Stroke(width = strongPx, pathEffect = dashEffect),
+                            )
+                        }
+                    }
+
+                    // INVARIANT: draw each clipped <trkseg> as an independent Path — zero chords bridging Privacy Zone gaps.
+                    val haloStroke = Stroke(width = strongPx * 3.8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    val trackStroke = Stroke(width = strongPx * 2.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    for (path in segmentPaths) {
+                        drawPath(path = path, color = haloColor, style = haloStroke)
+                        drawPath(path = path, color = corridorColor, style = trackStroke)
+                    }
+                    for (pt in singlePoints) {
+                        drawCircle(color = corridorColor, radius = spacingSmPx, center = Offset(pt.x, pt.y))
+                    }
+                    if (firstPoint != null) {
+                        val start = Offset(firstPoint.x, firstPoint.y)
+                        drawCircle(color = haloColor, radius = spacingSmPx * 1.4f, center = start)
+                        drawCircle(color = corridorColor, radius = spacingSmPx * 0.9f, center = start)
+                    }
+                    if (lastPoint != null) {
+                        val end = Offset(lastPoint.x, lastPoint.y)
+                        drawCircle(color = haloColor, radius = spacingSmPx * 1.5f, center = end)
+                        drawCircle(color = amberColor, radius = spacingSmPx, center = end)
+                    }
+                }
+            },
+    )
 }

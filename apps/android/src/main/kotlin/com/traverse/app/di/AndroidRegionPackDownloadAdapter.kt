@@ -65,6 +65,7 @@ data class InstalledRegionPackMetadata(
 
 object RegionPackManifestParser {
     private val KNOWN_DISPLAY_NAMES = mapOf(
+        "ru-mow-moscow" to "Москва",
         "ru-mow-moscow-center" to "Москва · Центр",
     )
 

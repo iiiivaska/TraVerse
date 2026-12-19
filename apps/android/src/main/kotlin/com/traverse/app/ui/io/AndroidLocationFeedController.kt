@@ -18,6 +18,7 @@ import com.traverse.adapters.location.AndroidLocationPermissionSnapshot
 import com.traverse.adapters.location.LocationAccuracyState
 import com.traverse.adapters.location.LocationAuthorizationState
 import com.traverse.adapters.location.LocationSessionAdapter
+import com.traverse.app.BuildConfig
 import com.traverse.domain.model.TrackPoint
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -145,8 +146,9 @@ object AndroidLocationFeedMapper {
         speedMps: Double?,
         isMockLocation: Boolean,
         maxAccuracyMeters: Double = LocationSessionAdapter.DEFAULT_MAX_HORIZONTAL_ACCURACY_METERS,
+        allowMockLocations: Boolean = false,
     ): TrackPoint? {
-        if (isMockLocation) return null
+        if (isMockLocation && !allowMockLocations) return null
         if (!latDeg.isFinite() || !lonDeg.isFinite() || latDeg !in -90.0..90.0 || lonDeg !in -180.0..180.0) {
             return null
         }
@@ -169,6 +171,7 @@ object AndroidLocationFeedMapper {
     fun fromAndroidLocation(
         location: Location,
         maxAccuracyMeters: Double = LocationSessionAdapter.DEFAULT_MAX_HORIZONTAL_ACCURACY_METERS,
+        allowMockLocations: Boolean = BuildConfig.DEBUG,
     ): TrackPoint? {
         val isMock = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             location.isMock
@@ -185,6 +188,7 @@ object AndroidLocationFeedMapper {
             speedMps = if (location.hasSpeed()) location.speed.toDouble() else null,
             isMockLocation = isMock,
             maxAccuracyMeters = maxAccuracyMeters,
+            allowMockLocations = allowMockLocations,
         )
     }
 }

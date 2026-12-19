@@ -6,23 +6,27 @@ import java.io.File
 import org.json.JSONObject
 
 internal class RegionPackRouting(
-    private val pack: File,
+    private val packDirectoryProvider: () -> File,
     private val cache: File,
     private val adapter: NativeRoutingAdapter,
 ) {
+    private var preparedPackPath: String? = null
     private var preparedManifest: String? = null
     private var preparedPath: String? = null
 
     private external fun assemble(path: String, epoch: String, directory: String): String?
 
     suspend fun open(): Boolean {
-        if (adapter.isOpen()) return true
+        val pack = packDirectoryProvider()
         val manifest = File(pack, "manifest.json")
         val archive = File(pack, "routing.tar")
         if (!archive.isFile || !manifest.isFile) return false
         val manifestText = runCatching { manifest.readText() }.getOrNull() ?: return false
+        val packPath = pack.absolutePath
+        val isSamePack = preparedPackPath == packPath && preparedManifest == manifestText
+        if (isSamePack && adapter.isOpen()) return true
         val cached = preparedPath
-        if (cached != null && preparedManifest == manifestText && File(cached).isFile && adapter.open(cached)) {
+        if (isSamePack && cached != null && File(cached).isFile && adapter.open(cached)) {
             return true
         }
         val epoch = runCatching { JSONObject(manifestText).getString("graph_epoch_id") }
@@ -32,6 +36,7 @@ internal class RegionPackRouting(
         System.loadLibrary(NativeLoaderConfig.UNIFIED_LIBRARY_NAME)
         val combined = assemble(archive.path, epoch, output.path) ?: return false
         if (!adapter.open(combined)) return false
+        preparedPackPath = packPath
         preparedPath = combined
         preparedManifest = manifestText
         return true

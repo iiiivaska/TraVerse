@@ -1,9 +1,12 @@
 package com.traverse.app.ui.io
 
 import android.app.Activity
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.core.content.FileProvider
+import com.traverse.designsystem.generated.TvTheme
 import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.privacy.UnifiedExportSnapshot
 import java.io.File
@@ -14,6 +17,7 @@ data class PreparedShareArtifact(
     val gpxFile: File,
     val summaryText: String,
     val trimmedMeters: Int,
+    val postcardFile: File? = null,
 )
 
 object AndroidShareExportGateway {
@@ -59,16 +63,17 @@ object AndroidShareExportGateway {
         rideTitle: String,
         distanceKmText: String,
         snapshot: UnifiedExportSnapshot,
+        activePrivacyZoneCount: Int = snapshot.appliedZoneIds.size,
     ): String {
         val title = rideTitle.ifBlank { "Заезд TraVerse" }
         val trimMeters = snapshot.appliedTrimMeters.toInt().coerceAtLeast(0)
-        val zoneCount = snapshot.appliedZoneIds.size
+        val zoneCount = maxOf(activePrivacyZoneCount, snapshot.appliedZoneIds.size)
         val privacyLine = if (zoneCount > 0) {
             "Privacy Zone: скрыто $zoneCount зон (обрезка $trimMeters м)"
         } else {
-            "Privacy Zone: 0 активных зон"
+            "Privacy Zone не задана"
         }
-        return "$title · $distanceKmText км · +${snapshot.maskedHexIds.size} гекс (H3 Res 10)\n$privacyLine · TraVerse"
+        return "$title · $distanceKmText км · +${snapshot.maskedHexIds.size} гекс (H3 Res 10)\n$privacyLine · © OpenStreetMap contributors · TraVerse"
     }
 
     fun prepareArtifact(
@@ -76,16 +81,64 @@ object AndroidShareExportGateway {
         rideTitle: String,
         distanceKmText: String,
         snapshot: UnifiedExportSnapshot,
+        theme: TvTheme = TvTheme.AtlasDark,
+        activePrivacyZoneCount: Int = snapshot.appliedZoneIds.size,
+        unlockedHexCount: Int = snapshot.maskedHexIds.size,
     ): PreparedShareArtifact {
         val exportDir = File(cacheDir, SHARED_EXPORTS_DIR)
         exportDir.mkdirs()
         val gpxFile = File(exportDir, "traverse-${snapshot.rideId.value}.gpx")
         gpxFile.writeText(buildMaskedGpxXml(rideTitle, snapshot), Charsets.UTF_8)
+        val postcardFile = AndroidPostcardRenderer.render9x16Png(
+            cacheDir = cacheDir,
+            rideTitle = rideTitle,
+            distanceKmText = distanceKmText,
+            unlockedHexCount = unlockedHexCount,
+            snapshot = snapshot,
+            theme = theme,
+            activePrivacyZoneCount = activePrivacyZoneCount,
+        )
         return PreparedShareArtifact(
             gpxFile = gpxFile,
-            summaryText = buildShareSummaryText(rideTitle, distanceKmText, snapshot),
+            summaryText = buildShareSummaryText(rideTitle, distanceKmText, snapshot, activePrivacyZoneCount),
             trimmedMeters = snapshot.appliedTrimMeters.toInt().coerceAtLeast(0),
+            postcardFile = postcardFile,
         )
+    }
+
+    fun buildShareIntent(
+        gpxUri: Uri,
+        postcardUri: Uri?,
+        summaryText: String,
+        rideTitle: String,
+    ): Intent {
+        val subject = "TraVerse · ${rideTitle.ifBlank { "Заезд" }}"
+        return if (postcardUri != null) {
+            val streams = ArrayList<Uri>(2).apply {
+                add(postcardUri)
+                add(gpxUri)
+            }
+            val clipData = ClipData.newRawUri("TraVerse Postcard 9:16", postcardUri).apply {
+                addItem(ClipData.Item(gpxUri))
+            }
+            Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "*/*"
+                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/png", "application/gpx+xml"))
+                putExtra(Intent.EXTRA_SUBJECT, subject)
+                putExtra(Intent.EXTRA_TEXT, summaryText)
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, streams)
+                this.clipData = clipData
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        } else {
+            Intent(Intent.ACTION_SEND).apply {
+                type = "application/gpx+xml"
+                putExtra(Intent.EXTRA_SUBJECT, subject)
+                putExtra(Intent.EXTRA_TEXT, summaryText)
+                putExtra(Intent.EXTRA_STREAM, gpxUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }
     }
 
     fun launchSharesheet(
@@ -94,14 +147,16 @@ object AndroidShareExportGateway {
         rideTitle: String,
     ) {
         val authority = "${context.packageName}.fileprovider"
-        val contentUri = FileProvider.getUriForFile(context, authority, artifact.gpxFile)
-        val sendIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "application/gpx+xml"
-            putExtra(Intent.EXTRA_SUBJECT, "TraVerse · ${rideTitle.ifBlank { "Заезд" }}")
-            putExtra(Intent.EXTRA_TEXT, artifact.summaryText)
-            putExtra(Intent.EXTRA_STREAM, contentUri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
+        val gpxUri = FileProvider.getUriForFile(context, authority, artifact.gpxFile)
+        val postcardUri = artifact.postcardFile
+            ?.takeIf { it.isFile }
+            ?.let { FileProvider.getUriForFile(context, authority, it) }
+        val sendIntent = buildShareIntent(
+            gpxUri = gpxUri,
+            postcardUri = postcardUri,
+            summaryText = artifact.summaryText,
+            rideTitle = rideTitle,
+        )
         val chooser = Intent.createChooser(sendIntent, "Поделиться заездом TraVerse").apply {
             if (context !is Activity) {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
