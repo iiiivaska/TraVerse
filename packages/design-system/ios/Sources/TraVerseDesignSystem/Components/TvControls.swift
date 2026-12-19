@@ -293,19 +293,22 @@ public struct TvTactileScrubber: View {
     private let tickCount: Int
     private let accessibilityLabelText: String
     private let onValueChange: (Double) -> Void
+    private let onValueChangeEnded: ((Double) -> Void)?
 
     public init(
         value: Double,
         valueLabel: String,
         tickCount: Int = 11,
         accessibilityLabel: String = "Scrubber",
-        onValueChange: @escaping (Double) -> Void = { _ in }
+        onValueChange: @escaping (Double) -> Void = { _ in },
+        onValueChangeEnded: ((Double) -> Void)? = nil
     ) {
         self.value = min(max(value, 0.0), 1.0)
         self.valueLabel = valueLabel
         self.tickCount = max(tickCount, 2)
         self.accessibilityLabelText = accessibilityLabel
         self.onValueChange = onValueChange
+        self.onValueChangeEnded = onValueChangeEnded
     }
 
     public var body: some View {
@@ -358,6 +361,11 @@ public struct TvTactileScrubber: View {
                         .onChanged { gesture in
                             let next = min(max((gesture.location.x - sizing.scrubberThumbSize / 2) / usableWidth, 0.0), 1.0)
                             onValueChange(next)
+                        }
+                        .onEnded { gesture in
+                            let finalValue = min(max((gesture.location.x - sizing.scrubberThumbSize / 2) / usableWidth, 0.0), 1.0)
+                            onValueChange(finalValue)
+                            onValueChangeEnded?(finalValue)
                         }
                 )
             }

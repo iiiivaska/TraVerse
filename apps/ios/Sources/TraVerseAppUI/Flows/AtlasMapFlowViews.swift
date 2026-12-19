@@ -170,8 +170,20 @@ public struct MapHomeDefaultView: View {
                             TvToast(message: error, tone: .error)
                         }
 
-                        TvPrimaryButton(title: "НАЧАТЬ КВЕСТ · 20 МИН") {
+                        let ctaTitle = store.atlasMap.questEstimatedMinutes > 0
+                            ? "НАЧАТЬ КВЕСТ · \(store.atlasMap.questEstimatedMinutes) МИН"
+                            : "НАЧАТЬ ЗАЕЗД"
+                        TvPrimaryButton(title: ctaTitle) {
                             store.startQuestRide(questTitle: store.atlasMap.questTitleLight)
+                        }
+
+                        if store.onRegenerateQuest != nil {
+                            TvSecondaryButton(
+                                title: store.atlasMap.isRoutingInProgress ? "ПОДБИРАЕМ КВЕСТ…" : "НОВЫЙ КВЕСТ В ТУМАН",
+                                state: store.atlasMap.isRoutingInProgress ? .disabled : .default
+                            ) {
+                                store.regenerateQuest()
+                            }
                         }
 
                         if store.atlasMap.activeDownloadProgress < 1.0 {
@@ -308,8 +320,20 @@ public struct MapHomeDarkView: View {
                         }
                         .buttonStyle(.plain)
 
-                        TvPrimaryButton(title: "НАЧАТЬ КВЕСТ · 30 МИН") {
-                            store.startQuestRide()
+                        let darkCtaTitle = store.atlasMap.questEstimatedMinutes > 0
+                            ? "НАЧАТЬ КВЕСТ · \(store.atlasMap.questEstimatedMinutes) МИН"
+                            : "НАЧАТЬ ЗАЕЗД"
+                        TvPrimaryButton(title: darkCtaTitle) {
+                            store.startQuestRide(questTitle: store.atlasMap.questTitleDark)
+                        }
+
+                        if store.onRegenerateQuest != nil {
+                            TvSecondaryButton(
+                                title: store.atlasMap.isRoutingInProgress ? "ПОДБИРАЕМ КВЕСТ…" : "НОВЫЙ КВЕСТ В ТУМАН",
+                                state: store.atlasMap.isRoutingInProgress ? .disabled : .default
+                            ) {
+                                store.regenerateQuest()
+                            }
                         }
 
                         if dynamicTypeSize.isAccessibilitySize {
@@ -608,7 +632,10 @@ public struct MapReliefModeToggleView: View {
                             value: "\(store.atlasMap.reliefElevationGainText) · \(store.atlasMap.reliefMaxGradeText)"
                         )
 
-                        TraVerseElevationProfileChart(peakLabel: store.atlasMap.reliefPeakLabel)
+                        TraVerseElevationProfileChart(
+                            peakLabel: store.atlasMap.reliefPeakLabel,
+                            elevationSamples: store.atlasMap.reliefElevationSamplesMeters
+                        )
 
                         TvLeaderRow(
                             label: "НАБОР ВЫСОТЫ / ПОКРЫТИЕ",
@@ -617,7 +644,16 @@ public struct MapReliefModeToggleView: View {
                         )
 
                         TvPrimaryButton(title: "ПОЕХАЛИ ПО РЕЛЬЕФУ") {
-                            store.startQuestRide()
+                            store.startQuestRide(questTitle: store.atlasMap.questTitleLight)
+                        }
+
+                        if store.onRegenerateQuest != nil {
+                            TvSecondaryButton(
+                                title: store.atlasMap.isRoutingInProgress ? "ПОДБИРАЕМ КВЕСТ…" : "НОВЫЙ КВЕСТ В ТУМАН",
+                                state: store.atlasMap.isRoutingInProgress ? .disabled : .default
+                            ) {
+                                store.regenerateQuest()
+                            }
                         }
                     }
                 }

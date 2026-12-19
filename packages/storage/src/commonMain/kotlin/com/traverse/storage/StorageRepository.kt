@@ -464,15 +464,27 @@ class StorageRepository(
     }
 
     override suspend fun saveBike(bike: Bike) {
-        mainDb.mainDatabaseQueries.upsertBike(
-            id = bike.id.value,
-            name = bike.name,
-            brand = bike.brand,
-            model = bike.model,
-            is_primary = if (bike.isPrimary) 1L else 0L,
-            cumulative_distance_meters = bike.cumulativeDistanceMeters,
-            created_at_ms = bike.createdAtMs,
-        )
+        // INVARIANT: Never use INSERT OR REPLACE on bikes — preserve iOS/Android extended garage columns on conflict.
+        mainDb.transaction {
+            mainDb.mainDatabaseQueries.insertBikeIfAbsent(
+                id = bike.id.value,
+                name = bike.name,
+                brand = bike.brand,
+                model = bike.model,
+                is_primary = if (bike.isPrimary) 1L else 0L,
+                cumulative_distance_meters = bike.cumulativeDistanceMeters,
+                created_at_ms = bike.createdAtMs,
+            )
+            mainDb.mainDatabaseQueries.updateBike(
+                name = bike.name,
+                brand = bike.brand,
+                model = bike.model,
+                is_primary = if (bike.isPrimary) 1L else 0L,
+                cumulative_distance_meters = bike.cumulativeDistanceMeters,
+                created_at_ms = bike.createdAtMs,
+                id = bike.id.value,
+            )
+        }
     }
 
     override suspend fun getBikeById(bikeId: UuidV7): Bike? =
@@ -832,14 +844,9 @@ class StorageRepository(
         if (bikeId == null || deltaMeters == 0.0) return
         val row = mainDb.mainDatabaseQueries.selectBikeById(bikeId.value).executeAsOneOrNull() ?: return
         val updatedDistance = (row.cumulative_distance_meters + deltaMeters).coerceAtLeast(0.0)
-        mainDb.mainDatabaseQueries.upsertBike(
-            id = row.id,
-            name = row.name,
-            brand = row.brand,
-            model = row.model,
-            is_primary = row.is_primary,
+        mainDb.mainDatabaseQueries.updateBikeCumulativeDistance(
             cumulative_distance_meters = updatedDistance,
-            created_at_ms = row.created_at_ms,
+            id = row.id,
         )
     }
 

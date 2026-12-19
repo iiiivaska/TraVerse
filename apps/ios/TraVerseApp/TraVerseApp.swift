@@ -66,6 +66,11 @@ private final class TraVerseAppController: ObservableObject {
     private var routeCancellable: AnyCancellable?
     private var activePackTotalBytes: Int64?
     private var activePackTotalHexCount: Int?
+    private var activePackDirectory: URL?
+    private var activePackBBox: (minLat: Double, maxLat: Double, minLon: Double, maxLon: Double)?
+    private var activePackCenter: RedactedGeoPoint?
+    private var activePackDisplayName: String = "Region Pack"
+    private var questVariantIndex: Int = 0
     private var appGraph: TraVerseAppGraph?
     private var runtimeBridge: TraVerseLiveRuntimeBridge?
     private var mapProvider: LiveMapLibreViewportProvider?
@@ -280,12 +285,27 @@ private final class TraVerseAppController: ObservableObject {
             },
             activeZones: { [weak bridge] in
                 bridge?.activePrivacyZones() ?? []
-            }
+            },
+            atlasMap: .liveEmpty,
+            activeRide: .liveEmpty,
+            postRide: .liveEmpty,
+            bulkImport: .liveEmpty,
+            privacyZone: .liveEmpty,
+            bikeGarage: .liveEmpty,
+            manualBackup: .liveEmpty,
+            paywall: .liveEmpty,
+            healthKitOnboarding: .liveEmpty
         )
         weakStore = uiStore
         bridge.attach(store: uiStore)
         uiStore.onRefreshTerritoryStats = { [weak self] in
             await self?.recalculateTerritoryStats()
+        }
+        uiStore.onRefreshDatabaseSummary = { [weak self] in
+            await self?.refreshDatabaseSummary()
+        }
+        uiStore.onRegenerateQuest = { [weak self] in
+            await self?.regenerateQuest()
         }
 
         let restoredZones = bridge.activePrivacyZones()
@@ -297,11 +317,15 @@ private final class TraVerseAppController: ObservableObject {
         uiStore.atlasMap.unlockedPercent = 0
         uiStore.atlasMap.privacyZoneMasked = !restoredZones.isEmpty
         uiStore.privacyZone.activeZoneCount = restoredZones.count
+        uiStore.postRide.activePrivacyZoneCount = restoredZones.count
         uiStore.atlasMap.activePackName = Self.defaultPackId
         if installedPack == nil {
             uiStore.atlasMap.activePackSizeLabel = "—"
         }
         uiStore.atlasMap.locationTitle = "TRAVERSE · АТЛАС"
+
+        uiStore.applyGarageBikes(bridge.persistedBikesWithMileageSnapshot())
+        await refreshDatabaseSummary(for: uiStore)
 
         if let installedPack {
             await applyInstalledPack(at: installedPack, to: uiStore, catalogEntry: nil)
@@ -309,6 +333,7 @@ private final class TraVerseAppController: ObservableObject {
 
         if let recovered = try? await walRecorder.recoverPendingRides(into: bridge).last {
             uiStore.applyRecoveredWalRide(recovered)
+            await refreshDatabaseSummary(for: uiStore)
         }
 
         self.store = uiStore
@@ -349,6 +374,7 @@ private final class TraVerseAppController: ObservableObject {
         ), let match = catalog.packs.first(where: { $0.packId == installedDir.lastPathComponent }) {
             activePackTotalBytes = match.totalBytes
             activePackTotalHexCount = match.hexCount
+            activePackDisplayName = match.displayName
             store.activePackTotalBytes = match.totalBytes
             store.activeRegionPackTotalHexCount = match.hexCount
             store.atlasMap.activePackName = match.displayName
@@ -356,7 +382,16 @@ private final class TraVerseAppController: ObservableObject {
             store.atlasMap.activePackVersion = match.epoch
             store.atlasMap.locationTitle = match.displayName
             await recalculateTerritoryStats()
+            await computeAndApplyQuest(for: store, variantIndex: questVariantIndex, updatePackMount: false)
         }
+    }
+
+    private func refreshDatabaseSummary(for targetStore: TraVerseUiStore? = nil) async {
+        guard let store = targetStore ?? self.store, let storage = atlasStorage else { return }
+        if let summary = try? await storage.databaseSummary() {
+            store.applyDatabaseSummary(summary)
+        }
+        mapProvider?.updateMaskedPrivacyZones(runtimeBridge?.activePrivacyZones() ?? [])
     }
 
     private func recalculateTerritoryStats(for targetStore: TraVerseUiStore? = nil) async {
@@ -368,6 +403,59 @@ private final class TraVerseAppController: ObservableObject {
             totalHexCount: activePackTotalHexCount
         )
         mapProvider?.updateMaskedPrivacyZones(runtimeBridge?.activePrivacyZones() ?? [])
+    }
+
+    private func regenerateQuest() async {
+        guard let store else { return }
+        questVariantIndex += 1
+        await computeAndApplyQuest(for: store, variantIndex: questVariantIndex, updatePackMount: false)
+    }
+
+    private func computeAndApplyQuest(
+        for store: TraVerseUiStore,
+        variantIndex: Int,
+        updatePackMount: Bool
+    ) async {
+        guard let packDirectory = activePackDirectory,
+              let center = activePackCenter,
+              let bridge = runtimeBridge else {
+            store.atlasMap.isRoutingInProgress = false
+            return
+        }
+        let bbox = activePackBBox
+        let regionName = activePackDisplayName
+        let nativeCore = appGraph?.nativeCore
+        let result: ([RedactedGeoPoint], QuestRouteMetrics)? = await Task.detached(priority: .userInitiated) {
+            let unlocked = Set(bridge.allUnlockedCellIDs())
+            let plan = QuestRouteMetricsCalculator.fogQuestWaypoints(
+                center: center,
+                bbox: bbox,
+                unlockedCells: unlocked,
+                nativeCore: nativeCore,
+                variantIndex: variantIndex
+            )
+            let routedPoints = (try? bridge.computeQuestPlannedRoute(
+                waypoints: plan.waypoints,
+                packDirectory: packDirectory
+            ))?.map { RedactedGeoPoint(latDeg: $0.lat, lonDeg: $0.lon) } ?? []
+            let metrics = bridge.computeQuestMetrics(
+                for: routedPoints,
+                regionName: regionName,
+                sectorTitle: plan.sectorTitle
+            )
+            return (routedPoints, metrics)
+        }.value
+
+        if let (routedCoords, metrics) = result {
+            if updatePackMount {
+                try? mapProvider?.mountInstalledPack(packDirectory, center: center, route: routedCoords)
+            } else {
+                mapProvider?.updateRoute(routedCoords)
+            }
+            store.applyQuestMetrics(metrics)
+        } else {
+            store.atlasMap.isRoutingInProgress = false
+        }
     }
 
     private func handleRegionPackInstalled(packKey: String) async {
@@ -403,21 +491,15 @@ private final class TraVerseAppController: ObservableObject {
             center = LiveMapLibreViewportProvider.defaultOverviewCenter
         }
 
-        runtimeBridge?.updateInstalledPackDirectory(packDirectory)
-        let questWaypoints = Self.defaultQuestWaypoints(center: center, bbox: resolvedBBox)
-        let plannedRouteCoords: [RedactedGeoPoint]?
-        if let bridge = runtimeBridge {
-            plannedRouteCoords = await Task.detached(priority: .userInitiated) {
-                (try? bridge.computeQuestPlannedRoute(waypoints: questWaypoints))?.map {
-                    RedactedGeoPoint(latDeg: $0.lat, lonDeg: $0.lon)
-                }
-            }.value
-        } else {
-            plannedRouteCoords = nil
-        }
-        try? mapProvider?.mountInstalledPack(packDirectory, center: center, route: plannedRouteCoords)
-
         let packName = catalogEntry?.displayName ?? packDirectory.lastPathComponent
+        activePackDirectory = packDirectory
+        activePackBBox = resolvedBBox
+        activePackCenter = center
+        activePackDisplayName = packName
+
+        runtimeBridge?.updateInstalledPackDirectory(packDirectory)
+        await computeAndApplyQuest(for: store, variantIndex: questVariantIndex, updatePackMount: true)
+
         store.atlasMap.activePackName = packName
         store.atlasMap.locationTitle = packName
         store.atlasMap.activeDownloadProgress = 1.0
@@ -433,6 +515,7 @@ private final class TraVerseAppController: ObservableObject {
         activePackTotalHexCount = totalHexCount
         store.activeRegionPackTotalHexCount = totalHexCount
         await recalculateTerritoryStats(for: store)
+        await refreshDatabaseSummary(for: store)
         store.refreshTerritory()
     }
 
@@ -490,23 +573,5 @@ private final class TraVerseAppController: ObservableObject {
             latDeg: (bbox.minLat + bbox.maxLat) / 2.0,
             lonDeg: (bbox.minLon + bbox.maxLon) / 2.0
         )
-    }
-
-    private static func defaultQuestWaypoints(
-        center: RedactedGeoPoint,
-        bbox: (minLat: Double, maxLat: Double, minLon: Double, maxLon: Double)?
-    ) -> [RedactedGeoPoint] {
-        let latOffset: Double
-        let lonOffset: Double
-        if let bbox {
-            latOffset = min(0.008, max(0.001, (bbox.maxLat - bbox.minLat) * 0.15))
-            lonOffset = min(0.014, max(0.001, (bbox.maxLon - bbox.minLon) * 0.15))
-        } else {
-            latOffset = 0.005
-            lonOffset = 0.010
-        }
-        let start = RedactedGeoPoint(latDeg: center.latDeg - latOffset * 0.5, lonDeg: center.lonDeg - lonOffset * 0.5)
-        let goal = RedactedGeoPoint(latDeg: center.latDeg + latOffset * 0.5, lonDeg: center.lonDeg + lonOffset * 0.5)
-        return [start, goal]
     }
 }

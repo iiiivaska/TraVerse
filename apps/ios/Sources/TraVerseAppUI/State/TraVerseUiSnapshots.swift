@@ -112,10 +112,12 @@ public struct AtlasMapUiSnapshot: Sendable, Equatable {
     public var questSubtitleDark: String
     public var questPrimaryMetaDark: String
     public var questSecondaryMetaDark: String
+    public var questEstimatedMinutes: Int
     public var reliefElevationGainText: String
     public var reliefMaxGradeText: String
     public var reliefPeakLabel: String
     public var reliefSurfaceText: String
+    public var reliefElevationSamplesMeters: [Double]
     public var errorMessage: String?
 
     public init(
@@ -145,10 +147,12 @@ public struct AtlasMapUiSnapshot: Sendable, Equatable {
         questSubtitleDark: String = "Освещённые велодорожки в туман",
         questPrimaryMetaDark: String = "10.4 КМ · +24 ГЕКСА H3",
         questSecondaryMetaDark: String = "VALHALLA · ГОРОД",
+        questEstimatedMinutes: Int = 20,
         reliefElevationGainText: String = "+142 М",
         reliefMaxGradeText: String = "МАКС 5.4%",
         reliefPeakLabel: String = "118 М · ПИК",
         reliefSurfaceText: String = "+142 М · 82% АСФАЛЬТ",
+        reliefElevationSamplesMeters: [Double] = [84, 90, 108, 103, 118, 101, 93],
         errorMessage: String? = nil
     ) {
         self.isLoading = isLoading
@@ -177,10 +181,12 @@ public struct AtlasMapUiSnapshot: Sendable, Equatable {
         self.questSubtitleDark = questSubtitleDark
         self.questPrimaryMetaDark = questPrimaryMetaDark
         self.questSecondaryMetaDark = questSecondaryMetaDark
+        self.questEstimatedMinutes = max(0, questEstimatedMinutes)
         self.reliefElevationGainText = reliefElevationGainText
         self.reliefMaxGradeText = reliefMaxGradeText
         self.reliefPeakLabel = reliefPeakLabel
         self.reliefSurfaceText = reliefSurfaceText
+        self.reliefElevationSamplesMeters = reliefElevationSamplesMeters
         self.errorMessage = errorMessage
     }
 
@@ -213,10 +219,12 @@ public struct AtlasMapUiSnapshot: Sendable, Equatable {
         questSubtitleDark: "Запись трека 1 Гц и открытие новых гексов",
         questPrimaryMetaDark: "0.0 КМ · 0 ГЕКСОВ H3",
         questSecondaryMetaDark: "GPS 1 ГЦ · ЛОКАЛЬНО",
+        questEstimatedMinutes: 0,
         reliefElevationGainText: "0 М",
         reliefMaxGradeText: "МАКС 0%",
         reliefPeakLabel: "—",
         reliefSurfaceText: "НЕТ ДАННЫХ РЕЛЬЕФА",
+        reliefElevationSamplesMeters: [],
         errorMessage: nil
     )
 }
@@ -502,6 +510,7 @@ public struct PrivacyZoneUiSnapshot: Sendable, Equatable {
     public var activeZoneCount: Int
     public var accessTier: TraVerseAccessTier
     public var canCreateMore: Bool
+    public var statusMessage: String?
     public var errorMessage: String?
 
     public static let minHomeRadiusMeters: Int = 500
@@ -539,6 +548,7 @@ public struct PrivacyZoneUiSnapshot: Sendable, Equatable {
         activeZoneCount: Int = 1,
         accessTier: TraVerseAccessTier = .free,
         canCreateMore: Bool = false,
+        statusMessage: String? = nil,
         errorMessage: String? = nil
     ) {
         self.isLoading = isLoading
@@ -550,6 +560,7 @@ public struct PrivacyZoneUiSnapshot: Sendable, Equatable {
         self.activeZoneCount = activeZoneCount
         self.accessTier = accessTier
         self.canCreateMore = canCreateMore
+        self.statusMessage = statusMessage
         self.errorMessage = errorMessage
     }
 
@@ -565,6 +576,7 @@ public struct PrivacyZoneUiSnapshot: Sendable, Equatable {
         activeZoneCount: 0,
         accessTier: .free,
         canCreateMore: false,
+        statusMessage: nil,
         errorMessage: nil
     )
 }
@@ -573,7 +585,9 @@ public struct BikeGarageUiSnapshot: Sendable, Equatable {
     public var isLoading: Bool
     public var isSaving: Bool
     public var selectedTab: TraVerseGarageTab
+    public var selectedBikeId: String?
     public var bikeName: String
+    public var valhallaProfile: BikeValhallaProfile
     public var valhallaProfileSubtitle: String
     public var valhallaProfileTag: String
     public var totalDistanceLabel: String
@@ -583,7 +597,9 @@ public struct BikeGarageUiSnapshot: Sendable, Equatable {
     public var padsKmCurrent: Int
     public var padsKmLimit: Int
     public var bikeCount: Int
+    public var bikes: [PersistedBikeWithMileage]
     public var accessTier: TraVerseAccessTier
+    public var statusMessage: String?
     public var errorMessage: String?
 
     public var chainWearFraction: Double {
@@ -604,7 +620,9 @@ public struct BikeGarageUiSnapshot: Sendable, Equatable {
         isLoading: Bool = false,
         isSaving: Bool = false,
         selectedTab: TraVerseGarageTab = .maintenance,
+        selectedBikeId: String? = nil,
         bikeName: String = "Canyon Grizl CF 7",
+        valhallaProfile: BikeValhallaProfile = .lightGravel,
         valhallaProfileSubtitle: String = "Valhalla: Лёгкий гревел · По умолч.",
         valhallaProfileTag: String = "ЛЁГКИЙ ГРЕВЕЛ",
         totalDistanceLabel: String = "1 428 КМ",
@@ -614,13 +632,17 @@ public struct BikeGarageUiSnapshot: Sendable, Equatable {
         padsKmCurrent: Int = 1100,
         padsKmLimit: Int = 1500,
         bikeCount: Int = 1,
+        bikes: [PersistedBikeWithMileage] = [],
         accessTier: TraVerseAccessTier = .free,
+        statusMessage: String? = nil,
         errorMessage: String? = nil
     ) {
         self.isLoading = isLoading
         self.isSaving = isSaving
         self.selectedTab = selectedTab
+        self.selectedBikeId = selectedBikeId
         self.bikeName = bikeName
+        self.valhallaProfile = valhallaProfile
         self.valhallaProfileSubtitle = valhallaProfileSubtitle
         self.valhallaProfileTag = valhallaProfileTag
         self.totalDistanceLabel = totalDistanceLabel
@@ -630,7 +652,9 @@ public struct BikeGarageUiSnapshot: Sendable, Equatable {
         self.padsKmCurrent = padsKmCurrent
         self.padsKmLimit = padsKmLimit
         self.bikeCount = bikeCount
+        self.bikes = bikes
         self.accessTier = accessTier
+        self.statusMessage = statusMessage
         self.errorMessage = errorMessage
     }
 
@@ -640,9 +664,11 @@ public struct BikeGarageUiSnapshot: Sendable, Equatable {
         isLoading: false,
         isSaving: false,
         selectedTab: .maintenance,
+        selectedBikeId: nil,
         bikeName: "Мой велосипед",
-        valhallaProfileSubtitle: "Valhalla: Город / Гревел · По умолч.",
-        valhallaProfileTag: "ГОРОД / ГРЕВЕЛ",
+        valhallaProfile: .city,
+        valhallaProfileSubtitle: "Valhalla: Город · По умолч.",
+        valhallaProfileTag: "ГОРОД",
         totalDistanceLabel: "0 КМ",
         rideCount: 0,
         chainKmCurrent: 0,
@@ -650,7 +676,9 @@ public struct BikeGarageUiSnapshot: Sendable, Equatable {
         padsKmCurrent: 0,
         padsKmLimit: 1500,
         bikeCount: 0,
+        bikes: [],
         accessTier: .free,
+        statusMessage: nil,
         errorMessage: nil
     )
 }

@@ -1172,6 +1172,28 @@ private final class SwitchablePersistencePort: AtlasRidePersistencePort, @unchec
     func deletePrivacyZoneSync(zoneId: String) throws -> Bool {
         try backing.deletePrivacyZoneSync(zoneId: zoneId)
     }
+
+    func listBikesSync() throws -> [PersistedBike] {
+        try backing.listBikesSync()
+    }
+
+    func saveBikeSync(_ bike: PersistedBike) throws {
+        if failSaves { throw CocoaError(.fileWriteOutOfSpace) }
+        try backing.saveBikeSync(bike)
+    }
+
+    func deleteBikeSync(bikeId: String) throws -> Bool {
+        if failSaves { throw CocoaError(.fileWriteOutOfSpace) }
+        return try backing.deleteBikeSync(bikeId: bikeId)
+    }
+
+    func listBikesWithMileageSync() throws -> [PersistedBikeWithMileage] {
+        try backing.listBikesWithMileageSync()
+    }
+
+    func databaseSummarySync() throws -> AtlasDatabaseSummary {
+        try backing.databaseSummarySync()
+    }
 }
 
 private final class MockPersistenceNativeCore: NativeCoreBridging, @unchecked Sendable {

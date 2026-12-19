@@ -502,11 +502,15 @@ final class TraVerseAppUITests: XCTestCase {
         XCTAssertEqual(env.privacy.loadCalls, 1)
         store.selectPrivacyZoneCenter(RedactedGeoPoint(latDeg: 52.3676, lonDeg: 4.9041))
         store.updatePrivacyZoneRadius(normalizedValue: 0.5)
-        store.savePrivacyZoneAndOpenGarage()
+        store.savePrivacyZone()
         XCTAssertEqual(forwarder.savedPrivacyZones.count, 1)
         XCTAssertEqual(forwarder.savedPrivacyZones.first?.1, 1000.0)
         XCTAssertEqual(forwarder.savedPrivacyZones.first?.2, RedactedGeoPoint(latDeg: 52.3676, lonDeg: 4.9041))
-        XCTAssertEqual(store.currentRoute, .garageBikeDetail)
+        XCTAssertEqual(store.currentRoute, .settingsPrivacyZoneEdit)
+        XCTAssertNotNil(store.privacyZone.statusMessage)
+        XCTAssertTrue(store.atlasMap.privacyZoneMasked)
+
+        store.navigate(to: .garageBikeDetail)
         XCTAssertEqual(env.garage.loadCalls, 1)
 
         store.recalculateGarageMileage()

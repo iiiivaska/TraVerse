@@ -225,13 +225,15 @@ public struct SettingsPrivacyZoneEditView: View {
 
                     if let errorMessage = store.privacyZone.errorMessage {
                         TvToast(message: errorMessage, tone: .error)
+                    } else if let statusMessage = store.privacyZone.statusMessage {
+                        TvToast(message: statusMessage, tone: .success)
                     }
 
                     TvPrimaryButton(
                         title: "СОХРАНИТЬ PRIVACY ZONE",
                         state: store.privacyZone.isSaving ? .loading : .default
                     ) {
-                        store.savePrivacyZoneAndOpenGarage()
+                        store.savePrivacyZone()
                     }
 
                     TvSecondaryButton(title: "ПЕРЕЙТИ К .ZIP БЭКАПУ АТЛАСА") {
@@ -264,6 +266,11 @@ public struct SettingsPrivacyZoneEditView: View {
 public struct GarageBikeDetailView: View {
     @Environment(\.tvTheme) private var theme
     @ObservedObject private var store: TraVerseUiStore
+    @State private var isBikeEditorPresented = false
+    @State private var editingBikeId: String?
+    @State private var editingBikeIsDefault = false
+    @State private var draftBikeName = ""
+    @State private var draftProfile: BikeValhallaProfile = .city
 
     public init(store: TraVerseUiStore) {
         self.store = store
@@ -313,10 +320,10 @@ public struct GarageBikeDetailView: View {
                         TvEmptyStateCard(
                             eyebrow: "ВЕЛОГАРАЖ · 0 BIKE",
                             title: "Велосипед ещё не добавлен",
-                            message: "Запиши первый заезд или импортируй историю треков — здесь появятся пробег и график обслуживания цепи и колодок.",
-                            primaryActionLabel: "В Атлас",
+                            message: "Добавь свой велосипед и профиль маршрутизации Valhalla — пробег автоматически пересчитается из записанных и импортированных заездов.",
+                            primaryActionLabel: "Добавить велосипед",
                             secondaryActionLabel: "Импорт треков",
-                            onPrimaryAction: { store.navigate(to: .mapHomeDefault) },
+                            onPrimaryAction: { presentCreateBikeEditor() },
                             onSecondaryAction: { store.navigate(to: .importLocalBulkZip) }
                         )
                     } else {
@@ -324,6 +331,34 @@ public struct GarageBikeDetailView: View {
                             title: store.bikeGarage.bikeName.uppercased(),
                             value: store.bikeGarage.totalDistanceLabel
                         )
+
+                        if store.bikeGarage.bikes.count > 1 {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: theme.metrics.spacingSm) {
+                                    ForEach(store.bikeGarage.bikes) { item in
+                                        let isSelected = item.id == store.bikeGarage.selectedBikeId
+                                        let pillShape = RoundedRectangle(cornerRadius: theme.metrics.radiusPill, style: .continuous)
+                                        Button {
+                                            store.selectGarageBike(id: item.id)
+                                        } label: {
+                                            Text(item.bike.name)
+                                                .tvTextStyle(theme.typography.monoCapsule)
+                                                .foregroundStyle(isSelected ? theme.colors.inkInverse : theme.colors.inkPrimary)
+                                                .padding(.horizontal, theme.metrics.spacingMd)
+                                                .frame(minHeight: theme.metrics.touchMin)
+                                                .background(
+                                                    isSelected ? theme.colors.surfaceInversePill : theme.colors.surfaceCard,
+                                                    in: pillShape
+                                                )
+                                                .overlay(
+                                                    pillShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline)
+                                                )
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                        }
 
                         TvPillSwitcher(
                             leftTitle: "ОБСЛУЖИВАНИЕ",
@@ -371,7 +406,8 @@ public struct GarageBikeDetailView: View {
                                 value: store.bikeGarage.chainWearFraction,
                                 valueLabel: "\(store.bikeGarage.chainKmCurrent) КМ",
                                 accessibilityLabel: "Пробег цепи с последней смазки",
-                                onValueChange: { store.updateChainWearScrubber($0) }
+                                onValueChange: { store.updateChainWearScrubber($0) },
+                                onValueChangeEnded: { store.commitChainWearScrubber($0) }
                             )
                         } else {
                             TvLeaderRow(label: "ВСЕГО ЗАЕЗДОВ", value: "\(store.bikeGarage.rideCount) RIDE", accent: .cobalt)
@@ -380,10 +416,21 @@ public struct GarageBikeDetailView: View {
                                 store.recalculateGarageMileage()
                             }
                         }
+
+                        HStack(spacing: theme.metrics.spacingSm) {
+                            TvSecondaryButton(title: "ИЗМЕНИТЬ БАЙК") {
+                                presentEditCurrentBikeEditor()
+                            }
+                            TvSecondaryButton(title: "ДОБАВИТЬ") {
+                                presentCreateBikeEditor()
+                            }
+                        }
                     }
 
                     if let errorMessage = store.bikeGarage.errorMessage {
                         TvToast(message: errorMessage, tone: .error)
+                    } else if let statusMessage = store.bikeGarage.statusMessage {
+                        TvToast(message: statusMessage, tone: .success)
                     }
 
                     TvPrimaryButton(title: "БЭКАП АТЛАСА (.ZIP)") {
@@ -397,6 +444,148 @@ public struct GarageBikeDetailView: View {
             }
         }
         .background(theme.colors.surfaceBase)
+        .sheet(isPresented: $isBikeEditorPresented) {
+            GarageBikeEditorSheet(
+                isEditing: editingBikeId != nil,
+                bikeName: $draftBikeName,
+                selectedProfile: $draftProfile,
+                onSave: {
+                    let saved = store.saveGarageBike(
+                        id: editingBikeId,
+                        name: draftBikeName,
+                        profile: draftProfile,
+                        isDefault: editingBikeIsDefault
+                    )
+                    if saved {
+                        isBikeEditorPresented = false
+                    }
+                },
+                onDelete: editingBikeId.map { id in
+                    {
+                        if store.deleteGarageBike(id: id) {
+                            isBikeEditorPresented = false
+                        }
+                    }
+                },
+                onCancel: {
+                    isBikeEditorPresented = false
+                }
+            )
+            .tvTheme(theme)
+        }
+    }
+
+    private func presentCreateBikeEditor() {
+        editingBikeId = nil
+        editingBikeIsDefault = (store.bikeGarage.bikeCount == 0)
+        draftBikeName = ""
+        draftProfile = .city
+        isBikeEditorPresented = true
+    }
+
+    private func presentEditCurrentBikeEditor() {
+        let currentBike = store.bikeGarage.bikes.first(where: { $0.id == store.bikeGarage.selectedBikeId })?.bike
+        editingBikeId = currentBike?.id ?? store.bikeGarage.selectedBikeId
+        editingBikeIsDefault = currentBike?.isDefault ?? (store.bikeGarage.bikeCount <= 1)
+        draftBikeName = store.bikeGarage.bikeName
+        draftProfile = store.bikeGarage.valhallaProfile
+        isBikeEditorPresented = true
+    }
+}
+
+private struct GarageBikeEditorSheet: View {
+    @Environment(\.tvTheme) private var theme
+
+    let isEditing: Bool
+    @Binding var bikeName: String
+    @Binding var selectedProfile: BikeValhallaProfile
+    let onSave: () -> Void
+    let onDelete: (() -> Void)?
+    let onCancel: () -> Void
+
+    var body: some View {
+        let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        let fieldShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
+
+        TraVerseScrollableColumn {
+            TvInverseHeaderPill(
+                title: isEditing ? "РЕДАКТИРОВАНИЕ БАЙКА" : "НОВЫЙ ВЕЛОСИПЕД",
+                value: selectedProfile.upperTag
+            )
+
+            Text(isEditing ? "Настройки велосипеда" : "Добавить велосипед в Гараж")
+                .tvTextStyle(theme.typography.headingH1)
+                .foregroundStyle(theme.colors.inkPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
+                Text("НАЗВАНИЕ ВЕЛОСИПЕДА")
+                    .tvTextStyle(theme.typography.monoCapsule)
+                    .foregroundStyle(theme.colors.inkSecondary)
+
+                TextField("Например: Городской гревел", text: $bikeName)
+                    .tvTextStyle(theme.typography.bodyRegular)
+                    .foregroundStyle(theme.colors.inkPrimary)
+                    .padding(.horizontal, theme.metrics.spacingMd)
+                    .frame(minHeight: theme.metrics.touchMin)
+                    .background(theme.colors.surfaceCard, in: fieldShape)
+                    .overlay(fieldShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
+            }
+
+            VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
+                Text("ПРОФИЛЬ VALHALLA")
+                    .tvTextStyle(theme.typography.monoCapsule)
+                    .foregroundStyle(theme.colors.inkSecondary)
+
+                ForEach(BikeValhallaProfile.allCases) { profile in
+                    let isSelected = selectedProfile == profile
+                    let rowShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
+                    Button {
+                        selectedProfile = profile
+                    } label: {
+                        HStack(spacing: theme.metrics.spacingSm) {
+                            Text(profile.displayName)
+                                .tvTextStyle(theme.typography.bodyRegular)
+                                .foregroundStyle(isSelected ? theme.colors.inkInverse : theme.colors.inkPrimary)
+                            Spacer(minLength: theme.metrics.spacingSm)
+                            Text(profile.upperTag)
+                                .tvTextStyle(theme.typography.monoCapsule)
+                                .foregroundStyle(isSelected ? theme.colors.inkInverse : theme.colors.inkSecondary)
+                        }
+                        .padding(.horizontal, theme.metrics.spacingMd)
+                        .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin)
+                        .background(
+                            isSelected ? theme.colors.surfaceInversePill : theme.colors.surfaceCard,
+                            in: rowShape
+                        )
+                        .overlay(
+                            rowShape.strokeBorder(
+                                isSelected ? theme.colors.borderStrong : theme.colors.borderSubtle,
+                                lineWidth: sizing.hairline
+                            )
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            TvPrimaryButton(
+                title: isEditing ? "СОХРАНИТЬ ИЗМЕНЕНИЯ" : "СОХРАНИТЬ В ГАРАЖ",
+                state: bikeName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .disabled : .default
+            ) {
+                onSave()
+            }
+
+            if let onDelete {
+                TvSecondaryButton(title: "УДАЛИТЬ ВЕЛОСИПЕД") {
+                    onDelete()
+                }
+            }
+
+            TvSecondaryButton(title: "ОТМЕНА") {
+                onCancel()
+            }
+        }
     }
 }
 

@@ -1,5 +1,6 @@
 package com.traverse.storage
 
+import app.cash.sqldelight.db.QueryResult
 import com.traverse.storage.backup.AtlasBackupService
 import com.traverse.storage.backup.JvmZipArchiveCodec
 import com.traverse.domain.dedup.DeduplicationDecision
@@ -788,6 +789,87 @@ class StorageRepositoryAndHealthKitTest {
             val mainRides = repo.getMainRidesOnly()
             assertEquals(1, mainRides.size)
             assertEquals(SourceProvider.FILE_IMPORT_FIT, mainRides.single().provenance.sourceProvider)
+        }
+    }
+
+    @Test
+    fun saveBikeIngestRideAndBackupRestorePreserveExtendedGarageColumns() = runTest {
+        JvmStorageFactory.createInMemory().use { bundle ->
+            val driver = bundle.mainDriver
+            val repo = bundle.repository
+
+            driver.execute(null, "ALTER TABLE bikes ADD COLUMN valhalla_profile TEXT NOT NULL DEFAULT '';", 0)
+            driver.execute(null, "ALTER TABLE bikes ADD COLUMN chain_km_offset REAL NOT NULL DEFAULT 0.0;", 0)
+            driver.execute(null, "ALTER TABLE bikes ADD COLUMN chain_km_limit REAL NOT NULL DEFAULT 300.0;", 0)
+            driver.execute(null, "ALTER TABLE bikes ADD COLUMN pads_km_offset REAL NOT NULL DEFAULT 0.0;", 0)
+            driver.execute(null, "ALTER TABLE bikes ADD COLUMN pads_km_limit REAL NOT NULL DEFAULT 1500.0;", 0)
+            driver.execute(null, "ALTER TABLE bikes ADD COLUMN is_default INTEGER NOT NULL DEFAULT 0;", 0)
+
+            val bikeId = id(60_000_000L)
+            val bike = Bike(
+                id = bikeId,
+                name = "Canyon Endurace",
+                brand = "ROAD",
+                isPrimary = true,
+                cumulativeDistanceMeters = 0.0,
+                createdAtMs = 60_000_000L,
+            )
+            repo.saveBike(bike)
+            driver.execute(
+                null,
+                "UPDATE bikes SET valhalla_profile = 'ROAD', chain_km_offset = 42.5, chain_km_limit = 450.0, pads_km_offset = 120.0, pads_km_limit = 1800.0, is_default = 1 WHERE id = ?;",
+                1,
+            ) {
+                bindString(0, bikeId.value)
+            }
+
+            // Trigger adjustMainBikeDistanceInCurrentTransaction via ingestMainRideBlocking
+            val imported = ride(
+                provider = SourceProvider.FILE_IMPORT_GPX,
+                startMs = 60_100_000L,
+                endMs = 60_700_000L,
+                distanceMeters = 12_500.0,
+                hexes = setOf(HexId(95_001L)),
+                bikeId = bikeId,
+            )
+            repo.ingestMainRideBlocking(imported)
+
+            // Trigger AtlasBackupService restore over the existing bike row
+            val codec = JvmZipArchiveCodec()
+            val backupService = AtlasBackupService(repo, codec)
+            val zip = backupService.exportBackupZip(60_800_000L)
+            backupService.restoreBackupZip(zip)
+
+            // Verify distance updated AND all 6 extended garage columns remained intact!
+            val updatedBike = requireNotNull(repo.getBikeById(bikeId))
+            assertEquals(12_500.0, updatedBike.cumulativeDistanceMeters)
+
+            val extended = driver.executeQuery(
+                identifier = null,
+                sql = "SELECT valhalla_profile, chain_km_offset, chain_km_limit, pads_km_offset, pads_km_limit, is_default FROM bikes WHERE id = ?;",
+                mapper = { cursor ->
+                    assertTrue(cursor.next().value)
+                    QueryResult.Value(
+                        listOf(
+                            cursor.getString(0),
+                            cursor.getDouble(1),
+                            cursor.getDouble(2),
+                            cursor.getDouble(3),
+                            cursor.getDouble(4),
+                            cursor.getLong(5),
+                        ),
+                    )
+                },
+                parameters = 1,
+                binders = { bindString(0, bikeId.value) },
+            ).value
+
+            assertEquals("ROAD", extended[0])
+            assertEquals(42.5, extended[1])
+            assertEquals(450.0, extended[2])
+            assertEquals(120.0, extended[3])
+            assertEquals(1800.0, extended[4])
+            assertEquals(1L, extended[5])
         }
     }
 }
