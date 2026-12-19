@@ -1,5 +1,6 @@
 package com.traverse.app.di
 
+import android.annotation.SuppressLint
 import android.content.Context
 import com.traverse.domain.model.UuidV7
 import com.traverse.domain.model.UuidV7Generator
@@ -19,15 +20,19 @@ class SharedPreferencesLocalStore(
 
     override fun getString(key: String): String? = prefs.getString(key, null)
 
+    @SuppressLint("ApplySharedPref")
     override fun putString(key: String, value: String) {
-        prefs.edit().putString(key, value).apply()
+        // WHY: synchronous commit ensures rider_id_v1 / active pack survive immediate process kill (SIGKILL / am force-stop).
+        prefs.edit().putString(key, value).commit()
     }
 
     override fun getBoolean(key: String, defaultValue: Boolean): Boolean =
         prefs.getBoolean(key, defaultValue)
 
+    @SuppressLint("ApplySharedPref")
     override fun putBoolean(key: String, value: Boolean) {
-        prefs.edit().putBoolean(key, value).apply()
+        // WHY: synchronous commit ensures onboarding_completed_v1 survives immediate process kill (SIGKILL / am force-stop).
+        prefs.edit().putBoolean(key, value).commit()
     }
 
     companion object {

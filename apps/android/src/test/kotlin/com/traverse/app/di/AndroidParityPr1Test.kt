@@ -378,6 +378,170 @@ class AndroidParityPr1Test {
     }
 
     @Test
+    fun deferToWifiCancelsActiveDownloadWithoutSpuriousErrorAndAllowsLaterResume() = runTest {
+        val tempRoot = Files.createTempDirectory("traverse-pr1-defer-wifi-test").toFile()
+        try {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val clock = Clock { 1_770_000_000_000L }
+            val paths = TraVerseStoragePaths(
+                mainDbFile = File(tempRoot, "storage/main.sqlite"),
+                healthKitDbFile = File(tempRoot, "healthkit/hk.sqlite"),
+                cacheDbFile = File(tempRoot, "cache/unlocked_hexes.sqlite"),
+                walDirectory = File(tempRoot, "wal"),
+                importCheckpointsFile = File(tempRoot, "import_checkpoints/checkpoints.tsv"),
+                diagnosticsDirectory = File(tempRoot, "diagnostics"),
+            )
+            paths.mainDbFile.parentFile?.mkdirs()
+            paths.healthKitDbFile.parentFile?.mkdirs()
+            paths.cacheDbFile.parentFile?.mkdirs()
+            paths.walDirectory.mkdirs()
+
+            val bundle = JvmStorageFactory.create(
+                mainUrl = "jdbc:sqlite:${paths.mainDbFile.absolutePath}",
+                hkUrl = "jdbc:sqlite:${paths.healthKitDbFile.absolutePath}",
+                cacheUrl = "jdbc:sqlite:${paths.cacheDbFile.absolutePath}",
+            )
+            val regionPacksRoot = File(tempRoot, "region_packs")
+            val catalogClient = RegionPackCatalogClient(
+                baseUrl = null,
+                cacheFile = File(regionPacksRoot, ".catalog-cache.json"),
+            )
+            val firstAttemptStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val firstAttemptGate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            var attemptCount = 0
+            var cancelledObserved = false
+            val coordinator = RegionPackInstallCoordinator(
+                regionPacksRoot = regionPacksRoot,
+                defaultPackId = "ru-mow-moscow-center",
+                catalogClient = catalogClient,
+                downloadPack = { packId ->
+                    attemptCount++
+                    if (attemptCount == 1) {
+                        firstAttemptStarted.complete(Unit)
+                        try {
+                            firstAttemptGate.await()
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            cancelledObserved = true
+                            throw cancelled
+                        }
+                    }
+                    val packDir = File(regionPacksRoot, packId).apply { mkdirs() }
+                    val bm = "bm".toByteArray()
+                    val rt = "rt".toByteArray()
+                    val hx = buildRawTvhxPayload(listOf(0x8a11aa688007fffL to 140.toShort()))
+                    val manifest = buildFullManifestBytes(
+                        packId = packId,
+                        packVersion = "2026.12.19",
+                        graphEpochId = "epoch-wifi",
+                        basemap = bm,
+                        routing = rt,
+                        hexIndex = hx,
+                        hexCount = 1,
+                    )
+                    File(packDir, "basemap.pmtiles").writeBytes(bm)
+                    File(packDir, "routing.tar").writeBytes(rt)
+                    File(packDir, "hex_index.bin.zst").writeBytes(hx)
+                    File(packDir, "manifest.json").writeBytes(manifest)
+                    RegionPackDownloadResult(
+                        progressFraction = 1.0,
+                        isComplete = true,
+                        installedMetadata = RegionPackManifestParser.parseInstalledDirectory(packDir),
+                    )
+                },
+                storage = bundle.repository,
+                clock = clock,
+                redactor = com.traverse.adapters.redactor.TraVerseRedactor(),
+                scope = CoroutineScope(dispatcher),
+                onAtlasReload = {},
+            )
+
+            val job = coordinator.startOrResume("ru-mow-moscow-center")
+            testScheduler.runCurrent()
+            assertTrue(firstAttemptStarted.isCompleted)
+            assertTrue(coordinator.uiState.value is RegionPackDownloadUiState.Downloading)
+
+            coordinator.deferToWifi()
+            advanceUntilIdle()
+
+            assertTrue(job.isCancelled, "deferToWifi must cancel the active download Job")
+            assertTrue(cancelledObserved, "In-flight download coroutine must receive cancellation")
+            assertEquals(RegionPackDownloadUiState.Idle, coordinator.uiState.value)
+
+            // Stale byte-progress callback after deferToWifi must not revert state from Idle to Downloading
+            coordinator.onByteProgress(1024L, 4096L)
+            assertEquals(RegionPackDownloadUiState.Idle, coordinator.uiState.value)
+
+            // Later resume starts cleanly and completes installation
+            val resumedJob = coordinator.startOrResume("ru-mow-moscow-center")
+            advanceUntilIdle()
+            resumedJob.join()
+            assertEquals(2, attemptCount)
+            assertTrue(coordinator.uiState.value is RegionPackDownloadUiState.Installed)
+
+            bundle.close()
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun manifestParserExcludesRoutingTarZstFromSizeBytesAndParsesNumericAndStringTileIds() {
+        val manifestJson = """
+            {
+              "schema_version": 1,
+              "pack_id": "ru-mow-moscow-center",
+              "pack_version": "2026.12.19",
+              "graph_epoch_id": "epoch-live-r2",
+              "hex_denominator_version": 1,
+              "owned_l2_tile_ids": [838950, 840390, "2/000/123", true, false, null, "", {"bad": 1}, [42]],
+              "artifacts": {
+                "basemap_pmtiles": {
+                  "filename": "basemap.pmtiles",
+                  "bytes": 1000,
+                  "sha256": "${"a".repeat(64)}"
+                },
+                "routing_tar": {
+                  "filename": "routing.tar",
+                  "bytes": 2000,
+                  "sha256": "${"b".repeat(64)}"
+                },
+                "hex_index_bin_zst": {
+                  "filename": "hex_index.bin.zst",
+                  "bytes": 300,
+                  "sha256": "${"c".repeat(64)}",
+                  "hex_count": 42
+                },
+                "routing_tar_zst": {
+                  "filename": "routing.tar.zst",
+                  "bytes": 999999,
+                  "sha256": "${"d".repeat(64)}"
+                }
+              }
+            }
+        """.trimIndent()
+        val manifestBytes = manifestJson.toByteArray(Charsets.UTF_8)
+        val manifestObj = kotlinx.serialization.json.Json.parseToJsonElement(manifestJson) as kotlinx.serialization.json.JsonObject
+
+        val metadata = RegionPackManifestParser.parseFromManifestObject(
+            manifestObj = manifestObj,
+            packDirectory = File("/tmp/ru-mow-moscow-center"),
+            manifestByteSize = manifestBytes.size.toLong(),
+        )
+
+        assertEquals(
+            listOf("838950", "840390", "2/000/123"),
+            metadata.valhallaTileIds,
+            "owned_l2_tile_ids must accept both numeric and string primitives while ignoring invalid items",
+        )
+        assertEquals(
+            1000L + 2000L + 300L + manifestBytes.size.toLong(),
+            metadata.sizeBytes,
+            "sizeBytes must sum only downloaded artifacts + manifest, excluding un-downloaded routing_tar_zst",
+        )
+        assertEquals(42L, metadata.totalRideableHexCount)
+    }
+
+    @Test
     fun projectsOnboardingDownloadCardAndEnforcesPermissionGatedMapCameraPolicy() {
         val emptyAtlas = AtlasDisplayProjection(
             unlockedHexCount = 0,

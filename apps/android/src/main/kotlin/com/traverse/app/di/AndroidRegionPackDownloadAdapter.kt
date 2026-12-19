@@ -5,12 +5,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -86,7 +88,15 @@ object RegionPackManifestParser {
             ?: "epoch-default"
         val hexDenominatorVersion = manifestObj.optionalInt("hex_denominator_version")?.coerceAtLeast(1) ?: 1
         val valhallaTileIds = (manifestObj["owned_l2_tile_ids"] as? JsonArray)
-            ?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content?.takeIf(String::isNotBlank) }
+            ?.mapNotNull { element ->
+                val primitive = element as? JsonPrimitive ?: return@mapNotNull null
+                if (primitive is JsonNull || primitive.booleanOrNull != null) return@mapNotNull null
+                when {
+                    primitive.isString -> primitive.content.trim().takeIf(String::isNotEmpty)
+                    primitive.longOrNull != null -> primitive.content
+                    else -> null
+                }
+            }
             .orEmpty()
 
         val artifactsObj = manifestObj["artifacts"] as? JsonObject
@@ -99,9 +109,10 @@ object RegionPackManifestParser {
             fallbackHexCount?.takeIf { it > 0L },
         ).firstOrNull() ?: 0L
 
-        val artifactBytesSum = artifactsObj?.values?.sumOf { el ->
-            (el as? JsonObject)?.optionalLong("bytes")?.coerceAtLeast(0L) ?: 0L
-        } ?: 0L
+        // WHY: sum only the downloaded artifacts (exclude optional routing_tar_zst that Android does not fetch).
+        val artifactBytesSum = AndroidRegionPackDownloadAdapter.REQUIRED_ARTIFACT_KEYS.sumOf { key ->
+            (artifactsObj?.get(key) as? JsonObject)?.optionalLong("bytes")?.coerceAtLeast(0L) ?: 0L
+        }
         val computedTotalBytes = (artifactBytesSum + manifestByteSize.coerceAtLeast(0L)).coerceAtLeast(0L)
         val resolvedTotalBytes = if (computedTotalBytes > 0L) {
             computedTotalBytes
@@ -251,7 +262,8 @@ class AndroidRegionPackDownloadAdapter(
             val resolved = resolveSource(packName)
             val result = installMutex.withLock {
                 withContext(ioDispatcher) {
-                    install(resolved)
+                    val activeJob = coroutineContext[Job]
+                    install(resolved, isCancelled = { activeJob?.isActive == false })
                 }
             }
             val metadata = result.installedMetadata
@@ -295,7 +307,10 @@ class AndroidRegionPackDownloadAdapter(
         )
     }
 
-    private fun install(source: ResolvedSource): RegionPackDownloadResult {
+    private fun install(
+        source: ResolvedSource,
+        isCancelled: () -> Boolean = { false },
+    ): RegionPackDownloadResult {
         if (!RegionPackPathValidator.isAllowedRemoteUrl(source.baseUrl, allowInsecureLoopbackForTesting)) {
             throw CorruptRegionPackException("Non-HTTPS Region Pack source URL rejected")
         }
@@ -434,6 +449,9 @@ class AndroidRegionPackDownloadAdapter(
         reportBytes(completedBytes + initialPartialBytes)
 
         for (spec in artifacts) {
+            if (isCancelled()) {
+                throw CancellationException("Region Pack download cancelled")
+            }
             if (missing.firstOrNull()?.filename == spec.filename) {
                 checkSpace()
                 val target = File(staging, spec.filename)
@@ -447,6 +465,7 @@ class AndroidRegionPackDownloadAdapter(
                     onArtifactBytesWritten = { artifactBytes ->
                         reportBytes(baseBytes + artifactBytes)
                     },
+                    isCancelled = isCancelled,
                 )
                 missing.removeAt(0)
                 completedBytes += spec.bytes
@@ -498,6 +517,7 @@ class AndroidRegionPackDownloadAdapter(
         staging: File,
         target: File,
         onArtifactBytesWritten: (Long) -> Unit,
+        isCancelled: () -> Boolean = { false },
     ) {
         val partFile = File(staging, "${spec.filename}.part")
 
@@ -556,6 +576,9 @@ class AndroidRegionPackDownloadAdapter(
                 FileOutputStream(partFile, appendMode).use { out ->
                     try {
                         while (true) {
+                            if (isCancelled()) {
+                                throw CancellationException("Region Pack download cancelled")
+                            }
                             val read = resp.bodyStream.read(buffer)
                             if (read == -1) break
                             totalWritten += read.toLong()
@@ -656,6 +679,12 @@ class AndroidRegionPackDownloadAdapter(
         private const val STREAM_BUFFER_BYTES: Int = 64 * 1024
         private const val PROGRESS_THROTTLE_BYTES: Long = 64L * 1024L
         private const val PROGRESS_THROTTLE_NANOS: Long = 50_000_000L
+
+        internal val REQUIRED_ARTIFACT_KEYS: List<String> = listOf(
+            "basemap_pmtiles",
+            "routing_tar",
+            "hex_index_bin_zst",
+        )
 
         private val REQUIRED_ARTIFACTS = listOf(
             "basemap_pmtiles" to "basemap.pmtiles",

@@ -65,6 +65,7 @@ class RegionPackInstallCoordinator(
     private var catalogJob: Job? = null
     private var downloadJob: Job? = null
     private var activePackId: String? = null
+    private var isDeferredToWifi: Boolean = false
     private var lastDownloadedBytes: Long = 0L
     private var lastTotalBytes: Long = 0L
     private var lastFraction: Double = 0.0
@@ -99,6 +100,7 @@ class RegionPackInstallCoordinator(
             0.0
         }
         synchronized(stateLock) {
+            if (isDeferredToWifi) return
             lastDownloadedBytes = safeDownloaded
             lastTotalBytes = safeTotal
             lastFraction = fraction
@@ -153,9 +155,24 @@ class RegionPackInstallCoordinator(
         }
     }
 
+    fun deferToWifi() {
+        val jobToCancel: Job?
+        synchronized(stateLock) {
+            isDeferredToWifi = true
+            jobToCancel = downloadJob
+            downloadJob = null
+            activePackId = null
+            if (_uiState.value !is RegionPackDownloadUiState.Installed) {
+                _uiState.value = RegionPackDownloadUiState.Idle
+            }
+        }
+        jobToCancel?.cancel()
+    }
+
     fun startOrResume(packId: String = defaultPackId): Job {
         val normalizedPackId = packId.trim().ifEmpty { defaultPackId }
         synchronized(stateLock) {
+            isDeferredToWifi = false
             val existingJob = downloadJob
             if (existingJob != null && existingJob.isActive && activePackId == normalizedPackId) {
                 return existingJob
@@ -232,10 +249,12 @@ class RegionPackInstallCoordinator(
                 } catch (err: Throwable) {
                     val message = toUserFacingErrorMessage(err)
                     synchronized(stateLock) {
-                        _uiState.value = RegionPackDownloadUiState.Failed(
-                            redactedMessage = message,
-                            lastFraction = lastFraction,
-                        )
+                        if (!isDeferredToWifi) {
+                            _uiState.value = RegionPackDownloadUiState.Failed(
+                                redactedMessage = message,
+                                lastFraction = lastFraction,
+                            )
+                        }
                     }
                 }
             }

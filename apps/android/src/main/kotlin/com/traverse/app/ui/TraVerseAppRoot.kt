@@ -131,6 +131,7 @@ fun TraVerseAppRoot(
     var hasRequestedLocationPermission by rememberSaveable { mutableStateOf(false) }
     var showPermissionRationale by rememberSaveable { mutableStateOf(false) }
     var pendingRideTitle by remember { mutableStateOf<String?>(null) }
+    var hasDeferredRegionPackToWifi by rememberSaveable { mutableStateOf(false) }
     var billingCatalog by remember { mutableStateOf(BillingStorefrontCatalog.offlineDefault()) }
     val uiScope = rememberCoroutineScope()
     val mapHost = LocalMapHost.current
@@ -637,8 +638,8 @@ fun TraVerseAppRoot(
                 val catalogEntry = remember(catalog, activePackId) {
                     catalog?.packs?.firstOrNull { it.packId == activePackId }
                 }
-                LaunchedEffect(activePackId, usePreviewFixtures) {
-                    if (!usePreviewFixtures) {
+                LaunchedEffect(activePackId, usePreviewFixtures, hasDeferredRegionPackToWifi) {
+                    if (!usePreviewFixtures && !hasDeferredRegionPackToWifi) {
                         appGraph.regionPackInstallCoordinator.startOrResume(activePackId)
                     }
                 }
@@ -651,8 +652,13 @@ fun TraVerseAppRoot(
                     catalogPackName = catalogEntry?.displayName,
                     catalogTotalBytes = catalogEntry?.totalBytes,
                     onContinueToImport = { navigateTo(TraVerseDestination.OnboardingImportHealthOneTap) },
-                    onDeferToWifi = { navigateTo(TraVerseDestination.OnboardingImportHealthOneTap) },
+                    onDeferToWifi = {
+                        hasDeferredRegionPackToWifi = true
+                        appGraph.regionPackInstallCoordinator.deferToWifi()
+                        navigateTo(TraVerseDestination.OnboardingImportHealthOneTap)
+                    },
                     onRetryOfflinePack = {
+                        hasDeferredRegionPackToWifi = false
                         appGraph.regionPackInstallCoordinator.startOrResume(activePackId)
                     },
                 )

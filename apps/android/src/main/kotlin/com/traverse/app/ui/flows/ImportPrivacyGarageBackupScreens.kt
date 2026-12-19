@@ -468,7 +468,7 @@ fun SettingsBackupManualZipScreen(
         )
 
         TraVerseTintedInfoCard(
-            eyebrow = "БЕЗ HEALTHKIT PHI · 100% ЛОКАЛЬНО (APPLE 5.1.3)",
+            eyebrow = "БЕЗ ВНЕШНИХ ПДН · 100% ЛОКАЛЬНО",
             body = "Архив собирается строго из main.sqlite (нативные GPS-треки, импорты файлов, Bike, Privacy Zone). Записи Health (hk.sqlite) не попадают в .zip и облачный бэкап — на новом устройстве они подтянутся за 1 тап.",
             isBlueInfo = true,
         )
