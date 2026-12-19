@@ -2,14 +2,17 @@
 
 import gzip
 import hashlib
+import http.client
 import json
 import math
 import os
 import shutil
 import subprocess
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 import h3
@@ -26,7 +29,7 @@ from region_pack_builder.hex_index import sample_srtm_elevation
 from region_pack_builder.routing_tar import CanonicalTile
 
 
-def download(url, path):
+def download(url, path, *, retries=3):
     if not path.is_file():
         path.parent.mkdir(parents=True, exist_ok=True)
         request = Request(
@@ -35,17 +38,31 @@ def download(url, path):
                 "User-Agent": "TraVerse-MoscowPack/1 (github.com/iiiivaska/TraVerse)"
             },
         )
-        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
-            try:
-                with urlopen(request, timeout=90) as response:
-                    shutil.copyfileobj(response, tmp)
-                tmp.close()
+        last_exc = None
+        for attempt in range(retries):
+            with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+                tmp_path = Path(tmp.name)
                 try:
-                    os.link(tmp.name, path)
-                except FileExistsError:
-                    pass
-            finally:
-                Path(tmp.name).unlink(missing_ok=True)
+                    with urlopen(request, timeout=90) as response:
+                        shutil.copyfileobj(response, tmp)
+                    tmp.close()
+                    try:
+                        os.link(tmp.name, path)
+                    except FileExistsError:
+                        pass
+                    return path
+                except HTTPError as exc:
+                    last_exc = exc
+                    if 400 <= exc.code < 500 and exc.code != 429:
+                        raise
+                except (URLError, TimeoutError, http.client.HTTPException, OSError) as exc:
+                    last_exc = exc
+                finally:
+                    tmp_path.unlink(missing_ok=True)
+            if attempt + 1 < retries:
+                time.sleep(1.5 * (attempt + 1))
+        assert last_exc is not None
+        raise last_exc
     return path
 
 
@@ -97,7 +114,7 @@ def basemap(config, cache, out):
                 tile.layers.remove(layer)
         return tile_id, gzip.compress(tile.SerializeToString(), mtime=0)
 
-    with write(out) as writer, ThreadPoolExecutor(max_workers=4) as pool:
+    with write(out) as writer, ThreadPoolExecutor(max_workers=8) as pool:
         for tile_id, payload in pool.map(fetch, sorted(tiles)):
             writer.write_tile(tile_id, payload)
         header = dict(
@@ -106,10 +123,15 @@ def basemap(config, cache, out):
                 [round(v * 1e7) for v in config["bbox"]],
             )
         )
+        center = config.get("center")
+        if center is not None:
+            center_lon, center_lat = center
+        else:
+            center_lon, center_lat = (west + east) * 0.5, (south + north) * 0.5
         header.update(
-            center_lon_e7=376177000,
-            center_lat_e7=557517000,
-            center_zoom=13,
+            center_lon_e7=round(center_lon * 1e7),
+            center_lat_e7=round(center_lat * 1e7),
+            center_zoom=int(config.get("center_zoom", 13)),
             tile_type=TileType.MVT,
             tile_compression=Compression.GZIP,
         )

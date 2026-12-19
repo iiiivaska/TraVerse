@@ -5,11 +5,13 @@ import os
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping, Protocol
+from typing import Any, Callable, Mapping, Protocol
 
 from region_pack_builder.catalog import (
     CATALOG_SCHEMA_VERSION,
     build_catalog_entries_with_dirs,
+    fetch_remote_catalog,
+    merge_catalog_packs,
     validate_catalog_dict,
     validate_relative_path,
     write_catalog_json,
@@ -195,6 +197,8 @@ def publish_region_packs_to_r2(
     display_names: Mapping[str, str] | None = None,
     generated_at: str | None = None,
     catalog_ttl_seconds: int = DEFAULT_CATALOG_TTL_SECONDS,
+    merge_remote_catalog_url: str | None = None,
+    remote_catalog_fetcher: Callable[[str], Mapping[str, Any]] | None = None,
     env: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     if isinstance(catalog_ttl_seconds, bool) or catalog_ttl_seconds < 0:
@@ -207,6 +211,15 @@ def publish_region_packs_to_r2(
         display_names=display_names,
     )
 
+    local_entries = [entry for entry, _pack_dir, _manifest in entries_with_dirs]
+    preserved_remote_pack_ids: list[str] = []
+    if merge_remote_catalog_url:
+        fetcher = remote_catalog_fetcher or fetch_remote_catalog
+        remote_catalog = fetcher(merge_remote_catalog_url)
+        catalog_packs, preserved_remote_pack_ids = merge_catalog_packs(local_entries, remote_catalog)
+    else:
+        catalog_packs = local_entries
+
     from datetime import datetime, timezone
 
     timestamp = generated_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -214,7 +227,7 @@ def publish_region_packs_to_r2(
         {
             "schema_version": CATALOG_SCHEMA_VERSION,
             "generated_at": timestamp,
-            "packs": [entry for entry, _pack_dir, _manifest in entries_with_dirs],
+            "packs": catalog_packs,
         }
     )
 
@@ -312,7 +325,9 @@ def publish_region_packs_to_r2(
                 "status": "DRY_RUN",
                 "dry_run": True,
                 "bucket": resolved_bucket,
-                "pack_count": len(entries_with_dirs),
+                "pack_count": len(catalog_dict["packs"]),
+                "local_pack_count": len(entries_with_dirs),
+                "preserved_remote_pack_ids": preserved_remote_pack_ids,
                 "catalog_key": safe_catalog_key,
                 "catalog_sha256": catalog_sha256,
                 "uploaded_count": 0,
@@ -363,7 +378,9 @@ def publish_region_packs_to_r2(
             "status": "PUBLISHED",
             "dry_run": False,
             "bucket": resolved_bucket,
-            "pack_count": len(entries_with_dirs),
+            "pack_count": len(catalog_dict["packs"]),
+            "local_pack_count": len(entries_with_dirs),
+            "preserved_remote_pack_ids": preserved_remote_pack_ids,
             "catalog_key": safe_catalog_key,
             "catalog_sha256": catalog_sha256,
             "uploaded_count": uploaded_count,
