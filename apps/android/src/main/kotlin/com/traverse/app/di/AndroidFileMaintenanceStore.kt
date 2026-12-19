@@ -76,15 +76,19 @@ data class BikeWearOffsets(
 
 class AndroidFileMaintenanceStore(
     private val storageFile: File,
-) : MaintenanceScheduleStore {
+) : MaintenanceWearController {
     private val lock = Any()
     private val schedulesById = LinkedHashMap<UuidV7, MaintenanceSchedule>()
     private val offsetsByBikeId = LinkedHashMap<String, BikeWearOffsets>()
     private val _wearOffsets = MutableStateFlow<Map<String, BikeWearOffsets>>(emptyMap())
 
-    val wearOffsets: StateFlow<Map<String, BikeWearOffsets>> = _wearOffsets.asStateFlow()
+    override val wearOffsets: StateFlow<Map<String, BikeWearOffsets>> = _wearOffsets.asStateFlow()
 
     init {
+        loadFromDisk()
+    }
+
+    override fun refreshFromStorage() {
         loadFromDisk()
     }
 
@@ -124,11 +128,11 @@ class AndroidFileMaintenanceStore(
         }
     }
 
-    fun getWearOffsets(bikeId: UuidV7): BikeWearOffsets = synchronized(lock) {
+    override fun getWearOffsets(bikeId: UuidV7): BikeWearOffsets = synchronized(lock) {
         offsetsByBikeId[bikeId.value] ?: BikeWearOffsets()
     }
 
-    fun setWearOffsets(bikeId: UuidV7, offsets: BikeWearOffsets): BikeWearOffsets = synchronized(lock) {
+    override fun setWearOffsets(bikeId: UuidV7, offsets: BikeWearOffsets): BikeWearOffsets = synchronized(lock) {
         val normalized = offsets.normalized()
         offsetsByBikeId[bikeId.value] = normalized
         persistLocked()
@@ -136,7 +140,7 @@ class AndroidFileMaintenanceStore(
         normalized
     }
 
-    fun setChainWearFraction(
+    override fun setChainWearFraction(
         bikeId: UuidV7,
         bikeTotalKm: Double,
         wearFraction: Float,
@@ -154,7 +158,7 @@ class AndroidFileMaintenanceStore(
         updated
     }
 
-    fun resetChainLubrication(
+    override fun resetChainLubrication(
         bikeId: UuidV7,
         bikeTotalKm: Double,
     ): BikeWearOffsets = synchronized(lock) {
@@ -167,7 +171,7 @@ class AndroidFileMaintenanceStore(
         updated
     }
 
-    fun setPadsWearFraction(
+    override fun setPadsWearFraction(
         bikeId: UuidV7,
         bikeTotalKm: Double,
         wearFraction: Float,
@@ -185,7 +189,7 @@ class AndroidFileMaintenanceStore(
         updated
     }
 
-    fun resetPadsWear(
+    override fun resetPadsWear(
         bikeId: UuidV7,
         bikeTotalKm: Double,
     ): BikeWearOffsets = synchronized(lock) {

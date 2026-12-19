@@ -1,6 +1,11 @@
 import SwiftUI
 import TraVerseDesignSystem
 import UniformTypeIdentifiers
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(ImageIO)
+import ImageIO
+#endif
 
 public struct DataHubView: View {
     @Environment(\.tvTheme) private var theme
@@ -23,6 +28,9 @@ public struct DataHubView: View {
             Text("Данные")
                 .tvTextStyle(theme.typography.headingH1)
                 .foregroundStyle(theme.colors.inkPrimary)
+
+            // Card 0: Territory Island & 4 Achievement Pillars Dashboard (v1.1-C, Apple 5.1.3 HealthKit-free)
+            territoryDashboardCard(cardShape: cardShape, chipShape: chipShape, metricShape: metricShape, sizing: sizing)
 
             // Card 1: Activity Import (FIT / GPX / TCX / ZIP + Apple Health on iOS)
             VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
@@ -258,6 +266,504 @@ public struct DataHubView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(theme.colors.surfaceAtlasCard, in: shape)
         .overlay(shape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
+    }
+
+    private func territoryDashboardCard(
+        cardShape: RoundedRectangle,
+        chipShape: RoundedRectangle,
+        metricShape: RoundedRectangle,
+        sizing: TraVerseUiLayoutMetrics
+    ) -> some View {
+        let dash = store.territoryDashboard
+        let pillShape = RoundedRectangle(cornerRadius: theme.metrics.radiusPill, style: .continuous)
+
+        return VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
+            TvInverseHeaderPill(
+                title: "ОСТРОВ TERRITORY · H3 BFS",
+                value: "\(dash.masteryPercentInt)% · \(dash.regionName.uppercased())"
+            )
+
+            // Active region exploration & 25/50/75/90% milestones
+            VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
+                HStack(spacing: theme.metrics.spacingSm) {
+                    Text(dash.nextMilestoneText)
+                        .tvTextStyle(theme.typography.bodyMedium)
+                        .foregroundStyle(theme.colors.inkPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Spacer(minLength: theme.metrics.spacingSm)
+                    Text("\(TraVerseUiStore.formatGroupedInt(dash.shareableHexCount)) H3")
+                        .tvTextStyle(theme.typography.monoCapsule)
+                        .foregroundStyle(theme.colors.accentCorridor)
+                }
+
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(theme.colors.surfaceAtlasCard)
+                        Capsule()
+                            .fill(theme.colors.accentAmber)
+                            .frame(width: max(0, geo.size.width * CGFloat(dash.masteryProgressFraction)))
+                    }
+                }
+                .frame(height: theme.metrics.spacingSm)
+
+                HStack(spacing: theme.metrics.spacingXs) {
+                    ForEach(TerritoryMilestoneEvaluator.regionMasteryPercentThresholds, id: \.self) { threshold in
+                        let reached = dash.masteryPercentInt >= threshold
+                        Text("\(threshold)%")
+                            .tvTextStyle(theme.typography.monoCapsule)
+                            .foregroundStyle(reached ? theme.colors.accentAmber : theme.colors.inkMuted)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, theme.metrics.spacingXs)
+                            .background(reached ? theme.colors.surfaceInversePill : theme.colors.surfaceAtlasCard, in: chipShape)
+                            .overlay(
+                                chipShape.strokeBorder(
+                                    reached ? theme.colors.accentAmber : theme.colors.borderAtlasSubtle,
+                                    lineWidth: sizing.hairline
+                                )
+                            )
+                    }
+                }
+            }
+
+            // Largest connected Territory Island stat
+            VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
+                TvLeaderRow(
+                    label: "ОСТРОВ TERRITORY",
+                    value: "\(TraVerseUiStore.formatGroupedInt(dash.largestIslandCount)) ГЕКСОВ",
+                    accent: .amber
+                )
+                TvLeaderRow(
+                    label: "ОСТРОВОВ · ДОСТИЖЕНИЯ",
+                    value: "\(dash.totalIslandCount) ОСТР. · \(dash.unlockedAchievementsCount)/\(dash.totalAchievementsCount)",
+                    accent: .cobalt
+                )
+            }
+            .padding(theme.metrics.spacingMd)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(theme.colors.surfaceAtlasCard, in: metricShape)
+            .overlay(metricShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
+
+            // 4 Achievement Pillars
+            VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
+                Text("4 СТОЛПА ДОСТИЖЕНИЙ")
+                    .tvTextStyle(theme.typography.monoCapsule)
+                    .foregroundStyle(theme.colors.inkMuted)
+
+                let pairs: [[TerritoryAchievementPillarSnapshot]] = stride(from: 0, to: dash.pillars.count, by: 2).map { idx in
+                    Array(dash.pillars[idx..<min(idx + 2, dash.pillars.count)])
+                }
+                ForEach(Array(pairs.enumerated()), id: \.offset) { _, row in
+                    HStack(spacing: theme.metrics.spacingSm) {
+                        ForEach(row) { pillar in
+                            VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
+                                HStack(spacing: theme.metrics.spacingXs) {
+                                    Text(pillar.titleRu)
+                                        .tvTextStyle(theme.typography.bodyCaption)
+                                        .fontWeight(.semibold)
+                                        .foregroundStyle(theme.colors.inkPrimary)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.75)
+                                    Spacer(minLength: theme.metrics.spacingXs)
+                                    Text(pillar.badgeSummary)
+                                        .tvTextStyle(theme.typography.monoCapsule)
+                                        .foregroundStyle(pillar.unlockedCount > 0 ? theme.colors.accentAmber : theme.colors.inkMuted)
+                                }
+                                Text(pillar.progressLabel)
+                                    .tvTextStyle(theme.typography.monoCapsule)
+                                    .foregroundStyle(theme.colors.inkSecondary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+
+                                GeometryReader { geo in
+                                    ZStack(alignment: .leading) {
+                                        pillShape.fill(theme.colors.surfaceBase)
+                                        pillShape
+                                            .fill(pillar.unlockedCount > 0 ? theme.colors.accentAmber : theme.colors.accentCorridor)
+                                            .frame(width: max(0, geo.size.width * CGFloat(pillar.progressFraction)))
+                                    }
+                                }
+                                .frame(height: theme.metrics.spacingXs)
+                            }
+                            .padding(theme.metrics.spacingSm)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(theme.colors.surfaceAtlasCard, in: metricShape)
+                            .overlay(metricShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
+                        }
+                    }
+                }
+            }
+
+            TvPrimaryButton(title: "ОТКРЫТКА ВЕХИ 9:16") {
+                store.openMilestonePostcard()
+            }
+        }
+        .padding(theme.metrics.spacingLg)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.colors.surfaceAtlasDock, in: cardShape)
+        .overlay(cardShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
+    }
+}
+
+private struct MilestonePostcardShareItem: Identifiable {
+    let id = UUID()
+    let fileURL: URL
+}
+
+#if canImport(UIKit)
+private struct MilestonePostcardActivityShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
+#endif
+
+private struct MilestoneHexConstellationCanvas: View {
+    let theme: TvTheme
+    let spec: MilestonePostcardSpec
+
+    var body: some View {
+        Canvas { context, size in
+            let w = size.width
+            let h = size.height
+            let gridColor = theme.colors.borderSubtle
+            let cols = 6
+            let rows = 8
+
+            for c in 1..<cols {
+                let x = w * CGFloat(c) / CGFloat(cols)
+                var line = Path()
+                line.move(to: CGPoint(x: x, y: 0))
+                line.addLine(to: CGPoint(x: x, y: h))
+                context.stroke(line, with: .color(gridColor), lineWidth: 1)
+            }
+            for r in 1..<rows {
+                let y = h * CGFloat(r) / CGFloat(rows)
+                var line = Path()
+                line.move(to: CGPoint(x: 0, y: y))
+                line.addLine(to: CGPoint(x: w, y: y))
+                context.stroke(line, with: .color(gridColor), lineWidth: 1)
+            }
+
+            if spec.showPrivacyZoneChip {
+                let radius = w * 0.08
+                for marker in spec.privacyZoneMarkers {
+                    let cx = w * CGFloat(marker.x)
+                    let cy = h * CGFloat(marker.y)
+                    let rect = CGRect(x: cx - radius, y: cy - radius, width: radius * 2, height: radius * 2)
+                    let circle = Path(ellipseIn: rect)
+                    context.fill(circle, with: .color(theme.colors.accentCorridor.opacity(0.20)))
+                    context.stroke(
+                        circle,
+                        with: .color(theme.colors.borderFocus),
+                        style: StrokeStyle(lineWidth: 2, dash: [8, 6])
+                    )
+                }
+            }
+
+            let baseRadius: CGFloat
+            if spec.dots.count <= 30 {
+                baseRadius = w * 0.028
+            } else if spec.dots.count <= 150 {
+                baseRadius = w * 0.019
+            } else {
+                baseRadius = w * 0.012
+            }
+
+            for dot in spec.dots where !dot.isLargestIsland {
+                let hexPath = Self.hexPath(cx: w * CGFloat(dot.normalizedX), cy: h * CGFloat(dot.normalizedY), radius: baseRadius)
+                context.fill(hexPath, with: .color(theme.colors.accentCorridor.opacity(0.45)))
+            }
+            for dot in spec.dots where dot.isLargestIsland {
+                let hexPath = Self.hexPath(cx: w * CGFloat(dot.normalizedX), cy: h * CGFloat(dot.normalizedY), radius: baseRadius * 1.1)
+                let fill = dot.isFrontier ? theme.colors.accentAmber.opacity(0.85) : theme.colors.accentCorridor.opacity(0.78)
+                let stroke = dot.isFrontier ? theme.colors.accentAmber : theme.colors.inkInverse
+                context.fill(hexPath, with: .color(fill))
+                context.stroke(hexPath, with: .color(stroke), lineWidth: dot.isFrontier ? 2.5 : 1.2)
+            }
+        }
+    }
+
+    private static func hexPath(cx: CGFloat, cy: CGFloat, radius: CGFloat) -> Path {
+        var path = Path()
+        for i in 0..<6 {
+            let angle = (Double.pi / 3.0) * Double(i) - (Double.pi / 6.0)
+            let pt = CGPoint(x: cx + radius * CGFloat(cos(angle)), y: cy + radius * CGFloat(sin(angle)))
+            if i == 0 {
+                path.move(to: pt)
+            } else {
+                path.addLine(to: pt)
+            }
+        }
+        path.closeSubpath()
+        return path
+    }
+}
+
+private struct MilestonePostcardExportCanvasView: View {
+    let theme: TvTheme
+    let spec: MilestonePostcardSpec
+
+    var body: some View {
+        let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusXl, style: .continuous)
+        let pillShape = RoundedRectangle(cornerRadius: theme.metrics.radiusPill, style: .continuous)
+        let chipShape = RoundedRectangle(cornerRadius: theme.metrics.radiusSm, style: .continuous)
+
+        VStack(spacing: theme.metrics.spacingMd) {
+            TvInverseHeaderPill(title: "TRAVERSE · ВЕХА АТЛАСА", value: spec.headerBadgeText)
+
+            VStack(spacing: 0) {
+                ZStack(alignment: .bottom) {
+                    MilestoneHexConstellationCanvas(theme: theme, spec: spec)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(theme.colors.surfaceCard)
+                        .overlay(alignment: .topLeading) {
+                            Text(spec.achievementBadgeText)
+                                .tvTextStyle(theme.typography.monoCapsule)
+                                .foregroundStyle(theme.colors.inkInverse)
+                                .padding(.horizontal, theme.metrics.spacingMd)
+                                .padding(.vertical, theme.metrics.spacingXs)
+                                .background(theme.colors.surfaceInversePill, in: pillShape)
+                                .padding(theme.metrics.spacingMd)
+                        }
+                        .overlay(alignment: .bottomLeading) {
+                            if spec.showPrivacyZoneChip {
+                                Text("PRIVACY ZONE")
+                                    .tvTextStyle(theme.typography.monoCapsule)
+                                    .foregroundStyle(theme.colors.inkOnAccent)
+                                    .padding(.horizontal, theme.metrics.spacingSm)
+                                    .padding(.vertical, theme.metrics.spacingXs)
+                                    .background(theme.colors.borderFocus, in: chipShape)
+                                    .padding(.leading, theme.metrics.spacingMd)
+                                    .padding(.bottom, theme.metrics.touchHudPrimary + theme.metrics.spacingMd)
+                            }
+                        }
+
+                    TvOverlayBadge(
+                        leadingText: spec.privacyBadgeText,
+                        trailingText: spec.attributionText,
+                        icon: .shield,
+                        surfacePreference: .opaqueFallback,
+                        overrideReduceTransparency: true
+                    )
+                    .padding(.horizontal, theme.metrics.spacingMd)
+                    .padding(.bottom, theme.metrics.spacingMd)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
+                    Text(spec.islandStatText)
+                        .tvTextStyle(theme.typography.displayHero)
+                        .foregroundStyle(theme.colors.accentAmber)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+
+                    Text(spec.headlineText)
+                        .tvTextStyle(theme.typography.headingH2)
+                        .foregroundStyle(theme.colors.inkPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    HStack(spacing: theme.metrics.spacingSm) {
+                        Text(spec.unlockedHexesText)
+                            .tvTextStyle(theme.typography.monoCapsule)
+                            .foregroundStyle(theme.colors.accentCorridor)
+                        Spacer(minLength: theme.metrics.spacingSm)
+                        Text("H3 RES 10 ATLAS")
+                            .tvTextStyle(theme.typography.monoCapsule)
+                            .foregroundStyle(theme.colors.inkMuted)
+                    }
+
+                    Text("TRAVERSE · TRAVERSE-BIKE.PAGES.DEV")
+                        .tvTextStyle(theme.typography.monoCapsule)
+                        .foregroundStyle(theme.colors.inkSecondary)
+
+                    Text(spec.privacySummaryText)
+                        .tvTextStyle(theme.typography.bodyCaption)
+                        .foregroundStyle(theme.colors.inkMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(theme.metrics.spacingLg)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(theme.colors.surfaceDock)
+            }
+            .clipShape(cardShape)
+            .overlay(cardShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
+        }
+        .padding(theme.metrics.spacingLg)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(theme.colors.surfaceBase)
+        .tvTheme(theme)
+    }
+}
+
+public struct DataMilestoneShareCardView: View {
+    @Environment(\.tvTheme) private var theme
+    @ObservedObject private var store: TraVerseUiStore
+    @State private var shareItem: MilestonePostcardShareItem?
+
+    public init(store: TraVerseUiStore) {
+        self.store = store
+    }
+
+    public var body: some View {
+        let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusXl, style: .continuous)
+        let pillShape = RoundedRectangle(cornerRadius: theme.metrics.radiusPill, style: .continuous)
+        let chipShape = RoundedRectangle(cornerRadius: theme.metrics.radiusSm, style: .continuous)
+        let spec = store.milestonePostcardSpec ?? TerritoryMilestoneEvaluator.buildMilestonePostcardSpec(
+            dashboard: store.territoryDashboard,
+            shareableHexIds: store.onShareableUnlockedHexIds?() ?? [],
+            activePrivacyZones: store.onActivePrivacyZones?() ?? [],
+            hexCenterResolver: store.onResolveH3Center ?? { _ in nil },
+            neighborsOf: store.onResolveH3Neighbors ?? { [$0] }
+        )
+
+        TraVerseScrollableColumn {
+            TraVerseNavigationBackBar(
+                parentLabel: "Данные",
+                title: "Открытка вехи 9:16",
+                trailingBadge: store.isDevProUnlockActive ? "DEV PRO" : nil,
+                onBack: { store.navigateBack() }
+            )
+
+            TvInverseHeaderPill(title: "TRAVERSE · ВЕХА АТЛАСА", value: spec.headerBadgeText)
+
+            VStack(spacing: 0) {
+                ZStack(alignment: .bottom) {
+                    MilestoneHexConstellationCanvas(theme: theme, spec: spec)
+                        .frame(maxWidth: .infinity, minHeight: sizing.postcardMapHeight, maxHeight: sizing.postcardMapHeight)
+                        .background(theme.colors.surfaceCard)
+                        .overlay(alignment: .topLeading) {
+                            Text(spec.achievementBadgeText)
+                                .tvTextStyle(theme.typography.monoCapsule)
+                                .foregroundStyle(theme.colors.inkInverse)
+                                .padding(.horizontal, theme.metrics.spacingMd)
+                                .padding(.vertical, theme.metrics.spacingXs)
+                                .background(theme.colors.surfaceInversePill, in: pillShape)
+                                .padding(theme.metrics.spacingMd)
+                        }
+                        .overlay(alignment: .bottomLeading) {
+                            if spec.showPrivacyZoneChip {
+                                Text("PRIVACY ZONE")
+                                    .tvTextStyle(theme.typography.monoCapsule)
+                                    .foregroundStyle(theme.colors.inkOnAccent)
+                                    .padding(.horizontal, theme.metrics.spacingSm)
+                                    .padding(.vertical, theme.metrics.spacingXs)
+                                    .background(theme.colors.borderFocus, in: chipShape)
+                                    .padding(.leading, theme.metrics.spacingMd)
+                                    .padding(.bottom, theme.metrics.touchHudPrimary + theme.metrics.spacingMd)
+                            }
+                        }
+
+                    TvOverlayBadge(
+                        leadingText: spec.privacyBadgeText,
+                        trailingText: spec.attributionText,
+                        icon: .shield,
+                        surfacePreference: store.surfaceGlassPreference,
+                        overrideReduceTransparency: store.overrideReduceTransparency
+                    )
+                    .padding(.horizontal, theme.metrics.spacingMd)
+                    .padding(.bottom, theme.metrics.spacingMd)
+                }
+
+                VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
+                    Text(spec.islandStatText)
+                        .tvTextStyle(theme.typography.displayHero)
+                        .foregroundStyle(theme.colors.accentAmber)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+
+                    Text(spec.headlineText)
+                        .tvTextStyle(theme.typography.headingH2)
+                        .foregroundStyle(theme.colors.inkPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    TvLeaderRow(
+                        label: spec.unlockedHexesText,
+                        value: "H3 RES 10",
+                        accent: .cobalt
+                    )
+
+                    Text(spec.privacySummaryText)
+                        .tvTextStyle(theme.typography.bodyCaption)
+                        .foregroundStyle(theme.colors.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(theme.metrics.spacingLg)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(theme.colors.surfaceDock)
+            }
+            .clipShape(cardShape)
+            .overlay(cardShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
+
+            if let errorMessage = store.milestoneShareErrorMessage {
+                TvToast(message: errorMessage, tone: .error)
+            } else if let statusMessage = store.milestoneShareStatusMessage {
+                TvToast(message: statusMessage, tone: .success)
+            }
+
+            TvPrimaryButton(title: "ПОДЕЛИТЬСЯ") {
+                if let pngURL = Self.renderMilestonePostcardPng(spec: spec, theme: theme) {
+                    store.milestoneShareErrorMessage = nil
+                    store.milestoneShareStatusMessage = "Открытка вехи 1080×1920 PNG готова к отправке"
+                    shareItem = MilestonePostcardShareItem(fileURL: pngURL)
+                } else {
+                    store.milestoneShareErrorMessage = "Не удалось отрендерить PNG-открытку 9:16."
+                }
+            }
+
+            TvSecondaryButton(title: "В ДАННЫЕ") {
+                store.navigateBack()
+            }
+        }
+        #if canImport(UIKit)
+        .sheet(item: $shareItem) { item in
+            MilestonePostcardActivityShareSheet(items: [item.fileURL])
+        }
+        #endif
+    }
+
+    @MainActor
+    public static func renderMilestonePostcardPng(
+        spec: MilestonePostcardSpec,
+        theme: TvTheme
+    ) -> URL? {
+        let content = MilestonePostcardExportCanvasView(theme: theme, spec: spec)
+        let renderer = ImageRenderer(content: content)
+        renderer.proposedSize = ProposedViewSize(width: 540, height: 960)
+        renderer.scale = 2.0
+
+        let fileURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("traverse-milestone-\(UUID().uuidString).png")
+
+        #if canImport(UIKit)
+        guard let uiImage = renderer.uiImage, let data = uiImage.pngData() else { return nil }
+        do {
+            try data.write(to: fileURL, options: .atomic)
+            return fileURL
+        } catch {
+            return nil
+        }
+        #elseif canImport(ImageIO)
+        guard let cgImage = renderer.cgImage,
+              let destination = CGImageDestinationCreateWithURL(fileURL as CFURL, "public.png" as CFString, 1, nil) else {
+            return nil
+        }
+        CGImageDestinationAddImage(destination, cgImage, nil)
+        guard CGImageDestinationFinalize(destination) else {
+            try? FileManager.default.removeItem(at: fileURL)
+            return nil
+        }
+        return fileURL
+        #else
+        return nil
+        #endif
     }
 }
 

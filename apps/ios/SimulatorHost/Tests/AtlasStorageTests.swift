@@ -185,4 +185,111 @@ final class AtlasStorageTests: XCTestCase {
         XCTAssertEqual(restored.bike.chainKmOffset, -179.9, accuracy: 0.001)
         XCTAssertEqual(restored.chainKmCurrent, 180)
     }
+
+    func testMaintenanceSchedulesBackupV2RoundTripCascadeAndHealthKitExclusionInShareableHexes() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("pr6-maint-hk-\(UUID().uuidString)")
+        let freshBase = FileManager.default.temporaryDirectory.appendingPathComponent("pr6-maint-restore-\(UUID().uuidString)")
+        defer {
+            try? FileManager.default.removeItem(at: base)
+            try? FileManager.default.removeItem(at: freshBase)
+        }
+
+        let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
+        let storage = LiveAtlasRideStorage(paths: paths)
+        let core = try DlopenNativeCoreBridge(
+            libraryPath: Bundle.main.privateFrameworksURL!.appendingPathComponent("libtraverse_native_core.dylib").path
+        )
+
+        let bikeKeepId = TraVerseUuidV7Generator.generate()
+        let bikeDeleteId = TraVerseUuidV7Generator.generate()
+        try storage.saveBikeSync(PersistedBike(
+            id: bikeKeepId,
+            name: "Canyon Grizl CF 7",
+            valhallaProfile: .lightGravel,
+            chainKmOffset: -150.0,
+            chainKmLimit: 300.0,
+            padsKmOffset: -420.0,
+            padsKmLimit: 1500.0,
+            isDefault: true,
+            createdAtMs: 1_760_000_000_000
+        ))
+        try storage.saveBikeSync(PersistedBike(
+            id: bikeDeleteId,
+            name: "Temp Commuter",
+            valhallaProfile: .city,
+            chainKmOffset: 0.0,
+            chainKmLimit: 300.0,
+            padsKmOffset: 0.0,
+            padsKmLimit: 1500.0,
+            isDefault: false,
+            createdAtMs: 1_760_000_000_001
+        ))
+
+        XCTAssertEqual(try storage.listMaintenanceSchedulesSync(bikeId: bikeKeepId).count, 2)
+        XCTAssertEqual(try storage.listMaintenanceSchedulesSync(bikeId: bikeDeleteId).count, 2)
+
+        // Delete secondary bike and verify ON DELETE CASCADE on maintenance_schedules
+        XCTAssertTrue(try storage.deleteBikeSync(bikeId: bikeDeleteId))
+        XCTAssertEqual(try storage.listMaintenanceSchedulesSync(bikeId: bikeDeleteId).count, 0)
+
+        // Save 1 main GPS ride and 1 HealthKit-only ride in different locations
+        let rider = TraVerseUuidV7Generator.generate()
+        let mainCell = try core.latLngToCell(lat: 55.7558, lon: 37.6173, resolution: 10)
+        let mainRes7 = try core.cellToParent(mainCell, resolution: 7)
+        let mainStartRes8 = try core.latLngToCell(lat: 55.7558, lon: 37.6173, resolution: 8)
+        try storage.saveMainRideSync(record: AtlasMainRideRecord(
+            rideId: TraVerseUuidV7Generator.generate(),
+            riderId: rider,
+            bikeId: bikeKeepId,
+            title: "Main GPS Ride",
+            startedAtMs: 1_760_010_000_000,
+            endedAtMs: 1_760_011_000_000,
+            distanceMeters: 12_000.0,
+            startH3Res8: mainStartRes8,
+            unlockedHexIds: [mainCell],
+            res7FilterHexIds: [mainRes7],
+            sourceProvider: "NATIVE_GPS",
+            fixes: [NativeTrackPoint(timestampMs: 1_760_010_000_000, lat: 55.7558, lon: 37.6173)]
+        ))
+
+        let hkPoint = NativeTrackPoint(timestampMs: 1_760_020_000_000, lat: 55.8000, lon: 37.7000)
+        let hkCell = try core.latLngToCell(lat: hkPoint.lat, lon: hkPoint.lon, resolution: 10)
+        let hkAdapter = LiveHealthKitImportAdapter(
+            store: Store(workout: CyclingWorkout(id: UUID(), startMs: 1_760_020_000_000, endMs: 1_760_021_000_000, distance: 5_000.0) {
+                [hkPoint]
+            }),
+            storage: storage,
+            nativeCore: core,
+            riderID: rider
+        )
+        let hkResult = try await hkAdapter.requestAuthorizationAndImportRides()
+        XCTAssertEqual(hkResult.importedRideCount, 1)
+
+        // INVARIANT: Apple 5.1.3 — unlockedCellIDsSync merges HK for personal Fog of War, while shareableUnlockedCellIDsSync strictly excludes HK-only hexes!
+        let allCells = Set(try storage.unlockedCellIDsSync())
+        let shareableCells = Set(try storage.shareableUnlockedCellIDsSync())
+        XCTAssertTrue(allCells.contains(mainCell))
+        XCTAssertTrue(allCells.contains(hkCell))
+        XCTAssertTrue(shareableCells.contains(mainCell))
+        XCTAssertFalse(shareableCells.contains(hkCell))
+
+        // Export .zip v2 backup and restore into fresh container -> preserves maintenance_schedules & excludes HK
+        let backup = LiveAtlasBackupAdapter(storage: storage)
+        let exported = try await backup.exportAtlasZip(mainSqliteURL: paths.mainSqliteURL, destinationDirectoryURL: base)
+
+        let freshPaths = try TraVerseStoragePaths.defaultContainer(baseDirectory: freshBase)
+        let freshStorage = LiveAtlasRideStorage(paths: freshPaths)
+        let freshBackup = LiveAtlasBackupAdapter(storage: freshStorage)
+        _ = try await freshBackup.restoreAtlasZip(archiveURL: exported.archiveURL, mainSqliteURL: freshPaths.mainSqliteURL)
+
+        let restoredSchedules = try freshStorage.listMaintenanceSchedulesSync(bikeId: bikeKeepId)
+        XCTAssertEqual(restoredSchedules.count, 2)
+        let restoredBikes = try freshStorage.listBikesWithMileageSync()
+        let restoredBike = try XCTUnwrap(restoredBikes.first(where: { $0.id == bikeKeepId }))
+        XCTAssertEqual(restoredBike.bike.chainKmOffset, -150.0, accuracy: 0.001)
+        XCTAssertEqual(restoredBike.bike.padsKmOffset, -420.0, accuracy: 0.001)
+        let restoredShareable = Set(try freshStorage.shareableUnlockedCellIDsSync())
+        XCTAssertTrue(restoredShareable.contains(mainCell))
+        XCTAssertFalse(restoredShareable.contains(hkCell))
+    }
 }

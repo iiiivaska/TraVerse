@@ -376,6 +376,15 @@ private final class TraVerseAppController: ObservableObject {
         uiStore.onUnlockedHexIds = { [weak bridge] in
             Set(bridge?.allUnlockedCellIDs() ?? [])
         }
+        uiStore.onShareableUnlockedHexIds = { [weak bridge] in
+            Set(bridge?.shareableUnlockedCellIDs() ?? [])
+        }
+        uiStore.onResolveH3Neighbors = { [weak nativeCore] cell in
+            (try? nativeCore?.gridDiskK1(cell)) ?? [cell]
+        }
+        uiStore.onActivePrivacyZones = { [weak bridge] in
+            bridge?.persistedZonesSnapshot() ?? []
+        }
         uiStore.onComputeManualRoute = { [weak self] waypoints, selectedHexes, returnToOrigin, profile in
             await self?.computeManualRoute(
                 waypoints: waypoints,
@@ -426,6 +435,7 @@ private final class TraVerseAppController: ObservableObject {
         if let installedPack {
             await applyInstalledPack(at: installedPack, to: uiStore, catalogEntry: nil)
         }
+        uiStore.refreshTerritoryDashboard()
 
         if let recovered = try? await walRecorder.recoverPendingRides(into: bridge).last {
             uiStore.applyRecoveredWalRide(recovered)
@@ -460,6 +470,22 @@ private final class TraVerseAppController: ObservableObject {
         } else if args.contains("--qa-theme-light") {
             store.setThemePreference(.light)
         }
+        if args.contains("--qa-seed-pr6"), let bridge = runtimeBridge, let nativeCore = appGraph?.nativeCore {
+            seedDebugPr6FixtureIfNeeded(store: store, bridge: bridge, nativeCore: nativeCore)
+        }
+        if let routeIdx = args.firstIndex(of: "--qa-route"), routeIdx + 1 < args.count {
+            let rawRoute = args[routeIdx + 1]
+            switch rawRoute {
+            case "garage":
+                store.selectTab(.garage)
+            case "data":
+                store.selectTab(.data)
+            case "milestone":
+                store.openMilestonePostcard()
+            default:
+                break
+            }
+        }
         if args.contains("--qa-manual-builder") {
             mapProvider?.debugInitialZoomLevel = 13.4
             store.setManualRouteBuilderActive(true)
@@ -475,6 +501,79 @@ private final class TraVerseAppController: ObservableObject {
                 store.toggleManualRouteLoop()
             }
         }
+    }
+
+    private func seedDebugPr6FixtureIfNeeded(
+        store: TraVerseUiStore,
+        bridge: TraVerseLiveRuntimeBridge,
+        nativeCore: any NativeCoreBridging
+    ) {
+        if bridge.persistedBikesWithMileageSnapshot().isEmpty {
+            _ = bridge.saveBike(
+                id: nil,
+                name: "Canyon Grizl CF 7",
+                profile: .lightGravel,
+                chainKmOffset: -195.0,
+                chainKmLimit: 300.0,
+                padsKmOffset: -640.0,
+                padsKmLimit: 1500.0,
+                isDefault: true
+            )
+        }
+        if bridge.persistedZonesSnapshot().isEmpty {
+            _ = bridge.savePrivacyZoneReturningId(
+                name: "Дом",
+                radiusMeters: 500.0,
+                center: RedactedGeoPoint(latDeg: 55.7420, lonDeg: 37.6020),
+                updateExisting: false,
+                targetZoneId: nil
+            )
+        }
+        if bridge.shareableUnlockedCellIDs().isEmpty {
+            // Seed a real connected H3 island (ring of neighbors around Moscow Center) in main.sqlite
+            if let centerCell = try? nativeCore.latLngToCell(lat: 55.7558, lon: 37.6173, resolution: 10) {
+                var islandSet: Set<UInt64> = [centerCell]
+                var frontier: [UInt64] = [centerCell]
+                for _ in 0..<3 {
+                    var nextFrontier: [UInt64] = []
+                    for cell in frontier {
+                        if let disk = try? nativeCore.gridDiskK1(cell) {
+                            for n in disk where islandSet.insert(n).inserted {
+                                nextFrontier.append(n)
+                            }
+                        }
+                    }
+                    frontier = nextFrontier
+                }
+                let sortedCells = islandSet.sorted()
+                let res7 = Set(sortedCells.compactMap { try? nativeCore.cellToParent($0, resolution: 7) }).sorted()
+                let startRes8 = (try? nativeCore.latLngToCell(lat: 55.7558, lon: 37.6173, resolution: 8)) ?? 0x881f1d4817fffff
+                let nowMs = Int64(Date().timeIntervalSince1970 * 1_000.0)
+                let record = AtlasMainRideRecord(
+                    rideId: TraVerseUuidV7Generator.generate(),
+                    riderId: Self.loadOrCreateLocalRiderID(),
+                    bikeId: bridge.activeDefaultBikeId(),
+                    title: "Набережные Москвы · Остров H3",
+                    startedAtMs: nowMs - 3_600_000,
+                    endedAtMs: nowMs,
+                    distanceMeters: 28_400.0,
+                    startH3Res8: startRes8,
+                    unlockedHexIds: sortedCells,
+                    res7FilterHexIds: res7,
+                    sourceProvider: "NATIVE_GPS",
+                    fixes: [
+                        NativeTrackPoint(timestampMs: nowMs - 3_600_000, lat: 55.7510, lon: 37.6110),
+                        NativeTrackPoint(timestampMs: nowMs, lat: 55.7590, lon: 37.6240),
+                    ]
+                )
+                try? atlasStorage?.saveMainRideSync(record: record)
+                try? bridge.loadPersistedState()
+            }
+        }
+        store.activeRegionPackTotalHexCount = 120
+        store.atlasMap.activePackName = "Москва"
+        store.applyGarageBikes(bridge.persistedBikesWithMileageSnapshot())
+        store.refreshTerritoryDashboard()
     }
     #endif
 

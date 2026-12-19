@@ -15,6 +15,9 @@ import com.traverse.domain.quest.BikeValhallaProfile
 import com.traverse.domain.quest.ManualHexRoutePlanner
 import com.traverse.domain.quest.QuestRouteMetrics
 import com.traverse.domain.quest.SelectedRouteHex
+import com.traverse.domain.territory.AchievementPillar
+import com.traverse.domain.territory.TerritoryMilestoneEvaluation
+import com.traverse.domain.territory.TerritoryMilestoneEvaluator
 import com.traverse.presentation.privacy.PrivacyZoneIntent
 import com.traverse.domain.model.TrackSegment
 import com.traverse.presentation.atlas.AtlasMapUiState
@@ -556,6 +559,59 @@ data class GarageDisplayProjection(
     val canManageSecondaryBikes: Boolean = false,
     val hasBikes: Boolean = false,
 )
+
+@Immutable
+data class TerritoryAchievementPillarUiModel(
+    val pillar: AchievementPillar,
+    val titleRu: String,
+    val progressLabel: String,
+    val badgeSummary: String,
+    val progressFraction: Float,
+    val unlockedCount: Int,
+    val totalCount: Int,
+)
+
+@Immutable
+data class TerritoryDashboardProjection(
+    val regionName: String,
+    val shareableHexCount: Int,
+    val excludedHealthKitOnlyHexCount: Int,
+    val masteryPercentInt: Int,
+    val masteryProgressFraction: Float,
+    val reachedMilestonePercent: Int?,
+    val nextMilestonePercent: Int?,
+    val nextMilestoneText: String,
+    val largestIslandCount: Int,
+    val totalIslandCount: Int,
+    val unlockedAchievementsCount: Int,
+    val totalAchievementsCount: Int,
+    val pillars: List<TerritoryAchievementPillarUiModel>,
+    val activePrivacyZoneCount: Int,
+) {
+    companion object {
+        fun empty(regionName: String = "Атлас"): TerritoryDashboardProjection = TerritoryDashboardProjection(
+            regionName = regionName,
+            shareableHexCount = 0,
+            excludedHealthKitOnlyHexCount = 0,
+            masteryPercentInt = 0,
+            masteryProgressFraction = 0f,
+            reachedMilestonePercent = null,
+            nextMilestonePercent = 25,
+            nextMilestoneText = "Следующая веха: 25%",
+            largestIslandCount = 0,
+            totalIslandCount = 0,
+            unlockedAchievementsCount = 0,
+            totalAchievementsCount = 21,
+            pillars = listOf(
+                TerritoryAchievementPillarUiModel(AchievementPillar.HEX_TOTAL, "Исследователь", "0 / 100 H3", "0/6", 0f, 0, 6),
+                TerritoryAchievementPillarUiModel(AchievementPillar.TERRITORY_ISLAND, "Остров территории", "0 / 25 H3", "0/6", 0f, 0, 6),
+                TerritoryAchievementPillarUiModel(AchievementPillar.REGION_MASTERY, "Освоение региона", "0% / 25%", "0/5", 0f, 0, 5),
+                TerritoryAchievementPillarUiModel(AchievementPillar.QUESTS_COMPLETED, "Квесты и ритм", "0 / 1", "0/4", 0f, 0, 4),
+            ),
+            activePrivacyZoneCount = 0,
+        )
+    }
+}
 
 @Immutable
 data class PaywallDisplayProjection(
@@ -1161,6 +1217,96 @@ object TraVerseUiProjector {
 
     fun formatImportStorageRow(summary: AtlasDatabaseSummary): String =
         "${formatDatabaseSize(summary.mainDatabaseSizeBytes)} · ${summary.mainRideCount} ЗАЕЗДОВ"
+
+    fun projectTerritoryDashboard(
+        evaluation: TerritoryMilestoneEvaluation,
+        regionName: String,
+        activePrivacyZoneCount: Int,
+    ): TerritoryDashboardProjection {
+        val safeRegion = regionName.trim().ifEmpty { "Атлас" }
+        val masteryInt = evaluation.activePackMasteryPercent.roundToInt().coerceIn(0, 100)
+        val reached = TerritoryMilestoneEvaluator.REGION_MASTERY_PERCENT_THRESHOLDS.lastOrNull { masteryInt >= it }
+        val next = TerritoryMilestoneEvaluator.REGION_MASTERY_PERCENT_THRESHOLDS.firstOrNull { masteryInt < it }
+        val nextText = when {
+            next != null -> "Следующая веха: $next% региона"
+            else -> "Веха 90% региона достигнута!"
+        }
+
+        val pillars = listOf(
+            buildPillarUi(
+                pillar = AchievementPillar.HEX_TOTAL,
+                titleRu = "Исследователь",
+                unitSuffix = " H3",
+                items = evaluation.achievementsForPillar(AchievementPillar.HEX_TOTAL),
+            ),
+            buildPillarUi(
+                pillar = AchievementPillar.TERRITORY_ISLAND,
+                titleRu = "Остров территории",
+                unitSuffix = " H3",
+                items = evaluation.achievementsForPillar(AchievementPillar.TERRITORY_ISLAND),
+            ),
+            buildPillarUi(
+                pillar = AchievementPillar.REGION_MASTERY,
+                titleRu = "Освоение региона",
+                unitSuffix = "%",
+                items = evaluation.achievementsForPillar(AchievementPillar.REGION_MASTERY),
+            ),
+            buildPillarUi(
+                pillar = AchievementPillar.QUESTS_COMPLETED,
+                titleRu = "Квесты и ритм",
+                unitSuffix = "",
+                items = evaluation.achievementsForPillar(AchievementPillar.QUESTS_COMPLETED),
+            ),
+        )
+
+        return TerritoryDashboardProjection(
+            regionName = safeRegion,
+            shareableHexCount = evaluation.shareableHexCount,
+            excludedHealthKitOnlyHexCount = evaluation.excludedHealthKitOnlyHexCount,
+            masteryPercentInt = masteryInt,
+            masteryProgressFraction = (evaluation.activePackMasteryPercent / 100.0).toFloat().coerceIn(0f, 1f),
+            reachedMilestonePercent = reached,
+            nextMilestonePercent = next,
+            nextMilestoneText = nextText,
+            largestIslandCount = evaluation.islandStats.largestIslandCount,
+            totalIslandCount = evaluation.islandStats.totalIslandCount,
+            unlockedAchievementsCount = evaluation.unlockedAchievements.size,
+            totalAchievementsCount = evaluation.achievements.size,
+            pillars = pillars,
+            activePrivacyZoneCount = activePrivacyZoneCount.coerceAtLeast(0),
+        )
+    }
+
+    private fun buildPillarUi(
+        pillar: AchievementPillar,
+        titleRu: String,
+        unitSuffix: String,
+        items: List<com.traverse.domain.territory.MilestoneAchievement>,
+    ): TerritoryAchievementPillarUiModel {
+        val unlockedCount = items.count { it.isUnlocked }
+        val totalCount = items.size
+        val percentItems = if (pillar == AchievementPillar.REGION_MASTERY) {
+            items.filter { it.code != TerritoryMilestoneEvaluator.CODE_NEW_CHAPTER }
+        } else {
+            items
+        }
+        val focusItem = percentItems.firstOrNull { !it.isUnlocked } ?: percentItems.lastOrNull()
+        val progressLabel = if (focusItem != null) {
+            "${formatIntSpaced(focusItem.currentValue)} / ${formatIntSpaced(focusItem.threshold)}$unitSuffix"
+        } else {
+            "0"
+        }
+        val fraction = focusItem?.progressFraction?.toFloat()?.coerceIn(0f, 1f) ?: 0f
+        return TerritoryAchievementPillarUiModel(
+            pillar = pillar,
+            titleRu = titleRu,
+            progressLabel = progressLabel,
+            badgeSummary = "$unlockedCount/$totalCount",
+            progressFraction = fraction,
+            unlockedCount = unlockedCount,
+            totalCount = totalCount,
+        )
+    }
 
     fun projectPaywall(
         state: PaywallUiState,

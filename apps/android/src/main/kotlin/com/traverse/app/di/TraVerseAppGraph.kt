@@ -209,7 +209,7 @@ class TraVerseAppGraph private constructor(
     val regionPackCatalogClient: RegionPackCatalogClient,
     val regionPackDownloader: AndroidRegionPackDownloadAdapter,
     val regionPackInstallCoordinator: RegionPackInstallCoordinator,
-    val maintenanceStore: AndroidFileMaintenanceStore?,
+    val maintenanceStore: MaintenanceWearController?,
     private val _lastLiveCoordinate: MutableStateFlow<GeoCoordinate?>,
     private val activityTracker: CurrentActivityTracker?,
     private val uncaughtExceptionBridge: AndroidUncaughtExceptionHandlerBridge,
@@ -383,7 +383,12 @@ class TraVerseAppGraph private constructor(
 
             val resolvedPrefs = localPreferences ?: AndroidLocalPreferences(context)
             val resolvedRiderId = riderId ?: resolvedPrefs.getOrCreateRiderId(idGen)
-            val fileMaintenanceStore = AndroidFileMaintenanceStore(paths.maintenanceStoreFile)
+            val sqliteMaintenanceStore = SqliteMaintenanceScheduleStore(
+                storage = storageHandle.repository,
+                idGenerator = idGen,
+                clock = clock,
+                legacyJsonFile = paths.maintenanceStoreFile,
+            )
 
             return create(
                 riderId = resolvedRiderId,
@@ -405,7 +410,7 @@ class TraVerseAppGraph private constructor(
                 trackHexResolver = trackHexResolver,
                 hexCenterResolver = hexCenterResolver,
                 checkpointStore = FileImportCheckpointStore(paths.importCheckpointsFile),
-                scheduleStore = fileMaintenanceStore,
+                scheduleStore = sqliteMaintenanceStore,
                 observabilityHub = obsHub,
                 regionPackCdnBaseUrl = resolvedCdnUrl,
                 regionPackHttpTransport = regionPackHttpTransport,
@@ -491,7 +496,12 @@ class TraVerseAppGraph private constructor(
             trackHexResolver: TrackHexResolverPort? = null,
             hexCenterResolver: ((HexId) -> GeoCoordinate?)? = null,
             checkpointStore: ImportCheckpointStore = FileImportCheckpointStore(storageHandle.paths.importCheckpointsFile),
-            scheduleStore: MaintenanceScheduleStore = AndroidFileMaintenanceStore(storageHandle.paths.maintenanceStoreFile),
+            scheduleStore: MaintenanceScheduleStore = SqliteMaintenanceScheduleStore(
+                storage = storageHandle.repository,
+                idGenerator = idGenerator,
+                clock = clock,
+                legacyJsonFile = storageHandle.paths.maintenanceStoreFile,
+            ),
             observabilityHub: ObservabilityHub? = null,
             nativeFlightRecorder: NativeFlightRecorderPort? = null,
             sentryEuDsn: String = SentryEuOptions.UNCONFIGURED_LOCAL_SPOOL_DSN,
@@ -906,7 +916,7 @@ class TraVerseAppGraph private constructor(
                 regionPackCatalogClient = regionPackCatalogClient,
                 regionPackDownloader = regionPackDownloader,
                 regionPackInstallCoordinator = regionPackInstallCoordinator,
-                maintenanceStore = scheduleStore as? AndroidFileMaintenanceStore,
+                maintenanceStore = scheduleStore as? MaintenanceWearController,
                 _lastLiveCoordinate = lastLiveCoordFlow,
                 activityTracker = activityTracker,
                 uncaughtExceptionBridge = uncaughtExceptionBridge,

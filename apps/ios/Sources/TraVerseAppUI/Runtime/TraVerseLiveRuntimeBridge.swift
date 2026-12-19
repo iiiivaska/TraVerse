@@ -148,6 +148,14 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         return lock.withLock { Array(unlockedCells).sorted() }
     }
 
+    // INVARIANT: Apple 5.1.3 — strictly excludes APPLE_HEALTHKIT-only hexes for Territory Island, Achievements, and 9:16 Milestone Postcard.
+    public func shareableUnlockedCellIDs() -> [UInt64] {
+        if let fresh = try? persistence.shareableUnlockedCellIDsSync() {
+            return fresh
+        }
+        return []
+    }
+
     public func plannedRoutePoints() -> [NativeTrackPoint] {
         lock.withLock { currentPlannedRoute }
     }

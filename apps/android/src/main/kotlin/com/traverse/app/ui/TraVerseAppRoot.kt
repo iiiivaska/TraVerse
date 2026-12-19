@@ -41,6 +41,7 @@ import com.traverse.app.ui.components.LiveMapCameraPolicy
 import com.traverse.app.ui.components.LocalMapHost
 import com.traverse.app.ui.components.TraVerseBottomNavigationBar
 import com.traverse.app.ui.flows.DataHubScreen
+import com.traverse.app.ui.flows.DataMilestoneShareCardScreen
 import com.traverse.app.ui.flows.GarageBikeDetailDefaultScreen
 import com.traverse.app.ui.flows.GarageEditBikeScreen
 import com.traverse.app.ui.flows.ImportLocalBulkZipScreen
@@ -67,9 +68,11 @@ import com.traverse.app.ui.io.AndroidAtlasBackupGateway
 import com.traverse.app.ui.io.AndroidLocationFeedController
 import com.traverse.app.ui.io.AndroidLocationFeedMapper
 import com.traverse.app.ui.io.AndroidPermissionRequestDecision
+import com.traverse.app.ui.io.AndroidPostcardRenderer
 import com.traverse.app.ui.io.AndroidRuntimePermissionPolicy
 import com.traverse.app.ui.io.AndroidShareExportGateway
 import com.traverse.app.ui.io.AndroidWalCrashRecovery
+import com.traverse.app.ui.io.MilestonePostcardLayout
 import com.traverse.app.ui.io.TraVerseRideRecordingService
 import com.traverse.app.ui.model.BikeGarageIntentFactory
 import com.traverse.app.ui.model.BikeProfileRouteSyncPolicy
@@ -95,6 +98,11 @@ import com.traverse.domain.quest.PlannedRouteGpxSerializer
 import com.traverse.domain.quest.QuestRouteMetrics
 import com.traverse.domain.quest.QuestRouteMetricsCalculator
 import com.traverse.domain.quest.RegionBBox
+import com.traverse.domain.territory.HexNeighborResolver
+import com.traverse.domain.territory.RegionPackExplorationProgress
+import com.traverse.domain.territory.TerritoryIslandStats
+import com.traverse.domain.territory.TerritoryMilestoneEvaluation
+import com.traverse.domain.territory.TerritoryMilestoneEvaluator
 import com.traverse.presentation.atlas.AtlasMapIntent
 import com.traverse.presentation.garage.BikeGarageEffect
 import com.traverse.presentation.garage.BikeGarageIntent
@@ -174,6 +182,24 @@ fun TraVerseAppRoot(
     var isBackupBusy by remember { mutableStateOf(false) }
     var shareStatusMessage by remember { mutableStateOf<String?>(null) }
     var shareStatusTone by remember { mutableStateOf(TvToastTone.Info) }
+    var milestoneShareStatusMessage by remember { mutableStateOf<String?>(null) }
+    var milestoneShareStatusTone by remember { mutableStateOf(TvToastTone.Info) }
+    var isMilestonePostcardRendering by remember { mutableStateOf(false) }
+    var territoryEvaluation by remember(appGraph) {
+        mutableStateOf(
+            TerritoryMilestoneEvaluation(
+                islandStats = TerritoryIslandStats.EMPTY,
+                shareableHexCount = 0,
+                excludedHealthKitOnlyHexCount = 0,
+                activePackMasteryPercent = 0.0,
+                exploredPackCount = 0,
+                achievements = TerritoryMilestoneEvaluator.evaluateAchievements(
+                    unlockedHexes = emptySet(),
+                    neighborResolver = HexNeighborResolver { emptyList() },
+                ).achievements,
+            ),
+        )
+    }
     var questExportStatusMessage by remember { mutableStateOf<String?>(null) }
     var questExportStatusTone by remember { mutableStateOf(TvToastTone.Info) }
     var manualRouteExportStatusMessage by remember { mutableStateOf<String?>(null) }
@@ -547,8 +573,50 @@ fun TraVerseAppRoot(
         }
     }
 
+    LaunchedEffect(
+        atlasRootState.territory.unlockedHexes,
+        atlasRootState.regionPacks,
+        atlasRootState.activeRegionPackId,
+        databaseSummary.mainRideCount,
+    ) {
+        val unlockedHexes = atlasRootState.territory.unlockedHexes
+        val regionPacks = atlasRootState.regionPacks
+        val activePackId = atlasRootState.activeRegionPackId
+        val evaluation = withContext(Dispatchers.Default) {
+            val mainRides = runCatching { appGraph.storage.getMainRidesOnly() }.getOrDefault(emptyList())
+            val completedQuests = mainRides.count { it.questId != null }
+            val packProgressList = regionPacks.map { pack ->
+                val isActive = pack.packId == activePackId || (activePackId == null && pack == regionPacks.firstOrNull())
+                if (isActive) {
+                    RegionPackExplorationProgress.fromUnlockedHexes(
+                        pack = pack,
+                        unlockedHexes = unlockedHexes,
+                        isActivePack = true,
+                    )
+                } else {
+                    RegionPackExplorationProgress(
+                        packId = pack.packId,
+                        totalRideableHexCount = pack.totalRideableHexCount,
+                        unlockedShareableHexCount = 0L,
+                        isActivePack = false,
+                    )
+                }
+            }
+            TerritoryMilestoneEvaluator.evaluateAchievements(
+                unlockedHexes = unlockedHexes,
+                neighborResolver = HexNeighborResolver { cell ->
+                    runCatching { appGraph.h3.gridDiskK1(cell) }.getOrDefault(emptyList())
+                },
+                regionPacks = packProgressList,
+                completedQuestsCount = completedQuests,
+            )
+        }
+        territoryEvaluation = evaluation
+    }
+
     LaunchedEffect(navState.current) {
         if (navState.current == TraVerseDestination.DataHub ||
+            navState.current == TraVerseDestination.DataMilestoneShareCard ||
             navState.current == TraVerseDestination.ImportLocalBulkZip ||
             navState.current == TraVerseDestination.SettingsBackupManualZip
         ) {
@@ -725,11 +793,13 @@ fun TraVerseAppRoot(
                     val stream = context.contentResolver.openInputStream(uri)
                         ?: error("Unable to open SAF archive for reading")
                     val bytes = stream.use { AndroidAtlasBackupGateway.readBoundedBytes(it) }
-                    AndroidAtlasBackupGateway.restoreBackup(appGraph, bytes)
+                    AndroidAtlasBackupGateway.restoreBackup(appGraph, bytes).also {
+                        appGraph.maintenanceStore?.refreshFromStorage()
+                    }
                 }
                 backupStatusTone = TvToastTone.Success
                 backupStatusMessage =
-                    "Восстановлено: ${summary.restoredRides} Ride, ${summary.restoredBikes} Bike, ${summary.rebuiltUnlockedHexCount} Hex"
+                    "Восстановлено: ${summary.restoredRides} Ride, ${summary.restoredBikes} Bike, ${summary.restoredMaintenanceSchedules} ТО, ${summary.rebuiltUnlockedHexCount} Hex"
                 appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.Load)
                 appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
                 appGraph.privacyZoneViewModel.onIntent(PrivacyZoneIntent.Load)
@@ -1612,12 +1682,25 @@ fun TraVerseAppRoot(
                         base
                     }
                 }
+                val regionName = atlasRootState.activeRegionPack?.name ?: "Атлас"
+                val territoryDashboard = remember(territoryEvaluation, regionName, activePrivacyZoneCount) {
+                    TraVerseUiProjector.projectTerritoryDashboard(
+                        evaluation = territoryEvaluation,
+                        regionName = regionName,
+                        activePrivacyZoneCount = activePrivacyZoneCount,
+                    )
+                }
                 DataHubScreen(
+                    territoryDashboard = territoryDashboard,
                     bulkImport = bulkImport,
                     databaseSummary = databaseSummary,
                     backupStatusMessage = backupStatusMessage,
                     backupStatusTone = backupStatusTone,
                     isBackupBusy = isBackupBusy,
+                    onOpenMilestonePostcard = {
+                        milestoneShareStatusMessage = null
+                        navigateTo(TraVerseDestination.DataMilestoneShareCard)
+                    },
                     onPickImportFiles = {
                         if (AndroidActivityImportBuilder.canStartNewImportSelection(importState.phase)) {
                             importReadErrorMessage = null
@@ -1630,6 +1713,73 @@ fun TraVerseAppRoot(
                         restoreBackupLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
                     },
                     onOpenBackupDetails = { navigateTo(TraVerseDestination.SettingsBackupManualZip) },
+                )
+            }
+
+            TraVerseDestination.DataMilestoneShareCard -> {
+                val activeTheme = LocalTvTheme.current
+                val regionName = atlasRootState.activeRegionPack?.name ?: "Атлас"
+                val milestoneSpec = remember(
+                    territoryEvaluation,
+                    atlasRootState.territory.unlockedHexes,
+                    privacyRootState.zones,
+                    regionName,
+                ) {
+                    MilestonePostcardLayout.buildSpec(
+                        regionName = regionName,
+                        evaluation = territoryEvaluation,
+                        unlockedHexes = atlasRootState.territory.unlockedHexes,
+                        activePrivacyZones = privacyRootState.zones,
+                        hexCenterResolver = { hexId -> runCatching { appGraph.h3.center(hexId) }.getOrNull() },
+                        neighborResolver = HexNeighborResolver { cell ->
+                            runCatching { appGraph.h3.gridDiskK1(cell) }.getOrDefault(emptyList())
+                        },
+                    )
+                }
+                DataMilestoneShareCardScreen(
+                    spec = milestoneSpec,
+                    statusMessage = milestoneShareStatusMessage,
+                    statusTone = milestoneShareStatusTone,
+                    isRenderingPng = isMilestonePostcardRendering,
+                    onShareMilestonePostcard = {
+                        if (isMilestonePostcardRendering) return@DataMilestoneShareCardScreen
+                        uiScope.launch {
+                            isMilestonePostcardRendering = true
+                            try {
+                                val pngFile = withContext(Dispatchers.Default) {
+                                    AndroidPostcardRenderer.renderMilestone9x16Png(
+                                        cacheDir = context.cacheDir,
+                                        spec = milestoneSpec,
+                                        theme = activeTheme,
+                                    )
+                                }
+                                if (pngFile != null) {
+                                    val shareSummary = "${milestoneSpec.headlineText} · ${milestoneSpec.islandStatText} · ${milestoneSpec.attributionText} · TraVerse"
+                                    AndroidShareExportGateway.launchMilestonePostcardSharesheet(
+                                        context = context,
+                                        pngFile = pngFile,
+                                        headline = milestoneSpec.headlineText,
+                                        summaryText = shareSummary,
+                                    )
+                                    milestoneShareStatusTone = TvToastTone.Success
+                                    milestoneShareStatusMessage = "Открытка вехи 1080×1920 PNG готова к отправке"
+                                } else {
+                                    milestoneShareStatusTone = TvToastTone.Error
+                                    milestoneShareStatusMessage = "Не удалось отрендерить PNG-открытку 9:16"
+                                }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (err: Throwable) {
+                                milestoneShareStatusTone = TvToastTone.Error
+                                milestoneShareStatusMessage = appGraph.redactor.redactMessage(
+                                    err.message ?: "Ошибка экспорта открытки вехи 9:16",
+                                )
+                            } finally {
+                                isMilestonePostcardRendering = false
+                            }
+                        }
+                    },
+                    onBack = { navigateBackOrToTab(RootTab.DATA) },
                 )
             }
 
@@ -1839,6 +1989,16 @@ fun TraVerseAppRoot(
                             )
                         }
                         chainWearSliderOverride = null
+                    },
+                    onResetPadsWear = {
+                        val targetBikeId = garage.activeBikeId
+                        if (targetBikeId != null) {
+                            appGraph.maintenanceStore?.resetPadsWear(
+                                bikeId = targetBikeId,
+                                bikeTotalKm = garage.activeBikeTotalKm,
+                            )
+                        }
+                        padsWearSliderOverride = null
                     },
                     onRecalculateMileage = {
                         appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.RecalculateMileage)

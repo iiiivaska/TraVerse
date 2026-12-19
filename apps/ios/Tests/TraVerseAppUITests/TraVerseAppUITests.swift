@@ -354,13 +354,13 @@ final class TraVerseAppUITests: XCTestCase {
 
     func testAllNineteenFigmaScreensCoverFiveFlowsAndInstantiateAcrossAllThemes() {
         XCTAssertEqual(TraVerseFlow.allCases.count, 5)
-        XCTAssertEqual(TraVerseScreenRoute.allCases.count, 23)
+        XCTAssertEqual(TraVerseScreenRoute.allCases.count, 24)
 
         let byFlow = Dictionary(grouping: TraVerseScreenRoute.allCases, by: \.flow)
         XCTAssertEqual(byFlow[.onboarding]?.count, 4)
         XCTAssertEqual(byFlow[.atlasMap]?.count, 5)
         XCTAssertEqual(byFlow[.activeRide]?.count, 5)
-        XCTAssertEqual(byFlow[.importPrivacyGarageBackup]?.count, 7)
+        XCTAssertEqual(byFlow[.importPrivacyGarageBackup]?.count, 8)
         XCTAssertEqual(byFlow[.paywall]?.count, 2)
 
         for route in TraVerseScreenRoute.allCases {

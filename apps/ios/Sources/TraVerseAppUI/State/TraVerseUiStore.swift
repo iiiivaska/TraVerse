@@ -40,6 +40,10 @@ public final class TraVerseUiStore: ObservableObject {
     @Published public var paywall: PaywallUiSnapshot
     @Published public var healthKitOnboarding: HealthKitOnboardingUiSnapshot
     @Published public var regionPackManager: RegionPackManagerSnapshot = .defaultCatalog
+    @Published public var territoryDashboard: TerritoryDashboardSnapshot = .empty
+    @Published public var milestonePostcardSpec: MilestonePostcardSpec?
+    @Published public var milestoneShareStatusMessage: String?
+    @Published public var milestoneShareErrorMessage: String?
 
     @Published public private(set) var lastSharedGpxFileURL: URL?
     @Published public var lastGpxExportStatus: String?
@@ -70,6 +74,10 @@ public final class TraVerseUiStore: ObservableObject {
     public var onResolveElevationMeters: NativeElevationProvider?
     public var onActivePackBBox: (() -> RegionPackCatalogBBox?)?
     public var onUnlockedHexIds: (() -> Set<UInt64>)?
+    public var onShareableUnlockedHexIds: (() -> Set<UInt64>)?
+    public var onResolveH3Neighbors: ((UInt64) -> [UInt64])?
+    public var onActivePrivacyZones: (() -> [PersistedPrivacyZone])?
+    public var onCompletedQuestsCount: (() -> Int)?
     private let refreshMapCells: (@MainActor () async throws -> Void)?
     private let backupPort: (any TraVerseAtlasBackupPort)?
     private let activityImportPort: (any TraVerseActivityImportPort)?
@@ -302,7 +310,7 @@ public final class TraVerseUiStore: ObservableObject {
         switch currentRoute {
         case .garageBikeDetail, .garageEditBike:
             return .garage
-        case .dataHub, .importLocalBulkZip, .settingsBackupManualZip:
+        case .dataHub, .dataMilestoneShareCard, .importLocalBulkZip, .settingsBackupManualZip:
             return .data
         case .settingsHub, .settingsPrivacyZoneEdit, .mapHomeOffline, .paywallProOffer, .paywallProFreeComparison:
             return .settings
@@ -325,7 +333,7 @@ public final class TraVerseUiStore: ObservableObject {
         case .mapHomeOffline, .mapHomeColdStartFog, .mapReliefModeToggle,
              .paywallProOffer, .paywallProFreeComparison, .settingsBackupManualZip,
              .importLocalBulkZip, .settingsPrivacyZoneEdit, .garageEditBike,
-             .postRideShareCard:
+             .postRideShareCard, .dataMilestoneShareCard:
             return true
         default:
             return false
@@ -339,7 +347,7 @@ public final class TraVerseUiStore: ObservableObject {
         switch currentRoute {
         case .garageEditBike:
             return "Гараж"
-        case .importLocalBulkZip, .settingsBackupManualZip:
+        case .importLocalBulkZip, .settingsBackupManualZip, .dataMilestoneShareCard:
             return "Данные"
         case .settingsPrivacyZoneEdit, .mapHomeOffline, .paywallProOffer, .paywallProFreeComparison:
             return "Настройки"
@@ -520,7 +528,7 @@ public final class TraVerseUiStore: ObservableObject {
                 case .mapHomeOffline, .mapHomeColdStartFog, .mapReliefModeToggle,
                      .paywallProOffer, .paywallProFreeComparison, .settingsBackupManualZip,
                      .importLocalBulkZip, .settingsPrivacyZoneEdit, .garageEditBike,
-                     .postRideShareCard:
+                     .postRideShareCard, .dataMilestoneShareCard:
                     return true
                 default:
                     return false
@@ -584,6 +592,15 @@ public final class TraVerseUiStore: ObservableObject {
         case .dataHub, .settingsHub, .settingsBackupManualZip:
             stopForegroundLocationTrackingIfIdle()
             refreshDatabaseSummary()
+            if effectiveRoute == .dataHub {
+                refreshTerritoryDashboard()
+            }
+        case .dataMilestoneShareCard:
+            stopForegroundLocationTrackingIfIdle()
+            milestoneShareStatusMessage = nil
+            milestoneShareErrorMessage = nil
+            refreshTerritoryDashboard()
+            prepareMilestonePostcard()
         case .paywallProOffer, .paywallProFreeComparison:
             stopForegroundLocationTrackingIfIdle()
             appGraph?.paywall.load(isRideActive: activeRide.isRideActive)
@@ -2479,6 +2496,52 @@ public final class TraVerseUiStore: ObservableObject {
         appGraph?.bikeGarage.recalculateMileage()
     }
 
+    public func refreshTerritoryDashboard() {
+        // INVARIANT: Apple 5.1.3 — strictly use shareable (non-APPLE_HEALTHKIT) hexes from main.sqlite.
+        let shareableIds = onShareableUnlockedHexIds?() ?? []
+        let regionName = atlasMap.activePackName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? atlasMap.locationTitle
+            : atlasMap.activePackName
+        let totalRideable = activeRegionPackTotalHexCount ?? 0
+        let exploredPacks = max(regionPackManager.downloadedPackCount, shareableIds.isEmpty ? 0 : 1)
+        let completedQuests = onCompletedQuestsCount?() ?? 0
+        let neighborsProvider = onResolveH3Neighbors ?? { [$0] }
+
+        territoryDashboard = TerritoryMilestoneEvaluator.evaluateDashboard(
+            shareableHexIds: shareableIds,
+            regionName: regionName,
+            activePackTotalRideableHexCount: totalRideable,
+            exploredPackCount: exploredPacks,
+            completedQuestsCount: completedQuests,
+            neighborsOf: neighborsProvider
+        )
+    }
+
+    @discardableResult
+    public func prepareMilestonePostcard() -> MilestonePostcardSpec {
+        let shareableIds = onShareableUnlockedHexIds?() ?? []
+        let zones = onActivePrivacyZones?() ?? []
+        let centerResolver = onResolveH3Center ?? { _ in nil }
+        let neighborsProvider = onResolveH3Neighbors ?? { [$0] }
+        let spec = TerritoryMilestoneEvaluator.buildMilestonePostcardSpec(
+            dashboard: territoryDashboard,
+            shareableHexIds: shareableIds,
+            activePrivacyZones: zones,
+            hexCenterResolver: centerResolver,
+            neighborsOf: neighborsProvider
+        )
+        milestonePostcardSpec = spec
+        return spec
+    }
+
+    public func openMilestonePostcard() {
+        milestoneShareStatusMessage = nil
+        milestoneShareErrorMessage = nil
+        refreshTerritoryDashboard()
+        _ = prepareMilestonePostcard()
+        navigate(to: .dataMilestoneShareCard)
+    }
+
     public static func formatGarageDistanceKm(_ distanceKm: Double) -> String {
         guard distanceKm.isFinite, distanceKm > 0.0 else { return "0 КМ" }
         if distanceKm < 10.0 {
@@ -2566,6 +2629,8 @@ public final class TraVerseUiStore: ObservableObject {
                 mainSqliteURL: storagePaths.mainSqliteURL
             )
             await reloadMapCells()
+            appGraph?.bikeGarage.loadGarage()
+            refreshTerritoryDashboard()
             let shortHash = String(result.sha256Hex.prefix(12)).uppercased()
             let digestStatus = result.sidecarVerified ? "подтверждён" : "вычислен"
             manualBackup.checksumVerifiedMessage = "SHA-256 \(shortHash) \(digestStatus) · восстановлено \(result.restoredRideCount) Ride"
