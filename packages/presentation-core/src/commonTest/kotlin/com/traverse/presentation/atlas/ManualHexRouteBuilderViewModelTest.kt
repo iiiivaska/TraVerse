@@ -457,4 +457,151 @@ class ManualHexRouteBuilderViewModelTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun staleRouteAndMetricsAreInvalidatedOnInputChangeAndFailureBlockingGpxExport() = runTest {
+        val p1 = coord(1)
+        val p2 = coord(2)
+        val riderOrigin = GeoCoordinate(55.68, 37.50)
+
+        val initialRoute = routeFixture("Initial Route", distanceMeters = 2_000.0)
+        val inFlightGate = CompletableDeferred<Route?>()
+        var mode = "initial"
+        val routing = RecordingProfileRoutingEngine { _, _ ->
+            when (mode) {
+                "initial" -> initialRoute
+                "suspend" -> inFlightGate.await()
+                "fail" -> throw IllegalStateException("Valhalla route failed")
+                else -> initialRoute
+            }
+        }
+
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = AtlasMapViewModel(
+                riderId = riderId,
+                storagePort = FakeStoragePort(),
+                routingEngine = routing,
+                redactor = FakeRedactorPort(),
+                scope = scope,
+                cellResolver = { pt -> if (pt == p1) hexId(1) else hexId(2) },
+                hexCenterResolver = { id -> if (id == hexId(1)) p1 else p2 },
+            )
+
+            vm.onIntent(AtlasMapIntent.SetManualRouteBuilderActive(true))
+            vm.onIntent(AtlasMapIntent.TapHexForManualRoute(p1, riderOrigin, moscowBBox, "Москва"))
+            advanceUntilIdle()
+            assertEquals(initialRoute, vm.uiState.value.plannedRoute)
+            assertNotNull(vm.uiState.value.plannedRouteMetrics)
+
+            // 1. Hex input change while recomputation is in flight immediately invalidates stale route & blocks GPX
+            mode = "suspend"
+            vm.onIntent(AtlasMapIntent.TapHexForManualRoute(p2, riderOrigin, moscowBBox, "Москва"))
+            assertNull(vm.uiState.value.plannedRoute)
+            assertNull(vm.uiState.value.plannedRouteMetrics)
+            vm.onIntent(AtlasMapIntent.ExportManualRouteGpx())
+            assertNull(vm.uiState.value.exportedManualRouteGpx)
+            assertEquals(ManualRouteBuilderStatus.NO_ROUTE_TO_EXPORT, vm.uiState.value.manualRouteBuilderStatus)
+
+            // Complete recomputation to get a valid 2-hex route again
+            val twoHexRoute = routeFixture("Two Hex Route", distanceMeters = 4_000.0)
+            inFlightGate.complete(twoHexRoute)
+            advanceUntilIdle()
+            assertEquals(twoHexRoute, vm.uiState.value.plannedRoute)
+            assertNotNull(vm.uiState.value.plannedRouteMetrics)
+
+            // 2. Profile switch that throws leaves plannedRoute & metrics null and blocks GPX export
+            mode = "fail"
+            vm.onIntent(AtlasMapIntent.SetActiveBikeProfile(BikeValhallaProfile.MTB))
+            assertNull(vm.uiState.value.plannedRoute)
+            assertNull(vm.uiState.value.plannedRouteMetrics)
+            advanceUntilIdle()
+            assertNull(vm.uiState.value.plannedRoute)
+            assertNull(vm.uiState.value.plannedRouteMetrics)
+            assertEquals(ManualRouteBuilderStatus.ROUTE_UNAVAILABLE, vm.uiState.value.manualRouteBuilderStatus)
+
+            vm.onIntent(AtlasMapIntent.ExportManualRouteGpx())
+            assertNull(vm.uiState.value.exportedManualRouteGpx)
+            assertEquals(ManualRouteBuilderStatus.NO_ROUTE_TO_EXPORT, vm.uiState.value.manualRouteBuilderStatus)
+
+            // 3. Loop toggle invalidates existing route immediately and after failure
+            mode = "initial"
+            vm.onIntent(AtlasMapIntent.ComputeManualRoute())
+            advanceUntilIdle()
+            assertEquals(initialRoute, vm.uiState.value.plannedRoute)
+
+            mode = "fail"
+            vm.onIntent(AtlasMapIntent.ToggleManualRouteLoop())
+            assertNull(vm.uiState.value.plannedRoute)
+            assertNull(vm.uiState.value.plannedRouteMetrics)
+            advanceUntilIdle()
+            assertNull(vm.uiState.value.plannedRoute)
+            assertNull(vm.uiState.value.plannedRouteMetrics)
+            vm.onIntent(AtlasMapIntent.ExportManualRouteGpx())
+            assertNull(vm.uiState.value.exportedManualRouteGpx)
+            assertEquals(ManualRouteBuilderStatus.NO_ROUTE_TO_EXPORT, vm.uiState.value.manualRouteBuilderStatus)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun calculateRouteClearsManualRouteBuilderStateAndPreventsManualHexLeakIntoGpx() = runTest {
+        val p1 = coord(1)
+        val p2 = coord(2)
+        val riderOrigin = GeoCoordinate(55.68, 37.50)
+        val manualRoute = routeFixture("Manual Route", distanceMeters = 3_000.0)
+        val autoQuestRoute = routeFixture("Auto Quest Route", distanceMeters = 8_500.0)
+
+        var returnAutoQuest = false
+        val routing = RecordingProfileRoutingEngine { _, _ ->
+            if (returnAutoQuest) autoQuestRoute else manualRoute
+        }
+
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = AtlasMapViewModel(
+                riderId = riderId,
+                storagePort = FakeStoragePort(),
+                routingEngine = routing,
+                redactor = FakeRedactorPort(),
+                scope = scope,
+                cellResolver = { pt -> if (pt == p1) hexId(1) else hexId(2) },
+                hexCenterResolver = { id -> if (id == hexId(1)) p1 else p2 },
+            )
+
+            vm.onIntent(AtlasMapIntent.SetManualRouteBuilderActive(true))
+            vm.onIntent(AtlasMapIntent.TapHexForManualRoute(p1, riderOrigin, moscowBBox, "Москва"))
+            vm.onIntent(AtlasMapIntent.TapHexForManualRoute(p2, riderOrigin, moscowBBox, "Москва"))
+            vm.onIntent(AtlasMapIntent.ToggleManualRouteLoop())
+            advanceUntilIdle()
+
+            assertTrue(vm.uiState.value.isManualRouteBuilderActive)
+            assertEquals(2, vm.uiState.value.selectedRouteHexes.size)
+            assertTrue(vm.uiState.value.manualRouteReturnToOrigin)
+            assertNotNull(vm.uiState.value.plannedRouteMetrics)
+
+            returnAutoQuest = true
+            vm.onIntent(
+                AtlasMapIntent.CalculateRoute(
+                    listOf(GeoCoordinate(55.70, 37.55), GeoCoordinate(55.78, 37.65)),
+                ),
+            )
+            assertFalse(vm.uiState.value.isManualRouteBuilderActive)
+            assertTrue(vm.uiState.value.selectedRouteHexes.isEmpty())
+            assertFalse(vm.uiState.value.manualRouteReturnToOrigin)
+            assertNull(vm.uiState.value.plannedRouteMetrics)
+            assertNull(vm.uiState.value.exportedManualRouteGpx)
+
+            advanceUntilIdle()
+            assertEquals(autoQuestRoute, vm.uiState.value.plannedRoute)
+            assertTrue(vm.uiState.value.selectedRouteHexes.isEmpty())
+
+            vm.onIntent(AtlasMapIntent.ExportManualRouteGpx())
+            val gpx = assertNotNull(vm.uiState.value.exportedManualRouteGpx)
+            assertFalse(gpx.contains("<wpt "), "Auto-quest GPX export must not leak cleared manual hex waypoints")
+        } finally {
+            scope.cancel()
+        }
+    }
 }

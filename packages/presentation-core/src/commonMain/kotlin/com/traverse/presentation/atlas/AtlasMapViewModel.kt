@@ -334,14 +334,26 @@ public class AtlasMapViewModel(
         routeJob?.cancel()
         manualRouteJob?.cancel()
         manualRouteJob = null
+        lastManualRiderOrigin = null
+        lastManualPackBBox = null
+        lastManualRegionName = null
         val requestId = ++latestRouteRequestId
+        updateState {
+            it.copy(
+                isManualRouteBuilderActive = false,
+                selectedRouteHexes = emptyList(),
+                manualRouteReturnToOrigin = false,
+                plannedRoute = null,
+                plannedRouteMetrics = null,
+                exportedManualRouteGpx = null,
+                manualRouteBuilderStatus = null,
+                errorMessage = null,
+            )
+        }
         routeJob = viewModelScope.launch {
             updateState {
                 it.copy(
                     isRoutingInProgress = true,
-                    plannedRouteMetrics = null,
-                    exportedManualRouteGpx = null,
-                    manualRouteBuilderStatus = null,
                     errorMessage = null,
                 )
             }
@@ -360,7 +372,10 @@ public class AtlasMapViewModel(
                     },
                     onFailure = { error ->
                         updateState {
-                            it.copy(errorMessage = scrubError(redactor, error, "Route calculation failed"))
+                            it.copy(
+                                plannedRoute = null,
+                                errorMessage = scrubError(redactor, error, "Route calculation failed"),
+                            )
                         }
                     },
                 )
@@ -473,6 +488,8 @@ public class AtlasMapViewModel(
                 updateState {
                     it.copy(
                         selectedRouteHexes = outcome.selected,
+                        plannedRoute = null,
+                        plannedRouteMetrics = null,
                         exportedManualRouteGpx = null,
                         manualRouteBuilderStatus = null,
                         errorMessage = null,
@@ -542,6 +559,8 @@ public class AtlasMapViewModel(
         updateState {
             it.copy(
                 selectedRouteHexes = updated,
+                plannedRoute = null,
+                plannedRouteMetrics = null,
                 exportedManualRouteGpx = null,
                 manualRouteBuilderStatus = null,
                 errorMessage = null,
@@ -576,14 +595,16 @@ public class AtlasMapViewModel(
             regionName = intent.regionName,
         )
         val nextReturnToOrigin = !currentState.manualRouteReturnToOrigin
+        val selected = currentState.selectedRouteHexes
         updateState {
             it.copy(
                 manualRouteReturnToOrigin = nextReturnToOrigin,
+                plannedRoute = if (selected.isNotEmpty()) null else it.plannedRoute,
+                plannedRouteMetrics = if (selected.isNotEmpty()) null else it.plannedRouteMetrics,
                 exportedManualRouteGpx = null,
                 manualRouteBuilderStatus = null,
             )
         }
-        val selected = currentState.selectedRouteHexes
         if (selected.isNotEmpty()) {
             launchManualRouteComputation(
                 selected = selected,
@@ -649,13 +670,15 @@ public class AtlasMapViewModel(
     private fun setActiveBikeProfile(profile: BikeValhallaProfile) {
         val previous = currentState.activeBikeProfile
         if (previous == profile) return
+        val selected = currentState.selectedRouteHexes
         updateState {
             it.copy(
                 activeBikeProfile = profile,
+                plannedRoute = if (selected.isNotEmpty()) null else it.plannedRoute,
+                plannedRouteMetrics = if (selected.isNotEmpty()) null else it.plannedRouteMetrics,
                 exportedManualRouteGpx = null,
             )
         }
-        val selected = currentState.selectedRouteHexes
         if (selected.isNotEmpty()) {
             launchManualRouteComputation(
                 selected = selected,
@@ -756,10 +779,22 @@ public class AtlasMapViewModel(
             ?: "Атлас"
         val unlockedHexIds = currentState.territory.unlockedHexes.mapTo(HashSet()) { it.id }
 
+        updateState {
+            it.copy(
+                plannedRoute = null,
+                plannedRouteMetrics = null,
+                exportedManualRouteGpx = null,
+                manualRouteBuilderStatus = null,
+                errorMessage = null,
+            )
+        }
+
         manualRouteJob = viewModelScope.launch {
             updateState {
                 it.copy(
                     isRoutingInProgress = true,
+                    plannedRoute = null,
+                    plannedRouteMetrics = null,
                     exportedManualRouteGpx = null,
                     manualRouteBuilderStatus = null,
                     errorMessage = null,
@@ -809,6 +844,9 @@ public class AtlasMapViewModel(
                     onFailure = { error ->
                         updateState {
                             it.copy(
+                                plannedRoute = null,
+                                plannedRouteMetrics = null,
+                                exportedManualRouteGpx = null,
                                 manualRouteBuilderStatus = ManualRouteBuilderStatus.ROUTE_UNAVAILABLE,
                                 errorMessage = scrubError(redactor, error, "Route calculation failed"),
                             )
