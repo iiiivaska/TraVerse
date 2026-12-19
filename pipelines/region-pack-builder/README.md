@@ -57,6 +57,7 @@ python3 pipelines/region-pack-builder/cli.py catalog --validate-only /tmp/packs/
 # Dry-run or publish validated Region Packs to Cloudflare R2 (credentials strictly via env)
 python3 pipelines/region-pack-builder/cli.py publish-r2 \
   --packs-dir /tmp/packs \
+  --merge-remote-catalog-url https://pub-6cadd738390a47a6b63ecbd2a703a593.r2.dev/catalog.json \
   --dry-run
 ```
 
@@ -84,11 +85,16 @@ python3 pipelines/region-pack-builder/cli.py publish-r2 \
 python3 -m unittest discover -s pipelines/region-pack-builder/tests -v
 ```
 
-## Moscow center test pack
+## Moscow Region Packs (`ru-mow-moscow` & `ru-mow-moscow-center`)
 
-From the repository root, build and validate the native-app test pack with:
+From the repository root, build and validate either the full MKAD pack (`config/moscow.json` → `ru-mow-moscow`, 6/6 Valhalla L2 tiles) or the smaller center test pack (default `config/moscow-center.json` → `ru-mow-moscow-center`):
 
 ```bash
+# Full Moscow (MKAD, ru-mow-moscow)
+python3 scripts/build-moscow-region-pack.py --config pipelines/region-pack-builder/config/moscow.json
+python3 pipelines/region-pack-builder/cli.py validate --pack-dir build/test-packs/ru-mow-moscow
+
+# Moscow Center (legacy/CI default, ru-mow-moscow-center)
 python3 scripts/build-moscow-region-pack.py --output-dir build/test-packs/ru-mow-moscow-center
 python3 pipelines/region-pack-builder/cli.py validate --pack-dir build/test-packs/ru-mow-moscow-center
 ```

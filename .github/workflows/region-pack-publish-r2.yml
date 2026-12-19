@@ -1,0 +1,174 @@
+name: Region Pack Build & Publish to R2
+
+on:
+  workflow_dispatch:
+    inputs:
+      config_file:
+        description: "Region Pack config JSON under pipelines/region-pack-builder/config/"
+        required: true
+        type: choice
+        default: pipelines/region-pack-builder/config/moscow.json
+        options:
+          - pipelines/region-pack-builder/config/moscow.json
+          - pipelines/region-pack-builder/config/moscow-center.json
+      dry_run:
+        description: "Validate and print R2 upload plan without uploading objects"
+        required: true
+        type: boolean
+        default: true
+      merge_remote_catalog_url:
+        description: "Existing live catalog.json URL to merge (preserves already published packs)"
+        required: false
+        type: string
+        default: https://pub-6cadd738390a47a6b63ecbd2a703a593.r2.dev/catalog.json
+
+permissions:
+  contents: read
+
+concurrency:
+  group: region-pack-publish-r2
+  cancel-in-progress: false
+
+jobs:
+  build-and-publish:
+    name: Build, Validate & Publish Region Pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install build tools (zstd, cmake, g++, uv)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zstd cmake g++
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Resolve pack metadata from config
+        id: meta
+        env:
+          CONFIG_FILE: ${{ inputs.config_file }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          from pathlib import Path
+
+          repo_root = Path.cwd().resolve()
+          config_root = (repo_root / "pipelines/region-pack-builder/config").resolve()
+          raw_cfg_path = repo_root / os.environ["CONFIG_FILE"]
+          if raw_cfg_path.is_symlink():
+              raise SystemExit(f"Symlink config path is forbidden: {raw_cfg_path}")
+          cfg_path = raw_cfg_path.resolve()
+          try:
+              cfg_path.relative_to(config_root)
+          except ValueError as exc:
+              raise SystemExit(f"Config path escapes {config_root}: {cfg_path}") from exc
+          if not cfg_path.is_file():
+              raise SystemExit(f"Missing config file: {cfg_path}")
+
+          sys.path.insert(0, str(repo_root / "pipelines/region-pack-builder"))
+          from region_pack_builder.catalog import validate_strict_pack_id
+
+          cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+          pack_id = validate_strict_pack_id(cfg.get("pack_id"))
+          raw_display_name = cfg.get("display_name") or ""
+          if not isinstance(raw_display_name, str):
+              raise SystemExit(f"Invalid display_name type: {type(raw_display_name).__name__}")
+          display_name = raw_display_name.replace("\r", "").replace("\n", "").strip()
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"pack_id={pack_id}\n")
+              out.write(f"display_name={display_name}\n")
+          print(f"Resolved pack_id={pack_id!r}, display_name={display_name!r}")
+          PY
+
+      - name: Build live Region Pack
+        env:
+          CONFIG_FILE: ${{ inputs.config_file }}
+          PACK_ID: ${{ steps.meta.outputs.pack_id }}
+        run: |
+          python3 scripts/build-moscow-region-pack.py \
+            --config "$CONFIG_FILE" \
+            --output-dir "build/test-packs/$PACK_ID"
+
+      - name: Validate built Region Pack
+        env:
+          PACK_ID: ${{ steps.meta.outputs.pack_id }}
+        run: |
+          python3 pipelines/region-pack-builder/cli.py validate \
+            --pack-dir "build/test-packs/$PACK_ID"
+
+      - name: C++20 offline-routing-core assembly & smoke check
+        env:
+          PACK_ID: ${{ steps.meta.outputs.pack_id }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, tempfile
+          from pathlib import Path
+          import sys
+
+          root = Path.cwd()
+          sys.path.insert(0, str(root / "pipelines/region-pack-builder/tests"))
+          from test_offline_routing_core_compat import _build_routing_core_shared_lib
+
+          pack_dir = root / "build/test-packs" / os.environ["PACK_ID"]
+          manifest = json.loads((pack_dir / "manifest.json").read_text(encoding="utf-8"))
+          with tempfile.TemporaryDirectory(prefix="rpb-smoke-") as tmp:
+              work = Path(tmp)
+              lib = _build_routing_core_shared_lib(work / "native")
+              smoke = work / "route-smoke"
+              subprocess.run(
+                  [
+                      "c++",
+                      "-std=c++20",
+                      "-I",
+                      str(root / "packages/offline-routing-core/include"),
+                      str(root / "pipelines/region-pack-builder/tests/moscow_route_smoke.cpp"),
+                      str(lib),
+                      f"-Wl,-rpath,{lib.parent}",
+                      "-o",
+                      str(smoke),
+                  ],
+                  check=True,
+              )
+              subprocess.run(
+                  [
+                      str(smoke),
+                      str(pack_dir / "routing.tar"),
+                      manifest["graph_epoch_id"],
+                      str(work / "runtime"),
+                  ],
+                  check=True,
+              )
+          PY
+
+      - name: Publish Region Pack to Cloudflare R2 (or Dry Run)
+        env:
+          PACK_ID: ${{ steps.meta.outputs.pack_id }}
+          DISPLAY_NAME: ${{ steps.meta.outputs.display_name }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          MERGE_REMOTE_CATALOG_URL: ${{ inputs.merge_remote_catalog_url }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          CMD=(
+            uv run --no-project --python 3.12 --with boto3
+            python pipelines/region-pack-builder/cli.py publish-r2
+            --packs-dir "build/test-packs/$PACK_ID"
+            --catalog-out "build/test-packs/catalog.json"
+          )
+          if [ -n "$DISPLAY_NAME" ]; then
+            CMD+=(--display-name "${PACK_ID}=${DISPLAY_NAME}")
+          fi
+          if [ -n "$MERGE_REMOTE_CATALOG_URL" ]; then
+            CMD+=(--merge-remote-catalog-url "$MERGE_REMOTE_CATALOG_URL")
+          fi
+          if [ "$DRY_RUN" = "true" ]; then
+            CMD+=(--dry-run)
+          fi
+          "${CMD[@]}"
+          python3 pipelines/region-pack-builder/cli.py catalog \
+            --validate-only "build/test-packs/catalog.json"

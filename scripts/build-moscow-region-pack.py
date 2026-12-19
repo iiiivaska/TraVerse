@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and validate the Moscow-center test Region Pack."""
+"""Build and validate a Moscow Region Pack from config (default: moscow-center)."""
 
 import argparse
 import fcntl
@@ -21,7 +21,9 @@ from region_pack_builder.epoch import DEFAULT_GRAPH_LUA_PATH, sha256_file
 from region_pack_builder.routing_tar import CanonicalTile, owned_l2_tiles_for_bbox
 
 FIXTURE = PIPELINE / "tests/fixtures/moscow/inputs.zip"
-OUTPUT = ROOT / "build/test-packs/ru-mow-moscow-center"
+DEFAULT_CONFIG = PIPELINE / "config/moscow-center.json"
+OUTPUT_ROOT = ROOT / "build/test-packs"
+OUTPUT = OUTPUT_ROOT / "ru-mow-moscow-center"
 
 
 def live_preparer():
@@ -61,18 +63,36 @@ def main():
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--source", choices=["live"], default="live")
     source.add_argument("--offline-fixture", action="store_true")
-    parser.add_argument("--output-dir", type=Path, default=OUTPUT)
     parser.add_argument(
-        "--cache-dir", type=Path, default=OUTPUT.parent / ".moscow-cache"
+        "--config",
+        type=Path,
+        default=DEFAULT_CONFIG,
+        help="Path to pack JSON config (default: pipelines/region-pack-builder/config/moscow-center.json)",
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=None,
+        help="Destination pack directory (default: build/test-packs/<pack_id>)",
+    )
+    parser.add_argument(
+        "--cache-dir",
+        type=Path,
+        default=OUTPUT_ROOT / ".moscow-cache",
     )
     args = parser.parse_args()
-    config = json.loads((PIPELINE / "config/moscow-center.json").read_text())
+    config_path = args.config.resolve()
+    config = json.loads(config_path.read_text(encoding="utf-8"))
     prepare = None if args.offline_fixture else live_preparer()
-    output = args.output_dir.resolve()
+    output = (args.output_dir if args.output_dir is not None else OUTPUT_ROOT / config["pack_id"]).resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent, prefix=".moscow-build-") as tmp:
         work = Path(tmp)
         if args.offline_fixture:
+            if "fixture_osm_sha256" not in config or "fixture_graph_lua_sha256" not in config:
+                raise ValueError(
+                    f"--offline-fixture requires fixture SHA-256 keys in config: {config_path}"
+                )
             with zipfile.ZipFile(FIXTURE) as archive:
                 archive.extractall(work)
             timestamp, fingerprint = (

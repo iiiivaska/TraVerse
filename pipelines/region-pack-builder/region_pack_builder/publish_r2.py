@@ -1,17 +1,24 @@
 from __future__ import annotations
 
 import base64
+import json
 import os
 import tempfile
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping, Protocol
+from typing import Any, Callable, Mapping, Protocol
 
 from region_pack_builder.catalog import (
     CATALOG_SCHEMA_VERSION,
+    CatalogError,
+    _MAX_REMOTE_CATALOG_BYTES,
     build_catalog_entries_with_dirs,
+    fetch_remote_catalog,
+    merge_catalog_packs,
     validate_catalog_dict,
     validate_relative_path,
+    validate_remote_catalog_url,
     write_catalog_json,
 )
 from region_pack_builder.epoch import sha256_file
@@ -30,6 +37,8 @@ class R2PublishError(RuntimeError):
 
 class S3UploadTransport(Protocol):
     def head_object(self, bucket: str, key: str) -> dict[str, Any] | None: ...
+
+    def get_object(self, bucket: str, key: str) -> bytes | None: ...
 
     def put_object(
         self,
@@ -127,6 +136,22 @@ class Boto3R2Transport:
             "cache_control": resp.get("CacheControl"),
         }
 
+    def get_object(self, bucket: str, key: str) -> bytes | None:
+        try:
+            resp = self._client.get_object(Bucket=bucket, Key=key)
+        except self._client_error_cls as exc:
+            code = str(exc.response.get("Error", {}).get("Code", ""))
+            status = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+            if status == 404 or code in ("404", "NoSuchKey", "NotFound"):
+                return None
+            raise
+        body = resp["Body"].read(_MAX_REMOTE_CATALOG_BYTES + 1)
+        if len(body) > _MAX_REMOTE_CATALOG_BYTES:
+            raise R2PublishError(
+                f"Existing R2 object s3://{bucket}/{key} exceeds max size ({_MAX_REMOTE_CATALOG_BYTES} bytes)"
+            )
+        return bytes(body)
+
     def put_object(
         self,
         bucket: str,
@@ -183,6 +208,67 @@ class _PlannedUpload:
         }
 
 
+def _read_bucket_catalog(
+    transport: S3UploadTransport,
+    bucket: str,
+    catalog_key: str,
+) -> dict[str, Any] | None:
+    getter = getattr(transport, "get_object", None)
+    if getter is None:
+        return None
+    try:
+        raw_bytes = getter(bucket, catalog_key)
+    except Exception as exc:
+        raise R2PublishError(
+            f"GET failed while reading existing catalog '{catalog_key}' from R2 bucket '{bucket}': {exc}"
+        ) from exc
+    if raw_bytes is None:
+        return None
+    try:
+        parsed = json.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise CatalogError(
+            f"Existing R2 catalog s3://{bucket}/{catalog_key} is not valid UTF-8 JSON: {exc}"
+        ) from exc
+    return validate_catalog_dict(parsed)
+
+
+def _upload_item(
+    transport: S3UploadTransport,
+    bucket: str,
+    item: _PlannedUpload,
+) -> tuple[str, dict[str, Any]]:
+    try:
+        existing = transport.head_object(bucket, item.key)
+    except Exception as exc:
+        raise R2PublishError(f"HEAD failed during {item.phase} phase for '{item.key}': {exc}") from exc
+
+    unchanged = (
+        existing is not None
+        and existing.get("sha256") == item.sha256
+        and int(existing.get("content_length", -1)) == item.bytes
+        and (item.phase != "catalog" or existing.get("cache_control") == item.cache_control)
+    )
+    if unchanged:
+        return "skipped", item.as_dict(action="skipped")
+
+    try:
+        transport.put_object(
+            bucket=bucket,
+            key=item.key,
+            body_path=item.local_path,
+            content_type=item.content_type,
+            cache_control=item.cache_control,
+            sha256_hex=item.sha256,
+        )
+    except Exception as exc:
+        raise R2PublishError(
+            f"PUT failed during {item.phase} phase for '{item.key}' (aborting before later phases): {exc}"
+        ) from exc
+
+    return "uploaded", item.as_dict(action="uploaded")
+
+
 def publish_region_packs_to_r2(
     *,
     packs_dir: Path,
@@ -195,6 +281,8 @@ def publish_region_packs_to_r2(
     display_names: Mapping[str, str] | None = None,
     generated_at: str | None = None,
     catalog_ttl_seconds: int = DEFAULT_CATALOG_TTL_SECONDS,
+    merge_remote_catalog_url: str | None = None,
+    remote_catalog_fetcher: Callable[[str], Mapping[str, Any]] | None = None,
     env: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     if isinstance(catalog_ttl_seconds, bool) or catalog_ttl_seconds < 0:
@@ -206,17 +294,7 @@ def publish_region_packs_to_r2(
         path_prefix=path_prefix,
         display_names=display_names,
     )
-
-    from datetime import datetime, timezone
-
-    timestamp = generated_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    catalog_dict = validate_catalog_dict(
-        {
-            "schema_version": CATALOG_SCHEMA_VERSION,
-            "generated_at": timestamp,
-            "packs": [entry for entry, _pack_dir, _manifest in entries_with_dirs],
-        }
-    )
+    local_entries = [entry for entry, _pack_dir, _manifest in entries_with_dirs]
 
     resolved_transport: S3UploadTransport | None = transport
     if dry_run:
@@ -232,11 +310,29 @@ def publish_region_packs_to_r2(
         if not resolved_bucket:
             raise R2ConfigError("Bucket name is required (pass --bucket or set R2_BUCKET)")
 
+    preflight_remote_catalog: Mapping[str, Any] | None = None
+    if merge_remote_catalog_url is not None:
+        validated_merge_url = validate_remote_catalog_url(merge_remote_catalog_url)
+        if remote_catalog_fetcher is not None:
+            preflight_remote_catalog = remote_catalog_fetcher(validated_merge_url)
+            merge_catalog_packs(local_entries, preflight_remote_catalog, require_non_empty_remote=True)
+        elif not dry_run and resolved_transport is not None:
+            # Prefer strongly consistent S3 bucket read over CDN URL to avoid stale 5-min r2.dev cache.
+            bucket_catalog = _read_bucket_catalog(resolved_transport, resolved_bucket, safe_catalog_key)
+            if bucket_catalog is not None:
+                merge_catalog_packs(local_entries, bucket_catalog, require_non_empty_remote=True)
+                preflight_remote_catalog = bucket_catalog
+            else:
+                preflight_remote_catalog = fetch_remote_catalog(validated_merge_url, require_non_empty=True)
+        else:
+            preflight_remote_catalog = fetch_remote_catalog(validated_merge_url, require_non_empty=True)
+    elif not dry_run and resolved_transport is not None:
+        preflight_remote_catalog = _read_bucket_catalog(resolved_transport, resolved_bucket, safe_catalog_key)
+
+    timestamp = generated_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
     with tempfile.TemporaryDirectory(prefix="rpb-r2-") as tmp_dir:
         staged_catalog = catalog_out if catalog_out is not None else Path(tmp_dir) / "catalog.json"
-        write_catalog_json(catalog_dict, staged_catalog)
-        catalog_sha256 = sha256_file(staged_catalog)
-        catalog_bytes = staged_catalog.stat().st_size
 
         # INVARIANT (#135): upload artifacts first, then manifest.json, and catalog.json strictly LAST for atomic client cutover.
         artifact_uploads: list[_PlannedUpload] = []
@@ -295,26 +391,48 @@ def publish_region_packs_to_r2(
                 )
             )
 
-        catalog_upload = _PlannedUpload(
-            phase="catalog",
-            key=safe_catalog_key,
-            local_path=staged_catalog,
-            bytes=catalog_bytes,
-            sha256=catalog_sha256,
-            content_type=_content_type_for("catalog.json"),
-            cache_control=f"public, max-age={catalog_ttl_seconds}",
-        )
-
-        ordered_plan = [*artifact_uploads, *manifest_uploads, catalog_upload]
+        def _stage_catalog(remote_source: Mapping[str, Any] | None) -> tuple[dict[str, Any], list[str], _PlannedUpload]:
+            if remote_source is not None:
+                catalog_packs, preserved_ids = merge_catalog_packs(
+                    local_entries,
+                    remote_source,
+                    require_non_empty_remote=(merge_remote_catalog_url is not None),
+                )
+            else:
+                catalog_packs, preserved_ids = local_entries, []
+            built_catalog = validate_catalog_dict(
+                {
+                    "schema_version": CATALOG_SCHEMA_VERSION,
+                    "generated_at": timestamp,
+                    "packs": catalog_packs,
+                }
+            )
+            write_catalog_json(built_catalog, staged_catalog)
+            cat_sha256 = sha256_file(staged_catalog)
+            cat_bytes = staged_catalog.stat().st_size
+            cat_upload = _PlannedUpload(
+                phase="catalog",
+                key=safe_catalog_key,
+                local_path=staged_catalog,
+                bytes=cat_bytes,
+                sha256=cat_sha256,
+                content_type=_content_type_for("catalog.json"),
+                cache_control=f"public, max-age={catalog_ttl_seconds}",
+            )
+            return built_catalog, preserved_ids, cat_upload
 
         if dry_run:
+            catalog_dict, preserved_remote_pack_ids, catalog_upload = _stage_catalog(preflight_remote_catalog)
+            ordered_plan = [*artifact_uploads, *manifest_uploads, catalog_upload]
             return {
                 "status": "DRY_RUN",
                 "dry_run": True,
                 "bucket": resolved_bucket,
-                "pack_count": len(entries_with_dirs),
+                "pack_count": len(catalog_dict["packs"]),
+                "local_pack_count": len(entries_with_dirs),
+                "preserved_remote_pack_ids": preserved_remote_pack_ids,
                 "catalog_key": safe_catalog_key,
-                "catalog_sha256": catalog_sha256,
+                "catalog_sha256": catalog_upload.sha256,
                 "uploaded_count": 0,
                 "skipped_count": 0,
                 "plan": [item.as_dict(action="would_upload") for item in ordered_plan],
@@ -325,47 +443,38 @@ def publish_region_packs_to_r2(
         skipped_count = 0
         executed_plan: list[dict[str, Any]] = []
 
-        for item in ordered_plan:
-            try:
-                existing = resolved_transport.head_object(resolved_bucket, item.key)
-            except Exception as exc:
-                raise R2PublishError(f"HEAD failed during {item.phase} phase for '{item.key}': {exc}") from exc
-
-            unchanged = (
-                existing is not None
-                and existing.get("sha256") == item.sha256
-                and int(existing.get("content_length", -1)) == item.bytes
-                and (item.phase != "catalog" or existing.get("cache_control") == item.cache_control)
-            )
-            if unchanged:
+        for item in [*artifact_uploads, *manifest_uploads]:
+            outcome, record = _upload_item(resolved_transport, resolved_bucket, item)
+            if outcome == "uploaded":
+                uploaded_count += 1
+            else:
                 skipped_count += 1
-                executed_plan.append(item.as_dict(action="skipped"))
-                continue
+            executed_plan.append(record)
 
-            try:
-                resolved_transport.put_object(
-                    bucket=resolved_bucket,
-                    key=item.key,
-                    body_path=item.local_path,
-                    content_type=item.content_type,
-                    cache_control=item.cache_control,
-                    sha256_hex=item.sha256,
-                )
-            except Exception as exc:
-                raise R2PublishError(
-                    f"PUT failed during {item.phase} phase for '{item.key}' (aborting before later phases): {exc}"
-                ) from exc
+        # Read and merge existing R2 catalog immediately before catalog PUT to minimize race window.
+        if remote_catalog_fetcher is not None:
+            fresh_remote: Mapping[str, Any] | None = preflight_remote_catalog
+        else:
+            bucket_catalog = _read_bucket_catalog(resolved_transport, resolved_bucket, safe_catalog_key)
+            fresh_remote = bucket_catalog if bucket_catalog is not None else preflight_remote_catalog
 
+        catalog_dict, preserved_remote_pack_ids, catalog_upload = _stage_catalog(fresh_remote)
+        outcome, record = _upload_item(resolved_transport, resolved_bucket, catalog_upload)
+        if outcome == "uploaded":
             uploaded_count += 1
-            executed_plan.append(item.as_dict(action="uploaded"))
+        else:
+            skipped_count += 1
+        executed_plan.append(record)
 
         return {
             "status": "PUBLISHED",
             "dry_run": False,
             "bucket": resolved_bucket,
-            "pack_count": len(entries_with_dirs),
+            "pack_count": len(catalog_dict["packs"]),
+            "local_pack_count": len(entries_with_dirs),
+            "preserved_remote_pack_ids": preserved_remote_pack_ids,
             "catalog_key": safe_catalog_key,
-            "catalog_sha256": catalog_sha256,
+            "catalog_sha256": catalog_upload.sha256,
             "uploaded_count": uploaded_count,
             "skipped_count": skipped_count,
             "plan": executed_plan,

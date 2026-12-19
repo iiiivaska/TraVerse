@@ -4,6 +4,7 @@ import hashlib
 import http.server
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -11,7 +12,7 @@ import threading
 import unittest
 import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 _PIPELINE_ROOT = Path(__file__).resolve().parents[1]
 if str(_PIPELINE_ROOT) not in sys.path:
@@ -20,9 +21,13 @@ if str(_PIPELINE_ROOT) not in sys.path:
 from region_pack_builder.catalog import (
     CATALOG_SCHEMA_VERSION,
     CatalogError,
+    _ValidatedRedirectHandler,
     build_catalog_from_packs_dir,
+    default_display_name,
+    fetch_remote_catalog,
     validate_catalog_dict,
     validate_catalog_file,
+    validate_remote_catalog_url,
     write_catalog_json,
 )
 from region_pack_builder.epoch import BBox, DEFAULT_EPOCH_CONFIG_PATH, DEFAULT_GRAPH_LUA_PATH, EpochConfig
@@ -52,12 +57,20 @@ def _run_cli(*args: str, env: dict[str, str] | None = None) -> subprocess.Comple
 
 
 class _RecordingS3Transport:
-    def __init__(self, *, fail_on_key_suffix: str | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        fail_on_key_suffix: str | None = None,
+        on_put: Callable[[str, str, "_RecordingS3Transport"], None] | None = None,
+    ) -> None:
         self.fail_on_key_suffix = fail_on_key_suffix
+        self.on_put = on_put
         self.calls: list[dict[str, Any]] = []
+        self.events: list[tuple[str, str]] = []
         self.objects: dict[str, dict[str, Any]] = {}
 
     def head_object(self, bucket: str, key: str) -> dict[str, Any] | None:
+        self.events.append(("head", key))
         entry = self.objects.get(f"{bucket}/{key}")
         if entry is None:
             return None
@@ -66,6 +79,13 @@ class _RecordingS3Transport:
             "sha256": entry["sha256"],
             "cache_control": entry["cache_control"],
         }
+
+    def get_object(self, bucket: str, key: str) -> bytes | None:
+        self.events.append(("get", key))
+        entry = self.objects.get(f"{bucket}/{key}")
+        if entry is None:
+            return None
+        return bytes(entry["bytes"])
 
     def put_object(
         self,
@@ -82,6 +102,7 @@ class _RecordingS3Transport:
         actual_sha = hashlib.sha256(raw).hexdigest()
         if actual_sha != sha256_hex:
             raise AssertionError(f"SHA mismatch passed to transport for {key}")
+        self.events.append(("put", key))
         self.calls.append(
             {
                 "bucket": bucket,
@@ -98,6 +119,8 @@ class _RecordingS3Transport:
             "cache_control": cache_control,
             "sha256": sha256_hex,
         }
+        if self.on_put is not None:
+            self.on_put(bucket, key, self)
 
 
 class TestCatalogAndPublishR2(unittest.TestCase):
@@ -433,6 +456,442 @@ class TestCatalogAndPublishR2(unittest.TestCase):
                         raw = resp.read()
                     self.assertEqual(len(raw), art["bytes"])
                     self.assertEqual(hashlib.sha256(raw).hexdigest(), art["sha256"])
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_default_display_name_includes_full_moscow(self) -> None:
+        self.assertEqual(default_display_name("ru-mow-moscow"), "Москва")
+        self.assertEqual(default_display_name("ru-mow-moscow-center"), "Moscow Center")
+
+    def test_merge_remote_catalog_preserves_existing_packs_and_updates_local(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = EpochConfig.from_json_file(DEFAULT_EPOCH_CONFIG_PATH)
+            local_packs = Path(tmp) / "local"
+            build_synthetic_region_pack(
+                pack_id="ru-mow-moscow",
+                pack_version="2026.12.19",
+                bbox=BBox.from_values(37.25, 55.5, 38.0, 56.0),
+                output_dir=local_packs / "ru-mow-moscow",
+                epoch_config=cfg,
+                graph_lua_path=DEFAULT_GRAPH_LUA_PATH,
+                seam_side="full",
+            )
+            remote_catalog = {
+                "schema_version": 1,
+                "generated_at": "2026-12-13T19:08:23Z",
+                "packs": [
+                    {
+                        "pack_id": "ru-mow-moscow-center",
+                        "display_name": "Moscow Center",
+                        "bbox": {"min_lon": 37.52, "min_lat": 55.7, "max_lon": 37.68, "max_lat": 55.79},
+                        "total_bytes": 21271447,
+                        "hex_count": 6730,
+                        "manifest_path": "packs/ru-mow-moscow-center/2026-12-05.live.2f4fc333a562/manifest.json",
+                        "manifest_sha256": "0" * 64,
+                        "epoch": "moscow-center-live-7b6b6c6cf661",
+                    },
+                    {
+                        "pack_id": "ru-mow-moscow",
+                        "display_name": "Old Moscow",
+                        "bbox": {"min_lon": 37.32, "min_lat": 55.57, "max_lon": 37.88, "max_lat": 55.92},
+                        "total_bytes": 100,
+                        "hex_count": 1,
+                        "manifest_path": "packs/ru-mow-moscow/old/manifest.json",
+                        "manifest_sha256": "1" * 64,
+                        "epoch": "old-epoch",
+                    },
+                ],
+            }
+
+            transport = _RecordingS3Transport()
+            catalog_out = Path(tmp) / "merged-catalog.json"
+            report = publish_region_packs_to_r2(
+                packs_dir=local_packs,
+                bucket="traverse-region-packs",
+                transport=transport,
+                catalog_out=catalog_out,
+                generated_at="2026-12-19T14:00:00Z",
+                merge_remote_catalog_url="https://cdn.example/catalog.json",
+                remote_catalog_fetcher=lambda _url: remote_catalog,
+            )
+            self.assertEqual(report["status"], "PUBLISHED")
+            self.assertEqual(report["pack_count"], 2)
+            self.assertEqual(report["local_pack_count"], 1)
+            self.assertEqual(report["preserved_remote_pack_ids"], ["ru-mow-moscow-center"])
+
+            # Only local pack artifacts + manifest + merged catalog.json are uploaded.
+            uploaded_keys = [c["key"] for c in transport.calls]
+            self.assertFalse(any("ru-mow-moscow-center" in k for k in uploaded_keys))
+            self.assertEqual(uploaded_keys[-1], "catalog.json")
+
+            merged = json.loads(catalog_out.read_text(encoding="utf-8"))
+            self.assertEqual([p["pack_id"] for p in merged["packs"]], ["ru-mow-moscow", "ru-mow-moscow-center"])
+            self.assertEqual(merged["packs"][0]["display_name"], "Москва")
+            self.assertEqual(merged["packs"][0]["manifest_path"], "packs/ru-mow-moscow/2026.12.19/manifest.json")
+            self.assertEqual(merged["packs"][1]["manifest_sha256"], "0" * 64)
+
+    def test_merge_remote_catalog_cli_http_e2e_and_error_guards(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = EpochConfig.from_json_file(DEFAULT_EPOCH_CONFIG_PATH)
+            local_pack = Path(tmp) / "ru-mow-moscow"
+            build_synthetic_region_pack(
+                pack_id="ru-mow-moscow",
+                pack_version="2026.12.19",
+                bbox=BBox.from_values(37.25, 55.5, 38.0, 56.0),
+                output_dir=local_pack,
+                epoch_config=cfg,
+                graph_lua_path=DEFAULT_GRAPH_LUA_PATH,
+                seam_side="full",
+            )
+
+            valid_remote_body = json.dumps(
+                {
+                    "schema_version": 1,
+                    "generated_at": "2026-12-13T19:08:23Z",
+                    "packs": [
+                        {
+                            "pack_id": "ru-mow-moscow-center",
+                            "display_name": "Moscow Center",
+                            "bbox": {"min_lon": 37.52, "min_lat": 55.7, "max_lon": 37.68, "max_lat": 55.79},
+                            "total_bytes": 21271447,
+                            "hex_count": 6730,
+                            "manifest_path": "packs/ru-mow-moscow-center/2026-12-05.live.2f4fc333a562/manifest.json",
+                            "manifest_sha256": "a" * 64,
+                            "epoch": "moscow-center-live-7b6b6c6cf661",
+                        }
+                    ],
+                }
+            ).encode("utf-8")
+            bad_traversal_body = json.dumps(
+                {
+                    "schema_version": 1,
+                    "generated_at": "2026-12-13T19:08:23Z",
+                    "packs": [
+                        {
+                            "pack_id": "ru-mow-moscow-center",
+                            "display_name": "Evil",
+                            "bbox": {"min_lon": 37.52, "min_lat": 55.7, "max_lon": 37.68, "max_lat": 55.79},
+                            "total_bytes": 100,
+                            "hex_count": 1,
+                            "manifest_path": "packs/../escape/manifest.json",
+                            "manifest_sha256": "a" * 64,
+                            "epoch": "e1",
+                        }
+                    ],
+                }
+            ).encode("utf-8")
+
+            class _RemoteCatalogHandler(http.server.BaseHTTPRequestHandler):
+                def do_GET(self) -> None:  # noqa: N802
+                    if self.path == "/catalog.json":
+                        body = valid_remote_body
+                    elif self.path == "/bad-catalog.json":
+                        body = bad_traversal_body
+                    else:
+                        self.send_response(500)
+                        self.end_headers()
+                        return
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+
+                def log_message(self, format: str, *args: Any) -> None:
+                    return
+
+            server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _RemoteCatalogHandler)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                base_url = f"http://127.0.0.1:{server.server_port}"
+                out_cat = Path(tmp) / "cli-merged.json"
+                r_dry = _run_cli(
+                    "publish-r2",
+                    "--packs-dir",
+                    str(local_pack),
+                    "--merge-remote-catalog-url",
+                    f"{base_url}/catalog.json",
+                    "--catalog-out",
+                    str(out_cat),
+                    "--dry-run",
+                )
+                self.assertEqual(r_dry.returncode, 0, r_dry.stderr)
+                dry_report = json.loads(r_dry.stdout)
+                self.assertEqual(dry_report["pack_count"], 2)
+                self.assertEqual(dry_report["local_pack_count"], 1)
+                self.assertEqual(dry_report["preserved_remote_pack_ids"], ["ru-mow-moscow-center"])
+                merged_cat = json.loads(out_cat.read_text(encoding="utf-8"))
+                self.assertEqual(
+                    [p["pack_id"] for p in merged_cat["packs"]],
+                    ["ru-mow-moscow", "ru-mow-moscow-center"],
+                )
+
+                # HTTP 500 must fail loudly before any upload occurs
+                transport = _RecordingS3Transport()
+                with self.assertRaises(CatalogError):
+                    publish_region_packs_to_r2(
+                        packs_dir=local_pack,
+                        bucket="b",
+                        transport=transport,
+                        merge_remote_catalog_url=f"{base_url}/error.json",
+                    )
+                self.assertEqual(len(transport.calls), 0)
+
+                # Malformed / traversal remote catalog must be rejected before upload
+                with self.assertRaises(CatalogError):
+                    publish_region_packs_to_r2(
+                        packs_dir=local_pack,
+                        bucket="b",
+                        transport=transport,
+                        merge_remote_catalog_url=f"{base_url}/bad-catalog.json",
+                    )
+                self.assertEqual(len(transport.calls), 0)
+            finally:
+                server.shutdown()
+                server.server_close()
+
+            for bad_url in (
+                "file:///etc/passwd",
+                "http://example.com/catalog.json",
+                "https://user:pass@example.com/catalog.json",
+                "",
+            ):
+                with self.assertRaises(CatalogError, msg=f"Accepted unsafe URL: {bad_url!r}"):
+                    validate_remote_catalog_url(bad_url)
+
+    def test_publish_r2_direct_bucket_catalog_merge_avoids_stale_cdn_and_races(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = EpochConfig.from_json_file(DEFAULT_EPOCH_CONFIG_PATH)
+            local_pack = Path(tmp) / "ru-mow-moscow"
+            build_synthetic_region_pack(
+                pack_id="ru-mow-moscow",
+                pack_version="2026.12.19",
+                bbox=BBox.from_values(37.25, 55.5, 38.0, 56.0),
+                output_dir=local_pack,
+                epoch_config=cfg,
+                graph_lua_path=DEFAULT_GRAPH_LUA_PATH,
+                seam_side="full",
+            )
+
+            center_entry = {
+                "pack_id": "ru-mow-moscow-center",
+                "display_name": "Moscow Center",
+                "bbox": {"min_lon": 37.52, "min_lat": 55.7, "max_lon": 37.68, "max_lat": 55.79},
+                "total_bytes": 21271447,
+                "hex_count": 6730,
+                "manifest_path": "packs/ru-mow-moscow-center/2026-12-05.live.2f4fc333a562/manifest.json",
+                "manifest_sha256": "a" * 64,
+                "epoch": "moscow-center-live-7b6b6c6cf661",
+            }
+            berlin_entry = {
+                "pack_id": "eu-de-berlin-south",
+                "display_name": "Berlin South",
+                "bbox": {"min_lon": 13.0, "min_lat": 52.25, "max_lon": 13.75, "max_lat": 52.5},
+                "total_bytes": 1000000,
+                "hex_count": 100,
+                "manifest_path": "packs/eu-de-berlin-south/2026.12.19/manifest.json",
+                "manifest_sha256": "b" * 64,
+                "epoch": "berlin-live-1",
+            }
+            initial_catalog = json.dumps(
+                {
+                    "schema_version": 1,
+                    "generated_at": "2026-12-19T10:00:00Z",
+                    "packs": [center_entry],
+                }
+            ).encode("utf-8")
+
+            concurrent_injected = False
+
+            def _inject_concurrent_publish(bucket: str, key: str, tr: _RecordingS3Transport) -> None:
+                nonlocal concurrent_injected
+                if not concurrent_injected and key.endswith("/manifest.json"):
+                    concurrent_injected = True
+                    updated = json.dumps(
+                        {
+                            "schema_version": 1,
+                            "generated_at": "2026-12-19T12:00:00Z",
+                            "packs": [berlin_entry, center_entry],
+                        }
+                    ).encode("utf-8")
+                    tr.objects[f"{bucket}/catalog.json"] = {
+                        "bytes": updated,
+                        "content_type": "application/json; charset=utf-8",
+                        "cache_control": "public, max-age=300",
+                        "sha256": hashlib.sha256(updated).hexdigest(),
+                    }
+
+            transport = _RecordingS3Transport(on_put=_inject_concurrent_publish)
+            transport.objects["traverse-region-packs/catalog.json"] = {
+                "bytes": initial_catalog,
+                "content_type": "application/json; charset=utf-8",
+                "cache_control": "public, max-age=300",
+                "sha256": hashlib.sha256(initial_catalog).hexdigest(),
+            }
+
+            catalog_out = Path(tmp) / "final-catalog.json"
+            # Pass an unreachable CDN URL to prove live publish reads directly from the R2 bucket via S3 GET.
+            report = publish_region_packs_to_r2(
+                packs_dir=local_pack,
+                bucket="traverse-region-packs",
+                transport=transport,
+                catalog_out=catalog_out,
+                generated_at="2026-12-19T15:00:00Z",
+                merge_remote_catalog_url="https://127.0.0.1:1/stale-cdn/catalog.json",
+            )
+            self.assertEqual(report["status"], "PUBLISHED")
+            self.assertEqual(report["pack_count"], 3)
+            self.assertEqual(
+                report["preserved_remote_pack_ids"],
+                ["eu-de-berlin-south", "ru-mow-moscow-center"],
+            )
+
+            published = json.loads(catalog_out.read_text(encoding="utf-8"))
+            self.assertEqual(
+                [p["pack_id"] for p in published["packs"]],
+                ["eu-de-berlin-south", "ru-mow-moscow", "ru-mow-moscow-center"],
+            )
+            # Verify fresh bucket GET ran after manifest upload and right before catalog PUT.
+            manifest_put_idx = max(i for i, (op, k) in enumerate(transport.events) if op == "put" and k.endswith("/manifest.json"))
+            catalog_get_indices = [i for i, (op, k) in enumerate(transport.events) if op == "get" and k == "catalog.json"]
+            catalog_put_idx = max(i for i, (op, k) in enumerate(transport.events) if op == "put" and k == "catalog.json")
+            self.assertTrue(any(manifest_put_idx < gi < catalog_put_idx for gi in catalog_get_indices))
+
+    def test_remote_catalog_merge_rejects_empty_url_empty_packs_http_exception_and_unsafe_redirects(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = EpochConfig.from_json_file(DEFAULT_EPOCH_CONFIG_PATH)
+            local_pack = Path(tmp) / "ru-mow-moscow"
+            build_synthetic_region_pack(
+                pack_id="ru-mow-moscow",
+                pack_version="2026.12.19",
+                bbox=BBox.from_values(37.25, 55.5, 38.0, 56.0),
+                output_dir=local_pack,
+                epoch_config=cfg,
+                graph_lua_path=DEFAULT_GRAPH_LUA_PATH,
+                seam_side="full",
+            )
+
+            # 1. Explicit empty string "" MUST fail loudly (never silently skip merge)
+            transport = _RecordingS3Transport()
+            with self.assertRaises(CatalogError):
+                build_catalog_from_packs_dir(local_pack, merge_remote_catalog_url="")
+            with self.assertRaises(CatalogError):
+                publish_region_packs_to_r2(
+                    packs_dir=local_pack,
+                    bucket="traverse-region-packs",
+                    transport=transport,
+                    merge_remote_catalog_url="",
+                )
+            self.assertEqual(len(transport.calls), 0)
+
+            r_empty_cli = _run_cli(
+                "publish-r2",
+                "--packs-dir",
+                str(local_pack),
+                "--merge-remote-catalog-url",
+                "",
+                "--dry-run",
+            )
+            self.assertNotEqual(r_empty_cli.returncode, 0)
+            self.assertIn("non-empty", r_empty_cli.stderr)
+
+            # 2. Empty remote packs: [] MUST be rejected when merging from an explicit remote catalog URL
+            empty_remote = {"schema_version": 1, "generated_at": "2026-12-19T10:00:00Z", "packs": []}
+            with self.assertRaises(CatalogError):
+                build_catalog_from_packs_dir(
+                    local_pack,
+                    merge_remote_catalog_url="https://cdn.example/catalog.json",
+                    remote_catalog_fetcher=lambda _url: empty_remote,
+                )
+            with self.assertRaises(CatalogError):
+                publish_region_packs_to_r2(
+                    packs_dir=local_pack,
+                    bucket="traverse-region-packs",
+                    transport=transport,
+                    merge_remote_catalog_url="https://cdn.example/catalog.json",
+                    remote_catalog_fetcher=lambda _url: empty_remote,
+                )
+            self.assertEqual(len(transport.calls), 0)
+
+            # 3. Redirect downgrade https:// -> http:// (even onto loopback) MUST be blocked
+            handler = _ValidatedRedirectHandler()
+            https_req = urllib.request.Request("https://cdn.example/catalog.json")
+            with self.assertRaises(CatalogError) as downgrade_ctx:
+                handler.redirect_request(https_req, None, 302, "Found", {}, "http://127.0.0.1:8080/catalog.json")
+            self.assertIn("downgrade", str(downgrade_ctx.exception).lower())
+
+            # 4. Live local HTTP server tests: empty packs, unsafe redirects, cache headers, and HTTPException
+            observed_headers: dict[str, str] = {}
+            valid_remote_body = json.dumps(
+                {
+                    "schema_version": 1,
+                    "generated_at": "2026-12-13T19:08:23Z",
+                    "packs": [
+                        {
+                            "pack_id": "ru-mow-moscow-center",
+                            "display_name": "Moscow Center",
+                            "bbox": {"min_lon": 37.52, "min_lat": 55.7, "max_lon": 37.68, "max_lat": 55.79},
+                            "total_bytes": 21271447,
+                            "hex_count": 6730,
+                            "manifest_path": "packs/ru-mow-moscow-center/2026-12-05.live.2f4fc333a562/manifest.json",
+                            "manifest_sha256": "a" * 64,
+                            "epoch": "moscow-center-live-7b6b6c6cf661",
+                        }
+                    ],
+                }
+            ).encode("utf-8")
+            empty_packs_body = json.dumps(empty_remote).encode("utf-8")
+
+            class _EdgeCaseHandler(http.server.BaseHTTPRequestHandler):
+                def do_GET(self) -> None:  # noqa: N802
+                    if self.path == "/valid.json":
+                        observed_headers["cache-control"] = self.headers.get("Cache-Control", "")
+                        observed_headers["pragma"] = self.headers.get("Pragma", "")
+                        body = valid_remote_body
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        self.wfile.write(body)
+                    elif self.path == "/empty.json":
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(empty_packs_body)))
+                        self.end_headers()
+                        self.wfile.write(empty_packs_body)
+                    elif self.path == "/redirect-http-evil":
+                        self.send_response(302)
+                        self.send_header("Location", "http://evil.example/catalog.json")
+                        self.end_headers()
+                    elif self.path == "/redirect-file":
+                        self.send_response(302)
+                        self.send_header("Location", "file:///etc/passwd")
+                        self.end_headers()
+                    elif self.path == "/bad-http":
+                        # Close without a valid HTTP status line -> http.client.RemoteDisconnected (HTTPException)
+                        self.connection.shutdown(socket.SHUT_RDWR)
+                    else:
+                        self.send_response(404)
+                        self.end_headers()
+
+                def log_message(self, format: str, *args: Any) -> None:
+                    return
+
+            server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _EdgeCaseHandler)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                base_url = f"http://127.0.0.1:{server.server_port}"
+                fetched = fetch_remote_catalog(f"{base_url}/valid.json")
+                self.assertEqual(len(fetched["packs"]), 1)
+                self.assertEqual(observed_headers.get("cache-control"), "no-cache")
+                self.assertEqual(observed_headers.get("pragma"), "no-cache")
+
+                for path in ("/empty.json", "/redirect-http-evil", "/redirect-file", "/bad-http"):
+                    with self.assertRaises(CatalogError, msg=f"Expected CatalogError for {path}"):
+                        fetch_remote_catalog(f"{base_url}{path}")
             finally:
                 server.shutdown()
                 server.server_close()
