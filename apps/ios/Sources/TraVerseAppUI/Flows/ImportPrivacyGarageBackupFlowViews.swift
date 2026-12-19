@@ -268,6 +268,7 @@ public struct GarageBikeDetailView: View {
     @ObservedObject private var store: TraVerseUiStore
     @State private var isBikeEditorPresented = false
     @State private var editingBikeId: String?
+    @State private var editingBikeIsDefault = false
     @State private var draftBikeName = ""
     @State private var draftProfile: BikeValhallaProfile = .city
 
@@ -405,7 +406,8 @@ public struct GarageBikeDetailView: View {
                                 value: store.bikeGarage.chainWearFraction,
                                 valueLabel: "\(store.bikeGarage.chainKmCurrent) КМ",
                                 accessibilityLabel: "Пробег цепи с последней смазки",
-                                onValueChange: { store.updateChainWearScrubber($0) }
+                                onValueChange: { store.updateChainWearScrubber($0) },
+                                onValueChangeEnded: { store.commitChainWearScrubber($0) }
                             )
                         } else {
                             TvLeaderRow(label: "ВСЕГО ЗАЕЗДОВ", value: "\(store.bikeGarage.rideCount) RIDE", accent: .cobalt)
@@ -452,7 +454,7 @@ public struct GarageBikeDetailView: View {
                         id: editingBikeId,
                         name: draftBikeName,
                         profile: draftProfile,
-                        isDefault: true
+                        isDefault: editingBikeIsDefault
                     )
                     if saved {
                         isBikeEditorPresented = false
@@ -475,13 +477,16 @@ public struct GarageBikeDetailView: View {
 
     private func presentCreateBikeEditor() {
         editingBikeId = nil
+        editingBikeIsDefault = (store.bikeGarage.bikeCount == 0)
         draftBikeName = ""
         draftProfile = .city
         isBikeEditorPresented = true
     }
 
     private func presentEditCurrentBikeEditor() {
-        editingBikeId = store.bikeGarage.selectedBikeId
+        let currentBike = store.bikeGarage.bikes.first(where: { $0.id == store.bikeGarage.selectedBikeId })?.bike
+        editingBikeId = currentBike?.id ?? store.bikeGarage.selectedBikeId
+        editingBikeIsDefault = currentBike?.isDefault ?? (store.bikeGarage.bikeCount <= 1)
         draftBikeName = store.bikeGarage.bikeName
         draftProfile = store.bikeGarage.valhallaProfile
         isBikeEditorPresented = true

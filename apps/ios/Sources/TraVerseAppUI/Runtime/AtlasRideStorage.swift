@@ -710,7 +710,7 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
                 is_primary INTEGER NOT NULL DEFAULT 0,
                 cumulative_distance_meters REAL NOT NULL DEFAULT 0.0,
                 created_at_ms INTEGER NOT NULL,
-                valhalla_profile TEXT NOT NULL DEFAULT 'CITY',
+                valhalla_profile TEXT NOT NULL DEFAULT '',
                 chain_km_offset REAL NOT NULL DEFAULT 0.0,
                 chain_km_limit REAL NOT NULL DEFAULT 300.0,
                 pads_km_offset REAL NOT NULL DEFAULT 0.0,
@@ -1381,7 +1381,7 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
                 is_primary INTEGER NOT NULL DEFAULT 0,
                 cumulative_distance_meters REAL NOT NULL DEFAULT 0.0,
                 created_at_ms INTEGER NOT NULL,
-                valhalla_profile TEXT NOT NULL DEFAULT 'CITY',
+                valhalla_profile TEXT NOT NULL DEFAULT '',
                 chain_km_offset REAL NOT NULL DEFAULT 0.0,
                 chain_km_limit REAL NOT NULL DEFAULT 300.0,
                 pads_km_offset REAL NOT NULL DEFAULT 0.0,
@@ -1407,7 +1407,7 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
             ("model", "TEXT"),
             ("is_primary", "INTEGER NOT NULL DEFAULT 0"),
             ("cumulative_distance_meters", "REAL NOT NULL DEFAULT 0.0"),
-            ("valhalla_profile", "TEXT NOT NULL DEFAULT 'CITY'"),
+            ("valhalla_profile", "TEXT NOT NULL DEFAULT ''"),
             ("chain_km_offset", "REAL NOT NULL DEFAULT 0.0"),
             ("chain_km_limit", "REAL NOT NULL DEFAULT 300.0"),
             ("pads_km_offset", "REAL NOT NULL DEFAULT 0.0"),
@@ -1484,7 +1484,8 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
         try execSQLStatic(db, "BEGIN IMMEDIATE TRANSACTION;")
         do {
             let existingCount = try queryCount(db: db, sql: "SELECT COUNT(*) FROM bikes;")
-            let effectiveDefault = bike.isDefault || existingCount == 0
+            let bikeAlreadyExists = try bikeExists(db: db, id: bike.id)
+            let effectiveDefault = bike.isDefault || existingCount == 0 || (existingCount == 1 && bikeAlreadyExists)
             if effectiveDefault {
                 var clearStmt: OpaquePointer?
                 defer { sqlite3_finalize(clearStmt) }
@@ -1531,6 +1532,20 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
             sqlite3_bind_int64(stmt, 11, effectiveDefault ? 1 : 0)
             guard sqlite3_step(stmt) == SQLITE_DONE else {
                 throw CocoaError(.fileWriteUnknown)
+            }
+
+            // INVARIANT: Bind previously unowned rides (bike_id IS NULL) explicitly when creating the first bike
+            // so mileage never jumps between bikes on subsequent bike additions or edits.
+            if existingCount == 0 && tableExists(db: db, name: "rides") {
+                var assignStmt: OpaquePointer?
+                defer { sqlite3_finalize(assignStmt) }
+                guard sqlite3_prepare_v2(db, "UPDATE rides SET bike_id = ? WHERE bike_id IS NULL;", -1, &assignStmt, nil) == SQLITE_OK else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                bindTextStatic(assignStmt, index: 1, value: bike.id)
+                guard sqlite3_step(assignStmt) == SQLITE_DONE else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
             }
 
             try syncCumulativeDistancesInCurrentTransaction(db: db)
@@ -1602,11 +1617,37 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
         }
     }
 
+    private static func bikeExists(db: OpaquePointer, id: String) throws -> Bool {
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, "SELECT 1 FROM bikes WHERE id = ? LIMIT 1;", -1, &stmt, nil) == SQLITE_OK else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        bindTextStatic(stmt, index: 1, value: id)
+        return sqlite3_step(stmt) == SQLITE_ROW
+    }
+
+    internal static func reconcileRestoredBikeGarageColumns(in db: OpaquePointer) throws {
+        try ensureBikesSchema(db: db)
+        try execSQLStatic(db, """
+            UPDATE bikes
+            SET valhalla_profile = CASE
+                    WHEN valhalla_profile = '' AND brand IN ('CITY', 'LIGHT_GRAVEL', 'ROAD', 'MTB') THEN brand
+                    WHEN valhalla_profile = '' THEN 'CITY'
+                    ELSE valhalla_profile
+                END,
+                is_default = CASE
+                    WHEN is_default = 0 AND is_primary != 0 THEN 1
+                    ELSE is_default
+                END;
+            """)
+    }
+
     private static func computeRideMileageByBike(
         db: OpaquePointer,
         bikes: [PersistedBike]
     ) throws -> [String: (distanceMeters: Double, rideCount: Int)] {
-        guard tableExists(db: db, name: "rides"), let defaultBikeId = (bikes.first(where: \.isDefault) ?? bikes.first)?.id else {
+        guard tableExists(db: db, name: "rides"), !bikes.isEmpty else {
             return [:]
         }
         let knownBikeIds = Set(bikes.map(\.id))
@@ -1614,21 +1655,16 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
 
         var stmt: OpaquePointer?
         defer { sqlite3_finalize(stmt) }
-        guard sqlite3_prepare_v2(db, "SELECT bike_id, distance_meters FROM rides;", -1, &stmt, nil) == SQLITE_OK else {
+        guard sqlite3_prepare_v2(db, "SELECT bike_id, distance_meters FROM rides WHERE bike_id IS NOT NULL;", -1, &stmt, nil) == SQLITE_OK else {
             throw CocoaError(.fileReadUnknown)
         }
         while sqlite3_step(stmt) == SQLITE_ROW {
+            let rawBikeId = readTextStatic(stmt, index: 0)
+            guard knownBikeIds.contains(rawBikeId) else { continue }
             let distance = sqlite3_column_double(stmt, 1)
             let safeDistance = distance.isFinite ? max(0.0, distance) : 0.0
-            let rawBikeId = sqlite3_column_type(stmt, 0) == SQLITE_NULL ? nil : readTextStatic(stmt, index: 0)
-            let targetBikeId: String
-            if let rawBikeId, knownBikeIds.contains(rawBikeId) {
-                targetBikeId = rawBikeId
-            } else {
-                targetBikeId = defaultBikeId
-            }
-            let current = totals[targetBikeId] ?? (0.0, 0)
-            totals[targetBikeId] = (current.distanceMeters + safeDistance, current.rideCount + 1)
+            let current = totals[rawBikeId] ?? (0.0, 0)
+            totals[rawBikeId] = (current.distanceMeters + safeDistance, current.rideCount + 1)
         }
         return totals
     }
@@ -1837,7 +1873,12 @@ public final class LiveAtlasRideStorage: AtlasRideStorage, AtlasRidePersistenceP
     public func restoreAtlasEntries(_ entries: [String: String], into mainDatabase: URL) async throws -> Int {
         guard mainDatabase.standardizedFileURL == paths.mainSqliteURL else { throw CocoaError(.fileWriteNoPermission) }
         return try lock.withLock {
-            Int(try openLocked().restoreAtlasEntries(entries: entries))
+            let restored = Int(try openLocked().restoreAtlasEntries(entries: entries))
+            _ = try? SqliteAtlasMainStore.withReadWriteDatabase(at: paths.mainSqliteURL) { db in
+                try SqliteAtlasMainStore.reconcileRestoredBikeGarageColumns(in: db)
+                _ = try SqliteAtlasMainStore.recalculateAndPersistBikeMileage(in: db)
+            }
+            return restored
         }
     }
 

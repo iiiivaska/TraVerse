@@ -171,6 +171,23 @@ final class Issue168LiveGarageQuestsTests: XCTestCase {
         XCTAssertTrue(try store.listBikesSync().isEmpty)
         XCTAssertEqual(try store.databaseSummarySync().bikeCount, 0)
 
+        let riderId = TraVerseUuidV7Generator.generate()
+        let unassignedRide = AtlasMainRideRecord(
+            rideId: TraVerseUuidV7Generator.generate(),
+            riderId: riderId,
+            bikeId: nil,
+            title: "Импорт GPX до создания байка",
+            startedAtMs: 1_700_010_000_000,
+            endedAtMs: 1_700_012_000_000,
+            distanceMeters: 7_600.0,
+            startH3Res8: 0x881f1d4817fffff,
+            unlockedHexIds: [0x8a1f1d481727fff],
+            res7FilterHexIds: [0x871f1d481ffffff],
+            sourceProvider: "FILE_IMPORT_GPX",
+            fixes: [NativeTrackPoint(timestampMs: 1_700_010_000_000, lat: 55.76, lon: 37.63)]
+        )
+        try store.saveMainRideSync(record: unassignedRide)
+
         let bikeId = TraVerseUuidV7Generator.generate()
         let initialBike = PersistedBike(
             id: bikeId,
@@ -185,14 +202,13 @@ final class Issue168LiveGarageQuestsTests: XCTestCase {
         )
         try store.saveBikeSync(initialBike)
 
-        let cleanStats = try store.listBikesWithMileageSync()
-        XCTAssertEqual(cleanStats.count, 1)
-        XCTAssertEqual(cleanStats[0].bike.name, "Shulz Wanderer")
-        XCTAssertEqual(cleanStats[0].bike.valhallaProfile, .lightGravel)
-        XCTAssertEqual(cleanStats[0].totalDistanceMeters, 0.0, accuracy: 0.001)
-        XCTAssertEqual(cleanStats[0].rideCount, 0)
+        let afterFirstBike = try store.listBikesWithMileageSync()
+        XCTAssertEqual(afterFirstBike.count, 1)
+        XCTAssertEqual(afterFirstBike[0].bike.name, "Shulz Wanderer")
+        XCTAssertEqual(afterFirstBike[0].bike.valhallaProfile, .lightGravel)
+        XCTAssertEqual(afterFirstBike[0].totalDistanceMeters, 7_600.0, accuracy: 0.001)
+        XCTAssertEqual(afterFirstBike[0].rideCount, 1)
 
-        let riderId = TraVerseUuidV7Generator.generate()
         let ride1 = AtlasMainRideRecord(
             rideId: TraVerseUuidV7Generator.generate(),
             riderId: riderId,
@@ -206,22 +222,7 @@ final class Issue168LiveGarageQuestsTests: XCTestCase {
             res7FilterHexIds: [0x871f1d481ffffff],
             fixes: [NativeTrackPoint(timestampMs: 1_700_000_000_000, lat: 55.75, lon: 37.62)]
         )
-        let unassignedRide = AtlasMainRideRecord(
-            rideId: TraVerseUuidV7Generator.generate(),
-            riderId: riderId,
-            bikeId: nil,
-            title: "Импорт GPX",
-            startedAtMs: 1_700_010_000_000,
-            endedAtMs: 1_700_012_000_000,
-            distanceMeters: 7_600.0,
-            startH3Res8: 0x881f1d4817fffff,
-            unlockedHexIds: [0x8a1f1d481727fff],
-            res7FilterHexIds: [0x871f1d481ffffff],
-            sourceProvider: "FILE_IMPORT_GPX",
-            fixes: [NativeTrackPoint(timestampMs: 1_700_010_000_000, lat: 55.76, lon: 37.63)]
-        )
         try store.saveMainRideSync(record: ride1)
-        try store.saveMainRideSync(record: unassignedRide)
 
         let afterRides = try store.listBikesWithMileageSync()
         XCTAssertEqual(afterRides.count, 1)
@@ -610,6 +611,227 @@ final class Issue168LiveGarageQuestsTests: XCTestCase {
         XCTAssertEqual(store.bikeGarage.totalDistanceLabel, "6.4 КМ")
         XCTAssertEqual(store.manualBackup.unlockedHexSummary, "3 ГЕКСА")
         XCTAssertEqual(store.manualBackup.garageAndPrivacySummary, "1 BIKE · 1 ЗОНА")
+    }
+
+    func testPreExistingRidesBindToFirstBikeAndNeverJumpAcrossSecondBikeOrRename() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("issue168-p1-2-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let dbURL = dir.appendingPathComponent("main.sqlite")
+        let db = try SqliteAtlasMainStore(mainSqliteURL: dbURL)
+        defer { db.close() }
+
+        let riderId = TraVerseUuidV7Generator.generate()
+        for (idx, meters) in [5_000.0, 10_000.0].enumerated() {
+            try db.saveMainRideSync(record: AtlasMainRideRecord(
+                rideId: TraVerseUuidV7Generator.generate(),
+                riderId: riderId,
+                bikeId: nil,
+                title: "Pre-bike ride \(idx + 1)",
+                startedAtMs: 1_700_000_000_000 + Int64(idx) * 3_600_000,
+                endedAtMs: 1_700_000_900_000 + Int64(idx) * 3_600_000,
+                distanceMeters: meters,
+                startH3Res8: 0x881f1d4817fffff,
+                unlockedHexIds: [0x8a1f1d481707fff + UInt64(idx)],
+                res7FilterHexIds: [0x871f1d481ffffff],
+                fixes: [NativeTrackPoint(timestampMs: 1_700_000_000_000, lat: 55.75, lon: 37.62)]
+            ))
+        }
+
+        // First bike explicitly adopts prior bike_id IS NULL rides.
+        let bikeAId = TraVerseUuidV7Generator.generate()
+        try db.saveBikeSync(PersistedBike(
+            id: bikeAId,
+            name: "Bike A",
+            valhallaProfile: .road,
+            isDefault: true,
+            createdAtMs: 1_700_010_000_000
+        ))
+        var stats = try db.listBikesWithMileageSync()
+        XCTAssertEqual(stats.count, 1)
+        XCTAssertEqual(stats[0].id, bikeAId)
+        XCTAssertEqual(stats[0].totalDistanceMeters, 15_000.0, accuracy: 0.001)
+        XCTAssertEqual(stats[0].rideCount, 2)
+
+        // Adding Bike B (non-default, or even making Bike B default) MUST NOT move Bike A's mileage onto Bike B.
+        let bikeBId = TraVerseUuidV7Generator.generate()
+        try db.saveBikeSync(PersistedBike(
+            id: bikeBId,
+            name: "Bike B",
+            valhallaProfile: .mtb,
+            isDefault: true,
+            createdAtMs: 1_700_020_000_000
+        ))
+        stats = try db.listBikesWithMileageSync()
+        let bikeA = try XCTUnwrap(stats.first(where: { $0.id == bikeAId }))
+        let bikeB = try XCTUnwrap(stats.first(where: { $0.id == bikeBId }))
+        XCTAssertEqual(bikeA.totalDistanceMeters, 15_000.0, accuracy: 0.001)
+        XCTAssertEqual(bikeA.rideCount, 2)
+        XCTAssertEqual(bikeB.totalDistanceMeters, 0.0, accuracy: 0.001)
+        XCTAssertEqual(bikeB.rideCount, 0)
+
+        // Renaming Bike A preserves Bike A's mileage and Bike B's default flag when isDefault=false is passed.
+        try db.saveBikeSync(PersistedBike(
+            id: bikeAId,
+            name: "Bike A Renamed",
+            valhallaProfile: .road,
+            isDefault: false,
+            createdAtMs: 1_700_010_000_000
+        ))
+        stats = try db.listBikesWithMileageSync()
+        let renamedA = try XCTUnwrap(stats.first(where: { $0.id == bikeAId }))
+        let unchangedB = try XCTUnwrap(stats.first(where: { $0.id == bikeBId }))
+        XCTAssertEqual(renamedA.bike.name, "Bike A Renamed")
+        XCTAssertFalse(renamedA.bike.isDefault)
+        XCTAssertTrue(unchangedB.bike.isDefault)
+        XCTAssertEqual(renamedA.totalDistanceMeters, 15_000.0, accuracy: 0.001)
+        XCTAssertEqual(unchangedB.totalDistanceMeters, 0.0, accuracy: 0.001)
+
+        // Deleting Bike A keeps historical rides intact without dumping them onto Bike B.
+        XCTAssertTrue(try db.deleteBikeSync(bikeId: bikeAId))
+        XCTAssertEqual(try db.persistedRideCountSync(), 2)
+        stats = try db.listBikesWithMileageSync()
+        XCTAssertEqual(stats.count, 1)
+        XCTAssertEqual(stats[0].id, bikeBId)
+        XCTAssertEqual(stats[0].totalDistanceMeters, 0.0, accuracy: 0.001)
+        XCTAssertEqual(stats[0].rideCount, 0)
+    }
+
+    func testIngestRideAndKmpUpdatePreserveRoadProfileChainOffsetAndCustomLimits() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("issue168-p1-1-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let dbURL = dir.appendingPathComponent("main.sqlite")
+        let db = try SqliteAtlasMainStore(mainSqliteURL: dbURL)
+        defer { db.close() }
+
+        let bikeId = TraVerseUuidV7Generator.generate()
+        try db.saveBikeSync(PersistedBike(
+            id: bikeId,
+            name: "Specialized Tarmac",
+            valhallaProfile: .road,
+            chainKmOffset: 37.5,
+            chainKmLimit: 450.0,
+            padsKmOffset: 110.0,
+            padsKmLimit: 1800.0,
+            isDefault: true,
+            createdAtMs: 1_700_000_000_000
+        ))
+
+        let ride = AtlasMainRideRecord(
+            rideId: TraVerseUuidV7Generator.generate(),
+            riderId: TraVerseUuidV7Generator.generate(),
+            bikeId: bikeId,
+            title: "Imported Road Ride",
+            startedAtMs: 1_700_010_000_000,
+            endedAtMs: 1_700_013_600_000,
+            distanceMeters: 52_500.0,
+            startH3Res8: 0x881f1d4817fffff,
+            unlockedHexIds: [0x8a1f1d481707fff],
+            res7FilterHexIds: [0x871f1d481ffffff],
+            sourceProvider: "FILE_IMPORT_GPX",
+            fixes: [NativeTrackPoint(timestampMs: 1_700_010_000_000, lat: 55.75, lon: 37.62)]
+        )
+        _ = try db.ingestMainRideSync(record: ride)
+
+        // Also simulate a fresh KMP restore where only the 7 KMP columns were inserted (brand = "ROAD", valhalla_profile = '').
+        let restoredBikeId = TraVerseUuidV7Generator.generate()
+        try SqliteAtlasMainStore.withReadWriteDatabase(at: dbURL) { handle in
+            let insertSql = """
+                INSERT INTO bikes(id, name, brand, model, is_primary, cumulative_distance_meters, created_at_ms)
+                VALUES ('\(restoredBikeId)', 'Restored Gravel', 'LIGHT_GRAVEL', NULL, 0, 0.0, 1700020000000);
+                """
+            XCTAssertEqual(sqlite3_exec(handle, insertSql, nil, nil, nil), SQLITE_OK)
+            try SqliteAtlasMainStore.reconcileRestoredBikeGarageColumns(in: handle)
+        }
+
+        let bikes = try db.listBikesWithMileageSync()
+        let tarmac = try XCTUnwrap(bikes.first(where: { $0.id == bikeId }))
+        XCTAssertEqual(tarmac.bike.valhallaProfile, .road)
+        XCTAssertEqual(tarmac.bike.chainKmOffset, 37.5, accuracy: 0.001)
+        XCTAssertEqual(tarmac.bike.chainKmLimit, 450.0, accuracy: 0.001)
+        XCTAssertEqual(tarmac.bike.padsKmOffset, 110.0, accuracy: 0.001)
+        XCTAssertEqual(tarmac.bike.padsKmLimit, 1800.0, accuracy: 0.001)
+        XCTAssertTrue(tarmac.bike.isDefault)
+        XCTAssertEqual(tarmac.totalDistanceMeters, 52_500.0, accuracy: 0.001)
+        XCTAssertEqual(tarmac.chainKmCurrent, 15)
+
+        let restored = try XCTUnwrap(bikes.first(where: { $0.id == restoredBikeId }))
+        XCTAssertEqual(restored.bike.valhallaProfile, .lightGravel)
+    }
+
+    func testChainWearScrubberUpdatesMemoryOnlyDuringDragAndCommitsOnceOffMainThreadOnEnd() async {
+        final class SpyBikeSaveForwarder: TraVerseKmpIntentForwarding, @unchecked Sendable {
+            private let lock = NSLock()
+            private var _calls: [(id: String?, offset: Double?, isDefault: Bool, onMainThread: Bool)] = []
+
+            var calls: [(id: String?, offset: Double?, isDefault: Bool, onMainThread: Bool)] {
+                lock.withLock { _calls }
+            }
+
+            func startRide(title: String?) -> Bool { true }
+            func loadPostRideSummary(rideId: String) {}
+            func loadCompletedRideSummaryIfAvailable() {}
+            func prepareExportPreview(seed: Int64, forSocialShare: Bool) {}
+            func savePrivacyZone(name: String, radiusMeters: Double, center: RedactedGeoPoint?) -> Bool { true }
+            func startActivityImport(fileURLs: [URL]) -> Bool { false }
+            func overrideQuarantinedDescent() {}
+            func selectPaywallSku(_ sku: TraVersePaywallSku) {}
+            func purchaseSelectedSku() {}
+            func continueFree() {}
+
+            func saveBike(id: String?, name: String, profile: BikeValhallaProfile, chainKmOffset: Double?, isDefault: Bool) -> Bool {
+                let onMain = Thread.isMainThread
+                lock.withLock {
+                    _calls.append((id, chainKmOffset, isDefault, onMain))
+                }
+                return true
+            }
+        }
+
+        let spy = SpyBikeSaveForwarder()
+        let bikeId = TraVerseUuidV7Generator.generate()
+        let persistedBike = PersistedBike(
+            id: bikeId,
+            name: "Gravel One",
+            valhallaProfile: .lightGravel,
+            chainKmOffset: 0.0,
+            chainKmLimit: 300.0,
+            isDefault: false,
+            createdAtMs: 1_700_000_000_000
+        )
+        let store = TraVerseUiStore(
+            initialRoute: .garageBikeDetail,
+            intentForwarder: spy,
+            atlasMap: .liveEmpty,
+            activeRide: .liveEmpty,
+            postRide: .liveEmpty,
+            bulkImport: .liveEmpty,
+            privacyZone: .liveEmpty,
+            bikeGarage: .liveEmpty,
+            manualBackup: .liveEmpty,
+            paywall: .liveEmpty,
+            healthKitOnboarding: .liveEmpty
+        )
+        store.applyGarageBikes([
+            PersistedBikeWithMileage(bike: persistedBike, totalDistanceMeters: 200_000.0, rideCount: 5),
+        ])
+
+        // Simulate 25 rapid DragGesture.onChanged ticks -> ZERO SQLite/forwarder writes during drag.
+        for step in 1...25 {
+            store.updateChainWearScrubber(Double(step) / 25.0)
+        }
+        XCTAssertEqual(store.bikeGarage.chainKmCurrent, 300)
+        XCTAssertEqual(spy.calls.count, 0, "DragGesture.onChanged must never write to SQLite on every tick")
+
+        // Commit once on DragGesture.onEnded -> executes off MainActor exactly once.
+        store.commitChainWearScrubber(0.5)
+        await store.waitForPendingChainWearCommit()
+
+        XCTAssertEqual(store.bikeGarage.chainKmCurrent, 150)
+        XCTAssertEqual(spy.calls.count, 1)
+        XCTAssertEqual(spy.calls.first?.id, bikeId)
+        XCTAssertEqual(spy.calls.first?.offset ?? -1.0, 50.0, accuracy: 0.001)
+        XCTAssertEqual(spy.calls.first?.isDefault, false)
+        XCTAssertEqual(spy.calls.first?.onMainThread, false, "Chain wear commit must run off the MainActor")
     }
 
     private func assertRendersCleanly(store: TraVerseUiStore, file: StaticString = #filePath, line: UInt = #line) {

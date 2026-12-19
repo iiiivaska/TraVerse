@@ -150,10 +150,18 @@ selectRes7ByRideId:
 SELECT h3_res7 FROM ride_res7_index WHERE ride_id = ? ORDER BY h3_res7 ASC;
 
 -- Bike queries
-upsertBike:
-INSERT OR REPLACE INTO bikes(
+insertBikeIfAbsent:
+INSERT OR IGNORE INTO bikes(
     id, name, brand, model, is_primary, cumulative_distance_meters, created_at_ms
 ) VALUES (?, ?, ?, ?, ?, ?, ?);
+
+updateBike:
+UPDATE bikes
+SET name = ?, brand = ?, model = ?, is_primary = ?, cumulative_distance_meters = ?, created_at_ms = ?
+WHERE id = ?;
+
+updateBikeCumulativeDistance:
+UPDATE bikes SET cumulative_distance_meters = ? WHERE id = ?;
 
 selectBikeById:
 SELECT * FROM bikes WHERE id = ?;

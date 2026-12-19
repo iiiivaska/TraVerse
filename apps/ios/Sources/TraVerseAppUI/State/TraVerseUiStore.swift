@@ -50,6 +50,7 @@ public final class TraVerseUiStore: ObservableObject {
     private var hasPendingQuestStart: Bool = false
     private var pendingQuestTitle: String?
     private var rideElapsedTimerTask: Task<Void, Never>?
+    private var chainWearCommitTask: Task<Void, Never>?
     private var rideAccumulatedActiveMs: Int64 = 0
     private var rideActiveSegmentStartUptimeNs: UInt64?
     internal var rideTimerTickNanoseconds: UInt64 = 1_000_000_000
@@ -65,6 +66,7 @@ public final class TraVerseUiStore: ObservableObject {
 
     deinit {
         rideElapsedTimerTask?.cancel()
+        chainWearCommitTask?.cancel()
     }
 
     public init(
@@ -1062,18 +1064,38 @@ public final class TraVerseUiStore: ObservableObject {
     public func updateChainWearScrubber(_ normalizedValue: Double) {
         let clamped = min(max(normalizedValue, 0.0), 1.0)
         bikeGarage.chainKmCurrent = Int((Double(bikeGarage.chainKmLimit) * clamped).rounded())
-        if let selectedId = bikeGarage.selectedBikeId,
-           let item = bikeGarage.bikes.first(where: { $0.id == selectedId }),
-           let forwarder = intentForwarder {
-            let desiredOffset = max(0.0, item.totalDistanceKm - Double(bikeGarage.chainKmCurrent))
+    }
+
+    public func commitChainWearScrubber(_ normalizedValue: Double? = nil) {
+        if let normalizedValue {
+            updateChainWearScrubber(normalizedValue)
+        }
+        guard let selectedId = bikeGarage.selectedBikeId,
+              let item = bikeGarage.bikes.first(where: { $0.id == selectedId }),
+              let forwarder = intentForwarder else {
+            return
+        }
+        let bikeId = item.id
+        let bikeName = item.bike.name
+        let profile = item.bike.valhallaProfile
+        let isDefault = item.bike.isDefault
+        let desiredOffset = max(0.0, item.totalDistanceKm - Double(bikeGarage.chainKmCurrent))
+
+        chainWearCommitTask?.cancel()
+        chainWearCommitTask = Task.detached(priority: .utility) {
+            guard !Task.isCancelled else { return }
             _ = forwarder.saveBike(
-                id: item.id,
-                name: item.bike.name,
-                profile: item.bike.valhallaProfile,
+                id: bikeId,
+                name: bikeName,
+                profile: profile,
                 chainKmOffset: desiredOffset,
-                isDefault: item.bike.isDefault
+                isDefault: isDefault
             )
         }
+    }
+
+    internal func waitForPendingChainWearCommit() async {
+        await chainWearCommitTask?.value
     }
 
     public func recalculateGarageMileage() {

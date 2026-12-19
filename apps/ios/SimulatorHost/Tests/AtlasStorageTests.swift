@@ -88,4 +88,57 @@ final class AtlasStorageTests: XCTestCase {
         XCTAssertEqual(try main.integer("SELECT COUNT(*) FROM rides WHERE id IN ('\(id)','\(newer)')"), 2)
         XCTAssertEqual(try main.integer("SELECT COUNT(*) FROM rides WHERE source_provider='APPLE_HEALTHKIT'"), 0)
     }
+
+    func testLiveAtlasRideStorageIngestAndBackupRestorePreserveRoadProfileChainOffsetAndLimits() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("live-garage-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
+        let storage = LiveAtlasRideStorage(paths: paths)
+
+        let bikeId = TraVerseUuidV7Generator.generate()
+        try storage.saveBikeSync(PersistedBike(
+            id: bikeId,
+            name: "Cervélo Soloist",
+            valhallaProfile: .road,
+            chainKmOffset: 42.5,
+            chainKmLimit: 450.0,
+            padsKmOffset: 120.0,
+            padsKmLimit: 1800.0,
+            isDefault: true,
+            createdAtMs: 1_700_000_000_000
+        ))
+
+        let rideRecord = AtlasMainRideRecord(
+            rideId: TraVerseUuidV7Generator.generate(),
+            riderId: TraVerseUuidV7Generator.generate(),
+            bikeId: bikeId,
+            title: "Imported GPX Road Ride",
+            startedAtMs: 1_700_010_000_000,
+            endedAtMs: 1_700_013_600_000,
+            distanceMeters: 62_500.0,
+            startH3Res8: 0x881f1d4817fffff,
+            unlockedHexIds: [0x8a1f1d481707fff],
+            res7FilterHexIds: [0x871f1d481ffffff],
+            sourceProvider: "FILE_IMPORT_GPX",
+            fixes: [NativeTrackPoint(timestampMs: 1_700_010_000_000, lat: 55.75, lon: 37.62)]
+        )
+        _ = try storage.ingestMainRideSync(record: rideRecord)
+
+        let backup = LiveAtlasBackupAdapter(storage: storage)
+        let exported = try await backup.exportAtlasZip(mainSqliteURL: paths.mainSqliteURL, destinationDirectoryURL: base)
+        _ = try await backup.restoreAtlasZip(archiveURL: exported.archiveURL, mainSqliteURL: paths.mainSqliteURL)
+
+        let bikes = try storage.listBikesWithMileageSync()
+        let soloist = try XCTUnwrap(bikes.first(where: { $0.id == bikeId }))
+        XCTAssertEqual(soloist.bike.name, "Cervélo Soloist")
+        XCTAssertEqual(soloist.bike.valhallaProfile, .road)
+        XCTAssertEqual(soloist.bike.chainKmOffset, 42.5, accuracy: 0.001)
+        XCTAssertEqual(soloist.bike.chainKmLimit, 450.0, accuracy: 0.001)
+        XCTAssertEqual(soloist.bike.padsKmOffset, 120.0, accuracy: 0.001)
+        XCTAssertEqual(soloist.bike.padsKmLimit, 1800.0, accuracy: 0.001)
+        XCTAssertTrue(soloist.bike.isDefault)
+        XCTAssertEqual(soloist.totalDistanceMeters, 62_500.0, accuracy: 0.001)
+        XCTAssertEqual(soloist.rideCount, 1)
+        XCTAssertEqual(soloist.chainKmCurrent, 20)
+    }
 }
