@@ -33,6 +33,7 @@ jobs:
   build-and-publish:
     name: Build, Validate & Publish Region Pack
     runs-on: ubuntu-latest
+    environment: ${{ inputs.dry_run && 'staging' || 'production' }}
     timeout-minutes: 45
     steps:
       - name: Checkout repository

@@ -63,3 +63,48 @@ Every iOS (TestFlight external beta / App Store) and Android (Google Play) relea
    - Pair the automated scan with the `apple-appstore-reviewer` skill (codebase review for Apple 5.1.3 HealthKit `hk.sqlite` isolation, `Privacy Zone`, StoreKit 2 / RevenueCat restore flows, Location Always/WhenInUse strings, and zero-login core loop).
    - Walk `~/repositories/app-store-compliance/docs/PRE-SUBMISSION-CHECKLIST.md`, check all upcoming regulatory deadlines surfaced by the guard, and fill App Review Notes using `~/repositories/app-store-compliance/templates/REVIEW-NOTES-TEMPLATE.md`.
    - Refresh the local playbook rules periodically before a release with `./scripts/check-store-compliance.sh --update` (and update the pinned SHA in `scripts/check-store-compliance.sh` & `.github/workflows/store-compliance.yml` after auditing upstream diffs).
+
+## 6. Unified Release Flow on GitHub Environments & `release-please` (`#160`)
+
+TraVerse runs a `$0` unified release and promotion pipeline natively inside GitHub Actions with **GitHub Environments** (`internal`, `staging`, `production`) and **`release-please`**:
+
+### 6.1 Provisioning GitHub Environments & Workflow PR Permissions
+
+Run the idempotent provisioner (safe `--dry-run` by default; pass `--apply` to mutate live GitHub settings):
+
+```bash
+./scripts/setup-github-environments.sh --dry-run
+./scripts/setup-github-environments.sh --apply
+```
+
+It configures:
+- **Repository Actions workflow permissions**: keeps `default_workflow_permissions=read` (least privilege) and enables `can_approve_pull_request_reviews=true` so `release-please` can open and maintain rolling Release PRs without a personal PAT.
+- **Three GitHub Environments** with secret isolation and custom branch/tag deployment policies:
+  - `internal` — no required reviewers; allowed branches: `main`, `release/v*`, `hotfix/v*`.
+  - `staging` — no required reviewers; allowed branches/tags: `main`, `release/v*`, `hotfix/v*`, `v*`.
+  - `production` — **Required Reviewer: `iiiivaska`** with `prevent_self_review: false` (so the solo founder can 1-click approve from GitHub Web / GitHub Mobile); allowed branches/tags: `main`, `release/v*`, `hotfix/v*`, `v*`.
+
+### 6.2 Rolling Release PR & Chained Promotion (`main` → `staging` → Approve → `production`)
+
+- **Version SSOT**: root [`VERSION`](../../VERSION), [`.release-please-manifest.json`](../../.release-please-manifest.json), and [`release-please-config.json`](../../release-please-config.json) (also syncs `MARKETING_VERSION` in `apps/ios/TraVerseApp/project.yml` and generates Russian sections in root [`CHANGELOG.md`](../../CHANGELOG.md)).
+- **Layer-0 SDK decoupling**: `release-please` versions only the TraVerse product release (`vX.Y.Z`). Downstream Layer-0 SDK immutable tags (`ADR-005` Gate 8, `.github/workflows/split-push-sdk.yml`) remain strictly decoupled.
+- **Zero-PAT chained promotion** (`.github/workflows/release-please.yml`):
+  1. On normal `push` to `main`, `release-please` opens/updates a rolling Release PR (`chore(release): выпустить vX.Y.Z`; `.github/workflows/pr-checks.yml` exempts `github-actions[bot]` on `release-please--*` branches from human PR-template body sections while keeping Conventional Title + Secret Scan intact).
+  2. Merging the Release PR creates annotated tag `vX.Y.Z` + GitHub Release and immediately chains inside the same workflow via `needs.release-please.outputs.release_created == 'true'` (bypassing GitHub's `GITHUB_TOKEN` cross-workflow trigger restriction without any PAT):
+     - **`staging-android`** (`.github/workflows/android-release-reusable.yml`, `environment: staging`): builds APK + AAB using cached NDK r28 Valhalla 3.9.3 SDK (`./scripts/build-android-release.sh --both`), verifies Gate 3 + Store Compliance, and signs SLSA build provenance via GitHub OIDC (`actions/attest-build-provenance@v2`).
+     - **`deploy-staging`** (`environment: staging`): runs Store Compliance (`--platform both`), optional Cloudflare Pages `staging` preview deploy, and HTTPS smoke healthchecks on `https://traverse-bike.pages.dev/{,privacy/,terms/}` (HTTP 200 + `Content-Security-Policy` `form-action 'none'` + `Referrer-Policy: no-referrer`) and R2 `catalog.json`.
+     - **`promote-production`** (`environment: production` — waits for **1-Click Approval**): attaches attested Android `.apk`/`.aab`/`SHA256SUMS.txt` to GitHub Release `vX.Y.Z`, deploys `site/` to Cloudflare Pages production (when `production` Cloudflare secrets are provisioned) with post-deploy HTTPS smoke healthcheck and automatic `wrangler pages deployment rollback` on failure.
+     - **`promote-testflight-rc`** (opt-in via `workflow_dispatch` `run_testflight_rc=true`): runs `ios-testflight-reusable.yml` behind the same `production` approval gate.
+  3. Manual re-promotion or dry-run is available anytime via `workflow_dispatch` inputs `promote_tag`, `dry_run`, and `run_testflight_rc`.
+
+### 6.3 Workflow-to-Environment Binding Matrix
+
+| Workflow | Environment Binding | Trigger / Behavior |
+| --- | --- | --- |
+| `.github/workflows/release-please.yml` | `staging` → `production` | Auto on `main` push + manual `workflow_dispatch` (`promote_tag`, `dry_run`, `run_testflight_rc`) |
+| `.github/workflows/android-release-reusable.yml` | `internal` / `staging` / `production` | Reusable (`workflow_call`) + manual `workflow_dispatch`; Gate 3 + OIDC provenance attestation |
+| `.github/workflows/testflight-internal.yml` | `internal` (when `upload_to_asc=true`) | Manual 1-click TestFlight Internal button |
+| `.github/workflows/testflight-external.yml` | `staging` (when `upload_to_asc=true`) | Manual 1-click TestFlight External Beta button |
+| `.github/workflows/testflight-rc.yml` | `production` (when `upload_to_asc=true`) | Manual 1-click TestFlight Release Candidate button (1-click Approve) |
+| `.github/workflows/region-pack-publish-r2.yml` | `staging` (`dry_run=true`) / `production` (`dry_run=false`) | Manual R2 Region Pack build & publish |
+| `.github/workflows/split-push-sdk.yml` | `production` on `Job 2: publish` (`dry_run=false`) | Manual Layer-0 SDK downstream mirror (`ADR-005`) |

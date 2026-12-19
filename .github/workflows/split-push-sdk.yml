@@ -112,6 +112,7 @@ jobs:
     needs: verify-stage
     if: ${{ inputs.dry_run == false }}
     runs-on: ubuntu-latest
+    environment: production
     steps:
       - name: Download verified staged snapshot artifact
         uses: actions/download-artifact@v8
