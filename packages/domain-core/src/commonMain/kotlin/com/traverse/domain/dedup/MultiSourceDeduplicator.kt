@@ -47,22 +47,27 @@ sealed interface DeduplicationDecision {
  * 4. Priority Upgrade: `NATIVE_GPS > FILE_IMPORT_FIT > APPLE_HEALTHKIT > FILE_IMPORT_GPX == FILE_IMPORT_TCX`.
  */
 class MultiSourceDeduplicator(
-    private val selfBundleIds: Set<String> = DEFAULT_SELF_BUNDLE_IDS,
+    selfBundleIds: Set<String> = DEFAULT_SELF_BUNDLE_IDS,
 ) {
+    private val normalizedSelfBundleIds: Set<String> =
+        selfBundleIds.mapTo(LinkedHashSet()) { it.trim().lowercase() }
+
     fun evaluate(
         incoming: Ride,
         existingRides: List<Ride>,
     ): DeduplicationDecision {
-        // Step 1: Self-write filter for Apple HealthKit.
-        val bundleId = incoming.provenance.externalSourceBundleId
-        if (incoming.provenance.sourceProvider == SourceProvider.APPLE_HEALTHKIT &&
-            bundleId != null &&
-            bundleId in selfBundleIds
-        ) {
-            return DeduplicationDecision.SkipSelfWrite(
-                incomingRideId = incoming.id,
-                bundleId = bundleId,
-            )
+        // Step 1: Self-write filter for Apple HealthKit (case-insensitive bundle ID or native external UUID prefix).
+        if (incoming.provenance.sourceProvider == SourceProvider.APPLE_HEALTHKIT) {
+            val bundleId = incoming.provenance.externalSourceBundleId
+            val normalizedBundleId = bundleId?.trim()?.lowercase()
+            val isSelfBundle = normalizedBundleId != null && normalizedBundleId in normalizedSelfBundleIds
+            val isSelfExternalUuid = isSelfAuthoredExternalUuid(incoming.provenance.externalSourceId)
+            if (isSelfBundle || isSelfExternalUuid) {
+                return DeduplicationDecision.SkipSelfWrite(
+                    incomingRideId = incoming.id,
+                    bundleId = bundleId ?: TRAVERSE_NATIVE_HEALTHKIT_EXTERNAL_UUID_PREFIX,
+                )
+            }
         }
 
         // Idempotent replay check: same Ride.id must never be treated as a brand-new Ride.
@@ -158,10 +163,22 @@ class MultiSourceDeduplicator(
     }
 
     companion object {
-        val DEFAULT_SELF_BUNDLE_IDS: Set<String> = setOf("com.traverse.app")
+        val DEFAULT_SELF_BUNDLE_IDS: Set<String> = setOf(
+            "com.traverse.app",
+            "com.iiiivaska.TraVerse",
+            "com.iiiivaska.traverse.app",
+            "com.traverse.simulatorhost",
+        )
+        const val TRAVERSE_NATIVE_HEALTHKIT_EXTERNAL_UUID_PREFIX: String = "traverse:native:"
         const val START_TIME_TOLERANCE_MS: Long = 60_000L
         const val DISTANCE_TOLERANCE_RATIO: Double = 0.03
         const val TEMPORAL_OVERLAP_THRESHOLD: Double = 0.50
         const val HEX_INTERSECTION_THRESHOLD: Double = 0.60
+
+        fun isSelfAuthoredExternalUuid(externalUuid: String?): Boolean {
+            val trimmed = externalUuid?.trim() ?: return false
+            return trimmed.startsWith(TRAVERSE_NATIVE_HEALTHKIT_EXTERNAL_UUID_PREFIX, ignoreCase = true) &&
+                trimmed.length > TRAVERSE_NATIVE_HEALTHKIT_EXTERNAL_UUID_PREFIX.length
+        }
     }
 }
