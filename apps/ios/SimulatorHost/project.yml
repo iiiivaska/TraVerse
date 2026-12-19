@@ -25,6 +25,8 @@ targets:
     sources:
       - SimulatorApp.swift
       - ../Sources/TraVerseAppUI
+      - path: ../../../assets/basemap/world-overview-z0-z6.pmtiles
+        buildPhase: resources
     entitlements:
       path: AtlasSimulator.entitlements
       properties:

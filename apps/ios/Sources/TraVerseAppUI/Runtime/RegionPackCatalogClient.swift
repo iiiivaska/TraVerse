@@ -65,12 +65,54 @@ public enum RegionPackCatalogSelector {
         return nil
     }
 
+    public static func shouldAllowOfflineGpsAutoMount(
+        manuallySelectedPackId: String?,
+        installedPackIds: Set<String>
+    ) -> Bool {
+        guard let manualId = manuallySelectedPackId else { return true }
+        return !installedPackIds.contains(manualId)
+    }
+
+    public static func resolveActiveInstalledPackDirectory(
+        activePackDirectory: URL?,
+        installedDirectories: [URL],
+        fallbackFirst: URL?
+    ) -> URL? {
+        if let active = activePackDirectory {
+            let activeId = active.lastPathComponent
+            if let matched = installedDirectories.first(where: { $0.lastPathComponent == activeId }) {
+                return matched
+            }
+        }
+        return fallbackFirst
+    }
+
+    public static func resolveInitialInstalledPackDirectory(
+        installedDirectories: [URL],
+        manuallySelectedPackId: String?,
+        fallbackFirst: URL?
+    ) -> URL? {
+        if let manualId = manuallySelectedPackId,
+           RegionPackPathValidator.isValidPackID(manualId),
+           let matched = installedDirectories.first(where: { $0.lastPathComponent == manualId }) {
+            return matched
+        }
+        return fallbackFirst
+    }
+
     public static func selectInstalledPackToMount(
         installedPackIds: Set<String>,
         activePackId: String?,
         catalogPacks: [RegionPackCatalogEntry],
-        userLocation: RedactedGeoPoint?
+        userLocation: RedactedGeoPoint?,
+        manuallySelectedPackId: String? = nil
     ) -> RegionPackCatalogEntry? {
+        guard shouldAllowOfflineGpsAutoMount(
+            manuallySelectedPackId: manuallySelectedPackId,
+            installedPackIds: installedPackIds
+        ) else {
+            return nil
+        }
         guard let userLocation, !installedPackIds.isEmpty, !catalogPacks.isEmpty else {
             return nil
         }

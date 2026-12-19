@@ -41,6 +41,9 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
     private let byteProgress: (@Sendable (Int64, Int64) -> Void)?
     private var jobs: [String: ActiveJob] = [:]
     private var lastInstall: ActiveJob?
+    private var progressListeners: [String: [UUID: @Sendable (Double) -> Void]] = [:]
+    private var defaultProgressEnabledJobs: Set<UUID> = []
+    private var activeStagingURLs: [String: URL] = [:]
 
     public init(
         root: URL,
@@ -69,23 +72,54 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
     }
 
     public func resumeDownload(packName: String) async throws -> RegionPackDownloadResult {
+        try await resumeDownload(packName: packName, onProgress: nil, reportDefaultProgress: true)
+    }
+
+    public func resumeDownload(
+        packName: String,
+        onProgress: (@Sendable (Double) -> Void)?,
+        reportDefaultProgress: Bool = false
+    ) async throws -> RegionPackDownloadResult {
         guard RegionPackPathValidator.isSafeLookupKey(packName) else {
             throw CocoaError(.fileReadCorruptFile)
         }
-        if let existing = jobs[packName] { return try await existing.task.value }
+        let listenerID = UUID()
+        if let onProgress {
+            progressListeners[packName, default: [:]][listenerID] = onProgress
+        }
+        defer {
+            if onProgress != nil {
+                progressListeners[packName]?[listenerID] = nil
+                if progressListeners[packName]?.isEmpty == true {
+                    progressListeners[packName] = nil
+                }
+            }
+        }
+
+        if let existing = jobs[packName] {
+            if reportDefaultProgress {
+                defaultProgressEnabledJobs.insert(existing.id)
+            }
+            return try await existing.task.value
+        }
 
         // INVARIANT (ADR-002 §2.3): register Task synchronously before any await so actor reentrancy cannot bypass deduplication or WAL-budget serialization.
         let jobID = UUID()
+        if reportDefaultProgress {
+            defaultProgressEnabledJobs.insert(jobID)
+        }
         let previous = lastInstall?.task
         let directSource = sources[packName]
         let catalog = catalogClient
         let job = Task {
             _ = await previous?.result
+            try Task.checkCancellation()
             let resolved: ResolvedSource
             if let direct = directSource {
                 resolved = ResolvedSource(baseURL: direct, expectedPackId: nil, expectedManifestSha256: nil)
             } else if let catalog {
                 let entry = try await catalog.entry(for: packName)
+                try Task.checkCancellation()
                 let baseURL = try await catalog.packSourceBaseURL(for: entry)
                 resolved = ResolvedSource(
                     baseURL: baseURL,
@@ -95,8 +129,11 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
             } else {
                 throw CocoaError(.fileReadNoSuchFile)
             }
+            try Task.checkCancellation()
             return try await SecurityScopedFileAccess.withSecurityScopedAccess(to: resolved.baseURL) { url in
                 try await self.install(
+                    packKey: packName,
+                    jobID: jobID,
                     source: url,
                     expectedPackId: resolved.expectedPackId,
                     expectedManifestSha256: resolved.expectedManifestSha256
@@ -109,15 +146,49 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
         defer {
             if jobs[packName]?.id == jobID { jobs[packName] = nil }
             if lastInstall?.id == jobID { lastInstall = nil }
+            defaultProgressEnabledJobs.remove(jobID)
         }
         return try await job.value
     }
 
+    public func cancelDownload(packName: String, cleanupPartial: Bool = true) async {
+        guard RegionPackPathValidator.isSafeLookupKey(packName) else { return }
+        if let active = jobs[packName] {
+            active.task.cancel()
+            // INVARIANT: await cancelled task exit before returning so caller delete never races with atomic swap.
+            _ = await active.task.result
+        }
+        if cleanupPartial, let staging = activeStagingURLs.removeValue(forKey: packName) {
+            try? FileManager.default.removeItem(at: staging)
+        }
+    }
+
+    private func emitProgress(
+        packKey: String,
+        jobID: UUID,
+        fraction: Double,
+        downloadedBytes: Int64,
+        totalBytes: Int64
+    ) {
+        if defaultProgressEnabledJobs.contains(jobID) {
+            progress(fraction)
+            byteProgress?(downloadedBytes, totalBytes)
+        }
+        if let listeners = progressListeners[packKey] {
+            for listener in listeners.values {
+                listener(fraction)
+            }
+        }
+    }
+
     private func install(
+        packKey: String,
+        jobID: UUID,
         source: URL,
         expectedPackId: String?,
         expectedManifestSha256: String?
     ) async throws -> RegionPackDownloadResult {
+        try Task.checkCancellation()
         let manifestURL = source.appendingPathComponent("manifest.json")
         let bytes: Data
         if source.isFileURL {
@@ -220,7 +291,9 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
             }
         }
         try checkSpace()
+        try Task.checkCancellation()
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+        activeStagingURLs[packKey] = staging
 
         let totalPackBytes: Int64 = artifacts.reduce(0) { $0 + Int64($1.bytes) }
         let missingFilenames = Set(missing.map(\.filename))
@@ -231,12 +304,18 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
             let clampedBytes = min(totalPackBytes, max(0, downloadedBytes))
             let rawFraction = Double(clampedBytes) / Double(max(1, totalPackBytes))
             let fraction = final ? 1.0 : min(0.99, max(0.0, rawFraction))
-            progress(fraction)
-            byteProgress?(final ? totalPackBytes : clampedBytes, totalPackBytes)
+            emitProgress(
+                packKey: packKey,
+                jobID: jobID,
+                fraction: fraction,
+                downloadedBytes: final ? totalPackBytes : clampedBytes,
+                totalBytes: totalPackBytes
+            )
         }
         reportProgress(downloadedBytes: completedBytes)
 
         for artifact in artifacts {
+            try Task.checkCancellation()
             if pending.first?.filename == artifact.filename {
                 try checkSpace()
                 let target = staging.appendingPathComponent(artifact.filename)
@@ -249,6 +328,7 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
                         throw CocoaError(.fileReadCorruptFile)
                     }
                     try fm.copyItem(at: file, to: temporary)
+                    try Task.checkCancellation()
                     guard try matches(temporary, artifact) else { throw CocoaError(.fileReadCorruptFile) }
                     guard rename(temporary.path, target.path) == 0 else { throw POSIXError(.EIO) }
                 } else {
@@ -269,8 +349,10 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
                 reportProgress(downloadedBytes: completedBytes)
             }
         }
+        try Task.checkCancellation()
         try checkSpace()
         try bytes.write(to: staging.appendingPathComponent("manifest.json"), options: .atomic)
+        try Task.checkCancellation()
         if fm.fileExists(atPath: destination.path) {
             guard renameatx_np(AT_FDCWD, staging.path, AT_FDCWD, destination.path, UInt32(RENAME_SWAP)) == 0 else {
                 throw POSIXError(.EIO)
@@ -279,6 +361,7 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
         } else {
             try fm.moveItem(at: staging, to: destination)
         }
+        activeStagingURLs.removeValue(forKey: packKey)
         reportProgress(downloadedBytes: totalPackBytes, final: true)
         return RegionPackDownloadResult(progressFraction: 1, isComplete: true)
     }
@@ -386,14 +469,17 @@ public actor LiveRegionPackDownloadAdapter: TraVerseRegionPackDownloadPort {
                     }
                     buffer.append(byte)
                     if buffer.count >= Self.streamBufferBytes {
+                        try Task.checkCancellation()
                         try handle.write(contentsOf: buffer)
                         buffer.removeAll(keepingCapacity: true)
                     }
                     if (totalBytes - lastReportedBytes) >= reportStepBytes {
+                        try Task.checkCancellation()
                         lastReportedBytes = totalBytes
                         onProgress(baseCompletedBytes + totalBytes)
                     }
                 }
+                try Task.checkCancellation()
                 if !buffer.isEmpty {
                     try handle.write(contentsOf: buffer)
                     buffer.removeAll(keepingCapacity: true)

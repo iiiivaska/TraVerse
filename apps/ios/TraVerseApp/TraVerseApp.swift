@@ -56,6 +56,7 @@ private struct TraVerseAppShellView: View {
 private final class TraVerseAppController: ObservableObject {
     private static let onboardingCompletedKey = "traverse.onboarding.completed.v1"
     private static let riderIdKey = "traverse.local.rider_id.v1"
+    private static let manuallySelectedPackIdKey = "traverse.region_pack.manually_selected_id.v1"
     private static let defaultPackId = "ru-mow-moscow-center"
 
     @Published private(set) var store: TraVerseUiStore?
@@ -68,6 +69,7 @@ private final class TraVerseAppController: ObservableObject {
     private var activePackTotalBytes: Int64?
     private var activePackTotalHexCount: Int?
     private var activePackDirectory: URL?
+    private var manuallySelectedPackId: String?
     private var activePackBBox: (minLat: Double, maxLat: Double, minLon: Double, maxLon: Double)?
     private var activePackCenter: RedactedGeoPoint?
     private var activePackDisplayName: String = "Region Pack"
@@ -78,7 +80,6 @@ private final class TraVerseAppController: ObservableObject {
     private var mapProvider: LiveMapLibreViewportProvider?
     private var catalogClient: RegionPackCatalogClient?
     private var regionPackDownloadAdapter: LiveRegionPackDownloadAdapter?
-    private var backgroundUpgradeDownloadAdapter: LiveRegionPackDownloadAdapter?
     private var storagePaths: TraVerseStoragePaths?
     private var atlasStorage: LiveAtlasRideStorage?
     private var catalogEntries: [RegionPackCatalogEntry] = []
@@ -173,7 +174,20 @@ private final class TraVerseAppController: ObservableObject {
             demProvider: demProvider
         )
 
-        let installedPack = LiveMapLibreViewportProvider.firstInstalledPackDirectory(in: paths.regionPacksDirectoryURL)
+        let installedDirs = LiveMapLibreViewportProvider.installedPackDirectories(in: paths.regionPacksDirectoryURL)
+        let persistedManualPackId = UserDefaults.standard.string(forKey: Self.manuallySelectedPackIdKey)
+            .flatMap { RegionPackPathValidator.isValidPackID($0) ? $0 : nil }
+        let installedPack = RegionPackCatalogSelector.resolveInitialInstalledPackDirectory(
+            installedDirectories: installedDirs,
+            manuallySelectedPackId: persistedManualPackId,
+            fallbackFirst: LiveMapLibreViewportProvider.firstInstalledPackDirectory(in: paths.regionPacksDirectoryURL)
+        )
+        if let persistedManualPackId, installedDirs.contains(where: { $0.lastPathComponent == persistedManualPackId }) {
+            self.manuallySelectedPackId = persistedManualPackId
+        } else if persistedManualPackId != nil {
+            UserDefaults.standard.removeObject(forKey: Self.manuallySelectedPackIdKey)
+            self.manuallySelectedPackId = nil
+        }
         let provider: LiveMapLibreViewportProvider
         if let installedPack {
             let center = Self.packCenter(at: installedPack) ?? LiveMapLibreViewportProvider.defaultOverviewCenter
@@ -272,19 +286,16 @@ private final class TraVerseAppController: ObservableObject {
                 }
             }
         )
-        // INVARIANT: Keep background auto-upgrade isolated from foreground onboarding progress so an already-installed pack never displays "СКАЧАТЬ ОФЛАЙН-КАРТУ".
-        let upgradeAdapter = LiveRegionPackDownloadAdapter(
-            root: paths.regionPacksDirectoryURL,
-            catalogClient: catalog
-        )
-
+        // INVARIANT: Single LiveRegionPackDownloadAdapter actor serializes onboarding, background auto-upgrade, and Region Pack Manager on regionPacksDirectoryURL (shared jobs[] & 150 MiB WAL budget).
         self.regionPackDownloadAdapter = downloadAdapter
-        self.backgroundUpgradeDownloadAdapter = upgradeAdapter
 
+        // INVARIANT: ADR-004 §2.3 — persist Free home-pack cooldown and monotonic high-water clock in device-only iOS Keychain so reinstall cannot bypass quotas.
+        let keychainQuotaStore = IosKeychainQuotaStore()
         let uiStore = TraVerseUiStore(
             liveGraph: graph,
             riderID: riderID,
             initialRoute: initialRoute,
+            quotaStore: keychainQuotaStore,
             map: provider,
             storage: storage,
             regionPackCatalogClient: catalog,
@@ -330,6 +341,21 @@ private final class TraVerseAppController: ObservableObject {
         uiStore.onUserLocationUpdated = { [weak self] location in
             self?.handleUserLocationUpdate(location)
         }
+        uiStore.onDownloadManagedRegionPack = { [weak self] packId, onProgress in
+            try await self?.downloadManagedRegionPack(packId: packId, onProgress: onProgress) ?? false
+        }
+        uiStore.onCancelManagedRegionPackDownload = { [weak self] packId in
+            Task { [weak self] in
+                await self?.regionPackDownloadAdapter?.cancelDownload(packName: packId, cleanupPartial: true)
+            }
+        }
+        uiStore.onActivateManagedRegionPack = { [weak self] packId in
+            await self?.activateManagedRegionPack(packId: packId) ?? false
+        }
+        uiStore.onDeleteManagedRegionPack = { [weak self] packId in
+            await self?.deleteManagedRegionPack(packId: packId) ?? false
+        }
+        syncRegionPackManagerState(for: uiStore)
 
         let restoredPersistedZones = bridge.persistedZonesSnapshot()
         let restoredZones = restoredPersistedZones.map { $0.toNativeCircle() }
@@ -406,7 +432,8 @@ private final class TraVerseAppController: ObservableObject {
                 installedPackIds: installedIds,
                 activePackId: activePackId,
                 catalogPacks: catalogEntries,
-                userLocation: location
+                userLocation: location,
+                manuallySelectedPackId: manuallySelectedPackId
             ), let targetDir = installedDirs.first(where: { $0.lastPathComponent == switchEntry.packId }) {
                 Task { @MainActor [weak self] in
                     guard let self, let currentStore = self.store else { return }
@@ -415,7 +442,12 @@ private final class TraVerseAppController: ObservableObject {
                 return
             }
 
-            if store.atlasMap.isUserOutsideInstalledPackBounds,
+            let allowGpsAutoMount = RegionPackCatalogSelector.shouldAllowOfflineGpsAutoMount(
+                manuallySelectedPackId: manuallySelectedPackId,
+                installedPackIds: installedIds
+            )
+            if allowGpsAutoMount,
+               store.atlasMap.isUserOutsideInstalledPackBounds,
                let offlineDir = LiveMapLibreViewportProvider.bestInstalledPackDirectory(in: packsRoot, for: location),
                offlineDir.lastPathComponent != activePackId,
                let offlineBBox = Self.packBBox(at: offlineDir),
@@ -428,7 +460,8 @@ private final class TraVerseAppController: ObservableObject {
                 return
             }
 
-            if store.atlasMap.isUserOutsideInstalledPackBounds,
+            if allowGpsAutoMount,
+               store.atlasMap.isUserOutsideInstalledPackBounds,
                !catalogEntries.isEmpty,
                let candidate = RegionPackCatalogSelector.selectUpgradeCandidate(
                    installedPackIds: installedIds,
@@ -473,6 +506,7 @@ private final class TraVerseAppController: ObservableObject {
         }
         guard let catalog = fetched, !catalog.packs.isEmpty else { return }
         catalogEntries = catalog.packs
+        syncRegionPackManagerState(for: store)
         guard let primary = RegionPackCatalogSelector.selectPreferredPack(
             from: catalog.packs,
             userLocation: store.latestUserLocation
@@ -493,17 +527,24 @@ private final class TraVerseAppController: ObservableObject {
 
         let installedDirs = LiveMapLibreViewportProvider.installedPackDirectories(in: packsRoot)
         let installedIds = Set(installedDirs.map(\.lastPathComponent))
-        if let installedDir = LiveMapLibreViewportProvider.firstInstalledPackDirectory(in: packsRoot),
-           let match = catalog.packs.first(where: { $0.packId == installedDir.lastPathComponent }) {
+        if let activeDir = RegionPackCatalogSelector.resolveActiveInstalledPackDirectory(
+            activePackDirectory: activePackDirectory,
+            installedDirectories: installedDirs,
+            fallbackFirst: LiveMapLibreViewportProvider.firstInstalledPackDirectory(in: packsRoot)
+        ), let match = catalog.packs.first(where: { $0.packId == activeDir.lastPathComponent }) {
+            let localizedName = RegionPackDisplayNameResolver.localizedName(
+                packId: match.packId,
+                fallback: match.displayName
+            )
             activePackTotalBytes = match.totalBytes
             activePackTotalHexCount = match.hexCount
-            activePackDisplayName = match.displayName
+            activePackDisplayName = localizedName
             store.activePackTotalBytes = match.totalBytes
             store.activeRegionPackTotalHexCount = match.hexCount
-            store.atlasMap.activePackName = match.displayName
+            store.atlasMap.activePackName = localizedName
             store.atlasMap.activePackSizeLabel = Self.formatMegabytes(match.totalBytes)
             store.atlasMap.activePackVersion = match.epoch
-            store.atlasMap.locationTitle = match.displayName
+            store.atlasMap.locationTitle = localizedName
             await recalculateTerritoryStats()
             await computeAndApplyQuest(for: store, variantIndex: questVariantIndex, updatePackMount: false)
         }
@@ -517,7 +558,7 @@ private final class TraVerseAppController: ObservableObject {
     ) async {
         guard let store,
               !store.activeRide.isRideActive,
-              let upgradeAdapter = backgroundUpgradeDownloadAdapter,
+              let downloadAdapter = regionPackDownloadAdapter,
               let paths = storagePaths else { return }
         guard let upgrade = RegionPackCatalogSelector.selectUpgradeCandidate(
             installedPackIds: installedIds,
@@ -535,7 +576,11 @@ private final class TraVerseAppController: ObservableObject {
         autoUpgradePolicy.beginAttempt(packId: upgrade.packId)
         store.atlasMap.locationStatusNotice = "Обновляем офлайн-карту до «\(upgrade.displayName)»…"
         do {
-            let result = try await upgradeAdapter.resumeDownload(packName: upgrade.packId)
+            let result = try await downloadAdapter.resumeDownload(
+                packName: upgrade.packId,
+                onProgress: nil,
+                reportDefaultProgress: false
+            )
             if result.isComplete {
                 let targetDir = paths.regionPacksDirectoryURL.appendingPathComponent(upgrade.packId, isDirectory: true)
                 if FileManager.default.fileExists(atPath: targetDir.appendingPathComponent("basemap.pmtiles").path) {
@@ -631,7 +676,15 @@ private final class TraVerseAppController: ObservableObject {
 
         if let (routedCoords, metrics) = result {
             if updatePackMount {
-                try? mapProvider?.mountInstalledPack(packDirectory, center: packCenter, route: routedCoords)
+                let catalogBBox = bbox.map {
+                    RegionPackCatalogBBox(minLon: $0.minLon, minLat: $0.minLat, maxLon: $0.maxLon, maxLat: $0.maxLat)
+                }
+                try? mapProvider?.mountInstalledPack(
+                    packDirectory,
+                    center: packCenter,
+                    route: routedCoords,
+                    packBBox: catalogBBox
+                )
             } else {
                 mapProvider?.updateRoute(routedCoords)
             }
@@ -684,7 +737,10 @@ private final class TraVerseAppController: ObservableObject {
             center = LiveMapLibreViewportProvider.defaultOverviewCenter
         }
 
-        let packName = catalogEntry?.displayName ?? packDirectory.lastPathComponent
+        let packName = RegionPackDisplayNameResolver.localizedName(
+            packId: packDirectory.lastPathComponent,
+            fallback: catalogEntry?.displayName
+        )
         activePackDirectory = packDirectory
         activePackBBox = resolvedBBox
         activePackCenter = center
@@ -707,9 +763,103 @@ private final class TraVerseAppController: ObservableObject {
         let totalHexCount = catalogEntry?.hexCount ?? Self.manifestHexCount(at: packDirectory) ?? activePackTotalHexCount ?? 1
         activePackTotalHexCount = totalHexCount
         store.activeRegionPackTotalHexCount = totalHexCount
+        syncRegionPackManagerState(for: store)
         await recalculateTerritoryStats(for: store)
         await refreshDatabaseSummary(for: store)
         store.reloadTerritoryCells()
+    }
+
+    private func syncRegionPackManagerState(for targetStore: TraVerseUiStore? = nil) {
+        guard let store = targetStore ?? self.store,
+              let packsRoot = storagePaths?.regionPacksDirectoryURL else { return }
+        let installedDirs = LiveMapLibreViewportProvider.installedPackDirectories(in: packsRoot)
+        let installedIds = Set(installedDirs.map(\.lastPathComponent))
+        store.configureRegionPackCatalog(
+            entries: catalogEntries,
+            installedPackIds: installedIds,
+            activePackId: activePackDirectory?.lastPathComponent
+        )
+    }
+
+    private func setManuallySelectedPackId(_ packId: String?) {
+        manuallySelectedPackId = packId
+        if let packId, RegionPackPathValidator.isValidPackID(packId) {
+            UserDefaults.standard.set(packId, forKey: Self.manuallySelectedPackIdKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: Self.manuallySelectedPackIdKey)
+        }
+    }
+
+    private func downloadManagedRegionPack(
+        packId: String,
+        onProgress: @escaping @MainActor (Double) -> Void
+    ) async throws -> Bool {
+        guard let downloadAdapter = regionPackDownloadAdapter else { return false }
+        let result = try await downloadAdapter.resumeDownload(
+            packName: packId,
+            onProgress: { fraction in
+                Task { @MainActor in onProgress(fraction) }
+            },
+            reportDefaultProgress: false
+        )
+        if result.isComplete {
+            setManuallySelectedPackId(packId)
+            await handleRegionPackInstalled(packKey: packId)
+            return true
+        }
+        return false
+    }
+
+    private func activateManagedRegionPack(packId: String) async -> Bool {
+        guard let paths = storagePaths, let store else { return false }
+        guard RegionPackPathValidator.isValidPackID(packId) else { return false }
+        let targetDir = paths.regionPacksDirectoryURL.appendingPathComponent(packId, isDirectory: true)
+        guard FileManager.default.fileExists(atPath: targetDir.appendingPathComponent("basemap.pmtiles").path) else {
+            return false
+        }
+        setManuallySelectedPackId(packId)
+        let entry = catalogEntries.first(where: { $0.packId == packId })
+        await applyInstalledPack(at: targetDir, to: store, catalogEntry: entry)
+        return true
+    }
+
+    private func deleteManagedRegionPack(packId: String) async -> Bool {
+        guard let paths = storagePaths,
+              RegionPackPathValidator.isValidPackID(packId) else { return false }
+        // INVARIANT: cancel and await any in-flight download for packId before deleting files so atomic swap never races with deletion.
+        await regionPackDownloadAdapter?.cancelDownload(packName: packId, cleanupPartial: true)
+        let root = paths.regionPacksDirectoryURL.resolvingSymlinksInPath().standardizedFileURL
+        let target = root.appendingPathComponent(packId, isDirectory: true).resolvingSymlinksInPath().standardizedFileURL
+        guard target.deletingLastPathComponent().path == root.path else { return false }
+        do {
+            if FileManager.default.fileExists(atPath: target.path) {
+                try FileManager.default.removeItem(at: target)
+            }
+            if manuallySelectedPackId == packId {
+                setManuallySelectedPackId(nil)
+            }
+            let wasActive = (activePackDirectory?.lastPathComponent == packId)
+            if wasActive {
+                if let store,
+                   let fallbackDir = LiveMapLibreViewportProvider.bestInstalledPackDirectory(
+                       in: root,
+                       for: store.latestUserLocation
+                   ) {
+                    let fallbackEntry = catalogEntries.first(where: { $0.packId == fallbackDir.lastPathComponent })
+                    await applyInstalledPack(at: fallbackDir, to: store, catalogEntry: fallbackEntry)
+                    return true
+                }
+                activePackDirectory = nil
+                activePackBBox = nil
+                activePackCenter = nil
+                runtimeBridge?.updateInstalledPackDirectory(nil)
+                mapProvider?.unmountInstalledPack()
+            }
+            syncRegionPackManagerState()
+            return true
+        } catch {
+            return false
+        }
     }
 
     private static func loadOrCreateLocalRiderID() -> String {

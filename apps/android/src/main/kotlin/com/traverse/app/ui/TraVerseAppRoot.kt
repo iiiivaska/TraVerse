@@ -98,6 +98,9 @@ import com.traverse.presentation.garage.BikeGarageEffect
 import com.traverse.presentation.garage.BikeGarageIntent
 import com.traverse.presentation.imports.BulkImportEffect
 import com.traverse.presentation.imports.BulkImportIntent
+import com.traverse.presentation.packs.RegionPackCatalogDescriptor
+import com.traverse.presentation.packs.RegionPackManagerEffect
+import com.traverse.presentation.packs.RegionPackManagerIntent
 import com.traverse.presentation.paywall.PaywallEffect
 import com.traverse.presentation.paywall.PaywallIntent
 import com.traverse.presentation.privacy.PrivacyZoneEffect
@@ -209,6 +212,7 @@ fun TraVerseAppRoot(
     val atlasRootState by appGraph.atlasMapViewModel.uiState.collectAsStateWithLifecycle()
     val garageRootState by appGraph.bikeGarageViewModel.uiState.collectAsStateWithLifecycle()
     val privacyRootState by appGraph.privacyZoneViewModel.uiState.collectAsStateWithLifecycle()
+    val packManagerState by appGraph.regionPackManagerViewModel.uiState.collectAsStateWithLifecycle()
     val packDownloadState by appGraph.regionPackInstallCoordinator.uiState.collectAsStateWithLifecycle()
     val packCatalog by appGraph.regionPackInstallCoordinator.catalog.collectAsStateWithLifecycle()
     val emptyWearOffsetsFlow = remember { MutableStateFlow(emptyMap<String, com.traverse.app.di.BikeWearOffsets>()) }
@@ -389,6 +393,33 @@ fun TraVerseAppRoot(
             metrics = liveQuestMetrics,
             isRoutingInProgress = atlasRootState.isRoutingInProgress,
         )
+    }
+
+    LaunchedEffect(packCatalog, packDownloadState, navState.current) {
+        val descriptors = packCatalog?.packs.orEmpty().map { entry ->
+            RegionPackCatalogDescriptor(
+                packId = entry.packId,
+                displayName = entry.displayName,
+                sizeBytes = entry.totalBytes,
+                totalRideableHexCount = entry.hexCount.toLong(),
+                packVersion = entry.epoch,
+                graphEpochId = entry.epoch,
+            )
+        }
+        val activeId = (packDownloadState as? RegionPackDownloadUiState.Installed)?.packDir?.name
+            ?: appGraph.localPreferences.activeRegionPackId
+        if (descriptors.isNotEmpty()) {
+            appGraph.regionPackManagerViewModel.onIntent(
+                RegionPackManagerIntent.RefreshCatalog(
+                    catalogPacks = descriptors,
+                    activePackId = activeId,
+                ),
+            )
+        } else if (navState.current == TraVerseDestination.MapHomeOffline) {
+            appGraph.regionPackManagerViewModel.onIntent(
+                RegionPackManagerIntent.Load(activePackId = activeId),
+            )
+        }
     }
 
     LaunchedEffect(navState.current) {
@@ -652,6 +683,9 @@ fun TraVerseAppRoot(
         appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
         appGraph.privacyZoneViewModel.onIntent(PrivacyZoneIntent.Load)
         appGraph.paywallViewModel.onIntent(PaywallIntent.Load(isRideActive = false))
+        appGraph.regionPackManagerViewModel.onIntent(
+            RegionPackManagerIntent.Load(activePackId = appGraph.localPreferences.activeRegionPackId),
+        )
         try {
             withTimeoutOrNull(3_000L) { initialLoadSettled.await() }
         } finally {
@@ -693,6 +727,22 @@ fun TraVerseAppRoot(
             appGraph.paywallViewModel.effects.collect { effect ->
                 if (effect is PaywallEffect.Dismissed) {
                     navState = navState.selectRootTab(RootTab.ATLAS, isDarkTheme = userDarkThemeEnabled)
+                }
+            }
+        }
+        launch {
+            appGraph.regionPackManagerViewModel.effects.collect { effect ->
+                when (effect) {
+                    is RegionPackManagerEffect.PaywallRequired -> {
+                        navState = navState.navigateTo(TraVerseDestination.PaywallProOffer)
+                    }
+                    is RegionPackManagerEffect.PackInstalled,
+                    is RegionPackManagerEffect.PackActivated,
+                    is RegionPackManagerEffect.PackDeleted,
+                    -> {
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.Load)
+                        refreshDatabaseSummary()
+                    }
                 }
             }
         }
@@ -1124,6 +1174,7 @@ fun TraVerseAppRoot(
                 MapHomeOfflineScreen(
                     atlas = atlas,
                     quest = questProjection,
+                    packManager = packManagerState,
                     questExportStatusMessage = questExportStatusMessage,
                     questExportStatusTone = questExportStatusTone,
                     onBackToOnlineMap = {
@@ -1170,6 +1221,19 @@ fun TraVerseAppRoot(
                         mapHost?.requestRecenter()
                         appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory)
                     },
+                    onDownloadPack = { packId ->
+                        appGraph.regionPackManagerViewModel.onIntent(RegionPackManagerIntent.DownloadPack(packId))
+                    },
+                    onCancelDownload = { packId ->
+                        appGraph.regionPackManagerViewModel.onIntent(RegionPackManagerIntent.CancelDownload(packId))
+                    },
+                    onActivatePack = { packId ->
+                        appGraph.regionPackManagerViewModel.onIntent(RegionPackManagerIntent.ActivatePack(packId))
+                    },
+                    onDeletePack = { packId ->
+                        appGraph.regionPackManagerViewModel.onIntent(RegionPackManagerIntent.DeletePack(packId))
+                    },
+                    onOpenPaywall = { navigateTo(TraVerseDestination.PaywallProOffer) },
                 )
             }
 

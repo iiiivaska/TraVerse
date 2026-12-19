@@ -132,7 +132,8 @@ final class LiveKmpIntentForwarder: TraVerseKmpIntentForwarding, @unchecked Send
                 radiusMeters: clampedRadius
             )
         )
-        return TraVersePrivacyZoneSaveResult(saved: true, zoneId: privacyZone.currentState?.zones.last?.id)
+        // INVARIANT: CreateZone executes asynchronously in viewModelScope; never return stale zones.last?.id synchronously.
+        return TraVersePrivacyZoneSaveResult(saved: true, zoneId: nil)
     }
 
     // INVARIANT: Fail closed when no native TraVerseActivityImportPort parser binding is injected;
@@ -320,31 +321,22 @@ extension TraVerseUiStore {
     }
 
     private func applyKmpPrivacyZoneState(_ state: PrivacyZoneUiState) {
-        privacyZone.isLoading = state.isLoading
-        privacyZone.isSaving = state.isSaving
-        privacyZone.activeZoneCount = state.zones.count
-        privacyZone.canCreateMore = state.canCreateMore
-        let selected: PrivacyZone? = {
-            if let editingId = privacyZone.editingZoneId,
-               let match = state.zones.first(where: { $0.id == editingId }) {
-                return match
-            }
-            if !privacyZone.isExistingZoneCenterLocked && privacyZone.selectedCenter != nil {
-                return nil
-            }
-            return state.zones.first
-        }()
-        if let selected {
-            privacyZone.editingZoneId = selected.id
-            privacyZone.isExistingZoneCenterLocked = true
-            privacyZone.zoneName = selected.name
-            privacyZone.radiusMeters = max(PrivacyZoneUiSnapshot.minHomeRadiusMeters, Int(selected.radiusMeters.rounded()))
-            privacyZone.selectedCenter = RedactedGeoPoint(latDeg: selected.centerLatDeg, lonDeg: selected.centerLonDeg)
-        } else if state.zones.isEmpty {
-            privacyZone.editingZoneId = nil
-            privacyZone.isExistingZoneCenterLocked = false
+        let observed = state.zones.map { zone in
+            ObservedPrivacyZoneSnapshot(
+                id: zone.id,
+                name: zone.name,
+                centerLatDeg: zone.centerLatDeg,
+                centerLonDeg: zone.centerLonDeg,
+                radiusMeters: zone.radiusMeters
+            )
         }
-        privacyZone.errorMessage = state.errorMessage
+        applyObservedPrivacyZones(
+            observed,
+            canCreateMore: state.canCreateMore,
+            isLoading: state.isLoading,
+            isSaving: state.isSaving,
+            errorMessage: state.errorMessage
+        )
     }
 
     private func applyKmpBikeGarageState(_ state: BikeGarageUiState) {

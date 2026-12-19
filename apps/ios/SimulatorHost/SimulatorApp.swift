@@ -54,13 +54,42 @@ private struct SimulatorAtlas: View {
                     return (points, cells)
                 }.value
 
-                let provider = try LiveMapLibreViewportProvider(
-                    installedPack: installed,
-                    regionPacksRoot: root,
-                    route: points,
-                    cells: cells,
-                    center: points[points.count / 2]
-                )
+                let args = ProcessInfo.processInfo.arguments
+                let screen = args.compactMap(TraVerseScreenRoute.init(rawValue:)).first ?? .mapHomeDefault
+                let forceDark = args.contains("--dark")
+                let noRegionalPack = args.contains("--no-regional-pack")
+                func argDouble(_ flag: String) -> Double? {
+                    guard let idx = args.firstIndex(of: flag), idx + 1 < args.count else { return nil }
+                    return Double(args[idx + 1])
+                }
+                let customCenter: RedactedGeoPoint? = {
+                    if let lat = argDouble("--lat"), let lon = argDouble("--lon") {
+                        return RedactedGeoPoint(latDeg: lat, lonDeg: lon)
+                    }
+                    return nil
+                }()
+                let customZoom = argDouble("--zoom")
+
+                let provider: LiveMapLibreViewportProvider
+                if noRegionalPack {
+                    provider = LiveMapLibreViewportProvider(
+                        regionPacksRoot: root,
+                        route: [],
+                        cells: [],
+                        center: customCenter ?? RedactedGeoPoint(latDeg: 55.75, lonDeg: 37.62)
+                    )
+                } else {
+                    provider = try LiveMapLibreViewportProvider(
+                        installedPack: installed,
+                        regionPacksRoot: root,
+                        route: points,
+                        cells: cells,
+                        center: customCenter ?? points[points.count / 2]
+                    )
+                }
+                if let customZoom {
+                    provider.debugInitialZoomLevel = customZoom
+                }
                 let runtimeBridge = SimulatorLiveRuntimeBridge(
                     nativeCore: core,
                     walRecorder: walRecorder,
@@ -91,9 +120,6 @@ private struct SimulatorAtlas: View {
                     screens: runtimeBridge.makeScreenBundle()
                 )
                 let riderID = TraVerseUuidV7Generator.generate()
-                let args = ProcessInfo.processInfo.arguments
-                let screen = args.compactMap(TraVerseScreenRoute.init(rawValue:)).first ?? .mapHomeDefault
-                let forceDark = args.contains("--dark")
                 let plannedTrackPoints = points.enumerated().map { idx, coord in
                     NativeTrackPoint(timestampMs: Int64(idx) * 1_000, lat: coord.latDeg, lon: coord.lonDeg)
                 }
@@ -122,6 +148,11 @@ private struct SimulatorAtlas: View {
                 result.atlasMap.activeDownloadProgress = 1.0
                 result.atlasMap.locationTitle = "Москва"
                 result.atlasMap.unlockedHexCount = cells.count
+                result.configureRegionPackCatalog(
+                    entries: [],
+                    installedPackIds: noRegionalPack ? [] : ["ru-mow-moscow-center"],
+                    activePackId: noRegionalPack ? nil : "ru-mow-moscow-center"
+                )
                 struct Manifest: Decodable {
                     struct HexIndex: Decodable { let hex_count: Int }
                     struct Artifacts: Decodable { let hex_index_bin_zst: HexIndex }

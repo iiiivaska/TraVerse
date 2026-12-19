@@ -67,6 +67,7 @@ object RegionPackManifestParser {
     private val KNOWN_DISPLAY_NAMES = mapOf(
         "ru-mow-moscow" to "Москва",
         "ru-mow-moscow-center" to "Москва · Центр",
+        "ru-spe-saint-petersburg" to "Санкт-Петербург",
     )
 
     fun defaultDisplayNameFor(packId: String): String =
@@ -627,6 +628,24 @@ class AndroidRegionPackDownloadAdapter(
             return
         }
         throw IOException("Failed to download '${spec.filename}' after retry")
+    }
+
+    suspend fun deletePackFiles(packId: String): Boolean = withContext(ioDispatcher) {
+        if (!RegionPackPathValidator.isValidPackId(packId)) {
+            return@withContext false
+        }
+        installMutex.withLock {
+            val canonicalRoot = root.canonicalFile
+            val target = File(canonicalRoot, packId).canonicalFile
+            if (target.parentFile != canonicalRoot) {
+                return@withLock false
+            }
+            val removed = !target.exists() || target.deleteRecursively()
+            canonicalRoot.listFiles()
+                ?.filter { it.name.startsWith(".staging-$packId-") || it.name.startsWith(".old-$packId-") }
+                ?.forEach { it.deleteRecursively() }
+            removed
+        }
     }
 
     private fun swapStagingIntoDestination(

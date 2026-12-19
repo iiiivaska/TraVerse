@@ -12,10 +12,19 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -28,6 +37,10 @@ import com.traverse.app.ui.components.TraVerseSecondaryTopBar
 import com.traverse.app.ui.components.hairlineBorder
 import com.traverse.app.ui.model.AtlasDisplayProjection
 import com.traverse.app.ui.model.QuestDisplayProjection
+import com.traverse.presentation.packs.RegionPackItemUiModel
+import com.traverse.presentation.packs.RegionPackManagerUiState
+import java.util.Locale
+import kotlin.math.roundToInt
 import com.traverse.designsystem.components.TvDownloadRowCard
 import com.traverse.designsystem.components.TvDownloadRowState
 import com.traverse.designsystem.components.TvEmptyStateCard
@@ -308,15 +321,65 @@ fun MapHomeDarkScreen(
 fun MapHomeOfflineScreen(
     atlas: AtlasDisplayProjection,
     quest: QuestDisplayProjection,
+    packManager: RegionPackManagerUiState = RegionPackManagerUiState(),
     questExportStatusMessage: String?,
     questExportStatusTone: TvToastTone,
     onBackToOnlineMap: () -> Unit,
     onStartOfflineRide: () -> Unit,
     onExportQuestGpx: () -> Unit,
     onRecenter: () -> Unit,
+    onDownloadPack: (String) -> Unit = {},
+    onCancelDownload: (String) -> Unit = {},
+    onActivatePack: (String) -> Unit = {},
+    onDeletePack: (String) -> Unit = {},
+    onOpenPaywall: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
+    var pendingDeletePack by remember { mutableStateOf<RegionPackItemUiModel?>(null) }
+
+    pendingDeletePack?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeletePack = null },
+            title = {
+                Text(
+                    text = "Удалить «${target.displayName}» с диска?",
+                    style = theme.typography.headingH2.textStyle.copy(fontWeight = FontWeight.Bold),
+                    color = theme.colors.inkPrimary,
+                )
+            },
+            text = {
+                Text(
+                    text = "Файлы карты и роутинга (${formatPackSizeMiB(target.sizeMiB)}) будут удалены с устройства. Ваши заезды и открытые гексы H3 сохранятся. На Free домашний регион и 30-дневное окно смены сохраняются.",
+                    style = theme.typography.bodyRegular.textStyle,
+                    color = theme.colors.inkSecondary,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDeletePack = null
+                        onDeletePack(target.packId)
+                    },
+                ) {
+                    Text(
+                        text = "Удалить",
+                        style = theme.typography.monoLabel.textStyle.copy(fontWeight = FontWeight.Bold),
+                        color = theme.colors.accentTimerRed,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeletePack = null }) {
+                    Text(
+                        text = "Отмена",
+                        style = theme.typography.monoLabel.textStyle,
+                        color = theme.colors.inkSecondary,
+                    )
+                }
+            },
+        )
+    }
 
     Column(
         modifier = modifier
@@ -328,67 +391,269 @@ fun MapHomeOfflineScreen(
             screenTitle = "Офлайн-паки",
             onBack = onBackToOnlineMap,
         )
-        Box(
+
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f),
-        ) {
-            AtlasMapBackdrop(
-                style = AtlasBackdropStyle.STANDARD_QUEST,
-                overlayLabel = atlas.privacyOverlayLabel,
-            )
-
-            TvStatusBanner(
-                title = "ОФЛАЙН-РЕЖИМ · ЛОКАЛЬНЫЙ VALHALLA АКТИВЕН",
-                message = "Region Pack «${atlas.activePackName}» на устройстве: квесты, туман и запись GPS работают на 100% без сети.",
-                tone = TvStatusBannerTone.Amber,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(horizontal = theme.metrics.safeAreaSide, vertical = theme.metrics.spacingMd),
-            )
-        }
-
-        TvTactileDock(
-            showGrabHandle = false,
-            modifier = Modifier.navigationBarsPadding(),
+                .weight(1f)
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = theme.metrics.safeAreaSide, vertical = theme.metrics.spacingMd),
+            verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
         ) {
             TvInverseHeaderPill(
-                title = "VALHALLA ON-DEVICE",
-                value = if (atlas.activePackSizeMb > 0) "ПАК ${atlas.activePackSizeMb} МБ ГОТОВ" else "ПАК НЕ ЗАГРУЖЕН",
+                title = "ОФЛАЙН-ПАКИ · VALHALLA ON-DEVICE",
+                value = if (packManager.isProUnlocked) {
+                    "PRO · БЕЗЛИМИТ"
+                } else {
+                    "FREE · ${packManager.downloadedPackCount}/${packManager.freeMaxDownloadedPacks} ПАК"
+                },
             )
-            TvDownloadRowCard(
-                title = atlas.activePackName,
-                subtitle = atlas.activePackSummary,
-                actionLabel = if (atlas.activePackSizeMb > 0) "ГОТОВ" else "НЕТ",
-                state = if (atlas.activePackSizeMb > 0) TvDownloadRowState.Installed else TvDownloadRowState.Default,
-                onActionClick = onRecenter,
-            )
-            TvLeaderRow(
-                label = "АКТИВНЫЙ КВЕСТ",
-                value = if (quest.hasRoute) "${quest.primaryMeta} · 0 КБ СЕТИ" else "0 КБ СЕТИ · ОФЛАЙН ГОТОВ",
-                accent = TvLeaderRowAccent.Cobalt,
-            )
-            TvLeaderRow(
-                label = "ПРОФИЛЬ VALHALLA",
-                value = quest.profile.upperTagRu,
-                accent = TvLeaderRowAccent.Default,
-            )
-            if (!questExportStatusMessage.isNullOrBlank()) {
-                TvToast(
-                    message = questExportStatusMessage,
-                    tone = questExportStatusTone,
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(theme.metrics.radiusLg),
+                color = theme.colors.surfaceAtlasCard,
+                border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(theme.metrics.spacingMd),
+                    verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                ) {
+                    TvLeaderRow(
+                        label = "ГЛОБАЛЬНАЯ КАРТА Z0–Z6",
+                        value = "ВСТРОЕНА · 2.2 МБ",
+                        accent = TvLeaderRowAccent.Cobalt,
+                    )
+                    Text(
+                        text = "Весь мир виден офлайн на любом масштабе. Скачайте региональный пак для детальных улиц, велодорожек и офлайн-роутинга Valhalla.",
+                        style = theme.typography.bodyCaption.textStyle,
+                        color = theme.colors.inkSecondary,
+                    )
+                }
+            }
+
+            if (!packManager.isProUnlocked && !packManager.freeLimitBannerMessage.isNullOrBlank()) {
+                TvStatusBanner(
+                    title = if (packManager.homePackCooldownDaysRemaining != null) {
+                        "ОГРАНИЧЕНИЕ FREE · COOLDOWN ${packManager.homePackCooldownDaysRemaining} ДН."
+                    } else {
+                        "ЛИМИТ FREE · 1 СКАЧАННЫЙ РЕГИОН"
+                    },
+                    message = packManager.freeLimitBannerMessage.orEmpty(),
+                    tone = TvStatusBannerTone.Amber,
+                )
+                TvSecondaryButton(
+                    title = "ОТКРЫТЬ БЕЗЛИМИТ РЕГИОНОВ В TRAVERSE PRO",
+                    onClick = onOpenPaywall,
                 )
             }
-            TvPrimaryButton(
-                title = "ПОЕХАЛИ ОФЛАЙН",
-                onClick = onStartOfflineRide,
+
+            if (!packManager.errorMessage.isNullOrBlank()) {
+                TvToast(
+                    message = packManager.errorMessage.orEmpty(),
+                    tone = TvToastTone.Error,
+                )
+            }
+
+            Text(
+                text = "ДОСТУПНЫЕ РЕГИОНЫ (${packManager.packs.size})",
+                style = theme.typography.monoCapsule.textStyle,
+                color = theme.colors.inkMuted,
             )
-            TvSecondaryButton(
-                title = "ЭКСПОРТ КВЕСТА В .GPX (GARMIN / WAHOO)",
-                onClick = onExportQuestGpx,
-                state = if (quest.hasRoute) TvSecondaryButtonState.Default else TvSecondaryButtonState.Disabled,
-            )
+
+            if (packManager.packs.isEmpty()) {
+                TvDownloadRowCard(
+                    title = atlas.activePackName,
+                    subtitle = atlas.activePackSummary,
+                    actionLabel = if (atlas.activePackSizeMb > 0) "ГОТОВ" else "НЕТ",
+                    state = if (atlas.activePackSizeMb > 0) TvDownloadRowState.Installed else TvDownloadRowState.Default,
+                    onActionClick = onRecenter,
+                )
+            } else {
+                packManager.packs.forEach { pack ->
+                    RegionPackManagerItemCard(
+                        pack = pack,
+                        showHomeBadge = !packManager.isProUnlocked && pack.isHomePack,
+                        onDownload = { onDownloadPack(pack.packId) },
+                        onCancel = { onCancelDownload(pack.packId) },
+                        onActivate = { onActivatePack(pack.packId) },
+                        onRequestDelete = { pendingDeletePack = pack },
+                    )
+                }
+            }
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(theme.metrics.radiusLg),
+                color = theme.colors.surfaceAtlasDock,
+                border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(theme.metrics.spacingMd),
+                    verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                ) {
+                    TvLeaderRow(
+                        label = "АКТИВНЫЙ КВЕСТ",
+                        value = if (quest.hasRoute) "${quest.primaryMeta} · 0 КБ СЕТИ" else "0 КБ СЕТИ · ОФЛАЙН ГОТОВ",
+                        accent = TvLeaderRowAccent.Cobalt,
+                    )
+                    TvLeaderRow(
+                        label = "ПРОФИЛЬ VALHALLA",
+                        value = quest.profile.upperTagRu,
+                        accent = TvLeaderRowAccent.Default,
+                    )
+                    if (!questExportStatusMessage.isNullOrBlank()) {
+                        TvToast(
+                            message = questExportStatusMessage,
+                            tone = questExportStatusTone,
+                        )
+                    }
+                    TvPrimaryButton(
+                        title = "ПОЕХАЛИ ОФЛАЙН",
+                        onClick = onStartOfflineRide,
+                    )
+                    TvSecondaryButton(
+                        title = "ЭКСПОРТ КВЕСТА В .GPX (GARMIN / WAHOO)",
+                        onClick = onExportQuestGpx,
+                        state = if (quest.hasRoute) TvSecondaryButtonState.Default else TvSecondaryButtonState.Disabled,
+                    )
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun RegionPackManagerItemCard(
+    pack: RegionPackItemUiModel,
+    showHomeBadge: Boolean,
+    onDownload: () -> Unit,
+    onCancel: () -> Unit,
+    onActivate: () -> Unit,
+    onRequestDelete: () -> Unit,
+) {
+    val theme = LocalTvTheme.current
+    val sizeText = formatPackSizeMiB(pack.sizeMiB)
+    val hexText = if (pack.totalRideableHexCount > 0L) " · ${pack.totalRideableHexCount} гексов" else ""
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(theme.metrics.radiusLg),
+        color = if (pack.isActive) theme.colors.surfaceAtlasDock else theme.colors.surfaceAtlasCard,
+        border = BorderStroke(
+            theme.hairlineBorder,
+            if (pack.isActive) theme.colors.borderStrong else theme.colors.borderAtlasSubtle,
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(theme.metrics.spacingMd),
+            verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = pack.displayName,
+                        style = theme.typography.headingH2.textStyle.copy(fontWeight = FontWeight.Bold),
+                        color = theme.colors.inkPrimary,
+                    )
+                    Text(
+                        text = "$sizeText$hexText · ${pack.packId}",
+                        style = theme.typography.bodyCaption.textStyle,
+                        color = theme.colors.inkSecondary,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs)) {
+                    if (pack.isActive) {
+                        TraVerseCompactChipButton(
+                            label = "АКТИВНЫЙ",
+                            inverted = true,
+                            onClick = {},
+                        )
+                    } else if (pack.isDownloaded) {
+                        TraVerseCompactChipButton(
+                            label = "УСТАНОВЛЕН",
+                            inverted = false,
+                            onClick = onActivate,
+                        )
+                    } else if (showHomeBadge) {
+                        TraVerseCompactChipButton(
+                            label = "ДОМАШНИЙ",
+                            inverted = false,
+                            onClick = onDownload,
+                        )
+                    }
+                }
+            }
+
+            if (pack.isDownloading) {
+                val pct = (pack.downloadFraction * 100.0).roundToInt().coerceIn(0, 100)
+                LinearProgressIndicator(
+                    progress = { pack.downloadFraction.toFloat().coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = theme.colors.accentCorridor,
+                    trackColor = theme.colors.borderAtlasSubtle,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Загрузка офлайн-пака… $pct%",
+                        style = theme.typography.monoCapsule.textStyle,
+                        color = theme.colors.inkSecondary,
+                    )
+                    TraVerseCompactChipButton(
+                        label = "ОТМЕНИТЬ",
+                        inverted = false,
+                        onClick = onCancel,
+                    )
+                }
+            } else if (pack.isDownloaded) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                ) {
+                    if (!pack.isActive) {
+                        TvPrimaryButton(
+                            title = "СДЕЛАТЬ АКТИВНЫМ",
+                            onClick = onActivate,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    TvSecondaryButton(
+                        title = "УДАЛИТЬ С ДИСКА",
+                        onClick = onRequestDelete,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            } else {
+                TvPrimaryButton(
+                    title = "СКАЧАТЬ · $sizeText",
+                    onClick = onDownload,
+                )
+            }
+        }
+    }
+}
+
+private fun formatPackSizeMiB(sizeMiB: Double): String {
+    if (!sizeMiB.isFinite() || sizeMiB <= 0.0) return "—"
+    return if (sizeMiB >= 10.0) {
+        "${sizeMiB.roundToInt()} МБ"
+    } else {
+        String.format(Locale.US, "%.1f МБ", sizeMiB)
     }
 }
 

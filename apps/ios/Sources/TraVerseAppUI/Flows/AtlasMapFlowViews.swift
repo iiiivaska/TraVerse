@@ -253,6 +253,7 @@ public struct MapHomeOfflineView: View {
     @State private var document: PersonalRouteDocument?
     @State private var savingPersonalRoute = false
     @State private var choosingGpxPurpose = false
+    @State private var pendingDeletePack: RegionPackManagerItemSnapshot?
     @Environment(\.tvTheme) private var theme
     @ObservedObject private var store: TraVerseUiStore
 
@@ -262,104 +263,212 @@ public struct MapHomeOfflineView: View {
 
     public var body: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
+        let pillShape = RoundedRectangle(cornerRadius: theme.metrics.radiusPill, style: .continuous)
+        let manager = store.regionPackManager
+        let hasPro = store.effectiveHasProAccess
 
-        ZStack(alignment: .bottom) {
-            VStack(spacing: 0) {
-                TraVerseMapViewportBackdrop(
-                    context: store.makeMapViewportContext(for: .atlasCorridor),
-                    provider: store.mapViewportProvider
+        TraVerseScrollableColumn {
+            TraVerseNavigationBackBar(
+                parentLabel: store.backParentTitle,
+                title: "Офлайн-паки",
+                trailingBadge: store.isDevProUnlockActive ? "DEV PRO" : nil,
+                onBack: { store.navigateBack() }
+            )
+
+            TvInverseHeaderPill(
+                title: "ОФЛАЙН-ПАКИ · VALHALLA ON-DEVICE",
+                value: hasPro
+                    ? "PRO · БЕЗЛИМИТ"
+                    : "FREE · \(manager.downloadedPackCount)/\(RegionPackManagerSnapshot.freeMaxDownloadedPacks) ПАК"
+            )
+
+            VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
+                TvLeaderRow(
+                    label: "ГЛОБАЛЬНАЯ КАРТА Z0–Z6",
+                    value: "ВСТРОЕНА · 2.2 МБ",
+                    accent: .cobalt
                 )
-                    .frame(maxWidth: .infinity, minHeight: sizing.mapShortHeroHeight)
-                    .overlay(alignment: .top) {
-                        VStack(spacing: theme.metrics.spacingSm) {
-                            TraVerseNavigationBackBar(
-                                parentLabel: store.backParentTitle,
-                                title: "Офлайн-паки",
-                                trailingBadge: store.isDevProUnlockActive ? "DEV PRO" : nil,
-                                onBack: { store.navigateBack() }
-                            )
-                            .padding(.horizontal, theme.metrics.safeAreaSide)
-
-                            TvStatusBanner(
-                                title: "ОФЛАЙН-РЕЖИМ · ЛОКАЛЬНЫЙ VALHALLA АКТИВЕН",
-                                message: "Region Pack «\(store.atlasMap.activePackName)» на устройстве: квесты, туман и запись GPS работают на 100% без сети.",
-                                tone: .amber
-                            )
-                            .padding(.horizontal, theme.metrics.safeAreaSide)
-                        }
-                        .padding(.top, theme.metrics.spacingMd)
-                    }
-                Spacer(minLength: 0)
+                Text("Весь мир виден офлайн на любом масштабе. Скачайте региональный пак для детальных улиц, велодорожек и офлайн-роутинга Valhalla.")
+                    .tvTextStyle(theme.typography.bodyCaption)
+                    .foregroundStyle(theme.colors.inkSecondary)
             }
+            .padding(theme.metrics.spacingMd)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(theme.colors.surfaceAtlasCard, in: cardShape)
+            .overlay(cardShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
 
-            VStack(spacing: theme.metrics.spacingSm) {
-                TvOverlayBadge(
-                    leadingText: store.atlasMap.privacyZoneMasked ? "Privacy Zone скрыта" : "Privacy Zone не задана",
-                    trailingText: "© OpenStreetMap contributors",
-                    icon: .shield,
-                    surfacePreference: store.surfaceGlassPreference,
-                    overrideReduceTransparency: store.overrideReduceTransparency
+            if !hasPro, let limitMessage = manager.freeLimitBannerMessage {
+                TvStatusBanner(
+                    title: manager.homePackCooldownDaysRemaining != nil
+                        ? "ОГРАНИЧЕНИЕ FREE · COOLDOWN \(manager.homePackCooldownDaysRemaining ?? 1) ДН."
+                        : "ЛИМИТ FREE · 1 СКАЧАННЫЙ РЕГИОН",
+                    message: limitMessage,
+                    tone: .amber
                 )
-                .padding(.horizontal, theme.metrics.safeAreaSide)
-
-                TvTactileDock(
-                    showGrabHandle: true,
-                    surfacePreference: store.surfaceGlassPreference,
-                    overrideReduceTransparency: store.overrideReduceTransparency
-                ) {
-                    VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
-                        TvInverseHeaderPill(
-                            title: "VALHALLA ON-DEVICE",
-                            value: "ПАК \(store.atlasMap.activePackSizeLabel) ГОТОВ"
-                        )
-
-                        TvDownloadRowCard(
-                            title: store.atlasMap.activePackName,
-                            subtitle: "\(store.atlasMap.activePackSizeLabel) · Активен офлайн (\(store.atlasMap.activePackVersion))",
-                            actionLabel: "ГОТОВ",
-                            state: .installed
-                        )
-
-                        TvLeaderRow(label: "МАРШРУТ A→B / КВЕСТ", value: "РАСЧЁТ 210 МС · 0 КБ СЕТИ", accent: .cobalt)
-                        TvLeaderRow(label: "ПЕРЕРАСЧЁТ ПРИ СХОДЕ", value: "100% АВТОНОМНО")
-
-                        TvPrimaryButton(title: "ПОЕХАЛИ ОФЛАЙН") {
-                            store.startQuestRide()
-                        }
-
-                        if let gpxError = store.lastGpxExportError {
-                            TvToast(message: gpxError, tone: .error)
-                        } else if let gpxStatus = store.lastGpxExportStatus {
-                            TvToast(message: gpxStatus, tone: .success)
-                            if let file = store.lastSharedGpxFileURL {
-                                ShareLink("Поделиться GPX с учётом зон приватности", item: file)
-                            }
-                        }
-
-                        TvSecondaryButton(title: "ЭКСПОРТ КВЕСТА В .GPX") { choosingGpxPurpose = true }
-                            .confirmationDialog("Кому предназначен GPX?", isPresented: $choosingGpxPurpose, titleVisibility: .visible) {
-                                Button("На свой велокомпьютер · полный маршрут") {
-                                    Task {
-                                        guard let url = await store.exportQuestGpx() else { return }
-                                        do {
-                                            document = try PersonalRouteDocument(url: url)
-                                            savingPersonalRoute = true
-                                        } catch { store.lastGpxExportError = "Не удалось открыть личный GPX." }
-                                    }
-                                }
-                                Button("Для других · скрыть зоны приватности") {
-                                    Task { await store.exportQuestGpx(forSharing: true) }
-                                }
-                            }
-                    }
+                TvSecondaryButton(title: "ОТКРЫТЬ БЕЗЛИМИТ В TRAVERSE PRO") {
+                    store.navigate(to: .paywallProOffer)
                 }
             }
+
+            if let errorMessage = manager.errorMessage {
+                TvToast(message: errorMessage, tone: .error)
+            }
+
+            Text("ДОСТУПНЫЕ РЕГИОНЫ (\(manager.packs.count))")
+                .tvTextStyle(theme.typography.monoCapsule)
+                .foregroundStyle(theme.colors.inkMuted)
+
+            ForEach(manager.packs) { pack in
+                VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
+                    HStack(alignment: .top, spacing: theme.metrics.spacingSm) {
+                        VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
+                            Text(pack.displayName)
+                                .tvTextStyle(theme.typography.headingH2)
+                                .foregroundStyle(theme.colors.inkPrimary)
+                            Text(packSubtitle(for: pack))
+                                .tvTextStyle(theme.typography.bodyCaption)
+                                .foregroundStyle(theme.colors.inkSecondary)
+                        }
+                        Spacer(minLength: theme.metrics.spacingXs)
+                        if pack.isActive {
+                            Text("АКТИВНЫЙ")
+                                .tvTextStyle(theme.typography.monoCapsule)
+                                .foregroundStyle(theme.colors.inkInverse)
+                                .padding(.horizontal, theme.metrics.spacingSm)
+                                .padding(.vertical, theme.metrics.spacingXs)
+                                .background(theme.colors.surfaceInversePill, in: pillShape)
+                        } else if pack.isDownloaded {
+                            Text("УСТАНОВЛЕН")
+                                .tvTextStyle(theme.typography.monoCapsule)
+                                .foregroundStyle(theme.colors.accentCorridor)
+                                .padding(.horizontal, theme.metrics.spacingSm)
+                                .padding(.vertical, theme.metrics.spacingXs)
+                                .background(theme.colors.surfaceBase, in: pillShape)
+                                .overlay(pillShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
+                        } else if !hasPro && pack.isHomePack {
+                            Text("ДОМАШНИЙ")
+                                .tvTextStyle(theme.typography.monoCapsule)
+                                .foregroundStyle(theme.colors.hudMetricAccent)
+                                .padding(.horizontal, theme.metrics.spacingSm)
+                                .padding(.vertical, theme.metrics.spacingXs)
+                                .background(theme.colors.surfaceBase, in: pillShape)
+                                .overlay(pillShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
+                        }
+                    }
+
+                    if pack.isDownloading {
+                        ProgressView(value: pack.downloadFraction, total: 1.0)
+                            .tint(theme.colors.accentCorridor)
+                        HStack {
+                            Text("Загрузка… \(Int((pack.downloadFraction * 100.0).rounded()))%")
+                                .tvTextStyle(theme.typography.monoCapsule)
+                                .foregroundStyle(theme.colors.inkSecondary)
+                            Spacer()
+                            Button("ОТМЕНИТЬ") {
+                                store.cancelManagedRegionPackDownload(packId: pack.packId)
+                            }
+                            .tvTextStyle(theme.typography.monoCapsule)
+                            .foregroundStyle(theme.colors.accentTimerRed)
+                        }
+                    } else if pack.isDownloaded {
+                        HStack(spacing: theme.metrics.spacingSm) {
+                            if !pack.isActive {
+                                TvPrimaryButton(title: "СДЕЛАТЬ АКТИВНЫМ") {
+                                    Task { await store.activateManagedRegionPack(packId: pack.packId) }
+                                }
+                            }
+                            TvSecondaryButton(title: "УДАЛИТЬ С ДИСКА") {
+                                pendingDeletePack = pack
+                            }
+                        }
+                    } else {
+                        TvPrimaryButton(title: "СКАЧАТЬ · \(pack.sizeLabel)") {
+                            Task { await store.downloadManagedRegionPack(packId: pack.packId) }
+                        }
+                    }
+                }
+                .padding(theme.metrics.spacingMd)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(pack.isActive ? theme.colors.surfaceAtlasDock : theme.colors.surfaceAtlasCard, in: cardShape)
+                .overlay(
+                    cardShape.strokeBorder(
+                        pack.isActive ? theme.colors.borderStrong : theme.colors.borderAtlasSubtle,
+                        lineWidth: sizing.hairline
+                    )
+                )
+            }
+
+            VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
+                TvLeaderRow(label: "МАРШРУТ A→B / КВЕСТ", value: "РАСЧЁТ 210 МС · 0 КБ СЕТИ", accent: .cobalt)
+                TvLeaderRow(label: "ПЕРЕРАСЧЁТ ПРИ СХОДЕ", value: "100% АВТОНОМНО")
+
+                TvPrimaryButton(title: "ПОЕХАЛИ ОФЛАЙН") {
+                    store.startQuestRide()
+                }
+
+                if let gpxError = store.lastGpxExportError {
+                    TvToast(message: gpxError, tone: .error)
+                } else if let gpxStatus = store.lastGpxExportStatus {
+                    TvToast(message: gpxStatus, tone: .success)
+                    if let file = store.lastSharedGpxFileURL {
+                        ShareLink("Поделиться GPX с учётом зон приватности", item: file)
+                    }
+                }
+
+                TvSecondaryButton(title: "ЭКСПОРТ КВЕСТА В .GPX") { choosingGpxPurpose = true }
+                    .confirmationDialog("Кому предназначен GPX?", isPresented: $choosingGpxPurpose, titleVisibility: .visible) {
+                        Button("На свой велокомпьютер · полный маршрут") {
+                            Task {
+                                guard let url = await store.exportQuestGpx() else { return }
+                                do {
+                                    document = try PersonalRouteDocument(url: url)
+                                    savingPersonalRoute = true
+                                } catch { store.lastGpxExportError = "Не удалось открыть личный GPX." }
+                            }
+                        }
+                        Button("Для других · скрыть зоны приватности") {
+                            Task { await store.exportQuestGpx(forSharing: true) }
+                        }
+                    }
+            }
+            .padding(theme.metrics.spacingMd)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(theme.colors.surfaceAtlasDock, in: cardShape)
+            .overlay(cardShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
         }
-        .fileExporter(isPresented: $savingPersonalRoute, document: document, contentType: PersonalRouteDocument.contentType,
-            defaultFilename: "route.gpx") { result in
+        .alert(
+            "Удалить «\(pendingDeletePack?.displayName ?? "")» с диска?",
+            isPresented: Binding(
+                get: { pendingDeletePack != nil },
+                set: { if !$0 { pendingDeletePack = nil } }
+            ),
+            presenting: pendingDeletePack
+        ) { target in
+            Button("Удалить", role: .destructive) {
+                pendingDeletePack = nil
+                Task { await store.deleteManagedRegionPack(packId: target.packId) }
+            }
+            Button("Отмена", role: .cancel) {
+                pendingDeletePack = nil
+            }
+        } message: { target in
+            Text("Файлы карты и роутинга (\(target.sizeLabel)) будут удалены. Заезды и открытые гексы H3 сохранятся. На Free домашний регион и 30-дневное окно смены сохраняются.")
+        }
+        .fileExporter(
+            isPresented: $savingPersonalRoute,
+            document: document,
+            contentType: PersonalRouteDocument.contentType,
+            defaultFilename: "route.gpx"
+        ) { result in
             if case .failure = result { store.lastGpxExportError = "Не удалось сохранить личный GPX." }
         }
         .background(theme.colors.surfaceBase)
+    }
+
+    private func packSubtitle(for pack: RegionPackManagerItemSnapshot) -> String {
+        let hexPart = pack.hexCount > 0 ? " · \(pack.hexCount) гексов" : ""
+        return "\(pack.sizeLabel)\(hexPart) · \(pack.packId)"
     }
 }
 

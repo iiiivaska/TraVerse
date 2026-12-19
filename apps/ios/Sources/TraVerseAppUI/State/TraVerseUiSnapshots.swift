@@ -115,6 +115,158 @@ public enum TraVerseGarageTab: String, CaseIterable, Sendable, Equatable, Hashab
     case rides
 }
 
+public enum RegionPackDisplayNameResolver {
+    private static let localizedNames: [String: String] = [
+        "ru-mow-moscow": "Москва",
+        "ru-mow-moscow-center": "Москва · Центр",
+        "ru-spe-saint-petersburg": "Санкт-Петербург",
+    ]
+
+    public static func localizedName(packId: String, fallback: String? = nil) -> String {
+        if let mapped = localizedNames[packId] {
+            return mapped
+        }
+        if let trimmed = fallback?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
+            return trimmed
+        }
+        return packId
+    }
+}
+
+public struct RegionPackManagerItemSnapshot: Sendable, Equatable, Hashable, Identifiable {
+    public var id: String { packId }
+    public let packId: String
+    public let displayName: String
+    public let sizeBytes: Int64
+    public let hexCount: Int
+    public let epoch: String
+    public var isDownloaded: Bool
+    public var isActive: Bool
+    public var isHomePack: Bool
+    public var isDownloading: Bool
+    public var downloadFraction: Double
+
+    public var sizeMiB: Double {
+        Double(max(0, sizeBytes)) / (1024.0 * 1024.0)
+    }
+
+    public var sizeLabel: String {
+        guard sizeBytes > 0 else { return "—" }
+        if sizeMiB >= 10.0 {
+            return "\(Int(sizeMiB.rounded())) МБ"
+        }
+        return String(format: "%.1f МБ", sizeMiB)
+    }
+
+    public init(
+        packId: String,
+        displayName: String,
+        sizeBytes: Int64,
+        hexCount: Int = 0,
+        epoch: String = "v1",
+        isDownloaded: Bool = false,
+        isActive: Bool = false,
+        isHomePack: Bool = false,
+        isDownloading: Bool = false,
+        downloadFraction: Double = 0.0
+    ) {
+        self.packId = packId
+        self.displayName = RegionPackDisplayNameResolver.localizedName(packId: packId, fallback: displayName)
+        self.sizeBytes = max(0, sizeBytes)
+        self.hexCount = max(0, hexCount)
+        self.epoch = epoch
+        self.isDownloaded = isDownloaded
+        self.isActive = isActive
+        self.isHomePack = isHomePack
+        self.isDownloading = isDownloading
+        self.downloadFraction = min(max(downloadFraction, 0.0), 1.0)
+    }
+}
+
+public struct RegionPackManagerSnapshot: Sendable, Equatable {
+    public static let freeMaxDownloadedPacks = 1
+    public static let homePackSwitchCooldownMs: Int64 = 30 * 24 * 60 * 60 * 1_000
+    public static let dayMs: Int64 = 24 * 60 * 60 * 1_000
+
+    public var packs: [RegionPackManagerItemSnapshot]
+    public var activePackId: String?
+    public var homePackId: String?
+    public var downloadingPackId: String?
+    public var lastHomePackSwitchEpochMs: Int64?
+    public var maxSeenWallClockMs: Int64
+    public var homePackCooldownDaysRemaining: Int?
+    public var freeLimitBannerMessage: String?
+    public var errorMessage: String?
+
+    public var downloadedPackCount: Int {
+        packs.filter(\.isDownloaded).count
+    }
+
+    public init(
+        packs: [RegionPackManagerItemSnapshot] = Self.defaultFallbackPacks,
+        activePackId: String? = nil,
+        homePackId: String? = nil,
+        downloadingPackId: String? = nil,
+        lastHomePackSwitchEpochMs: Int64? = nil,
+        maxSeenWallClockMs: Int64 = 0,
+        homePackCooldownDaysRemaining: Int? = nil,
+        freeLimitBannerMessage: String? = nil,
+        errorMessage: String? = nil
+    ) {
+        self.packs = packs
+        self.activePackId = activePackId
+        self.homePackId = homePackId
+        self.downloadingPackId = downloadingPackId
+        self.lastHomePackSwitchEpochMs = lastHomePackSwitchEpochMs
+        self.maxSeenWallClockMs = max(0, maxSeenWallClockMs)
+        self.homePackCooldownDaysRemaining = homePackCooldownDaysRemaining
+        self.freeLimitBannerMessage = freeLimitBannerMessage
+        self.errorMessage = errorMessage
+    }
+
+    public static let defaultFallbackPacks: [RegionPackManagerItemSnapshot] = [
+        RegionPackManagerItemSnapshot(
+            packId: "ru-mow-moscow",
+            displayName: "Москва",
+            sizeBytes: 94 * 1024 * 1024
+        ),
+        RegionPackManagerItemSnapshot(
+            packId: "ru-mow-moscow-center",
+            displayName: "Москва · Центр",
+            sizeBytes: 20 * 1024 * 1024
+        ),
+        RegionPackManagerItemSnapshot(
+            packId: "ru-spe-saint-petersburg",
+            displayName: "Санкт-Петербург",
+            sizeBytes: 98 * 1024 * 1024
+        ),
+    ]
+
+    public static let defaultCatalog = RegionPackManagerSnapshot()
+}
+
+public struct ObservedPrivacyZoneSnapshot: Sendable, Equatable {
+    public let id: String
+    public let name: String
+    public let centerLatDeg: Double
+    public let centerLonDeg: Double
+    public let radiusMeters: Double
+
+    public init(
+        id: String,
+        name: String,
+        centerLatDeg: Double,
+        centerLonDeg: Double,
+        radiusMeters: Double
+    ) {
+        self.id = id
+        self.name = name
+        self.centerLatDeg = centerLatDeg
+        self.centerLonDeg = centerLonDeg
+        self.radiusMeters = radiusMeters
+    }
+}
+
 public struct RegionPackRowSnapshot: Sendable, Equatable, Hashable, Identifiable {
     public let id: String
     public let name: String

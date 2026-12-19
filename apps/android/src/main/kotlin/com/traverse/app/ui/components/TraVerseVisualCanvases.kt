@@ -99,11 +99,10 @@ fun AtlasMapBackdrop(
         }
     }
     val isLiveMapLibreActive = host != null &&
-        style != AtlasBackdropStyle.SHARE_POSTCARD &&
-        installedPackDir != null
+        style != AtlasBackdropStyle.SHARE_POSTCARD
 
     Box(modifier.fillMaxSize()) {
-        if (isLiveMapLibreActive && installedPackDir != null) {
+        if (isLiveMapLibreActive) {
             TraVerseLiveMapLibreHost(
                 host = host!!,
                 installedPackDir = installedPackDir,
