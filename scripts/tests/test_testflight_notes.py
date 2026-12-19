@@ -188,44 +188,34 @@ class GenerateTestFlightNotesTests(unittest.TestCase):
             self.assertLessEqual(len(payload["ru"]), 4000)
             self.assertLessEqual(len(payload["en-US"]), 4000)
 
-    def test_openai_ai_mode_success_when_gemini_absent(self) -> None:
-        captured: Dict[str, Any] = {}
-
-        def fake_post(
-            url: str, headers: Dict[str, str], payload: Dict[str, Any], timeout: float
-        ) -> Tuple[int, str]:
-            captured["url"] = url
-            captured["headers"] = headers
-            captured["model"] = payload.get("model")
-            response = {
-                "choices": [
-                    {
-                        "message": {
-                            "content": json.dumps(
-                                {
-                                    "ru": "TraVerse · Release Candidate\n• Готово к проверке",
-                                    "en-US": "TraVerse · Release Candidate\n• Ready for verification",
-                                }
-                            )
-                        }
-                    }
-                ]
-            }
-            return 200, json.dumps(response)
+    def test_ignores_openai_env_key_and_uses_deterministic_fallback(self) -> None:
+        def should_not_call(*args: Any, **kwargs: Any) -> Tuple[int, str]:
+            raise AssertionError("HTTP must not be called when only OPENAI_API_KEY is present")
 
         with tempfile.TemporaryDirectory() as tmp:
             repo = _init_temp_git_repo(Path(tmp))
-            dummy_key = "test_key_openai_placeholder"
             payload = mod.build_notes_payload(
                 repo_root=repo,
                 group="rc",
-                env={"OPENAI_API_KEY": dummy_key},
-                http_post_fn=fake_post,
+                env={"OPENAI_API_KEY": "placeholder_ignored_value"},
+                http_post_fn=should_not_call,
             )
-            self.assertEqual(payload["mode"], "ai:openai")
-            self.assertEqual(captured["model"], "gpt-4o-mini")
-            self.assertEqual(captured["headers"].get("Authorization"), f"Bearer {dummy_key}")
-            self.assertIn("Готово к проверке", payload["ru"])
+            self.assertEqual(payload["mode"], "deterministic")
+            self.assertIn("Release Candidate", payload["ru"])
+            self.assertIn("Release Candidate", payload["en-US"])
+
+        with self.assertRaises(ValueError):
+            mod.generate_ai_notes(
+                provider="openai",
+                api_key="placeholder_ignored_value",
+                commits=[],
+                group_name="Release Candidate",
+                version="1.0.0",
+                build_number="1",
+                head_sha="abcdef1",
+                since_ref=None,
+                http_post_fn=should_not_call,
+            )
 
     def test_graceful_fallback_on_429_500_timeout_and_malformed_json(self) -> None:
         secret_key = "placeholder_sensitive_token_value"

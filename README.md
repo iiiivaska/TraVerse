@@ -90,8 +90,8 @@ gradle :packages:domain-core:jvmTest :packages:storage:jvmTest
 
 ## Мульти-агентный харнес
 
-Единый кросс-агентный контракт работает одинаково для **Antigravity (Gemini)**, **Claude Code**, **OpenAI Codex**, **Gemini CLI**, **Cursor** и **Orca**:
+Единый агентский контракт стандартизирован на **100% Antigravity / Gemini** (**Gemini Neon** + **Gemini Carbon**, **Gemini CLI** и **Orca**):
 
-- **Инструкции и скиллы**: [`AGENTS.md`](AGENTS.md) (`CLAUDE.md` и `GEMINI.md` — симлинки) и проектные скиллы в `.agents/skills/` (симлинки в `.claude/skills/` и `.gemini/skills/`).
-- **Кросс-агентные хуки**: защита от утечек секретов, запрет прямого `git push` в `origin/main`, pre-PR проверка модулей/ссылок `README.md` и жёсткий `AI Code Review Gate` (Antigravity) перед `gh pr merge` (`.agents/hooks/secret-guard.py`), автосинк с `origin/main` при старте сессии (`.agents/hooks/session-sync.py`) и контроль контекста оркестратора (`.agents/hooks/context-watch.py`).
-- **Доставка только через PR**: изменения в GitHub `main` идут через короткоживущие ветки, Pull Request, CI-проверки, ревью **Antigravity AI Code Review** (`Claude Opus 5.5` / `Gemini 4 Neon`) и **Squash & Merge** — см. [`CONTRIBUTING.md`](CONTRIBUTING.md) и [`docs/agents/branching-and-versioning.md`](docs/agents/branching-and-versioning.md).
+- **Инструкции и скиллы**: [`AGENTS.md`](AGENTS.md) (`GEMINI.md` — симлинк) и проектные скиллы в `.agents/skills/` (симлинк в `.gemini/skills/`).
+- **Pre-tool и lifecycle-хуки**: защита от утечек секретов, запрет прямого `git push` в `origin/main`, pre-PR проверка модулей/ссылок `README.md` и жёсткий `AI Code Review Gate` (Antigravity) перед `gh pr merge` (`.agents/hooks/secret-guard.py`), автосинк с `origin/main` при старте сессии (`.agents/hooks/session-sync.py`) и контроль контекста оркестратора (`.agents/hooks/context-watch.py`).
+- **Доставка только через PR**: изменения в GitHub `main` идут через короткоживущие ветки, Pull Request, CI-проверки, независимое ревью **Antigravity AI Code Review** (`Gemini 4 Carbon` / `Gemini 4 Neon`) и **Squash & Merge** — см. [`CONTRIBUTING.md`](CONTRIBUTING.md) и [`docs/agents/branching-and-versioning.md`](docs/agents/branching-and-versioning.md).

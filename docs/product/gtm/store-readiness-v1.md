@@ -106,7 +106,7 @@
 | **`TestFlight · Release Candidate`** | [`.github/workflows/testflight-rc.yml`](../../../.github/workflows/testflight-rc.yml) | `Release Candidate` | Авто (`--submit-beta-review`) | `tf-rc-last` |
 
 - **Разовая настройка секретов**: запусти интерактивный визард [`./scripts/setup-testflight-secrets.sh`](../../../scripts/setup-testflight-secrets.sh) — он проведёт через 4 шага (App + 3 группы, API Key `.p8`, Apple Distribution `.p12` + `.mobileprovision`, `gh secret set`) и не оставит временных секретов на диске.
-- **Авто-инкремент и `What to Test`**: [`scripts/asc-testflight-distribute.py`](../../../scripts/asc-testflight-distribute.py) вычисляет следующий монотонный `CURRENT_PROJECT_VERSION` через ASC API, дожидается `VALID`, проставляет Export Compliance (`usesNonExemptEncryption=false`), обновляет `ru` + `en-US` (`<= 4000` символов) и привязывает Beta Group; [`scripts/generate-testflight-notes.py`](../../../scripts/generate-testflight-notes.py) собирает `What to Test` от тега `tf-<group>-last` (опционально через `GEMINI_API_KEY` / `OPENAI_API_KEY` с гарантированным `$0` fallback на детерминированный парсер Conventional Commits).
+- **Авто-инкремент и `What to Test`**: [`scripts/asc-testflight-distribute.py`](../../../scripts/asc-testflight-distribute.py) вычисляет следующий монотонный `CURRENT_PROJECT_VERSION` через ASC API, дожидается `VALID`, проставляет Export Compliance (`usesNonExemptEncryption=false`), обновляет `ru` + `en-US` (`<= 4000` символов) и привязывает Beta Group; [`scripts/generate-testflight-notes.py`](../../../scripts/generate-testflight-notes.py) собирает `What to Test` от тега `tf-<group>-last` (опционально через `GEMINI_API_KEY` с гарантированным `$0` fallback на детерминированный парсер Conventional Commits).
 - **Dry-run без загрузки**: любой из 3 workflow можно запустить с `upload_to_asc: false` (выполнит проверку комплаенса, генерацию заметок и сборку `.xcarchive` без публикации в ASC и без обновления плавающего тега).
 
 **Список GitHub Secrets для TestFlight CI/CD:**
@@ -122,7 +122,6 @@
 | `IOS_DIST_CERT_PASSWORD` | Да | Пароль от `.p12` сертификата (импортируется во временный keychain с очисткой в `if: always()`). |
 | `IOS_PROVISIONING_PROFILE_BASE64` | Да | Однострочный base64 App Store Distribution `.mobileprovision` для `com.iiiivaska.TraVerse`. |
 | `GEMINI_API_KEY` | Опционально | Бесплатный AI-редактор `What to Test` (`gemini-2.5-flash`); при ошибке/отсутствии работает `$0` fallback. |
-| `OPENAI_API_KEY` | Опционально | Резервный AI-редактор `What to Test` (`gpt-4o-mini`, если `GEMINI_API_KEY` не задан). |
 | `TRAVERSE_REVENUECAT_IOS_KEY` | Опционально | Публичный SDK-ключ RevenueCat iOS (пусто → безопасный Free fallback). |
 | `TRAVERSE_SENTRY_EU_DSN` | Опционально | Sentry EU DSN `*.ingest.de.sentry.io` (пусто → локальный spool). |
 | `TRAVERSE_REGION_PACK_CDN_URL` | Опционально | Переопределение CDN URL (по умолчанию live Cloudflare R2). |

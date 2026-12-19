@@ -6,14 +6,14 @@ Reference inventory of active Stage 1 + Stage 2 skills, MCP servers, and verifie
 
 ---
 
-## 1. Active Skills (Cross-Agent Parity: `.agents/skills/` → `.claude/skills/` & `.gemini/skills/`)
+## 1. Active Skills (`.agents/skills/` → `.gemini/skills/`)
 
-All repo-local skills are tracked in [`skills-lock.json`](../../skills-lock.json) and symlinked identically for Antigravity, Claude Code, Codex, Gemini CLI, and Cursor.
+All repo-local skills are tracked in [`skills-lock.json`](../../skills-lock.json) and symlinked for Antigravity / Gemini CLI (legacy `.claude/skills/` symlink is kept intact for repo compatibility).
 
 ### Stage 1 — Product Discovery, Strategy, Design & Verification
 - **Product & Strategy** (`phuryn/pm-skills`): `identify-assumptions-new`, `strategy-red-team`, `pre-mortem`, `monetization-strategy`, `create-prd`, `product-name`
 - **Market, Pricing & Growth** (`coreyhaines31/marketingskills`): `competitor-profiling`, `pricing`, `paywalls`, `onboarding`, `aso`, `marketing-loops`
-- **UX & Mobile UI** (`anthropics/skills`, `wshobson/agents`): `frontend-design`, `webapp-testing`, `mobile-ios-design`, `mobile-android-design`
+- **UX & Mobile UI** (`.agents/skills/`): `frontend-design`, `webapp-testing`, `mobile-ios-design`, `mobile-android-design`
 - **Verification & Store Review** (`obra/superpowers`, `github/awesome-copilot`): `verification-before-completion`, `apple-appstore-reviewer` *(paired with global `tdd`, `implement`, `code-review`, `diagnosing-bugs`, `codebase-design`, `domain-modeling`)*
 - **TraVerse Domain Custom**: `geo-tech-spike`, `architecture-council`, `orchestrator-handoff`, `github-milestones-hygiene`
 
@@ -27,7 +27,7 @@ All repo-local skills are tracked in [`skills-lock.json`](../../skills-lock.json
 - **iOS Native SwiftUI & Swift Concurrency** *(active globally in `~/.agents/skills/` on maintainer machines — not duplicated in `.agents/skills/` to keep context lean)*:
   - `swiftui-expert-skill` (`AvdLee/SwiftUI-Agent-Skill`) — modern SwiftUI state, `@Observable`, iOS 26 Liquid Glass + fallback patterns
   - `swift-concurrency` — `@MainActor`, `Sendable`, structured `async/await` & `AsyncSequence` interop with SKIE
-  - Fresh machine setup: `npx -y skills add AvdLee/SwiftUI-Agent-Skill -g -a codex -y`
+  - Fresh machine setup: `npx -y skills add AvdLee/SwiftUI-Agent-Skill -g -a antigravity -y`
 
 Update installed public repo skills later with `npx skills update -p`.
 
@@ -54,17 +54,15 @@ Every SDK and API cited in `docs/adr/001`–`004` was verified live via `context
 
 ## 3. Active MCP Servers (Zero Secrets in Git)
 
-| Server | Purpose | Claude Code (`.mcp.json`) | Codex (`~/.codex/config.toml`) | Antigravity |
-| --- | --- | --- | --- | --- |
-| **Context7** | Live SDK & API docs | `https://mcp.context7.com/mcp` | `https://mcp.context7.com/mcp` | Official plugin `context7` |
-| **Exa** | Deep neural web & community search | `https://mcp.exa.ai/mcp` | `https://mcp.exa.ai/mcp` | `~/.gemini/config/mcp_config.json` |
-| **Firecrawl** | Clean page/pricing/ToS Markdown scrape (keyless 3-tool profile) | `https://mcp.firecrawl.dev/v2/mcp` | `https://mcp.firecrawl.dev/v2/mcp` | `~/.gemini/config/mcp_config.json` |
-| **Figma** | Inspect/create Figma designs & tokens | `https://mcp.figma.com/mcp` | `https://mcp.figma.com/mcp` | Official plugin `figma` |
-| **Playwright** | Render & verify HTML prototypes / pages | `npx -y @playwright/mcp@latest` | `npx -y @playwright/mcp@latest` | Built-in browser + `chrome-devtools` plugin |
+| Server | Purpose | Project Manifest (`.mcp.json`) | Antigravity |
+| --- | --- | --- | --- |
+| **Context7** | Live SDK & API docs | `https://mcp.context7.com/mcp` | Official plugin `context7` |
+| **Exa** | Deep neural web & community search | `https://mcp.exa.ai/mcp` | `~/.gemini/config/mcp_config.json` |
+| **Firecrawl** | Clean page/pricing/ToS Markdown scrape (keyless 3-tool profile) | `https://mcp.firecrawl.dev/v2/mcp` | `~/.gemini/config/mcp_config.json` |
+| **Figma** | Inspect/create Figma designs & tokens | `https://mcp.figma.com/mcp` | Official plugin `figma` |
+| **Playwright** | Render & verify HTML prototypes / pages | `npx -y @playwright/mcp@latest` | Built-in browser + `chrome-devtools` plugin |
 
 **One-time OAuth sign-in notes**:
-- Codex: run `codex mcp login figma` (and optionally `codex mcp login context7` / `codex mcp login exa` for higher quotas).
-- Claude Code: approve project `.mcp.json` on first session and sign in when prompted by Figma/Exa OAuth.
 - Antigravity: authenticate `Figma` plugin in Plugins Manager when ready; `Exa` and `Firecrawl` keyless endpoints activate on reload.
 
 ---
@@ -80,7 +78,7 @@ Keep these uninstalled until their matching implementation milestone starts so a
 - **Cross-platform Device Control (Mobile MCP)**: `npx -y @mobilenext/mobile-mcp@latest`
 
 ### Store Release & Distribution (Activate Before TestFlight / Play Internal Track)
-Use **CLI + cherry-picked skills** instead of bloated 200+ tool store MCP servers (zero baseline context overhead, identical across Gemini/Claude/Codex and GitHub Actions CI/CD):
+Use **CLI + cherry-picked skills** instead of bloated 200+ tool store MCP servers (zero baseline context overhead, identical across Antigravity / Gemini and GitHub Actions CI/CD):
 
 - **Apple — App Store Connect & TestFlight** (`rorkai/App-Store-Connect-CLI`, `asc` + `rorkai/app-store-connect-cli-skills`):
   - Install CLI: `brew install asc`
@@ -88,7 +86,7 @@ Use **CLI + cherry-picked skills** instead of bloated 200+ tool store MCP server
     ```bash
     npx -y skills add rorkai/app-store-connect-cli-skills \
       -s asc-cli-usage asc-testflight-orchestration asc-release-flow asc-metadata-sync asc-submission-health \
-      -a codex -y
+      -a antigravity -y
     ```
 - **Android — Google Play Console & Testing Tracks** (`tamtom/play-console-cli`, `gplay` + `tamtom/gplay-cli-skills`):
   - Install CLI: `brew tap tamtom/tap && brew install tamtom/tap/gplay`
@@ -96,18 +94,18 @@ Use **CLI + cherry-picked skills** instead of bloated 200+ tool store MCP server
     ```bash
     npx -y skills add tamtom/gplay-cli-skills \
       -s gplay-cli-usage gplay-testers-orchestration gplay-release-flow gplay-metadata-sync \
-      -a codex -y
+      -a antigravity -y
     ```
 - **Pre-submission compliance (iOS & Android)**:
   - `apple-appstore-reviewer` + `aso` (already active in `.agents/skills/`).
   - **[`mjmirza/app-store-compliance`](https://github.com/mjmirza/app-store-compliance)** (OpenRoots ORA 2.3 — free root tier ≤ `$20M` revenue; kept external in `~/repositories/app-store-compliance`, never vendored into repo/SDKs):
     - Wrapper & bootstrap: `./scripts/check-store-compliance.sh --bootstrap --platform ios` (or `android` / `both`)
-    - Automated enforcement: `.agents/hooks/secret-guard.py` (pre-submit guard across all 5 agents) + `.github/workflows/store-compliance.yml` (`release/v*` + `workflow_dispatch`)
+    - Automated enforcement: `.agents/hooks/secret-guard.py` (pre-submit guard) + `.github/workflows/store-compliance.yml` (`release/v*` + `workflow_dispatch`)
     - Manual checklists & templates: `~/repositories/app-store-compliance/docs/PRE-SUBMISSION-CHECKLIST.md` & `templates/REVIEW-NOTES-TEMPLATE.md`.
 
 ### Subscriptions & Telemetry (Activate When Billing / Crash Reporting Integrates)
 - **Subscriptions (RevenueCat)**: RevenueCat MCP `https://mcp.revenuecat.ai/mcp`
-- **Crash Monitoring (Sentry)**: `npx skills add getsentry/skills -a codex -y` + Antigravity `sentry` plugin *(all events MUST pass through the `ADR-003` `Redactor` — zero lat/lon, zero HealthKit metadata)*
+- **Crash Monitoring (Sentry)**: `npx skills add getsentry/skills -a antigravity -y` + Antigravity `sentry` plugin *(all events MUST pass through the `ADR-003` `Redactor` — zero lat/lon, zero HealthKit metadata)*
 - **Product Analytics (PostHog, optional)**: PostHog MCP `https://mcp.posthog.com/mcp` *(zero PII / zero coordinates / zero HealthKit)*
 
 ---

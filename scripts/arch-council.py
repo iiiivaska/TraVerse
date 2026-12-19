@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Dual-model Architecture Advisory Council for TraVerse.
+"""Dual-Gemini Architecture Advisory Council for TraVerse (Antigravity-only).
 
-Convenes two independent senior technical advisors in parallel (strictly read-only,
-zero paid API billing — subscription quotas only):
-  1. Claude Opus (latest in Antigravity catalog, baseline `claude-opus-5-5`,
-     default `--effort medium` to conserve weekly Antigravity Claude quota) via `agy`.
-  2. ChatGPT Astra (latest in Codex catalog, baseline `gpt-6.2-astra`,
-     default `--effort high`) via `codex exec` (ChatGPT subscription OAuth).
+Convenes two independent senior technical lenses in parallel via `agy`
+(strictly read-only, zero paid API billing — Antigravity subscription quota only):
+  1. Gemini Carbon (latest `gemini-*-carbon`, baseline `gemini-4-carbon`,
+     default `--effort high`) — adversarial risk, failure modes, security/privacy,
+     data integrity, and platform/ToS edge-case lens.
+  2. Gemini Neon (latest `gemini-*-neon`, baseline `gemini-4-neon`,
+     default `--effort high`) — systems architecture, module boundaries,
+     alternatives, testability, and MAU unit-economics lens.
 
 Intended ONLY for high-leverage moments: core module architecture plans, ADRs,
 framework/library trade-offs, contested technical choices, and stubborn deep bugs.
@@ -22,7 +24,6 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -44,10 +45,10 @@ def _load_check_secrets_module():
 
 _CHECK_SECRETS = _load_check_secrets_module()
 
-DEFAULT_CLAUDE_MODEL = "claude-opus-5-5"
-DEFAULT_CLAUDE_EFFORT = "medium"
-DEFAULT_ASTRA_MODEL = "gpt-6.2-astra"
-DEFAULT_ASTRA_EFFORT = "high"
+DEFAULT_CARBON_MODEL = "gemini-4-carbon"
+DEFAULT_CARBON_EFFORT = "high"
+DEFAULT_NEON_MODEL = "gemini-4-neon"
+DEFAULT_NEON_EFFORT = "high"
 
 DEFAULT_MAX_CONTEXT_FILE_CHARS = 24_000
 DEFAULT_MAX_CONTEXT_TOTAL_CHARS = 90_000
@@ -73,9 +74,34 @@ _BLOCKED_BINARY_EXTENSIONS = frozenset({
     ".woff", ".woff2", ".ttf", ".otf", ".mp4", ".mov", ".mp3", ".wav",
 })
 
-CLAUDE_OPUS_RE = re.compile(r"^claude-opus-(\d+)(?:[.-](\d+))?(?:[.-](\d+))?(?:-(?:low|medium|high|xhigh|max))?$")
-GPT_ASTRA_RE = re.compile(r"^gpt-(\d+)(?:[.-](\d+))?(?:[.-](\d+))?-astra$")
+GEMINI_CARBON_RE = re.compile(
+    r"^gemini-(\d+)(?:[.-](\d+))?(?:[.-](\d+))?-carbon(?:-(?:low|medium|high|xhigh|max))?$"
+)
+GEMINI_NEON_RE = re.compile(
+    r"^gemini-(\d+)(?:[.-](\d+))?(?:[.-](\d+))?-neon(?:-(?:low|medium|high|xhigh|max))?$"
+)
 EFFORT_SUFFIX_RE = re.compile(r"-(low|medium|high|xhigh|max)$")
+
+ADVISOR_LENSES: dict[str, dict[str, str]] = {
+    "carbon": {
+        "title": "Gemini Carbon — Adversarial Risk & Failure-Mode Lens",
+        "focus": (
+            "Твоя специализация в совете — **Adversarial Risk & Failure-Mode Audit**: "
+            "прицельно ищи скрытые сценарии потери офлайн-данных (`Track`/`Ride`/`Hex`/WAL), "
+            "баги памяти/ABI/JNI/SQLite, гонки потоков, утечки приватности (`Privacy Zone` / HealthKit 5.1.3), "
+            "нарушения ToS/лицензий и деградацию батареи или памяти на слабых устройствах."
+        ),
+    },
+    "neon": {
+        "title": "Gemini Neon — Systems Architecture & Alternatives Lens",
+        "focus": (
+            "Твоя специализация в совете — **Systems Architecture, Simplicity & Alternatives**: "
+            "прицельно оценивай границы модулей и публичных интерфейсов, избыточную сложность (YAGNI), "
+            "жизнеспособные альтернативные паттерны/библиотеки, тестируемость (`tdd` по швам), "
+            "миграционную совместимость схем и влияние на MAU unit-economics."
+        ),
+    },
+}
 
 
 def _version_tuple(match: re.Match[str]) -> tuple[int, int, int]:
@@ -86,12 +112,12 @@ def _version_tuple(match: re.Match[str]) -> tuple[int, int, int]:
     )
 
 
-def pick_latest_claude_opus(model_ids: list[str], fallback: str = DEFAULT_CLAUDE_MODEL) -> str:
-    """Pick the highest-version `claude-opus-*` base model ID from Antigravity's model catalog."""
+def pick_latest_gemini_carbon(model_ids: list[str], fallback: str = DEFAULT_CARBON_MODEL) -> str:
+    """Pick the highest-version `gemini-*-carbon` base model ID from Antigravity's model catalog."""
     best: tuple[tuple[int, int, int], str] | None = None
     for raw in model_ids:
         cleaned = raw.strip()
-        m = CLAUDE_OPUS_RE.match(cleaned)
+        m = GEMINI_CARBON_RE.match(cleaned)
         if not m:
             continue
         base = EFFORT_SUFFIX_RE.sub("", cleaned)
@@ -101,17 +127,18 @@ def pick_latest_claude_opus(model_ids: list[str], fallback: str = DEFAULT_CLAUDE
     return best[1] if best else fallback
 
 
-def pick_latest_astra(model_ids: list[str], fallback: str = DEFAULT_ASTRA_MODEL) -> str:
-    """Pick the highest-version `gpt-*-astra` model ID from Codex's model catalog."""
+def pick_latest_gemini_neon(model_ids: list[str], fallback: str = DEFAULT_NEON_MODEL) -> str:
+    """Pick the highest-version `gemini-*-neon` base model ID from Antigravity's model catalog."""
     best: tuple[tuple[int, int, int], str] | None = None
     for raw in model_ids:
         cleaned = raw.strip()
-        m = GPT_ASTRA_RE.match(cleaned)
+        m = GEMINI_NEON_RE.match(cleaned)
         if not m:
             continue
+        base = EFFORT_SUFFIX_RE.sub("", cleaned)
         ver = _version_tuple(m)
         if best is None or ver > best[0]:
-            best = (ver, cleaned)
+            best = (ver, base)
     return best[1] if best else fallback
 
 
@@ -137,7 +164,7 @@ def _default_exec(
 
 
 def discover_catalog_models(
-    agent: str,
+    agent: str = "antigravity",
     *,
     runner: Callable[..., tuple[int, str, str]] = _default_exec,
 ) -> list[str]:
@@ -276,18 +303,15 @@ def load_context_files(
     return entries
 
 
-def build_council_prompt(
+def _render_council_prompt(
     *,
     topic: str,
     kind: str,
     proposal_text: str,
-    context_files: list[str],
+    inlined_entries: list[dict[str, Any]],
     question: str | None,
-    repo_root: Path = REPO_ROOT,
-    max_context_file_chars: int = DEFAULT_MAX_CONTEXT_FILE_CHARS,
-    max_context_total_chars: int = DEFAULT_MAX_CONTEXT_TOTAL_CHARS,
-    return_metadata: bool = False,
-) -> str | tuple[str, list[dict[str, Any]]]:
+    lens: str | None = None,
+) -> str:
     kind_focus = {
         "architecture": "архитектурный план нового модуля / изменения архитектуры",
         "adr": "черновик ADR (труднообратимое архитектурное решение)",
@@ -296,12 +320,6 @@ def build_council_prompt(
         "tradeoff": "спорный технический компромисс между вариантами",
     }.get(kind, "техническое предложение")
 
-    inlined_entries = load_context_files(
-        context_files,
-        repo_root=repo_root,
-        max_file_chars=max_context_file_chars,
-        max_total_chars=max_context_total_chars,
-    )
     if inlined_entries:
         rendered_files = []
         for entry in inlined_entries:
@@ -324,8 +342,13 @@ def build_council_prompt(
         else ""
     )
 
-    prompt = f"""Ты — независимый главный архитектор-советник проекта TraVerse (офлайн-first велоприложение iOS + Android с Fog of War / H3-гексами, офлайн-маршрутизацией, записью GPS, сравнением с друзьями, велогаражом и импортом треков).
+    lens_block = ""
+    if lens and lens in ADVISOR_LENSES:
+        lens_cfg = ADVISOR_LENSES[lens]
+        lens_block = f"\n## Фокус твоей перспективы ({lens_cfg['title']})\n- {lens_cfg['focus']}\n"
 
+    return f"""Ты — независимый главный архитектор-советник проекта TraVerse (офлайн-first велоприложение iOS + Android с Fog of War / H3-гексами, офлайн-маршрутизацией, записью GPS, сравнением с друзьями, велогаражом и импортом треков).
+{lens_block}
 ## Режим работы (строго)
 - **ТОЛЬКО ЧТЕНИЕ И ЧИСТЫЙ АНАЛИЗ**: не изменяй файлы, не запускай коммиты, не устанавливай пакеты.
 - **БЕЗ ВЫЗОВА ИНСТРУМЕНТОВ**: всё релевантное содержимое `--context-files` уже встроено прямо в этот промпт ниже. **НЕ вызывай никаких инструментов** (`read_file`, `run_command`, поиск по файлам, веб-поиск, MCP и т.д.) — отвечай строго на основе текста предложения и встроенных файлов ниже.
@@ -357,6 +380,35 @@ def build_council_prompt(
 ### 5. Вердикт
 Одно из: `APPROVE` / `APPROVE WITH CHANGES` / `RETHINK` + 1–2 предложения резюме.
 """
+
+
+def build_council_prompt(
+    *,
+    topic: str,
+    kind: str,
+    proposal_text: str,
+    context_files: list[str],
+    question: str | None,
+    lens: str | None = None,
+    repo_root: Path = REPO_ROOT,
+    max_context_file_chars: int = DEFAULT_MAX_CONTEXT_FILE_CHARS,
+    max_context_total_chars: int = DEFAULT_MAX_CONTEXT_TOTAL_CHARS,
+    return_metadata: bool = False,
+) -> str | tuple[str, list[dict[str, Any]]]:
+    inlined_entries = load_context_files(
+        context_files,
+        repo_root=repo_root,
+        max_file_chars=max_context_file_chars,
+        max_total_chars=max_context_total_chars,
+    )
+    prompt = _render_council_prompt(
+        topic=topic,
+        kind=kind,
+        proposal_text=proposal_text,
+        inlined_entries=inlined_entries,
+        question=question,
+        lens=lens,
+    )
     if return_metadata:
         meta = [
             {
@@ -371,7 +423,7 @@ def build_council_prompt(
     return prompt
 
 
-def _build_claude_cmd(*, model: str, effort: str, timeout: int) -> list[str]:
+def _build_agy_cmd(*, model: str, effort: str, timeout: int) -> list[str]:
     return [
         "agy",
         "--model",
@@ -388,25 +440,6 @@ def _build_claude_cmd(*, model: str, effort: str, timeout: int) -> list[str]:
         "stream-json",
         "--print-timeout",
         f"{timeout}s",
-    ]
-
-
-def _build_astra_cmd(*, model: str, effort: str, out_file: str) -> list[str]:
-    return [
-        "codex",
-        "exec",
-        "-m",
-        model,
-        "-c",
-        f'model_reasoning_effort="{effort}"',
-        "-c",
-        'approval_policy="never"',
-        "-s",
-        "read-only",
-        "--ephemeral",
-        "-o",
-        out_file,
-        "-",
     ]
 
 
@@ -454,8 +487,9 @@ def _parse_agy_stream_output(stdout: str) -> tuple[str, str | None]:
     return stdout.strip(), None
 
 
-def _run_claude_advisor(
+def _run_gemini_advisor(
     *,
+    advisor: str,
     prompt: str,
     model: str,
     effort: str,
@@ -464,8 +498,12 @@ def _run_claude_advisor(
 ) -> dict[str, Any]:
     started = time.monotonic()
     env = dict(os.environ)
-    env.pop("ANTHROPIC_API_KEY", None)
-    cmd = _build_claude_cmd(model=model, effort=effort, timeout=timeout)
+    # INVARIANT: strip direct Gemini API keys so `agy` strictly uses Antigravity subscription quota.
+    env.pop("GEMINI_API_KEY", None)
+    env.pop("GOOGLE_API_KEY", None)
+    lens_title = ADVISOR_LENSES.get(advisor, {}).get("title", f"Gemini ({advisor})")
+    label = f"{lens_title} ({model}, Antigravity subscription, effort={effort})"
+    cmd = _build_agy_cmd(model=model, effort=effort, timeout=timeout)
     stdin_payload = json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False) + "\n"
     try:
         rc, out, err = runner(cmd, cwd=REPO_ROOT, env=env, stdin_text=stdin_payload, timeout=timeout + 20)
@@ -473,8 +511,8 @@ def _run_claude_advisor(
         text, parse_error = _parse_agy_stream_output(out)
         ok = rc == 0 and parse_error is None and bool(text)
         return {
-            "advisor": "claude",
-            "label": f"Claude Opus ({model}, Antigravity subscription, effort={effort})",
+            "advisor": advisor,
+            "label": label,
             "model": model,
             "effort": effort,
             "ok": ok,
@@ -485,8 +523,8 @@ def _run_claude_advisor(
         }
     except subprocess.TimeoutExpired:
         return {
-            "advisor": "claude",
-            "label": f"Claude Opus ({model}, Antigravity subscription, effort={effort})",
+            "advisor": advisor,
+            "label": label,
             "model": model,
             "effort": effort,
             "ok": False,
@@ -497,8 +535,8 @@ def _run_claude_advisor(
         }
     except Exception as exc:
         return {
-            "advisor": "claude",
-            "label": f"Claude Opus ({model}, Antigravity subscription, effort={effort})",
+            "advisor": advisor,
+            "label": label,
             "model": model,
             "effort": effort,
             "ok": False,
@@ -507,66 +545,6 @@ def _run_claude_advisor(
             "response": "",
             "error": str(exc)[:500],
         }
-
-
-def _run_astra_advisor(
-    *,
-    prompt: str,
-    model: str,
-    effort: str,
-    timeout: int,
-    runner: Callable[..., tuple[int, str, str]],
-) -> dict[str, Any]:
-    started = time.monotonic()
-    env = dict(os.environ)
-    env.pop("OPENAI_API_KEY", None)
-    with tempfile.NamedTemporaryFile(prefix="arch-council-astra-", suffix=".md", delete=False) as tf:
-        out_file = Path(tf.name)
-
-    cmd = _build_astra_cmd(model=model, effort=effort, out_file=str(out_file))
-    try:
-        rc, stdout, err = runner(cmd, cwd=REPO_ROOT, env=env, stdin_text=prompt, timeout=timeout + 20)
-        elapsed = round(time.monotonic() - started, 1)
-        file_text = out_file.read_text(encoding="utf-8", errors="replace").strip() if out_file.is_file() else ""
-        text = file_text or stdout.strip()
-        ok = rc == 0 and bool(text)
-        return {
-            "advisor": "astra",
-            "label": f"ChatGPT Astra ({model}, Codex/ChatGPT subscription, effort={effort})",
-            "model": model,
-            "effort": effort,
-            "ok": ok,
-            "exit_code": rc,
-            "elapsed_sec": elapsed,
-            "response": text,
-            "error": None if ok else (err.strip() or text or f"codex exited with {rc}")[:500],
-        }
-    except subprocess.TimeoutExpired:
-        return {
-            "advisor": "astra",
-            "label": f"ChatGPT Astra ({model}, Codex/ChatGPT subscription, effort={effort})",
-            "model": model,
-            "effort": effort,
-            "ok": False,
-            "exit_code": 124,
-            "elapsed_sec": round(time.monotonic() - started, 1),
-            "response": "",
-            "error": f"Timed out after {timeout}s",
-        }
-    except Exception as exc:
-        return {
-            "advisor": "astra",
-            "label": f"ChatGPT Astra ({model}, Codex/ChatGPT subscription, effort={effort})",
-            "model": model,
-            "effort": effort,
-            "ok": False,
-            "exit_code": 1,
-            "elapsed_sec": round(time.monotonic() - started, 1),
-            "response": "",
-            "error": str(exc)[:500],
-        }
-    finally:
-        out_file.unlink(missing_ok=True)
 
 
 def render_markdown_report(
@@ -602,7 +580,7 @@ def render_markdown_report(
         "",
         "## Синтез архитектора (заполняется после разбора обеих позиций)",
         "",
-        "| Замечание / идея | Источник (Claude / Astra / Оба) | Решение (`Принять` / `Отклонить` / `На решение фаундеру`) | Обоснование |",
+        "| Замечание / идея | Источник (Carbon / Neon / Оба) | Решение (`Принять` / `Отклонить` / `На решение фаундеру`) | Обоснование |",
         "| --- | --- | --- | --- |",
         "| … | … | … | … |",
         "",
@@ -618,10 +596,10 @@ def convene_council(
     context_files: list[str],
     question: str | None = None,
     reviewers: str = "both",
-    claude_model: str | None = None,
-    claude_effort: str = DEFAULT_CLAUDE_EFFORT,
-    astra_model: str | None = None,
-    astra_effort: str = DEFAULT_ASTRA_EFFORT,
+    carbon_model: str | None = None,
+    carbon_effort: str = DEFAULT_CARBON_EFFORT,
+    neon_model: str | None = None,
+    neon_effort: str = DEFAULT_NEON_EFFORT,
     timeout: int = 300,
     max_context_file_chars: int = DEFAULT_MAX_CONTEXT_FILE_CHARS,
     max_context_total_chars: int = DEFAULT_MAX_CONTEXT_TOTAL_CHARS,
@@ -629,56 +607,79 @@ def convene_council(
     dry_run: bool = False,
     runner: Callable[..., tuple[int, str, str]] = _default_exec,
 ) -> dict[str, Any]:
-    selected: list[str] = ["claude", "astra"] if reviewers == "both" else [reviewers]
+    selected: list[str] = ["carbon", "neon"] if reviewers == "both" else [reviewers]
 
-    resolved_claude = claude_model
-    if "claude" in selected and not resolved_claude:
-        resolved_claude = pick_latest_claude_opus(discover_catalog_models("antigravity", runner=runner))
+    catalog_models: list[str] | None = None
+    needs_catalog = ("carbon" in selected and not carbon_model) or ("neon" in selected and not neon_model)
+    if needs_catalog:
+        catalog_models = discover_catalog_models("antigravity", runner=runner)
 
-    resolved_astra = astra_model
-    if "astra" in selected and not resolved_astra:
-        resolved_astra = pick_latest_astra(discover_catalog_models("codex", runner=runner))
+    resolved_carbon = carbon_model
+    if "carbon" in selected and not resolved_carbon:
+        resolved_carbon = pick_latest_gemini_carbon(catalog_models or [])
 
-    prompt_result = build_council_prompt(
-        topic=topic,
-        kind=kind,
-        proposal_text=proposal_text,
-        context_files=context_files,
-        question=question,
+    resolved_neon = neon_model
+    if "neon" in selected and not resolved_neon:
+        resolved_neon = pick_latest_gemini_neon(catalog_models or [])
+
+    inlined_entries = load_context_files(
+        context_files,
         repo_root=repo_root,
-        max_context_file_chars=max_context_file_chars,
-        max_context_total_chars=max_context_total_chars,
-        return_metadata=True,
+        max_file_chars=max_context_file_chars,
+        max_total_chars=max_context_total_chars,
     )
-    assert isinstance(prompt_result, tuple)
-    prompt, context_meta = prompt_result
+    context_meta = [
+        {
+            "path": e["path"],
+            "originalChars": e["originalChars"],
+            "includedChars": e["includedChars"],
+            "truncated": e["truncated"],
+        }
+        for e in inlined_entries
+    ]
+    prompts_by_advisor = {
+        name: _render_council_prompt(
+            topic=topic,
+            kind=kind,
+            proposal_text=proposal_text,
+            inlined_entries=inlined_entries,
+            question=question,
+            lens=name,
+        )
+        for name in selected
+    }
+    primary_prompt = prompts_by_advisor[selected[0]]
 
     if dry_run:
         plan: list[dict[str, Any]] = []
-        if "claude" in selected:
+        if "carbon" in selected:
             plan.append({
-                "advisor": "claude",
-                "model": resolved_claude,
-                "effort": claude_effort,
-                "quota": "Antigravity subscription (ANTHROPIC_API_KEY stripped)",
+                "advisor": "carbon",
+                "lens": ADVISOR_LENSES["carbon"]["title"],
+                "model": resolved_carbon,
+                "effort": carbon_effort,
+                "quota": "Antigravity subscription (GEMINI_API_KEY/GOOGLE_API_KEY stripped)",
                 "transport": "stdin (stream-json NDJSON)",
-                "command": _build_claude_cmd(
-                    model=resolved_claude or DEFAULT_CLAUDE_MODEL,
-                    effort=claude_effort,
+                "promptChars": len(prompts_by_advisor["carbon"]),
+                "command": _build_agy_cmd(
+                    model=resolved_carbon or DEFAULT_CARBON_MODEL,
+                    effort=carbon_effort,
                     timeout=timeout,
                 ),
             })
-        if "astra" in selected:
+        if "neon" in selected:
             plan.append({
-                "advisor": "astra",
-                "model": resolved_astra,
-                "effort": astra_effort,
-                "quota": "ChatGPT/Codex subscription (OPENAI_API_KEY stripped)",
-                "transport": "stdin",
-                "command": _build_astra_cmd(
-                    model=resolved_astra or DEFAULT_ASTRA_MODEL,
-                    effort=astra_effort,
-                    out_file="<tmpfile>",
+                "advisor": "neon",
+                "lens": ADVISOR_LENSES["neon"]["title"],
+                "model": resolved_neon,
+                "effort": neon_effort,
+                "quota": "Antigravity subscription (GEMINI_API_KEY/GOOGLE_API_KEY stripped)",
+                "transport": "stdin (stream-json NDJSON)",
+                "promptChars": len(prompts_by_advisor["neon"]),
+                "command": _build_agy_cmd(
+                    model=resolved_neon or DEFAULT_NEON_MODEL,
+                    effort=neon_effort,
+                    timeout=timeout,
                 ),
             })
         return {
@@ -686,32 +687,35 @@ def convene_council(
             "dryRun": True,
             "topic": topic,
             "kind": kind,
-            "promptChars": len(prompt),
+            "promptChars": len(primary_prompt),
             "maxContextFileChars": max_context_file_chars,
             "maxContextTotalChars": max_context_total_chars,
             "contextFiles": context_meta,
             "advisors": plan,
-            "prompt": prompt,
+            "prompt": primary_prompt,
+            "prompts": prompts_by_advisor,
         }
 
     results_by_name: dict[str, dict[str, Any]] = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(selected)) as pool:
         futures: dict[str, concurrent.futures.Future[dict[str, Any]]] = {}
-        if "claude" in selected:
-            futures["claude"] = pool.submit(
-                _run_claude_advisor,
-                prompt=prompt,
-                model=resolved_claude or DEFAULT_CLAUDE_MODEL,
-                effort=claude_effort,
+        if "carbon" in selected:
+            futures["carbon"] = pool.submit(
+                _run_gemini_advisor,
+                advisor="carbon",
+                prompt=prompts_by_advisor["carbon"],
+                model=resolved_carbon or DEFAULT_CARBON_MODEL,
+                effort=carbon_effort,
                 timeout=timeout,
                 runner=runner,
             )
-        if "astra" in selected:
-            futures["astra"] = pool.submit(
-                _run_astra_advisor,
-                prompt=prompt,
-                model=resolved_astra or DEFAULT_ASTRA_MODEL,
-                effort=astra_effort,
+        if "neon" in selected:
+            futures["neon"] = pool.submit(
+                _run_gemini_advisor,
+                advisor="neon",
+                prompt=prompts_by_advisor["neon"],
+                model=resolved_neon or DEFAULT_NEON_MODEL,
+                effort=neon_effort,
                 timeout=timeout,
                 runner=runner,
             )
@@ -734,15 +738,15 @@ def convene_council(
 
 
 def run_self_test() -> int:
-    # 1. Dynamic latest-version resolution
-    assert pick_latest_claude_opus(["gemini-4-neon", "claude-opus-5-5", "claude-opus-6-0-high", "claude-sonnet-6-0"]) == "claude-opus-6-0"
-    assert pick_latest_claude_opus(["claude-opus-5-5-medium"]) == "claude-opus-5-5"
-    assert pick_latest_claude_opus(["gemini-4-neon"]) == DEFAULT_CLAUDE_MODEL
-    assert pick_latest_astra(["gpt-6.1-astra", "gpt-6.2-astra", "gpt-6.3-astra", "gpt-7.0-sol"]) == "gpt-6.3-astra"
-    assert pick_latest_astra(["gpt-6.2-sol"]) == DEFAULT_ASTRA_MODEL
+    # 1. Dynamic latest-version resolution (Gemini-only: Carbon + Neon)
+    assert pick_latest_gemini_carbon(["gemini-4-neon", "gemini-4-carbon", "gemini-4.5-carbon-high"]) == "gemini-4.5-carbon"
+    assert pick_latest_gemini_carbon(["gemini-4-carbon-high"]) == "gemini-4-carbon"
+    assert pick_latest_gemini_carbon(["gemini-4-neon"]) == DEFAULT_CARBON_MODEL
+    assert pick_latest_gemini_neon(["gemini-4-carbon", "gemini-4-neon", "gemini-5.0-neon-xhigh"]) == "gemini-5.0-neon"
+    assert pick_latest_gemini_neon(["gemini-4-carbon"]) == DEFAULT_NEON_MODEL
 
-    # 2. Parallel execution + API key stripping + clean combined report
-    seen: dict[str, Any] = {}
+    # 2. Parallel dual-Gemini execution via agy + distinct lenses + API key stripping
+    seen: dict[str, str] = {}
 
     def fake_runner(
         cmd: list[str],
@@ -753,14 +757,13 @@ def run_self_test() -> int:
         timeout: int = 300,
     ) -> tuple[int, str, str]:
         if cmd[:3] == ["orca", "agent", "models"]:
-            agent = cmd[4]
-            if agent == "antigravity":
-                return 0, json.dumps({"ok": True, "result": {"models": [{"id": "claude-opus-5-5"}]}}), ""
-            return 0, json.dumps({"ok": True, "result": {"models": [{"id": "gpt-6.2-astra"}]}}), ""
+            assert cmd[4] == "antigravity"
+            return 0, json.dumps({
+                "ok": True,
+                "result": {"models": [{"id": "gemini-4-carbon"}, {"id": "gemini-4-neon"}]},
+            }), ""
         if cmd[0] == "agy":
-            assert env is not None and "ANTHROPIC_API_KEY" not in env
-            assert "--model" in cmd and "claude-opus-5-5" in cmd
-            assert "--effort" in cmd and "medium" in cmd
+            assert env is not None and "GEMINI_API_KEY" not in env and "GOOGLE_API_KEY" not in env
             assert "--mode" in cmd and "plan" in cmd
             assert "--disable-slash-commands" in cmd
             assert "--input-format" in cmd and "stream-json" in cmd
@@ -768,31 +771,31 @@ def run_self_test() -> int:
             assert stdin_text is not None
             user_msg = json.loads(stdin_text.strip())
             assert user_msg["event"] == "user"
-            assert "H3 storage" in user_msg["message"]["content"]
-            assert "НЕ вызывай никаких инструментов" in user_msg["message"]["content"]
-            seen["claude"] = True
+            content = user_msg["message"]["content"]
+            assert "H3 storage" in content
+            assert "НЕ вызывай никаких инструментов" in content
+            model = cmd[cmd.index("--model") + 1]
+            effort = cmd[cmd.index("--effort") + 1]
+            assert effort == "high"
+            if model == "gemini-4-carbon":
+                assert "Adversarial Risk & Failure-Mode Audit" in content
+                seen["carbon"] = model
+                resp = "### 5. Вердикт\nAPPROVE WITH CHANGES — уточнить SQLite WAL."
+            elif model == "gemini-4-neon":
+                assert "Systems Architecture, Simplicity & Alternatives" in content
+                seen["neon"] = model
+                resp = "### 5. Вердикт\nAPPROVE — схема и швы модулей устойчивы."
+            else:
+                raise AssertionError(f"Unexpected model: {model}")
             ndjson = json.dumps({
                 "event": "result",
-                "result": {
-                    "status": "SUCCESS",
-                    "response": "### 5. Вердикт\nAPPROVE WITH CHANGES — уточнить SQLite WAL.",
-                },
+                "result": {"status": "SUCCESS", "response": resp},
             })
             return 0, ndjson, ""
-        if cmd[0] == "codex":
-            assert env is not None and "OPENAI_API_KEY" not in env
-            assert "-m" in cmd and "gpt-6.2-astra" in cmd
-            assert 'model_reasoning_effort="high"' in cmd
-            assert "-s" in cmd and "read-only" in cmd
-            assert stdin_text and "H3 storage" in stdin_text
-            out_idx = cmd.index("-o") + 1
-            Path(cmd[out_idx]).write_text("### 5. Вердикт\nAPPROVE — схема устойчива.", encoding="utf-8")
-            seen["astra"] = True
-            return 0, "", ""
         raise AssertionError(f"Unexpected cmd: {cmd}")
 
-    os.environ["ANTHROPIC_API_KEY"] = "dummy-must-be-stripped"
-    os.environ["OPENAI_API_KEY"] = "dummy-must-be-stripped"
+    os.environ["GEMINI_API_KEY"] = "dummy-must-be-stripped"
+    os.environ["GOOGLE_API_KEY"] = "dummy-must-be-stripped"
     try:
         res = convene_council(
             topic="H3 storage engine",
@@ -802,15 +805,15 @@ def run_self_test() -> int:
             runner=fake_runner,
         )
     finally:
-        os.environ.pop("ANTHROPIC_API_KEY", None)
-        os.environ.pop("OPENAI_API_KEY", None)
+        os.environ.pop("GEMINI_API_KEY", None)
+        os.environ.pop("GOOGLE_API_KEY", None)
 
     assert res["ok"] is True and res["allSucceeded"] is True
-    assert seen == {"claude": True, "astra": True}
-    assert "SQLite WAL" in res["markdown"] and "схема устойчива" in res["markdown"]
-    assert "Синтез архитектора" in res["markdown"]
+    assert seen == {"carbon": "gemini-4-carbon", "neon": "gemini-4-neon"}
+    assert "SQLite WAL" in res["markdown"] and "схема и швы модулей устойчивы" in res["markdown"]
+    assert "Carbon / Neon / Оба" in res["markdown"]
 
-    # 3. Partial failure resilience (e.g., weekly Claude quota reached -> Astra still returned cleanly)
+    # 3. Partial failure resilience (one Gemini advisor fails -> the other still returns cleanly)
     def partial_fail_runner(
         cmd: list[str],
         *,
@@ -822,11 +825,14 @@ def run_self_test() -> int:
         if cmd[:3] == ["orca", "agent", "models"]:
             return 1, "", "offline"
         if cmd[0] == "agy":
-            return 1, "", "weekly quota exceeded"
-        if cmd[0] == "codex":
-            out_idx = cmd.index("-o") + 1
-            Path(cmd[out_idx]).write_text("Astra review OK", encoding="utf-8")
-            return 0, "", ""
+            model = cmd[cmd.index("--model") + 1]
+            if model == DEFAULT_CARBON_MODEL:
+                return 1, "", "rate limit exceeded"
+            ndjson = json.dumps({
+                "event": "result",
+                "result": {"status": "SUCCESS", "response": "Neon review OK"},
+            })
+            return 0, ndjson, ""
         raise AssertionError(f"Unexpected cmd: {cmd}")
 
     res_partial = convene_council(
@@ -837,8 +843,8 @@ def run_self_test() -> int:
         runner=partial_fail_runner,
     )
     assert res_partial["ok"] is True and res_partial["allSucceeded"] is False
-    assert "weekly quota exceeded" in res_partial["markdown"]
-    assert "Astra review OK" in res_partial["markdown"]
+    assert "rate limit exceeded" in res_partial["markdown"]
+    assert "Neon review OK" in res_partial["markdown"]
 
     print("arch-council self-test: PASS (3 suites)")
     return 0
@@ -846,7 +852,7 @@ def run_self_test() -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Run parallel read-only architecture review with Claude Opus (Antigravity) + ChatGPT Astra (Codex)"
+        description="Run parallel read-only architecture review with Gemini Carbon + Gemini Neon via Antigravity (agy)"
     )
     parser.add_argument("--topic", help="Short title of the architectural plan, ADR, framework choice, or bug")
     parser.add_argument(
@@ -869,11 +875,11 @@ def main() -> int:
         help=f"Max total characters inlined across all context files (default: {DEFAULT_MAX_CONTEXT_TOTAL_CHARS})",
     )
     parser.add_argument("--question", help="Optional focused contested question")
-    parser.add_argument("--reviewers", choices=["both", "claude", "astra"], default="both")
-    parser.add_argument("--claude-model", help="Override Antigravity Claude Opus model ID (default: latest Opus)")
-    parser.add_argument("--claude-effort", choices=["low", "medium", "high"], default=DEFAULT_CLAUDE_EFFORT)
-    parser.add_argument("--astra-model", help="Override Codex Astra model ID (default: latest Astra)")
-    parser.add_argument("--astra-effort", choices=["low", "medium", "high", "xhigh", "max"], default=DEFAULT_ASTRA_EFFORT)
+    parser.add_argument("--reviewers", choices=["both", "carbon", "neon"], default="both")
+    parser.add_argument("--carbon-model", help="Override Antigravity Gemini Carbon model ID (default: latest Carbon)")
+    parser.add_argument("--carbon-effort", choices=["low", "medium", "high", "xhigh"], default=DEFAULT_CARBON_EFFORT)
+    parser.add_argument("--neon-model", help="Override Antigravity Gemini Neon model ID (default: latest Neon)")
+    parser.add_argument("--neon-effort", choices=["low", "medium", "high", "xhigh"], default=DEFAULT_NEON_EFFORT)
     parser.add_argument("--timeout", type=int, default=300, help="Per-advisor timeout in seconds")
     parser.add_argument("--out", help="Optional path to save the combined Markdown report")
     parser.add_argument("--dry-run", action="store_true", help="Resolve models and preview commands without calling models")
@@ -909,10 +915,10 @@ def main() -> int:
             context_files=args.context_files,
             question=args.question,
             reviewers=args.reviewers,
-            claude_model=args.claude_model,
-            claude_effort=args.claude_effort,
-            astra_model=args.astra_model,
-            astra_effort=args.astra_effort,
+            carbon_model=args.carbon_model,
+            carbon_effort=args.carbon_effort,
+            neon_model=args.neon_model,
+            neon_effort=args.neon_effort,
             timeout=args.timeout,
             max_context_file_chars=args.max_context_file_chars,
             max_context_total_chars=args.max_context_total_chars,

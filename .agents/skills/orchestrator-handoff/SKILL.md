@@ -54,7 +54,7 @@ Once the founder approves:
    - **Что завершено в предыдущей сессии**: merged PRs / closed Issues / key commits / updated Figma sections.
    - **Текущее состояние репозитория и воркеров**: `main` HEAD, open PRs/Issues, any active Orca worktrees/workers (with exact IDs and status) or `"активных воркеров нет"`.
    - **Ключевые зафиксированные решения (не пересматривать без причины)**: bullet list of founder decisions (`D-n`, ADRs, locked scope/constraints).
-   - **Следующий блок задач (запустить сразу)**: exact Issue numbers, goal, recommended worker split (`antigravity` Neon vs `codex` Sol/Astra), and first concrete action.
+   - **Следующий блок задач (запустить сразу)**: exact Issue numbers, goal, recommended worker split (`antigravity` `gemini-4-neon` for engineering/research vs `gemini-4-carbon` for high-risk QA/review), and first concrete action.
    - **Риски и открытые вопросы**: any pending items to clarify with the founder via Decisions.
 2. Run the automated handoff launcher with `--approved-by-owner` (inherits exact `agent`, `model`, `effort`, syncs `origin/main`, launches the chat in the main worktree, renames the tab, turns **ON** Decisions via `orca-decisions connect`, opens the Decisions sidebar panel, and sends the unified initial turn):
    ```bash

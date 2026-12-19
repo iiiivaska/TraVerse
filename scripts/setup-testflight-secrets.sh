@@ -501,11 +501,6 @@ if confirm "Хочешь добавить бесплатный GEMINI_API_KEY д
   [[ -n "$GEMINI_API_KEY" ]] && set_secret GEMINI_API_KEY "$GEMINI_API_KEY"
 fi
 
-if confirm "Добавить опциональный OPENAI_API_KEY (fallback AI-редактор gpt-4o-mini)?"; then
-  ask_secret OPENAI_API_KEY "Вставь OPENAI_API_KEY (Enter = пропустить):"
-  [[ -n "$OPENAI_API_KEY" ]] && set_secret OPENAI_API_KEY "$OPENAI_API_KEY"
-fi
-
 if confirm "Добавить опциональные runtime-секреты (RevenueCat iOS / Sentry EU / custom CDN)?"; then
   ask_secret TRAVERSE_REVENUECAT_IOS_KEY "Вставь TRAVERSE_REVENUECAT_IOS_KEY (Enter = пропустить):"
   [[ -n "$TRAVERSE_REVENUECAT_IOS_KEY" ]] && set_secret TRAVERSE_REVENUECAT_IOS_KEY "$TRAVERSE_REVENUECAT_IOS_KEY"
