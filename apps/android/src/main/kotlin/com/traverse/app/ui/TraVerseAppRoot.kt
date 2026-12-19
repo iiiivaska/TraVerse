@@ -1,6 +1,7 @@
 package com.traverse.app.ui
 
 import android.app.Activity
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -28,6 +29,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.traverse.app.di.BillingStorefrontCatalog
 import com.traverse.app.di.RegionPackCatalogBBox
 import com.traverse.app.di.RegionPackDownloadUiState
+import com.traverse.app.di.RegionPackInstallCoordinator
 import com.traverse.app.di.TraVerseAppGraph
 import com.traverse.app.ui.components.LiveMapCameraPolicy
 import com.traverse.app.ui.components.LocalMapHost
@@ -59,13 +61,17 @@ import com.traverse.app.ui.io.AndroidRuntimePermissionPolicy
 import com.traverse.app.ui.io.AndroidShareExportGateway
 import com.traverse.app.ui.io.AndroidWalCrashRecovery
 import com.traverse.app.ui.io.TraVerseRideRecordingService
+import com.traverse.app.ui.model.BikeGarageIntentFactory
+import com.traverse.app.ui.model.InitialQuestTriggerPolicy
 import com.traverse.app.ui.model.PrivacyZoneChooserAction
 import com.traverse.app.ui.model.PrivacyZoneEditorCoordinator
+import com.traverse.app.ui.model.RideHudActiveTimer
 import com.traverse.app.ui.model.TraVerseUiProjector
 import com.traverse.app.ui.navigation.TraVerseDestination
 import com.traverse.app.ui.navigation.TraVerseNavigationState
 import com.traverse.designsystem.TvThemeProvider
 import com.traverse.designsystem.components.TvToastTone
+import com.traverse.designsystem.generated.TvTheme
 import com.traverse.designsystem.generated.TvThemeMode
 import com.traverse.domain.entitlements.ProductSku
 import com.traverse.domain.model.GeoCoordinate
@@ -92,10 +98,14 @@ import com.traverse.storage.AtlasDatabaseSummary
 import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 fun TraVerseAppRoot(
@@ -144,6 +154,10 @@ fun TraVerseAppRoot(
     var currentQuestSectorTitle by rememberSaveable { mutableStateOf<String?>(null) }
     var liveQuestMetrics by remember { mutableStateOf(QuestRouteMetrics.empty()) }
     var liveQuestRoutePoints by remember { mutableStateOf<List<GeoCoordinate>>(emptyList()) }
+    var hasInitialAtlasLoaded by remember(appGraph) { mutableStateOf(false) }
+    val hudActiveTimer = remember(appGraph) { RideHudActiveTimer() }
+    var liveHudElapsedMs by remember(appGraph) { mutableStateOf(0L) }
+    val lastLiveCoordinate by appGraph.lastLiveCoordinate.collectAsStateWithLifecycle()
     var databaseSummary by remember {
         mutableStateOf(
             AtlasDatabaseSummary(
@@ -238,6 +252,7 @@ fun TraVerseAppRoot(
                 )
             }
             currentQuestSectorTitle = plan.sectorTitleRu
+            appGraph.routingAdapter.setDefaultBikeProfile(activeBikeProfile)
             withContext(Dispatchers.IO) {
                 runCatching { appGraph.ensureRoutingOpenForPack() }
             }
@@ -245,11 +260,49 @@ fun TraVerseAppRoot(
         }
     }
 
-    LaunchedEffect(packDownloadState, usePreviewFixtures) {
-        if (!usePreviewFixtures &&
-            packDownloadState is RegionPackDownloadUiState.Installed &&
-            atlasRootState.plannedRoute == null &&
-            !atlasRootState.isRoutingInProgress
+    LaunchedEffect(activeBikeProfile) {
+        appGraph.routingAdapter.setDefaultBikeProfile(activeBikeProfile)
+    }
+
+    LaunchedEffect(activeHudState.phase, activeHudState.startedAtMs) {
+        liveHudElapsedMs = hudActiveTimer.onStateChanged(
+            phase = activeHudState.phase,
+            startedAtMs = activeHudState.startedAtMs,
+            nowMonoMs = SystemClock.elapsedRealtime(),
+        )
+        if (activeHudState.phase == RideRecordingPhase.IDLE || activeHudState.phase == RideRecordingPhase.SUMMARY) {
+            appGraph.updateLastLiveCoordinate(null)
+        }
+        while (activeHudState.phase == RideRecordingPhase.RECORDING) {
+            delay(1_000L)
+            liveHudElapsedMs = hudActiveTimer.elapsedActiveMs(SystemClock.elapsedRealtime())
+        }
+    }
+
+    LaunchedEffect(packDownloadState, atlasRootState.regionPacks) {
+        val installedDir = (packDownloadState as? RegionPackDownloadUiState.Installed)?.packDir ?: return@LaunchedEffect
+        val installedPackId = installedDir.name
+        if (atlasRootState.activeRegionPackId != installedPackId &&
+            atlasRootState.regionPacks.any { it.packId == installedPackId }
+        ) {
+            appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.SelectRegionPack(installedPackId))
+        }
+    }
+
+    LaunchedEffect(
+        packDownloadState,
+        hasInitialAtlasLoaded,
+        atlasRootState.isLoading,
+        usePreviewFixtures,
+    ) {
+        if (InitialQuestTriggerPolicy.shouldAutoGenerateQuest(
+                usePreviewFixtures = usePreviewFixtures,
+                isPackInstalled = packDownloadState is RegionPackDownloadUiState.Installed,
+                hasAtlasLoadedOnce = hasInitialAtlasLoaded,
+                isAtlasLoading = atlasRootState.isLoading,
+                hasPlannedRoute = atlasRootState.plannedRoute != null,
+                isRoutingInProgress = atlasRootState.isRoutingInProgress,
+            )
         ) {
             requestQuestCalculation(questVariantIndex)
         }
@@ -538,10 +591,27 @@ fun TraVerseAppRoot(
             runCatching { AndroidWalCrashRecovery.recoverPendingRides(appGraph) }.getOrDefault(emptyList())
         }
         appGraph.regionPackInstallCoordinator.prefetchCatalog()
+        val initialLoadSettled = CompletableDeferred<Unit>()
+        val initialLoadObserver = launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            var sawLoading = false
+            appGraph.atlasMapViewModel.uiState.collect { st ->
+                if (st.isLoading) {
+                    sawLoading = true
+                } else if (sawLoading) {
+                    initialLoadSettled.complete(Unit)
+                }
+            }
+        }
         appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.Load)
         appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
         appGraph.privacyZoneViewModel.onIntent(PrivacyZoneIntent.Load)
         appGraph.paywallViewModel.onIntent(PaywallIntent.Load(isRideActive = false))
+        try {
+            withTimeoutOrNull(3_000L) { initialLoadSettled.await() }
+        } finally {
+            initialLoadObserver.cancel()
+            hasInitialAtlasLoaded = true
+        }
         if (recoveredRides.isNotEmpty()) {
             appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory)
             appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
@@ -679,9 +749,12 @@ fun TraVerseAppRoot(
             appGraph.postRideSummaryViewModel.effects.collect { effect ->
                 when (effect) {
                     is PostRideSummaryEffect.ExportReady -> {
-                        val currentRide = appGraph.postRideSummaryViewModel.uiState.value.ride
+                        val summaryUi = appGraph.postRideSummaryViewModel.uiState.value
+                        val currentRide = summaryUi.ride
                         val rideTitle = currentRide?.title?.takeIf { it.isNotBlank() } ?: "Заезд TraVerse"
                         val kmText = TraVerseUiProjector.formatDecimal((currentRide?.distanceMeters ?: 0.0) / 1000.0, 1)
+                        val activeZones = maxOf(summaryUi.activePrivacyZoneCount, effect.snapshot.appliedZoneIds.size)
+                        val unlockedHexCount = currentRide?.unlockedHexIds?.size ?: effect.snapshot.maskedHexIds.size
                         try {
                             val artifact = withContext(Dispatchers.IO) {
                                 AndroidShareExportGateway.prepareArtifact(
@@ -689,12 +762,18 @@ fun TraVerseAppRoot(
                                     rideTitle = rideTitle,
                                     distanceKmText = kmText,
                                     snapshot = effect.snapshot,
+                                    theme = TvTheme.AtlasDark,
+                                    activePrivacyZoneCount = activeZones,
+                                    unlockedHexCount = unlockedHexCount,
                                 )
                             }
                             AndroidShareExportGateway.launchSharesheet(context, artifact, rideTitle)
                             shareStatusTone = TvToastTone.Success
-                            shareStatusMessage =
-                                "Защищённый GPX готов (Privacy Zone обрезана на ${artifact.trimmedMeters} м)"
+                            shareStatusMessage = if (activeZones > 0) {
+                                "Открытка 9:16 и защищённый GPX готовы (Privacy Zone обрезана на ${artifact.trimmedMeters} м)"
+                            } else {
+                                "Открытка 9:16 и GPX готовы (Privacy Zone не задана)"
+                            }
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (err: Throwable) {
@@ -844,12 +923,18 @@ fun TraVerseAppRoot(
 
             TraVerseDestination.OnboardingRegionPackDownloading -> {
                 val activePackId = appGraph.localPreferences.activeRegionPackId
-                val catalogEntry = remember(packCatalog, activePackId) {
-                    packCatalog?.packs?.firstOrNull { it.packId == activePackId }
+                val catalogEntry = remember(packCatalog, activePackId, lastLiveCoordinate) {
+                    val packs = packCatalog?.packs.orEmpty()
+                    RegionPackInstallCoordinator.resolvePreferredCatalogEntry(
+                        packs = packs,
+                        lastKnownLocation = lastLiveCoordinate,
+                        preferredPackId = activePackId,
+                    )
                 }
-                LaunchedEffect(activePackId, usePreviewFixtures, hasDeferredRegionPackToWifi) {
+                val resolvedPackId = catalogEntry?.packId ?: activePackId
+                LaunchedEffect(resolvedPackId, usePreviewFixtures, hasDeferredRegionPackToWifi) {
                     if (!usePreviewFixtures && !hasDeferredRegionPackToWifi) {
-                        appGraph.regionPackInstallCoordinator.startOrResume(activePackId)
+                        appGraph.regionPackInstallCoordinator.startOrResume(resolvedPackId)
                     }
                 }
                 val atlas = remember(atlasRootState, usePreviewFixtures, activePrivacyZoneCount) {
@@ -868,7 +953,7 @@ fun TraVerseAppRoot(
                     },
                     onRetryOfflinePack = {
                         hasDeferredRegionPackToWifi = false
-                        appGraph.regionPackInstallCoordinator.startOrResume(activePackId)
+                        appGraph.regionPackInstallCoordinator.startOrResume(resolvedPackId)
                     },
                 )
             }
@@ -1044,8 +1129,27 @@ fun TraVerseAppRoot(
 
             TraVerseDestination.RideHudActiveSunlight -> {
                 val hudState = activeHudState
-                val projectedHud = remember(hudState, usePreviewFixtures, locationPermissionDenied, hasLocationPermission) {
-                    val base = TraVerseUiProjector.projectRideHud(hudState, usePreviewFixtures)
+                val questTargetKm = liveQuestMetrics.distanceKm.takeIf { it > 0.0 }
+                val projectedHud = remember(
+                    hudState,
+                    usePreviewFixtures,
+                    locationPermissionDenied,
+                    hasLocationPermission,
+                    liveHudElapsedMs,
+                    questTargetKm,
+                    liveQuestRoutePoints,
+                    lastLiveCoordinate,
+                    questProjection.questTitle,
+                ) {
+                    val base = TraVerseUiProjector.projectRideHud(
+                        state = hudState,
+                        usePreviewFixtures = usePreviewFixtures,
+                        liveElapsedMs = liveHudElapsedMs,
+                        questTargetKm = questTargetKm,
+                        plannedRoutePoints = liveQuestRoutePoints,
+                        lastLiveCoordinate = lastLiveCoordinate,
+                        questTitle = questProjection.questTitle,
+                    )
                     if (locationPermissionDenied && !hasLocationPermission) {
                         base.copy(statusChipLabel = "НЕТ ДОСТУПА К GPS · РАЗРЕШИТЕ ГЕОЛОКАЦИЮ")
                     } else {
@@ -1089,8 +1193,23 @@ fun TraVerseAppRoot(
                         navigateTo(TraVerseDestination.RideHudActiveSunlight)
                     }
                 }
-                val hud = remember(hudState, usePreviewFixtures) {
-                    TraVerseUiProjector.projectRideHud(hudState, usePreviewFixtures)
+                val hud = remember(
+                    hudState,
+                    usePreviewFixtures,
+                    liveHudElapsedMs,
+                    liveQuestMetrics.distanceKm,
+                    liveQuestRoutePoints,
+                    lastLiveCoordinate,
+                ) {
+                    TraVerseUiProjector.projectRideHud(
+                        state = hudState,
+                        usePreviewFixtures = usePreviewFixtures,
+                        liveElapsedMs = liveHudElapsedMs,
+                        questTargetKm = liveQuestMetrics.distanceKm.takeIf { it > 0.0 },
+                        plannedRoutePoints = liveQuestRoutePoints,
+                        lastLiveCoordinate = lastLiveCoordinate,
+                        questTitle = questProjection.questTitle,
+                    )
                 }
                 RideHudGpsLostTunnelScreen(
                     hud = hud,
@@ -1139,6 +1258,18 @@ fun TraVerseAppRoot(
 
             TraVerseDestination.PostRideShareCardPrivacyZone -> {
                 val summaryState by appGraph.postRideSummaryViewModel.uiState.collectAsStateWithLifecycle()
+                LaunchedEffect(summaryState.ride?.id, activePrivacyZoneCount) {
+                    if (summaryState.ride != null &&
+                        (summaryState.exportPreview == null || summaryState.activePrivacyZoneCount != activePrivacyZoneCount)
+                    ) {
+                        appGraph.postRideSummaryViewModel.onIntent(
+                            PostRideSummaryIntent.PrepareExportPreview(
+                                seed = appGraph.clock.nowEpochMs(),
+                                forSocialShare = true,
+                            ),
+                        )
+                    }
+                }
                 val summary = remember(summaryState, fallbackDescentOverridden, usePreviewFixtures) {
                     TraVerseUiProjector.projectPostRide(summaryState, fallbackDescentOverridden, usePreviewFixtures)
                 }
@@ -1146,6 +1277,7 @@ fun TraVerseAppRoot(
                     summary = summary,
                     shareStatusMessage = shareStatusMessage,
                     shareStatusTone = shareStatusTone,
+                    exportPreview = summaryState.exportPreview,
                     onSharePostcard = {
                         if (summaryState.exportPreview != null) {
                             appGraph.postRideSummaryViewModel.onIntent(PostRideSummaryIntent.ConfirmExport)
@@ -1297,10 +1429,11 @@ fun TraVerseAppRoot(
                             pendingPromotePrimaryBikeId = bikeId
                         }
                         appGraph.bikeGarageViewModel.onIntent(
-                            BikeGarageIntent.UpdateBike(
+                            BikeGarageIntentFactory.buildUpdateBikeIntent(
+                                state = garageRootState,
                                 bikeId = bikeId,
                                 name = name,
-                                brand = profile.storageCode,
+                                profile = profile,
                             ),
                         )
                     },

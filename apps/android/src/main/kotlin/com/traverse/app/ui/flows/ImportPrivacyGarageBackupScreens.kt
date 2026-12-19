@@ -446,14 +446,20 @@ fun GarageBikeDetailDefaultScreen(
                             )
                         }
                     }
-                    TvPillSwitcher(
-                        leftTitle = "ПО УМОЛЧ.",
-                        rightTitle = "ДОПОЛНИТ.",
-                        selection = if (draftMakePrimary) TvPillSelection.Left else TvPillSelection.Right,
-                        onSelect = { selection ->
-                            draftMakePrimary = selection == TvPillSelection.Left
-                        },
-                    )
+                    if (com.traverse.app.ui.model.BikeGarageIntentFactory.shouldShowPrimaryToggleInBikeEditor(
+                            isEditing = isEditing,
+                            activeBikeIsPrimary = garage.activeBikeIsPrimary,
+                        )
+                    ) {
+                        TvPillSwitcher(
+                            leftTitle = "ПО УМОЛЧ.",
+                            rightTitle = "ДОПОЛНИТ.",
+                            selection = if (draftMakePrimary) TvPillSelection.Left else TvPillSelection.Right,
+                            onSelect = { selection ->
+                                draftMakePrimary = selection == TvPillSelection.Left
+                            },
+                        )
+                    }
                 }
             },
             confirmButton = {

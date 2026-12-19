@@ -1,6 +1,7 @@
 package com.traverse.adapters.nativebridge
 
 import com.traverse.domain.model.GeoCoordinate
+import com.traverse.domain.quest.BikeValhallaProfile
 
 object NativeLoaderConfig {
     const val UNIFIED_LIBRARY_NAME: String = "traverse_native_core"
@@ -49,6 +50,27 @@ enum class TvRouteStatus(val code: Int) {
     companion object {
         fun fromCode(code: Int): TvRouteStatus =
             entries.firstOrNull { it.code == code } ?: ERR_INTERNAL
+    }
+}
+
+enum class TvRouteCosting(val code: Int) {
+    BICYCLE(0),
+    ROAD(1),
+    GRAVEL(2),
+    MTB(3),
+    CITY(4),
+    ;
+
+    companion object {
+        fun fromCode(code: Int): TvRouteCosting =
+            entries.firstOrNull { it.code == code } ?: BICYCLE
+
+        fun fromBikeProfile(profile: BikeValhallaProfile): TvRouteCosting = when (profile) {
+            BikeValhallaProfile.CITY -> CITY
+            BikeValhallaProfile.LIGHT_GRAVEL -> GRAVEL
+            BikeValhallaProfile.ROAD -> ROAD
+            BikeValhallaProfile.MTB -> MTB
+        }
     }
 }
 
@@ -285,6 +307,19 @@ interface NativeRoutingBridge {
         searchCutoffMeters: Double,
         stepsFactor: Double,
     ): NativeRouteResponse
+
+    fun route(
+        actorHandle: Long,
+        waypoints: List<GeoCoordinate>,
+        searchCutoffMeters: Double,
+        stepsFactor: Double,
+        costing: TvRouteCosting,
+    ): NativeRouteResponse = route(
+        actorHandle = actorHandle,
+        waypoints = waypoints,
+        searchCutoffMeters = searchCutoffMeters,
+        stepsFactor = stepsFactor,
+    )
 }
 
 interface NativeFogPrepBridge {

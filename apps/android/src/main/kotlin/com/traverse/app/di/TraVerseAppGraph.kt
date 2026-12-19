@@ -85,6 +85,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.io.File
@@ -201,6 +204,7 @@ class TraVerseAppGraph private constructor(
     val regionPackDownloader: AndroidRegionPackDownloadAdapter,
     val regionPackInstallCoordinator: RegionPackInstallCoordinator,
     val maintenanceStore: AndroidFileMaintenanceStore?,
+    private val _lastLiveCoordinate: MutableStateFlow<GeoCoordinate?>,
     private val activityTracker: CurrentActivityTracker?,
     private val uncaughtExceptionBridge: AndroidUncaughtExceptionHandlerBridge,
     private val appScope: CoroutineScope,
@@ -208,11 +212,17 @@ class TraVerseAppGraph private constructor(
 ) : AutoCloseable {
     private val closed = AtomicBoolean(false)
 
+    val lastLiveCoordinate: StateFlow<GeoCoordinate?> = _lastLiveCoordinate.asStateFlow()
+
+    fun updateLastLiveCoordinate(coord: GeoCoordinate?) {
+        _lastLiveCoordinate.value = coord
+    }
+
     internal val regionPackDirectory: File
         get() = File(regionPacksRoot, localPreferences.activeRegionPackId)
 
     private val regionPackRouting = RegionPackRouting(
-        regionPackDirectory, storagePaths.cacheDbFile.absoluteFile.parentFile?.let { it.parentFile ?: it } ?: storagePaths.cacheDbFile.absoluteFile, routingAdapter,
+        { regionPackDirectory }, storagePaths.cacheDbFile.absoluteFile.parentFile?.let { it.parentFile ?: it } ?: storagePaths.cacheDbFile.absoluteFile, routingAdapter,
     )
     internal val foregroundRouting = ForegroundRoutingSession(regionPackRouting::open, routingAdapter::close)
 
@@ -643,6 +653,8 @@ class TraVerseAppGraph private constructor(
                 scope = vmScope,
                 regionPackHexIndex = resolvedRegionPackHexIndex,
             )
+            val lastLiveCoordFlow = MutableStateFlow<GeoCoordinate?>(null)
+            val graphRef = AtomicReference<TraVerseAppGraph?>(null)
             val regionPackInstallCoordinator = RegionPackInstallCoordinator(
                 regionPacksRoot = regionPacksRoot,
                 defaultPackId = localPreferences.activeRegionPackId,
@@ -655,6 +667,13 @@ class TraVerseAppGraph private constructor(
                 onAtlasReload = { atlasMapViewModel.onIntent(AtlasMapIntent.Load) },
                 demHexCountProvider = { packId ->
                     (resolvedDemProvider as? RegionPackDemProvider)?.totalRideableHexCount(packId)
+                },
+                onActivePackIdChanged = { packId ->
+                    localPreferences.activeRegionPackId = packId
+                },
+                lastKnownLocationProvider = { lastLiveCoordFlow.value },
+                onPackMounted = {
+                    runCatching { graphRef.get()?.ensureRoutingOpenForPack() }
                 },
             )
             installCoordinatorRef.set(regionPackInstallCoordinator)
@@ -775,11 +794,12 @@ class TraVerseAppGraph private constructor(
                 regionPackDownloader = regionPackDownloader,
                 regionPackInstallCoordinator = regionPackInstallCoordinator,
                 maintenanceStore = scheduleStore as? AndroidFileMaintenanceStore,
+                _lastLiveCoordinate = lastLiveCoordFlow,
                 activityTracker = activityTracker,
                 uncaughtExceptionBridge = uncaughtExceptionBridge,
                 appScope = if (ownsScope) parentScope else vmScope,
                 ownsScope = true,
-            )
+            ).also { graphRef.set(it) }
         }
 
         private fun createAndroidDriver(
@@ -890,6 +910,17 @@ private class ObservabilityNotifyingRoutingBridge(
         stepsFactor: Double,
     ): com.traverse.adapters.nativebridge.NativeRouteResponse =
         delegate.route(actorHandle, waypoints, searchCutoffMeters, stepsFactor).also { response ->
+            if (response.status != com.traverse.adapters.nativebridge.TvRouteStatus.OK) onNativeEvent()
+        }
+
+    override fun route(
+        actorHandle: Long,
+        waypoints: List<com.traverse.domain.model.GeoCoordinate>,
+        searchCutoffMeters: Double,
+        stepsFactor: Double,
+        costing: com.traverse.adapters.nativebridge.TvRouteCosting,
+    ): com.traverse.adapters.nativebridge.NativeRouteResponse =
+        delegate.route(actorHandle, waypoints, searchCutoffMeters, stepsFactor, costing).also { response ->
             if (response.status != com.traverse.adapters.nativebridge.TvRouteStatus.OK) onNativeEvent()
         }
 }

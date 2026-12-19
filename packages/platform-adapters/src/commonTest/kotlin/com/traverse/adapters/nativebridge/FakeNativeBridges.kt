@@ -143,6 +143,7 @@ class FakeNativeRoutingBridge : NativeRoutingBridge {
     var closeCount: Int = 0
     var lastSearchCutoff: Double? = null
     var lastStepsFactor: Double? = null
+    var lastCosting: TvRouteCosting? = null
 
     private var nextHandle: Long = 200L
     private val openHandles = LinkedHashSet<Long>()
@@ -169,10 +170,25 @@ class FakeNativeRoutingBridge : NativeRoutingBridge {
         waypoints: List<GeoCoordinate>,
         searchCutoffMeters: Double,
         stepsFactor: Double,
+    ): NativeRouteResponse = route(
+        actorHandle = actorHandle,
+        waypoints = waypoints,
+        searchCutoffMeters = searchCutoffMeters,
+        stepsFactor = stepsFactor,
+        costing = TvRouteCosting.BICYCLE,
+    )
+
+    override fun route(
+        actorHandle: Long,
+        waypoints: List<GeoCoordinate>,
+        searchCutoffMeters: Double,
+        stepsFactor: Double,
+        costing: TvRouteCosting,
     ): NativeRouteResponse {
         if (actorHandle !in openHandles) return NativeRouteResponse(status = TvRouteStatus.ERR_INVALID_ARG)
         lastSearchCutoff = searchCutoffMeters
         lastStepsFactor = stepsFactor
+        lastCosting = costing
         return nextResponse
     }
 }
