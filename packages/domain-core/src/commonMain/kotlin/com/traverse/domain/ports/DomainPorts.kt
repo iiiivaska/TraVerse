@@ -18,6 +18,7 @@ import com.traverse.domain.model.Track
 import com.traverse.domain.model.TrackPoint
 import com.traverse.domain.model.TrackSegment
 import com.traverse.domain.model.UuidV7
+import com.traverse.domain.quest.BikeValhallaProfile
 
 /** Injectable wall-clock abstraction for deterministic testing (ADR-004 §2.1). */
 fun interface Clock {
@@ -93,6 +94,12 @@ interface RedactorPort {
 /** Dependency-inverted offline routing port (backed by Layer-0 offline-routing-core, ADR-001 §5). */
 interface RoutingEnginePort {
     suspend fun computeRoute(waypoints: List<GeoCoordinate>): Route?
+
+    // INVARIANT: distinct name + default delegation preserves compatibility with NativeRoutingAdapter and existing fakes.
+    suspend fun computeRouteForProfile(
+        waypoints: List<GeoCoordinate>,
+        profile: BikeValhallaProfile,
+    ): Route? = computeRoute(waypoints)
 }
 
 /** Dependency-inverted 1Hz durable WAL recording port (backed by Layer-0 ride-recording-core). */

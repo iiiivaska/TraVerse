@@ -4,6 +4,7 @@ import com.traverse.adapters.redactor.TraVerseRedactor
 import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.UuidV7Generator
 import com.traverse.domain.ports.Clock
+import com.traverse.domain.ports.RoutingEnginePort
 import com.traverse.domain.quest.BikeValhallaProfile
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -121,5 +122,32 @@ class NativeRoutingAdapterTest {
         assertEquals(TvRouteCosting.GRAVEL, adapter.currentDefaultCosting())
         assertNotNull(adapter.computeRoute(waypoints))
         assertEquals(TvRouteCosting.GRAVEL, bridge.lastCosting)
+    }
+
+    @Test
+    fun computeRouteForProfileViaRoutingEnginePortForwardsBikeProfileCosting() = runTest {
+        val bridge = FakeNativeRoutingBridge()
+        val adapter = NativeRoutingAdapter(
+            bridge = bridge,
+            clock = clock,
+            uuidGenerator = uuidGen,
+            redactor = redactor,
+        )
+        assertTrue(adapter.open("/var/tmp/active_tiles_abc123.tar"))
+        val port: RoutingEnginePort = adapter
+        val waypoints = listOf(GeoCoordinate(55.7510, 37.6170), GeoCoordinate(55.7600, 37.6300))
+
+        assertEquals(TvRouteCosting.BICYCLE, adapter.currentDefaultCosting())
+        val expectedByProfile = mapOf(
+            BikeValhallaProfile.CITY to TvRouteCosting.CITY,
+            BikeValhallaProfile.LIGHT_GRAVEL to TvRouteCosting.GRAVEL,
+            BikeValhallaProfile.ROAD to TvRouteCosting.ROAD,
+            BikeValhallaProfile.MTB to TvRouteCosting.MTB,
+        )
+        for ((profile, expectedCosting) in expectedByProfile) {
+            assertNotNull(port.computeRouteForProfile(waypoints, profile))
+            assertEquals(expectedCosting, bridge.lastCosting)
+        }
+        assertEquals(TvRouteCosting.BICYCLE, adapter.currentDefaultCosting())
     }
 }

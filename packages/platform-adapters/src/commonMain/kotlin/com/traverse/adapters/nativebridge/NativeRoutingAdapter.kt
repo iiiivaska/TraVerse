@@ -102,6 +102,11 @@ class NativeRoutingAdapter(
         profile: BikeValhallaProfile,
     ): Route? = computeRouteWithCosting(waypoints, costing = TvRouteCosting.fromBikeProfile(profile))
 
+    override suspend fun computeRouteForProfile(
+        waypoints: List<GeoCoordinate>,
+        profile: BikeValhallaProfile,
+    ): Route? = computeRoute(waypoints, profile)
+
     private suspend fun computeRouteWithCosting(
         waypoints: List<GeoCoordinate>,
         costing: TvRouteCosting?,

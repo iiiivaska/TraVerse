@@ -54,6 +54,15 @@ data class RegionBBox(
         }
     }
 
+    val center: GeoCoordinate
+        get() = GeoCoordinate(
+            latDeg = (minLat + maxLat) / 2.0,
+            lonDeg = (minLon + maxLon) / 2.0,
+        )
+
+    fun contains(coordinate: GeoCoordinate): Boolean =
+        coordinate.latDeg in minLat..maxLat && coordinate.lonDeg in minLon..maxLon
+
     override fun toString(): String = "RegionBBox(<redacted>)"
 }
 
