@@ -28,6 +28,7 @@ class MultiSourceDeduplicatorTest {
         hexes: Set<HexId>,
         startH3: HexId = startCell,
         bundleId: String? = null,
+        externalSourceId: String? = null,
     ): Ride = Ride(
         id = UuidV7.generate(startMs, rng),
         riderId = riderId,
@@ -38,23 +39,93 @@ class MultiSourceDeduplicatorTest {
         unlockedHexIds = hexes,
         provenance = RideProvenance(
             sourceProvider = provider,
+            externalSourceId = externalSourceId,
             externalSourceBundleId = bundleId,
         ),
     )
 
     @Test
     fun step1SelfWriteFilterSkipsHealthKitRideWrittenByTraVerse() {
-        val selfWrittenHk = makeRide(
+        for (selfBundleId in listOf(
+            "com.traverse.app",
+            "com.iiiivaska.TraVerse",
+            "com.iiiivaska.traverse.app",
+            "com.traverse.simulatorhost",
+        )) {
+            val selfWrittenHk = makeRide(
+                provider = SourceProvider.APPLE_HEALTHKIT,
+                startMs = 1_000_000L,
+                endMs = 2_000_000L,
+                distanceMeters = 10_000.0,
+                hexes = hexRange(100L, 10),
+                bundleId = selfBundleId,
+            )
+            val decision = deduplicator.evaluate(selfWrittenHk, emptyList())
+            assertTrue(decision is DeduplicationDecision.SkipSelfWrite, "Expected SkipSelfWrite for $selfBundleId")
+            assertEquals(selfBundleId, decision.bundleId)
+        }
+    }
+
+    @Test
+    fun step1SelfWriteFilterSkipsHealthKitRideMatchingNativeExternalUuidPrefix() {
+        val prefixedUuid = "${MultiSourceDeduplicator.TRAVERSE_NATIVE_HEALTHKIT_EXTERNAL_UUID_PREFIX}019c0000-0000-7000-8000-000000000001"
+        assertTrue(MultiSourceDeduplicator.isSelfAuthoredExternalUuid(prefixedUuid))
+        assertTrue(MultiSourceDeduplicator.isSelfAuthoredExternalUuid("  $prefixedUuid  "))
+        assertFalse(MultiSourceDeduplicator.isSelfAuthoredExternalUuid(null))
+        assertFalse(MultiSourceDeduplicator.isSelfAuthoredExternalUuid(""))
+        assertFalse(MultiSourceDeduplicator.isSelfAuthoredExternalUuid("strava:123456"))
+
+        val selfByExternalUuidNoBundle = makeRide(
             provider = SourceProvider.APPLE_HEALTHKIT,
-            startMs = 1_000_000L,
-            endMs = 2_000_000L,
-            distanceMeters = 10_000.0,
-            hexes = hexRange(100L, 10),
-            bundleId = "com.traverse.app",
+            startMs = 1_500_000L,
+            endMs = 2_500_000L,
+            distanceMeters = 12_000.0,
+            hexes = hexRange(200L, 10),
+            bundleId = null,
+            externalSourceId = prefixedUuid,
         )
-        val decision = deduplicator.evaluate(selfWrittenHk, emptyList())
-        assertTrue(decision is DeduplicationDecision.SkipSelfWrite)
-        assertEquals("com.traverse.app", decision.bundleId)
+        val decisionNoBundle = deduplicator.evaluate(selfByExternalUuidNoBundle, emptyList())
+        assertTrue(decisionNoBundle is DeduplicationDecision.SkipSelfWrite)
+        assertEquals(MultiSourceDeduplicator.TRAVERSE_NATIVE_HEALTHKIT_EXTERNAL_UUID_PREFIX, decisionNoBundle.bundleId)
+
+        val selfByExternalUuidOtherBundle = makeRide(
+            provider = SourceProvider.APPLE_HEALTHKIT,
+            startMs = 1_600_000L,
+            endMs = 2_600_000L,
+            distanceMeters = 12_000.0,
+            hexes = hexRange(220L, 10),
+            bundleId = "com.apple.health",
+            externalSourceId = prefixedUuid,
+        )
+        val decisionOtherBundle = deduplicator.evaluate(selfByExternalUuidOtherBundle, emptyList())
+        assertTrue(decisionOtherBundle is DeduplicationDecision.SkipSelfWrite)
+        assertEquals("com.apple.health", decisionOtherBundle.bundleId)
+
+        // Third-party HealthKit workout without self bundle or native prefix is NOT skipped
+        val thirdPartyHk = makeRide(
+            provider = SourceProvider.APPLE_HEALTHKIT,
+            startMs = 1_700_000L,
+            endMs = 2_700_000L,
+            distanceMeters = 12_000.0,
+            hexes = hexRange(240L, 10),
+            bundleId = "com.strava.stravaride",
+            externalSourceId = "strava:998877",
+        )
+        val decisionThirdParty = deduplicator.evaluate(thirdPartyHk, emptyList())
+        assertTrue(decisionThirdParty is DeduplicationDecision.KeepAsDistinct)
+
+        // Native GPS ride is never filtered out by the HealthKit self-write guard
+        val nativeRideWithSelfBundle = makeRide(
+            provider = SourceProvider.NATIVE_GPS,
+            startMs = 1_800_000L,
+            endMs = 2_800_000L,
+            distanceMeters = 12_000.0,
+            hexes = hexRange(260L, 10),
+            bundleId = "com.iiiivaska.TraVerse",
+            externalSourceId = prefixedUuid,
+        )
+        val decisionNative = deduplicator.evaluate(nativeRideWithSelfBundle, emptyList())
+        assertTrue(decisionNative is DeduplicationDecision.KeepAsDistinct)
     }
 
     @Test
