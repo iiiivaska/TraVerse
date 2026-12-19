@@ -1,4 +1,135 @@
 import Foundation
+import TraVerseAppCore
+
+public enum RegionPackCatalogSelector {
+    public static let preferredFullMoscowPackId = "ru-mow-moscow"
+    public static let legacyMoscowCenterPackId = "ru-mow-moscow-center"
+
+    public static func bboxArea(of bbox: RegionPackCatalogBBox) -> Double {
+        let latSpan = max(0.0, bbox.maxLat - bbox.minLat)
+        let lonSpan = max(0.0, bbox.maxLon - bbox.minLon)
+        return latSpan * lonSpan
+    }
+
+    public static func contains(point: RedactedGeoPoint, bbox: RegionPackCatalogBBox) -> Bool {
+        guard point.latDeg.isFinite, point.lonDeg.isFinite else { return false }
+        return point.latDeg >= bbox.minLat && point.latDeg <= bbox.maxLat
+            && point.lonDeg >= bbox.minLon && point.lonDeg <= bbox.maxLon
+    }
+
+    public static func selectPreferredPack(
+        from packs: [RegionPackCatalogEntry],
+        userLocation: RedactedGeoPoint? = nil
+    ) -> RegionPackCatalogEntry? {
+        guard !packs.isEmpty else { return nil }
+        if let userLocation {
+            let matching = packs.filter { contains(point: userLocation, bbox: $0.bbox) }
+            if let bestMatching = matching.max(by: { lhs, rhs in
+                let lhsArea = bboxArea(of: lhs.bbox)
+                let rhsArea = bboxArea(of: rhs.bbox)
+                if abs(lhsArea - rhsArea) > 1e-9 {
+                    return lhsArea < rhsArea
+                }
+                return lhs.packId > rhs.packId
+            }) {
+                return bestMatching
+            }
+        }
+        if let fullMoscow = packs.first(where: { $0.packId == preferredFullMoscowPackId }) {
+            return fullMoscow
+        }
+        if let moscowCenter = packs.first(where: { $0.packId == legacyMoscowCenterPackId }) {
+            return moscowCenter
+        }
+        return packs.max(by: { bboxArea(of: $0.bbox) < bboxArea(of: $1.bbox) })
+    }
+
+    public static func selectUpgradeCandidate(
+        installedPackIds: Set<String>,
+        catalogPacks: [RegionPackCatalogEntry],
+        userLocation: RedactedGeoPoint? = nil
+    ) -> RegionPackCatalogEntry? {
+        guard !catalogPacks.isEmpty else { return nil }
+        if let userLocation {
+            let matching = catalogPacks.filter { contains(point: userLocation, bbox: $0.bbox) }
+            if let bestMatching = matching.max(by: { bboxArea(of: $0.bbox) < bboxArea(of: $1.bbox) }),
+               !installedPackIds.contains(bestMatching.packId) {
+                return bestMatching
+            }
+        }
+        if installedPackIds.contains(legacyMoscowCenterPackId),
+           !installedPackIds.contains(preferredFullMoscowPackId),
+           let fullMoscow = catalogPacks.first(where: { $0.packId == preferredFullMoscowPackId }) {
+            return fullMoscow
+        }
+        return nil
+    }
+}
+
+public struct RegionPackAutoUpgradePolicy: Sendable, Equatable {
+    public static let defaultFailureCooldownSeconds: TimeInterval = 15 * 60
+    public static let maxFailureCooldownSeconds: TimeInterval = 60 * 60
+
+    public let baseFailureCooldownSeconds: TimeInterval
+    public private(set) var isInFlight: Bool = false
+    public private(set) var consecutiveFailures: Int = 0
+    public private(set) var lastFailureTimestampSec: TimeInterval?
+    public private(set) var lastAttemptedPackId: String?
+
+    public init(baseFailureCooldownSeconds: TimeInterval = defaultFailureCooldownSeconds) {
+        self.baseFailureCooldownSeconds = max(60.0, baseFailureCooldownSeconds)
+    }
+
+    public var currentBackoffSeconds: TimeInterval {
+        guard consecutiveFailures > 0 else { return 0.0 }
+        let multiplier = pow(2.0, Double(max(0, consecutiveFailures - 1)))
+        return min(baseFailureCooldownSeconds * multiplier, Self.maxFailureCooldownSeconds)
+    }
+
+    public func canStartAutomaticUpgrade(
+        packId: String,
+        isRideActive: Bool,
+        nowSec: TimeInterval
+    ) -> Bool {
+        // INVARIANT: Never trigger background pack auto-upgrade during an active or paused ride.
+        guard !isRideActive else { return false }
+        guard !isInFlight else { return false }
+        if let lastFailure = lastFailureTimestampSec {
+            guard (nowSec - lastFailure) >= currentBackoffSeconds else { return false }
+        }
+        return true
+    }
+
+    public mutating func beginAttempt(packId: String) {
+        isInFlight = true
+        lastAttemptedPackId = packId
+    }
+
+    public mutating func markSucceeded() {
+        isInFlight = false
+        consecutiveFailures = 0
+        lastFailureTimestampSec = nil
+    }
+
+    public mutating func markFailed(at nowSec: TimeInterval) {
+        isInFlight = false
+        consecutiveFailures += 1
+        lastFailureTimestampSec = nowSec
+    }
+
+    public mutating func resetForManualRetryOrNetworkRecovery() {
+        isInFlight = false
+        consecutiveFailures = 0
+        lastFailureTimestampSec = nil
+    }
+
+    public static func resolvedAtlasDownloadProgress(
+        reportedProgress: Double,
+        hasInstalledPack: Bool
+    ) -> Double {
+        hasInstalledPack ? 1.0 : min(max(reportedProgress, 0.0), 1.0)
+    }
+}
 
 public enum RegionPackCatalogError: Error, Equatable, Sendable {
     case unconfiguredBaseURL

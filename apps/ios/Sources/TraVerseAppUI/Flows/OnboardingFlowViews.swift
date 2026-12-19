@@ -373,15 +373,27 @@ public struct OnboardingTrialSoftSkipView: View {
                     )
                 }
 
-                TvPrimaryButton(
-                    title: "НАЧАТЬ 14 ДНЕЙ БЕСПЛАТНО",
-                    state: store.paywall.isPurchaseInProgress ? .loading : .default
-                ) {
-                    store.startSelectedPaywallPurchase()
-                }
+                if store.isDevProUnlockActive {
+                    TvStatusBanner(
+                        title: "DEV PRO АКТИВЕН (DEBUG-СБОРКА)",
+                        message: "В Debug-сборке все функции TraVerse Pro уже открыты — можно сразу переходить к Атласу.",
+                        tone: .amber
+                    )
 
-                TvSecondaryButton(title: "ПРОДОЛЖИТЬ БЕСПЛАТНО (3 КВЕСТА/МЕС)") {
-                    store.continueFreeFromPaywall()
+                    TvPrimaryButton(title: "ОТКРЫТЬ АТЛАС (DEV PRO)") {
+                        store.navigate(to: .mapHomeDefault)
+                    }
+                } else {
+                    TvPrimaryButton(
+                        title: "НАЧАТЬ 14 ДНЕЙ БЕСПЛАТНО",
+                        state: store.paywall.isPurchaseInProgress ? .loading : .default
+                    ) {
+                        store.startSelectedPaywallPurchase()
+                    }
+
+                    TvSecondaryButton(title: "ПРОДОЛЖИТЬ БЕСПЛАТНО (3 КВЕСТА/МЕС)") {
+                        store.continueFreeFromPaywall()
+                    }
                 }
 
             Text("Zero Data Lock-In: твои гексы и треки всегда остаются с тобой.\nАвтопродление $29.99/год после триала. Восстановить покупки · Условия · Приватность.")

@@ -595,11 +595,13 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             return (activeDistanceMeters, activeElapsedMs, activeCells.subtracting(rideBaselineCells).count, store)
         }
         guard let storeRef else { return }
+        let currentLocation = RedactedGeoPoint(latDeg: point.lat, lonDeg: point.lon)
         Task { @MainActor in
             storeRef.handleLiveWalFixRecorded(
                 distanceMeters: distance,
                 elapsedMs: elapsedMs,
-                newHexCount: hexCount
+                newHexCount: hexCount,
+                currentLocation: currentLocation
             )
         }
     }
@@ -608,6 +610,13 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         let storeRef = lock.withLock { store }
         Task { @MainActor in
             storeRef?.handleLiveLocationAuthorizationChange(status, accuracy: accuracy)
+        }
+    }
+
+    public func notifyUserLocationUpdated(_ location: RedactedGeoPoint) {
+        let storeRef = lock.withLock { store }
+        Task { @MainActor in
+            storeRef?.handleLiveUserLocationUpdate(location)
         }
     }
 
@@ -687,14 +696,42 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     }
 
     public func savePrivacyZone(name: String, radiusMeters: Double, center: RedactedGeoPoint?) -> Bool {
-        guard let center else { return false }
-        guard let zone = try? PersistedPrivacyZone.createWithPersistedJitter(
-            name: name,
-            kind: "HOME",
-            center: center,
-            radiusMeters: radiusMeters
-        ) else {
-            return false
+        savePrivacyZone(name: name, radiusMeters: radiusMeters, center: center, updateExisting: false)
+    }
+
+    public func savePrivacyZone(
+        name: String,
+        radiusMeters: Double,
+        center: RedactedGeoPoint?,
+        updateExisting: Bool
+    ) -> Bool {
+        let zone: PersistedPrivacyZone
+        if updateExisting, let existing = (try? persistence.activePrivacyZonesSync())?.first ?? lock.withLock({ persistedPrivacyZones.first }) {
+            let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let clampedRadius = existing.kind == "HOME" ? max(500.0, radiusMeters) : max(100.0, radiusMeters)
+            zone = PersistedPrivacyZone(
+                id: existing.id,
+                name: trimmedName.isEmpty ? existing.name : trimmedName,
+                kind: existing.kind,
+                centerLatDeg: existing.centerLatDeg,
+                centerLonDeg: existing.centerLonDeg,
+                radiusMeters: clampedRadius,
+                jitterLatDeg: existing.jitterLatDeg,
+                jitterLonDeg: existing.jitterLonDeg,
+                createdAtMs: existing.createdAtMs,
+                active: existing.active
+            )
+        } else {
+            guard let center else { return false }
+            guard let created = try? PersistedPrivacyZone.createWithPersistedJitter(
+                name: name,
+                kind: "HOME",
+                center: center,
+                radiusMeters: radiusMeters
+            ) else {
+                return false
+            }
+            zone = created
         }
         do {
             try persistence.savePrivacyZoneSync(zone)

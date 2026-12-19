@@ -328,6 +328,7 @@ extension TraVerseUiStore {
         case .foundingLifetime: paywall.selectedSku = .foundingLifetime
         }
         paywall.errorMessage = state.errorMessage
+        applyDevProEntitlementOverrideIfNeeded()
         syncBillingTrialReminderFromKmp(
             accessTier: paywall.accessTier,
             trialReminderAtEpochMs: state.trialReminderAtEpochMs?.int64Value

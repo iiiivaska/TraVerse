@@ -71,12 +71,162 @@ public struct QuestRouteMetrics: Equatable, Sendable {
     }
 }
 
+public struct QuestOriginResolution: Equatable, Sendable {
+    public let origin: RedactedGeoPoint
+    public let isUsingUserLocation: Bool
+    public let badgeText: String
+
+    public init(origin: RedactedGeoPoint, isUsingUserLocation: Bool, badgeText: String) {
+        self.origin = origin
+        self.isUsingUserLocation = isUsingUserLocation
+        self.badgeText = badgeText
+    }
+}
+
 public enum QuestRouteMetricsCalculator {
     public static let averageCyclingSpeedKmh: Double = 18.0
+    public static let offRouteSnapThresholdMeters: Double = 250.0
     private static let hexSamplingStepMeters: Double = 50.0
     private static let minGradeWindowMeters: Double = 15.0
     private static let maxPlausibleGradePct: Double = 45.0
     private static let maxChartSampleCount: Int = 48
+
+    public static func isPoint(
+        _ point: RedactedGeoPoint,
+        inside bbox: (minLat: Double, maxLat: Double, minLon: Double, maxLon: Double)
+    ) -> Bool {
+        guard point.latDeg.isFinite, point.lonDeg.isFinite else { return false }
+        return point.latDeg >= bbox.minLat && point.latDeg <= bbox.maxLat
+            && point.lonDeg >= bbox.minLon && point.lonDeg <= bbox.maxLon
+    }
+
+    public static func resolveQuestOrigin(
+        userLocation: RedactedGeoPoint?,
+        packBBox: (minLat: Double, maxLat: Double, minLon: Double, maxLon: Double)?,
+        packCenter: RedactedGeoPoint,
+        packDisplayName: String
+    ) -> QuestOriginResolution {
+        let trimmedName = packDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let labelName = trimmedName.isEmpty ? "Region Pack" : trimmedName
+        if let userLocation,
+           userLocation.latDeg.isFinite,
+           userLocation.lonDeg.isFinite {
+            if let packBBox {
+                if isPoint(userLocation, inside: packBBox) {
+                    return QuestOriginResolution(
+                        origin: userLocation,
+                        isUsingUserLocation: true,
+                        badgeText: "Квест от вашей геопозиции"
+                    )
+                }
+                return QuestOriginResolution(
+                    origin: packCenter,
+                    isUsingUserLocation: false,
+                    badgeText: "Квест от центра пака: вы вне зоны \(labelName)"
+                )
+            }
+            return QuestOriginResolution(
+                origin: userLocation,
+                isUsingUserLocation: true,
+                badgeText: "Квест от вашей геопозиции"
+            )
+        }
+        return QuestOriginResolution(
+            origin: packCenter,
+            isUsingUserLocation: false,
+            badgeText: "Квест от центра пака · \(labelName)"
+        )
+    }
+
+    public static func remainingDistanceMeters(
+        from currentLocation: RedactedGeoPoint?,
+        along routePoints: [RedactedGeoPoint],
+        fallbackTotalMeters: Double = 0.0
+    ) -> Double? {
+        let validPoints = routePoints.filter {
+            $0.latDeg.isFinite && $0.lonDeg.isFinite
+                && (-90.0...90.0).contains($0.latDeg)
+                && (-180.0...180.0).contains($0.lonDeg)
+        }
+        guard validPoints.count >= 2 else {
+            return (fallbackTotalMeters.isFinite && fallbackTotalMeters > 0.0) ? fallbackTotalMeters : nil
+        }
+
+        var suffixRemaining = [Double](repeating: 0.0, count: validPoints.count)
+        for idx in stride(from: validPoints.count - 2, through: 0, by: -1) {
+            let seg = LiveLocationFixFilter.haversineMeters(
+                lat1: validPoints[idx].latDeg, lon1: validPoints[idx].lonDeg,
+                lat2: validPoints[idx + 1].latDeg, lon2: validPoints[idx + 1].lonDeg
+            )
+            suffixRemaining[idx] = suffixRemaining[idx + 1] + (seg.isFinite ? max(0.0, seg) : 0.0)
+        }
+
+        guard let currentLocation,
+              currentLocation.latDeg.isFinite,
+              currentLocation.lonDeg.isFinite else {
+            let total = suffixRemaining[0]
+            if total > 0.0 { return total }
+            return (fallbackTotalMeters.isFinite && fallbackTotalMeters > 0.0) ? fallbackTotalMeters : nil
+        }
+
+        var bestDistanceToRoute = Double.greatestFiniteMagnitude
+        var bestRemainingAlongRoute = suffixRemaining[0]
+
+        for idx in 0..<(validPoints.count - 1) {
+            let a = validPoints[idx]
+            let b = validPoints[idx + 1]
+            let projected = projectPoint(currentLocation, ontoSegmentStart: a, end: b)
+            let distToProj = LiveLocationFixFilter.haversineMeters(
+                lat1: currentLocation.latDeg, lon1: currentLocation.lonDeg,
+                lat2: projected.point.latDeg, lon2: projected.point.lonDeg
+            )
+            if distToProj < bestDistanceToRoute {
+                bestDistanceToRoute = distToProj
+                let distProjToB = LiveLocationFixFilter.haversineMeters(
+                    lat1: projected.point.latDeg, lon1: projected.point.lonDeg,
+                    lat2: b.latDeg, lon2: b.lonDeg
+                )
+                bestRemainingAlongRoute = max(0.0, distProjToB) + suffixRemaining[idx + 1]
+            }
+        }
+
+        if bestDistanceToRoute <= offRouteSnapThresholdMeters {
+            return max(0.0, bestDistanceToRoute + bestRemainingAlongRoute)
+        }
+
+        let target = validPoints[validPoints.count - 1]
+        let directMeters = LiveLocationFixFilter.haversineMeters(
+            lat1: currentLocation.latDeg, lon1: currentLocation.lonDeg,
+            lat2: target.latDeg, lon2: target.lonDeg
+        )
+        return directMeters.isFinite ? max(0.0, directMeters) : nil
+    }
+
+    private static func projectPoint(
+        _ p: RedactedGeoPoint,
+        ontoSegmentStart a: RedactedGeoPoint,
+        end b: RedactedGeoPoint
+    ) -> (point: RedactedGeoPoint, t: Double) {
+        let cosLat = max(1e-6, cos(a.latDeg * .pi / 180.0))
+        let ax = 0.0
+        let ay = 0.0
+        let bx = (b.lonDeg - a.lonDeg) * cosLat
+        let by = b.latDeg - a.latDeg
+        let px = (p.lonDeg - a.lonDeg) * cosLat
+        let py = p.latDeg - a.latDeg
+        let dx = bx - ax
+        let dy = by - ay
+        let lenSq = dx * dx + dy * dy
+        guard lenSq > 1e-18 else { return (a, 0.0) }
+        let t = min(1.0, max(0.0, (px * dx + py * dy) / lenSq))
+        return (
+            RedactedGeoPoint(
+                latDeg: a.latDeg + (b.latDeg - a.latDeg) * t,
+                lonDeg: a.lonDeg + (b.lonDeg - a.lonDeg) * t
+            ),
+            t
+        )
+    }
 
     public static func compute(
         routePoints: [RedactedGeoPoint],

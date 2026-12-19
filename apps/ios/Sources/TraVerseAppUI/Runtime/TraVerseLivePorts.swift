@@ -90,7 +90,7 @@ public extension TraVerseUiStore {
             paywall: paywall,
             healthKitOnboarding: healthKitOnboarding
         )
-        refreshTerritory()
+        reloadTerritoryCells()
     }
 }
 #endif

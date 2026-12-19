@@ -21,12 +21,13 @@ enum OfflineAtlasStyle {
         }
         let layers: [[String: Any]] = [
             ["id": "background", "type": "background", "paint": ["background-color": c.surfaceBase.hex]],
+            layer("landcover", "fill", "landcover", ["fill-color": c.surfaceCard.hex, "fill-opacity": 0.65]),
             layer("landuse", "fill", "landuse", ["fill-color": c.surfaceCard.hex]),
             layer("parks", "fill", "park", ["fill-color": c.accentRecordGreenTint.hex]),
             layer("water", "fill", "water", ["fill-color": c.mapCorridorStroke.hex, "fill-opacity": 0.42]),
             layer("waterways", "line", "waterway", ["line-color": c.accentCobaltTint.hex]),
             layer("roads", "line", "transportation", ["line-color": c.inkSecondary.hex, "line-width":
-                ["interpolate", ["linear"], ["zoom"], 12, 0.6, 16, theme.metrics.spacingXs] as [Any]]),
+                ["interpolate", ["linear"], ["zoom"], 8, 0.5, 12, 1.0, 16, theme.metrics.spacingXs] as [Any]]),
             layer("buildings-3d", "fill-extrusion", "building", ["fill-extrusion-color": c.borderSubtle.hex,
                 "fill-extrusion-height": relief ? ["coalesce", ["get", "render_height"], 6] as [Any] : 0 as Any]),
             layer("places", "circle", "place", ["circle-color": c.inkSecondary.hex, "circle-radius": theme.metrics.spacingXs / 2])

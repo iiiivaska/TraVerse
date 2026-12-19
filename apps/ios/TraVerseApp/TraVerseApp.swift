@@ -63,6 +63,7 @@ private final class TraVerseAppController: ObservableObject {
 
     private var started = false
     private var autoDownloadTriggered = false
+    private var autoUpgradePolicy = RegionPackAutoUpgradePolicy()
     private var routeCancellable: AnyCancellable?
     private var activePackTotalBytes: Int64?
     private var activePackTotalHexCount: Int?
@@ -70,11 +71,14 @@ private final class TraVerseAppController: ObservableObject {
     private var activePackBBox: (minLat: Double, maxLat: Double, minLon: Double, maxLon: Double)?
     private var activePackCenter: RedactedGeoPoint?
     private var activePackDisplayName: String = "Region Pack"
+    private var lastQuestOriginUserLocation: RedactedGeoPoint?
     private var questVariantIndex: Int = 0
     private var appGraph: TraVerseAppGraph?
     private var runtimeBridge: TraVerseLiveRuntimeBridge?
     private var mapProvider: LiveMapLibreViewportProvider?
     private var catalogClient: RegionPackCatalogClient?
+    private var regionPackDownloadAdapter: LiveRegionPackDownloadAdapter?
+    private var backgroundUpgradeDownloadAdapter: LiveRegionPackDownloadAdapter?
     private var storagePaths: TraVerseStoragePaths?
     private var atlasStorage: LiveAtlasRideStorage?
     private var catalogEntries: [RegionPackCatalogEntry] = []
@@ -214,6 +218,9 @@ private final class TraVerseAppController: ObservableObject {
             },
             onAuthorizationChange: { [weak bridge] status, accuracy in
                 bridge?.notifyAuthorizationChanged(status, accuracy: accuracy)
+            },
+            onUserLocationUpdate: { [weak bridge] location in
+                bridge?.notifyUserLocationUpdated(location)
             }
         )
         bridge.attachPauseController(locationAdapter)
@@ -243,14 +250,19 @@ private final class TraVerseAppController: ObservableObject {
         let downloadAdapter = LiveRegionPackDownloadAdapter(
             root: paths.regionPacksDirectoryURL,
             catalogClient: catalog,
-            progress: { fraction in
+            progress: { [weak self] fraction in
                 Task { @MainActor in
-                    weakStore?.atlasMap.activeDownloadProgress = fraction
+                    guard let store = weakStore else { return }
+                    let hasInstalled = self?.mapProvider?.hasInstalledPack == true
+                    store.atlasMap.activeDownloadProgress = RegionPackAutoUpgradePolicy.resolvedAtlasDownloadProgress(
+                        reportedProgress: fraction,
+                        hasInstalledPack: hasInstalled
+                    )
                 }
             },
-            byteProgress: { downloadedBytes, totalBytes in
-                Task { @MainActor [weak self] in
-                    guard let store = weakStore else { return }
+            byteProgress: { [weak self] downloadedBytes, totalBytes in
+                Task { @MainActor in
+                    guard let store = weakStore, self?.mapProvider?.hasInstalledPack == false else { return }
                     if totalBytes > 0 {
                         self?.activePackTotalBytes = totalBytes
                         store.activePackTotalBytes = totalBytes
@@ -260,6 +272,14 @@ private final class TraVerseAppController: ObservableObject {
                 }
             }
         )
+        // INVARIANT: Keep background auto-upgrade isolated from foreground onboarding progress so an already-installed pack never displays "СКАЧАТЬ ОФЛАЙН-КАРТУ".
+        let upgradeAdapter = LiveRegionPackDownloadAdapter(
+            root: paths.regionPacksDirectoryURL,
+            catalogClient: catalog
+        )
+
+        self.regionPackDownloadAdapter = downloadAdapter
+        self.backgroundUpgradeDownloadAdapter = upgradeAdapter
 
         let uiStore = TraVerseUiStore(
             liveGraph: graph,
@@ -307,6 +327,9 @@ private final class TraVerseAppController: ObservableObject {
         uiStore.onRegenerateQuest = { [weak self] in
             await self?.regenerateQuest()
         }
+        uiStore.onUserLocationUpdated = { [weak self] location in
+            self?.handleUserLocationUpdate(location)
+        }
 
         let restoredZones = bridge.activePrivacyZones()
         let restoredHexCount = bridge.allUnlockedCellIDs().count
@@ -343,8 +366,54 @@ private final class TraVerseAppController: ObservableObject {
                 self?.handleRouteTransition(route)
             }
 
+        if initialRoute.flow == .atlasMap {
+            uiStore.requestLocationAuthorizationAndStartForegroundTrackingIfNeeded()
+        }
+
         Task { @MainActor [weak self] in
             await self?.refreshCatalogMetadata()
+        }
+    }
+
+    private func handleUserLocationUpdate(_ location: RedactedGeoPoint) {
+        guard let store else { return }
+        if let bbox = activePackBBox {
+            store.atlasMap.isUserOutsideInstalledPackBounds = !QuestRouteMetricsCalculator.isPoint(location, inside: bbox)
+        } else {
+            store.atlasMap.isUserOutsideInstalledPackBounds = false
+        }
+        if store.atlasMap.isUserOutsideInstalledPackBounds,
+           !store.activeRide.isRideActive,
+           !catalogEntries.isEmpty,
+           let packsRoot = storagePaths?.regionPacksDirectoryURL {
+            let installedIds = Set(LiveMapLibreViewportProvider.installedPackDirectories(in: packsRoot).map(\.lastPathComponent))
+            if let candidate = RegionPackCatalogSelector.selectUpgradeCandidate(
+                installedPackIds: installedIds,
+                catalogPacks: catalogEntries,
+                userLocation: location
+            ), autoUpgradePolicy.canStartAutomaticUpgrade(
+                packId: candidate.packId,
+                isRideActive: store.activeRide.isRideActive,
+                nowSec: Date().timeIntervalSince1970
+            ) {
+                let entries = catalogEntries
+                Task { @MainActor [weak self] in
+                    await self?.triggerAutomaticPackUpgradeIfNeeded(installedIds: installedIds, catalogPacks: entries)
+                }
+            }
+        }
+        guard !store.activeRide.isRideActive, activePackDirectory != nil else { return }
+        if let prev = lastQuestOriginUserLocation {
+            let movedMeters = LiveLocationFixFilter.haversineMeters(
+                lat1: prev.latDeg, lon1: prev.lonDeg,
+                lat2: location.latDeg, lon2: location.lonDeg
+            )
+            guard movedMeters >= 300.0 else { return }
+        }
+        lastQuestOriginUserLocation = location
+        Task { @MainActor [weak self] in
+            guard let self, let currentStore = self.store else { return }
+            await self.computeAndApplyQuest(for: currentStore, variantIndex: self.questVariantIndex, updatePackMount: false)
         }
     }
 
@@ -353,13 +422,20 @@ private final class TraVerseAppController: ObservableObject {
         let fetched: RegionPackCatalog?
         if let remote = try? await catalogClient.fetchCatalog() {
             fetched = remote
+            if !autoUpgradePolicy.isInFlight && autoUpgradePolicy.lastFailureTimestampSec != nil {
+                autoUpgradePolicy.resetForManualRetryOrNetworkRecovery()
+            }
         } else {
             fetched = try? await catalogClient.loadCachedCatalog()
         }
         guard let catalog = fetched, !catalog.packs.isEmpty else { return }
         catalogEntries = catalog.packs
-        guard let primary = catalog.packs.first else { return }
+        guard let primary = RegionPackCatalogSelector.selectPreferredPack(
+            from: catalog.packs,
+            userLocation: store.latestUserLocation
+        ) else { return }
 
+        let packsRoot = storagePaths?.regionPacksDirectoryURL ?? FileManager.default.temporaryDirectory
         if mapProvider?.hasInstalledPack == false {
             activePackTotalBytes = primary.totalBytes
             activePackTotalHexCount = primary.hexCount
@@ -369,9 +445,13 @@ private final class TraVerseAppController: ObservableObject {
             store.atlasMap.activePackSizeLabel = Self.formatMegabytes(primary.totalBytes)
             store.atlasMap.activePackVersion = primary.epoch
             store.atlasMap.locationTitle = primary.displayName
-        } else if let installedDir = LiveMapLibreViewportProvider.firstInstalledPackDirectory(
-            in: storagePaths?.regionPacksDirectoryURL ?? FileManager.default.temporaryDirectory
-        ), let match = catalog.packs.first(where: { $0.packId == installedDir.lastPathComponent }) {
+            return
+        }
+
+        let installedDirs = LiveMapLibreViewportProvider.installedPackDirectories(in: packsRoot)
+        let installedIds = Set(installedDirs.map(\.lastPathComponent))
+        if let installedDir = LiveMapLibreViewportProvider.firstInstalledPackDirectory(in: packsRoot),
+           let match = catalog.packs.first(where: { $0.packId == installedDir.lastPathComponent }) {
             activePackTotalBytes = match.totalBytes
             activePackTotalHexCount = match.hexCount
             activePackDisplayName = match.displayName
@@ -383,6 +463,59 @@ private final class TraVerseAppController: ObservableObject {
             store.atlasMap.locationTitle = match.displayName
             await recalculateTerritoryStats()
             await computeAndApplyQuest(for: store, variantIndex: questVariantIndex, updatePackMount: false)
+        }
+
+        await triggerAutomaticPackUpgradeIfNeeded(installedIds: installedIds, catalogPacks: catalog.packs)
+    }
+
+    private func triggerAutomaticPackUpgradeIfNeeded(
+        installedIds: Set<String>,
+        catalogPacks: [RegionPackCatalogEntry]
+    ) async {
+        guard let store,
+              !store.activeRide.isRideActive,
+              let upgradeAdapter = backgroundUpgradeDownloadAdapter,
+              let paths = storagePaths else { return }
+        guard let upgrade = RegionPackCatalogSelector.selectUpgradeCandidate(
+            installedPackIds: installedIds,
+            catalogPacks: catalogPacks,
+            userLocation: store.latestUserLocation
+        ) else { return }
+
+        let nowSec = Date().timeIntervalSince1970
+        guard autoUpgradePolicy.canStartAutomaticUpgrade(
+            packId: upgrade.packId,
+            isRideActive: store.activeRide.isRideActive,
+            nowSec: nowSec
+        ) else { return }
+
+        autoUpgradePolicy.beginAttempt(packId: upgrade.packId)
+        store.atlasMap.locationStatusNotice = "Обновляем офлайн-карту до «\(upgrade.displayName)»…"
+        do {
+            let result = try await upgradeAdapter.resumeDownload(packName: upgrade.packId)
+            if result.isComplete {
+                let targetDir = paths.regionPacksDirectoryURL.appendingPathComponent(upgrade.packId, isDirectory: true)
+                if FileManager.default.fileExists(atPath: targetDir.appendingPathComponent("basemap.pmtiles").path) {
+                    await applyInstalledPack(at: targetDir, to: store, catalogEntry: upgrade)
+                    autoUpgradePolicy.markSucceeded()
+                } else {
+                    autoUpgradePolicy.markFailed(at: Date().timeIntervalSince1970)
+                }
+            } else {
+                autoUpgradePolicy.markFailed(at: Date().timeIntervalSince1970)
+            }
+            store.atlasMap.activeDownloadProgress = RegionPackAutoUpgradePolicy.resolvedAtlasDownloadProgress(
+                reportedProgress: store.atlasMap.activeDownloadProgress,
+                hasInstalledPack: mapProvider?.hasInstalledPack == true
+            )
+            store.atlasMap.locationStatusNotice = nil
+        } catch {
+            autoUpgradePolicy.markFailed(at: Date().timeIntervalSince1970)
+            store.atlasMap.activeDownloadProgress = RegionPackAutoUpgradePolicy.resolvedAtlasDownloadProgress(
+                reportedProgress: store.atlasMap.activeDownloadProgress,
+                hasInstalledPack: mapProvider?.hasInstalledPack == true
+            )
+            store.atlasMap.locationStatusNotice = nil
         }
     }
 
@@ -417,18 +550,25 @@ private final class TraVerseAppController: ObservableObject {
         updatePackMount: Bool
     ) async {
         guard let packDirectory = activePackDirectory,
-              let center = activePackCenter,
+              let packCenter = activePackCenter,
               let bridge = runtimeBridge else {
             store.atlasMap.isRoutingInProgress = false
             return
         }
         let bbox = activePackBBox
         let regionName = activePackDisplayName
+        let originResolution = QuestRouteMetricsCalculator.resolveQuestOrigin(
+            userLocation: store.latestUserLocation,
+            packBBox: bbox,
+            packCenter: packCenter,
+            packDisplayName: regionName
+        )
+        let questCenter = originResolution.origin
         let nativeCore = appGraph?.nativeCore
         let result: ([RedactedGeoPoint], QuestRouteMetrics)? = await Task.detached(priority: .userInitiated) {
             let unlocked = Set(bridge.allUnlockedCellIDs())
             let plan = QuestRouteMetricsCalculator.fogQuestWaypoints(
-                center: center,
+                center: questCenter,
                 bbox: bbox,
                 unlockedCells: unlocked,
                 nativeCore: nativeCore,
@@ -448,11 +588,21 @@ private final class TraVerseAppController: ObservableObject {
 
         if let (routedCoords, metrics) = result {
             if updatePackMount {
-                try? mapProvider?.mountInstalledPack(packDirectory, center: center, route: routedCoords)
+                try? mapProvider?.mountInstalledPack(packDirectory, center: packCenter, route: routedCoords)
             } else {
                 mapProvider?.updateRoute(routedCoords)
             }
-            store.applyQuestMetrics(metrics)
+            let isOutsidePack: Bool = {
+                guard let userLoc = store.latestUserLocation, let bbox else { return false }
+                return !QuestRouteMetricsCalculator.isPoint(userLoc, inside: bbox)
+            }()
+            store.setActiveQuestRoute(routedCoords, totalDistanceMeters: metrics.distanceMeters)
+            store.applyQuestMetrics(
+                metrics,
+                originNotice: originResolution.badgeText,
+                isUsingUserLocation: originResolution.isUsingUserLocation,
+                isOutsideInstalledPackBounds: isOutsidePack
+            )
         } else {
             store.atlasMap.isRoutingInProgress = false
         }
@@ -516,7 +666,7 @@ private final class TraVerseAppController: ObservableObject {
         store.activeRegionPackTotalHexCount = totalHexCount
         await recalculateTerritoryStats(for: store)
         await refreshDatabaseSummary(for: store)
-        store.refreshTerritory()
+        store.reloadTerritoryCells()
     }
 
     private static func loadOrCreateLocalRiderID() -> String {

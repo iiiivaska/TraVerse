@@ -559,63 +559,217 @@ struct TraVerseElevationProfileChart: View {
     }
 }
 
-struct TraVerseGarageDioramaBackdrop: View {
+struct TraVerseDevProBadge: View {
     @Environment(\.tvTheme) private var theme
-    var isCompactThumbnail: Bool = false
+
+    var label: String = "DEV PRO"
 
     var body: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        let shape = RoundedRectangle(cornerRadius: theme.metrics.radiusPill, style: .continuous)
 
-        Canvas { context, size in
-            let w = size.width
-            let h = size.height
-            let sceneH = isCompactThumbnail ? h : min(h * 0.44, w * 0.92)
-            let yOffset = isCompactThumbnail ? 0 : h * 0.06
-            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(theme.colors.surfaceCard))
+        let textColor = theme.mode == .atlasDark ? theme.colors.accentAmber : theme.colors.accentAmberInk
 
-            let floorY = yOffset + sceneH * 0.72
-            let floorRect = CGRect(x: 0, y: floorY, width: w, height: max(h - floorY, 0))
-            context.fill(Path(floorRect), with: .color(theme.colors.surfaceElevated))
+        Text(label)
+            .tvTextStyle(theme.typography.monoCapsule)
+            .foregroundStyle(textColor)
+            .padding(.horizontal, theme.metrics.spacingSm)
+            .padding(.vertical, theme.metrics.spacingXs)
+            .background(theme.colors.accentAmberTint, in: shape)
+            .overlay(shape.strokeBorder(theme.colors.accentAmberBorder, lineWidth: sizing.hairline))
+            .accessibilityLabel(label)
+    }
+}
 
-            let podium = CGRect(x: w * 0.12, y: yOffset + sceneH * 0.66, width: w * 0.76, height: sceneH * 0.14)
-            context.fill(Path(roundedRect: podium, cornerRadius: theme.metrics.radiusSm), with: .color(theme.colors.surfaceDock))
-            context.stroke(Path(roundedRect: podium, cornerRadius: theme.metrics.radiusSm), with: .color(theme.colors.borderSubtle), lineWidth: sizing.hairline)
+struct TraVerseNavigationBackBar: View {
+    @Environment(\.tvTheme) private var theme
 
-            let wallMap = CGRect(x: w * 0.56, y: yOffset + sceneH * 0.12, width: w * 0.30, height: sceneH * 0.36)
-            context.fill(Path(roundedRect: wallMap, cornerRadius: theme.metrics.radiusSm), with: .color(theme.colors.surfaceInversePill))
-            var wallRoute = Path()
-            wallRoute.move(to: CGPoint(x: wallMap.minX + wallMap.width * 0.2, y: wallMap.maxY - wallMap.height * 0.2))
-            wallRoute.addQuadCurve(
-                to: CGPoint(x: wallMap.maxX - wallMap.width * 0.2, y: wallMap.minY + wallMap.height * 0.25),
-                control: CGPoint(x: wallMap.midX, y: wallMap.midY - wallMap.height * 0.1)
-            )
-            context.stroke(wallRoute, with: .color(theme.colors.accentCorridor), lineWidth: sizing.borderStrong)
+    let title: String
+    var trailingBadge: String? = nil
+    let onBack: () -> Void
 
-            let wheelR = min(w, sceneH) * 0.14
-            let wheelY = yOffset + sceneH * 0.58
-            let rearWheel = CGPoint(x: w * 0.34, y: wheelY)
-            let frontWheel = CGPoint(x: w * 0.66, y: wheelY)
-            for wheel in [rearWheel, frontWheel] {
-                let rect = CGRect(x: wheel.x - wheelR, y: wheel.y - wheelR, width: wheelR * 2, height: wheelR * 2)
-                context.stroke(Path(ellipseIn: rect), with: .color(theme.colors.inkPrimary), lineWidth: sizing.borderStrong * 1.4)
+    var body: some View {
+        let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        let pillShape = RoundedRectangle(cornerRadius: theme.metrics.radiusPill, style: .continuous)
+
+        HStack(spacing: theme.metrics.spacingSm) {
+            Button(action: onBack) {
+                HStack(spacing: theme.metrics.spacingXs) {
+                    Text("←")
+                        .tvTextStyle(theme.typography.bodyMedium)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(theme.colors.inkPrimary)
+                    Text("Назад")
+                        .tvTextStyle(theme.typography.bodyCaption)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(theme.colors.inkPrimary)
+                }
+                .padding(.horizontal, theme.metrics.spacingMd)
+                .frame(minWidth: theme.metrics.touchMin, minHeight: theme.metrics.touchMin)
+                .background(theme.colors.surfaceDock, in: pillShape)
+                .overlay(pillShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Назад")
 
-            let bb = CGPoint(x: w * 0.48, y: wheelY)
-            let seatTop = CGPoint(x: w * 0.43, y: yOffset + sceneH * 0.38)
-            let headTop = CGPoint(x: w * 0.59, y: yOffset + sceneH * 0.39)
-            var frame = Path()
-            frame.move(to: rearWheel)
-            frame.addLine(to: bb)
-            frame.addLine(to: headTop)
-            frame.addLine(to: seatTop)
-            frame.addLine(to: rearWheel)
-            frame.move(to: seatTop)
-            frame.addLine(to: bb)
-            frame.move(to: headTop)
-            frame.addLine(to: frontWheel)
-            context.stroke(frame, with: .color(theme.colors.accentRecordGreen), style: StrokeStyle(lineWidth: sizing.borderStrong * 1.6, lineCap: .round, lineJoin: .round))
+            Text(title)
+                .tvTextStyle(theme.typography.monoCapsule)
+                .foregroundStyle(theme.colors.inkPrimary)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            if let trailingBadge {
+                TraVerseDevProBadge(label: trailingBadge)
+            }
         }
-        .accessibilityHidden(true)
+    }
+}
+
+struct TraVerseBottomTabBar: View {
+    @Environment(\.tvTheme) private var theme
+    @ObservedObject var store: TraVerseUiStore
+
+    var body: some View {
+        let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        let activeTab = store.activePrimaryTab
+        let pillShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
+
+        VStack(spacing: 0) {
+            Rectangle()
+                .fill(theme.colors.borderSubtle)
+                .frame(height: sizing.hairline)
+
+            HStack(spacing: theme.metrics.spacingXs) {
+                ForEach(TraVersePrimaryTab.allCases) { tab in
+                    let isSelected = tab == activeTab
+                    Button {
+                        store.selectTab(tab)
+                    } label: {
+                        VStack(spacing: theme.metrics.spacingXs) {
+                            TvIconView(
+                                tab.icon,
+                                size: theme.metrics.spacingLg,
+                                color: isSelected ? theme.colors.accentCorridor : theme.colors.inkMuted
+                            )
+                            Text(tab.title)
+                                .tvTextStyle(theme.typography.monoCapsule)
+                                .foregroundStyle(isSelected ? theme.colors.inkPrimary : theme.colors.inkMuted)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin)
+                        .padding(.vertical, theme.metrics.spacingXs)
+                        .background(
+                            isSelected ? theme.colors.surfaceCard : Color.clear,
+                            in: pillShape
+                        )
+                        .overlay(
+                            pillShape.strokeBorder(
+                                isSelected ? theme.colors.borderSubtle : Color.clear,
+                                lineWidth: sizing.hairline
+                            )
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(tab.title)
+                    .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+                }
+            }
+            .padding(.horizontal, theme.metrics.spacingSm)
+            .padding(.top, theme.metrics.spacingXs)
+            .padding(.bottom, theme.metrics.spacingSm)
+            .background(theme.colors.surfaceDock)
+        }
+    }
+}
+
+struct TraVerseLocationDeniedBanner: View {
+    @Environment(\.tvTheme) private var theme
+
+    let onOpenSettings: () -> Void
+
+    var body: some View {
+        let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        let shape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
+
+        VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
+            TvStatusBanner(
+                title: "ДОСТУП К GPS ОТКЛЮЧЁН",
+                message: "Разрешите геолокацию в Настройках, чтобы видеть синюю точку, строить квесты от вас и записывать заезды.",
+                tone: .amber
+            )
+            TvSecondaryButton(title: "ОТКРЫТЬ НАСТРОЙКИ") {
+                onOpenSettings()
+            }
+        }
+        .padding(theme.metrics.spacingSm)
+        .background(theme.colors.surfaceDock, in: shape)
+        .overlay(shape.strokeBorder(theme.colors.accentAmberBorder, lineWidth: sizing.hairline))
+    }
+}
+
+struct TraVerseGarageBikeHeroCard: View {
+    @Environment(\.tvTheme) private var theme
+
+    let bikeName: String
+    let profileTag: String
+    let profileSubtitle: String
+    let totalDistanceLabel: String
+    let rideCount: Int
+    let isDefault: Bool
+
+    var body: some View {
+        let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
+        let pillShape = RoundedRectangle(cornerRadius: theme.metrics.radiusPill, style: .continuous)
+
+        VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
+            HStack(alignment: .top, spacing: theme.metrics.spacingSm) {
+                VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
+                    HStack(spacing: theme.metrics.spacingXs) {
+                        Text(profileTag)
+                            .tvTextStyle(theme.typography.monoCapsule)
+                            .foregroundStyle(theme.colors.accentCorridor)
+                            .padding(.horizontal, theme.metrics.spacingSm)
+                            .padding(.vertical, theme.metrics.spacingXs)
+                            .background(theme.colors.accentCobaltTint, in: pillShape)
+
+                        if isDefault {
+                            Text("ПО УМОЛЧ.")
+                                .tvTextStyle(theme.typography.monoCapsule)
+                                .foregroundStyle(theme.colors.inkSecondary)
+                                .padding(.horizontal, theme.metrics.spacingSm)
+                                .padding(.vertical, theme.metrics.spacingXs)
+                                .background(theme.colors.surfaceElevated, in: pillShape)
+                        }
+                    }
+
+                    Text(bikeName)
+                        .tvTextStyle(theme.typography.headingH1)
+                        .foregroundStyle(theme.colors.inkPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Text(profileSubtitle)
+                        .tvTextStyle(theme.typography.bodyCaption)
+                        .foregroundStyle(theme.colors.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                VStack(alignment: .trailing, spacing: theme.metrics.spacingXs) {
+                    Text(totalDistanceLabel)
+                        .tvTextStyle(theme.typography.headingH2)
+                        .foregroundStyle(theme.colors.inkPrimary)
+                    Text("\(rideCount) RIDE")
+                        .tvTextStyle(theme.typography.monoCapsule)
+                        .foregroundStyle(theme.colors.inkMuted)
+                }
+            }
+        }
+        .padding(theme.metrics.spacingLg)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.colors.surfaceCard, in: cardShape)
+        .overlay(cardShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
     }
 }
 
@@ -623,7 +777,10 @@ struct TraVerseMiniGarageThumbnail: View {
     @Environment(\.tvTheme) private var theme
 
     var body: some View {
-        TraVerseGarageDioramaBackdrop(isCompactThumbnail: true)
-            .background(theme.colors.surfaceElevated)
+        ZStack {
+            theme.colors.accentCobaltTint
+            TvIconView(.hexagon, size: theme.metrics.spacing2xl, color: theme.colors.accentCorridor)
+        }
+        .accessibilityHidden(true)
     }
 }

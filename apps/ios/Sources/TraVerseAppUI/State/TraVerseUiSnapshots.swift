@@ -29,6 +29,43 @@ public enum TraVerseBulkImportPhase: String, CaseIterable, Sendable, Equatable, 
     case cancelled
 }
 
+public enum TraVerseBuildEntitlementPolicy {
+    public static var isCompileTimeDevProUnlockEnabled: Bool {
+        #if TRAVERSE_DEV_PRO_UNLOCK
+        return true
+        #else
+        return false
+        #endif
+    }
+}
+
+public enum TraVersePrimaryTab: String, CaseIterable, Identifiable, Sendable, Equatable, Hashable {
+    case atlas
+    case garage
+    case importBackup
+    case settings
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .atlas: return "Атлас"
+        case .garage: return "Гараж"
+        case .importBackup: return "Импорт"
+        case .settings: return "Приватность"
+        }
+    }
+
+    public var icon: TvIcon {
+        switch self {
+        case .atlas: return .hexagon
+        case .garage: return .layers
+        case .importBackup: return .refresh
+        case .settings: return .shield
+        }
+    }
+}
+
 public enum TraVerseAccessTier: String, CaseIterable, Sendable, Equatable, Hashable {
     case free
     case proTrial
@@ -113,6 +150,10 @@ public struct AtlasMapUiSnapshot: Sendable, Equatable {
     public var questPrimaryMetaDark: String
     public var questSecondaryMetaDark: String
     public var questEstimatedMinutes: Int
+    public var questOriginNotice: String?
+    public var isQuestUsingUserLocation: Bool
+    public var isUserOutsideInstalledPackBounds: Bool
+    public var locationStatusNotice: String?
     public var reliefElevationGainText: String
     public var reliefMaxGradeText: String
     public var reliefPeakLabel: String
@@ -148,6 +189,10 @@ public struct AtlasMapUiSnapshot: Sendable, Equatable {
         questPrimaryMetaDark: String = "10.4 КМ · +24 ГЕКСА H3",
         questSecondaryMetaDark: String = "VALHALLA · ГОРОД",
         questEstimatedMinutes: Int = 20,
+        questOriginNotice: String? = nil,
+        isQuestUsingUserLocation: Bool = false,
+        isUserOutsideInstalledPackBounds: Bool = false,
+        locationStatusNotice: String? = nil,
         reliefElevationGainText: String = "+142 М",
         reliefMaxGradeText: String = "МАКС 5.4%",
         reliefPeakLabel: String = "118 М · ПИК",
@@ -182,6 +227,10 @@ public struct AtlasMapUiSnapshot: Sendable, Equatable {
         self.questPrimaryMetaDark = questPrimaryMetaDark
         self.questSecondaryMetaDark = questSecondaryMetaDark
         self.questEstimatedMinutes = max(0, questEstimatedMinutes)
+        self.questOriginNotice = questOriginNotice
+        self.isQuestUsingUserLocation = isQuestUsingUserLocation
+        self.isUserOutsideInstalledPackBounds = isUserOutsideInstalledPackBounds
+        self.locationStatusNotice = locationStatusNotice
         self.reliefElevationGainText = reliefElevationGainText
         self.reliefMaxGradeText = reliefMaxGradeText
         self.reliefPeakLabel = reliefPeakLabel

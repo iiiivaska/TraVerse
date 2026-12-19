@@ -15,7 +15,21 @@ public struct PaywallProOfferView: View {
         let pillShape = RoundedRectangle(cornerRadius: theme.metrics.radiusPill, style: .continuous)
 
         TraVerseScrollableColumn {
+            TraVerseNavigationBackBar(
+                title: "TRAVERSE PRO",
+                trailingBadge: store.isDevProUnlockActive ? "DEV PRO" : nil,
+                onBack: { store.navigateBack() }
+            )
+
             headerActions(sizing: sizing, pillShape: pillShape)
+
+                if store.isDevProUnlockActive {
+                    TvStatusBanner(
+                        title: "DEV PRO · DEBUG-СБОРКА",
+                        message: "В этой Debug-сборке все функции TraVerse Pro (квесты, гараж, зоны приватности, экспорт) разблокированы автоматически. В Release/TestFlight действует стандартный App Store Paywall.",
+                        tone: .amber
+                    )
+                }
 
                 Text("Весь мир офлайн\nс TraVerse Pro")
                     .tvTextStyle(theme.typography.headingH1)
@@ -179,6 +193,12 @@ public struct PaywallProFreeComparisonView: View {
         let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
 
         TraVerseScrollableColumn {
+            TraVerseNavigationBackBar(
+                title: "FREE VS PRO",
+                trailingBadge: store.isDevProUnlockActive ? "DEV PRO" : nil,
+                onBack: { store.navigateBack() }
+            )
+
             TvInverseHeaderPill(title: "ЧЕСТНОЕ СРАВНЕНИЕ", value: "FREE · PRO · LIFETIME")
 
                 Text("Щедрый Free навсегда.\nPro — для новых горизонтов.")
