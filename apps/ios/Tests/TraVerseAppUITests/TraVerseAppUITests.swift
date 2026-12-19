@@ -402,7 +402,8 @@ final class TraVerseAppUITests: XCTestCase {
             healthKitImportPort: hkImport,
             routeGpxExportPort: routeExport,
             regionPackDownloadPort: packDownload,
-            intentForwarder: forwarder
+            intentForwarder: forwarder,
+            privacyZone: .liveEmpty
         )
 
         store.navigate(to: .onboardingRegionPack)
@@ -536,7 +537,8 @@ final class TraVerseAppUITests: XCTestCase {
         let store = TraVerseUiStore(
             appGraph: env.graph,
             initialRoute: .mapHomeDefault,
-            intentForwarder: forwarder
+            intentForwarder: forwarder,
+            privacyZone: .liveEmpty
         )
 
         store.startQuestRide()
@@ -674,7 +676,8 @@ final class TraVerseAppUITests: XCTestCase {
             appGraph: env.graph,
             initialRoute: .settingsPrivacyZoneEdit,
             mapViewportProvider: nil,
-            intentForwarder: forwarder
+            intentForwarder: forwarder,
+            privacyZone: .liveEmpty
         )
         let fallbackRoot = TraVerseRootView(store: fallbackStore)
         #if os(macOS)
@@ -844,7 +847,8 @@ final class TraVerseAppUITests: XCTestCase {
         let store = TraVerseUiStore(
             appGraph: env.graph,
             initialRoute: .mapHomeDefault,
-            intentForwarder: forwarder
+            intentForwarder: forwarder,
+            privacyZone: .liveEmpty
         )
 
         store.startQuestRide(questTitle: "Короткий выезд")
@@ -956,7 +960,8 @@ final class TraVerseAppUITests: XCTestCase {
         let store = TraVerseUiStore(
             appGraph: env.graph,
             initialRoute: .mapHomeDefault,
-            intentForwarder: forwarder
+            intentForwarder: forwarder,
+            privacyZone: .liveEmpty
         )
 
         store.startQuestRide(questTitle: "Утренний выезд")
@@ -1032,7 +1037,8 @@ final class TraVerseAppUITests: XCTestCase {
         let store = TraVerseUiStore(
             appGraph: env.graph,
             initialRoute: .mapHomeDefault,
-            intentForwarder: forwarder
+            intentForwarder: forwarder,
+            privacyZone: .liveEmpty
         )
 
         store.startQuestRide(questTitle: "Тест отказа старта")

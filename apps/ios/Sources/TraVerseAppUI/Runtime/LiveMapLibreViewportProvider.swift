@@ -43,6 +43,78 @@ public enum FogViewportCoveragePolicy {
     }
 }
 
+public struct MapOverlaySyncPlan: Equatable, Sendable {
+    public let reloadStyle: Bool
+    public let syncFog: Bool
+    public let syncRoute: Bool
+    public let syncPrivacyZone: Bool
+    public let syncUserLocation: Bool
+
+    public var needsAnyOverlaySync: Bool {
+        syncFog || syncRoute || syncPrivacyZone || syncUserLocation
+    }
+
+    public static let allOverlays = MapOverlaySyncPlan(
+        reloadStyle: false,
+        syncFog: true,
+        syncRoute: true,
+        syncPrivacyZone: true,
+        syncUserLocation: true
+    )
+
+    public static func compute(
+        themeModeChanged: Bool,
+        reliefModeChanged: Bool,
+        providerChanged: Bool,
+        basemapChanged: Bool,
+        fogVisibilityChanged: Bool,
+        revisionChanged: Bool,
+        styleChanged: Bool,
+        privacyZoneMaskedChanged: Bool,
+        privacyPreviewChanged: Bool,
+        privacyRadiusChanged: Bool,
+        userLocationChanged: Bool,
+        locationAuthorizedChanged: Bool
+    ) -> MapOverlaySyncPlan {
+        let reloadStyle = themeModeChanged || reliefModeChanged || providerChanged || basemapChanged
+        if reloadStyle {
+            return MapOverlaySyncPlan(
+                reloadStyle: true,
+                syncFog: false,
+                syncRoute: false,
+                syncPrivacyZone: false,
+                syncUserLocation: false
+            )
+        }
+        let syncFog = fogVisibilityChanged || revisionChanged || styleChanged || privacyZoneMaskedChanged
+        let syncRoute = revisionChanged || styleChanged || privacyZoneMaskedChanged
+        let syncPrivacyZone = styleChanged || privacyPreviewChanged || privacyRadiusChanged
+        let syncUserLocation = styleChanged || userLocationChanged || locationAuthorizedChanged
+        return MapOverlaySyncPlan(
+            reloadStyle: false,
+            syncFog: syncFog,
+            syncRoute: syncRoute,
+            syncPrivacyZone: syncPrivacyZone,
+            syncUserLocation: syncUserLocation
+        )
+    }
+}
+
+public enum FogLayerZOrderPolicy {
+    public static let aboveFogLayerIds: Set<String> = [
+        "route",
+        "privacy-zone-fill",
+        "privacy-zone-stroke",
+        "privacy-zone-center",
+        "user-location-halo",
+        "user-location-dot",
+    ]
+
+    public static func lowestAnchorLayerId(in existingLayerIds: [String]) -> String? {
+        existingLayerIds.first(where: { aboveFogLayerIds.contains($0) })
+    }
+}
+
 @MainActor
 public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, ObservableObject {
     public nonisolated static let defaultOverviewCenter = RedactedGeoPoint(latDeg: 55.751244, lonDeg: 37.618423)
@@ -720,18 +792,21 @@ private struct AtlasMapView: UIViewRepresentable {
         let previous = delegate.view
         let basemapChanged = previous.basemap != basemap
         // INVARIANT: Reloading map.styleJSON tears down PMTiles vector tiles and causes blank-map flashes; only reload styleJSON when basemap, theme mode, relief 3D style, or provider identity changes.
-        let styleReloadNeeded = previous.theme.mode != theme.mode
-            || previous.settings.isReliefMode != settings.isReliefMode
-            || previous.provider !== provider
-            || basemapChanged
-        let overlayRefreshNeeded = previous.settings.isFogOverlayVisible != settings.isFogOverlayVisible
-            || previous.revision != revision
-            || previous.settings.style != settings.style
-            || previous.settings.privacyZoneMasked != settings.privacyZoneMasked
-            || previous.privacyPreviewCenter != privacyPreviewCenter
-            || previous.settings.privacyRadiusMeters != settings.privacyRadiusMeters
-            || previous.latestUserLocation != latestUserLocation
-            || previous.settings.isLocationAuthorized != settings.isLocationAuthorized
+        // Pure 1Hz GPS ticks and Privacy Zone radius drags update only their MLNShapeSource in-place without triggering fog submitViewport overscan.
+        let syncPlan = MapOverlaySyncPlan.compute(
+            themeModeChanged: previous.theme.mode != theme.mode,
+            reliefModeChanged: previous.settings.isReliefMode != settings.isReliefMode,
+            providerChanged: previous.provider !== provider,
+            basemapChanged: basemapChanged,
+            fogVisibilityChanged: previous.settings.isFogOverlayVisible != settings.isFogOverlayVisible,
+            revisionChanged: previous.revision != revision,
+            styleChanged: previous.settings.style != settings.style,
+            privacyZoneMaskedChanged: previous.settings.privacyZoneMasked != settings.privacyZoneMasked,
+            privacyPreviewChanged: previous.privacyPreviewCenter != privacyPreviewCenter,
+            privacyRadiusChanged: previous.settings.privacyRadiusMeters != settings.privacyRadiusMeters,
+            userLocationChanged: previous.latestUserLocation != latestUserLocation,
+            locationAuthorizedChanged: previous.settings.isLocationAuthorized != settings.isLocationAuthorized
+        )
         let recenterRequested = previous.recenterRevision != recenterRevision
 
         delegate.view = self
@@ -757,7 +832,7 @@ private struct AtlasMapView: UIViewRepresentable {
             map.contentInset.bottom = viewDockInset
         }
 
-        if styleReloadNeeded {
+        if syncPlan.reloadStyle {
             map.styleJSON = delegate.style(self)
             if basemapChanged, basemap != nil, !delegate.hasAutoCenteredOnUserLocation {
                 let target = LiveMapLibreViewportProvider.resolveRecenterTarget(
@@ -774,8 +849,8 @@ private struct AtlasMapView: UIViewRepresentable {
                     animated: false
                 )
             }
-        } else if overlayRefreshNeeded {
-            delegate.syncDynamicOverlays(on: map)
+        } else if syncPlan.needsAnyOverlaySync {
+            delegate.syncDynamicOverlays(on: map, plan: syncPlan)
         }
 
         if !isPostcard,
@@ -891,12 +966,24 @@ private struct AtlasMapView: UIViewRepresentable {
             syncDynamicOverlays(on: map, style: style)
         }
 
-        func syncDynamicOverlays(on map: MLNMapView, style overrideStyle: MLNStyle? = nil) {
+        func syncDynamicOverlays(
+            on map: MLNMapView,
+            style overrideStyle: MLNStyle? = nil,
+            plan: MapOverlaySyncPlan = .allOverlays
+        ) {
             guard let style = overrideStyle ?? map.style else { return }
-            syncFogOverlay(on: map, style: style)
-            syncRouteOverlay(on: style)
-            syncPrivacyZoneOverlay(on: map, style: style)
-            syncUserLocationPuck(on: map, style: style)
+            if plan.syncFog {
+                syncFogOverlay(on: map, style: style)
+            }
+            if plan.syncRoute {
+                syncRouteOverlay(on: style)
+            }
+            if plan.syncPrivacyZone {
+                syncPrivacyZoneOverlay(on: map, style: style)
+            }
+            if plan.syncUserLocation {
+                syncUserLocationPuck(on: map, style: style)
+            }
         }
 
         private func syncUserLocationPuck(on map: MLNMapView, style: MLNStyle) {
@@ -955,8 +1042,10 @@ private struct AtlasMapView: UIViewRepresentable {
                 ))
                 if style.layer(withIdentifier: Self.fogLayerId) == nil {
                     let layer = AtlasFogLayer(controller)
-                    if let routeLayer = style.layer(withIdentifier: Self.routeLayerId) {
-                        style.insertLayer(layer, below: routeLayer)
+                    let layerIds = style.layers.map(\.identifier)
+                    if let anchorId = FogLayerZOrderPolicy.lowestAnchorLayerId(in: layerIds),
+                       let anchorLayer = style.layer(withIdentifier: anchorId) {
+                        style.insertLayer(layer, below: anchorLayer)
                     } else {
                         style.addLayer(layer)
                     }

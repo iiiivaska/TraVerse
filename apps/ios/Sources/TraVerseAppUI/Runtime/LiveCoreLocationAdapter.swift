@@ -488,10 +488,18 @@ extension CLLocationManager: LocationManagerControlling {
         #if os(iOS)
         activityType = .fitness
         pausesLocationUpdatesAutomatically = false
-        // INVARIANT: setting allowsBackgroundLocationUpdates=true without UIBackgroundModes: location throws NSInternalInconsistencyException.
+        // INVARIANT: setting allowsBackgroundLocationUpdates=true without UIBackgroundModes: location throws NSInternalInconsistencyException;
+        // disabling it outside active rides is mandatory for Apple 2.5.4 compliance.
         if allowsBackgroundUpdates {
             allowsBackgroundLocationUpdates = true
             showsBackgroundLocationIndicator = true
+        } else {
+            if allowsBackgroundLocationUpdates {
+                allowsBackgroundLocationUpdates = false
+            }
+            if showsBackgroundLocationIndicator {
+                showsBackgroundLocationIndicator = false
+            }
         }
         #endif
     }
@@ -533,6 +541,7 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
     private var _isUpdatingLocation = false
     private var _isMonitoringForegroundLocation = false
     private var _latestUserLocation: RedactedGeoPoint?
+    private let _hasBackgroundLocationCapability: Bool
     private var _backgroundLocationEnabled = false
     private var _activeRideId: String?
     private var _isPaused = false
@@ -563,12 +572,13 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
         self.onUserLocationUpdate = onUserLocationUpdate
         self._authorizationStatus = Self.mapAuthorizationStatus(resolvedManager.authorizationStatus)
         self._accuracyAuthorization = Self.mapAccuracyAuthorization(resolvedManager.accuracyAuthorization)
+        self._hasBackgroundLocationCapability = Self.hasLocationBackgroundMode(in: bundle)
         super.init()
 
-        let canUseBackground = Self.hasLocationBackgroundMode(in: bundle)
+        // INVARIANT: Apple 2.5.4 — keep background GPS + blue indicator OFF by default and during passive Atlas monitoring; enable ONLY inside startBackgroundSession() for an active ride.
         resolvedManager.delegate = self
-        resolvedManager.configureFitnessBackgroundSession(allowsBackgroundUpdates: canUseBackground)
-        self._backgroundLocationEnabled = canUseBackground
+        resolvedManager.configureFitnessBackgroundSession(allowsBackgroundUpdates: false)
+        self._backgroundLocationEnabled = false
     }
 
     public static func hasLocationBackgroundMode(in bundle: Bundle = .main) -> Bool {
@@ -687,6 +697,7 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
                 return !alreadyActive
             }
             if shouldStart {
+                manager.configureFitnessBackgroundSession(allowsBackgroundUpdates: false)
                 manager.startUpdatingLocation()
             }
         case .denied, .restricted:
@@ -709,7 +720,7 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
         switch authorizationStatus {
         case .notDetermined:
             manager.requestWhenInUseAuthorization()
-        case .authorizedWhenInUse where isBackgroundLocationEnabled:
+        case .authorizedWhenInUse where _hasBackgroundLocationCapability:
             manager.requestAlwaysAuthorization()
         default:
             break
@@ -761,17 +772,24 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
     }
 
     public func stopBackgroundSession() {
-        let wasUpdating = lock.withLock { () -> Bool in
-            let prev = _isUpdatingLocation
+        let (wasUpdating, wasBackgroundEnabled) = lock.withLock { () -> (Bool, Bool) in
+            let prevUpdating = _isUpdatingLocation
+            let prevBackground = _backgroundLocationEnabled
             _isUpdatingLocation = false
+            // INVARIANT: Reset _isMonitoringForegroundLocation when stopping CLLocationManager so post-ride Atlas can restart live blue-dot updates.
+            _isMonitoringForegroundLocation = false
+            _backgroundLocationEnabled = false
             _activeRideId = nil
             _isPaused = false
             _currentSegmentIndex = 0
             _hasRecordedFixInCurrentSegment = false
-            return prev
+            return (prevUpdating, prevBackground)
         }
         if wasUpdating {
             manager.stopUpdatingLocation()
+        }
+        if wasUpdating || wasBackgroundEnabled {
+            manager.configureFitnessBackgroundSession(allowsBackgroundUpdates: false)
         }
         #if os(iOS)
         if #available(iOS 17.0, *) {
@@ -860,6 +878,7 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
         } else if shouldStopForegroundOnly {
             manager.stopUpdatingLocation()
         } else if shouldStartForeground {
+            manager.configureFitnessBackgroundSession(allowsBackgroundUpdates: false)
             manager.startUpdatingLocation()
         }
         onAuthorizationChange?(mappedStatus, mappedAccuracy)

@@ -145,6 +145,14 @@ public final class TraVerseUiStore: ObservableObject {
         isDevProUnlockActive || paywall.accessTier.hasProAccess
     }
 
+    public var canCreateAdditionalGarageBike: Bool {
+        effectiveHasProAccess || (bikeGarage.bikes.isEmpty && bikeGarage.bikeCount == 0)
+    }
+
+    public var canCreateAdditionalPrivacyZone: Bool {
+        effectiveHasProAccess || privacyZone.activeZoneCount == 0 || privacyZone.isExistingZoneCenterLocked
+    }
+
     internal func applyDevProEntitlementOverrideIfNeeded() {
         guard isDevProUnlockActive else { return }
         paywall.accessTier = .proActive
@@ -242,6 +250,28 @@ public final class TraVerseUiStore: ObservableObject {
                 handleLiveUserLocationUpdate(existing)
             }
         }
+    }
+
+    public func stopForegroundLocationTrackingIfIdle() {
+        guard !activeRide.isRideActive else { return }
+        guard let foregroundSession = appGraph?.locationSession as? any ForegroundLocationSessionPort else { return }
+        foregroundSession.stopForegroundLocationMonitoring()
+    }
+
+    public func handleAppDidEnterBackground() {
+        guard !activeRide.isRideActive else { return }
+        stopForegroundLocationTrackingIfIdle()
+    }
+
+    public func handleAppDidBecomeActive() {
+        guard !activeRide.isRideActive else { return }
+        if Self.routeNeedsPassiveForegroundLocation(currentRoute) {
+            requestLocationAuthorizationAndStartForegroundTrackingIfNeeded()
+        }
+    }
+
+    public static func routeNeedsPassiveForegroundLocation(_ route: TraVerseScreenRoute) -> Bool {
+        route.flow == .atlasMap || route == .settingsPrivacyZoneEdit
     }
 
     public func handleLiveUserLocationUpdate(_ point: RedactedGeoPoint) {
@@ -353,24 +383,31 @@ public final class TraVerseUiStore: ObservableObject {
             appGraph?.atlasMap.loadAtlas()
             requestLocationAuthorizationAndStartForegroundTrackingIfNeeded()
         case .postRideShareCard:
+            stopForegroundLocationTrackingIfIdle()
             preparePostcardExportPreview()
         case .settingsPrivacyZoneEdit:
             privacyZone.statusMessage = nil
             (mapViewportProvider as? LiveMapLibreViewportProvider)?.setPrivacyZonePreviewCenter(privacyZone.selectedCenter)
             appGraph?.privacyZone.loadZones()
             refreshDatabaseSummary()
+            requestLocationAuthorizationAndStartForegroundTrackingIfNeeded()
         case .garageBikeDetail:
+            stopForegroundLocationTrackingIfIdle()
             bikeGarage.statusMessage = nil
             appGraph?.bikeGarage.loadGarage()
         case .settingsBackupManualZip:
+            stopForegroundLocationTrackingIfIdle()
             refreshDatabaseSummary()
         case .paywallProOffer, .paywallProFreeComparison:
+            stopForegroundLocationTrackingIfIdle()
             appGraph?.paywall.load(isRideActive: activeRide.isRideActive)
             if billingPort != nil {
                 Task { await loadPaywallState() }
             }
         default:
-            break
+            if !Self.routeNeedsPassiveForegroundLocation(route) {
+                stopForegroundLocationTrackingIfIdle()
+            }
         }
     }
 
@@ -644,6 +681,7 @@ public final class TraVerseUiStore: ObservableObject {
                 let dispatched = forwarder.startRide(title: questTitle ?? atlasMap.questTitleLight)
                 guard dispatched else {
                     graph.locationSession.stopBackgroundSession()
+                    requestLocationAuthorizationAndStartForegroundTrackingIfNeeded()
                     atlasMap.errorMessage = "Не удалось запустить WAL-запись заезда в ядре."
                     return
                 }
@@ -1114,16 +1152,27 @@ public final class TraVerseUiStore: ObservableObject {
     }
 
     public func savePrivacyZone() {
+        // INVARIANT: ADR-004 — Free tier allows 1 Privacy Zone (editing that existing zone remains allowed); adding a 2nd+ zone requires Pro.
+        if !effectiveHasProAccess && privacyZone.activeZoneCount >= 1 && !privacyZone.isExistingZoneCenterLocked {
+            privacyZone.errorMessage = nil
+            privacyZone.statusMessage = nil
+            navigate(to: .paywallProOffer)
+            return
+        }
+
         privacyZone.errorMessage = nil
         privacyZone.statusMessage = nil
         privacyZone.isSaving = true
         defer { privacyZone.isSaving = false }
 
+        let isUpdatingExisting = privacyZone.isExistingZoneCenterLocked && privacyZone.activeZoneCount >= 1
+
         if let forwarder = intentForwarder {
             let saved = forwarder.savePrivacyZone(
                 name: privacyZone.zoneName,
                 radiusMeters: Double(privacyZone.radiusMeters),
-                center: privacyZone.selectedCenter
+                center: privacyZone.selectedCenter,
+                updateExisting: isUpdatingExisting
             )
             guard saved else {
                 privacyZone.errorMessage = privacyZone.selectedCenter == nil
@@ -1131,7 +1180,9 @@ public final class TraVerseUiStore: ObservableObject {
                     : "Не удалось сохранить Privacy Zone."
                 return
             }
-            privacyZone.activeZoneCount = max(1, privacyZone.activeZoneCount)
+            if !isUpdatingExisting {
+                privacyZone.activeZoneCount += 1
+            }
             atlasMap.privacyZoneMasked = true
             postRide.activePrivacyZoneCount = privacyZone.activeZoneCount
             privacyZone.statusMessage = "Privacy Zone «\(privacyZone.zoneName)» сохранена (\(privacyZone.formattedRadiusLower))"
@@ -1144,7 +1195,9 @@ public final class TraVerseUiStore: ObservableObject {
             return
         }
 
-        privacyZone.activeZoneCount = max(1, privacyZone.activeZoneCount)
+        if !isUpdatingExisting {
+            privacyZone.activeZoneCount += 1
+        }
         atlasMap.privacyZoneMasked = true
         postRide.activePrivacyZoneCount = privacyZone.activeZoneCount
         privacyZone.statusMessage = "Privacy Zone «\(privacyZone.zoneName)» сохранена (\(privacyZone.formattedRadiusLower))"
@@ -1197,6 +1250,14 @@ public final class TraVerseUiStore: ObservableObject {
         profile: BikeValhallaProfile,
         isDefault: Bool = true
     ) -> Bool {
+        // INVARIANT: ADR-004 — Free tier allows 1 bike in Garage (editing that existing bike remains allowed); adding a 2nd+ bike requires Pro.
+        if id == nil && !effectiveHasProAccess && (!bikeGarage.bikes.isEmpty || bikeGarage.bikeCount >= 1) {
+            bikeGarage.errorMessage = nil
+            bikeGarage.statusMessage = nil
+            navigate(to: .paywallProOffer)
+            return false
+        }
+
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             bikeGarage.errorMessage = "Введите название велосипеда."
@@ -1692,6 +1753,7 @@ public protocol TraVerseKmpIntentForwarding: AnyObject, Sendable {
     func loadCompletedRideSummaryIfAvailable()
     func prepareExportPreview(seed: Int64, forSocialShare: Bool)
     func savePrivacyZone(name: String, radiusMeters: Double, center: RedactedGeoPoint?) -> Bool
+    func savePrivacyZone(name: String, radiusMeters: Double, center: RedactedGeoPoint?, updateExisting: Bool) -> Bool
     func startActivityImport(fileURLs: [URL]) -> Bool
     func overrideQuarantinedDescent()
     func selectPaywallSku(_ sku: TraVersePaywallSku)
@@ -1702,6 +1764,10 @@ public protocol TraVerseKmpIntentForwarding: AnyObject, Sendable {
 }
 
 public extension TraVerseKmpIntentForwarding {
+    func savePrivacyZone(name: String, radiusMeters: Double, center: RedactedGeoPoint?, updateExisting: Bool) -> Bool {
+        savePrivacyZone(name: name, radiusMeters: radiusMeters, center: center)
+    }
+
     func saveBike(id: String?, name: String, profile: BikeValhallaProfile, chainKmOffset: Double?, isDefault: Bool) -> Bool {
         false
     }

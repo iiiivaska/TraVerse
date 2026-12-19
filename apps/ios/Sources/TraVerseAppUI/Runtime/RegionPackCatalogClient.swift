@@ -66,6 +66,71 @@ public enum RegionPackCatalogSelector {
     }
 }
 
+public struct RegionPackAutoUpgradePolicy: Sendable, Equatable {
+    public static let defaultFailureCooldownSeconds: TimeInterval = 15 * 60
+    public static let maxFailureCooldownSeconds: TimeInterval = 60 * 60
+
+    public let baseFailureCooldownSeconds: TimeInterval
+    public private(set) var isInFlight: Bool = false
+    public private(set) var consecutiveFailures: Int = 0
+    public private(set) var lastFailureTimestampSec: TimeInterval?
+    public private(set) var lastAttemptedPackId: String?
+
+    public init(baseFailureCooldownSeconds: TimeInterval = defaultFailureCooldownSeconds) {
+        self.baseFailureCooldownSeconds = max(60.0, baseFailureCooldownSeconds)
+    }
+
+    public var currentBackoffSeconds: TimeInterval {
+        guard consecutiveFailures > 0 else { return 0.0 }
+        let multiplier = pow(2.0, Double(max(0, consecutiveFailures - 1)))
+        return min(baseFailureCooldownSeconds * multiplier, Self.maxFailureCooldownSeconds)
+    }
+
+    public func canStartAutomaticUpgrade(
+        packId: String,
+        isRideActive: Bool,
+        nowSec: TimeInterval
+    ) -> Bool {
+        // INVARIANT: Never trigger background pack auto-upgrade during an active or paused ride.
+        guard !isRideActive else { return false }
+        guard !isInFlight else { return false }
+        if let lastFailure = lastFailureTimestampSec {
+            guard (nowSec - lastFailure) >= currentBackoffSeconds else { return false }
+        }
+        return true
+    }
+
+    public mutating func beginAttempt(packId: String) {
+        isInFlight = true
+        lastAttemptedPackId = packId
+    }
+
+    public mutating func markSucceeded() {
+        isInFlight = false
+        consecutiveFailures = 0
+        lastFailureTimestampSec = nil
+    }
+
+    public mutating func markFailed(at nowSec: TimeInterval) {
+        isInFlight = false
+        consecutiveFailures += 1
+        lastFailureTimestampSec = nowSec
+    }
+
+    public mutating func resetForManualRetryOrNetworkRecovery() {
+        isInFlight = false
+        consecutiveFailures = 0
+        lastFailureTimestampSec = nil
+    }
+
+    public static func resolvedAtlasDownloadProgress(
+        reportedProgress: Double,
+        hasInstalledPack: Bool
+    ) -> Double {
+        hasInstalledPack ? 1.0 : min(max(reportedProgress, 0.0), 1.0)
+    }
+}
+
 public enum RegionPackCatalogError: Error, Equatable, Sendable {
     case unconfiguredBaseURL
     case insecureURLScheme

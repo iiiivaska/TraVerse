@@ -441,7 +441,7 @@ public struct GarageBikeDetailView: View {
                         profile: draftProfile,
                         isDefault: editingBikeIsDefault
                     )
-                    if saved {
+                    if saved || store.currentRoute == .paywallProOffer {
                         isBikeEditorPresented = false
                     }
                 },
@@ -461,6 +461,10 @@ public struct GarageBikeDetailView: View {
     }
 
     private func presentCreateBikeEditor() {
+        guard store.canCreateAdditionalGarageBike else {
+            store.navigate(to: .paywallProOffer)
+            return
+        }
         editingBikeId = nil
         editingBikeIsDefault = (store.bikeGarage.bikeCount == 0)
         draftBikeName = ""

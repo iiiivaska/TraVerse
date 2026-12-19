@@ -696,14 +696,42 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     }
 
     public func savePrivacyZone(name: String, radiusMeters: Double, center: RedactedGeoPoint?) -> Bool {
-        guard let center else { return false }
-        guard let zone = try? PersistedPrivacyZone.createWithPersistedJitter(
-            name: name,
-            kind: "HOME",
-            center: center,
-            radiusMeters: radiusMeters
-        ) else {
-            return false
+        savePrivacyZone(name: name, radiusMeters: radiusMeters, center: center, updateExisting: false)
+    }
+
+    public func savePrivacyZone(
+        name: String,
+        radiusMeters: Double,
+        center: RedactedGeoPoint?,
+        updateExisting: Bool
+    ) -> Bool {
+        let zone: PersistedPrivacyZone
+        if updateExisting, let existing = (try? persistence.activePrivacyZonesSync())?.first ?? lock.withLock({ persistedPrivacyZones.first }) {
+            let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let clampedRadius = existing.kind == "HOME" ? max(500.0, radiusMeters) : max(100.0, radiusMeters)
+            zone = PersistedPrivacyZone(
+                id: existing.id,
+                name: trimmedName.isEmpty ? existing.name : trimmedName,
+                kind: existing.kind,
+                centerLatDeg: existing.centerLatDeg,
+                centerLonDeg: existing.centerLonDeg,
+                radiusMeters: clampedRadius,
+                jitterLatDeg: existing.jitterLatDeg,
+                jitterLonDeg: existing.jitterLonDeg,
+                createdAtMs: existing.createdAtMs,
+                active: existing.active
+            )
+        } else {
+            guard let center else { return false }
+            guard let created = try? PersistedPrivacyZone.createWithPersistedJitter(
+                name: name,
+                kind: "HOME",
+                center: center,
+                radiusMeters: radiusMeters
+            ) else {
+                return false
+            }
+            zone = created
         }
         do {
             try persistence.savePrivacyZoneSync(zone)

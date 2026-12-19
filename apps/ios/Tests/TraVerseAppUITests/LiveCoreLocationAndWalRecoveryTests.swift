@@ -106,8 +106,17 @@ final class LiveCoreLocationAndWalRecoveryTests: XCTestCase {
 
         let spyWithBg = SpyLocationManager(authorizationStatus: .authorizedAlways)
         let adapterWithBg = LiveCoreLocationAdapter(manager: spyWithBg, bundle: locationBundle)
+        // INVARIANT: Apple 2.5.4 — background updates stay OFF at init and turn ON only during an active ride session.
+        XCTAssertFalse(adapterWithBg.isBackgroundLocationEnabled)
+        XCTAssertEqual(spyWithBg.configuredAllowsBackground, [false])
+
+        XCTAssertNoThrow(try adapterWithBg.startBackgroundSession(rideId: TraVerseUuidV7Generator.generate()))
         XCTAssertTrue(adapterWithBg.isBackgroundLocationEnabled)
-        XCTAssertEqual(spyWithBg.configuredAllowsBackground, [true])
+        XCTAssertEqual(spyWithBg.configuredAllowsBackground, [false, true])
+
+        adapterWithBg.stopBackgroundSession()
+        XCTAssertFalse(adapterWithBg.isBackgroundLocationEnabled)
+        XCTAssertEqual(spyWithBg.configuredAllowsBackground, [false, true, false])
     }
 
     func testAuthorizationAndAccuracyMappingAndGracefulPermissionDegradation() throws {

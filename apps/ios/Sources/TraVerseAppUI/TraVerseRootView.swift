@@ -2,6 +2,7 @@ import SwiftUI
 import TraVerseDesignSystem
 
 public struct TraVerseRootView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var store: TraVerseUiStore
 
     public init(store: TraVerseUiStore) {
@@ -19,6 +20,18 @@ public struct TraVerseRootView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(store.resolvedTheme.colors.surfaceBase)
         .tvTheme(store.resolvedTheme)
+        .onChange(of: scenePhase) { newPhase in
+            switch newPhase {
+            case .background:
+                store.handleAppDidEnterBackground()
+            case .active:
+                store.handleAppDidBecomeActive()
+            case .inactive:
+                break
+            @unknown default:
+                break
+            }
+        }
         .simultaneousGesture(
             DragGesture(minimumDistance: 24, coordinateSpace: .local)
                 .onEnded { value in

@@ -63,7 +63,7 @@ private final class TraVerseAppController: ObservableObject {
 
     private var started = false
     private var autoDownloadTriggered = false
-    private var upgradeDownloadTriggered = false
+    private var autoUpgradePolicy = RegionPackAutoUpgradePolicy()
     private var routeCancellable: AnyCancellable?
     private var activePackTotalBytes: Int64?
     private var activePackTotalHexCount: Int?
@@ -78,6 +78,7 @@ private final class TraVerseAppController: ObservableObject {
     private var mapProvider: LiveMapLibreViewportProvider?
     private var catalogClient: RegionPackCatalogClient?
     private var regionPackDownloadAdapter: LiveRegionPackDownloadAdapter?
+    private var backgroundUpgradeDownloadAdapter: LiveRegionPackDownloadAdapter?
     private var storagePaths: TraVerseStoragePaths?
     private var atlasStorage: LiveAtlasRideStorage?
     private var catalogEntries: [RegionPackCatalogEntry] = []
@@ -249,14 +250,19 @@ private final class TraVerseAppController: ObservableObject {
         let downloadAdapter = LiveRegionPackDownloadAdapter(
             root: paths.regionPacksDirectoryURL,
             catalogClient: catalog,
-            progress: { fraction in
+            progress: { [weak self] fraction in
                 Task { @MainActor in
-                    weakStore?.atlasMap.activeDownloadProgress = fraction
+                    guard let store = weakStore else { return }
+                    let hasInstalled = self?.mapProvider?.hasInstalledPack == true
+                    store.atlasMap.activeDownloadProgress = RegionPackAutoUpgradePolicy.resolvedAtlasDownloadProgress(
+                        reportedProgress: fraction,
+                        hasInstalledPack: hasInstalled
+                    )
                 }
             },
-            byteProgress: { downloadedBytes, totalBytes in
-                Task { @MainActor [weak self] in
-                    guard let store = weakStore else { return }
+            byteProgress: { [weak self] downloadedBytes, totalBytes in
+                Task { @MainActor in
+                    guard let store = weakStore, self?.mapProvider?.hasInstalledPack == false else { return }
                     if totalBytes > 0 {
                         self?.activePackTotalBytes = totalBytes
                         store.activePackTotalBytes = totalBytes
@@ -266,8 +272,14 @@ private final class TraVerseAppController: ObservableObject {
                 }
             }
         )
+        // INVARIANT: Keep background auto-upgrade isolated from foreground onboarding progress so an already-installed pack never displays "СКАЧАТЬ ОФЛАЙН-КАРТУ".
+        let upgradeAdapter = LiveRegionPackDownloadAdapter(
+            root: paths.regionPacksDirectoryURL,
+            catalogClient: catalog
+        )
 
         self.regionPackDownloadAdapter = downloadAdapter
+        self.backgroundUpgradeDownloadAdapter = upgradeAdapter
 
         let uiStore = TraVerseUiStore(
             liveGraph: graph,
@@ -370,11 +382,24 @@ private final class TraVerseAppController: ObservableObject {
         } else {
             store.atlasMap.isUserOutsideInstalledPackBounds = false
         }
-        if store.atlasMap.isUserOutsideInstalledPackBounds, !catalogEntries.isEmpty, let packsRoot = storagePaths?.regionPacksDirectoryURL {
+        if store.atlasMap.isUserOutsideInstalledPackBounds,
+           !store.activeRide.isRideActive,
+           !catalogEntries.isEmpty,
+           let packsRoot = storagePaths?.regionPacksDirectoryURL {
             let installedIds = Set(LiveMapLibreViewportProvider.installedPackDirectories(in: packsRoot).map(\.lastPathComponent))
-            let entries = catalogEntries
-            Task { @MainActor [weak self] in
-                await self?.triggerAutomaticPackUpgradeIfNeeded(installedIds: installedIds, catalogPacks: entries)
+            if let candidate = RegionPackCatalogSelector.selectUpgradeCandidate(
+                installedPackIds: installedIds,
+                catalogPacks: catalogEntries,
+                userLocation: location
+            ), autoUpgradePolicy.canStartAutomaticUpgrade(
+                packId: candidate.packId,
+                isRideActive: store.activeRide.isRideActive,
+                nowSec: Date().timeIntervalSince1970
+            ) {
+                let entries = catalogEntries
+                Task { @MainActor [weak self] in
+                    await self?.triggerAutomaticPackUpgradeIfNeeded(installedIds: installedIds, catalogPacks: entries)
+                }
             }
         }
         guard !store.activeRide.isRideActive, activePackDirectory != nil else { return }
@@ -397,6 +422,9 @@ private final class TraVerseAppController: ObservableObject {
         let fetched: RegionPackCatalog?
         if let remote = try? await catalogClient.fetchCatalog() {
             fetched = remote
+            if !autoUpgradePolicy.isInFlight && autoUpgradePolicy.lastFailureTimestampSec != nil {
+                autoUpgradePolicy.resetForManualRetryOrNetworkRecovery()
+            }
         } else {
             fetched = try? await catalogClient.loadCachedCatalog()
         }
@@ -444,9 +472,9 @@ private final class TraVerseAppController: ObservableObject {
         installedIds: Set<String>,
         catalogPacks: [RegionPackCatalogEntry]
     ) async {
-        guard !upgradeDownloadTriggered,
-              let store,
-              let downloadAdapter = regionPackDownloadAdapter,
+        guard let store,
+              !store.activeRide.isRideActive,
+              let upgradeAdapter = backgroundUpgradeDownloadAdapter,
               let paths = storagePaths else { return }
         guard let upgrade = RegionPackCatalogSelector.selectUpgradeCandidate(
             installedPackIds: installedIds,
@@ -454,19 +482,39 @@ private final class TraVerseAppController: ObservableObject {
             userLocation: store.latestUserLocation
         ) else { return }
 
-        upgradeDownloadTriggered = true
+        let nowSec = Date().timeIntervalSince1970
+        guard autoUpgradePolicy.canStartAutomaticUpgrade(
+            packId: upgrade.packId,
+            isRideActive: store.activeRide.isRideActive,
+            nowSec: nowSec
+        ) else { return }
+
+        autoUpgradePolicy.beginAttempt(packId: upgrade.packId)
         store.atlasMap.locationStatusNotice = "Обновляем офлайн-карту до «\(upgrade.displayName)»…"
         do {
-            let result = try await downloadAdapter.resumeDownload(packName: upgrade.packId)
+            let result = try await upgradeAdapter.resumeDownload(packName: upgrade.packId)
             if result.isComplete {
                 let targetDir = paths.regionPacksDirectoryURL.appendingPathComponent(upgrade.packId, isDirectory: true)
                 if FileManager.default.fileExists(atPath: targetDir.appendingPathComponent("basemap.pmtiles").path) {
                     await applyInstalledPack(at: targetDir, to: store, catalogEntry: upgrade)
+                    autoUpgradePolicy.markSucceeded()
+                } else {
+                    autoUpgradePolicy.markFailed(at: Date().timeIntervalSince1970)
                 }
+            } else {
+                autoUpgradePolicy.markFailed(at: Date().timeIntervalSince1970)
             }
+            store.atlasMap.activeDownloadProgress = RegionPackAutoUpgradePolicy.resolvedAtlasDownloadProgress(
+                reportedProgress: store.atlasMap.activeDownloadProgress,
+                hasInstalledPack: mapProvider?.hasInstalledPack == true
+            )
             store.atlasMap.locationStatusNotice = nil
         } catch {
-            upgradeDownloadTriggered = false
+            autoUpgradePolicy.markFailed(at: Date().timeIntervalSince1970)
+            store.atlasMap.activeDownloadProgress = RegionPackAutoUpgradePolicy.resolvedAtlasDownloadProgress(
+                reportedProgress: store.atlasMap.activeDownloadProgress,
+                hasInstalledPack: mapProvider?.hasInstalledPack == true
+            )
             store.atlasMap.locationStatusNotice = nil
         }
     }

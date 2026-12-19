@@ -17,6 +17,7 @@ private final class Issue179SpyLocationManager: LocationManagerControlling, @unc
     private(set) var alwaysRequests = 0
     private(set) var startCalls = 0
     private(set) var stopCalls = 0
+    private(set) var configuredAllowsBackground: [Bool] = []
 
     init(
         status: CLAuthorizationStatus = .notDetermined,
@@ -30,11 +31,20 @@ private final class Issue179SpyLocationManager: LocationManagerControlling, @unc
     func requestAlwaysAuthorization() { alwaysRequests += 1 }
     func startUpdatingLocation() { startCalls += 1 }
     func stopUpdatingLocation() { stopCalls += 1 }
-    func configureFitnessBackgroundSession(allowsBackgroundUpdates: Bool) {}
+    func configureFitnessBackgroundSession(allowsBackgroundUpdates: Bool) {
+        configuredAllowsBackground.append(allowsBackgroundUpdates)
+    }
 }
 
 private final class Issue179StubBundle: Bundle, @unchecked Sendable {
-    override func object(forInfoDictionaryKey key: String) -> Any? { nil }
+    private let modes: [String]?
+    init(modes: [String]? = nil) {
+        self.modes = modes
+        super.init()
+    }
+    override func object(forInfoDictionaryKey key: String) -> Any? {
+        key == "UIBackgroundModes" ? modes : nil
+    }
 }
 
 private struct Issue179StubCore: NativeCoreBridging {
@@ -605,6 +615,252 @@ final class Issue179RealDeviceGpsFogNavDevProTests: XCTestCase {
         XCTAssertEqual(
             LiveMapLibreViewportProvider.firstInstalledPackDirectory(in: root)?.lastPathComponent,
             "ru-mow-moscow"
+        )
+    }
+
+    // MARK: - 7. Round 2 QA Regression Tests (P0 Free Limits, P1 Background GPS & Post-Ride Blue Dot, P1 Auto-Upgrade Backoff, P2 Fog Sync & Z-Order)
+
+    @MainActor
+    func testReleaseFreeTierBlocksSecondGarageBikeAndSecondPrivacyZoneWhileDevProAllowsBoth() throws {
+        // Production Free store (isDevProUnlockActive == false):
+        let freeStore = TraVerseUiStore(
+            initialRoute: .garageBikeDetail,
+            isDevProUnlockActive: false,
+            privacyZone: .liveEmpty,
+            bikeGarage: .liveEmpty,
+            paywall: .liveEmpty
+        )
+        XCTAssertFalse(freeStore.effectiveHasProAccess)
+        XCTAssertTrue(freeStore.canCreateAdditionalGarageBike)
+
+        // 1st bike on Free succeeds.
+        XCTAssertTrue(freeStore.saveGarageBike(id: nil, name: "Shulz Wanderer", profile: .lightGravel, isDefault: true))
+        XCTAssertEqual(freeStore.bikeGarage.bikes.count, 1)
+        XCTAssertEqual(freeStore.currentRoute, .garageBikeDetail)
+        XCTAssertFalse(freeStore.canCreateAdditionalGarageBike)
+
+        // Editing the 1 existing Free bike succeeds.
+        let firstBikeId = try XCTUnwrap(freeStore.bikeGarage.bikes.first?.id)
+        XCTAssertTrue(freeStore.saveGarageBike(id: firstBikeId, name: "Shulz Wanderer Pro", profile: .mtb, isDefault: true))
+        XCTAssertEqual(freeStore.bikeGarage.bikes.count, 1)
+        XCTAssertEqual(freeStore.bikeGarage.bikeName, "Shulz Wanderer Pro")
+        XCTAssertEqual(freeStore.currentRoute, .garageBikeDetail)
+
+        // Adding a 2nd bike on Free is blocked and opens Paywall.
+        XCTAssertFalse(freeStore.saveGarageBike(id: nil, name: "Second Road Bike", profile: .road, isDefault: false))
+        XCTAssertEqual(freeStore.bikeGarage.bikes.count, 1)
+        XCTAssertEqual(freeStore.currentRoute, .paywallProOffer)
+
+        // Privacy Zone on Free: 1st zone succeeds.
+        freeStore.navigate(to: .settingsPrivacyZoneEdit)
+        freeStore.selectPrivacyZoneCenter(RedactedGeoPoint(latDeg: 55.755, lonDeg: 37.617))
+        freeStore.savePrivacyZone()
+        XCTAssertEqual(freeStore.privacyZone.activeZoneCount, 1)
+        XCTAssertEqual(freeStore.currentRoute, .settingsPrivacyZoneEdit)
+
+        // Editing the 1 existing Free zone (center locked) remains allowed.
+        freeStore.privacyZone.isExistingZoneCenterLocked = true
+        freeStore.updatePrivacyZoneRadius(normalizedValue: 0.5)
+        freeStore.savePrivacyZone()
+        XCTAssertEqual(freeStore.privacyZone.activeZoneCount, 1)
+        XCTAssertEqual(freeStore.currentRoute, .settingsPrivacyZoneEdit)
+
+        // Adding a 2nd Privacy Zone on Free (unlocked new zone) is blocked and opens Paywall.
+        freeStore.privacyZone.isExistingZoneCenterLocked = false
+        freeStore.selectPrivacyZoneCenter(RedactedGeoPoint(latDeg: 55.790, lonDeg: 37.650))
+        freeStore.savePrivacyZone()
+        XCTAssertEqual(freeStore.privacyZone.activeZoneCount, 1)
+        XCTAssertEqual(freeStore.currentRoute, .paywallProOffer)
+
+        // DevPro store (isDevProUnlockActive == true): 2nd bike & 2nd Privacy Zone both succeed.
+        let devProStore = TraVerseUiStore(
+            initialRoute: .garageBikeDetail,
+            isDevProUnlockActive: true,
+            privacyZone: .liveEmpty,
+            bikeGarage: .liveEmpty,
+            paywall: .liveEmpty
+        )
+        XCTAssertTrue(devProStore.effectiveHasProAccess)
+        XCTAssertTrue(devProStore.saveGarageBike(id: nil, name: "Bike One", profile: .city, isDefault: true))
+        XCTAssertTrue(devProStore.canCreateAdditionalGarageBike)
+        XCTAssertTrue(devProStore.saveGarageBike(id: nil, name: "Bike Two", profile: .road, isDefault: false))
+        XCTAssertEqual(devProStore.bikeGarage.bikes.count, 2)
+        XCTAssertEqual(devProStore.currentRoute, .garageBikeDetail)
+
+        devProStore.navigate(to: .settingsPrivacyZoneEdit)
+        devProStore.selectPrivacyZoneCenter(RedactedGeoPoint(latDeg: 55.755, lonDeg: 37.617))
+        devProStore.savePrivacyZone()
+        devProStore.selectPrivacyZoneCenter(RedactedGeoPoint(latDeg: 55.790, lonDeg: 37.650))
+        devProStore.savePrivacyZone()
+        XCTAssertEqual(devProStore.privacyZone.activeZoneCount, 2)
+        XCTAssertEqual(devProStore.currentRoute, .settingsPrivacyZoneEdit)
+    }
+
+    @MainActor
+    func testPassiveGpsNeverEnablesBackgroundUpdatesStopsInBackgroundAndResumesAfterRide() throws {
+        let manager = Issue179SpyLocationManager(status: .authorizedAlways)
+        let adapter = LiveCoreLocationAdapter(
+            manager: manager,
+            bundle: Issue179StubBundle(modes: ["location"])
+        )
+        let graph = try makeGraph(locationSession: adapter)
+        defer { graph.close() }
+
+        // Init MUST keep background location updates OFF (Apple 2.5.4).
+        XCTAssertFalse(adapter.isBackgroundLocationEnabled)
+        XCTAssertEqual(manager.configuredAllowsBackground, [false])
+
+        let store = TraVerseUiStore(
+            appGraph: graph,
+            initialRoute: .onboardingWelcome,
+            activeRide: .liveEmpty
+        )
+
+        // Entering Atlas starts passive foreground monitoring WITHOUT enabling background updates.
+        store.navigate(to: .mapHomeDefault)
+        XCTAssertEqual(manager.startCalls, 1)
+        XCTAssertTrue(adapter.isMonitoringForegroundLocation)
+        XCTAssertFalse(adapter.isBackgroundLocationEnabled)
+        XCTAssertFalse(manager.configuredAllowsBackground.contains(true), "Passive Atlas monitoring must NEVER enable allowsBackgroundLocationUpdates")
+
+        // App entering background without active ride stops passive GPS immediately.
+        store.handleAppDidEnterBackground()
+        XCTAssertEqual(manager.stopCalls, 1)
+        XCTAssertFalse(adapter.isMonitoringForegroundLocation)
+
+        // Returning to foreground on Atlas resumes passive GPS cleanly.
+        store.handleAppDidBecomeActive()
+        XCTAssertEqual(manager.startCalls, 2)
+        XCTAssertTrue(adapter.isMonitoringForegroundLocation)
+
+        // Leaving Atlas to Garage stops passive GPS cleanly.
+        store.selectTab(.garage)
+        XCTAssertEqual(manager.stopCalls, 2)
+        XCTAssertFalse(adapter.isMonitoringForegroundLocation)
+
+        // Returning to Atlas starts passive GPS again.
+        store.selectTab(.atlas)
+        XCTAssertEqual(manager.startCalls, 3)
+        XCTAssertTrue(adapter.isMonitoringForegroundLocation)
+
+        // Starting an active ride enables background updates; app backgrounding MUST NOT stop recording.
+        store.startQuestRide(questTitle: "Фоновый заезд")
+        XCTAssertTrue(adapter.isUpdatingLocation)
+        XCTAssertTrue(adapter.isBackgroundLocationEnabled)
+        XCTAssertEqual(manager.configuredAllowsBackground.last, true)
+        let stopsBeforeBg = manager.stopCalls
+        store.handleAppDidEnterBackground()
+        XCTAssertEqual(manager.stopCalls, stopsBeforeBg, "Backgrounding during active ride must keep recording alive")
+
+        // Finishing the ride stops background session, turns background updates OFF, and resets _isMonitoringForegroundLocation.
+        store.notifyCompletedRideAvailable(rideId: TraVerseUuidV7Generator.generate())
+        XCTAssertFalse(adapter.isUpdatingLocation)
+        XCTAssertFalse(adapter.isBackgroundLocationEnabled)
+        XCTAssertFalse(adapter.isMonitoringForegroundLocation, "stopBackgroundSession must reset foreground monitoring flag")
+        XCTAssertEqual(manager.configuredAllowsBackground.last, false)
+
+        // Returning to Atlas after ride MUST call startUpdatingLocation() again so blue dot is never frozen!
+        let startsBeforeReturn = manager.startCalls
+        store.dismissPostcardToAtlas()
+        XCTAssertEqual(manager.startCalls, startsBeforeReturn + 1, "Returning to Atlas post-ride must restart live blue-dot tracking")
+        XCTAssertTrue(adapter.isMonitoringForegroundLocation)
+        XCTAssertFalse(adapter.isBackgroundLocationEnabled)
+    }
+
+    func testAutoUpgradePolicyBlocksActiveRideAppliesExponentialBackoffAndPreservesInstalledProgress() {
+        var policy = RegionPackAutoUpgradePolicy(baseFailureCooldownSeconds: 900)
+
+        // Active or paused ride MUST block background pack auto-upgrade.
+        XCTAssertFalse(policy.canStartAutomaticUpgrade(packId: "ru-mow-moscow", isRideActive: true, nowSec: 1_000))
+
+        // First attempt allowed when idle.
+        XCTAssertTrue(policy.canStartAutomaticUpgrade(packId: "ru-mow-moscow", isRideActive: false, nowSec: 1_000))
+        policy.beginAttempt(packId: "ru-mow-moscow")
+        XCTAssertFalse(policy.canStartAutomaticUpgrade(packId: "ru-mow-moscow", isRideActive: false, nowSec: 1_001), "In-flight attempt must block concurrent triggers")
+
+        // Failure triggers 15-min cooldown — subsequent 1Hz GPS ticks MUST NOT retry!
+        policy.markFailed(at: 1_005)
+        XCTAssertEqual(policy.currentBackoffSeconds, 900)
+        for tick in stride(from: 1_006.0, through: 1_904.0, by: 60.0) {
+            XCTAssertFalse(policy.canStartAutomaticUpgrade(packId: "ru-mow-moscow", isRideActive: false, nowSec: tick))
+        }
+
+        // After 15 min cooldown elapses, retry is allowed; 2nd failure doubles backoff to 30 min.
+        XCTAssertTrue(policy.canStartAutomaticUpgrade(packId: "ru-mow-moscow", isRideActive: false, nowSec: 1_905))
+        policy.beginAttempt(packId: "ru-mow-moscow")
+        policy.markFailed(at: 1_910)
+        XCTAssertEqual(policy.currentBackoffSeconds, 1_800)
+        XCTAssertFalse(policy.canStartAutomaticUpgrade(packId: "ru-mow-moscow", isRideActive: false, nowSec: 3_000))
+        XCTAssertTrue(policy.canStartAutomaticUpgrade(packId: "ru-mow-moscow", isRideActive: false, nowSec: 3_710))
+
+        // Manual retry / network recovery resets backoff immediately.
+        policy.resetForManualRetryOrNetworkRecovery()
+        XCTAssertTrue(policy.canStartAutomaticUpgrade(packId: "ru-mow-moscow", isRideActive: false, nowSec: 2_000))
+
+        // Installed fallback pack MUST keep activeDownloadProgress == 1.0 even if background download reports partial/failed progress.
+        XCTAssertEqual(RegionPackAutoUpgradePolicy.resolvedAtlasDownloadProgress(reportedProgress: 0.35, hasInstalledPack: true), 1.0)
+        XCTAssertEqual(RegionPackAutoUpgradePolicy.resolvedAtlasDownloadProgress(reportedProgress: 0.0, hasInstalledPack: true), 1.0)
+        XCTAssertEqual(RegionPackAutoUpgradePolicy.resolvedAtlasDownloadProgress(reportedProgress: 0.35, hasInstalledPack: false), 0.35, accuracy: 0.001)
+    }
+
+    func testMapOverlaySyncPlanSkipsFogOnGpsTicksAndPrivacyDragAndPreservesFogZOrder() {
+        // Pure 1Hz GPS tick updates ONLY user location puck — never reloads style or submits fog viewport.
+        let gpsTickPlan = MapOverlaySyncPlan.compute(
+            themeModeChanged: false,
+            reliefModeChanged: false,
+            providerChanged: false,
+            basemapChanged: false,
+            fogVisibilityChanged: false,
+            revisionChanged: false,
+            styleChanged: false,
+            privacyZoneMaskedChanged: false,
+            privacyPreviewChanged: false,
+            privacyRadiusChanged: false,
+            userLocationChanged: true,
+            locationAuthorizedChanged: false
+        )
+        XCTAssertFalse(gpsTickPlan.reloadStyle)
+        XCTAssertFalse(gpsTickPlan.syncFog)
+        XCTAssertFalse(gpsTickPlan.syncRoute)
+        XCTAssertFalse(gpsTickPlan.syncPrivacyZone)
+        XCTAssertTrue(gpsTickPlan.syncUserLocation)
+
+        // Pure Privacy Zone radius drag updates ONLY privacy overlay — never submits fog viewport.
+        let radiusDragPlan = MapOverlaySyncPlan.compute(
+            themeModeChanged: false,
+            reliefModeChanged: false,
+            providerChanged: false,
+            basemapChanged: false,
+            fogVisibilityChanged: false,
+            revisionChanged: false,
+            styleChanged: false,
+            privacyZoneMaskedChanged: false,
+            privacyPreviewChanged: false,
+            privacyRadiusChanged: true,
+            userLocationChanged: false,
+            locationAuthorizedChanged: false
+        )
+        XCTAssertFalse(radiusDragPlan.reloadStyle)
+        XCTAssertFalse(radiusDragPlan.syncFog)
+        XCTAssertFalse(radiusDragPlan.syncRoute)
+        XCTAssertTrue(radiusDragPlan.syncPrivacyZone)
+        XCTAssertFalse(radiusDragPlan.syncUserLocation)
+
+        // Fog layer insertion anchor keeps fog BELOW route, privacy zone, and user location blue dot.
+        XCTAssertEqual(
+            FogLayerZOrderPolicy.lowestAnchorLayerId(in: ["background", "roads", "privacy-zone-fill", "privacy-zone-stroke", "user-location-halo", "user-location-dot"]),
+            "privacy-zone-fill"
+        )
+        XCTAssertEqual(
+            FogLayerZOrderPolicy.lowestAnchorLayerId(in: ["background", "roads", "user-location-halo", "user-location-dot"]),
+            "user-location-halo"
+        )
+        XCTAssertEqual(
+            FogLayerZOrderPolicy.lowestAnchorLayerId(in: ["background", "roads", "route", "user-location-halo", "user-location-dot"]),
+            "route"
+        )
+        XCTAssertNil(
+            FogLayerZOrderPolicy.lowestAnchorLayerId(in: ["background", "water", "roads"])
         )
     }
 }
