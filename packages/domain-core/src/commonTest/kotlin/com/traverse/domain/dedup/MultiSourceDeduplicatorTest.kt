@@ -49,6 +49,7 @@ class MultiSourceDeduplicatorTest {
         for (selfBundleId in listOf(
             "com.traverse.app",
             "com.iiiivaska.TraVerse",
+            "COM.IIIIVASKA.TRAVERSE",
             "com.iiiivaska.traverse.app",
             "com.traverse.simulatorhost",
         )) {
@@ -71,9 +72,34 @@ class MultiSourceDeduplicatorTest {
         val prefixedUuid = "${MultiSourceDeduplicator.TRAVERSE_NATIVE_HEALTHKIT_EXTERNAL_UUID_PREFIX}019c0000-0000-7000-8000-000000000001"
         assertTrue(MultiSourceDeduplicator.isSelfAuthoredExternalUuid(prefixedUuid))
         assertTrue(MultiSourceDeduplicator.isSelfAuthoredExternalUuid("  $prefixedUuid  "))
+        assertTrue(MultiSourceDeduplicator.isSelfAuthoredExternalUuid("TRAVERSE:NATIVE:ride-1"))
         assertFalse(MultiSourceDeduplicator.isSelfAuthoredExternalUuid(null))
         assertFalse(MultiSourceDeduplicator.isSelfAuthoredExternalUuid(""))
+        assertFalse(MultiSourceDeduplicator.isSelfAuthoredExternalUuid("traverse:native:"))
+        assertFalse(MultiSourceDeduplicator.isSelfAuthoredExternalUuid("  traverse:native:  "))
         assertFalse(MultiSourceDeduplicator.isSelfAuthoredExternalUuid("strava:123456"))
+
+        val uppercaseExternalUuidRide = makeRide(
+            provider = SourceProvider.APPLE_HEALTHKIT,
+            startMs = 1_450_000L,
+            endMs = 2_450_000L,
+            distanceMeters = 12_000.0,
+            hexes = hexRange(190L, 10),
+            bundleId = "com.apple.health",
+            externalSourceId = "TRAVERSE:NATIVE:ride-1",
+        )
+        assertTrue(deduplicator.evaluate(uppercaseExternalUuidRide, emptyList()) is DeduplicationDecision.SkipSelfWrite)
+
+        val emptySuffixExternalUuidRide = makeRide(
+            provider = SourceProvider.APPLE_HEALTHKIT,
+            startMs = 1_480_000L,
+            endMs = 2_480_000L,
+            distanceMeters = 12_000.0,
+            hexes = hexRange(195L, 10),
+            bundleId = "com.apple.health",
+            externalSourceId = "traverse:native:",
+        )
+        assertTrue(deduplicator.evaluate(emptySuffixExternalUuidRide, emptyList()) is DeduplicationDecision.KeepAsDistinct)
 
         val selfByExternalUuidNoBundle = makeRide(
             provider = SourceProvider.APPLE_HEALTHKIT,

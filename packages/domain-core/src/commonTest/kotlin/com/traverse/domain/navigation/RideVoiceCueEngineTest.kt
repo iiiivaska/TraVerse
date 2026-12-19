@@ -168,6 +168,145 @@ class RideVoiceCueEngineTest {
     }
 
     @Test
+    fun closedLoopDoesNotSnapToFinishAtStartAndAnnouncesArriveGoalOnlyAfterCompletingLoop() {
+        val loopPoints = listOf(
+            offsetCoord(0.0, 0.0),
+            offsetCoord(200.0, 0.0),
+            offsetCoord(200.0, 200.0),
+            offsetCoord(0.0, 200.0),
+            offsetCoord(0.0, 0.0),
+        )
+        val maneuvers = RouteManeuverExtractor.extractFromPoints(loopPoints)
+        assertEquals(RouteManeuverType.ARRIVE_GOAL, maneuvers.last().type)
+
+        // Start GPS jitter (-1 m north, +2 m east) is closer to closing leg [P3->P4] (1 m) than [P0->P1] (2.24 m),
+        // yet closed-loop start preference must anchor near 0 m, NOT ~798 m.
+        val jitteredStart = offsetCoord(-1.0, 2.0)
+        val startProgress = RouteManeuverExtractor.computeProgress(
+            location = jitteredStart,
+            routePoints = loopPoints,
+            maneuvers = maneuvers,
+            previousAlongRouteMeters = null,
+        )
+        assertNotNull(startProgress)
+        assertTrue(startProgress.alongRouteMeters < 10.0, "Expected start near 0 m, got ${startProgress.alongRouteMeters}")
+        assertEquals(RouteManeuverType.TURN_RIGHT, startProgress.nextManeuver?.type)
+
+        val engine = RideVoiceCueEngine(VoiceLocale.RU)
+        // Normal start tick must not announce ARRIVE_GOAL
+        assertNull(
+            engine.evaluateTick(
+                alongRouteMeters = startProgress.alongRouteMeters,
+                crossTrackMeters = startProgress.crossTrackMeters,
+                maneuvers = maneuvers,
+                newHexCount = 0,
+                nowMs = 1_000L,
+            ),
+        )
+        // Even a raw glitch tick jumping straight to ~798 m before leaving start zone must not fire ARRIVE_GOAL
+        assertNull(
+            engine.evaluateTick(
+                alongRouteMeters = 798.0,
+                crossTrackMeters = 1.0,
+                maneuvers = maneuvers,
+                newHexCount = 0,
+                nowMs = 2_000L,
+            ),
+        )
+
+        // Ride around the full loop tracking previousAlongRouteMeters continuously
+        var prevAlong = startProgress.alongRouteMeters
+        val waypoints = listOf(
+            offsetCoord(100.0, 0.0),
+            offsetCoord(200.0, 100.0),
+            offsetCoord(100.0, 200.0),
+            offsetCoord(0.0, 100.0),
+        )
+        var tMs = 10_000L
+        for (wp in waypoints) {
+            val step = RouteManeuverExtractor.computeProgress(wp, loopPoints, maneuvers, prevAlong)
+            assertNotNull(step)
+            assertTrue(step.alongRouteMeters > prevAlong, "Progress must advance continuously along loop")
+            prevAlong = step.alongRouteMeters
+            engine.evaluateTick(step.alongRouteMeters, step.crossTrackMeters, maneuvers, 0, tMs)
+            tMs += 10_000L
+        }
+
+        // Approaching finish on closing leg (~20 m before P4) -> ARRIVE_GOAL fires cleanly!
+        val nearFinish = RouteManeuverExtractor.computeProgress(
+            location = offsetCoord(0.0, 20.0),
+            routePoints = loopPoints,
+            maneuvers = maneuvers,
+            previousAlongRouteMeters = prevAlong,
+        )
+        assertNotNull(nearFinish)
+        assertTrue(nearFinish.alongRouteMeters > 765.0, "Expected near finish ~780 m, got ${nearFinish.alongRouteMeters}")
+        val arrivalCue = engine.evaluateTick(
+            alongRouteMeters = nearFinish.alongRouteMeters,
+            crossTrackMeters = nearFinish.crossTrackMeters,
+            maneuvers = maneuvers,
+            newHexCount = 0,
+            nowMs = tMs,
+        )
+        assertEquals(RideVoiceUtterance("Вы прибыли к финишу маршрута", interruptCurrent = true), arrivalCue)
+    }
+
+    @Test
+    fun figureEightSelfIntersectingRouteKeepsProgressOnCurrentLapWhenUsingPreviousAlongRouteMeters() {
+        // Self-intersecting figure-8 crossing (0, 0) at ~150 m (heading north) and again at ~600 m (heading west)
+        val figureEight = listOf(
+            offsetCoord(-150.0, 0.0),
+            offsetCoord(150.0, 0.0),   // crosses (0, 0) at 150 m
+            offsetCoord(150.0, 150.0), // 450 m
+            offsetCoord(0.0, 150.0),   // 600 m
+            offsetCoord(0.0, -150.0),  // crosses (0, 0) at 750 m
+            offsetCoord(-150.0, -150.0),
+            offsetCoord(-150.0, 0.0),
+        )
+        val maneuvers = RouteManeuverExtractor.extractFromPoints(figureEight)
+
+        // Point (0 m north, +2 m east) sits directly on the 2nd crossing leg (crossTrack = 0 m) and 2 m off leg 1.
+        val jitteredCrossing = offsetCoord(0.0, 2.0)
+
+        // When previousAlongRouteMeters is on lap 1 (~140 m), must stay on lap 1 (~150 m), NOT jump to ~748 m!
+        val lap1Progress = RouteManeuverExtractor.computeProgress(
+            location = jitteredCrossing,
+            routePoints = figureEight,
+            maneuvers = maneuvers,
+            previousAlongRouteMeters = 140.0,
+        )
+        assertNotNull(lap1Progress)
+        assertTrue(
+            abs(lap1Progress.alongRouteMeters - 150.0) < 5.0,
+            "Expected lap 1 progress near 150 m, got ${lap1Progress.alongRouteMeters}",
+        )
+        assertTrue(lap1Progress.crossTrackMeters < 3.0)
+
+        // When previousAlongRouteMeters is on lap 2 (~740 m), stays on lap 2 (~748 m).
+        val lap2Progress = RouteManeuverExtractor.computeProgress(
+            location = jitteredCrossing,
+            routePoints = figureEight,
+            maneuvers = maneuvers,
+            previousAlongRouteMeters = 740.0,
+        )
+        assertNotNull(lap2Progress)
+        assertTrue(
+            abs(lap2Progress.alongRouteMeters - 748.0) < 5.0,
+            "Expected lap 2 progress near 748 m, got ${lap2Progress.alongRouteMeters}",
+        )
+
+        // If rider genuinely cuts across to a far-away segment (> 60 m off local window), global fallback catches up.
+        val jumpedToTopCorner = RouteManeuverExtractor.computeProgress(
+            location = offsetCoord(150.0, 150.0),
+            routePoints = figureEight,
+            maneuvers = maneuvers,
+            previousAlongRouteMeters = 10.0,
+        )
+        assertNotNull(jumpedToTopCorner)
+        assertTrue(abs(jumpedToTopCorner.alongRouteMeters - 450.0) < 5.0)
+    }
+
+    @Test
     fun emitsDeduplicatedPreTurnAndTurnNowCuesInRuAndEnAndRespectsCrossTrackLimit() {
         val maneuvers = listOf(
             RouteManeuver(
@@ -277,12 +416,24 @@ class RideVoiceCueEngineTest {
         assertEquals("Запись на паузе.", ru.onRidePaused().text)
         assertEquals("Запись продолжена.", ru.onRideResumed().text)
         assertEquals(
-            "Поездка завершена. Дистанция 12,4 км. Открыто 1 новый гекс.",
+            "Поездка завершена. Дистанция 12,4 км. Открыт 1 новый гекс.",
             ru.onRideFinished(12.44, 1).text,
+        )
+        assertEquals(
+            "Поездка завершена. Дистанция 12,4 км. Открыт 21 новый гекс.",
+            ru.onRideFinished(12.44, 21).text,
         )
         assertEquals(
             "Поездка завершена. Дистанция 5,0 км. Открыто 2 новых гекса.",
             ru.onRideFinished(5.0, 2).text,
+        )
+        assertEquals(
+            "Поездка завершена. Дистанция 5,0 км. Открыто 5 новых гексов.",
+            ru.onRideFinished(5.0, 5).text,
+        )
+        assertEquals(
+            "Поездка завершена. Дистанция 5,0 км. Открыто 11 новых гексов.",
+            ru.onRideFinished(5.0, 11).text,
         )
         assertEquals(
             "Поездка завершена. Дистанция 0,0 км.",

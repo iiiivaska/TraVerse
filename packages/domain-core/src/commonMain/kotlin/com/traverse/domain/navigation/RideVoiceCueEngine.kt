@@ -48,11 +48,20 @@ object RouteManeuverExtractor {
     const val SHARP_TURN_ANGLE_DEG: Double = 55.0
     const val U_TURN_ANGLE_DEG: Double = 145.0
     const val MERGE_CURVE_DISTANCE_METERS: Double = 40.0
+    const val LOCAL_SEARCH_BACK_METERS: Double = 80.0
+    const val LOCAL_SEARCH_FORWARD_METERS: Double = 250.0
+    const val CLOSED_LOOP_ENDPOINT_THRESHOLD_METERS: Double = 80.0
+    const val LOOP_START_WINDOW_METERS: Double = 250.0
 
     private const val EARTH_RADIUS_METERS: Double = 6_371_008.8
     private const val METERS_PER_DEG_LAT: Double = 111_320.0
     private const val MIN_ROUTE_LENGTH_METERS: Double = 1.0
     private const val MIN_HEADING_LEG_METERS: Double = 3.0
+
+    private data class ProjectionMatch(
+        val alongRouteMeters: Double,
+        val crossTrackMeters: Double,
+    )
 
     private data class TurnCandidate(
         val vertexIndex: Int,
@@ -191,11 +200,13 @@ object RouteManeuverExtractor {
         location: GeoCoordinate,
         routePoints: List<GeoCoordinate>,
         maneuvers: List<RouteManeuver> = emptyList(),
+        previousAlongRouteMeters: Double? = null,
     ): RouteProgress? = computeProgress(
         latDeg = location.latDeg,
         lonDeg = location.lonDeg,
         routePoints = routePoints,
         maneuvers = maneuvers,
+        previousAlongRouteMeters = previousAlongRouteMeters,
     )
 
     fun computeProgress(
@@ -203,6 +214,7 @@ object RouteManeuverExtractor {
         lonDeg: Double,
         routePoints: List<GeoCoordinate>,
         maneuvers: List<RouteManeuver> = emptyList(),
+        previousAlongRouteMeters: Double? = null,
     ): RouteProgress? {
         if (!latDeg.isFinite() || !lonDeg.isFinite() || latDeg !in -90.0..90.0 || lonDeg !in -180.0..180.0) {
             return null
@@ -215,44 +227,99 @@ object RouteManeuverExtractor {
         val cosLat = cos(latDeg * PI / 180.0).coerceAtLeast(1e-6)
         val metersPerDegLon = METERS_PER_DEG_LAT * cosLat
 
-        var bestCrossTrack = Double.POSITIVE_INFINITY
-        var bestAlong = 0.0
+        fun findBestInRange(windowMin: Double, windowMax: Double): ProjectionMatch? {
+            var bestCrossTrack = Double.POSITIVE_INFINITY
+            var bestAlong = 0.0
+            var found = false
 
-        for (i in 0 until valid.lastIndex) {
-            val a = valid[i]
-            val b = valid[i + 1]
-            val segMeters = cumDist[i + 1] - cumDist[i]
+            for (i in 0 until valid.lastIndex) {
+                val segStart = cumDist[i]
+                val segEnd = cumDist[i + 1]
+                if (segEnd < windowMin || segStart > windowMax) continue
 
-            val ax = (a.lonDeg - lonDeg) * metersPerDegLon
-            val ay = (a.latDeg - latDeg) * METERS_PER_DEG_LAT
-            val bx = (b.lonDeg - lonDeg) * metersPerDegLon
-            val by = (b.latDeg - latDeg) * METERS_PER_DEG_LAT
+                val a = valid[i]
+                val b = valid[i + 1]
+                val segMeters = segEnd - segStart
 
-            val dx = bx - ax
-            val dy = by - ay
-            val lenSq = dx * dx + dy * dy
-            val t = if (lenSq > 1e-9) {
-                (((-ax) * dx + (-ay) * dy) / lenSq).coerceIn(0.0, 1.0)
-            } else {
-                0.0
+                val ax = (a.lonDeg - lonDeg) * metersPerDegLon
+                val ay = (a.latDeg - latDeg) * METERS_PER_DEG_LAT
+                val bx = (b.lonDeg - lonDeg) * metersPerDegLon
+                val by = (b.latDeg - latDeg) * METERS_PER_DEG_LAT
+
+                val dx = bx - ax
+                val dy = by - ay
+                val lenSq = dx * dx + dy * dy
+                val rawT = if (lenSq > 1e-9) {
+                    (((-ax) * dx + (-ay) * dy) / lenSq).coerceIn(0.0, 1.0)
+                } else {
+                    0.0
+                }
+                val t = if (segMeters > 1e-9) {
+                    val tMin = ((windowMin - segStart) / segMeters).coerceIn(0.0, 1.0)
+                    val tMax = ((windowMax - segStart) / segMeters).coerceIn(0.0, 1.0)
+                    rawT.coerceIn(tMin, tMax)
+                } else {
+                    rawT
+                }
+
+                val projLat = a.latDeg + (b.latDeg - a.latDeg) * t
+                val projLon = a.lonDeg + (b.lonDeg - a.lonDeg) * t
+                val crossTrack = haversineMeters(latDeg, lonDeg, projLat, projLon)
+                if (crossTrack < bestCrossTrack) {
+                    bestCrossTrack = crossTrack
+                    bestAlong = segStart + segMeters * t
+                    found = true
+                }
             }
-
-            val projLat = a.latDeg + (b.latDeg - a.latDeg) * t
-            val projLon = a.lonDeg + (b.lonDeg - a.lonDeg) * t
-            val crossTrack = haversineMeters(latDeg, lonDeg, projLat, projLon)
-            if (crossTrack < bestCrossTrack) {
-                bestCrossTrack = crossTrack
-                bestAlong = cumDist[i] + segMeters * t
+            return if (found) {
+                ProjectionMatch(alongRouteMeters = bestAlong, crossTrackMeters = bestCrossTrack)
+            } else {
+                null
             }
         }
 
-        val clampedAlong = bestAlong.coerceIn(0.0, totalDistance)
+        // Prefer continuous local window on self-intersecting routes & early start segments on closed loops.
+        val preferredMatch: ProjectionMatch? = when {
+            previousAlongRouteMeters != null && previousAlongRouteMeters.isFinite() -> {
+                val prevClamped = previousAlongRouteMeters.coerceIn(0.0, totalDistance)
+                val windowMin = (prevClamped - LOCAL_SEARCH_BACK_METERS).coerceAtLeast(0.0)
+                val windowMax = (prevClamped + LOCAL_SEARCH_FORWARD_METERS).coerceAtMost(totalDistance)
+                findBestInRange(windowMin, windowMax)?.takeIf {
+                    it.crossTrackMeters <= RideVoiceCueEngine.MAX_ON_ROUTE_CROSS_TRACK_METERS
+                }
+            }
+
+            else -> {
+                val startToEndMeters = haversineMeters(
+                    valid.first().latDeg,
+                    valid.first().lonDeg,
+                    valid.last().latDeg,
+                    valid.last().lonDeg,
+                )
+                val isClosedLoop = totalDistance > CLOSED_LOOP_ENDPOINT_THRESHOLD_METERS * 2.0 &&
+                    startToEndMeters <= CLOSED_LOOP_ENDPOINT_THRESHOLD_METERS
+                if (isClosedLoop) {
+                    val startWindowMax = minOf(LOOP_START_WINDOW_METERS, totalDistance * 0.45)
+                    findBestInRange(0.0, startWindowMax)?.takeIf {
+                        it.crossTrackMeters <= RideVoiceCueEngine.MAX_ON_ROUTE_CROSS_TRACK_METERS
+                    }
+                } else {
+                    null
+                }
+            }
+        }
+
+        val resolved = preferredMatch
+            ?: findBestInRange(0.0, totalDistance)
+            ?: ProjectionMatch(alongRouteMeters = 0.0, crossTrackMeters = 0.0)
+
+        val clampedAlong = resolved.alongRouteMeters.coerceIn(0.0, totalDistance)
         val nextManeuver = maneuvers.firstOrNull { it.alongRouteMeters >= clampedAlong }
         val distanceToNext = nextManeuver?.let { (it.alongRouteMeters - clampedAlong).coerceAtLeast(0.0) }
 
         return RouteProgress(
             alongRouteMeters = clampedAlong,
-            crossTrackMeters = if (bestCrossTrack.isFinite()) bestCrossTrack else 0.0,
+            crossTrackMeters = if (resolved.crossTrackMeters.isFinite()) resolved.crossTrackMeters else 0.0,
             remainingRouteMeters = (totalDistance - clampedAlong).coerceAtLeast(0.0),
             totalRouteMeters = totalDistance,
             nextManeuver = nextManeuver,
@@ -369,12 +436,14 @@ class RideVoiceCueEngine(
     private val announcedTurnNowManeuverIds: MutableSet<Int> = LinkedHashSet()
     private val announcedHexMilestones: MutableSet<Int> = LinkedHashSet()
     private var lastTurnCueAtMs: Long? = null
+    private var maxConfirmedMidRouteAlongMeters: Double = 0.0
 
     fun reset() {
         announcedPreTurnManeuverIds.clear()
         announcedTurnNowManeuverIds.clear()
         announcedHexMilestones.clear()
         lastTurnCueAtMs = null
+        maxConfirmedMidRouteAlongMeters = 0.0
     }
 
     fun onRideStarted(): RideVoiceUtterance = RideVoiceUtterance(
@@ -408,7 +477,8 @@ class RideVoiceCueEngine(
             VoiceLocale.RU -> {
                 val distText = formatOneDecimal(safeKm, decimalSeparator = ',')
                 if (safeHexes > 0) {
-                    "Поездка завершена. Дистанция $distText км. Открыто ${formatRussianNewHexes(safeHexes)}."
+                    val verb = russianUnlockedVerb(safeHexes)
+                    "Поездка завершена. Дистанция $distText км. $verb ${formatRussianNewHexes(safeHexes)}."
                 } else {
                     "Поездка завершена. Дистанция $distText км."
                 }
@@ -439,6 +509,13 @@ class RideVoiceCueEngine(
             maneuvers.isNotEmpty()
 
         if (canEvaluateTurns) {
+            val arrivalGoal = maneuvers.lastOrNull { it.type == RouteManeuverType.ARRIVE_GOAL }
+            val inArrivalTriggerZone = arrivalGoal != null &&
+                (arrivalGoal.alongRouteMeters - alongRouteMeters) in -PAST_MANEUVER_GRACE_METERS..TURN_NOW_TRIGGER_METERS
+            if (!inArrivalTriggerZone && alongRouteMeters > maxConfirmedMidRouteAlongMeters) {
+                maxConfirmedMidRouteAlongMeters = alongRouteMeters
+            }
+
             // 1. Immediate turn-now cue (<= 35 m) takes priority and interrupts current TTS.
             for (maneuver in maneuvers) {
                 if (maneuver.id in announcedTurnNowManeuverIds) continue
@@ -446,6 +523,13 @@ class RideVoiceCueEngine(
                 if (distanceToManeuver >= -PAST_MANEUVER_GRACE_METERS &&
                     distanceToManeuver <= TURN_NOW_TRIGGER_METERS
                 ) {
+                    // Guard closed loops against false ARRIVE_GOAL at ride start before leaving start zone.
+                    if (maneuver.type == RouteManeuverType.ARRIVE_GOAL &&
+                        maneuver.alongRouteMeters > MIN_ROUTE_FOR_START_GUARD_METERS &&
+                        maxConfirmedMidRouteAlongMeters < START_DEPARTURE_METERS
+                    ) {
+                        continue
+                    }
                     announcedTurnNowManeuverIds.add(maneuver.id)
                     announcedPreTurnManeuverIds.add(maneuver.id)
                     lastTurnCueAtMs = nowMs
@@ -548,9 +632,16 @@ class RideVoiceCueEngine(
         const val TURN_NOW_TRIGGER_METERS: Double = 35.0
         const val MAX_ON_ROUTE_CROSS_TRACK_METERS: Double = 60.0
         const val TURN_MILESTONE_COOLDOWN_MS: Long = 6_000L
+        const val MIN_ROUTE_FOR_START_GUARD_METERS: Double = 120.0
+        const val START_DEPARTURE_METERS: Double = 60.0
         private const val PAST_MANEUVER_GRACE_METERS: Double = 10.0
 
         val HEX_MILESTONES: List<Int> = listOf(10, 25, 50, 100)
+
+        fun russianUnlockedVerb(count: Int): String {
+            val safe = count.coerceAtLeast(0)
+            return if (safe % 10 == 1 && safe % 100 != 11) "Открыт" else "Открыто"
+        }
 
         fun formatRussianNewHexes(count: Int): String {
             val safe = count.coerceAtLeast(0)
