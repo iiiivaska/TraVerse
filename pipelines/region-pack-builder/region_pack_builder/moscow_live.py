@@ -13,6 +13,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 import h3
@@ -24,8 +25,8 @@ from pmtiles.writer import write
 from valhalla.baldr import GraphId
 from valhalla.baldr.utils import GraphUtils
 
+from region_pack_builder.dem import SrtmDemMosaic, SrtmTile, load_skadi_dem_mosaic, osm_source_cache_path
 from region_pack_builder.epoch import DEFAULT_GRAPH_LUA_PATH, sha256_file
-from region_pack_builder.hex_index import sample_srtm_elevation
 from region_pack_builder.routing_tar import CanonicalTile
 
 
@@ -231,29 +232,26 @@ def graph_cells(cfg, tiles, bbox, dem):
                     lon, lat = x + (x2 - x) * k / steps, y + (y2 - y) * k / steps
                     if west <= lon <= east and south <= lat <= north:
                         cells.add(h3.latlng_to_cell(lat, lon, 10))
-    grid = gzip.decompress(dem.read_bytes())
-    side = math.isqrt(len(grid) // 2)
-    if side not in (1201, 3601) or len(grid) != side * side * 2:
-        raise ValueError("Invalid N55E037 SRTM grid")
+    mosaic = dem if isinstance(dem, SrtmDemMosaic) else SrtmDemMosaic([SrtmTile.from_file(Path(dem))])
     records = []
     for cell in sorted(cells):
         lat, lon = h3.cell_to_latlng(cell)
         if west < lon < east and south < lat < north:
-            height = sample_srtm_elevation(grid, side, lat, lon)
+            height = mosaic.sample(lat, lon)
             records.append({"h3_index": cell, "elevation_m": height})
-    print(f"{edge_count} directed graph edges, {len(records)} rideable H3 cells")
+    print(f"{edge_count} directed graph edges, {len(records)} rideable H3 cells (DEM tiles: {', '.join(mosaic.tile_names)})")
     return records
 
 
 def prepare(config, cache, work):
-    source = download(config["osm_source"], cache / "Moscow.osm.pbf")
+    source = download(config["osm_source"], osm_source_cache_path(config["osm_source"], cache))
     with osmium.io.Reader(source) as reader:
         timestamp = reader.header().get("osmosis_replication_timestamp")
     cropped = work / "roads.osm.pbf"
     clip_roads(source, config["bbox"], cropped)
     cfg = build_graph(cropped, work)
-    dem = download(config["dem_source"], cache / "N55E037.hgt.gz")
-    records = graph_cells(cfg, work / "tiles", config["bbox"], dem)
+    dem_mosaic = load_skadi_dem_mosaic(config, cache, download)
+    records = graph_cells(cfg, work / "tiles", config["bbox"], dem_mosaic)
     (work / "hex.json").write_text(json.dumps(records))
     basemap(config, cache, work / "basemap.pmtiles")
     return timestamp, sha256_file(source)

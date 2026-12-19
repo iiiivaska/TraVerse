@@ -11,6 +11,7 @@ on:
         options:
           - pipelines/region-pack-builder/config/moscow.json
           - pipelines/region-pack-builder/config/moscow-center.json
+          - pipelines/region-pack-builder/config/saint-petersburg.json
       dry_run:
         description: "Validate and print R2 upload plan without uploading objects"
         required: true
@@ -101,6 +102,7 @@ jobs:
 
       - name: C++20 offline-routing-core assembly & smoke check
         env:
+          CONFIG_FILE: ${{ inputs.config_file }}
           PACK_ID: ${{ steps.meta.outputs.pack_id }}
         run: |
           python3 - <<'PY'
@@ -108,7 +110,16 @@ jobs:
           from pathlib import Path
           import sys
 
-          root = Path.cwd()
+          root = Path.cwd().resolve()
+          config_root = (root / "pipelines/region-pack-builder/config").resolve()
+          raw_cfg_path = root / os.environ["CONFIG_FILE"]
+          if raw_cfg_path.is_symlink():
+              raise SystemExit(f"Symlink config path is forbidden: {raw_cfg_path}")
+          cfg_path = raw_cfg_path.resolve()
+          cfg_path.relative_to(config_root)
+          cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+          checkpoints = list((cfg.get("checkpoints_lat_lon") or {}).values())
+
           sys.path.insert(0, str(root / "pipelines/region-pack-builder/tests"))
           from test_offline_routing_core_compat import _build_routing_core_shared_lib
 
@@ -132,15 +143,20 @@ jobs:
                   ],
                   check=True,
               )
-              subprocess.run(
-                  [
-                      str(smoke),
-                      str(pack_dir / "routing.tar"),
-                      manifest["graph_epoch_id"],
-                      str(work / "runtime"),
-                  ],
-                  check=True,
-              )
+              smoke_cmd = [
+                  str(smoke),
+                  str(pack_dir / "routing.tar"),
+                  manifest["graph_epoch_id"],
+                  str(work / "runtime"),
+              ]
+              if len(checkpoints) >= 2:
+                  smoke_cmd.extend([
+                      str(checkpoints[0][0]),
+                      str(checkpoints[0][1]),
+                      str(checkpoints[1][0]),
+                      str(checkpoints[1][1]),
+                  ])
+              subprocess.run(smoke_cmd, check=True)
           PY
 
       - name: Publish Region Pack to Cloudflare R2 (or Dry Run)

@@ -23,6 +23,7 @@ _HEX64_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 _DEFAULT_DISPLAY_NAMES: dict[str, str] = {
     "ru-mow-moscow": "Москва",
     "ru-mow-moscow-center": "Moscow Center",
+    "ru-spe-saint-petersburg": "Санкт-Петербург",
 }
 _MAX_REMOTE_CATALOG_BYTES = 10 * 1024 * 1024
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})

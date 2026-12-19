@@ -13,6 +13,9 @@ Deterministic offline build pipeline (Cloudflare R2 artifact generator per `ADR-
 
 - `config/graph.lua` — TraVerse cycling-only Valhalla Lua profile (`#25` / `ADR-002`: blocks motorways, unprotected `highway=trunk`, steps, and impassable `sac_scale` trails; flags high-speed unprotected primary arterials). Its SHA-256 is bound into `graph_epoch_id`.
 - `config/epoch_config.example.json` — canonical epoch configuration template.
+- `config/moscow.json` — Full Moscow (MKAD, `ru-mow-moscow`, `6/6` Valhalla L2 tiles, single-tile SRTM `N55E037`).
+- `config/moscow-center.json` — Compact Moscow Center CI/dev fixture config (`ru-mow-moscow-center`, `2/2` Valhalla L2 tiles).
+- `config/saint-petersburg.json` — Full Saint Petersburg KAD ring (`ru-spe-saint-petersburg`, `bbox: [29.62, 59.78, 30.63, 60.13]`, `10/10` Valhalla L2 tiles `863398..863402, 864838..864842`, Geofabrik `northwestern-fed-district-latest.osm.pbf`, and 4-tile AWS Skadi SRTM DEM mosaic `N59E029`, `N59E030`, `N60E029`, `N60E030`).
 
 ## CLI Usage (Python 3.9+ stdlib)
 
@@ -85,18 +88,34 @@ python3 pipelines/region-pack-builder/cli.py publish-r2 \
 python3 -m unittest discover -s pipelines/region-pack-builder/tests -v
 ```
 
-## Moscow Region Packs (`ru-mow-moscow` & `ru-mow-moscow-center`)
+## Regional Packs (`ru-mow-moscow`, `ru-spe-saint-petersburg` & `ru-mow-moscow-center`)
 
-From the repository root, build and validate either the full MKAD pack (`config/moscow.json` → `ru-mow-moscow`, 6/6 Valhalla L2 tiles) or the smaller center test pack (default `config/moscow-center.json` → `ru-mow-moscow-center`):
+From the repository root, build and validate any regional pack config (single-tile `dem_source` or multi-tile AWS Skadi `dem_base_url` mosaic):
 
 ```bash
-# Full Moscow (MKAD, ru-mow-moscow)
+# Full Moscow (MKAD, ru-mow-moscow — 6/6 L2 tiles, 1 SRTM DEM tile N55E037)
 python3 scripts/build-moscow-region-pack.py --config pipelines/region-pack-builder/config/moscow.json
 python3 pipelines/region-pack-builder/cli.py validate --pack-dir build/test-packs/ru-mow-moscow
+
+# Full Saint Petersburg (KAD ring, ru-spe-saint-petersburg — 10/10 L2 tiles, 4 SRTM DEM tiles N59E029..N60E030)
+python3 scripts/build-moscow-region-pack.py --config pipelines/region-pack-builder/config/saint-petersburg.json
+python3 pipelines/region-pack-builder/cli.py validate --pack-dir build/test-packs/ru-spe-saint-petersburg
 
 # Moscow Center (legacy/CI default, ru-mow-moscow-center)
 python3 scripts/build-moscow-region-pack.py --output-dir build/test-packs/ru-mow-moscow-center
 python3 pipelines/region-pack-builder/cli.py validate --pack-dir build/test-packs/ru-mow-moscow-center
+```
+
+## Bundled Global `z0–z6` Overview Basemap (`<= 2.5 MiB`)
+
+`scripts/build-world-overview-pmtiles.py` (backed by `region_pack_builder/overview_basemap.py`) builds and verifies `assets/basemap/world-overview-z0-z6.pmtiles` from OpenFreeMap `z0–z6` vector tiles (`5,461` XYZ addresses, stripped to `water`, `waterway`, `landcover`, `landuse`, `park`, `boundary`, `transportation`, `place` with compacted MVT string tables and a hard `<= 2.5 MiB` / `2,621,440` B gate):
+
+```bash
+# Verify the bundled global overview asset (pure stdlib, no network)
+python3 scripts/build-world-overview-pmtiles.py --verify
+
+# Rebuild from live OpenFreeMap tiles (cached in build/test-packs/.overview-cache)
+python3 scripts/build-world-overview-pmtiles.py
 ```
 
 The live build uses Python 3.12 and the wheels pinned in `requirements-moscow-live.txt`.

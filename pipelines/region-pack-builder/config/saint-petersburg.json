@@ -1,0 +1,17 @@
+{
+  "pack_id": "ru-spe-saint-petersburg",
+  "display_name": "Санкт-Петербург",
+  "epoch_name": "saint-petersburg",
+  "bbox": [29.62, 59.78, 30.63, 60.13],
+  "checkpoints_lat_lon": {
+    "palace_square": [59.9390, 30.3158],
+    "krestovsky": [59.9729, 30.2591],
+    "lakhta": [59.9873, 30.1770],
+    "kronstadt": [59.9958, 29.7664],
+    "peterhof": [59.8845, 29.9086],
+    "pulkovo": [59.8003, 30.2625]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/russia/northwestern-fed-district-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi"
+}
