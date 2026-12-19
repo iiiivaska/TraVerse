@@ -64,6 +64,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     }
 
     private let lock = NSLock()
+    private let routingLock = NSLock()
     private let persistence: any AtlasRidePersistencePort
     private let riderID: String
     private let nativeCore: any NativeCoreBridging
@@ -165,11 +166,14 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             throw NativeCoreBridgeError.unavailable
         }
         let resolvedProfile = profile ?? activeBikeProfile()
-        let routed = try nativeCore.bicycleRoute(
-            packDirectory: resolvedPackDirectory,
-            waypoints: waypoints,
-            profile: resolvedProfile.nativeRoutingProfile
-        )
+        // INVARIANT: Serialize native Valhalla pack assembly/routing so rapid manual hex taps never race on <pack>/routing/.
+        let routed = try routingLock.withLock {
+            try nativeCore.bicycleRoute(
+                packDirectory: resolvedPackDirectory,
+                waypoints: waypoints,
+                profile: resolvedProfile.nativeRoutingProfile
+            )
+        }
         guard routed.count >= 2 else {
             throw NativeCoreBridgeError.unavailable
         }
@@ -191,16 +195,17 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     public func computeQuestMetrics(
         for routePoints: [RedactedGeoPoint],
         regionName: String,
-        sectorTitle: String? = nil
+        sectorTitle: String? = nil,
+        profile: BikeValhallaProfile? = nil
     ) -> QuestRouteMetrics {
         let unlocked = Set(allUnlockedCellIDs())
-        let profile = activeBikeProfile()
+        let resolvedProfile = profile ?? activeBikeProfile()
         return QuestRouteMetricsCalculator.compute(
             routePoints: routePoints,
             alreadyUnlockedCells: unlocked,
             nativeCore: nativeCore,
             elevationProvider: elevationProvider,
-            profile: profile,
+            profile: resolvedProfile,
             regionName: regionName,
             sectorTitle: sectorTitle
         )

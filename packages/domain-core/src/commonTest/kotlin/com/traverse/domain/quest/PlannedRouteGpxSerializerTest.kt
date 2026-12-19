@@ -81,6 +81,40 @@ class PlannedRouteGpxSerializerTest {
     }
 
     @Test
+    fun serializeStripsXml10ForbiddenControlCharsWhilePreservingTabCrLf() {
+        val p1 = GeoCoordinate(55.75, 37.61)
+        val p2 = GeoCoordinate(55.76, 37.62)
+        val hexes = listOf(SelectedRouteHex(HexId(0x8a11aa688007fffL), p2, isUnexplored = true))
+
+        val xml = PlannedRouteGpxSerializer.serialize(
+            routeName = "North\u0000\u0007\u000B\u000C\u001F\uFFFE\uFFFF\tLoop",
+            routePoints = listOf(p1, p2),
+            selectedHexes = hexes,
+            waypointNames = listOf("\u0001\u0002"),
+            metadataDescription = "Line1\nLine2\r\u0008End",
+        )
+
+        assertTrue(xml.contains("<name>North\tLoop</name>"))
+        assertTrue(xml.contains("<name>Hex 1</name>"))
+        assertTrue(xml.contains("<desc>Line1\nLine2\rEnd</desc>"))
+        for (ch in xml) {
+            val code = ch.code
+            assertFalse(
+                (code < 0x20 && code != 0x09 && code != 0x0A && code != 0x0D) || code in 0xFFFE..0xFFFF,
+                "Unexpected XML 1.0 forbidden char U+${code.toString(16)}",
+            )
+        }
+
+        val onlyControls = PlannedRouteGpxSerializer.serialize(
+            routeName = "\u0000\u0007\uFFFE",
+            routePoints = listOf(p1, p2),
+            metadataDescription = "\u0003\uFFFF",
+        )
+        assertTrue(onlyControls.contains("<name>TraVerse Route</name>"))
+        assertFalse(onlyControls.contains("<desc>"))
+    }
+
+    @Test
     fun formatDecimalIsLocaleIndependentAndHandlesNegativeAndRoundingEdgeCases() {
         assertEquals("0.000000", PlannedRouteGpxSerializer.formatDecimal(-0.0, 6))
         assertEquals("0.000000", PlannedRouteGpxSerializer.formatDecimal(-0.0000004, 6))

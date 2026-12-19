@@ -641,11 +641,34 @@ class AndroidRegionPackDownloadAdapter(
                 return@withLock false
             }
             val removed = !target.exists() || target.deleteRecursively()
+            val hasActiveDownloads = jobsMutex.withLock { inFlightJobs.isNotEmpty() }
             canonicalRoot.listFiles()
-                ?.filter { it.name.startsWith(".staging-$packId-") || it.name.startsWith(".old-$packId-") }
-                ?.forEach { it.deleteRecursively() }
+                ?.forEach { entry ->
+                    when {
+                        entry.name.startsWith(".staging-$packId-") || entry.name.startsWith(".old-$packId-") -> {
+                            entry.deleteRecursively()
+                        }
+                        entry.name.startsWith(".partial-") && entry.isDirectory -> {
+                            val partialPackId = readPartialPackId(entry)
+                            if (partialPackId == packId || (partialPackId == null && !hasActiveDownloads)) {
+                                entry.deleteRecursively()
+                            }
+                        }
+                    }
+                }
             removed
         }
+    }
+
+    private fun readPartialPackId(partialDir: File): String? {
+        val manifestFile = File(partialDir, "manifest.json")
+        if (!manifestFile.isFile) return null
+        val rootObj = runCatching {
+            Json.parseToJsonElement(manifestFile.readText(Charsets.UTF_8)) as? JsonObject
+        }.getOrNull() ?: return null
+        val primitive = rootObj["pack_id"] as? JsonPrimitive ?: return null
+        if (!primitive.isString) return null
+        return primitive.content.trim().takeIf { it.isNotEmpty() }
     }
 
     private fun swapStagingIntoDestination(

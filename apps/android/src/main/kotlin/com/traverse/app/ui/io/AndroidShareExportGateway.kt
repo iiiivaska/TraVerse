@@ -9,6 +9,8 @@ import androidx.core.content.FileProvider
 import com.traverse.designsystem.generated.TvTheme
 import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.privacy.UnifiedExportSnapshot
+import com.traverse.domain.quest.PlannedRouteGpxSerializer
+import com.traverse.domain.quest.SelectedRouteHex
 import java.io.File
 import java.time.Instant
 import java.util.Locale
@@ -168,49 +170,53 @@ object AndroidShareExportGateway {
     fun buildPlannedRouteGpxXml(
         questTitle: String,
         routePoints: List<GeoCoordinate>,
+        selectedHexes: List<SelectedRouteHex> = emptyList(),
+        metadataDescription: String? = null,
+        elevationResolver: ((Double, Double) -> Double?)? = null,
     ): String {
-        val safeTitle = escapeXml(questTitle.ifBlank { "TraVerse Quest" })
-        val sb = StringBuilder(2048)
-        sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
-        sb.append("<gpx version=\"1.1\" creator=\"TraVerse\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n")
-        sb.append("  <rte>\n")
-        sb.append("    <name>").append(safeTitle).append("</name>\n")
-        for (pt in routePoints) {
-            sb.append("    <rtept lat=\"")
-                .append(String.format(Locale.US, "%.6f", pt.latDeg))
-                .append("\" lon=\"")
-                .append(String.format(Locale.US, "%.6f", pt.lonDeg))
-                .append("\" />\n")
-        }
-        sb.append("  </rte>\n")
-        sb.append("  <trk>\n")
-        sb.append("    <name>").append(safeTitle).append("</name>\n")
-        if (routePoints.isNotEmpty()) {
-            sb.append("    <trkseg>\n")
-            for (pt in routePoints) {
-                sb.append("      <trkpt lat=\"")
-                    .append(String.format(Locale.US, "%.6f", pt.latDeg))
-                    .append("\" lon=\"")
-                    .append(String.format(Locale.US, "%.6f", pt.lonDeg))
-                    .append("\" />\n")
-            }
-            sb.append("    </trkseg>\n")
-        }
-        sb.append("  </trk>\n")
-        sb.append("</gpx>\n")
-        return sb.toString()
+        return PlannedRouteGpxSerializer.serialize(
+            routeName = questTitle.ifBlank { "TraVerse Quest" },
+            routePoints = routePoints,
+            selectedHexes = selectedHexes,
+            metadataDescription = metadataDescription,
+            elevationResolver = elevationResolver,
+        )
     }
 
     fun preparePlannedRouteGpx(
         cacheDir: File,
         questTitle: String,
         routePoints: List<GeoCoordinate>,
+        selectedHexes: List<SelectedRouteHex> = emptyList(),
+        metadataDescription: String? = null,
+        elevationResolver: ((Double, Double) -> Double?)? = null,
     ): File {
-        require(routePoints.size >= 2) { "Маршрут квеста ещё не построен" }
+        require(routePoints.size >= 2) { "Маршрут ещё не построен" }
         val exportDir = File(cacheDir, SHARED_EXPORTS_DIR)
         exportDir.mkdirs()
         val gpxFile = File(exportDir, "traverse-quest.gpx")
-        gpxFile.writeText(buildPlannedRouteGpxXml(questTitle, routePoints), Charsets.UTF_8)
+        gpxFile.writeText(
+            buildPlannedRouteGpxXml(
+                questTitle = questTitle,
+                routePoints = routePoints,
+                selectedHexes = selectedHexes,
+                metadataDescription = metadataDescription,
+                elevationResolver = elevationResolver,
+            ),
+            Charsets.UTF_8,
+        )
+        return gpxFile
+    }
+
+    fun prepareManualRouteGpx(
+        cacheDir: File,
+        gpxXml: String,
+    ): File {
+        require(gpxXml.isNotBlank()) { "Маршрут ещё не построен" }
+        val exportDir = File(cacheDir, SHARED_EXPORTS_DIR)
+        exportDir.mkdirs()
+        val gpxFile = File(exportDir, "traverse-manual-route.gpx")
+        gpxFile.writeText(gpxXml, Charsets.UTF_8)
         return gpxFile
     }
 

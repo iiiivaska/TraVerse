@@ -74,6 +74,7 @@ import com.traverse.app.ui.io.TraVerseRideRecordingService
 import com.traverse.app.ui.model.BikeGarageIntentFactory
 import com.traverse.app.ui.model.BikeProfileRouteSyncPolicy
 import com.traverse.app.ui.model.InitialQuestTriggerPolicy
+import com.traverse.app.ui.model.ManualRoutePackChangePolicy
 import com.traverse.app.ui.model.PrivacyZoneChooserAction
 import com.traverse.app.ui.model.PrivacyZoneEditorCoordinator
 import com.traverse.app.ui.model.RideHudActiveTimer
@@ -90,6 +91,7 @@ import com.traverse.domain.entitlements.ProductSku
 import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.UuidV7
 import com.traverse.domain.quest.BikeValhallaProfile
+import com.traverse.domain.quest.PlannedRouteGpxSerializer
 import com.traverse.domain.quest.QuestRouteMetrics
 import com.traverse.domain.quest.QuestRouteMetricsCalculator
 import com.traverse.domain.quest.RegionBBox
@@ -174,6 +176,8 @@ fun TraVerseAppRoot(
     var shareStatusTone by remember { mutableStateOf(TvToastTone.Info) }
     var questExportStatusMessage by remember { mutableStateOf<String?>(null) }
     var questExportStatusTone by remember { mutableStateOf(TvToastTone.Info) }
+    var manualRouteExportStatusMessage by remember { mutableStateOf<String?>(null) }
+    var manualRouteExportStatusTone by remember { mutableStateOf(TvToastTone.Info) }
     var importReadErrorMessage by remember { mutableStateOf<String?>(null) }
     var selectedImportArchiveName by rememberSaveable { mutableStateOf<String?>(null) }
     var activeImportStagingDir by remember { mutableStateOf<File?>(null) }
@@ -291,8 +295,13 @@ fun TraVerseAppRoot(
         }
     }
 
-    LaunchedEffect(activeBikeProfile, atlasRootState.isRoutingInProgress) {
+    LaunchedEffect(activeBikeProfile, atlasRootState.isRoutingInProgress, atlasRootState.isManualRouteBuilderActive) {
         appGraph.routingAdapter.setDefaultBikeProfile(activeBikeProfile)
+        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.SetActiveBikeProfile(activeBikeProfile))
+        if (atlasRootState.isManualRouteBuilderActive || atlasRootState.selectedRouteHexes.isNotEmpty()) {
+            lastRoutedBikeProfile = activeBikeProfile
+            return@LaunchedEffect
+        }
         val decision = BikeProfileRouteSyncPolicy.evaluate(
             previousProfile = lastRoutedBikeProfile,
             currentProfile = activeBikeProfile,
@@ -334,6 +343,7 @@ fun TraVerseAppRoot(
         packDownloadState,
         hasInitialAtlasLoaded,
         atlasRootState.isLoading,
+        atlasRootState.isManualRouteBuilderActive,
         usePreviewFixtures,
     ) {
         if (InitialQuestTriggerPolicy.shouldAutoGenerateQuest(
@@ -343,6 +353,7 @@ fun TraVerseAppRoot(
                 isAtlasLoading = atlasRootState.isLoading,
                 hasPlannedRoute = atlasRootState.plannedRoute != null,
                 isRoutingInProgress = atlasRootState.isRoutingInProgress,
+                isManualRouteBuilderActive = atlasRootState.isManualRouteBuilderActive,
             )
         ) {
             requestQuestCalculation(questVariantIndex)
@@ -351,12 +362,14 @@ fun TraVerseAppRoot(
 
     LaunchedEffect(
         atlasRootState.plannedRoute,
+        atlasRootState.plannedRouteMetrics,
         atlasRootState.territory.unlockedHexes,
         atlasRootState.activeRegionPack?.name,
         activeBikeProfile,
         currentQuestSectorTitle,
     ) {
         val route = atlasRootState.plannedRoute
+        val manualMetrics = atlasRootState.plannedRouteMetrics
         val regionName = atlasRootState.activeRegionPack?.name ?: "Атлас"
         val unlockedIds = atlasRootState.territory.unlockedHexes.mapTo(HashSet()) { it.id }
         val (points, metrics) = withContext(Dispatchers.Default) {
@@ -365,8 +378,9 @@ fun TraVerseAppRoot(
             } else {
                 emptyList()
             }
-            val computed = if (decoded.size >= 2) {
-                QuestRouteMetricsCalculator.compute(
+            val computed = when {
+                manualMetrics != null -> manualMetrics
+                decoded.size >= 2 -> QuestRouteMetricsCalculator.compute(
                     routePoints = decoded,
                     alreadyUnlockedHexIds = unlockedIds,
                     cellResolver = { lat, lon ->
@@ -379,8 +393,7 @@ fun TraVerseAppRoot(
                     regionName = regionName,
                     sectorTitle = currentQuestSectorTitle,
                 )
-            } else {
-                QuestRouteMetrics.empty(profile = activeBikeProfile, regionName = regionName)
+                else -> QuestRouteMetrics.empty(profile = activeBikeProfile, regionName = regionName)
             }
             decoded to computed
         }
@@ -393,6 +406,118 @@ fun TraVerseAppRoot(
             metrics = liveQuestMetrics,
             isRoutingInProgress = atlasRootState.isRoutingInProgress,
         )
+    }
+    val manualRouteProjection = remember(
+        atlasRootState,
+        manualRouteExportStatusMessage,
+        manualRouteExportStatusTone,
+    ) {
+        TraVerseUiProjector.projectManualRouteBuilder(
+            state = atlasRootState,
+            exportToastMessage = manualRouteExportStatusMessage,
+            exportToastTone = manualRouteExportStatusTone,
+        )
+    }
+
+    val toggleManualRouteBuilder: () -> Unit = {
+        manualRouteExportStatusMessage = null
+        if (atlasRootState.isManualRouteBuilderActive) {
+            appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.ClearManualRoute)
+            appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.SetManualRouteBuilderActive(false))
+            if (packDownloadState is RegionPackDownloadUiState.Installed) {
+                requestQuestCalculation(questVariantIndex)
+            }
+        } else {
+            appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.SetActiveBikeProfile(activeBikeProfile))
+            appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.SetManualRouteBuilderActive(true))
+        }
+    }
+
+    val removeManualRouteHex: (com.traverse.domain.model.HexId) -> Unit = { hexId ->
+        manualRouteExportStatusMessage = null
+        val bboxRaw = resolveInstalledPackBBox()
+        val regionBBox = bboxRaw?.let {
+            RegionBBox(minLat = it.minLat, maxLat = it.maxLat, minLon = it.minLon, maxLon = it.maxLon)
+        }
+        uiScope.launch {
+            withContext(Dispatchers.IO) { runCatching { appGraph.ensureRoutingOpenForPack() } }
+            appGraph.atlasMapViewModel.onIntent(
+                AtlasMapIntent.RemoveManualRouteHex(
+                    hexId = hexId,
+                    riderOrigin = lastLiveCoordinate,
+                    packBBox = regionBBox,
+                    regionName = atlasRootState.activeRegionPack?.name,
+                ),
+            )
+        }
+    }
+
+    val toggleManualRouteLoop: () -> Unit = {
+        manualRouteExportStatusMessage = null
+        val bboxRaw = resolveInstalledPackBBox()
+        val regionBBox = bboxRaw?.let {
+            RegionBBox(minLat = it.minLat, maxLat = it.maxLat, minLon = it.minLon, maxLon = it.maxLon)
+        }
+        uiScope.launch {
+            withContext(Dispatchers.IO) { runCatching { appGraph.ensureRoutingOpenForPack() } }
+            appGraph.atlasMapViewModel.onIntent(
+                AtlasMapIntent.ToggleManualRouteLoop(
+                    riderOrigin = lastLiveCoordinate,
+                    packBBox = regionBBox,
+                    regionName = atlasRootState.activeRegionPack?.name,
+                ),
+            )
+        }
+    }
+
+    val clearManualRoute: () -> Unit = {
+        manualRouteExportStatusMessage = null
+        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.ClearManualRoute)
+    }
+
+    val exportManualRouteGpx: () -> Unit = {
+        uiScope.launch {
+            val state = appGraph.atlasMapViewModel.uiState.value
+            val route = state.plannedRoute
+            if (route == null) {
+                manualRouteExportStatusTone = TvToastTone.Info
+                manualRouteExportStatusMessage = "Сначала постройте маршрут для экспорта в .GPX"
+                return@launch
+            }
+            try {
+                val routeTitle = state.plannedRouteMetrics?.questTitle?.takeIf { it.isNotBlank() }
+                    ?: route.name.ifBlank { "Ручной маршрут" }
+                val gpxFile = withContext(Dispatchers.IO) {
+                    val xml = PlannedRouteGpxSerializer.serialize(
+                        route = route,
+                        selectedHexes = state.selectedRouteHexes,
+                        routeName = routeTitle,
+                        metadataDescription = "TraVerse · Ручной маршрут (${state.selectedRouteHexes.size} гексов)",
+                        elevationResolver = { lat, lon ->
+                            appGraph.demElevationProvider.elevationMeters(lat, lon)
+                        },
+                    )
+                    AndroidShareExportGateway.prepareManualRouteGpx(
+                        cacheDir = context.cacheDir,
+                        gpxXml = xml,
+                    )
+                }
+                AndroidShareExportGateway.launchQuestGpxSharesheet(
+                    context = context,
+                    gpxFile = gpxFile,
+                    questTitle = routeTitle,
+                )
+                manualRouteExportStatusTone = TvToastTone.Success
+                manualRouteExportStatusMessage = "Маршрут экспортирован в .gpx для Garmin / Wahoo"
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                manualRouteExportStatusTone = TvToastTone.Error
+                manualRouteExportStatusMessage = appGraph.redactor.redactMessage(
+                    err.message ?: "Не удалось экспортировать маршрут в .gpx",
+                )
+            }
+        }
     }
 
     LaunchedEffect(packCatalog, packDownloadState, navState.current) {
@@ -740,6 +865,11 @@ fun TraVerseAppRoot(
                     is RegionPackManagerEffect.PackActivated,
                     is RegionPackManagerEffect.PackDeleted,
                     -> {
+                        if (ManualRoutePackChangePolicy.shouldClearManualRoute(effect)) {
+                            manualRouteExportStatusMessage = null
+                            appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.ClearManualRoute)
+                            appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.SetManualRouteBuilderActive(false))
+                        }
                         appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.Load)
                         refreshDatabaseSummary()
                     }
@@ -1124,6 +1254,7 @@ fun TraVerseAppRoot(
                 MapHomeDefaultScreen(
                     atlas = atlas,
                     quest = questProjection,
+                    manualRoute = manualRouteProjection,
                     onOpenDarkTheme = {
                         userDarkThemeEnabled = true
                         navState = navState.selectRootTab(RootTab.ATLAS, isDarkTheme = true)
@@ -1139,6 +1270,16 @@ fun TraVerseAppRoot(
                         questVariantIndex = nextVariant
                         requestQuestCalculation(nextVariant)
                     },
+                    onToggleManualRouteBuilder = toggleManualRouteBuilder,
+                    onRemoveManualRouteHex = removeManualRouteHex,
+                    onToggleManualRouteLoop = toggleManualRouteLoop,
+                    onClearManualRoute = clearManualRoute,
+                    onStartManualRouteRide = {
+                        // INVARIANT: Deactivate builder before entering Active Ride HUD while preserving plannedRoute.
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.SetManualRouteBuilderActive(false))
+                        startQuestAndEnterHud(manualRouteProjection.routeTitle)
+                    },
+                    onExportManualRouteGpx = exportManualRouteGpx,
                 )
             }
 
@@ -1149,6 +1290,7 @@ fun TraVerseAppRoot(
                 MapHomeDarkScreen(
                     atlas = atlas,
                     quest = questProjection,
+                    manualRoute = manualRouteProjection,
                     onOpenLightTheme = {
                         userDarkThemeEnabled = false
                         navState = navState.selectRootTab(RootTab.ATLAS, isDarkTheme = false)
@@ -1164,6 +1306,15 @@ fun TraVerseAppRoot(
                         questVariantIndex = nextVariant
                         requestQuestCalculation(nextVariant)
                     },
+                    onToggleManualRouteBuilder = toggleManualRouteBuilder,
+                    onRemoveManualRouteHex = removeManualRouteHex,
+                    onToggleManualRouteLoop = toggleManualRouteLoop,
+                    onClearManualRoute = clearManualRoute,
+                    onStartManualRouteRide = {
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.SetManualRouteBuilderActive(false))
+                        startQuestAndEnterHud(manualRouteProjection.routeTitle)
+                    },
+                    onExportManualRouteGpx = exportManualRouteGpx,
                 )
             }
 

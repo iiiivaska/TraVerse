@@ -63,6 +63,13 @@ public final class TraVerseUiStore: ObservableObject {
     public var onCancelManagedRegionPackDownload: (@MainActor (String) -> Void)?
     public var onActivateManagedRegionPack: (@MainActor (String) async -> Bool)?
     public var onDeleteManagedRegionPack: (@MainActor (String) async -> Bool)?
+    public var onComputeManualRoute: (@MainActor (_ waypoints: [RedactedGeoPoint], _ selectedHexes: [ManualSelectedRouteHex], _ returnToOrigin: Bool, _ profile: BikeValhallaProfile) async -> ManualComputedRouteResult?)?
+    public var onRestoreAutoQuest: (@MainActor () async -> Void)?
+    public var onResolveH3Cell: ((RedactedGeoPoint) -> UInt64?)?
+    public var onResolveH3Center: ((UInt64) -> RedactedGeoPoint?)?
+    public var onResolveElevationMeters: NativeElevationProvider?
+    public var onActivePackBBox: (() -> RegionPackCatalogBBox?)?
+    public var onUnlockedHexIds: (() -> Set<UInt64>)?
     private let refreshMapCells: (@MainActor () async throws -> Void)?
     private let backupPort: (any TraVerseAtlasBackupPort)?
     private let activityImportPort: (any TraVerseActivityImportPort)?
@@ -84,6 +91,9 @@ public final class TraVerseUiStore: ObservableObject {
     private var knownPrivacyZoneIdsBeforeCreate: Set<String> = []
     private var pendingCreatedPrivacyZoneName: String?
     private var managedPackDownloadTask: Task<Void, Never>?
+    private var manualRouteTask: Task<Void, Never>?
+    private var manualRouteGeneration: UInt64 = 0
+    private var manualRoutePoints: [RedactedGeoPoint] = []
     private var rideElapsedTimerTask: Task<Void, Never>?
     private var chainWearCommitTask: Task<Void, Never>?
     private var padsWearCommitTask: Task<Void, Never>?
@@ -105,6 +115,7 @@ public final class TraVerseUiStore: ObservableObject {
         chainWearCommitTask?.cancel()
         padsWearCommitTask?.cancel()
         managedPackDownloadTask?.cancel()
+        manualRouteTask?.cancel()
     }
 
     public init(
@@ -738,10 +749,235 @@ public final class TraVerseUiStore: ObservableObject {
 
     public func regenerateQuest() {
         guard let onRegenerateQuest else { return }
+        if atlasMap.isManualRouteBuilderActive || !atlasMap.manualSelectedHexes.isEmpty {
+            clearManualRoute(restoreAutoQuest: false)
+            atlasMap.isManualRouteBuilderActive = false
+        }
         atlasMap.errorMessage = nil
         atlasMap.isRoutingInProgress = true
         Task { @MainActor in
             await onRegenerateQuest()
+        }
+    }
+
+    public func toggleManualRouteBuilder() {
+        setManualRouteBuilderActive(!atlasMap.isManualRouteBuilderActive)
+    }
+
+    public func setManualRouteBuilderActive(_ active: Bool) {
+        if active {
+            atlasMap.isManualRouteBuilderActive = true
+            atlasMap.manualRouteToastMessage = nil
+            atlasMap.manualRouteToastIsError = false
+            atlasMap.manualRouteProfileTag = "VALHALLA · \(bikeGarage.valhallaProfile.upperTag)"
+            atlasMap.errorMessage = nil
+        } else {
+            atlasMap.isManualRouteBuilderActive = false
+            clearManualRoute(restoreAutoQuest: true)
+        }
+    }
+
+    public func handleManualRouteMapTap(at coordinate: RedactedGeoPoint) {
+        guard atlasMap.isManualRouteBuilderActive else { return }
+        let cellResolver: (RedactedGeoPoint) -> UInt64? = onResolveH3Cell ?? { [weak appGraph] pt in
+            try? appGraph?.nativeCore.latLngToCell(lat: pt.latDeg, lon: pt.lonDeg, resolution: 10)
+        }
+        let centerResolver: (UInt64) -> RedactedGeoPoint? = onResolveH3Center ?? { [weak appGraph] cell in
+            guard let pair = try? appGraph?.nativeCore.cellToLatLng(cell) else { return nil }
+            return RedactedGeoPoint(latDeg: pair.lat, lonDeg: pair.lon)
+        }
+        let bbox = onActivePackBBox?() ?? (mapViewportProvider as? LiveMapLibreViewportProvider)?.packBBox
+        let unlocked = onUnlockedHexIds?() ?? []
+
+        let outcome = ManualHexRoutePlanner.toggleHexAtCoordinate(
+            tap: coordinate,
+            current: atlasMap.manualSelectedHexes,
+            unlockedHexIds: unlocked,
+            activePackBBox: bbox,
+            cellResolver: cellResolver,
+            centerResolver: centerResolver
+        )
+        switch outcome {
+        case .updated(let selected):
+            atlasMap.manualSelectedHexes = selected
+            atlasMap.manualRouteToastMessage = nil
+            atlasMap.manualRouteToastIsError = false
+            (mapViewportProvider as? LiveMapLibreViewportProvider)?.updateManualSelectedHexes(selected)
+            if selected.isEmpty {
+                cancelManualRouteComputation(clearMapRoute: true)
+            } else {
+                launchManualRouteComputation(
+                    selected: selected,
+                    returnToOrigin: atlasMap.manualRouteReturnToOrigin
+                )
+            }
+        case .limitReached(let maxHexes):
+            atlasMap.manualRouteToastIsError = false
+            atlasMap.manualRouteToastMessage = "Максимум \(maxHexes) гексов в маршруте"
+        case .outsideRegionPack:
+            atlasMap.manualRouteToastIsError = false
+            atlasMap.manualRouteToastMessage = "Точка вне границ активного пака"
+        case .unresolvableCoordinate:
+            atlasMap.manualRouteToastIsError = true
+            atlasMap.manualRouteToastMessage = "Не удалось определить гекс по координате"
+        }
+    }
+
+    public func removeManualRouteHex(hexId: UInt64) {
+        let updated = atlasMap.manualSelectedHexes.filter { $0.hexId != hexId }
+        guard updated.count != atlasMap.manualSelectedHexes.count else { return }
+        atlasMap.manualSelectedHexes = updated
+        atlasMap.manualRouteToastMessage = nil
+        atlasMap.manualRouteToastIsError = false
+        (mapViewportProvider as? LiveMapLibreViewportProvider)?.updateManualSelectedHexes(updated)
+        if updated.isEmpty {
+            cancelManualRouteComputation(clearMapRoute: true)
+        } else {
+            launchManualRouteComputation(
+                selected: updated,
+                returnToOrigin: atlasMap.manualRouteReturnToOrigin
+            )
+        }
+    }
+
+    public func toggleManualRouteLoop() {
+        atlasMap.manualRouteReturnToOrigin.toggle()
+        atlasMap.manualRouteToastMessage = nil
+        atlasMap.manualRouteToastIsError = false
+        if !atlasMap.manualSelectedHexes.isEmpty {
+            launchManualRouteComputation(
+                selected: atlasMap.manualSelectedHexes,
+                returnToOrigin: atlasMap.manualRouteReturnToOrigin
+            )
+        }
+    }
+
+    public func clearManualRoute(restoreAutoQuest: Bool = false) {
+        cancelManualRouteComputation(clearMapRoute: !restoreAutoQuest)
+        atlasMap.manualSelectedHexes = []
+        atlasMap.manualRouteReturnToOrigin = false
+        atlasMap.manualRouteToastMessage = nil
+        atlasMap.manualRouteToastIsError = false
+        (mapViewportProvider as? LiveMapLibreViewportProvider)?.updateManualSelectedHexes([])
+        if restoreAutoQuest, let onRestoreAutoQuest {
+            Task { @MainActor in
+                await onRestoreAutoQuest()
+            }
+        }
+    }
+
+    public func startManualRouteRide() {
+        guard atlasMap.manualRouteHasComputedRoute, manualRoutePoints.count >= 2 else { return }
+        setActiveQuestRoute(manualRoutePoints, totalDistanceMeters: atlasMap.manualRouteDistanceKm * 1000.0)
+        startQuestRide(questTitle: atlasMap.manualRouteTitle)
+        if !activeRide.isRideActive, let rideError = atlasMap.errorMessage, !rideError.isEmpty {
+            atlasMap.manualRouteToastIsError = true
+            atlasMap.manualRouteToastMessage = rideError
+        }
+    }
+
+    @discardableResult
+    public func exportManualRouteGpx() async -> URL? {
+        guard manualRoutePoints.count >= 2 else {
+            atlasMap.manualRouteToastIsError = false
+            atlasMap.manualRouteToastMessage = "Сначала постройте маршрут для экспорта в .GPX"
+            return nil
+        }
+        do {
+            let xml = try ManualHexRoutePlanner.serializePlannedRouteGpx(
+                routeName: atlasMap.manualRouteTitle,
+                routePoints: manualRoutePoints,
+                selectedHexes: atlasMap.manualSelectedHexes,
+                metadataDescription: "TraVerse · Ручной маршрут (\(atlasMap.manualSelectedHexes.count) гексов)",
+                elevationProvider: onResolveElevationMeters
+            )
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("traverse-manual-route.gpx")
+            try Data(xml.utf8).write(to: url, options: .atomic)
+            atlasMap.manualRouteToastIsError = false
+            atlasMap.manualRouteToastMessage = "Маршрут экспортирован в .gpx для Garmin / Wahoo"
+            return url
+        } catch {
+            atlasMap.manualRouteToastIsError = true
+            atlasMap.manualRouteToastMessage = "Не удалось сформировать .GPX"
+            return nil
+        }
+    }
+
+    private func cancelManualRouteComputation(clearMapRoute: Bool) {
+        manualRouteGeneration &+= 1
+        manualRouteTask?.cancel()
+        manualRouteTask = nil
+        manualRoutePoints = []
+        atlasMap.isRoutingInProgress = false
+        atlasMap.manualRouteHasComputedRoute = false
+        atlasMap.manualRouteDistanceKm = 0.0
+        atlasMap.manualRouteEstimatedMinutes = 0
+        atlasMap.manualRouteNewHexCount = 0
+        atlasMap.manualRouteElevationGainMeters = 0.0
+        atlasMap.manualRouteHasDemData = false
+        if clearMapRoute {
+            (mapViewportProvider as? LiveMapLibreViewportProvider)?.updateRoute([])
+        }
+    }
+
+    private func launchManualRouteComputation(
+        selected: [ManualSelectedRouteHex],
+        returnToOrigin: Bool
+    ) {
+        let bbox = onActivePackBBox?() ?? (mapViewportProvider as? LiveMapLibreViewportProvider)?.packBBox
+        let waypoints = ManualHexRoutePlanner.buildValhallaWaypoints(
+            selected: selected,
+            riderOrigin: latestUserLocation,
+            activePackBBox: bbox,
+            returnToOrigin: returnToOrigin
+        )
+        guard waypoints.count >= 2 else {
+            cancelManualRouteComputation(clearMapRoute: true)
+            atlasMap.manualRouteToastIsError = false
+            atlasMap.manualRouteToastMessage = "Выберите ещё гекс для построения маршрута"
+            return
+        }
+
+        manualRouteGeneration &+= 1
+        let generation = manualRouteGeneration
+        manualRouteTask?.cancel()
+        manualRoutePoints = []
+        atlasMap.isRoutingInProgress = true
+        atlasMap.manualRouteHasComputedRoute = false
+        atlasMap.manualRouteToastMessage = nil
+        atlasMap.manualRouteToastIsError = false
+        let activeProfile = bikeGarage.valhallaProfile
+        atlasMap.manualRouteProfileTag = "VALHALLA · \(activeProfile.upperTag)"
+
+        guard let compute = onComputeManualRoute else {
+            atlasMap.isRoutingInProgress = false
+            return
+        }
+
+        manualRouteTask = Task { @MainActor [weak self] in
+            let computed = await compute(waypoints, selected, returnToOrigin, activeProfile)
+            guard !Task.isCancelled, let self, self.manualRouteGeneration == generation else { return }
+            self.atlasMap.isRoutingInProgress = false
+            guard let computed, computed.routePoints.count >= 2 else {
+                self.manualRoutePoints = []
+                self.atlasMap.manualRouteHasComputedRoute = false
+                self.atlasMap.manualRouteToastIsError = true
+                self.atlasMap.manualRouteToastMessage = "Офлайн-маршрут Valhalla недоступен для этих точек"
+                (self.mapViewportProvider as? LiveMapLibreViewportProvider)?.updateRoute([])
+                return
+            }
+            self.manualRoutePoints = computed.routePoints
+            self.atlasMap.manualRouteHasComputedRoute = true
+            self.atlasMap.manualRouteDistanceKm = computed.metrics.distanceKm
+            self.atlasMap.manualRouteEstimatedMinutes = computed.metrics.estimatedMinutes
+            self.atlasMap.manualRouteNewHexCount = computed.metrics.newHexCount
+            self.atlasMap.manualRouteElevationGainMeters = computed.metrics.elevationGainMeters
+            self.atlasMap.manualRouteHasDemData = computed.metrics.hasDemData
+            self.atlasMap.manualRouteProfileTag = "VALHALLA · \(computed.metrics.profile.upperTag)"
+            self.atlasMap.manualRouteTitle = computed.metrics.questTitle
+            self.setActiveQuestRoute(computed.routePoints, totalDistanceMeters: computed.metrics.distanceMeters)
+            (self.mapViewportProvider as? LiveMapLibreViewportProvider)?.updateRoute(computed.routePoints)
         }
     }
 
@@ -1917,7 +2153,8 @@ public final class TraVerseUiStore: ObservableObject {
 
     @discardableResult
     public func switchActiveBikeValhallaProfile(_ profile: BikeValhallaProfile) -> Bool {
-        guard bikeGarage.valhallaProfile != profile else { return true }
+        let previousProfile = bikeGarage.valhallaProfile
+        guard previousProfile != profile else { return true }
         let currentItem = bikeGarage.bikes.first(where: { $0.id == bikeGarage.selectedBikeId })
         let saved: Bool
         if let currentItem {
@@ -1931,9 +2168,10 @@ public final class TraVerseUiStore: ObservableObject {
             bikeGarage.valhallaProfile = profile
             bikeGarage.valhallaProfileSubtitle = "Valhalla: \(profile.displayName) · По умолч."
             bikeGarage.valhallaProfileTag = profile.upperTag
+            syncManualRouteWithActiveBikeProfile(previousProfile: previousProfile)
             saved = true
         }
-        if saved {
+        if saved && !atlasMap.isManualRouteBuilderActive && atlasMap.manualSelectedHexes.isEmpty {
             regenerateQuest()
         }
         return saved
@@ -1980,6 +2218,7 @@ public final class TraVerseUiStore: ObservableObject {
         let resolvedPadsOffset = existing?.bike.padsKmOffset ?? 0.0
 
         if let forwarder = intentForwarder {
+            let previousProfile = bikeGarage.valhallaProfile
             let saved = forwarder.saveBike(
                 id: id,
                 name: trimmed,
@@ -1993,6 +2232,13 @@ public final class TraVerseUiStore: ObservableObject {
             guard saved else {
                 bikeGarage.errorMessage = "Не удалось сохранить велосипед в main.sqlite."
                 return false
+            }
+            if id == nil || id == bikeGarage.selectedBikeId || isDefault {
+                bikeGarage.valhallaProfile = profile
+                let defaultSuffix = isDefault ? " · По умолч." : ""
+                bikeGarage.valhallaProfileSubtitle = "Valhalla: \(profile.displayName)\(defaultSuffix)"
+                bikeGarage.valhallaProfileTag = profile.upperTag
+                syncManualRouteWithActiveBikeProfile(previousProfile: previousProfile)
             }
             bikeGarage.statusMessage = "Велосипед «\(trimmed)» сохранён (\(profile.displayName))"
             refreshDatabaseSummary()
@@ -2070,6 +2316,7 @@ public final class TraVerseUiStore: ObservableObject {
     }
 
     private func applySelectedGarageBike(_ item: PersistedBikeWithMileage) {
+        let previousProfile = bikeGarage.valhallaProfile
         bikeGarage.selectedBikeId = item.id
         bikeGarage.bikeName = item.bike.name
         bikeGarage.valhallaProfile = item.bike.valhallaProfile
@@ -2082,6 +2329,20 @@ public final class TraVerseUiStore: ObservableObject {
         bikeGarage.chainKmLimit = max(1, Int(item.bike.chainKmLimit.rounded()))
         bikeGarage.padsKmCurrent = item.padsKmCurrent
         bikeGarage.padsKmLimit = max(1, Int(item.bike.padsKmLimit.rounded()))
+        syncManualRouteWithActiveBikeProfile(previousProfile: previousProfile)
+    }
+
+    private func syncManualRouteWithActiveBikeProfile(previousProfile: BikeValhallaProfile) {
+        let nextProfile = bikeGarage.valhallaProfile
+        if atlasMap.isManualRouteBuilderActive || !atlasMap.manualSelectedHexes.isEmpty {
+            atlasMap.manualRouteProfileTag = "VALHALLA · \(nextProfile.upperTag)"
+        }
+        if previousProfile != nextProfile && !atlasMap.manualSelectedHexes.isEmpty {
+            launchManualRouteComputation(
+                selected: atlasMap.manualSelectedHexes,
+                returnToOrigin: atlasMap.manualRouteReturnToOrigin
+            )
+        }
     }
 
     public func updateChainWearScrubber(_ normalizedValue: Double) {

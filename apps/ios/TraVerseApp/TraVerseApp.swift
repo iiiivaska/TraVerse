@@ -75,6 +75,7 @@ private final class TraVerseAppController: ObservableObject {
     private var activePackDisplayName: String = "Region Pack"
     private var lastQuestOriginUserLocation: RedactedGeoPoint?
     private var questVariantIndex: Int = 0
+    private var questGeneration: UInt64 = 0
     private var appGraph: TraVerseAppGraph?
     private var runtimeBridge: TraVerseLiveRuntimeBridge?
     private var mapProvider: LiveMapLibreViewportProvider?
@@ -355,6 +356,38 @@ private final class TraVerseAppController: ObservableObject {
         uiStore.onDeleteManagedRegionPack = { [weak self] packId in
             await self?.deleteManagedRegionPack(packId: packId) ?? false
         }
+        uiStore.onResolveH3Cell = { [weak nativeCore] point in
+            try? nativeCore?.latLngToCell(lat: point.latDeg, lon: point.lonDeg, resolution: 10)
+        }
+        uiStore.onResolveH3Center = { [weak nativeCore] cell in
+            guard let pair = try? nativeCore?.cellToLatLng(cell) else { return nil }
+            return RedactedGeoPoint(latDeg: pair.lat, lonDeg: pair.lon)
+        }
+        uiStore.onResolveElevationMeters = retainedElevationProvider
+        uiStore.onActivePackBBox = { [weak self] in
+            guard let bbox = self?.activePackBBox else { return nil }
+            return RegionPackCatalogBBox(
+                minLon: bbox.minLon,
+                minLat: bbox.minLat,
+                maxLon: bbox.maxLon,
+                maxLat: bbox.maxLat
+            )
+        }
+        uiStore.onUnlockedHexIds = { [weak bridge] in
+            Set(bridge?.allUnlockedCellIDs() ?? [])
+        }
+        uiStore.onComputeManualRoute = { [weak self] waypoints, selectedHexes, returnToOrigin, profile in
+            await self?.computeManualRoute(
+                waypoints: waypoints,
+                selectedHexes: selectedHexes,
+                returnToOrigin: returnToOrigin,
+                profile: profile
+            )
+        }
+        uiStore.onRestoreAutoQuest = { [weak self] in
+            guard let self, let currentStore = self.store else { return }
+            await self.computeAndApplyQuest(for: currentStore, variantIndex: self.questVariantIndex, updatePackMount: false)
+        }
         syncRegionPackManagerState(for: uiStore)
 
         let restoredPersistedZones = bridge.persistedZonesSnapshot()
@@ -410,10 +443,40 @@ private final class TraVerseAppController: ObservableObject {
             uiStore.requestLocationAuthorizationAndStartForegroundTrackingIfNeeded()
         }
 
+        #if DEBUG
+        applyDebugLaunchOverridesIfNeeded(to: uiStore)
+        #endif
+
         Task { @MainActor [weak self] in
             await self?.refreshCatalogMetadata()
         }
     }
+
+    #if DEBUG
+    private func applyDebugLaunchOverridesIfNeeded(to store: TraVerseUiStore) {
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("--qa-theme-dark") {
+            store.setThemePreference(.dark)
+        } else if args.contains("--qa-theme-light") {
+            store.setThemePreference(.light)
+        }
+        if args.contains("--qa-manual-builder") {
+            mapProvider?.debugInitialZoomLevel = 13.4
+            store.setManualRouteBuilderActive(true)
+            let sampleCoords: [RedactedGeoPoint] = [
+                RedactedGeoPoint(latDeg: 55.7460, lonDeg: 37.6065),
+                RedactedGeoPoint(latDeg: 55.7495, lonDeg: 37.6175),
+                RedactedGeoPoint(latDeg: 55.7415, lonDeg: 37.6245),
+            ]
+            for pt in sampleCoords {
+                store.handleManualRouteMapTap(at: pt)
+            }
+            if args.contains("--qa-manual-loop") {
+                store.toggleManualRouteLoop()
+            }
+        }
+    }
+    #endif
 
     private func handleUserLocationUpdate(_ location: RedactedGeoPoint) {
         guard let store else { return }
@@ -478,7 +541,10 @@ private final class TraVerseAppController: ObservableObject {
                 }
             }
         }
-        guard !store.activeRide.isRideActive, activePackDirectory != nil else { return }
+        guard !store.activeRide.isRideActive,
+              !store.atlasMap.isManualRouteBuilderActive,
+              store.atlasMap.manualSelectedHexes.isEmpty,
+              activePackDirectory != nil else { return }
         if let prev = lastQuestOriginUserLocation {
             let movedMeters = LiveLocationFixFilter.haversineMeters(
                 lat1: prev.latDeg, lon1: prev.lonDeg,
@@ -546,7 +612,9 @@ private final class TraVerseAppController: ObservableObject {
             store.atlasMap.activePackVersion = match.epoch
             store.atlasMap.locationTitle = localizedName
             await recalculateTerritoryStats()
-            await computeAndApplyQuest(for: store, variantIndex: questVariantIndex, updatePackMount: false)
+            if !store.atlasMap.isManualRouteBuilderActive && store.atlasMap.manualSelectedHexes.isEmpty {
+                await computeAndApplyQuest(for: store, variantIndex: questVariantIndex, updatePackMount: false)
+            }
         }
 
         await triggerAutomaticPackUpgradeIfNeeded(installedIds: installedIds, catalogPacks: catalog.packs)
@@ -632,6 +700,42 @@ private final class TraVerseAppController: ObservableObject {
         await computeAndApplyQuest(for: store, variantIndex: questVariantIndex, updatePackMount: false)
     }
 
+    private func computeManualRoute(
+        waypoints: [RedactedGeoPoint],
+        selectedHexes: [ManualSelectedRouteHex],
+        returnToOrigin: Bool,
+        profile: BikeValhallaProfile
+    ) async -> ManualComputedRouteResult? {
+        questGeneration &+= 1
+        guard let packDirectory = activePackDirectory,
+              let bridge = runtimeBridge,
+              waypoints.count >= 2 else {
+            return nil
+        }
+        let regionName = activePackDisplayName
+        let sectorTitle = ManualHexRoutePlanner.sectorTitle(
+            hexCount: selectedHexes.count,
+            returnToOrigin: returnToOrigin
+        )
+        return await Task.detached(priority: .userInitiated) {
+            guard let routed = try? bridge.computeQuestPlannedRoute(
+                waypoints: waypoints,
+                packDirectory: packDirectory,
+                profile: profile
+            ), routed.count >= 2 else {
+                return nil
+            }
+            let coords = routed.map { RedactedGeoPoint(latDeg: $0.lat, lonDeg: $0.lon) }
+            let metrics = bridge.computeQuestMetrics(
+                for: coords,
+                regionName: regionName,
+                sectorTitle: sectorTitle,
+                profile: profile
+            )
+            return ManualComputedRouteResult(routePoints: coords, metrics: metrics)
+        }.value
+    }
+
     private func computeAndApplyQuest(
         for store: TraVerseUiStore,
         variantIndex: Int,
@@ -653,6 +757,8 @@ private final class TraVerseAppController: ObservableObject {
         )
         let questCenter = originResolution.origin
         let nativeCore = appGraph?.nativeCore
+        questGeneration &+= 1
+        let generation = questGeneration
         let result: ([RedactedGeoPoint], QuestRouteMetrics)? = await Task.detached(priority: .userInitiated) {
             let unlocked = Set(bridge.allUnlockedCellIDs())
             let plan = QuestRouteMetricsCalculator.fogQuestWaypoints(
@@ -673,6 +779,16 @@ private final class TraVerseAppController: ObservableObject {
             )
             return (routedPoints, metrics)
         }.value
+
+        guard ManualHexRoutePlanner.shouldApplyAutoQuestResult(
+            updatePackMount: updatePackMount,
+            startedGeneration: generation,
+            currentGeneration: questGeneration,
+            isManualRouteBuilderActive: store.atlasMap.isManualRouteBuilderActive,
+            hasManualSelectedHexes: !store.atlasMap.manualSelectedHexes.isEmpty
+        ) else {
+            return
+        }
 
         if let (routedCoords, metrics) = result {
             if updatePackMount {
@@ -747,6 +863,10 @@ private final class TraVerseAppController: ObservableObject {
         activePackDisplayName = packName
 
         runtimeBridge?.updateInstalledPackDirectory(packDirectory)
+        if store.atlasMap.isManualRouteBuilderActive || !store.atlasMap.manualSelectedHexes.isEmpty {
+            store.clearManualRoute(restoreAutoQuest: false)
+            store.atlasMap.isManualRouteBuilderActive = false
+        }
         await computeAndApplyQuest(for: store, variantIndex: questVariantIndex, updatePackMount: true)
 
         store.atlasMap.activePackName = packName

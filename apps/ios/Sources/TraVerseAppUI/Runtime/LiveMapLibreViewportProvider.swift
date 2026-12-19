@@ -49,9 +49,26 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
     public let syncRoute: Bool
     public let syncPrivacyZone: Bool
     public let syncUserLocation: Bool
+    public let syncManualHexes: Bool
 
     public var needsAnyOverlaySync: Bool {
-        syncFog || syncRoute || syncPrivacyZone || syncUserLocation
+        syncFog || syncRoute || syncPrivacyZone || syncUserLocation || syncManualHexes
+    }
+
+    public init(
+        reloadStyle: Bool,
+        syncFog: Bool,
+        syncRoute: Bool,
+        syncPrivacyZone: Bool,
+        syncUserLocation: Bool,
+        syncManualHexes: Bool = false
+    ) {
+        self.reloadStyle = reloadStyle
+        self.syncFog = syncFog
+        self.syncRoute = syncRoute
+        self.syncPrivacyZone = syncPrivacyZone
+        self.syncUserLocation = syncUserLocation
+        self.syncManualHexes = syncManualHexes
     }
 
     public static let allOverlays = MapOverlaySyncPlan(
@@ -59,7 +76,8 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
         syncFog: true,
         syncRoute: true,
         syncPrivacyZone: true,
-        syncUserLocation: true
+        syncUserLocation: true,
+        syncManualHexes: true
     )
 
     public static func compute(
@@ -74,7 +92,8 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
         privacyPreviewChanged: Bool,
         privacyRadiusChanged: Bool,
         userLocationChanged: Bool,
-        locationAuthorizedChanged: Bool
+        locationAuthorizedChanged: Bool,
+        manualHexRevisionChanged: Bool = false
     ) -> MapOverlaySyncPlan {
         let reloadStyle = themeModeChanged || reliefModeChanged || providerChanged || basemapChanged
         if reloadStyle {
@@ -83,26 +102,32 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
                 syncFog: false,
                 syncRoute: false,
                 syncPrivacyZone: false,
-                syncUserLocation: false
+                syncUserLocation: false,
+                syncManualHexes: false
             )
         }
         let syncFog = fogVisibilityChanged || revisionChanged || styleChanged || privacyZoneMaskedChanged
         let syncRoute = revisionChanged || styleChanged || privacyZoneMaskedChanged
         let syncPrivacyZone = styleChanged || privacyPreviewChanged || privacyRadiusChanged
         let syncUserLocation = styleChanged || userLocationChanged || locationAuthorizedChanged
+        let syncManualHexes = styleChanged || manualHexRevisionChanged
         return MapOverlaySyncPlan(
             reloadStyle: false,
             syncFog: syncFog,
             syncRoute: syncRoute,
             syncPrivacyZone: syncPrivacyZone,
-            syncUserLocation: syncUserLocation
+            syncUserLocation: syncUserLocation,
+            syncManualHexes: syncManualHexes
         )
     }
 }
 
 public enum FogLayerZOrderPolicy {
     public static let aboveFogLayerIds: Set<String> = [
+        "manual-hex-fill",
+        "manual-hex-stroke",
         "route",
+        "manual-hex-pins",
         "privacy-zone-fill",
         "privacy-zone-stroke",
         "privacy-zone-center",
@@ -125,8 +150,10 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     public let overviewBasemap: URL?
     public var debugInitialZoomLevel: Double?
     public private(set) var route: [RedactedGeoPoint]
+    public private(set) var manualSelectedHexes: [ManualSelectedRouteHex] = []
     private(set) var cells: [FogCellInput]
     @Published private(set) var revision: UInt64 = 0
+    @Published public private(set) var manualHexRevision: UInt64 = 0
     @Published public private(set) var recenterRevision: UInt64 = 0
     @Published public private(set) var latestUserLocation: RedactedGeoPoint?
     @Published public private(set) var privacyZonePreviewCenter: RedactedGeoPoint?
@@ -263,6 +290,12 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     public func updateRoute(_ route: [RedactedGeoPoint]) {
         self.route = route
         revision &+= 1
+    }
+
+    public func updateManualSelectedHexes(_ hexes: [ManualSelectedRouteHex]) {
+        guard manualSelectedHexes != hexes else { return }
+        manualSelectedHexes = hexes
+        manualHexRevision &+= 1
     }
 
     public static func installedPackDirectories(in regionPacksRoot: URL) -> [URL] {
@@ -784,6 +817,7 @@ private struct LiveAtlasMapHost: View {
             center: provider.center,
             latestUserLocation: provider.latestUserLocation,
             revision: provider.revision,
+            manualHexRevision: provider.manualHexRevision,
             recenterRevision: provider.recenterRevision,
             privacyPreviewCenter: provider.privacyZonePreviewCenter,
             settings: settings,
@@ -802,6 +836,7 @@ private struct AtlasMapView: UIViewRepresentable {
     let center: RedactedGeoPoint
     let latestUserLocation: RedactedGeoPoint?
     let revision: UInt64
+    let manualHexRevision: UInt64
     let recenterRevision: UInt64
     let privacyPreviewCenter: RedactedGeoPoint?
     let settings: TraVerseMapViewportContext
@@ -903,7 +938,8 @@ private struct AtlasMapView: UIViewRepresentable {
             privacyPreviewChanged: previous.privacyPreviewCenter != privacyPreviewCenter,
             privacyRadiusChanged: previous.settings.privacyRadiusMeters != settings.privacyRadiusMeters,
             userLocationChanged: previous.latestUserLocation != latestUserLocation,
-            locationAuthorizedChanged: previous.settings.isLocationAuthorized != settings.isLocationAuthorized
+            locationAuthorizedChanged: previous.settings.isLocationAuthorized != settings.isLocationAuthorized,
+            manualHexRevisionChanged: previous.manualHexRevision != manualHexRevision
         )
         let recenterRequested = previous.recenterRevision != recenterRevision
 
@@ -992,6 +1028,11 @@ private struct AtlasMapView: UIViewRepresentable {
 
     @MainActor final class Coordinator: NSObject, @preconcurrency MLNMapViewDelegate {
         private static let fogLayerId = "fog"
+        private static let manualHexPolygonsSourceId = "manual-hex-polygons-source"
+        private static let manualHexFillLayerId = "manual-hex-fill"
+        private static let manualHexStrokeLayerId = "manual-hex-stroke"
+        private static let manualHexPinsSourceId = "manual-hex-pins-source"
+        private static let manualHexPinsLayerId = "manual-hex-pins"
         private static let routeSourceId = "planned-route"
         private static let routeLayerId = "route"
         private static let userLocationSourceId = "user-location-source"
@@ -1079,8 +1120,14 @@ private struct AtlasMapView: UIViewRepresentable {
             if plan.syncFog {
                 syncFogOverlay(on: map, style: style)
             }
+            if plan.syncManualHexes {
+                syncManualHexOverlays(on: style)
+            }
             if plan.syncRoute {
                 syncRouteOverlay(on: style)
+            }
+            if plan.syncManualHexes || plan.syncRoute {
+                ensureManualHexPinsAboveRoute(on: style)
             }
             if plan.syncPrivacyZone {
                 syncPrivacyZoneOverlay(on: map, style: style)
@@ -1088,6 +1135,113 @@ private struct AtlasMapView: UIViewRepresentable {
             if plan.syncUserLocation {
                 syncUserLocationPuck(on: map, style: style)
             }
+        }
+
+        private func syncManualHexOverlays(on style: MLNStyle) {
+            let selected = view.provider.manualSelectedHexes
+            guard view.settings.style == .atlasCorridor, !selected.isEmpty else {
+                for layerId in [Self.manualHexPinsLayerId, Self.manualHexStrokeLayerId, Self.manualHexFillLayerId] {
+                    if let layer = style.layer(withIdentifier: layerId) {
+                        style.removeLayer(layer)
+                    }
+                }
+                for sourceId in [Self.manualHexPinsSourceId, Self.manualHexPolygonsSourceId] {
+                    if let source = style.source(withIdentifier: sourceId) {
+                        style.removeSource(source)
+                    }
+                }
+                return
+            }
+
+            for pinNumber in 1...ManualHexRoutePlanner.maxSelectedHexes {
+                let imageName = "manual-hex-pin-\(pinNumber)"
+                if let rendered = Self.renderNumberedAmberPinImage(number: pinNumber, theme: view.theme) {
+                    style.setImage(rendered, forName: imageName)
+                }
+            }
+
+            let polygonFeatures: [MLNPolygonFeature] = selected.map { hex in
+                var ring = ManualHexRoutePlanner.makeHexPolygonCoordinates(center: hex.center, radiusMeters: 96.0)
+                    .map { CLLocationCoordinate2D(latitude: $0.latDeg, longitude: $0.lonDeg) }
+                return MLNPolygonFeature(coordinates: &ring, count: UInt(ring.count))
+            }
+            let polygonShape = MLNShapeCollectionFeature(shapes: polygonFeatures)
+
+            let pinFeatures: [MLNPointFeature] = selected.enumerated().map { idx, hex in
+                let feature = MLNPointFeature()
+                feature.coordinate = CLLocationCoordinate2D(latitude: hex.center.latDeg, longitude: hex.center.lonDeg)
+                let number = min(max(idx + 1, 1), ManualHexRoutePlanner.maxSelectedHexes)
+                feature.attributes = ["icon": "manual-hex-pin-\(number)"]
+                return feature
+            }
+            let pinShape = MLNShapeCollectionFeature(shapes: pinFeatures)
+
+            if let polySource = style.source(withIdentifier: Self.manualHexPolygonsSourceId) as? MLNShapeSource {
+                polySource.shape = polygonShape
+            } else {
+                let fillColor: UIColor = .init(view.theme.colors.accentAmber)
+                let polySource = MLNShapeSource(identifier: Self.manualHexPolygonsSourceId, shape: polygonShape, options: nil)
+                style.addSource(polySource)
+                let fillLayer = MLNFillStyleLayer(identifier: Self.manualHexFillLayerId, source: polySource)
+                fillLayer.fillColor = NSExpression(forConstantValue: fillColor)
+                fillLayer.fillOpacity = NSExpression(forConstantValue: 0.30)
+                let strokeLayer = MLNLineStyleLayer(identifier: Self.manualHexStrokeLayerId, source: polySource)
+                strokeLayer.lineColor = NSExpression(forConstantValue: fillColor)
+                strokeLayer.lineWidth = NSExpression(forConstantValue: 2.5)
+                if let routeLayer = style.layer(withIdentifier: Self.routeLayerId) {
+                    style.insertLayer(fillLayer, below: routeLayer)
+                    style.insertLayer(strokeLayer, below: routeLayer)
+                } else {
+                    style.addLayer(fillLayer)
+                    style.addLayer(strokeLayer)
+                }
+            }
+
+            if let pinSource = style.source(withIdentifier: Self.manualHexPinsSourceId) as? MLNShapeSource {
+                pinSource.shape = pinShape
+            } else {
+                let pinSource = MLNShapeSource(identifier: Self.manualHexPinsSourceId, shape: pinShape, options: nil)
+                style.addSource(pinSource)
+                let pinLayer = MLNSymbolStyleLayer(identifier: Self.manualHexPinsLayerId, source: pinSource)
+                pinLayer.iconImageName = NSExpression(forKeyPath: "icon")
+                pinLayer.iconAllowsOverlap = NSExpression(forConstantValue: true)
+                pinLayer.iconIgnoresPlacement = NSExpression(forConstantValue: true)
+                style.addLayer(pinLayer)
+            }
+        }
+
+        private func ensureManualHexPinsAboveRoute(on style: MLNStyle) {
+            guard let pinLayer = style.layer(withIdentifier: Self.manualHexPinsLayerId),
+                  let routeLayer = style.layer(withIdentifier: Self.routeLayerId) else { return }
+            let layerIds = style.layers.map(\.identifier)
+            guard let pinIdx = layerIds.firstIndex(of: Self.manualHexPinsLayerId),
+                  let routeIdx = layerIds.firstIndex(of: Self.routeLayerId),
+                  pinIdx < routeIdx else { return }
+            style.removeLayer(pinLayer)
+            style.insertLayer(pinLayer, above: routeLayer)
+        }
+
+        private static func renderNumberedAmberPinImage(
+            number: Int,
+            theme: TvTheme
+        ) -> UIImage? {
+            let diameter = theme.metrics.spacingXl + theme.metrics.spacingXs
+            let borderWidth = theme.elevation.dock.sunlightBorderWidth
+            let badge = ZStack {
+                Circle()
+                    .fill(theme.colors.accentAmber)
+                Circle()
+                    .strokeBorder(theme.colors.surfaceDock, lineWidth: borderWidth)
+                Text("\(number)")
+                    .tvTextStyle(theme.typography.monoCapsule)
+                    .foregroundStyle(theme.colors.hudManeuverInk)
+            }
+            .frame(width: diameter, height: diameter)
+            .tvTheme(theme)
+
+            let renderer = ImageRenderer(content: badge)
+            renderer.scale = UIScreen.main.scale
+            return renderer.uiImage
         }
 
         private func syncUserLocationPuck(on map: MLNMapView, style: MLNStyle) {

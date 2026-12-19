@@ -4,6 +4,10 @@ import android.annotation.SuppressLint
 import android.content.ComponentCallbacks
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.location.Location
 import android.location.LocationManager
 import android.view.SurfaceHolder
@@ -12,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.DefaultLifecycleObserver
@@ -28,14 +33,22 @@ import com.traverse.app.di.TraVerseAppGraph
 import com.traverse.designsystem.generated.LocalTvTheme
 import com.traverse.designsystem.generated.TvTheme
 import com.traverse.domain.model.GeoCoordinate
+import com.traverse.domain.quest.ManualHexRoutePlanner
+import com.traverse.domain.quest.RegionBBox
+import com.traverse.domain.quest.SelectedRouteHex
 import com.traverse.mapfog.*
+import com.traverse.presentation.atlas.AtlasMapIntent
 import com.traverse.presentation.atlas.FogDisplayMode
 import java.io.File
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
@@ -50,9 +63,26 @@ import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
+import org.maplibre.geojson.Polygon
+
+internal object ManualRouteMapInteractionPolicy {
+    fun shouldHandleBuilderMapClick(
+        backdrop: AtlasBackdropStyle,
+        isManualRouteBuilderActive: Boolean,
+    ): Boolean = backdrop == AtlasBackdropStyle.STANDARD_QUEST && isManualRouteBuilderActive
+
+    fun shouldShowManualHexOverlays(
+        backdrop: AtlasBackdropStyle,
+        isManualRouteBuilderActive: Boolean,
+        selectedHexCount: Int,
+    ): Boolean = selectedHexCount > 0 &&
+        backdrop == AtlasBackdropStyle.STANDARD_QUEST &&
+        isManualRouteBuilderActive
+}
 
 internal object LiveMapCameraPolicy {
     const val DEFAULT_RECENTER_ZOOM: Double = 13.5
@@ -190,6 +220,8 @@ internal fun offlineStyle(
         val maxLat = regionalPackBBox.maxLat
         sources += """"regional-mask":{"type":"geojson","data":{"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[$minLon,$minLat],[$maxLon,$minLat],[$maxLon,$maxLat],[$minLon,$maxLat],[$minLon,$minLat]]]}}}"""
     }
+    sources += """"manual-hex-polygons":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
+    sources += """"manual-hex-pins":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
     sources += """"route":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
 
     val layers = mutableListOf<String>()
@@ -285,8 +317,92 @@ internal fun offlineStyle(
         )
     }
 
+    val amberCss = theme.colors.accentAmber.css()
+    layers += """{"id":"manual-hex-fill","type":"fill","source":"manual-hex-polygons","paint":{"fill-color":"$amberCss","fill-opacity":0.30}}"""
+    layers += """{"id":"manual-hex-stroke","type":"line","source":"manual-hex-polygons","paint":{"line-color":"$amberCss","line-width":2.5}}"""
     layers += """{"id":"planned-route","type":"line","source":"route","paint":{"line-color":"${m.plannedRouteHex}","line-width":3.6,"line-dasharray":[7,6]}}"""
+    layers += """{"id":"manual-hex-pins","type":"symbol","source":"manual-hex-pins","layout":{"icon-image":["get","icon"],"icon-allow-overlap":true,"icon-ignore-placement":true,"icon-size":0.5}}"""
     return """{"version":8,"sources":{${sources.joinToString()}},"layers":[${layers.joinToString()}]}"""
+}
+
+internal fun manualHexMarkerPinId(number: Int): String = "manual-hex-pin-$number"
+
+internal fun manualHexPolygonCoordinates(
+    center: GeoCoordinate,
+    radiusMeters: Double = 66.0,
+): List<Point> {
+    val metersPerDegLat = 111_320.0
+    val cosLat = cos(center.latDeg * PI / 180.0).coerceAtLeast(1e-6)
+    val metersPerDegLon = metersPerDegLat * cosLat
+    val ring = ArrayList<Point>(7)
+    for (vertex in 0 until 6) {
+        val angleRad = (60.0 * vertex + 30.0) * PI / 180.0
+        val lat = center.latDeg + (radiusMeters * sin(angleRad)) / metersPerDegLat
+        val lon = center.lonDeg + (radiusMeters * cos(angleRad)) / metersPerDegLon
+        ring.add(Point.fromLngLat(lon, lat))
+    }
+    ring.add(ring.first())
+    return ring
+}
+
+internal fun buildManualHexPolygonFeatures(hexes: List<SelectedRouteHex>): FeatureCollection {
+    if (hexes.isEmpty()) return FeatureCollection.fromFeatures(emptyList())
+    val features = hexes.mapIndexed { idx, hex ->
+        val polygon = Polygon.fromLngLats(listOf(manualHexPolygonCoordinates(hex.center)))
+        Feature.fromGeometry(polygon).apply {
+            addNumberProperty("order", idx + 1)
+        }
+    }
+    return FeatureCollection.fromFeatures(features)
+}
+
+internal fun buildManualHexPinFeatures(hexes: List<SelectedRouteHex>): FeatureCollection {
+    if (hexes.isEmpty()) return FeatureCollection.fromFeatures(emptyList())
+    val features = hexes.mapIndexed { idx, hex ->
+        val number = (idx + 1).coerceIn(1, ManualHexRoutePlanner.MAX_SELECTED_HEXES)
+        Feature.fromGeometry(Point.fromLngLat(hex.center.lonDeg, hex.center.latDeg)).apply {
+            addStringProperty("icon", manualHexMarkerPinId(number))
+            addNumberProperty("order", number)
+        }
+    }
+    return FeatureCollection.fromFeatures(features)
+}
+
+private fun renderNumberedAmberPinBitmap(
+    number: Int,
+    fillArgb: Int,
+    borderArgb: Int,
+    textArgb: Int,
+    sizePx: Int = 72,
+): Bitmap {
+    val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val cx = sizePx / 2f
+    val cy = sizePx / 2f
+    val strokeWidth = sizePx * 0.08f
+    val radius = (sizePx / 2f) - strokeWidth
+
+    val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = fillArgb
+    }
+    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        this.strokeWidth = strokeWidth
+        color = borderArgb
+    }
+    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = textArgb
+        textAlign = Paint.Align.CENTER
+        textSize = sizePx * 0.48f
+        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+    }
+
+    canvas.drawCircle(cx, cy, radius, fillPaint)
+    canvas.drawCircle(cx, cy, radius, borderPaint)
+    val textBaseline = cy - (textPaint.descent() + textPaint.ascent()) / 2f
+    canvas.drawText(number.toString(), cx, textBaseline, textPaint)
+    return bitmap
 }
 
 @Composable
@@ -488,6 +604,20 @@ internal fun TraVerseLiveMapLibreHost(
                             ),
                         ),
                     )
+                    val fillArgb = theme.colors.accentAmber.toArgb()
+                    val borderArgb = theme.colors.surfaceDock.toArgb()
+                    val textArgb = theme.colors.hudManeuverInk.toArgb()
+                    for (pinNumber in 1..ManualHexRoutePlanner.MAX_SELECTED_HEXES) {
+                        loaded.addImage(
+                            manualHexMarkerPinId(pinNumber),
+                            renderNumberedAmberPinBitmap(
+                                number = pinNumber,
+                                fillArgb = fillArgb,
+                                borderArgb = borderArgb,
+                                textArgb = textArgb,
+                            ),
+                        )
+                    }
                     controller.setRecordingActive(
                         backdrop == AtlasBackdropStyle.SUNLIGHT_NAVIGATION
                     )
@@ -568,6 +698,69 @@ internal fun TraVerseLiveMapLibreHost(
             )
         }
     }
+    val tapScope = rememberCoroutineScope()
+    val latestBackdrop by rememberUpdatedState(backdrop)
+    val latestIsManualBuilderActive by rememberUpdatedState(atlas.isManualRouteBuilderActive)
+    val latestPackBBox by rememberUpdatedState(packBBox)
+    val latestHasLocationPermission by rememberUpdatedState(hasLocationPermission)
+    val latestRegionName by rememberUpdatedState(atlas.activeRegionPack?.name)
+    DisposableEffect(map, host) {
+        val active = map
+        val clickListener = MapLibreMap.OnMapClickListener { latLng ->
+            if (!ManualRouteMapInteractionPolicy.shouldHandleBuilderMapClick(
+                    backdrop = latestBackdrop,
+                    isManualRouteBuilderActive = latestIsManualBuilderActive,
+                )
+            ) {
+                return@OnMapClickListener false
+            }
+            val tapCoord = GeoCoordinate(latDeg = latLng.latitude, lonDeg = latLng.longitude)
+            val riderOrigin = if (latestHasLocationPermission && active != null) {
+                resolveLastKnownUserLocation(context, active) ?: graph.lastLiveCoordinate.value
+            } else {
+                graph.lastLiveCoordinate.value
+            }
+            val regionBBox = latestPackBBox?.let {
+                RegionBBox(minLat = it.minLat, maxLat = it.maxLat, minLon = it.minLon, maxLon = it.maxLon)
+            }
+            val regionName = latestRegionName
+            tapScope.launch {
+                withContext(Dispatchers.IO) {
+                    runCatching { graph.ensureRoutingOpenForPack() }
+                }
+                graph.atlasMapViewModel.onIntent(
+                    AtlasMapIntent.TapHexForManualRoute(
+                        tap = tapCoord,
+                        riderOrigin = riderOrigin,
+                        packBBox = regionBBox,
+                        regionName = regionName,
+                    ),
+                )
+            }
+            true
+        }
+        active?.addOnMapClickListener(clickListener)
+        onDispose {
+            active?.removeOnMapClickListener(clickListener)
+        }
+    }
+    LaunchedEffect(style, backdrop, atlas.isManualRouteBuilderActive, atlas.selectedRouteHexes) {
+        val loaded = style ?: return@LaunchedEffect
+        val visibleHexes = if (ManualRouteMapInteractionPolicy.shouldShowManualHexOverlays(
+                backdrop = backdrop,
+                isManualRouteBuilderActive = atlas.isManualRouteBuilderActive,
+                selectedHexCount = atlas.selectedRouteHexes.size,
+            )
+        ) {
+            atlas.selectedRouteHexes
+        } else {
+            emptyList()
+        }
+        loaded.getSourceAs<GeoJsonSource>("manual-hex-polygons")
+            ?.setGeoJson(buildManualHexPolygonFeatures(visibleHexes))
+        loaded.getSourceAs<GeoJsonSource>("manual-hex-pins")
+            ?.setGeoJson(buildManualHexPinFeatures(visibleHexes))
+    }
     var previewLine by remember(host) { mutableStateOf<LineString?>(null) }
     LaunchedEffect(host, owner) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -584,10 +777,10 @@ internal fun TraVerseLiveMapLibreHost(
         }
     }
     val route =
-        remember(atlas.plannedRoute, previewLine) {
+        remember(atlas.plannedRoute, previewLine, atlas.isManualRouteBuilderActive) {
             atlas.plannedRoute?.let {
                 LineString.fromPolyline(it.encodedPolyline, it.polylinePrecision)
-            } ?: previewLine
+            } ?: if (atlas.isManualRouteBuilderActive) null else previewLine
         }
     LaunchedEffect(style, route) {
         val source = style?.getSourceAs<GeoJsonSource>("route") ?: return@LaunchedEffect

@@ -168,12 +168,21 @@ class WorldOverviewAndPackManagerTest {
         try {
             val packDir = File(root, "ru-spe-saint-petersburg").apply { mkdirs() }
             File(packDir, "basemap.pmtiles").writeBytes(byteArrayOf(1, 2, 3))
+            val matchingPartial = File(root, ".partial-aaaa1111").apply { mkdirs() }
+            File(matchingPartial, "manifest.json").writeText("""{"pack_id":"ru-spe-saint-petersburg"}""")
+            val otherPartial = File(root, ".partial-bbbb2222").apply { mkdirs() }
+            File(otherPartial, "manifest.json").writeText("""{"pack_id":"ru-mow-moscow"}""")
+            val orphanedPartial = File(root, ".partial-cccc3333").apply { mkdirs() }
+            File(orphanedPartial, "basemap.pmtiles.part").writeBytes(byteArrayOf(4, 5, 6))
             val adapter = AndroidRegionPackDownloadAdapter(root = root)
 
             assertFalse(adapter.deletePackFiles("../escape"))
             assertTrue(packDir.exists())
             assertTrue(adapter.deletePackFiles("ru-spe-saint-petersburg"))
             assertFalse(packDir.exists())
+            assertFalse(matchingPartial.exists())
+            assertFalse(orphanedPartial.exists())
+            assertTrue(otherPartial.exists())
         } finally {
             root.deleteRecursively()
         }

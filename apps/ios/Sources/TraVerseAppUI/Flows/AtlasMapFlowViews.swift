@@ -2,6 +2,21 @@ import SwiftUI
 import UniformTypeIdentifiers
 import TraVerseAppCore
 import TraVerseDesignSystem
+#if canImport(UIKit)
+import UIKit
+#endif
+
+#if canImport(UIKit)
+private struct ActivityShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
+#endif
 
 private struct ThemeToggleChip: View {
     @Environment(\.tvTheme) private var theme
@@ -33,6 +48,7 @@ private struct ThemeToggleChip: View {
 private struct AtlasHomeShellView: View {
     @Environment(\.tvTheme) private var theme
     @ObservedObject var store: TraVerseUiStore
+    @State private var exportedManualGpxURL: URL?
     let isDark: Bool
 
     var body: some View {
@@ -50,7 +66,10 @@ private struct AtlasHomeShellView: View {
             VStack(spacing: 0) {
                 TraVerseMapViewportBackdrop(
                     context: store.makeMapViewportContext(for: .atlasCorridor),
-                    provider: store.mapViewportProvider
+                    provider: store.mapViewportProvider,
+                    onSelectCoordinate: store.atlasMap.isManualRouteBuilderActive
+                        ? { coord in store.handleManualRouteMapTap(at: coord) }
+                        : nil
                 )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay(alignment: .top) {
@@ -113,105 +132,332 @@ private struct AtlasHomeShellView: View {
                     }
             }
 
-            // Compact symmetric Quest Dock (+25% map breathing room, 0 quick-action clutter)
-            VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
-                if store.atlasMap.isLoading {
-                    TvLoadingSkeleton(lineCount: 3)
-                } else {
-                    let effectiveSubtitle = store.atlasMap.questOriginNotice ?? questSubtitle
-                    VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
-                        HStack(spacing: theme.metrics.spacingSm) {
-                            Text(questEyebrow)
-                                .tvTextStyle(theme.typography.monoCapsule)
-                                .foregroundStyle(theme.colors.hudMetricAccent)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                            Spacer(minLength: theme.metrics.spacingXs)
-                            Text(questSecondaryMeta)
-                                .tvTextStyle(theme.typography.monoCapsule)
-                                .foregroundStyle(theme.colors.inkMuted)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                        }
-
-                        Text(questTitle)
-                            .tvTextStyle(theme.typography.headingH2)
-                            .foregroundStyle(theme.colors.inkPrimary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                        HStack(spacing: theme.metrics.spacingSm) {
-                            Text(questPrimaryMeta)
-                                .tvTextStyle(theme.typography.monoCapsule)
-                                .foregroundStyle(theme.colors.hudMetricAccent)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.85)
-                            Spacer(minLength: theme.metrics.spacingXs)
-                            Text(effectiveSubtitle)
-                                .tvTextStyle(theme.typography.bodyCaption)
-                                .foregroundStyle(theme.colors.inkSecondary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.85)
+            if store.atlasMap.isManualRouteBuilderActive {
+                AtlasManualRouteBuilderDock(
+                    store: store,
+                    privacyFooter: privacyFooter,
+                    onExportGpx: {
+                        Task { @MainActor in
+                            if let url = await store.exportManualRouteGpx() {
+                                exportedManualGpxURL = url
+                            }
                         }
                     }
-                    .padding(theme.metrics.spacingMd)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(theme.colors.surfaceAtlasCard, in: cardShape)
-                    .overlay(cardShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
-                }
+                )
+            } else {
+                // Compact symmetric Quest Dock (+25% map breathing room, 0 quick-action clutter)
+                VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
+                    if store.atlasMap.isLoading {
+                        TvLoadingSkeleton(lineCount: 3)
+                    } else {
+                        let effectiveSubtitle = store.atlasMap.questOriginNotice ?? questSubtitle
+                        VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
+                            HStack(spacing: theme.metrics.spacingSm) {
+                                Text(questEyebrow)
+                                    .tvTextStyle(theme.typography.monoCapsule)
+                                    .foregroundStyle(theme.colors.hudMetricAccent)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                                Spacer(minLength: theme.metrics.spacingXs)
+                                Text(questSecondaryMeta)
+                                    .tvTextStyle(theme.typography.monoCapsule)
+                                    .foregroundStyle(theme.colors.inkMuted)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                            }
 
-                if let error = store.atlasMap.errorMessage {
-                    TvToast(message: error, tone: .error)
-                }
+                            Text(questTitle)
+                                .tvTextStyle(theme.typography.headingH2)
+                                .foregroundStyle(theme.colors.inkPrimary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                                .frame(maxWidth: .infinity, alignment: .leading)
 
-                HStack(spacing: theme.metrics.spacingSm) {
-                    let ctaTitle = store.atlasMap.questEstimatedMinutes > 0
-                        ? "НАЧАТЬ КВЕСТ · \(store.atlasMap.questEstimatedMinutes) МИН"
-                        : "НАЧАТЬ КВЕСТ"
-                    TvPrimaryButton(
-                        title: ctaTitle,
-                        state: store.atlasMap.isRoutingInProgress ? .loading : .default
-                    ) {
-                        store.startQuestRide(questTitle: questTitle)
+                            HStack(spacing: theme.metrics.spacingSm) {
+                                Text(questPrimaryMeta)
+                                    .tvTextStyle(theme.typography.monoCapsule)
+                                    .foregroundStyle(theme.colors.hudMetricAccent)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                                Spacer(minLength: theme.metrics.spacingXs)
+                                Text(effectiveSubtitle)
+                                    .tvTextStyle(theme.typography.bodyCaption)
+                                    .foregroundStyle(theme.colors.inkSecondary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                            }
+                        }
+                        .padding(theme.metrics.spacingMd)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(theme.colors.surfaceAtlasCard, in: cardShape)
+                        .overlay(cardShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
                     }
 
-                    if store.onRegenerateQuest != nil {
+                    if let error = store.atlasMap.errorMessage {
+                        TvToast(message: error, tone: .error)
+                    }
+
+                    HStack(spacing: theme.metrics.spacingSm) {
+                        let ctaTitle = store.atlasMap.questEstimatedMinutes > 0
+                            ? "НАЧАТЬ КВЕСТ · \(store.atlasMap.questEstimatedMinutes) МИН"
+                            : "НАЧАТЬ КВЕСТ"
+                        TvPrimaryButton(
+                            title: ctaTitle,
+                            state: store.atlasMap.isRoutingInProgress ? .loading : .default
+                        ) {
+                            store.startQuestRide(questTitle: questTitle)
+                        }
+
+                        if store.onRegenerateQuest != nil {
+                            Button {
+                                store.regenerateQuest()
+                            } label: {
+                                TvIconView(.refresh, size: theme.metrics.spacingLg, color: theme.colors.inkPrimary)
+                                    .frame(width: theme.metrics.touchHudSecondary, height: theme.metrics.touchHudSecondary)
+                                    .background(theme.colors.surfaceAtlasCard, in: cardShape)
+                                    .overlay(cardShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(store.atlasMap.isRoutingInProgress)
+                            .accessibilityLabel("Новый квест в туман")
+                        }
+                    }
+
+                    HStack(spacing: theme.metrics.spacingSm) {
+                        TvSecondaryButton(title: "КОНСТРУКТОР · 1–5 ГЕКСОВ") {
+                            store.setManualRouteBuilderActive(true)
+                        }
+
+                        if store.atlasMap.activeDownloadProgress < 1.0 {
+                            TvSecondaryButton(title: "ОФЛАЙН-КАРТА") {
+                                store.navigate(to: .onboardingRegionPack)
+                            }
+                        }
+                    }
+
+                    Text("© OpenStreetMap contributors · \(privacyFooter)")
+                        .tvTextStyle(theme.typography.bodyCaption)
+                        .foregroundStyle(theme.colors.inkMuted)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.horizontal, theme.metrics.safeAreaSide)
+                .padding(.top, theme.metrics.spacingMd)
+                .padding(.bottom, theme.metrics.spacingMd)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(theme.colors.surfaceAtlasDock, in: dockShape)
+                .overlay(dockShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
+            }
+        }
+        .background(theme.mapFog.ground.color)
+        #if canImport(UIKit)
+        .sheet(isPresented: Binding(
+            get: { exportedManualGpxURL != nil },
+            set: { if !$0 { exportedManualGpxURL = nil } }
+        )) {
+            if let url = exportedManualGpxURL {
+                ActivityShareSheet(items: [url])
+            }
+        }
+        #endif
+    }
+}
+
+private struct AtlasManualRouteBuilderDock: View {
+    @Environment(\.tvTheme) private var theme
+    @ObservedObject var store: TraVerseUiStore
+    let privacyFooter: String
+    let onExportGpx: () -> Void
+
+    var body: some View {
+        let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
+        let dockShape = RoundedRectangle(cornerRadius: theme.metrics.radiusXl, style: .continuous)
+        let pillShape = RoundedRectangle(cornerRadius: theme.metrics.radiusPill, style: .continuous)
+        let selected = store.atlasMap.manualSelectedHexes
+        let returnToOrigin = store.atlasMap.manualRouteReturnToOrigin
+        let hasRoute = store.atlasMap.manualRouteHasComputedRoute
+        let isRouting = store.atlasMap.isRoutingInProgress
+
+        VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
+            HStack(spacing: theme.metrics.spacingSm) {
+                TvInverseHeaderPill(
+                    title: "КОНСТРУКТОР",
+                    value: "\(selected.count)/\(ManualHexRoutePlanner.maxSelectedHexes) ГЕКСОВ"
+                )
+                Button {
+                    store.setManualRouteBuilderActive(false)
+                } label: {
+                    Text("ЗАКРЫТЬ")
+                        .tvTextStyle(theme.typography.monoCapsule)
+                        .foregroundStyle(theme.colors.inkPrimary)
+                        .padding(.horizontal, theme.metrics.spacingMd)
+                        .frame(minHeight: theme.metrics.touchMin)
+                        .background(theme.colors.surfaceAtlasCard, in: pillShape)
+                        .overlay(pillShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Закрыть конструктор маршрута")
+            }
+
+            if let toast = store.atlasMap.manualRouteToastMessage ?? store.atlasMap.errorMessage {
+                let isError = store.atlasMap.manualRouteToastMessage != nil
+                    ? store.atlasMap.manualRouteToastIsError
+                    : true
+                TvToast(message: toast, tone: isError ? .error : .info)
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: theme.metrics.spacingXs) {
+                    if selected.isEmpty {
+                        Text("Тапните 1–5 гексов на карте")
+                            .tvTextStyle(theme.typography.bodyCaption)
+                            .foregroundStyle(theme.colors.inkSecondary)
+                            .padding(.trailing, theme.metrics.spacingXs)
+                    } else {
+                        ForEach(Array(selected.enumerated()), id: \.element.id) { idx, hex in
+                            Button {
+                                store.removeManualRouteHex(hexId: hex.hexId)
+                            } label: {
+                                Text("\(idx + 1) ×")
+                                    .tvTextStyle(theme.typography.monoCapsule)
+                                    .foregroundStyle(theme.colors.hudManeuverInk)
+                                    .padding(.horizontal, theme.metrics.spacingSm)
+                                    .frame(minWidth: theme.metrics.touchMin, minHeight: theme.metrics.touchMin)
+                                    .background(theme.colors.accentAmber, in: pillShape)
+                                    .overlay(pillShape.strokeBorder(theme.colors.accentAmberBorder, lineWidth: sizing.hairline))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Удалить гекс \(idx + 1)")
+                        }
+                    }
+
+                    Button {
+                        store.toggleManualRouteLoop()
+                    } label: {
+                        Text(returnToOrigin ? "↺ ПЕТЛЯ ✓" : "↺ ПЕТЛЯ")
+                            .tvTextStyle(theme.typography.monoCapsule)
+                            .foregroundStyle(returnToOrigin ? theme.colors.hudManeuverInk : theme.colors.inkPrimary)
+                            .padding(.horizontal, theme.metrics.spacingMd)
+                            .frame(minHeight: theme.metrics.touchMin)
+                            .background(
+                                returnToOrigin ? theme.colors.accentAmber : theme.colors.surfaceAtlasCard,
+                                in: pillShape
+                            )
+                            .overlay(
+                                pillShape.strokeBorder(
+                                    returnToOrigin ? theme.colors.accentAmberBorder : theme.colors.borderAtlasSubtle,
+                                    lineWidth: sizing.hairline
+                                )
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Переключить петлю маршрута")
+
+                    if !selected.isEmpty {
                         Button {
-                            store.regenerateQuest()
+                            store.clearManualRoute()
                         } label: {
-                            TvIconView(.refresh, size: theme.metrics.spacingLg, color: theme.colors.inkPrimary)
-                                .frame(width: theme.metrics.touchHudSecondary, height: theme.metrics.touchHudSecondary)
-                                .background(theme.colors.surfaceAtlasCard, in: cardShape)
-                                .overlay(cardShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
+                            Text("СБРОСИТЬ")
+                                .tvTextStyle(theme.typography.monoCapsule)
+                                .foregroundStyle(theme.colors.inkSecondary)
+                                .padding(.horizontal, theme.metrics.spacingMd)
+                                .frame(minHeight: theme.metrics.touchMin)
+                                .background(theme.colors.surfaceAtlasCard, in: pillShape)
+                                .overlay(pillShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
                         }
                         .buttonStyle(.plain)
-                        .disabled(store.atlasMap.isRoutingInProgress)
-                        .accessibilityLabel("Новый квест в туман")
+                        .accessibilityLabel("Сбросить выбранные гексы")
                     }
                 }
+            }
 
-                if store.atlasMap.activeDownloadProgress < 1.0 {
-                    TvSecondaryButton(title: "СКАЧАТЬ ОФЛАЙН-КАРТУ") {
-                        store.navigate(to: .onboardingRegionPack)
-                    }
+            VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
+                HStack(spacing: theme.metrics.spacingSm) {
+                    Text(returnToOrigin ? "РУЧНАЯ ПЕТЛЯ · ОФЛАЙН" : "РУЧНОЙ МАРШРУТ · ОФЛАЙН")
+                        .tvTextStyle(theme.typography.monoCapsule)
+                        .foregroundStyle(theme.colors.hudMetricAccent)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Spacer(minLength: theme.metrics.spacingXs)
+                    Text(store.atlasMap.manualRouteProfileTag)
+                        .tvTextStyle(theme.typography.monoCapsule)
+                        .foregroundStyle(theme.colors.inkMuted)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                 }
 
-                Text("© OpenStreetMap contributors · \(privacyFooter)")
-                    .tvTextStyle(theme.typography.bodyCaption)
-                    .foregroundStyle(theme.colors.inkMuted)
-                    .lineLimit(1)
+                Text(metricsSummaryLine)
+                    .tvTextStyle(theme.typography.monoLabel)
+                    .foregroundStyle(theme.colors.inkPrimary)
+                    .lineLimit(2)
                     .minimumScaleFactor(0.85)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, theme.metrics.safeAreaSide)
-            .padding(.top, theme.metrics.spacingMd)
-            .padding(.bottom, theme.metrics.spacingMd)
+            .padding(theme.metrics.spacingMd)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(theme.colors.surfaceAtlasDock, in: dockShape)
-            .overlay(dockShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
+            .background(theme.colors.surfaceAtlasCard, in: cardShape)
+            .overlay(cardShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
+
+            HStack(spacing: theme.metrics.spacingSm) {
+                TvPrimaryButton(
+                    title: "ПОЕХАТЬ",
+                    state: isRouting ? .loading : (hasRoute ? .default : .disabled)
+                ) {
+                    store.startManualRouteRide()
+                }
+
+                TvSecondaryButton(
+                    title: "ЭКСПОРТ .GPX",
+                    state: (hasRoute && !isRouting) ? .default : .disabled
+                ) {
+                    onExportGpx()
+                }
+            }
+
+            Text("© OpenStreetMap contributors · \(privacyFooter)")
+                .tvTextStyle(theme.typography.bodyCaption)
+                .foregroundStyle(theme.colors.inkMuted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(theme.mapFog.ground.color)
+        .padding(.horizontal, theme.metrics.safeAreaSide)
+        .padding(.top, theme.metrics.spacingMd)
+        .padding(.bottom, theme.metrics.spacingMd)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.colors.surfaceAtlasDock, in: dockShape)
+        .overlay(dockShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
+    }
+
+    private var metricsSummaryLine: String {
+        if store.atlasMap.isRoutingInProgress {
+            return "Расчёт офлайн-маршрута Valhalla…"
+        }
+        if store.atlasMap.manualRouteHasComputedRoute {
+            let km = String(format: "%.1f", store.atlasMap.manualRouteDistanceKm)
+            let min = store.atlasMap.manualRouteEstimatedMinutes
+            let newHex = Self.russianNewHexPhrase(store.atlasMap.manualRouteNewHexCount)
+            let demPart = store.atlasMap.manualRouteHasDemData
+                ? " · +\(Int(store.atlasMap.manualRouteElevationGainMeters.rounded())) м"
+                : ""
+            return "\(km) км · \(min) мин · +\(newHex)\(demPart)"
+        }
+        if store.atlasMap.manualSelectedHexes.isEmpty {
+            return "Тапните 1–5 гексов на карте"
+        }
+        return "Выберите ещё гекс или переключите «Петля»"
+    }
+
+    private static func russianNewHexPhrase(_ count: Int) -> String {
+        let abs = max(0, count)
+        let mod100 = abs % 100
+        let mod10 = abs % 10
+        if (11...14).contains(mod100) { return "\(abs) новых гексов" }
+        if mod10 == 1 { return "\(abs) новый гекс" }
+        if (2...4).contains(mod10) { return "\(abs) новых гекса" }
+        return "\(abs) новых гексов"
     }
 }
 

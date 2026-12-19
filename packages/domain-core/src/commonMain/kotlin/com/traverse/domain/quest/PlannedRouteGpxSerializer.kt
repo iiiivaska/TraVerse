@@ -44,8 +44,8 @@ object PlannedRouteGpxSerializer {
         }
 
         // WHY: 02-features-and-mvp-scope.md §6.3 — personal bike-computer routes preserve unclipped start/end points.
-        val safeName = escapeXml(routeName.trim().ifEmpty { DEFAULT_ROUTE_NAME })
-        val safeDesc = metadataDescription?.trim()?.takeIf { it.isNotEmpty() }?.let(::escapeXml)
+        val safeName = escapeXml(routeName).trim().ifEmpty { DEFAULT_ROUTE_NAME }
+        val safeDesc = metadataDescription?.let(::escapeXml)?.trim()?.takeIf { it.isNotEmpty() }
 
         val sb = StringBuilder(256 + routePoints.size * 96 + selectedHexes.size * 96)
         sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
@@ -58,10 +58,11 @@ object PlannedRouteGpxSerializer {
         sb.append("  </metadata>\n")
 
         for ((index, hex) in selectedHexes.withIndex()) {
-            val wptName = escapeXml(
-                waypointNames.getOrNull(index)?.trim()?.takeIf { it.isNotEmpty() }
-                    ?: "Hex ${index + 1}",
-            )
+            val wptName = waypointNames.getOrNull(index)
+                ?.let(::escapeXml)
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?: "Hex ${index + 1}"
             val elev = resolveFiniteElevation(elevationResolver, hex.center)
             sb.append("  <wpt lat=\"")
                 .append(formatDecimal(hex.center.latDeg, COORD_DECIMALS))
@@ -137,6 +138,10 @@ object PlannedRouteGpxSerializer {
     internal fun escapeXml(value: String): String {
         val sb = StringBuilder(value.length + 16)
         for (ch in value) {
+            val code = ch.code
+            if ((code < 0x20 && code != 0x09 && code != 0x0A && code != 0x0D) || code in 0xFFFE..0xFFFF) {
+                continue
+            }
             when (ch) {
                 '&' -> sb.append("&amp;")
                 '<' -> sb.append("&lt;")
