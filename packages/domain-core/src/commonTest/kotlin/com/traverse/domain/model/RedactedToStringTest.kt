@@ -5,6 +5,8 @@ import com.traverse.domain.ports.ClipCircle
 import com.traverse.domain.ports.ClippedTrackResult
 import com.traverse.domain.privacy.MaskedFogCorridor
 import com.traverse.domain.privacy.UnifiedExportSnapshot
+import com.traverse.domain.quest.HexTapOutcome
+import com.traverse.domain.quest.SelectedRouteHex
 import com.traverse.domain.territory.RegionPackExplorationProgress
 import com.traverse.domain.territory.TerritoryIslandStats
 import com.traverse.domain.territory.TerritoryMilestoneEvaluator
@@ -110,6 +112,8 @@ class RedactedToStringTest {
             neighborResolver = { emptyList() },
             regionPacks = listOf(packProgress),
         )
+        val selectedRouteHex = SelectedRouteHex(hexId, coord, isUnexplored = true)
+        val hexTapUpdated = HexTapOutcome.Updated(listOf(selectedRouteHex))
 
         assertEquals("HexId(<redacted>)", hexId.toString())
         assertEquals("8a1f1d48a4b7fff", hexId.toHexString())
@@ -135,12 +139,15 @@ class RedactedToStringTest {
         assertEquals("TerritoryIslandStats(<redacted>)", islandStats.toString())
         assertEquals("RegionPackExplorationProgress(<redacted>)", packProgress.toString())
         assertEquals("TerritoryMilestoneEvaluation(<redacted>)", milestoneEval.toString())
+        assertEquals("SelectedRouteHex(<redacted>)", selectedRouteHex.toString())
+        assertEquals("HexTapOutcome.Updated(<redacted>)", hexTapUpdated.toString())
 
         val combined = listOf(
             hexId, hex, coord, point, segment, track, provenance, ride, route,
             zone, pack, quest, bike, importRec, territory, quota,
             clipCircle, clipResult, corridor, snapshot,
             islandStats, packProgress, milestoneEval,
+            selectedRouteHex, hexTapUpdated,
         ).joinToString(" | ")
 
         val forbiddenTokens = listOf(
