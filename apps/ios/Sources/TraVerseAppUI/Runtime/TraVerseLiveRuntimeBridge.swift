@@ -765,9 +765,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             Task { @MainActor in
                 storeRef?.atlasMap.privacyZoneMasked = !updatedZones.isEmpty
                 storeRef?.privacyZone.activeZoneCount = updatedZones.count
-                if let storeRef, !storeRef.effectiveHasProAccess && !updatedZones.isEmpty {
-                    storeRef.privacyZone.isExistingZoneCenterLocked = true
-                }
+                storeRef?.privacyZone.isExistingZoneCenterLocked = !updatedZones.isEmpty
                 storeRef?.postRide.activePrivacyZoneCount = updatedZones.count
                 storeRef?.refreshDatabaseSummary()
             }

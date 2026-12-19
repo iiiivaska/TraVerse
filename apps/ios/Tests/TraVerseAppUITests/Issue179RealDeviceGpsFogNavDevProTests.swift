@@ -690,6 +690,8 @@ final class Issue179RealDeviceGpsFogNavDevProTests: XCTestCase {
         devProStore.navigate(to: .settingsPrivacyZoneEdit)
         devProStore.selectPrivacyZoneCenter(RedactedGeoPoint(latDeg: 55.755, lonDeg: 37.617))
         devProStore.savePrivacyZone()
+        XCTAssertTrue(devProStore.privacyZone.isExistingZoneCenterLocked)
+        devProStore.beginAddingNewPrivacyZone()
         devProStore.selectPrivacyZoneCenter(RedactedGeoPoint(latDeg: 55.790, lonDeg: 37.650))
         devProStore.savePrivacyZone()
         XCTAssertEqual(devProStore.privacyZone.activeZoneCount, 2)

@@ -101,6 +101,7 @@ private struct SimulatorAtlas: View {
                     liveGraph: graph,
                     riderID: riderID,
                     initialRoute: screen,
+                    userDefaults: nil,
                     map: provider,
                     regionPackSources: sources,
                     elevationProvider: retainedElevationProvider,

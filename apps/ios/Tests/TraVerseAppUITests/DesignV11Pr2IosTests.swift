@@ -332,4 +332,166 @@ final class DesignV11Pr2IosTests: XCTestCase {
             "ru-mow-moscow"
         )
     }
+
+    // MARK: - 5. PR #195 QA Review Regressions ([P1] Auto Theme Sync + 3 [P2])
+
+    @MainActor
+    func testAutoThemeSynchronizesAtlasAndAllFourTabsWithSystemColorSchemeIncludingDarkToAutoReset() {
+        let store = TraVerseUiStore(initialRoute: .mapHomeDefault)
+        XCTAssertEqual(store.themePreference, .auto)
+
+        // System switches to Dark Mode while on Atlas (.mapHomeDefault) -> Atlas & all 4 tabs resolve .atlasDark.
+        store.updateSystemColorScheme(.dark)
+        XCTAssertEqual(store.preferredAtlasRoute, .mapHomeDark)
+        XCTAssertEqual(store.currentRoute, .mapHomeDark)
+        XCTAssertEqual(store.resolvedThemeMode, .atlasDark)
+
+        for tab in [TraVersePrimaryTab.garage, .data, .settings, .atlas] {
+            store.selectTab(tab)
+            XCTAssertEqual(store.resolvedThemeMode, .atlasDark, "Tab \(tab.title) must match Dark system theme in .auto")
+        }
+        XCTAssertEqual(store.currentRoute, .mapHomeDark)
+
+        // System returns to Light Mode -> Atlas switches back to .mapHomeDefault and all tabs resolve .atlasLight.
+        store.updateSystemColorScheme(.light)
+        XCTAssertEqual(store.preferredAtlasRoute, .mapHomeDefault)
+        XCTAssertEqual(store.currentRoute, .mapHomeDefault)
+        XCTAssertEqual(store.resolvedThemeMode, .atlasLight)
+
+        // Regression: manual Night (.dark) -> back to Auto (.auto) while system is Light MUST NOT stay stuck on .mapHomeDark!
+        store.selectTab(.settings)
+        store.setThemePreference(.dark)
+        XCTAssertEqual(store.preferredAtlasRoute, .mapHomeDark)
+        XCTAssertEqual(store.resolvedThemeMode, .atlasDark)
+
+        store.setThemePreference(.auto)
+        XCTAssertEqual(store.preferredAtlasRoute, .mapHomeDefault)
+        XCTAssertEqual(store.resolvedThemeMode, .atlasLight)
+        store.selectTab(.atlas)
+        XCTAssertEqual(store.currentRoute, .mapHomeDefault)
+        XCTAssertEqual(store.resolvedThemeMode, .atlasLight)
+    }
+
+    @MainActor
+    func testThemePreferencePersistsAndRestoresFromInjectedUserDefaults() throws {
+        let suiteName = "traverse.tests.theme.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let firstLaunch = TraVerseUiStore(initialRoute: .mapHomeDefault, userDefaults: defaults)
+        XCTAssertEqual(firstLaunch.themePreference, .auto)
+        firstLaunch.setThemePreference(.dark)
+        XCTAssertEqual(defaults.string(forKey: TraVerseUiStore.themePreferenceDefaultsKey), TraVerseThemePreference.dark.rawValue)
+
+        // Relaunch restores .dark and upgrades initial .mapHomeDefault to .mapHomeDark before first render.
+        let secondLaunch = TraVerseUiStore(initialRoute: .mapHomeDefault, userDefaults: defaults)
+        XCTAssertEqual(secondLaunch.themePreference, .dark)
+        XCTAssertEqual(secondLaunch.preferredAtlasRoute, .mapHomeDark)
+        XCTAssertEqual(secondLaunch.currentRoute, .mapHomeDark)
+        XCTAssertEqual(secondLaunch.resolvedThemeMode, .atlasDark)
+
+        secondLaunch.setThemePreference(.light)
+        let thirdLaunch = TraVerseUiStore(initialRoute: .mapHomeDark, userDefaults: defaults)
+        XCTAssertEqual(thirdLaunch.themePreference, .light)
+        XCTAssertEqual(thirdLaunch.preferredAtlasRoute, .mapHomeDefault)
+        XCTAssertEqual(thirdLaunch.currentRoute, .mapHomeDefault)
+        XCTAssertEqual(thirdLaunch.resolvedThemeMode, .atlasLight)
+    }
+
+    @MainActor
+    func testRapidChainThenPadsScrubberCommitsDoNotOverwriteChainOffsetInSqlite() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent("design-v11-scrubber-race-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+        let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: tempRoot)
+        let sqlite = try SqliteAtlasMainStore(mainSqliteURL: paths.mainSqliteURL)
+
+        let bikeId = TraVerseUuidV7Generator.generate()
+        try sqlite.saveBikeSync(PersistedBike(
+            id: bikeId,
+            name: "Canyon Grizl CF 7",
+            valhallaProfile: .lightGravel,
+            chainKmOffset: 0.0,
+            chainKmLimit: 300.0,
+            padsKmOffset: 0.0,
+            padsKmLimit: 1500.0,
+            isDefault: true
+        ))
+
+        let core = StubCore()
+        let wal = LiveWalRideRecorder(walDirectoryURL: paths.walDirectoryURL, nativeCore: core)
+        let bridge = TraVerseLiveRuntimeBridge(
+            persistence: sqlite,
+            riderID: TraVerseUuidV7Generator.generate(),
+            nativeCore: core,
+            walRecorder: wal
+        )
+        let store = TraVerseUiStore(initialRoute: .garageBikeDetail, intentForwarder: bridge)
+        bridge.attach(store: store)
+        bridge.loadGarage()
+        try await Task.sleep(nanoseconds: 100_000_000)
+
+        // Trigger Chain commit and immediately trigger Pads commit without awaiting Chain first.
+        store.commitChainWearScrubber(0.5) // 150 km of 300 km -> chainKmOffset = -150
+        store.commitPadsWearScrubber(0.4)  // 600 km of 1500 km -> padsKmOffset = -600
+        await store.waitForPendingChainWearCommit()
+        await store.waitForPendingPadsWearCommit()
+        try await Task.sleep(nanoseconds: 100_000_000)
+
+        let reloaded = try XCTUnwrap(try sqlite.listBikesWithMileageSync().first(where: { $0.id == bikeId }))
+        XCTAssertEqual(reloaded.chainKmCurrent, 150, "Pads commit must never overwrite chainKmOffset with stale in-memory value")
+        XCTAssertEqual(reloaded.bike.chainKmOffset, -150.0, accuracy: 0.01)
+        XCTAssertEqual(reloaded.padsKmCurrent, 600)
+        XCTAssertEqual(reloaded.bike.padsKmOffset, -600.0, accuracy: 0.01)
+    }
+
+    @MainActor
+    func testProSavingFirstPrivacyZoneLocksCenterSoReSaveUpdatesExistingAndPlusZoneAddsSecond() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent("design-v11-pro-pz-lock-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+        let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: tempRoot)
+        let sqlite = try SqliteAtlasMainStore(mainSqliteURL: paths.mainSqliteURL)
+
+        let core = StubCore()
+        let wal = LiveWalRideRecorder(walDirectoryURL: paths.walDirectoryURL, nativeCore: core)
+        let bridge = TraVerseLiveRuntimeBridge(
+            persistence: sqlite,
+            riderID: TraVerseUuidV7Generator.generate(),
+            nativeCore: core,
+            walRecorder: wal
+        )
+
+        let proStore = TraVerseUiStore(
+            initialRoute: .settingsPrivacyZoneEdit,
+            isDevProUnlockActive: true,
+            intentForwarder: bridge,
+            privacyZone: .liveEmpty,
+            paywall: .liveEmpty
+        )
+        bridge.attach(store: proStore)
+
+        // Save 1st Privacy Zone on Pro/DevPro -> locks center unconditionally.
+        proStore.selectPrivacyZoneCenter(RedactedGeoPoint(latDeg: 55.7512, lonDeg: 37.6184))
+        proStore.updatePrivacyZoneRadius(normalizedValue: 0.0) // 500 m
+        proStore.savePrivacyZone()
+        XCTAssertTrue(proStore.privacyZone.isExistingZoneCenterLocked)
+        XCTAssertEqual(proStore.privacyZone.activeZoneCount, 1)
+        XCTAssertEqual(try sqlite.activePrivacyZonesSync().count, 1)
+
+        // Adjust radius and tap Save again -> MUST update zone 1 (no duplicate zone!).
+        proStore.updatePrivacyZoneRadius(normalizedValue: 0.5) // 1000 m
+        proStore.savePrivacyZone()
+        XCTAssertEqual(proStore.privacyZone.activeZoneCount, 1)
+        let zonesAfterEdit = try sqlite.activePrivacyZonesSync()
+        XCTAssertEqual(zonesAfterEdit.count, 1)
+        XCTAssertEqual(try XCTUnwrap(zonesAfterEdit.first).radiusMeters, 1000.0, accuracy: 1.0)
+
+        // Tapping "+ Зона" unlocks center and creates zone 2 cleanly on Pro.
+        proStore.beginAddingNewPrivacyZone()
+        XCTAssertFalse(proStore.privacyZone.isExistingZoneCenterLocked)
+        proStore.selectPrivacyZoneCenter(RedactedGeoPoint(latDeg: 55.7900, lonDeg: 37.6500))
+        proStore.savePrivacyZone()
+        XCTAssertTrue(proStore.privacyZone.isExistingZoneCenterLocked)
+        XCTAssertEqual(proStore.privacyZone.activeZoneCount, 2)
+        XCTAssertEqual(try sqlite.activePrivacyZonesSync().count, 2)
+    }
 }

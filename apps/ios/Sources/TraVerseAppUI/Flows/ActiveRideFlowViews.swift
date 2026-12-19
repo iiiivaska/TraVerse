@@ -377,7 +377,7 @@ public struct PostRideAntiCheatView: View {
                             leadingIcon: .hexagon,
                             actions: [
                                 TvFloatingBarAction(id: "atlas", icon: .layers, accessibilityLabel: "В Атлас") {
-                                    store.navigate(to: .mapHomeDefault)
+                                    store.navigate(to: store.preferredAtlasRoute)
                                 },
                                 TvFloatingBarAction(id: "recenter", icon: .recenter, accessibilityLabel: "Центрировать") {
                                     store.recenterMap()

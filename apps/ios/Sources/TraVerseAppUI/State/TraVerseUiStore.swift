@@ -10,10 +10,17 @@ import UIKit
 // to TraVerseAppGraph ports / KMP ViewModels without embedding domain, H3, routing, or billing logic.
 @MainActor
 public final class TraVerseUiStore: ObservableObject {
+    public static let themePreferenceDefaultsKey = "traverse.ui.theme_preference.v1"
+
     @Published public var currentRoute: TraVerseScreenRoute
     @Published public var themeModeOverride: TvThemeMode?
     @Published public var themePreference: TraVerseThemePreference = .auto
-    @Published public var systemColorScheme: ColorScheme?
+    @Published public var systemColorScheme: ColorScheme? {
+        didSet {
+            guard oldValue != systemColorScheme else { return }
+            syncAutoThemeWithSystemColorScheme()
+        }
+    }
     @Published public var surfaceGlassPreference: TvSurfaceGlassPreference
     @Published public var overrideReduceTransparency: Bool?
     @Published public private(set) var navigationHistory: [TraVerseScreenRoute] = []
@@ -57,6 +64,7 @@ public final class TraVerseUiStore: ObservableObject {
     private let onRegionPackInstalled: (@MainActor (String) async -> Void)?
     private let billingPort: (any TraVerseBillingPort)?
     private let intentForwarder: (any TraVerseKmpIntentForwarding)?
+    private let userDefaults: UserDefaults?
 
     private var activeQuestRoutePoints: [RedactedGeoPoint] = []
     private var activeQuestTotalDistanceMeters: Double = 0.0
@@ -91,6 +99,7 @@ public final class TraVerseUiStore: ObservableObject {
         surfaceGlassPreference: TvSurfaceGlassPreference = .ios26Glass,
         overrideReduceTransparency: Bool? = nil,
         isDevProUnlockActive: Bool = TraVerseBuildEntitlementPolicy.isCompileTimeDevProUnlockEnabled,
+        userDefaults: UserDefaults? = nil,
         mapViewportProvider: (any TraVerseMapViewportProviding)? = nil,
         refreshMapCells: (@MainActor () async throws -> Void)? = nil,
         backupPort: (any TraVerseAtlasBackupPort)? = nil,
@@ -112,8 +121,35 @@ public final class TraVerseUiStore: ObservableObject {
         healthKitOnboarding: HealthKitOnboardingUiSnapshot = .previewDefault
     ) {
         self.appGraph = appGraph
-        self.currentRoute = initialRoute
-        self.preferredAtlasRoute = (initialRoute == .mapHomeDark) ? .mapHomeDark : .mapHomeDefault
+        self.userDefaults = userDefaults
+        let restoredThemePreference: TraVerseThemePreference = {
+            if let raw = userDefaults?.string(forKey: Self.themePreferenceDefaultsKey),
+               let parsed = TraVerseThemePreference(rawValue: raw) {
+                return parsed
+            }
+            return .auto
+        }()
+        self.themePreference = restoredThemePreference
+        let resolvedInitialRoute: TraVerseScreenRoute = {
+            guard themeModeOverride == nil else { return initialRoute }
+            if initialRoute == .mapHomeDefault || initialRoute == .mapHomeDark {
+                switch restoredThemePreference {
+                case .dark: return .mapHomeDark
+                case .light: return .mapHomeDefault
+                case .auto: return initialRoute
+                }
+            }
+            return initialRoute
+        }()
+        self.currentRoute = resolvedInitialRoute
+        switch restoredThemePreference {
+        case .dark:
+            self.preferredAtlasRoute = .mapHomeDark
+        case .light:
+            self.preferredAtlasRoute = .mapHomeDefault
+        case .auto:
+            self.preferredAtlasRoute = (resolvedInitialRoute == .mapHomeDark) ? .mapHomeDark : .mapHomeDefault
+        }
         self.themeModeOverride = themeModeOverride
         self.surfaceGlassPreference = surfaceGlassPreference
         self.overrideReduceTransparency = overrideReduceTransparency
@@ -174,10 +210,8 @@ public final class TraVerseUiStore: ObservableObject {
         switch currentRoute {
         case .rideHudActiveSunlight, .rideHudGpsLostTunnel:
             return .sunlightHud
-        case .rideHudActiveNight, .postRideShareCard, .mapHomeDark:
+        case .rideHudActiveNight, .postRideShareCard:
             return .atlasDark
-        case .mapHomeDefault:
-            return .atlasLight
         default:
             switch themePreference {
             case .dark:
@@ -185,10 +219,10 @@ public final class TraVerseUiStore: ObservableObject {
             case .light:
                 return .atlasLight
             case .auto:
-                if preferredAtlasRoute == .mapHomeDark {
-                    return .atlasDark
+                if let systemColorScheme {
+                    return systemColorScheme == .dark ? .atlasDark : .atlasLight
                 }
-                if systemColorScheme == .dark {
+                if currentRoute == .mapHomeDark || preferredAtlasRoute == .mapHomeDark {
                     return .atlasDark
                 }
                 return currentRoute.defaultThemeMode
@@ -196,8 +230,28 @@ public final class TraVerseUiStore: ObservableObject {
         }
     }
 
+    public func updateSystemColorScheme(_ colorScheme: ColorScheme) {
+        if systemColorScheme != colorScheme {
+            systemColorScheme = colorScheme
+        } else {
+            syncAutoThemeWithSystemColorScheme()
+        }
+    }
+
+    private func syncAutoThemeWithSystemColorScheme() {
+        guard themeModeOverride == nil, themePreference == .auto, let systemColorScheme else { return }
+        let targetAtlas: TraVerseScreenRoute = (systemColorScheme == .dark) ? .mapHomeDark : .mapHomeDefault
+        if preferredAtlasRoute != targetAtlas {
+            preferredAtlasRoute = targetAtlas
+        }
+        if (currentRoute == .mapHomeDefault || currentRoute == .mapHomeDark) && currentRoute != targetAtlas {
+            currentRoute = targetAtlas
+        }
+    }
+
     public func setThemePreference(_ preference: TraVerseThemePreference) {
         themePreference = preference
+        userDefaults?.set(preference.rawValue, forKey: Self.themePreferenceDefaultsKey)
         switch preference {
         case .dark:
             preferredAtlasRoute = .mapHomeDark
@@ -206,7 +260,7 @@ public final class TraVerseUiStore: ObservableObject {
         case .auto:
             preferredAtlasRoute = (systemColorScheme == .dark) ? .mapHomeDark : .mapHomeDefault
         }
-        if currentRoute == .mapHomeDefault || currentRoute == .mapHomeDark {
+        if themeModeOverride == nil && (currentRoute == .mapHomeDefault || currentRoute == .mapHomeDark) {
             currentRoute = preferredAtlasRoute
         }
     }
@@ -452,10 +506,27 @@ public final class TraVerseUiStore: ObservableObject {
             }
         }
 
-        currentRoute = route
-        switch route {
+        let effectiveRoute: TraVerseScreenRoute = {
+            guard themeModeOverride == nil, route == .mapHomeDefault || route == .mapHomeDark else {
+                return route
+            }
+            switch themePreference {
+            case .dark:
+                return .mapHomeDark
+            case .light:
+                return .mapHomeDefault
+            case .auto:
+                if let systemColorScheme {
+                    return systemColorScheme == .dark ? .mapHomeDark : .mapHomeDefault
+                }
+                return route
+            }
+        }()
+
+        currentRoute = effectiveRoute
+        switch effectiveRoute {
         case .mapHomeDefault, .mapHomeDark:
-            preferredAtlasRoute = route
+            preferredAtlasRoute = effectiveRoute
             atlasMap.isOffline = false
             atlasMap.isReliefMode = false
             appGraph?.atlasMap.loadAtlas()
@@ -1164,7 +1235,7 @@ public final class TraVerseUiStore: ObservableObject {
         postRide.isExportPreviewReady = false
         postRide.exportConfirmed = false
         appGraph?.postRideSummary.clearExportPreview()
-        navigate(to: .mapHomeDefault)
+        navigate(to: preferredAtlasRoute)
     }
 
     public func handleImportedActivityFiles(_ urls: [URL]) async {
@@ -1293,9 +1364,7 @@ public final class TraVerseUiStore: ObservableObject {
             if !isUpdatingExisting {
                 privacyZone.activeZoneCount += 1
             }
-            if !effectiveHasProAccess {
-                privacyZone.isExistingZoneCenterLocked = true
-            }
+            privacyZone.isExistingZoneCenterLocked = true
             atlasMap.privacyZoneMasked = true
             postRide.activePrivacyZoneCount = privacyZone.activeZoneCount
             privacyZone.statusMessage = "Privacy Zone «\(privacyZone.zoneName)» сохранена (\(privacyZone.formattedRadiusLower))"
@@ -1311,9 +1380,7 @@ public final class TraVerseUiStore: ObservableObject {
         if !isUpdatingExisting {
             privacyZone.activeZoneCount += 1
         }
-        if !effectiveHasProAccess {
-            privacyZone.isExistingZoneCenterLocked = true
-        }
+        privacyZone.isExistingZoneCenterLocked = true
         atlasMap.privacyZoneMasked = true
         postRide.activePrivacyZoneCount = privacyZone.activeZoneCount
         privacyZone.statusMessage = "Privacy Zone «\(privacyZone.zoneName)» сохранена (\(privacyZone.formattedRadiusLower))"
@@ -1559,24 +1626,47 @@ public final class TraVerseUiStore: ObservableObject {
             updateChainWearScrubber(normalizedValue)
         }
         guard let selectedId = bikeGarage.selectedBikeId,
-              let item = bikeGarage.bikes.first(where: { $0.id == selectedId }),
-              let forwarder = intentForwarder else {
+              let idx = bikeGarage.bikes.firstIndex(where: { $0.id == selectedId }) else {
             return
         }
+        let item = bikeGarage.bikes[idx]
         let bikeId = item.id
         let bikeName = item.bike.name
         let profile = item.bike.valhallaProfile
         let isDefault = item.bike.isDefault
         let desiredOffset = item.totalDistanceKm - Double(bikeGarage.chainKmCurrent)
 
+        // Synchronously update local snapshot on @MainActor so concurrent edits never read stale offsets.
+        bikeGarage.bikes[idx] = PersistedBikeWithMileage(
+            bike: PersistedBike(
+                id: item.bike.id,
+                name: item.bike.name,
+                valhallaProfile: item.bike.valhallaProfile,
+                chainKmOffset: desiredOffset,
+                chainKmLimit: item.bike.chainKmLimit,
+                padsKmOffset: item.bike.padsKmOffset,
+                padsKmLimit: item.bike.padsKmLimit,
+                isDefault: item.bike.isDefault,
+                createdAtMs: item.bike.createdAtMs
+            ),
+            totalDistanceMeters: item.totalDistanceMeters,
+            rideCount: item.rideCount
+        )
+
+        guard let forwarder = intentForwarder else { return }
+        let pendingPadsTask = padsWearCommitTask
         chainWearCommitTask?.cancel()
         chainWearCommitTask = Task.detached(priority: .utility) {
+            await pendingPadsTask?.value
             guard !Task.isCancelled else { return }
             _ = forwarder.saveBike(
                 id: bikeId,
                 name: bikeName,
                 profile: profile,
                 chainKmOffset: desiredOffset,
+                chainKmLimit: nil,
+                padsKmOffset: nil,
+                padsKmLimit: nil,
                 isDefault: isDefault
             )
         }
@@ -1596,30 +1686,47 @@ public final class TraVerseUiStore: ObservableObject {
             updatePadsWearScrubber(normalizedValue)
         }
         guard let selectedId = bikeGarage.selectedBikeId,
-              let item = bikeGarage.bikes.first(where: { $0.id == selectedId }),
-              let forwarder = intentForwarder else {
+              let idx = bikeGarage.bikes.firstIndex(where: { $0.id == selectedId }) else {
             return
         }
+        let item = bikeGarage.bikes[idx]
         let bikeId = item.id
         let bikeName = item.bike.name
         let profile = item.bike.valhallaProfile
         let isDefault = item.bike.isDefault
-        let chainOffset = item.bike.chainKmOffset
-        let chainLimit = item.bike.chainKmLimit
-        let padsLimit = item.bike.padsKmLimit
         let desiredPadsOffset = item.totalDistanceKm - Double(bikeGarage.padsKmCurrent)
 
+        // Synchronously update local snapshot on @MainActor and pass nil for chain fields so rapid Chain -> Pads drags never overwrite chainKmOffset.
+        bikeGarage.bikes[idx] = PersistedBikeWithMileage(
+            bike: PersistedBike(
+                id: item.bike.id,
+                name: item.bike.name,
+                valhallaProfile: item.bike.valhallaProfile,
+                chainKmOffset: item.bike.chainKmOffset,
+                chainKmLimit: item.bike.chainKmLimit,
+                padsKmOffset: desiredPadsOffset,
+                padsKmLimit: item.bike.padsKmLimit,
+                isDefault: item.bike.isDefault,
+                createdAtMs: item.bike.createdAtMs
+            ),
+            totalDistanceMeters: item.totalDistanceMeters,
+            rideCount: item.rideCount
+        )
+
+        guard let forwarder = intentForwarder else { return }
+        let pendingChainTask = chainWearCommitTask
         padsWearCommitTask?.cancel()
         padsWearCommitTask = Task.detached(priority: .utility) {
+            await pendingChainTask?.value
             guard !Task.isCancelled else { return }
             _ = forwarder.saveBike(
                 id: bikeId,
                 name: bikeName,
                 profile: profile,
-                chainKmOffset: chainOffset,
-                chainKmLimit: chainLimit,
+                chainKmOffset: nil,
+                chainKmLimit: nil,
                 padsKmOffset: desiredPadsOffset,
-                padsKmLimit: padsLimit,
+                padsKmLimit: nil,
                 isDefault: isDefault
             )
         }
@@ -1844,7 +1951,7 @@ public final class TraVerseUiStore: ObservableObject {
 
     public func continueFreeFromPaywall() {
         intentForwarder?.continueFree()
-        navigate(to: .mapHomeDefault)
+        navigate(to: preferredAtlasRoute)
     }
 
     internal func syncBillingTrialReminderFromKmp(

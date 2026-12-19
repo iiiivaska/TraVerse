@@ -22,10 +22,10 @@ public struct TraVerseRootView: View {
         .background(store.resolvedTheme.colors.surfaceBase)
         .tvTheme(store.resolvedTheme)
         .onAppear {
-            store.systemColorScheme = colorScheme
+            store.updateSystemColorScheme(colorScheme)
         }
         .onChange(of: colorScheme) { newScheme in
-            store.systemColorScheme = newScheme
+            store.updateSystemColorScheme(newScheme)
         }
         .onChange(of: scenePhase) { newPhase in
             switch newPhase {

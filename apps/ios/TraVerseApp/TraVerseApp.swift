@@ -340,9 +340,7 @@ private final class TraVerseAppController: ObservableObject {
         uiStore.atlasMap.unlockedPercent = 0
         uiStore.atlasMap.privacyZoneMasked = !restoredZones.isEmpty
         uiStore.privacyZone.activeZoneCount = restoredZones.count
-        if !uiStore.effectiveHasProAccess && !restoredZones.isEmpty {
-            uiStore.privacyZone.isExistingZoneCenterLocked = true
-        }
+        uiStore.privacyZone.isExistingZoneCenterLocked = !restoredZones.isEmpty
         uiStore.postRide.activePrivacyZoneCount = restoredZones.count
         uiStore.atlasMap.activePackName = Self.defaultPackId
         if installedPack == nil {
