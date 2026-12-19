@@ -34,6 +34,9 @@ import com.traverse.app.ui.components.hairlineBorder
 import com.traverse.app.ui.components.strongBorder
 import com.traverse.app.ui.model.AtlasDisplayProjection
 import com.traverse.app.ui.model.PaywallDisplayProjection
+import com.traverse.app.ui.model.QuestDisplayProjection
+import com.traverse.app.ui.model.TraVerseUiProjector
+import com.traverse.domain.quest.QuestRouteMetrics
 import com.traverse.designsystem.components.TvDownloadRowCard
 import com.traverse.designsystem.components.TvDownloadRowState
 import com.traverse.designsystem.components.TvEmptyStateCard
@@ -392,6 +395,7 @@ fun OnboardingTrialSoftSkipScreen(
     onOpenGarage: () -> Unit,
     onRestorePurchases: () -> Unit,
     modifier: Modifier = Modifier,
+    quest: QuestDisplayProjection = TraVerseUiProjector.projectQuest(QuestRouteMetrics.empty()),
 ) {
     val theme = LocalTvTheme.current
 
@@ -416,11 +420,11 @@ fun OnboardingTrialSoftSkipScreen(
             color = theme.colors.inkPrimary,
         )
         TvMediaSummaryCard(
-            eyebrow = "ТВОЙ ПЕРВЫЙ КВЕСТ · 15 МИН · ГОТОВ",
-            title = "Парковый круг от дома",
-            subtitle = "Безопасный старт в ближайший туман",
-            primaryMeta = "5.2 КМ · +11 НОВЫХ ГЕКСОВ",
-            secondaryMeta = "VALHALLA · ГОРОД",
+            eyebrow = quest.eyebrowLabel,
+            title = quest.questTitle,
+            subtitle = quest.questSubtitle,
+            primaryMeta = quest.primaryMeta,
+            secondaryMeta = quest.secondaryMeta,
             status = TvMediaSummaryStatus.Ready,
             mediaTag = "Гараж ›",
             mediaSlot = { TraVerseGarageThumbSlot() },

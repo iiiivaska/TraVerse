@@ -1,12 +1,16 @@
 package com.traverse.app.ui.model
 
 import androidx.compose.runtime.Immutable
+import com.traverse.app.di.BikeWearOffsets
 import com.traverse.app.di.BillingStorefrontCatalog
 import com.traverse.domain.entitlements.ProductSku
 import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.IntegrityFlag
 import com.traverse.domain.model.PrivacyZone
 import com.traverse.domain.model.PrivacyZoneKind
+import com.traverse.domain.model.UuidV7
+import com.traverse.domain.quest.BikeValhallaProfile
+import com.traverse.domain.quest.QuestRouteMetrics
 import com.traverse.presentation.privacy.PrivacyZoneIntent
 import com.traverse.domain.model.TrackSegment
 import com.traverse.presentation.atlas.AtlasMapUiState
@@ -18,6 +22,7 @@ import com.traverse.presentation.privacy.PrivacyZoneUiState
 import com.traverse.presentation.ride.ActiveRideHudUiState
 import com.traverse.presentation.ride.RideRecordingPhase
 import com.traverse.presentation.summary.PostRideSummaryUiState
+import com.traverse.storage.AtlasDatabaseSummary
 import java.util.Locale
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -37,6 +42,30 @@ data class AtlasDisplayProjection(
     val isColdStart: Boolean,
     val isRoutingInProgress: Boolean,
     val errorMessage: String?,
+    val activePrivacyZoneCount: Int = 0,
+) {
+    val privacyOverlayLabel: String?
+        get() = if (activePrivacyZoneCount > 0) "Privacy Zone скрыта" else null
+}
+
+@Immutable
+data class QuestDisplayProjection(
+    val questTitle: String,
+    val questSubtitle: String,
+    val eyebrowLabel: String,
+    val primaryMeta: String,
+    val secondaryMeta: String,
+    val startButtonLabel: String,
+    val distanceKm: Double,
+    val estimatedMinutes: Int,
+    val newHexCount: Int,
+    val profile: BikeValhallaProfile,
+    val reliefHeaderValue: String,
+    val reliefPeakLabel: String,
+    val reliefLeaderValue: String,
+    val elevationProfileMeters: List<Double>,
+    val hasRoute: Boolean,
+    val hasDemData: Boolean,
 )
 
 @Immutable
@@ -87,6 +116,7 @@ data class BulkImportDisplayProjection(
     val detectedBikeText: String,
     val quarantinedCountText: String,
     val errorMessage: String?,
+    val archiveTitleText: String = "Архив не выбран",
 )
 
 @Immutable
@@ -188,6 +218,16 @@ data class PrivacyZoneEditorCoordinator(
 }
 
 @Immutable
+data class GarageBikePillItem(
+    val id: UuidV7,
+    val name: String,
+    val profile: BikeValhallaProfile,
+    val isPrimary: Boolean,
+    val odometerKm: Int,
+    val rideCount: Int,
+)
+
+@Immutable
 data class GarageDisplayProjection(
     val topBarTitle: String,
     val bikeName: String,
@@ -203,6 +243,13 @@ data class GarageDisplayProjection(
     val chainScrubberLabel: String,
     val isSaving: Boolean,
     val errorMessage: String?,
+    val bikes: List<GarageBikePillItem> = emptyList(),
+    val activeBikeId: UuidV7? = null,
+    val activeBikeProfile: BikeValhallaProfile = BikeValhallaProfile.CITY,
+    val activeBikeIsPrimary: Boolean = true,
+    val activeBikeTotalKm: Double = 0.0,
+    val canManageSecondaryBikes: Boolean = false,
+    val hasBikes: Boolean = false,
 )
 
 @Immutable
@@ -233,6 +280,7 @@ object TraVerseUiProjector {
     fun projectAtlas(
         state: AtlasMapUiState,
         usePreviewFixtures: Boolean = false,
+        activePrivacyZoneCount: Int = 0,
     ): AtlasDisplayProjection {
         val realHexes = state.territory.unlockedHexes.size
         val activePack = state.activeRegionPack
@@ -269,6 +317,61 @@ object TraVerseUiProjector {
             isColdStart = !hasLiveAtlas,
             isRoutingInProgress = state.isRoutingInProgress,
             errorMessage = state.errorMessage,
+            activePrivacyZoneCount = activePrivacyZoneCount.coerceAtLeast(0),
+        )
+    }
+
+    fun projectQuest(
+        metrics: QuestRouteMetrics,
+        isRoutingInProgress: Boolean = false,
+    ): QuestDisplayProjection {
+        val hasRoute = metrics.distanceMeters > 0.0
+        val kmText = formatDecimal(metrics.distanceKm, 1)
+        val eyebrow = when {
+            isRoutingInProgress -> "РАСЧЁТ КВЕСТА · VALHALLA ON-DEVICE"
+            hasRoute -> "ВЕЛОКВЕСТ · ${metrics.estimatedMinutes} МИН · ОФЛАЙН ОК"
+            else -> "ВЕЛОКВЕСТ · ОФЛАЙН ОК"
+        }
+        val primaryMeta = if (hasRoute) {
+            "$kmText КМ · +${metrics.newHexCount} ГЕКСОВ H3"
+        } else {
+            "0.0 КМ · ОЖИДАНИЕ МАРШРУТА"
+        }
+        val secondaryMeta = "VALHALLA · ${metrics.profile.upperTagRu}"
+        val startButton = if (hasRoute) {
+            "НАЧАТЬ КВЕСТ · ${metrics.estimatedMinutes} МИН"
+        } else {
+            "НАЧАТЬ КВЕСТ В ТУМАН"
+        }
+        val gainRounded = metrics.elevationGainMeters.roundToInt()
+        val reliefHeader = if (metrics.hasDemData) {
+            "+$gainRounded М · МАКС ${formatDecimal(metrics.maxGradePercent, 1)}%"
+        } else {
+            "НЕТ DEM-ДАННЫХ"
+        }
+        val reliefPeak = metrics.peakElevationMeters?.let { "${it.roundToInt()} М · ПИК" } ?: "DEM НЕДОСТУПЕН"
+        val reliefLeader = if (metrics.hasDemData) {
+            "+$gainRounded М · ${metrics.profile.upperTagRu}"
+        } else {
+            "ПРОФИЛЬ · ${metrics.profile.upperTagRu}"
+        }
+        return QuestDisplayProjection(
+            questTitle = metrics.questTitle,
+            questSubtitle = metrics.questSubtitle,
+            eyebrowLabel = eyebrow,
+            primaryMeta = primaryMeta,
+            secondaryMeta = secondaryMeta,
+            startButtonLabel = startButton,
+            distanceKm = metrics.distanceKm,
+            estimatedMinutes = metrics.estimatedMinutes,
+            newHexCount = metrics.newHexCount,
+            profile = metrics.profile,
+            reliefHeaderValue = reliefHeader,
+            reliefPeakLabel = reliefPeak,
+            reliefLeaderValue = reliefLeader,
+            elevationProfileMeters = metrics.elevationProfileMeters,
+            hasRoute = hasRoute,
+            hasDemData = metrics.hasDemData,
         )
     }
 
@@ -429,6 +532,8 @@ object TraVerseUiProjector {
     fun projectBulkImport(
         state: BulkImportUiState,
         usePreviewFixtures: Boolean = false,
+        selectedArchiveName: String? = null,
+        activeBikeName: String? = null,
     ): BulkImportDisplayProjection {
         val hasLiveBatch = state.totalCount > 0
         val showDemo = !hasLiveBatch && usePreviewFixtures
@@ -450,7 +555,7 @@ object TraVerseUiProjector {
         }
         val subtitle = when {
             hasLiveBatch -> "$processed из $total поездок · принято ${state.acceptedCount}, ошибок ${state.failedCount}"
-            showDemo -> "142 из 210 поездок · activities.csv → Bike привязан"
+            showDemo -> "142 из 210 поездок · локальный архив"
             else -> "Выберите .gpx, .tcx, .fit или .zip архив через проводник"
         }
         val dedupToast = if (hasLiveBatch || showDemo) {
@@ -458,6 +563,8 @@ object TraVerseUiProjector {
         } else {
             "Дедупликация активна: повторные треки (H3 ≥ 60%) не создадут дублей"
         }
+        val archiveTitle = selectedArchiveName?.trim()?.takeIf { it.isNotEmpty() }
+            ?: if (showDemo) "Локальный архив треков (.zip)" else "Архив не выбран"
 
         return BulkImportDisplayProjection(
             phase = state.phase,
@@ -472,7 +579,8 @@ object TraVerseUiProjector {
             } else {
                 "0 RIDE"
             },
-            detectedBikeText = if (showDemo) "Canyon Grizl CF 7" else "По умолчанию (Гараж)",
+            detectedBikeText = activeBikeName?.takeIf { it.isNotBlank() }
+                ?: if (showDemo) "Canyon Grizl CF 7" else "Не выбран (создайте в Гараже)",
             quarantinedCountText = if (hasLiveBatch) {
                 when {
                     state.quarantinedRideIds.isNotEmpty() -> "${state.quarantinedRideIds.size} НА ПРОВЕРКЕ"
@@ -485,6 +593,7 @@ object TraVerseUiProjector {
                 "0 НА ПРОВЕРКЕ"
             },
             errorMessage = state.errorMessage,
+            archiveTitleText = archiveTitle,
         )
     }
 
@@ -544,48 +653,87 @@ object TraVerseUiProjector {
         state: BikeGarageUiState,
         chainSliderOverride: Float?,
         usePreviewFixtures: Boolean = false,
+        wearOffsetsByBikeId: Map<String, BikeWearOffsets> = emptyMap(),
     ): GarageDisplayProjection {
         val activeItem = state.bikes.firstOrNull { it.bike.id == state.activeBikeId } ?: state.bikes.firstOrNull()
         val showDemo = activeItem == null && usePreviewFixtures
         val bikeCount = if (showDemo) 1 else state.bikes.size
         val tierTag = if (state.canManageSecondaryBikes) "PRO" else "FREE"
         val bikeName = activeItem?.bike?.name
-            ?: if (showDemo) "Canyon Grizl CF 7" else "Основной велосипед"
-        val odometerKm = activeItem?.let { (it.computedDistanceMeters / 1000.0).roundToInt() }
-            ?: if (showDemo) 1428 else 0
+            ?: if (showDemo) "Canyon Grizl CF 7" else "Добавьте велосипед"
+        val bikeTotalKm = activeItem?.let { (it.computedDistanceMeters / 1000.0).coerceAtLeast(0.0) }
+            ?: if (showDemo) 1428.0 else 0.0
+        val odometerKm = bikeTotalKm.roundToInt()
         val rideCount = activeItem?.rideCount ?: if (showDemo) 34 else 0
+        val activeProfile = activeItem?.let { BikeValhallaProfile.fromBikeBrand(it.bike.brand) }
+            ?: if (showDemo) BikeValhallaProfile.LIGHT_GRAVEL else BikeValhallaProfile.CITY
+        val persistedOffsets = activeItem?.let { wearOffsetsByBikeId[it.bike.id.value] }
 
         val chainSchedule = activeItem?.maintenanceStatuses?.firstOrNull()
+        val chainLimitKm = (persistedOffsets?.chainLimitKm ?: BikeWearOffsets.DEFAULT_CHAIN_LIMIT_KM).roundToInt()
         val chainFraction = chainSliderOverride
+            ?: persistedOffsets?.chainWearFraction(bikeTotalKm)
             ?: chainSchedule?.wearFraction?.toFloat()?.coerceIn(0f, 1f)
             ?: if (showDemo) 0.80f else 0f
-        val chainKm = (chainFraction * 300f).roundToInt().coerceIn(0, 300)
-        val chainRemainingKm = (300 - chainKm).coerceAtLeast(0)
+        val chainKm = (chainFraction * chainLimitKm.toFloat()).roundToInt().coerceIn(0, chainLimitKm)
+        val chainRemainingKm = (chainLimitKm - chainKm).coerceAtLeast(0)
         val chainPct = (chainFraction * 100f).roundToInt().coerceIn(0, 100)
 
         val padsSchedule = activeItem?.maintenanceStatuses?.getOrNull(1)
-        val padsFraction = padsSchedule?.wearFraction?.toFloat()?.coerceIn(0f, 1f)
+        val padsLimitKm = (persistedOffsets?.padsLimitKm ?: BikeWearOffsets.DEFAULT_PADS_LIMIT_KM).roundToInt()
+        val padsFraction = persistedOffsets?.padsWearFraction(bikeTotalKm)
+            ?: padsSchedule?.wearFraction?.toFloat()?.coerceIn(0f, 1f)
             ?: if (showDemo) (1100f / 1500f) else 0f
-        val padsKm = (padsFraction * 1500f).roundToInt().coerceIn(0, 1500)
+        val padsKm = (padsFraction * padsLimitKm.toFloat()).roundToInt().coerceIn(0, padsLimitKm)
         val padsPct = (padsFraction * 100f).roundToInt().coerceIn(0, 100)
+
+        val bikePills = state.bikes.map { item ->
+            GarageBikePillItem(
+                id = item.bike.id,
+                name = item.bike.name,
+                profile = BikeValhallaProfile.fromBikeBrand(item.bike.brand),
+                isPrimary = item.bike.isPrimary,
+                odometerKm = (item.computedDistanceMeters / 1000.0).roundToInt(),
+                rideCount = item.rideCount,
+            )
+        }
 
         return GarageDisplayProjection(
             topBarTitle = "3D-ГАРАЖ · $bikeCount BIKE ($tierTag)",
             bikeName = bikeName,
             bikeOdometerText = "${formatIntSpaced(odometerKm)} КМ",
             rideCount = rideCount,
-            chainLabel = "ЦЕПЬ: $chainKm/300 КМ",
+            chainLabel = "ЦЕПЬ: $chainKm/$chainLimitKm КМ",
             chainPercentText = "$chainPct%",
             chainWearFraction = chainFraction,
-            padsLabel = "КОЛОДКИ: $padsKm/1500",
+            padsLabel = "КОЛОДКИ: $padsKm/$padsLimitKm",
             padsPercentText = "$padsPct%",
             padsWearFraction = padsFraction,
             chainRemainingText = if (chainRemainingKm == 0) "ПОРА СМАЗАТЬ" else "ОСТАЛОСЬ $chainRemainingKm КМ",
             chainScrubberLabel = "$chainKm КМ",
             isSaving = state.isSaving,
             errorMessage = state.errorMessage,
+            bikes = bikePills,
+            activeBikeId = activeItem?.bike?.id,
+            activeBikeProfile = activeProfile,
+            activeBikeIsPrimary = activeItem?.bike?.isPrimary ?: true,
+            activeBikeTotalKm = bikeTotalKm,
+            canManageSecondaryBikes = state.canManageSecondaryBikes,
+            hasBikes = activeItem != null,
         )
     }
+
+    fun formatDatabaseSize(bytes: Long): String {
+        val safe = bytes.coerceAtLeast(0L)
+        return when {
+            safe < 1024L -> "$safe Б"
+            safe < 1024L * 1024L -> "${(safe.toDouble() / 1024.0).roundToInt()} КБ"
+            else -> "${formatDecimal(safe.toDouble() / (1024.0 * 1024.0), 1)} МБ"
+        }
+    }
+
+    fun formatImportStorageRow(summary: AtlasDatabaseSummary): String =
+        "${formatDatabaseSize(summary.mainDatabaseSizeBytes)} · ${summary.mainRideCount} ЗАЕЗДОВ"
 
     fun projectPaywall(
         state: PaywallUiState,

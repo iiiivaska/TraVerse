@@ -123,6 +123,9 @@ SELECT * FROM rides ORDER BY started_at_ms ASC, id ASC;
 deleteRideById:
 DELETE FROM rides WHERE id = ?;
 
+assignUnownedRidesToBike:
+UPDATE rides SET bike_id = ? WHERE bike_id IS NULL;
+
 -- Ride hex witness & Res7 queries
 insertRideHexWitness:
 INSERT OR REPLACE INTO ride_hex_witness(ride_id, h3_res10, provenance_bit, unlocked_at_ms)

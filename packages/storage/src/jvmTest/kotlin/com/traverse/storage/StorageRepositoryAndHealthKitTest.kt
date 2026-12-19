@@ -872,4 +872,115 @@ class StorageRepositoryAndHealthKitTest {
             assertEquals(1L, extended[5])
         }
     }
+
+    @Test
+    fun getDatabaseSummaryAndAssignUnownedMainRidesToBikeWorkTransactionally() = runTest {
+        JvmStorageFactory.createInMemory().use { bundle ->
+            val repo = bundle.repository
+            val bike1 = Bike(
+                id = id(70_000_000L),
+                name = "Gravel One",
+                brand = "LIGHT_GRAVEL",
+                isPrimary = true,
+                cumulativeDistanceMeters = 0.0,
+                createdAtMs = 70_000_000L,
+            )
+            val bike2 = Bike(
+                id = id(70_000_100L),
+                name = "City Commuter",
+                brand = "CITY",
+                isPrimary = false,
+                cumulativeDistanceMeters = 5_000.0,
+                createdAtMs = 70_000_100L,
+            )
+            repo.saveBike(bike1)
+            repo.saveBike(bike2)
+
+            val unowned1 = ride(
+                provider = SourceProvider.NATIVE_GPS,
+                startMs = 70_100_000L,
+                distanceMeters = 10_000.0,
+                hexes = setOf(HexId(96_001L), HexId(96_002L)),
+                bikeId = null,
+            )
+            val unowned2 = ride(
+                provider = SourceProvider.FILE_IMPORT_GPX,
+                startMs = 70_200_000L,
+                distanceMeters = 4_500.0,
+                hexes = setOf(HexId(96_002L), HexId(96_003L)),
+                bikeId = null,
+            )
+            val owned = ride(
+                provider = SourceProvider.FILE_IMPORT_FIT,
+                startMs = 70_300_000L,
+                distanceMeters = 5_000.0,
+                hexes = setOf(HexId(96_004L)),
+                bikeId = bike2.id,
+            )
+            val hkRide = ride(
+                provider = SourceProvider.APPLE_HEALTHKIT,
+                startMs = 70_400_000L,
+                distanceMeters = 8_000.0,
+                hexes = setOf(HexId(96_005L)),
+                bikeId = null,
+            )
+            repo.saveRide(unowned1)
+            repo.saveRide(unowned2)
+            repo.saveRide(owned)
+            repo.saveRide(hkRide)
+
+            repo.savePrivacyZone(
+                PrivacyZone(
+                    id = id(70_500_000L),
+                    name = "Home",
+                    kind = PrivacyZoneKind.HOME,
+                    centerLatDeg = 55.75,
+                    centerLonDeg = 37.61,
+                    radiusMeters = 500.0,
+                    jitterLatDeg = 0.0005,
+                    jitterLonDeg = -0.0005,
+                    createdAtMs = 70_500_000L,
+                    active = true,
+                ),
+            )
+            repo.savePrivacyZone(
+                PrivacyZone(
+                    id = id(70_500_100L),
+                    name = "Paused",
+                    kind = PrivacyZoneKind.CUSTOM,
+                    centerLatDeg = 55.76,
+                    centerLonDeg = 37.62,
+                    radiusMeters = 300.0,
+                    jitterLatDeg = 0.0004,
+                    jitterLonDeg = 0.0004,
+                    createdAtMs = 70_500_100L,
+                    active = false,
+                ),
+            )
+
+            // Non-existent bike returns 0 without mutating rides
+            assertEquals(0, repo.assignUnownedMainRidesToBike(id(70_999_999L)))
+
+            val assignedCount = repo.assignUnownedMainRidesToBike(bike1.id)
+            assertEquals(2, assignedCount)
+            // Idempotent second call assigns 0 more
+            assertEquals(0, repo.assignUnownedMainRidesToBike(bike1.id))
+
+            val updatedBike1 = requireNotNull(repo.getBikeById(bike1.id))
+            assertEquals(14_500.0, updatedBike1.cumulativeDistanceMeters, 1e-6)
+            assertEquals(bike1.id, repo.getRideById(unowned1.id)?.bikeId)
+            assertEquals(bike1.id, repo.getRideById(unowned2.id)?.bikeId)
+            assertEquals(bike2.id, repo.getRideById(owned.id)?.bikeId)
+            // HK ride remains untouched in hk.sqlite
+            assertEquals(null, repo.getRideById(hkRide.id)?.bikeId)
+
+            val summary = repo.getDatabaseSummary(mainDatabaseSizeBytes = 131_072L)
+            assertEquals(3, summary.mainRideCount)
+            assertEquals(4, summary.totalRideCount)
+            assertEquals(5, summary.unlockedHexCount)
+            assertEquals(1, summary.activePrivacyZoneCount)
+            assertEquals(2, summary.bikeCount)
+            assertEquals(131_072L, summary.mainDatabaseSizeBytes)
+        }
+    }
 }

@@ -11,13 +11,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.traverse.app.ui.components.AtlasBackdropStyle
@@ -27,6 +22,7 @@ import com.traverse.app.ui.components.TraVerseDockActionChip
 import com.traverse.app.ui.components.TraVerseElevationChart
 import com.traverse.app.ui.components.TraVerseGarageThumbSlot
 import com.traverse.app.ui.model.AtlasDisplayProjection
+import com.traverse.app.ui.model.QuestDisplayProjection
 import com.traverse.designsystem.components.TvDownloadRowCard
 import com.traverse.designsystem.components.TvDownloadRowState
 import com.traverse.designsystem.components.TvEmptyStateCard
@@ -42,6 +38,7 @@ import com.traverse.designsystem.components.TvPillSwitcher
 import com.traverse.designsystem.components.TvPrimaryButton
 import com.traverse.designsystem.components.TvPrimaryButtonState
 import com.traverse.designsystem.components.TvSecondaryButton
+import com.traverse.designsystem.components.TvSecondaryButtonState
 import com.traverse.designsystem.components.TvStatusBanner
 import com.traverse.designsystem.components.TvStatusBannerTone
 import com.traverse.designsystem.components.TvTactileDock
@@ -53,10 +50,12 @@ import com.traverse.designsystem.generated.LocalTvTheme
 @Composable
 fun MapHomeDefaultScreen(
     atlas: AtlasDisplayProjection,
+    quest: QuestDisplayProjection,
     onOpenDarkTheme: () -> Unit,
     onOpenReliefMode: () -> Unit,
     onRecenter: () -> Unit,
     onStartQuest: () -> Unit,
+    onGenerateNewQuest: () -> Unit,
     onOpenGarage: () -> Unit,
     onOpenImport: () -> Unit,
     onOpenPrivacy: () -> Unit,
@@ -75,7 +74,10 @@ fun MapHomeDefaultScreen(
                 .fillMaxWidth()
                 .weight(1f),
         ) {
-            AtlasMapBackdrop(style = AtlasBackdropStyle.STANDARD_QUEST, overlayLabel = "Privacy Zone скрыта")
+            AtlasMapBackdrop(
+                style = AtlasBackdropStyle.STANDARD_QUEST,
+                overlayLabel = atlas.privacyOverlayLabel,
+            )
 
             Column(
                 modifier = Modifier
@@ -114,7 +116,6 @@ fun MapHomeDefaultScreen(
                     )
                 }
             }
-
         }
 
         TvTactileDock(
@@ -125,20 +126,25 @@ fun MapHomeDefaultScreen(
                 value = atlas.districtProgressValue,
             )
             TvMediaSummaryCard(
-                eyebrow = "ВЕЛОКВЕСТ · 20 МИН · ОФЛАЙН ОК",
-                title = "Ботанический квартал",
-                subtitle = "Утренний коридор к кромке тумана",
-                primaryMeta = "6.8 КМ · +15 ГЕКСОВ H3",
-                secondaryMeta = "VALHALLA · ГОРОД",
-                status = TvMediaSummaryStatus.Ready,
+                eyebrow = quest.eyebrowLabel,
+                title = quest.questTitle,
+                subtitle = quest.questSubtitle,
+                primaryMeta = quest.primaryMeta,
+                secondaryMeta = quest.secondaryMeta,
+                status = if (atlas.isRoutingInProgress) TvMediaSummaryStatus.Downloading else TvMediaSummaryStatus.Ready,
                 mediaTag = "Гараж ›",
                 mediaSlot = { TraVerseGarageThumbSlot() },
                 modifier = Modifier.clickable(onClick = onOpenGarage),
             )
             TvPrimaryButton(
-                title = "НАЧАТЬ КВЕСТ · 20 МИН",
+                title = quest.startButtonLabel,
                 onClick = onStartQuest,
                 state = if (atlas.isRoutingInProgress) TvPrimaryButtonState.Loading else TvPrimaryButtonState.Default,
+            )
+            TvSecondaryButton(
+                title = "НОВЫЙ КВЕСТ В ТУМАН",
+                onClick = onGenerateNewQuest,
+                state = if (atlas.isRoutingInProgress) TvSecondaryButtonState.Disabled else TvSecondaryButtonState.Default,
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -155,10 +161,12 @@ fun MapHomeDefaultScreen(
 @Composable
 fun MapHomeDarkScreen(
     atlas: AtlasDisplayProjection,
+    quest: QuestDisplayProjection,
     onOpenLightTheme: () -> Unit,
     onOpenReliefMode: () -> Unit,
     onRecenter: () -> Unit,
     onStartEveningQuest: () -> Unit,
+    onGenerateNewQuest: () -> Unit,
     onOpenOffline: () -> Unit,
     onOpenColdStartFog: () -> Unit,
     onOpenGarage: () -> Unit,
@@ -176,7 +184,10 @@ fun MapHomeDarkScreen(
                 .fillMaxWidth()
                 .weight(1f),
         ) {
-            AtlasMapBackdrop(style = AtlasBackdropStyle.STANDARD_QUEST, overlayLabel = "Privacy Zone скрыта")
+            AtlasMapBackdrop(
+                style = AtlasBackdropStyle.STANDARD_QUEST,
+                overlayLabel = atlas.privacyOverlayLabel,
+            )
 
             Column(
                 modifier = Modifier
@@ -215,7 +226,6 @@ fun MapHomeDarkScreen(
                     )
                 }
             }
-
         }
 
         TvTactileDock(
@@ -226,19 +236,25 @@ fun MapHomeDarkScreen(
                 value = atlas.districtProgressValue,
             )
             TvMediaSummaryCard(
-                eyebrow = "ВЕЧЕРНИЙ · 30 МИН",
-                title = "Набережная и старый шлюз",
-                subtitle = "Освещённые велодорожки в туман",
-                primaryMeta = "10.4 КМ · +24 ГЕКСА H3",
-                secondaryMeta = "VALHALLA · ГОРОД",
-                status = TvMediaSummaryStatus.Ready,
+                eyebrow = quest.eyebrowLabel,
+                title = quest.questTitle,
+                subtitle = quest.questSubtitle,
+                primaryMeta = quest.primaryMeta,
+                secondaryMeta = quest.secondaryMeta,
+                status = if (atlas.isRoutingInProgress) TvMediaSummaryStatus.Downloading else TvMediaSummaryStatus.Ready,
                 mediaTag = "Гараж ›",
                 mediaSlot = { TraVerseGarageThumbSlot() },
                 modifier = Modifier.clickable(onClick = onOpenGarage),
             )
             TvPrimaryButton(
-                title = "НАЧАТЬ КВЕСТ · 30 МИН",
+                title = quest.startButtonLabel,
                 onClick = onStartEveningQuest,
+                state = if (atlas.isRoutingInProgress) TvPrimaryButtonState.Loading else TvPrimaryButtonState.Default,
+            )
+            TvSecondaryButton(
+                title = "НОВЫЙ КВЕСТ В ТУМАН",
+                onClick = onGenerateNewQuest,
+                state = if (atlas.isRoutingInProgress) TvSecondaryButtonState.Disabled else TvSecondaryButtonState.Default,
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -255,13 +271,16 @@ fun MapHomeDarkScreen(
 @Composable
 fun MapHomeOfflineScreen(
     atlas: AtlasDisplayProjection,
+    quest: QuestDisplayProjection,
+    questExportStatusMessage: String?,
+    questExportStatusTone: TvToastTone,
     onBackToOnlineMap: () -> Unit,
     onStartOfflineRide: () -> Unit,
+    onExportQuestGpx: () -> Unit,
     onRecenter: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
-    var gpxExported by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -273,7 +292,10 @@ fun MapHomeOfflineScreen(
                 .fillMaxWidth()
                 .weight(1f),
         ) {
-            AtlasMapBackdrop(style = AtlasBackdropStyle.STANDARD_QUEST, overlayLabel = "Privacy Zone скрыта")
+            AtlasMapBackdrop(
+                style = AtlasBackdropStyle.STANDARD_QUEST,
+                overlayLabel = atlas.privacyOverlayLabel,
+            )
 
             Column(
                 modifier = Modifier
@@ -297,7 +319,6 @@ fun MapHomeOfflineScreen(
                     modifier = Modifier.padding(horizontal = theme.metrics.safeAreaSide),
                 )
             }
-
         }
 
         TvTactileDock(
@@ -305,28 +326,28 @@ fun MapHomeOfflineScreen(
         ) {
             TvInverseHeaderPill(
                 title = "VALHALLA ON-DEVICE",
-                value = "ПАК ${atlas.activePackSizeMb} МБ ГОТОВ",
+                value = if (atlas.activePackSizeMb > 0) "ПАК ${atlas.activePackSizeMb} МБ ГОТОВ" else "ПАК НЕ ЗАГРУЖЕН",
             )
             TvDownloadRowCard(
                 title = atlas.activePackName,
                 subtitle = atlas.activePackSummary,
-                actionLabel = "ГОТОВ",
-                state = TvDownloadRowState.Installed,
+                actionLabel = if (atlas.activePackSizeMb > 0) "ГОТОВ" else "НЕТ",
+                state = if (atlas.activePackSizeMb > 0) TvDownloadRowState.Installed else TvDownloadRowState.Default,
             )
             TvLeaderRow(
-                label = "МАРШРУТ A→B / КВЕСТ",
-                value = "РАСЧЁТ 210 МС · 0 КБ СЕТИ",
+                label = "АКТИВНЫЙ КВЕСТ",
+                value = if (quest.hasRoute) "${quest.primaryMeta} · 0 КБ СЕТИ" else "0 КБ СЕТИ · ОФЛАЙН ГОТОВ",
                 accent = TvLeaderRowAccent.Cobalt,
             )
             TvLeaderRow(
-                label = "ПЕРЕРАСЧЁТ ПРИ СХОДЕ",
-                value = "100% АВТОНОМНО",
+                label = "ПРОФИЛЬ VALHALLA",
+                value = quest.profile.upperTagRu,
                 accent = TvLeaderRowAccent.Default,
             )
-            if (gpxExported) {
+            if (!questExportStatusMessage.isNullOrBlank()) {
                 TvToast(
-                    message = "Квест сохранён локально в .gpx для Garmin / Wahoo",
-                    tone = TvToastTone.Success,
+                    message = questExportStatusMessage,
+                    tone = questExportStatusTone,
                 )
             }
             TvPrimaryButton(
@@ -335,7 +356,8 @@ fun MapHomeOfflineScreen(
             )
             TvSecondaryButton(
                 title = "ЭКСПОРТ КВЕСТА В .GPX (GARMIN / WAHOO)",
-                onClick = { gpxExported = true },
+                onClick = onExportQuestGpx,
+                state = if (quest.hasRoute) TvSecondaryButtonState.Default else TvSecondaryButtonState.Disabled,
             )
         }
     }
@@ -343,6 +365,7 @@ fun MapHomeOfflineScreen(
 
 @Composable
 fun MapHomeColdStartFogScreen(
+    quest: QuestDisplayProjection,
     onStartFirstQuestRide: () -> Unit,
     onOpenImport: () -> Unit,
     onBuildFirstQuest: () -> Unit,
@@ -350,6 +373,16 @@ fun MapHomeColdStartFogScreen(
     modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
+    val primaryAction = if (quest.hasRoute) {
+        "Квест ${quest.estimatedMinutes} мин (+${quest.newHexCount} гексов)"
+    } else {
+        "Первый квест в туман"
+    }
+    val ctaTitle = if (quest.hasRoute) {
+        "СОБРАТЬ ПЕРВЫЙ КВЕСТ · ${quest.estimatedMinutes} МИН"
+    } else {
+        "СОБРАТЬ ПЕРВЫЙ КВЕСТ В ТУМАН"
+    }
 
     Column(
         modifier = modifier
@@ -386,14 +419,14 @@ fun MapHomeColdStartFogScreen(
             TvEmptyStateCard(
                 eyebrow = "ХОЛОДНЫЙ СТАРТ · 0% ОТКРЫТО",
                 title = "Твой мир ждёт первого открытия",
-                message = "Раскрой прошлые поездки из Health / ZIP или выезжай на короткий 15-минутный квест прямо от дома.",
-                primaryActionLabel = "Квест 15 мин (+8 гексов)",
+                message = "Раскрой прошлые поездки из .FIT / .GPX / .ZIP или выезжай на первый офлайн-квест прямо от текущей точки.",
+                primaryActionLabel = primaryAction,
                 secondaryActionLabel = "Импорт треков",
                 onPrimaryAction = onStartFirstQuestRide,
                 onSecondaryAction = onOpenImport,
             )
             TvPrimaryButton(
-                title = "СОБРАТЬ ПЕРВЫЙ КВЕСТ · 15 МИН",
+                title = ctaTitle,
                 onClick = onBuildFirstQuest,
             )
         }
@@ -402,6 +435,7 @@ fun MapHomeColdStartFogScreen(
 
 @Composable
 fun MapReliefModeToggleScreen(
+    quest: QuestDisplayProjection,
     onSwitchToAtlas: () -> Unit,
     onStartReliefRide: () -> Unit,
     onRecenter: () -> Unit,
@@ -419,7 +453,7 @@ fun MapReliefModeToggleScreen(
                 .fillMaxWidth()
                 .weight(1f),
         ) {
-            AtlasMapBackdrop(style = AtlasBackdropStyle.RELIEF_HILLSHADE, overlayLabel = "relief.pmtiles · SRTM")
+            AtlasMapBackdrop(style = AtlasBackdropStyle.RELIEF_HILLSHADE, overlayLabel = "relief · DEM")
 
             Column(
                 modifier = Modifier
@@ -452,7 +486,6 @@ fun MapReliefModeToggleScreen(
                     Spacer(modifier = Modifier.weight(0.35f))
                 }
             }
-
         }
 
         TvTactileDock(
@@ -460,12 +493,15 @@ fun MapReliefModeToggleScreen(
         ) {
             TvInverseHeaderPill(
                 title = "ПРОФИЛЬ ВЫСОТ КВЕСТА",
-                value = "+142 М · МАКС 5.4%",
+                value = quest.reliefHeaderValue,
             )
-            TraVerseElevationChart(peakLabel = "118 М · ПИК")
+            TraVerseElevationChart(
+                peakLabel = quest.reliefPeakLabel,
+                elevationProfileMeters = quest.elevationProfileMeters,
+            )
             TvLeaderRow(
-                label = "НАБОР ВЫСОТЫ / ПОКРЫТИЕ",
-                value = "+142 М · 82% АСФАЛЬТ",
+                label = "НАБОР ВЫСОТЫ / ПРОФИЛЬ",
+                value = quest.reliefLeaderValue,
                 accent = TvLeaderRowAccent.Amber,
             )
             TvPrimaryButton(
