@@ -740,7 +740,7 @@ public struct DataMilestoneShareCardView: View {
         renderer.scale = 2.0
 
         let fileURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("traverse-milestone-\(UUID().uuidString).png")
+            .appendingPathComponent("traverse-milestone-9x16.png")
 
         #if canImport(UIKit)
         guard let uiImage = renderer.uiImage, let data = uiImage.pngData() else { return nil }
@@ -752,15 +752,20 @@ public struct DataMilestoneShareCardView: View {
         }
         #elseif canImport(ImageIO)
         guard let cgImage = renderer.cgImage,
-              let destination = CGImageDestinationCreateWithURL(fileURL as CFURL, "public.png" as CFString, 1, nil) else {
+              let pngData = CFDataCreateMutable(nil, 0),
+              let destination = CGImageDestinationCreateWithData(pngData, "public.png" as CFString, 1, nil) else {
             return nil
         }
         CGImageDestinationAddImage(destination, cgImage, nil)
         guard CGImageDestinationFinalize(destination) else {
-            try? FileManager.default.removeItem(at: fileURL)
             return nil
         }
-        return fileURL
+        do {
+            try (pngData as Data).write(to: fileURL, options: .atomic)
+            return fileURL
+        } catch {
+            return nil
+        }
         #else
         return nil
         #endif

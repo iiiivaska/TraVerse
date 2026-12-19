@@ -330,6 +330,7 @@ public struct AtlasMainRideRecord: Sendable {
     public let rideId: String
     public let riderId: String
     public let bikeId: String?
+    public let questId: String?
     public let title: String?
     public let startedAtMs: Int64
     public let endedAtMs: Int64
@@ -347,6 +348,7 @@ public struct AtlasMainRideRecord: Sendable {
         rideId: String,
         riderId: String,
         bikeId: String? = nil,
+        questId: String? = nil,
         title: String? = nil,
         startedAtMs: Int64,
         endedAtMs: Int64,
@@ -363,6 +365,7 @@ public struct AtlasMainRideRecord: Sendable {
         self.rideId = rideId
         self.riderId = riderId
         self.bikeId = bikeId
+        self.questId = questId
         self.title = title
         self.startedAtMs = max(0, startedAtMs)
         self.endedAtMs = max(max(0, startedAtMs), endedAtMs)
@@ -467,6 +470,9 @@ public struct AtlasMainRideRecord: Sendable {
         ]
         if let bikeId, TraVerseUuidV7Generator.isValid(bikeId) {
             ride["bikeId"] = bikeId
+        }
+        if let questId, TraVerseUuidV7Generator.isValid(questId) {
+            ride["questId"] = questId
         }
         if let title, !title.isEmpty {
             ride["title"] = title
@@ -636,6 +642,7 @@ public protocol AtlasRidePersistencePort: Sendable {
     func ingestMainRideSync(record: AtlasMainRideRecord) throws -> String
     func unlockedCellIDsSync() throws -> [UInt64]
     func shareableUnlockedCellIDsSync() throws -> [UInt64]
+    func completedQuestsCountSync() throws -> Int
     func savePrivacyZoneSync(_ zone: PersistedPrivacyZone) throws
     func activePrivacyZonesSync() throws -> [PersistedPrivacyZone]
     func deletePrivacyZoneSync(zoneId: String) throws -> Bool
@@ -653,6 +660,7 @@ public protocol AtlasRidePersistencePort: Sendable {
 
 public extension AtlasRidePersistencePort {
     func shareableUnlockedCellIDsSync() throws -> [UInt64] { try unlockedCellIDsSync() }
+    func completedQuestsCountSync() throws -> Int { 0 }
     func listBikesSync() throws -> [PersistedBike] { [] }
     func saveBikeSync(_ bike: PersistedBike) throws {}
     @discardableResult
@@ -1104,10 +1112,10 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
         defer { sqlite3_finalize(upsert) }
         let sql = """
             INSERT OR REPLACE INTO rides(
-                id, rider_id, bike_id, title, started_at_ms, ended_at_ms, distance_meters,
+                id, rider_id, bike_id, quest_id, title, started_at_ms, ended_at_ms, distance_meters,
                 start_h3_res8, h3_library_version, hex_set_format_version, track_json,
                 source_provider, integrity_flag, social_visibility_eligible
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 4, 1, ?, ?, ?, 1);
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 4, 1, ?, ?, ?, 1);
             """
         guard sqlite3_prepare_v2(db, sql, -1, &upsert, nil) == SQLITE_OK else {
             throw CocoaError(.fileWriteUnknown)
@@ -1115,14 +1123,15 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
         bindText(upsert, index: 1, value: record.rideId)
         bindText(upsert, index: 2, value: record.riderId)
         if let bikeId = record.bikeId, !bikeId.isEmpty { bindText(upsert, index: 3, value: bikeId) } else { sqlite3_bind_null(upsert, 3) }
-        if let title = record.title { bindText(upsert, index: 4, value: title) } else { sqlite3_bind_null(upsert, 4) }
-        sqlite3_bind_int64(upsert, 5, record.startedAtMs)
-        sqlite3_bind_int64(upsert, 6, record.endedAtMs)
-        sqlite3_bind_double(upsert, 7, record.distanceMeters)
-        sqlite3_bind_int64(upsert, 8, Int64(bitPattern: record.startH3Res8))
-        bindText(upsert, index: 9, value: trackJSON)
-        bindText(upsert, index: 10, value: record.sourceProvider)
-        bindText(upsert, index: 11, value: record.integrityFlag.rawValue)
+        if let questId = record.questId, !questId.isEmpty { bindText(upsert, index: 4, value: questId) } else { sqlite3_bind_null(upsert, 4) }
+        if let title = record.title { bindText(upsert, index: 5, value: title) } else { sqlite3_bind_null(upsert, 5) }
+        sqlite3_bind_int64(upsert, 6, record.startedAtMs)
+        sqlite3_bind_int64(upsert, 7, record.endedAtMs)
+        sqlite3_bind_double(upsert, 8, record.distanceMeters)
+        sqlite3_bind_int64(upsert, 9, Int64(bitPattern: record.startH3Res8))
+        bindText(upsert, index: 10, value: trackJSON)
+        bindText(upsert, index: 11, value: record.sourceProvider)
+        bindText(upsert, index: 12, value: record.integrityFlag.rawValue)
         guard sqlite3_step(upsert) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
 
         var insWitness: OpaquePointer?
@@ -1255,6 +1264,48 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
             ids.append(UInt64(bitPattern: sqlite3_column_int64(stmt, 0)))
         }
         return ids
+    }
+
+    public func completedQuestsCountSync() throws -> Int {
+        try lock.withLock {
+            guard let db else { throw CocoaError(.fileReadUnknown) }
+            return try Self.readCompletedQuestsCount(from: db)
+        }
+    }
+
+    internal static func readCompletedQuestsCount(at databaseURL: URL) throws -> Int {
+        guard FileManager.default.fileExists(atPath: databaseURL.path) else {
+            return 0
+        }
+        var handle: OpaquePointer?
+        guard sqlite3_open_v2(
+            databaseURL.path,
+            &handle,
+            SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX,
+            nil
+        ) == SQLITE_OK, let handle else {
+            if let handle { sqlite3_close(handle) }
+            throw CocoaError(.fileReadUnknown)
+        }
+        defer { sqlite3_close(handle) }
+        sqlite3_busy_timeout(handle, 1_000)
+        return try readCompletedQuestsCount(from: handle)
+    }
+
+    // INVARIANT: Apple 5.1.3 — count strictly completed non-HealthKit rides with a non-empty quest_id.
+    internal static func readCompletedQuestsCount(from db: OpaquePointer) throws -> Int {
+        guard tableExists(db: db, name: "rides") else {
+            return 0
+        }
+        let sql = """
+            SELECT COUNT(*)
+            FROM rides
+            WHERE source_provider != 'APPLE_HEALTHKIT'
+              AND social_visibility_eligible != 0
+              AND quest_id IS NOT NULL
+              AND TRIM(quest_id) != '';
+            """
+        return try queryCount(db: db, sql: sql)
     }
 
     public func savePrivacyZoneSync(_ zone: PersistedPrivacyZone) throws {
@@ -1402,7 +1453,7 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
             var rideStmt: OpaquePointer?
             defer { sqlite3_finalize(rideStmt) }
             let rideSql = """
-                SELECT id, rider_id, bike_id, title, started_at_ms, ended_at_ms, distance_meters,
+                SELECT id, rider_id, bike_id, quest_id, title, started_at_ms, ended_at_ms, distance_meters,
                        start_h3_res8, source_provider, integrity_flag
                 FROM rides
                 ORDER BY started_at_ms ASC, id ASC;
@@ -1411,25 +1462,28 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
                 throw CocoaError(.fileReadUnknown)
             }
             while sqlite3_step(rideStmt) == SQLITE_ROW {
-                let provider = readText(rideStmt, index: 8)
+                let provider = readText(rideStmt, index: 9)
                 guard provider != "APPLE_HEALTHKIT" else {
                     throw TraVerseAtlasBackupError.healthKitPhiPathForbidden
                 }
                 var obj: [String: Any] = [
                     "id": readText(rideStmt, index: 0),
                     "riderId": readText(rideStmt, index: 1),
-                    "startedAtMs": sqlite3_column_int64(rideStmt, 4),
-                    "endedAtMs": sqlite3_column_int64(rideStmt, 5),
-                    "distanceMeters": sqlite3_column_double(rideStmt, 6),
-                    "startH3Res8": sqlite3_column_int64(rideStmt, 7),
+                    "startedAtMs": sqlite3_column_int64(rideStmt, 5),
+                    "endedAtMs": sqlite3_column_int64(rideStmt, 6),
+                    "distanceMeters": sqlite3_column_double(rideStmt, 7),
+                    "startH3Res8": sqlite3_column_int64(rideStmt, 8),
                     "sourceProvider": provider,
-                    "integrityFlag": readText(rideStmt, index: 9),
+                    "integrityFlag": readText(rideStmt, index: 10),
                 ]
                 if sqlite3_column_type(rideStmt, 2) != SQLITE_NULL {
                     obj["bikeId"] = readText(rideStmt, index: 2)
                 }
                 if sqlite3_column_type(rideStmt, 3) != SQLITE_NULL {
-                    obj["title"] = readText(rideStmt, index: 3)
+                    obj["questId"] = readText(rideStmt, index: 3)
+                }
+                if sqlite3_column_type(rideStmt, 4) != SQLITE_NULL {
+                    obj["title"] = readText(rideStmt, index: 4)
                 }
                 rideRows.append(obj)
             }
@@ -1563,6 +1617,7 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
                     rideId: id,
                     riderId: riderId,
                     bikeId: obj["bikeId"] as? String,
+                    questId: obj["questId"] as? String,
                     title: obj["title"] as? String,
                     startedAtMs: (obj["startedAtMs"] as? NSNumber)?.int64Value ?? 0,
                     endedAtMs: (obj["endedAtMs"] as? NSNumber)?.int64Value ?? 0,
@@ -2267,6 +2322,13 @@ public final class LiveAtlasRideStorage: AtlasRideStorage, AtlasRidePersistenceP
         try lock.withLock {
             _ = try openLocked()
             return try SqliteAtlasMainStore.readShareableUnlockedCellIDs(at: paths.mainSqliteURL)
+        }
+    }
+
+    public func completedQuestsCountSync() throws -> Int {
+        try lock.withLock {
+            _ = try openLocked()
+            return try SqliteAtlasMainStore.readCompletedQuestsCount(at: paths.mainSqliteURL)
         }
     }
 

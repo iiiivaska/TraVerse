@@ -23,14 +23,22 @@ final class LiveKmpIntentForwarder: TraVerseKmpIntentForwarding, @unchecked Send
     }
 
     func startRide(title: String?) -> Bool {
+        startRide(title: title, questId: nil)
+    }
+
+    func startRide(title: String?, questId: String?) -> Bool {
         guard let activeRide else { return false }
         let riderId = activeRide.currentState?.riderId ?? fallbackRiderId
         let bikeId = garage?.currentState?.activeBikeId
+        let resolvedQuestId = questId.flatMap { raw -> UuidV7? in
+            let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return TraVerseUuidV7Generator.isValid(normalized) ? UuidV7(value: normalized) : nil
+        }
         activeRide.dispatch(
             ActiveRideHudIntentStartRide(
                 riderId: riderId,
                 bikeId: bikeId,
-                questId: nil,
+                questId: resolvedQuestId,
                 title: title
             )
         )

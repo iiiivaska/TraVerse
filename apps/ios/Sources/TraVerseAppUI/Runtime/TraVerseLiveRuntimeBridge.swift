@@ -59,7 +59,7 @@ public final class TraVerseLiveScreenPort: AtlasMapScreenPort, ActiveRideHudScre
 
 public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, RecoveredWalRidePersisting, @unchecked Sendable {
     private enum PostRideOverrideTarget: Sendable {
-        case recordedRide(RecoveredWalRide, title: String?)
+        case recordedRide(RecoveredWalRide, title: String?, questId: String?)
         case importedActivity(ImportedActivity, rideId: String, startedAtMs: Int64, endedAtMs: Int64)
     }
 
@@ -77,6 +77,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
 
     private var installedPackDirectory: URL?
     private var activeRideTitle: String?
+    private var activeRideQuestId: String?
     private var isPaused = false
     private var lastFix: NativeTrackPoint?
     private var activeDistanceMeters: Double = 0
@@ -154,6 +155,10 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             return fresh
         }
         return []
+    }
+
+    public func completedQuestsCount() -> Int {
+        (try? persistence.completedQuestsCountSync()) ?? 0
     }
 
     public func plannedRoutePoints() -> [NativeTrackPoint] {
@@ -468,11 +473,11 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     }
 
     public func persistRecoveredRide(_ ride: RecoveredWalRide) async throws {
-        try persistRecoveredRideSync(ride, title: nil)
+        try persistRecoveredRideSync(ride, title: nil, questId: nil)
     }
 
     @discardableResult
-    public func persistRecoveredRideSync(_ ride: RecoveredWalRide, title: String?) throws -> AtlasMainRideRecord {
+    public func persistRecoveredRideSync(_ ride: RecoveredWalRide, title: String?, questId: String? = nil) throws -> AtlasMainRideRecord {
         let res7Parents = try Set(ride.unlockedCells.map { try nativeCore.cellToParent($0, resolution: 7) }).sorted()
         let effectiveClassification: NativeTrackClassification?
         if let existing = ride.classification {
@@ -486,6 +491,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             rideId: ride.rideId,
             riderId: riderID,
             bikeId: activeDefaultBikeId(),
+            questId: questId,
             title: title,
             startedAtMs: ride.startedAtMs,
             endedAtMs: ride.endedAtMs,
@@ -505,12 +511,13 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         let storeRef = lock.withLock { () -> TraVerseUiStore? in
             unlockedCells.formUnion(record.unlockedHexIds)
             cachedBikes = refreshedBikes
-            activeOverrideTarget = .recordedRide(ride, title: title)
+            activeOverrideTarget = .recordedRide(ride, title: title, questId: questId)
             return store
         }
         if let storeRef {
             Task { @MainActor in
                 storeRef.applyGarageBikes(refreshedBikes)
+                storeRef.refreshTerritoryDashboard()
             }
         }
         return record
@@ -584,6 +591,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             Task { @MainActor in
                 storeRefAfterImport.applyGarageBikes(latestBikes)
                 storeRefAfterImport.refreshDatabaseSummary()
+                storeRefAfterImport.refreshTerritoryDashboard()
             }
         }
         guard let (last, lastRideId, startMs, endMs) = lastPersisted else { return }
@@ -656,11 +664,20 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     }
 
     public func startRide(title: String?) -> Bool {
+        startRide(title: title, questId: nil)
+    }
+
+    public func startRide(title: String?, questId: String?) -> Bool {
         let persisted = (try? persistence.unlockedCellIDsSync()) ?? []
+        let normalizedQuestId = questId.flatMap { raw in
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
         lock.withLock {
             unlockedCells.formUnion(persisted)
             rideBaselineCells = unlockedCells
             activeRideTitle = title
+            activeRideQuestId = normalizedQuestId
             isPaused = false
             lastFix = nil
             activeDistanceMeters = 0
@@ -672,10 +689,12 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
 
     @discardableResult
     public func finalizeActiveRideFromWal() -> RecoveredWalRide? {
-        let (storeRef, rideTitle, pauseControllerRef) = lock.withLock {
+        let (storeRef, rideTitle, rideQuestId, pauseControllerRef) = lock.withLock {
             isPaused = false
             lastFix = nil
-            return (store, activeRideTitle, pauseController)
+            let capturedQuestId = activeRideQuestId
+            activeRideQuestId = nil
+            return (store, activeRideTitle, capturedQuestId, pauseController)
         }
         let activeRideId = walRecorder.currentRideId
         // INVARIANT: ADR-003 §2.3 — keep WAL intact during recovery; delete WAL only after main.sqlite commit succeeds.
@@ -702,7 +721,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         }
 
         do {
-            _ = try persistRecoveredRideSync(recovered, title: rideTitle)
+            _ = try persistRecoveredRideSync(recovered, title: rideTitle, questId: rideQuestId)
         } catch {
             pauseControllerRef?.stopBackgroundSession()
             Task { @MainActor in
@@ -829,7 +848,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         guard let target else { return }
 
         switch target {
-        case let .recordedRide(finalized, title):
+        case let .recordedRide(finalized, title, questId):
             guard finalized.integrityFlag == .trimmedMotorized else { return }
             do {
                 let classification = try nativeCore.classifyTrack(finalized.fixes, elevationProvider: elevationProvider)
@@ -860,7 +879,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
                     classification: classification
                 )
                 // INVARIANT: Commit override to main.sqlite BEFORE mutating unlockedCells or disabling retry UI.
-                _ = try persistRecoveredRideSync(updated, title: title)
+                _ = try persistRecoveredRideSync(updated, title: title, questId: questId)
                 lock.withLock {
                     _lastDescentOverrideError = nil
                 }

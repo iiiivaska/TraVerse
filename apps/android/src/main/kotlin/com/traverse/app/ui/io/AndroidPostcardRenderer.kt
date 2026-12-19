@@ -891,7 +891,7 @@ object MilestonePostcardLayout {
             headerBadgeText = if (hasPrivacyZone) "ДОМ СКРЫТ" else "ЗОНА НЕ ЗАДАНА",
             privacyBadgeText = if (hasPrivacyZone) "Privacy Zone скрыта" else "Privacy Zone не задана",
             privacySummaryText = if (hasPrivacyZone) {
-                "Зона «Дом» скрыта (+100 м буфер) · без данных Apple Health"
+                "Зона «Дом» скрыта (+100 м буфер) · 100% локальный рендер"
             } else {
                 "Privacy Zone не задана · 100% локальный рендер"
             },

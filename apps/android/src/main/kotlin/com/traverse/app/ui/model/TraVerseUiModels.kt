@@ -3,19 +3,24 @@ package com.traverse.app.ui.model
 import androidx.compose.runtime.Immutable
 import com.traverse.app.di.BikeWearOffsets
 import com.traverse.app.di.BillingStorefrontCatalog
+import com.traverse.app.di.RegionPackCatalogBBox
 import com.traverse.designsystem.components.TvToastTone
 import com.traverse.domain.entitlements.ProductSku
 import com.traverse.domain.model.GeoCoordinate
+import com.traverse.domain.model.Hex
 import com.traverse.domain.model.HexId
 import com.traverse.domain.model.IntegrityFlag
 import com.traverse.domain.model.PrivacyZone
 import com.traverse.domain.model.PrivacyZoneKind
+import com.traverse.domain.model.RegionPack
+import com.traverse.domain.model.Route
 import com.traverse.domain.model.UuidV7
 import com.traverse.domain.quest.BikeValhallaProfile
 import com.traverse.domain.quest.ManualHexRoutePlanner
 import com.traverse.domain.quest.QuestRouteMetrics
 import com.traverse.domain.quest.SelectedRouteHex
 import com.traverse.domain.territory.AchievementPillar
+import com.traverse.domain.territory.RegionPackExplorationProgress
 import com.traverse.domain.territory.TerritoryMilestoneEvaluation
 import com.traverse.domain.territory.TerritoryMilestoneEvaluator
 import com.traverse.presentation.privacy.PrivacyZoneIntent
@@ -29,6 +34,7 @@ import com.traverse.presentation.imports.BulkImportUiState
 import com.traverse.presentation.packs.RegionPackManagerEffect
 import com.traverse.presentation.paywall.PaywallUiState
 import com.traverse.presentation.privacy.PrivacyZoneUiState
+import com.traverse.presentation.ride.ActiveRideHudIntent
 import com.traverse.presentation.ride.ActiveRideHudUiState
 import com.traverse.presentation.ride.RideRecordingPhase
 import com.traverse.presentation.summary.PostRideSummaryUiState
@@ -1356,6 +1362,69 @@ object TraVerseUiProjector {
         if (!lat.isFinite() || lat !in -90.0..90.0) return null
         if (!lon.isFinite() || lon !in -180.0..180.0) return null
         return GeoCoordinate(latDeg = lat, lonDeg = lon)
+    }
+
+    fun buildStartRideIntent(
+        riderId: UuidV7,
+        bikeId: UuidV7?,
+        plannedRoute: Route?,
+        title: String,
+    ): ActiveRideHudIntent.StartRide = ActiveRideHudIntent.StartRide(
+        riderId = riderId,
+        bikeId = bikeId,
+        questId = plannedRoute?.id,
+        title = title,
+    )
+
+    // INVARIANT: Apple 5.1.3 — intersect strictly shareable (non-APPLE_HEALTHKIT) hexes against EACH installed pack's TVHX hex_index.bin.zst (bbox fallback only if index absent; fail closed to 0L otherwise so cross-region hexes never inflate mastery % or falsely unlock NEW_CHAPTER).
+    suspend fun buildRegionPackExplorationProgress(
+        regionPacks: List<RegionPack>,
+        activePackId: String?,
+        unlockedHexes: Iterable<Hex>,
+        countInPackHexIndex: suspend (packId: String, shareableHexIds: Set<HexId>) -> Int?,
+        packBBoxResolver: (packId: String) -> RegionPackCatalogBBox? = { null },
+        hexCenterResolver: (HexId) -> GeoCoordinate? = { null },
+    ): List<RegionPackExplorationProgress> {
+        val installedPacks = regionPacks.filter { it.isDownloaded }
+        if (installedPacks.isEmpty()) return emptyList()
+        val shareableHexIds = LinkedHashSet<HexId>()
+        for (hex in unlockedHexes) {
+            if (hex.isSocialAndBackupEligible) {
+                shareableHexIds.add(hex.id)
+            }
+        }
+        val hexCentersCache = HashMap<HexId, GeoCoordinate?>()
+        return installedPacks.map { pack ->
+            val isActive = pack.packId == activePackId || (activePackId == null && pack == installedPacks.firstOrNull())
+            val inPackCount: Long = if (shareableHexIds.isEmpty()) {
+                0L
+            } else {
+                val indexMatch = countInPackHexIndex(pack.packId, shareableHexIds)
+                if (indexMatch != null) {
+                    indexMatch.toLong().coerceAtLeast(0L)
+                } else {
+                    val bbox = packBBoxResolver(pack.packId)
+                    if (bbox != null) {
+                        var matched = 0L
+                        for (hexId in shareableHexIds) {
+                            val center = hexCentersCache.getOrPut(hexId) { hexCenterResolver(hexId) }
+                            if (center != null && bbox.contains(center)) {
+                                matched += 1L
+                            }
+                        }
+                        matched
+                    } else {
+                        0L
+                    }
+                }
+            }
+            RegionPackExplorationProgress(
+                packId = pack.packId,
+                totalRideableHexCount = pack.totalRideableHexCount,
+                unlockedShareableHexCount = inPackCount,
+                isActivePack = isActive,
+            )
+        }
     }
 
     fun radiusToFraction(radiusMeters: Double): Float {

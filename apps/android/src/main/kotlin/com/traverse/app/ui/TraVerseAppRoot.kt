@@ -36,6 +36,7 @@ import com.traverse.app.di.BillingStorefrontCatalog
 import com.traverse.app.di.RegionPackCatalogBBox
 import com.traverse.app.di.RegionPackDownloadUiState
 import com.traverse.app.di.RegionPackInstallCoordinator
+import com.traverse.app.di.RegionPackManifestParser
 import com.traverse.app.di.TraVerseAppGraph
 import com.traverse.app.ui.components.LiveMapCameraPolicy
 import com.traverse.app.ui.components.LocalMapHost
@@ -99,7 +100,6 @@ import com.traverse.domain.quest.QuestRouteMetrics
 import com.traverse.domain.quest.QuestRouteMetricsCalculator
 import com.traverse.domain.quest.RegionBBox
 import com.traverse.domain.territory.HexNeighborResolver
-import com.traverse.domain.territory.RegionPackExplorationProgress
 import com.traverse.domain.territory.TerritoryIslandStats
 import com.traverse.domain.territory.TerritoryMilestoneEvaluation
 import com.traverse.domain.territory.TerritoryMilestoneEvaluator
@@ -240,6 +240,7 @@ fun TraVerseAppRoot(
     val uiScope = rememberCoroutineScope()
     val mapHost = LocalMapHost.current
     val atlasRootState by appGraph.atlasMapViewModel.uiState.collectAsStateWithLifecycle()
+    val rideHudRootState by appGraph.activeRideHudViewModel.uiState.collectAsStateWithLifecycle()
     val garageRootState by appGraph.bikeGarageViewModel.uiState.collectAsStateWithLifecycle()
     val privacyRootState by appGraph.privacyZoneViewModel.uiState.collectAsStateWithLifecycle()
     val packManagerState by appGraph.regionPackManagerViewModel.uiState.collectAsStateWithLifecycle()
@@ -578,30 +579,39 @@ fun TraVerseAppRoot(
         atlasRootState.regionPacks,
         atlasRootState.activeRegionPackId,
         databaseSummary.mainRideCount,
+        rideHudRootState.completedRide?.id,
+        packCatalog,
+        packDownloadState,
     ) {
         val unlockedHexes = atlasRootState.territory.unlockedHexes
         val regionPacks = atlasRootState.regionPacks
         val activePackId = atlasRootState.activeRegionPackId
+        val catalogPacks = packCatalog?.packs.orEmpty()
         val evaluation = withContext(Dispatchers.Default) {
             val mainRides = runCatching { appGraph.storage.getMainRidesOnly() }.getOrDefault(emptyList())
             val completedQuests = mainRides.count { it.questId != null }
-            val packProgressList = regionPacks.map { pack ->
-                val isActive = pack.packId == activePackId || (activePackId == null && pack == regionPacks.firstOrNull())
-                if (isActive) {
-                    RegionPackExplorationProgress.fromUnlockedHexes(
-                        pack = pack,
-                        unlockedHexes = unlockedHexes,
-                        isActivePack = true,
-                    )
-                } else {
-                    RegionPackExplorationProgress(
-                        packId = pack.packId,
-                        totalRideableHexCount = pack.totalRideableHexCount,
-                        unlockedShareableHexCount = 0L,
-                        isActivePack = false,
-                    )
-                }
-            }
+            val packProgressList = TraVerseUiProjector.buildRegionPackExplorationProgress(
+                regionPacks = regionPacks,
+                activePackId = activePackId,
+                unlockedHexes = unlockedHexes,
+                countInPackHexIndex = { packId, shareableIds ->
+                    runCatching {
+                        appGraph.regionPackHexIndex.countUnlockedHexesInPack(packId, shareableIds)
+                    }.getOrNull()
+                },
+                packBBoxResolver = { packId ->
+                    val catalogEntry = catalogPacks.firstOrNull { it.packId == packId }
+                    catalogEntry?.bbox ?: runCatching {
+                        RegionPackManifestParser.parseInstalledDirectory(
+                            packDirectory = File(appGraph.regionPacksRoot, packId),
+                            catalogEntry = catalogEntry,
+                        )?.bbox
+                    }.getOrNull()
+                },
+                hexCenterResolver = { hex ->
+                    runCatching { appGraph.h3.center(hex) }.getOrNull()
+                },
+            )
             TerritoryMilestoneEvaluator.evaluateAchievements(
                 unlockedHexes = unlockedHexes,
                 neighborResolver = HexNeighborResolver { cell ->
@@ -668,12 +678,14 @@ fun TraVerseAppRoot(
 
     val beginRideAndEnterHud: (String) -> Unit = { title ->
         val activeBikeId = appGraph.bikeGarageViewModel.uiState.value.activeBikeId
+        val activePlannedRoute = appGraph.atlasMapViewModel.uiState.value.plannedRoute
         val hudPhase = appGraph.activeRideHudViewModel.uiState.value.phase
         if (hudPhase == RideRecordingPhase.IDLE || hudPhase == RideRecordingPhase.SUMMARY) {
             appGraph.activeRideHudViewModel.onIntent(
-                ActiveRideHudIntent.StartRide(
+                TraVerseUiProjector.buildStartRideIntent(
                     riderId = appGraph.riderId,
                     bikeId = activeBikeId,
+                    plannedRoute = activePlannedRoute,
                     title = title,
                 ),
             )

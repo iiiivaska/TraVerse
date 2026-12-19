@@ -83,6 +83,7 @@ private final class TraVerseAppController: ObservableObject {
     private var regionPackDownloadAdapter: LiveRegionPackDownloadAdapter?
     private var storagePaths: TraVerseStoragePaths?
     private var atlasStorage: LiveAtlasRideStorage?
+    private var demProvider: RegionPackDemProvider?
     private var catalogEntries: [RegionPackCatalogEntry] = []
 
     func startIfNeeded() async {
@@ -164,6 +165,7 @@ private final class TraVerseAppController: ObservableObject {
             regionPacksDirectory: paths.regionPacksDirectoryURL,
             nativeCore: nativeCore
         )
+        self.demProvider = demProvider
         // INVARIANT: retain demProvider strongly across app lifetime (RegionPackDemProvider.elevationProvider captures weak self).
         let retainedElevationProvider: NativeElevationProvider = { lat, lon in
             demProvider.elevationMeters(latitude: lat, longitude: lon)
@@ -384,6 +386,15 @@ private final class TraVerseAppController: ObservableObject {
         }
         uiStore.onActivePrivacyZones = { [weak bridge] in
             bridge?.persistedZonesSnapshot() ?? []
+        }
+        uiStore.onCompletedQuestsCount = { [weak bridge] in
+            bridge?.completedQuestsCount() ?? 0
+        }
+        uiStore.onCountHexesInPack = { [weak demProvider] packId, shareableIds in
+            demProvider?.countUnlockedHexesInPack(packId: packId, unlockedHexIds: shareableIds)
+        }
+        uiStore.onInstalledRegionPacks = { [weak self] in
+            self?.installedRegionPackDescriptorsSnapshot() ?? []
         }
         uiStore.onComputeManualRoute = { [weak self] waypoints, selectedHexes, returnToOrigin, profile in
             await self?.computeManualRoute(
@@ -780,6 +791,7 @@ private final class TraVerseAppController: ObservableObject {
             store.applyDatabaseSummary(summary)
         }
         mapProvider?.updateMaskedPrivacyZones(runtimeBridge?.activePrivacyZones() ?? [])
+        store.refreshTerritoryDashboard()
     }
 
     private func recalculateTerritoryStats(for targetStore: TraVerseUiStore? = nil) async {
@@ -791,6 +803,7 @@ private final class TraVerseAppController: ObservableObject {
             totalHexCount: activePackTotalHexCount
         )
         mapProvider?.updateMaskedPrivacyZones(runtimeBridge?.activePrivacyZones() ?? [])
+        store.refreshTerritoryDashboard()
     }
 
     private func regenerateQuest() async {
@@ -986,6 +999,38 @@ private final class TraVerseAppController: ObservableObject {
         await recalculateTerritoryStats(for: store)
         await refreshDatabaseSummary(for: store)
         store.reloadTerritoryCells()
+        store.refreshTerritoryDashboard()
+    }
+
+    private func installedRegionPackDescriptorsSnapshot() -> [InstalledRegionPackDescriptor] {
+        guard let packsRoot = storagePaths?.regionPacksDirectoryURL else { return [] }
+        let installedDirs = LiveMapLibreViewportProvider.installedPackDirectories(in: packsRoot)
+        return installedDirs.map { dir in
+            let packId = dir.lastPathComponent
+            let catalogEntry = catalogEntries.first(where: { $0.packId == packId })
+            let totalHexes = demProvider?.totalRideableHexCount(packId: packId)
+                ?? catalogEntry?.hexCount
+                ?? Self.manifestHexCount(at: dir)
+                ?? 0
+            let resolvedBBox: RegionPackCatalogBBox?
+            if let entryBBox = catalogEntry?.bbox {
+                resolvedBBox = entryBBox
+            } else if let manifestBBox = Self.packBBox(at: dir) {
+                resolvedBBox = RegionPackCatalogBBox(
+                    minLon: manifestBBox.minLon,
+                    minLat: manifestBBox.minLat,
+                    maxLon: manifestBBox.maxLon,
+                    maxLat: manifestBBox.maxLat
+                )
+            } else {
+                resolvedBBox = nil
+            }
+            return InstalledRegionPackDescriptor(
+                packId: packId,
+                totalRideableHexCount: totalHexes,
+                bbox: resolvedBBox
+            )
+        }
     }
 
     private func syncRegionPackManagerState(for targetStore: TraVerseUiStore? = nil) {
@@ -1075,6 +1120,7 @@ private final class TraVerseAppController: ObservableObject {
                 mapProvider?.unmountInstalledPack()
             }
             syncRegionPackManagerState()
+            store?.refreshTerritoryDashboard()
             return true
         } catch {
             return false

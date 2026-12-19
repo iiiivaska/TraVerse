@@ -48,6 +48,40 @@ public struct TerritoryIslandStats: Equatable, Sendable, CustomStringConvertible
     )
 }
 
+public struct RegionPackExplorationInput: Equatable, Hashable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let packId: String
+    public let totalRideableHexCount: Int
+    public let unlockedShareableHexCount: Int
+    public let isActivePack: Bool
+
+    public var description: String { "RegionPackExplorationInput(<redacted>)" }
+    public var debugDescription: String { "RegionPackExplorationInput(<redacted>)" }
+
+    public init(
+        packId: String,
+        totalRideableHexCount: Int,
+        unlockedShareableHexCount: Int,
+        isActivePack: Bool = false
+    ) {
+        self.packId = packId
+        self.totalRideableHexCount = max(0, totalRideableHexCount)
+        self.unlockedShareableHexCount = max(0, unlockedShareableHexCount)
+        self.isActivePack = isActivePack
+    }
+}
+
+public struct InstalledRegionPackDescriptor: Equatable, Sendable {
+    public let packId: String
+    public let totalRideableHexCount: Int
+    public let bbox: RegionPackCatalogBBox?
+
+    public init(packId: String, totalRideableHexCount: Int, bbox: RegionPackCatalogBBox? = nil) {
+        self.packId = packId
+        self.totalRideableHexCount = max(0, totalRideableHexCount)
+        self.bbox = bbox
+    }
+}
+
 public struct TerritoryMilestoneAchievement: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var id: String { code }
     public let code: String
@@ -299,11 +333,60 @@ public enum TerritoryMilestoneEvaluator {
         )
     }
 
+    // INVARIANT: Apple 5.1.3 — intersect strictly shareable (non-APPLE_HEALTHKIT) hexes against EACH installed pack's TVHX hex_index.bin.zst (bbox fallback only if index absent; fail closed to 0 otherwise so foreign-city hexes never inflate mastery % or falsely unlock NEW_CHAPTER).
+    public static func buildRegionPackExplorationProgress(
+        installedPacks: [InstalledRegionPackDescriptor],
+        activePackId: String?,
+        shareableHexIds: Set<UInt64>,
+        countInPackHexIndex: (_ packId: String, _ shareableHexIds: Set<UInt64>) -> Int?,
+        hexCenterResolver: (_ cellId: UInt64) -> RedactedGeoPoint? = { _ in nil }
+    ) -> [RegionPackExplorationInput] {
+        guard !installedPacks.isEmpty else { return [] }
+        var centerCache: [UInt64: RedactedGeoPoint?] = [:]
+        return installedPacks.enumerated().map { idx, pack in
+            let isActive = pack.packId == activePackId || (activePackId == nil && idx == 0)
+            let inPackCount: Int
+            if shareableHexIds.isEmpty {
+                inPackCount = 0
+            } else if let indexedCount = countInPackHexIndex(pack.packId, shareableHexIds) {
+                inPackCount = max(0, indexedCount)
+            } else if let bbox = pack.bbox {
+                var matched = 0
+                for cellId in shareableHexIds {
+                    let center: RedactedGeoPoint?
+                    if let cached = centerCache[cellId] {
+                        center = cached
+                    } else {
+                        let resolved = hexCenterResolver(cellId)
+                        centerCache[cellId] = resolved
+                        center = resolved
+                    }
+                    if let center,
+                       center.lonDeg >= bbox.minLon, center.lonDeg <= bbox.maxLon,
+                       center.latDeg >= bbox.minLat, center.latDeg <= bbox.maxLat {
+                        matched += 1
+                    }
+                }
+                inPackCount = matched
+            } else {
+                inPackCount = 0
+            }
+            return RegionPackExplorationInput(
+                packId: pack.packId,
+                totalRideableHexCount: pack.totalRideableHexCount,
+                unlockedShareableHexCount: inPackCount,
+                isActivePack: isActive
+            )
+        }
+    }
+
     // INVARIANT: Apple 5.1.3 — callers MUST pass strictly shareable (non-APPLE_HEALTHKIT) hex IDs from main.sqlite.
     public static func evaluateDashboard(
         shareableHexIds: Set<UInt64>,
         regionName: String,
         activePackTotalRideableHexCount: Int,
+        activePackUnlockedShareableHexCount: Int? = nil,
+        regionPacks: [RegionPackExplorationInput]? = nil,
         exploredPackCount: Int = 1,
         completedQuestsCount: Int = 0,
         neighborsOf: (UInt64) -> [UInt64]
@@ -312,18 +395,32 @@ public enum TerritoryMilestoneEvaluator {
         let shareableCount = shareableHexIds.count
         let islandStats = computeIslands(hexIds: shareableHexIds, neighborsOf: neighborsOf)
 
+        let activeUnlockedForMastery: Int
+        let activeTotalForMastery: Int
+        let effectiveExploredPacks: Int
+        if let regionPacks, !regionPacks.isEmpty {
+            let activePack = regionPacks.first(where: \.isActivePack) ?? regionPacks.first
+            activeUnlockedForMastery = activePackUnlockedShareableHexCount ?? activePack?.unlockedShareableHexCount ?? 0
+            let resolvedPackTotal = activePack?.totalRideableHexCount ?? 0
+            activeTotalForMastery = resolvedPackTotal > 0 ? resolvedPackTotal : activePackTotalRideableHexCount
+            effectiveExploredPacks = regionPacks.filter { $0.unlockedShareableHexCount > 0 }.count
+        } else {
+            activeUnlockedForMastery = activePackUnlockedShareableHexCount ?? shareableCount
+            activeTotalForMastery = activePackTotalRideableHexCount
+            effectiveExploredPacks = shareableCount > 0 ? max(0, exploredPackCount) : 0
+        }
+
         let masteryPercent: Double
         let masteryFloorInt: Int
-        if activePackTotalRideableHexCount > 0 {
-            masteryPercent = min(max((Double(shareableCount) / Double(activePackTotalRideableHexCount)) * 100.0, 0.0), 100.0)
-            masteryFloorInt = min(100, max(0, Int((Int64(shareableCount) * 100) / Int64(activePackTotalRideableHexCount))))
+        if activeTotalForMastery > 0 {
+            masteryPercent = min(max((Double(activeUnlockedForMastery) / Double(activeTotalForMastery)) * 100.0, 0.0), 100.0)
+            masteryFloorInt = min(100, max(0, Int((Int64(activeUnlockedForMastery) * 100) / Int64(activeTotalForMastery))))
         } else {
             masteryPercent = 0.0
             masteryFloorInt = 0
         }
         let masteryRoundedInt = max(0, min(100, Int(masteryPercent.rounded())))
 
-        let effectiveExploredPacks = shareableCount > 0 ? max(1, exploredPackCount) : 0
         let safeQuests = max(0, completedQuestsCount)
 
         var achievements: [TerritoryMilestoneAchievement] = []
@@ -346,8 +443,8 @@ public enum TerritoryMilestoneEvaluator {
             ))
         }
         for percentThreshold in regionMasteryPercentThresholds {
-            let reached = activePackTotalRideableHexCount > 0 &&
-                Int64(shareableCount) * 100 >= Int64(activePackTotalRideableHexCount) * Int64(percentThreshold)
+            let reached = activeTotalForMastery > 0 &&
+                Int64(activeUnlockedForMastery) * 100 >= Int64(activeTotalForMastery) * Int64(percentThreshold)
             achievements.append(TerritoryMilestoneAchievement(
                 code: "REGION_MASTERY_\(percentThreshold)",
                 pillar: .regionMastery,

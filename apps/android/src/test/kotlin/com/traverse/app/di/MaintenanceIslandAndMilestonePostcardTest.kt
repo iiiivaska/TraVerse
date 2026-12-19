@@ -8,9 +8,17 @@ import com.traverse.domain.model.Bike
 import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.Hex
 import com.traverse.domain.model.HexId
+import com.traverse.domain.model.IntegrityFlag
 import com.traverse.domain.model.PrivacyZone
 import com.traverse.domain.model.PrivacyZoneKind
 import com.traverse.domain.model.RegionPack
+import com.traverse.domain.model.Ride
+import com.traverse.domain.model.RideProvenance
+import com.traverse.domain.model.Route
+import com.traverse.domain.model.SourceProvider
+import com.traverse.domain.model.Track
+import com.traverse.domain.model.TrackPoint
+import com.traverse.domain.model.TrackSegment
 import com.traverse.domain.model.UuidV7
 import com.traverse.domain.model.UuidV7Generator
 import com.traverse.domain.ports.Clock
@@ -18,6 +26,7 @@ import com.traverse.domain.territory.AchievementPillar
 import com.traverse.domain.territory.HexNeighborResolver
 import com.traverse.domain.territory.RegionPackExplorationProgress
 import com.traverse.domain.territory.TerritoryMilestoneEvaluator
+import com.traverse.app.di.RegionPackCatalogBBox
 import com.traverse.storage.StorageRepository
 import com.traverse.storage.backup.AtlasBackupService
 import com.traverse.storage.backup.JvmZipArchiveCodec
@@ -306,6 +315,8 @@ class MaintenanceIslandAndMilestonePostcardTest {
         )
         assertEquals("ДОМ СКРЫТ", specWithZone.headerBadgeText)
         assertTrue(specWithZone.showPrivacyZoneChip)
+        assertTrue(specWithZone.privacySummaryText.contains("100% локальный рендер"))
+        assertFalse(specWithZone.privacySummaryText.contains("Apple Health", ignoreCase = true))
         assertEquals(PostcardGeometryLayout.OSM_ATTRIBUTION_TEXT, specWithZone.attributionText)
         assertEquals(2, specWithZone.constellation.dots.size)
         assertEquals(1, specWithZone.constellation.maskedOutHexCount)
@@ -326,5 +337,206 @@ class MaintenanceIslandAndMilestonePostcardTest {
         assertEquals(3, specWithoutZone.constellation.dots.size)
         assertEquals(0, specWithoutZone.constellation.maskedOutHexCount)
         assertNotNull(specWithoutZone.islandStatText)
+    }
+
+    @Test
+    fun startRideIntentCarriesPlannedRouteQuestIdAndUnlocksQuestsCompletedPillar() = runBlocking {
+        val tempRoot = Files.createTempDirectory("traverse-pr6-quest-").toFile()
+        try {
+            val clock = Clock { 1_760_000_000_000L }
+            val idGen = UuidV7Generator(clock)
+            val riderId = idGen.next()
+            val bikeId = idGen.next()
+            val routeId = idGen.next()
+            val plannedRoute = Route(
+                id = routeId,
+                name = "Квест: Центр",
+                encodedPolyline = "_p~iF~ps|U_ulLnnqC",
+                distanceMeters = 1_500.0,
+                createdAtMs = 1_760_000_000_000L,
+            )
+
+            val questIntent = TraVerseUiProjector.buildStartRideIntent(
+                riderId = riderId,
+                bikeId = bikeId,
+                plannedRoute = plannedRoute,
+                title = "Квест: Центр",
+            )
+            assertEquals(routeId, questIntent.questId)
+
+            val freeRideIntent = TraVerseUiProjector.buildStartRideIntent(
+                riderId = riderId,
+                bikeId = bikeId,
+                plannedRoute = null,
+                title = "Свободный заезд",
+            )
+            assertEquals(null, freeRideIntent.questId)
+
+            val (repo, closeDb) = openTestStorage(tempRoot)
+            try {
+                val rideId = idGen.next()
+                val cell = HexId(0x8a1f1d481707fffL)
+                val startRes8 = HexId(0x881f1d4817fffffL)
+                val ride = Ride(
+                    id = rideId,
+                    riderId = riderId,
+                    bikeId = null,
+                    questId = questIntent.questId,
+                    title = questIntent.title,
+                    startedAtMs = 1_760_000_000_000L,
+                    endedAtMs = 1_760_000_600_000L,
+                    distanceMeters = 1_500.0,
+                    startH3Res8 = startRes8,
+                    unlockedHexIds = setOf(cell),
+                    res7FilterHexIds = setOf(HexId(0x871f1d481ffffffL)),
+                    provenance = RideProvenance(
+                        sourceProvider = SourceProvider.NATIVE_GPS,
+                        integrityFlag = IntegrityFlag.CLEAN,
+                        socialVisibilityEligible = true,
+                    ),
+                    track = Track(
+                        id = idGen.next(),
+                        rideId = rideId,
+                        segments = listOf(
+                            TrackSegment(
+                                index = 0,
+                                points = listOf(
+                                    TrackPoint(55.75, 37.61, 1_760_000_000_000L),
+                                    TrackPoint(55.76, 37.62, 1_760_000_600_000L),
+                                ),
+                            ),
+                        ),
+                    ),
+                )
+                repo.saveRide(ride)
+                val completedQuests = repo.getMainRidesOnly().count { it.questId != null }
+                assertEquals(1, completedQuests)
+
+                val evaluation = TerritoryMilestoneEvaluator.evaluateAchievements(
+                    unlockedHexes = setOf(Hex(cell, 1_760_000_600_000L, Hex.PROVENANCE_NATIVE_GPS)),
+                    neighborResolver = HexNeighborResolver { listOf(it) },
+                    completedQuestsCount = completedQuests,
+                )
+                val quest1 = evaluation.achievements.first { it.code == "QUESTS_COMPLETED_1" }
+                assertTrue(quest1.isUnlocked, "QUESTS_COMPLETED_1 must unlock after completing a ride started from a planned quest")
+                assertEquals(1, quest1.currentValue)
+            } finally {
+                closeDb()
+            }
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun crossRegionHexesDoNotInflateActivePackMasteryAndNewChapterRequiresRealHexesInBothPacks() = runBlocking {
+        val moscowHexes = (1L..5L).map { HexId(0x8a1100000000000L + it) }.toSet()
+        val spbHexes = (1L..2L).map { HexId(0x8a2200000000000L + it) }.toSet()
+        val spbHkOnlyHex = HexId(0x8a2200000000099L)
+
+        val spbPack = RegionPack(
+            packId = "ru-spe-spb",
+            name = "Санкт-Петербург",
+            sizeBytes = 60L * 1024L * 1024L,
+            packVersion = "v1",
+            graphEpochId = "spb-2026",
+            hexDenominatorVersion = 1,
+            valhallaTileIds = emptyList(),
+            totalRideableHexCount = 10L,
+            isDownloaded = true,
+            isHomePack = true,
+        )
+        val moscowPack = RegionPack(
+            packId = "ru-mow-moscow",
+            name = "Москва",
+            sizeBytes = 94L * 1024L * 1024L,
+            packVersion = "v1",
+            graphEpochId = "moscow-2026",
+            hexDenominatorVersion = 1,
+            valhallaTileIds = emptyList(),
+            totalRideableHexCount = 10L,
+            isDownloaded = true,
+            isHomePack = false,
+        )
+        val tvhxIndexByPack = mapOf(
+            spbPack.packId to (spbHexes + spbHkOnlyHex),
+            moscowPack.packId to moscowHexes,
+        )
+
+        // Scenario A: 2 installed packs, but shareable hexes exist ONLY in Moscow (active pack is SPb).
+        val moscowOnlyUnlocked = (moscowHexes.map { Hex(it, 1_000L, Hex.PROVENANCE_NATIVE_GPS) } +
+            Hex(spbHkOnlyHex, 2_000L, Hex.PROVENANCE_APPLE_HEALTHKIT)).toSet()
+        val progressA = TraVerseUiProjector.buildRegionPackExplorationProgress(
+            regionPacks = listOf(spbPack, moscowPack),
+            activePackId = spbPack.packId,
+            unlockedHexes = moscowOnlyUnlocked,
+            countInPackHexIndex = { packId, shareableIds ->
+                tvhxIndexByPack[packId]?.let { packSet -> shareableIds.count { it in packSet } }
+            },
+        )
+        val evalA = TerritoryMilestoneEvaluator.evaluateAchievements(
+            unlockedHexes = moscowOnlyUnlocked,
+            neighborResolver = HexNeighborResolver { listOf(it) },
+            regionPacks = progressA,
+        )
+        assertEquals(0.0, evalA.activePackMasteryPercent, 0.001, "Moscow hexes and HealthKit-only SPb hexes must NEVER inflate SPb mastery %")
+        assertEquals(1, evalA.exploredPackCount)
+        assertFalse(
+            evalA.achievements.first { it.code == TerritoryMilestoneEvaluator.CODE_NEW_CHAPTER }.isUnlocked,
+            "NEW_CHAPTER must stay locked when 2 packs are downloaded but only 1 has shareable hexes",
+        )
+
+        // Scenario B: real shareable hexes in BOTH SPb (2/10 = 20%) and Moscow (5/10 = 50%).
+        val bothUnlocked = (moscowOnlyUnlocked + spbHexes.map { Hex(it, 3_000L, Hex.PROVENANCE_NATIVE_GPS) }).toSet()
+        val progressB = TraVerseUiProjector.buildRegionPackExplorationProgress(
+            regionPacks = listOf(spbPack, moscowPack),
+            activePackId = spbPack.packId,
+            unlockedHexes = bothUnlocked,
+            countInPackHexIndex = { packId, shareableIds ->
+                tvhxIndexByPack[packId]?.let { packSet -> shareableIds.count { it in packSet } }
+            },
+        )
+        val evalB = TerritoryMilestoneEvaluator.evaluateAchievements(
+            unlockedHexes = bothUnlocked,
+            neighborResolver = HexNeighborResolver { listOf(it) },
+            regionPacks = progressB,
+        )
+        assertEquals(20.0, evalB.activePackMasteryPercent, 0.001, "SPb mastery must count strictly 2/10 SPb hexes (not 7/10)")
+        assertFalse(evalB.achievements.first { it.code == "REGION_MASTERY_25" }.isUnlocked)
+        assertEquals(2, evalB.exploredPackCount)
+        assertTrue(
+            evalB.achievements.first { it.code == TerritoryMilestoneEvaluator.CODE_NEW_CHAPTER }.isUnlocked,
+            "NEW_CHAPTER must unlock when >= 2 installed packs have real shareable hexes",
+        )
+
+        // Scenario C: bbox fallback when hex_index.bin.zst is absent still rejects cross-city hexes.
+        val spbBBox = RegionPackCatalogBBox(minLon = 29.5, minLat = 59.7, maxLon = 30.8, maxLat = 60.2)
+        val moscowBBox = RegionPackCatalogBBox(minLon = 37.0, minLat = 55.4, maxLon = 38.2, maxLat = 56.1)
+        val progressBBoxFallback = TraVerseUiProjector.buildRegionPackExplorationProgress(
+            regionPacks = listOf(spbPack, moscowPack),
+            activePackId = spbPack.packId,
+            unlockedHexes = moscowOnlyUnlocked,
+            countInPackHexIndex = { _, _ -> null },
+            packBBoxResolver = { id -> if (id == spbPack.packId) spbBBox else moscowBBox },
+            hexCenterResolver = { hex ->
+                if (hex in moscowHexes) GeoCoordinate(55.75, 37.61) else GeoCoordinate(59.93, 30.33)
+            },
+        )
+        assertEquals(0L, progressBBoxFallback.first { it.packId == spbPack.packId }.unlockedShareableHexCount)
+        assertEquals(5L, progressBBoxFallback.first { it.packId == moscowPack.packId }.unlockedShareableHexCount)
+
+        // Scenario D: deleted pack tombstone (isDownloaded = false) is ignored and never selected as active.
+        val deletedMoscow = moscowPack.copy(isDownloaded = false)
+        val progressWithDeleted = TraVerseUiProjector.buildRegionPackExplorationProgress(
+            regionPacks = listOf(deletedMoscow, spbPack),
+            activePackId = null,
+            unlockedHexes = bothUnlocked,
+            countInPackHexIndex = { packId, shareableIds ->
+                tvhxIndexByPack[packId]?.let { packSet -> shareableIds.count { it in packSet } }
+            },
+        )
+        assertEquals(1, progressWithDeleted.size)
+        assertEquals(spbPack.packId, progressWithDeleted.single().packId)
+        assertTrue(progressWithDeleted.single().isActivePack)
     }
 }

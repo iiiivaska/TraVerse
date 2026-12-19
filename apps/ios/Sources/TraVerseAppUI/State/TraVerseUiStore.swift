@@ -78,6 +78,8 @@ public final class TraVerseUiStore: ObservableObject {
     public var onResolveH3Neighbors: ((UInt64) -> [UInt64])?
     public var onActivePrivacyZones: (() -> [PersistedPrivacyZone])?
     public var onCompletedQuestsCount: (() -> Int)?
+    public var onCountHexesInPack: ((String, Set<UInt64>) -> Int?)?
+    public var onInstalledRegionPacks: (() -> [InstalledRegionPackDescriptor])?
     private let refreshMapCells: (@MainActor () async throws -> Void)?
     private let backupPort: (any TraVerseAtlasBackupPort)?
     private let activityImportPort: (any TraVerseActivityImportPort)?
@@ -92,6 +94,7 @@ public final class TraVerseUiStore: ObservableObject {
 
     private var activeQuestRoutePoints: [RedactedGeoPoint] = []
     private var activeQuestTotalDistanceMeters: Double = 0.0
+    private var activeQuestId: String?
     private var hasPendingQuestStart: Bool = false
     private var pendingQuestTitle: String?
     private var isAwaitingCreatedPrivacyZoneSync: Bool = false
@@ -463,8 +466,22 @@ public final class TraVerseUiStore: ObservableObject {
         onUserLocationUpdated?(point)
     }
 
-    public func setActiveQuestRoute(_ points: [RedactedGeoPoint], totalDistanceMeters: Double? = nil) {
+    public func setActiveQuestRoute(
+        _ points: [RedactedGeoPoint],
+        totalDistanceMeters: Double? = nil,
+        questId: String? = nil
+    ) {
         activeQuestRoutePoints = points
+        if points.count >= 2 {
+            let trimmedQuestId = questId?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let trimmedQuestId, !trimmedQuestId.isEmpty {
+                activeQuestId = trimmedQuestId
+            } else {
+                activeQuestId = TraVerseUuidV7Generator.generate()
+            }
+        } else {
+            activeQuestId = nil
+        }
         if let totalDistanceMeters, totalDistanceMeters.isFinite, totalDistanceMeters >= 0 {
             activeQuestTotalDistanceMeters = totalDistanceMeters
         } else {
@@ -1110,7 +1127,13 @@ public final class TraVerseUiStore: ObservableObject {
             pendingQuestTitle = nil
 
             if let forwarder = intentForwarder {
-                let dispatched = forwarder.startRide(title: questTitle ?? atlasMap.questTitleLight)
+                let effectiveQuestId: String? = activeQuestRoutePoints.count >= 2
+                    ? (activeQuestId ?? TraVerseUuidV7Generator.generate())
+                    : nil
+                let dispatched = forwarder.startRide(
+                    title: questTitle ?? atlasMap.questTitleLight,
+                    questId: effectiveQuestId
+                )
                 guard dispatched else {
                     graph.locationSession.stopBackgroundSession()
                     requestLocationAuthorizationAndStartForegroundTrackingIfNeeded()
@@ -1300,6 +1323,7 @@ public final class TraVerseUiStore: ObservableObject {
         postRide.districtSummaryTitle = "\(atlasMap.locationTitle) · Открыто \(atlasMap.unlockedPercent)%"
         refreshTerritoryCellsOnly()
         refreshDatabaseSummary()
+        refreshTerritoryDashboard()
     }
 
     @discardableResult
@@ -1395,6 +1419,7 @@ public final class TraVerseUiStore: ObservableObject {
         }
         appGraph?.locationSession.stopBackgroundSession()
         intentForwarder?.loadPostRideSummary(rideId: rideId)
+        refreshTerritoryDashboard()
         if currentRoute == .rideHudActiveSunlight || currentRoute == .rideHudActiveNight || currentRoute == .rideHudGpsLostTunnel {
             navigate(to: .postRideAntiCheat)
         }
@@ -1526,6 +1551,7 @@ public final class TraVerseUiStore: ObservableObject {
                     bulkImport.unlockedHexCount = opened
                     bulkImport.phase = .completed
                     await reloadMapCells()
+                    refreshTerritoryDashboard()
                 } else {
                     bulkImport.processedCount = 0
                     bulkImport.phase = .running
@@ -2503,14 +2529,71 @@ public final class TraVerseUiStore: ObservableObject {
             ? atlasMap.locationTitle
             : atlasMap.activePackName
         let totalRideable = activeRegionPackTotalHexCount ?? 0
-        let exploredPacks = max(regionPackManager.downloadedPackCount, shareableIds.isEmpty ? 0 : 1)
         let completedQuests = onCompletedQuestsCount?() ?? 0
         let neighborsProvider = onResolveH3Neighbors ?? { [$0] }
+        let activePackId = regionPackManager.activePackId
+            ?? regionPackManager.packs.first(where: \.isActive)?.packId
+
+        let installedPacks: [InstalledRegionPackDescriptor]
+        if let providedPacks = onInstalledRegionPacks?() {
+            installedPacks = providedPacks
+        } else {
+            installedPacks = regionPackManager.packs
+                .filter(\.isDownloaded)
+                .map { item in
+                    InstalledRegionPackDescriptor(
+                        packId: item.packId,
+                        totalRideableHexCount: item.hexCount > 0 ? item.hexCount : (item.isActive ? totalRideable : 0),
+                        bbox: item.isActive ? onActivePackBBox?() : nil
+                    )
+                }
+        }
+
+        if !installedPacks.isEmpty {
+            let packProgress = TerritoryMilestoneEvaluator.buildRegionPackExplorationProgress(
+                installedPacks: installedPacks,
+                activePackId: activePackId,
+                shareableHexIds: shareableIds,
+                countInPackHexIndex: { [weak self] packId, ids in
+                    self?.onCountHexesInPack?(packId, ids)
+                },
+                hexCenterResolver: { [weak self] cellId in
+                    self?.onResolveH3Center?(cellId)
+                }
+            )
+            territoryDashboard = TerritoryMilestoneEvaluator.evaluateDashboard(
+                shareableHexIds: shareableIds,
+                regionName: regionName,
+                activePackTotalRideableHexCount: totalRideable,
+                regionPacks: packProgress,
+                completedQuestsCount: completedQuests,
+                neighborsOf: neighborsProvider
+            )
+            return
+        }
+
+        let activeInPackCount: Int?
+        let exploredPacks: Int
+        if let bbox = onActivePackBBox?(), let centerResolver = onResolveH3Center {
+            let matched = shareableIds.reduce(into: 0) { count, cellId in
+                guard let center = centerResolver(cellId) else { return }
+                if center.lonDeg >= bbox.minLon, center.lonDeg <= bbox.maxLon,
+                   center.latDeg >= bbox.minLat, center.latDeg <= bbox.maxLat {
+                    count += 1
+                }
+            }
+            activeInPackCount = matched
+            exploredPacks = matched > 0 ? 1 : 0
+        } else {
+            activeInPackCount = nil
+            exploredPacks = shareableIds.isEmpty ? 0 : 1
+        }
 
         territoryDashboard = TerritoryMilestoneEvaluator.evaluateDashboard(
             shareableHexIds: shareableIds,
             regionName: regionName,
             activePackTotalRideableHexCount: totalRideable,
+            activePackUnlockedShareableHexCount: activeInPackCount,
             exploredPackCount: exploredPacks,
             completedQuestsCount: completedQuests,
             neighborsOf: neighborsProvider
@@ -2891,6 +2974,7 @@ public struct TraVersePrivacyZoneSaveResult: Sendable, Equatable {
 
 public protocol TraVerseKmpIntentForwarding: AnyObject, Sendable {
     func startRide(title: String?) -> Bool
+    func startRide(title: String?, questId: String?) -> Bool
     func loadPostRideSummary(rideId: String)
     func loadCompletedRideSummaryIfAvailable()
     func prepareExportPreview(seed: Int64, forSocialShare: Bool)
@@ -2923,6 +3007,10 @@ public protocol TraVerseKmpIntentForwarding: AnyObject, Sendable {
 }
 
 public extension TraVerseKmpIntentForwarding {
+    func startRide(title: String?, questId: String?) -> Bool {
+        startRide(title: title)
+    }
+
     func savePrivacyZone(name: String, radiusMeters: Double, center: RedactedGeoPoint?, updateExisting: Bool) -> Bool {
         savePrivacyZone(name: name, radiusMeters: radiusMeters, center: center)
     }
