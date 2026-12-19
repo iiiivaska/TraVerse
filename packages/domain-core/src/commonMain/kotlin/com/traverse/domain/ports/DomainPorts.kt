@@ -9,6 +9,7 @@ import com.traverse.domain.model.Bike
 import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.Hex
 import com.traverse.domain.model.HexId
+import com.traverse.domain.model.MaintenanceSchedule
 import com.traverse.domain.model.PrivacyZone
 import com.traverse.domain.model.RegionPack
 import com.traverse.domain.model.Ride
@@ -132,6 +133,17 @@ interface StoragePort {
     suspend fun getAllBikes(): List<Bike>
 
     suspend fun deleteBike(bikeId: UuidV7): Boolean
+
+    suspend fun saveMaintenanceSchedule(schedule: MaintenanceSchedule) {}
+
+    suspend fun getAllMaintenanceSchedules(): List<MaintenanceSchedule> = emptyList()
+
+    suspend fun getMaintenanceSchedulesForBike(bikeId: UuidV7): List<MaintenanceSchedule> =
+        getAllMaintenanceSchedules().filter { it.bikeId == bikeId }
+
+    suspend fun deleteMaintenanceSchedule(scheduleId: UuidV7): Boolean = false
+
+    suspend fun deleteMaintenanceSchedulesForBike(bikeId: UuidV7) {}
 
     suspend fun savePrivacyZone(zone: PrivacyZone)
 

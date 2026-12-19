@@ -5,9 +5,11 @@ import com.traverse.domain.dedup.MultiSourceDeduplicator
 import com.traverse.domain.entitlements.PersistedEntitlementState
 import com.traverse.domain.entitlements.QuotaState
 import com.traverse.domain.model.Bike
+import com.traverse.domain.model.MaintenanceSchedule
 import com.traverse.domain.model.PrivacyZone
 import com.traverse.domain.model.RegionPack
 import com.traverse.domain.model.Ride
+import com.traverse.domain.model.UuidV7
 import com.traverse.domain.ports.StoragePort
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -68,13 +70,23 @@ data class AtlasBackupManifest(
     val bikeCount: Int,
     val privacyZoneCount: Int,
     val regionPackCount: Int,
+    val maintenanceScheduleCount: Int = 0,
 ) {
     init {
-        require(formatVersion == CURRENT_FORMAT_VERSION) {
+        require(formatVersion in MIN_SUPPORTED_FORMAT_VERSION..CURRENT_FORMAT_VERSION) {
             "Unsupported Atlas Backup formatVersion: $formatVersion"
         }
         require(rideChunkCount >= 1) {
             "Atlas Backup rideChunkCount must be >= 1"
+        }
+        require(
+            rideCount >= 0 &&
+                bikeCount >= 0 &&
+                privacyZoneCount >= 0 &&
+                regionPackCount >= 0 &&
+                maintenanceScheduleCount >= 0,
+        ) {
+            "Atlas Backup counts must be non-negative"
         }
         if (includesHealthKitData) {
             throw AtlasBackupSecurityException("Atlas Backup manifest MUST NOT include HealthKit PHI")
@@ -82,7 +94,8 @@ data class AtlasBackupManifest(
     }
 
     companion object {
-        const val CURRENT_FORMAT_VERSION: Int = 1
+        const val MIN_SUPPORTED_FORMAT_VERSION: Int = 1
+        const val CURRENT_FORMAT_VERSION: Int = 2
     }
 }
 
@@ -92,6 +105,7 @@ data class AtlasRestoreSummary(
     val restoredPrivacyZones: Int,
     val restoredRegionPacks: Int,
     val rebuiltUnlockedHexCount: Int,
+    val restoredMaintenanceSchedules: Int = 0,
 )
 
 /**
@@ -114,7 +128,11 @@ class AtlasBackupService(
 
     suspend fun exportBackupZip(exportedAtMs: Long): ByteArray = zipCodec.encode(contents.exportEntries(exportedAtMs))
 
-    suspend fun restoreBackupZip(zipBytes: ByteArray): AtlasRestoreSummary = contents.restoreEntries(zipCodec.decode(zipBytes))
+    suspend fun restoreBackupZip(zipBytes: ByteArray): AtlasRestoreSummary =
+        restoreBackupZip(zipBytes, preserveLocal = false)
+
+    suspend fun restoreBackupZip(zipBytes: ByteArray, preserveLocal: Boolean): AtlasRestoreSummary =
+        contents.restoreEntries(zipCodec.decode(zipBytes), preserveLocal = preserveLocal)
 
     internal class Contents(
         private val storage: StoragePort,
@@ -135,6 +153,9 @@ class AtlasBackupService(
             }
 
             val bikes = storage.getAllBikes()
+            val exportedBikeIds = bikes.mapTo(HashSet()) { it.id }
+            val maintenanceSchedules = storage.getAllMaintenanceSchedules()
+                .filter { it.bikeId in exportedBikeIds }
             val privacyZones = storage.getAllPrivacyZones()
             // Region Pack binary map/routing files are excluded from backup (ADR-003 §2.1);
             // export catalog/home-pack metadata with isDownloaded = false so a new device never assumes missing files exist.
@@ -154,11 +175,13 @@ class AtlasBackupService(
                 bikeCount = bikes.size,
                 privacyZoneCount = privacyZones.size,
                 regionPackCount = regionPacksForExport.size,
+                maintenanceScheduleCount = maintenanceSchedules.size,
             )
 
             val entries = LinkedHashMap<String, ByteArray>()
             entries[ENTRY_MANIFEST] = json.encodeToString(manifest).encodeToByteArray()
             entries[ENTRY_BIKES] = json.encodeToString(bikes).encodeToByteArray()
+            entries[ENTRY_MAINTENANCE_SCHEDULES] = json.encodeToString(maintenanceSchedules).encodeToByteArray()
             entries[ENTRY_PRIVACY_ZONES] = json.encodeToString(privacyZones).encodeToByteArray()
             entries[ENTRY_REGION_PACKS] = json.encodeToString(regionPacksForExport).encodeToByteArray()
             entries[ENTRY_ENTITLEMENT_STATE] = json.encodeToString(entitlementState).encodeToByteArray()
@@ -217,6 +240,16 @@ class AtlasBackupService(
 
             val bikes = rawEntries[ENTRY_BIKES]?.let { json.decodeFromString<List<Bike>>(it.decodeToString()) }
                 ?: emptyList()
+            val maintenanceSchedules = if (manifest.formatVersion == 1) {
+                if (ENTRY_MAINTENANCE_SCHEDULES in rawEntries || manifest.maintenanceScheduleCount != 0) {
+                    throw AtlasBackupSecurityException("Atlas Backup v1 archive must not contain maintenance schedules")
+                }
+                emptyList()
+            } else {
+                rawEntries[ENTRY_MAINTENANCE_SCHEDULES]
+                    ?.let { json.decodeFromString<List<MaintenanceSchedule>>(it.decodeToString()) }
+                    ?: emptyList()
+            }
             val privacyZones =
                 rawEntries[ENTRY_PRIVACY_ZONES]?.let { json.decodeFromString<List<PrivacyZone>>(it.decodeToString()) }
                     ?: emptyList()
@@ -238,7 +271,8 @@ class AtlasBackupService(
             if (rides.size != manifest.rideCount ||
                 bikes.size != manifest.bikeCount ||
                 privacyZones.size != manifest.privacyZoneCount ||
-                regionPacks.size != manifest.regionPackCount
+                regionPacks.size != manifest.regionPackCount ||
+                maintenanceSchedules.size != manifest.maintenanceScheduleCount
             ) {
                 throw AtlasBackupSecurityException("Atlas Backup manifest counts do not match archive contents")
             }
@@ -246,7 +280,8 @@ class AtlasBackupService(
             val zonesToKeep = if (preserveLocal) storage.getAllPrivacyZones().mapTo(mutableSetOf()) { it.id } else emptySet()
             val packsToKeep = if (preserveLocal) storage.getAllRegionPacks().mapTo(mutableSetOf()) { it.packId } else emptySet()
             return mergeEntities(
-                storage, deduplicator, rides, bikes, privacyZones.filterNot { it.id in zonesToKeep },
+                storage, deduplicator, rides, bikes, maintenanceSchedules,
+                privacyZones.filterNot { it.id in zonesToKeep },
                 regionPacks.filterNot { it.packId in packsToKeep }, entitlementState.takeUnless { hasLocalEntitlement },
                 quotaState.takeUnless { hasLocalQuota }, preserveLocal,
             )
@@ -335,6 +370,7 @@ class AtlasBackupService(
             deduplicator: MultiSourceDeduplicator,
             rides: List<Ride>,
             bikes: List<Bike>,
+            maintenanceSchedules: List<MaintenanceSchedule>,
             privacyZones: List<PrivacyZone>,
             regionPacks: List<RegionPack>,
             entitlementState: PersistedEntitlementState?,
@@ -412,6 +448,19 @@ class AtlasBackupService(
                 storage.saveBike(bike.copy(cumulativeDistanceMeters = reconciledDistance))
             }
 
+            val existingOrRestoredBikeIds = LinkedHashSet<UuidV7>(existingBikesBeforeRestore.keys).apply {
+                bikes.forEach { add(it.id) }
+            }
+            val preserveScheduleIds = if (preserveLocal) {
+                storage.getAllMaintenanceSchedules().mapTo(HashSet()) { it.id }
+            } else {
+                emptySet()
+            }
+            val eligibleSchedules = maintenanceSchedules.filter { schedule ->
+                schedule.bikeId in existingOrRestoredBikeIds && schedule.id !in preserveScheduleIds
+            }
+            eligibleSchedules.forEach { storage.saveMaintenanceSchedule(it) }
+
             entitlementState?.let { storage.saveEntitlementState(it) }
             quotaState?.let { archive ->
                 val local = storage.getQuotaState()
@@ -438,12 +487,14 @@ class AtlasBackupService(
                 restoredPrivacyZones = privacyZones.size,
                 restoredRegionPacks = regionPacks.size,
                 rebuiltUnlockedHexCount = rebuilt.size,
+                restoredMaintenanceSchedules = eligibleSchedules.size,
             )
         }
 
         const val DEFAULT_MAX_RIDE_CHUNK_BYTES: Int = 16 * 1024 * 1024
         const val ENTRY_MANIFEST: String = "manifest.json"
         const val ENTRY_BIKES: String = "bikes.json"
+        const val ENTRY_MAINTENANCE_SCHEDULES: String = "maintenance_schedules.json"
         const val ENTRY_PRIVACY_ZONES: String = "privacy_zones.json"
         const val ENTRY_REGION_PACKS: String = "region_packs.json"
         const val ENTRY_RIDES: String = "rides.json"
@@ -455,6 +506,7 @@ class AtlasBackupService(
         val ALLOWED_ENTRIES: Set<String> = setOf(
             ENTRY_MANIFEST,
             ENTRY_BIKES,
+            ENTRY_MAINTENANCE_SCHEDULES,
             ENTRY_PRIVACY_ZONES,
             ENTRY_REGION_PACKS,
             ENTRY_RIDES,

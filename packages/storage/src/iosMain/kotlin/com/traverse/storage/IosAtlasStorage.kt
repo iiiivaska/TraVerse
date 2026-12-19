@@ -3,6 +3,7 @@ package com.traverse.storage
 import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlSchema
 import app.cash.sqldelight.driver.native.NativeSqliteDriver
+import com.traverse.domain.model.MaintenanceSchedule
 import com.traverse.domain.model.PrivacyZone
 import com.traverse.domain.model.Ride
 import com.traverse.storage.db.cache.UnlockedHexCacheDatabase
@@ -64,6 +65,28 @@ class IosAtlasStorage @Throws(Exception::class) constructor(mainPath: String, hk
     @Throws(Exception::class)
     fun deletePrivacyZone(zoneId: String): Boolean =
         repository.deletePrivacyZoneBlocking(zoneId)
+
+    @Throws(Exception::class)
+    fun saveMaintenanceSchedule(json: String) {
+        val schedule = StorageRepository.BRIDGE_JSON.decodeFromString<MaintenanceSchedule>(json)
+        repository.saveMaintenanceScheduleBlocking(schedule)
+    }
+
+    @Throws(Exception::class)
+    fun maintenanceSchedulesJson(): String = repository.maintenanceSchedulesJsonBlocking()
+
+    @Throws(Exception::class)
+    fun maintenanceSchedulesForBikeJson(bikeId: String): String =
+        repository.maintenanceSchedulesForBikeJsonBlocking(bikeId)
+
+    @Throws(Exception::class)
+    fun deleteMaintenanceSchedule(scheduleId: String): Boolean =
+        repository.deleteMaintenanceScheduleBlocking(scheduleId)
+
+    @Throws(Exception::class)
+    fun deleteMaintenanceSchedulesForBike(bikeId: String) {
+        repository.deleteMaintenanceSchedulesForBikeBlocking(bikeId)
+    }
 
     @Throws(Exception::class)
     fun hasExternalWorkout(externalId: String): Boolean = repository.hasExternalWorkout(externalId)

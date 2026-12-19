@@ -47,8 +47,9 @@ data class MaintenanceSchedule(
         }
         intervalMeters?.let { require(it.isFinite() && it > 0.0) { "intervalMeters must be positive" } }
         intervalDays?.let { require(it > 0) { "intervalDays must be positive" } }
-        require(lastServicedOdometerMeters.isFinite() && lastServicedOdometerMeters >= 0.0) {
-            "lastServicedOdometerMeters must be finite and non-negative"
+        // INVARIANT: #173 P1-3 — signed offsets allow initial wear on a 0 km bike (negative odometer offset).
+        require(lastServicedOdometerMeters.isFinite()) {
+            "lastServicedOdometerMeters must be finite"
         }
     }
 }

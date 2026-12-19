@@ -9,6 +9,7 @@ import com.traverse.domain.model.Bike
 import com.traverse.domain.model.Hex
 import com.traverse.domain.model.HexId
 import com.traverse.domain.model.IntegrityFlag
+import com.traverse.domain.model.MaintenanceSchedule
 import com.traverse.domain.model.PrivacyZone
 import com.traverse.domain.model.PrivacyZoneKind
 import com.traverse.domain.model.RegionPack
@@ -22,6 +23,7 @@ import com.traverse.storage.db.cache.UnlockedHexCacheDatabase
 import com.traverse.storage.db.hk.HealthKitDatabase
 import com.traverse.storage.db.hk.Hk_rides
 import com.traverse.storage.db.main.MainDatabase
+import com.traverse.storage.db.main.Maintenance_schedules
 import com.traverse.storage.db.main.Rides
 import com.traverse.storage.backup.AtlasBackupService
 import kotlinx.coroutines.runBlocking
@@ -101,6 +103,26 @@ class StorageRepository(
 
     internal fun deletePrivacyZoneBlocking(zoneId: String): Boolean = mainDb.transactionWithResult {
         runBlocking { deletePrivacyZone(UuidV7(zoneId)) }
+    }
+
+    internal fun saveMaintenanceScheduleBlocking(schedule: MaintenanceSchedule) = mainDb.transaction {
+        runBlocking { saveMaintenanceSchedule(schedule) }
+    }
+
+    internal fun maintenanceSchedulesJsonBlocking(): String = mainDb.transactionWithResult {
+        BRIDGE_JSON.encodeToString(runBlocking { getAllMaintenanceSchedules() })
+    }
+
+    internal fun maintenanceSchedulesForBikeJsonBlocking(bikeId: String): String = mainDb.transactionWithResult {
+        BRIDGE_JSON.encodeToString(runBlocking { getMaintenanceSchedulesForBike(UuidV7(bikeId)) })
+    }
+
+    internal fun deleteMaintenanceScheduleBlocking(scheduleId: String): Boolean = mainDb.transactionWithResult {
+        runBlocking { deleteMaintenanceSchedule(UuidV7(scheduleId)) }
+    }
+
+    internal fun deleteMaintenanceSchedulesForBikeBlocking(bikeId: String) = mainDb.transaction {
+        runBlocking { deleteMaintenanceSchedulesForBike(UuidV7(bikeId)) }
     }
 
     internal fun importHealthKitRide(ride: Ride): Set<HexId>? = storageTransaction {
@@ -529,6 +551,43 @@ class StorageRepository(
         return true
     }
 
+    override suspend fun saveMaintenanceSchedule(schedule: MaintenanceSchedule) {
+        mainDb.mainDatabaseQueries.upsertMaintenanceSchedule(
+            id = schedule.id.value,
+            bike_id = schedule.bikeId.value,
+            component_name = schedule.componentName,
+            interval_meters = schedule.intervalMeters,
+            interval_days = schedule.intervalDays?.toLong(),
+            last_serviced_at_ms = schedule.lastServicedAtMs,
+            last_serviced_odometer_meters = schedule.lastServicedOdometerMeters,
+        )
+    }
+
+    override suspend fun getAllMaintenanceSchedules(): List<MaintenanceSchedule> =
+        mainDb.mainDatabaseQueries
+            .selectAllMaintenanceSchedules()
+            .executeAsList()
+            .map(::mapMaintenanceSchedule)
+
+    override suspend fun getMaintenanceSchedulesForBike(bikeId: UuidV7): List<MaintenanceSchedule> =
+        mainDb.mainDatabaseQueries
+            .selectMaintenanceSchedulesByBikeId(bikeId.value)
+            .executeAsList()
+            .map(::mapMaintenanceSchedule)
+
+    override suspend fun deleteMaintenanceSchedule(scheduleId: UuidV7): Boolean {
+        val exists = mainDb.mainDatabaseQueries
+            .selectMaintenanceScheduleById(scheduleId.value)
+            .executeAsOneOrNull() != null
+        if (!exists) return false
+        mainDb.mainDatabaseQueries.deleteMaintenanceScheduleById(scheduleId.value)
+        return true
+    }
+
+    override suspend fun deleteMaintenanceSchedulesForBike(bikeId: UuidV7) {
+        mainDb.mainDatabaseQueries.deleteMaintenanceSchedulesByBikeId(bikeId.value)
+    }
+
     suspend fun getDatabaseSummary(mainDatabaseSizeBytes: Long = 0L): AtlasDatabaseSummary {
         val mainRides = getMainRidesOnly()
         val totalRides = getAllRides()
@@ -886,6 +945,17 @@ class StorageRepository(
             id = row.id,
         )
     }
+
+    private fun mapMaintenanceSchedule(row: Maintenance_schedules): MaintenanceSchedule =
+        MaintenanceSchedule(
+            id = UuidV7(row.id),
+            bikeId = UuidV7(row.bike_id),
+            componentName = row.component_name,
+            intervalMeters = row.interval_meters,
+            intervalDays = row.interval_days?.toInt(),
+            lastServicedAtMs = row.last_serviced_at_ms,
+            lastServicedOdometerMeters = row.last_serviced_odometer_meters,
+        )
 
     private fun mapMainRide(row: Rides): Ride {
         val hexIds = mainDb.mainDatabaseQueries

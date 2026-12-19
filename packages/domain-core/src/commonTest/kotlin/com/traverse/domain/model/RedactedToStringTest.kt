@@ -5,6 +5,9 @@ import com.traverse.domain.ports.ClipCircle
 import com.traverse.domain.ports.ClippedTrackResult
 import com.traverse.domain.privacy.MaskedFogCorridor
 import com.traverse.domain.privacy.UnifiedExportSnapshot
+import com.traverse.domain.territory.RegionPackExplorationProgress
+import com.traverse.domain.territory.TerritoryIslandStats
+import com.traverse.domain.territory.TerritoryMilestoneEvaluator
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -100,6 +103,13 @@ class RedactedToStringTest {
         val clipResult = ClippedTrackResult(listOf(segment), setOf(hexId), 80.0)
         val corridor = MaskedFogCorridor(0, listOf(point))
         val snapshot = UnifiedExportSnapshot(rideId, 1L, 80.0, listOf(segment), listOf(corridor), setOf(hexId), listOf(zone.id))
+        val islandStats = TerritoryIslandStats(setOf(hexId), 1, 1, 0)
+        val packProgress = RegionPackExplorationProgress("de-berlin-brandenburg", 42_000L, 100L, isActivePack = true)
+        val milestoneEval = TerritoryMilestoneEvaluator.evaluateAchievements(
+            unlockedHexes = setOf(hex),
+            neighborResolver = { emptyList() },
+            regionPacks = listOf(packProgress),
+        )
 
         assertEquals("HexId(<redacted>)", hexId.toString())
         assertEquals("8a1f1d48a4b7fff", hexId.toHexString())
@@ -122,11 +132,15 @@ class RedactedToStringTest {
         assertEquals("ClippedTrackResult(<redacted>)", clipResult.toString())
         assertEquals("MaskedFogCorridor(<redacted>)", corridor.toString())
         assertEquals("UnifiedExportSnapshot(<redacted>)", snapshot.toString())
+        assertEquals("TerritoryIslandStats(<redacted>)", islandStats.toString())
+        assertEquals("RegionPackExplorationProgress(<redacted>)", packProgress.toString())
+        assertEquals("TerritoryMilestoneEvaluation(<redacted>)", milestoneEval.toString())
 
         val combined = listOf(
             hexId, hex, coord, point, segment, track, provenance, ride, route,
             zone, pack, quest, bike, importRec, territory, quota,
             clipCircle, clipResult, corridor, snapshot,
+            islandStats, packProgress, milestoneEval,
         ).joinToString(" | ")
 
         val forbiddenTokens = listOf(
