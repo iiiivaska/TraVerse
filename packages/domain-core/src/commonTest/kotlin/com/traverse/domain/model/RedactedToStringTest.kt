@@ -12,17 +12,24 @@ import com.traverse.domain.navigation.PackCoverageCandidate
 import com.traverse.domain.navigation.RideLiveTelemetrySnapshot
 import com.traverse.domain.ports.ClipCircle
 import com.traverse.domain.ports.ClippedTrackResult
+import com.traverse.domain.ports.ComputedRouteCandidates
 import com.traverse.domain.privacy.MaskedFogCorridor
 import com.traverse.domain.privacy.UnifiedExportSnapshot
+import com.traverse.domain.quest.ExactWaypointRouteEvaluation
+import com.traverse.domain.quest.FogCorridorViaDetour
 import com.traverse.domain.quest.FogLoopStrategy
 import com.traverse.domain.quest.HexTapOutcome
 import com.traverse.domain.quest.LoopDistancePreset
+import com.traverse.domain.quest.PlannedWaypoint
 import com.traverse.domain.quest.QuestRouteMetrics
 import com.traverse.domain.quest.RegionBBox
 import com.traverse.domain.quest.RideableHexSnapshot
+import com.traverse.domain.quest.RoutingPreferences
 import com.traverse.domain.quest.SelectedRouteHex
 import com.traverse.domain.quest.SmartFogLoopCandidate
 import com.traverse.domain.quest.SmartFogLoopResult
+import com.traverse.domain.quest.WaypointEditOutcome
+import com.traverse.domain.quest.WaypointUndoStack
 import com.traverse.domain.territory.AtlasTimeLapseEngine
 import com.traverse.domain.territory.RegionPackExplorationProgress
 import com.traverse.domain.territory.TerritoryIslandStats
@@ -134,6 +141,18 @@ class RedactedToStringTest {
         )
         val selectedRouteHex = SelectedRouteHex(hexId, coord, isUnexplored = true)
         val hexTapUpdated = HexTapOutcome.Updated(listOf(selectedRouteHex))
+        val plannedWaypoint = PlannedWaypoint(id(), coord, label = "SecretHomePin")
+        val waypointUpdated = WaypointEditOutcome.Updated(listOf(plannedWaypoint))
+        val waypointUndo = WaypointUndoStack(listOf(listOf(plannedWaypoint)))
+        val fogDetour = FogCorridorViaDetour(0, coord, hexId, clusterUnexploredCount = 4)
+        val exactEvaluation = ExactWaypointRouteEvaluation(
+            route = route,
+            metrics = QuestRouteMetrics.empty(),
+            predictedNewHexIds = setOf(hexId),
+            preferences = RoutingPreferences.DEFAULT,
+            usedFogDetourVia = true,
+        )
+        val routeCandidates = ComputedRouteCandidates(primary = route, alternates = listOf(route))
         val rideableSnapshot = RideableHexSnapshot(longArrayOf(hexId.raw), shortArrayOf(155.toShort()))
         val smartLoopCandidate = SmartFogLoopCandidate(
             waypoints = listOf(coord, coord),
@@ -229,6 +248,12 @@ class RedactedToStringTest {
         assertEquals("TerritoryMilestoneEvaluation(<redacted>)", milestoneEval.toString())
         assertEquals("SelectedRouteHex(<redacted>)", selectedRouteHex.toString())
         assertEquals("HexTapOutcome.Updated(<redacted>)", hexTapUpdated.toString())
+        assertEquals("PlannedWaypoint(<redacted>)", plannedWaypoint.toString())
+        assertEquals("WaypointEditOutcome.Updated(count=1)", waypointUpdated.toString())
+        assertEquals("WaypointUndoStack(depth=1)", waypointUndo.toString())
+        assertEquals("FogCorridorViaDetour(<redacted>)", fogDetour.toString())
+        assertEquals("ExactWaypointRouteEvaluation(<redacted>)", exactEvaluation.toString())
+        assertEquals("ComputedRouteCandidates(count=2)", routeCandidates.toString())
         assertEquals("RideableHexSnapshot(count=1)", rideableSnapshot.toString())
         assertEquals("SmartFogLoopCandidate(<redacted>)", smartLoopCandidate.toString())
         assertEquals("SmartFogLoopResult(<redacted>)", smartLoopResult.toString())
@@ -246,6 +271,7 @@ class RedactedToStringTest {
             clipCircle, clipResult, corridor, snapshot,
             islandStats, packProgress, milestoneEval,
             selectedRouteHex, hexTapUpdated,
+            plannedWaypoint, waypointUpdated, waypointUndo, fogDetour, exactEvaluation, routeCandidates,
             rideableSnapshot, smartLoopCandidate, smartLoopResult,
             liveTelemetry, cameraSnapshot, packCoverageCandidate, coverageAssessment,
             timedHexUnlock, timeLapseKeyframe, timeLapseTimeline,
@@ -258,6 +284,7 @@ class RedactedToStringTest {
             "MyCustomCarbonBike", "/Users/alice", "fit-secret-123",
             rideId.value, ride.riderId.value, "12345", "1000", "5000",
             "18.4 КМ", "26.5 КМ/Ч", "135.5", "Восточная петля", "12 ИЮН 2025",
+            "SecretHomePin",
         )
         for (token in forbiddenTokens) {
             assertFalse(combined.contains(token), "Redacted toString() leaked '$token' in: $combined")

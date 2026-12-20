@@ -20,6 +20,7 @@ import com.traverse.domain.model.TrackPoint
 import com.traverse.domain.model.TrackSegment
 import com.traverse.domain.model.UuidV7
 import com.traverse.domain.quest.BikeValhallaProfile
+import com.traverse.domain.quest.RoutingPreferences
 
 /** Injectable wall-clock abstraction for deterministic testing (ADR-004 §2.1). */
 fun interface Clock {
@@ -92,6 +93,14 @@ interface RedactorPort {
     fun redactAttributes(attributes: Map<String, String>): Map<String, String>
 }
 
+data class ComputedRouteCandidates(
+    val primary: Route,
+    val alternates: List<Route> = emptyList(),
+) {
+    // INVARIANT: ADR-006 §5.2 — prevent accidental route/polyline leaks in logs/exceptions.
+    override fun toString(): String = "ComputedRouteCandidates(count=${1 + alternates.size})"
+}
+
 /** Dependency-inverted offline routing port (backed by Layer-0 offline-routing-core, ADR-001 §5). */
 interface RoutingEnginePort {
     suspend fun computeRoute(waypoints: List<GeoCoordinate>): Route?
@@ -101,6 +110,15 @@ interface RoutingEnginePort {
         waypoints: List<GeoCoordinate>,
         profile: BikeValhallaProfile,
     ): Route? = computeRoute(waypoints)
+
+    // INVARIANT: default delegation preserves binary/source compatibility for all existing RoutingEnginePort implementations.
+    suspend fun computeRouteWithPreferences(
+        waypoints: List<GeoCoordinate>,
+        profile: BikeValhallaProfile,
+        preferences: RoutingPreferences,
+        maxAlternates: Int = 0,
+    ): ComputedRouteCandidates? =
+        computeRouteForProfile(waypoints, profile)?.let { ComputedRouteCandidates(primary = it) }
 }
 
 /** Dependency-inverted 1Hz durable WAL recording port (backed by Layer-0 ride-recording-core). */

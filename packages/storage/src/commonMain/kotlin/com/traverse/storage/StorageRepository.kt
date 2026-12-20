@@ -20,6 +20,7 @@ import com.traverse.domain.model.SourceProvider
 import com.traverse.domain.model.Track
 import com.traverse.domain.model.UuidV7
 import com.traverse.domain.ports.StoragePort
+import com.traverse.domain.territory.TimedHexUnlock
 import com.traverse.storage.db.cache.UnlockedHexCacheDatabase
 import com.traverse.storage.db.hk.HealthKitDatabase
 import com.traverse.storage.db.hk.Hk_rides
@@ -132,6 +133,13 @@ class StorageRepository(
         hkDb.transactionWithResult {
             BRIDGE_JSON.encodeToString(runBlocking { getAllRideSummaries() })
         }
+    }
+
+    internal fun shareSafeUnlockedHexTimelineJsonBlocking(): String = mainDb.transactionWithResult {
+        val timeline = shareSafeUnlockedHexesBlocking()
+            .map { hex -> TimedHexUnlock(hexId = hex.id, unlockedAtMs = hex.firstUnlockedAtMs) }
+            .sorted()
+        BRIDGE_JSON.encodeToString(timeline)
     }
 
     internal fun rideByIdJsonBlocking(rideId: String): String? {
@@ -835,6 +843,29 @@ class StorageRepository(
                     id = HexId(row.h3_res10),
                     firstUnlockedAtMs = row.first_unlocked_at_ms,
                     provenanceBitmask = row.provenance_bitmask.toInt(),
+                )
+            }
+
+    // INVARIANT: Apple 5.1.3 — read strictly from main.sqlite so graduated hexes never inherit an earlier hk.sqlite timestamp.
+    override suspend fun getShareSafeUnlockedHexes(): Set<Hex> =
+        shareSafeUnlockedHexesBlocking()
+
+    internal fun shareSafeUnlockedHexesBlocking(): Set<Hex> =
+        mainDb.mainDatabaseQueries
+            .selectEarliestNonHkHexUnlocks()
+            .executeAsList()
+            .mapNotNullTo(LinkedHashSet()) { row ->
+                val earliestMs = row.first_unlocked_at_ms ?: return@mapNotNullTo null
+                val sampleBit = row.sample_provenance?.toInt() ?: Hex.PROVENANCE_NATIVE_GPS
+                val safeBitmask = if ((sampleBit and Hex.NON_HEALTHKIT_MASK) != 0) {
+                    sampleBit and Hex.NON_HEALTHKIT_MASK
+                } else {
+                    Hex.PROVENANCE_NATIVE_GPS
+                }
+                Hex(
+                    id = HexId(row.h3_res10),
+                    firstUnlockedAtMs = earliestMs,
+                    provenanceBitmask = safeBitmask,
                 )
             }
 
