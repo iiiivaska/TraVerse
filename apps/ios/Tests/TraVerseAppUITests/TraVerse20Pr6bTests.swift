@@ -1,4 +1,6 @@
+import CoreLocation
 import Foundation
+import MapFogEngine
 import SwiftUI
 import TraVerseAppCore
 import TraVerseDesignSystem
@@ -372,5 +374,282 @@ final class TraVerse20Pr6bTests: XCTestCase {
         XCTAssertEqual(store.selectedOnboardingRidingStyle, .lightGravel)
         store.completeOnboardingToAtlas()
         XCTAssertEqual(store.currentRoute, store.preferredAtlasRoute)
+    }
+
+    // MARK: - 7. Round 2 QA & Designer Regression Tests (P1/P2 + Vector Union Fog)
+
+    @MainActor
+    func testOnboardingRidingStylePersistsAcrossEmptyGarageAndStoreRelaunch() throws {
+        let suite = "traverse.tests.tv2.riding_style.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        for style in [BikeValhallaProfile.road, .lightGravel, .mtb] {
+            var regenerated = 0
+            var reportedStyles: [BikeValhallaProfile] = []
+            let store = TraVerseUiStore(initialRoute: .onboardingRegionPack, userDefaults: defaults)
+            store.onOnboardingRidingStyleChanged = { reportedStyles.append($0) }
+            store.onRegenerateQuest = { regenerated += 1 }
+
+            store.selectOnboardingRidingStyle(style)
+            // Empty garage must NOT reset back to .city!
+            store.applyGarageBikes([])
+            XCTAssertEqual(store.bikeGarage.valhallaProfile, style)
+            XCTAssertEqual(store.selectedOnboardingRidingStyle, style)
+
+            // completeOnboardingToAtlas always applies profile + regenerates quest even if bikeGarage.valhallaProfile == style
+            store.completeOnboardingToAtlas()
+            XCTAssertEqual(store.currentRoute, store.preferredAtlasRoute)
+            XCTAssertTrue(reportedStyles.contains(style))
+
+            // Cold relaunch restores persisted riding style
+            let relaunched = TraVerseUiStore(initialRoute: .mapHomeDefault, userDefaults: defaults)
+            XCTAssertEqual(relaunched.selectedOnboardingRidingStyle, style)
+            XCTAssertEqual(relaunched.bikeGarage.valhallaProfile, style)
+            relaunched.applyGarageBikes([])
+            XCTAssertEqual(relaunched.bikeGarage.valhallaProfile, style)
+            _ = regenerated
+        }
+    }
+
+    @MainActor
+    func testSmartFogLoopAndExactWaypointsProtectedFromAutoQuestAndRecalculateOnBikeChange() async {
+        // 1. Auto-quest guard blocks overwrite when exactWaypoints or smartFogLoop are active
+        XCTAssertFalse(
+            ManualHexRoutePlanner.shouldApplyAutoQuestResult(
+                updatePackMount: false,
+                startedGeneration: 1,
+                currentGeneration: 1,
+                isManualRouteBuilderActive: false,
+                hasManualSelectedHexes: false,
+                hasExactWaypoints: true,
+                hasSmartFogLoop: false
+            )
+        )
+        XCTAssertFalse(
+            ManualHexRoutePlanner.shouldApplyAutoQuestResult(
+                updatePackMount: false,
+                startedGeneration: 1,
+                currentGeneration: 1,
+                isManualRouteBuilderActive: false,
+                hasManualSelectedHexes: false,
+                hasExactWaypoints: false,
+                hasSmartFogLoop: true
+            )
+        )
+
+        // 2. Switching bike profile recalculates active SmartFogLoop with new profile
+        let store = TraVerseUiStore(initialRoute: .mapHomeDefault)
+        var loopProfiles: [BikeValhallaProfile] = []
+        var exactProfiles: [BikeValhallaProfile] = []
+        store.onComputeSmartFogLoop = { preset, strategy, variant, profile, _ in
+            loopProfiles.append(profile)
+            let pts = [
+                RedactedGeoPoint(latDeg: 55.75, lonDeg: 37.61),
+                RedactedGeoPoint(latDeg: 55.76, lonDeg: 37.63),
+                RedactedGeoPoint(latDeg: 55.75, lonDeg: 37.61),
+            ]
+            let candidate = SmartFogLoopCandidate(
+                waypoints: pts,
+                anchorHexIds: [1, 2],
+                sectorIndex: variant % 12,
+                sectorTitleRu: "Восточный круг",
+                preset: preset,
+                strategy: strategy
+            )
+            let metrics = QuestRouteMetrics(
+                distanceMeters: preset.targetMeters,
+                estimatedMinutes: 60,
+                newHexCount: 24,
+                totalRouteHexCount: 30,
+                elevationGainMeters: 120,
+                maxGradePercent: 4.5,
+                peakElevationMeters: 160,
+                elevationProfileMeters: [130, 145, 160],
+                hasDemData: true,
+                profile: profile,
+                questTitle: "Восточный круг",
+                questSubtitle: "Москва"
+            )
+            return SmartFogLoopResult(routePoints: pts, metrics: metrics, candidate: candidate, distanceErrorRatio: 0.04)
+        }
+        store.onComputeExactWaypointRoute = { waypoints, _, _, profile, prefs in
+            exactProfiles.append(profile)
+            let pts = waypoints.map(\.coordinate)
+            let metrics = QuestRouteMetrics(
+                distanceMeters: 4200,
+                estimatedMinutes: 14,
+                newHexCount: 12,
+                totalRouteHexCount: 15,
+                elevationGainMeters: 40,
+                maxGradePercent: 3.0,
+                peakElevationMeters: 145,
+                elevationProfileMeters: [130, 145],
+                hasDemData: true,
+                profile: profile,
+                questTitle: "Точный маршрут",
+                questSubtitle: "Москва"
+            )
+            return ExactWaypointComputedRoute(routePoints: pts, metrics: metrics, preferences: prefs)
+        }
+
+        store.selectSmartLoopPreset(.short15Km)
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(store.atlasMap.smartLoopSectorTitle, "Восточный круг")
+        XCTAssertEqual(loopProfiles.last, store.bikeGarage.valhallaProfile)
+
+        _ = store.switchActiveBikeValhallaProfile(.road)
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(loopProfiles.last, .road)
+
+        // 3. Clearing exact route resets both pins and smartLoopSectorTitle (as done on pack switch)
+        store.clearExactRoute(restoreAutoQuest: false)
+        XCTAssertTrue(store.atlasMap.exactWaypoints.isEmpty)
+        XCTAssertNil(store.atlasMap.smartLoopSectorTitle)
+
+        // 4. Exact pins also recalculate on bike profile switch
+        store.setManualRouteBuilderActive(true)
+        store.handleExactRouteMapTap(at: RedactedGeoPoint(latDeg: 55.751, lonDeg: 37.611))
+        store.handleExactRouteMapTap(at: RedactedGeoPoint(latDeg: 55.759, lonDeg: 37.622))
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(exactProfiles.last, .road)
+
+        _ = store.switchActiveBikeValhallaProfile(.mtb)
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(exactProfiles.last, .mtb)
+    }
+
+    func testLiveCoreLocationAdapterHeadingLifecycleOnAuthChange() {
+        final class SpyHeadingManager: LocationManagerControlling, @unchecked Sendable {
+            weak var delegate: CLLocationManagerDelegate?
+            var desiredAccuracy: CLLocationAccuracy = 0
+            var distanceFilter: CLLocationDistance = 0
+            var authorizationStatus: CLAuthorizationStatus = .notDetermined
+            var accuracyAuthorization: CLAccuracyAuthorization = .fullAccuracy
+            var startHeadingCalls = 0
+            var stopHeadingCalls = 0
+            var startLocCalls = 0
+            var stopLocCalls = 0
+
+            func requestWhenInUseAuthorization() {}
+            func requestAlwaysAuthorization() {}
+            func startUpdatingLocation() { startLocCalls += 1 }
+            func stopUpdatingLocation() { stopLocCalls += 1 }
+            func startUpdatingHeadingIfAvailable() { startHeadingCalls += 1 }
+            func stopUpdatingHeadingIfAvailable() { stopHeadingCalls += 1 }
+            func configureFitnessBackgroundSession(allowsBackgroundUpdates: Bool) {}
+        }
+
+        let spy = SpyHeadingManager()
+        let adapter = LiveCoreLocationAdapter(manager: spy)
+        adapter.startForegroundLocationMonitoring()
+        XCTAssertEqual(spy.startHeadingCalls, 0)
+
+        // Permission granted after .notDetermined -> starts location AND heading
+        let grantedStatus: CLAuthorizationStatus = .authorizedAlways
+        spy.authorizationStatus = grantedStatus
+        adapter.handleAuthorizationChange(status: grantedStatus, accuracy: .fullAccuracy)
+        XCTAssertEqual(spy.startLocCalls, 1)
+        XCTAssertEqual(spy.startHeadingCalls, 1)
+
+        // Permission revoked -> stops location AND heading
+        spy.authorizationStatus = .denied
+        adapter.handleAuthorizationChange(status: .denied, accuracy: .fullAccuracy)
+        XCTAssertEqual(spy.stopLocCalls, 1)
+        XCTAssertEqual(spy.stopHeadingCalls, 1)
+    }
+
+    @MainActor
+    func testLiveHudSpeedAndActiveClimbComputation() {
+        let store = TraVerseUiStore(initialRoute: .mapHomeDefault)
+        store.startQuestRide(questTitle: "Подъём на Воробьёвы")
+        XCTAssertEqual(store.activeRide.liveSpeedKmhFormatted, "0.0")
+
+        // Live speed from telemetry (7.5 m/s = 27.0 km/h)
+        store.handleLiveLocationTelemetryUpdate(
+            LiveLocationTelemetry(
+                point: RedactedGeoPoint(latDeg: 55.71, lonDeg: 37.54),
+                horizontalAccuracyMeters: 5.0,
+                speedMps: 7.5,
+                courseDeg: 90.0,
+                altitudeMeters: 140.0,
+                timestampMs: 1_000
+            )
+        )
+        XCTAssertEqual(store.activeRide.liveSpeedKmhFormatted, "27.0")
+
+        // Pause zeroes live speed
+        store.toggleRidePause()
+        XCTAssertEqual(store.activeRide.liveSpeedKmhFormatted, "0.0")
+        store.toggleRidePause()
+
+        // Nil speed falls back to 0.0
+        store.handleLiveLocationTelemetryUpdate(
+            LiveLocationTelemetry(
+                point: RedactedGeoPoint(latDeg: 55.711, lonDeg: 37.542),
+                horizontalAccuracyMeters: 5.0,
+                speedMps: nil,
+                courseDeg: nil,
+                altitudeMeters: nil,
+                timestampMs: 2_000
+            )
+        )
+        XCTAssertEqual(store.activeRide.liveSpeedKmhFormatted, "0.0")
+
+        // Active climb helper detects >= 3% climb and hides flat sections
+        let flat = TraVerseUiStore.computeActiveClimb(
+            elevationProfileMeters: [120, 121, 121, 122],
+            totalRouteMeters: 1200,
+            progressFraction: 0.0
+        )
+        XCTAssertNil(flat.gradePercent)
+
+        let climb = TraVerseUiStore.computeActiveClimb(
+            elevationProfileMeters: [120, 132, 144, 156, 157],
+            totalRouteMeters: 800,
+            progressFraction: 0.0
+        )
+        XCTAssertNotNil(climb.gradePercent)
+        XCTAssertGreaterThanOrEqual(climb.gradePercent ?? 0, 5.5)
+        XCTAssertGreaterThanOrEqual(climb.remainingMeters ?? 0, 400)
+    }
+
+    func testVectorUnionFogMergesAdjacentCellsAndHonorsExactPr244Opacity() {
+        // 1. Empty cells -> 0 holes (Onboarding Step 1 uniform fog)
+        let empty = FogUnionContourBuilder.build(cells: [])
+        XCTAssertTrue(empty.revealedHoles.isEmpty)
+        XCTAssertTrue(empty.frontierRings.isEmpty)
+
+        // 2. Three mutually adjacent H3-spaced cells (~114m apart) merge into 1 single outer ring (0 bowties)
+        let adjacent: [FogCellInput] = [
+            FogCellInput(cellId: 1, parentBucketId: 1, centerLat: 55.7550, centerLon: 37.6170),
+            FogCellInput(cellId: 2, parentBucketId: 1, centerLat: 55.7550, centerLon: 37.6188),
+            FogCellInput(cellId: 3, parentBucketId: 1, centerLat: 55.7559, centerLon: 37.6179),
+        ]
+        let merged = FogUnionContourBuilder.build(cells: adjacent)
+        XCTAssertEqual(merged.revealedHoles.count, 1)
+        XCTAssertTrue(merged.enclosedFogIslands.isEmpty)
+        XCTAssertEqual(merged.frontierRings.count, 1)
+
+        // 3. Distant clusters produce 2 separate rings
+        let twoClusters = adjacent + [
+            FogCellInput(cellId: 4, parentBucketId: 2, centerLat: 55.7750, centerLon: 37.6450),
+        ]
+        let disjoint = FogUnionContourBuilder.build(cells: twoClusters)
+        XCTAssertEqual(disjoint.revealedHoles.count, 2)
+
+        // 4. Honest PR #244 fog opacities (Cube ~0.20, Horizon ~0.188, Vice ~0.502 — zero 0.70 clamp!)
+        let cubeAlpha = VectorFogLayerPolicy.fogFillOpacity(for: TvTheme.resolve(preset: .cube, mode: .atlasLight))
+        let horizonAlpha = VectorFogLayerPolicy.fogFillOpacity(for: TvTheme.resolve(preset: .horizon, mode: .atlasLight))
+        let viceAlpha = VectorFogLayerPolicy.fogFillOpacity(for: TvTheme.resolve(preset: .vice, mode: .atlasDark))
+        XCTAssertLessThan(cubeAlpha, 0.25)
+        XCTAssertGreaterThan(cubeAlpha, 0.15)
+        XCTAssertLessThan(horizonAlpha, 0.25)
+        XCTAssertGreaterThan(horizonAlpha, 0.15)
+        XCTAssertLessThan(viceAlpha, 0.60)
+        XCTAssertGreaterThan(viceAlpha, 0.40)
+
+        // 5. Onboarding Step 1 (.coldStartFog) hides user location puck
+        XCTAssertFalse(LiveMapLibreViewportProvider.shouldShowUserLocation(style: .coldStartFog, isLocationAuthorized: true))
     }
 }

@@ -295,13 +295,18 @@ public enum ManualHexRoutePlanner {
         startedGeneration: UInt64,
         currentGeneration: UInt64,
         isManualRouteBuilderActive: Bool,
-        hasManualSelectedHexes: Bool
+        hasManualSelectedHexes: Bool,
+        hasExactWaypoints: Bool = false,
+        hasSmartFogLoop: Bool = false
     ) -> Bool {
         guard startedGeneration == currentGeneration else { return false }
         if updatePackMount {
             return true
         }
-        return !isManualRouteBuilderActive && !hasManualSelectedHexes
+        return !isManualRouteBuilderActive
+            && !hasManualSelectedHexes
+            && !hasExactWaypoints
+            && !hasSmartFogLoop
     }
 
     private static func contains(_ point: RedactedGeoPoint, in bbox: RegionPackCatalogBBox) -> Bool {

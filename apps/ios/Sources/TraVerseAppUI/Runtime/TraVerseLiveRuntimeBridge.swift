@@ -473,12 +473,18 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         }
     }
 
+    private var fallbackRidingStyle: BikeValhallaProfile = .city
+
+    public func updateFallbackRidingStyle(_ profile: BikeValhallaProfile) {
+        lock.withLock { fallbackRidingStyle = profile }
+    }
+
     public func activeBikeProfile() -> BikeValhallaProfile {
         if let bikes = try? persistence.listBikesSync(), !bikes.isEmpty {
-            return (bikes.first(where: \.isDefault) ?? bikes.first)?.valhallaProfile ?? .city
+            return (bikes.first(where: \.isDefault) ?? bikes.first)?.valhallaProfile ?? lock.withLock { fallbackRidingStyle }
         }
         return lock.withLock {
-            (cachedBikes.first(where: { $0.bike.isDefault }) ?? cachedBikes.first)?.bike.valhallaProfile ?? .city
+            (cachedBikes.first(where: { $0.bike.isDefault }) ?? cachedBikes.first)?.bike.valhallaProfile ?? fallbackRidingStyle
         }
     }
 

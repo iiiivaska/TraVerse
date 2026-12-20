@@ -20,11 +20,13 @@ private struct HudManeuverOrFreeRideTopBar: View {
             || (store.activeRide.maneuverDistanceText?.isEmpty == false)
 
         if hasManeuver {
-            let distanceText = store.activeRide.maneuverDistanceText
+            let rawDistance = store.activeRide.maneuverDistanceText
                 ?? (store.activeRide.toQuestGoalKmFormatted != "--"
                     ? "\(store.activeRide.toQuestGoalKmFormatted) км"
                     : "По маршруту")
-            let streetText = store.activeRide.maneuverInstructionText ?? store.atlasMap.questTitleLight
+            let distanceText = Self.formatDistanceSentenceCase(rawDistance)
+            let rawStreet = store.activeRide.maneuverInstructionText ?? store.atlasMap.questTitleLight
+            let streetText = Self.formatInstructionSentenceCase(rawStreet)
 
             HStack(spacing: theme.metrics.spacingMd) {
                 TvIconView(
@@ -115,6 +117,45 @@ private struct HudManeuverOrFreeRideTopBar: View {
             .frame(minHeight: theme.metrics.touchMin)
         }
     }
+
+    private static func formatDistanceSentenceCase(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return trimmed }
+        var normalized = trimmed
+            .replacingOccurrences(of: ".", with: ",")
+            .replacingOccurrences(of: " КМ", with: " км")
+            .replacingOccurrences(of: " М", with: " м")
+            .replacingOccurrences(of: " KM", with: " км")
+            .replacingOccurrences(of: " M", with: " м")
+        if isAllUppercaseText(normalized) {
+            normalized = sentenceCasePhrase(normalized)
+        }
+        return normalized
+    }
+
+    private static func formatInstructionSentenceCase(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return trimmed }
+        guard isAllUppercaseText(trimmed) else { return trimmed }
+        return trimmed
+            .components(separatedBy: "·")
+            .map { part in
+                sentenceCasePhrase(part.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+            .joined(separator: " · ")
+    }
+
+    private static func isAllUppercaseText(_ text: String) -> Bool {
+        let letters = text.unicodeScalars.filter { CharacterSet.letters.contains($0) }
+        guard !letters.isEmpty else { return false }
+        return letters.allSatisfy { CharacterSet.uppercaseLetters.contains($0) }
+    }
+
+    private static func sentenceCasePhrase(_ text: String) -> String {
+        let lower = text.lowercased(with: Locale(identifier: "ru_RU"))
+        guard let first = lower.first else { return lower }
+        return String(first).uppercased(with: Locale(identifier: "ru_RU")) + lower.dropFirst()
+    }
 }
 
 private struct HudGpsWeakBar: View {
@@ -144,6 +185,7 @@ private struct HudSpeedHeroCard: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: theme.metrics.radiusXl, style: .continuous)
         let localizedSpeed = speedText.replacingOccurrences(of: ".", with: ",")
+        let heroSize = theme.metrics.touchHudPrimary + theme.metrics.spacingSm
 
         VStack(spacing: theme.metrics.spacingSm) {
             Text("Скорость, км/ч")
@@ -151,13 +193,16 @@ private struct HudSpeedHeroCard: View {
                 .foregroundStyle(theme.colors.inkSecondary)
 
             Text(localizedSpeed)
-                .tvTextStyle(theme.typography.hudSpeedHero)
+                .font(theme.typography.symbolFont(size: heroSize, weight: .heavy))
+                .fontWidth(.condensed)
+                .monospacedDigit()
                 .foregroundStyle(theme.colors.inkPrimary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
 
             Text(elapsedText)
                 .tvTextStyle(theme.typography.metricInline)
+                .monospacedDigit()
                 .foregroundStyle(theme.colors.hudTimerRed)
                 .lineLimit(1)
         }
@@ -373,7 +418,7 @@ private struct HudGloveControlsPanel: View {
                                 color: store.activeRide.isVoiceGuidanceEnabled ? theme.colors.inkPrimary : theme.colors.inkSecondary,
                                 weight: .medium
                             )
-                            Text(store.activeRide.isVoiceGuidanceEnabled ? "Голос вкл" : "Голос выкл")
+                            Text(store.activeRide.isVoiceGuidanceEnabled ? "Голос" : "Без звука")
                                 .tvTextStyle(theme.typography.bodySecondary)
                                 .foregroundStyle(store.activeRide.isVoiceGuidanceEnabled ? theme.colors.inkPrimary : theme.colors.inkSecondary)
                                 .lineLimit(1)
@@ -385,6 +430,9 @@ private struct HudGloveControlsPanel: View {
                     .accessibilityLabel(store.activeRide.isVoiceGuidanceEnabled ? "Выключить голос" : "Включить голос")
                 }
 
+                let pauseBackground = theme.isDarkAppearance ? theme.colors.surfaceElevated : theme.colors.inkPrimary
+                let pauseForeground = theme.isDarkAppearance ? theme.colors.inkPrimary : theme.colors.inkInverse
+
                 HStack(spacing: theme.metrics.spacingMd) {
                     Button {
                         TvHaptics.trigger(.mediumImpact)
@@ -394,24 +442,24 @@ private struct HudGloveControlsPanel: View {
                             TvIconView(
                                 isPaused ? .play : .pause,
                                 size: theme.metrics.spacingXl,
-                                color: theme.colors.inkInverse,
+                                color: pauseForeground,
                                 weight: .semibold
                             )
                             Text(isPaused ? "Продолжить" : "Пауза")
                                 .tvTextStyle(theme.typography.buttonLabel)
-                                .foregroundStyle(theme.colors.inkInverse)
+                                .foregroundStyle(pauseForeground)
                                 .lineLimit(1)
                         }
                         .frame(maxWidth: .infinity)
                         .frame(height: theme.metrics.touchHudPrimary)
-                        .background(theme.colors.inkPrimary, in: buttonShape)
+                        .background(pauseBackground, in: buttonShape)
                     }
                     .buttonStyle(.plain)
                     .disabled(isFinalizing)
                     .accessibilityLabel(isPaused ? "Продолжить поездку" : "Пауза поездки")
 
                     TvHoldActionButton(
-                        title: "Удерживайте · Финиш",
+                        title: "Финиш · 1,5с",
                         holdingTitle: "Завершаем…",
                         icon: .finishFlag,
                         holdDurationSeconds: TvMotion.holdConfirm.durationSeconds,
@@ -472,12 +520,11 @@ private struct ActiveRideHudShellView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                Spacer(minLength: 0)
-
                 HudSpeedHeroCard(
-                    speedText: store.activeRide.avgSpeedKmhFormatted,
+                    speedText: store.activeRide.liveSpeedKmhFormatted,
                     elapsedText: store.activeRide.elapsedFormatted
                 )
+                .padding(.top, theme.metrics.spacingSm)
 
                 if store.activeRide.showsClimbCard, let grade = store.activeRide.currentGradePercent {
                     HudClimbCard(
@@ -608,9 +655,15 @@ public struct RideHudGpsLostTunnelView: View {
                         }
                         .disabled(store.activeRide.isScreenLocked || store.activeRide.phase == .finalizing)
 
-                        TvSecondaryButton(title: "ВЕРНУТЬСЯ В HUD") {
-                            store.navigate(to: .rideHudActiveSunlight)
+                        TvSecondaryButton(title: "Вернуться в HUD") {
+                            guard !store.activeRide.isScreenLocked else { return }
+                            store.navigate(
+                                to: store.resolvedTheme.isDarkAppearance
+                                    ? .rideHudActiveNight
+                                    : .rideHudActiveSunlight
+                            )
                         }
+                        .disabled(store.activeRide.isScreenLocked)
                     }
                 }
             }

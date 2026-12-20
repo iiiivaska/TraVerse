@@ -14,6 +14,7 @@ public final class TraVerseUiStore: ObservableObject {
     public static let themePreferenceDefaultsKey = "traverse.ui.theme_preference.v1"
     public static let visualThemeSelectionDefaultsKey = "traverse.ui.visual_theme_selection.v2"
     public static let routingPreferencesDefaultsKey = "traverse.routing.preferences.v2"
+    public static let onboardingRidingStyleDefaultsKey = "traverse.ui.onboarding_riding_style.v1"
     public static let voiceGuidanceEnabledDefaultsKey = "traverse.hud.voice_enabled.v1"
     public static let healthKitWriteBackEnabledDefaultsKey = IosHealthKitWriteBackAdapter.writeBackEnabledDefaultsKey
     public static let homePackQuotaIdDefaultsKey = "traverse.quota.home_region_pack_id.v1"
@@ -73,6 +74,7 @@ public final class TraVerseUiStore: ObservableObject {
     public var onRefreshTerritoryStats: (@MainActor () async -> Void)?
     public var onRefreshDatabaseSummary: (@MainActor () async -> Void)?
     public var onRegenerateQuest: (@MainActor () async -> Void)?
+    public var onOnboardingRidingStyleChanged: ((BikeValhallaProfile) -> Void)?
     public var onOpenAppSettings: (@MainActor () -> Void)?
     public var onUserLocationUpdated: (@MainActor (RedactedGeoPoint) -> Void)?
     public var onDownloadManagedRegionPack: (@MainActor (String, @escaping @MainActor (Double) -> Void) async throws -> Bool)?
@@ -297,7 +299,21 @@ public final class TraVerseUiStore: ObservableObject {
         self.postRide = postRide
         self.bulkImport = bulkImport
         self.privacyZone = privacyZone
-        self.bikeGarage = bikeGarage
+        let restoredRidingStyle: BikeValhallaProfile = {
+            guard let raw = userDefaults?.string(forKey: Self.onboardingRidingStyleDefaultsKey),
+                  let parsed = BikeValhallaProfile(rawValue: raw) else {
+                return .city
+            }
+            return parsed
+        }()
+        self.selectedOnboardingRidingStyle = restoredRidingStyle
+        var initialBikeGarage = bikeGarage
+        if initialBikeGarage.bikes.isEmpty && userDefaults?.string(forKey: Self.onboardingRidingStyleDefaultsKey) != nil {
+            initialBikeGarage.valhallaProfile = restoredRidingStyle
+            initialBikeGarage.valhallaProfileSubtitle = "Valhalla: \(restoredRidingStyle.displayName) · По умолч."
+            initialBikeGarage.valhallaProfileTag = restoredRidingStyle.upperTag
+        }
+        self.bikeGarage = initialBikeGarage
         self.manualBackup = manualBackup
         self.paywall = paywall
         self.healthKitOnboarding = healthKitOnboarding
@@ -515,11 +531,11 @@ public final class TraVerseUiStore: ObservableObject {
         case .garageEditBike:
             return "Гараж"
         case .importLocalBulkZip, .settingsBackupManualZip, .dataMilestoneShareCard, .rideDetail:
-            return "Данные"
+            return "Журнал"
         case .settingsPrivacyZoneEdit, .mapHomeOffline, .paywallProOffer, .paywallProFreeComparison:
             return "Настройки"
         default:
-            return "Атлас"
+            return "Карта"
         }
     }
 
@@ -528,7 +544,7 @@ public final class TraVerseUiStore: ObservableObject {
         case .garageBikeDetail, .garageEditBike:
             return "Гараж"
         case .dataHub, .rideDetail, .importLocalBulkZip, .settingsBackupManualZip:
-            return "Данные"
+            return "Журнал"
         case .settingsHub, .settingsPrivacyZoneEdit, .mapHomeOffline:
             return "Настройки"
         case .paywallProOffer:
@@ -536,7 +552,7 @@ public final class TraVerseUiStore: ObservableObject {
         case .postRideAntiCheat:
             return "Финиш"
         default:
-            return "Атлас"
+            return "Карта"
         }
     }
 
@@ -782,6 +798,7 @@ public final class TraVerseUiStore: ObservableObject {
         if totalMeters > 1.0 {
             let covered = max(0.0, totalMeters - remainingMeters)
             activeRide.progressFraction = min(max(covered / totalMeters, 0.0), 1.0)
+            applyLiveClimbFromElevationProfile(totalRouteMeters: totalMeters)
         }
     }
 
@@ -804,7 +821,63 @@ public final class TraVerseUiStore: ObservableObject {
         if activeQuestTotalDistanceMeters > 1.0 {
             let covered = max(0.0, activeQuestTotalDistanceMeters - remainingMeters)
             activeRide.progressFraction = min(max(covered / activeQuestTotalDistanceMeters, 0.0), 1.0)
+            applyLiveClimbFromElevationProfile(totalRouteMeters: activeQuestTotalDistanceMeters)
         }
+    }
+
+    private func applyLiveClimbFromElevationProfile(totalRouteMeters: Double) {
+        let profile = atlasMap.reliefElevationSamplesMeters
+        guard profile.count >= 2 else { return }
+        let climb = Self.computeActiveClimb(
+            elevationProfileMeters: profile,
+            totalRouteMeters: totalRouteMeters,
+            progressFraction: activeRide.progressFraction
+        )
+        activeRide.currentGradePercent = climb.gradePercent
+        activeRide.climbRemainingMeters = climb.remainingMeters
+    }
+
+    public nonisolated static func computeActiveClimb(
+        elevationProfileMeters: [Double],
+        totalRouteMeters: Double,
+        progressFraction: Double
+    ) -> (gradePercent: Double?, remainingMeters: Int?) {
+        let count = elevationProfileMeters.count
+        guard count >= 2, totalRouteMeters.isFinite, totalRouteMeters >= 50.0 else {
+            return (nil, nil)
+        }
+        let clampedProgress = min(max(progressFraction.isFinite ? progressFraction : 0.0, 0.0), 1.0)
+        let segmentMeters = totalRouteMeters / Double(count - 1)
+        guard segmentMeters > 1.0 else { return (nil, nil) }
+
+        let startIndex = min(count - 2, max(0, Int((clampedProgress * Double(count - 1)).rounded(.down))))
+        let windowSteps = max(1, Int((120.0 / segmentMeters).rounded(.up)))
+        let windowEnd = min(count - 1, startIndex + windowSteps)
+        let windowDist = Double(windowEnd - startIndex) * segmentMeters
+        guard windowDist > 1.0 else { return (nil, nil) }
+
+        let elevStart = elevationProfileMeters[startIndex]
+        let elevEnd = elevationProfileMeters[windowEnd]
+        guard elevStart.isFinite, elevEnd.isFinite else { return (nil, nil) }
+        let gradePercent = ((elevEnd - elevStart) / windowDist) * 100.0
+        guard gradePercent >= 3.0 else {
+            return (nil, nil)
+        }
+
+        var climbEndIndex = windowEnd
+        while climbEndIndex < count - 1 {
+            let cur = elevationProfileMeters[climbEndIndex]
+            let next = elevationProfileMeters[climbEndIndex + 1]
+            guard cur.isFinite, next.isFinite else { break }
+            let segGrade = ((next - cur) / segmentMeters) * 100.0
+            if segGrade < 1.5 {
+                break
+            }
+            climbEndIndex += 1
+        }
+        let remainingMeters = max(10, Int((Double(climbEndIndex - startIndex) * segmentMeters).rounded()))
+        let roundedGrade = (gradePercent * 10.0).rounded() / 10.0
+        return (roundedGrade, remainingMeters)
     }
 
     public func makeMapViewportContext(for style: TraVerseMapBackdropStyle) -> TraVerseMapViewportContext {
@@ -1573,6 +1646,15 @@ public final class TraVerseUiStore: ObservableObject {
     public func handleLiveLocationTelemetryUpdate(_ telemetry: LiveLocationTelemetry) {
         lastLiveSpeedMps = telemetry.speedMps
         lastLiveFixEpochMs = telemetry.timestampMs > 0 ? telemetry.timestampMs : voiceClockEpochMs()
+        if activeRide.phase == .recording {
+            if let speedMps = telemetry.speedMps, speedMps.isFinite, speedMps >= 0 {
+                activeRide.liveSpeedKmhFormatted = String(format: "%.1f", max(0.0, speedMps * 3.6))
+            } else {
+                activeRide.liveSpeedKmhFormatted = "0.0"
+            }
+        } else if activeRide.phase == .paused {
+            activeRide.liveSpeedKmhFormatted = "0.0"
+        }
         atlasMap.gpsHorizontalAccuracyMeters = telemetry.horizontalAccuracyMeters
         let isAuthorized = atlasMap.locationAuthorization == .authorizedWhenInUse || atlasMap.locationAuthorization == .authorizedAlways
         atlasMap.gpsSignalQuality = MapCameraTrackingEngine.classifyGpsSignal(
@@ -1715,13 +1797,25 @@ public final class TraVerseUiStore: ObservableObject {
 
     public func selectOnboardingRidingStyle(_ profile: BikeValhallaProfile) {
         selectedOnboardingRidingStyle = profile
+        userDefaults?.set(profile.rawValue, forKey: Self.onboardingRidingStyleDefaultsKey)
         bikeGarage.valhallaProfile = profile
+        bikeGarage.valhallaProfileSubtitle = "Valhalla: \(profile.displayName) · По умолч."
+        bikeGarage.valhallaProfileTag = profile.upperTag
+        onOnboardingRidingStyleChanged?(profile)
         TvHaptics.trigger(.selection)
     }
 
     public func completeOnboardingToAtlas() {
-        if bikeGarage.valhallaProfile != selectedOnboardingRidingStyle {
-            _ = switchActiveBikeValhallaProfile(selectedOnboardingRidingStyle)
+        let chosen = selectedOnboardingRidingStyle
+        userDefaults?.set(chosen.rawValue, forKey: Self.onboardingRidingStyleDefaultsKey)
+        onOnboardingRidingStyleChanged?(chosen)
+        let saved = applyRidingStyleSelection(chosen, forceRecompute: true)
+        if saved
+            && !atlasMap.isManualRouteBuilderActive
+            && atlasMap.manualSelectedHexes.isEmpty
+            && atlasMap.exactWaypoints.isEmpty
+            && atlasMap.smartLoopSectorTitle == nil {
+            regenerateQuest()
         }
         navigate(to: preferredAtlasRoute)
     }
@@ -2065,6 +2159,7 @@ public final class TraVerseUiStore: ObservableObject {
             activeRide.elapsedFormatted = TraVerseUiFormatters.formatElapsed(milliseconds: 0)
             activeRide.distanceKmFormatted = "0.00"
             activeRide.avgSpeedKmhFormatted = "0.0"
+            activeRide.liveSpeedKmhFormatted = "0.0"
             activeRide.newHexesFormatted = "000"
             activeRide.walSavedPointsCount = 0
             activeRideTitleForBanner = questTitle ?? atlasMap.questTitleLight
@@ -2089,6 +2184,7 @@ public final class TraVerseUiStore: ObservableObject {
         activeRide.pendingFinishUndoSecondsRemaining = 0
         activeRide.gpsLostSeconds = 0
         activeRide.elapsedFormatted = TraVerseUiFormatters.formatElapsed(milliseconds: 0)
+        activeRide.liveSpeedKmhFormatted = "0.0"
         activeRide.phase = .recording
         activeRide.isGpsSignalLost = false
         let hudCam = cameraTrackingEngine.setMode(.followHeadingUp, nowMs: voiceClockEpochMs(), isActiveRideRecording: true)
@@ -2325,6 +2421,7 @@ public final class TraVerseUiStore: ObservableObject {
         case .recording:
             pauseRideElapsedTimer()
             activeRide.phase = .paused
+            activeRide.liveSpeedKmhFormatted = "0.0"
             voiceGuidance.onRidePaused()
             syncLiveActivity(phase: .paused)
             appGraph?.activeRideHud.pauseRide()
@@ -3226,11 +3323,12 @@ public final class TraVerseUiStore: ObservableObject {
             rideHistory.recomputeFilteredTotals()
         }
         guard !items.isEmpty else {
+            let fallbackProfile = selectedOnboardingRidingStyle
             bikeGarage.selectedBikeId = nil
             bikeGarage.bikeName = "Мой велосипед"
-            bikeGarage.valhallaProfile = .city
-            bikeGarage.valhallaProfileSubtitle = "Valhalla: Город · По умолч."
-            bikeGarage.valhallaProfileTag = "ГОРОД"
+            bikeGarage.valhallaProfile = fallbackProfile
+            bikeGarage.valhallaProfileSubtitle = "Valhalla: \(fallbackProfile.displayName) · По умолч."
+            bikeGarage.valhallaProfileTag = fallbackProfile.upperTag
             bikeGarage.totalDistanceLabel = "0 КМ"
             bikeGarage.rideCount = 0
             bikeGarage.chainKmCurrent = 0
@@ -3279,26 +3377,41 @@ public final class TraVerseUiStore: ObservableObject {
     public func switchActiveBikeValhallaProfile(_ profile: BikeValhallaProfile) -> Bool {
         let previousProfile = bikeGarage.valhallaProfile
         guard previousProfile != profile else { return true }
+        let saved = applyRidingStyleSelection(profile, forceRecompute: false)
+        if saved
+            && !atlasMap.isManualRouteBuilderActive
+            && atlasMap.manualSelectedHexes.isEmpty
+            && atlasMap.exactWaypoints.isEmpty
+            && atlasMap.smartLoopSectorTitle == nil {
+            regenerateQuest()
+        }
+        return saved
+    }
+
+    @discardableResult
+    private func applyRidingStyleSelection(_ profile: BikeValhallaProfile, forceRecompute: Bool) -> Bool {
+        let previousProfile = bikeGarage.valhallaProfile
+        selectedOnboardingRidingStyle = profile
+        userDefaults?.set(profile.rawValue, forKey: Self.onboardingRidingStyleDefaultsKey)
+        onOnboardingRidingStyleChanged?(profile)
         let currentItem = bikeGarage.bikes.first(where: { $0.id == bikeGarage.selectedBikeId })
-        let saved: Bool
+            ?? bikeGarage.bikes.first(where: { $0.bike.isDefault })
+            ?? bikeGarage.bikes.first
         if let currentItem {
-            saved = saveGarageBike(
+            return saveGarageBike(
                 id: currentItem.id,
                 name: currentItem.bike.name,
                 profile: profile,
                 isDefault: currentItem.bike.isDefault
             )
-        } else {
-            bikeGarage.valhallaProfile = profile
-            bikeGarage.valhallaProfileSubtitle = "Valhalla: \(profile.displayName) · По умолч."
-            bikeGarage.valhallaProfileTag = profile.upperTag
-            syncManualRouteWithActiveBikeProfile(previousProfile: previousProfile)
-            saved = true
         }
-        if saved && !atlasMap.isManualRouteBuilderActive && atlasMap.manualSelectedHexes.isEmpty {
-            regenerateQuest()
+        bikeGarage.valhallaProfile = profile
+        bikeGarage.valhallaProfileSubtitle = "Valhalla: \(profile.displayName) · По умолч."
+        bikeGarage.valhallaProfileTag = profile.upperTag
+        if forceRecompute || previousProfile != profile {
+            syncManualRouteWithActiveBikeProfile(previousProfile: forceRecompute ? (profile == .city ? .road : .city) : previousProfile)
         }
-        return saved
+        return true
     }
 
     @discardableResult
@@ -3458,10 +3571,19 @@ public final class TraVerseUiStore: ObservableObject {
 
     private func syncManualRouteWithActiveBikeProfile(previousProfile: BikeValhallaProfile) {
         let nextProfile = bikeGarage.valhallaProfile
-        if atlasMap.isManualRouteBuilderActive || !atlasMap.manualSelectedHexes.isEmpty {
+        if atlasMap.isManualRouteBuilderActive || !atlasMap.manualSelectedHexes.isEmpty || !atlasMap.exactWaypoints.isEmpty {
             atlasMap.manualRouteProfileTag = "VALHALLA · \(nextProfile.upperTag)"
         }
-        if previousProfile != nextProfile && !atlasMap.manualSelectedHexes.isEmpty {
+        guard previousProfile != nextProfile else { return }
+        if atlasMap.smartLoopSectorTitle != nil {
+            generateSmartFogLoop(preset: atlasMap.smartLoopPreset, variantIndex: atlasMap.smartLoopVariantIndex)
+        } else if !atlasMap.exactWaypoints.isEmpty {
+            launchExactRouteComputation(
+                waypoints: atlasMap.exactWaypoints,
+                returnToOrigin: atlasMap.manualRouteReturnToOrigin,
+                debounceNanoseconds: 0
+            )
+        } else if !atlasMap.manualSelectedHexes.isEmpty {
             launchManualRouteComputation(
                 selected: atlasMap.manualSelectedHexes,
                 returnToOrigin: atlasMap.manualRouteReturnToOrigin

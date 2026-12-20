@@ -964,9 +964,11 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
             stopBackgroundSession()
         } else if shouldStopForegroundOnly {
             manager.stopUpdatingLocation()
+            manager.stopUpdatingHeadingIfAvailable()
         } else if shouldStartForeground {
             manager.configureFitnessBackgroundSession(allowsBackgroundUpdates: false)
             manager.startUpdatingLocation()
+            manager.startUpdatingHeadingIfAvailable()
         }
         onAuthorizationChange?(mappedStatus, mappedAccuracy)
     }

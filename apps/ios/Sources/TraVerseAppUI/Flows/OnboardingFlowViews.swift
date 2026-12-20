@@ -17,7 +17,7 @@ public struct OnboardingWelcomeView: View {
 
         ZStack(alignment: .bottom) {
             TraVerseMapViewportBackdrop(
-                context: store.makeMapViewportContext(for: .atlasCorridor),
+                context: store.makeMapViewportContext(for: .coldStartFog),
                 provider: store.mapViewportProvider
             )
             .ignoresSafeArea()
@@ -235,12 +235,12 @@ public struct OnboardingRegionPackDownloadingView: View {
     ) -> String {
         let cityName = store.atlasMap.activePackName.isEmpty ? "города" : store.atlasMap.activePackName
         if isInterrupted {
-            return "Карта \(cityName) · пауза на \(progressPct)% — загрузится позже"
+            return "Карта: \(cityName) · пауза на \(progressPct)% — загрузится позже"
         }
         if let totalBytes = store.activePackTotalBytes, totalBytes > 0 {
             let totalMb = max(1, Int((Double(totalBytes) / (1024.0 * 1024.0)).rounded()))
             if isInstalled {
-                return "Карта \(cityName) · \(totalMb) МБ — готова офлайн"
+                return "Карта: \(cityName) · \(totalMb) МБ — готова к работе офлайн"
             }
             if progress > 0.0 {
                 let downloadedMb: Int
@@ -249,25 +249,25 @@ public struct OnboardingRegionPackDownloadingView: View {
                 } else {
                     downloadedMb = min(totalMb, Int((Double(totalMb) * progress).rounded()))
                 }
-                return "Карта \(cityName) · \(downloadedMb) МБ из \(totalMb) МБ — загружается в фоне"
+                return "Карта: \(cityName) · \(downloadedMb) МБ из \(totalMb) МБ — загружается в фоне"
             }
-            return "Карта \(cityName) · \(totalMb) МБ — загрузится в фоне"
+            return "Карта: \(cityName) · \(totalMb) МБ — загрузится в фоне"
         }
         if let parsedMb = parseMegabytes(from: store.atlasMap.activePackSizeLabel) {
             let totalMb = max(1, Int(parsedMb.rounded()))
             if isInstalled {
-                return "Карта \(cityName) · \(totalMb) МБ — готова офлайн"
+                return "Карта: \(cityName) · \(totalMb) МБ — готова к работе офлайн"
             }
             if progress > 0.0 {
                 let downloadedMb = min(totalMb, Int((parsedMb * progress).rounded()))
-                return "Карта \(cityName) · \(downloadedMb) МБ из \(totalMb) МБ — загружается в фоне"
+                return "Карта: \(cityName) · \(downloadedMb) МБ из \(totalMb) МБ — загружается в фоне"
             }
-            return "Карта \(cityName) · \(totalMb) МБ — загрузится в фоне"
+            return "Карта: \(cityName) · \(totalMb) МБ — загрузится в фоне"
         }
         if isInstalled {
-            return "Карта \(cityName) — готова офлайн"
+            return "Карта: \(cityName) — готова к работе офлайн"
         }
-        return "Карта \(cityName) — загрузится в фоне"
+        return "Карта: \(cityName) — загрузится в фоне"
     }
 
     internal static func parseMegabytes(from label: String) -> Double? {

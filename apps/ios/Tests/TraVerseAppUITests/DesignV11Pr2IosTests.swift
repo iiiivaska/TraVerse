@@ -77,7 +77,7 @@ final class DesignV11Pr2IosTests: XCTestCase {
 
     @MainActor
     func testFourTabArchitectureVisibilityBackParentsAndThemePropagation() {
-        XCTAssertEqual(TraVersePrimaryTab.allCases.map(\.title), ["Атлас", "Гараж", "Данные", "Настройки"])
+        XCTAssertEqual(TraVersePrimaryTab.allCases.map(\.title), ["Карта", "Журнал", "Гараж", "Настройки"])
 
         let store = TraVerseUiStore(initialRoute: .mapHomeDefault)
         XCTAssertTrue(store.showsBottomTabBar)
@@ -97,14 +97,14 @@ final class DesignV11Pr2IosTests: XCTestCase {
         XCTAssertEqual(store.currentRoute, .garageBikeDetail)
         XCTAssertTrue(store.showsBottomTabBar)
 
-        // Tab 3: Data -> push Backup hides Tab Bar and shows "Данные" Back parent.
+        // Tab 2: Journal -> push Backup hides Tab Bar and shows "Журнал" Back parent.
         store.selectTab(.data)
         XCTAssertEqual(store.currentRoute, .dataHub)
         XCTAssertTrue(store.showsBottomTabBar)
         store.navigate(to: .settingsBackupManualZip)
         XCTAssertFalse(store.showsBottomTabBar)
         XCTAssertTrue(store.showsBackButton)
-        XCTAssertEqual(store.backParentTitle, "Данные")
+        XCTAssertEqual(store.backParentTitle, "Журнал")
         store.navigateBack()
         XCTAssertEqual(store.currentRoute, .dataHub)
 

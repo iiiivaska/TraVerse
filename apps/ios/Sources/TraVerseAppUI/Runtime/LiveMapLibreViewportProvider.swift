@@ -167,6 +167,398 @@ public enum RouteLineLayerPolicy {
     public static let routeUsesDashPattern = false
 }
 
+public enum VectorFogLayerPolicy {
+    public static let fogFillSourceId = "vector-fog-fill-source"
+    public static let fogFillLayerId = "vector-fog-fill"
+    public static let fogFrontierSourceId = "vector-fog-frontier-source"
+    public static let fogFrontierHaloLayerId = "vector-fog-frontier-halo"
+    public static let fogFrontierStrokeLayerId = "vector-fog-frontier-stroke"
+    public static let frontierStrokeWidthPt: Double = 1.8
+    public static let frontierHaloWidthPt: Double = 3.0
+    public static let frontierHaloMaxOpacity: Double = 0.14
+    public static let revealUnionRadiusMeters: Double = 92.0
+
+    public static func fogFillOpacity(for theme: TvTheme) -> Double {
+        min(max(theme.mapFog.fog.alpha, 0.0), 1.0)
+    }
+
+    public static func frontierHaloOpacity(for theme: TvTheme) -> Double {
+        min(max(theme.mapFog.frontierHalo.alpha, 0.0), frontierHaloMaxOpacity)
+    }
+}
+
+public struct FogUnionGeometry: Sendable, Equatable {
+    public let revealedHoles: [[RedactedGeoPoint]]
+    public let enclosedFogIslands: [[RedactedGeoPoint]]
+    public let frontierRings: [[RedactedGeoPoint]]
+
+    public static let empty = FogUnionGeometry(revealedHoles: [], enclosedFogIslands: [], frontierRings: [])
+}
+
+public enum FogUnionContourBuilder {
+    private struct Vec2: Sendable {
+        var x: Double
+        var y: Double
+    }
+
+    private struct GridBucket: Hashable {
+        let x: Int
+        let y: Int
+    }
+
+    private struct EdgeKey: Hashable {
+        let x: Int
+        let y: Int
+        let horizontal: Bool
+    }
+
+    private struct DirectedSegment {
+        let fromKey: EdgeKey
+        let toKey: EdgeKey
+        let fromPoint: Vec2
+        let toPoint: Vec2
+    }
+
+    public static func build(
+        cells: [FogCellInput],
+        revealRadiusMeters: Double = VectorFogLayerPolicy.revealUnionRadiusMeters
+    ) -> FogUnionGeometry {
+        guard !cells.isEmpty else { return .empty }
+        let radius = max(30.0, revealRadiusMeters)
+
+        // Deduplicate & project into local equirectangular meters around centroid.
+        let meanLat = cells.reduce(0.0) { $0 + $1.centerLat } / Double(cells.count)
+        let meanLon = cells.reduce(0.0) { $0 + $1.centerLon } / Double(cells.count)
+        let metersPerDegLat = 111_320.0
+        let cosLat = max(0.15, cos(meanLat * .pi / 180.0))
+        let metersPerDegLon = metersPerDegLat * cosLat
+
+        var points: [Vec2] = []
+        points.reserveCapacity(cells.count)
+        for cell in cells where cell.centerLat.isFinite && cell.centerLon.isFinite {
+            let x = (cell.centerLon - meanLon) * metersPerDegLon
+            let y = (cell.centerLat - meanLat) * metersPerDegLat
+            points.append(Vec2(x: x, y: y))
+        }
+        guard !points.isEmpty else { return .empty }
+
+        let clusters = clusterPoints(points, linkDistanceMeters: radius * 3.1)
+        var revealedHoles: [[RedactedGeoPoint]] = []
+        var enclosedFogIslands: [[RedactedGeoPoint]] = []
+        var frontierRings: [[RedactedGeoPoint]] = []
+
+        for cluster in clusters {
+            let (holes, islands) = extractClusterContours(
+                points: cluster,
+                radius: radius,
+                meanLat: meanLat,
+                meanLon: meanLon,
+                metersPerDegLat: metersPerDegLat,
+                metersPerDegLon: metersPerDegLon
+            )
+            revealedHoles.append(contentsOf: holes)
+            enclosedFogIslands.append(contentsOf: islands)
+            frontierRings.append(contentsOf: holes)
+            frontierRings.append(contentsOf: islands)
+        }
+
+        return FogUnionGeometry(
+            revealedHoles: revealedHoles,
+            enclosedFogIslands: enclosedFogIslands,
+            frontierRings: frontierRings
+        )
+    }
+
+    private static func clusterPoints(_ points: [Vec2], linkDistanceMeters: Double) -> [[Vec2]] {
+        let cellSize = max(50.0, linkDistanceMeters)
+        let linkSq = linkDistanceMeters * linkDistanceMeters
+        var buckets: [GridBucket: [Int]] = [:]
+        buckets.reserveCapacity(points.count)
+        for (idx, p) in points.enumerated() {
+            let key = GridBucket(x: Int(floor(p.x / cellSize)), y: Int(floor(p.y / cellSize)))
+            buckets[key, default: []].append(idx)
+        }
+
+        var visited = Array(repeating: false, count: points.count)
+        var result: [[Vec2]] = []
+        var queue: [Int] = []
+
+        for startIdx in 0..<points.count where !visited[startIdx] {
+            visited[startIdx] = true
+            queue.removeAll(keepingCapacity: true)
+            queue.append(startIdx)
+            var cluster: [Vec2] = []
+            var head = 0
+            while head < queue.count {
+                let cur = queue[head]
+                head += 1
+                let p = points[cur]
+                cluster.append(p)
+                let bx = Int(floor(p.x / cellSize))
+                let by = Int(floor(p.y / cellSize))
+                for dx in -1...1 {
+                    for dy in -1...1 {
+                        guard let candidates = buckets[GridBucket(x: bx + dx, y: by + dy)] else { continue }
+                        for other in candidates where !visited[other] {
+                            let q = points[other]
+                            let ddx = p.x - q.x
+                            let ddy = p.y - q.y
+                            if ddx * ddx + ddy * ddy <= linkSq {
+                                visited[other] = true
+                                queue.append(other)
+                            }
+                        }
+                    }
+                }
+            }
+            result.append(cluster)
+        }
+        return result
+    }
+
+    private static func extractClusterContours(
+        points: [Vec2],
+        radius: Double,
+        meanLat: Double,
+        meanLon: Double,
+        metersPerDegLat: Double,
+        metersPerDegLon: Double
+    ) -> (holes: [[RedactedGeoPoint]], islands: [[RedactedGeoPoint]]) {
+        var minX = points[0].x
+        var maxX = points[0].x
+        var minY = points[0].y
+        var maxY = points[0].y
+        for p in points {
+            minX = min(minX, p.x)
+            maxX = max(maxX, p.x)
+            minY = min(minY, p.y)
+            maxY = max(maxY, p.y)
+        }
+
+        let span = max(maxX - minX, maxY - minY)
+        let step = max(12.0, (span + radius * 4.0) / 76.0)
+        let pad = radius + step * 2.5
+        let originX = minX - pad
+        let originY = minY - pad
+        let cols = max(4, Int(ceil((maxX + pad - originX) / step)))
+        let rows = max(4, Int(ceil((maxY + pad - originY) / step)))
+
+        let bucketSize = radius
+        var spatial: [GridBucket: [Vec2]] = [:]
+        spatial.reserveCapacity(points.count)
+        for p in points {
+            let key = GridBucket(x: Int(floor(p.x / bucketSize)), y: Int(floor(p.y / bucketSize)))
+            spatial[key, default: []].append(p)
+        }
+
+        func signedDistance(x: Double, y: Double) -> Double {
+            let bx = Int(floor(x / bucketSize))
+            let by = Int(floor(y / bucketSize))
+            var minDistSq = Double.greatestFiniteMagnitude
+            for dx in -2...2 {
+                for dy in -2...2 {
+                    guard let list = spatial[GridBucket(x: bx + dx, y: by + dy)] else { continue }
+                    for pt in list {
+                        let ddx = x - pt.x
+                        let ddy = y - pt.y
+                        let d2 = ddx * ddx + ddy * ddy
+                        if d2 < minDistSq { minDistSq = d2 }
+                    }
+                }
+            }
+            if minDistSq == Double.greatestFiniteMagnitude {
+                return radius * 2.0
+            }
+            return sqrt(minDistSq) - radius
+        }
+
+        let strideX = cols + 1
+        var field = Array(repeating: 0.0, count: (rows + 1) * strideX)
+        for j in 0...rows {
+            let py = originY + Double(j) * step
+            let rowOffset = j * strideX
+            for i in 0...cols {
+                let px = originX + Double(i) * step
+                field[rowOffset + i] = signedDistance(x: px, y: py)
+            }
+        }
+
+        func interp(_ v0: Double, _ v1: Double) -> Double {
+            let denom = v0 - v1
+            guard abs(denom) > 1e-9 else { return 0.5 }
+            return min(max(v0 / denom, 0.01), 0.99)
+        }
+
+        var outgoing: [EdgeKey: [DirectedSegment]] = [:]
+        for j in 0..<rows {
+            let y0 = originY + Double(j) * step
+            let y1 = y0 + step
+            let row0 = j * strideX
+            let row1 = (j + 1) * strideX
+            for i in 0..<cols {
+                let dBL = field[row0 + i]
+                let dBR = field[row0 + i + 1]
+                let dTR = field[row1 + i + 1]
+                let dTL = field[row1 + i]
+
+                let mask = (dBL < 0 ? 1 : 0)
+                    | (dBR < 0 ? 2 : 0)
+                    | (dTR < 0 ? 4 : 0)
+                    | (dTL < 0 ? 8 : 0)
+                if mask == 0 || mask == 15 { continue }
+
+                let x0 = originX + Double(i) * step
+                let x1 = x0 + step
+
+                let kBottom = EdgeKey(x: i, y: j, horizontal: true)
+                let kTop = EdgeKey(x: i, y: j + 1, horizontal: true)
+                let kLeft = EdgeKey(x: i, y: j, horizontal: false)
+                let kRight = EdgeKey(x: i + 1, y: j, horizontal: false)
+
+                let pBottom = Vec2(x: x0 + interp(dBL, dBR) * step, y: y0)
+                let pTop = Vec2(x: x0 + interp(dTL, dTR) * step, y: y1)
+                let pLeft = Vec2(x: x0, y: y0 + interp(dBL, dTL) * step)
+                let pRight = Vec2(x: x1, y: y0 + interp(dBR, dTR) * step)
+
+                func emit(_ fk: EdgeKey, _ fp: Vec2, _ tk: EdgeKey, _ tp: Vec2) {
+                    outgoing[fk, default: []].append(
+                        DirectedSegment(fromKey: fk, toKey: tk, fromPoint: fp, toPoint: tp)
+                    )
+                }
+
+                // CCW winding around revealed (d < 0) keeps revealed on the LEFT.
+                switch mask {
+                case 1:
+                    emit(kBottom, pBottom, kLeft, pLeft)
+                case 2:
+                    emit(kRight, pRight, kBottom, pBottom)
+                case 3:
+                    emit(kRight, pRight, kLeft, pLeft)
+                case 4:
+                    emit(kTop, pTop, kRight, pRight)
+                case 5:
+                    let dCenter = 0.25 * (dBL + dBR + dTR + dTL)
+                    if dCenter < 0 {
+                        emit(kBottom, pBottom, kRight, pRight)
+                        emit(kTop, pTop, kLeft, pLeft)
+                    } else {
+                        emit(kBottom, pBottom, kLeft, pLeft)
+                        emit(kTop, pTop, kRight, pRight)
+                    }
+                case 6:
+                    emit(kTop, pTop, kBottom, pBottom)
+                case 7:
+                    emit(kTop, pTop, kLeft, pLeft)
+                case 8:
+                    emit(kLeft, pLeft, kTop, pTop)
+                case 9:
+                    emit(kBottom, pBottom, kTop, pTop)
+                case 10:
+                    let dCenter = 0.25 * (dBL + dBR + dTR + dTL)
+                    if dCenter < 0 {
+                        emit(kLeft, pLeft, kBottom, pBottom)
+                        emit(kRight, pRight, kTop, pTop)
+                    } else {
+                        emit(kRight, pRight, kBottom, pBottom)
+                        emit(kLeft, pLeft, kTop, pTop)
+                    }
+                case 11:
+                    emit(kRight, pRight, kTop, pTop)
+                case 12:
+                    emit(kLeft, pLeft, kRight, pRight)
+                case 13:
+                    emit(kBottom, pBottom, kRight, pRight)
+                case 14:
+                    emit(kLeft, pLeft, kBottom, pBottom)
+                default:
+                    break
+                }
+            }
+        }
+
+        var holes: [[RedactedGeoPoint]] = []
+        var islands: [[RedactedGeoPoint]] = []
+
+        while let startKey = outgoing.keys.first {
+            guard var bucket = outgoing[startKey], !bucket.isEmpty else {
+                outgoing.removeValue(forKey: startKey)
+                continue
+            }
+            let firstSeg = bucket.removeLast()
+            if bucket.isEmpty {
+                outgoing.removeValue(forKey: startKey)
+            } else {
+                outgoing[startKey] = bucket
+            }
+
+            var loop: [Vec2] = [firstSeg.fromPoint, firstSeg.toPoint]
+            var currentKey = firstSeg.toKey
+            var safety = 0
+            while currentKey != startKey && safety < 20_000 {
+                safety += 1
+                guard var nextBucket = outgoing[currentKey], !nextBucket.isEmpty else { break }
+                let seg = nextBucket.removeLast()
+                if nextBucket.isEmpty {
+                    outgoing.removeValue(forKey: currentKey)
+                } else {
+                    outgoing[currentKey] = nextBucket
+                }
+                loop.append(seg.toPoint)
+                currentKey = seg.toKey
+            }
+
+            guard loop.count >= 4 else { continue }
+            if loop.count > 1 {
+                loop.removeLast()
+            }
+            let smoothed = chaikinSmoothClosed(loop)
+            guard smoothed.count >= 3 else { continue }
+
+            let area = signedPolygonArea(smoothed)
+            var geoRing: [RedactedGeoPoint] = smoothed.map { v in
+                RedactedGeoPoint(
+                    latDeg: meanLat + v.y / metersPerDegLat,
+                    lonDeg: meanLon + v.x / metersPerDegLon
+                )
+            }
+            if let first = geoRing.first {
+                geoRing.append(first)
+            }
+            if area >= 0 {
+                holes.append(geoRing)
+            } else {
+                islands.append(geoRing)
+            }
+        }
+
+        return (holes, islands)
+    }
+
+    private static func chaikinSmoothClosed(_ ring: [Vec2]) -> [Vec2] {
+        guard ring.count >= 3 else { return ring }
+        var out: [Vec2] = []
+        out.reserveCapacity(ring.count * 2)
+        for i in 0..<ring.count {
+            let p0 = ring[i]
+            let p1 = ring[(i + 1) % ring.count]
+            out.append(Vec2(x: 0.75 * p0.x + 0.25 * p1.x, y: 0.75 * p0.y + 0.25 * p1.y))
+            out.append(Vec2(x: 0.25 * p0.x + 0.75 * p1.x, y: 0.25 * p0.y + 0.75 * p1.y))
+        }
+        return out
+    }
+
+    private static func signedPolygonArea(_ ring: [Vec2]) -> Double {
+        guard ring.count >= 3 else { return 0.0 }
+        var sum = 0.0
+        for i in 0..<ring.count {
+            let a = ring[i]
+            let b = ring[(i + 1) % ring.count]
+            sum += a.x * b.y - b.x * a.y
+        }
+        return 0.5 * sum
+    }
+}
+
 @MainActor
 public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, ObservableObject {
     public nonisolated static let defaultOverviewCenter = RedactedGeoPoint(latDeg: 55.751244, lonDeg: 37.618423)
@@ -234,7 +626,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         style: TraVerseMapBackdropStyle,
         isLocationAuthorized: Bool
     ) -> Bool {
-        style != .sharePostcard && isLocationAuthorized
+        style != .sharePostcard && style != .coldStartFog && isLocationAuthorized
     }
 
     public nonisolated static func resolveRecenterTarget(
@@ -1092,6 +1484,7 @@ private struct AtlasMapView: UIViewRepresentable {
 
         if !isPostcard,
            settings.style != .privacyZoneEditor,
+           !settings.isRouteBuilderActive,
            !delegate.hasAutoCenteredOnUserLocation,
            let liveUser = Self.validCoordinate(from: map.userLocation?.location) ?? latestUserLocation {
             delegate.hasAutoCenteredOnUserLocation = true
@@ -1100,6 +1493,12 @@ private struct AtlasMapView: UIViewRepresentable {
                 zoomLevel: max(map.zoomLevel, 14),
                 animated: settings.animateCamera
             )
+        }
+
+        if settings.isRouteBuilderActive,
+           delegate.draggingWaypointId == nil,
+           (syncPlan.syncRoute || syncPlan.syncExactWaypoints || previous.settings.isRouteBuilderActive != settings.isRouteBuilderActive) {
+            delegate.fitCameraToRouteAndWaypoints(on: map, animated: settings.animateCamera)
         }
 
         if recenterRequested {
@@ -1296,6 +1695,42 @@ private struct AtlasMapView: UIViewRepresentable {
             camera.pitch = view.settings.isReliefMode ? 42 : 0
             map.camera = camera
             syncDynamicOverlays(on: map, style: style)
+            if view.settings.isRouteBuilderActive {
+                fitCameraToRouteAndWaypoints(on: map, animated: false)
+            }
+        }
+
+        func fitCameraToRouteAndWaypoints(on map: MLNMapView, animated: Bool) {
+            var coords: [CLLocationCoordinate2D] = []
+            coords.reserveCapacity(view.provider.exactWaypoints.count + view.provider.route.count)
+            for pin in view.provider.exactWaypoints {
+                coords.append(CLLocationCoordinate2D(latitude: pin.coordinate.latDeg, longitude: pin.coordinate.lonDeg))
+            }
+            for pt in view.provider.route {
+                coords.append(CLLocationCoordinate2D(latitude: pt.latDeg, longitude: pt.lonDeg))
+            }
+            guard coords.count >= 2 else { return }
+
+            var minLat = coords[0].latitude
+            var maxLat = coords[0].latitude
+            var minLon = coords[0].longitude
+            var maxLon = coords[0].longitude
+            for c in coords {
+                minLat = min(minLat, c.latitude)
+                maxLat = max(maxLat, c.latitude)
+                minLon = min(minLon, c.longitude)
+                maxLon = max(maxLon, c.longitude)
+            }
+            guard (maxLat - minLat) > 0.0002 || (maxLon - minLon) > 0.0002 else { return }
+
+            let bounds = MLNCoordinateBounds(
+                sw: CLLocationCoordinate2D(latitude: minLat, longitude: minLon),
+                ne: CLLocationCoordinate2D(latitude: maxLat, longitude: maxLon)
+            )
+            // INVARIANT: Safe Route Builder framing keeps every numbered pin clear of the top pill and bottom sheet.
+            let insets = UIEdgeInsets(top: 120, left: 48, bottom: 380, right: 48)
+            let fitted = map.cameraThatFitsCoordinateBounds(bounds, edgePadding: insets)
+            map.setCamera(fitted, withDuration: animated ? 0.28 : 0.0, animationTimingFunction: nil)
         }
 
         func syncDynamicOverlays(
@@ -1565,33 +2000,192 @@ private struct AtlasMapView: UIViewRepresentable {
         }
 
         private func syncFogOverlay(on map: MLNMapView, style: MLNStyle) {
-            if view.settings.isFogOverlayVisible, let controller = viewport?.controller {
-                let isRecording = view.settings.style == .sunlightActiveRide
-                controller.setRenderBudget(isRecording ? .hudCruise20Fps : .interactive60Fps)
-                controller.setFogStyle(
-                    LiveMapLibreViewportProvider.makeFogVisualConfig(
-                        theme: view.theme,
-                        isRecordingActive: isRecording
-                    )
-                )
-                if style.layer(withIdentifier: Self.fogLayerId) == nil {
-                    let layer = AtlasFogLayer(controller)
-                    let layerIds = style.layers.map(\.identifier)
-                    if let anchorId = FogLayerZOrderPolicy.lowestAnchorLayerId(in: layerIds),
-                       let anchorLayer = style.layer(withIdentifier: anchorId) {
-                        style.insertLayer(layer, below: anchorLayer)
-                    } else {
-                        style.addLayer(layer)
+            if let legacyFog = style.layer(withIdentifier: Self.fogLayerId) {
+                style.removeLayer(legacyFog)
+            }
+            let fogLayerIds = [
+                VectorFogLayerPolicy.fogFrontierStrokeLayerId,
+                VectorFogLayerPolicy.fogFrontierHaloLayerId,
+                VectorFogLayerPolicy.fogFillLayerId,
+            ]
+            let fogSourceIds = [
+                VectorFogLayerPolicy.fogFrontierSourceId,
+                VectorFogLayerPolicy.fogFillSourceId,
+            ]
+
+            guard view.settings.isFogOverlayVisible else {
+                for layerId in fogLayerIds {
+                    if let existing = style.layer(withIdentifier: layerId) {
+                        style.removeLayer(existing)
                     }
                 }
-                mapView(map, regionDidChangeAnimated: false)
-                (style.layer(withIdentifier: Self.fogLayerId) as? MLNCustomStyleLayer)?.setNeedsDisplay()
-            } else if let existingFog = style.layer(withIdentifier: Self.fogLayerId) {
-                style.removeLayer(existingFog)
+                for sourceId in fogSourceIds {
+                    if let existing = style.source(withIdentifier: sourceId) {
+                        style.removeSource(existing)
+                    }
+                }
+                return
+            }
+
+            let isColdOnboarding = view.settings.style == .coldStartFog
+            let shouldMaskPrivacy = view.settings.style == .sharePostcard && view.settings.privacyZoneMasked
+            let activeCells: [FogCellInput]
+            if isColdOnboarding {
+                activeCells = []
+            } else if shouldMaskPrivacy {
+                activeCells = LiveMapLibreViewportProvider.filterCells(
+                    view.provider.cells,
+                    excluding: view.provider.maskedPrivacyZones
+                )
+            } else {
+                activeCells = view.provider.cells
+            }
+
+            let unionGeo = FogUnionContourBuilder.build(cells: activeCells)
+            var worldCoords = [
+                CLLocationCoordinate2D(latitude: -85.0, longitude: -180.0),
+                CLLocationCoordinate2D(latitude: -85.0, longitude: 180.0),
+                CLLocationCoordinate2D(latitude: 85.0, longitude: 180.0),
+                CLLocationCoordinate2D(latitude: 85.0, longitude: -180.0),
+                CLLocationCoordinate2D(latitude: -85.0, longitude: -180.0),
+            ]
+            let holePolygons: [MLNPolygon] = unionGeo.revealedHoles.compactMap { ring in
+                guard ring.count >= 4 else { return nil }
+                var coords = ring.map { CLLocationCoordinate2D(latitude: $0.latDeg, longitude: $0.lonDeg) }
+                return MLNPolygon(coordinates: &coords, count: UInt(coords.count))
+            }
+            let worldFogPolygon = MLNPolygon(
+                coordinates: &worldCoords,
+                count: UInt(worldCoords.count),
+                interiorPolygons: holePolygons.isEmpty ? nil : holePolygons
+            )
+            var fogPolygons: [MLNPolygon] = [worldFogPolygon]
+            for island in unionGeo.enclosedFogIslands where island.count >= 4 {
+                var coords = island.map { CLLocationCoordinate2D(latitude: $0.latDeg, longitude: $0.lonDeg) }
+                fogPolygons.append(MLNPolygon(coordinates: &coords, count: UInt(coords.count)))
+            }
+            let fogFillShape: MLNShape = fogPolygons.count == 1
+                ? fogPolygons[0]
+                : MLNMultiPolygon(polygons: fogPolygons)
+
+            let frontierPolylines: [MLNPolyline] = unionGeo.frontierRings.compactMap { ring in
+                guard ring.count >= 4 else { return nil }
+                var coords = ring.map { CLLocationCoordinate2D(latitude: $0.latDeg, longitude: $0.lonDeg) }
+                return MLNPolyline(coordinates: &coords, count: UInt(coords.count))
+            }
+            let frontierShape: MLNShape = frontierPolylines.isEmpty
+                ? MLNShapeCollection(shapes: [])
+                : (frontierPolylines.count == 1 ? frontierPolylines[0] : MLNMultiPolyline(polylines: frontierPolylines))
+
+            let baseFogColor: UIColor = .init(view.theme.colors.mapFog)
+            let fogRgbColor = baseFogColor.withAlphaComponent(1.0)
+            let fogOpacity = VectorFogLayerPolicy.fogFillOpacity(for: view.theme)
+
+            let baseStrokeColor: UIColor = .init(view.theme.colors.mapFrontierStroke)
+            let strokeRgbColor = baseStrokeColor.withAlphaComponent(1.0)
+            let strokeOpacity = view.theme.mapFog.frontierStroke.alpha
+
+            let baseHaloColor: UIColor = .init(view.theme.colors.mapFrontierHalo)
+            let haloRgbColor = baseHaloColor.withAlphaComponent(1.0)
+            let haloOpacity = VectorFogLayerPolicy.frontierHaloOpacity(for: view.theme)
+
+            if let existingFillSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFillSourceId) as? MLNShapeSource {
+                existingFillSource.shape = fogFillShape
+            } else {
+                let fillSource = MLNShapeSource(
+                    identifier: VectorFogLayerPolicy.fogFillSourceId,
+                    shape: fogFillShape,
+                    options: nil
+                )
+                style.addSource(fillSource)
+            }
+
+            if let existingFrontierSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFrontierSourceId) as? MLNShapeSource {
+                existingFrontierSource.shape = frontierShape
+            } else {
+                let frontierSource = MLNShapeSource(
+                    identifier: VectorFogLayerPolicy.fogFrontierSourceId,
+                    shape: frontierShape,
+                    options: nil
+                )
+                style.addSource(frontierSource)
+            }
+
+            let anchorLayer: MLNStyleLayer? = {
+                let layerIds = style.layers.map(\.identifier)
+                guard let anchorId = FogLayerZOrderPolicy.lowestAnchorLayerId(in: layerIds) else { return nil }
+                return style.layer(withIdentifier: anchorId)
+            }()
+
+            if let fillLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFillLayerId) as? MLNFillStyleLayer {
+                fillLayer.fillColor = NSExpression(forConstantValue: fogRgbColor)
+                fillLayer.fillOpacity = NSExpression(forConstantValue: NSNumber(value: fogOpacity))
+            } else if let fillSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFillSourceId) {
+                let fillLayer = MLNFillStyleLayer(identifier: VectorFogLayerPolicy.fogFillLayerId, source: fillSource)
+                fillLayer.fillColor = NSExpression(forConstantValue: fogRgbColor)
+                fillLayer.fillOpacity = NSExpression(forConstantValue: NSNumber(value: fogOpacity))
+                if let anchorLayer {
+                    style.insertLayer(fillLayer, below: anchorLayer)
+                } else {
+                    style.addLayer(fillLayer)
+                }
+            }
+
+            if let haloLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFrontierHaloLayerId) as? MLNLineStyleLayer {
+                haloLayer.lineColor = NSExpression(forConstantValue: haloRgbColor)
+                haloLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: haloOpacity))
+                haloLayer.lineWidth = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierHaloWidthPt))
+                haloLayer.lineBlur = NSExpression(forConstantValue: NSNumber(value: 2.0))
+            } else if let frontierSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFrontierSourceId) {
+                let haloLayer = MLNLineStyleLayer(identifier: VectorFogLayerPolicy.fogFrontierHaloLayerId, source: frontierSource)
+                haloLayer.lineColor = NSExpression(forConstantValue: haloRgbColor)
+                haloLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: haloOpacity))
+                haloLayer.lineWidth = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierHaloWidthPt))
+                haloLayer.lineBlur = NSExpression(forConstantValue: NSNumber(value: 2.0))
+                haloLayer.lineJoin = NSExpression(forConstantValue: "round")
+                haloLayer.lineCap = NSExpression(forConstantValue: "round")
+                if let fillLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFillLayerId) {
+                    style.insertLayer(haloLayer, above: fillLayer)
+                } else if let anchorLayer {
+                    style.insertLayer(haloLayer, below: anchorLayer)
+                } else {
+                    style.addLayer(haloLayer)
+                }
+            }
+
+            if let strokeLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFrontierStrokeLayerId) as? MLNLineStyleLayer {
+                strokeLayer.lineColor = NSExpression(forConstantValue: strokeRgbColor)
+                strokeLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: strokeOpacity))
+                strokeLayer.lineWidth = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierStrokeWidthPt))
+            } else if let frontierSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFrontierSourceId) {
+                let strokeLayer = MLNLineStyleLayer(identifier: VectorFogLayerPolicy.fogFrontierStrokeLayerId, source: frontierSource)
+                strokeLayer.lineColor = NSExpression(forConstantValue: strokeRgbColor)
+                strokeLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: strokeOpacity))
+                strokeLayer.lineWidth = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierStrokeWidthPt))
+                strokeLayer.lineJoin = NSExpression(forConstantValue: "round")
+                strokeLayer.lineCap = NSExpression(forConstantValue: "round")
+                if let haloLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFrontierHaloLayerId) {
+                    style.insertLayer(strokeLayer, above: haloLayer)
+                } else if let anchorLayer {
+                    style.insertLayer(strokeLayer, below: anchorLayer)
+                } else {
+                    style.addLayer(strokeLayer)
+                }
             }
         }
 
         private func syncRouteOverlay(on style: MLNStyle) {
+            if view.settings.style == .coldStartFog {
+                for layerId in [Self.routeLayerId, Self.routeCasingLayerId] {
+                    if let existingLayer = style.layer(withIdentifier: layerId) {
+                        style.removeLayer(existingLayer)
+                    }
+                }
+                if let existingSource = style.source(withIdentifier: Self.routeSourceId) {
+                    style.removeSource(existingSource)
+                }
+                return
+            }
             let shouldMaskPrivacy = view.settings.style == .sharePostcard && view.settings.privacyZoneMasked
             let routeSegments: [[RedactedGeoPoint]] = shouldMaskPrivacy
                 ? LiveMapLibreViewportProvider.filterRouteSegments(view.provider.route, excluding: view.provider.maskedPrivacyZones)

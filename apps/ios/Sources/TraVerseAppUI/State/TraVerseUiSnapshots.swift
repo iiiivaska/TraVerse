@@ -75,8 +75,8 @@ public enum TraVerseThemePreference: String, CaseIterable, Identifiable, Sendabl
 
 public enum TraVersePrimaryTab: String, CaseIterable, Identifiable, Sendable, Equatable, Hashable {
     case atlas
-    case garage
     case data
+    case garage
     case settings
 
     public static let importBackup: TraVersePrimaryTab = .data
@@ -85,19 +85,19 @@ public enum TraVersePrimaryTab: String, CaseIterable, Identifiable, Sendable, Eq
 
     public var title: String {
         switch self {
-        case .atlas: return "Атлас"
+        case .atlas: return "Карта"
+        case .data: return "Журнал"
         case .garage: return "Гараж"
-        case .data: return "Данные"
         case .settings: return "Настройки"
         }
     }
 
     public var icon: TvIcon {
         switch self {
-        case .atlas: return .hexagon
-        case .garage: return .layers
-        case .data: return .refresh
-        case .settings: return .shield
+        case .atlas: return .map
+        case .data: return .journal
+        case .garage: return .bicycle
+        case .settings: return .settings
         }
     }
 }
@@ -586,6 +586,7 @@ public struct ActiveRideHudUiSnapshot: Sendable, Equatable {
     public var elapsedFormatted: String
     public var distanceKmFormatted: String
     public var avgSpeedKmhFormatted: String
+    public var liveSpeedKmhFormatted: String
     public var newHexesFormatted: String
     public var toQuestGoalKmFormatted: String
     public var progressFraction: Double
@@ -631,6 +632,7 @@ public struct ActiveRideHudUiSnapshot: Sendable, Equatable {
         elapsedFormatted: String = "00:42:18",
         distanceKmFormatted: String = "18.4",
         avgSpeedKmhFormatted: String = "28.4",
+        liveSpeedKmhFormatted: String? = nil,
         newHexesFormatted: String = "14",
         toQuestGoalKmFormatted: String = "6.2",
         progressFraction: Double = 0.63,
@@ -662,6 +664,7 @@ public struct ActiveRideHudUiSnapshot: Sendable, Equatable {
         self.elapsedFormatted = elapsedFormatted
         self.distanceKmFormatted = distanceKmFormatted
         self.avgSpeedKmhFormatted = avgSpeedKmhFormatted
+        self.liveSpeedKmhFormatted = liveSpeedKmhFormatted ?? avgSpeedKmhFormatted
         self.newHexesFormatted = newHexesFormatted
         self.toQuestGoalKmFormatted = toQuestGoalKmFormatted
         self.progressFraction = progressFraction
@@ -697,6 +700,7 @@ public struct ActiveRideHudUiSnapshot: Sendable, Equatable {
         elapsedFormatted: "00:00",
         distanceKmFormatted: "0.00",
         avgSpeedKmhFormatted: "0.0",
+        liveSpeedKmhFormatted: "0.0",
         newHexesFormatted: "000",
         toQuestGoalKmFormatted: "--",
         progressFraction: 0.0,

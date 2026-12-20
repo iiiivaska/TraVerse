@@ -332,7 +332,7 @@ final class Issue166BootMapHudTests: XCTestCase {
             isInterrupted: false,
             isInstalled: false
         )
-        XCTAssertEqual(midSubtitle, "Карта Moscow Center · 10 МБ из 20 МБ — загружается в фоне")
+        XCTAssertEqual(midSubtitle, "Карта: Moscow Center · 10 МБ из 20 МБ — загружается в фоне")
         XCTAssertFalse(midSubtitle.contains("68 МБ"))
         XCTAssertFalse(midSubtitle.contains("Valhalla"))
         XCTAssertFalse(midSubtitle.contains("H3"))
@@ -347,7 +347,7 @@ final class Issue166BootMapHudTests: XCTestCase {
             isInterrupted: false,
             isInstalled: false
         )
-        XCTAssertEqual(parsedSubtitle, "Карта Moscow Center · 10 МБ из 20 МБ — загружается в фоне")
+        XCTAssertEqual(parsedSubtitle, "Карта: Moscow Center · 10 МБ из 20 МБ — загружается в фоне")
 
         // Bug Hypothesis #1: concurrent retryRegionPackDownload calls must not launch two parallel downloads
         let firstTask = Task { @MainActor in
@@ -376,7 +376,7 @@ final class Issue166BootMapHudTests: XCTestCase {
             isInterrupted: false,
             isInstalled: true
         )
-        XCTAssertTrue(installedSubtitle.contains("готова офлайн"))
+        XCTAssertTrue(installedSubtitle.contains("готова к работе офлайн"))
     }
 
     @MainActor

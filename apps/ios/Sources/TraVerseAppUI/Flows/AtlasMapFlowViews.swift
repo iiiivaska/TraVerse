@@ -446,7 +446,7 @@ private struct AtlasRouteBuilderTopBar: View {
             let gainPart = store.atlasMap.manualRouteHasDemData
                 ? " · +\(Int(store.atlasMap.manualRouteElevationGainMeters.rounded())) м"
                 : ""
-            let hexPart = " · +\(store.atlasMap.manualRouteNewHexCount) новых"
+            let hexPart = " · +\(store.atlasMap.manualRouteNewHexCount) гексов"
             return "\(km) км\(gainPart)\(hexPart)"
         }
         if store.atlasMap.exactWaypoints.isEmpty {
@@ -462,7 +462,6 @@ private struct AtlasRouteBuilderBottomSheet: View {
     let onExportGpx: () -> Void
 
     var body: some View {
-        let sizing = TraVerseUiLayoutMetrics(theme: theme)
         let pillShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
         let ctaShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
         let hasPoints = !store.atlasMap.exactWaypoints.isEmpty
@@ -470,11 +469,23 @@ private struct AtlasRouteBuilderBottomSheet: View {
         let isRouting = store.atlasMap.isRoutingInProgress
 
         TvTactileDock(
-            showGrabHandle: true,
+            showGrabHandle: false,
             surfacePreference: store.surfaceGlassPreference,
             overrideReduceTransparency: store.overrideReduceTransparency
         ) {
             VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
+                HStack {
+                    Spacer(minLength: 0)
+                    Capsule()
+                        .fill(theme.colors.inkPrimary.opacity(0.20))
+                        .frame(
+                            width: theme.metrics.spacing2xl + theme.metrics.spacingMd,
+                            height: theme.metrics.spacingXs
+                        )
+                    Spacer(minLength: 0)
+                }
+                .accessibilityHidden(true)
+
                 if let toast = store.atlasMap.manualRouteToastMessage ?? store.atlasMap.errorMessage {
                     TvToast(message: toast, tone: store.atlasMap.manualRouteToastIsError ? .error : .info)
                 }
@@ -591,7 +602,7 @@ private struct AtlasRouteBuilderBottomSheet: View {
                         .minimumScaleFactor(0.85)
                 }
             }
-            .padding(.bottom, sizing.compactGap)
+            .padding(.bottom, theme.metrics.spacingLg)
         }
     }
 }

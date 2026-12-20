@@ -547,6 +547,10 @@ private final class TraVerseAppController: ObservableObject {
         }
         uiStore.atlasMap.locationTitle = "TRAVERSE · АТЛАС"
 
+        uiStore.onOnboardingRidingStyleChanged = { [weak bridge] profile in
+            bridge?.updateFallbackRidingStyle(profile)
+        }
+        bridge.updateFallbackRidingStyle(uiStore.selectedOnboardingRidingStyle)
         uiStore.applyGarageBikes(bridge.persistedBikesWithMileageSnapshot())
         await refreshDatabaseSummary(for: uiStore)
 
@@ -1018,6 +1022,8 @@ private final class TraVerseAppController: ObservableObject {
         guard !store.activeRide.isRideActive,
               !store.atlasMap.isManualRouteBuilderActive,
               store.atlasMap.manualSelectedHexes.isEmpty,
+              store.atlasMap.exactWaypoints.isEmpty,
+              store.atlasMap.smartLoopSectorTitle == nil,
               activePackDirectory != nil else { return }
         if let prev = lastQuestOriginUserLocation {
             let movedMeters = LiveLocationFixFilter.haversineMeters(
@@ -1086,7 +1092,10 @@ private final class TraVerseAppController: ObservableObject {
             store.atlasMap.activePackVersion = match.epoch
             store.atlasMap.locationTitle = localizedName
             await recalculateTerritoryStats()
-            if !store.atlasMap.isManualRouteBuilderActive && store.atlasMap.manualSelectedHexes.isEmpty {
+            if !store.atlasMap.isManualRouteBuilderActive
+                && store.atlasMap.manualSelectedHexes.isEmpty
+                && store.atlasMap.exactWaypoints.isEmpty
+                && store.atlasMap.smartLoopSectorTitle == nil {
                 await computeAndApplyQuest(for: store, variantIndex: questVariantIndex, updatePackMount: false)
             }
         }
@@ -1300,6 +1309,8 @@ private final class TraVerseAppController: ObservableObject {
         )
         let questCenter = originResolution.origin
         let nativeCore = appGraph?.nativeCore
+        let activeProfile = store.bikeGarage.valhallaProfile
+        bridge.updateFallbackRidingStyle(store.selectedOnboardingRidingStyle)
         questGeneration &+= 1
         let generation = questGeneration
         let result: ([RedactedGeoPoint], QuestRouteMetrics)? = await Task.detached(priority: .userInitiated) {
@@ -1313,12 +1324,14 @@ private final class TraVerseAppController: ObservableObject {
             )
             let routedPoints = (try? bridge.computeQuestPlannedRoute(
                 waypoints: plan.waypoints,
-                packDirectory: packDirectory
+                packDirectory: packDirectory,
+                profile: activeProfile
             ))?.map { RedactedGeoPoint(latDeg: $0.lat, lonDeg: $0.lon) } ?? []
             let metrics = bridge.computeQuestMetrics(
                 for: routedPoints,
                 regionName: regionName,
-                sectorTitle: plan.sectorTitle
+                sectorTitle: plan.sectorTitle,
+                profile: activeProfile
             )
             return (routedPoints, metrics)
         }.value
@@ -1328,7 +1341,9 @@ private final class TraVerseAppController: ObservableObject {
             startedGeneration: generation,
             currentGeneration: questGeneration,
             isManualRouteBuilderActive: store.atlasMap.isManualRouteBuilderActive,
-            hasManualSelectedHexes: !store.atlasMap.manualSelectedHexes.isEmpty
+            hasManualSelectedHexes: !store.atlasMap.manualSelectedHexes.isEmpty,
+            hasExactWaypoints: !store.atlasMap.exactWaypoints.isEmpty,
+            hasSmartFogLoop: store.atlasMap.smartLoopSectorTitle != nil
         ) else {
             return
         }
@@ -1406,7 +1421,11 @@ private final class TraVerseAppController: ObservableObject {
         activePackDisplayName = packName
 
         runtimeBridge?.updateInstalledPackDirectory(packDirectory)
-        if store.atlasMap.isManualRouteBuilderActive || !store.atlasMap.manualSelectedHexes.isEmpty {
+        if store.atlasMap.isManualRouteBuilderActive
+            || !store.atlasMap.manualSelectedHexes.isEmpty
+            || !store.atlasMap.exactWaypoints.isEmpty
+            || store.atlasMap.smartLoopSectorTitle != nil {
+            store.clearExactRoute(restoreAutoQuest: false)
             store.clearManualRoute(restoreAutoQuest: false)
             store.atlasMap.isManualRouteBuilderActive = false
         }
