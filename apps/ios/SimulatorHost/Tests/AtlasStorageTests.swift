@@ -292,4 +292,113 @@ final class AtlasStorageTests: XCTestCase {
         XCTAssertTrue(restoredShareable.contains(mainCell))
         XCTAssertFalse(restoredShareable.contains(hkCell))
     }
+
+    func testRideHistorySummaryUpdateMetadataDeleteAndApple513Isolation() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("pr6b-ride-history-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
+        let storage = LiveAtlasRideStorage(paths: paths)
+        let core = try DlopenNativeCoreBridge(
+            libraryPath: Bundle.main.privateFrameworksURL!.appendingPathComponent("libtraverse_native_core.dylib").path
+        )
+
+        let riderId = TraVerseUuidV7Generator.generate()
+        let bikeA = TraVerseUuidV7Generator.generate()
+        let bikeB = TraVerseUuidV7Generator.generate()
+        try storage.saveBikeSync(PersistedBike(
+            id: bikeA,
+            name: "Canyon Grizl CF 7",
+            valhallaProfile: .lightGravel,
+            isDefault: true,
+            createdAtMs: 1_760_000_000_000
+        ))
+        try storage.saveBikeSync(PersistedBike(
+            id: bikeB,
+            name: "Cervélo Soloist",
+            valhallaProfile: .road,
+            isDefault: false,
+            createdAtMs: 1_760_000_000_001
+        ))
+
+        let mainPoint = NativeTrackPoint(timestampMs: 1_760_010_000_000, lat: 55.7558, lon: 37.6173, altitude: 145.0)
+        let mainCell = try core.latLngToCell(lat: mainPoint.lat, lon: mainPoint.lon, resolution: 10)
+        let mainRes7 = try core.cellToParent(mainCell, resolution: 7)
+        let mainStartRes8 = try core.latLngToCell(lat: mainPoint.lat, lon: mainPoint.lon, resolution: 8)
+        let mainRideId = TraVerseUuidV7Generator.generate(timestampMs: 1_760_010_000_000)
+
+        try storage.saveMainRideSync(record: AtlasMainRideRecord(
+            rideId: mainRideId,
+            riderId: riderId,
+            bikeId: bikeA,
+            title: "Morning Gravel",
+            startedAtMs: 1_760_010_000_000,
+            endedAtMs: 1_760_013_600_000,
+            distanceMeters: 24_000.0,
+            startH3Res8: mainStartRes8,
+            unlockedHexIds: [mainCell],
+            res7FilterHexIds: [mainRes7],
+            sourceProvider: "NATIVE_GPS",
+            fixes: [
+                mainPoint,
+                NativeTrackPoint(timestampMs: 1_760_013_600_000, lat: 55.7620, lon: 37.6280, altitude: 162.0),
+            ]
+        ))
+
+        let hkPoint = NativeTrackPoint(timestampMs: 1_760_020_000_000, lat: 55.8020, lon: 37.7020, altitude: 150.0)
+        let hkCell = try core.latLngToCell(lat: hkPoint.lat, lon: hkPoint.lon, resolution: 10)
+        let hkAdapter = LiveHealthKitImportAdapter(
+            store: Store(workout: CyclingWorkout(id: UUID(), startMs: 1_760_020_000_000, endMs: 1_760_022_000_000, distance: 11_000.0) {
+                [hkPoint]
+            }),
+            storage: storage,
+            nativeCore: core,
+            riderID: riderId
+        )
+        let hkImport = try await hkAdapter.requestAuthorizationAndImportRides()
+        XCTAssertEqual(hkImport.importedRideCount, 1)
+
+        // 1. Fast summaries ordered started_at_ms DESC without track_json
+        let summaries = try storage.allRideSummariesSync()
+        XCTAssertEqual(summaries.count, 2)
+        XCTAssertEqual(summaries[0].provenance.sourceProvider, .appleHealthKit)
+        XCTAssertFalse(summaries[0].provenance.socialVisibilityEligible)
+        XCTAssertEqual(summaries[1].id, mainRideId)
+        XCTAssertEqual(summaries[1].unlockedHexCount, 1)
+        let hkRideId = summaries[0].id
+
+        // 2. Lazy full ride detail decodes track segments
+        let loadedMain = try XCTUnwrap(storage.rideByIdSync(rideId: mainRideId))
+        XCTAssertEqual(loadedMain.track?.segments.first?.points.count, 2)
+        XCTAssertTrue(loadedMain.isExternalShareAllowed)
+        let loadedHk = try XCTUnwrap(storage.rideByIdSync(rideId: hkRideId))
+        XCTAssertFalse(loadedHk.isExternalShareAllowed)
+
+        // 3. Reassign main ride from bikeA -> bikeB atomically shifts odometer in main.sqlite
+        XCTAssertTrue(try storage.updateRideMetadataSync(rideId: mainRideId, title: "Updated Road", bikeId: bikeB))
+        let bikesAfterShift = try storage.listBikesWithMileageSync()
+        XCTAssertEqual(try XCTUnwrap(bikesAfterShift.first(where: { $0.id == bikeA })).totalDistanceMeters, 0.0, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(bikesAfterShift.first(where: { $0.id == bikeB })).totalDistanceMeters, 24_000.0, accuracy: 0.01)
+
+        // 4. Apple 5.1.3 isolation: updating HK ride metadata NEVER modifies main.sqlite bikes.cumulative_distance_meters
+        XCTAssertTrue(try storage.updateRideMetadataSync(rideId: hkRideId, title: "Apple Watch Park", bikeId: bikeA))
+        let reloadedHk = try XCTUnwrap(storage.rideByIdSync(rideId: hkRideId))
+        XCTAssertEqual(reloadedHk.title, "Apple Watch Park")
+        let bikesAfterHkEdit = try storage.listBikesWithMileageSync()
+        XCTAssertEqual(try XCTUnwrap(bikesAfterHkEdit.first(where: { $0.id == bikeA })).totalDistanceMeters, 0.0, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(bikesAfterHkEdit.first(where: { $0.id == bikeB })).totalDistanceMeters, 24_000.0, accuracy: 0.01)
+
+        // 5. Deleting main ride updates odometer and recomputes unlocked_hexes.sqlite cache
+        XCTAssertTrue(try storage.deleteRideSync(rideId: mainRideId))
+        XCTAssertNil(try storage.rideByIdSync(rideId: mainRideId))
+        let bikesAfterDelete = try storage.listBikesWithMileageSync()
+        XCTAssertEqual(try XCTUnwrap(bikesAfterDelete.first(where: { $0.id == bikeB })).totalDistanceMeters, 0.0, accuracy: 0.01)
+        let cellsAfterMainDelete = Set(try storage.unlockedCellIDsSync())
+        XCTAssertFalse(cellsAfterMainDelete.contains(mainCell))
+        XCTAssertTrue(cellsAfterMainDelete.contains(hkCell))
+
+        // 6. Deleting HK ride recomputes unlocked_hexes.sqlite cleanly
+        XCTAssertTrue(try storage.deleteRideSync(rideId: hkRideId))
+        XCTAssertTrue(try storage.allRideSummariesSync().isEmpty)
+        XCTAssertTrue(try storage.unlockedCellIDsSync().isEmpty)
+    }
 }

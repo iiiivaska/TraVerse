@@ -29,7 +29,10 @@ public struct DataHubView: View {
                 .tvTextStyle(theme.typography.headingH1)
                 .foregroundStyle(theme.colors.inkPrimary)
 
-            // Card 0: Territory Island & 4 Achievement Pillars Dashboard (v1.1-C, Apple 5.1.3 HealthKit-free)
+            // Card 0: Ride History Ledger (v1.2-D SQLite summaries without track_json)
+            RideHistoryLedgerSection(store: store)
+
+            // Card 1: Territory Island & 4 Achievement Pillars Dashboard (v1.1-C, Apple 5.1.3 HealthKit-free)
             territoryDashboardCard(cardShape: cardShape, chipShape: chipShape, metricShape: metricShape, sizing: sizing)
 
             // Card 1: Activity Import (FIT / GPX / TCX / ZIP + Apple Health on iOS)

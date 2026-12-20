@@ -21,35 +21,106 @@ public enum TraVerseFlow: String, CaseIterable, Sendable, Equatable, Hashable, I
     }
 }
 
-public enum TraVerseScreenRoute: String, CaseIterable, Sendable, Equatable, Hashable, Identifiable {
-    case onboardingWelcome = "Onboarding/Welcome/ZeroLogin"
-    case onboardingRegionPack = "Onboarding/RegionPack/Downloading"
-    case onboardingImportHealthKit = "Onboarding/Import/HealthKitOneTap"
-    case onboardingTrialSoftSkip = "Onboarding/Trial/SoftSkip"
+public enum TraVerseScreenRoute: CaseIterable, Sendable, Equatable, Hashable, Identifiable {
+    case onboardingWelcome
+    case onboardingRegionPack
+    case onboardingImportHealthKit
+    case onboardingTrialSoftSkip
 
-    case mapHomeDefault = "Map/Home/Default"
-    case mapHomeDark = "Map/Home/Dark"
-    case mapHomeOffline = "Map/Home/Offline"
-    case mapHomeColdStartFog = "Map/Home/ColdStartFog"
-    case mapReliefModeToggle = "Map/ReliefMode/Toggle"
+    case mapHomeDefault
+    case mapHomeDark
+    case mapHomeOffline
+    case mapHomeColdStartFog
+    case mapReliefModeToggle
 
-    case rideHudActiveSunlight = "RideHUD/Active/SunlightHighContrast"
-    case rideHudActiveNight = "RideHUD/Active/NightHybrid"
-    case rideHudGpsLostTunnel = "RideHUD/Anomaly/GpsLostTunnel"
-    case postRideAntiCheat = "PostRide/AntiCheat/SuspectedMotorized"
-    case postRideShareCard = "PostRide/ShareCard/PrivacyZone"
+    case rideHudActiveSunlight
+    case rideHudActiveNight
+    case rideHudGpsLostTunnel
+    case postRideAntiCheat
+    case postRideShareCard
 
-    case dataHub = "Data/Hub/Light"
-    case dataMilestoneShareCard = "Data/MilestoneShareCard/9x16"
-    case settingsHub = "Settings/Hub/Light"
-    case importLocalBulkZip = "Import/Local/BulkZip"
-    case settingsPrivacyZoneEdit = "Settings/PrivacyZone/Edit"
-    case garageBikeDetail = "Garage/BikeDetail/Default"
-    case garageEditBike = "Garage/EditBike/SecondaryBack"
-    case settingsBackupManualZip = "Settings/Backup/ManualZip"
+    case dataHub
+    case dataMilestoneShareCard
+    case rideDetail(rideId: String)
+    case settingsHub
+    case importLocalBulkZip
+    case settingsPrivacyZoneEdit
+    case garageBikeDetail
+    case garageEditBike
+    case settingsBackupManualZip
 
-    case paywallProOffer = "Paywall/Pro/Offer"
-    case paywallProFreeComparison = "Paywall/Pro/FreeComparison"
+    case paywallProOffer
+    case paywallProFreeComparison
+
+    public static let allCases: [TraVerseScreenRoute] = [
+        .onboardingWelcome,
+        .onboardingRegionPack,
+        .onboardingImportHealthKit,
+        .onboardingTrialSoftSkip,
+        .mapHomeDefault,
+        .mapHomeDark,
+        .mapHomeOffline,
+        .mapHomeColdStartFog,
+        .mapReliefModeToggle,
+        .rideHudActiveSunlight,
+        .rideHudActiveNight,
+        .rideHudGpsLostTunnel,
+        .postRideAntiCheat,
+        .postRideShareCard,
+        .dataHub,
+        .dataMilestoneShareCard,
+        .settingsHub,
+        .importLocalBulkZip,
+        .settingsPrivacyZoneEdit,
+        .garageBikeDetail,
+        .garageEditBike,
+        .settingsBackupManualZip,
+        .paywallProOffer,
+        .paywallProFreeComparison,
+    ]
+
+    public var rawValue: String {
+        switch self {
+        case .onboardingWelcome: return "Onboarding/Welcome/ZeroLogin"
+        case .onboardingRegionPack: return "Onboarding/RegionPack/Downloading"
+        case .onboardingImportHealthKit: return "Onboarding/Import/HealthKitOneTap"
+        case .onboardingTrialSoftSkip: return "Onboarding/Trial/SoftSkip"
+        case .mapHomeDefault: return "Map/Home/Default"
+        case .mapHomeDark: return "Map/Home/Dark"
+        case .mapHomeOffline: return "Map/Home/Offline"
+        case .mapHomeColdStartFog: return "Map/Home/ColdStartFog"
+        case .mapReliefModeToggle: return "Map/ReliefMode/Toggle"
+        case .rideHudActiveSunlight: return "RideHUD/Active/SunlightHighContrast"
+        case .rideHudActiveNight: return "RideHUD/Active/NightHybrid"
+        case .rideHudGpsLostTunnel: return "RideHUD/Anomaly/GpsLostTunnel"
+        case .postRideAntiCheat: return "PostRide/AntiCheat/SuspectedMotorized"
+        case .postRideShareCard: return "PostRide/ShareCard/PrivacyZone"
+        case .dataHub: return "Data/Hub/Light"
+        case .dataMilestoneShareCard: return "Data/MilestoneShareCard/9x16"
+        case .rideDetail(let rideId): return "Data/RideDetail/\(rideId)"
+        case .settingsHub: return "Settings/Hub/Light"
+        case .importLocalBulkZip: return "Import/Local/BulkZip"
+        case .settingsPrivacyZoneEdit: return "Settings/PrivacyZone/Edit"
+        case .garageBikeDetail: return "Garage/BikeDetail/Default"
+        case .garageEditBike: return "Garage/EditBike/SecondaryBack"
+        case .settingsBackupManualZip: return "Settings/Backup/ManualZip"
+        case .paywallProOffer: return "Paywall/Pro/Offer"
+        case .paywallProFreeComparison: return "Paywall/Pro/FreeComparison"
+        }
+    }
+
+    public init?(rawValue: String) {
+        if rawValue.hasPrefix("Data/RideDetail/") {
+            let rideId = String(rawValue.dropFirst("Data/RideDetail/".count))
+            guard !rideId.isEmpty else { return nil }
+            self = .rideDetail(rideId: rideId)
+            return
+        }
+        guard let matched = Self.allCases.first(where: { $0.rawValue == rawValue }) else {
+            return nil
+        }
+        self = matched
+    }
 
     public var id: String { rawValue }
 
@@ -61,7 +132,7 @@ public enum TraVerseScreenRoute: String, CaseIterable, Sendable, Equatable, Hash
             return .atlasMap
         case .rideHudActiveSunlight, .rideHudActiveNight, .rideHudGpsLostTunnel, .postRideAntiCheat, .postRideShareCard:
             return .activeRide
-        case .dataHub, .dataMilestoneShareCard, .settingsHub, .importLocalBulkZip, .settingsPrivacyZoneEdit, .garageBikeDetail, .garageEditBike, .settingsBackupManualZip:
+        case .dataHub, .dataMilestoneShareCard, .rideDetail, .settingsHub, .importLocalBulkZip, .settingsPrivacyZoneEdit, .garageBikeDetail, .garageEditBike, .settingsBackupManualZip:
             return .importPrivacyGarageBackup
         case .paywallProOffer, .paywallProFreeComparison:
             return .paywall
@@ -86,6 +157,7 @@ public enum TraVerseScreenRoute: String, CaseIterable, Sendable, Equatable, Hash
         case .postRideShareCard: return "88:839"
         case .dataHub: return "179:1135"
         case .dataMilestoneShareCard: return "179:1136"
+        case .rideDetail: return "179:1135"
         case .settingsHub: return "179:1208"
         case .importLocalBulkZip: return "88:898"
         case .settingsPrivacyZoneEdit: return "88:958"

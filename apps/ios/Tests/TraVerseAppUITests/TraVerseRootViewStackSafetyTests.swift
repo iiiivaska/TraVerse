@@ -7,9 +7,10 @@ final class TraVerseRootViewStackSafetyTests: XCTestCase {
     @MainActor
     func testRootViewErasesEveryRouteToAnyViewAndConstructsCleanly() {
         let store = TraVerseUiStore()
-        XCTAssertEqual(TraVerseScreenRoute.allCases.count, 24)
+        let allRoutes = TraVerseScreenRoute.allCases + [.rideDetail(rideId: "01900000-0000-7000-8000-000000000001")]
+        XCTAssertEqual(allRoutes.count, 25)
 
-        for route in TraVerseScreenRoute.allCases {
+        for route in allRoutes {
             store.navigate(to: route)
             let screenView = TraVerseRootView.makeScreenView(for: route, store: store)
             XCTAssertTrue(type(of: screenView) == AnyView.self, "Route \(route.rawValue) must erase to AnyView")
@@ -27,6 +28,7 @@ final class TraVerseRootViewStackSafetyTests: XCTestCase {
         XCTAssertLessThanOrEqual(MemoryLayout<OnboardingTrialSoftSkipView>.size, 256)
         XCTAssertLessThanOrEqual(MemoryLayout<PaywallProOfferView>.size, 256)
         XCTAssertLessThanOrEqual(MemoryLayout<DataHubView>.size, 256)
+        XCTAssertLessThanOrEqual(MemoryLayout<RideDetailView>.size, 256)
         XCTAssertLessThanOrEqual(MemoryLayout<SettingsHubView>.size, 256)
         XCTAssertLessThanOrEqual(MemoryLayout<GarageBikeDetailView>.size, 256)
         XCTAssertLessThanOrEqual(MemoryLayout<RideHudActiveSunlightView>.size, 256)

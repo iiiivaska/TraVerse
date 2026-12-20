@@ -456,6 +456,30 @@ private final class TraVerseAppController: ObservableObject {
             guard let self, let currentStore = self.store else { return }
             await self.computeAndApplyQuest(for: currentStore, variantIndex: self.questVariantIndex, updatePackMount: false)
         }
+        uiStore.onLoadRideSummaries = { [weak bridge] in
+            guard let bridge else { return [] }
+            return try await Task.detached(priority: .userInitiated) {
+                try bridge.allRideSummaries()
+            }.value
+        }
+        uiStore.onLoadRideDetail = { [weak bridge] rideId in
+            guard let bridge else { return nil }
+            return try await Task.detached(priority: .userInitiated) {
+                try bridge.rideDetail(rideId: rideId)
+            }.value
+        }
+        uiStore.onUpdateRideMetadata = { [weak bridge] rideId, title, bikeId in
+            guard let bridge else { return false }
+            return try await Task.detached(priority: .userInitiated) {
+                try bridge.updateRideMetadata(rideId: rideId, title: title, bikeId: bikeId)
+            }.value
+        }
+        uiStore.onDeleteRide = { [weak bridge] rideId in
+            guard let bridge else { return false }
+            return try await Task.detached(priority: .userInitiated) {
+                try bridge.deleteRide(rideId: rideId)
+            }.value
+        }
         syncRegionPackManagerState(for: uiStore)
 
         let restoredPersistedZones = bridge.persistedZonesSnapshot()
@@ -495,6 +519,7 @@ private final class TraVerseAppController: ObservableObject {
             await applyInstalledPack(at: installedPack, to: uiStore, catalogEntry: nil)
         }
         uiStore.refreshTerritoryDashboard()
+        uiStore.refreshRideHistory()
 
         if let recovered = try? await walRecorder.recoverPendingRides(into: bridge).last {
             uiStore.applyRecoveredWalRide(recovered)
@@ -532,6 +557,10 @@ private final class TraVerseAppController: ObservableObject {
         if args.contains("--qa-seed-pr6"), let bridge = runtimeBridge, let nativeCore = appGraph?.nativeCore {
             seedDebugPr6FixtureIfNeeded(store: store, bridge: bridge, nativeCore: nativeCore)
         }
+        var seededPr6bRideIds: (gpsRideId: String, hkRideId: String)?
+        if args.contains("--qa-seed-pr6b"), let bridge = runtimeBridge, let nativeCore = appGraph?.nativeCore {
+            seededPr6bRideIds = seedDebugPr6bFixtureIfNeeded(store: store, bridge: bridge, nativeCore: nativeCore)
+        }
         if let routeIdx = args.firstIndex(of: "--qa-route"), routeIdx + 1 < args.count {
             let rawRoute = args[routeIdx + 1]
             switch rawRoute {
@@ -541,6 +570,16 @@ private final class TraVerseAppController: ObservableObject {
                 store.selectTab(.data)
             case "milestone":
                 store.openMilestonePostcard()
+            case "ride-detail":
+                store.selectTab(.data)
+                if let rideId = seededPr6bRideIds?.gpsRideId {
+                    store.openRideDetail(rideId: rideId)
+                }
+            case "ride-detail-hk":
+                store.selectTab(.data)
+                if let hkId = seededPr6bRideIds?.hkRideId {
+                    store.openRideDetail(rideId: hkId)
+                }
             default:
                 break
             }
@@ -633,6 +672,191 @@ private final class TraVerseAppController: ObservableObject {
         store.atlasMap.activePackName = "Москва"
         store.applyGarageBikes(bridge.persistedBikesWithMileageSnapshot())
         store.refreshTerritoryDashboard()
+    }
+
+    private func seedDebugPr6bFixtureIfNeeded(
+        store: TraVerseUiStore,
+        bridge: TraVerseLiveRuntimeBridge,
+        nativeCore: any NativeCoreBridging
+    ) -> (gpsRideId: String, hkRideId: String) {
+        if bridge.persistedBikesWithMileageSnapshot().isEmpty {
+            _ = bridge.saveBike(
+                id: nil,
+                name: "Canyon Grizl CF 7",
+                profile: .lightGravel,
+                chainKmOffset: 0.0,
+                chainKmLimit: 300.0,
+                padsKmOffset: 0.0,
+                padsKmLimit: 1500.0,
+                isDefault: true
+            )
+            _ = bridge.saveBike(
+                id: nil,
+                name: "Cervélo Soloist",
+                profile: .road,
+                chainKmOffset: 0.0,
+                chainKmLimit: 400.0,
+                padsKmOffset: 0.0,
+                padsKmLimit: 1500.0,
+                isDefault: false
+            )
+        }
+        let bikes = bridge.persistedBikesWithMileageSnapshot()
+        let gravelBikeId = bikes.first?.id
+        let roadBikeId = bikes.count > 1 ? bikes[1].id : gravelBikeId
+
+        if bridge.persistedZonesSnapshot().isEmpty {
+            _ = bridge.savePrivacyZoneReturningId(
+                name: "Дом",
+                radiusMeters: 500.0,
+                center: RedactedGeoPoint(latDeg: 55.7520, lonDeg: 37.6150),
+                updateExisting: false,
+                targetZoneId: nil
+            )
+        }
+
+        let existingSummaries = (try? bridge.allRideSummaries()) ?? []
+        if let existingGps = existingSummaries.first(where: { $0.provenance.sourceProvider == .nativeGps }),
+           let existingHk = existingSummaries.first(where: { $0.provenance.sourceProvider == .appleHealthKit }) {
+            store.applyGarageBikes(bikes)
+            store.refreshTerritoryDashboard()
+            store.refreshRideHistory()
+            return (existingGps.id, existingHk.id)
+        }
+
+        let riderId = Self.loadOrCreateLocalRiderID()
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1_000.0)
+        let gpsRideId = TraVerseUuidV7Generator.generate(timestampMs: nowMs - 7_200_000)
+        let gpxRideId = TraVerseUuidV7Generator.generate(timestampMs: nowMs - 86_400_000)
+        let hkRideId = TraVerseUuidV7Generator.generate(timestampMs: nowMs - 172_800_000)
+
+        var gpsFixes: [NativeTrackPoint] = []
+        for step in 0..<48 {
+            let t = Double(step) / 47.0
+            let lat = 55.7440 + t * 0.0220 + sin(t * .pi * 2.0) * 0.0025
+            let lon = 37.5960 + t * 0.0440
+            let alt = Float(132.0 + sin(t * .pi) * 46.0 + cos(t * .pi * 4.0) * 7.5)
+            gpsFixes.append(NativeTrackPoint(
+                timestampMs: nowMs - 7_200_000 + Int64(step) * 75_000,
+                lat: lat,
+                lon: lon,
+                altitude: alt,
+                accuracy: 4.0,
+                speed: 6.8,
+                segment: 0
+            ))
+        }
+        let gpsCells = ((try? nativeCore.trackToCells(gpsFixes, resolution: 10)) ?? []).sorted()
+        let gpsRes7 = Set(gpsCells.compactMap { try? nativeCore.cellToParent($0, resolution: 7) }).sorted()
+        let gpsStartRes8 = (try? nativeCore.latLngToCell(lat: 55.7440, lon: 37.5960, resolution: 8)) ?? 0x881f1d4817fffff
+        try? atlasStorage?.saveMainRideSync(record: AtlasMainRideRecord(
+            rideId: gpsRideId,
+            riderId: riderId,
+            bikeId: gravelBikeId,
+            title: "Утренний гревел · Набережные",
+            startedAtMs: nowMs - 7_200_000,
+            endedAtMs: nowMs - 3_600_000,
+            distanceMeters: 24_600.0,
+            startH3Res8: gpsStartRes8,
+            unlockedHexIds: gpsCells,
+            res7FilterHexIds: gpsRes7,
+            sourceProvider: "NATIVE_GPS",
+            fixes: gpsFixes
+        ))
+
+        var gpxFixes: [NativeTrackPoint] = []
+        for step in 0..<24 {
+            let t = Double(step) / 23.0
+            let lat = 55.7360 - t * 0.0060
+            let lon = 37.5900 + t * 0.0240
+            let alt = Float(140.0 + sin(t * .pi) * 28.0)
+            gpxFixes.append(NativeTrackPoint(
+                timestampMs: nowMs - 86_400_000 + Int64(step) * 150_000,
+                lat: lat,
+                lon: lon,
+                altitude: alt,
+                accuracy: 5.0,
+                speed: 7.5,
+                segment: 0
+            ))
+        }
+        let gpxCells = ((try? nativeCore.trackToCells(gpxFixes, resolution: 10)) ?? []).sorted()
+        let gpxRes7 = Set(gpxCells.compactMap { try? nativeCore.cellToParent($0, resolution: 7) }).sorted()
+        let gpxStartRes8 = (try? nativeCore.latLngToCell(lat: 55.7360, lon: 37.5900, resolution: 8)) ?? 0x881f1d4817fffff
+        try? atlasStorage?.saveMainRideSync(record: AtlasMainRideRecord(
+            rideId: gpxRideId,
+            riderId: riderId,
+            bikeId: roadBikeId,
+            title: "Крылатские холмы · Импорт GPX",
+            startedAtMs: nowMs - 86_400_000,
+            endedAtMs: nowMs - 82_200_000,
+            distanceMeters: 34_200.0,
+            startH3Res8: gpxStartRes8,
+            unlockedHexIds: gpxCells,
+            res7FilterHexIds: gpxRes7,
+            sourceProvider: "FILE_IMPORT_GPX",
+            fixes: gpxFixes
+        ))
+
+        let hkCell = (try? nativeCore.latLngToCell(lat: 55.7680, lon: 37.6320, resolution: 10)) ?? 0x8a1f1d481707fff
+        let hkRes7 = (try? nativeCore.cellToParent(hkCell, resolution: 7)) ?? 0x871f1d481ffffff
+        let hkStartRes8 = (try? nativeCore.latLngToCell(lat: 55.7680, lon: 37.6320, resolution: 8)) ?? 0x881f1d4817fffff
+        let hkRideObj: [String: Any] = [
+            "id": hkRideId,
+            "riderId": riderId,
+            "title": "Тренировка Apple Watch · Парк",
+            "startedAtMs": nowMs - 172_800_000,
+            "endedAtMs": nowMs - 170_400_000,
+            "distanceMeters": 14_800.0,
+            "startH3Res8": Int64(bitPattern: hkStartRes8),
+            "unlockedHexIds": [Int64(bitPattern: hkCell)],
+            "res7FilterHexIds": [Int64(bitPattern: hkRes7)],
+            "h3LibraryVersion": 4,
+            "hexSetFormatVersion": 1,
+            "provenance": [
+                "sourceProvider": "APPLE_HEALTHKIT",
+                "integrityFlag": "CLEAN",
+                "socialVisibilityEligible": false,
+                "externalSourceId": UUID().uuidString,
+            ] as [String: Any],
+            "track": [
+                "id": TraVerseUuidV7Generator.generate(),
+                "rideId": hkRideId,
+                "formatVersion": 1,
+                "segments": [
+                    [
+                        "index": 0,
+                        "suspectedMotorized": false,
+                        "points": [
+                            ["latDeg": 55.7660, "lonDeg": 37.6240, "timestampMs": nowMs - 172_800_000, "altitudeMeters": 145.0],
+                            ["latDeg": 55.7700, "lonDeg": 37.6360, "timestampMs": nowMs - 171_600_000, "altitudeMeters": 162.0],
+                            ["latDeg": 55.7740, "lonDeg": 37.6480, "timestampMs": nowMs - 170_400_000, "altitudeMeters": 151.0],
+                        ],
+                    ] as [String: Any],
+                ],
+            ] as [String: Any],
+        ]
+        if let hkData = try? JSONSerialization.data(withJSONObject: hkRideObj, options: [.sortedKeys]),
+           let hkJson = String(data: hkData, encoding: .utf8) {
+            let storageRef = atlasStorage
+            Task {
+                _ = try? await storageRef?.ingestHealthKitRide(json: hkJson)
+                await MainActor.run {
+                    store.refreshRideHistory()
+                    if case .rideDetail(let activeId) = store.currentRoute, activeId == hkRideId {
+                        store.loadRideDetail(rideId: hkRideId)
+                    }
+                }
+            }
+        }
+
+        try? bridge.loadPersistedState()
+        store.activeRegionPackTotalHexCount = 120
+        store.atlasMap.activePackName = "Москва"
+        store.applyGarageBikes(bridge.persistedBikesWithMileageSnapshot())
+        store.refreshTerritoryDashboard()
+        store.refreshRideHistory()
+        return (gpsRideId, hkRideId)
     }
     #endif
 

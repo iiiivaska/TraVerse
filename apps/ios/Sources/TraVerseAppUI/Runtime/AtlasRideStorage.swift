@@ -635,11 +635,233 @@ public struct AtlasDatabaseSummary: Equatable, Sendable {
     public static let empty = AtlasDatabaseSummary()
 }
 
+public enum PersistedSourceProvider: String, Codable, Equatable, Hashable, Sendable, CaseIterable {
+    case nativeGps = "NATIVE_GPS"
+    case fileImportFit = "FILE_IMPORT_FIT"
+    case fileImportGpx = "FILE_IMPORT_GPX"
+    case fileImportTcx = "FILE_IMPORT_TCX"
+    case appleHealthKit = "APPLE_HEALTHKIT"
+
+    public var isHealthKit: Bool { self == .appleHealthKit }
+
+    public var isFileImport: Bool {
+        switch self {
+        case .fileImportFit, .fileImportGpx, .fileImportTcx:
+            return true
+        case .nativeGps, .appleHealthKit:
+            return false
+        }
+    }
+
+    public var defaultSocialVisibilityEligible: Bool { !isHealthKit }
+}
+
+public struct PersistedRideProvenance: Codable, Equatable, Hashable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let sourceProvider: PersistedSourceProvider
+    public let deviceManufacturer: String?
+    public let deviceModel: String?
+    public let externalSourceId: String?
+    public let externalSourceBundleId: String?
+    public let integrityFlag: NativeIntegrityFlag
+    public let socialVisibilityEligible: Bool
+    public let importedAtMs: Int64?
+
+    public var description: String { "PersistedRideProvenance(<redacted>)" }
+    public var debugDescription: String { "PersistedRideProvenance(<redacted>)" }
+
+    public init(
+        sourceProvider: PersistedSourceProvider,
+        deviceManufacturer: String? = nil,
+        deviceModel: String? = nil,
+        externalSourceId: String? = nil,
+        externalSourceBundleId: String? = nil,
+        integrityFlag: NativeIntegrityFlag = .clean,
+        socialVisibilityEligible: Bool? = nil,
+        importedAtMs: Int64? = nil
+    ) {
+        self.sourceProvider = sourceProvider
+        self.deviceManufacturer = deviceManufacturer
+        self.deviceModel = deviceModel
+        self.externalSourceId = externalSourceId
+        self.externalSourceBundleId = externalSourceBundleId
+        self.integrityFlag = integrityFlag
+        // INVARIANT: Apple 5.1.3(i) — APPLE_HEALTHKIT rides are never social-visibility eligible.
+        self.socialVisibilityEligible = sourceProvider.isHealthKit
+            ? false
+            : (socialVisibilityEligible ?? sourceProvider.defaultSocialVisibilityEligible)
+        self.importedAtMs = importedAtMs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let rawProvider = try container.decode(String.self, forKey: .sourceProvider)
+        let provider = PersistedSourceProvider(rawValue: rawProvider) ?? .nativeGps
+        self.sourceProvider = provider
+        self.deviceManufacturer = try container.decodeIfPresent(String.self, forKey: .deviceManufacturer)
+        self.deviceModel = try container.decodeIfPresent(String.self, forKey: .deviceModel)
+        self.externalSourceId = try container.decodeIfPresent(String.self, forKey: .externalSourceId)
+        self.externalSourceBundleId = try container.decodeIfPresent(String.self, forKey: .externalSourceBundleId)
+        let rawFlag = try container.decodeIfPresent(String.self, forKey: .integrityFlag)
+        self.integrityFlag = rawFlag.flatMap(NativeIntegrityFlag.init(rawValue:)) ?? .clean
+        let decodedEligible = try container.decodeIfPresent(Bool.self, forKey: .socialVisibilityEligible)
+            ?? provider.defaultSocialVisibilityEligible
+        self.socialVisibilityEligible = provider.isHealthKit ? false : decodedEligible
+        self.importedAtMs = try container.decodeIfPresent(Int64.self, forKey: .importedAtMs)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(sourceProvider, forKey: .sourceProvider)
+        try container.encodeIfPresent(deviceManufacturer, forKey: .deviceManufacturer)
+        try container.encodeIfPresent(deviceModel, forKey: .deviceModel)
+        try container.encodeIfPresent(externalSourceId, forKey: .externalSourceId)
+        try container.encodeIfPresent(externalSourceBundleId, forKey: .externalSourceBundleId)
+        try container.encode(integrityFlag.rawValue, forKey: .integrityFlag)
+        try container.encode(socialVisibilityEligible, forKey: .socialVisibilityEligible)
+        try container.encodeIfPresent(importedAtMs, forKey: .importedAtMs)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case sourceProvider
+        case deviceManufacturer
+        case deviceModel
+        case externalSourceId
+        case externalSourceBundleId
+        case integrityFlag
+        case socialVisibilityEligible
+        case importedAtMs
+    }
+}
+
+public struct PersistedRideSummary: Codable, Equatable, Hashable, Sendable, Identifiable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let id: String
+    public let riderId: String
+    public let bikeId: String?
+    public let questId: String?
+    public let title: String?
+    public let startedAtMs: Int64
+    public let endedAtMs: Int64
+    public let distanceMeters: Double
+    public let unlockedHexCount: Int
+    public let provenance: PersistedRideProvenance
+
+    public var durationMs: Int64 { max(0, endedAtMs - startedAtMs) }
+    public var description: String { "PersistedRideSummary(<redacted>)" }
+    public var debugDescription: String { "PersistedRideSummary(<redacted>)" }
+
+    public init(
+        id: String,
+        riderId: String,
+        bikeId: String? = nil,
+        questId: String? = nil,
+        title: String? = nil,
+        startedAtMs: Int64,
+        endedAtMs: Int64,
+        distanceMeters: Double,
+        unlockedHexCount: Int,
+        provenance: PersistedRideProvenance
+    ) {
+        self.id = id
+        self.riderId = riderId
+        self.bikeId = bikeId
+        self.questId = questId
+        self.title = title
+        self.startedAtMs = max(0, startedAtMs)
+        self.endedAtMs = max(max(0, startedAtMs), endedAtMs)
+        self.distanceMeters = distanceMeters.isFinite ? max(0.0, distanceMeters) : 0.0
+        self.unlockedHexCount = max(0, unlockedHexCount)
+        self.provenance = provenance
+    }
+}
+
+public struct PersistedRideDetail: Equatable, Sendable, Identifiable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let id: String
+    public let riderId: String
+    public let bikeId: String?
+    public let questId: String?
+    public let title: String?
+    public let startedAtMs: Int64
+    public let endedAtMs: Int64
+    public let distanceMeters: Double
+    public let unlockedHexIds: [UInt64]
+    public let track: PersistedTrack?
+    public let provenance: PersistedRideProvenance
+
+    public var durationMs: Int64 { max(0, endedAtMs - startedAtMs) }
+    public var isExternalShareAllowed: Bool {
+        !provenance.sourceProvider.isHealthKit && provenance.socialVisibilityEligible
+    }
+    public var description: String { "PersistedRideDetail(<redacted>)" }
+    public var debugDescription: String { "PersistedRideDetail(<redacted>)" }
+
+    public init(
+        id: String,
+        riderId: String,
+        bikeId: String? = nil,
+        questId: String? = nil,
+        title: String? = nil,
+        startedAtMs: Int64,
+        endedAtMs: Int64,
+        distanceMeters: Double,
+        unlockedHexIds: [UInt64],
+        track: PersistedTrack?,
+        provenance: PersistedRideProvenance
+    ) {
+        self.id = id
+        self.riderId = riderId
+        self.bikeId = bikeId
+        self.questId = questId
+        self.title = title
+        self.startedAtMs = max(0, startedAtMs)
+        self.endedAtMs = max(max(0, startedAtMs), endedAtMs)
+        self.distanceMeters = distanceMeters.isFinite ? max(0.0, distanceMeters) : 0.0
+        self.unlockedHexIds = unlockedHexIds
+        self.track = track
+        self.provenance = provenance
+    }
+
+    internal struct KmpWireDTO: Decodable {
+        let id: String
+        let riderId: String
+        let bikeId: String?
+        let questId: String?
+        let title: String?
+        let startedAtMs: Int64
+        let endedAtMs: Int64
+        let distanceMeters: Double
+        let unlockedHexIds: [Int64]
+        let track: PersistedTrack?
+        let provenance: PersistedRideProvenance
+
+        func toDomain() -> PersistedRideDetail {
+            PersistedRideDetail(
+                id: id,
+                riderId: riderId,
+                bikeId: bikeId,
+                questId: questId,
+                title: title,
+                startedAtMs: startedAtMs,
+                endedAtMs: endedAtMs,
+                distanceMeters: distanceMeters,
+                unlockedHexIds: unlockedHexIds.map { UInt64(bitPattern: $0) },
+                track: track,
+                provenance: provenance
+            )
+        }
+    }
+}
+
 public protocol AtlasRidePersistencePort: Sendable {
     func hasPersistedRideSync(rideId: String) throws -> Bool
     func saveMainRideSync(record: AtlasMainRideRecord) throws
     @discardableResult
     func ingestMainRideSync(record: AtlasMainRideRecord) throws -> String
+    func allRideSummariesSync() throws -> [PersistedRideSummary]
+    func rideByIdSync(rideId: String) throws -> PersistedRideDetail?
+    @discardableResult
+    func updateRideMetadataSync(rideId: String, title: String?, bikeId: String?) throws -> Bool
+    @discardableResult
+    func deleteRideSync(rideId: String) throws -> Bool
     func unlockedCellIDsSync() throws -> [UInt64]
     func shareableUnlockedCellIDsSync() throws -> [UInt64]
     func completedQuestsCountSync() throws -> Int
@@ -659,6 +881,20 @@ public protocol AtlasRidePersistencePort: Sendable {
 }
 
 public extension AtlasRidePersistencePort {
+    func allRideSummariesSync() throws -> [PersistedRideSummary] { [] }
+    func rideByIdSync(rideId: String) throws -> PersistedRideDetail? { nil }
+    @discardableResult
+    func updateRideMetadataSync(rideId: String, title: String?, bikeId: String?) throws -> Bool { false }
+    @discardableResult
+    func deleteRideSync(rideId: String) throws -> Bool { false }
+    func readAllRideSummaries() throws -> [PersistedRideSummary] { try allRideSummariesSync() }
+    func readRideDetail(rideId: String) throws -> PersistedRideDetail? { try rideByIdSync(rideId: rideId) }
+    @discardableResult
+    func updateRideMetadata(rideId: String, title: String?, bikeId: String?) throws -> Bool {
+        try updateRideMetadataSync(rideId: rideId, title: title, bikeId: bikeId)
+    }
+    @discardableResult
+    func deleteRide(rideId: String) throws -> Bool { try deleteRideSync(rideId: rideId) }
     func shareableUnlockedCellIDsSync() throws -> [UInt64] { try unlockedCellIDsSync() }
     func completedQuestsCountSync() throws -> Int { 0 }
     func listBikesSync() throws -> [PersistedBike] { [] }
@@ -675,11 +911,13 @@ public extension AtlasRidePersistencePort {
 
 public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Sendable {
     private let databaseURL: URL
+    private let hkDatabaseURL: URL?
     private let lock = NSLock()
     private var db: OpaquePointer?
 
-    public init(mainSqliteURL: URL) throws {
+    public init(mainSqliteURL: URL, hkSqliteURL: URL? = nil) throws {
         self.databaseURL = mainSqliteURL.standardizedFileURL
+        self.hkDatabaseURL = hkSqliteURL?.standardizedFileURL
         try openAndInitialize()
     }
 
@@ -814,6 +1052,7 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
             try execSQL(db, "BEGIN IMMEDIATE TRANSACTION;")
             do {
                 try writeMainRideLocked(db: db, record: record, trackJSON: trackJSON)
+                try Self.syncCumulativeDistancesInCurrentTransaction(db: db)
                 try execSQL(db, "COMMIT;")
             } catch {
                 try? execSQL(db, "ROLLBACK;")
@@ -832,6 +1071,7 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
             do {
                 if try rideExistsLocked(db: db, rideId: record.rideId) {
                     try writeMainRideLocked(db: db, record: record, trackJSON: trackJSON)
+                    try Self.syncCumulativeDistancesInCurrentTransaction(db: db)
                     try execSQL(db, "COMMIT;")
                     return record.rideId
                 }
@@ -852,6 +1092,7 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
 
                 guard let match = bestCandidate else {
                     try writeMainRideLocked(db: db, record: record, trackJSON: trackJSON)
+                    try Self.syncCumulativeDistancesInCurrentTransaction(db: db)
                     try execSQL(db, "COMMIT;")
                     return record.rideId
                 }
@@ -865,6 +1106,7 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
                 if incomingWins {
                     try deleteMainRideLocked(db: db, rideId: match.id)
                     try writeMainRideLocked(db: db, record: record, trackJSON: trackJSON)
+                    try Self.syncCumulativeDistancesInCurrentTransaction(db: db)
                     try execSQL(db, "COMMIT;")
                     return record.rideId
                 } else {
@@ -875,6 +1117,529 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
                 try? execSQL(db, "ROLLBACK;")
                 throw error
             }
+        }
+    }
+
+    // INVARIANT: Never select or decode `track_json` here so Ride History stays instant on 1,000+ rides.
+    public func allRideSummariesSync() throws -> [PersistedRideSummary] {
+        try lock.withLock {
+            guard let db else { throw CocoaError(.fileReadUnknown) }
+            var supersededMainIds = Set<String>()
+            var hkSummaries = [PersistedRideSummary]()
+            if let hkURL = hkDatabaseURL, FileManager.default.fileExists(atPath: hkURL.path) {
+                try Self.withOptionalHealthKitDatabase(at: hkURL, readOnly: true) { hkDb in
+                    if Self.tableExists(db: hkDb, name: "hk_supersedes_main_ride") {
+                        var supStmt: OpaquePointer?
+                        defer { sqlite3_finalize(supStmt) }
+                        if sqlite3_prepare_v2(hkDb, "SELECT DISTINCT main_ride_id FROM hk_supersedes_main_ride;", -1, &supStmt, nil) == SQLITE_OK {
+                            while sqlite3_step(supStmt) == SQLITE_ROW {
+                                supersededMainIds.insert(Self.readTextStatic(supStmt, index: 0))
+                            }
+                        }
+                    }
+                    if Self.tableExists(db: hkDb, name: "hk_rides") {
+                        hkSummaries = try Self.selectRideSummariesLocked(
+                            db: hkDb,
+                            ridesTable: "hk_rides",
+                            witnessTable: "hk_hex_witness",
+                            forceHealthKitPrivacy: true
+                        )
+                    }
+                }
+            }
+
+            let mainSummaries = try Self.selectRideSummariesLocked(
+                db: db,
+                ridesTable: "rides",
+                witnessTable: "ride_hex_witness",
+                forceHealthKitPrivacy: false
+            ).filter { !supersededMainIds.contains($0.id) }
+
+            return (mainSummaries + hkSummaries).sorted { lhs, rhs in
+                if lhs.startedAtMs != rhs.startedAtMs {
+                    return lhs.startedAtMs > rhs.startedAtMs
+                }
+                return lhs.id > rhs.id
+            }
+        }
+    }
+
+    public func rideByIdSync(rideId: String) throws -> PersistedRideDetail? {
+        try lock.withLock {
+            guard let db else { throw CocoaError(.fileReadUnknown) }
+            if let mainDetail = try Self.selectRideDetailLocked(
+                db: db,
+                rideId: rideId,
+                ridesTable: "rides",
+                witnessTable: "ride_hex_witness",
+                forceHealthKitPrivacy: false
+            ) {
+                return mainDetail
+            }
+            if let hkURL = hkDatabaseURL, FileManager.default.fileExists(atPath: hkURL.path) {
+                return try Self.withOptionalHealthKitDatabase(at: hkURL, readOnly: true) { hkDb in
+                    guard Self.tableExists(db: hkDb, name: "hk_rides") else { return nil }
+                    return try Self.selectRideDetailLocked(
+                        db: hkDb,
+                        rideId: rideId,
+                        ridesTable: "hk_rides",
+                        witnessTable: "hk_hex_witness",
+                        forceHealthKitPrivacy: true
+                    )
+                }
+            }
+            return nil
+        }
+    }
+
+    @discardableResult
+    public func updateRideMetadataSync(rideId: String, title: String?, bikeId: String?) throws -> Bool {
+        let normalizedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        return try lock.withLock {
+            guard let db else { throw CocoaError(.fileWriteUnknown) }
+            let mainHandled: Bool? = try {
+                try execSQL(db, "BEGIN IMMEDIATE TRANSACTION;")
+                do {
+                    var readStmt: OpaquePointer?
+                    defer { sqlite3_finalize(readStmt) }
+                    guard sqlite3_prepare_v2(
+                        db,
+                        "SELECT bike_id, distance_meters FROM rides WHERE id = ? LIMIT 1;",
+                        -1, &readStmt, nil
+                    ) == SQLITE_OK else {
+                        throw CocoaError(.fileReadUnknown)
+                    }
+                    bindText(readStmt, index: 1, value: rideId)
+                    guard sqlite3_step(readStmt) == SQLITE_ROW else {
+                        try execSQL(db, "ROLLBACK;")
+                        return nil
+                    }
+                    let oldBikeId = sqlite3_column_type(readStmt, 0) == SQLITE_NULL ? nil : readText(readStmt, index: 0)
+                    let distanceMeters = max(0.0, sqlite3_column_double(readStmt, 1))
+
+                    if let bikeId, !(try Self.bikeExists(db: db, id: bikeId)) {
+                        try execSQL(db, "ROLLBACK;")
+                        return false
+                    }
+
+                    var updateStmt: OpaquePointer?
+                    defer { sqlite3_finalize(updateStmt) }
+                    guard sqlite3_prepare_v2(
+                        db,
+                        "UPDATE rides SET title = ?, bike_id = ? WHERE id = ?;",
+                        -1, &updateStmt, nil
+                    ) == SQLITE_OK else {
+                        throw CocoaError(.fileWriteUnknown)
+                    }
+                    if let normalizedTitle {
+                        bindText(updateStmt, index: 1, value: normalizedTitle)
+                    } else {
+                        sqlite3_bind_null(updateStmt, 1)
+                    }
+                    if let bikeId {
+                        bindText(updateStmt, index: 2, value: bikeId)
+                    } else {
+                        sqlite3_bind_null(updateStmt, 2)
+                    }
+                    bindText(updateStmt, index: 3, value: rideId)
+                    guard sqlite3_step(updateStmt) == SQLITE_DONE else {
+                        throw CocoaError(.fileWriteUnknown)
+                    }
+
+                    if oldBikeId != bikeId {
+                        if let oldBikeId {
+                            try Self.adjustBikeCumulativeDistanceInCurrentTransaction(
+                                db: db,
+                                bikeId: oldBikeId,
+                                deltaMeters: -distanceMeters
+                            )
+                        }
+                        if let newBikeId = bikeId {
+                            try Self.adjustBikeCumulativeDistanceInCurrentTransaction(
+                                db: db,
+                                bikeId: newBikeId,
+                                deltaMeters: distanceMeters
+                            )
+                        }
+                    }
+
+                    try execSQL(db, "COMMIT;")
+                    return true
+                } catch {
+                    try? execSQL(db, "ROLLBACK;")
+                    throw error
+                }
+            }()
+
+            if let mainHandled {
+                return mainHandled
+            }
+
+            // INVARIANT: Apple 5.1.3 / ADR-003 §2.1 — hk.sqlite metadata updates NEVER touch main.sqlite or bikes.cumulative_distance_meters.
+            if let hkURL = hkDatabaseURL, FileManager.default.fileExists(atPath: hkURL.path) {
+                return try Self.withOptionalHealthKitDatabase(at: hkURL, readOnly: false) { hkDb in
+                    guard Self.tableExists(db: hkDb, name: "hk_rides") else { return false }
+                    try Self.execSQLStatic(hkDb, "BEGIN IMMEDIATE TRANSACTION;")
+                    do {
+                        var existsStmt: OpaquePointer?
+                        defer { sqlite3_finalize(existsStmt) }
+                        guard sqlite3_prepare_v2(hkDb, "SELECT 1 FROM hk_rides WHERE id = ? LIMIT 1;", -1, &existsStmt, nil) == SQLITE_OK else {
+                            throw CocoaError(.fileReadUnknown)
+                        }
+                        Self.bindTextStatic(existsStmt, index: 1, value: rideId)
+                        guard sqlite3_step(existsStmt) == SQLITE_ROW else {
+                            try Self.execSQLStatic(hkDb, "ROLLBACK;")
+                            return false
+                        }
+
+                        var updStmt: OpaquePointer?
+                        defer { sqlite3_finalize(updStmt) }
+                        guard sqlite3_prepare_v2(hkDb, "UPDATE hk_rides SET title = ?, bike_id = ? WHERE id = ?;", -1, &updStmt, nil) == SQLITE_OK else {
+                            throw CocoaError(.fileWriteUnknown)
+                        }
+                        if let normalizedTitle {
+                            Self.bindTextStatic(updStmt, index: 1, value: normalizedTitle)
+                        } else {
+                            sqlite3_bind_null(updStmt, 1)
+                        }
+                        if let bikeId {
+                            Self.bindTextStatic(updStmt, index: 2, value: bikeId)
+                        } else {
+                            sqlite3_bind_null(updStmt, 2)
+                        }
+                        Self.bindTextStatic(updStmt, index: 3, value: rideId)
+                        guard sqlite3_step(updStmt) == SQLITE_DONE else {
+                            throw CocoaError(.fileWriteUnknown)
+                        }
+                        try Self.execSQLStatic(hkDb, "COMMIT;")
+                        return true
+                    } catch {
+                        try? Self.execSQLStatic(hkDb, "ROLLBACK;")
+                        throw error
+                    }
+                }
+            }
+            return false
+        }
+    }
+
+    @discardableResult
+    public func deleteRideSync(rideId: String) throws -> Bool {
+        try lock.withLock {
+            guard let db else { throw CocoaError(.fileWriteUnknown) }
+            var deletedAny = false
+
+            try execSQL(db, "BEGIN IMMEDIATE TRANSACTION;")
+            do {
+                var readStmt: OpaquePointer?
+                defer { sqlite3_finalize(readStmt) }
+                guard sqlite3_prepare_v2(
+                    db,
+                    "SELECT bike_id, distance_meters FROM rides WHERE id = ? LIMIT 1;",
+                    -1, &readStmt, nil
+                ) == SQLITE_OK else {
+                    throw CocoaError(.fileReadUnknown)
+                }
+                bindText(readStmt, index: 1, value: rideId)
+                if sqlite3_step(readStmt) == SQLITE_ROW {
+                    let oldBikeId = sqlite3_column_type(readStmt, 0) == SQLITE_NULL ? nil : readText(readStmt, index: 0)
+                    let distanceMeters = max(0.0, sqlite3_column_double(readStmt, 1))
+                    try deleteMainRideLocked(db: db, rideId: rideId)
+                    if let oldBikeId {
+                        try Self.adjustBikeCumulativeDistanceInCurrentTransaction(
+                            db: db,
+                            bikeId: oldBikeId,
+                            deltaMeters: -distanceMeters
+                        )
+                    }
+                    deletedAny = true
+                }
+                try execSQL(db, "COMMIT;")
+            } catch {
+                try? execSQL(db, "ROLLBACK;")
+                throw error
+            }
+
+            if let hkURL = hkDatabaseURL, FileManager.default.fileExists(atPath: hkURL.path) {
+                let deletedFromHk = try Self.withOptionalHealthKitDatabase(at: hkURL, readOnly: false) { hkDb -> Bool in
+                    try Self.execSQLStatic(hkDb, "BEGIN IMMEDIATE TRANSACTION;")
+                    do {
+                        if Self.tableExists(db: hkDb, name: "hk_supersedes_main_ride") {
+                            for sql in [
+                                "DELETE FROM hk_supersedes_main_ride WHERE main_ride_id = ?;",
+                                "DELETE FROM hk_supersedes_main_ride WHERE hk_ride_id = ?;",
+                            ] {
+                                var supStmt: OpaquePointer?
+                                defer { sqlite3_finalize(supStmt) }
+                                if sqlite3_prepare_v2(hkDb, sql, -1, &supStmt, nil) == SQLITE_OK {
+                                    Self.bindTextStatic(supStmt, index: 1, value: rideId)
+                                    _ = sqlite3_step(supStmt)
+                                }
+                            }
+                        }
+                        var removedHkRide = false
+                        if Self.tableExists(db: hkDb, name: "hk_rides") {
+                            for sql in [
+                                "DELETE FROM hk_hex_witness WHERE ride_id = ?;",
+                                "DELETE FROM hk_res7_index WHERE ride_id = ?;",
+                            ] {
+                                var delStmt: OpaquePointer?
+                                defer { sqlite3_finalize(delStmt) }
+                                if sqlite3_prepare_v2(hkDb, sql, -1, &delStmt, nil) == SQLITE_OK {
+                                    Self.bindTextStatic(delStmt, index: 1, value: rideId)
+                                    _ = sqlite3_step(delStmt)
+                                }
+                            }
+                            var delRideStmt: OpaquePointer?
+                            defer { sqlite3_finalize(delRideStmt) }
+                            if sqlite3_prepare_v2(hkDb, "DELETE FROM hk_rides WHERE id = ?;", -1, &delRideStmt, nil) == SQLITE_OK {
+                                Self.bindTextStatic(delRideStmt, index: 1, value: rideId)
+                                if sqlite3_step(delRideStmt) == SQLITE_DONE {
+                                    removedHkRide = sqlite3_changes(hkDb) > 0
+                                }
+                            }
+                        }
+                        try Self.execSQLStatic(hkDb, "COMMIT;")
+                        return removedHkRide
+                    } catch {
+                        try? Self.execSQLStatic(hkDb, "ROLLBACK;")
+                        throw error
+                    }
+                }
+                deletedAny = deletedAny || deletedFromHk
+            }
+
+            return deletedAny
+        }
+    }
+
+    private static func withOptionalHealthKitDatabase<T>(
+        at url: URL,
+        readOnly: Bool,
+        _ body: (OpaquePointer) throws -> T
+    ) throws -> T {
+        var handle: OpaquePointer?
+        let flags: Int32 = readOnly
+            ? (SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX)
+            : (SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX)
+        guard sqlite3_open_v2(url.path, &handle, flags, nil) == SQLITE_OK, let handle else {
+            if let handle { sqlite3_close(handle) }
+            throw CocoaError(.fileReadUnknown)
+        }
+        defer { sqlite3_close(handle) }
+        sqlite3_busy_timeout(handle, 2_000)
+        if !readOnly {
+            try? execSQLStatic(handle, "PRAGMA foreign_keys = ON;")
+        }
+        return try body(handle)
+    }
+
+    private static func selectRideSummariesLocked(
+        db: OpaquePointer,
+        ridesTable: String,
+        witnessTable: String,
+        forceHealthKitPrivacy: Bool
+    ) throws -> [PersistedRideSummary] {
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        let sql = """
+            SELECT
+                id,
+                rider_id,
+                bike_id,
+                quest_id,
+                title,
+                started_at_ms,
+                ended_at_ms,
+                distance_meters,
+                source_provider,
+                device_manufacturer,
+                device_model,
+                external_source_id,
+                external_source_bundle_id,
+                integrity_flag,
+                social_visibility_eligible,
+                imported_at_ms,
+                (SELECT COUNT(*) FROM \(witnessTable) w WHERE w.ride_id = \(ridesTable).id) AS unlocked_hex_count
+            FROM \(ridesTable)
+            ORDER BY started_at_ms DESC, id DESC;
+            """
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        var results = [PersistedRideSummary]()
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            let id = readTextStatic(stmt, index: 0)
+            let riderId = readTextStatic(stmt, index: 1)
+            let bikeId = sqlite3_column_type(stmt, 2) == SQLITE_NULL ? nil : readTextStatic(stmt, index: 2)
+            let questId = sqlite3_column_type(stmt, 3) == SQLITE_NULL ? nil : readTextStatic(stmt, index: 3)
+            let title = sqlite3_column_type(stmt, 4) == SQLITE_NULL ? nil : readTextStatic(stmt, index: 4)
+            let startedAtMs = sqlite3_column_int64(stmt, 5)
+            let endedAtMs = sqlite3_column_int64(stmt, 6)
+            let distanceMeters = sqlite3_column_double(stmt, 7)
+            let providerRaw = readTextStatic(stmt, index: 8)
+            let provider = forceHealthKitPrivacy
+                ? PersistedSourceProvider.appleHealthKit
+                : (PersistedSourceProvider(rawValue: providerRaw) ?? .nativeGps)
+            let deviceManufacturer = sqlite3_column_type(stmt, 9) == SQLITE_NULL ? nil : readTextStatic(stmt, index: 9)
+            let deviceModel = sqlite3_column_type(stmt, 10) == SQLITE_NULL ? nil : readTextStatic(stmt, index: 10)
+            let externalSourceId = sqlite3_column_type(stmt, 11) == SQLITE_NULL ? nil : readTextStatic(stmt, index: 11)
+            let externalSourceBundleId = sqlite3_column_type(stmt, 12) == SQLITE_NULL ? nil : readTextStatic(stmt, index: 12)
+            let integrityRaw = readTextStatic(stmt, index: 13)
+            let integrity = NativeIntegrityFlag(rawValue: integrityRaw) ?? .clean
+            let socialEligible = forceHealthKitPrivacy ? false : (sqlite3_column_int64(stmt, 14) != 0)
+            let importedAtMs = sqlite3_column_type(stmt, 15) == SQLITE_NULL ? nil : sqlite3_column_int64(stmt, 15)
+            let unlockedHexCount = Int(sqlite3_column_int64(stmt, 16))
+
+            results.append(PersistedRideSummary(
+                id: id,
+                riderId: riderId,
+                bikeId: bikeId,
+                questId: questId,
+                title: title,
+                startedAtMs: startedAtMs,
+                endedAtMs: endedAtMs,
+                distanceMeters: distanceMeters,
+                unlockedHexCount: unlockedHexCount,
+                provenance: PersistedRideProvenance(
+                    sourceProvider: provider,
+                    deviceManufacturer: deviceManufacturer,
+                    deviceModel: deviceModel,
+                    externalSourceId: externalSourceId,
+                    externalSourceBundleId: externalSourceBundleId,
+                    integrityFlag: integrity,
+                    socialVisibilityEligible: socialEligible,
+                    importedAtMs: importedAtMs
+                )
+            ))
+        }
+        return results
+    }
+
+    private static func selectRideDetailLocked(
+        db: OpaquePointer,
+        rideId: String,
+        ridesTable: String,
+        witnessTable: String,
+        forceHealthKitPrivacy: Bool
+    ) throws -> PersistedRideDetail? {
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        let sql = """
+            SELECT
+                id,
+                rider_id,
+                bike_id,
+                quest_id,
+                title,
+                started_at_ms,
+                ended_at_ms,
+                distance_meters,
+                track_json,
+                source_provider,
+                device_manufacturer,
+                device_model,
+                external_source_id,
+                external_source_bundle_id,
+                integrity_flag,
+                social_visibility_eligible,
+                imported_at_ms
+            FROM \(ridesTable)
+            WHERE id = ?
+            LIMIT 1;
+            """
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        bindTextStatic(stmt, index: 1, value: rideId)
+        guard sqlite3_step(stmt) == SQLITE_ROW else { return nil }
+
+        let id = readTextStatic(stmt, index: 0)
+        let riderId = readTextStatic(stmt, index: 1)
+        let bikeId = sqlite3_column_type(stmt, 2) == SQLITE_NULL ? nil : readTextStatic(stmt, index: 2)
+        let questId = sqlite3_column_type(stmt, 3) == SQLITE_NULL ? nil : readTextStatic(stmt, index: 3)
+        let title = sqlite3_column_type(stmt, 4) == SQLITE_NULL ? nil : readTextStatic(stmt, index: 4)
+        let startedAtMs = sqlite3_column_int64(stmt, 5)
+        let endedAtMs = sqlite3_column_int64(stmt, 6)
+        let distanceMeters = sqlite3_column_double(stmt, 7)
+        let track: PersistedTrack?
+        if sqlite3_column_type(stmt, 8) != SQLITE_NULL {
+            let rawJson = readTextStatic(stmt, index: 8)
+            track = try? JSONDecoder().decode(PersistedTrack.self, from: Data(rawJson.utf8))
+        } else {
+            track = nil
+        }
+        let providerRaw = readTextStatic(stmt, index: 9)
+        let provider = forceHealthKitPrivacy
+            ? PersistedSourceProvider.appleHealthKit
+            : (PersistedSourceProvider(rawValue: providerRaw) ?? .nativeGps)
+        let deviceManufacturer = sqlite3_column_type(stmt, 10) == SQLITE_NULL ? nil : readTextStatic(stmt, index: 10)
+        let deviceModel = sqlite3_column_type(stmt, 11) == SQLITE_NULL ? nil : readTextStatic(stmt, index: 11)
+        let externalSourceId = sqlite3_column_type(stmt, 12) == SQLITE_NULL ? nil : readTextStatic(stmt, index: 12)
+        let externalSourceBundleId = sqlite3_column_type(stmt, 13) == SQLITE_NULL ? nil : readTextStatic(stmt, index: 13)
+        let integrityRaw = readTextStatic(stmt, index: 14)
+        let integrity = NativeIntegrityFlag(rawValue: integrityRaw) ?? .clean
+        let socialEligible = forceHealthKitPrivacy ? false : (sqlite3_column_int64(stmt, 15) != 0)
+        let importedAtMs = sqlite3_column_type(stmt, 16) == SQLITE_NULL ? nil : sqlite3_column_int64(stmt, 16)
+
+        var hexStmt: OpaquePointer?
+        defer { sqlite3_finalize(hexStmt) }
+        guard sqlite3_prepare_v2(
+            db,
+            "SELECT h3_res10 FROM \(witnessTable) WHERE ride_id = ? ORDER BY h3_res10 ASC;",
+            -1, &hexStmt, nil
+        ) == SQLITE_OK else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        bindTextStatic(hexStmt, index: 1, value: rideId)
+        var hexIds = [UInt64]()
+        while sqlite3_step(hexStmt) == SQLITE_ROW {
+            hexIds.append(UInt64(bitPattern: sqlite3_column_int64(hexStmt, 0)))
+        }
+
+        return PersistedRideDetail(
+            id: id,
+            riderId: riderId,
+            bikeId: bikeId,
+            questId: questId,
+            title: title,
+            startedAtMs: startedAtMs,
+            endedAtMs: endedAtMs,
+            distanceMeters: distanceMeters,
+            unlockedHexIds: hexIds,
+            track: track,
+            provenance: PersistedRideProvenance(
+                sourceProvider: provider,
+                deviceManufacturer: deviceManufacturer,
+                deviceModel: deviceModel,
+                externalSourceId: externalSourceId,
+                externalSourceBundleId: externalSourceBundleId,
+                integrityFlag: integrity,
+                socialVisibilityEligible: socialEligible,
+                importedAtMs: importedAtMs
+            )
+        )
+    }
+
+    private static func adjustBikeCumulativeDistanceInCurrentTransaction(
+        db: OpaquePointer,
+        bikeId: String,
+        deltaMeters: Double
+    ) throws {
+        guard deltaMeters.isFinite, tableExists(db: db, name: "bikes") else { return }
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(
+            db,
+            "UPDATE bikes SET cumulative_distance_meters = MAX(0.0, cumulative_distance_meters + ?) WHERE id = ?;",
+            -1, &stmt, nil
+        ) == SQLITE_OK else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        sqlite3_bind_double(stmt, 1, deltaMeters)
+        bindTextStatic(stmt, index: 2, value: bikeId)
+        guard sqlite3_step(stmt) == SQLITE_DONE else {
+            throw CocoaError(.fileWriteUnknown)
         }
     }
 
@@ -1209,11 +1974,23 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
             guard sqlite3_prepare_v2(db, "SELECT DISTINCT h3_res10 FROM ride_hex_witness ORDER BY h3_res10 ASC;", -1, &stmt, nil) == SQLITE_OK else {
                 throw CocoaError(.fileReadUnknown)
             }
-            var ids = [UInt64]()
+            var idSet = Set<UInt64>()
             while sqlite3_step(stmt) == SQLITE_ROW {
-                ids.append(UInt64(bitPattern: sqlite3_column_int64(stmt, 0)))
+                idSet.insert(UInt64(bitPattern: sqlite3_column_int64(stmt, 0)))
             }
-            return ids
+            if let hkURL = hkDatabaseURL, FileManager.default.fileExists(atPath: hkURL.path) {
+                try? Self.withOptionalHealthKitDatabase(at: hkURL, readOnly: true) { hkDb in
+                    guard Self.tableExists(db: hkDb, name: "hk_hex_witness") else { return }
+                    var hkStmt: OpaquePointer?
+                    defer { sqlite3_finalize(hkStmt) }
+                    if sqlite3_prepare_v2(hkDb, "SELECT DISTINCT h3_res10 FROM hk_hex_witness;", -1, &hkStmt, nil) == SQLITE_OK {
+                        while sqlite3_step(hkStmt) == SQLITE_ROW {
+                            idSet.insert(UInt64(bitPattern: sqlite3_column_int64(hkStmt, 0)))
+                        }
+                    }
+                }
+            }
+            return idSet.sorted()
         }
     }
 
@@ -2349,6 +3126,36 @@ public final class LiveAtlasRideStorage: AtlasRideStorage, AtlasRidePersistenceP
         }
     }
 
+    public func allRideSummariesSync() throws -> [PersistedRideSummary] {
+        let raw = try lock.withLock {
+            try openLocked().allRideSummariesJson()
+        }
+        return try JSONDecoder().decode([PersistedRideSummary].self, from: Data(raw.utf8))
+    }
+
+    public func rideByIdSync(rideId: String) throws -> PersistedRideDetail? {
+        let raw = try lock.withLock {
+            try openLocked().rideByIdJson(rideId: rideId)
+        }
+        guard let raw else { return nil }
+        return try JSONDecoder().decode(PersistedRideDetail.KmpWireDTO.self, from: Data(raw.utf8)).toDomain()
+    }
+
+    @discardableResult
+    public func updateRideMetadataSync(rideId: String, title: String?, bikeId: String?) throws -> Bool {
+        let normalizedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        return try lock.withLock {
+            try openLocked().updateRideMetadata(rideId: rideId, title: normalizedTitle, bikeId: bikeId)
+        }
+    }
+
+    @discardableResult
+    public func deleteRideSync(rideId: String) throws -> Bool {
+        try lock.withLock {
+            try openLocked().deleteRide(rideId: rideId)
+        }
+    }
+
     public func saveMainRideSync(record: AtlasMainRideRecord) throws {
         let json = try record.encodeRideJSON()
         try lock.withLock {
@@ -2558,5 +3365,11 @@ public final class LiveHealthKitStoragePort: HealthKitPort, @unchecked Sendable 
                 try? fm.removeItem(atPath: candidate)
             }
         }
+    }
+}
+
+private extension String {
+    var nilIfEmpty: String? {
+        isEmpty ? nil : self
     }
 }
