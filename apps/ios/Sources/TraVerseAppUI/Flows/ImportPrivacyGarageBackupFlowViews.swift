@@ -1317,6 +1317,8 @@ public struct GarageBikeDetailView: View {
                     totalDistanceLabel: store.bikeGarage.totalDistanceLabel,
                     rideCount: store.bikeGarage.rideCount,
                     isDefault: currentIsDefault,
+                    chainWearFraction: store.bikeGarage.chainWearFraction,
+                    padsWearFraction: store.bikeGarage.padsWearFraction,
                     onEdit: { store.openEditBikeScreen() },
                     onSelectProfile: { profile in
                         _ = store.switchActiveBikeValhallaProfile(profile)
@@ -1370,17 +1372,33 @@ public struct GarageBikeDetailView: View {
                         .frame(height: sizing.hairline)
 
                     VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
+                        let padsSeverity = ProceduralBike3DModel.wearSeverity(Float(store.bikeGarage.padsWearFraction))
+                        let padsBadgeLabel: String = {
+                            switch padsSeverity {
+                            case .ok: return "НОРМА · \(padsPct)%"
+                            case .dueSoon: return "СКОРО ТО · \(padsPct)%"
+                            case .overdue: return "ЗАМЕНА · \(padsPct)%"
+                            }
+                        }()
+                        let padsBadgeFg = Bike3DShowcaseLogic.wearSeverityColor(padsSeverity, colors: theme.colors)
+                        let padsBadgeBg: Color = {
+                            switch padsSeverity {
+                            case .ok: return theme.colors.accentRecordGreenTint
+                            case .dueSoon: return theme.colors.accentAmberTint
+                            case .overdue: return theme.colors.accentTimerRedTint
+                            }
+                        }()
                         HStack {
                             Text("ТОРМОЗНЫЕ КОЛОДКИ")
                                 .tvTextStyle(theme.typography.monoCapsule)
                                 .foregroundStyle(theme.colors.inkMuted)
                             Spacer(minLength: theme.metrics.spacingSm)
-                            Text("НОРМА · \(padsPct)%")
+                            Text(padsBadgeLabel)
                                 .tvTextStyle(theme.typography.monoCapsule)
-                                .foregroundStyle(theme.colors.accentRecordGreen)
+                                .foregroundStyle(padsBadgeFg)
                                 .padding(.horizontal, theme.metrics.spacingSm)
                                 .padding(.vertical, theme.metrics.spacingXs)
-                                .background(theme.colors.accentRecordGreenTint, in: pillShape)
+                                .background(padsBadgeBg, in: pillShape)
                         }
 
                         HStack(alignment: .firstTextBaseline) {

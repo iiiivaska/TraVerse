@@ -829,131 +829,281 @@ struct TraVerseLocationDeniedBanner: View {
 }
 
 struct BikeShowcaseSlot3DReady: View {
+    #if !canImport(UIKit)
+    private enum DragAxisLock {
+        case undecided
+        case horizontal
+        case vertical
+    }
+    #endif
+
     @Environment(\.tvTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
 
     let profile: BikeValhallaProfile
+    let chainWearFraction: Double
+    let padsWearFraction: Double
+    let initialPreset: Bike3DCameraPreset
+    let reduceMotionOverride: Bool?
     let onEdit: () -> Void
+
+    @State private var showcaseState: Bike3DShowcaseState
+    @State private var animatedYaw: Double
+    @State private var animatedPitch: Double
+    @State private var fromProfile: BikeValhallaProfile
+    @State private var targetProfile: BikeValhallaProfile
+    @State private var morphProgress: Double = 1.0
+    @State private var dragStartYaw: Double?
+    #if !canImport(UIKit)
+    @State private var dragAxisLock: DragAxisLock = .undecided
+    #endif
+
+    init(
+        profile: BikeValhallaProfile,
+        chainWearFraction: Double = 0.0,
+        padsWearFraction: Double = 0.0,
+        initialPreset: Bike3DCameraPreset = .threeQuarter,
+        reduceMotionOverride: Bool? = nil,
+        onEdit: @escaping () -> Void
+    ) {
+        self.profile = profile
+        self.chainWearFraction = chainWearFraction
+        self.padsWearFraction = padsWearFraction
+        self.initialPreset = initialPreset
+        self.reduceMotionOverride = reduceMotionOverride
+        self.onEdit = onEdit
+        let initial = Bike3DShowcaseState(preset: initialPreset, showPresetLabel: false)
+        _showcaseState = State(initialValue: initial)
+        _animatedYaw = State(initialValue: Double(initial.yawRadians))
+        _animatedPitch = State(initialValue: Double(initial.pitchRadians))
+        _fromProfile = State(initialValue: profile)
+        _targetProfile = State(initialValue: profile)
+    }
+
+    private var effectiveReduceMotion: Bool {
+        reduceMotionOverride ?? systemReduceMotion
+    }
 
     var body: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
         let slotShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
         let badgeShape = RoundedRectangle(cornerRadius: theme.metrics.radiusPill, style: .continuous)
         let isDark = theme.mode == .atlasDark
+        let chainFloat = Float(chainWearFraction)
+        let padsFloat = Float(padsWearFraction)
+        let chainSeverity = ProceduralBike3DModel.wearSeverity(chainFloat)
+        let padsSeverity = ProceduralBike3DModel.wearSeverity(padsFloat)
+        let chainColor = Bike3DShowcaseLogic.wearSeverityColor(chainSeverity, colors: theme.colors)
+        let padsColor = Bike3DShowcaseLogic.wearSeverityColor(padsSeverity, colors: theme.colors)
+        let dotSize = theme.metrics.spacingXs + sizing.borderStrong
+        let wearAccessibility = "Износ цепи: \(Bike3DShowcaseLogic.wearStatusLabelRu(chainSeverity)); тормозные колодки: \(Bike3DShowcaseLogic.wearStatusLabelRu(padsSeverity))"
 
-        ZStack {
-            Canvas { context, size in
-                let w = size.width
-                let h = size.height
-                let wheelR = min(h * 0.25, w * 0.095)
-                let groundY = h * 0.80
-                let axleY = groundY - wheelR
-                let rearX = w * 0.34
-                let frontX = w * 0.66
-                let bbX = w * 0.47
-                let bbY = axleY + wheelR * 0.08
-                let seatTopX = w * 0.42
-                let seatTopY = h * 0.36
-                let headTopX = w * 0.59
-                let headTopY = h * 0.36
-                let headBotX = w * 0.605
-                let headBotY = h * 0.46
+        let bikeCanvas = ProceduralBike3DCanvas(
+            fromProfile: fromProfile,
+            targetProfile: targetProfile,
+            morphProgress: morphProgress,
+            yawRadians: animatedYaw,
+            pitchRadians: animatedPitch,
+            chainWearFraction: chainFloat,
+            padsWearFraction: padsFloat,
+            theme: theme
+        )
+        .accessibilityHidden(true)
 
-                let wheelStroke = StrokeStyle(lineWidth: sizing.borderStrong, lineCap: .round, lineJoin: .round)
-                let frameStroke = StrokeStyle(lineWidth: sizing.borderStrong, lineCap: .round, lineJoin: .round)
-                let subtleStroke = StrokeStyle(lineWidth: sizing.hairline, lineCap: .round, dash: [4, 4])
+        GeometryReader { geometry in
+            #if !canImport(UIKit)
+            let slotWidth = max(Float(geometry.size.width), 1.0)
+            #else
+            let _ = geometry.size.width
+            #endif
 
-                // Dashed ground horizon line
-                var ground = Path()
-                ground.move(to: CGPoint(x: w * 0.16, y: groundY))
-                ground.addLine(to: CGPoint(x: w * 0.84, y: groundY))
-                context.stroke(ground, with: .color(theme.colors.borderAtlasSubtle), style: subtleStroke)
+            ZStack {
+                bikeCanvas
 
-                // Tires + inner rims + hubs
-                for cx in [rearX, frontX] {
-                    let outer = CGRect(x: cx - wheelR, y: axleY - wheelR, width: wheelR * 2, height: wheelR * 2)
-                    let innerR = wheelR * 0.78
-                    let inner = CGRect(x: cx - innerR, y: axleY - innerR, width: innerR * 2, height: innerR * 2)
-                    let hubR = wheelR * 0.12
-                    let hub = CGRect(x: cx - hubR, y: axleY - hubR, width: hubR * 2, height: hubR * 2)
-                    context.stroke(Path(ellipseIn: outer), with: .color(theme.colors.inkPrimary), style: wheelStroke)
-                    context.stroke(Path(ellipseIn: inner), with: .color(theme.colors.inkMuted.opacity(0.45)), lineWidth: sizing.hairline)
-                    context.fill(Path(ellipseIn: hub), with: .color(theme.colors.inkPrimary))
-                }
-
-                // Technical diamond frame + fork + saddle + bars
-                var frame = Path()
-                // Rear triangle
-                frame.move(to: CGPoint(x: rearX, y: axleY))
-                frame.addLine(to: CGPoint(x: bbX, y: bbY))
-                frame.addLine(to: CGPoint(x: seatTopX, y: seatTopY))
-                frame.addLine(to: CGPoint(x: rearX, y: axleY))
-                // Front triangle
-                frame.move(to: CGPoint(x: seatTopX, y: seatTopY))
-                frame.addLine(to: CGPoint(x: headTopX, y: headTopY))
-                frame.addLine(to: CGPoint(x: headBotX, y: headBotY))
-                frame.addLine(to: CGPoint(x: bbX, y: bbY))
-                // Fork
-                frame.move(to: CGPoint(x: headBotX, y: headBotY))
-                frame.addLine(to: CGPoint(x: frontX, y: axleY))
-                // Seatpost + saddle
-                frame.move(to: CGPoint(x: seatTopX, y: seatTopY))
-                frame.addLine(to: CGPoint(x: seatTopX - w * 0.015, y: seatTopY - h * 0.08))
-                frame.move(to: CGPoint(x: seatTopX - w * 0.055, y: seatTopY - h * 0.08))
-                frame.addLine(to: CGPoint(x: seatTopX + w * 0.025, y: seatTopY - h * 0.08))
-                // Stem + handlebar (drop bar for gravel/road, flat bar for city/mtb)
-                let stemTop = CGPoint(x: headTopX + w * 0.02, y: headTopY - h * 0.07)
-                frame.move(to: CGPoint(x: headTopX, y: headTopY))
-                frame.addLine(to: stemTop)
-                switch profile {
-                case .lightGravel, .road:
-                    frame.addLine(to: CGPoint(x: stemTop.x + w * 0.035, y: stemTop.y))
-                    frame.addQuadCurve(
-                        to: CGPoint(x: stemTop.x + w * 0.025, y: stemTop.y + h * 0.11),
-                        control: CGPoint(x: stemTop.x + w * 0.065, y: stemTop.y + h * 0.05)
+                #if canImport(UIKit)
+                Bike3DHorizontalPanOverlay(
+                    onDragStart: {
+                        dragStartYaw = animatedYaw
+                        if showcaseState.showPresetLabel {
+                            showcaseState.showPresetLabel = false
+                        }
+                    },
+                    onDragChanged: { translationX, width in
+                        let baseYaw = dragStartYaw ?? animatedYaw
+                        let deltaYaw = (Float(translationX) / Float(max(width, 1.0))) * ProceduralBike3DModel.twoPi
+                        animatedYaw = baseYaw + Double(deltaYaw)
+                    },
+                    onDragEnded: { velocityX, width in
+                        dragStartYaw = nil
+                        let velocityRadPerSec = (Float(velocityX) / Float(max(width, 1.0))) * ProceduralBike3DModel.twoPi
+                        let inertiaDelta = Bike3DShowcaseLogic.resolveInertiaDeltaYaw(
+                            velocityRadPerSec: velocityRadPerSec,
+                            reduceMotion: effectiveReduceMotion
+                        )
+                        if inertiaDelta != 0.0 {
+                            withAnimation(.interactiveSpring(response: 0.36, dampingFraction: 0.92)) {
+                                animatedYaw += Double(inertiaDelta)
+                            }
+                        }
+                        showcaseState.yawRadians = ProceduralBike3DModel.normalizeYawRadians(Float(animatedYaw))
+                        showcaseState.showPresetLabel = false
+                    }
+                )
+                #else
+                Color.clear
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 10, coordinateSpace: .local)
+                            .onChanged { value in
+                                let dx = value.translation.width
+                                let dy = value.translation.height
+                                if dragAxisLock == .undecided {
+                                    if abs(dx) >= abs(dy) * 1.15 {
+                                        dragAxisLock = .horizontal
+                                        dragStartYaw = animatedYaw
+                                        if showcaseState.showPresetLabel {
+                                            showcaseState.showPresetLabel = false
+                                        }
+                                    } else {
+                                        dragAxisLock = .vertical
+                                    }
+                                }
+                                guard dragAxisLock == .horizontal, let baseYaw = dragStartYaw else { return }
+                                let deltaYaw = (Float(dx) / slotWidth) * ProceduralBike3DModel.twoPi
+                                animatedYaw = baseYaw + Double(deltaYaw)
+                            }
+                            .onEnded { value in
+                                defer {
+                                    dragAxisLock = .undecided
+                                    dragStartYaw = nil
+                                }
+                                guard dragAxisLock == .horizontal else { return }
+                                let extraWidth = Float(value.predictedEndTranslation.width - value.translation.width)
+                                let velocityProxy = (extraWidth / slotWidth) * ProceduralBike3DModel.twoPi * 2.5
+                                let inertiaDelta = Bike3DShowcaseLogic.resolveInertiaDeltaYaw(
+                                    velocityRadPerSec: velocityProxy,
+                                    reduceMotion: effectiveReduceMotion
+                                )
+                                if inertiaDelta != 0.0 {
+                                    withAnimation(.interactiveSpring(response: 0.36, dampingFraction: 0.92)) {
+                                        animatedYaw += Double(inertiaDelta)
+                                    }
+                                }
+                                showcaseState.yawRadians = ProceduralBike3DModel.normalizeYawRadians(Float(animatedYaw))
+                                showcaseState.showPresetLabel = false
+                            }
                     )
-                case .city, .mtb:
-                    frame.addLine(to: CGPoint(x: stemTop.x + w * 0.04, y: stemTop.y - h * 0.02))
-                }
-                context.stroke(frame, with: .color(theme.colors.inkPrimary), style: frameStroke)
+                #endif
 
-                // Crankset ring
-                let crankR = wheelR * 0.24
-                let crankRect = CGRect(x: bbX - crankR, y: bbY - crankR, width: crankR * 2, height: crankR * 2)
-                context.stroke(Path(ellipseIn: crankRect), with: .color(theme.colors.hudMetricAccent), lineWidth: sizing.borderMedium)
-            }
-            .accessibilityHidden(true)
+                VStack(spacing: 0) {
+                    HStack(alignment: .center) {
+                        Button {
+                            let nextState = Bike3DShowcaseLogic.cyclePreset(showcaseState)
+                            showcaseState = nextState
+                            if Bike3DShowcaseLogic.shouldAnimateTransition(reduceMotion: effectiveReduceMotion) {
+                                let delta = Bike3DShowcaseLogic.shortestAngularDelta(
+                                    from: Float(animatedYaw),
+                                    to: nextState.yawRadians
+                                )
+                                withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
+                                    animatedYaw += Double(delta)
+                                    animatedPitch = Double(nextState.pitchRadians)
+                                }
+                            } else {
+                                animatedYaw = Double(nextState.yawRadians)
+                                animatedPitch = Double(nextState.pitchRadians)
+                            }
+                        } label: {
+                            Text(showcaseState.pillLabel)
+                                .tvTextStyle(theme.typography.monoCapsule)
+                                .foregroundStyle(theme.colors.inkPrimary)
+                                .padding(.horizontal, theme.metrics.spacingSm)
+                                .padding(.vertical, theme.metrics.spacingXs)
+                                .background(theme.colors.surfaceAtlasDock.opacity(0.90), in: badgeShape)
+                                .overlay(badgeShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
+                                .frame(minWidth: theme.metrics.touchMin, minHeight: theme.metrics.touchMin, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Ракурс 3D велосипеда: \(showcaseState.preset.shortLabelRu). Нажмите для смены угла обзора")
 
-            VStack {
-                HStack(alignment: .center) {
-                    Text("СЛОТ 3D · v1.1")
-                        .tvTextStyle(theme.typography.monoCapsule)
-                        .foregroundStyle(theme.colors.inkMuted)
+                        Spacer(minLength: theme.metrics.spacingSm)
+
+                        Button(action: onEdit) {
+                            Text("Изм.")
+                                .tvTextStyle(theme.typography.monoCapsule)
+                                .foregroundStyle(theme.colors.inkPrimary)
+                                .padding(.horizontal, theme.metrics.spacingMd)
+                                .padding(.vertical, theme.metrics.spacingXs)
+                                .background(theme.colors.surfaceAtlasDock, in: badgeShape)
+                                .overlay(badgeShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
+                                .frame(minWidth: theme.metrics.touchMin, minHeight: theme.metrics.touchMin)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Изменить велосипед")
+                    }
+                    .padding(.horizontal, theme.metrics.spacingSm)
+
+                    Spacer(minLength: 0)
+
+                    HStack(alignment: .center, spacing: theme.metrics.spacingSm) {
+                        Text(profile.upperTag)
+                            .tvTextStyle(theme.typography.monoCapsule)
+                            .foregroundStyle(theme.colors.inkMuted)
+                            .lineLimit(1)
+
+                        Spacer(minLength: theme.metrics.spacingSm)
+
+                        HStack(spacing: theme.metrics.spacingSm) {
+                            HStack(spacing: theme.metrics.spacingXs) {
+                                Circle()
+                                    .fill(chainColor)
+                                    .frame(width: dotSize, height: dotSize)
+                                Text("Цепь")
+                                    .tvTextStyle(theme.typography.monoCapsule)
+                                    .foregroundStyle(theme.colors.inkSecondary)
+                                    .lineLimit(1)
+                            }
+                            HStack(spacing: theme.metrics.spacingXs) {
+                                Circle()
+                                    .fill(padsColor)
+                                    .frame(width: dotSize, height: dotSize)
+                                Text("Торм.")
+                                    .tvTextStyle(theme.typography.monoCapsule)
+                                    .foregroundStyle(theme.colors.inkSecondary)
+                                    .lineLimit(1)
+                            }
+                        }
                         .padding(.horizontal, theme.metrics.spacingSm)
                         .padding(.vertical, theme.metrics.spacingXs)
-
-                    Spacer(minLength: theme.metrics.spacingSm)
-
-                    Button(action: onEdit) {
-                        Text("Изм.")
-                            .tvTextStyle(theme.typography.monoCapsule)
-                            .foregroundStyle(theme.colors.inkPrimary)
-                            .padding(.horizontal, theme.metrics.spacingMd)
-                            .padding(.vertical, theme.metrics.spacingXs)
-                            .background(theme.colors.surfaceAtlasDock, in: badgeShape)
-                            .overlay(badgeShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
-                            .frame(minWidth: theme.metrics.touchMin, minHeight: theme.metrics.touchMin)
-                            .contentShape(Rectangle())
+                        .background(theme.colors.surfaceAtlasDock.opacity(0.90), in: badgeShape)
+                        .overlay(badgeShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(wearAccessibility)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Изменить велосипед")
+                    .padding(.horizontal, theme.metrics.spacingMd)
+                    .padding(.bottom, theme.metrics.spacingXs)
                 }
-                .padding(.horizontal, theme.metrics.spacingSm)
-                Spacer(minLength: 0)
             }
         }
         .frame(maxWidth: .infinity, minHeight: sizing.bikeShowcaseHeight, maxHeight: sizing.bikeShowcaseHeight)
         .background(isDark ? theme.colors.surfaceBase : theme.colors.surfaceAtlasCard, in: slotShape)
         .overlay(slotShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
+        .onChange(of: profile) { newProfile in
+            guard newProfile != targetProfile else { return }
+            fromProfile = targetProfile
+            targetProfile = newProfile
+            if Bike3DShowcaseLogic.shouldAnimateTransition(reduceMotion: effectiveReduceMotion) {
+                morphProgress = 0.0
+                withAnimation(.easeInOut(duration: 0.32)) {
+                    morphProgress = 1.0
+                }
+            } else {
+                fromProfile = newProfile
+                morphProgress = 1.0
+            }
+        }
     }
 }
 
@@ -965,8 +1115,32 @@ struct TraVerseGarageBikeHeroCard: View {
     let totalDistanceLabel: String
     let rideCount: Int
     let isDefault: Bool
+    let chainWearFraction: Double
+    let padsWearFraction: Double
     let onEdit: () -> Void
     let onSelectProfile: (BikeValhallaProfile) -> Void
+
+    init(
+        bikeName: String,
+        profile: BikeValhallaProfile,
+        totalDistanceLabel: String,
+        rideCount: Int,
+        isDefault: Bool,
+        chainWearFraction: Double = 0.0,
+        padsWearFraction: Double = 0.0,
+        onEdit: @escaping () -> Void,
+        onSelectProfile: @escaping (BikeValhallaProfile) -> Void
+    ) {
+        self.bikeName = bikeName
+        self.profile = profile
+        self.totalDistanceLabel = totalDistanceLabel
+        self.rideCount = rideCount
+        self.isDefault = isDefault
+        self.chainWearFraction = chainWearFraction
+        self.padsWearFraction = padsWearFraction
+        self.onEdit = onEdit
+        self.onSelectProfile = onSelectProfile
+    }
 
     var body: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
@@ -998,7 +1172,12 @@ struct TraVerseGarageBikeHeroCard: View {
                     .overlay(pillShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
             }
 
-            BikeShowcaseSlot3DReady(profile: profile, onEdit: onEdit)
+            BikeShowcaseSlot3DReady(
+                profile: profile,
+                chainWearFraction: chainWearFraction,
+                padsWearFraction: padsWearFraction,
+                onEdit: onEdit
+            )
 
             VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
                 HStack {
