@@ -12,6 +12,7 @@ on:
           - pipelines/region-pack-builder/config/moscow.json
           - pipelines/region-pack-builder/config/moscow-center.json
           - pipelines/region-pack-builder/config/saint-petersburg.json
+          - pipelines/region-pack-builder/config/minsk.json
       dry_run:
         description: "Validate and print R2 upload plan without uploading objects"
         required: true
