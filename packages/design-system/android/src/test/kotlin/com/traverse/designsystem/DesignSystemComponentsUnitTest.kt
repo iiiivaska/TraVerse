@@ -42,6 +42,7 @@ class DesignSystemComponentsUnitTest {
     @Test
     fun componentSizingDerivesExactFigmaMetrics() {
         val sizing = TvComponentSizing(TvTheme.AtlasLight)
+        assertEquals(1.5f, sizing.borderMedium.value, 0.01f)
         assertEquals(54f, sizing.buttonPrimaryHeight.value, 0.01f)
         assertEquals(48f, sizing.buttonSecondaryHeight.value, 0.01f)
         assertEquals(48f, sizing.floatingButtonSize.value, 0.01f)
@@ -192,6 +193,8 @@ class DesignSystemComponentsUnitTest {
         assertFalse(cubeDay.isDarkAppearance)
         assertEquals("#D92D20", cubeDay.mapFog.plannedRouteHex)
         assertEquals("#FFFFFF", cubeDay.mapFog.routeCasingHex)
+        assertEquals("#14161933", cubeDay.mapFog.fogHex)
+        assertEquals("#C27D1426", cubeDay.mapFog.frontierHaloHex)
         assertTrue(cubeDay.mapFog.routeSolid)
         assertEquals(0f, cubeDay.mapFog.hexInteriorOpacity, 0.0001f)
 
@@ -199,12 +202,17 @@ class DesignSystemComponentsUnitTest {
         assertEquals("#0F62FE", horizonDay.mapFog.plannedRouteHex)
         assertEquals("#FFFFFF", horizonDay.mapFog.routeCasingHex)
         assertEquals("#D95D39", horizonDay.mapFog.frontierStrokeHex)
+        assertEquals("#16201C30", horizonDay.mapFog.fogHex)
+        assertEquals("#D95D3926", horizonDay.mapFog.frontierHaloHex)
 
         val viceDark = TvTheme.resolve(TvVisualPreset.VICE, TvThemeMode.AtlasDark)
         assertTrue(viceDark.isDarkAppearance)
         assertEquals("#FF3B8B", viceDark.mapFog.plannedRouteHex)
         assertEquals("#0A0D14", viceDark.mapFog.routeCasingHex)
         assertEquals("#F5A623", viceDark.mapFog.frontierStrokeHex)
+        assertEquals("#242E42", viceDark.mapFog.roadFillHex)
+        assertEquals("#122B47", viceDark.mapFog.waterHex)
+        assertEquals("#05070C80", viceDark.mapFog.fogHex)
 
         TvVisualPreset.entries.forEach { preset ->
             TvThemeMode.entries.forEach { mode ->
@@ -254,8 +262,31 @@ class DesignSystemComponentsUnitTest {
 
         val viceDark = TvTheme.resolve(TvVisualPreset.VICE, TvThemeMode.AtlasDark)
         val viceSunlight = TvTheme.resolve(TvVisualPreset.VICE, TvThemeMode.SunlightHud)
-        assertEquals(0xFF0B0F17L.toInt(), viceDark.colors.inkOnAccent.value.shr(32).toInt())
-        assertEquals(0xFF0B0F17L.toInt(), viceSunlight.colors.inkOnAccent.value.shr(32).toInt())
+        assertEquals(0xFFD91B68L.toInt(), viceDark.colors.accentPrimary.value.shr(32).toInt())
+        assertEquals(0xFFB51455L.toInt(), viceDark.colors.accentPrimaryPressed.value.shr(32).toInt())
+        assertEquals(0xFFFFFFFFL.toInt(), viceDark.colors.inkOnAccent.value.shr(32).toInt())
+        assertEquals(0xFFD91B68L.toInt(), viceSunlight.colors.accentPrimary.value.shr(32).toInt())
+        assertEquals(0xFFFFFFFFL.toInt(), viceSunlight.colors.inkOnAccent.value.shr(32).toInt())
+
+        TvVisualPreset.entries.forEach { preset ->
+            TvThemeMode.entries.forEach { mode ->
+                val resolved = TvTheme.resolve(preset, mode)
+                assertEquals(
+                    "inkOnAccent must be crisp white across all 9 themes ($preset/$mode)",
+                    0xFFFFFFFFL.toInt(),
+                    resolved.colors.inkOnAccent.value.shr(32).toInt(),
+                )
+            }
+        }
+
+        assertEquals(0.45f, TvHoldActionMath.borderAlpha(isHolding = false), 0.001f)
+        assertEquals(1.0f, TvHoldActionMath.borderAlpha(isHolding = true), 0.001f)
+        var labelScale = 1.0f
+        assertEquals(1.0f, TvHoldActionMath.nextLabelScaleFactor(labelScale, hasOverflow = false), 0.001f)
+        repeat(10) {
+            labelScale = TvHoldActionMath.nextLabelScaleFactor(labelScale, hasOverflow = true)
+        }
+        assertEquals(TvHoldActionMath.MIN_LABEL_SCALE, labelScale, 0.001f)
 
         assertEquals(0f, TvHoldActionMath.progress(-100L, 1500L), 0.001f)
         assertEquals(0.5f, TvHoldActionMath.progress(750L, 1500L), 0.001f)

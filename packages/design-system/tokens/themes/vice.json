@@ -46,9 +46,9 @@
             "road-casing": "#DDD6CC",
             "cycleway": "#0F766E",
             "contour": "#C7BFB480",
-            "fog-fill": "#14161938",
+            "fog-fill": "#14161933",
             "frontier-stroke": "#D97706",
-            "frontier-halo": "#D9770629",
+            "frontier-halo": "#D9770626",
             "route-stroke": "#E11D74",
             "route-casing": "#FFFFFF",
             "pin-fill": "#D61F69",
@@ -91,17 +91,17 @@
             "primary": "#F4F6FA",
             "secondary": "#D2D9E6",
             "tertiary": "#A4AEC0",
-            "on-accent": "#0B0F17",
+            "on-accent": "#FFFFFF",
             "inverse": "#0B0F17"
           },
           "border": {
             "separator": "#394459",
             "control": "#D2D9E6",
-            "focus": "#FF3B8B"
+            "focus": "#D91B68"
           },
           "accent": {
-            "primary": "#FF3B8B",
-            "primary-pressed": "#E02875",
+            "primary": "#D91B68",
+            "primary-pressed": "#B51455",
             "primary-tint": "#3A1529",
             "secondary": "#F5A623"
           },
@@ -130,31 +130,31 @@
     "primary": { "$value": "#F4F6FA", "$type": "color", "$description": "Primary headings, numerals, and body text" },
     "secondary": { "$value": "#9CA6B8", "$type": "color", "$description": "Supporting labels and metadata" },
     "tertiary": { "$value": "#6E788A", "$type": "color", "$description": "Placeholders and inactive icon tint" },
-    "on-accent": { "$value": "#0B0F17", "$type": "color", "$description": "Dark obsidian ink on sunset magenta fill (WCAG AA 5.71:1)" },
+    "on-accent": { "$value": "#FFFFFF", "$type": "color", "$description": "Crisp white ink on sunset magenta fill (WCAG AA 4.88:1)" },
     "inverse": { "$value": "#0D111A", "$type": "color", "$description": "Foreground ink on inverted light controls" }
   },
   "border": {
     "separator": { "$value": "#FFFFFF17", "$type": "color", "$description": "Subtle white hairline list separator" },
     "control": { "$value": "#FFFFFF24", "$type": "color", "$description": "Secondary dark control outline" },
-    "focus": { "$value": "#FF3B8B", "$type": "color", "$description": "Accessibility and keyboard focus outline" }
+    "focus": { "$value": "#D91B68", "$type": "color", "$description": "Accessibility and keyboard focus outline" }
   },
   "accent": {
-    "primary": { "$value": "#FF3B8B", "$type": "color", "$description": "Sunset magenta primary action accent" },
-    "primary-pressed": { "$value": "#E02875", "$type": "color", "$description": "Pressed primary sunset magenta accent" },
-    "primary-tint": { "$value": "#FF3B8B24", "$type": "color", "$description": "Soft magenta selection and confirmation tint" },
+    "primary": { "$value": "#D91B68", "$type": "color", "$description": "Rich sunset magenta primary action accent" },
+    "primary-pressed": { "$value": "#B51455", "$type": "color", "$description": "Pressed primary sunset magenta accent" },
+    "primary-tint": { "$value": "#D91B6824", "$type": "color", "$description": "Soft magenta selection and confirmation tint" },
     "secondary": { "$value": "#F5A623", "$type": "color", "$description": "Warm amber frontier and milestone accent" }
   },
   "map": {
     "ground": { "$value": "#0D111A", "$type": "color", "$description": "Deep obsidian night map ground fill" },
     "park": { "$value": "#13211E", "$type": "color", "$description": "Night parks and woodland fill" },
-    "water": { "$value": "#0E2238", "$type": "color", "$description": "Night rivers and lakes fill" },
+    "water": { "$value": "#122B47", "$type": "color", "$description": "Night rivers and lakes fill" },
     "water-stroke": { "$value": "#173759", "$type": "color", "$description": "Night water shoreline stroke" },
     "building": { "$value": "#161C29", "$type": "color", "$description": "Night 2D and 3D building extrusion fill" },
-    "road-fill": { "$value": "#1E2636", "$type": "color", "$description": "Night primary and secondary road fill" },
+    "road-fill": { "$value": "#242E42", "$type": "color", "$description": "Night primary and secondary road fill" },
     "road-casing": { "$value": "#121722", "$type": "color", "$description": "Night road casing outline" },
     "cycleway": { "$value": "#2DD4BF", "$type": "color", "$description": "Night turquoise background cycleway line" },
     "contour": { "$value": "#26324580", "$type": "color", "$description": "Night topographic elevation contour line" },
-    "fog-fill": { "$value": "#05070CA8", "$type": "color", "$description": "Unified night GPU fog overlay tint at 66 percent" },
+    "fog-fill": { "$value": "#05070C80", "$type": "color", "$description": "Unified night GPU fog overlay tint at 50 percent" },
     "frontier-stroke": { "$value": "#F5A623", "$type": "color", "$description": "Night amber outer frontier perimeter stroke" },
     "frontier-halo": { "$value": "#F5A62333", "$type": "color", "$description": "Night amber outer frontier subtle halo" },
     "hex-interior-opacity": { "$value": 0.0, "$type": "number", "$description": "Zero interior cell grid opacity" },
@@ -163,7 +163,7 @@
     "route-width": { "$value": 5.5, "$type": "dimension", "$description": "Solid route core stroke width in pt" },
     "route-casing-width": { "$value": 9.0, "$type": "dimension", "$description": "Solid route outer casing width in pt" },
     "route-solid": { "$value": true, "$type": "boolean", "$description": "Enforces solid non-dashed route geometry" },
-    "pin-fill": { "$value": "#FF3B8B", "$type": "color", "$description": "Numbered waypoint pin fill" },
+    "pin-fill": { "$value": "#D91B68", "$type": "color", "$description": "Numbered waypoint pin fill" },
     "pin-ink": { "$value": "#FFFFFF", "$type": "color", "$description": "Numbered waypoint pin label ink" },
     "pin-border": { "$value": "#0D111A", "$type": "color", "$description": "Numbered waypoint pin dark outer ring" },
     "track-active": { "$value": "#38BDF8", "$type": "color", "$description": "Recorded active night track stroke" },

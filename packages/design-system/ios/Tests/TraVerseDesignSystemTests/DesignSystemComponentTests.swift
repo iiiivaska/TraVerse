@@ -157,6 +157,7 @@ final class DesignSystemComponentTests: XCTestCase {
 
     func testComponentSizingMatchesFigmaDesignMetrics() {
         let sizing = TvComponentSizing(theme: .atlasLight)
+        XCTAssertEqual(Double(sizing.borderMedium), 1.5, accuracy: 0.01)
         XCTAssertEqual(Double(sizing.buttonPrimaryHeight), 54.0, accuracy: 0.01)
         XCTAssertEqual(Double(sizing.buttonSecondaryHeight), 48.0, accuracy: 0.01)
         XCTAssertEqual(Double(sizing.floatingButtonSize), 48.0, accuracy: 0.01)
@@ -195,6 +196,9 @@ final class DesignSystemComponentTests: XCTestCase {
         XCTAssertEqual(TvMotion.resolvedDurationSeconds(TvTimingSpec(durationSeconds: -0.1), reduceMotion: true), 0.0, accuracy: 0.0001)
 
         // Hold button progress, bounds exit, system cancellation, and milestone haptics
+        XCTAssertEqual(TvHoldActionMath.borderOpacity(isActivelyHolding: false), 0.45, accuracy: 0.001)
+        XCTAssertEqual(TvHoldActionMath.borderOpacity(isActivelyHolding: true), 1.0, accuracy: 0.001)
+        XCTAssertEqual(Double(TvHoldActionMath.minimumLabelScaleFactor), 0.85, accuracy: 0.001)
         XCTAssertEqual(TvHoldActionMath.progress(elapsedSeconds: -1.0, durationSeconds: 1.5), 0.0)
         XCTAssertEqual(TvHoldActionMath.progress(elapsedSeconds: 0.75, durationSeconds: 1.5), 0.5, accuracy: 0.001)
         XCTAssertEqual(TvHoldActionMath.progress(elapsedSeconds: 2.0, durationSeconds: 1.5), 1.0)
@@ -318,8 +322,22 @@ final class DesignSystemComponentTests: XCTestCase {
                 }
                 XCTAssertNotNil(sheet.body)
                 XCTAssertEqual(theme.preset, preset)
+                XCTAssertEqual(theme.rawColors.inkOnAccent.hex, "#FFFFFF")
                 if preset == .vice && mode != .atlasLight {
-                    XCTAssertEqual(theme.rawColors.inkOnAccent.hex, "#0B0F17")
+                    XCTAssertEqual(theme.rawColors.accentPrimary.hex, "#D91B68")
+                    XCTAssertEqual(theme.rawColors.accentPrimaryPressed.hex, "#B51455")
+                    XCTAssertEqual(theme.mapFog.roadFill.hex, "#242E42")
+                    XCTAssertEqual(theme.mapFog.water.hex, "#122B47")
+                    XCTAssertEqual(theme.mapFog.fog.hex, "#05070C80")
+                    XCTAssertEqual(theme.mapFog.plannedRoute.hex, "#FF3B8B")
+                }
+                if preset == .cube && mode != .atlasDark {
+                    XCTAssertEqual(theme.mapFog.fog.hex, "#14161933")
+                    XCTAssertEqual(theme.mapFog.frontierHalo.hex, "#C27D1426")
+                }
+                if preset == .horizon && mode != .atlasDark {
+                    XCTAssertEqual(theme.mapFog.fog.hex, "#16201C30")
+                    XCTAssertEqual(theme.mapFog.frontierHalo.hex, "#D95D3926")
                 }
             }
         }
@@ -362,7 +380,7 @@ final class DesignSystemComponentTests: XCTestCase {
                 let onAccentRatio = contrast(theme.rawColors.inkOnAccent, theme.rawColors.accentPrimary)
                 XCTAssertGreaterThanOrEqual(
                     onAccentRatio,
-                    4.5,
+                    4.8,
                     "inkOnAccent contrast failed for \(preset.rawValue)/\(mode.rawValue)"
                 )
 
