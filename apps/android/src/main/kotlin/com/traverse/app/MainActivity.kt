@@ -12,10 +12,12 @@ import com.traverse.app.ui.components.DebugCameraOverride
 import com.traverse.app.ui.components.LocalMapHost
 import com.traverse.app.ui.components.LiveMapHost
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.view.WindowCompat
 import com.traverse.app.ui.TraVerseAppRoot
+import com.traverse.app.ui.io.TraVerseRideRecordingService
 import com.traverse.app.ui.navigation.TraVerseDestination
 import com.traverse.designsystem.generated.TvThemeMode
 import com.traverse.domain.model.Bike
@@ -34,6 +36,7 @@ import com.traverse.domain.model.TrackSegment
 import kotlinx.coroutines.runBlocking
 
 class MainActivity : ComponentActivity() {
+    private var openActiveHudRequestToken by mutableIntStateOf(0)
     private var requestedDebugDestination by mutableStateOf<TraVerseDestination?>(null)
     private var requestedThemeOverride by mutableStateOf<TvThemeMode?>(null)
     private var requestedPreviewFixtures by mutableStateOf(false)
@@ -44,6 +47,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        applyRideNotificationIntent(intent)
         applyDebugRouteIntent(intent)
         val appGraph = (application as TraVerseApplication).appGraph
         if (requestedSeedPr6Fixture) {
@@ -69,6 +73,7 @@ class MainActivity : ComponentActivity() {
                     initialDestination = resolvedDestination,
                     initialThemeOverride = requestedThemeOverride,
                     usePreviewFixtures = requestedPreviewFixtures,
+                    openActiveHudRequestToken = openActiveHudRequestToken,
                     onActiveThemeChanged = { mode ->
                         val useLightBars = mode != TvThemeMode.AtlasDark
                         WindowCompat.getInsetsController(window, window.decorView).apply {
@@ -84,7 +89,15 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        applyRideNotificationIntent(intent)
         applyDebugRouteIntent(intent)
+    }
+
+    private fun applyRideNotificationIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(TraVerseRideRecordingService.EXTRA_OPEN_ACTIVE_HUD, false) == true) {
+            openActiveHudRequestToken += 1
+            intent.removeExtra(TraVerseRideRecordingService.EXTRA_OPEN_ACTIVE_HUD)
+        }
     }
 
     private fun applyDebugRouteIntent(intent: Intent?) {

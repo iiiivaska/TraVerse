@@ -145,6 +145,7 @@ fun TraVerseAppRoot(
     initialDestination: TraVerseDestination = TraVerseDestination.OnboardingWelcomeZeroLogin,
     initialThemeOverride: TvThemeMode? = null,
     usePreviewFixtures: Boolean = false,
+    openActiveHudRequestToken: Int = 0,
     onActiveThemeChanged: ((TvThemeMode) -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -686,6 +687,19 @@ fun TraVerseAppRoot(
             TraVerseDestination.RideHudActiveNight
         } else {
             TraVerseDestination.RideHudActiveSunlight
+        }
+    }
+
+    LaunchedEffect(openActiveHudRequestToken) {
+        val isAlreadyOnHud = navState.current == TraVerseDestination.RideHudActiveSunlight ||
+            navState.current == TraVerseDestination.RideHudActiveNight
+        if (TraVerseRideRecordingService.shouldRouteToActiveHud(
+                openActiveHudRequested = openActiveHudRequestToken > 0,
+                isRideActive = appGraph.activeRideHudViewModel.uiState.value.isRideActive,
+                isAlreadyOnHud = isAlreadyOnHud,
+            )
+        ) {
+            navState = navState.navigateTo(preferredHudDestination())
         }
     }
 
