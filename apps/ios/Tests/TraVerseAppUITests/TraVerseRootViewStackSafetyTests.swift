@@ -1,0 +1,36 @@
+import SwiftUI
+import TraVerseDesignSystem
+import XCTest
+@testable import TraVerseAppUI
+
+final class TraVerseRootViewStackSafetyTests: XCTestCase {
+    @MainActor
+    func testRootViewErasesEveryRouteToAnyViewAndConstructsCleanly() {
+        let store = TraVerseUiStore()
+        XCTAssertEqual(TraVerseScreenRoute.allCases.count, 24)
+
+        for route in TraVerseScreenRoute.allCases {
+            store.navigate(to: route)
+            let screenView = TraVerseRootView.makeScreenView(for: route, store: store)
+            XCTAssertTrue(type(of: screenView) == AnyView.self, "Route \(route.rawValue) must erase to AnyView")
+            let root = TraVerseRootView(store: store)
+            _ = root.body
+        }
+    }
+
+    func testRootAndScreenViewStructsStayCompactForIosMainThreadStackSafety() {
+        let pointerSize = MemoryLayout<AnyObject>.size
+        XCTAssertEqual(MemoryLayout<TvTheme>.size, pointerSize)
+        XCTAssertLessThanOrEqual(MemoryLayout<TraVerseRootView>.size, 256)
+        XCTAssertLessThanOrEqual(MemoryLayout<TraVerseRootView.Body>.size, 2048)
+        XCTAssertLessThanOrEqual(MemoryLayout<MapHomeOfflineView>.size, 256)
+        XCTAssertLessThanOrEqual(MemoryLayout<OnboardingTrialSoftSkipView>.size, 256)
+        XCTAssertLessThanOrEqual(MemoryLayout<PaywallProOfferView>.size, 256)
+        XCTAssertLessThanOrEqual(MemoryLayout<DataHubView>.size, 256)
+        XCTAssertLessThanOrEqual(MemoryLayout<SettingsHubView>.size, 256)
+        XCTAssertLessThanOrEqual(MemoryLayout<GarageBikeDetailView>.size, 256)
+        XCTAssertLessThanOrEqual(MemoryLayout<RideHudActiveSunlightView>.size, 256)
+        XCTAssertLessThanOrEqual(MemoryLayout<TraVerseBottomTabBar>.size, 256)
+        XCTAssertLessThanOrEqual(MemoryLayout<TraVerseDevProBadge>.size, 256)
+    }
+}
