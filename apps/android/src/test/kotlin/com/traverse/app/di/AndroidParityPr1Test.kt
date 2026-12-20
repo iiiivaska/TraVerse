@@ -577,7 +577,7 @@ class AndroidParityPr1Test {
             downloadState = RegionPackDownloadUiState.Installed(File("/tmp/pack"), null),
         )
         assertEquals(TvDownloadRowState.Installed, installedCard.state)
-        assertEquals("ГОТОВ", installedCard.actionLabel)
+        assertEquals("Готово", installedCard.actionLabel)
         assertEquals(1f, installedCard.progress)
 
         val failedCard = projectOnboardingDownloadCard(
@@ -586,7 +586,7 @@ class AndroidParityPr1Test {
             catalogPackName = "Москва · Центр",
         )
         assertEquals(TvDownloadRowState.OfflineError, failedCard.state)
-        assertEquals("ПОВТОРИТЬ", failedCard.actionLabel)
+        assertEquals("Повторить", failedCard.actionLabel)
         assertTrue(failedCard.isActionClickable)
 
         // Permission-gated LocationComponent policy: NEVER activate without permission

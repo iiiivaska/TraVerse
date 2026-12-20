@@ -12,6 +12,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +42,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,6 +70,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.traverse.app.ui.navigation.RootTab
+import com.traverse.designsystem.components.TvIcon
+import com.traverse.designsystem.components.TvIconView
 import com.traverse.designsystem.components.TvOverlayBadge
 import com.traverse.designsystem.generated.LocalTvTheme
 import com.traverse.designsystem.generated.TvColorTokens
@@ -192,6 +196,7 @@ private fun IllustratedMapBackdrop(style: AtlasBackdropStyle, privacyRadiusFract
                 val frontierHaloColor = mapTokens.frontierHalo
                 val trackColor = mapTokens.track
                 val plannedRouteColor = mapTokens.plannedRoute
+                val routeCasingColor = mapTokens.routeCasing
                 val dangerColor = theme.colors.accentTimerRed
                 val privacyFill = mapTokens.privacyZone
                 val privacyStrokeColor = theme.colors.borderFocus
@@ -458,26 +463,26 @@ private fun IllustratedMapBackdrop(style: AtlasBackdropStyle, privacyRadiusFract
                             drawPath(leftFrontier, color = frontierStrokeColor, style = frontierStroke)
                             drawPath(rightFrontier, color = frontierStrokeColor, style = frontierStroke)
 
-                            // Recorded track (4.5px stroke + casing) & dashed planned route into fog
+                            // Recorded track & solid 2-layer planned route into fog (Anti-Slop Law #7: zero dashes on user routes)
                             drawPath(
                                 path = exploredPath,
-                                color = roadFillColor,
-                                style = Stroke(width = strongPx * 3.8f, cap = StrokeCap.Round),
+                                color = routeCasingColor,
+                                style = Stroke(width = strongPx * 3.8f, cap = StrokeCap.Round, join = StrokeJoin.Round),
                             )
                             drawPath(
                                 path = exploredPath,
                                 color = trackColor,
-                                style = Stroke(width = strongPx * 2.2f, cap = StrokeCap.Round),
+                                style = Stroke(width = strongPx * 2.2f, cap = StrokeCap.Round, join = StrokeJoin.Round),
                             )
                             drawPath(
                                 path = questPath,
-                                color = roadFillColor,
-                                style = Stroke(width = strongPx * 3.2f, cap = StrokeCap.Round),
+                                color = routeCasingColor,
+                                style = Stroke(width = strongPx * 3.6f, cap = StrokeCap.Round, join = StrokeJoin.Round),
                             )
                             drawPath(
                                 path = questPath,
                                 color = plannedRouteColor,
-                                style = Stroke(width = strongPx * 1.9f, cap = StrokeCap.Round, pathEffect = dashEffect),
+                                style = Stroke(width = strongPx * 2.2f, cap = StrokeCap.Round, join = StrokeJoin.Round),
                             )
 
                             // Rider arrow puck
@@ -515,11 +520,36 @@ fun TraVerseElevationChart(
     peakLabel: String,
     modifier: Modifier = Modifier,
     elevationProfileMeters: List<Double> = emptyList(),
+    scrubbedFraction: Float? = null,
+    onScrubFractionChange: ((Float?) -> Unit)? = null,
 ) {
     val theme = LocalTvTheme.current
     val chartHeight = theme.metrics.touchHudPrimary + theme.metrics.touchMin
     val safeSamples = remember(elevationProfileMeters) {
         elevationProfileMeters.filter { it.isFinite() }
+    }
+    val latestOnScrub by rememberUpdatedState(onScrubFractionChange)
+
+    val scrubModifier = if (onScrubFractionChange != null && safeSamples.size >= 2) {
+        Modifier
+            .pointerInput(safeSamples.size) {
+                detectTapGestures { offset ->
+                    val frac = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    latestOnScrub?.invoke(frac)
+                }
+            }
+            .pointerInput(safeSamples.size) {
+                detectHorizontalDragGestures(
+                    onDragEnd = { latestOnScrub?.invoke(null) },
+                    onDragCancel = { latestOnScrub?.invoke(null) },
+                ) { change, _ ->
+                    change.consume()
+                    val frac = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    latestOnScrub?.invoke(frac)
+                }
+            }
+    } else {
+        Modifier
     }
 
     Box(
@@ -528,6 +558,7 @@ fun TraVerseElevationChart(
             .height(chartHeight)
             .clip(RoundedCornerShape(theme.metrics.radiusMd))
             .background(theme.colors.surfaceCard)
+            .then(scrubModifier)
             .drawWithCache {
                 val w = size.width
                 val h = size.height
@@ -581,14 +612,14 @@ fun TraVerseElevationChart(
                 }
                 val fillBrush = Brush.verticalGradient(
                     colors = listOf(
-                        theme.colors.inkPrimary.copy(alpha = 0.22f),
-                        theme.colors.inkPrimary.copy(alpha = 0.04f),
+                        theme.colors.accentPrimary.copy(alpha = 0.22f),
+                        theme.colors.accentPrimary.copy(alpha = 0.03f),
                     ),
                 )
 
                 onDrawBehind {
                     drawLine(
-                        color = theme.colors.borderSubtle,
+                        color = theme.colors.borderSeparator,
                         start = Offset(0f, h * 0.50f),
                         end = Offset(w, h * 0.50f),
                         strokeWidth = hairlinePx,
@@ -596,29 +627,50 @@ fun TraVerseElevationChart(
                     drawPath(fillPath, brush = fillBrush)
                     drawPath(
                         path = linePath,
-                        color = theme.colors.inkPrimary,
+                        color = theme.colors.accentPrimary,
                         style = Stroke(width = strongPx, cap = StrokeCap.Round, join = StrokeJoin.Round),
                     )
                     if (peak != null) {
-                        drawCircle(color = theme.colors.surfaceDock, radius = spacingSmPx * 0.9f, center = peak)
-                        drawCircle(color = theme.colors.accentAmber, radius = spacingSmPx * 0.6f, center = peak)
+                        drawCircle(color = theme.colors.surfaceCard, radius = spacingSmPx * 0.85f, center = peak)
+                        drawCircle(color = theme.colors.accentSecondary, radius = spacingSmPx * 0.55f, center = peak)
+                    }
+                    val activeFrac = scrubbedFraction?.takeIf { it.isFinite() }?.coerceIn(0f, 1f)
+                    if (activeFrac != null && points.size >= 2) {
+                        val exactIndex = activeFrac * (points.size - 1)
+                        val lo = exactIndex.toInt().coerceIn(0, points.lastIndex)
+                        val hi = (lo + 1).coerceAtMost(points.lastIndex)
+                        val t = exactIndex - lo
+                        val marker = Offset(
+                            x = points[lo].x + (points[hi].x - points[lo].x) * t,
+                            y = points[lo].y + (points[hi].y - points[lo].y) * t,
+                        )
+                        drawLine(
+                            color = theme.colors.inkPrimary.copy(alpha = 0.35f),
+                            start = Offset(marker.x, 0f),
+                            end = Offset(marker.x, h),
+                            strokeWidth = hairlinePx,
+                        )
+                        drawCircle(color = theme.colors.surfaceCard, radius = spacingSmPx * 1.05f, center = marker)
+                        drawCircle(color = theme.colors.accentPrimary, radius = spacingSmPx * 0.70f, center = marker)
                     }
                 }
             },
     ) {
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = theme.metrics.spacingSm, end = theme.metrics.spacing3xl)
-                .clip(RoundedCornerShape(theme.metrics.radiusPill))
-                .background(theme.colors.surfaceInversePill)
-                .padding(horizontal = theme.metrics.spacingSm, vertical = theme.metrics.spacingXs),
-        ) {
-            Text(
-                text = peakLabel,
-                style = theme.typography.monoCapsule.textStyle,
-                color = theme.colors.inkInverse,
-            )
+        if (peakLabel.isNotBlank()) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = theme.metrics.spacingSm, end = theme.metrics.spacingMd)
+                    .clip(RoundedCornerShape(theme.metrics.radiusPill))
+                    .background(theme.colors.surfaceElevated)
+                    .padding(horizontal = theme.metrics.spacingSm, vertical = theme.metrics.spacingXs),
+            ) {
+                Text(
+                    text = peakLabel,
+                    style = theme.typography.captionMetric.textStyle,
+                    color = theme.colors.inkPrimary,
+                )
+            }
         }
     }
 }
@@ -1455,7 +1507,7 @@ fun TraVerseSecondaryTopBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(theme.colors.surfaceAtlasDock)
+            .background(theme.colors.surfaceBase)
             .statusBarsPadding(),
     ) {
         Row(
@@ -1470,19 +1522,24 @@ fun TraVerseSecondaryTopBar(
                     .defaultMinSize(minWidth = theme.metrics.touchMin, minHeight = theme.metrics.touchMin)
                     .semantics { role = Role.Button },
                 shape = RoundedCornerShape(theme.metrics.radiusPill),
-                color = theme.colors.surfaceAtlasCard,
-                border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
+                color = theme.colors.surfaceElevated,
             ) {
-                Box(
+                Row(
                     modifier = Modifier
                         .defaultMinSize(minWidth = theme.metrics.touchMin, minHeight = theme.metrics.touchMin)
                         .clickable(onClick = onBack)
                         .padding(horizontal = theme.metrics.spacingMd),
-                    contentAlignment = Alignment.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
                 ) {
+                    TvIconView(
+                        icon = TvIcon.Back,
+                        size = theme.metrics.spacingLg,
+                        tint = theme.colors.inkPrimary,
+                    )
                     Text(
-                        text = "← $parentLabel",
-                        style = theme.typography.monoCapsule.textStyle,
+                        text = parentLabel,
+                        style = theme.typography.bodySecondary.textStyle,
                         color = theme.colors.inkPrimary,
                         maxLines = 1,
                     )
@@ -1490,7 +1547,7 @@ fun TraVerseSecondaryTopBar(
             }
             Text(
                 text = screenTitle,
-                style = theme.typography.headingH2.textStyle.copy(fontWeight = FontWeight.Bold),
+                style = theme.typography.sectionTitle.textStyle,
                 color = theme.colors.inkPrimary,
                 maxLines = 1,
                 modifier = Modifier.weight(1f),
@@ -1498,9 +1555,23 @@ fun TraVerseSecondaryTopBar(
         }
         HorizontalDivider(
             thickness = theme.hairlineBorder,
-            color = theme.colors.borderAtlasSubtle,
+            color = theme.colors.borderSeparator,
         )
     }
+}
+
+internal fun rootTabTvIcon(tab: RootTab): TvIcon = when (tab) {
+    RootTab.ATLAS -> TvIcon.Map
+    RootTab.GARAGE -> TvIcon.Bicycle
+    RootTab.DATA -> TvIcon.Journal
+    RootTab.SETTINGS -> TvIcon.Settings
+}
+
+internal fun rootTabDisplayLabelRu(tab: RootTab): String = when (tab) {
+    RootTab.ATLAS -> "Карта"
+    RootTab.GARAGE -> "Гараж"
+    RootTab.DATA -> "Журнал"
+    RootTab.SETTINGS -> "Настройки"
 }
 
 @Composable
@@ -1510,24 +1581,24 @@ fun TraVerseBottomNavigationBar(
     modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
-    val navBarHeight = theme.metrics.spacingXl * 4
-    val iconSize = theme.metrics.spacing2xl
+    val navBarHeight = theme.metrics.touchHudPrimary
+    val iconSize = theme.metrics.spacingXl + theme.strongBorder
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(theme.colors.surfaceAtlasDock),
+            .background(theme.colors.surfaceGlass),
     ) {
         HorizontalDivider(
             thickness = theme.hairlineBorder,
-            color = theme.colors.borderAtlasSubtle,
+            color = theme.colors.surfaceGlassStroke,
         )
         NavigationBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .heightIn(min = navBarHeight),
-            containerColor = theme.colors.surfaceAtlasDock,
+            containerColor = theme.colors.surfaceGlass,
             contentColor = theme.colors.inkPrimary,
             tonalElevation = 0.dp,
         ) {
@@ -1537,103 +1608,27 @@ fun TraVerseBottomNavigationBar(
                     selected = selected,
                     onClick = { onSelectTab(tab) },
                     icon = {
-                        RootTabVectorIcon(
-                            tab = tab,
-                            modifier = Modifier.size(iconSize),
+                        TvIconView(
+                            icon = rootTabTvIcon(tab),
+                            size = iconSize,
+                            tint = LocalContentColor.current,
                         )
                     },
                     label = {
                         Text(
-                            text = tab.labelRu,
-                            style = theme.typography.monoCapsule.textStyle,
+                            text = rootTabDisplayLabelRu(tab),
+                            style = theme.typography.captionMetric.textStyle,
                             maxLines = 1,
                         )
                     },
                     colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = theme.colors.hudMetricAccent,
-                        selectedTextColor = theme.colors.inkPrimary,
-                        indicatorColor = theme.colors.accentAmberTint,
+                        selectedIconColor = theme.colors.accentPrimary,
+                        selectedTextColor = theme.colors.accentPrimary,
+                        indicatorColor = theme.colors.accentPrimaryTint,
                         unselectedIconColor = theme.colors.inkSecondary,
                         unselectedTextColor = theme.colors.inkSecondary,
                     ),
                 )
-            }
-        }
-    }
-}
-
-@Composable
-private fun RootTabVectorIcon(
-    tab: RootTab,
-    modifier: Modifier = Modifier,
-) {
-    val theme = LocalTvTheme.current
-    val tint = LocalContentColor.current
-    val strokeDp = theme.strongBorder
-
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val stroke = Stroke(width = strokeDp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        when (tab) {
-            RootTab.ATLAS -> {
-                val hex = Path().apply {
-                    for (k in 0 until 6) {
-                        val angle = (k * 60.0 - 90.0) * PI / 180.0
-                        val px = (w * 0.5 + w * 0.38 * cos(angle)).toFloat()
-                        val py = (h * 0.5 + h * 0.38 * sin(angle)).toFloat()
-                        if (k == 0) moveTo(px, py) else lineTo(px, py)
-                    }
-                    close()
-                }
-                drawPath(hex, color = tint, style = stroke)
-                drawCircle(color = tint, radius = w * 0.10f, center = Offset(w * 0.5f, h * 0.5f))
-            }
-
-            RootTab.GARAGE -> {
-                val r = w * 0.18f
-                val left = Offset(w * 0.25f, h * 0.68f)
-                val right = Offset(w * 0.75f, h * 0.68f)
-                drawCircle(color = tint, radius = r, center = left, style = stroke)
-                drawCircle(color = tint, radius = r, center = right, style = stroke)
-                val frame = Path().apply {
-                    moveTo(left.x, left.y)
-                    lineTo(w * 0.45f, h * 0.38f)
-                    lineTo(w * 0.66f, h * 0.38f)
-                    lineTo(right.x, right.y)
-                    moveTo(w * 0.45f, h * 0.38f)
-                    lineTo(w * 0.50f, h * 0.68f)
-                    lineTo(left.x, left.y)
-                }
-                drawPath(frame, color = tint, style = stroke)
-            }
-
-            RootTab.DATA -> {
-                // Local archive / import tray icon
-                val tray = Path().apply {
-                    moveTo(w * 0.16f, h * 0.62f)
-                    lineTo(w * 0.16f, h * 0.82f)
-                    lineTo(w * 0.84f, h * 0.82f)
-                    lineTo(w * 0.84f, h * 0.62f)
-                }
-                drawPath(tray, color = tint, style = stroke)
-                drawLine(tint, Offset(w * 0.50f, h * 0.18f), Offset(w * 0.50f, h * 0.62f), strokeWidth = stroke.width, cap = StrokeCap.Round)
-                val arrow = Path().apply {
-                    moveTo(w * 0.32f, h * 0.44f)
-                    lineTo(w * 0.50f, h * 0.64f)
-                    lineTo(w * 0.68f, h * 0.44f)
-                }
-                drawPath(arrow, color = tint, style = stroke)
-            }
-
-            RootTab.SETTINGS -> {
-                // Clean 3-slider settings icon
-                val rows = listOf(0.28f to 0.36f, 0.50f to 0.66f, 0.72f to 0.42f)
-                for ((yf, knobX) in rows) {
-                    val y = h * yf
-                    drawLine(tint, Offset(w * 0.16f, y), Offset(w * 0.84f, y), strokeWidth = stroke.width, cap = StrokeCap.Round)
-                    drawCircle(color = tint, radius = w * 0.09f, center = Offset(w * knobX, y))
-                }
             }
         }
     }

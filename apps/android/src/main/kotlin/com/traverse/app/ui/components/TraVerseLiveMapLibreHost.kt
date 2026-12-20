@@ -7,13 +7,28 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.PointF
 import android.graphics.Typeface
 import android.location.Location
 import android.location.LocationManager
+import android.os.Handler
+import android.os.Looper
+import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.ViewConfiguration
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -21,30 +36,49 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.traverse.adapters.nativebridge.*
+import androidx.lifecycle.repeatOnLifecycle
+import com.traverse.adapters.nativebridge.FogFrameOutcome
+import com.traverse.adapters.nativebridge.NativeFogCellInput
+import com.traverse.adapters.nativebridge.NativeFogViewport
 import com.traverse.app.di.OverviewBasemapExtractor
 import com.traverse.app.di.RegionPackCatalogBBox
 import com.traverse.app.di.RegionPackDownloadUiState
 import com.traverse.app.di.TraVerseAppGraph
+import com.traverse.app.ui.io.AndroidLocationSignalSample
+import com.traverse.app.ui.io.CompassHeadingSample
+import com.traverse.designsystem.components.TvHapticCue
+import com.traverse.designsystem.components.TvHaptics
 import com.traverse.designsystem.generated.LocalTvTheme
 import com.traverse.designsystem.generated.TvTheme
 import com.traverse.domain.model.GeoCoordinate
+import com.traverse.domain.model.UuidV7
+import com.traverse.domain.navigation.CameraTrackingSnapshot
+import com.traverse.domain.navigation.MapCameraTrackingEngine
+import com.traverse.domain.navigation.MapCameraTrackingMode
+import com.traverse.domain.quest.ExactWaypointRoutePlanner
 import com.traverse.domain.quest.ManualHexRoutePlanner
+import com.traverse.domain.quest.PlannedWaypoint
 import com.traverse.domain.quest.RegionBBox
 import com.traverse.domain.quest.SelectedRouteHex
-import com.traverse.mapfog.*
+import com.traverse.mapfog.FogGeometryBuffer
+import com.traverse.mapfog.FogLodMode
+import com.traverse.mapfog.FogTintRgba
+import com.traverse.mapfog.FogVisualConfig
+import com.traverse.mapfog.MapEngineController
 import com.traverse.presentation.atlas.AtlasMapIntent
 import com.traverse.presentation.atlas.FogDisplayMode
 import java.io.File
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -69,6 +103,13 @@ import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
 import org.maplibre.geojson.Polygon
 
+data class MapLayerVisibility(
+    val showFog: Boolean = true,
+    val showCycleways: Boolean = true,
+    val showRelief: Boolean = false,
+    val showBuildings3d: Boolean = true,
+)
+
 internal object ManualRouteMapInteractionPolicy {
     fun shouldHandleBuilderMapClick(
         backdrop: AtlasBackdropStyle,
@@ -82,10 +123,24 @@ internal object ManualRouteMapInteractionPolicy {
     ): Boolean = selectedHexCount > 0 &&
         backdrop == AtlasBackdropStyle.STANDARD_QUEST &&
         isManualRouteBuilderActive
+
+    fun shouldHandleExactWaypointClick(
+        backdrop: AtlasBackdropStyle,
+        isExactRouteBuilderActive: Boolean,
+    ): Boolean = backdrop == AtlasBackdropStyle.STANDARD_QUEST && isExactRouteBuilderActive
+
+    fun shouldShowExactWaypointOverlays(
+        backdrop: AtlasBackdropStyle,
+        isExactRouteBuilderActive: Boolean,
+        waypointCount: Int,
+    ): Boolean = waypointCount > 0 &&
+        backdrop == AtlasBackdropStyle.STANDARD_QUEST &&
+        isExactRouteBuilderActive
 }
 
 internal object LiveMapCameraPolicy {
     const val DEFAULT_RECENTER_ZOOM: Double = 13.5
+    const val WAYPOINT_DRAG_DEBOUNCE_MS: Long = 120L
     val DEFAULT_FALLBACK_CENTER: GeoCoordinate = GeoCoordinate(55.7245, 37.5845)
 
     fun shouldActivateLocationComponent(
@@ -125,18 +180,153 @@ internal class LiveMapHost(
     val downloadState: StateFlow<RegionPackDownloadUiState>
         get() = graph.regionPackInstallCoordinator.uiState
 
+    private val cameraEngine = MapCameraTrackingEngine(
+        initialMode = MapCameraTrackingMode.FOLLOW_NORTH_UP,
+        reduceMotion = false,
+    )
+
+    private val _cameraSnapshot = MutableStateFlow(cameraEngine.currentSnapshot())
+    val cameraSnapshot: StateFlow<CameraTrackingSnapshot> = _cameraSnapshot.asStateFlow()
+
     private val _recenterTrigger = MutableStateFlow(0L)
     val recenterTrigger: StateFlow<Long> = _recenterTrigger.asStateFlow()
 
     private val _hasLocationPermission = MutableStateFlow(false)
     val hasLocationPermission: StateFlow<Boolean> = _hasLocationPermission.asStateFlow()
 
+    private val _layerVisibility = MutableStateFlow(MapLayerVisibility())
+    val layerVisibility: StateFlow<MapLayerVisibility> = _layerVisibility.asStateFlow()
+
+    private val _elevationScrubCoordinate = MutableStateFlow<GeoCoordinate?>(null)
+    val elevationScrubCoordinate: StateFlow<GeoCoordinate?> = _elevationScrubCoordinate.asStateFlow()
+
+    private val _bottomMapPaddingPx = MutableStateFlow(0)
+    val bottomMapPaddingPx: StateFlow<Int> = _bottomMapPaddingPx.asStateFlow()
+
+    private val _activeCameraCenter = MutableStateFlow<GeoCoordinate?>(null)
+    val activeCameraCenter: StateFlow<GeoCoordinate?> = _activeCameraCenter.asStateFlow()
+
     fun updateLocationPermission(granted: Boolean) {
         _hasLocationPermission.value = granted
     }
 
+    fun updateReduceMotion(enabled: Boolean, nowMs: Long = System.currentTimeMillis(), isActiveRideRecording: Boolean = false) {
+        synchronized(cameraEngine) {
+            _cameraSnapshot.value = cameraEngine.setReduceMotion(enabled, nowMs, isActiveRideRecording)
+        }
+    }
+
     fun requestRecenter() {
         _recenterTrigger.value = _recenterTrigger.value + 1L
+    }
+
+    fun cycleTrackingMode(
+        nowMs: Long = System.currentTimeMillis(),
+        isActiveRideRecording: Boolean = false,
+    ): CameraTrackingSnapshot {
+        val next = synchronized(cameraEngine) {
+            cameraEngine.onCycleTrackingButtonTapped(nowMs, isActiveRideRecording)
+        }
+        _cameraSnapshot.value = next
+        _recenterTrigger.value = _recenterTrigger.value + 1L
+        return next
+    }
+
+    fun resetCompassToNorth(
+        nowMs: Long = System.currentTimeMillis(),
+        isActiveRideRecording: Boolean = false,
+    ): CameraTrackingSnapshot {
+        val next = synchronized(cameraEngine) {
+            cameraEngine.onCompassRoseTapped(nowMs, isActiveRideRecording)
+        }
+        _cameraSnapshot.value = next
+        return next
+    }
+
+    fun recenterInHud(nowMs: Long = System.currentTimeMillis()): CameraTrackingSnapshot {
+        val next = synchronized(cameraEngine) {
+            cameraEngine.onManualRecenterInHud(nowMs, isActiveRideRecording = true)
+        }
+        _cameraSnapshot.value = next
+        _recenterTrigger.value = _recenterTrigger.value + 1L
+        return next
+    }
+
+    fun onUserMapGesture(
+        nowMs: Long = System.currentTimeMillis(),
+        currentBearingDeg: Double? = null,
+        isActiveRideRecording: Boolean = false,
+    ): CameraTrackingSnapshot {
+        val next = synchronized(cameraEngine) {
+            cameraEngine.onUserPanOrRotateGesture(nowMs, currentBearingDeg, isActiveRideRecording)
+        }
+        _cameraSnapshot.value = next
+        return next
+    }
+
+    fun onLocationSignal(
+        signal: AndroidLocationSignalSample,
+        compassSample: CompassHeadingSample? = null,
+        isActiveRideRecording: Boolean = false,
+    ) {
+        val coord = signal.coordinate ?: return
+        val next = synchronized(cameraEngine) {
+            cameraEngine.onLocationUpdate(
+                fix = coord,
+                speedMps = signal.speedMps,
+                gpsCourseDeg = signal.bearingDeg,
+                compassHeadingDeg = compassSample?.headingDeg,
+                compassAccuracyDeg = compassSample?.accuracyDeg,
+                nowMs = signal.timestampMs,
+                isActiveRideRecording = isActiveRideRecording,
+            )
+        }
+        _cameraSnapshot.value = next
+    }
+
+    fun onCompassUpdate(
+        sample: CompassHeadingSample,
+        speedMps: Double?,
+        isActiveRideRecording: Boolean = false,
+    ) {
+        val next = synchronized(cameraEngine) {
+            cameraEngine.onCompassUpdate(
+                compassHeadingDeg = sample.headingDeg,
+                compassAccuracyDeg = sample.accuracyDeg,
+                speedMps = speedMps,
+                nowMs = sample.timestampMs,
+                isActiveRideRecording = isActiveRideRecording,
+            )
+        }
+        _cameraSnapshot.value = next
+    }
+
+    fun onHudTick(
+        nowMs: Long = System.currentTimeMillis(),
+        isActiveRideRecording: Boolean = false,
+    ) {
+        val next = synchronized(cameraEngine) {
+            cameraEngine.onTick(nowMs, isActiveRideRecording)
+        }
+        _cameraSnapshot.value = next
+    }
+
+    fun updateLayerVisibility(transform: (MapLayerVisibility) -> MapLayerVisibility) {
+        val next = transform(_layerVisibility.value)
+        _layerVisibility.value = next
+        graph.atlasMapViewModel.onIntent(AtlasMapIntent.ToggleFogOverlay(next.showFog))
+    }
+
+    fun updateElevationScrubCoordinate(coordinate: GeoCoordinate?) {
+        _elevationScrubCoordinate.value = coordinate
+    }
+
+    fun updateBottomMapPaddingPx(paddingPx: Int) {
+        _bottomMapPaddingPx.value = paddingPx.coerceAtLeast(0)
+    }
+
+    internal fun updateActiveCameraCenter(center: GeoCoordinate?) {
+        _activeCameraCenter.value = center
     }
 
     fun resolveInstalledPackDir(state: RegionPackDownloadUiState): File? {
@@ -200,10 +390,12 @@ internal fun offlineStyle(
         sourceLayer: String,
         paint: String,
         filter: String = "",
+        layout: String = "",
         minZoom: Int? = null,
     ): String {
         val minZoomFragment = if (minZoom != null) """"minzoom":$minZoom,""" else ""
-        return """{"id":"$id","type":"$type","source":"$sourceId","source-layer":"$sourceLayer",$minZoomFragment$filter"paint":{$paint}}"""
+        val layoutFragment = if (layout.isNotEmpty()) """"layout":{$layout},""" else ""
+        return """{"id":"$id","type":"$type","source":"$sourceId","source-layer":"$sourceLayer",$minZoomFragment$filter$layoutFragment"paint":{$paint}}"""
     }
 
     val sources = mutableListOf<String>()
@@ -222,6 +414,8 @@ internal fun offlineStyle(
     }
     sources += """"manual-hex-polygons":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
     sources += """"manual-hex-pins":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
+    sources += """"exact-waypoint-pins":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
+    sources += """"elevation-scrub":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
     sources += """"route":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
 
     val layers = mutableListOf<String>()
@@ -303,8 +497,8 @@ internal fun offlineStyle(
             "line",
             "regional",
             "transportation",
-            """"line-color":"${m.cyclewayHex}","line-width":2.8,"line-dasharray":[6,4]""",
-            """"filter":["==","class","cycleway"],""",
+            """"line-color":"${m.cyclewayHex}","line-width":2.2,"line-dasharray":[6,4]""",
+            filter = """"filter":["==","class","cycleway"],""",
             minZoom = regionalMinZoom,
         )
         layers += layer(
@@ -312,7 +506,7 @@ internal fun offlineStyle(
             "fill-extrusion",
             "regional",
             "building",
-            """"fill-extrusion-color":"${m.roadCasingHex}","fill-extrusion-opacity":0.45,"fill-extrusion-height":["*",["to-number",["get","render_height"],4],${if (relief) 1.5 else 1.0}]""",
+            """"fill-extrusion-color":"${m.buildingHex}","fill-extrusion-opacity":0.52,"fill-extrusion-height":["*",["to-number",["get","render_height"],4],${if (relief) 1.5 else 1.0}]""",
             minZoom = regionalMinZoom,
         )
     }
@@ -320,12 +514,18 @@ internal fun offlineStyle(
     val amberCss = theme.colors.accentAmber.css()
     layers += """{"id":"manual-hex-fill","type":"fill","source":"manual-hex-polygons","paint":{"fill-color":"$amberCss","fill-opacity":0.30}}"""
     layers += """{"id":"manual-hex-stroke","type":"line","source":"manual-hex-polygons","paint":{"line-color":"$amberCss","line-width":2.5}}"""
-    layers += """{"id":"planned-route","type":"line","source":"route","paint":{"line-color":"${m.plannedRouteHex}","line-width":3.6,"line-dasharray":[7,6]}}"""
+    // INVARIANT: Anti-Slop Law #7 — user routes are ALWAYS 100% solid 2-layer cased lines (zero line-dasharray).
+    layers += """{"id":"planned-route-casing","type":"line","source":"route","layout":{"line-cap":"round","line-join":"round"},"paint":{"line-color":"${m.routeCasingHex}","line-width":["interpolate",["linear"],["zoom"],10,5.5,15,9.0],"line-opacity":0.94}}"""
+    layers += """{"id":"planned-route","type":"line","source":"route","layout":{"line-cap":"round","line-join":"round"},"paint":{"line-color":"${m.plannedRouteHex}","line-width":["interpolate",["linear"],["zoom"],10,3.5,15,5.5]}}"""
+    layers += """{"id":"elevation-scrub-marker","type":"circle","source":"elevation-scrub","paint":{"circle-color":"${m.pinFillHex}","circle-radius":7.0,"circle-stroke-color":"${m.pinBorderHex}","circle-stroke-width":2.5}}"""
     layers += """{"id":"manual-hex-pins","type":"symbol","source":"manual-hex-pins","layout":{"icon-image":["get","icon"],"icon-allow-overlap":true,"icon-ignore-placement":true,"icon-size":0.5}}"""
+    layers += """{"id":"exact-waypoint-pins","type":"symbol","source":"exact-waypoint-pins","layout":{"icon-image":["get","icon"],"icon-allow-overlap":true,"icon-ignore-placement":true,"icon-size":0.5}}"""
     return """{"version":8,"sources":{${sources.joinToString()}},"layers":[${layers.joinToString()}]}"""
 }
 
 internal fun manualHexMarkerPinId(number: Int): String = "manual-hex-pin-$number"
+
+internal fun exactWaypointMarkerPinId(number: Int): String = "exact-waypoint-pin-$number"
 
 internal fun manualHexPolygonCoordinates(
     center: GeoCoordinate,
@@ -368,18 +568,46 @@ internal fun buildManualHexPinFeatures(hexes: List<SelectedRouteHex>): FeatureCo
     return FeatureCollection.fromFeatures(features)
 }
 
-private fun renderNumberedAmberPinBitmap(
+internal fun buildExactWaypointPinFeatures(
+    waypoints: List<PlannedWaypoint>,
+    draggingOverride: Pair<UuidV7, GeoCoordinate>? = null,
+): FeatureCollection {
+    if (waypoints.isEmpty()) return FeatureCollection.fromFeatures(emptyList())
+    val features = waypoints.mapIndexed { idx, wp ->
+        val number = (idx + 1).coerceIn(1, ExactWaypointRoutePlanner.MAX_WAYPOINTS)
+        val coord = if (draggingOverride != null && draggingOverride.first == wp.id) {
+            draggingOverride.second
+        } else {
+            wp.coordinate
+        }
+        Feature.fromGeometry(Point.fromLngLat(coord.lonDeg, coord.latDeg)).apply {
+            addStringProperty("icon", exactWaypointMarkerPinId(number))
+            addNumberProperty("order", number)
+            addStringProperty("waypointId", wp.id.value)
+        }
+    }
+    return FeatureCollection.fromFeatures(features)
+}
+
+internal fun buildElevationScrubFeatureCollection(coordinate: GeoCoordinate?): FeatureCollection {
+    if (coordinate == null) return FeatureCollection.fromFeatures(emptyList())
+    return FeatureCollection.fromFeatures(
+        listOf(Feature.fromGeometry(Point.fromLngLat(coordinate.lonDeg, coordinate.latDeg))),
+    )
+}
+
+private fun renderNumberedPinBitmap(
     number: Int,
     fillArgb: Int,
     borderArgb: Int,
     textArgb: Int,
-    sizePx: Int = 72,
+    sizePx: Int = 84,
 ): Bitmap {
     val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
     val cx = sizePx / 2f
     val cy = sizePx / 2f
-    val strokeWidth = sizePx * 0.08f
+    val strokeWidth = sizePx * 0.09f
     val radius = (sizePx / 2f) - strokeWidth
 
     val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -394,8 +622,8 @@ private fun renderNumberedAmberPinBitmap(
     val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = textArgb
         textAlign = Paint.Align.CENTER
-        textSize = sizePx * 0.48f
-        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        textSize = sizePx * 0.46f
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
     }
 
     canvas.drawCircle(cx, cy, radius, fillPaint)
@@ -439,65 +667,62 @@ internal fun TraVerseLiveMapLibreHost(
     }
     val hasLocationPermission by host.hasLocationPermission.collectAsStateWithLifecycle()
     val recenterTrigger by host.recenterTrigger.collectAsStateWithLifecycle()
-    val view =
-        remember(context, owner) {
-            MapView(context, MapEngineController.defaultSurfaceViewOptions()).apply {
-                onCreate(null)
-            }
+    val cameraSnapshot by host.cameraSnapshot.collectAsStateWithLifecycle()
+    val layerVisibility by host.layerVisibility.collectAsStateWithLifecycle()
+    val elevationScrubCoordinate by host.elevationScrubCoordinate.collectAsStateWithLifecycle()
+    val bottomMapPaddingPx by host.bottomMapPaddingPx.collectAsStateWithLifecycle()
+    val view = remember(context, owner) {
+        MapView(context, MapEngineController.defaultSurfaceViewOptions()).apply {
+            onCreate(null)
         }
+    }
     val controller = remember(view) { MapEngineController() }
     var map by remember(view) { mutableStateOf<MapLibreMap?>(null) }
     var style by remember(view) { mutableStateOf<Style?>(null) }
     var viewport by remember(view) { mutableStateOf<NativeFogViewport?>(null) }
-    val relief = backdrop == AtlasBackdropStyle.RELIEF_HILLSHADE
+    var draggingWaypointOverride by remember(view) { mutableStateOf<Pair<UuidV7, GeoCoordinate>?>(null) }
+    val relief = backdrop == AtlasBackdropStyle.RELIEF_HILLSHADE || layerVisibility.showRelief
+    val isActiveRideBackdrop = backdrop == AtlasBackdropStyle.SUNLIGHT_NAVIGATION
     val graph = host.graph
     val atlas by graph.atlasMapViewModel.uiState.collectAsStateWithLifecycle()
+    val lastLiveCoordinate by graph.lastLiveCoordinate.collectAsStateWithLifecycle()
+
     AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
+
     DisposableEffect(view) {
         var alive = true
         var started = false
         var resumed = false
-        val lifecycle =
-            object : DefaultLifecycleObserver {
-                override fun onStart(owner: LifecycleOwner) {
-                    view.onStart()
-                    started = true
-                }
-
-                override fun onResume(owner: LifecycleOwner) {
-                    view.onResume()
-                    resumed = true
-                }
-
-                override fun onPause(owner: LifecycleOwner) {
-                    if (resumed) view.onPause()
-                    resumed = false
-                }
-
-                override fun onStop(owner: LifecycleOwner) {
-                    if (started) view.onStop()
-                    started = false
-                }
+        val lifecycle = object : DefaultLifecycleObserver {
+            override fun onStart(owner: LifecycleOwner) {
+                view.onStart()
+                started = true
             }
-        val memory =
-            object : ComponentCallbacks {
-                override fun onConfigurationChanged(newConfig: Configuration) = Unit
 
-                override fun onLowMemory() = view.onLowMemory()
+            override fun onResume(owner: LifecycleOwner) {
+                view.onResume()
+                resumed = true
             }
-        val surface =
-            object : SurfaceHolder.Callback {
-                override fun surfaceCreated(holder: SurfaceHolder) = controller.onSurfaceRecreated()
 
-                override fun surfaceChanged(
-                    holder: SurfaceHolder,
-                    format: Int,
-                    width: Int,
-                    height: Int,
-                ) = Unit
-
-                override fun surfaceDestroyed(holder: SurfaceHolder) = Unit
+            override fun onPause(owner: LifecycleOwner) {
+                if (resumed) view.onPause()
+                resumed = false
             }
+
+            override fun onStop(owner: LifecycleOwner) {
+                if (started) view.onStop()
+                started = false
+            }
+        }
+        val memory = object : ComponentCallbacks {
+            override fun onConfigurationChanged(newConfig: Configuration) = Unit
+            override fun onLowMemory() = view.onLowMemory()
+        }
+        val surface = object : SurfaceHolder.Callback {
+            override fun surfaceCreated(holder: SurfaceHolder) = controller.onSurfaceRecreated()
+            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+            override fun surfaceDestroyed(holder: SurfaceHolder) = Unit
+        }
         val holder = (view.renderView as SurfaceView).holder
         holder.addCallback(surface)
         owner.lifecycle.addObserver(lifecycle)
@@ -514,32 +739,47 @@ internal fun TraVerseLiveMapLibreHost(
             controller.close()
         }
     }
+
+    val latestIsActiveRideBackdrop by rememberUpdatedState(isActiveRideBackdrop)
     DisposableEffect(map, theme, relief, tilesFile, overviewTilesFile, packBBox) {
         val active = map
         var valid = true
         style = null
-        val idle =
-            MapLibreMap.OnCameraIdleListener {
-                active?.let {
-                    val b = it.projection.visibleRegion.latLngBounds
-                    viewport =
-                        NativeFogViewport(
-                            b.latitudeSouth,
-                            b.latitudeNorth,
-                            b.longitudeWest,
-                            b.longitudeEast,
-                            it.cameraPosition.zoom,
-                            it.cameraPosition.tilt.toFloat(),
-                            0.15f,
-                            System.nanoTime(),
-                        )
+        val idle = MapLibreMap.OnCameraIdleListener {
+            active?.let {
+                val b = it.projection.visibleRegion.latLngBounds
+                val target = it.cameraPosition.target
+                if (target != null && target.latitude.isFinite() && target.longitude.isFinite()) {
+                    host.updateActiveCameraCenter(GeoCoordinate(target.latitude, target.longitude))
                 }
+                viewport = NativeFogViewport(
+                    b.latitudeSouth,
+                    b.latitudeNorth,
+                    b.longitudeWest,
+                    b.longitudeEast,
+                    it.cameraPosition.zoom,
+                    it.cameraPosition.tilt.toFloat(),
+                    0.15f,
+                    System.nanoTime(),
+                )
             }
+        }
+        val moveStarted = MapLibreMap.OnCameraMoveStartedListener { reason ->
+            if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
+                host.onUserMapGesture(
+                    nowMs = System.currentTimeMillis(),
+                    currentBearingDeg = active?.cameraPosition?.bearing,
+                    isActiveRideRecording = latestIsActiveRideBackdrop,
+                )
+            }
+        }
         if (active != null) {
             active.uiSettings.isLogoEnabled = false
             // INVARIANT: ADR-002 §5.1 — keep native MapLibre ODbL attribution enabled whenever live OSM vector tiles render.
             active.uiSettings.isAttributionEnabled = true
+            active.uiSettings.isCompassEnabled = false
             active.addOnCameraIdleListener(idle)
+            active.addOnCameraMoveStartedListener(moveStarted)
             val camera = active.cameraPosition
             val debugCamera = host.debugCameraOverride
             val defaultTarget = LiveMapCameraPolicy.resolveRecenterTarget(
@@ -548,24 +788,23 @@ internal fun TraVerseLiveMapLibreHost(
                 installedPackBBox = packBBox,
             )
             val initialZoom = if (tilesFile != null) LiveMapCameraPolicy.DEFAULT_RECENTER_ZOOM else 4.5
-            active.cameraPosition =
-                CameraPosition.Builder(camera)
-                    .target(
-                        when {
-                            debugCamera != null && camera.zoom < 1 -> LatLng(debugCamera.latDeg, debugCamera.lonDeg)
-                            camera.zoom < 1 -> LatLng(defaultTarget.latDeg, defaultTarget.lonDeg)
-                            else -> camera.target
-                        },
-                    )
-                    .zoom(
-                        when {
-                            debugCamera != null && camera.zoom < 1 -> debugCamera.zoom
-                            camera.zoom < 1 -> initialZoom
-                            else -> camera.zoom
-                        },
-                    )
-                    .tilt(if (relief) 48.0 else 0.0)
-                    .build()
+            active.cameraPosition = CameraPosition.Builder(camera)
+                .target(
+                    when {
+                        debugCamera != null && camera.zoom < 1 -> LatLng(debugCamera.latDeg, debugCamera.lonDeg)
+                        camera.zoom < 1 -> LatLng(defaultTarget.latDeg, defaultTarget.lonDeg)
+                        else -> camera.target
+                    },
+                )
+                .zoom(
+                    when {
+                        debugCamera != null && camera.zoom < 1 -> debugCamera.zoom
+                        camera.zoom < 1 -> initialZoom
+                        else -> camera.zoom
+                    },
+                )
+                .tilt(if (relief) 48.0 else camera.tilt)
+                .build()
             val styleJson = offlineStyle(
                 overviewTiles = overviewTilesFile,
                 regionalTiles = tilesFile,
@@ -578,8 +817,7 @@ internal fun TraVerseLiveMapLibreHost(
                 overviewTilesFile != null -> "overview-roads"
                 else -> "ground"
             }
-            active.setStyle(Style.Builder().fromJson(styleJson)) {
-                loaded ->
+            active.setStyle(Style.Builder().fromJson(styleJson)) { loaded ->
                 if (valid) {
                     controller.onStyleReloaded()
                     controller.attachToMap(active, loaded, aboveLayerId = fogAnchorLayerId)
@@ -604,23 +842,37 @@ internal fun TraVerseLiveMapLibreHost(
                             ),
                         ),
                     )
-                    val fillArgb = theme.colors.accentAmber.toArgb()
-                    val borderArgb = theme.colors.surfaceDock.toArgb()
-                    val textArgb = theme.colors.hudManeuverInk.toArgb()
+                    val amberFillArgb = theme.colors.accentAmber.toArgb()
+                    val dockBorderArgb = theme.colors.surfaceDock.toArgb()
+                    val maneuverInkArgb = theme.colors.hudManeuverInk.toArgb()
                     for (pinNumber in 1..ManualHexRoutePlanner.MAX_SELECTED_HEXES) {
                         loaded.addImage(
                             manualHexMarkerPinId(pinNumber),
-                            renderNumberedAmberPinBitmap(
+                            renderNumberedPinBitmap(
                                 number = pinNumber,
-                                fillArgb = fillArgb,
-                                borderArgb = borderArgb,
-                                textArgb = textArgb,
+                                fillArgb = amberFillArgb,
+                                borderArgb = dockBorderArgb,
+                                textArgb = maneuverInkArgb,
+                                sizePx = 72,
                             ),
                         )
                     }
-                    controller.setRecordingActive(
-                        backdrop == AtlasBackdropStyle.SUNLIGHT_NAVIGATION
-                    )
+                    val pinFillArgb = theme.mapFog.pinFill.toArgb()
+                    val pinBorderArgb = theme.mapFog.pinBorder.toArgb()
+                    val pinInkArgb = theme.mapFog.pinInk.toArgb()
+                    for (pinNumber in 1..ExactWaypointRoutePlanner.MAX_WAYPOINTS) {
+                        loaded.addImage(
+                            exactWaypointMarkerPinId(pinNumber),
+                            renderNumberedPinBitmap(
+                                number = pinNumber,
+                                fillArgb = pinFillArgb,
+                                borderArgb = pinBorderArgb,
+                                textArgb = pinInkArgb,
+                                sizePx = 84,
+                            ),
+                        )
+                    }
+                    controller.setRecordingActive(backdrop == AtlasBackdropStyle.SUNLIGHT_NAVIGATION)
                     style = loaded
                     idle.onCameraIdle()
                 }
@@ -629,8 +881,15 @@ internal fun TraVerseLiveMapLibreHost(
         onDispose {
             valid = false
             active?.removeOnCameraIdleListener(idle)
+            active?.removeOnCameraMoveStartedListener(moveStarted)
         }
     }
+
+    LaunchedEffect(map, bottomMapPaddingPx) {
+        val active = map ?: return@LaunchedEffect
+        active.setPadding(0, 0, 0, bottomMapPaddingPx)
+    }
+
     LaunchedEffect(map, style, hasLocationPermission) {
         val active = map ?: return@LaunchedEffect
         val loaded = style ?: return@LaunchedEffect
@@ -641,12 +900,13 @@ internal fun TraVerseLiveMapLibreHost(
             hasLocationPermission = hasLocationPermission,
         )
     }
+
     LaunchedEffect(map, style, recenterTrigger) {
         if (recenterTrigger <= 0L) return@LaunchedEffect
         val active = map ?: return@LaunchedEffect
         if (style == null) return@LaunchedEffect
         val userLocation = if (hasLocationPermission) {
-            resolveLastKnownUserLocation(context, active)
+            resolveLastKnownUserLocation(context, active) ?: lastLiveCoordinate
         } else {
             null
         }
@@ -655,25 +915,74 @@ internal fun TraVerseLiveMapLibreHost(
             lastKnownUserLocation = userLocation,
             installedPackBBox = host.resolvePackBBox(downloadState),
         )
+        val snap = cameraSnapshot
         val nextCamera = CameraPosition.Builder(active.cameraPosition)
             .target(LatLng(target.latDeg, target.lonDeg))
-            .zoom(LiveMapCameraPolicy.DEFAULT_RECENTER_ZOOM)
+            .zoom(maxOf(active.cameraPosition.zoom, LiveMapCameraPolicy.DEFAULT_RECENTER_ZOOM))
+            .bearing(snap.cameraBearingDeg)
+            .tilt(if (relief) 48.0 else snap.cameraPitchDeg)
             .build()
-        active.animateCamera(CameraUpdateFactory.newCameraPosition(nextCamera))
+        val update = CameraUpdateFactory.newCameraPosition(nextCamera)
+        if (snap.animateCamera) active.animateCamera(update) else active.moveCamera(update)
     }
-    LaunchedEffect(style, atlas.isFogOverlayVisible, atlas.fogDisplayMode) {
-        val visible = atlas.isFogOverlayVisible && atlas.fogDisplayMode != FogDisplayMode.CLEAN_MAP
-        style
-            ?.getLayer(MapEngineController.DEFAULT_FOG_LAYER_ID)
-            ?.setProperties(PropertyFactory.visibility(if (visible) "visible" else "none"))
+
+    LaunchedEffect(map, style, cameraSnapshot, lastLiveCoordinate) {
+        val active = map ?: return@LaunchedEffect
+        if (style == null) return@LaunchedEffect
+        val snap = cameraSnapshot
+        if (snap.mode == MapCameraTrackingMode.FREE_PAN) {
+            if (snap.cameraBearingDeg == 0.0 && active.cameraPosition.bearing != 0.0) {
+                val resetNorth = CameraPosition.Builder(active.cameraPosition)
+                    .bearing(0.0)
+                    .tilt(if (relief) 48.0 else 0.0)
+                    .build()
+                val update = CameraUpdateFactory.newCameraPosition(resetNorth)
+                if (snap.animateCamera) active.animateCamera(update) else active.moveCamera(update)
+            }
+            return@LaunchedEffect
+        }
+        val followTarget = if (hasLocationPermission) {
+            lastLiveCoordinate ?: resolveLastKnownUserLocation(context, active)
+        } else {
+            null
+        }
+        val builder = CameraPosition.Builder(active.cameraPosition)
+            .bearing(snap.cameraBearingDeg)
+            .tilt(if (relief) 48.0 else snap.cameraPitchDeg)
+        if (followTarget != null) {
+            builder.target(LatLng(followTarget.latDeg, followTarget.lonDeg))
+        }
+        val update = CameraUpdateFactory.newCameraPosition(builder.build())
+        if (snap.animateCamera) active.animateCamera(update, 260) else active.moveCamera(update)
     }
+
+    LaunchedEffect(style, atlas.isFogOverlayVisible, atlas.fogDisplayMode, layerVisibility) {
+        val loaded = style ?: return@LaunchedEffect
+        val fogVisible = layerVisibility.showFog &&
+            atlas.isFogOverlayVisible &&
+            atlas.fogDisplayMode != FogDisplayMode.CLEAN_MAP
+        loaded.getLayer(MapEngineController.DEFAULT_FOG_LAYER_ID)
+            ?.setProperties(PropertyFactory.visibility(if (fogVisible) "visible" else "none"))
+        loaded.getLayer("cycleways")
+            ?.setProperties(PropertyFactory.visibility(if (layerVisibility.showCycleways) "visible" else "none"))
+        loaded.getLayer("buildings-3d")
+            ?.setProperties(PropertyFactory.visibility(if (layerVisibility.showBuildings3d) "visible" else "none"))
+    }
+
+    LaunchedEffect(style, elevationScrubCoordinate) {
+        val loaded = style ?: return@LaunchedEffect
+        loaded.getSourceAs<GeoJsonSource>("elevation-scrub")
+            ?.setGeoJson(buildElevationScrubFeatureCollection(elevationScrubCoordinate))
+    }
+
     LaunchedEffect(style, privacyCenter) {
         if (style != null && privacyCenter != null) {
             map?.moveCamera(
-                CameraUpdateFactory.newLatLng(LatLng(privacyCenter.latDeg, privacyCenter.lonDeg))
+                CameraUpdateFactory.newLatLng(LatLng(privacyCenter.latDeg, privacyCenter.lonDeg)),
             )
         }
     }
+
     LaunchedEffect(style, privacyCenter, privacyRadiusMeters, backdrop) {
         val loaded = style ?: return@LaunchedEffect
         loaded.getLayer("privacy-boundary")?.let { loaded.removeLayer(it) }
@@ -682,10 +991,12 @@ internal fun TraVerseLiveMapLibreHost(
             val center = Point.fromLngLat(privacyCenter.lonDeg, privacyCenter.latDeg)
             // MapLibre uses 512 logical pixels per tile, twice the 256-pixel Mercator reference.
             val latitude = privacyCenter.latDeg.coerceIn(-85.05112878, 85.05112878)
-            val radiusAtZero = 2 * privacyRadiusMeters / (156543.03392 * kotlin.math.cos(Math.toRadians(latitude)))
+            val radiusAtZero = 2 * privacyRadiusMeters / (156543.03392 * cos(Math.toRadians(latitude)))
             val radius = Expression.interpolate(
-                Expression.exponential(2), Expression.zoom(),
-                Expression.stop(0, radiusAtZero), Expression.stop(22, Math.scalb(radiusAtZero, 22)),
+                Expression.exponential(2),
+                Expression.zoom(),
+                Expression.stop(0, radiusAtZero),
+                Expression.stop(22, Math.scalb(radiusAtZero, 22)),
             )
             loaded.addSource(GeoJsonSource("privacy-center", center))
             loaded.addLayer(
@@ -694,26 +1005,23 @@ internal fun TraVerseLiveMapLibreHost(
                         PropertyFactory.circleColor(theme.mapFog.privacyZone.css()),
                         PropertyFactory.circleOpacity(theme.mapFog.privacyZone.alpha),
                         PropertyFactory.circleRadius(radius),
-                    )
+                    ),
             )
         }
     }
+
     val tapScope = rememberCoroutineScope()
     val latestBackdrop by rememberUpdatedState(backdrop)
     val latestIsManualBuilderActive by rememberUpdatedState(atlas.isManualRouteBuilderActive)
+    val latestIsExactBuilderActive by rememberUpdatedState(atlas.isExactRouteBuilderActive)
+    val latestExactWaypoints by rememberUpdatedState(atlas.exactWaypoints)
     val latestPackBBox by rememberUpdatedState(packBBox)
     val latestHasLocationPermission by rememberUpdatedState(hasLocationPermission)
     val latestRegionName by rememberUpdatedState(atlas.activeRegionPack?.name)
+
     DisposableEffect(map, host) {
         val active = map
         val clickListener = MapLibreMap.OnMapClickListener { latLng ->
-            if (!ManualRouteMapInteractionPolicy.shouldHandleBuilderMapClick(
-                    backdrop = latestBackdrop,
-                    isManualRouteBuilderActive = latestIsManualBuilderActive,
-                )
-            ) {
-                return@OnMapClickListener false
-            }
             val tapCoord = GeoCoordinate(latDeg = latLng.latitude, lonDeg = latLng.longitude)
             val riderOrigin = if (latestHasLocationPermission && active != null) {
                 resolveLastKnownUserLocation(context, active) ?: graph.lastLiveCoordinate.value
@@ -724,26 +1032,209 @@ internal fun TraVerseLiveMapLibreHost(
                 RegionBBox(minLat = it.minLat, maxLat = it.maxLat, minLon = it.minLon, maxLon = it.maxLon)
             }
             val regionName = latestRegionName
-            tapScope.launch {
-                withContext(Dispatchers.IO) {
-                    runCatching { graph.ensureRoutingOpenForPack() }
-                }
-                graph.atlasMapViewModel.onIntent(
-                    AtlasMapIntent.TapHexForManualRoute(
-                        tap = tapCoord,
-                        riderOrigin = riderOrigin,
-                        packBBox = regionBBox,
-                        regionName = regionName,
-                    ),
+
+            if (ManualRouteMapInteractionPolicy.shouldHandleExactWaypointClick(
+                    backdrop = latestBackdrop,
+                    isExactRouteBuilderActive = latestIsExactBuilderActive,
                 )
+            ) {
+                val zoom = active?.cameraPosition?.zoom ?: LiveMapCameraPolicy.DEFAULT_RECENTER_ZOOM
+                val hitRadiusMeters = ExactWaypointRoutePlanner.hitRadiusMetersForZoom(
+                    zoomLevel = zoom,
+                    latitudeDeg = tapCoord.latDeg,
+                )
+                val viewportCenter = active?.cameraPosition?.target?.let {
+                    if (it.latitude.isFinite() && it.longitude.isFinite()) {
+                        GeoCoordinate(it.latitude, it.longitude)
+                    } else {
+                        null
+                    }
+                }
+                TvHaptics.perform(view, TvHapticCue.MediumImpact)
+                tapScope.launch {
+                    withContext(Dispatchers.IO) {
+                        runCatching { graph.ensureRoutingOpenForPack() }
+                    }
+                    graph.atlasMapViewModel.onIntent(
+                        AtlasMapIntent.TapMapForExactWaypoint(
+                            coordinate = tapCoord,
+                            hitRadiusMeters = hitRadiusMeters,
+                            riderOrigin = riderOrigin,
+                            viewportOrigin = viewportCenter,
+                            packBBox = regionBBox,
+                            regionName = regionName,
+                        ),
+                    )
+                }
+                return@OnMapClickListener true
             }
-            true
+
+            if (ManualRouteMapInteractionPolicy.shouldHandleBuilderMapClick(
+                    backdrop = latestBackdrop,
+                    isManualRouteBuilderActive = latestIsManualBuilderActive,
+                )
+            ) {
+                tapScope.launch {
+                    withContext(Dispatchers.IO) {
+                        runCatching { graph.ensureRoutingOpenForPack() }
+                    }
+                    graph.atlasMapViewModel.onIntent(
+                        AtlasMapIntent.TapHexForManualRoute(
+                            tap = tapCoord,
+                            riderOrigin = riderOrigin,
+                            packBBox = regionBBox,
+                            regionName = regionName,
+                        ),
+                    )
+                }
+                return@OnMapClickListener true
+            }
+            false
         }
         active?.addOnMapClickListener(clickListener)
         onDispose {
             active?.removeOnMapClickListener(clickListener)
         }
     }
+
+    // Long-press + smooth 60fps drag on existing 1..8 exact waypoint pins with 120ms debounced route recompute.
+    DisposableEffect(view, map, host) {
+        val active = map
+        val handler = Handler(Looper.getMainLooper())
+        val touchSlopPx = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+        val longPressTimeoutMs = ViewConfiguration.getLongPressTimeout().toLong().coerceAtMost(350L)
+        val hitRadiusPx = 36f * context.resources.displayMetrics.density
+
+        var candidatePinId: UuidV7? = null
+        var draggingPinId: UuidV7? = null
+        var downX = 0f
+        var downY = 0f
+        var dragDebounceJob: Job? = null
+
+        fun dispatchMove(pinId: UuidV7, coord: GeoCoordinate, immediate: Boolean) {
+            dragDebounceJob?.cancel()
+            val riderOrigin = if (latestHasLocationPermission && active != null) {
+                resolveLastKnownUserLocation(context, active) ?: graph.lastLiveCoordinate.value
+            } else {
+                graph.lastLiveCoordinate.value
+            }
+            val regionBBox = latestPackBBox?.let {
+                RegionBBox(minLat = it.minLat, maxLat = it.maxLat, minLon = it.minLon, maxLon = it.maxLon)
+            }
+            val viewportCenter = active?.cameraPosition?.target?.let {
+                if (it.latitude.isFinite() && it.longitude.isFinite()) {
+                    GeoCoordinate(it.latitude, it.longitude)
+                } else {
+                    null
+                }
+            }
+            val regionName = latestRegionName
+            dragDebounceJob = tapScope.launch {
+                if (!immediate) delay(LiveMapCameraPolicy.WAYPOINT_DRAG_DEBOUNCE_MS)
+                withContext(Dispatchers.IO) {
+                    runCatching { graph.ensureRoutingOpenForPack() }
+                }
+                graph.atlasMapViewModel.onIntent(
+                    AtlasMapIntent.MoveExactWaypoint(
+                        id = pinId,
+                        coordinate = coord,
+                        riderOrigin = riderOrigin,
+                        viewportOrigin = viewportCenter,
+                        packBBox = regionBBox,
+                        regionName = regionName,
+                    ),
+                )
+            }
+        }
+
+        val longPressRunnable = Runnable {
+            val pinId = candidatePinId ?: return@Runnable
+            draggingPinId = pinId
+            TvHaptics.perform(view, TvHapticCue.HeavyImpact)
+            view.parent?.requestDisallowInterceptTouchEvent(true)
+        }
+
+        view.setOnTouchListener { _, event ->
+            if (active == null || !latestIsExactBuilderActive || latestExactWaypoints.isEmpty()) {
+                return@setOnTouchListener false
+            }
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    handler.removeCallbacks(longPressRunnable)
+                    candidatePinId = null
+                    draggingPinId = null
+                    downX = event.x
+                    downY = event.y
+                    var bestPin: PlannedWaypoint? = null
+                    var bestDist = hitRadiusPx
+                    for (wp in latestExactWaypoints) {
+                        val screenPt = active.projection.toScreenLocation(
+                            LatLng(wp.coordinate.latDeg, wp.coordinate.lonDeg),
+                        )
+                        val dist = hypot((screenPt.x - event.x).toDouble(), (screenPt.y - event.y).toDouble()).toFloat()
+                        if (dist <= bestDist) {
+                            bestDist = dist
+                            bestPin = wp
+                        }
+                    }
+                    if (bestPin != null) {
+                        candidatePinId = bestPin.id
+                        handler.postDelayed(longPressRunnable, longPressTimeoutMs)
+                    }
+                    false
+                }
+
+                MotionEvent.ACTION_MOVE -> {
+                    val activeDragId = draggingPinId
+                    if (activeDragId != null) {
+                        val latLng = active.projection.fromScreenLocation(PointF(event.x, event.y))
+                        if (latLng.latitude.isFinite() && latLng.longitude.isFinite()) {
+                            val nextCoord = GeoCoordinate(latLng.latitude, latLng.longitude)
+                            draggingWaypointOverride = activeDragId to nextCoord
+                            dispatchMove(activeDragId, nextCoord, immediate = false)
+                        }
+                        true
+                    } else {
+                        val moved = hypot((event.x - downX).toDouble(), (event.y - downY).toDouble()).toFloat()
+                        if (moved > touchSlopPx) {
+                            handler.removeCallbacks(longPressRunnable)
+                            candidatePinId = null
+                        }
+                        false
+                    }
+                }
+
+                MotionEvent.ACTION_UP,
+                MotionEvent.ACTION_CANCEL,
+                -> {
+                    handler.removeCallbacks(longPressRunnable)
+                    val activeDragId = draggingPinId
+                    candidatePinId = null
+                    draggingPinId = null
+                    view.parent?.requestDisallowInterceptTouchEvent(false)
+                    if (activeDragId != null) {
+                        val latLng = active.projection.fromScreenLocation(PointF(event.x, event.y))
+                        if (latLng.latitude.isFinite() && latLng.longitude.isFinite()) {
+                            dispatchMove(activeDragId, GeoCoordinate(latLng.latitude, latLng.longitude), immediate = true)
+                        }
+                        draggingWaypointOverride = null
+                        true
+                    } else {
+                        false
+                    }
+                }
+
+                else -> false
+            }
+        }
+        onDispose {
+            handler.removeCallbacks(longPressRunnable)
+            dragDebounceJob?.cancel()
+            draggingWaypointOverride = null
+            view.setOnTouchListener(null)
+        }
+    }
+
     LaunchedEffect(style, backdrop, atlas.isManualRouteBuilderActive, atlas.selectedRouteHexes) {
         val loaded = style ?: return@LaunchedEffect
         val visibleHexes = if (ManualRouteMapInteractionPolicy.shouldShowManualHexOverlays(
@@ -761,6 +1252,23 @@ internal fun TraVerseLiveMapLibreHost(
         loaded.getSourceAs<GeoJsonSource>("manual-hex-pins")
             ?.setGeoJson(buildManualHexPinFeatures(visibleHexes))
     }
+
+    LaunchedEffect(style, backdrop, atlas.isExactRouteBuilderActive, atlas.exactWaypoints, draggingWaypointOverride) {
+        val loaded = style ?: return@LaunchedEffect
+        val visiblePins = if (ManualRouteMapInteractionPolicy.shouldShowExactWaypointOverlays(
+                backdrop = backdrop,
+                isExactRouteBuilderActive = atlas.isExactRouteBuilderActive,
+                waypointCount = atlas.exactWaypoints.size,
+            )
+        ) {
+            atlas.exactWaypoints
+        } else {
+            emptyList()
+        }
+        loaded.getSourceAs<GeoJsonSource>("exact-waypoint-pins")
+            ?.setGeoJson(buildExactWaypointPinFeatures(visiblePins, draggingWaypointOverride))
+    }
+
     var previewLine by remember(host) { mutableStateOf<LineString?>(null) }
     LaunchedEffect(host, owner) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -776,17 +1284,20 @@ internal fun TraVerseLiveMapLibreHost(
             }
         }
     }
-    val route =
-        remember(atlas.plannedRoute, previewLine, atlas.isManualRouteBuilderActive) {
-            atlas.plannedRoute?.let {
-                LineString.fromPolyline(it.encodedPolyline, it.polylinePrecision)
-            } ?: if (atlas.isManualRouteBuilderActive) null else previewLine
-        }
+    val route = remember(atlas.plannedRoute, previewLine, atlas.isManualRouteBuilderActive, atlas.isExactRouteBuilderActive) {
+        atlas.plannedRoute?.let {
+            LineString.fromPolyline(it.encodedPolyline, it.polylinePrecision)
+        } ?: if (atlas.isManualRouteBuilderActive || atlas.isExactRouteBuilderActive) null else previewLine
+    }
     LaunchedEffect(style, route) {
         val source = style?.getSourceAs<GeoJsonSource>("route") ?: return@LaunchedEffect
-        if (route != null) source.setGeoJson(route)
-        else source.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+        if (route != null) {
+            source.setGeoJson(route)
+        } else {
+            source.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
+        }
     }
+
     var cellVersion by remember { mutableIntStateOf(0) }
     LaunchedEffect(host, atlas.territory, previewLine, backdrop) {
         withContext(Dispatchers.Default) {
@@ -796,14 +1307,13 @@ internal fun TraVerseLiveMapLibreHost(
                 for ((a, b) in previewLine?.coordinates().orEmpty().zipWithNext()) {
                     for (step in 0..50) {
                         val t = step / 50.0
-                        ids +=
-                            graph.h3.cell(
-                                GeoCoordinate(
-                                    a.latitude() * (1 - t) + b.latitude() * t,
-                                    a.longitude() * (1 - t) + b.longitude() * t,
-                                ),
-                                10,
-                            )
+                        ids += graph.h3.cell(
+                            GeoCoordinate(
+                                a.latitude() * (1 - t) + b.latitude() * t,
+                                a.longitude() * (1 - t) + b.longitude() * t,
+                            ),
+                            10,
+                        )
                     }
                 }
             }
@@ -818,38 +1328,39 @@ internal fun TraVerseLiveMapLibreHost(
                             76f,
                         )
                     }
-                }
+                },
             )
         }
         cellVersion++
     }
+
     LaunchedEffect(viewport, style, cellVersion) {
         val vp = viewport ?: return@LaunchedEffect
         if (style == null || cellVersion == 0) return@LaunchedEffect
-        val result =
-            withContext(Dispatchers.Default) {
-                graph.fogPrepAdapter.withSyncFrame(vp.copy(generationId = System.nanoTime())) { f ->
-                    FogGeometryBuffer(
-                        f.generationId,
-                        f.anchorMercatorX,
-                        f.anchorMercatorY,
-                        f.zoom,
-                        f.cellVerticesXyr,
-                        f.capsuleVertices,
-                        f.culledCellCount,
-                        f.culledCapsuleCount,
-                        FogLodMode.valueOf(f.lodMode.name),
-                        f.dirty,
-                        f.dataVersion,
-                    )
-                }
+        val result = withContext(Dispatchers.Default) {
+            graph.fogPrepAdapter.withSyncFrame(vp.copy(generationId = System.nanoTime())) { f ->
+                FogGeometryBuffer(
+                    f.generationId,
+                    f.anchorMercatorX,
+                    f.anchorMercatorY,
+                    f.zoom,
+                    f.cellVerticesXyr,
+                    f.capsuleVertices,
+                    f.culledCellCount,
+                    f.culledCapsuleCount,
+                    FogLodMode.valueOf(f.lodMode.name),
+                    f.dirty,
+                    f.dataVersion,
+                )
             }
-        if (result is FogFrameOutcome.Ready)
+        }
+        if (result is FogFrameOutcome.Ready) {
             controller.updateFogGeometry(
                 result.value,
                 viewportWidthPx = view.width,
                 viewportHeightPx = view.height,
             )
+        }
     }
 }
 

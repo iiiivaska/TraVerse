@@ -19,11 +19,23 @@ import com.traverse.adapters.location.LocationAccuracyState
 import com.traverse.adapters.location.LocationAuthorizationState
 import com.traverse.adapters.location.LocationSessionAdapter
 import com.traverse.app.BuildConfig
+import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.TrackPoint
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
+
+data class AndroidLocationSignalSample(
+    val coordinate: GeoCoordinate?,
+    val horizontalAccuracyMeters: Double?,
+    val speedMps: Double?,
+    val bearingDeg: Double?,
+    val timestampMs: Long,
+) {
+    // INVARIANT: ADR-006 §5.2 — redact raw GPS coordinates and signal telemetry in logs/exceptions.
+    override fun toString(): String = "AndroidLocationSignalSample(<redacted>)"
+}
 
 enum class AndroidPermissionRequestDecision {
     READY,
@@ -168,6 +180,38 @@ object AndroidLocationFeedMapper {
         )
     }
 
+    fun signalFromAndroidLocation(location: Location): AndroidLocationSignalSample {
+        val validCoord = if (location.latitude.isFinite() && location.longitude.isFinite() &&
+            location.latitude in -90.0..90.0 && location.longitude in -180.0..180.0
+        ) {
+            GeoCoordinate(location.latitude, location.longitude)
+        } else {
+            null
+        }
+        val accuracy = if (location.hasAccuracy() && location.accuracy.isFinite() && location.accuracy > 0f) {
+            location.accuracy.toDouble()
+        } else {
+            null
+        }
+        val speed = if (location.hasSpeed() && location.speed.isFinite() && location.speed >= 0f) {
+            location.speed.toDouble()
+        } else {
+            null
+        }
+        val bearing = if (location.hasBearing() && location.bearing.isFinite()) {
+            location.bearing.toDouble()
+        } else {
+            null
+        }
+        return AndroidLocationSignalSample(
+            coordinate = validCoord,
+            horizontalAccuracyMeters = accuracy,
+            speedMps = speed,
+            bearingDeg = bearing,
+            timestampMs = location.time.coerceAtLeast(0L).takeIf { it > 0L } ?: System.currentTimeMillis(),
+        )
+    }
+
     fun fromAndroidLocation(
         location: Location,
         maxAccuracyMeters: Double = LocationSessionAdapter.DEFAULT_MAX_HORIZONTAL_ACCURACY_METERS,
@@ -253,6 +297,17 @@ class AndroidLocationFeedController(
     fun startListening(
         onFix: (TrackPoint) -> Unit,
         onPermissionRevoked: (() -> Unit)? = null,
+    ): Boolean = startListening(
+        onFix = onFix,
+        onSignal = null,
+        onPermissionRevoked = onPermissionRevoked,
+    )
+
+    @SuppressLint("MissingPermission")
+    fun startListening(
+        onFix: (TrackPoint) -> Unit,
+        onSignal: ((AndroidLocationSignalSample) -> Unit)?,
+        onPermissionRevoked: (() -> Unit)? = null,
     ): Boolean {
         if (!hasAnyLocationPermission()) {
             onPermissionRevoked?.invoke()
@@ -263,6 +318,11 @@ class AndroidLocationFeedController(
         driftFilter.reset()
         val listener = createCompatLocationListener(
             driftFilter = driftFilter,
+            onSignal = { signal ->
+                if (hasAnyLocationPermission()) {
+                    onSignal?.invoke(signal)
+                }
+            },
             onFix = { point ->
                 if (!hasAnyLocationPermission()) {
                     stopListening()
@@ -322,10 +382,12 @@ class AndroidLocationFeedController(
         // INVARIANT: Android API 28-29 LocationListener declares onProviderEnabled/Disabled/onStatusChanged abstractly; SAM lambda throws AbstractMethodError.
         internal fun createCompatLocationListener(
             driftFilter: AndroidStationaryDriftFilter = AndroidStationaryDriftFilter(),
+            onSignal: ((AndroidLocationSignalSample) -> Unit)? = null,
             onFix: (TrackPoint) -> Unit,
         ): LocationListener =
             object : LocationListener {
                 override fun onLocationChanged(location: Location) {
+                    onSignal?.invoke(AndroidLocationFeedMapper.signalFromAndroidLocation(location))
                     val point = AndroidLocationFeedMapper.fromAndroidLocation(location) ?: return
                     if (!driftFilter.accept(point)) return
                     onFix(point)
