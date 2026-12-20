@@ -55,57 +55,62 @@ public struct TraVerseRootView: View {
         }
     }
 
-    @ViewBuilder
-    private var screenContent: some View {
-        switch store.currentRoute {
+    // WHY / INVARIANT: Erase top-level route branches to AnyView instead of a 24-case
+    // @ViewBuilder _ConditionalContent tree so Debug (-Onone) stays well inside iOS's 1 MB stack.
+    private var screenContent: AnyView {
+        Self.makeScreenView(for: store.currentRoute, store: store)
+    }
+
+    public static func makeScreenView(for route: TraVerseScreenRoute, store: TraVerseUiStore) -> AnyView {
+        switch route {
         case .onboardingWelcome:
-            OnboardingWelcomeView(store: store)
+            return AnyView(OnboardingWelcomeView(store: store))
         case .onboardingRegionPack:
-            OnboardingRegionPackDownloadingView(store: store)
+            return AnyView(OnboardingRegionPackDownloadingView(store: store))
         case .onboardingImportHealthKit:
-            OnboardingImportHealthKitView(store: store)
+            return AnyView(OnboardingImportHealthKitView(store: store))
         case .onboardingTrialSoftSkip:
-            OnboardingTrialSoftSkipView(store: store)
+            return AnyView(OnboardingTrialSoftSkipView(store: store))
         case .mapHomeDefault:
-            MapHomeDefaultView(store: store)
+            return AnyView(MapHomeDefaultView(store: store))
         case .mapHomeDark:
-            MapHomeDarkView(store: store)
+            return AnyView(MapHomeDarkView(store: store))
         case .mapHomeOffline:
-            MapHomeOfflineView(store: store)
+            return AnyView(MapHomeOfflineView(store: store))
         case .mapHomeColdStartFog:
-            MapHomeColdStartFogView(store: store)
+            return AnyView(MapHomeColdStartFogView(store: store))
         case .mapReliefModeToggle:
-            MapReliefModeToggleView(store: store)
+            return AnyView(MapReliefModeToggleView(store: store))
         case .rideHudActiveSunlight:
-            RideHudActiveSunlightView(store: store)
+            return AnyView(RideHudActiveSunlightView(store: store))
         case .rideHudActiveNight:
-            RideHudActiveNightView(store: store)
+            return AnyView(RideHudActiveNightView(store: store))
         case .rideHudGpsLostTunnel:
-            RideHudGpsLostTunnelView(store: store)
+            return AnyView(RideHudGpsLostTunnelView(store: store))
         case .postRideAntiCheat:
-            PostRideAntiCheatView(store: store)
+            return AnyView(PostRideAntiCheatView(store: store))
         case .postRideShareCard:
-            PostRideShareCardView(store: store)
+            return AnyView(PostRideShareCardView(store: store))
         case .dataHub:
-            DataHubView(store: store)
+            return AnyView(DataHubView(store: store))
         case .dataMilestoneShareCard:
-            DataMilestoneShareCardView(store: store)
+            return AnyView(DataMilestoneShareCardView(store: store))
         case .settingsHub:
-            SettingsHubView(store: store)
+            return AnyView(SettingsHubView(store: store))
         case .importLocalBulkZip:
-            ImportLocalBulkZipView(store: store)
+            return AnyView(ImportLocalBulkZipView(store: store))
         case .settingsPrivacyZoneEdit:
-            SettingsPrivacyZoneEditView(store: store)
+            return AnyView(SettingsPrivacyZoneEditView(store: store))
         case .garageBikeDetail:
-            GarageBikeDetailView(store: store)
+            return AnyView(GarageBikeDetailView(store: store))
         case .garageEditBike:
-            GarageEditBikeView(store: store)
+            return AnyView(GarageEditBikeView(store: store))
         case .settingsBackupManualZip:
-            SettingsBackupManualZipView(store: store)
+            return AnyView(SettingsBackupManualZipView(store: store))
         case .paywallProOffer:
-            PaywallProOfferView(store: store)
+            return AnyView(PaywallProOfferView(store: store))
         case .paywallProFreeComparison:
-            PaywallProFreeComparisonView(store: store)
+            return AnyView(PaywallProFreeComparisonView(store: store))
         }
     }
 }

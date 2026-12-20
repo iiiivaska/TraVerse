@@ -199,4 +199,30 @@ final class DesignSystemTokenTests: XCTestCase {
         }
     }
     #endif
+
+    func testTokenAggregatesStayPointerSizedToPreventIosDebugStackOverflow() {
+        let pointerSize = MemoryLayout<AnyObject>.size
+        XCTAssertEqual(MemoryLayout<TvTheme>.size, pointerSize)
+        XCTAssertEqual(MemoryLayout<TvColorRGBATokens>.size, pointerSize)
+        XCTAssertEqual(MemoryLayout<TvMetricTokens>.size, pointerSize)
+        XCTAssertEqual(MemoryLayout<TvTypographyTokens>.size, pointerSize)
+        XCTAssertEqual(MemoryLayout<TvElevationTokens>.size, pointerSize)
+        XCTAssertEqual(MemoryLayout<TvMapFogTokens>.size, pointerSize)
+        #if canImport(SwiftUI)
+        XCTAssertEqual(MemoryLayout<TvColorTokens>.size, pointerSize)
+        #endif
+
+        let reconstructed = TvTheme(
+            mode: .atlasLight,
+            rawColors: TvTheme.atlasLight.rawColors,
+            metrics: .standard,
+            typography: .standard,
+            elevation: TvTheme.atlasLight.elevation
+        )
+        XCTAssertEqual(reconstructed, TvTheme.atlasLight)
+        XCTAssertNotEqual(TvTheme.atlasLight, TvTheme.atlasDark)
+        XCTAssertNotEqual(TvTheme.atlasDark, TvTheme.sunlightHud)
+        XCTAssertEqual(Set([TvMetricTokens.standard, TvTheme.atlasLight.metrics]).count, 1)
+        XCTAssertEqual(Set([TvTypographyTokens.standard, TvTheme.atlasDark.typography]).count, 1)
+    }
 }

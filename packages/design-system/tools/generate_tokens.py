@@ -816,16 +816,43 @@ def render_swift(vt: ValidatedTokens) -> str:
         "    #endif",
         "}",
         "",
+        "// WHY / INVARIANT: Large token aggregates use immutable reference storage so TvTheme and",
+        "// @Environment(\\.tvTheme) stay 8-byte pointers and never overflow iOS's 1 MB Debug stack.",
         "public struct TvColorRGBATokens: Sendable, Equatable, Hashable {",
+        "    private final class Storage: Sendable {",
     ]
     for k in color_keys:
-        lines.append(f"    public let {_swift_prop_name(k)}: TvColorRGBA")
+        lines.append(f"        let {_swift_prop_name(k)}: TvColorRGBA")
     lines.append("")
     init_params = ",\n        ".join(f"{_swift_prop_name(k)}: TvColorRGBA" for k in color_keys)
-    lines.append(f"    public init(\n        {init_params}\n    ) {{")
+    storage_init_params = ",\n            ".join(f"{_swift_prop_name(k)}: TvColorRGBA" for k in color_keys)
+    lines.append(f"        init(\n            {storage_init_params}\n        ) {{")
     for k in color_keys:
         prop = _swift_prop_name(k)
-        lines.append(f"        self.{prop} = {prop}")
+        lines.append(f"            self.{prop} = {prop}")
+    lines.append("        }")
+    lines.append("    }")
+    lines.append("")
+    lines.append("    private let storage: Storage")
+    lines.append("")
+    for k in color_keys:
+        prop = _swift_prop_name(k)
+        lines.append(f"    public var {prop}: TvColorRGBA {{ storage.{prop} }}")
+    lines.append("")
+    lines.append(f"    public init(\n        {init_params}\n    ) {{")
+    storage_init_args = ",\n            ".join(f"{_swift_prop_name(k)}: {_swift_prop_name(k)}" for k in color_keys)
+    lines.append(f"        self.storage = Storage(\n            {storage_init_args}\n        )")
+    lines.append("    }")
+    lines.append("")
+    lines.append("    public static func == (lhs: TvColorRGBATokens, rhs: TvColorRGBATokens) -> Bool {")
+    lines.append("        if lhs.storage === rhs.storage { return true }")
+    eq_clauses = [f"lhs.storage.{_swift_prop_name(k)} == rhs.storage.{_swift_prop_name(k)}" for k in color_keys]
+    lines.append("        return " + "\n            && ".join(eq_clauses))
+    lines.append("    }")
+    lines.append("")
+    lines.append("    public func hash(into hasher: inout Hasher) {")
+    for k in color_keys:
+        lines.append(f"        hasher.combine(storage.{_swift_prop_name(k)})")
     lines.append("    }")
     lines.append("")
     lines.append("    public var surfaceValues: [(name: String, value: TvColorRGBA)] {[")
@@ -854,8 +881,40 @@ def render_swift(vt: ValidatedTokens) -> str:
 
     # Metrics
     lines.append("public struct TvMetricTokens: Sendable, Equatable, Hashable {")
+    lines.append("    private final class Storage: Sendable {")
     for k in metric_keys:
-        lines.append(f"    public let {_swift_prop_name(k)}: TvDimension")
+        lines.append(f"        let {_swift_prop_name(k)}: TvDimension")
+    lines.append("")
+    metric_storage_params = ",\n            ".join(f"{_swift_prop_name(k)}: TvDimension" for k in metric_keys)
+    lines.append(f"        init(\n            {metric_storage_params}\n        ) {{")
+    for k in metric_keys:
+        prop = _swift_prop_name(k)
+        lines.append(f"            self.{prop} = {prop}")
+    lines.append("        }")
+    lines.append("    }")
+    lines.append("")
+    lines.append("    private let storage: Storage")
+    lines.append("")
+    for k in metric_keys:
+        prop = _swift_prop_name(k)
+        lines.append(f"    public var {prop}: TvDimension {{ storage.{prop} }}")
+    lines.append("")
+    metric_init_params = ",\n        ".join(f"{_swift_prop_name(k)}: TvDimension" for k in metric_keys)
+    metric_init_args = ",\n            ".join(f"{_swift_prop_name(k)}: {_swift_prop_name(k)}" for k in metric_keys)
+    lines.append(f"    public init(\n        {metric_init_params}\n    ) {{")
+    lines.append(f"        self.storage = Storage(\n            {metric_init_args}\n        )")
+    lines.append("    }")
+    lines.append("")
+    lines.append("    public static func == (lhs: TvMetricTokens, rhs: TvMetricTokens) -> Bool {")
+    lines.append("        if lhs.storage === rhs.storage { return true }")
+    metric_eq_clauses = [f"lhs.storage.{_swift_prop_name(k)} == rhs.storage.{_swift_prop_name(k)}" for k in metric_keys]
+    lines.append("        return " + "\n            && ".join(metric_eq_clauses))
+    lines.append("    }")
+    lines.append("")
+    lines.append("    public func hash(into hasher: inout Hasher) {")
+    for k in metric_keys:
+        lines.append(f"        hasher.combine(storage.{_swift_prop_name(k)})")
+    lines.append("    }")
     lines.append("")
     lines.append("    public static let standard = TvMetricTokens(")
     metric_inits = [
@@ -970,12 +1029,46 @@ def render_swift(vt: ValidatedTokens) -> str:
         "",
         "public struct TvTypographyTokens: Sendable, Equatable, Hashable {",
     ])
+    typo_fields: list[tuple[str, str]] = []
     for k in sorted(vt.font_families.keys()):
-        lines.append(f"    public let {_swift_prop_name(k)}: String")
+        typo_fields.append((_swift_prop_name(k), "String"))
     for k in sorted(vt.font_sizes.keys()):
-        lines.append(f"    public let {_swift_prop_name(k)}: TvDimension")
+        typo_fields.append((_swift_prop_name(k), "TvDimension"))
     for style_key in vt.text_styles.keys():
-        lines.append(f"    public let {to_camel_case([style_key])}: TvTextStyleToken")
+        typo_fields.append((to_camel_case([style_key]), "TvTextStyleToken"))
+
+    lines.append("    private final class Storage: Sendable {")
+    for prop, ty in typo_fields:
+        lines.append(f"        let {prop}: {ty}")
+    lines.append("")
+    typo_storage_params = ",\n            ".join(f"{prop}: {ty}" for prop, ty in typo_fields)
+    lines.append(f"        init(\n            {typo_storage_params}\n        ) {{")
+    for prop, _ in typo_fields:
+        lines.append(f"            self.{prop} = {prop}")
+    lines.append("        }")
+    lines.append("    }")
+    lines.append("")
+    lines.append("    private let storage: Storage")
+    lines.append("")
+    for prop, ty in typo_fields:
+        lines.append(f"    public var {prop}: {ty} {{ storage.{prop} }}")
+    lines.append("")
+    typo_init_params = ",\n        ".join(f"{prop}: {ty}" for prop, ty in typo_fields)
+    typo_init_args = ",\n            ".join(f"{prop}: {prop}" for prop, _ in typo_fields)
+    lines.append(f"    public init(\n        {typo_init_params}\n    ) {{")
+    lines.append(f"        self.storage = Storage(\n            {typo_init_args}\n        )")
+    lines.append("    }")
+    lines.append("")
+    lines.append("    public static func == (lhs: TvTypographyTokens, rhs: TvTypographyTokens) -> Bool {")
+    lines.append("        if lhs.storage === rhs.storage { return true }")
+    typo_eq_clauses = [f"lhs.storage.{prop} == rhs.storage.{prop}" for prop, _ in typo_fields]
+    lines.append("        return " + "\n            && ".join(typo_eq_clauses))
+    lines.append("    }")
+    lines.append("")
+    lines.append("    public func hash(into hasher: inout Hasher) {")
+    for prop, _ in typo_fields:
+        lines.append(f"        hasher.combine(storage.{prop})")
+    lines.append("    }")
     lines.append("")
     lines.append("    public static let standard = TvTypographyTokens(")
     typo_inits: list[str] = []
@@ -1022,9 +1115,52 @@ def render_swift(vt: ValidatedTokens) -> str:
         "}",
         "",
         "public struct TvElevationTokens: Sendable, Equatable, Hashable {",
-        "    public let dock: TvElevationStyleToken",
-        "    public let floatingControl: TvElevationStyleToken",
-        "    public let cardSubtle: TvElevationStyleToken",
+        "    private final class Storage: Sendable {",
+        "        let dock: TvElevationStyleToken",
+        "        let floatingControl: TvElevationStyleToken",
+        "        let cardSubtle: TvElevationStyleToken",
+        "",
+        "        init(",
+        "            dock: TvElevationStyleToken,",
+        "            floatingControl: TvElevationStyleToken,",
+        "            cardSubtle: TvElevationStyleToken",
+        "        ) {",
+        "            self.dock = dock",
+        "            self.floatingControl = floatingControl",
+        "            self.cardSubtle = cardSubtle",
+        "        }",
+        "    }",
+        "",
+        "    private let storage: Storage",
+        "",
+        "    public var dock: TvElevationStyleToken { storage.dock }",
+        "    public var floatingControl: TvElevationStyleToken { storage.floatingControl }",
+        "    public var cardSubtle: TvElevationStyleToken { storage.cardSubtle }",
+        "",
+        "    public init(",
+        "        dock: TvElevationStyleToken,",
+        "        floatingControl: TvElevationStyleToken,",
+        "        cardSubtle: TvElevationStyleToken",
+        "    ) {",
+        "        self.storage = Storage(",
+        "            dock: dock,",
+        "            floatingControl: floatingControl,",
+        "            cardSubtle: cardSubtle",
+        "        )",
+        "    }",
+        "",
+        "    public static func == (lhs: TvElevationTokens, rhs: TvElevationTokens) -> Bool {",
+        "        if lhs.storage === rhs.storage { return true }",
+        "        return lhs.storage.dock == rhs.storage.dock",
+        "            && lhs.storage.floatingControl == rhs.storage.floatingControl",
+        "            && lhs.storage.cardSubtle == rhs.storage.cardSubtle",
+        "    }",
+        "",
+        "    public func hash(into hasher: inout Hasher) {",
+        "        hasher.combine(storage.dock)",
+        "        hasher.combine(storage.floatingControl)",
+        "        hasher.combine(storage.cardSubtle)",
+        "    }",
         "}",
         "",
         "public enum TvSurfaceGlassPreference: String, CaseIterable, Sendable, Equatable, Hashable, Identifiable {",
@@ -1084,35 +1220,209 @@ def render_swift(vt: ValidatedTokens) -> str:
         "}",
         "",
         "public struct TvMapFogTokens: Sendable, Equatable, Hashable {",
-        "    public let fog: TvColorRGBA",
-        "    public let privacyZone: TvColorRGBA",
-        "    public let routeHighlight: TvColorRGBA",
-        "    public let corridorStroke: TvColorRGBA",
-        "    public let ground: TvColorRGBA",
-        "    public let park: TvColorRGBA",
-        "    public let water: TvColorRGBA",
-        "    public let waterStroke: TvColorRGBA",
-        "    public let roadFill: TvColorRGBA",
-        "    public let roadCasing: TvColorRGBA",
-        "    public let cycleway: TvColorRGBA",
-        "    public let contour: TvColorRGBA",
-        "    public let frontierStroke: TvColorRGBA",
-        "    public let frontierHalo: TvColorRGBA",
-        "    public let track: TvColorRGBA",
-        "    public let plannedRoute: TvColorRGBA",
-        "    public let hexInteriorOpacity: Double",
+        "    private final class Storage: Sendable {",
+        "        let fog: TvColorRGBA",
+        "        let privacyZone: TvColorRGBA",
+        "        let routeHighlight: TvColorRGBA",
+        "        let corridorStroke: TvColorRGBA",
+        "        let ground: TvColorRGBA",
+        "        let park: TvColorRGBA",
+        "        let water: TvColorRGBA",
+        "        let waterStroke: TvColorRGBA",
+        "        let roadFill: TvColorRGBA",
+        "        let roadCasing: TvColorRGBA",
+        "        let cycleway: TvColorRGBA",
+        "        let contour: TvColorRGBA",
+        "        let frontierStroke: TvColorRGBA",
+        "        let frontierHalo: TvColorRGBA",
+        "        let track: TvColorRGBA",
+        "        let plannedRoute: TvColorRGBA",
+        "        let hexInteriorOpacity: Double",
+        "",
+        "        init(",
+        "            fog: TvColorRGBA,",
+        "            privacyZone: TvColorRGBA,",
+        "            routeHighlight: TvColorRGBA,",
+        "            corridorStroke: TvColorRGBA,",
+        "            ground: TvColorRGBA,",
+        "            park: TvColorRGBA,",
+        "            water: TvColorRGBA,",
+        "            waterStroke: TvColorRGBA,",
+        "            roadFill: TvColorRGBA,",
+        "            roadCasing: TvColorRGBA,",
+        "            cycleway: TvColorRGBA,",
+        "            contour: TvColorRGBA,",
+        "            frontierStroke: TvColorRGBA,",
+        "            frontierHalo: TvColorRGBA,",
+        "            track: TvColorRGBA,",
+        "            plannedRoute: TvColorRGBA,",
+        "            hexInteriorOpacity: Double",
+        "        ) {",
+        "            self.fog = fog",
+        "            self.privacyZone = privacyZone",
+        "            self.routeHighlight = routeHighlight",
+        "            self.corridorStroke = corridorStroke",
+        "            self.ground = ground",
+        "            self.park = park",
+        "            self.water = water",
+        "            self.waterStroke = waterStroke",
+        "            self.roadFill = roadFill",
+        "            self.roadCasing = roadCasing",
+        "            self.cycleway = cycleway",
+        "            self.contour = contour",
+        "            self.frontierStroke = frontierStroke",
+        "            self.frontierHalo = frontierHalo",
+        "            self.track = track",
+        "            self.plannedRoute = plannedRoute",
+        "            self.hexInteriorOpacity = hexInteriorOpacity",
+        "        }",
+        "    }",
+        "",
+        "    private let storage: Storage",
+        "",
+        "    public var fog: TvColorRGBA { storage.fog }",
+        "    public var privacyZone: TvColorRGBA { storage.privacyZone }",
+        "    public var routeHighlight: TvColorRGBA { storage.routeHighlight }",
+        "    public var corridorStroke: TvColorRGBA { storage.corridorStroke }",
+        "    public var ground: TvColorRGBA { storage.ground }",
+        "    public var park: TvColorRGBA { storage.park }",
+        "    public var water: TvColorRGBA { storage.water }",
+        "    public var waterStroke: TvColorRGBA { storage.waterStroke }",
+        "    public var roadFill: TvColorRGBA { storage.roadFill }",
+        "    public var roadCasing: TvColorRGBA { storage.roadCasing }",
+        "    public var cycleway: TvColorRGBA { storage.cycleway }",
+        "    public var contour: TvColorRGBA { storage.contour }",
+        "    public var frontierStroke: TvColorRGBA { storage.frontierStroke }",
+        "    public var frontierHalo: TvColorRGBA { storage.frontierHalo }",
+        "    public var track: TvColorRGBA { storage.track }",
+        "    public var plannedRoute: TvColorRGBA { storage.plannedRoute }",
+        "    public var hexInteriorOpacity: Double { storage.hexInteriorOpacity }",
+        "",
+        "    public init(",
+        "        fog: TvColorRGBA,",
+        "        privacyZone: TvColorRGBA,",
+        "        routeHighlight: TvColorRGBA,",
+        "        corridorStroke: TvColorRGBA,",
+        "        ground: TvColorRGBA,",
+        "        park: TvColorRGBA,",
+        "        water: TvColorRGBA,",
+        "        waterStroke: TvColorRGBA,",
+        "        roadFill: TvColorRGBA,",
+        "        roadCasing: TvColorRGBA,",
+        "        cycleway: TvColorRGBA,",
+        "        contour: TvColorRGBA,",
+        "        frontierStroke: TvColorRGBA,",
+        "        frontierHalo: TvColorRGBA,",
+        "        track: TvColorRGBA,",
+        "        plannedRoute: TvColorRGBA,",
+        "        hexInteriorOpacity: Double",
+        "    ) {",
+        "        self.storage = Storage(",
+        "            fog: fog,",
+        "            privacyZone: privacyZone,",
+        "            routeHighlight: routeHighlight,",
+        "            corridorStroke: corridorStroke,",
+        "            ground: ground,",
+        "            park: park,",
+        "            water: water,",
+        "            waterStroke: waterStroke,",
+        "            roadFill: roadFill,",
+        "            roadCasing: roadCasing,",
+        "            cycleway: cycleway,",
+        "            contour: contour,",
+        "            frontierStroke: frontierStroke,",
+        "            frontierHalo: frontierHalo,",
+        "            track: track,",
+        "            plannedRoute: plannedRoute,",
+        "            hexInteriorOpacity: hexInteriorOpacity",
+        "        )",
+        "    }",
+        "",
+        "    public static func == (lhs: TvMapFogTokens, rhs: TvMapFogTokens) -> Bool {",
+        "        if lhs.storage === rhs.storage { return true }",
+        "        return lhs.storage.fog == rhs.storage.fog",
+        "            && lhs.storage.privacyZone == rhs.storage.privacyZone",
+        "            && lhs.storage.routeHighlight == rhs.storage.routeHighlight",
+        "            && lhs.storage.corridorStroke == rhs.storage.corridorStroke",
+        "            && lhs.storage.ground == rhs.storage.ground",
+        "            && lhs.storage.park == rhs.storage.park",
+        "            && lhs.storage.water == rhs.storage.water",
+        "            && lhs.storage.waterStroke == rhs.storage.waterStroke",
+        "            && lhs.storage.roadFill == rhs.storage.roadFill",
+        "            && lhs.storage.roadCasing == rhs.storage.roadCasing",
+        "            && lhs.storage.cycleway == rhs.storage.cycleway",
+        "            && lhs.storage.contour == rhs.storage.contour",
+        "            && lhs.storage.frontierStroke == rhs.storage.frontierStroke",
+        "            && lhs.storage.frontierHalo == rhs.storage.frontierHalo",
+        "            && lhs.storage.track == rhs.storage.track",
+        "            && lhs.storage.plannedRoute == rhs.storage.plannedRoute",
+        "            && lhs.storage.hexInteriorOpacity == rhs.storage.hexInteriorOpacity",
+        "    }",
+        "",
+        "    public func hash(into hasher: inout Hasher) {",
+        "        hasher.combine(storage.fog)",
+        "        hasher.combine(storage.privacyZone)",
+        "        hasher.combine(storage.routeHighlight)",
+        "        hasher.combine(storage.corridorStroke)",
+        "        hasher.combine(storage.ground)",
+        "        hasher.combine(storage.park)",
+        "        hasher.combine(storage.water)",
+        "        hasher.combine(storage.waterStroke)",
+        "        hasher.combine(storage.roadFill)",
+        "        hasher.combine(storage.roadCasing)",
+        "        hasher.combine(storage.cycleway)",
+        "        hasher.combine(storage.contour)",
+        "        hasher.combine(storage.frontierStroke)",
+        "        hasher.combine(storage.frontierHalo)",
+        "        hasher.combine(storage.track)",
+        "        hasher.combine(storage.plannedRoute)",
+        "        hasher.combine(storage.hexInteriorOpacity)",
+        "    }",
         "}",
         "",
         "public struct TvTheme: Sendable, Equatable {",
-        "    public let mode: TvThemeMode",
-        "    public let rawColors: TvColorRGBATokens",
+        "    private final class Storage: Sendable {",
+        "        let mode: TvThemeMode",
+        "        let rawColors: TvColorRGBATokens",
+        "        #if canImport(SwiftUI)",
+        "        let colors: TvColorTokens",
+        "        #endif",
+        "        let metrics: TvMetricTokens",
+        "        let typography: TvTypographyTokens",
+        "        let elevation: TvElevationTokens",
+        "        let mapFog: TvMapFogTokens",
+        "",
+        "        init(",
+        "            mode: TvThemeMode,",
+        "            rawColors: TvColorRGBATokens,",
+        "            metrics: TvMetricTokens,",
+        "            typography: TvTypographyTokens,",
+        "            elevation: TvElevationTokens,",
+        "            mapFog: TvMapFogTokens",
+        "        ) {",
+        "            self.mode = mode",
+        "            self.rawColors = rawColors",
+        "            #if canImport(SwiftUI)",
+        "            self.colors = TvColorTokens(raw: rawColors)",
+        "            #endif",
+        "            self.metrics = metrics",
+        "            self.typography = typography",
+        "            self.elevation = elevation",
+        "            self.mapFog = mapFog",
+        "        }",
+        "    }",
+        "",
+        "    private let storage: Storage",
+        "",
+        "    public var mode: TvThemeMode { storage.mode }",
+        "    public var rawColors: TvColorRGBATokens { storage.rawColors }",
         "    #if canImport(SwiftUI)",
-        "    public let colors: TvColorTokens",
+        "    public var colors: TvColorTokens { storage.colors }",
         "    #endif",
-        "    public let metrics: TvMetricTokens",
-        "    public let typography: TvTypographyTokens",
-        "    public let elevation: TvElevationTokens",
-        "    public let mapFog: TvMapFogTokens",
+        "    public var metrics: TvMetricTokens { storage.metrics }",
+        "    public var typography: TvTypographyTokens { storage.typography }",
+        "    public var elevation: TvElevationTokens { storage.elevation }",
+        "    public var mapFog: TvMapFogTokens { storage.mapFog }",
         "",
         "    public var isOpaqueSurfaceRequired: Bool { mode.requiresOpaqueSurfaces }",
         "",
@@ -1124,15 +1434,7 @@ def render_swift(vt: ValidatedTokens) -> str:
         "        elevation: TvElevationTokens,",
         "        hexInteriorOpacity: Double = 0.0",
         "    ) {",
-        "        self.mode = mode",
-        "        self.rawColors = rawColors",
-        "        #if canImport(SwiftUI)",
-        "        self.colors = TvColorTokens(raw: rawColors)",
-        "        #endif",
-        "        self.metrics = metrics",
-        "        self.typography = typography",
-        "        self.elevation = elevation",
-        "        self.mapFog = TvMapFogTokens(",
+        "        let mapFog = TvMapFogTokens(",
         "            fog: rawColors.mapFog,",
         "            privacyZone: rawColors.mapPrivacyZone,",
         "            routeHighlight: rawColors.mapRouteHighlight,",
@@ -1151,6 +1453,24 @@ def render_swift(vt: ValidatedTokens) -> str:
         "            plannedRoute: rawColors.mapPlannedRoute,",
         "            hexInteriorOpacity: hexInteriorOpacity",
         "        )",
+        "        self.storage = Storage(",
+        "            mode: mode,",
+        "            rawColors: rawColors,",
+        "            metrics: metrics,",
+        "            typography: typography,",
+        "            elevation: elevation,",
+        "            mapFog: mapFog",
+        "        )",
+        "    }",
+        "",
+        "    public static func == (lhs: TvTheme, rhs: TvTheme) -> Bool {",
+        "        if lhs.storage === rhs.storage { return true }",
+        "        return lhs.storage.mode == rhs.storage.mode",
+        "            && lhs.storage.rawColors == rhs.storage.rawColors",
+        "            && lhs.storage.metrics == rhs.storage.metrics",
+        "            && lhs.storage.typography == rhs.storage.typography",
+        "            && lhs.storage.elevation == rhs.storage.elevation",
+        "            && lhs.storage.mapFog == rhs.storage.mapFog",
         "    }",
         "",
         f'    public static let figmaFileId = "{vt.manifest["figmaFileId"]}"',

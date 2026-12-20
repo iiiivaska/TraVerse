@@ -54,53 +54,202 @@ public struct TvColorRGBA: Sendable, Equatable, Hashable {
     #endif
 }
 
+// WHY / INVARIANT: Large token aggregates use immutable reference storage so TvTheme and
+// @Environment(\.tvTheme) stay 8-byte pointers and never overflow iOS's 1 MB Debug stack.
 public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
-    public let surfaceAtlasCard: TvColorRGBA
-    public let surfaceAtlasDock: TvColorRGBA
-    public let surfaceBase: TvColorRGBA
-    public let surfaceCard: TvColorRGBA
-    public let surfaceDock: TvColorRGBA
-    public let surfaceElevated: TvColorRGBA
-    public let surfaceInversePill: TvColorRGBA
-    public let borderAtlasSubtle: TvColorRGBA
-    public let borderFocus: TvColorRGBA
-    public let borderStrong: TvColorRGBA
-    public let borderSubtle: TvColorRGBA
-    public let inkInverse: TvColorRGBA
-    public let inkMuted: TvColorRGBA
-    public let inkOnAccent: TvColorRGBA
-    public let inkPrimary: TvColorRGBA
-    public let inkSecondary: TvColorRGBA
-    public let accentAmber: TvColorRGBA
-    public let accentAmberBorder: TvColorRGBA
-    public let accentAmberInk: TvColorRGBA
-    public let accentAmberTint: TvColorRGBA
-    public let accentCobaltTint: TvColorRGBA
-    public let accentCorridor: TvColorRGBA
-    public let accentRecordGreen: TvColorRGBA
-    public let accentRecordGreenTint: TvColorRGBA
-    public let accentTimerRed: TvColorRGBA
-    public let accentTimerRedTint: TvColorRGBA
-    public let hudManeuverBg: TvColorRGBA
-    public let hudManeuverInk: TvColorRGBA
-    public let hudMetricAccent: TvColorRGBA
-    public let hudTimerRed: TvColorRGBA
-    public let mapContour: TvColorRGBA
-    public let mapCorridorStroke: TvColorRGBA
-    public let mapCycleway: TvColorRGBA
-    public let mapFog: TvColorRGBA
-    public let mapFrontierHalo: TvColorRGBA
-    public let mapFrontierStroke: TvColorRGBA
-    public let mapGround: TvColorRGBA
-    public let mapPark: TvColorRGBA
-    public let mapPlannedRoute: TvColorRGBA
-    public let mapPrivacyZone: TvColorRGBA
-    public let mapRoadCasing: TvColorRGBA
-    public let mapRoadFill: TvColorRGBA
-    public let mapRouteHighlight: TvColorRGBA
-    public let mapTrack: TvColorRGBA
-    public let mapWater: TvColorRGBA
-    public let mapWaterStroke: TvColorRGBA
+    private final class Storage: Sendable {
+        let surfaceAtlasCard: TvColorRGBA
+        let surfaceAtlasDock: TvColorRGBA
+        let surfaceBase: TvColorRGBA
+        let surfaceCard: TvColorRGBA
+        let surfaceDock: TvColorRGBA
+        let surfaceElevated: TvColorRGBA
+        let surfaceInversePill: TvColorRGBA
+        let borderAtlasSubtle: TvColorRGBA
+        let borderFocus: TvColorRGBA
+        let borderStrong: TvColorRGBA
+        let borderSubtle: TvColorRGBA
+        let inkInverse: TvColorRGBA
+        let inkMuted: TvColorRGBA
+        let inkOnAccent: TvColorRGBA
+        let inkPrimary: TvColorRGBA
+        let inkSecondary: TvColorRGBA
+        let accentAmber: TvColorRGBA
+        let accentAmberBorder: TvColorRGBA
+        let accentAmberInk: TvColorRGBA
+        let accentAmberTint: TvColorRGBA
+        let accentCobaltTint: TvColorRGBA
+        let accentCorridor: TvColorRGBA
+        let accentRecordGreen: TvColorRGBA
+        let accentRecordGreenTint: TvColorRGBA
+        let accentTimerRed: TvColorRGBA
+        let accentTimerRedTint: TvColorRGBA
+        let hudManeuverBg: TvColorRGBA
+        let hudManeuverInk: TvColorRGBA
+        let hudMetricAccent: TvColorRGBA
+        let hudTimerRed: TvColorRGBA
+        let mapContour: TvColorRGBA
+        let mapCorridorStroke: TvColorRGBA
+        let mapCycleway: TvColorRGBA
+        let mapFog: TvColorRGBA
+        let mapFrontierHalo: TvColorRGBA
+        let mapFrontierStroke: TvColorRGBA
+        let mapGround: TvColorRGBA
+        let mapPark: TvColorRGBA
+        let mapPlannedRoute: TvColorRGBA
+        let mapPrivacyZone: TvColorRGBA
+        let mapRoadCasing: TvColorRGBA
+        let mapRoadFill: TvColorRGBA
+        let mapRouteHighlight: TvColorRGBA
+        let mapTrack: TvColorRGBA
+        let mapWater: TvColorRGBA
+        let mapWaterStroke: TvColorRGBA
+
+        init(
+            surfaceAtlasCard: TvColorRGBA,
+            surfaceAtlasDock: TvColorRGBA,
+            surfaceBase: TvColorRGBA,
+            surfaceCard: TvColorRGBA,
+            surfaceDock: TvColorRGBA,
+            surfaceElevated: TvColorRGBA,
+            surfaceInversePill: TvColorRGBA,
+            borderAtlasSubtle: TvColorRGBA,
+            borderFocus: TvColorRGBA,
+            borderStrong: TvColorRGBA,
+            borderSubtle: TvColorRGBA,
+            inkInverse: TvColorRGBA,
+            inkMuted: TvColorRGBA,
+            inkOnAccent: TvColorRGBA,
+            inkPrimary: TvColorRGBA,
+            inkSecondary: TvColorRGBA,
+            accentAmber: TvColorRGBA,
+            accentAmberBorder: TvColorRGBA,
+            accentAmberInk: TvColorRGBA,
+            accentAmberTint: TvColorRGBA,
+            accentCobaltTint: TvColorRGBA,
+            accentCorridor: TvColorRGBA,
+            accentRecordGreen: TvColorRGBA,
+            accentRecordGreenTint: TvColorRGBA,
+            accentTimerRed: TvColorRGBA,
+            accentTimerRedTint: TvColorRGBA,
+            hudManeuverBg: TvColorRGBA,
+            hudManeuverInk: TvColorRGBA,
+            hudMetricAccent: TvColorRGBA,
+            hudTimerRed: TvColorRGBA,
+            mapContour: TvColorRGBA,
+            mapCorridorStroke: TvColorRGBA,
+            mapCycleway: TvColorRGBA,
+            mapFog: TvColorRGBA,
+            mapFrontierHalo: TvColorRGBA,
+            mapFrontierStroke: TvColorRGBA,
+            mapGround: TvColorRGBA,
+            mapPark: TvColorRGBA,
+            mapPlannedRoute: TvColorRGBA,
+            mapPrivacyZone: TvColorRGBA,
+            mapRoadCasing: TvColorRGBA,
+            mapRoadFill: TvColorRGBA,
+            mapRouteHighlight: TvColorRGBA,
+            mapTrack: TvColorRGBA,
+            mapWater: TvColorRGBA,
+            mapWaterStroke: TvColorRGBA
+        ) {
+            self.surfaceAtlasCard = surfaceAtlasCard
+            self.surfaceAtlasDock = surfaceAtlasDock
+            self.surfaceBase = surfaceBase
+            self.surfaceCard = surfaceCard
+            self.surfaceDock = surfaceDock
+            self.surfaceElevated = surfaceElevated
+            self.surfaceInversePill = surfaceInversePill
+            self.borderAtlasSubtle = borderAtlasSubtle
+            self.borderFocus = borderFocus
+            self.borderStrong = borderStrong
+            self.borderSubtle = borderSubtle
+            self.inkInverse = inkInverse
+            self.inkMuted = inkMuted
+            self.inkOnAccent = inkOnAccent
+            self.inkPrimary = inkPrimary
+            self.inkSecondary = inkSecondary
+            self.accentAmber = accentAmber
+            self.accentAmberBorder = accentAmberBorder
+            self.accentAmberInk = accentAmberInk
+            self.accentAmberTint = accentAmberTint
+            self.accentCobaltTint = accentCobaltTint
+            self.accentCorridor = accentCorridor
+            self.accentRecordGreen = accentRecordGreen
+            self.accentRecordGreenTint = accentRecordGreenTint
+            self.accentTimerRed = accentTimerRed
+            self.accentTimerRedTint = accentTimerRedTint
+            self.hudManeuverBg = hudManeuverBg
+            self.hudManeuverInk = hudManeuverInk
+            self.hudMetricAccent = hudMetricAccent
+            self.hudTimerRed = hudTimerRed
+            self.mapContour = mapContour
+            self.mapCorridorStroke = mapCorridorStroke
+            self.mapCycleway = mapCycleway
+            self.mapFog = mapFog
+            self.mapFrontierHalo = mapFrontierHalo
+            self.mapFrontierStroke = mapFrontierStroke
+            self.mapGround = mapGround
+            self.mapPark = mapPark
+            self.mapPlannedRoute = mapPlannedRoute
+            self.mapPrivacyZone = mapPrivacyZone
+            self.mapRoadCasing = mapRoadCasing
+            self.mapRoadFill = mapRoadFill
+            self.mapRouteHighlight = mapRouteHighlight
+            self.mapTrack = mapTrack
+            self.mapWater = mapWater
+            self.mapWaterStroke = mapWaterStroke
+        }
+    }
+
+    private let storage: Storage
+
+    public var surfaceAtlasCard: TvColorRGBA { storage.surfaceAtlasCard }
+    public var surfaceAtlasDock: TvColorRGBA { storage.surfaceAtlasDock }
+    public var surfaceBase: TvColorRGBA { storage.surfaceBase }
+    public var surfaceCard: TvColorRGBA { storage.surfaceCard }
+    public var surfaceDock: TvColorRGBA { storage.surfaceDock }
+    public var surfaceElevated: TvColorRGBA { storage.surfaceElevated }
+    public var surfaceInversePill: TvColorRGBA { storage.surfaceInversePill }
+    public var borderAtlasSubtle: TvColorRGBA { storage.borderAtlasSubtle }
+    public var borderFocus: TvColorRGBA { storage.borderFocus }
+    public var borderStrong: TvColorRGBA { storage.borderStrong }
+    public var borderSubtle: TvColorRGBA { storage.borderSubtle }
+    public var inkInverse: TvColorRGBA { storage.inkInverse }
+    public var inkMuted: TvColorRGBA { storage.inkMuted }
+    public var inkOnAccent: TvColorRGBA { storage.inkOnAccent }
+    public var inkPrimary: TvColorRGBA { storage.inkPrimary }
+    public var inkSecondary: TvColorRGBA { storage.inkSecondary }
+    public var accentAmber: TvColorRGBA { storage.accentAmber }
+    public var accentAmberBorder: TvColorRGBA { storage.accentAmberBorder }
+    public var accentAmberInk: TvColorRGBA { storage.accentAmberInk }
+    public var accentAmberTint: TvColorRGBA { storage.accentAmberTint }
+    public var accentCobaltTint: TvColorRGBA { storage.accentCobaltTint }
+    public var accentCorridor: TvColorRGBA { storage.accentCorridor }
+    public var accentRecordGreen: TvColorRGBA { storage.accentRecordGreen }
+    public var accentRecordGreenTint: TvColorRGBA { storage.accentRecordGreenTint }
+    public var accentTimerRed: TvColorRGBA { storage.accentTimerRed }
+    public var accentTimerRedTint: TvColorRGBA { storage.accentTimerRedTint }
+    public var hudManeuverBg: TvColorRGBA { storage.hudManeuverBg }
+    public var hudManeuverInk: TvColorRGBA { storage.hudManeuverInk }
+    public var hudMetricAccent: TvColorRGBA { storage.hudMetricAccent }
+    public var hudTimerRed: TvColorRGBA { storage.hudTimerRed }
+    public var mapContour: TvColorRGBA { storage.mapContour }
+    public var mapCorridorStroke: TvColorRGBA { storage.mapCorridorStroke }
+    public var mapCycleway: TvColorRGBA { storage.mapCycleway }
+    public var mapFog: TvColorRGBA { storage.mapFog }
+    public var mapFrontierHalo: TvColorRGBA { storage.mapFrontierHalo }
+    public var mapFrontierStroke: TvColorRGBA { storage.mapFrontierStroke }
+    public var mapGround: TvColorRGBA { storage.mapGround }
+    public var mapPark: TvColorRGBA { storage.mapPark }
+    public var mapPlannedRoute: TvColorRGBA { storage.mapPlannedRoute }
+    public var mapPrivacyZone: TvColorRGBA { storage.mapPrivacyZone }
+    public var mapRoadCasing: TvColorRGBA { storage.mapRoadCasing }
+    public var mapRoadFill: TvColorRGBA { storage.mapRoadFill }
+    public var mapRouteHighlight: TvColorRGBA { storage.mapRouteHighlight }
+    public var mapTrack: TvColorRGBA { storage.mapTrack }
+    public var mapWater: TvColorRGBA { storage.mapWater }
+    public var mapWaterStroke: TvColorRGBA { storage.mapWaterStroke }
 
     public init(
         surfaceAtlasCard: TvColorRGBA,
@@ -150,52 +299,153 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
         mapWater: TvColorRGBA,
         mapWaterStroke: TvColorRGBA
     ) {
-        self.surfaceAtlasCard = surfaceAtlasCard
-        self.surfaceAtlasDock = surfaceAtlasDock
-        self.surfaceBase = surfaceBase
-        self.surfaceCard = surfaceCard
-        self.surfaceDock = surfaceDock
-        self.surfaceElevated = surfaceElevated
-        self.surfaceInversePill = surfaceInversePill
-        self.borderAtlasSubtle = borderAtlasSubtle
-        self.borderFocus = borderFocus
-        self.borderStrong = borderStrong
-        self.borderSubtle = borderSubtle
-        self.inkInverse = inkInverse
-        self.inkMuted = inkMuted
-        self.inkOnAccent = inkOnAccent
-        self.inkPrimary = inkPrimary
-        self.inkSecondary = inkSecondary
-        self.accentAmber = accentAmber
-        self.accentAmberBorder = accentAmberBorder
-        self.accentAmberInk = accentAmberInk
-        self.accentAmberTint = accentAmberTint
-        self.accentCobaltTint = accentCobaltTint
-        self.accentCorridor = accentCorridor
-        self.accentRecordGreen = accentRecordGreen
-        self.accentRecordGreenTint = accentRecordGreenTint
-        self.accentTimerRed = accentTimerRed
-        self.accentTimerRedTint = accentTimerRedTint
-        self.hudManeuverBg = hudManeuverBg
-        self.hudManeuverInk = hudManeuverInk
-        self.hudMetricAccent = hudMetricAccent
-        self.hudTimerRed = hudTimerRed
-        self.mapContour = mapContour
-        self.mapCorridorStroke = mapCorridorStroke
-        self.mapCycleway = mapCycleway
-        self.mapFog = mapFog
-        self.mapFrontierHalo = mapFrontierHalo
-        self.mapFrontierStroke = mapFrontierStroke
-        self.mapGround = mapGround
-        self.mapPark = mapPark
-        self.mapPlannedRoute = mapPlannedRoute
-        self.mapPrivacyZone = mapPrivacyZone
-        self.mapRoadCasing = mapRoadCasing
-        self.mapRoadFill = mapRoadFill
-        self.mapRouteHighlight = mapRouteHighlight
-        self.mapTrack = mapTrack
-        self.mapWater = mapWater
-        self.mapWaterStroke = mapWaterStroke
+        self.storage = Storage(
+            surfaceAtlasCard: surfaceAtlasCard,
+            surfaceAtlasDock: surfaceAtlasDock,
+            surfaceBase: surfaceBase,
+            surfaceCard: surfaceCard,
+            surfaceDock: surfaceDock,
+            surfaceElevated: surfaceElevated,
+            surfaceInversePill: surfaceInversePill,
+            borderAtlasSubtle: borderAtlasSubtle,
+            borderFocus: borderFocus,
+            borderStrong: borderStrong,
+            borderSubtle: borderSubtle,
+            inkInverse: inkInverse,
+            inkMuted: inkMuted,
+            inkOnAccent: inkOnAccent,
+            inkPrimary: inkPrimary,
+            inkSecondary: inkSecondary,
+            accentAmber: accentAmber,
+            accentAmberBorder: accentAmberBorder,
+            accentAmberInk: accentAmberInk,
+            accentAmberTint: accentAmberTint,
+            accentCobaltTint: accentCobaltTint,
+            accentCorridor: accentCorridor,
+            accentRecordGreen: accentRecordGreen,
+            accentRecordGreenTint: accentRecordGreenTint,
+            accentTimerRed: accentTimerRed,
+            accentTimerRedTint: accentTimerRedTint,
+            hudManeuverBg: hudManeuverBg,
+            hudManeuverInk: hudManeuverInk,
+            hudMetricAccent: hudMetricAccent,
+            hudTimerRed: hudTimerRed,
+            mapContour: mapContour,
+            mapCorridorStroke: mapCorridorStroke,
+            mapCycleway: mapCycleway,
+            mapFog: mapFog,
+            mapFrontierHalo: mapFrontierHalo,
+            mapFrontierStroke: mapFrontierStroke,
+            mapGround: mapGround,
+            mapPark: mapPark,
+            mapPlannedRoute: mapPlannedRoute,
+            mapPrivacyZone: mapPrivacyZone,
+            mapRoadCasing: mapRoadCasing,
+            mapRoadFill: mapRoadFill,
+            mapRouteHighlight: mapRouteHighlight,
+            mapTrack: mapTrack,
+            mapWater: mapWater,
+            mapWaterStroke: mapWaterStroke
+        )
+    }
+
+    public static func == (lhs: TvColorRGBATokens, rhs: TvColorRGBATokens) -> Bool {
+        if lhs.storage === rhs.storage { return true }
+        return lhs.storage.surfaceAtlasCard == rhs.storage.surfaceAtlasCard
+            && lhs.storage.surfaceAtlasDock == rhs.storage.surfaceAtlasDock
+            && lhs.storage.surfaceBase == rhs.storage.surfaceBase
+            && lhs.storage.surfaceCard == rhs.storage.surfaceCard
+            && lhs.storage.surfaceDock == rhs.storage.surfaceDock
+            && lhs.storage.surfaceElevated == rhs.storage.surfaceElevated
+            && lhs.storage.surfaceInversePill == rhs.storage.surfaceInversePill
+            && lhs.storage.borderAtlasSubtle == rhs.storage.borderAtlasSubtle
+            && lhs.storage.borderFocus == rhs.storage.borderFocus
+            && lhs.storage.borderStrong == rhs.storage.borderStrong
+            && lhs.storage.borderSubtle == rhs.storage.borderSubtle
+            && lhs.storage.inkInverse == rhs.storage.inkInverse
+            && lhs.storage.inkMuted == rhs.storage.inkMuted
+            && lhs.storage.inkOnAccent == rhs.storage.inkOnAccent
+            && lhs.storage.inkPrimary == rhs.storage.inkPrimary
+            && lhs.storage.inkSecondary == rhs.storage.inkSecondary
+            && lhs.storage.accentAmber == rhs.storage.accentAmber
+            && lhs.storage.accentAmberBorder == rhs.storage.accentAmberBorder
+            && lhs.storage.accentAmberInk == rhs.storage.accentAmberInk
+            && lhs.storage.accentAmberTint == rhs.storage.accentAmberTint
+            && lhs.storage.accentCobaltTint == rhs.storage.accentCobaltTint
+            && lhs.storage.accentCorridor == rhs.storage.accentCorridor
+            && lhs.storage.accentRecordGreen == rhs.storage.accentRecordGreen
+            && lhs.storage.accentRecordGreenTint == rhs.storage.accentRecordGreenTint
+            && lhs.storage.accentTimerRed == rhs.storage.accentTimerRed
+            && lhs.storage.accentTimerRedTint == rhs.storage.accentTimerRedTint
+            && lhs.storage.hudManeuverBg == rhs.storage.hudManeuverBg
+            && lhs.storage.hudManeuverInk == rhs.storage.hudManeuverInk
+            && lhs.storage.hudMetricAccent == rhs.storage.hudMetricAccent
+            && lhs.storage.hudTimerRed == rhs.storage.hudTimerRed
+            && lhs.storage.mapContour == rhs.storage.mapContour
+            && lhs.storage.mapCorridorStroke == rhs.storage.mapCorridorStroke
+            && lhs.storage.mapCycleway == rhs.storage.mapCycleway
+            && lhs.storage.mapFog == rhs.storage.mapFog
+            && lhs.storage.mapFrontierHalo == rhs.storage.mapFrontierHalo
+            && lhs.storage.mapFrontierStroke == rhs.storage.mapFrontierStroke
+            && lhs.storage.mapGround == rhs.storage.mapGround
+            && lhs.storage.mapPark == rhs.storage.mapPark
+            && lhs.storage.mapPlannedRoute == rhs.storage.mapPlannedRoute
+            && lhs.storage.mapPrivacyZone == rhs.storage.mapPrivacyZone
+            && lhs.storage.mapRoadCasing == rhs.storage.mapRoadCasing
+            && lhs.storage.mapRoadFill == rhs.storage.mapRoadFill
+            && lhs.storage.mapRouteHighlight == rhs.storage.mapRouteHighlight
+            && lhs.storage.mapTrack == rhs.storage.mapTrack
+            && lhs.storage.mapWater == rhs.storage.mapWater
+            && lhs.storage.mapWaterStroke == rhs.storage.mapWaterStroke
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(storage.surfaceAtlasCard)
+        hasher.combine(storage.surfaceAtlasDock)
+        hasher.combine(storage.surfaceBase)
+        hasher.combine(storage.surfaceCard)
+        hasher.combine(storage.surfaceDock)
+        hasher.combine(storage.surfaceElevated)
+        hasher.combine(storage.surfaceInversePill)
+        hasher.combine(storage.borderAtlasSubtle)
+        hasher.combine(storage.borderFocus)
+        hasher.combine(storage.borderStrong)
+        hasher.combine(storage.borderSubtle)
+        hasher.combine(storage.inkInverse)
+        hasher.combine(storage.inkMuted)
+        hasher.combine(storage.inkOnAccent)
+        hasher.combine(storage.inkPrimary)
+        hasher.combine(storage.inkSecondary)
+        hasher.combine(storage.accentAmber)
+        hasher.combine(storage.accentAmberBorder)
+        hasher.combine(storage.accentAmberInk)
+        hasher.combine(storage.accentAmberTint)
+        hasher.combine(storage.accentCobaltTint)
+        hasher.combine(storage.accentCorridor)
+        hasher.combine(storage.accentRecordGreen)
+        hasher.combine(storage.accentRecordGreenTint)
+        hasher.combine(storage.accentTimerRed)
+        hasher.combine(storage.accentTimerRedTint)
+        hasher.combine(storage.hudManeuverBg)
+        hasher.combine(storage.hudManeuverInk)
+        hasher.combine(storage.hudMetricAccent)
+        hasher.combine(storage.hudTimerRed)
+        hasher.combine(storage.mapContour)
+        hasher.combine(storage.mapCorridorStroke)
+        hasher.combine(storage.mapCycleway)
+        hasher.combine(storage.mapFog)
+        hasher.combine(storage.mapFrontierHalo)
+        hasher.combine(storage.mapFrontierStroke)
+        hasher.combine(storage.mapGround)
+        hasher.combine(storage.mapPark)
+        hasher.combine(storage.mapPlannedRoute)
+        hasher.combine(storage.mapPrivacyZone)
+        hasher.combine(storage.mapRoadCasing)
+        hasher.combine(storage.mapRoadFill)
+        hasher.combine(storage.mapRouteHighlight)
+        hasher.combine(storage.mapTrack)
+        hasher.combine(storage.mapWater)
+        hasher.combine(storage.mapWaterStroke)
     }
 
     public var surfaceValues: [(name: String, value: TvColorRGBA)] {[
@@ -267,24 +517,172 @@ public struct TvColorTokens: Sendable, Equatable {
 #endif
 
 public struct TvMetricTokens: Sendable, Equatable, Hashable {
-    public let radiusLg: TvDimension
-    public let radiusMd: TvDimension
-    public let radiusPill: TvDimension
-    public let radiusSm: TvDimension
-    public let radiusXl: TvDimension
-    public let safeAreaBottom: TvDimension
-    public let safeAreaSide: TvDimension
-    public let safeAreaTop: TvDimension
-    public let spacing2xl: TvDimension
-    public let spacing3xl: TvDimension
-    public let spacingLg: TvDimension
-    public let spacingMd: TvDimension
-    public let spacingSm: TvDimension
-    public let spacingXl: TvDimension
-    public let spacingXs: TvDimension
-    public let touchHudPrimary: TvDimension
-    public let touchHudSecondary: TvDimension
-    public let touchMin: TvDimension
+    private final class Storage: Sendable {
+        let radiusLg: TvDimension
+        let radiusMd: TvDimension
+        let radiusPill: TvDimension
+        let radiusSm: TvDimension
+        let radiusXl: TvDimension
+        let safeAreaBottom: TvDimension
+        let safeAreaSide: TvDimension
+        let safeAreaTop: TvDimension
+        let spacing2xl: TvDimension
+        let spacing3xl: TvDimension
+        let spacingLg: TvDimension
+        let spacingMd: TvDimension
+        let spacingSm: TvDimension
+        let spacingXl: TvDimension
+        let spacingXs: TvDimension
+        let touchHudPrimary: TvDimension
+        let touchHudSecondary: TvDimension
+        let touchMin: TvDimension
+
+        init(
+            radiusLg: TvDimension,
+            radiusMd: TvDimension,
+            radiusPill: TvDimension,
+            radiusSm: TvDimension,
+            radiusXl: TvDimension,
+            safeAreaBottom: TvDimension,
+            safeAreaSide: TvDimension,
+            safeAreaTop: TvDimension,
+            spacing2xl: TvDimension,
+            spacing3xl: TvDimension,
+            spacingLg: TvDimension,
+            spacingMd: TvDimension,
+            spacingSm: TvDimension,
+            spacingXl: TvDimension,
+            spacingXs: TvDimension,
+            touchHudPrimary: TvDimension,
+            touchHudSecondary: TvDimension,
+            touchMin: TvDimension
+        ) {
+            self.radiusLg = radiusLg
+            self.radiusMd = radiusMd
+            self.radiusPill = radiusPill
+            self.radiusSm = radiusSm
+            self.radiusXl = radiusXl
+            self.safeAreaBottom = safeAreaBottom
+            self.safeAreaSide = safeAreaSide
+            self.safeAreaTop = safeAreaTop
+            self.spacing2xl = spacing2xl
+            self.spacing3xl = spacing3xl
+            self.spacingLg = spacingLg
+            self.spacingMd = spacingMd
+            self.spacingSm = spacingSm
+            self.spacingXl = spacingXl
+            self.spacingXs = spacingXs
+            self.touchHudPrimary = touchHudPrimary
+            self.touchHudSecondary = touchHudSecondary
+            self.touchMin = touchMin
+        }
+    }
+
+    private let storage: Storage
+
+    public var radiusLg: TvDimension { storage.radiusLg }
+    public var radiusMd: TvDimension { storage.radiusMd }
+    public var radiusPill: TvDimension { storage.radiusPill }
+    public var radiusSm: TvDimension { storage.radiusSm }
+    public var radiusXl: TvDimension { storage.radiusXl }
+    public var safeAreaBottom: TvDimension { storage.safeAreaBottom }
+    public var safeAreaSide: TvDimension { storage.safeAreaSide }
+    public var safeAreaTop: TvDimension { storage.safeAreaTop }
+    public var spacing2xl: TvDimension { storage.spacing2xl }
+    public var spacing3xl: TvDimension { storage.spacing3xl }
+    public var spacingLg: TvDimension { storage.spacingLg }
+    public var spacingMd: TvDimension { storage.spacingMd }
+    public var spacingSm: TvDimension { storage.spacingSm }
+    public var spacingXl: TvDimension { storage.spacingXl }
+    public var spacingXs: TvDimension { storage.spacingXs }
+    public var touchHudPrimary: TvDimension { storage.touchHudPrimary }
+    public var touchHudSecondary: TvDimension { storage.touchHudSecondary }
+    public var touchMin: TvDimension { storage.touchMin }
+
+    public init(
+        radiusLg: TvDimension,
+        radiusMd: TvDimension,
+        radiusPill: TvDimension,
+        radiusSm: TvDimension,
+        radiusXl: TvDimension,
+        safeAreaBottom: TvDimension,
+        safeAreaSide: TvDimension,
+        safeAreaTop: TvDimension,
+        spacing2xl: TvDimension,
+        spacing3xl: TvDimension,
+        spacingLg: TvDimension,
+        spacingMd: TvDimension,
+        spacingSm: TvDimension,
+        spacingXl: TvDimension,
+        spacingXs: TvDimension,
+        touchHudPrimary: TvDimension,
+        touchHudSecondary: TvDimension,
+        touchMin: TvDimension
+    ) {
+        self.storage = Storage(
+            radiusLg: radiusLg,
+            radiusMd: radiusMd,
+            radiusPill: radiusPill,
+            radiusSm: radiusSm,
+            radiusXl: radiusXl,
+            safeAreaBottom: safeAreaBottom,
+            safeAreaSide: safeAreaSide,
+            safeAreaTop: safeAreaTop,
+            spacing2xl: spacing2xl,
+            spacing3xl: spacing3xl,
+            spacingLg: spacingLg,
+            spacingMd: spacingMd,
+            spacingSm: spacingSm,
+            spacingXl: spacingXl,
+            spacingXs: spacingXs,
+            touchHudPrimary: touchHudPrimary,
+            touchHudSecondary: touchHudSecondary,
+            touchMin: touchMin
+        )
+    }
+
+    public static func == (lhs: TvMetricTokens, rhs: TvMetricTokens) -> Bool {
+        if lhs.storage === rhs.storage { return true }
+        return lhs.storage.radiusLg == rhs.storage.radiusLg
+            && lhs.storage.radiusMd == rhs.storage.radiusMd
+            && lhs.storage.radiusPill == rhs.storage.radiusPill
+            && lhs.storage.radiusSm == rhs.storage.radiusSm
+            && lhs.storage.radiusXl == rhs.storage.radiusXl
+            && lhs.storage.safeAreaBottom == rhs.storage.safeAreaBottom
+            && lhs.storage.safeAreaSide == rhs.storage.safeAreaSide
+            && lhs.storage.safeAreaTop == rhs.storage.safeAreaTop
+            && lhs.storage.spacing2xl == rhs.storage.spacing2xl
+            && lhs.storage.spacing3xl == rhs.storage.spacing3xl
+            && lhs.storage.spacingLg == rhs.storage.spacingLg
+            && lhs.storage.spacingMd == rhs.storage.spacingMd
+            && lhs.storage.spacingSm == rhs.storage.spacingSm
+            && lhs.storage.spacingXl == rhs.storage.spacingXl
+            && lhs.storage.spacingXs == rhs.storage.spacingXs
+            && lhs.storage.touchHudPrimary == rhs.storage.touchHudPrimary
+            && lhs.storage.touchHudSecondary == rhs.storage.touchHudSecondary
+            && lhs.storage.touchMin == rhs.storage.touchMin
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(storage.radiusLg)
+        hasher.combine(storage.radiusMd)
+        hasher.combine(storage.radiusPill)
+        hasher.combine(storage.radiusSm)
+        hasher.combine(storage.radiusXl)
+        hasher.combine(storage.safeAreaBottom)
+        hasher.combine(storage.safeAreaSide)
+        hasher.combine(storage.safeAreaTop)
+        hasher.combine(storage.spacing2xl)
+        hasher.combine(storage.spacing3xl)
+        hasher.combine(storage.spacingLg)
+        hasher.combine(storage.spacingMd)
+        hasher.combine(storage.spacingSm)
+        hasher.combine(storage.spacingXl)
+        hasher.combine(storage.spacingXs)
+        hasher.combine(storage.touchHudPrimary)
+        hasher.combine(storage.touchHudSecondary)
+        hasher.combine(storage.touchMin)
+    }
 
     public static let standard = TvMetricTokens(
         radiusLg: 16.0,
@@ -408,30 +806,220 @@ public struct TvTextStyleToken: Sendable, Equatable, Hashable {
 }
 
 public struct TvTypographyTokens: Sendable, Equatable, Hashable {
-    public let fontFamilyDisplay: String
-    public let fontFamilyMono: String
-    public let fontFamilyUi: String
-    public let fontSizeBody: TvDimension
-    public let fontSizeCapsule: TvDimension
-    public let fontSizeH1: TvDimension
-    public let fontSizeH2: TvDimension
-    public let fontSizeHero: TvDimension
-    public let fontSizeHudManeuver: TvDimension
-    public let fontSizeHudSpeed: TvDimension
-    public let fontSizeMetricMd: TvDimension
-    public let fontSizeMetricXl: TvDimension
-    public let displayHero: TvTextStyleToken
-    public let displayHudManeuver: TvTextStyleToken
-    public let monoMetricXl: TvTextStyleToken
-    public let monoMetricMd: TvTextStyleToken
-    public let monoLabel: TvTextStyleToken
-    public let monoCapsule: TvTextStyleToken
-    public let headingH1: TvTextStyleToken
-    public let headingH2: TvTextStyleToken
-    public let bodyMedium: TvTextStyleToken
-    public let bodyRegular: TvTextStyleToken
-    public let bodyCaption: TvTextStyleToken
-    public let displayHudSpeed: TvTextStyleToken
+    private final class Storage: Sendable {
+        let fontFamilyDisplay: String
+        let fontFamilyMono: String
+        let fontFamilyUi: String
+        let fontSizeBody: TvDimension
+        let fontSizeCapsule: TvDimension
+        let fontSizeH1: TvDimension
+        let fontSizeH2: TvDimension
+        let fontSizeHero: TvDimension
+        let fontSizeHudManeuver: TvDimension
+        let fontSizeHudSpeed: TvDimension
+        let fontSizeMetricMd: TvDimension
+        let fontSizeMetricXl: TvDimension
+        let displayHero: TvTextStyleToken
+        let displayHudManeuver: TvTextStyleToken
+        let monoMetricXl: TvTextStyleToken
+        let monoMetricMd: TvTextStyleToken
+        let monoLabel: TvTextStyleToken
+        let monoCapsule: TvTextStyleToken
+        let headingH1: TvTextStyleToken
+        let headingH2: TvTextStyleToken
+        let bodyMedium: TvTextStyleToken
+        let bodyRegular: TvTextStyleToken
+        let bodyCaption: TvTextStyleToken
+        let displayHudSpeed: TvTextStyleToken
+
+        init(
+            fontFamilyDisplay: String,
+            fontFamilyMono: String,
+            fontFamilyUi: String,
+            fontSizeBody: TvDimension,
+            fontSizeCapsule: TvDimension,
+            fontSizeH1: TvDimension,
+            fontSizeH2: TvDimension,
+            fontSizeHero: TvDimension,
+            fontSizeHudManeuver: TvDimension,
+            fontSizeHudSpeed: TvDimension,
+            fontSizeMetricMd: TvDimension,
+            fontSizeMetricXl: TvDimension,
+            displayHero: TvTextStyleToken,
+            displayHudManeuver: TvTextStyleToken,
+            monoMetricXl: TvTextStyleToken,
+            monoMetricMd: TvTextStyleToken,
+            monoLabel: TvTextStyleToken,
+            monoCapsule: TvTextStyleToken,
+            headingH1: TvTextStyleToken,
+            headingH2: TvTextStyleToken,
+            bodyMedium: TvTextStyleToken,
+            bodyRegular: TvTextStyleToken,
+            bodyCaption: TvTextStyleToken,
+            displayHudSpeed: TvTextStyleToken
+        ) {
+            self.fontFamilyDisplay = fontFamilyDisplay
+            self.fontFamilyMono = fontFamilyMono
+            self.fontFamilyUi = fontFamilyUi
+            self.fontSizeBody = fontSizeBody
+            self.fontSizeCapsule = fontSizeCapsule
+            self.fontSizeH1 = fontSizeH1
+            self.fontSizeH2 = fontSizeH2
+            self.fontSizeHero = fontSizeHero
+            self.fontSizeHudManeuver = fontSizeHudManeuver
+            self.fontSizeHudSpeed = fontSizeHudSpeed
+            self.fontSizeMetricMd = fontSizeMetricMd
+            self.fontSizeMetricXl = fontSizeMetricXl
+            self.displayHero = displayHero
+            self.displayHudManeuver = displayHudManeuver
+            self.monoMetricXl = monoMetricXl
+            self.monoMetricMd = monoMetricMd
+            self.monoLabel = monoLabel
+            self.monoCapsule = monoCapsule
+            self.headingH1 = headingH1
+            self.headingH2 = headingH2
+            self.bodyMedium = bodyMedium
+            self.bodyRegular = bodyRegular
+            self.bodyCaption = bodyCaption
+            self.displayHudSpeed = displayHudSpeed
+        }
+    }
+
+    private let storage: Storage
+
+    public var fontFamilyDisplay: String { storage.fontFamilyDisplay }
+    public var fontFamilyMono: String { storage.fontFamilyMono }
+    public var fontFamilyUi: String { storage.fontFamilyUi }
+    public var fontSizeBody: TvDimension { storage.fontSizeBody }
+    public var fontSizeCapsule: TvDimension { storage.fontSizeCapsule }
+    public var fontSizeH1: TvDimension { storage.fontSizeH1 }
+    public var fontSizeH2: TvDimension { storage.fontSizeH2 }
+    public var fontSizeHero: TvDimension { storage.fontSizeHero }
+    public var fontSizeHudManeuver: TvDimension { storage.fontSizeHudManeuver }
+    public var fontSizeHudSpeed: TvDimension { storage.fontSizeHudSpeed }
+    public var fontSizeMetricMd: TvDimension { storage.fontSizeMetricMd }
+    public var fontSizeMetricXl: TvDimension { storage.fontSizeMetricXl }
+    public var displayHero: TvTextStyleToken { storage.displayHero }
+    public var displayHudManeuver: TvTextStyleToken { storage.displayHudManeuver }
+    public var monoMetricXl: TvTextStyleToken { storage.monoMetricXl }
+    public var monoMetricMd: TvTextStyleToken { storage.monoMetricMd }
+    public var monoLabel: TvTextStyleToken { storage.monoLabel }
+    public var monoCapsule: TvTextStyleToken { storage.monoCapsule }
+    public var headingH1: TvTextStyleToken { storage.headingH1 }
+    public var headingH2: TvTextStyleToken { storage.headingH2 }
+    public var bodyMedium: TvTextStyleToken { storage.bodyMedium }
+    public var bodyRegular: TvTextStyleToken { storage.bodyRegular }
+    public var bodyCaption: TvTextStyleToken { storage.bodyCaption }
+    public var displayHudSpeed: TvTextStyleToken { storage.displayHudSpeed }
+
+    public init(
+        fontFamilyDisplay: String,
+        fontFamilyMono: String,
+        fontFamilyUi: String,
+        fontSizeBody: TvDimension,
+        fontSizeCapsule: TvDimension,
+        fontSizeH1: TvDimension,
+        fontSizeH2: TvDimension,
+        fontSizeHero: TvDimension,
+        fontSizeHudManeuver: TvDimension,
+        fontSizeHudSpeed: TvDimension,
+        fontSizeMetricMd: TvDimension,
+        fontSizeMetricXl: TvDimension,
+        displayHero: TvTextStyleToken,
+        displayHudManeuver: TvTextStyleToken,
+        monoMetricXl: TvTextStyleToken,
+        monoMetricMd: TvTextStyleToken,
+        monoLabel: TvTextStyleToken,
+        monoCapsule: TvTextStyleToken,
+        headingH1: TvTextStyleToken,
+        headingH2: TvTextStyleToken,
+        bodyMedium: TvTextStyleToken,
+        bodyRegular: TvTextStyleToken,
+        bodyCaption: TvTextStyleToken,
+        displayHudSpeed: TvTextStyleToken
+    ) {
+        self.storage = Storage(
+            fontFamilyDisplay: fontFamilyDisplay,
+            fontFamilyMono: fontFamilyMono,
+            fontFamilyUi: fontFamilyUi,
+            fontSizeBody: fontSizeBody,
+            fontSizeCapsule: fontSizeCapsule,
+            fontSizeH1: fontSizeH1,
+            fontSizeH2: fontSizeH2,
+            fontSizeHero: fontSizeHero,
+            fontSizeHudManeuver: fontSizeHudManeuver,
+            fontSizeHudSpeed: fontSizeHudSpeed,
+            fontSizeMetricMd: fontSizeMetricMd,
+            fontSizeMetricXl: fontSizeMetricXl,
+            displayHero: displayHero,
+            displayHudManeuver: displayHudManeuver,
+            monoMetricXl: monoMetricXl,
+            monoMetricMd: monoMetricMd,
+            monoLabel: monoLabel,
+            monoCapsule: monoCapsule,
+            headingH1: headingH1,
+            headingH2: headingH2,
+            bodyMedium: bodyMedium,
+            bodyRegular: bodyRegular,
+            bodyCaption: bodyCaption,
+            displayHudSpeed: displayHudSpeed
+        )
+    }
+
+    public static func == (lhs: TvTypographyTokens, rhs: TvTypographyTokens) -> Bool {
+        if lhs.storage === rhs.storage { return true }
+        return lhs.storage.fontFamilyDisplay == rhs.storage.fontFamilyDisplay
+            && lhs.storage.fontFamilyMono == rhs.storage.fontFamilyMono
+            && lhs.storage.fontFamilyUi == rhs.storage.fontFamilyUi
+            && lhs.storage.fontSizeBody == rhs.storage.fontSizeBody
+            && lhs.storage.fontSizeCapsule == rhs.storage.fontSizeCapsule
+            && lhs.storage.fontSizeH1 == rhs.storage.fontSizeH1
+            && lhs.storage.fontSizeH2 == rhs.storage.fontSizeH2
+            && lhs.storage.fontSizeHero == rhs.storage.fontSizeHero
+            && lhs.storage.fontSizeHudManeuver == rhs.storage.fontSizeHudManeuver
+            && lhs.storage.fontSizeHudSpeed == rhs.storage.fontSizeHudSpeed
+            && lhs.storage.fontSizeMetricMd == rhs.storage.fontSizeMetricMd
+            && lhs.storage.fontSizeMetricXl == rhs.storage.fontSizeMetricXl
+            && lhs.storage.displayHero == rhs.storage.displayHero
+            && lhs.storage.displayHudManeuver == rhs.storage.displayHudManeuver
+            && lhs.storage.monoMetricXl == rhs.storage.monoMetricXl
+            && lhs.storage.monoMetricMd == rhs.storage.monoMetricMd
+            && lhs.storage.monoLabel == rhs.storage.monoLabel
+            && lhs.storage.monoCapsule == rhs.storage.monoCapsule
+            && lhs.storage.headingH1 == rhs.storage.headingH1
+            && lhs.storage.headingH2 == rhs.storage.headingH2
+            && lhs.storage.bodyMedium == rhs.storage.bodyMedium
+            && lhs.storage.bodyRegular == rhs.storage.bodyRegular
+            && lhs.storage.bodyCaption == rhs.storage.bodyCaption
+            && lhs.storage.displayHudSpeed == rhs.storage.displayHudSpeed
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(storage.fontFamilyDisplay)
+        hasher.combine(storage.fontFamilyMono)
+        hasher.combine(storage.fontFamilyUi)
+        hasher.combine(storage.fontSizeBody)
+        hasher.combine(storage.fontSizeCapsule)
+        hasher.combine(storage.fontSizeH1)
+        hasher.combine(storage.fontSizeH2)
+        hasher.combine(storage.fontSizeHero)
+        hasher.combine(storage.fontSizeHudManeuver)
+        hasher.combine(storage.fontSizeHudSpeed)
+        hasher.combine(storage.fontSizeMetricMd)
+        hasher.combine(storage.fontSizeMetricXl)
+        hasher.combine(storage.displayHero)
+        hasher.combine(storage.displayHudManeuver)
+        hasher.combine(storage.monoMetricXl)
+        hasher.combine(storage.monoMetricMd)
+        hasher.combine(storage.monoLabel)
+        hasher.combine(storage.monoCapsule)
+        hasher.combine(storage.headingH1)
+        hasher.combine(storage.headingH2)
+        hasher.combine(storage.bodyMedium)
+        hasher.combine(storage.bodyRegular)
+        hasher.combine(storage.bodyCaption)
+        hasher.combine(storage.displayHudSpeed)
+    }
 
     public static let standard = TvTypographyTokens(
         fontFamilyDisplay: "Oswald",
@@ -616,9 +1204,52 @@ public struct TvElevationStyleToken: Sendable, Equatable, Hashable {
 }
 
 public struct TvElevationTokens: Sendable, Equatable, Hashable {
-    public let dock: TvElevationStyleToken
-    public let floatingControl: TvElevationStyleToken
-    public let cardSubtle: TvElevationStyleToken
+    private final class Storage: Sendable {
+        let dock: TvElevationStyleToken
+        let floatingControl: TvElevationStyleToken
+        let cardSubtle: TvElevationStyleToken
+
+        init(
+            dock: TvElevationStyleToken,
+            floatingControl: TvElevationStyleToken,
+            cardSubtle: TvElevationStyleToken
+        ) {
+            self.dock = dock
+            self.floatingControl = floatingControl
+            self.cardSubtle = cardSubtle
+        }
+    }
+
+    private let storage: Storage
+
+    public var dock: TvElevationStyleToken { storage.dock }
+    public var floatingControl: TvElevationStyleToken { storage.floatingControl }
+    public var cardSubtle: TvElevationStyleToken { storage.cardSubtle }
+
+    public init(
+        dock: TvElevationStyleToken,
+        floatingControl: TvElevationStyleToken,
+        cardSubtle: TvElevationStyleToken
+    ) {
+        self.storage = Storage(
+            dock: dock,
+            floatingControl: floatingControl,
+            cardSubtle: cardSubtle
+        )
+    }
+
+    public static func == (lhs: TvElevationTokens, rhs: TvElevationTokens) -> Bool {
+        if lhs.storage === rhs.storage { return true }
+        return lhs.storage.dock == rhs.storage.dock
+            && lhs.storage.floatingControl == rhs.storage.floatingControl
+            && lhs.storage.cardSubtle == rhs.storage.cardSubtle
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(storage.dock)
+        hasher.combine(storage.floatingControl)
+        hasher.combine(storage.cardSubtle)
+    }
 }
 
 public enum TvSurfaceGlassPreference: String, CaseIterable, Sendable, Equatable, Hashable, Identifiable {
@@ -678,35 +1309,209 @@ public struct TvGlassSurfaceRecipe: Sendable, Equatable, Hashable {
 }
 
 public struct TvMapFogTokens: Sendable, Equatable, Hashable {
-    public let fog: TvColorRGBA
-    public let privacyZone: TvColorRGBA
-    public let routeHighlight: TvColorRGBA
-    public let corridorStroke: TvColorRGBA
-    public let ground: TvColorRGBA
-    public let park: TvColorRGBA
-    public let water: TvColorRGBA
-    public let waterStroke: TvColorRGBA
-    public let roadFill: TvColorRGBA
-    public let roadCasing: TvColorRGBA
-    public let cycleway: TvColorRGBA
-    public let contour: TvColorRGBA
-    public let frontierStroke: TvColorRGBA
-    public let frontierHalo: TvColorRGBA
-    public let track: TvColorRGBA
-    public let plannedRoute: TvColorRGBA
-    public let hexInteriorOpacity: Double
+    private final class Storage: Sendable {
+        let fog: TvColorRGBA
+        let privacyZone: TvColorRGBA
+        let routeHighlight: TvColorRGBA
+        let corridorStroke: TvColorRGBA
+        let ground: TvColorRGBA
+        let park: TvColorRGBA
+        let water: TvColorRGBA
+        let waterStroke: TvColorRGBA
+        let roadFill: TvColorRGBA
+        let roadCasing: TvColorRGBA
+        let cycleway: TvColorRGBA
+        let contour: TvColorRGBA
+        let frontierStroke: TvColorRGBA
+        let frontierHalo: TvColorRGBA
+        let track: TvColorRGBA
+        let plannedRoute: TvColorRGBA
+        let hexInteriorOpacity: Double
+
+        init(
+            fog: TvColorRGBA,
+            privacyZone: TvColorRGBA,
+            routeHighlight: TvColorRGBA,
+            corridorStroke: TvColorRGBA,
+            ground: TvColorRGBA,
+            park: TvColorRGBA,
+            water: TvColorRGBA,
+            waterStroke: TvColorRGBA,
+            roadFill: TvColorRGBA,
+            roadCasing: TvColorRGBA,
+            cycleway: TvColorRGBA,
+            contour: TvColorRGBA,
+            frontierStroke: TvColorRGBA,
+            frontierHalo: TvColorRGBA,
+            track: TvColorRGBA,
+            plannedRoute: TvColorRGBA,
+            hexInteriorOpacity: Double
+        ) {
+            self.fog = fog
+            self.privacyZone = privacyZone
+            self.routeHighlight = routeHighlight
+            self.corridorStroke = corridorStroke
+            self.ground = ground
+            self.park = park
+            self.water = water
+            self.waterStroke = waterStroke
+            self.roadFill = roadFill
+            self.roadCasing = roadCasing
+            self.cycleway = cycleway
+            self.contour = contour
+            self.frontierStroke = frontierStroke
+            self.frontierHalo = frontierHalo
+            self.track = track
+            self.plannedRoute = plannedRoute
+            self.hexInteriorOpacity = hexInteriorOpacity
+        }
+    }
+
+    private let storage: Storage
+
+    public var fog: TvColorRGBA { storage.fog }
+    public var privacyZone: TvColorRGBA { storage.privacyZone }
+    public var routeHighlight: TvColorRGBA { storage.routeHighlight }
+    public var corridorStroke: TvColorRGBA { storage.corridorStroke }
+    public var ground: TvColorRGBA { storage.ground }
+    public var park: TvColorRGBA { storage.park }
+    public var water: TvColorRGBA { storage.water }
+    public var waterStroke: TvColorRGBA { storage.waterStroke }
+    public var roadFill: TvColorRGBA { storage.roadFill }
+    public var roadCasing: TvColorRGBA { storage.roadCasing }
+    public var cycleway: TvColorRGBA { storage.cycleway }
+    public var contour: TvColorRGBA { storage.contour }
+    public var frontierStroke: TvColorRGBA { storage.frontierStroke }
+    public var frontierHalo: TvColorRGBA { storage.frontierHalo }
+    public var track: TvColorRGBA { storage.track }
+    public var plannedRoute: TvColorRGBA { storage.plannedRoute }
+    public var hexInteriorOpacity: Double { storage.hexInteriorOpacity }
+
+    public init(
+        fog: TvColorRGBA,
+        privacyZone: TvColorRGBA,
+        routeHighlight: TvColorRGBA,
+        corridorStroke: TvColorRGBA,
+        ground: TvColorRGBA,
+        park: TvColorRGBA,
+        water: TvColorRGBA,
+        waterStroke: TvColorRGBA,
+        roadFill: TvColorRGBA,
+        roadCasing: TvColorRGBA,
+        cycleway: TvColorRGBA,
+        contour: TvColorRGBA,
+        frontierStroke: TvColorRGBA,
+        frontierHalo: TvColorRGBA,
+        track: TvColorRGBA,
+        plannedRoute: TvColorRGBA,
+        hexInteriorOpacity: Double
+    ) {
+        self.storage = Storage(
+            fog: fog,
+            privacyZone: privacyZone,
+            routeHighlight: routeHighlight,
+            corridorStroke: corridorStroke,
+            ground: ground,
+            park: park,
+            water: water,
+            waterStroke: waterStroke,
+            roadFill: roadFill,
+            roadCasing: roadCasing,
+            cycleway: cycleway,
+            contour: contour,
+            frontierStroke: frontierStroke,
+            frontierHalo: frontierHalo,
+            track: track,
+            plannedRoute: plannedRoute,
+            hexInteriorOpacity: hexInteriorOpacity
+        )
+    }
+
+    public static func == (lhs: TvMapFogTokens, rhs: TvMapFogTokens) -> Bool {
+        if lhs.storage === rhs.storage { return true }
+        return lhs.storage.fog == rhs.storage.fog
+            && lhs.storage.privacyZone == rhs.storage.privacyZone
+            && lhs.storage.routeHighlight == rhs.storage.routeHighlight
+            && lhs.storage.corridorStroke == rhs.storage.corridorStroke
+            && lhs.storage.ground == rhs.storage.ground
+            && lhs.storage.park == rhs.storage.park
+            && lhs.storage.water == rhs.storage.water
+            && lhs.storage.waterStroke == rhs.storage.waterStroke
+            && lhs.storage.roadFill == rhs.storage.roadFill
+            && lhs.storage.roadCasing == rhs.storage.roadCasing
+            && lhs.storage.cycleway == rhs.storage.cycleway
+            && lhs.storage.contour == rhs.storage.contour
+            && lhs.storage.frontierStroke == rhs.storage.frontierStroke
+            && lhs.storage.frontierHalo == rhs.storage.frontierHalo
+            && lhs.storage.track == rhs.storage.track
+            && lhs.storage.plannedRoute == rhs.storage.plannedRoute
+            && lhs.storage.hexInteriorOpacity == rhs.storage.hexInteriorOpacity
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(storage.fog)
+        hasher.combine(storage.privacyZone)
+        hasher.combine(storage.routeHighlight)
+        hasher.combine(storage.corridorStroke)
+        hasher.combine(storage.ground)
+        hasher.combine(storage.park)
+        hasher.combine(storage.water)
+        hasher.combine(storage.waterStroke)
+        hasher.combine(storage.roadFill)
+        hasher.combine(storage.roadCasing)
+        hasher.combine(storage.cycleway)
+        hasher.combine(storage.contour)
+        hasher.combine(storage.frontierStroke)
+        hasher.combine(storage.frontierHalo)
+        hasher.combine(storage.track)
+        hasher.combine(storage.plannedRoute)
+        hasher.combine(storage.hexInteriorOpacity)
+    }
 }
 
 public struct TvTheme: Sendable, Equatable {
-    public let mode: TvThemeMode
-    public let rawColors: TvColorRGBATokens
+    private final class Storage: Sendable {
+        let mode: TvThemeMode
+        let rawColors: TvColorRGBATokens
+        #if canImport(SwiftUI)
+        let colors: TvColorTokens
+        #endif
+        let metrics: TvMetricTokens
+        let typography: TvTypographyTokens
+        let elevation: TvElevationTokens
+        let mapFog: TvMapFogTokens
+
+        init(
+            mode: TvThemeMode,
+            rawColors: TvColorRGBATokens,
+            metrics: TvMetricTokens,
+            typography: TvTypographyTokens,
+            elevation: TvElevationTokens,
+            mapFog: TvMapFogTokens
+        ) {
+            self.mode = mode
+            self.rawColors = rawColors
+            #if canImport(SwiftUI)
+            self.colors = TvColorTokens(raw: rawColors)
+            #endif
+            self.metrics = metrics
+            self.typography = typography
+            self.elevation = elevation
+            self.mapFog = mapFog
+        }
+    }
+
+    private let storage: Storage
+
+    public var mode: TvThemeMode { storage.mode }
+    public var rawColors: TvColorRGBATokens { storage.rawColors }
     #if canImport(SwiftUI)
-    public let colors: TvColorTokens
+    public var colors: TvColorTokens { storage.colors }
     #endif
-    public let metrics: TvMetricTokens
-    public let typography: TvTypographyTokens
-    public let elevation: TvElevationTokens
-    public let mapFog: TvMapFogTokens
+    public var metrics: TvMetricTokens { storage.metrics }
+    public var typography: TvTypographyTokens { storage.typography }
+    public var elevation: TvElevationTokens { storage.elevation }
+    public var mapFog: TvMapFogTokens { storage.mapFog }
 
     public var isOpaqueSurfaceRequired: Bool { mode.requiresOpaqueSurfaces }
 
@@ -718,15 +1523,7 @@ public struct TvTheme: Sendable, Equatable {
         elevation: TvElevationTokens,
         hexInteriorOpacity: Double = 0.0
     ) {
-        self.mode = mode
-        self.rawColors = rawColors
-        #if canImport(SwiftUI)
-        self.colors = TvColorTokens(raw: rawColors)
-        #endif
-        self.metrics = metrics
-        self.typography = typography
-        self.elevation = elevation
-        self.mapFog = TvMapFogTokens(
+        let mapFog = TvMapFogTokens(
             fog: rawColors.mapFog,
             privacyZone: rawColors.mapPrivacyZone,
             routeHighlight: rawColors.mapRouteHighlight,
@@ -745,6 +1542,24 @@ public struct TvTheme: Sendable, Equatable {
             plannedRoute: rawColors.mapPlannedRoute,
             hexInteriorOpacity: hexInteriorOpacity
         )
+        self.storage = Storage(
+            mode: mode,
+            rawColors: rawColors,
+            metrics: metrics,
+            typography: typography,
+            elevation: elevation,
+            mapFog: mapFog
+        )
+    }
+
+    public static func == (lhs: TvTheme, rhs: TvTheme) -> Bool {
+        if lhs.storage === rhs.storage { return true }
+        return lhs.storage.mode == rhs.storage.mode
+            && lhs.storage.rawColors == rhs.storage.rawColors
+            && lhs.storage.metrics == rhs.storage.metrics
+            && lhs.storage.typography == rhs.storage.typography
+            && lhs.storage.elevation == rhs.storage.elevation
+            && lhs.storage.mapFog == rhs.storage.mapFog
     }
 
     public static let figmaFileId = "qUk9Mi2T6aDBg2O11pd6We"
