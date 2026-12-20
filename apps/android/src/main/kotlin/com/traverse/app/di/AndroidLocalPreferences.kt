@@ -2,8 +2,14 @@ package com.traverse.app.di
 
 import android.annotation.SuppressLint
 import android.content.Context
+import com.traverse.designsystem.generated.TvThemeMode
+import com.traverse.designsystem.generated.TvVisualPreset
 import com.traverse.domain.model.UuidV7
 import com.traverse.domain.model.UuidV7Generator
+import com.traverse.domain.quest.BikeValhallaProfile
+import com.traverse.domain.quest.RoadPreference
+import com.traverse.domain.quest.RouteOptimization
+import com.traverse.domain.quest.RoutingPreferences
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -14,6 +20,40 @@ import java.io.File
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+
+enum class AppThemeSelection(
+    val storageCode: String,
+    val labelRu: String,
+) {
+    AUTO("AUTO", "Авто"),
+    CUBE("CUBE", "Cube"),
+    HORIZON("HORIZON", "Horizon"),
+    VICE("VICE", "Vice"),
+    ;
+
+    fun resolvePreset(isSystemDark: Boolean): TvVisualPreset = when (this) {
+        AUTO -> if (isSystemDark) TvVisualPreset.VICE else TvVisualPreset.CUBE
+        CUBE -> TvVisualPreset.CUBE
+        HORIZON -> TvVisualPreset.HORIZON
+        VICE -> TvVisualPreset.VICE
+    }
+
+    fun resolvePresetAndMode(
+        isSystemDark: Boolean,
+        isHudOpaqueRequired: Boolean = false,
+    ): Pair<TvVisualPreset, TvThemeMode> {
+        val preset = resolvePreset(isSystemDark)
+        val mode = if (isHudOpaqueRequired) TvThemeMode.SunlightHud else preset.defaultMode
+        return preset to mode
+    }
+
+    companion object {
+        fun fromStorageCode(raw: String?): AppThemeSelection {
+            val normalized = raw?.trim()?.uppercase() ?: return AUTO
+            return entries.firstOrNull { it.storageCode == normalized } ?: AUTO
+        }
+    }
+}
 
 interface LocalPreferencesBackingStore {
     fun getString(key: String): String?
@@ -184,6 +224,34 @@ class AndroidLocalPreferences(
             store.putBoolean(KEY_HUD_VOICE_ENABLED, value)
         }
 
+    var themeSelection: AppThemeSelection
+        @Synchronized
+        get() = AppThemeSelection.fromStorageCode(store.getString(KEY_THEME_SELECTION))
+        @Synchronized
+        set(value) {
+            store.putString(KEY_THEME_SELECTION, value.storageCode)
+        }
+
+    var routingPreferences: RoutingPreferences
+        @Synchronized
+        get() = RoutingPreferences(
+            roadPreference = RoadPreference.fromStorageCode(store.getString(KEY_ROUTING_ROAD_PREF)),
+            optimization = RouteOptimization.fromStorageCode(store.getString(KEY_ROUTING_OPT_MODE)),
+        )
+        @Synchronized
+        set(value) {
+            store.putString(KEY_ROUTING_ROAD_PREF, value.roadPreference.storageCode)
+            store.putString(KEY_ROUTING_OPT_MODE, value.optimization.storageCode)
+        }
+
+    var onboardingBikeStyle: BikeValhallaProfile
+        @Synchronized
+        get() = BikeValhallaProfile.fromBikeBrand(store.getString(KEY_ONBOARDING_BIKE_STYLE))
+        @Synchronized
+        set(value) {
+            store.putString(KEY_ONBOARDING_BIKE_STYLE, value.storageCode)
+        }
+
     override fun toString(): String = "AndroidLocalPreferences(<redacted>)"
 
     companion object {
@@ -191,6 +259,10 @@ class AndroidLocalPreferences(
         const val KEY_ONBOARDING_COMPLETED: String = "traverse.onboarding.completed.v1"
         const val KEY_ACTIVE_REGION_PACK_ID: String = "traverse.active.region_pack_id.v1"
         const val KEY_HUD_VOICE_ENABLED: String = "traverse.hud.voice_enabled.v1"
+        const val KEY_THEME_SELECTION: String = "traverse.ui.theme_selection.v1"
+        const val KEY_ROUTING_ROAD_PREF: String = "traverse.routing.road_pref.v1"
+        const val KEY_ROUTING_OPT_MODE: String = "traverse.routing.opt_mode.v1"
+        const val KEY_ONBOARDING_BIKE_STYLE: String = "traverse.onboarding.bike_style.v1"
         const val FULL_MOSCOW_PACK_ID: String = "ru-mow-moscow"
         const val LEGACY_MOSCOW_CENTER_PACK_ID: String = "ru-mow-moscow-center"
         const val DEFAULT_REGION_PACK_ID: String = FULL_MOSCOW_PACK_ID

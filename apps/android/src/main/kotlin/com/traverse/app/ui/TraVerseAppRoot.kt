@@ -5,6 +5,8 @@ import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -27,11 +29,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.traverse.app.di.AppThemeSelection
 import com.traverse.app.di.BillingStorefrontCatalog
 import com.traverse.app.di.RegionPackCatalogBBox
 import com.traverse.app.di.RegionPackDownloadUiState
@@ -40,6 +44,7 @@ import com.traverse.app.di.RegionPackManifestParser
 import com.traverse.app.di.TraVerseAppGraph
 import com.traverse.app.ui.components.LiveMapCameraPolicy
 import com.traverse.app.ui.components.LocalMapHost
+import com.traverse.app.ui.components.MapLayerVisibility
 import com.traverse.app.ui.components.TraVerseBottomNavigationBar
 import com.traverse.app.ui.flows.DataHubScreen
 import com.traverse.app.ui.flows.DataMilestoneShareCardScreen
@@ -68,6 +73,7 @@ import com.traverse.app.ui.flows.SettingsHubScreen
 import com.traverse.app.ui.flows.SettingsPrivacyZoneEditScreen
 import com.traverse.app.ui.io.AndroidActivityImportBuilder
 import com.traverse.app.ui.io.AndroidAtlasBackupGateway
+import com.traverse.app.ui.io.AndroidHeadingSensorController
 import com.traverse.app.ui.io.AndroidLocationFeedController
 import com.traverse.app.ui.io.AndroidLocationFeedMapper
 import com.traverse.app.ui.io.AndroidPermissionRequestDecision
@@ -89,18 +95,29 @@ import com.traverse.app.ui.navigation.RootTab
 import com.traverse.app.ui.navigation.TraVerseDestination
 import com.traverse.app.ui.navigation.TraVerseNavigationState
 import com.traverse.designsystem.TvThemeProvider
+import com.traverse.designsystem.components.TvMotion
 import com.traverse.designsystem.components.TvToastTone
 import com.traverse.designsystem.generated.LocalTvTheme
 import com.traverse.designsystem.generated.TvTheme
 import com.traverse.designsystem.generated.TvThemeMode
+import com.traverse.designsystem.generated.TvVisualPreset
 import com.traverse.domain.entitlements.ProductSku
 import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.UuidV7
+import com.traverse.domain.navigation.CameraTrackingSnapshot
+import com.traverse.domain.navigation.HeadingSource
+import com.traverse.domain.navigation.MapCameraTrackingEngine
+import com.traverse.domain.navigation.MapCameraTrackingMode
+import com.traverse.domain.navigation.OfflineCoverageStatus
+import com.traverse.domain.navigation.PackCoverageCandidate
 import com.traverse.domain.quest.BikeValhallaProfile
+import com.traverse.domain.quest.FogLoopStrategy
+import com.traverse.domain.quest.LoopDistancePreset
 import com.traverse.domain.quest.PlannedRouteGpxSerializer
 import com.traverse.domain.quest.QuestRouteMetrics
 import com.traverse.domain.quest.QuestRouteMetricsCalculator
 import com.traverse.domain.quest.RegionBBox
+import com.traverse.domain.quest.RoutingPreferences
 import com.traverse.domain.territory.HexNeighborResolver
 import com.traverse.domain.territory.TerritoryIslandStats
 import com.traverse.domain.territory.TerritoryMilestoneEvaluation
@@ -139,6 +156,25 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
+internal fun resolveActiveBikeProfile(
+    activeBikeBrand: String?,
+    onboardingBikeStyle: BikeValhallaProfile,
+): BikeValhallaProfile =
+    activeBikeBrand?.let { BikeValhallaProfile.fromBikeBrand(it) } ?: onboardingBikeStyle
+
+internal fun computeGpsSignalLostDurationMs(
+    nowMs: Long,
+    lastSignalTimestampMs: Long?,
+    rideStartedAtMs: Long?,
+): Long {
+    val lastFixTs = lastSignalTimestampMs ?: rideStartedAtMs
+    return if (lastFixTs != null && lastFixTs > 0L) {
+        (nowMs - lastFixTs).coerceAtLeast(0L)
+    } else {
+        0L
+    }
+}
+
 @Composable
 fun TraVerseAppRoot(
     appGraph: TraVerseAppGraph,
@@ -176,13 +212,26 @@ fun TraVerseAppRoot(
     var padsWearSliderOverride by remember { mutableStateOf<Float?>(null) }
     var editingGarageBikeId by rememberSaveable { mutableStateOf<String?>(null) }
     var isEditingExistingBike by rememberSaveable { mutableStateOf(false) }
-    var userDarkThemeEnabled by rememberSaveable(initialThemeOverride, initialDestination) {
+    var themeSelection by rememberSaveable(appGraph, initialThemeOverride, initialDestination) {
         mutableStateOf(
-            initialThemeOverride == TvThemeMode.AtlasDark ||
-                initialDestination == TraVerseDestination.MapHomeDark ||
-                initialDestination == TraVerseDestination.RideHudActiveNight,
+            when {
+                initialThemeOverride == TvThemeMode.AtlasDark ||
+                    initialDestination == TraVerseDestination.MapHomeDark ||
+                    initialDestination == TraVerseDestination.RideHudActiveNight -> AppThemeSelection.VICE
+                else -> appGraph.localPreferences.themeSelection
+            },
         )
     }
+    var onboardingBikeStyle by rememberSaveable(appGraph) {
+        mutableStateOf(appGraph.localPreferences.onboardingBikeStyle)
+    }
+    var scrubbedElevationFraction by remember { mutableStateOf<Float?>(null) }
+    var gpsSignalLostDurationMs by remember { mutableStateOf(0L) }
+    val isSystemDark = isSystemInDarkTheme()
+    val userDarkThemeEnabled = remember(themeSelection, isSystemDark) {
+        themeSelection.resolvePreset(isSystemDark) == TvVisualPreset.VICE
+    }
+    val density = LocalDensity.current
     var lastRoutedBikeProfile by remember { mutableStateOf<BikeValhallaProfile?>(null) }
     var pendingPromotePrimaryBikeId by remember { mutableStateOf<UuidV7?>(null) }
     var backupStatusMessage by remember { mutableStateOf<String?>(null) }
@@ -226,8 +275,11 @@ fun TraVerseAppRoot(
         mutableStateOf(hudActiveTimer.elapsedActiveMs(SystemClock.elapsedRealtime()))
     }
     val lastLiveCoordinate by appGraph.lastLiveCoordinate.collectAsStateWithLifecycle()
+    val lastLocationSignal by appGraph.lastLocationSignal.collectAsStateWithLifecycle()
     val isHudVoiceEnabled by appGraph.voiceGuidanceController.isVoiceEnabled.collectAsStateWithLifecycle()
     val liveRouteProgress by appGraph.voiceGuidanceController.routeProgress.collectAsStateWithLifecycle()
+    val headingController = remember(context) { AndroidHeadingSensorController(context) }
+    val compassSample by headingController.heading.collectAsStateWithLifecycle()
     var databaseSummary by remember {
         mutableStateOf(
             AtlasDatabaseSummary(
@@ -252,6 +304,26 @@ fun TraVerseAppRoot(
     var billingCatalog by remember { mutableStateOf(BillingStorefrontCatalog.offlineDefault()) }
     val uiScope = rememberCoroutineScope()
     val mapHost = LocalMapHost.current
+    val defaultCameraSnapshot = remember {
+        CameraTrackingSnapshot(
+            mode = MapCameraTrackingMode.FOLLOW_NORTH_UP,
+            resumeModeAfterAutoRecenter = MapCameraTrackingMode.FOLLOW_NORTH_UP,
+            cameraBearingDeg = 0.0,
+            cameraPitchDeg = 0.0,
+            smoothedHeadingDeg = null,
+            headingSource = HeadingSource.NONE,
+            freePanStartedAtMs = null,
+            autoRecenterRemainingSeconds = null,
+            shouldShowCompassRose = false,
+            animateCamera = true,
+        )
+    }
+    val emptyCameraFlow = remember { MutableStateFlow(defaultCameraSnapshot) }
+    val emptyLayerFlow = remember { MutableStateFlow(MapLayerVisibility()) }
+    val emptyCameraCenterFlow = remember { MutableStateFlow<GeoCoordinate?>(null) }
+    val cameraSnapshot by (mapHost?.cameraSnapshot ?: emptyCameraFlow).collectAsStateWithLifecycle()
+    val layerVisibility by (mapHost?.layerVisibility ?: emptyLayerFlow).collectAsStateWithLifecycle()
+    val activeCameraCenter by (mapHost?.activeCameraCenter ?: emptyCameraCenterFlow).collectAsStateWithLifecycle()
     val atlasRootState by appGraph.atlasMapViewModel.uiState.collectAsStateWithLifecycle()
     val rideHudRootState by appGraph.activeRideHudViewModel.uiState.collectAsStateWithLifecycle()
     val garageRootState by appGraph.bikeGarageViewModel.uiState.collectAsStateWithLifecycle()
@@ -269,8 +341,11 @@ fun TraVerseAppRoot(
         garageRootState.bikes.firstOrNull { it.bike.id == garageRootState.activeBikeId }
             ?: garageRootState.bikes.firstOrNull()
     }
-    val activeBikeProfile = remember(activeBikeItem) {
-        BikeValhallaProfile.fromBikeBrand(activeBikeItem?.bike?.brand)
+    val activeBikeProfile = remember(activeBikeItem, onboardingBikeStyle) {
+        resolveActiveBikeProfile(
+            activeBikeBrand = activeBikeItem?.bike?.brand,
+            onboardingBikeStyle = onboardingBikeStyle,
+        )
     }
 
     val resolveInstalledPackBBox: () -> RegionPackCatalogBBox? = {
@@ -335,10 +410,14 @@ fun TraVerseAppRoot(
         }
     }
 
-    LaunchedEffect(activeBikeProfile, atlasRootState.isRoutingInProgress, atlasRootState.isManualRouteBuilderActive) {
+    LaunchedEffect(activeBikeProfile, atlasRootState.isRoutingInProgress, atlasRootState.isManualRouteBuilderActive, atlasRootState.isExactRouteBuilderActive) {
         appGraph.routingAdapter.setDefaultBikeProfile(activeBikeProfile)
         appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.SetActiveBikeProfile(activeBikeProfile))
-        if (atlasRootState.isManualRouteBuilderActive || atlasRootState.selectedRouteHexes.isNotEmpty()) {
+        if (atlasRootState.isManualRouteBuilderActive ||
+            atlasRootState.selectedRouteHexes.isNotEmpty() ||
+            atlasRootState.isExactRouteBuilderActive ||
+            atlasRootState.exactWaypoints.isNotEmpty()
+        ) {
             lastRoutedBikeProfile = activeBikeProfile
             return@LaunchedEffect
         }
@@ -354,6 +433,75 @@ fun TraVerseAppRoot(
         }
     }
 
+    val sensorLifecycleOwner = LocalLifecycleOwner.current
+    val isHeadingRelevantScreen = navState.current.isMapHomeDestination ||
+        navState.current == TraVerseDestination.RideHudActiveSunlight ||
+        navState.current == TraVerseDestination.RideHudActiveNight
+    DisposableEffect(
+        sensorLifecycleOwner,
+        headingController,
+        locationController,
+        isHeadingRelevantScreen,
+        hasLocationPermission,
+        usePreviewFixtures,
+    ) {
+        fun startForegroundSensors() {
+            if (!isHeadingRelevantScreen) return
+            headingController.start()
+            if (hasLocationPermission && !usePreviewFixtures) {
+                // INVARIANT: foreground signal feed only updates lastLocationSignal (onFix is no-op so FGS WAL recording is never duplicated).
+                locationController.startListening(
+                    onFix = {},
+                    onSignal = { signal -> appGraph.updateLastLocationSignal(signal) },
+                )
+            } else {
+                locationController.stopListening()
+            }
+        }
+
+        fun stopForegroundSensors() {
+            headingController.stop()
+            locationController.stopListening()
+        }
+
+        if (sensorLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            startForegroundSensors()
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> startForegroundSensors()
+                Lifecycle.Event.ON_PAUSE,
+                Lifecycle.Event.ON_STOP,
+                Lifecycle.Event.ON_DESTROY,
+                -> stopForegroundSensors()
+                else -> Unit
+            }
+        }
+        sensorLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            sensorLifecycleOwner.lifecycle.removeObserver(observer)
+            stopForegroundSensors()
+        }
+    }
+
+    LaunchedEffect(compassSample, mapHost, activeHudState.phase, lastLocationSignal) {
+        val sample = compassSample ?: return@LaunchedEffect
+        mapHost?.onCompassUpdate(
+            sample = sample,
+            speedMps = lastLocationSignal?.speedMps,
+            isActiveRideRecording = activeHudState.phase == RideRecordingPhase.RECORDING,
+        )
+    }
+
+    LaunchedEffect(lastLocationSignal, mapHost, compassSample, activeHudState.phase) {
+        val signal = lastLocationSignal ?: return@LaunchedEffect
+        mapHost?.onLocationSignal(
+            signal = signal,
+            compassSample = compassSample,
+            isActiveRideRecording = activeHudState.phase == RideRecordingPhase.RECORDING,
+        )
+    }
+
     LaunchedEffect(activeHudState.phase, activeHudState.startedAtMs) {
         liveHudElapsedMs = hudActiveTimer.onStateChanged(
             phase = activeHudState.phase,
@@ -362,10 +510,18 @@ fun TraVerseAppRoot(
         )
         if (activeHudState.phase == RideRecordingPhase.IDLE || activeHudState.phase == RideRecordingPhase.SUMMARY) {
             appGraph.updateLastLiveCoordinate(null)
+            gpsSignalLostDurationMs = 0L
         }
         while (activeHudState.phase == RideRecordingPhase.RECORDING) {
             delay(1_000L)
+            val nowMs = System.currentTimeMillis()
             liveHudElapsedMs = hudActiveTimer.elapsedActiveMs(SystemClock.elapsedRealtime())
+            mapHost?.onHudTick(nowMs = nowMs, isActiveRideRecording = true)
+            gpsSignalLostDurationMs = computeGpsSignalLostDurationMs(
+                nowMs = nowMs,
+                lastSignalTimestampMs = appGraph.lastLocationSignal.value?.timestampMs,
+                rideStartedAtMs = activeHudState.startedAtMs,
+            )
         }
     }
 
@@ -384,6 +540,7 @@ fun TraVerseAppRoot(
         hasInitialAtlasLoaded,
         atlasRootState.isLoading,
         atlasRootState.isManualRouteBuilderActive,
+        atlasRootState.isExactRouteBuilderActive,
         usePreviewFixtures,
     ) {
         if (InitialQuestTriggerPolicy.shouldAutoGenerateQuest(
@@ -393,7 +550,7 @@ fun TraVerseAppRoot(
                 isAtlasLoading = atlasRootState.isLoading,
                 hasPlannedRoute = atlasRootState.plannedRoute != null,
                 isRoutingInProgress = atlasRootState.isRoutingInProgress,
-                isManualRouteBuilderActive = atlasRootState.isManualRouteBuilderActive,
+                isManualRouteBuilderActive = atlasRootState.isManualRouteBuilderActive || atlasRootState.isExactRouteBuilderActive,
             )
         ) {
             requestQuestCalculation(questVariantIndex)
@@ -457,6 +614,148 @@ fun TraVerseAppRoot(
             exportToastMessage = manualRouteExportStatusMessage,
             exportToastTone = manualRouteExportStatusTone,
         )
+    }
+    val exactRouteProjection = remember(
+        atlasRootState,
+        manualRouteExportStatusMessage,
+        manualRouteExportStatusTone,
+    ) {
+        TraVerseUiProjector.projectExactRouteBuilder(
+            state = atlasRootState,
+            exportToastMessage = manualRouteExportStatusMessage,
+            exportToastTone = manualRouteExportStatusTone,
+        )
+    }
+    val elevationScrubReadout = remember(
+        scrubbedElevationFraction,
+        liveQuestRoutePoints,
+        liveQuestMetrics.elevationProfileMeters,
+        liveQuestMetrics.distanceKm,
+    ) {
+        val frac = scrubbedElevationFraction ?: return@remember null
+        TraVerseUiProjector.computeElevationScrubReadout(
+            fraction = frac,
+            routePoints = liveQuestRoutePoints,
+            elevationProfileMeters = liveQuestMetrics.elevationProfileMeters,
+            totalDistanceKm = liveQuestMetrics.distanceKm,
+        )
+    }
+    LaunchedEffect(elevationScrubReadout, mapHost) {
+        mapHost?.updateElevationScrubCoordinate(elevationScrubReadout?.coordinate)
+    }
+    val coverageAssessment = remember(
+        lastLiveCoordinate,
+        activeCameraCenter,
+        atlasRootState.activeRegionPackId,
+        atlasRootState.regionPacks,
+        packCatalog,
+    ) {
+        val catalogById = packCatalog?.packs.orEmpty().associateBy { it.packId }
+        val candidates = atlasRootState.regionPacks.mapNotNull { pack ->
+            val bbox = catalogById[pack.packId]?.bbox ?: return@mapNotNull null
+            PackCoverageCandidate(
+                packId = pack.packId,
+                name = pack.name,
+                bbox = RegionBBox(bbox.minLat, bbox.maxLat, bbox.minLon, bbox.maxLon),
+                isDownloaded = pack.isDownloaded,
+            )
+        }
+        if (candidates.isEmpty()) {
+            null
+        } else {
+            MapCameraTrackingEngine.classifyOfflineCoverage(
+                targetCoordinate = lastLiveCoordinate ?: activeCameraCenter,
+                activePackId = atlasRootState.activeRegionPackId,
+                packs = candidates,
+            )
+        }
+    }
+    val mapSignalHud = remember(
+        hasLocationPermission,
+        lastLocationSignal,
+        cameraSnapshot,
+        coverageAssessment,
+        atlasRootState.isOffline,
+    ) {
+        val fixAgeMs = lastLocationSignal?.timestampMs?.let { ts ->
+            (System.currentTimeMillis() - ts).coerceAtLeast(0L)
+        }
+        TraVerseUiProjector.projectMapSignalHud(
+            hasLocationPermission = hasLocationPermission,
+            horizontalAccuracyMeters = lastLocationSignal?.horizontalAccuracyMeters,
+            fixAgeMs = fixAgeMs,
+            cameraSnapshot = cameraSnapshot,
+            coverageAssessment = coverageAssessment,
+            isOffline = atlasRootState.isOffline,
+        )
+    }
+
+    val selectAppTheme: (AppThemeSelection) -> Unit = { next ->
+        themeSelection = next
+        appGraph.localPreferences.themeSelection = next
+    }
+
+    val enterExactRouteBuilder: () -> Unit = {
+        manualRouteExportStatusMessage = null
+        scrubbedElevationFraction = null
+        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.SetActiveBikeProfile(activeBikeProfile))
+        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.EnterExactRouteBuilder)
+    }
+
+    val exitExactRouteBuilder: () -> Unit = {
+        manualRouteExportStatusMessage = null
+        scrubbedElevationFraction = null
+        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.ExitExactRouteBuilder)
+    }
+
+    val removeExactWaypoint: (UuidV7) -> Unit = { waypointId ->
+        manualRouteExportStatusMessage = null
+        val bboxRaw = resolveInstalledPackBBox()
+        val regionBBox = bboxRaw?.let { RegionBBox(it.minLat, it.maxLat, it.minLon, it.maxLon) }
+        uiScope.launch {
+            withContext(Dispatchers.IO) { runCatching { appGraph.ensureRoutingOpenForPack() } }
+            appGraph.atlasMapViewModel.onIntent(
+                AtlasMapIntent.RemoveExactWaypoint(
+                    id = waypointId,
+                    riderOrigin = lastLiveCoordinate,
+                    viewportOrigin = activeCameraCenter,
+                    packBBox = regionBBox,
+                    regionName = atlasRootState.activeRegionPack?.name,
+                ),
+            )
+        }
+    }
+
+    val setRoutingPreferences: (RoutingPreferences) -> Unit = { prefs ->
+        appGraph.localPreferences.routingPreferences = prefs
+        uiScope.launch {
+            withContext(Dispatchers.IO) { runCatching { appGraph.ensureRoutingOpenForPack() } }
+            appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.SetRoutingPreferences(prefs))
+        }
+    }
+
+    val triggerSmartFogLoop: (LoopDistancePreset?, FogLoopStrategy?, Boolean) -> Unit = { preset, strategy, shuffle ->
+        manualRouteExportStatusMessage = null
+        scrubbedElevationFraction = null
+        val bboxRaw = resolveInstalledPackBBox()
+        val regionBBox = bboxRaw?.let { RegionBBox(it.minLat, it.maxLat, it.minLon, it.maxLon) }
+        uiScope.launch {
+            if (preset != null) {
+                appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.SetSmartLoopPreset(preset))
+            }
+            if (strategy != null) {
+                appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.SetSmartLoopStrategy(strategy))
+            }
+            withContext(Dispatchers.IO) { runCatching { appGraph.ensureRoutingOpenForPack() } }
+            appGraph.atlasMapViewModel.onIntent(
+                AtlasMapIntent.GenerateSmartFogLoop(
+                    shuffleNextSector = shuffle,
+                    riderOrigin = lastLiveCoordinate,
+                    packBBox = regionBBox,
+                    regionName = atlasRootState.activeRegionPack?.name,
+                ),
+            )
+        }
     }
 
     val toggleManualRouteBuilder: () -> Unit = {
@@ -528,15 +827,27 @@ fun TraVerseAppRoot(
                 val routeTitle = state.plannedRouteMetrics?.questTitle?.takeIf { it.isNotBlank() }
                     ?: route.name.ifBlank { "Ручной маршрут" }
                 val gpxFile = withContext(Dispatchers.IO) {
-                    val xml = PlannedRouteGpxSerializer.serialize(
-                        route = route,
-                        selectedHexes = state.selectedRouteHexes,
-                        routeName = routeTitle,
-                        metadataDescription = "TraVerse · Ручной маршрут (${state.selectedRouteHexes.size} гексов)",
-                        elevationResolver = { lat, lon ->
-                            appGraph.demElevationProvider.elevationMeters(lat, lon)
-                        },
-                    )
+                    val xml = if (state.exactWaypoints.isNotEmpty()) {
+                        PlannedRouteGpxSerializer.serializeWaypoints(
+                            route = route,
+                            waypoints = state.exactWaypoints,
+                            routeName = routeTitle,
+                            metadataDescription = "TraVerse · Маршрут (${state.exactWaypoints.size} точек)",
+                            elevationResolver = { lat, lon ->
+                                appGraph.demElevationProvider.elevationMeters(lat, lon)
+                            },
+                        )
+                    } else {
+                        PlannedRouteGpxSerializer.serialize(
+                            route = route,
+                            selectedHexes = state.selectedRouteHexes,
+                            routeName = routeTitle,
+                            metadataDescription = "TraVerse · Ручной маршрут (${state.selectedRouteHexes.size} гексов)",
+                            elevationResolver = { lat, lon ->
+                                appGraph.demElevationProvider.elevationMeters(lat, lon)
+                            },
+                        )
+                    }
                     AndroidShareExportGateway.prepareManualRouteGpx(
                         cacheDir = context.cacheDir,
                         gpxXml = xml,
@@ -985,6 +1296,8 @@ fun TraVerseAppRoot(
                             manualRouteExportStatusMessage = null
                             appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.ClearManualRoute)
                             appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.SetManualRouteBuilderActive(false))
+                            appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.ClearExactRoute)
+                            appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.ExitExactRouteBuilder)
                         }
                         appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.Load)
                         refreshDatabaseSummary()
@@ -1255,10 +1568,34 @@ fun TraVerseAppRoot(
         navState = navState.popBack()
     }
 
-    val preferredThemeMode = if (userDarkThemeEnabled) TvThemeMode.AtlasDark else TvThemeMode.AtlasLight
-    val activeThemeMode = navState.resolveThemeMode(initialThemeOverride ?: preferredThemeMode)
-    LaunchedEffect(activeThemeMode, onActiveThemeChanged) {
-        onActiveThemeChanged?.invoke(activeThemeMode)
+    val isHudDestination = navState.current == TraVerseDestination.RideHudActiveSunlight ||
+        navState.current == TraVerseDestination.RideHudActiveNight ||
+        navState.current == TraVerseDestination.RideHudGpsLostTunnel
+    val resolvedPresetAndMode = remember(themeSelection, isSystemDark, initialThemeOverride, navState.current) {
+        when {
+            initialThemeOverride == TvThemeMode.AtlasDark -> TvVisualPreset.VICE to TvThemeMode.AtlasDark
+            initialThemeOverride == TvThemeMode.SunlightHud ->
+                themeSelection.resolvePreset(isSystemDark) to TvThemeMode.SunlightHud
+            isHudDestination -> {
+                val hudPreset = if (navState.current == TraVerseDestination.RideHudActiveNight) {
+                    TvVisualPreset.VICE
+                } else {
+                    themeSelection.resolvePreset(isSystemDark)
+                }
+                hudPreset to TvThemeMode.SunlightHud
+            }
+            navState.current == TraVerseDestination.PostRideShareCardPrivacyZone ->
+                TvVisualPreset.VICE to TvThemeMode.AtlasDark
+            else -> themeSelection.resolvePresetAndMode(isSystemDark = isSystemDark, isHudOpaqueRequired = false)
+        }
+    }
+    val activeVisualPreset = resolvedPresetAndMode.first
+    val activeThemeMode = resolvedPresetAndMode.second
+    val isDarkResolvedAppearance = remember(activeVisualPreset, activeThemeMode) {
+        TvTheme.resolve(activeVisualPreset, activeThemeMode).isDarkAppearance
+    }
+    LaunchedEffect(activeThemeMode, isDarkResolvedAppearance, onActiveThemeChanged) {
+        onActiveThemeChanged?.invoke(if (isDarkResolvedAppearance) TvThemeMode.AtlasDark else activeThemeMode)
     }
     val navigateTo: (TraVerseDestination) -> Unit = { target ->
         navState = navState.navigateTo(target)
@@ -1326,7 +1663,15 @@ fun TraVerseAppRoot(
         requestRideLocationPermissions(title, false)
     }
 
-    TvThemeProvider(mode = activeThemeMode) {
+    TvThemeProvider(preset = activeVisualPreset, mode = activeThemeMode) {
+        val animatedContainerBg by animateColorAsState(
+            targetValue = LocalTvTheme.current.colors.surfaceBase,
+            animationSpec = TvMotion.themeCrossfade.toTweenSpec(),
+            label = "themeContainerCrossfade",
+        )
+        val showBottomTabBar = navState.isTabBarVisible &&
+            !atlasRootState.isExactRouteBuilderActive &&
+            !atlasRootState.isManualRouteBuilderActive
         if (showPermissionRationale) {
             val (rationaleTitle, rationaleBody) = AndroidRuntimePermissionPolicy.showPermissionRationaleContent()
             AlertDialog(
@@ -1377,10 +1722,10 @@ fun TraVerseAppRoot(
         }
         Scaffold(
             modifier = Modifier.fillMaxSize(),
-            containerColor = LocalTvTheme.current.colors.surfaceBase,
+            containerColor = animatedContainerBg,
             contentWindowInsets = WindowInsets(0.dp),
             bottomBar = {
-                if (navState.isTabBarVisible) {
+                if (showBottomTabBar) {
                     TraVerseBottomNavigationBar(
                         activeTab = navState.activeRootTab,
                         onSelectTab = { tab ->
@@ -1426,11 +1771,34 @@ fun TraVerseAppRoot(
                     downloadState = packDownloadState,
                     catalogPackName = catalogEntry?.displayName,
                     catalogTotalBytes = catalogEntry?.totalBytes,
-                    onContinueToImport = { navigateTo(TraVerseDestination.OnboardingImportHealthOneTap) },
+                    selectedStyle = onboardingBikeStyle,
+                    onSelectStyle = { style ->
+                        onboardingBikeStyle = style
+                        appGraph.localPreferences.onboardingBikeStyle = style
+                        uiScope.launch { appGraph.routingAdapter.setDefaultBikeProfile(style) }
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.SetActiveBikeProfile(style))
+                    },
+                    onContinueToImport = {
+                        appGraph.localPreferences.isOnboardingCompleted = true
+                        navState = navState.selectRootTab(RootTab.ATLAS, isDarkTheme = userDarkThemeEnabled)
+                    },
+                    onOpenMap = {
+                        appGraph.localPreferences.isOnboardingCompleted = true
+                        navState = navState.selectRootTab(RootTab.ATLAS, isDarkTheme = userDarkThemeEnabled)
+                    },
+                    onImportPastRides = {
+                        appGraph.localPreferences.isOnboardingCompleted = true
+                        navState = navState.selectRootTab(RootTab.ATLAS, isDarkTheme = userDarkThemeEnabled)
+                        if (AndroidActivityImportBuilder.canStartNewImportSelection(appGraph.bulkImportViewModel.uiState.value.phase)) {
+                            importReadErrorMessage = null
+                            activityImportLauncher.launch(arrayOf("*/*"))
+                        }
+                    },
                     onDeferToWifi = {
                         hasDeferredRegionPackToWifi = true
                         appGraph.regionPackInstallCoordinator.deferToWifi()
-                        navigateTo(TraVerseDestination.OnboardingImportHealthOneTap)
+                        appGraph.localPreferences.isOnboardingCompleted = true
+                        navState = navState.selectRootTab(RootTab.ATLAS, isDarkTheme = userDarkThemeEnabled)
                     },
                     onRetryOfflinePack = {
                         hasDeferredRegionPackToWifi = false
@@ -1480,31 +1848,73 @@ fun TraVerseAppRoot(
                     atlas = atlas,
                     quest = questProjection,
                     manualRoute = manualRouteProjection,
+                    exactRoute = exactRouteProjection,
+                    signalHud = mapSignalHud,
+                    layerVisibility = layerVisibility,
+                    selectedTheme = themeSelection,
+                    scrubReadout = elevationScrubReadout,
+                    onOpenProgress = { navState = navState.selectRootTab(RootTab.DATA, isDarkTheme = userDarkThemeEnabled) },
+                    onDegradedStatusClick = {
+                        val suggestedPackId = mapSignalHud.coverageAssessment?.suggestedPackId
+                        if (mapSignalHud.coverageAssessment?.status == OfflineCoverageStatus.OTHER_DOWNLOADED_PACK_AVAILABLE &&
+                            !suggestedPackId.isNullOrBlank()
+                        ) {
+                            appGraph.regionPackManagerViewModel.onIntent(RegionPackManagerIntent.ActivatePack(suggestedPackId))
+                        } else {
+                            navigateTo(TraVerseDestination.MapHomeOffline)
+                        }
+                    },
+                    onSelectTheme = selectAppTheme,
+                    onUpdateLayerVisibility = { transform -> mapHost?.updateLayerVisibility(transform) },
+                    onCycleTrackingMode = {
+                        mapHost?.cycleTrackingMode(isActiveRideRecording = false)
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory)
+                    },
+                    onResetCompassToNorth = { mapHost?.resetCompassToNorth(isActiveRideRecording = false) },
                     onOpenDarkTheme = {
-                        userDarkThemeEnabled = true
+                        selectAppTheme(AppThemeSelection.VICE)
                         navState = navState.selectRootTab(RootTab.ATLAS, isDarkTheme = true)
                     },
                     onOpenReliefMode = { navigateTo(TraVerseDestination.MapReliefModeToggle) },
                     onRecenter = {
-                        mapHost?.requestRecenter()
+                        mapHost?.cycleTrackingMode(isActiveRideRecording = false)
                         appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory)
                     },
-                    onStartQuest = { startQuestAndEnterHud(questProjection.questTitle) },
-                    onGenerateNewQuest = {
-                        val nextVariant = questVariantIndex + 1
-                        questVariantIndex = nextVariant
-                        requestQuestCalculation(nextVariant)
-                    },
+                    onStartQuest = { startQuestAndEnterHud(exactRouteProjection.routeTitle) },
+                    onGenerateNewQuest = { triggerSmartFogLoop(null, null, true) },
                     onToggleManualRouteBuilder = toggleManualRouteBuilder,
                     onRemoveManualRouteHex = removeManualRouteHex,
                     onToggleManualRouteLoop = toggleManualRouteLoop,
                     onClearManualRoute = clearManualRoute,
                     onStartManualRouteRide = {
-                        // INVARIANT: Deactivate builder before entering Active Ride HUD while preserving plannedRoute.
                         appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.SetManualRouteBuilderActive(false))
                         startQuestAndEnterHud(manualRouteProjection.routeTitle)
                     },
                     onExportManualRouteGpx = exportManualRouteGpx,
+                    onEnterExactRouteBuilder = enterExactRouteBuilder,
+                    onExitExactRouteBuilder = exitExactRouteBuilder,
+                    onRemoveExactWaypoint = removeExactWaypoint,
+                    onUndoExactWaypoint = { appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.UndoExactWaypoint) },
+                    onToggleExactRouteLoop = { appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.ToggleExactRouteReturnToOrigin) },
+                    onClearExactRoute = {
+                        manualRouteExportStatusMessage = null
+                        scrubbedElevationFraction = null
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.ClearExactRoute)
+                    },
+                    onSetRoutingPreferences = setRoutingPreferences,
+                    onSelectSmartLoopPreset = { preset -> triggerSmartFogLoop(preset, null, false) },
+                    onSelectSmartLoopStrategy = { strategy -> triggerSmartFogLoop(null, strategy, false) },
+                    onShuffleSmartLoopSector = { triggerSmartFogLoop(null, null, true) },
+                    onStartExactRouteRide = {
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.ExitExactRouteBuilder)
+                        startQuestAndEnterHud(exactRouteProjection.routeTitle)
+                    },
+                    onExportExactRouteGpx = exportManualRouteGpx,
+                    onScrubElevationFraction = { frac -> scrubbedElevationFraction = frac },
+                    onMapBottomPaddingChange = { padDp ->
+                        val px = with(density) { padDp.roundToPx() }
+                        mapHost?.updateBottomMapPaddingPx(px)
+                    },
                 )
             }
 
@@ -1516,21 +1926,40 @@ fun TraVerseAppRoot(
                     atlas = atlas,
                     quest = questProjection,
                     manualRoute = manualRouteProjection,
+                    exactRoute = exactRouteProjection,
+                    signalHud = mapSignalHud,
+                    layerVisibility = layerVisibility,
+                    selectedTheme = themeSelection,
+                    scrubReadout = elevationScrubReadout,
+                    onOpenProgress = { navState = navState.selectRootTab(RootTab.DATA, isDarkTheme = userDarkThemeEnabled) },
+                    onDegradedStatusClick = {
+                        val suggestedPackId = mapSignalHud.coverageAssessment?.suggestedPackId
+                        if (mapSignalHud.coverageAssessment?.status == OfflineCoverageStatus.OTHER_DOWNLOADED_PACK_AVAILABLE &&
+                            !suggestedPackId.isNullOrBlank()
+                        ) {
+                            appGraph.regionPackManagerViewModel.onIntent(RegionPackManagerIntent.ActivatePack(suggestedPackId))
+                        } else {
+                            navigateTo(TraVerseDestination.MapHomeOffline)
+                        }
+                    },
+                    onSelectTheme = selectAppTheme,
+                    onUpdateLayerVisibility = { transform -> mapHost?.updateLayerVisibility(transform) },
+                    onCycleTrackingMode = {
+                        mapHost?.cycleTrackingMode(isActiveRideRecording = false)
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory)
+                    },
+                    onResetCompassToNorth = { mapHost?.resetCompassToNorth(isActiveRideRecording = false) },
                     onOpenLightTheme = {
-                        userDarkThemeEnabled = false
+                        selectAppTheme(AppThemeSelection.CUBE)
                         navState = navState.selectRootTab(RootTab.ATLAS, isDarkTheme = false)
                     },
                     onOpenReliefMode = { navigateTo(TraVerseDestination.MapReliefModeToggle) },
                     onRecenter = {
-                        mapHost?.requestRecenter()
+                        mapHost?.cycleTrackingMode(isActiveRideRecording = false)
                         appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory)
                     },
-                    onStartEveningQuest = { startQuestAndEnterHud(questProjection.questTitle) },
-                    onGenerateNewQuest = {
-                        val nextVariant = questVariantIndex + 1
-                        questVariantIndex = nextVariant
-                        requestQuestCalculation(nextVariant)
-                    },
+                    onStartEveningQuest = { startQuestAndEnterHud(exactRouteProjection.routeTitle) },
+                    onGenerateNewQuest = { triggerSmartFogLoop(null, null, true) },
                     onToggleManualRouteBuilder = toggleManualRouteBuilder,
                     onRemoveManualRouteHex = removeManualRouteHex,
                     onToggleManualRouteLoop = toggleManualRouteLoop,
@@ -1540,6 +1969,30 @@ fun TraVerseAppRoot(
                         startQuestAndEnterHud(manualRouteProjection.routeTitle)
                     },
                     onExportManualRouteGpx = exportManualRouteGpx,
+                    onEnterExactRouteBuilder = enterExactRouteBuilder,
+                    onExitExactRouteBuilder = exitExactRouteBuilder,
+                    onRemoveExactWaypoint = removeExactWaypoint,
+                    onUndoExactWaypoint = { appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.UndoExactWaypoint) },
+                    onToggleExactRouteLoop = { appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.ToggleExactRouteReturnToOrigin) },
+                    onClearExactRoute = {
+                        manualRouteExportStatusMessage = null
+                        scrubbedElevationFraction = null
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.ClearExactRoute)
+                    },
+                    onSetRoutingPreferences = setRoutingPreferences,
+                    onSelectSmartLoopPreset = { preset -> triggerSmartFogLoop(preset, null, false) },
+                    onSelectSmartLoopStrategy = { strategy -> triggerSmartFogLoop(null, strategy, false) },
+                    onShuffleSmartLoopSector = { triggerSmartFogLoop(null, null, true) },
+                    onStartExactRouteRide = {
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.ExitExactRouteBuilder)
+                        startQuestAndEnterHud(exactRouteProjection.routeTitle)
+                    },
+                    onExportExactRouteGpx = exportManualRouteGpx,
+                    onScrubElevationFraction = { frac -> scrubbedElevationFraction = frac },
+                    onMapBottomPaddingChange = { padDp ->
+                        val px = with(density) { padDp.roundToPx() }
+                        mapHost?.updateBottomMapPaddingPx(px)
+                    },
                 )
             }
 
@@ -1647,6 +2100,17 @@ fun TraVerseAppRoot(
             -> {
                 val hudState = activeHudState
                 val questTargetKm = liveQuestMetrics.distanceKm.takeIf { it > 0.0 }
+                val liveClimbTelemetry = remember(
+                    liveRouteProgress,
+                    liveQuestMetrics.elevationProfileMeters,
+                    liveQuestMetrics.distanceMeters,
+                ) {
+                    TraVerseUiProjector.computeLiveClimbTelemetry(
+                        routeProgress = liveRouteProgress,
+                        elevationProfileMeters = liveQuestMetrics.elevationProfileMeters,
+                        fallbackTotalRouteMeters = liveQuestMetrics.distanceMeters,
+                    )
+                }
                 val projectedHud = remember(
                     hudState,
                     usePreviewFixtures,
@@ -1659,6 +2123,8 @@ fun TraVerseAppRoot(
                     questProjection.questTitle,
                     isHudVoiceEnabled,
                     liveRouteProgress,
+                    gpsSignalLostDurationMs,
+                    liveClimbTelemetry,
                 ) {
                     val base = TraVerseUiProjector.projectRideHud(
                         state = hudState,
@@ -1670,6 +2136,9 @@ fun TraVerseAppRoot(
                         questTitle = questProjection.questTitle,
                         isVoiceEnabled = isHudVoiceEnabled,
                         routeProgress = liveRouteProgress,
+                        gpsSignalLostDurationMs = gpsSignalLostDurationMs,
+                        currentGradePercent = liveClimbTelemetry?.first,
+                        climbRemainingMeters = liveClimbTelemetry?.second,
                     )
                     if (locationPermissionDenied && !hasLocationPermission) {
                         base.copy(statusChipLabel = "НЕТ ДОСТУПА К GPS · РАЗРЕШИТЕ ГЕОЛОКАЦИЮ")
@@ -1679,6 +2148,8 @@ fun TraVerseAppRoot(
                 }
                 RideHudActiveSunlightScreen(
                     hud = projectedHud,
+                    signalHud = mapSignalHud,
+                    onRecenterInHud = { mapHost?.recenterInHud() },
                     onTogglePauseResume = {
                         val fallbackTitle = hudState.rideTitle.orEmpty().ifBlank { "Заезд" }
                         if (!hasLocationPermission) {
@@ -2023,7 +2494,9 @@ fun TraVerseAppRoot(
                         questExportStatusMessage = null
                         navigateTo(TraVerseDestination.MapHomeOffline)
                     },
-                    onToggleDarkTheme = { dark -> userDarkThemeEnabled = dark },
+                    onToggleDarkTheme = { dark ->
+                        selectAppTheme(if (dark) AppThemeSelection.VICE else AppThemeSelection.CUBE)
+                    },
                     onOpenPaywall = { navigateTo(TraVerseDestination.PaywallProOffer) },
                 )
             }
@@ -2257,7 +2730,7 @@ fun TraVerseAppRoot(
                 GarageEditBikeScreen(
                     isEditing = isEditing,
                     initialBikeName = if (isEditing) garage.bikeName else "",
-                    initialProfile = if (isEditing) garage.activeBikeProfile else BikeValhallaProfile.CITY,
+                    initialProfile = if (isEditing) garage.activeBikeProfile else onboardingBikeStyle,
                     initialIsPrimary = if (isEditing) garage.activeBikeIsPrimary else garage.bikes.isEmpty(),
                     bikeId = targetBikeId,
                     onBack = { navigateBackOrToTab(RootTab.GARAGE) },

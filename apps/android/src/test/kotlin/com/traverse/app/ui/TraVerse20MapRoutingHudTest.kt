@@ -1,0 +1,552 @@
+package com.traverse.app.ui
+
+import android.hardware.SensorManager
+import androidx.lifecycle.Lifecycle
+import com.traverse.app.di.AndroidLocalPreferences
+import com.traverse.app.di.AppThemeSelection
+import com.traverse.app.di.RegionPackCatalogBBox
+import com.traverse.app.di.RegionPackDownloadUiState
+import com.traverse.app.ui.components.AtlasBackdropStyle
+import com.traverse.app.ui.components.LiveMapOverlayPolicy
+import com.traverse.app.ui.components.ManualRouteMapInteractionPolicy
+import com.traverse.app.ui.components.TraVerseFogStylePolicy
+import com.traverse.app.ui.components.buildElevationScrubFeatureCollection
+import com.traverse.app.ui.components.buildExactWaypointPinFeatures
+import com.traverse.app.ui.components.exactWaypointMarkerPinId
+import com.traverse.app.ui.components.offlineStyle
+import com.traverse.app.ui.components.rootTabDisplayLabelRu
+import com.traverse.app.ui.components.rootTabTvIcon
+import com.traverse.app.ui.flows.ActiveRideHudPolicy
+import com.traverse.app.ui.flows.ONBOARDING_BIKE_STYLE_OPTIONS
+import com.traverse.app.ui.flows.ROUTE_BUILDER_CLOSE_LOOP_CHIP_LABEL_RU
+import com.traverse.app.ui.flows.formatOnboardingMapStatusLine
+import com.traverse.app.ui.flows.loopPresetShortLabelRu
+import com.traverse.app.ui.flows.roadPreferenceShortLabelRu
+import com.traverse.app.ui.flows.routeOptimizationShortLabelRu
+import com.traverse.app.ui.flows.shouldShowCloseLoopChip
+import com.traverse.app.ui.io.AndroidHeadingMath
+import com.traverse.app.ui.io.AndroidHeadingSensorController
+import com.traverse.app.ui.io.AndroidLocationSignalSample
+import com.traverse.app.ui.io.CompassHeadingSample
+import com.traverse.app.ui.io.HeadingSensorBackend
+import com.traverse.app.ui.model.AtlasDisplayProjection
+import com.traverse.app.ui.model.TraVerseUiProjector
+import com.traverse.app.ui.navigation.RootTab
+import com.traverse.designsystem.components.TvIcon
+import com.traverse.designsystem.generated.TvTheme
+import com.traverse.designsystem.generated.TvThemeMode
+import com.traverse.designsystem.generated.TvVisualPreset
+import com.traverse.domain.model.GeoCoordinate
+import com.traverse.domain.model.HexId
+import com.traverse.domain.model.Route
+import com.traverse.domain.model.Territory
+import com.traverse.domain.model.UuidV7
+import com.traverse.domain.navigation.GpsSignalQuality
+import com.traverse.domain.navigation.MapCameraTrackingEngine
+import com.traverse.domain.navigation.MapCameraTrackingMode
+import com.traverse.domain.navigation.OfflineCoverageStatus
+import com.traverse.domain.navigation.PackCoverageCandidate
+import com.traverse.domain.navigation.RouteProgress
+import com.traverse.domain.quest.BikeValhallaProfile
+import com.traverse.domain.quest.FogLoopStrategy
+import com.traverse.domain.quest.LoopDistancePreset
+import com.traverse.domain.quest.PlannedWaypoint
+import com.traverse.domain.quest.QuestRouteMetrics
+import com.traverse.domain.quest.RegionBBox
+import com.traverse.domain.quest.RoadPreference
+import com.traverse.domain.quest.RouteOptimization
+import com.traverse.domain.quest.RoutingPreferences
+import com.traverse.presentation.atlas.AtlasMapUiState
+import com.traverse.presentation.ride.ActiveRideHudUiState
+import com.traverse.presentation.ride.RideRecordingPhase
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.io.File
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class TraVerse20MapRoutingHudTest {
+
+    @Test
+    fun preferencesPersistThemeSelectionRoutingPreferencesAndBikeStyle() {
+        val prefs = AndroidLocalPreferences.inMemory()
+        assertEquals(AppThemeSelection.AUTO, prefs.themeSelection)
+        assertEquals(RoutingPreferences.DEFAULT, prefs.routingPreferences)
+        assertEquals(BikeValhallaProfile.CITY, prefs.onboardingBikeStyle)
+
+        prefs.themeSelection = AppThemeSelection.HORIZON
+        prefs.routingPreferences = RoutingPreferences(
+            roadPreference = RoadPreference.ROADS_FAST,
+            optimization = RouteOptimization.FLATTEST,
+        )
+        prefs.onboardingBikeStyle = BikeValhallaProfile.LIGHT_GRAVEL
+
+        assertEquals(AppThemeSelection.HORIZON, prefs.themeSelection)
+        assertEquals(RoadPreference.ROADS_FAST, prefs.routingPreferences.roadPreference)
+        assertEquals(RouteOptimization.FLATTEST, prefs.routingPreferences.optimization)
+        assertEquals(BikeValhallaProfile.LIGHT_GRAVEL, prefs.onboardingBikeStyle)
+
+        assertEquals(TvVisualPreset.CUBE to TvThemeMode.AtlasLight, AppThemeSelection.AUTO.resolvePresetAndMode(isSystemDark = false))
+        assertEquals(TvVisualPreset.VICE to TvThemeMode.AtlasDark, AppThemeSelection.AUTO.resolvePresetAndMode(isSystemDark = true))
+        assertEquals(TvVisualPreset.HORIZON to TvThemeMode.SunlightHud, AppThemeSelection.HORIZON.resolvePresetAndMode(isSystemDark = false, isHudOpaqueRequired = true))
+        assertEquals(TvVisualPreset.VICE to TvThemeMode.SunlightHud, AppThemeSelection.VICE.resolvePresetAndMode(isSystemDark = false, isHudOpaqueRequired = true))
+    }
+
+    @Test
+    fun offlineStyleRendersSolidTwoLayerRouteWithZeroDashesAcrossAllThreeThemes() {
+        val fakeTiles = File("/tmp/basemap.pmtiles")
+        val bbox = RegionPackCatalogBBox(37.3, 55.5, 37.9, 55.9)
+        val presets = listOf(
+            TvTheme.resolve(TvVisualPreset.CUBE),
+            TvTheme.resolve(TvVisualPreset.HORIZON),
+            TvTheme.resolve(TvVisualPreset.VICE),
+        )
+
+        for (theme in presets) {
+            val styleJson = offlineStyle(
+                overviewTiles = File("/tmp/world.pmtiles"),
+                regionalTiles = fakeTiles,
+                regionalPackBBox = bbox,
+                theme = theme,
+                relief = false,
+            )
+            val root = Json.parseToJsonElement(styleJson).jsonObject
+            val layers = root["layers"]!!.jsonArray.map { it.jsonObject }
+            val byId = layers.associateBy { it["id"]!!.jsonPrimitive.content }
+            val ids = layers.map { it["id"]!!.jsonPrimitive.content }
+
+            val casing = assertNotNull(byId["planned-route-casing"])
+            val route = assertNotNull(byId["planned-route"])
+            val cycleways = assertNotNull(byId["cycleways"])
+            assertNotNull(byId["exact-waypoint-pins"])
+            assertNotNull(byId["elevation-scrub-marker"])
+
+            // Anti-Slop Law #7: ZERO line-dasharray on planned-route and planned-route-casing!
+            assertNull(casing["paint"]!!.jsonObject["line-dasharray"], "planned-route-casing must be solid")
+            assertNull(route["paint"]!!.jsonObject["line-dasharray"], "planned-route must be solid (0 dashes)")
+            assertNotNull(cycleways["paint"]!!.jsonObject["line-dasharray"], "OSM cycleways keep dashed background style")
+
+            assertEquals("round", casing["layout"]!!.jsonObject["line-cap"]!!.jsonPrimitive.content)
+            assertEquals("round", route["layout"]!!.jsonObject["line-cap"]!!.jsonPrimitive.content)
+            assertEquals(theme.mapFog.routeCasingHex, casing["paint"]!!.jsonObject["line-color"]!!.jsonPrimitive.content)
+            assertEquals(theme.mapFog.plannedRouteHex, route["paint"]!!.jsonObject["line-color"]!!.jsonPrimitive.content)
+            assertEquals(theme.mapFog.groundHex, byId["ground"]!!["paint"]!!.jsonObject["background-color"]!!.jsonPrimitive.content)
+            assertEquals(theme.mapFog.buildingHex, byId["buildings-3d"]!!["paint"]!!.jsonObject["fill-extrusion-color"]!!.jsonPrimitive.content)
+
+            val casingIdx = ids.indexOf("planned-route-casing")
+            val routeIdx = ids.indexOf("planned-route")
+            val scrubIdx = ids.indexOf("elevation-scrub-marker")
+            val exactPinsIdx = ids.indexOf("exact-waypoint-pins")
+            assertTrue(casingIdx < routeIdx, "planned-route-casing must sit directly below planned-route")
+            assertTrue(routeIdx < scrubIdx && scrubIdx < exactPinsIdx, "pins and scrub marker must sit above route")
+        }
+    }
+
+    @Test
+    fun exactWaypointPinFeaturesPreserveTappedCoordinatesAndLiveDragOverride() {
+        val id1 = UuidV7.generate(1_770_000_001_000L)
+        val id2 = UuidV7.generate(1_770_000_002_000L)
+        val coord1 = GeoCoordinate(55.751234, 37.617891)
+        val coord2 = GeoCoordinate(55.762345, 37.628912)
+        val dragged2 = GeoCoordinate(55.765555, 37.631111)
+        val waypoints = listOf(
+            PlannedWaypoint(id = id1, coordinate = coord1),
+            PlannedWaypoint(id = id2, coordinate = coord2),
+        )
+
+        val fc = buildExactWaypointPinFeatures(waypoints, draggingOverride = id2 to dragged2)
+        val features = fc.features().orEmpty()
+        assertEquals(2, features.size)
+        assertEquals(exactWaypointMarkerPinId(1), features[0].getStringProperty("icon"))
+        assertEquals(exactWaypointMarkerPinId(2), features[1].getStringProperty("icon"))
+
+        val pt1 = features[0].geometry() as org.maplibre.geojson.Point
+        val pt2 = features[1].geometry() as org.maplibre.geojson.Point
+        assertEquals(coord1.latDeg, pt1.latitude(), 1e-6)
+        assertEquals(coord1.lonDeg, pt1.longitude(), 1e-6)
+        assertEquals(dragged2.latDeg, pt2.latitude(), 1e-6)
+        assertEquals(dragged2.lonDeg, pt2.longitude(), 1e-6)
+
+        assertTrue(ManualRouteMapInteractionPolicy.shouldHandleExactWaypointClick(AtlasBackdropStyle.STANDARD_QUEST, true))
+        assertFalse(ManualRouteMapInteractionPolicy.shouldHandleExactWaypointClick(AtlasBackdropStyle.SUNLIGHT_NAVIGATION, true))
+        assertTrue(ManualRouteMapInteractionPolicy.shouldShowExactWaypointOverlays(AtlasBackdropStyle.STANDARD_QUEST, true, 2))
+        assertFalse(ManualRouteMapInteractionPolicy.shouldShowExactWaypointOverlays(AtlasBackdropStyle.STANDARD_QUEST, true, 0))
+    }
+
+    @Test
+    fun exactRouteProjectionAndElevationScrubReadoutWorkEndToEnd() {
+        val riderId = UuidV7.generate(1_770_000_010_000L)
+        val wp1 = PlannedWaypoint(UuidV7.generate(1_770_000_011_000L), GeoCoordinate(55.750, 37.610))
+        val wp2 = PlannedWaypoint(UuidV7.generate(1_770_000_012_000L), GeoCoordinate(55.760, 37.625))
+        val route = Route(
+            id = UuidV7.generate(1_770_000_013_000L),
+            name = "Свежая петля",
+            encodedPolyline = "_p~iF~ps|U_ulLnnqC",
+            polylinePrecision = 5,
+            distanceMeters = 15_400.0,
+            createdAtMs = 1_770_000_013_000L,
+        )
+        val metrics = QuestRouteMetrics(
+            distanceMeters = 15_400.0,
+            distanceKm = 15.4,
+            estimatedMinutes = 46,
+            newHexCount = 18,
+            totalRouteHexCount = 24,
+            elevationGainMeters = 112.0,
+            maxGradePercent = 5.4,
+            peakElevationMeters = 178.0,
+            elevationProfileMeters = listOf(130.0, 150.0, 178.0, 145.0),
+            hasDemData = true,
+            profile = BikeValhallaProfile.CITY,
+            questTitle = "Свежий круг · 15 км",
+            questSubtitle = "Офлайн-маршрут",
+        )
+        val state = AtlasMapUiState(
+            territory = Territory(riderId = riderId, unlockedHexes = emptySet()),
+            isExactRouteBuilderActive = true,
+            exactWaypoints = listOf(wp1, wp2),
+            canUndoWaypoint = true,
+            exactRouteReturnToOrigin = true,
+            routingPreferences = RoutingPreferences(RoadPreference.BIKE_PATHS_QUIET, RouteOptimization.MORE_FOG),
+            smartLoopPreset = LoopDistancePreset.MEDIUM_30_KM,
+            smartLoopStrategy = FogLoopStrategy.MAX_NEW_HEXES,
+            plannedRoute = route,
+            plannedRouteMetrics = metrics,
+            predictedNewHexIds = setOf(HexId(0x8a11aa688007fffL)),
+        )
+
+        val projected = TraVerseUiProjector.projectExactRouteBuilder(state)
+        assertTrue(projected.isActive)
+        assertTrue(projected.canUndo)
+        assertTrue(projected.returnToOrigin)
+        assertEquals(2, projected.waypoints.size)
+        assertEquals(LoopDistancePreset.MEDIUM_30_KM, projected.smartLoopPreset)
+        assertTrue(projected.topSummaryLineRu.contains("15,4 км"))
+        assertTrue(projected.topSummaryLineRu.contains("+112 м"))
+        assertTrue(projected.topSummaryLineRu.contains("+18 новых гексов"))
+        assertTrue(projected.peekPreviewLineRu.contains("15,4 км"))
+
+        assertEquals("Велодорожки", roadPreferenceShortLabelRu(RoadPreference.BIKE_PATHS_QUIET))
+        assertEquals("Дороги", roadPreferenceShortLabelRu(RoadPreference.ROADS_FAST))
+        assertEquals("Смешанный", roadPreferenceShortLabelRu(RoadPreference.MIXED_TRAILS))
+        assertEquals("Быстрее", routeOptimizationShortLabelRu(RouteOptimization.FASTEST))
+        assertEquals("Плоский", routeOptimizationShortLabelRu(RouteOptimization.FLATTEST))
+        assertEquals("В туман", routeOptimizationShortLabelRu(RouteOptimization.MORE_FOG))
+        assertEquals("15 км", loopPresetShortLabelRu(LoopDistancePreset.SHORT_15_KM))
+        assertEquals("30 км", loopPresetShortLabelRu(LoopDistancePreset.MEDIUM_30_KM))
+        assertEquals("50 км", loopPresetShortLabelRu(LoopDistancePreset.LONG_50_KM))
+
+        val readout = assertNotNull(
+            TraVerseUiProjector.computeElevationScrubReadout(
+                fraction = 0.5f,
+                routePoints = listOf(GeoCoordinate(55.75, 37.61), GeoCoordinate(55.77, 37.63)),
+                elevationProfileMeters = listOf(120.0, 160.0, 140.0),
+                totalDistanceKm = 10.0,
+            ),
+        )
+        assertEquals("5,0 км", readout.distanceKmText)
+        assertEquals("160 м", readout.altitudeMetersText)
+        assertEquals(1, buildElevationScrubFeatureCollection(readout.coordinate).features()?.size)
+        assertEquals(0, buildElevationScrubFeatureCollection(null).features()?.size)
+    }
+
+    @Test
+    fun headingSensorMathSignalHudAndRedactionWorkCleanly() {
+        assertEquals(10.0, AndroidHeadingMath.accuracyStatusToDegrees(SensorManager.SENSOR_STATUS_ACCURACY_HIGH))
+        assertEquals(22.0, AndroidHeadingMath.accuracyStatusToDegrees(SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM))
+        assertEquals(45.0, AndroidHeadingMath.accuracyStatusToDegrees(SensorManager.SENSOR_STATUS_ACCURACY_LOW))
+        assertEquals(90.0, AndroidHeadingMath.accuracyStatusToDegrees(SensorManager.SENSOR_STATUS_UNRELIABLE))
+        assertEquals(90.0, AndroidHeadingMath.azimuthFromOrientationRadians((Math.PI / 2.0).toFloat()), 0.5)
+        assertEquals(270.0, AndroidHeadingMath.azimuthFromOrientationRadians((-Math.PI / 2.0).toFloat()), 0.5)
+
+        // Gate 9: zero raw coordinates or azimuths in toString()
+        val signalSample = AndroidLocationSignalSample(
+            coordinate = GeoCoordinate(55.751, 37.618),
+            horizontalAccuracyMeters = 4.5,
+            speedMps = 6.2,
+            bearingDeg = 123.0,
+            timestampMs = 1_770_000_000_000L,
+        )
+        val compassSample = CompassHeadingSample(headingDeg = 215.4, accuracyDeg = 10.0, timestampMs = 1_770_000_000_000L)
+        assertEquals("AndroidLocationSignalSample(<redacted>)", signalSample.toString())
+        assertEquals("CompassHeadingSample(<redacted>)", compassSample.toString())
+
+        val engine = MapCameraTrackingEngine(initialMode = MapCameraTrackingMode.FOLLOW_HEADING_UP)
+        val panned = engine.onUserPanOrRotateGesture(nowMs = 10_000L, currentCameraBearingDeg = 42.0, isActiveRideRecording = true)
+        val tick5s = engine.onTick(nowMs = 13_000L, isActiveRideRecording = true)
+        val coverage = MapCameraTrackingEngine.classifyOfflineCoverage(
+            targetCoordinate = GeoCoordinate(59.93, 30.33),
+            activePackId = "ru-mow-moscow",
+            packs = listOf(
+                PackCoverageCandidate("ru-mow-moscow", "Москва", RegionBBox(55.4, 56.0, 37.2, 38.0), isDownloaded = true),
+                PackCoverageCandidate("ru-spe-spb", "Санкт-Петербург", RegionBBox(59.7, 60.1, 30.0, 30.6), isDownloaded = true),
+            ),
+        )
+        assertEquals(OfflineCoverageStatus.OTHER_DOWNLOADED_PACK_AVAILABLE, coverage.status)
+
+        val hudSignal = TraVerseUiProjector.projectMapSignalHud(
+            hasLocationPermission = true,
+            horizontalAccuracyMeters = 6.0,
+            fixAgeMs = 1_000L,
+            cameraSnapshot = tick5s,
+            coverageAssessment = coverage,
+            isOffline = false,
+        )
+        assertEquals(GpsSignalQuality.EXCELLENT, hudSignal.gpsQuality)
+        assertEquals(5, hudSignal.autoRecenterRemainingSeconds)
+        assertEquals("↺ К КУРСУ · 5с", hudSignal.autoRecenterPillText)
+        assertEquals("Открыть Санкт-Петербург", hudSignal.degradedPillText)
+        assertTrue(panned.shouldShowCompassRose)
+    }
+
+    @Test
+    fun activeRideHudContextualGpsAndClimbCardsAndOnboardingAreCleanRussian() {
+        val normalHud = TraVerseUiProjector.projectRideHud(
+            state = ActiveRideHudUiState(
+                phase = RideRecordingPhase.RECORDING,
+                distanceMeters = 18_400.0,
+                currentSpeedMps = 7.9,
+                elapsedActiveMs = 2_538_000L,
+                confirmedFixCount = 1200,
+                newHexCount = 14,
+            ),
+            gpsSignalLostDurationMs = 2_000L,
+            currentGradePercent = 1.8,
+            climbRemainingMeters = 200,
+        )
+        assertFalse(normalHud.isGpsWeakOrLost)
+        assertNull(normalHud.activeClimbGradePercent)
+        assertEquals("00:42:18", normalHud.hudElapsedCleanText)
+        assertEquals("18,4 км", normalHud.hudDistanceCleanText)
+        assertEquals("+14", normalHud.hudNewHexesCleanText)
+
+        val climbGpsLostHud = TraVerseUiProjector.projectRideHud(
+            state = ActiveRideHudUiState(phase = RideRecordingPhase.RECORDING, confirmedFixCount = 200),
+            gpsSignalLostDurationMs = 7_500L,
+            currentGradePercent = 6.4,
+            climbRemainingMeters = 340,
+        )
+        assertTrue(climbGpsLostHud.isGpsWeakOrLost)
+        assertEquals(6.4, climbGpsLostHud.activeClimbGradePercent)
+        assertEquals("Подъём · +6,4% · осталось 340 м", ActiveRideHudPolicy.formatClimbSummaryRu(6.4, 340))
+        assertEquals(1_000, ActiveRideHudPolicy.RAIN_LOCK_UNLOCK_HOLD_MS)
+        assertEquals(1_500, ActiveRideHudPolicy.FINISH_HOLD_MS)
+        assertEquals(5, ActiveRideHudPolicy.FINISH_UNDO_WINDOW_SECONDS)
+
+        val colors = TvTheme.resolve(TvVisualPreset.CUBE, TvThemeMode.SunlightHud).colors
+        assertEquals(colors.hudClimbLow, ActiveRideHudPolicy.resolveClimbColor(3.2, colors))
+        assertEquals(colors.hudClimbMed, ActiveRideHudPolicy.resolveClimbColor(6.0, colors))
+        assertEquals(colors.hudClimbHigh, ActiveRideHudPolicy.resolveClimbColor(9.1, colors))
+
+        // Clean 2-step onboarding: 4 bike styles & zero technical jargon
+        assertEquals(listOf("Город", "Шоссе", "Гравий", "MTB"), ONBOARDING_BIKE_STYLE_OPTIONS.map { it.labelRu })
+        val atlas = AtlasDisplayProjection(
+            unlockedHexCount = 0,
+            explorationPercent = 0,
+            districtProgressValue = "0%",
+            activePackName = "Москва",
+            activePackSummary = "",
+            activePackSizeMb = 24,
+            isOffline = false,
+            isColdStart = true,
+            isRoutingInProgress = false,
+            errorMessage = null,
+        )
+        val statusLines = listOf(
+            formatOnboardingMapStatusLine(atlas, RegionPackDownloadUiState.Idle, "Москва", 24L * 1024L * 1024L),
+            formatOnboardingMapStatusLine(atlas, RegionPackDownloadUiState.Downloading(fraction = 0.45, downloadedBytes = 10L, totalBytes = 24L * 1024L * 1024L), "Москва", 24L * 1024L * 1024L),
+            formatOnboardingMapStatusLine(atlas, RegionPackDownloadUiState.Installed(File("/tmp/mow"), null), "Москва", 24L * 1024L * 1024L),
+            formatOnboardingMapStatusLine(atlas, RegionPackDownloadUiState.Failed("timeout", 0.2), "Москва", 24L * 1024L * 1024L),
+        )
+        val bannedJargon = listOf("ENOSPC", "WAL", "PMTiles", "Valhalla", "H3", "fsync")
+        for (line in statusLines) {
+            for (jargon in bannedJargon) {
+                assertFalse(line.contains(jargon, ignoreCase = true), "Onboarding line must not contain '$jargon': $line")
+            }
+        }
+
+        // Native TvIcon mapping for bottom tab bar
+        assertEquals(TvIcon.Map, rootTabTvIcon(RootTab.ATLAS))
+        assertEquals(TvIcon.Bicycle, rootTabTvIcon(RootTab.GARAGE))
+        assertEquals(TvIcon.Journal, rootTabTvIcon(RootTab.DATA))
+        assertEquals(TvIcon.Settings, rootTabTvIcon(RootTab.SETTINGS))
+        assertEquals(listOf("Карта", "Гараж", "Журнал", "Настройки"), RootTab.entries.map(::rootTabDisplayLabelRu))
+    }
+
+    @Test
+    fun headingSensorPausesOnLifecyclePauseAndRejectsNanRotationVectors() {
+        var registerCount = 0
+        var unregisterCount = 0
+        var callback: ((FloatArray) -> Unit)? = null
+        val fakeBackend = object : HeadingSensorBackend {
+            override fun isAvailable(): Boolean = true
+            override fun register(
+                onRotationVector: (FloatArray) -> Unit,
+                onAccuracyChanged: (Int) -> Unit,
+            ): Boolean {
+                registerCount += 1
+                callback = onRotationVector
+                return true
+            }
+
+            override fun unregister() {
+                unregisterCount += 1
+                callback = null
+            }
+        }
+        val controller = AndroidHeadingSensorController(
+            backend = fakeBackend,
+            displayRotationProvider = { 0 },
+            rotationVectorToAzimuthDeg = { values, _ -> (values[0] * 180.0) },
+            nowMs = { 1_770_000_000_000L },
+        )
+
+        // ON_RESUME starts sensor; ON_PAUSE stops sensor immediately (zero background battery drain).
+        controller.handleLifecycleEvent(Lifecycle.Event.ON_RESUME, enabled = true)
+        assertTrue(controller.isListening)
+        assertEquals(1, registerCount)
+
+        // NaN / Infinity / short vectors must be rejected before invoking getRotationMatrixFromVector.
+        assertFalse(AndroidHeadingMath.areRotationVectorValuesFinite(floatArrayOf(0.1f, 0.2f)))
+        assertFalse(AndroidHeadingMath.areRotationVectorValuesFinite(floatArrayOf(Float.NaN, 0.1f, 0.2f)))
+        assertFalse(AndroidHeadingMath.areRotationVectorValuesFinite(floatArrayOf(0.1f, Float.POSITIVE_INFINITY, 0.2f)))
+        assertFalse(AndroidHeadingMath.areRotationVectorValuesFinite(floatArrayOf(0.1f, 0.2f, 0.3f, Float.NaN)))
+        assertTrue(AndroidHeadingMath.areRotationVectorValuesFinite(floatArrayOf(0.1f, 0.2f, 0.3f, 0.9f)))
+
+        callback?.invoke(floatArrayOf(Float.NaN, 0.2f, 0.3f))
+        assertNull(controller.heading.value)
+
+        callback?.invoke(floatArrayOf(0.5f, 0.0f, 0.0f, 0.866f))
+        assertEquals(90.0, assertNotNull(controller.heading.value).headingDeg, 0.01)
+
+        controller.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE, enabled = true)
+        assertFalse(controller.isListening)
+        assertEquals(1, unregisterCount)
+
+        // Disabled screen never starts on ON_RESUME.
+        controller.handleLifecycleEvent(Lifecycle.Event.ON_RESUME, enabled = false)
+        assertFalse(controller.isListening)
+        assertEquals(1, registerCount)
+    }
+
+    @Test
+    fun gpsSignalLostDurationGrowsPastFiveSecondsWithoutNewSignals() {
+        val rideStartMs = 1_770_000_000_000L
+        // No live signal yet -> falls back to rideStartedAtMs, grows past 5s and triggers weak GPS banner.
+        assertEquals(2_000L, computeGpsSignalLostDurationMs(rideStartMs + 2_000L, lastSignalTimestampMs = null, rideStartedAtMs = rideStartMs))
+        val lostMs = computeGpsSignalLostDurationMs(rideStartMs + 6_500L, lastSignalTimestampMs = null, rideStartedAtMs = rideStartMs)
+        assertTrue(lostMs > 5_000L)
+
+        val hudWeak = TraVerseUiProjector.projectRideHud(
+            state = ActiveRideHudUiState(phase = RideRecordingPhase.RECORDING, startedAtMs = rideStartMs),
+            gpsSignalLostDurationMs = lostMs,
+        )
+        assertTrue(hudWeak.isGpsWeakOrLost)
+
+        // Fresh signal arrives -> duration drops back under 5s.
+        val freshMs = computeGpsSignalLostDurationMs(
+            nowMs = rideStartMs + 8_000L,
+            lastSignalTimestampMs = rideStartMs + 7_500L,
+            rideStartedAtMs = rideStartMs,
+        )
+        assertEquals(500L, freshMs)
+        val hudOk = TraVerseUiProjector.projectRideHud(
+            state = ActiveRideHudUiState(phase = RideRecordingPhase.RECORDING, startedAtMs = rideStartMs),
+            gpsSignalLostDurationMs = freshMs,
+        )
+        assertFalse(hudOk.isGpsWeakOrLost)
+    }
+
+    @Test
+    fun onboardingBikeStyleIsPreservedWhenGarageIsEmpty() {
+        assertEquals(BikeValhallaProfile.ROAD, resolveActiveBikeProfile(activeBikeBrand = null, onboardingBikeStyle = BikeValhallaProfile.ROAD))
+        assertEquals(BikeValhallaProfile.LIGHT_GRAVEL, resolveActiveBikeProfile(activeBikeBrand = null, onboardingBikeStyle = BikeValhallaProfile.LIGHT_GRAVEL))
+        assertEquals(BikeValhallaProfile.MTB, resolveActiveBikeProfile(activeBikeBrand = null, onboardingBikeStyle = BikeValhallaProfile.MTB))
+        // When a garage bike exists, its stored brand takes precedence.
+        assertEquals(
+            BikeValhallaProfile.MTB,
+            resolveActiveBikeProfile(activeBikeBrand = BikeValhallaProfile.MTB.storageCode, onboardingBikeStyle = BikeValhallaProfile.ROAD),
+        )
+    }
+
+    @Test
+    fun liveClimbTelemetryActivatesHudClimbCardOnSteepGrades() {
+        val profile = listOf(100.0, 108.0, 120.0, 134.0, 134.0, 130.0)
+        // 5 segments over 1000 m -> 200 m per segment. Segment 1->2 rises +12 m / 200 m = +6.0%, climbing through index 3 (600 m).
+        val progress = RouteProgress(
+            alongRouteMeters = 250.0,
+            crossTrackMeters = 2.0,
+            remainingRouteMeters = 750.0,
+            totalRouteMeters = 1_000.0,
+            nextManeuver = null,
+            distanceToNextManeuverMeters = null,
+        )
+        val climb = assertNotNull(
+            TraVerseUiProjector.computeLiveClimbTelemetry(
+                routeProgress = progress,
+                elevationProfileMeters = profile,
+                fallbackTotalRouteMeters = 1_000.0,
+            ),
+        )
+        assertEquals(6.0, climb.first, 0.1)
+        assertEquals(350, climb.second)
+
+        val hudWithClimb = TraVerseUiProjector.projectRideHud(
+            state = ActiveRideHudUiState(phase = RideRecordingPhase.RECORDING, confirmedFixCount = 120),
+            currentGradePercent = climb.first,
+            climbRemainingMeters = climb.second,
+        )
+        assertEquals(6.0, assertNotNull(hudWithClimb.activeClimbGradePercent), 0.1)
+        assertEquals(350, hudWithClimb.activeClimbRemainingMeters)
+
+        // Flat / descending segment returns null.
+        val flatProgress = progress.copy(alongRouteMeters = 700.0, remainingRouteMeters = 300.0)
+        assertNull(TraVerseUiProjector.computeLiveClimbTelemetry(flatProgress, profile, 1_000.0))
+    }
+
+    @Test
+    fun round2DesignerVisualPoliciesFogOverlayHudAndOnboardingMatchSpec() {
+        val cubeFog = TraVerseFogStylePolicy.buildFogVisualConfig(TvTheme.resolve(TvVisualPreset.CUBE))
+        val viceFog = TraVerseFogStylePolicy.buildFogVisualConfig(TvTheme.resolve(TvVisualPreset.VICE))
+        assertEquals(0.20f, cubeFog.fogTintRgba.clampedA, 0.001f)
+        assertEquals(0.50f, viceFog.fogTintRgba.clampedA, 0.001f)
+        assertTrue(cubeFog.fogTintRgba.clampedR > 0.65f, "Light fog tint must stay airy and bright, not dark charcoal")
+        assertTrue(cubeFog.frontierStrokeRgba.clampedA < 0.70f, "Frontier stroke must stay delicate")
+
+        // Onboarding Step 1 (COLD_START_FOG) must NEVER render red planned route or explored cells.
+        assertFalse(
+            LiveMapOverlayPolicy.shouldRenderPlannedRoute(
+                backdrop = AtlasBackdropStyle.COLD_START_FOG,
+                isManualRouteBuilderActive = false,
+                isExactRouteBuilderActive = false,
+                hasPlannedRoute = true,
+            ),
+        )
+        assertFalse(LiveMapOverlayPolicy.shouldRenderExploredCells(AtlasBackdropStyle.COLD_START_FOG))
+        assertTrue(LiveMapOverlayPolicy.shouldRenderExploredCells(AtlasBackdropStyle.STANDARD_QUEST))
+
+        // HUD 1-line Finish label, 80sp hero speed multiplier, and calm dark-graphite Pause button in Vice.
+        assertEquals("Финиш · 1,5с", ActiveRideHudPolicy.FINISH_BUTTON_LABEL_RU)
+        assertEquals(1.25f, ActiveRideHudPolicy.HERO_SPEED_SCALE_MULTIPLIER)
+        val cubeHud = TvTheme.resolve(TvVisualPreset.CUBE, TvThemeMode.SunlightHud)
+        val viceHud = TvTheme.resolve(TvVisualPreset.VICE, TvThemeMode.SunlightHud)
+        assertEquals(cubeHud.colors.inkPrimary to cubeHud.colors.inkInverse, ActiveRideHudPolicy.resolvePauseButtonColors(cubeHud))
+        assertEquals(viceHud.colors.surfaceElevated to viceHud.colors.inkPrimary, ActiveRideHudPolicy.resolvePauseButtonColors(viceHud))
+
+        // Route builder "Замкнуть" chip only appears at >= 2 waypoints; Onboarding Шоссе uses clean Fastest icon.
+        assertEquals("Замкнуть", ROUTE_BUILDER_CLOSE_LOOP_CHIP_LABEL_RU)
+        assertFalse(shouldShowCloseLoopChip(0))
+        assertFalse(shouldShowCloseLoopChip(1))
+        assertTrue(shouldShowCloseLoopChip(2))
+        assertEquals(
+            TvIcon.Bolt,
+            ONBOARDING_BIKE_STYLE_OPTIONS.first { it.profile == BikeValhallaProfile.ROAD }.icon,
+        )
+    }
+}

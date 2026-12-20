@@ -15,12 +15,25 @@ import com.traverse.domain.model.PrivacyZoneKind
 import com.traverse.domain.model.RegionPack
 import com.traverse.domain.model.Route
 import com.traverse.domain.model.UuidV7
+import com.traverse.domain.navigation.CameraTrackingSnapshot
+import com.traverse.domain.navigation.GpsSignalQuality
+import com.traverse.domain.navigation.MapCameraTrackingEngine
+import com.traverse.domain.navigation.MapCameraTrackingMode
+import com.traverse.domain.navigation.OfflineCoverageAssessment
+import com.traverse.domain.navigation.OfflineCoverageStatus
 import com.traverse.domain.navigation.RouteManeuverExtractor
 import com.traverse.domain.navigation.RouteManeuverType
 import com.traverse.domain.navigation.RouteProgress
 import com.traverse.domain.quest.BikeValhallaProfile
+import com.traverse.domain.quest.ExactWaypointRoutePlanner
+import com.traverse.domain.quest.FogLoopStrategy
+import com.traverse.domain.quest.LoopDistancePreset
 import com.traverse.domain.quest.ManualHexRoutePlanner
+import com.traverse.domain.quest.PlannedWaypoint
 import com.traverse.domain.quest.QuestRouteMetrics
+import com.traverse.domain.quest.RoadPreference
+import com.traverse.domain.quest.RouteOptimization
+import com.traverse.domain.quest.RoutingPreferences
 import com.traverse.domain.quest.SelectedRouteHex
 import com.traverse.domain.territory.AchievementPillar
 import com.traverse.domain.territory.RegionPackExplorationProgress
@@ -62,10 +75,89 @@ data class AtlasDisplayProjection(
     val isRoutingInProgress: Boolean,
     val errorMessage: String?,
     val activePrivacyZoneCount: Int = 0,
+    val explorationPercentPrecise: Double = explorationPercent.toDouble(),
 ) {
     val privacyOverlayLabel: String?
         get() = if (activePrivacyZoneCount > 0) "Privacy Zone скрыта" else null
+
+    val passiveTopPillText: String
+        get() {
+            val pctText = TraVerseUiProjector.formatDecimalCommaRu(explorationPercentPrecise, 1)
+            val city = activePackName.takeUnless { it == "Нет загруженного пака" } ?: "Атлас"
+            return "$city · открыто $pctText%"
+        }
 }
+
+@Immutable
+data class ExactWaypointChipItem(
+    val number: Int,
+    val id: UuidV7,
+    val label: String?,
+)
+
+@Immutable
+data class ExactRouteBuilderProjection(
+    val isActive: Boolean = false,
+    val waypoints: List<ExactWaypointChipItem> = emptyList(),
+    val maxWaypoints: Int = ExactWaypointRoutePlanner.MAX_WAYPOINTS,
+    val canUndo: Boolean = false,
+    val returnToOrigin: Boolean = false,
+    val routingPreferences: RoutingPreferences = RoutingPreferences.DEFAULT,
+    val smartLoopPreset: LoopDistancePreset = LoopDistancePreset.SHORT_15_KM,
+    val smartLoopStrategy: FogLoopStrategy = FogLoopStrategy.MAX_NEW_HEXES,
+    val smartLoopSectorTitleRu: String? = null,
+    val remainingFreeSmartQuests: Int? = null,
+    val isPaywallRequired: Boolean = false,
+    val isRoutingInProgress: Boolean = false,
+    val hasComputedRoute: Boolean = false,
+    val topSummaryLineRu: String = "Нажмите на карту, чтобы добавить точки",
+    val peekPreviewLineRu: String = "Свежий круг в туман · 15 км",
+    val routeTitle: String = "Маршрут",
+    val newHexCount: Int = 0,
+    val distanceKm: Double = 0.0,
+    val elevationGainMeters: Int = 0,
+    val toastMessage: String? = null,
+    val toastTone: TvToastTone = TvToastTone.Info,
+)
+
+@Immutable
+data class MapSignalHudProjection(
+    val gpsQuality: GpsSignalQuality = GpsSignalQuality.NO_SIGNAL,
+    val gpsPillText: String = GpsSignalQuality.NO_SIGNAL.badgeLabelRu,
+    val coverageAssessment: OfflineCoverageAssessment? = null,
+    val cameraMode: MapCameraTrackingMode = MapCameraTrackingMode.FOLLOW_NORTH_UP,
+    val cameraBearingDeg: Double = 0.0,
+    val shouldShowCompassRose: Boolean = false,
+    val autoRecenterRemainingSeconds: Int? = null,
+    val isOffline: Boolean = false,
+) {
+    val degradedPillText: String?
+        get() = when {
+            coverageAssessment != null &&
+                coverageAssessment.status == OfflineCoverageStatus.OTHER_DOWNLOADED_PACK_AVAILABLE ->
+                "Открыть ${coverageAssessment.suggestedPackName}"
+            coverageAssessment != null &&
+                (coverageAssessment.status == OfflineCoverageStatus.WORLD_OVERVIEW_ONLY ||
+                    coverageAssessment.status == OfflineCoverageStatus.NO_PACK_INSTALLED) ->
+                "Скачать карту города"
+            isOffline -> "Офлайн"
+            gpsQuality == GpsSignalQuality.POOR_FILTERED || gpsQuality == GpsSignalQuality.WEAK ->
+                gpsPillText
+            else -> null
+        }
+
+    val autoRecenterPillText: String?
+        get() = autoRecenterRemainingSeconds?.let { MapCameraTrackingEngine.formatAutoRecenterPillRu(it) }
+}
+
+@Immutable
+data class ElevationScrubReadout(
+    val fraction: Float,
+    val coordinate: GeoCoordinate,
+    val distanceKmText: String,
+    val altitudeMetersText: String,
+    val gradePercentText: String,
+)
 
 @Immutable
 data class ManualRouteHexChipItem(
@@ -368,6 +460,16 @@ data class RideHudDisplayProjection(
     val hasPlannedRoute: Boolean = false,
     val isVoiceEnabled: Boolean = true,
     val canFinishRide: Boolean = false,
+    val isGpsWeakOrLost: Boolean = false,
+    val activeClimbGradePercent: Double? = null,
+    val activeClimbRemainingMeters: Int? = null,
+    val hudSpeedCleanText: String = speedKmhText.replace('.', ','),
+    val hudDistanceCleanText: String = "${distanceKmText.replace('.', ',')} км",
+    val hudRemainingCleanText: String? = null,
+    val hudNewHexesCleanText: String = "+${newHexesText.toIntOrNull() ?: 0}",
+    val hudElapsedCleanText: String = elapsedText,
+    val hudManeuverCleanDistanceText: String = bannerDistanceText,
+    val hudManeuverCleanInstructionText: String = bannerInstructionText,
 )
 
 @Immutable
@@ -645,6 +747,14 @@ object TraVerseUiProjector {
             "Загрузите Region Pack для офлайн-маршрутов"
         }
 
+        val displayPercentPrecise = when {
+            activePack != null && activePack.totalRideableHexCount > 0L ->
+                (state.explorationProgressFraction * 100.0).coerceIn(0.0, 100.0)
+            realHexes > 0 ->
+                (realHexes.coerceAtMost(1000) / 10.0).coerceIn(0.1, 100.0)
+            usePreviewFixtures -> PREVIEW_ATLAS_PERCENT.toDouble()
+            else -> 0.0
+        }
         return AtlasDisplayProjection(
             unlockedHexCount = displayHexes,
             explorationPercent = displayPercent,
@@ -657,6 +767,165 @@ object TraVerseUiProjector {
             isRoutingInProgress = state.isRoutingInProgress,
             errorMessage = state.errorMessage,
             activePrivacyZoneCount = activePrivacyZoneCount.coerceAtLeast(0),
+            explorationPercentPrecise = displayPercentPrecise,
+        )
+    }
+
+    fun formatDecimalCommaRu(value: Double, decimals: Int): String =
+        formatDecimal(value, decimals).replace('.', ',')
+
+    fun projectExactRouteBuilder(
+        state: AtlasMapUiState,
+        exportToastMessage: String? = null,
+        exportToastTone: TvToastTone = TvToastTone.Info,
+    ): ExactRouteBuilderProjection {
+        val chips = state.exactWaypoints.mapIndexed { idx, wp ->
+            ExactWaypointChipItem(
+                number = idx + 1,
+                id = wp.id,
+                label = wp.label,
+            )
+        }
+        val metrics = state.plannedRouteMetrics
+        val hasComputedRoute = state.plannedRoute != null
+        val distanceKm = metrics?.distanceKm ?: ((state.plannedRoute?.distanceMeters ?: 0.0) / 1000.0)
+        val elevGain = metrics?.elevationGainMeters?.roundToInt() ?: 0
+        val newHexCount = metrics?.newHexCount ?: state.predictedNewHexIds.size
+
+        val topSummaryLineRu = when {
+            state.isRoutingInProgress -> "Строим маршрут…"
+            hasComputedRoute -> {
+                val kmText = formatDecimalCommaRu(distanceKm, 1)
+                val elevPart = if (metrics?.hasDemData == true) " · +$elevGain м" else ""
+                val hexPart = " · +${russianNewHexPhrase(newHexCount)}"
+                "$kmText км$elevPart$hexPart"
+            }
+            chips.size == 1 && !state.errorMessage.isNullOrBlank() -> state.errorMessage.orEmpty()
+            chips.isEmpty() -> "Нажмите на карту, чтобы добавить точки"
+            else -> "Поставьте ещё точку на карте"
+        }
+
+        val peekPreviewLineRu = when {
+            state.isRoutingInProgress -> "Подбираем свежий круг в туман…"
+            hasComputedRoute && distanceKm > 0.0 -> {
+                val kmText = formatDecimalCommaRu(distanceKm, 1)
+                "Свежий круг в туман · $kmText км · +${russianNewHexPhrase(newHexCount)}"
+            }
+            else -> "Свежий круг в туман · ${state.smartLoopPreset.targetKm} км"
+        }
+
+        val (statusToast, statusTone) = when (state.manualRouteBuilderStatus) {
+            ManualRouteBuilderStatus.LIMIT_REACHED ->
+                "Можно поставить не более ${ExactWaypointRoutePlanner.MAX_WAYPOINTS} точек" to TvToastTone.Info
+            ManualRouteBuilderStatus.OUTSIDE_REGION_PACK ->
+                "Точка за пределами загруженной карты" to TvToastTone.Info
+            ManualRouteBuilderStatus.UNRESOLVABLE_COORDINATE ->
+                "Не удалось определить точку на карте" to TvToastTone.Error
+            ManualRouteBuilderStatus.ROUTE_UNAVAILABLE ->
+                "Не удалось построить маршрут между точками" to TvToastTone.Error
+            ManualRouteBuilderStatus.NO_ROUTE_TO_EXPORT ->
+                "Сначала постройте маршрут" to TvToastTone.Info
+            null -> null to TvToastTone.Info
+        }
+        val resolvedToast = statusToast ?: exportToastMessage
+        val resolvedTone = if (statusToast != null) statusTone else exportToastTone
+        val routeTitle = metrics?.questTitle?.takeIf { it.isNotBlank() }
+            ?: state.plannedRoute?.name?.takeIf { it.isNotBlank() }
+            ?: "Маршрут"
+
+        return ExactRouteBuilderProjection(
+            isActive = state.isExactRouteBuilderActive,
+            waypoints = chips,
+            maxWaypoints = ExactWaypointRoutePlanner.MAX_WAYPOINTS,
+            canUndo = state.canUndoWaypoint,
+            returnToOrigin = state.exactRouteReturnToOrigin,
+            routingPreferences = state.routingPreferences,
+            smartLoopPreset = state.smartLoopPreset,
+            smartLoopStrategy = state.smartLoopStrategy,
+            smartLoopSectorTitleRu = state.smartLoopSectorTitleRu,
+            remainingFreeSmartQuests = state.remainingFreeSmartQuests,
+            isPaywallRequired = state.smartLoopPaywallRequired,
+            isRoutingInProgress = state.isRoutingInProgress,
+            hasComputedRoute = hasComputedRoute,
+            topSummaryLineRu = topSummaryLineRu,
+            peekPreviewLineRu = peekPreviewLineRu,
+            routeTitle = routeTitle,
+            newHexCount = newHexCount,
+            distanceKm = distanceKm,
+            elevationGainMeters = elevGain,
+            toastMessage = resolvedToast,
+            toastTone = resolvedTone,
+        )
+    }
+
+    fun projectMapSignalHud(
+        hasLocationPermission: Boolean,
+        horizontalAccuracyMeters: Double?,
+        fixAgeMs: Long?,
+        cameraSnapshot: CameraTrackingSnapshot,
+        coverageAssessment: OfflineCoverageAssessment?,
+        isOffline: Boolean,
+    ): MapSignalHudProjection {
+        val quality = MapCameraTrackingEngine.classifyGpsSignal(
+            hasLocationPermission = hasLocationPermission,
+            horizontalAccuracyMeters = horizontalAccuracyMeters,
+            fixAgeMs = fixAgeMs,
+        )
+        val pill = MapCameraTrackingEngine.formatGpsAccuracyPillRu(
+            quality = quality,
+            horizontalAccuracyMeters = horizontalAccuracyMeters,
+        )
+        return MapSignalHudProjection(
+            gpsQuality = quality,
+            gpsPillText = pill,
+            coverageAssessment = coverageAssessment,
+            cameraMode = cameraSnapshot.mode,
+            cameraBearingDeg = cameraSnapshot.cameraBearingDeg,
+            shouldShowCompassRose = cameraSnapshot.shouldShowCompassRose,
+            autoRecenterRemainingSeconds = cameraSnapshot.autoRecenterRemainingSeconds,
+            isOffline = isOffline,
+        )
+    }
+
+    fun computeElevationScrubReadout(
+        fraction: Float,
+        routePoints: List<GeoCoordinate>,
+        elevationProfileMeters: List<Double>,
+        totalDistanceKm: Double,
+    ): ElevationScrubReadout? {
+        if (routePoints.size < 2) return null
+        val clamped = fraction.coerceIn(0f, 1f)
+        val exactIdx = clamped * (routePoints.size - 1)
+        val lo = exactIdx.toInt().coerceIn(0, routePoints.lastIndex)
+        val hi = (lo + 1).coerceAtMost(routePoints.lastIndex)
+        val t = exactIdx - lo
+        val coord = GeoCoordinate(
+            latDeg = routePoints[lo].latDeg + (routePoints[hi].latDeg - routePoints[lo].latDeg) * t,
+            lonDeg = routePoints[lo].lonDeg + (routePoints[hi].lonDeg - routePoints[lo].lonDeg) * t,
+        )
+        val kmAtCursor = (totalDistanceKm.coerceAtLeast(0.0) * clamped)
+        val safeElev = elevationProfileMeters.filter { it.isFinite() }
+        val (altText, gradeText) = if (safeElev.size >= 2) {
+            val eIdx = clamped * (safeElev.size - 1)
+            val eLo = eIdx.toInt().coerceIn(0, safeElev.lastIndex)
+            val eHi = (eLo + 1).coerceAtMost(safeElev.lastIndex)
+            val eT = eIdx - eLo
+            val alt = safeElev[eLo] + (safeElev[eHi] - safeElev[eLo]) * eT
+            val prevIdx = (eLo - 1).coerceAtLeast(0)
+            val nextIdx = (eHi + 1).coerceAtMost(safeElev.lastIndex)
+            val segKm = (totalDistanceKm / (safeElev.size - 1).coerceAtLeast(1)) * (nextIdx - prevIdx).coerceAtLeast(1)
+            val grade = if (segKm > 0.01) ((safeElev[nextIdx] - safeElev[prevIdx]) / (segKm * 1000.0)) * 100.0 else 0.0
+            val sign = if (grade >= 0.05) "+" else ""
+            "${alt.roundToInt()} м" to "$sign${formatDecimalCommaRu(grade, 1)}%"
+        } else {
+            "—" to "0,0%"
+        }
+        return ElevationScrubReadout(
+            fraction = clamped,
+            coordinate = coord,
+            distanceKmText = "${formatDecimalCommaRu(kmAtCursor, 1)} км",
+            altitudeMetersText = altText,
+            gradePercentText = gradeText,
         )
     }
 
@@ -793,6 +1062,38 @@ object TraVerseUiProjector {
         }
     }
 
+    fun computeLiveClimbTelemetry(
+        routeProgress: RouteProgress?,
+        elevationProfileMeters: List<Double>,
+        fallbackTotalRouteMeters: Double = 0.0,
+    ): Pair<Double, Int>? {
+        val progress = routeProgress ?: return null
+        val safeElev = elevationProfileMeters.filter { it.isFinite() }
+        if (safeElev.size < 2) return null
+        val totalMeters = progress.totalRouteMeters.takeIf { it.isFinite() && it > 20.0 }
+            ?: fallbackTotalRouteMeters.takeIf { it.isFinite() && it > 20.0 }
+            ?: return null
+        val segments = safeElev.size - 1
+        val stepMeters = totalMeters / segments.toDouble()
+        if (!stepMeters.isFinite() || stepMeters < 1.0) return null
+
+        val fraction = (progress.alongRouteMeters / totalMeters).coerceIn(0.0, 1.0)
+        val idx = (fraction * segments).toInt().coerceIn(0, segments - 1)
+        val gradePercent = ((safeElev[idx + 1] - safeElev[idx]) / stepMeters) * 100.0
+        if (!gradePercent.isFinite() || gradePercent < 3.0) return null
+
+        var endIdx = idx + 1
+        while (endIdx < segments) {
+            val nextGrade = ((safeElev[endIdx + 1] - safeElev[endIdx]) / stepMeters) * 100.0
+            if (!nextGrade.isFinite() || nextGrade < 1.5) break
+            endIdx += 1
+        }
+        val remainingMeters = ((endIdx * stepMeters) - progress.alongRouteMeters)
+            .roundToInt()
+            .coerceAtLeast(10)
+        return gradePercent to remainingMeters
+    }
+
     fun projectRideHud(
         state: ActiveRideHudUiState,
         usePreviewFixtures: Boolean = false,
@@ -803,6 +1104,9 @@ object TraVerseUiProjector {
         questTitle: String? = null,
         isVoiceEnabled: Boolean = true,
         routeProgress: RouteProgress? = null,
+        gpsSignalLostDurationMs: Long = 0L,
+        currentGradePercent: Double? = null,
+        climbRemainingMeters: Int? = null,
     ): RideHudDisplayProjection {
         val effectiveElapsedMs = maxOf(state.elapsedActiveMs, liveElapsedMs.coerceAtLeast(0L))
         val hasLiveFixes = state.confirmedFixCount > 0 || state.distanceMeters > 0.0
@@ -877,6 +1181,28 @@ object TraVerseUiProjector {
             routeProgress = routeProgress,
         )
 
+        val isGpsWeakOrLost = gpsSignalLostDurationMs > 5_000L && state.phase == RideRecordingPhase.RECORDING
+        val activeClimbGrade = currentGradePercent?.takeIf { it.isFinite() && it >= 3.0 }
+        val activeClimbMeters = if (activeClimbGrade != null) climbRemainingMeters?.coerceAtLeast(10) else null
+        val hudElapsedClean = formatDurationHhMmSs(elapsedSeconds)
+        val hudDistanceClean = "${formatDecimalCommaRu(distanceKm, 1)} км"
+        val hudSpeedClean = formatDecimalCommaRu(speedKmh, 1)
+        val hudRemainingClean = if (resolvedTargetKm != null && banner.hasPlannedRoute) {
+            "Осталось ${formatDecimalCommaRu(remainingKm, 1)} км"
+        } else {
+            null
+        }
+        val cleanManeuverDistance = if (banner.hasPlannedRoute) {
+            "Через ${banner.distanceText.lowercase(Locale("ru"))}"
+        } else {
+            "Запись идёт"
+        }
+        val cleanManeuverInstruction = if (banner.hasPlannedRoute) {
+            banner.instructionText.lowercase(Locale("ru")).replaceFirstChar { it.titlecase(Locale("ru")) }
+        } else {
+            "Свободная поездка"
+        }
+
         return RideHudDisplayProjection(
             phase = state.phase,
             isPaused = isPaused,
@@ -898,7 +1224,25 @@ object TraVerseUiProjector {
             hasPlannedRoute = banner.hasPlannedRoute,
             isVoiceEnabled = isVoiceEnabled,
             canFinishRide = state.phase == RideRecordingPhase.RECORDING || state.phase == RideRecordingPhase.PAUSED || showDemo,
+            isGpsWeakOrLost = isGpsWeakOrLost,
+            activeClimbGradePercent = activeClimbGrade,
+            activeClimbRemainingMeters = activeClimbMeters,
+            hudSpeedCleanText = hudSpeedClean,
+            hudDistanceCleanText = hudDistanceClean,
+            hudRemainingCleanText = hudRemainingClean,
+            hudNewHexesCleanText = "+${newHexes.coerceAtLeast(0)}",
+            hudElapsedCleanText = hudElapsedClean,
+            hudManeuverCleanDistanceText = cleanManeuverDistance,
+            hudManeuverCleanInstructionText = cleanManeuverInstruction,
         )
+    }
+
+    private fun formatDurationHhMmSs(totalSeconds: Long): String {
+        val safe = totalSeconds.coerceAtLeast(0L)
+        val hours = safe / 3600L
+        val minutes = (safe % 3600L) / 60L
+        val seconds = safe % 60L
+        return String.format(Locale.US, "%02d:%02d:%02d", hours, minutes, seconds)
     }
 
     fun projectPostRide(

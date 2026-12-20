@@ -48,6 +48,7 @@ import com.traverse.app.observability.AndroidApplicationExitInfoCollector
 import com.traverse.app.observability.AndroidBootMonotonicClock
 import com.traverse.app.observability.AndroidInstallSourceDetector
 import com.traverse.app.observability.AndroidUncaughtExceptionHandlerBridge
+import com.traverse.app.ui.io.AndroidLocationSignalSample
 import com.traverse.app.ui.io.AndroidOfflineVoiceAnnouncer
 import com.traverse.app.ui.io.NoOpRideVoiceAnnouncer
 import com.traverse.app.ui.io.RideVoiceAnnouncing
@@ -64,6 +65,7 @@ import com.traverse.domain.model.UuidV7Generator
 import com.traverse.domain.ports.Clock
 import com.traverse.domain.ports.RecordingPort
 import com.traverse.domain.quest.QuestRouteMetricsCalculator
+import com.traverse.domain.territory.HexNeighborResolver
 import com.traverse.presentation.atlas.AtlasMapIntent
 import com.traverse.presentation.atlas.AtlasMapViewModel
 import com.traverse.presentation.atlas.RegionPackHexIndexPort
@@ -222,6 +224,7 @@ class TraVerseAppGraph private constructor(
     val maintenanceStore: MaintenanceWearController?,
     val voiceGuidanceController: RideVoiceGuidanceController,
     private val _lastLiveCoordinate: MutableStateFlow<GeoCoordinate?>,
+    private val _lastLocationSignal: MutableStateFlow<AndroidLocationSignalSample?>,
     private val activityTracker: CurrentActivityTracker?,
     private val uncaughtExceptionBridge: AndroidUncaughtExceptionHandlerBridge,
     private val appScope: CoroutineScope,
@@ -230,9 +233,17 @@ class TraVerseAppGraph private constructor(
     private val closed = AtomicBoolean(false)
 
     val lastLiveCoordinate: StateFlow<GeoCoordinate?> = _lastLiveCoordinate.asStateFlow()
+    val lastLocationSignal: StateFlow<AndroidLocationSignalSample?> = _lastLocationSignal.asStateFlow()
 
     fun updateLastLiveCoordinate(coord: GeoCoordinate?) {
         _lastLiveCoordinate.value = coord
+    }
+
+    fun updateLastLocationSignal(signal: AndroidLocationSignalSample?) {
+        _lastLocationSignal.value = signal
+        if (signal?.coordinate != null) {
+            _lastLiveCoordinate.value = signal.coordinate
+        }
     }
 
     internal val regionPackDirectory: File
@@ -692,8 +703,20 @@ class TraVerseAppGraph private constructor(
                 cellResolver = { coord -> runCatching { h3.cell(coord, 10) }.getOrNull() },
                 hexCenterResolver = resolvedHexCenter,
                 elevationResolver = { lat, lon -> resolvedDemProvider.elevationMeters(lat, lon) },
-            )
+                rideableHexSnapshotProvider = { packId ->
+                    (resolvedDemProvider as? RegionPackDemProvider)?.rideableHexSnapshot(packId)
+                },
+                neighborResolver = HexNeighborResolver { cell ->
+                    runCatching { h3.gridDiskK1(cell) }.getOrDefault(emptyList())
+                },
+                entitlementEngine = entitlementEngine,
+                clock = clock,
+                waypointIdGenerator = idGenerator::next,
+            ).apply {
+                onIntent(AtlasMapIntent.SetRoutingPreferences(localPreferences.routingPreferences))
+            }
             val lastLiveCoordFlow = MutableStateFlow<GeoCoordinate?>(null)
+            val lastLocationSignalFlow = MutableStateFlow<AndroidLocationSignalSample?>(null)
             val graphRef = AtomicReference<TraVerseAppGraph?>(null)
             val regionPackInstallCoordinator = RegionPackInstallCoordinator(
                 regionPacksRoot = regionPacksRoot,
@@ -977,6 +1000,7 @@ class TraVerseAppGraph private constructor(
                 maintenanceStore = scheduleStore as? MaintenanceWearController,
                 voiceGuidanceController = voiceGuidanceController,
                 _lastLiveCoordinate = lastLiveCoordFlow,
+                _lastLocationSignal = lastLocationSignalFlow,
                 activityTracker = activityTracker,
                 uncaughtExceptionBridge = uncaughtExceptionBridge,
                 appScope = if (ownsScope) parentScope else vmScope,

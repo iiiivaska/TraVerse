@@ -1,5 +1,8 @@
 package com.traverse.app.ui.flows
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -10,425 +13,117 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.traverse.app.di.AppThemeSelection
 import com.traverse.app.ui.components.AtlasBackdropStyle
 import com.traverse.app.ui.components.AtlasMapBackdrop
+import com.traverse.app.ui.components.MapLayerVisibility
 import com.traverse.app.ui.components.TraVerseCompactChipButton
 import com.traverse.app.ui.components.TraVerseElevationChart
 import com.traverse.app.ui.components.TraVerseSecondaryTopBar
 import com.traverse.app.ui.components.hairlineBorder
+import com.traverse.app.ui.components.strongBorder
 import com.traverse.app.ui.model.AtlasDisplayProjection
+import com.traverse.app.ui.model.ElevationScrubReadout
+import com.traverse.app.ui.model.ExactRouteBuilderProjection
 import com.traverse.app.ui.model.ManualRouteBuilderProjection
+import com.traverse.app.ui.model.MapSignalHudProjection
 import com.traverse.app.ui.model.QuestDisplayProjection
-import com.traverse.domain.model.HexId
-import com.traverse.presentation.packs.RegionPackItemUiModel
-import com.traverse.presentation.packs.RegionPackManagerUiState
-import java.util.Locale
-import kotlin.math.roundToInt
 import com.traverse.designsystem.components.TvDownloadRowCard
 import com.traverse.designsystem.components.TvDownloadRowState
-import com.traverse.designsystem.components.TvEmptyStateCard
-import com.traverse.designsystem.components.TvFloatingBarAction
+import com.traverse.designsystem.components.TvHapticCue
+import com.traverse.designsystem.components.TvHaptics
 import com.traverse.designsystem.components.TvIcon
-import com.traverse.designsystem.components.TvInverseHeaderPill
-import com.traverse.designsystem.components.TvLeaderRow
-import com.traverse.designsystem.components.TvLeaderRowAccent
-import com.traverse.designsystem.components.TvPillSelection
-import com.traverse.designsystem.components.TvPillSwitcher
+import com.traverse.designsystem.components.TvIconView
+import com.traverse.designsystem.components.TvMapDetentSheet
+import com.traverse.designsystem.components.TvMotion
 import com.traverse.designsystem.components.TvPrimaryButton
 import com.traverse.designsystem.components.TvPrimaryButtonState
 import com.traverse.designsystem.components.TvSecondaryButton
 import com.traverse.designsystem.components.TvSecondaryButtonState
+import com.traverse.designsystem.components.TvSheetDetent
 import com.traverse.designsystem.components.TvStatusBanner
 import com.traverse.designsystem.components.TvStatusBannerTone
-import com.traverse.designsystem.components.TvTactileDock
 import com.traverse.designsystem.components.TvToast
 import com.traverse.designsystem.components.TvToastTone
-import com.traverse.designsystem.components.TvTopFloatingBar
 import com.traverse.designsystem.generated.LocalTvTheme
+import com.traverse.designsystem.generated.TvTheme
+import com.traverse.designsystem.generated.TvVisualPreset
+import com.traverse.domain.model.HexId
+import com.traverse.domain.model.UuidV7
+import com.traverse.domain.navigation.MapCameraTrackingMode
+import com.traverse.domain.quest.FogLoopStrategy
+import com.traverse.domain.quest.LoopDistancePreset
+import com.traverse.domain.quest.RoadPreference
+import com.traverse.domain.quest.RouteOptimization
+import com.traverse.domain.quest.RoutingPreferences
+import com.traverse.presentation.packs.RegionPackItemUiModel
+import com.traverse.presentation.packs.RegionPackManagerUiState
+import java.util.Locale
+import kotlin.math.roundToInt
 
-@Composable
-private fun AtlasCompactQuestDock(
-    headerTitle: String,
-    atlas: AtlasDisplayProjection,
-    quest: QuestDisplayProjection,
-    manualRoute: ManualRouteBuilderProjection,
-    onStartQuest: () -> Unit,
-    onGenerateNewQuest: () -> Unit,
-    onToggleManualRouteBuilder: () -> Unit,
-    onRemoveManualRouteHex: (HexId) -> Unit,
-    onToggleManualRouteLoop: () -> Unit,
-    onClearManualRoute: () -> Unit,
-    onStartManualRouteRide: () -> Unit,
-    onExportManualRouteGpx: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val theme = LocalTvTheme.current
-
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(
-            topStart = theme.metrics.radiusXl,
-            topEnd = theme.metrics.radiusXl,
-            bottomStart = 0.dp,
-            bottomEnd = 0.dp,
-        ),
-        color = theme.colors.surfaceAtlasDock,
-        border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
-        shadowElevation = 0.dp,
-    ) {
-        if (manualRoute.isActive) {
-            AtlasManualRouteBuilderDockContent(
-                manualRoute = manualRoute,
-                onCloseBuilder = onToggleManualRouteBuilder,
-                onRemoveHex = onRemoveManualRouteHex,
-                onToggleLoop = onToggleManualRouteLoop,
-                onClear = onClearManualRoute,
-                onStartRide = onStartManualRouteRide,
-                onExportGpx = onExportManualRouteGpx,
-            )
-        } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(
-                        horizontal = theme.metrics.safeAreaSide,
-                        vertical = theme.metrics.spacingMd,
-                    ),
-                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
-            ) {
-                TvInverseHeaderPill(
-                    title = headerTitle,
-                    value = atlas.districtProgressValue,
-                )
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(theme.metrics.radiusMd),
-                    color = theme.colors.surfaceAtlasCard,
-                    border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(theme.metrics.spacingMd),
-                        verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
-                    ) {
-                        Text(
-                            text = quest.eyebrowLabel,
-                            style = theme.typography.monoCapsule.textStyle,
-                            color = theme.colors.hudMetricAccent,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = quest.questTitle,
-                            style = theme.typography.headingH2.textStyle.copy(fontWeight = FontWeight.Bold),
-                            color = theme.colors.inkPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = quest.questSubtitle,
-                            style = theme.typography.bodyCaption.textStyle,
-                            color = theme.colors.inkSecondary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = quest.primaryMeta,
-                                style = theme.typography.monoLabel.textStyle.copy(fontWeight = FontWeight.Bold),
-                                color = theme.colors.inkPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = quest.secondaryMeta,
-                                style = theme.typography.monoCapsule.textStyle,
-                                color = theme.colors.inkMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-                TvPrimaryButton(
-                    title = quest.startButtonLabel,
-                    onClick = onStartQuest,
-                    state = if (atlas.isRoutingInProgress) TvPrimaryButtonState.Loading else TvPrimaryButtonState.Default,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
-                ) {
-                    TvSecondaryButton(
-                        title = "НОВЫЙ КВЕСТ",
-                        onClick = onGenerateNewQuest,
-                        state = if (atlas.isRoutingInProgress) TvSecondaryButtonState.Disabled else TvSecondaryButtonState.Default,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TvSecondaryButton(
-                        title = "КОНСТРУКТОР",
-                        onClick = onToggleManualRouteBuilder,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-        }
-    }
+internal fun roadPreferenceShortLabelRu(pref: RoadPreference): String = when (pref) {
+    RoadPreference.BIKE_PATHS_QUIET -> "Велодорожки"
+    RoadPreference.ROADS_FAST -> "Дороги"
+    RoadPreference.MIXED_TRAILS -> "Смешанный"
 }
 
-@Composable
-private fun AtlasManualRouteBuilderDockContent(
-    manualRoute: ManualRouteBuilderProjection,
-    onCloseBuilder: () -> Unit,
-    onRemoveHex: (HexId) -> Unit,
-    onToggleLoop: () -> Unit,
-    onClear: () -> Unit,
-    onStartRide: () -> Unit,
-    onExportGpx: () -> Unit,
-) {
-    val theme = LocalTvTheme.current
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(
-                horizontal = theme.metrics.safeAreaSide,
-                vertical = theme.metrics.spacingMd,
-            ),
-        verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TvInverseHeaderPill(
-                title = "КОНСТРУКТОР",
-                value = "${manualRoute.selectedHexes.size}/${manualRoute.maxHexes} ГЕКСОВ",
-                modifier = Modifier.weight(1f),
-            )
-            TraVerseCompactChipButton(
-                label = "ЗАКРЫТЬ",
-                inverted = false,
-                onClick = onCloseBuilder,
-            )
-        }
-
-        if (!manualRoute.toastMessage.isNullOrBlank()) {
-            TvToast(
-                message = manualRoute.toastMessage,
-                tone = manualRoute.toastTone,
-            )
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (manualRoute.selectedHexes.isEmpty()) {
-                Text(
-                    text = "Тапните 1–5 гексов на карте",
-                    style = theme.typography.bodyCaption.textStyle,
-                    color = theme.colors.inkSecondary,
-                    maxLines = 1,
-                )
-            } else {
-                manualRoute.selectedHexes.forEach { chip ->
-                    ManualHexOrderChip(
-                        number = chip.number,
-                        onClick = { onRemoveHex(chip.hexId) },
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.padding(horizontal = theme.metrics.spacingXs))
-
-            ManualBuilderToggleChip(
-                label = if (manualRoute.returnToOrigin) "↺ ПЕТЛЯ ✓" else "↺ ПЕТЛЯ",
-                selected = manualRoute.returnToOrigin,
-                onClick = onToggleLoop,
-            )
-
-            if (manualRoute.selectedHexes.isNotEmpty()) {
-                TraVerseCompactChipButton(
-                    label = "СБРОСИТЬ",
-                    inverted = false,
-                    onClick = onClear,
-                )
-            }
-        }
-
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(theme.metrics.radiusMd),
-            color = theme.colors.surfaceAtlasCard,
-            border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(theme.metrics.spacingMd),
-                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = if (manualRoute.returnToOrigin) "РУЧНАЯ ПЕТЛЯ · ОФЛАЙН" else "РУЧНОЙ МАРШРУТ · ОФЛАЙН",
-                        style = theme.typography.monoCapsule.textStyle,
-                        color = theme.colors.hudMetricAccent,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = manualRoute.profileTag,
-                        style = theme.typography.monoCapsule.textStyle,
-                        color = theme.colors.inkMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Text(
-                    text = manualRoute.metricsHeadline,
-                    style = theme.typography.monoLabel.textStyle.copy(fontWeight = FontWeight.Bold),
-                    color = theme.colors.inkPrimary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val primaryState = when {
-                manualRoute.isRoutingInProgress -> TvPrimaryButtonState.Loading
-                manualRoute.hasComputedRoute -> TvPrimaryButtonState.Default
-                else -> TvPrimaryButtonState.Disabled
-            }
-            TvPrimaryButton(
-                title = "ПОЕХАТЬ",
-                onClick = onStartRide,
-                state = primaryState,
-                modifier = Modifier.weight(1.4f),
-            )
-            TvSecondaryButton(
-                title = "ЭКСПОРТ .GPX",
-                onClick = onExportGpx,
-                state = if (manualRoute.hasComputedRoute && !manualRoute.isRoutingInProgress) {
-                    TvSecondaryButtonState.Default
-                } else {
-                    TvSecondaryButtonState.Disabled
-                },
-                modifier = Modifier.weight(1f),
-            )
-        }
-    }
+internal fun routeOptimizationShortLabelRu(opt: RouteOptimization): String = when (opt) {
+    RouteOptimization.FASTEST -> "Быстрее"
+    RouteOptimization.FLATTEST -> "Плоский"
+    RouteOptimization.MORE_FOG -> "В туман"
 }
 
-@Composable
-private fun ManualHexOrderChip(
-    number: Int,
-    onClick: () -> Unit,
-) {
-    val theme = LocalTvTheme.current
-    Surface(
-        modifier = Modifier
-            .defaultMinSize(minWidth = theme.metrics.touchMin, minHeight = theme.metrics.touchMin)
-            .semantics { role = Role.Button },
-        shape = RoundedCornerShape(theme.metrics.radiusPill),
-        color = theme.colors.accentAmber,
-        border = BorderStroke(theme.hairlineBorder, theme.colors.accentAmberBorder),
-    ) {
-        Box(
-            modifier = Modifier
-                .defaultMinSize(minWidth = theme.metrics.touchMin, minHeight = theme.metrics.touchMin)
-                .clickable(onClick = onClick)
-                .padding(horizontal = theme.metrics.spacingSm, vertical = theme.metrics.spacingXs),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = "$number ×",
-                style = theme.typography.monoCapsule.textStyle.copy(fontWeight = FontWeight.Bold),
-                color = theme.colors.hudManeuverInk,
-                maxLines = 1,
-            )
-        }
-    }
-}
+internal fun loopPresetShortLabelRu(preset: LoopDistancePreset): String = "${preset.targetKm} км"
 
-@Composable
-private fun ManualBuilderToggleChip(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val theme = LocalTvTheme.current
-    val bgColor = if (selected) theme.colors.accentAmber else theme.colors.surfaceAtlasCard
-    val fgColor = if (selected) theme.colors.hudManeuverInk else theme.colors.inkPrimary
-    val borderColor = if (selected) theme.colors.accentAmberBorder else theme.colors.borderAtlasSubtle
-    Surface(
-        modifier = Modifier
-            .defaultMinSize(minWidth = theme.metrics.touchMin, minHeight = theme.metrics.touchMin)
-            .semantics { role = Role.Button },
-        shape = RoundedCornerShape(theme.metrics.radiusPill),
-        color = bgColor,
-        border = BorderStroke(theme.hairlineBorder, borderColor),
-    ) {
-        Box(
-            modifier = Modifier
-                .defaultMinSize(minWidth = theme.metrics.touchMin, minHeight = theme.metrics.touchMin)
-                .clickable(onClick = onClick)
-                .padding(horizontal = theme.metrics.spacingMd, vertical = theme.metrics.spacingXs),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = label,
-                style = theme.typography.monoCapsule.textStyle.copy(fontWeight = FontWeight.Bold),
-                color = fgColor,
-                maxLines = 1,
-            )
-        }
-    }
-}
+internal const val ROUTE_BUILDER_CLOSE_LOOP_CHIP_LABEL_RU: String = "Замкнуть"
+
+internal fun shouldShowCloseLoopChip(waypointCount: Int): Boolean = waypointCount >= 2
 
 @Composable
 fun MapHomeDefaultScreen(
@@ -447,78 +142,63 @@ fun MapHomeDefaultScreen(
     onStartManualRouteRide: () -> Unit = onStartQuest,
     onExportManualRouteGpx: () -> Unit = {},
     modifier: Modifier = Modifier,
+    exactRoute: ExactRouteBuilderProjection = ExactRouteBuilderProjection(),
+    signalHud: MapSignalHudProjection = MapSignalHudProjection(),
+    layerVisibility: MapLayerVisibility = MapLayerVisibility(),
+    selectedTheme: AppThemeSelection = AppThemeSelection.AUTO,
+    scrubReadout: ElevationScrubReadout? = null,
+    onOpenProgress: () -> Unit = {},
+    onDegradedStatusClick: () -> Unit = {},
+    onSelectTheme: (AppThemeSelection) -> Unit = {},
+    onUpdateLayerVisibility: ((MapLayerVisibility) -> MapLayerVisibility) -> Unit = {},
+    onCycleTrackingMode: () -> Unit = onRecenter,
+    onResetCompassToNorth: () -> Unit = {},
+    onEnterExactRouteBuilder: () -> Unit = onToggleManualRouteBuilder,
+    onExitExactRouteBuilder: () -> Unit = onToggleManualRouteBuilder,
+    onRemoveExactWaypoint: (UuidV7) -> Unit = {},
+    onUndoExactWaypoint: () -> Unit = {},
+    onToggleExactRouteLoop: () -> Unit = onToggleManualRouteLoop,
+    onClearExactRoute: () -> Unit = onClearManualRoute,
+    onSetRoutingPreferences: (RoutingPreferences) -> Unit = {},
+    onSelectSmartLoopPreset: (LoopDistancePreset) -> Unit = {},
+    onSelectSmartLoopStrategy: (FogLoopStrategy) -> Unit = {},
+    onShuffleSmartLoopSector: () -> Unit = onGenerateNewQuest,
+    onStartExactRouteRide: () -> Unit = onStartManualRouteRide,
+    onExportExactRouteGpx: () -> Unit = onExportManualRouteGpx,
+    onScrubElevationFraction: (Float?) -> Unit = {},
+    onMapBottomPaddingChange: (Dp) -> Unit = {},
 ) {
-    val theme = LocalTvTheme.current
-
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(theme.mapFog.ground),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-        ) {
-            AtlasMapBackdrop(
-                style = AtlasBackdropStyle.STANDARD_QUEST,
-                overlayLabel = atlas.privacyOverlayLabel,
-            )
-
-            Column(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = theme.metrics.spacingMd),
-                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
-            ) {
-                TvTopFloatingBar(
-                    title = "TRAVERSE",
-                    actions = listOf(
-                        TvFloatingBarAction("layers", TvIcon.Layers, "Рельеф", onOpenReliefMode),
-                        TvFloatingBarAction("recenter", TvIcon.Recenter, "Обновить атлас", onRecenter),
-                    ),
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = theme.metrics.safeAreaSide),
-                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TvPillSwitcher(
-                        leftTitle = "АТЛАС",
-                        rightTitle = "РЕЛЬЕФ",
-                        selection = TvPillSelection.Left,
-                        onSelect = { selection ->
-                            if (selection == TvPillSelection.Right) onOpenReliefMode()
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                    TraVerseCompactChipButton(
-                        label = "НОЧЬ ☾",
-                        inverted = true,
-                        onClick = onOpenDarkTheme,
-                    )
-                }
-            }
-        }
-
-        AtlasCompactQuestDock(
-            headerTitle = "ОТКРЫТО РАЙОНА",
-            atlas = atlas,
-            quest = quest,
-            manualRoute = manualRoute,
-            onStartQuest = onStartQuest,
-            onGenerateNewQuest = onGenerateNewQuest,
-            onToggleManualRouteBuilder = onToggleManualRouteBuilder,
-            onRemoveManualRouteHex = onRemoveManualRouteHex,
-            onToggleManualRouteLoop = onToggleManualRouteLoop,
-            onClearManualRoute = onClearManualRoute,
-            onStartManualRouteRide = onStartManualRouteRide,
-            onExportManualRouteGpx = onExportManualRouteGpx,
-        )
-    }
+    AtlasMapOperateScreen(
+        atlas = atlas,
+        quest = quest,
+        exactRoute = exactRoute,
+        signalHud = signalHud,
+        layerVisibility = layerVisibility,
+        selectedTheme = selectedTheme,
+        scrubReadout = scrubReadout,
+        onOpenProgress = onOpenProgress,
+        onDegradedStatusClick = onDegradedStatusClick,
+        onSelectTheme = onSelectTheme,
+        onUpdateLayerVisibility = onUpdateLayerVisibility,
+        onCycleTrackingMode = onCycleTrackingMode,
+        onResetCompassToNorth = onResetCompassToNorth,
+        onStartFreeRide = onStartQuest,
+        onEnterExactRouteBuilder = onEnterExactRouteBuilder,
+        onExitExactRouteBuilder = onExitExactRouteBuilder,
+        onRemoveExactWaypoint = onRemoveExactWaypoint,
+        onUndoExactWaypoint = onUndoExactWaypoint,
+        onToggleExactRouteLoop = onToggleExactRouteLoop,
+        onClearExactRoute = onClearExactRoute,
+        onSetRoutingPreferences = onSetRoutingPreferences,
+        onSelectSmartLoopPreset = onSelectSmartLoopPreset,
+        onSelectSmartLoopStrategy = onSelectSmartLoopStrategy,
+        onShuffleSmartLoopSector = onShuffleSmartLoopSector,
+        onStartExactRouteRide = onStartExactRouteRide,
+        onExportExactRouteGpx = onExportExactRouteGpx,
+        onScrubElevationFraction = onScrubElevationFraction,
+        onMapBottomPaddingChange = onMapBottomPaddingChange,
+        modifier = modifier,
+    )
 }
 
 @Composable
@@ -538,76 +218,1396 @@ fun MapHomeDarkScreen(
     onStartManualRouteRide: () -> Unit = onStartEveningQuest,
     onExportManualRouteGpx: () -> Unit = {},
     modifier: Modifier = Modifier,
+    exactRoute: ExactRouteBuilderProjection = ExactRouteBuilderProjection(),
+    signalHud: MapSignalHudProjection = MapSignalHudProjection(),
+    layerVisibility: MapLayerVisibility = MapLayerVisibility(),
+    selectedTheme: AppThemeSelection = AppThemeSelection.VICE,
+    scrubReadout: ElevationScrubReadout? = null,
+    onOpenProgress: () -> Unit = {},
+    onDegradedStatusClick: () -> Unit = {},
+    onSelectTheme: (AppThemeSelection) -> Unit = {},
+    onUpdateLayerVisibility: ((MapLayerVisibility) -> MapLayerVisibility) -> Unit = {},
+    onCycleTrackingMode: () -> Unit = onRecenter,
+    onResetCompassToNorth: () -> Unit = {},
+    onEnterExactRouteBuilder: () -> Unit = onToggleManualRouteBuilder,
+    onExitExactRouteBuilder: () -> Unit = onToggleManualRouteBuilder,
+    onRemoveExactWaypoint: (UuidV7) -> Unit = {},
+    onUndoExactWaypoint: () -> Unit = {},
+    onToggleExactRouteLoop: () -> Unit = onToggleManualRouteLoop,
+    onClearExactRoute: () -> Unit = onClearManualRoute,
+    onSetRoutingPreferences: (RoutingPreferences) -> Unit = {},
+    onSelectSmartLoopPreset: (LoopDistancePreset) -> Unit = {},
+    onSelectSmartLoopStrategy: (FogLoopStrategy) -> Unit = {},
+    onShuffleSmartLoopSector: () -> Unit = onGenerateNewQuest,
+    onStartExactRouteRide: () -> Unit = onStartManualRouteRide,
+    onExportExactRouteGpx: () -> Unit = onExportManualRouteGpx,
+    onScrubElevationFraction: (Float?) -> Unit = {},
+    onMapBottomPaddingChange: (Dp) -> Unit = {},
+) {
+    AtlasMapOperateScreen(
+        atlas = atlas,
+        quest = quest,
+        exactRoute = exactRoute,
+        signalHud = signalHud,
+        layerVisibility = layerVisibility,
+        selectedTheme = selectedTheme,
+        scrubReadout = scrubReadout,
+        onOpenProgress = onOpenProgress,
+        onDegradedStatusClick = onDegradedStatusClick,
+        onSelectTheme = onSelectTheme,
+        onUpdateLayerVisibility = onUpdateLayerVisibility,
+        onCycleTrackingMode = onCycleTrackingMode,
+        onResetCompassToNorth = onResetCompassToNorth,
+        onStartFreeRide = onStartEveningQuest,
+        onEnterExactRouteBuilder = onEnterExactRouteBuilder,
+        onExitExactRouteBuilder = onExitExactRouteBuilder,
+        onRemoveExactWaypoint = onRemoveExactWaypoint,
+        onUndoExactWaypoint = onUndoExactWaypoint,
+        onToggleExactRouteLoop = onToggleExactRouteLoop,
+        onClearExactRoute = onClearExactRoute,
+        onSetRoutingPreferences = onSetRoutingPreferences,
+        onSelectSmartLoopPreset = onSelectSmartLoopPreset,
+        onSelectSmartLoopStrategy = onSelectSmartLoopStrategy,
+        onShuffleSmartLoopSector = onShuffleSmartLoopSector,
+        onStartExactRouteRide = onStartExactRouteRide,
+        onExportExactRouteGpx = onExportExactRouteGpx,
+        onScrubElevationFraction = onScrubElevationFraction,
+        onMapBottomPaddingChange = onMapBottomPaddingChange,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun AtlasMapOperateScreen(
+    atlas: AtlasDisplayProjection,
+    quest: QuestDisplayProjection,
+    exactRoute: ExactRouteBuilderProjection,
+    signalHud: MapSignalHudProjection,
+    layerVisibility: MapLayerVisibility,
+    selectedTheme: AppThemeSelection,
+    scrubReadout: ElevationScrubReadout?,
+    onOpenProgress: () -> Unit,
+    onDegradedStatusClick: () -> Unit,
+    onSelectTheme: (AppThemeSelection) -> Unit,
+    onUpdateLayerVisibility: ((MapLayerVisibility) -> MapLayerVisibility) -> Unit,
+    onCycleTrackingMode: () -> Unit,
+    onResetCompassToNorth: () -> Unit,
+    onStartFreeRide: () -> Unit,
+    onEnterExactRouteBuilder: () -> Unit,
+    onExitExactRouteBuilder: () -> Unit,
+    onRemoveExactWaypoint: (UuidV7) -> Unit,
+    onUndoExactWaypoint: () -> Unit,
+    onToggleExactRouteLoop: () -> Unit,
+    onClearExactRoute: () -> Unit,
+    onSetRoutingPreferences: (RoutingPreferences) -> Unit,
+    onSelectSmartLoopPreset: (LoopDistancePreset) -> Unit,
+    onSelectSmartLoopStrategy: (FogLoopStrategy) -> Unit,
+    onShuffleSmartLoopSector: () -> Unit,
+    onStartExactRouteRide: () -> Unit,
+    onExportExactRouteGpx: () -> Unit,
+    onScrubElevationFraction: (Float?) -> Unit,
+    onMapBottomPaddingChange: (Dp) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
+    val density = LocalDensity.current
+    val view = LocalView.current
+    var containerHeightDp by remember { mutableFloatStateOf(720f) }
+    var sheetDetent by remember { mutableStateOf(TvSheetDetent.Peek) }
+    var showLayersSheet by remember { mutableStateOf(false) }
+    var routeBuilderExpanded by remember { mutableStateOf(false) }
 
-    Column(
+    val rightThumbMargin = theme.metrics.spacingMd + theme.strongBorder
+
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .background(theme.mapFog.ground),
+            .background(theme.mapFog.ground)
+            .onSizeChanged { size ->
+                val measuredDp = with(density) { size.height.toDp().value }
+                if (measuredDp > 0f) {
+                    containerHeightDp = measuredDp
+                }
+            },
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-        ) {
-            AtlasMapBackdrop(
-                style = AtlasBackdropStyle.STANDARD_QUEST,
-                overlayLabel = atlas.privacyOverlayLabel,
-            )
+        AtlasMapBackdrop(
+            style = if (layerVisibility.showRelief) AtlasBackdropStyle.RELIEF_HILLSHADE else AtlasBackdropStyle.STANDARD_QUEST,
+        )
 
-            Column(
+        // Top zone: strictly ONE passive glass pill (Anti-Slop Law #1 & #2)
+        if (exactRoute.isActive) {
+            RouteBuilderTopGlassBar(
+                summaryLine = exactRoute.topSummaryLineRu,
+                canUndo = exactRoute.canUndo,
+                onClose = {
+                    TvHaptics.perform(view, TvHapticCue.LightImpact)
+                    routeBuilderExpanded = false
+                    onExitExactRouteBuilder()
+                },
+                onUndo = {
+                    TvHaptics.perform(view, TvHapticCue.LightImpact)
+                    onUndoExactWaypoint()
+                },
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
-                    .padding(top = theme.metrics.spacingMd),
-                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
-            ) {
-                TvTopFloatingBar(
-                    title = "TRAVERSE",
-                    actions = listOf(
-                        TvFloatingBarAction("layers", TvIcon.Layers, "Рельеф", onOpenReliefMode),
-                        TvFloatingBarAction("recenter", TvIcon.Recenter, "Обновить атлас", onRecenter),
-                    ),
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = theme.metrics.safeAreaSide),
-                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
-                    verticalAlignment = Alignment.CenterVertically,
+                    .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingMd),
+            )
+        } else {
+            PassiveCityProgressPill(
+                cityProgressText = atlas.passiveTopPillText,
+                degradedText = signalHud.degradedPillText,
+                onClick = onOpenProgress,
+                onDegradedClick = onDegradedStatusClick,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = theme.metrics.spacingMd, start = theme.metrics.spacingLg, end = theme.metrics.spacingLg),
+            )
+        }
+
+        // Bottom stack: right-hand Thumb Zone buttons anchored cleanly above the active sheet at any height
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth(),
+            horizontalAlignment = Alignment.End,
+        ) {
+            if (sheetDetent == TvSheetDetent.Peek || exactRoute.isActive) {
+                Column(
+                    modifier = Modifier.padding(end = rightThumbMargin, bottom = theme.metrics.spacingMd),
+                    verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm + theme.strongBorder),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    TvPillSwitcher(
-                        leftTitle = "АТЛАС",
-                        rightTitle = "РЕЛЬЕФ",
-                        selection = TvPillSelection.Left,
-                        onSelect = { selection ->
-                            if (selection == TvPillSelection.Right) onOpenReliefMode()
+                    if (signalHud.shouldShowCompassRose) {
+                        CircularGlassMapButton(
+                            icon = TvIcon.Compass,
+                            contentDescription = "Ориентировать карту на север",
+                            iconRotationDeg = -signalHud.cameraBearingDeg.toFloat(),
+                            active = signalHud.cameraMode == MapCameraTrackingMode.FOLLOW_HEADING_UP,
+                            onClick = {
+                                TvHaptics.perform(view, TvHapticCue.Selection)
+                                onResetCompassToNorth()
+                            },
+                        )
+                    }
+                    CircularGlassMapButton(
+                        icon = TvIcon.Layers,
+                        contentDescription = "Слои карты и темы",
+                        active = showLayersSheet,
+                        onClick = {
+                            TvHaptics.perform(view, TvHapticCue.Selection)
+                            showLayersSheet = true
                         },
-                        modifier = Modifier.weight(1f),
                     )
-                    TraVerseCompactChipButton(
-                        label = "ДЕНЬ ☀",
-                        inverted = true,
-                        onClick = onOpenLightTheme,
+                    CircularGlassMapButton(
+                        icon = if (signalHud.cameraMode == MapCameraTrackingMode.FOLLOW_HEADING_UP) {
+                            TvIcon.Compass
+                        } else {
+                            TvIcon.Recenter
+                        },
+                        contentDescription = when (signalHud.cameraMode) {
+                            MapCameraTrackingMode.FOLLOW_HEADING_UP -> "Режим курса вверх"
+                            MapCameraTrackingMode.FOLLOW_NORTH_UP -> "Центрировать и включить курс вверх"
+                            MapCameraTrackingMode.FREE_PAN -> "Моё местоположение"
+                        },
+                        active = signalHud.cameraMode != MapCameraTrackingMode.FREE_PAN,
+                        onClick = {
+                            TvHaptics.perform(view, TvHapticCue.Selection)
+                            onCycleTrackingMode()
+                        },
                     )
+                }
+            }
+
+            if (exactRoute.isActive) {
+                ExactRouteBuilderSheet(
+                    exactRoute = exactRoute,
+                    quest = quest,
+                    scrubReadout = scrubReadout,
+                    expanded = routeBuilderExpanded,
+                    onToggleExpanded = { routeBuilderExpanded = !routeBuilderExpanded },
+                    onRemoveWaypoint = onRemoveExactWaypoint,
+                    onToggleLoop = onToggleExactRouteLoop,
+                    onClear = onClearExactRoute,
+                    onSetRoutingPreferences = onSetRoutingPreferences,
+                    onSelectSmartLoopPreset = onSelectSmartLoopPreset,
+                    onStartRide = onStartExactRouteRide,
+                    onExportGpx = onExportExactRouteGpx,
+                    onScrubElevationFraction = onScrubElevationFraction,
+                )
+            } else {
+                val matteSheetTheme = remember(theme) {
+                    theme.copy(
+                        colors = theme.colors.copy(
+                            surfaceGlass = theme.colors.surfaceCard.copy(alpha = 0.98f),
+                            surfaceGlassStroke = theme.colors.borderSeparator,
+                        ),
+                    )
+                }
+                CompositionLocalProvider(LocalTvTheme provides matteSheetTheme) {
+                    TvMapDetentSheet(
+                        detent = sheetDetent,
+                        onDetentChange = { next ->
+                            sheetDetent = next
+                            if (next == TvSheetDetent.Peek) {
+                                onScrubElevationFraction(null)
+                            }
+                        },
+                        containerHeight = containerHeightDp.dp,
+                        onMapBottomPaddingChange = onMapBottomPaddingChange,
+                    ) { currentDetent ->
+                        CompositionLocalProvider(LocalTvTheme provides theme) {
+                            AtlasDetentSheetContent(
+                                detent = currentDetent,
+                                quest = quest,
+                                exactRoute = exactRoute,
+                                scrubReadout = scrubReadout,
+                                onExpandToHalf = { sheetDetent = TvSheetDetent.Half },
+                                onEnterRouteBuilder = {
+                                    TvHaptics.perform(view, TvHapticCue.MediumImpact)
+                                    sheetDetent = TvSheetDetent.Peek
+                                    onEnterExactRouteBuilder()
+                                },
+                                onStartFreeRide = {
+                                    TvHaptics.perform(view, TvHapticCue.HeavyImpact)
+                                    onStartFreeRide()
+                                },
+                                onSelectSmartLoopPreset = onSelectSmartLoopPreset,
+                                onSelectSmartLoopStrategy = onSelectSmartLoopStrategy,
+                                onShuffleSmartLoopSector = onShuffleSmartLoopSector,
+                                onSetRoutingPreferences = onSetRoutingPreferences,
+                                onExportGpx = onExportExactRouteGpx,
+                                onScrubElevationFraction = onScrubElevationFraction,
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        AtlasCompactQuestDock(
-            headerTitle = "ОТКРЫТО РАЙОНА",
-            atlas = atlas,
-            quest = quest,
-            manualRoute = manualRoute,
-            onStartQuest = onStartEveningQuest,
-            onGenerateNewQuest = onGenerateNewQuest,
-            onToggleManualRouteBuilder = onToggleManualRouteBuilder,
-            onRemoveManualRouteHex = onRemoveManualRouteHex,
-            onToggleManualRouteLoop = onToggleManualRouteLoop,
-            onClearManualRoute = onClearManualRoute,
-            onStartManualRouteRide = onStartManualRouteRide,
-            onExportManualRouteGpx = onExportManualRouteGpx,
+        // Layers & 3-Theme Sheet (Cube / Horizon / Vice + Auto)
+        AnimatedVisibility(
+            visible = showLayersSheet,
+            enter = fadeIn(animationSpec = TvMotion.themeCrossfade.toTweenSpec()),
+            exit = fadeOut(animationSpec = TvMotion.themeCrossfade.toTweenSpec()),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(theme.colors.inkPrimary.copy(alpha = 0.28f))
+                    .clickable { showLayersSheet = false },
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                MapLayersAndThemeSheet(
+                    layerVisibility = layerVisibility,
+                    selectedTheme = selectedTheme,
+                    onUpdateLayerVisibility = onUpdateLayerVisibility,
+                    onSelectTheme = { next ->
+                        TvHaptics.perform(view, TvHapticCue.LightImpact)
+                        onSelectTheme(next)
+                    },
+                    onClose = { showLayersSheet = false },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = false, onClick = {}),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PassiveCityProgressPill(
+    cityProgressText: String,
+    degradedText: String?,
+    onClick: () -> Unit,
+    onDegradedClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val theme = LocalTvTheme.current
+    Surface(
+        modifier = modifier
+            .heightIn(min = theme.metrics.safeAreaBottom + theme.strongBorder)
+            .semantics { role = Role.Button },
+        shape = RoundedCornerShape(theme.metrics.radiusPill),
+        color = theme.colors.surfaceCard.copy(alpha = 0.98f),
+        border = BorderStroke(theme.hairlineBorder, theme.colors.borderSeparator),
+        shadowElevation = theme.elevation.cardSubtle.elevation,
+    ) {
+        Row(
+            modifier = Modifier
+                .clickable(onClick = onClick)
+                .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingSm),
+            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = cityProgressText,
+                style = theme.typography.bodySecondary.textStyle,
+                color = theme.colors.inkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!degradedText.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .size(theme.metrics.spacingSm)
+                        .clip(CircleShape)
+                        .background(theme.colors.accentSecondary),
+                )
+                Text(
+                    text = degradedText,
+                    style = theme.typography.captionMetric.textStyle,
+                    color = theme.colors.inkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clickable(onClick = onDegradedClick),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RouteBuilderTopGlassBar(
+    summaryLine: String,
+    canUndo: Boolean,
+    onClose: () -> Unit,
+    onUndo: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val theme = LocalTvTheme.current
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(theme.metrics.radiusPill),
+        color = theme.colors.surfaceCard.copy(alpha = 0.98f),
+        border = BorderStroke(theme.hairlineBorder, theme.colors.borderSeparator),
+        shadowElevation = theme.elevation.cardSubtle.elevation,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = theme.metrics.touchMin)
+                .padding(horizontal = theme.metrics.spacingXs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(theme.metrics.touchMin)
+                    .clip(CircleShape)
+                    .clickable(onClick = onClose)
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = "Закрыть конструктор маршрута"
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                TvIconView(
+                    icon = TvIcon.Close,
+                    size = theme.metrics.spacingLg + theme.strongBorder,
+                    tint = theme.colors.inkPrimary,
+                )
+            }
+            Text(
+                text = summaryLine,
+                style = theme.typography.bodySecondary.textStyle,
+                color = theme.colors.inkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f),
+            )
+            Box(
+                modifier = Modifier
+                    .size(theme.metrics.touchMin)
+                    .clip(CircleShape)
+                    .clickable(enabled = canUndo, onClick = onUndo)
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = "Отменить последнюю точку"
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                TvIconView(
+                    icon = TvIcon.Undo,
+                    size = theme.metrics.spacingLg + theme.strongBorder,
+                    tint = if (canUndo) theme.colors.inkPrimary else theme.colors.inkTertiary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CircularGlassMapButton(
+    icon: TvIcon,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    active: Boolean = false,
+    iconRotationDeg: Float = 0f,
+) {
+    val theme = LocalTvTheme.current
+    val buttonSize = theme.metrics.touchMin + theme.metrics.spacingXs
+    Surface(
+        modifier = modifier
+            .size(buttonSize)
+            .semantics {
+                this.contentDescription = contentDescription
+                role = Role.Button
+            },
+        shape = CircleShape,
+        color = theme.colors.surfaceCard.copy(alpha = 0.98f),
+        border = BorderStroke(theme.hairlineBorder, theme.colors.borderSeparator),
+        shadowElevation = theme.elevation.floatingControl.elevation,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            TvIconView(
+                icon = icon,
+                size = theme.metrics.spacingXl,
+                tint = if (active) theme.colors.accentPrimary else theme.colors.inkPrimary,
+                modifier = Modifier.graphicsLayer { rotationZ = iconRotationDeg },
+            )
+        }
+    }
+}
+
+@Composable
+private fun AtlasDetentSheetContent(
+    detent: TvSheetDetent,
+    quest: QuestDisplayProjection,
+    exactRoute: ExactRouteBuilderProjection,
+    scrubReadout: ElevationScrubReadout?,
+    onExpandToHalf: () -> Unit,
+    onEnterRouteBuilder: () -> Unit,
+    onStartFreeRide: () -> Unit,
+    onSelectSmartLoopPreset: (LoopDistancePreset) -> Unit,
+    onSelectSmartLoopStrategy: (FogLoopStrategy) -> Unit,
+    onShuffleSmartLoopSector: () -> Unit,
+    onSetRoutingPreferences: (RoutingPreferences) -> Unit,
+    onExportGpx: () -> Unit,
+    onScrubElevationFraction: (Float?) -> Unit,
+) {
+    val theme = LocalTvTheme.current
+    val buttonHeight = theme.metrics.touchMin + theme.metrics.spacingXs
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (detent == TvSheetDetent.Full) Modifier.verticalScroll(rememberScrollState()) else Modifier),
+        verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+    ) {
+        if (detent == TvSheetDetent.Peek) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm + theme.strongBorder),
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = buttonHeight)
+                        .semantics { role = Role.Button },
+                    shape = RoundedCornerShape(theme.metrics.radiusMd + theme.strongBorder),
+                    color = theme.colors.surfaceElevated,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = buttonHeight)
+                            .clickable(onClick = onEnterRouteBuilder)
+                            .padding(horizontal = theme.metrics.spacingMd),
+                        horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TvIconView(icon = TvIcon.Route, size = theme.metrics.spacingXl, tint = theme.colors.inkPrimary)
+                        Text(
+                            text = "Маршрут",
+                            style = theme.typography.buttonLabel.textStyle,
+                            color = theme.colors.inkPrimary,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = buttonHeight)
+                        .semantics { role = Role.Button },
+                    shape = RoundedCornerShape(theme.metrics.radiusMd + theme.strongBorder),
+                    color = theme.colors.accentPrimary,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = buttonHeight)
+                            .clickable(onClick = onStartFreeRide)
+                            .padding(horizontal = theme.metrics.spacingMd),
+                        horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TvIconView(icon = TvIcon.Play, size = theme.metrics.spacingXl, tint = theme.colors.inkOnAccent)
+                        Text(
+                            text = "Поехать",
+                            style = theme.typography.buttonLabel.textStyle,
+                            color = theme.colors.inkOnAccent,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = theme.metrics.spacing3xl)
+                    .clickable(onClick = onExpandToHalf),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = exactRoute.peekPreviewLineRu,
+                    style = theme.typography.bodySecondary.textStyle,
+                    color = theme.colors.inkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                TvIconView(
+                    icon = TvIcon.ChevronForward,
+                    size = theme.metrics.spacingLg,
+                    tint = theme.colors.inkTertiary,
+                )
+            }
+        } else {
+            // Half & Full detents: Smart Fog Loop presets + interactive elevation scrubbing
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = exactRoute.smartLoopSectorTitleRu?.let { "Петля · $it" } ?: "Свежий круг в туман",
+                        style = theme.typography.sectionTitle.textStyle,
+                        color = theme.colors.inkPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = exactRoute.topSummaryLineRu,
+                        style = theme.typography.bodySecondary.textStyle,
+                        color = theme.colors.inkSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Surface(
+                    modifier = Modifier
+                        .heightIn(min = theme.metrics.touchMin)
+                        .semantics { role = Role.Button },
+                    shape = RoundedCornerShape(theme.metrics.radiusPill),
+                    color = theme.colors.surfaceElevated,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clickable(onClick = onShuffleSmartLoopSector)
+                            .padding(horizontal = theme.metrics.spacingMd, vertical = theme.metrics.spacingSm),
+                        horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TvIconView(icon = TvIcon.Refresh, size = theme.metrics.spacingLg, tint = theme.colors.inkPrimary)
+                        Text(
+                            text = "Другой сектор",
+                            style = theme.typography.captionMetric.textStyle,
+                            color = theme.colors.inkPrimary,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+
+            SmartLoopPresetRow(
+                selectedPreset = exactRoute.smartLoopPreset,
+                onSelectPreset = onSelectSmartLoopPreset,
+            )
+
+            // INVARIANT: >= 20dp horizontal inset preserves Android Predictive Back edge gesture zone.
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = theme.metrics.spacingXs),
+                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+            ) {
+                if (scrubReadout != null) {
+                    Text(
+                        text = "${scrubReadout.distanceKmText} · ${scrubReadout.altitudeMetersText} · уклон ${scrubReadout.gradePercentText}",
+                        style = theme.typography.captionMetric.textStyle,
+                        color = theme.colors.accentPrimary,
+                        maxLines = 1,
+                    )
+                }
+                TraVerseElevationChart(
+                    peakLabel = if (quest.hasDemData) quest.reliefPeakLabel else "",
+                    elevationProfileMeters = quest.elevationProfileMeters,
+                    scrubbedFraction = scrubReadout?.fraction,
+                    onScrubFractionChange = onScrubElevationFraction,
+                )
+            }
+
+            if (detent == TvSheetDetent.Full) {
+                SegmentedControlRow(
+                    label = "Режим петли",
+                    options = listOf(
+                        FogLoopStrategy.MAX_NEW_HEXES to "В туман",
+                        FogLoopStrategy.FAST_RECON to "Быстрая разведка",
+                    ),
+                    selected = exactRoute.smartLoopStrategy,
+                    onSelect = onSelectSmartLoopStrategy,
+                )
+                SegmentedControlRow(
+                    label = "Дороги",
+                    options = RoadPreference.entries.map { it to roadPreferenceShortLabelRu(it) },
+                    selected = exactRoute.routingPreferences.roadPreference,
+                    onSelect = { road ->
+                        onSetRoutingPreferences(exactRoute.routingPreferences.copy(roadPreference = road))
+                    },
+                )
+                SegmentedControlRow(
+                    label = "Приоритет",
+                    options = RouteOptimization.entries.map { it to routeOptimizationShortLabelRu(it) },
+                    selected = exactRoute.routingPreferences.optimization,
+                    onSelect = { opt ->
+                        onSetRoutingPreferences(exactRoute.routingPreferences.copy(optimization = opt))
+                    },
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = theme.metrics.touchHudSecondary)
+                        .semantics { role = Role.Button },
+                    shape = RoundedCornerShape(theme.metrics.radiusLg),
+                    color = theme.colors.accentPrimary,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = theme.metrics.touchHudSecondary)
+                            .clickable(onClick = onStartFreeRide)
+                            .padding(horizontal = theme.metrics.spacingLg),
+                        horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TvIconView(icon = TvIcon.Play, size = theme.metrics.spacingXl, tint = theme.colors.inkOnAccent)
+                        Text(
+                            text = "Поехать по маршруту",
+                            style = theme.typography.buttonLabel.textStyle,
+                            color = theme.colors.inkOnAccent,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Surface(
+                    modifier = Modifier
+                        .size(theme.metrics.touchHudSecondary)
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = "Экспорт маршрута в GPX"
+                        },
+                    shape = RoundedCornerShape(theme.metrics.radiusLg),
+                    color = theme.colors.surfaceElevated,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable(enabled = exactRoute.hasComputedRoute, onClick = onExportGpx),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        TvIconView(
+                            icon = TvIcon.Share,
+                            size = theme.metrics.spacingXl,
+                            tint = if (exactRoute.hasComputedRoute) theme.colors.inkPrimary else theme.colors.inkTertiary,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExactRouteBuilderSheet(
+    exactRoute: ExactRouteBuilderProjection,
+    quest: QuestDisplayProjection,
+    scrubReadout: ElevationScrubReadout?,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+    onRemoveWaypoint: (UuidV7) -> Unit,
+    onToggleLoop: () -> Unit,
+    onClear: () -> Unit,
+    onSetRoutingPreferences: (RoutingPreferences) -> Unit,
+    onSelectSmartLoopPreset: (LoopDistancePreset) -> Unit,
+    onStartRide: () -> Unit,
+    onExportGpx: () -> Unit,
+    onScrubElevationFraction: (Float?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val theme = LocalTvTheme.current
+    val sheetCorner = theme.metrics.radiusXl + theme.metrics.spacingXs
+    val iconButtonSize = theme.metrics.touchMin + theme.metrics.spacingXs
+    val compactPillHeight = theme.metrics.spacing3xl + theme.strongBorder
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(topStart = sheetCorner, topEnd = sheetCorner, bottomStart = 0.dp, bottomEnd = 0.dp),
+        color = theme.colors.surfaceCard.copy(alpha = 0.98f),
+        border = BorderStroke(theme.hairlineBorder, theme.colors.borderSeparator),
+        shadowElevation = theme.elevation.dock.elevation,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(
+                    start = theme.metrics.spacingLg,
+                    end = theme.metrics.spacingLg,
+                    top = theme.metrics.spacingSm,
+                    bottom = theme.metrics.spacingLg,
+                ),
+            verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .size(width = theme.metrics.spacing3xl + theme.metrics.spacingSm, height = theme.metrics.spacingXs)
+                    .clip(RoundedCornerShape(theme.metrics.radiusPill))
+                    .background(theme.colors.inkPrimary.copy(alpha = 0.20f))
+                    .clickable(onClick = onToggleExpanded),
+            )
+
+            if (!exactRoute.toastMessage.isNullOrBlank()) {
+                TvToast(message = exactRoute.toastMessage, tone = exactRoute.toastTone)
+            }
+
+            if (exactRoute.waypoints.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    exactRoute.waypoints.forEach { wp ->
+                        Surface(
+                            modifier = Modifier
+                                .height(compactPillHeight)
+                                .semantics {
+                                    role = Role.Button
+                                    contentDescription = "Удалить точку ${wp.number}"
+                                },
+                            shape = RoundedCornerShape(theme.metrics.radiusPill),
+                            color = theme.colors.surfaceElevated,
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .clickable { onRemoveWaypoint(wp.id) }
+                                    .padding(horizontal = theme.metrics.spacingMd),
+                                horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "${wp.number}",
+                                    style = theme.typography.metricInline.textStyle,
+                                    color = theme.colors.inkPrimary,
+                                )
+                                TvIconView(
+                                    icon = TvIcon.Close,
+                                    size = theme.metrics.spacingMd + theme.strongBorder,
+                                    tint = theme.colors.inkSecondary,
+                                )
+                            }
+                        }
+                    }
+
+                    if (shouldShowCloseLoopChip(exactRoute.waypoints.size)) {
+                        Surface(
+                            modifier = Modifier
+                                .height(compactPillHeight)
+                                .semantics {
+                                    role = Role.Button
+                                    selected = exactRoute.returnToOrigin
+                                },
+                            shape = RoundedCornerShape(theme.metrics.radiusPill),
+                            color = if (exactRoute.returnToOrigin) theme.colors.accentPrimaryTint else theme.colors.surfaceElevated,
+                            border = if (exactRoute.returnToOrigin) {
+                                BorderStroke(theme.hairlineBorder, theme.colors.accentPrimary)
+                            } else {
+                                null
+                            },
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .clickable(onClick = onToggleLoop)
+                                    .padding(horizontal = theme.metrics.spacingMd),
+                                horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                TvIconView(
+                                    icon = TvIcon.Loop,
+                                    size = theme.metrics.spacingLg,
+                                    tint = if (exactRoute.returnToOrigin) theme.colors.accentPrimary else theme.colors.inkPrimary,
+                                )
+                                Text(
+                                    text = ROUTE_BUILDER_CLOSE_LOOP_CHIP_LABEL_RU,
+                                    style = theme.typography.captionMetric.textStyle,
+                                    color = if (exactRoute.returnToOrigin) theme.colors.accentPrimary else theme.colors.inkPrimary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Block 1: Smart Fog Loop 1-tap (15 / 30 / 50 km compact 34dp pills)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TvIconView(icon = TvIcon.Loop, size = theme.metrics.spacingLg, tint = theme.colors.inkSecondary)
+                    Text(
+                        text = "Умная петля",
+                        style = theme.typography.bodySecondary.textStyle,
+                        color = theme.colors.inkSecondary,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs)) {
+                    LoopDistancePreset.entries.forEach { preset ->
+                        val active = exactRoute.smartLoopPreset == preset && exactRoute.waypoints.isEmpty() && exactRoute.hasComputedRoute
+                        Surface(
+                            modifier = Modifier
+                                .height(compactPillHeight)
+                                .semantics {
+                                    role = Role.Button
+                                    selected = active
+                                },
+                            shape = RoundedCornerShape(theme.metrics.radiusPill),
+                            color = if (active) theme.colors.accentPrimaryTint else theme.colors.surfaceElevated,
+                            border = if (active) BorderStroke(theme.hairlineBorder, theme.colors.accentPrimary) else null,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clickable { onSelectSmartLoopPreset(preset) }
+                                    .padding(horizontal = theme.metrics.spacingMd),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = loopPresetShortLabelRu(preset),
+                                    style = theme.typography.captionMetric.textStyle,
+                                    color = if (active) theme.colors.accentPrimary else theme.colors.inkPrimary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Block 2: Valhalla RoadPreference & RouteOptimization native segmented controls
+            SegmentedControlRow(
+                label = "Дороги",
+                options = RoadPreference.entries.map { it to roadPreferenceShortLabelRu(it) },
+                selected = exactRoute.routingPreferences.roadPreference,
+                onSelect = { road ->
+                    onSetRoutingPreferences(exactRoute.routingPreferences.copy(roadPreference = road))
+                },
+            )
+            SegmentedControlRow(
+                label = "Приоритет",
+                options = RouteOptimization.entries.map { it to routeOptimizationShortLabelRu(it) },
+                selected = exactRoute.routingPreferences.optimization,
+                onSelect = { opt ->
+                    onSetRoutingPreferences(exactRoute.routingPreferences.copy(optimization = opt))
+                },
+            )
+
+            if (expanded && quest.elevationProfileMeters.size >= 2) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = theme.metrics.spacingXs),
+                    verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                ) {
+                    if (scrubReadout != null) {
+                        Text(
+                            text = "${scrubReadout.distanceKmText} · ${scrubReadout.altitudeMetersText} · ${scrubReadout.gradePercentText}",
+                            style = theme.typography.captionMetric.textStyle,
+                            color = theme.colors.accentPrimary,
+                        )
+                    }
+                    TraVerseElevationChart(
+                        peakLabel = if (quest.hasDemData) quest.reliefPeakLabel else "",
+                        elevationProfileMeters = quest.elevationProfileMeters,
+                        scrubbedFraction = scrubReadout?.fraction,
+                        onScrubFractionChange = onScrubElevationFraction,
+                    )
+                }
+            }
+
+            // Block 3: Bottom actions (Clear + Export GPX + Primary Поехать)
+            val canClear = exactRoute.waypoints.isNotEmpty() || exactRoute.hasComputedRoute
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm + theme.strongBorder),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .size(iconButtonSize)
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = "Очистить маршрут"
+                        },
+                    shape = RoundedCornerShape(theme.metrics.radiusMd + theme.strongBorder),
+                    color = theme.colors.surfaceElevated,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable(enabled = canClear, onClick = onClear),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        TvIconView(
+                            icon = TvIcon.Trash,
+                            size = theme.metrics.spacingXl,
+                            tint = if (canClear) theme.colors.inkPrimary else theme.colors.inkTertiary,
+                        )
+                    }
+                }
+                Surface(
+                    modifier = Modifier
+                        .size(iconButtonSize)
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = "Экспорт GPX"
+                        },
+                    shape = RoundedCornerShape(theme.metrics.radiusMd + theme.strongBorder),
+                    color = theme.colors.surfaceElevated,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable(enabled = exactRoute.hasComputedRoute && !exactRoute.isRoutingInProgress, onClick = onExportGpx),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        TvIconView(
+                            icon = TvIcon.Share,
+                            size = theme.metrics.spacingXl,
+                            tint = if (exactRoute.hasComputedRoute) theme.colors.inkPrimary else theme.colors.inkTertiary,
+                        )
+                    }
+                }
+                val startEnabled = exactRoute.hasComputedRoute && !exactRoute.isRoutingInProgress
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = iconButtonSize)
+                        .semantics { role = Role.Button },
+                    shape = RoundedCornerShape(theme.metrics.radiusMd + theme.strongBorder),
+                    color = if (startEnabled) theme.colors.accentPrimary else theme.colors.surfaceElevated,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = iconButtonSize)
+                            .clickable(enabled = startEnabled, onClick = onStartRide)
+                            .padding(horizontal = theme.metrics.spacingLg),
+                        horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TvIconView(
+                            icon = TvIcon.Play,
+                            size = theme.metrics.spacingXl,
+                            tint = if (startEnabled) theme.colors.inkOnAccent else theme.colors.inkTertiary,
+                        )
+                        Text(
+                            text = if (exactRoute.isRoutingInProgress) "Считаем…" else "Поехать",
+                            style = theme.typography.buttonLabel.textStyle,
+                            color = if (startEnabled) theme.colors.inkOnAccent else theme.colors.inkTertiary,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SmartLoopPresetRow(
+    selectedPreset: LoopDistancePreset,
+    onSelectPreset: (LoopDistancePreset) -> Unit,
+) {
+    val theme = LocalTvTheme.current
+    val segmentHeight = theme.metrics.touchMin
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(theme.metrics.radiusMd))
+            .background(theme.colors.surfaceElevated)
+            .padding(theme.metrics.spacingXs),
+        horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+    ) {
+        LoopDistancePreset.entries.forEach { preset ->
+            val active = preset == selectedPreset
+            Surface(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(segmentHeight)
+                    .semantics {
+                        role = Role.Tab
+                        selected = active
+                    },
+                shape = RoundedCornerShape(theme.metrics.radiusSm + theme.strongBorder),
+                color = if (active) theme.colors.surfaceCard else Color.Transparent,
+                shadowElevation = if (active) theme.elevation.cardSubtle.elevation else 0.dp,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(segmentHeight)
+                        .clickable { onSelectPreset(preset) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = loopPresetShortLabelRu(preset),
+                        style = theme.typography.metricInline.textStyle,
+                        color = if (active) theme.colors.inkPrimary else theme.colors.inkSecondary,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T> SegmentedControlRow(
+    label: String,
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+) {
+    val theme = LocalTvTheme.current
+    val segmentHeight = theme.metrics.spacing3xl + theme.metrics.spacingXs
+    Column(verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs)) {
+        Text(
+            text = label,
+            style = theme.typography.captionMetric.textStyle,
+            color = theme.colors.inkSecondary,
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(theme.metrics.radiusMd))
+                .background(theme.colors.surfaceElevated)
+                .padding(theme.metrics.spacingXs),
+            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+        ) {
+            options.forEach { (value, title) ->
+                val active = value == selected
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(segmentHeight)
+                        .semantics {
+                            role = Role.Tab
+                            this.selected = active
+                        },
+                    shape = RoundedCornerShape(theme.metrics.radiusSm + theme.strongBorder),
+                    color = if (active) theme.colors.surfaceCard else Color.Transparent,
+                    shadowElevation = if (active) theme.elevation.cardSubtle.elevation else 0.dp,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(segmentHeight)
+                            .clickable { onSelect(value) }
+                            .padding(horizontal = theme.metrics.spacingXs),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = title,
+                            style = theme.typography.captionMetric.textStyle,
+                            color = if (active) theme.colors.inkPrimary else theme.colors.inkSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MapLayersAndThemeSheet(
+    layerVisibility: MapLayerVisibility,
+    selectedTheme: AppThemeSelection,
+    onUpdateLayerVisibility: ((MapLayerVisibility) -> MapLayerVisibility) -> Unit,
+    onSelectTheme: (AppThemeSelection) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val theme = LocalTvTheme.current
+    val sheetCorner = theme.metrics.radiusXl + theme.metrics.spacingXs
+
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(topStart = sheetCorner, topEnd = sheetCorner, bottomStart = 0.dp, bottomEnd = 0.dp),
+        color = theme.colors.surfaceBase,
+        shadowElevation = theme.elevation.dock.elevation,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingLg),
+            verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Слои карты",
+                    style = theme.typography.sectionTitle.textStyle,
+                    color = theme.colors.inkPrimary,
+                )
+                Box(
+                    modifier = Modifier
+                        .size(theme.metrics.touchMin)
+                        .clip(CircleShape)
+                        .clickable(onClick = onClose)
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = "Закрыть слои карты"
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    TvIconView(icon = TvIcon.Close, size = theme.metrics.spacingXl, tint = theme.colors.inkPrimary)
+                }
+            }
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(theme.metrics.radiusLg),
+                color = theme.colors.surfaceCard,
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    LayerSwitchRow(
+                        title = "Туман войны",
+                        checked = layerVisibility.showFog,
+                        onCheckedChange = { checked -> onUpdateLayerVisibility { it.copy(showFog = checked) } },
+                    )
+                    HorizontalDivider(thickness = theme.hairlineBorder, color = theme.colors.borderSeparator)
+                    LayerSwitchRow(
+                        title = "Велодорожки",
+                        checked = layerVisibility.showCycleways,
+                        onCheckedChange = { checked -> onUpdateLayerVisibility { it.copy(showCycleways = checked) } },
+                    )
+                    HorizontalDivider(thickness = theme.hairlineBorder, color = theme.colors.borderSeparator)
+                    LayerSwitchRow(
+                        title = "Рельеф и высоты",
+                        checked = layerVisibility.showRelief,
+                        onCheckedChange = { checked -> onUpdateLayerVisibility { it.copy(showRelief = checked) } },
+                    )
+                    HorizontalDivider(thickness = theme.hairlineBorder, color = theme.colors.borderSeparator)
+                    LayerSwitchRow(
+                        title = "Объёмные здания",
+                        checked = layerVisibility.showBuildings3d,
+                        onCheckedChange = { checked -> onUpdateLayerVisibility { it.copy(showBuildings3d = checked) } },
+                    )
+                }
+            }
+
+            Text(
+                text = "Оформление",
+                style = theme.typography.sectionTitle.textStyle,
+                color = theme.colors.inkPrimary,
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+            ) {
+                AppThemeSelection.entries.forEach { option ->
+                    ThemeQuickSwatchCard(
+                        selection = option,
+                        isSelected = option == selectedTheme,
+                        onClick = { onSelectTheme(option) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LayerSwitchRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val theme = LocalTvTheme.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = theme.metrics.touchHudSecondary)
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = theme.metrics.spacingLg),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title,
+            style = theme.typography.bodyPrimary.textStyle,
+            color = theme.colors.inkPrimary,
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = theme.colors.inkOnAccent,
+                checkedTrackColor = theme.colors.accentPrimary,
+                checkedBorderColor = theme.colors.accentPrimary,
+                uncheckedThumbColor = theme.colors.inkTertiary,
+                uncheckedTrackColor = theme.colors.surfaceElevated,
+                uncheckedBorderColor = theme.colors.borderControl,
+            ),
+        )
+    }
+}
+
+@Composable
+private fun ThemeQuickSwatchCard(
+    selection: AppThemeSelection,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val theme = LocalTvTheme.current
+    val cubePreview = remember { TvTheme.resolve(TvVisualPreset.CUBE) }
+    val vicePreview = remember { TvTheme.resolve(TvVisualPreset.VICE) }
+    val previewTheme = remember(selection) {
+        when (selection) {
+            AppThemeSelection.AUTO -> cubePreview
+            AppThemeSelection.CUBE -> cubePreview
+            AppThemeSelection.HORIZON -> TvTheme.resolve(TvVisualPreset.HORIZON)
+            AppThemeSelection.VICE -> vicePreview
+        }
+    }
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(theme.metrics.radiusMd))
+            .clickable(onClick = onClick)
+            .semantics {
+                role = Role.RadioButton
+                selected = isSelected
+            }
+            .padding(vertical = theme.metrics.spacingXs),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(theme.metrics.touchMin),
+            shape = RoundedCornerShape(theme.metrics.radiusMd),
+            color = previewTheme.mapFog.ground,
+            border = BorderStroke(
+                width = if (isSelected) theme.strongBorder else theme.hairlineBorder,
+                color = if (isSelected) theme.colors.accentPrimary else theme.colors.borderControl,
+            ),
+        ) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (selection == AppThemeSelection.AUTO) {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .background(cubePreview.mapFog.ground),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .background(vicePreview.mapFog.ground),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth(0.68f)
+                            .height(theme.metrics.spacingXs + theme.strongBorder)
+                            .clip(RoundedCornerShape(theme.metrics.radiusPill)),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .background(cubePreview.mapFog.plannedRoute),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .background(vicePreview.mapFog.plannedRoute),
+                        )
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.68f)
+                            .height(theme.metrics.spacingXs + theme.strongBorder)
+                            .clip(RoundedCornerShape(theme.metrics.radiusPill))
+                            .background(previewTheme.mapFog.plannedRoute),
+                    )
+                }
+            }
+        }
+        Text(
+            text = selection.labelRu,
+            style = theme.typography.captionMetric.textStyle,
+            color = if (isSelected) theme.colors.accentPrimary else theme.colors.inkSecondary,
+            maxLines = 1,
         )
     }
 }
@@ -638,15 +1638,15 @@ fun MapHomeOfflineScreen(
             onDismissRequest = { pendingDeletePack = null },
             title = {
                 Text(
-                    text = "Удалить «${target.displayName}» с диска?",
-                    style = theme.typography.headingH2.textStyle.copy(fontWeight = FontWeight.Bold),
+                    text = "Удалить карту «${target.displayName}»?",
+                    style = theme.typography.sectionTitle.textStyle,
                     color = theme.colors.inkPrimary,
                 )
             },
             text = {
                 Text(
-                    text = "Файлы карты и роутинга (${formatPackSizeMiB(target.sizeMiB)}) будут удалены с устройства. Ваши заезды и открытые гексы H3 сохранятся. На Free домашний регион и 30-дневное окно смены сохраняются.",
-                    style = theme.typography.bodyRegular.textStyle,
+                    text = "Карта (${formatPackSizeMiB(target.sizeMiB)}) будет удалена с телефона. Ваши поездки и открытая территория сохранятся.",
+                    style = theme.typography.bodySecondary.textStyle,
                     color = theme.colors.inkSecondary,
                 )
             },
@@ -659,7 +1659,7 @@ fun MapHomeOfflineScreen(
                 ) {
                     Text(
                         text = "Удалить",
-                        style = theme.typography.monoLabel.textStyle.copy(fontWeight = FontWeight.Bold),
+                        style = theme.typography.buttonLabel.textStyle,
                         color = theme.colors.accentTimerRed,
                     )
                 }
@@ -668,7 +1668,7 @@ fun MapHomeOfflineScreen(
                 TextButton(onClick = { pendingDeletePack = null }) {
                     Text(
                         text = "Отмена",
-                        style = theme.typography.monoLabel.textStyle,
+                        style = theme.typography.buttonLabel.textStyle,
                         color = theme.colors.inkSecondary,
                     )
                 }
@@ -683,7 +1683,7 @@ fun MapHomeOfflineScreen(
     ) {
         TraVerseSecondaryTopBar(
             parentLabel = "Настройки",
-            screenTitle = "Офлайн-паки",
+            screenTitle = "Офлайн-карты",
             onBack = onBackToOnlineMap,
         )
 
@@ -693,77 +1693,30 @@ fun MapHomeOfflineScreen(
                 .weight(1f)
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = theme.metrics.safeAreaSide, vertical = theme.metrics.spacingMd),
+                .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingMd),
             verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
         ) {
-            TvInverseHeaderPill(
-                title = "ОФЛАЙН-ПАКИ · VALHALLA ON-DEVICE",
-                value = if (packManager.isProUnlocked) {
-                    "PRO · БЕЗЛИМИТ"
-                } else {
-                    "FREE · ${packManager.downloadedPackCount}/${packManager.freeMaxDownloadedPacks} ПАК"
-                },
-            )
-
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(theme.metrics.radiusLg),
-                color = theme.colors.surfaceAtlasCard,
-                border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(theme.metrics.spacingMd),
-                    verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
-                ) {
-                    TvLeaderRow(
-                        label = "ГЛОБАЛЬНАЯ КАРТА Z0–Z6",
-                        value = "ВСТРОЕНА · 2.2 МБ",
-                        accent = TvLeaderRowAccent.Cobalt,
-                    )
-                    Text(
-                        text = "Весь мир виден офлайн на любом масштабе. Скачайте региональный пак для детальных улиц, велодорожек и офлайн-роутинга Valhalla.",
-                        style = theme.typography.bodyCaption.textStyle,
-                        color = theme.colors.inkSecondary,
-                    )
-                }
-            }
-
             if (!packManager.isProUnlocked && !packManager.freeLimitBannerMessage.isNullOrBlank()) {
                 TvStatusBanner(
-                    title = if (packManager.homePackCooldownDaysRemaining != null) {
-                        "ОГРАНИЧЕНИЕ FREE · COOLDOWN ${packManager.homePackCooldownDaysRemaining} ДН."
-                    } else {
-                        "ЛИМИТ FREE · 1 СКАЧАННЫЙ РЕГИОН"
-                    },
+                    title = "Доступен 1 офлайн-регион",
                     message = packManager.freeLimitBannerMessage.orEmpty(),
                     tone = TvStatusBannerTone.Amber,
                 )
                 TvSecondaryButton(
-                    title = "ОТКРЫТЬ БЕЗЛИМИТ РЕГИОНОВ В TRAVERSE PRO",
+                    title = "Открыть все регионы в Pro",
                     onClick = onOpenPaywall,
                 )
             }
 
             if (!packManager.errorMessage.isNullOrBlank()) {
-                TvToast(
-                    message = packManager.errorMessage.orEmpty(),
-                    tone = TvToastTone.Error,
-                )
+                TvToast(message = packManager.errorMessage.orEmpty(), tone = TvToastTone.Error)
             }
-
-            Text(
-                text = "ДОСТУПНЫЕ РЕГИОНЫ (${packManager.packs.size})",
-                style = theme.typography.monoCapsule.textStyle,
-                color = theme.colors.inkMuted,
-            )
 
             if (packManager.packs.isEmpty()) {
                 TvDownloadRowCard(
                     title = atlas.activePackName,
                     subtitle = atlas.activePackSummary,
-                    actionLabel = if (atlas.activePackSizeMb > 0) "ГОТОВ" else "НЕТ",
+                    actionLabel = if (atlas.activePackSizeMb > 0) "Готово" else "Нет",
                     state = if (atlas.activePackSizeMb > 0) TvDownloadRowState.Installed else TvDownloadRowState.Default,
                     onActionClick = onRecenter,
                 )
@@ -780,45 +1733,19 @@ fun MapHomeOfflineScreen(
                 }
             }
 
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(theme.metrics.radiusLg),
-                color = theme.colors.surfaceAtlasDock,
-                border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(theme.metrics.spacingMd),
-                    verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
-                ) {
-                    TvLeaderRow(
-                        label = "АКТИВНЫЙ КВЕСТ",
-                        value = if (quest.hasRoute) "${quest.primaryMeta} · 0 КБ СЕТИ" else "0 КБ СЕТИ · ОФЛАЙН ГОТОВ",
-                        accent = TvLeaderRowAccent.Cobalt,
-                    )
-                    TvLeaderRow(
-                        label = "ПРОФИЛЬ VALHALLA",
-                        value = quest.profile.upperTagRu,
-                        accent = TvLeaderRowAccent.Default,
-                    )
-                    if (!questExportStatusMessage.isNullOrBlank()) {
-                        TvToast(
-                            message = questExportStatusMessage,
-                            tone = questExportStatusTone,
-                        )
-                    }
-                    TvPrimaryButton(
-                        title = "ПОЕХАЛИ ОФЛАЙН",
-                        onClick = onStartOfflineRide,
-                    )
-                    TvSecondaryButton(
-                        title = "ЭКСПОРТ КВЕСТА В .GPX (GARMIN / WAHOO)",
-                        onClick = onExportQuestGpx,
-                        state = if (quest.hasRoute) TvSecondaryButtonState.Default else TvSecondaryButtonState.Disabled,
-                    )
-                }
+            if (!questExportStatusMessage.isNullOrBlank()) {
+                TvToast(message = questExportStatusMessage, tone = questExportStatusTone)
             }
+
+            TvPrimaryButton(
+                title = "Начать поездку офлайн",
+                onClick = onStartOfflineRide,
+            )
+            TvSecondaryButton(
+                title = "Экспорт маршрута в GPX",
+                onClick = onExportQuestGpx,
+                state = if (quest.hasRoute) TvSecondaryButtonState.Default else TvSecondaryButtonState.Disabled,
+            )
         }
     }
 }
@@ -834,21 +1761,16 @@ private fun RegionPackManagerItemCard(
 ) {
     val theme = LocalTvTheme.current
     val sizeText = formatPackSizeMiB(pack.sizeMiB)
-    val hexText = if (pack.totalRideableHexCount > 0L) " · ${pack.totalRideableHexCount} гексов" else ""
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(theme.metrics.radiusLg),
-        color = if (pack.isActive) theme.colors.surfaceAtlasDock else theme.colors.surfaceAtlasCard,
-        border = BorderStroke(
-            theme.hairlineBorder,
-            if (pack.isActive) theme.colors.borderStrong else theme.colors.borderAtlasSubtle,
-        ),
+        color = theme.colors.surfaceCard,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(theme.metrics.spacingMd),
+                .padding(theme.metrics.spacingLg),
             verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
         ) {
             Row(
@@ -859,35 +1781,21 @@ private fun RegionPackManagerItemCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = pack.displayName,
-                        style = theme.typography.headingH2.textStyle.copy(fontWeight = FontWeight.Bold),
+                        style = theme.typography.sectionTitle.textStyle,
                         color = theme.colors.inkPrimary,
                     )
                     Text(
-                        text = "$sizeText$hexText · ${pack.packId}",
-                        style = theme.typography.bodyCaption.textStyle,
+                        text = if (showHomeBadge) "$sizeText · Основной регион" else sizeText,
+                        style = theme.typography.bodySecondary.textStyle,
                         color = theme.colors.inkSecondary,
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs)) {
-                    if (pack.isActive) {
-                        TraVerseCompactChipButton(
-                            label = "АКТИВНЫЙ",
-                            inverted = true,
-                            onClick = {},
-                        )
-                    } else if (pack.isDownloaded) {
-                        TraVerseCompactChipButton(
-                            label = "УСТАНОВЛЕН",
-                            inverted = false,
-                            onClick = onActivate,
-                        )
-                    } else if (showHomeBadge) {
-                        TraVerseCompactChipButton(
-                            label = "ДОМАШНИЙ",
-                            inverted = false,
-                            onClick = onDownload,
-                        )
-                    }
+                if (pack.isActive) {
+                    Text(
+                        text = "Активен",
+                        style = theme.typography.captionMetric.textStyle,
+                        color = theme.colors.accentPrimary,
+                    )
                 }
             }
 
@@ -896,8 +1804,8 @@ private fun RegionPackManagerItemCard(
                 LinearProgressIndicator(
                     progress = { pack.downloadFraction.toFloat().coerceIn(0f, 1f) },
                     modifier = Modifier.fillMaxWidth(),
-                    color = theme.colors.accentCorridor,
-                    trackColor = theme.colors.borderAtlasSubtle,
+                    color = theme.colors.accentPrimary,
+                    trackColor = theme.colors.surfaceElevated,
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -905,15 +1813,11 @@ private fun RegionPackManagerItemCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Загрузка офлайн-пака… $pct%",
-                        style = theme.typography.monoCapsule.textStyle,
+                        text = "Загружается · $pct%",
+                        style = theme.typography.bodySecondary.textStyle,
                         color = theme.colors.inkSecondary,
                     )
-                    TraVerseCompactChipButton(
-                        label = "ОТМЕНИТЬ",
-                        inverted = false,
-                        onClick = onCancel,
-                    )
+                    TraVerseCompactChipButton(label = "Отменить", onClick = onCancel)
                 }
             } else if (pack.isDownloaded) {
                 Row(
@@ -922,20 +1826,20 @@ private fun RegionPackManagerItemCard(
                 ) {
                     if (!pack.isActive) {
                         TvPrimaryButton(
-                            title = "СДЕЛАТЬ АКТИВНЫМ",
+                            title = "Выбрать",
                             onClick = onActivate,
                             modifier = Modifier.weight(1f),
                         )
                     }
                     TvSecondaryButton(
-                        title = "УДАЛИТЬ С ДИСКА",
+                        title = "Удалить",
                         onClick = onRequestDelete,
                         modifier = Modifier.weight(1f),
                     )
                 }
             } else {
                 TvPrimaryButton(
-                    title = "СКАЧАТЬ · $sizeText",
+                    title = "Скачать · $sizeText",
                     onClick = onDownload,
                 )
             }
@@ -948,7 +1852,7 @@ private fun formatPackSizeMiB(sizeMiB: Double): String {
     return if (sizeMiB >= 10.0) {
         "${sizeMiB.roundToInt()} МБ"
     } else {
-        String.format(Locale.US, "%.1f МБ", sizeMiB)
+        String.format(Locale.US, "%.1f МБ", sizeMiB).replace('.', ',')
     }
 }
 
@@ -962,60 +1866,51 @@ fun MapHomeColdStartFogScreen(
     modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
-    val primaryAction = if (quest.hasRoute) {
-        "Квест ${quest.estimatedMinutes} мин (+${quest.newHexCount} гексов)"
-    } else {
-        "Первый квест в туман"
-    }
-    val ctaTitle = if (quest.hasRoute) {
-        "СОБРАТЬ ПЕРВЫЙ КВЕСТ · ${quest.estimatedMinutes} МИН"
-    } else {
-        "СОБРАТЬ ПЕРВЫЙ КВЕСТ В ТУМАН"
-    }
+    val cardCorner = theme.metrics.radiusXl + theme.metrics.spacingXs
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(theme.mapFog.ground),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-        ) {
-            AtlasMapBackdrop(style = AtlasBackdropStyle.COLD_START_FOG)
-            TvTopFloatingBar(
-                title = "0% ОТКРЫТО · СТАРТ",
-                onChipClick = onOpenDefaultMap,
-                actions = listOf(
-                    TvFloatingBarAction("layers", TvIcon.Layers, "К атласу", onOpenDefaultMap),
-                    TvFloatingBarAction("recenter", TvIcon.Recenter, "Центр", onOpenDefaultMap),
-                ),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = theme.metrics.spacingMd),
-            )
-        }
+        AtlasMapBackdrop(style = AtlasBackdropStyle.COLD_START_FOG)
 
-        TvTactileDock {
-            TvInverseHeaderPill(
-                title = "ЛИЧНЫЙ АТЛАС · 0 ГЕКСОВ",
-                value = "ГОТОВ К СТАРТУ",
-            )
-            TvEmptyStateCard(
-                eyebrow = "ХОЛОДНЫЙ СТАРТ · 0% ОТКРЫТО",
-                title = "Твой мир ждёт первого открытия",
-                message = "Раскрой прошлые поездки из .FIT / .GPX / .ZIP или выезжай на первый офлайн-квест прямо от текущей точки.",
-                primaryActionLabel = primaryAction,
-                secondaryActionLabel = "Импорт треков",
-                onPrimaryAction = onStartFirstQuestRide,
-                onSecondaryAction = onOpenImport,
-            )
-            TvPrimaryButton(
-                title = ctaTitle,
-                onClick = onBuildFirstQuest,
-            )
+        Surface(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingLg),
+            shape = RoundedCornerShape(cardCorner),
+            color = theme.colors.surfaceGlass,
+            border = BorderStroke(theme.hairlineBorder, theme.colors.surfaceGlassStroke),
+            shadowElevation = theme.elevation.dock.elevation,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(theme.metrics.spacing2xl),
+                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+            ) {
+                Text(
+                    text = "Карта ждёт первой поездки",
+                    style = theme.typography.titleScreen.textStyle,
+                    color = theme.colors.inkPrimary,
+                )
+                Text(
+                    text = "Выезжайте прямо от дома или импортируйте прошлые треки, чтобы открыть знакомые маршруты.",
+                    style = theme.typography.bodySecondary.textStyle,
+                    color = theme.colors.inkSecondary,
+                )
+                TvPrimaryButton(
+                    title = "Открыть карту",
+                    onClick = onOpenDefaultMap,
+                )
+                TvSecondaryButton(
+                    title = "Импортировать поездки",
+                    onClick = onOpenImport,
+                )
+            }
         }
     }
 }
@@ -1029,70 +1924,69 @@ fun MapReliefModeToggleScreen(
     modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
+    val cardCorner = theme.metrics.radiusXl + theme.metrics.spacingXs
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(theme.mapFog.ground),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-        ) {
-            AtlasMapBackdrop(style = AtlasBackdropStyle.RELIEF_HILLSHADE, overlayLabel = "relief · DEM")
+        AtlasMapBackdrop(style = AtlasBackdropStyle.RELIEF_HILLSHADE)
 
-            Column(
+        Surface(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = theme.metrics.spacingMd),
+            shape = RoundedCornerShape(theme.metrics.radiusPill),
+            color = theme.colors.surfaceGlass,
+            border = BorderStroke(theme.hairlineBorder, theme.colors.surfaceGlassStroke),
+        ) {
+            Row(
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = theme.metrics.spacingMd),
-                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                    .clickable(onClick = onSwitchToAtlas)
+                    .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingSm),
+                horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                TvTopFloatingBar(
-                    title = "РЕЛЬЕФ",
-                    actions = listOf(
-                        TvFloatingBarAction("layers", TvIcon.Layers, "Атлас", onSwitchToAtlas),
-                        TvFloatingBarAction("recenter", TvIcon.Recenter, "Обновить", onRecenter),
-                    ),
+                TvIconView(icon = TvIcon.Back, size = theme.metrics.spacingLg, tint = theme.colors.inkPrimary)
+                Text(
+                    text = "Рельеф и высоты",
+                    style = theme.typography.bodySecondary.textStyle,
+                    color = theme.colors.inkPrimary,
                 )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = theme.metrics.safeAreaSide),
-                ) {
-                    TvPillSwitcher(
-                        leftTitle = "АТЛАС",
-                        rightTitle = "РЕЛЬЕФ",
-                        selection = TvPillSelection.Right,
-                        onSelect = { selection ->
-                            if (selection == TvPillSelection.Left) onSwitchToAtlas()
-                        },
-                        modifier = Modifier.weight(0.65f),
-                    )
-                    Spacer(modifier = Modifier.weight(0.35f))
-                }
             }
         }
 
-        TvTactileDock {
-            TvInverseHeaderPill(
-                title = "ПРОФИЛЬ ВЫСОТ КВЕСТА",
-                value = quest.reliefHeaderValue,
-            )
-            TraVerseElevationChart(
-                peakLabel = quest.reliefPeakLabel,
-                elevationProfileMeters = quest.elevationProfileMeters,
-            )
-            TvLeaderRow(
-                label = "НАБОР ВЫСОТЫ / ПРОФИЛЬ",
-                value = quest.reliefLeaderValue,
-                accent = TvLeaderRowAccent.Amber,
-            )
-            TvPrimaryButton(
-                title = "ПОЕХАЛИ ПО РЕЛЬЕФУ",
-                onClick = onStartReliefRide,
-            )
+        Surface(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding(),
+            shape = RoundedCornerShape(topStart = cardCorner, topEnd = cardCorner, bottomStart = 0.dp, bottomEnd = 0.dp),
+            color = theme.colors.surfaceGlass,
+            border = BorderStroke(theme.hairlineBorder, theme.colors.surfaceGlassStroke),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(theme.metrics.spacingLg),
+                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+            ) {
+                Text(
+                    text = "Профиль высот",
+                    style = theme.typography.sectionTitle.textStyle,
+                    color = theme.colors.inkPrimary,
+                )
+                TraVerseElevationChart(
+                    peakLabel = if (quest.hasDemData) quest.reliefPeakLabel else "",
+                    elevationProfileMeters = quest.elevationProfileMeters,
+                )
+                TvPrimaryButton(
+                    title = "Поехать по маршруту",
+                    onClick = onStartReliefRide,
+                )
+            }
         }
     }
 }
