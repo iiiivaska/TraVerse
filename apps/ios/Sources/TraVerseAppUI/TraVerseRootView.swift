@@ -55,7 +55,7 @@ public struct TraVerseRootView: View {
         }
     }
 
-    // WHY / INVARIANT: Erase top-level route branches to AnyView instead of a 24-case
+    // WHY / INVARIANT: Erase top-level route branches to AnyView instead of a 25-case
     // @ViewBuilder _ConditionalContent tree so Debug (-Onone) stays well inside iOS's 1 MB stack.
     private var screenContent: AnyView {
         Self.makeScreenView(for: store.currentRoute, store: store)
@@ -95,6 +95,8 @@ public struct TraVerseRootView: View {
             return AnyView(DataHubView(store: store))
         case .dataMilestoneShareCard:
             return AnyView(DataMilestoneShareCardView(store: store))
+        case .rideDetail(let rideId):
+            return AnyView(RideDetailView(store: store, rideId: rideId))
         case .settingsHub:
             return AnyView(SettingsHubView(store: store))
         case .importLocalBulkZip:

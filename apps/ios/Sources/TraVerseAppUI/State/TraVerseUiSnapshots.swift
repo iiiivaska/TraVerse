@@ -1127,3 +1127,280 @@ public struct PaywallUiSnapshot: Sendable, Equatable {
         errorMessage: nil
     )
 }
+
+public enum RideHistorySourceFilter: String, CaseIterable, Identifiable, Sendable, Equatable, Hashable {
+    case all
+    case nativeGps
+    case fileImport
+    case appleHealthKit
+
+    public var id: String { rawValue }
+
+    public var titleRu: String {
+        switch self {
+        case .all: return "Все"
+        case .nativeGps: return "GPS"
+        case .fileImport: return "Импорт"
+        case .appleHealthKit: return "Apple Health"
+        }
+    }
+
+    public func matches(_ provider: PersistedSourceProvider) -> Bool {
+        switch self {
+        case .all: return true
+        case .nativeGps: return provider == .nativeGps
+        case .fileImport: return provider.isFileImport
+        case .appleHealthKit: return provider == .appleHealthKit
+        }
+    }
+}
+
+public struct RideHistoryUiSnapshot: Sendable, Equatable {
+    public var isLoading: Bool
+    public var allSummaries: [PersistedRideSummary]
+    public var filteredSummaries: [PersistedRideSummary]
+    public var sourceFilter: RideHistorySourceFilter
+    public var bikeFilterId: String?
+    public var totalRidesCount: Int
+    public var totalDistanceKm: Double
+    public var totalDurationMs: Int64
+    public var totalUnlockedHexes: Int
+    public var errorMessage: String?
+
+    public init(
+        isLoading: Bool = false,
+        allSummaries: [PersistedRideSummary] = [],
+        sourceFilter: RideHistorySourceFilter = .all,
+        bikeFilterId: String? = nil,
+        errorMessage: String? = nil
+    ) {
+        self.isLoading = isLoading
+        self.allSummaries = allSummaries
+        self.sourceFilter = sourceFilter
+        self.bikeFilterId = bikeFilterId
+        self.filteredSummaries = []
+        self.totalRidesCount = 0
+        self.totalDistanceKm = 0.0
+        self.totalDurationMs = 0
+        self.totalUnlockedHexes = 0
+        self.errorMessage = errorMessage
+        self.recomputeFilteredTotals()
+    }
+
+    public mutating func recomputeFilteredTotals() {
+        let filtered = allSummaries.filter { summary in
+            sourceFilter.matches(summary.provenance.sourceProvider)
+                && (bikeFilterId == nil || summary.bikeId == bikeFilterId)
+        }
+        filteredSummaries = filtered
+        totalRidesCount = filtered.count
+        totalDistanceKm = filtered.reduce(0.0) { $0 + $1.distanceMeters } / 1_000.0
+        totalDurationMs = filtered.reduce(0) { $0 + $1.durationMs }
+        totalUnlockedHexes = filtered.reduce(0) { $0 + $1.unlockedHexCount }
+    }
+
+    public static let previewDefault = RideHistoryUiSnapshot()
+    public static let liveEmpty = RideHistoryUiSnapshot()
+}
+
+public struct RideElevationProfileSnapshot: Sendable, Equatable {
+    public static let maxProfilePoints: Int = 48
+    private static let minGradeWindowMeters: Double = 15.0
+    private static let minFallbackGradeDistanceMeters: Double = 1.0
+    private static let maxPlausibleGradePct: Double = 45.0
+
+    public var elevationGainMeters: Double
+    public var maxGradePercent: Double
+    public var peakElevationMeters: Double?
+    public var elevationProfileMeters: [Double]
+
+    public var hasElevationData: Bool {
+        !elevationProfileMeters.isEmpty
+    }
+
+    public init(
+        elevationGainMeters: Double = 0.0,
+        maxGradePercent: Double = 0.0,
+        peakElevationMeters: Double? = nil,
+        elevationProfileMeters: [Double] = []
+    ) {
+        self.elevationGainMeters = elevationGainMeters.isFinite ? max(0.0, elevationGainMeters) : 0.0
+        self.maxGradePercent = maxGradePercent.isFinite ? max(0.0, maxGradePercent) : 0.0
+        self.peakElevationMeters = peakElevationMeters.flatMap { $0.isFinite ? $0 : nil }
+        self.elevationProfileMeters = elevationProfileMeters.filter(\.isFinite)
+    }
+
+    public static func compute(
+        track: PersistedTrack?,
+        elevationResolver: NativeElevationProvider?
+    ) -> RideElevationProfileSnapshot {
+        guard let track, !track.segments.isEmpty else { return RideElevationProfileSnapshot() }
+
+        var allElevations: [Double] = []
+        var elevationGainMeters = 0.0
+        var maxGradePercent = 0.0
+
+        for segment in track.segments where !segment.suspectedMotorized && !segment.points.isEmpty {
+            var segDistances: [Double] = []
+            var segElevations: [Double] = []
+            var cumulativeDistance = 0.0
+            var previousPoint: PersistedTrackPoint?
+
+            for point in segment.points {
+                if let prev = previousPoint {
+                    let step = LiveLocationFixFilter.haversineMeters(
+                        lat1: prev.latDeg, lon1: prev.lonDeg,
+                        lat2: point.latDeg, lon2: point.lonDeg
+                    )
+                    if step.isFinite && step > 0.0 {
+                        cumulativeDistance += step
+                    }
+                }
+                previousPoint = point
+
+                let resolvedAlt: Double? = {
+                    if let alt = point.altitudeMeters, alt.isFinite {
+                        return alt
+                    }
+                    if let dem = elevationResolver?(point.latDeg, point.lonDeg), dem.isFinite {
+                        return dem
+                    }
+                    return nil
+                }()
+                if let resolvedAlt {
+                    segDistances.append(cumulativeDistance)
+                    segElevations.append(resolvedAlt)
+                    allElevations.append(resolvedAlt)
+                }
+            }
+
+            if segElevations.count >= 2 {
+                var windowStartDist = segDistances[0]
+                var windowStartElev = segElevations[0]
+                var segMaxGrade = 0.0
+
+                for idx in 1..<segElevations.count {
+                    let deltaElev = segElevations[idx] - segElevations[idx - 1]
+                    if deltaElev.isFinite && deltaElev > 0.0 {
+                        elevationGainMeters += deltaElev
+                    }
+                    let windowDist = segDistances[idx] - windowStartDist
+                    if windowDist >= minGradeWindowMeters {
+                        let grade = abs(segElevations[idx] - windowStartElev) / windowDist * 100.0
+                        if grade.isFinite {
+                            segMaxGrade = max(segMaxGrade, min(maxPlausibleGradePct, grade))
+                        }
+                        windowStartDist = segDistances[idx]
+                        windowStartElev = segElevations[idx]
+                    }
+                }
+
+                if segMaxGrade == 0.0,
+                   let firstDist = segDistances.first,
+                   let lastDist = segDistances.last,
+                   let firstElev = segElevations.first,
+                   let lastElev = segElevations.last {
+                    let overallDist = lastDist - firstDist
+                    if overallDist >= minFallbackGradeDistanceMeters {
+                        let grade = abs(lastElev - firstElev) / overallDist * 100.0
+                        if grade.isFinite {
+                            segMaxGrade = min(maxPlausibleGradePct, grade)
+                        }
+                    }
+                }
+                maxGradePercent = max(maxGradePercent, segMaxGrade)
+            }
+        }
+
+        guard !allElevations.isEmpty else { return RideElevationProfileSnapshot() }
+        return RideElevationProfileSnapshot(
+            elevationGainMeters: elevationGainMeters,
+            maxGradePercent: maxGradePercent,
+            peakElevationMeters: allElevations.max(),
+            elevationProfileMeters: downsamplePreservingPeak(allElevations, maxCount: maxProfilePoints)
+        )
+    }
+
+    private static func downsamplePreservingPeak(_ values: [Double], maxCount: Int) -> [Double] {
+        guard values.count > maxCount, maxCount >= 3 else { return values }
+        var peakIndex = 0
+        var peakValue = values[0]
+        for idx in 1..<values.count where values[idx] > peakValue {
+            peakValue = values[idx]
+            peakIndex = idx
+        }
+        var result: [Double] = []
+        result.reserveCapacity(maxCount)
+        let lastIndex = values.count - 1
+        var includedPeak = false
+        for i in 0..<maxCount {
+            let srcIdx = min(
+                max(Int((Double(i) / Double(maxCount - 1) * Double(lastIndex)).rounded()), 0),
+                lastIndex
+            )
+            if srcIdx == peakIndex {
+                includedPeak = true
+            }
+            result.append(values[srcIdx])
+        }
+        if !includedPeak {
+            let targetSlot = min(
+                max(Int((Double(peakIndex) / Double(lastIndex) * Double(maxCount - 1)).rounded()), 1),
+                maxCount - 2
+            )
+            result[targetSlot] = peakValue
+        }
+        return result
+    }
+}
+
+public struct RideDetailUiSnapshot: Sendable, Equatable {
+    public static let healthKitShareBlockedMessageRu =
+        "Данные Apple Health хранятся только локально (Apple 5.1.3)"
+
+    public var isLoading: Bool
+    public var isSavingMetadata: Bool
+    public var isPreparingExport: Bool
+    public var isDeleting: Bool
+    public var ride: PersistedRideDetail?
+    public var displaySegments: [PersistedTrackSegment]
+    public var isMaskPrivacyZonesOnPreview: Bool
+    public var activePrivacyZoneCount: Int
+    public var isExternalShareAllowed: Bool
+    public var shareBlockedReason: String?
+    public var elevationProfile: RideElevationProfileSnapshot
+    public var statusMessage: String?
+    public var errorMessage: String?
+
+    public init(
+        isLoading: Bool = false,
+        isSavingMetadata: Bool = false,
+        isPreparingExport: Bool = false,
+        isDeleting: Bool = false,
+        ride: PersistedRideDetail? = nil,
+        displaySegments: [PersistedTrackSegment] = [],
+        isMaskPrivacyZonesOnPreview: Bool = true,
+        activePrivacyZoneCount: Int = 0,
+        isExternalShareAllowed: Bool = false,
+        shareBlockedReason: String? = nil,
+        elevationProfile: RideElevationProfileSnapshot = RideElevationProfileSnapshot(),
+        statusMessage: String? = nil,
+        errorMessage: String? = nil
+    ) {
+        self.isLoading = isLoading
+        self.isSavingMetadata = isSavingMetadata
+        self.isPreparingExport = isPreparingExport
+        self.isDeleting = isDeleting
+        self.ride = ride
+        self.displaySegments = displaySegments
+        self.isMaskPrivacyZonesOnPreview = isMaskPrivacyZonesOnPreview
+        self.activePrivacyZoneCount = max(0, activePrivacyZoneCount)
+        self.isExternalShareAllowed = isExternalShareAllowed
+        self.shareBlockedReason = shareBlockedReason
+        self.elevationProfile = elevationProfile
+        self.statusMessage = statusMessage
+        self.errorMessage = errorMessage
+    }
+
+    public static let empty = RideDetailUiSnapshot()
+}

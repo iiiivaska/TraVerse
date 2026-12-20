@@ -44,6 +44,8 @@ public final class TraVerseUiStore: ObservableObject {
     @Published public var healthKitWriteBack: HealthKitWriteBackUiSnapshot
     @Published public var regionPackManager: RegionPackManagerSnapshot = .defaultCatalog
     @Published public var territoryDashboard: TerritoryDashboardSnapshot = .empty
+    @Published public var rideHistory: RideHistoryUiSnapshot = .previewDefault
+    @Published public var rideDetail: RideDetailUiSnapshot = .empty
     @Published public var milestonePostcardSpec: MilestonePostcardSpec?
     @Published public var milestoneShareStatusMessage: String?
     @Published public var milestoneShareErrorMessage: String?
@@ -84,6 +86,11 @@ public final class TraVerseUiStore: ObservableObject {
     public var onCompletedQuestsCount: (() -> Int)?
     public var onCountHexesInPack: ((String, Set<UInt64>) -> Int?)?
     public var onInstalledRegionPacks: (() -> [InstalledRegionPackDescriptor])?
+    public var onLoadRideSummaries: (@MainActor () async throws -> [PersistedRideSummary])?
+    public var onLoadRideDetail: (@MainActor (String) async throws -> PersistedRideDetail?)?
+    public var onUpdateRideMetadata: (@MainActor (_ rideId: String, _ title: String?, _ bikeId: String?) async throws -> Bool)?
+    public var onDeleteRide: (@MainActor (String) async throws -> Bool)?
+    public var onExportRideGpx: (@MainActor (_ rideId: String, _ title: String, _ maskedSegments: [PersistedTrackSegment]) async throws -> URL)?
     private let refreshMapCells: (@MainActor () async throws -> Void)?
     private let backupPort: (any TraVerseAtlasBackupPort)?
     private let activityImportPort: (any TraVerseActivityImportPort)?
@@ -115,6 +122,10 @@ public final class TraVerseUiStore: ObservableObject {
     private var manualRouteGeneration: UInt64 = 0
     private var manualRoutePoints: [RedactedGeoPoint] = []
     private var rideElapsedTimerTask: Task<Void, Never>?
+    private var rideHistoryRefreshTask: Task<Void, Never>?
+    private var rideDetailLoadTask: Task<Void, Never>?
+    private var rideHistoryGeneration: UInt64 = 0
+    private var rideDetailGeneration: UInt64 = 0
     private var chainWearCommitTask: Task<Void, Never>?
     private var padsWearCommitTask: Task<Void, Never>?
     private var rideAccumulatedActiveMs: Int64 = 0
@@ -133,6 +144,8 @@ public final class TraVerseUiStore: ObservableObject {
 
     deinit {
         rideElapsedTimerTask?.cancel()
+        rideHistoryRefreshTask?.cancel()
+        rideDetailLoadTask?.cancel()
         chainWearCommitTask?.cancel()
         padsWearCommitTask?.cancel()
         managedPackDownloadTask?.cancel()
@@ -355,7 +368,7 @@ public final class TraVerseUiStore: ObservableObject {
         switch currentRoute {
         case .garageBikeDetail, .garageEditBike:
             return .garage
-        case .dataHub, .dataMilestoneShareCard, .importLocalBulkZip, .settingsBackupManualZip:
+        case .dataHub, .dataMilestoneShareCard, .rideDetail, .importLocalBulkZip, .settingsBackupManualZip:
             return .data
         case .settingsHub, .settingsPrivacyZoneEdit, .mapHomeOffline, .paywallProOffer, .paywallProFreeComparison:
             return .settings
@@ -378,7 +391,7 @@ public final class TraVerseUiStore: ObservableObject {
         case .mapHomeOffline, .mapHomeColdStartFog, .mapReliefModeToggle,
              .paywallProOffer, .paywallProFreeComparison, .settingsBackupManualZip,
              .importLocalBulkZip, .settingsPrivacyZoneEdit, .garageEditBike,
-             .postRideShareCard, .dataMilestoneShareCard:
+             .postRideShareCard, .dataMilestoneShareCard, .rideDetail:
             return true
         default:
             return false
@@ -392,7 +405,7 @@ public final class TraVerseUiStore: ObservableObject {
         switch currentRoute {
         case .garageEditBike:
             return "Гараж"
-        case .importLocalBulkZip, .settingsBackupManualZip, .dataMilestoneShareCard:
+        case .importLocalBulkZip, .settingsBackupManualZip, .dataMilestoneShareCard, .rideDetail:
             return "Данные"
         case .settingsPrivacyZoneEdit, .mapHomeOffline, .paywallProOffer, .paywallProFreeComparison:
             return "Настройки"
@@ -405,7 +418,7 @@ public final class TraVerseUiStore: ObservableObject {
         switch route {
         case .garageBikeDetail, .garageEditBike:
             return "Гараж"
-        case .dataHub, .importLocalBulkZip, .settingsBackupManualZip:
+        case .dataHub, .rideDetail, .importLocalBulkZip, .settingsBackupManualZip:
             return "Данные"
         case .settingsHub, .settingsPrivacyZoneEdit, .mapHomeOffline:
             return "Настройки"
@@ -680,7 +693,7 @@ public final class TraVerseUiStore: ObservableObject {
                 case .mapHomeOffline, .mapHomeColdStartFog, .mapReliefModeToggle,
                      .paywallProOffer, .paywallProFreeComparison, .settingsBackupManualZip,
                      .importLocalBulkZip, .settingsPrivacyZoneEdit, .garageEditBike,
-                     .postRideShareCard, .dataMilestoneShareCard:
+                     .postRideShareCard, .dataMilestoneShareCard, .rideDetail:
                     return true
                 default:
                     return false
@@ -746,7 +759,11 @@ public final class TraVerseUiStore: ObservableObject {
             refreshDatabaseSummary()
             if effectiveRoute == .dataHub {
                 refreshTerritoryDashboard()
+                refreshRideHistory()
             }
+        case .rideDetail(let rideId):
+            stopForegroundLocationTrackingIfIdle()
+            loadRideDetail(rideId: rideId)
         case .dataMilestoneShareCard:
             stopForegroundLocationTrackingIfIdle()
             milestoneShareStatusMessage = nil
@@ -1201,6 +1218,7 @@ public final class TraVerseUiStore: ObservableObject {
                 healthKitOnboarding.importedRideCount = result.importedRideCount
                 healthKitOnboarding.unlockedHexCount = result.unlockedHexCount
                 healthKitOnboarding.statusMessage = "Импортировано \(result.importedRideCount) Ride · +\(result.unlockedHexCount) гексов (hk.sqlite)"
+                refreshRideHistory()
                 navigate(to: .onboardingTrialSoftSkip)
             } catch TraVerseHealthKitImportError.authorizationDenied {
                 healthKitOnboarding.errorMessage = "Доступ к Apple Health отклонён — вы можете начать с Первого квеста или импорта .zip."
@@ -1736,6 +1754,7 @@ public final class TraVerseUiStore: ObservableObject {
                     bulkImport.phase = .completed
                     await reloadMapCells()
                     refreshTerritoryDashboard()
+                    refreshRideHistory()
                 } else {
                     bulkImport.processedCount = 0
                     bulkImport.phase = .running
@@ -2809,6 +2828,318 @@ public final class TraVerseUiStore: ObservableObject {
         navigate(to: .dataMilestoneShareCard)
     }
 
+    // MARK: - Ride History & Ride Detail (v1.2-D)
+
+    public func refreshRideHistory() {
+        guard let loader = onLoadRideSummaries else {
+            rideHistory.recomputeFilteredTotals()
+            return
+        }
+        rideHistoryGeneration &+= 1
+        let generation = rideHistoryGeneration
+        rideHistoryRefreshTask?.cancel()
+        rideHistory.isLoading = true
+        rideHistory.errorMessage = nil
+        rideHistoryRefreshTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.rideHistoryGeneration == generation {
+                    self.rideHistory.isLoading = false
+                }
+            }
+            do {
+                let summaries = try await loader()
+                guard !Task.isCancelled, self.rideHistoryGeneration == generation else { return }
+                self.rideHistory.allSummaries = summaries
+                self.rideHistory.errorMessage = nil
+                self.rideHistory.recomputeFilteredTotals()
+            } catch is CancellationError {
+                return
+            } catch {
+                guard self.rideHistoryGeneration == generation else { return }
+                self.rideHistory.errorMessage = "Не удалось загрузить историю заездов."
+            }
+        }
+    }
+
+    public func waitForRideHistoryRefresh() async {
+        await rideHistoryRefreshTask?.value
+    }
+
+    public func setRideHistorySourceFilter(_ filter: RideHistorySourceFilter) {
+        rideHistory.sourceFilter = filter
+        rideHistory.recomputeFilteredTotals()
+    }
+
+    public func setRideHistoryBikeFilter(_ bikeId: String?) {
+        rideHistory.bikeFilterId = bikeId
+        rideHistory.recomputeFilteredTotals()
+    }
+
+    public func resetRideHistoryFilters() {
+        rideHistory.sourceFilter = .all
+        rideHistory.bikeFilterId = nil
+        rideHistory.recomputeFilteredTotals()
+    }
+
+    public func openRideDetail(rideId: String) {
+        navigate(to: .rideDetail(rideId: rideId))
+    }
+
+    public func loadRideDetail(rideId: String) {
+        rideDetailGeneration &+= 1
+        let generation = rideDetailGeneration
+        rideDetailLoadTask?.cancel()
+
+        // INVARIANT: Clear previous ride synchronously before loading so edit/export/delete cannot act on stale data.
+        let preserveMask = rideDetail.isMaskPrivacyZonesOnPreview
+        rideDetail = RideDetailUiSnapshot(
+            isLoading: true,
+            isMaskPrivacyZonesOnPreview: preserveMask
+        )
+
+        guard let loader = onLoadRideDetail else {
+            rideDetail.isLoading = false
+            rideDetail.errorMessage = "Заезд не найден"
+            return
+        }
+
+        rideDetailLoadTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.rideDetailGeneration == generation {
+                    self.rideDetail.isLoading = false
+                }
+            }
+            do {
+                let loaded = try await loader(rideId)
+                guard !Task.isCancelled, self.rideDetailGeneration == generation else { return }
+                guard let loaded else {
+                    self.rideDetail.ride = nil
+                    self.rideDetail.displaySegments = []
+                    self.rideDetail.errorMessage = "Заезд не найден"
+                    return
+                }
+                self.applyLoadedRideDetail(loaded)
+            } catch is CancellationError {
+                return
+            } catch {
+                guard self.rideDetailGeneration == generation else { return }
+                self.rideDetail.errorMessage = "Не удалось загрузить детали заезда."
+            }
+        }
+    }
+
+    public func waitForRideDetailLoad() async {
+        await rideDetailLoadTask?.value
+    }
+
+    public func applyLoadedRideDetail(_ loaded: PersistedRideDetail) {
+        let activeZones = (onActivePrivacyZones?() ?? []).filter(\.active)
+        let profile = RideElevationProfileSnapshot.compute(
+            track: loaded.track,
+            elevationResolver: onResolveElevationMeters
+        )
+        let maskOnPreview = rideDetail.isMaskPrivacyZonesOnPreview
+        let segments = RideDetailTrackGeometry.computeDisplaySegments(
+            track: loaded.track,
+            activePrivacyZones: activeZones,
+            maskPrivacyZones: maskOnPreview
+        )
+        let shareAllowed = loaded.isExternalShareAllowed
+        rideDetail = RideDetailUiSnapshot(
+            isLoading: false,
+            isSavingMetadata: false,
+            isPreparingExport: false,
+            isDeleting: false,
+            ride: loaded,
+            displaySegments: segments,
+            isMaskPrivacyZonesOnPreview: maskOnPreview,
+            activePrivacyZoneCount: activeZones.count,
+            isExternalShareAllowed: shareAllowed,
+            shareBlockedReason: shareAllowed ? nil : RideDetailUiSnapshot.healthKitShareBlockedMessageRu,
+            elevationProfile: profile,
+            statusMessage: nil,
+            errorMessage: nil
+        )
+    }
+
+    public func toggleRideDetailPrivacyPreview() {
+        let nextMask = !rideDetail.isMaskPrivacyZonesOnPreview
+        let activeZones = (onActivePrivacyZones?() ?? []).filter(\.active)
+        rideDetail.isMaskPrivacyZonesOnPreview = nextMask
+        rideDetail.activePrivacyZoneCount = activeZones.count
+        rideDetail.displaySegments = RideDetailTrackGeometry.computeDisplaySegments(
+            track: rideDetail.ride?.track,
+            activePrivacyZones: activeZones,
+            maskPrivacyZones: nextMask
+        )
+    }
+
+    @discardableResult
+    public func saveRideDetailMetadata(title: String?, bikeId: String?) async -> Bool {
+        guard !rideDetail.isLoading, !rideDetail.isSavingMetadata, !rideDetail.isDeleting,
+              let currentRide = rideDetail.ride else {
+            return false
+        }
+        guard let updater = onUpdateRideMetadata else {
+            rideDetail.errorMessage = "Сервис редактирования заезда не подключён."
+            return false
+        }
+
+        let trimmedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedTitle = (trimmedTitle?.isEmpty == false) ? trimmedTitle : nil
+        // INVARIANT: Safe deleted-bike fallback — coerce unknown bikeId to nil so pure title renaming never fails.
+        let safeBikeId = RideHistoryUiFormatter.resolveEditableBikeId(
+            rideBikeId: bikeId,
+            availableBikes: bikeGarage.bikes
+        )
+
+        rideDetail.isSavingMetadata = true
+        rideDetail.errorMessage = nil
+        rideDetail.statusMessage = nil
+        defer { rideDetail.isSavingMetadata = false }
+
+        do {
+            let updated = try await updater(currentRide.id, normalizedTitle, safeBikeId)
+            guard updated else {
+                rideDetail.errorMessage = "Не удалось обновить данные заезда."
+                return false
+            }
+            if let reloaded = try? await onLoadRideDetail?(currentRide.id) {
+                applyLoadedRideDetail(reloaded)
+            } else {
+                let fallbackUpdated = PersistedRideDetail(
+                    id: currentRide.id,
+                    riderId: currentRide.riderId,
+                    bikeId: safeBikeId,
+                    questId: currentRide.questId,
+                    title: normalizedTitle,
+                    startedAtMs: currentRide.startedAtMs,
+                    endedAtMs: currentRide.endedAtMs,
+                    distanceMeters: currentRide.distanceMeters,
+                    unlockedHexIds: currentRide.unlockedHexIds,
+                    track: currentRide.track,
+                    provenance: currentRide.provenance
+                )
+                applyLoadedRideDetail(fallbackUpdated)
+            }
+            rideDetail.statusMessage = "Изменения сохранены"
+            appGraph?.bikeGarage.loadGarage()
+            refreshDatabaseSummary()
+            refreshRideHistory()
+            return true
+        } catch {
+            rideDetail.errorMessage = "Не удалось сохранить изменения заезда."
+            return false
+        }
+    }
+
+    public func prepareMaskedSegmentsForExternalRideExport() -> [PersistedTrackSegment]? {
+        guard let ride = rideDetail.ride else {
+            rideDetail.errorMessage = "Сначала загрузите заезд для экспорта."
+            return nil
+        }
+        // INVARIANT: Apple 5.1.3(i) hard lock — APPLE_HEALTHKIT rides must NEVER export 9:16 postcards or .gpx files.
+        if ride.provenance.sourceProvider.isHealthKit || !ride.isExternalShareAllowed {
+            rideDetail.isExternalShareAllowed = false
+            rideDetail.shareBlockedReason = RideDetailUiSnapshot.healthKitShareBlockedMessageRu
+            rideDetail.errorMessage = RideDetailUiSnapshot.healthKitShareBlockedMessageRu
+            return nil
+        }
+        let activeZones = (onActivePrivacyZones?() ?? []).filter(\.active)
+        // INVARIANT: External exports ALWAYS mask active Privacy Zones regardless of local on-device preview toggle.
+        let masked = RideDetailTrackGeometry.computeDisplaySegments(
+            track: ride.track,
+            activePrivacyZones: activeZones,
+            maskPrivacyZones: true
+        )
+        return masked
+    }
+
+    public func exportRideDetailGpx() async -> URL? {
+        guard !rideDetail.isPreparingExport else { return nil }
+        rideDetail.errorMessage = nil
+        rideDetail.statusMessage = nil
+
+        guard let ride = rideDetail.ride,
+              let maskedSegments = prepareMaskedSegmentsForExternalRideExport() else {
+            return nil
+        }
+        let nonEmptyPoints = maskedSegments.flatMap(\.points)
+        guard !nonEmptyPoints.isEmpty else {
+            rideDetail.errorMessage = "После маскирования Privacy Zone не осталось точек трека для .GPX."
+            return nil
+        }
+
+        rideDetail.isPreparingExport = true
+        defer { rideDetail.isPreparingExport = false }
+
+        let displayTitle = RideHistoryUiFormatter.formatRideTitle(
+            title: ride.title,
+            startedAtMs: ride.startedAtMs
+        )
+        do {
+            let fileURL: URL
+            if let customExporter = onExportRideGpx {
+                fileURL = try await customExporter(ride.id, displayTitle, maskedSegments)
+            } else {
+                fileURL = try RideDetailTrackGeometry.writeMaskedGpxFile(
+                    rideId: ride.id,
+                    title: displayTitle,
+                    maskedSegments: maskedSegments
+                )
+            }
+            lastSharedGpxFileURL = fileURL
+            rideDetail.statusMessage = "Файл .GPX 1.1 (Privacy-safe) готов к отправке"
+            return fileURL
+        } catch {
+            rideDetail.errorMessage = "Не удалось подготовить .GPX 1.1 файл."
+            return nil
+        }
+    }
+
+    @discardableResult
+    public func deleteCurrentRideDetail() async -> Bool {
+        guard !rideDetail.isLoading, !rideDetail.isDeleting, !rideDetail.isSavingMetadata,
+              let currentRide = rideDetail.ride else {
+            return false
+        }
+        guard let deleter = onDeleteRide else {
+            rideDetail.errorMessage = "Сервис удаления заезда не подключён."
+            return false
+        }
+
+        rideDetail.isDeleting = true
+        rideDetail.errorMessage = nil
+        defer { rideDetail.isDeleting = false }
+
+        do {
+            let deleted = try await deleter(currentRide.id)
+            guard deleted else {
+                rideDetail.errorMessage = "Заезд уже удалён или не найден."
+                return false
+            }
+            rideDetail = .empty
+            if case .rideDetail = currentRoute {
+                if let previous = navigationHistory.popLast() {
+                    navigate(to: previous, recordHistory: false)
+                } else {
+                    navigate(to: .dataHub, recordHistory: false)
+                }
+            }
+            await reloadMapCells()
+            appGraph?.bikeGarage.loadGarage()
+            refreshDatabaseSummary()
+            refreshTerritoryDashboard()
+            refreshRideHistory()
+            return true
+        } catch {
+            rideDetail.errorMessage = "Не удалось удалить заезд."
+            return false
+        }
+    }
+
     public static func formatGarageDistanceKm(_ distanceKm: Double) -> String {
         guard distanceKm.isFinite, distanceKm > 0.0 else { return "0 КМ" }
         if distanceKm < 10.0 {
@@ -2898,6 +3229,7 @@ public final class TraVerseUiStore: ObservableObject {
             await reloadMapCells()
             appGraph?.bikeGarage.loadGarage()
             refreshTerritoryDashboard()
+            refreshRideHistory()
             let shortHash = String(result.sha256Hex.prefix(12)).uppercased()
             let digestStatus = result.sidecarVerified ? "подтверждён" : "вычислен"
             manualBackup.checksumVerifiedMessage = "SHA-256 \(shortHash) \(digestStatus) · восстановлено \(result.restoredRideCount) Ride"

@@ -151,11 +151,59 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     public func allUnlockedCellIDs() -> [UInt64] {
         if let fresh = try? persistence.unlockedCellIDsSync() {
             return lock.withLock {
-                unlockedCells.formUnion(fresh)
+                unlockedCells = Set(fresh)
                 return Array(unlockedCells).sorted()
             }
         }
         return lock.withLock { Array(unlockedCells).sorted() }
+    }
+
+    public func allRideSummaries() throws -> [PersistedRideSummary] {
+        try persistence.allRideSummariesSync()
+    }
+
+    public func rideDetail(rideId: String) throws -> PersistedRideDetail? {
+        try persistence.rideByIdSync(rideId: rideId)
+    }
+
+    @discardableResult
+    public func updateRideMetadata(rideId: String, title: String?, bikeId: String?) throws -> Bool {
+        let updated = try persistence.updateRideMetadataSync(rideId: rideId, title: title, bikeId: bikeId)
+        guard updated else { return false }
+        let refreshedBikes = (try? persistence.listBikesWithMileageSync()) ?? []
+        let storeRef = lock.withLock { () -> TraVerseUiStore? in
+            cachedBikes = refreshedBikes
+            return store
+        }
+        if let storeRef {
+            Task { @MainActor in
+                storeRef.applyGarageBikes(refreshedBikes)
+                storeRef.refreshDatabaseSummary()
+            }
+        }
+        return true
+    }
+
+    @discardableResult
+    public func deleteRide(rideId: String) throws -> Bool {
+        let deleted = try persistence.deleteRideSync(rideId: rideId)
+        guard deleted else { return false }
+        let freshCells = (try? persistence.unlockedCellIDsSync()) ?? []
+        let refreshedBikes = (try? persistence.listBikesWithMileageSync()) ?? []
+        let storeRef = lock.withLock { () -> TraVerseUiStore? in
+            unlockedCells = Set(freshCells)
+            cachedBikes = refreshedBikes
+            return store
+        }
+        if let storeRef {
+            Task { @MainActor in
+                storeRef.applyGarageBikes(refreshedBikes)
+                storeRef.refreshDatabaseSummary()
+                storeRef.refreshTerritoryDashboard()
+                storeRef.reloadTerritoryCells()
+            }
+        }
+        return true
     }
 
     // INVARIANT: Apple 5.1.3 — strictly excludes APPLE_HEALTHKIT-only hexes for Territory Island, Achievements, and 9:16 Milestone Postcard.
@@ -533,6 +581,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             Task { @MainActor in
                 storeRef.applyGarageBikes(refreshedBikes)
                 storeRef.refreshTerritoryDashboard()
+                storeRef.refreshRideHistory()
             }
         }
         return record
@@ -607,6 +656,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
                 storeRefAfterImport.applyGarageBikes(latestBikes)
                 storeRefAfterImport.refreshDatabaseSummary()
                 storeRefAfterImport.refreshTerritoryDashboard()
+                storeRefAfterImport.refreshRideHistory()
             }
         }
         guard let (last, lastRideId, startMs, endMs) = lastPersisted else { return }
