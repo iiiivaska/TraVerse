@@ -231,7 +231,7 @@ object AtlasTimeLapseEngine {
             }
             if (privacyMasks.isNotEmpty()) {
                 val center = hexCenterResolver?.invoke(hex.id)
-                if ((center == null && forExternalShare) || (center != null && isMaskedByAnyZone(center, privacyMasks))) {
+                if (center == null || isMaskedByAnyZone(center, privacyMasks)) {
                     maskedPrivacyCount++
                     continue
                 }

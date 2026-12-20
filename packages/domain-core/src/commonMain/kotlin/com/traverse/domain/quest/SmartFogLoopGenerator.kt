@@ -141,6 +141,10 @@ object SmartFogLoopGenerator {
     private const val TEARDROP_2_PERIMETER_UNIT: Double = 2.84
     private const val CLOVER_4_PERIMETER_UNIT: Double = 4.60
     private const val BBOX_SAFETY_MARGIN_FRACTION: Double = 0.08
+    private const val MAX_BBOX_SAFETY_MARGIN_METERS: Double = 400.0
+    private const val DEFLECTION_STEP_DEG: Double = 15.0
+    private const val MIN_WING_CLEARANCE_FRACTION: Double = 0.65
+    private const val MIN_ANCHOR_CLEARANCE_FRACTION: Double = 0.45
     private const val RADIAL_BAND_MIN_FACTOR: Double = 0.35
     private const val RADIAL_BAND_MAX_FACTOR: Double = 1.30
     private const val MIN_CELL_WEIGHT: Double = 0.05
@@ -177,6 +181,12 @@ object SmartFogLoopGenerator {
         val minLon: Double,
         val maxLon: Double,
     ) {
+        val center: GeoCoordinate
+            get() = GeoCoordinate(
+                latDeg = (minLat + maxLat) * 0.5,
+                lonDeg = (minLon + maxLon) * 0.5,
+            )
+
         fun clamp(coord: GeoCoordinate): GeoCoordinate = GeoCoordinate(
             latDeg = coord.latDeg.coerceIn(minLat, maxLat),
             lonDeg = coord.lonDeg.coerceIn(minLon, maxLon),
@@ -489,9 +499,10 @@ object SmartFogLoopGenerator {
         val baseRadius = baseIdealRadiusMeters(preset, strategy)
         val effectiveRadius = if (activePackBBox != null) {
             val safeBounds = safeBoundsFor(activePackBBox)
+            val anchorOrigin = safeBounds.clamp(origin)
             var maxClearance = 0.0
             for (s in 0 until SECTOR_COUNT) {
-                maxClearance = maxOf(maxClearance, directionalClearanceMeters(origin, s * 30.0, safeBounds))
+                maxClearance = maxOf(maxClearance, directionalClearanceMeters(anchorOrigin, s * 30.0, safeBounds))
             }
             if (maxClearance > 0.0) minOf(baseRadius, maxClearance) else baseRadius
         } else {
@@ -649,8 +660,9 @@ object SmartFogLoopGenerator {
     ): SmartFogLoopCandidate {
         val safeScale = if (radiusScale.isFinite() && radiusScale > 0.0) radiusScale else 1.0
         val safeBounds = activePackBBox?.let(::safeBoundsFor)
+        val anchorOrigin = safeBounds?.clamp(origin) ?: origin
         val geometry = buildLoopGeometry(
-            origin = origin,
+            anchorOrigin = anchorOrigin,
             safeBounds = safeBounds,
             preset = preset,
             strategy = strategy,
@@ -665,7 +677,7 @@ object SmartFogLoopGenerator {
         for (i in geometry.anchorAnglesDeg.indices) {
             val angleDeg = geometry.anchorAnglesDeg[i]
             val radiusMeters = geometry.anchorRadiiMeters[i]
-            val rawAnchor = destinationPoint(origin, angleDeg, radiusMeters)
+            val rawAnchor = destinationPoint(anchorOrigin, angleDeg, radiusMeters)
             val clampedAnchor = safeBounds?.clamp(rawAnchor) ?: rawAnchor
 
             val snapped = snapAnchorToRideableTvhx(
@@ -694,8 +706,8 @@ object SmartFogLoopGenerator {
         // Ensure a valid loop even in extremely tight bounding boxes where dedup filtered all anchors.
         if (waypoints.size == 1 && geometry.anchorAnglesDeg.isNotEmpty()) {
             val fallbackPoint = safeBounds?.clamp(
-                destinationPoint(origin, geometry.anchorAnglesDeg.first(), geometry.anchorRadiiMeters.first()),
-            ) ?: destinationPoint(origin, geometry.anchorAnglesDeg.first(), geometry.anchorRadiiMeters.first())
+                destinationPoint(anchorOrigin, geometry.anchorAnglesDeg.first(), geometry.anchorRadiiMeters.first()),
+            ) ?: destinationPoint(anchorOrigin, geometry.anchorAnglesDeg.first(), geometry.anchorRadiiMeters.first())
             if (fallbackPoint != origin) {
                 waypoints.add(fallbackPoint)
             }
@@ -703,18 +715,19 @@ object SmartFogLoopGenerator {
 
         waypoints.add(origin)
 
+        val resolvedSectorIndex = sectorIndexForBearing(geometry.sectorCenterDeg)
         return SmartFogLoopCandidate(
             waypoints = waypoints,
             anchorHexIds = anchorHexIds,
-            sectorIndex = sector.sectorIndex,
-            sectorTitleRu = sector.sectorTitleRu,
+            sectorIndex = resolvedSectorIndex,
+            sectorTitleRu = sectorTitlesRu[resolvedSectorIndex],
             preset = preset,
             strategy = strategy,
         )
     }
 
     private fun buildLoopGeometry(
-        origin: GeoCoordinate,
+        anchorOrigin: GeoCoordinate,
         safeBounds: SafeBBoxBounds?,
         preset: LoopDistancePreset,
         strategy: FogLoopStrategy,
@@ -723,54 +736,200 @@ object SmartFogLoopGenerator {
     ): LoopGeometryPlan {
         val circuity = circuityFor(strategy)
         val baseRadius = baseIdealRadiusMeters(preset, strategy) * radiusScale
-        val directionalMax = safeBounds?.let { directionalClearanceMeters(origin, sectorCenterDeg, it) }
-            ?: Double.POSITIVE_INFINITY
 
-        val promoteToClover = safeBounds != null && baseRadius > directionalMax
-        if (promoteToClover) {
-            val cloverRadius = (preset.targetMeters / (circuity * CLOVER_4_PERIMETER_UNIT)) * radiusScale
-            val angles = listOf(
-                normalizeDegrees(sectorCenterDeg - 75.0),
-                normalizeDegrees(sectorCenterDeg - 25.0),
-                normalizeDegrees(sectorCenterDeg + 25.0),
-                normalizeDegrees(sectorCenterDeg + 75.0),
-            )
-            val radii = angles.map { angle ->
-                val clearance = directionalClearanceMeters(origin, angle, safeBounds!!)
-                minOf(cloverRadius, clearance)
-            }
+        if (safeBounds == null) {
+            val (angles, radiusFactors) = baseAnglesAndFactors(sectorCenterDeg, strategy)
             return LoopGeometryPlan(
                 sectorCenterDeg = sectorCenterDeg,
                 anchorAnglesDeg = angles,
-                anchorRadiiMeters = radii,
+                anchorRadiiMeters = radiusFactors.map { baseRadius * it },
+                promotedToClover = false,
+            )
+        }
+
+        val maxAvailableClearance = maxClearanceAround(anchorOrigin, safeBounds)
+        val wingHalfSpread = when (strategy) {
+            FogLoopStrategy.MAX_NEW_HEXES -> 35.0
+            FogLoopStrategy.FAST_RECON -> 24.0
+        }
+        val effectiveSectorDeg = deflectSectorBearingIntoBounds(
+            anchorOrigin = anchorOrigin,
+            preferredDeg = sectorCenterDeg,
+            desiredRadius = baseRadius,
+            wingHalfSpreadDeg = wingHalfSpread,
+            safeBounds = safeBounds,
+            maxAvailableClearance = maxAvailableClearance,
+        )
+        val effectiveClearance = directionalClearanceMeters(anchorOrigin, effectiveSectorDeg, safeBounds)
+
+        val promoteToClover = baseRadius > effectiveClearance
+        if (promoteToClover) {
+            val cloverRadius = (preset.targetMeters / (circuity * CLOVER_4_PERIMETER_UNIT)) * radiusScale
+            val rawAngles = listOf(
+                normalizeDegrees(effectiveSectorDeg - 75.0),
+                normalizeDegrees(effectiveSectorDeg - 25.0),
+                normalizeDegrees(effectiveSectorDeg + 25.0),
+                normalizeDegrees(effectiveSectorDeg + 75.0),
+            )
+            val resolvedAngles = ArrayList<Double>(rawAngles.size)
+            val resolvedRadii = ArrayList<Double>(rawAngles.size)
+            for (angle in rawAngles) {
+                val (adjustedAngle, radius) = adjustAnchorRayIntoBounds(
+                    anchorOrigin = anchorOrigin,
+                    preferredAngleDeg = angle,
+                    desiredRadius = cloverRadius,
+                    safeBounds = safeBounds,
+                    maxAvailableClearance = maxAvailableClearance,
+                )
+                resolvedAngles.add(adjustedAngle)
+                resolvedRadii.add(radius)
+            }
+            return LoopGeometryPlan(
+                sectorCenterDeg = effectiveSectorDeg,
+                anchorAnglesDeg = resolvedAngles,
+                anchorRadiiMeters = resolvedRadii,
                 promotedToClover = true,
             )
         }
 
-        val (angles, radiusFactors) = when (strategy) {
-            FogLoopStrategy.MAX_NEW_HEXES -> listOf(
-                normalizeDegrees(sectorCenterDeg - 35.0),
-                normalizeDegrees(sectorCenterDeg),
-                normalizeDegrees(sectorCenterDeg + 35.0),
-            ) to listOf(0.92, 1.0, 0.92)
-
-            FogLoopStrategy.FAST_RECON -> listOf(
-                normalizeDegrees(sectorCenterDeg - 24.0),
-                normalizeDegrees(sectorCenterDeg + 24.0),
-            ) to listOf(1.0, 1.0)
-        }
-        val radii = angles.mapIndexed { idx, angle ->
+        val (rawAngles, radiusFactors) = baseAnglesAndFactors(effectiveSectorDeg, strategy)
+        val resolvedAngles = ArrayList<Double>(rawAngles.size)
+        val resolvedRadii = ArrayList<Double>(rawAngles.size)
+        for (idx in rawAngles.indices) {
             val desired = baseRadius * radiusFactors[idx]
-            val clearance = safeBounds?.let { directionalClearanceMeters(origin, angle, it) }
-                ?: Double.POSITIVE_INFINITY
-            minOf(desired, clearance)
+            val (adjustedAngle, radius) = adjustAnchorRayIntoBounds(
+                anchorOrigin = anchorOrigin,
+                preferredAngleDeg = rawAngles[idx],
+                desiredRadius = desired,
+                safeBounds = safeBounds,
+                maxAvailableClearance = maxAvailableClearance,
+            )
+            resolvedAngles.add(adjustedAngle)
+            resolvedRadii.add(radius)
         }
         return LoopGeometryPlan(
-            sectorCenterDeg = sectorCenterDeg,
-            anchorAnglesDeg = angles,
-            anchorRadiiMeters = radii,
+            sectorCenterDeg = effectiveSectorDeg,
+            anchorAnglesDeg = resolvedAngles,
+            anchorRadiiMeters = resolvedRadii,
             promotedToClover = false,
         )
+    }
+
+    private fun baseAnglesAndFactors(
+        sectorCenterDeg: Double,
+        strategy: FogLoopStrategy,
+    ): Pair<List<Double>, List<Double>> = when (strategy) {
+        FogLoopStrategy.MAX_NEW_HEXES -> listOf(
+            normalizeDegrees(sectorCenterDeg - 35.0),
+            normalizeDegrees(sectorCenterDeg),
+            normalizeDegrees(sectorCenterDeg + 35.0),
+        ) to listOf(0.92, 1.0, 0.92)
+
+        FogLoopStrategy.FAST_RECON -> listOf(
+            normalizeDegrees(sectorCenterDeg - 24.0),
+            normalizeDegrees(sectorCenterDeg + 24.0),
+        ) to listOf(1.0, 1.0)
+    }
+
+    private fun maxClearanceAround(
+        anchorOrigin: GeoCoordinate,
+        safeBounds: SafeBBoxBounds,
+    ): Double {
+        var best = 0.0
+        var deg = 0.0
+        while (deg < 360.0) {
+            best = maxOf(best, directionalClearanceMeters(anchorOrigin, deg, safeBounds))
+            deg += DEFLECTION_STEP_DEG
+        }
+        return best
+    }
+
+    private fun deflectSectorBearingIntoBounds(
+        anchorOrigin: GeoCoordinate,
+        preferredDeg: Double,
+        desiredRadius: Double,
+        wingHalfSpreadDeg: Double,
+        safeBounds: SafeBBoxBounds,
+        maxAvailableClearance: Double,
+    ): Double {
+        if (maxAvailableClearance <= 0.0) return preferredDeg
+        val acceptableCenter = minOf(desiredRadius, maxAvailableClearance * 0.85)
+        val acceptableWing = acceptableCenter * MIN_WING_CLEARANCE_FRACTION
+
+        fun wingMin(deg: Double): Double = minOf(
+            directionalClearanceMeters(anchorOrigin, normalizeDegrees(deg - wingHalfSpreadDeg), safeBounds),
+            directionalClearanceMeters(anchorOrigin, normalizeDegrees(deg + wingHalfSpreadDeg), safeBounds),
+        )
+
+        val initialCenter = directionalClearanceMeters(anchorOrigin, preferredDeg, safeBounds)
+        val initialWing = wingMin(preferredDeg)
+        if (initialCenter >= acceptableCenter && initialWing >= acceptableWing) {
+            return preferredDeg
+        }
+
+        var bestFallbackDeg = preferredDeg
+        var bestFallbackScore = initialCenter * 0.6 + initialWing * 0.4
+
+        var step = DEFLECTION_STEP_DEG
+        while (step <= 180.0) {
+            val plusDeg = normalizeDegrees(preferredDeg + step)
+            val minusDeg = normalizeDegrees(preferredDeg - step)
+            val candidates = if (step == 180.0) listOf(plusDeg) else listOf(plusDeg, minusDeg)
+
+            var bestQualifiedDeg: Double? = null
+            var bestQualifiedScore = -1.0
+            for (cand in candidates) {
+                val c = directionalClearanceMeters(anchorOrigin, cand, safeBounds)
+                val w = wingMin(cand)
+                val score = c * 0.6 + w * 0.4
+                if (score > bestFallbackScore) {
+                    bestFallbackScore = score
+                    bestFallbackDeg = cand
+                }
+                if (c >= acceptableCenter && w >= acceptableWing && score > bestQualifiedScore) {
+                    bestQualifiedScore = score
+                    bestQualifiedDeg = cand
+                }
+            }
+            if (bestQualifiedDeg != null) return bestQualifiedDeg
+            step += DEFLECTION_STEP_DEG
+        }
+        return bestFallbackDeg
+    }
+
+    private fun adjustAnchorRayIntoBounds(
+        anchorOrigin: GeoCoordinate,
+        preferredAngleDeg: Double,
+        desiredRadius: Double,
+        safeBounds: SafeBBoxBounds,
+        maxAvailableClearance: Double,
+    ): Pair<Double, Double> {
+        val directClearance = directionalClearanceMeters(anchorOrigin, preferredAngleDeg, safeBounds)
+        val minAcceptable = minOf(desiredRadius, maxAvailableClearance * 0.85) * MIN_ANCHOR_CLEARANCE_FRACTION
+        if (directClearance >= minAcceptable || maxAvailableClearance <= 0.0) {
+            return preferredAngleDeg to minOf(desiredRadius, directClearance)
+        }
+
+        val inwardBearing = bearingDegrees(anchorOrigin, safeBounds.center)
+        val signedTurnToCenter = (((inwardBearing - preferredAngleDeg + 540.0) % 360.0) + 360.0) % 360.0 - 180.0
+        val turnSign = if (signedTurnToCenter >= 0.0) 1.0 else -1.0
+
+        var bestAngle = preferredAngleDeg
+        var bestClearance = directClearance
+        var step = DEFLECTION_STEP_DEG
+        while (step <= 150.0) {
+            val cand = normalizeDegrees(preferredAngleDeg + turnSign * step)
+            val clearance = directionalClearanceMeters(anchorOrigin, cand, safeBounds)
+            if (clearance > bestClearance) {
+                bestClearance = clearance
+                bestAngle = cand
+            }
+            if (clearance >= minOf(desiredRadius, maxAvailableClearance * 0.85)) {
+                return cand to minOf(desiredRadius, clearance)
+            }
+            step += DEFLECTION_STEP_DEG
+        }
+        return bestAngle to minOf(desiredRadius, bestClearance)
     }
 
     private fun snapAnchorToRideableTvhx(
@@ -839,8 +998,14 @@ object SmartFogLoopGenerator {
     }
 
     private fun safeBoundsFor(bbox: RegionBBox): SafeBBoxBounds {
-        val latMargin = (bbox.maxLat - bbox.minLat) * BBOX_SAFETY_MARGIN_FRACTION
-        val lonMargin = (bbox.maxLon - bbox.minLon) * BBOX_SAFETY_MARGIN_FRACTION
+        val latSpan = bbox.maxLat - bbox.minLat
+        val lonSpan = bbox.maxLon - bbox.minLon
+        val midLat = (bbox.minLat + bbox.maxLat) * 0.5
+        val cosMidLat = cos(midLat * PI / 180.0).coerceAtLeast(1e-4)
+        val maxLatMarginDeg = MAX_BBOX_SAFETY_MARGIN_METERS / METERS_PER_DEG_LAT
+        val maxLonMarginDeg = MAX_BBOX_SAFETY_MARGIN_METERS / (METERS_PER_DEG_LAT * cosMidLat)
+        val latMargin = minOf(latSpan * BBOX_SAFETY_MARGIN_FRACTION, maxLatMarginDeg)
+        val lonMargin = minOf(lonSpan * BBOX_SAFETY_MARGIN_FRACTION, maxLonMarginDeg)
         val minLat = minOf(bbox.minLat + latMargin, bbox.maxLat)
         val maxLat = maxOf(bbox.maxLat - latMargin, minLat)
         val minLon = minOf(bbox.minLon + lonMargin, bbox.maxLon)

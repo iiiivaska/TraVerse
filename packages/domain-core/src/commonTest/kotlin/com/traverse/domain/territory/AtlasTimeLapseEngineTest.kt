@@ -178,6 +178,20 @@ class AtlasTimeLapseEngineTest {
                 hexCenterResolver = null,
             )
         }
+
+        // Unconditionally fail-closed when center == null whenever privacyMasks is active (even when forExternalShare = false)
+        val hexUnresolvable = Hex(HexId(0x8a11aa688001099L), rNative.endedAtMs, Hex.PROVENANCE_NATIVE_GPS)
+        val personalMasked = AtlasTimeLapseEngine.buildTimeline(
+            unlockedHexes = listOf(hexInsideHome, hexOutsideNative, hexUnresolvable),
+            rideSummaries = listOf(rNative),
+            scope = TimeLapseScope.PERSONAL_ALL_SOURCES,
+            activePrivacyZones = listOf(homeZone),
+            maskPrivacyZones = true,
+            hexCenterResolver = { centers[it] }, // returns null for hexUnresolvable
+            forExternalShare = false,
+        )
+        assertEquals(2, personalMasked.maskedPrivacyZoneHexCount, "Both home hex and unresolvable-center hex must be masked")
+        assertEquals(listOf(hexOutsideNative.id), personalMasked.sortedHexes.map { it.hexId })
     }
 
     @Test

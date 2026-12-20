@@ -451,4 +451,128 @@ class SmartFogLoopGeneratorTest {
             ),
         )
     }
+
+    @Test
+    fun peripheralNorthernMoscowStartMedvedkovoBuildsFull15And30KmLoopsWithoutCollapsing() = runTest {
+        // Full ru-mow-moscow bbox (~41 km N-S × ~38 km E-W); Medvedkovo (55.900, 37.600) lies in the
+        // northern outer strip (~2.2 km from northern edge, which an uncapped 8% inset ~3.3 km used to exclude).
+        val ruMowMoscowBBox = RegionBBox(
+            minLat = 55.5500,
+            maxLat = 55.9200,
+            minLon = 37.3000,
+            maxLon = 37.9000,
+        )
+        val medvedkovo = GeoCoordinate(55.9000, 37.6000)
+
+        // Dense rideable TVHX grid covering the northern & central parts of Moscow inside ruMowMoscowBBox
+        val coordsById = HashMap<HexId, GeoCoordinate>()
+        val entries = ArrayList<Pair<Long, Short>>()
+        var nextRaw = 0x8a11aa688050000L
+        for (latIdx in 0..36) {
+            val lat = 55.5600 + latIdx * 0.0098 // ~1.09 km spacing up to 55.9128
+            for (lonIdx in 0..36) {
+                val lon = 37.3100 + lonIdx * 0.0158 // ~0.99 km spacing up to 37.8788
+                val id = HexId(nextRaw++)
+                coordsById[id] = GeoCoordinate(lat, lon)
+                entries.add(id.raw to 152.toShort())
+            }
+        }
+        val snapshot = buildSortedSnapshot(entries)
+
+        val rng = Random(99)
+        val roadRouter = object : RoutingEnginePort {
+            override suspend fun computeRoute(waypoints: List<GeoCoordinate>): Route? = null
+
+            override suspend fun computeRouteForProfile(
+                waypoints: List<GeoCoordinate>,
+                profile: BikeValhallaProfile,
+            ): Route {
+                var euclid = 0.0
+                for (i in 1 until waypoints.size) {
+                    euclid += SmartFogLoopGenerator.haversineMeters(waypoints[i - 1], waypoints[i])
+                }
+                val roadMeters = euclid * 1.35
+                val pts = (0..30).map { step ->
+                    offsetFrom(medvedkovo, 180.0, roadMeters * (step.toDouble() / 30.0))
+                }
+                return Route(
+                    id = UuidV7.generate(1_765_000_050_000L + roadMeters.toLong(), rng),
+                    name = "Medvedkovo Loop",
+                    encodedPolyline = encodePolyline6(pts),
+                    polylinePrecision = 6,
+                    distanceMeters = roadMeters,
+                    createdAtMs = 1_765_000_050_000L,
+                )
+            }
+        }
+
+        for (preset in listOf(LoopDistancePreset.SHORT_15_KM, LoopDistancePreset.MEDIUM_30_KM)) {
+            val result = SmartFogLoopGenerator.generateLoop(
+                riderOrigin = medvedkovo,
+                activePackBBox = ruMowMoscowBBox,
+                preset = preset,
+                strategy = FogLoopStrategy.MAX_NEW_HEXES,
+                bikeProfile = BikeValhallaProfile.CITY,
+                regionName = "Москва",
+                rideableSnapshot = snapshot,
+                unlockedHexIds = emptySet(),
+                routingEngine = roadRouter,
+                hexCenterResolver = { coordsById[it] },
+            )
+
+            assertNotNull(result, "Loop generation for ${preset.chipLabelRu} from Medvedkovo must succeed")
+            val candidate = result.candidate
+            assertEquals(medvedkovo, candidate.waypoints.first())
+            assertEquals(medvedkovo, candidate.waypoints.last())
+            assertTrue(
+                candidate.waypoints.size >= 5,
+                "Expected >= 3 distinct anchors + start/end for ${preset.chipLabelRu}, got ${candidate.waypoints.size}",
+            )
+            assertTrue(
+                candidate.anchorHexIds.size >= 3,
+                "Anchors must snap to distinct rideable TVHX hexes, got ${candidate.anchorHexIds.size}",
+            )
+            for (wp in candidate.waypoints) {
+                assertTrue(ruMowMoscowBBox.contains(wp), "All loop waypoints must stay inside ru-mow-moscow")
+            }
+            var euclidPerimeter = 0.0
+            for (i in 1 until candidate.waypoints.size) {
+                euclidPerimeter += SmartFogLoopGenerator.haversineMeters(candidate.waypoints[i - 1], candidate.waypoints[i])
+            }
+            assertTrue(
+                euclidPerimeter >= preset.targetMeters * 0.55,
+                "Loop for ${preset.chipLabelRu} must not collapse (< 2 km bug); got euclid=${euclidPerimeter} m",
+            )
+            assertTrue(
+                result.distanceErrorRatio <= SmartFogLoopGenerator.CALIBRATION_ERROR_THRESHOLD,
+                "Calibrated ${preset.chipLabelRu} loop should match target within 18%, got error=${result.distanceErrorRatio}",
+            )
+        }
+
+        // Even when starting right on the northern edge (outside the 400 m safe inset) with an empty TVHX snapshot
+        // and variantIndex = 0 (North, 0° directly into the northern boundary), anchors must deflect inward, never collapse to 0!
+        val northernEdgeOrigin = GeoCoordinate(55.9195, 37.6000)
+        val deflected = SmartFogLoopGenerator.planCandidate(
+            riderOrigin = northernEdgeOrigin,
+            activePackBBox = ruMowMoscowBBox,
+            preset = LoopDistancePreset.MEDIUM_30_KM,
+            strategy = FogLoopStrategy.MAX_NEW_HEXES,
+            rideableSnapshot = RideableHexSnapshot.EMPTY,
+            unlockedHexIds = emptySet(),
+            hexCenterResolver = { null },
+            variantIndex = 0,
+        )
+        assertNotNull(deflected)
+        assertEquals(northernEdgeOrigin, deflected.waypoints.first())
+        assertEquals(northernEdgeOrigin, deflected.waypoints.last())
+        assertTrue(deflected.waypoints.size >= 5, "Deflected boundary loop must keep >= 3 anchors")
+        var deflectedPerimeter = 0.0
+        for (i in 1 until deflected.waypoints.size) {
+            deflectedPerimeter += SmartFogLoopGenerator.haversineMeters(deflected.waypoints[i - 1], deflected.waypoints[i])
+        }
+        assertTrue(
+            deflectedPerimeter >= 18_000.0,
+            "Boundary-deflected 30 km loop must not collapse; got euclid=${deflectedPerimeter} m",
+        )
+    }
 }
