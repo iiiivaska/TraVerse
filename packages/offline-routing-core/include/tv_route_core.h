@@ -14,6 +14,7 @@ extern "C" {
 #define TV_ROUTE_DEFAULT_SEARCH_CUTOFF_M 500.0
 #define TV_ROUTE_MAX_SEARCH_CUTOFF_M 500.0
 #define TV_ROUTE_DEFAULT_STEPS_FACTOR 50.0
+#define TV_ROUTE_MAX_ALTERNATES 2u
 #define TV_ROUTE_ACTOR_STACK_SIZE_BYTES 16777216u /* 16 MiB */
 
 #if defined(_WIN32) || defined(__CYGWIN__)
@@ -75,6 +76,29 @@ typedef enum tv_route_costing_t {
     TV_ROUTE_COSTING_BICYCLE_MTB = 3,
     TV_ROUTE_COSTING_BICYCLE_CITY = 4
 } tv_route_costing_t;
+
+typedef enum tv_route_road_pref_t {
+    TV_ROUTE_ROAD_BIKE_PATHS_QUIET = 0,
+    TV_ROUTE_ROAD_FAST_ROADS = 1,
+    TV_ROUTE_ROAD_MIXED_TRAILS = 2
+} tv_route_road_pref_t;
+
+typedef enum tv_route_opt_mode_t {
+    TV_ROUTE_OPT_FASTEST = 0,
+    TV_ROUTE_OPT_FLATTEST = 1,
+    TV_ROUTE_OPT_MORE_FOG = 2
+} tv_route_opt_mode_t;
+
+typedef struct tv_route_options_v2_t {
+    uint32_t struct_size;            /* Must equal sizeof(tv_route_options_v2_t) */
+    tv_route_costing_t bike_costing; /* BICYCLE / ROAD / GRAVEL / MTB / CITY */
+    tv_route_road_pref_t road_pref;
+    tv_route_opt_mode_t opt_mode;
+    double search_cutoff_m;          /* (0, 500], default 500.0 when <= 0 */
+    double steps_factor;             /* default 50.0 when <= 0 */
+    uint32_t max_alternates;         /* 0..2 */
+    uint32_t flags;                  /* reserved = 0 */
+} tv_route_options_v2_t;
 
 typedef struct tv_route_request_t {
     const tv_route_coord_t* waypoints;
@@ -191,6 +215,17 @@ TV_ROUTE_API tv_route_status_t tv_route_actor_route(
     tv_route_actor_t* actor,
     const tv_route_request_t* req,
     tv_route_response_t* out_resp
+);
+
+/* Computes an offline bicycle route with v2 road/optimization preferences and up to 2 alternates. */
+TV_ROUTE_API tv_route_status_t tv_route_actor_route_v2(
+    tv_route_actor_t* actor,
+    const tv_route_coord_t* waypoints,
+    size_t waypoint_count,
+    const tv_route_options_v2_t* opts,
+    tv_route_response_t* out_primary,
+    tv_route_response_t* out_alternates,
+    uint32_t* out_alternate_count
 );
 
 /* Releases heap-owned fields inside tv_route_response_t and zeroes the struct. */

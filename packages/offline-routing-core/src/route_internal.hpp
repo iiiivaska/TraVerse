@@ -109,6 +109,12 @@ std::string build_valhalla_route_request_json(
     double steps_factor,
     tv_route_costing_t costing = TV_ROUTE_COSTING_BICYCLE
 );
+std::string build_valhalla_route_request_v2_json(
+    const std::vector<tv_route_coord_t>& waypoints,
+    const tv_route_options_v2_t& opts,
+    double cutoff_m,
+    double steps_factor
+);
 std::string build_valhalla_trace_request_json(
     const std::vector<tv_route_coord_t>& shape,
     double cutoff_m
@@ -118,6 +124,15 @@ tv_route_status_t parse_valhalla_route_json(
     std::string_view json,
     const std::vector<tv_route_coord_t>& req_waypoints,
     tv_route_response_t* out_resp
+);
+
+tv_route_status_t parse_valhalla_route_json_v2(
+    std::string_view json,
+    const std::vector<tv_route_coord_t>& req_waypoints,
+    tv_route_response_t* out_primary,
+    tv_route_response_t* out_alternates,
+    uint32_t max_alternates,
+    uint32_t* out_alternate_count
 );
 
 tv_route_status_t parse_valhalla_locate_json(

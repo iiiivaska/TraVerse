@@ -74,6 +74,67 @@ enum class TvRouteCosting(val code: Int) {
     }
 }
 
+enum class TvRouteRoadPreference(val code: Int) {
+    BIKE_PATHS_QUIET(0),
+    FAST_ROADS(1),
+    MIXED_TRAILS(2),
+    ;
+
+    companion object {
+        fun fromCode(code: Int): TvRouteRoadPreference =
+            entries.firstOrNull { it.code == code } ?: BIKE_PATHS_QUIET
+    }
+}
+
+enum class TvRouteOptimizationMode(val code: Int) {
+    FASTEST(0),
+    FLATTEST(1),
+    MORE_FOG(2),
+    ;
+
+    companion object {
+        fun fromCode(code: Int): TvRouteOptimizationMode =
+            entries.firstOrNull { it.code == code } ?: FASTEST
+    }
+}
+
+data class NativeRouteOptionsV2(
+    val costing: TvRouteCosting = TvRouteCosting.BICYCLE,
+    val roadPreference: TvRouteRoadPreference = TvRouteRoadPreference.BIKE_PATHS_QUIET,
+    val optimizationMode: TvRouteOptimizationMode = TvRouteOptimizationMode.FASTEST,
+    val searchCutoffMeters: Double = DEFAULT_SEARCH_CUTOFF_METERS,
+    val stepsFactor: Double = DEFAULT_STEPS_FACTOR,
+    val maxAlternates: Int = 0,
+) {
+    init {
+        require(searchCutoffMeters.isFinite() && searchCutoffMeters > 0.0 && searchCutoffMeters <= MAX_SEARCH_CUTOFF_METERS) {
+            "searchCutoffMeters must be finite in (0, $MAX_SEARCH_CUTOFF_METERS]"
+        }
+        require(stepsFactor.isFinite() && stepsFactor > 0.0) {
+            "stepsFactor must be finite and positive"
+        }
+        require(maxAlternates in 0..MAX_ALTERNATES) {
+            "maxAlternates must be in 0..$MAX_ALTERNATES"
+        }
+    }
+
+    companion object {
+        const val DEFAULT_SEARCH_CUTOFF_METERS: Double = 500.0
+        const val MAX_SEARCH_CUTOFF_METERS: Double = 500.0
+        const val DEFAULT_STEPS_FACTOR: Double = 50.0
+        const val MAX_ALTERNATES: Int = 2
+    }
+}
+
+data class NativeRouteCandidatesResponse(
+    val status: TvRouteStatus,
+    val primary: NativeRouteResponse = NativeRouteResponse(status = status),
+    val alternates: List<NativeRouteResponse> = emptyList(),
+) {
+    override fun toString(): String =
+        "NativeRouteCandidatesResponse(status=$status, alternateCount=${alternates.size})"
+}
+
 enum class TvFogStatus(val code: Int) {
     OK(0),
     ERR_INVALID_ARG(1),
@@ -320,6 +381,25 @@ interface NativeRoutingBridge {
         searchCutoffMeters = searchCutoffMeters,
         stepsFactor = stepsFactor,
     )
+
+    fun routeV2(
+        actorHandle: Long,
+        waypoints: List<GeoCoordinate>,
+        options: NativeRouteOptionsV2,
+    ): NativeRouteCandidatesResponse {
+        val primary = route(
+            actorHandle = actorHandle,
+            waypoints = waypoints,
+            searchCutoffMeters = options.searchCutoffMeters,
+            stepsFactor = options.stepsFactor,
+            costing = options.costing,
+        )
+        return NativeRouteCandidatesResponse(
+            status = primary.status,
+            primary = primary,
+            alternates = emptyList(),
+        )
+    }
 }
 
 interface NativeFogPrepBridge {

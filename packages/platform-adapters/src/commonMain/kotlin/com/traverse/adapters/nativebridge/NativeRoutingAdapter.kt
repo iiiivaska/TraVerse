@@ -33,6 +33,27 @@ sealed interface RoutingOutcome {
     data class EngineError(val status: TvRouteStatus) : RoutingOutcome
 }
 
+sealed interface RoutingCandidatesOutcome {
+    data class Success(
+        val primary: RoutingOutcome.Success,
+        val alternates: List<RoutingOutcome.Success> = emptyList(),
+    ) : RoutingCandidatesOutcome
+
+    data object NoSuitableEdges : RoutingCandidatesOutcome
+
+    data object NoPath : RoutingCandidatesOutcome
+
+    data object EpochMismatch : RoutingCandidatesOutcome
+
+    data object OutOfSpace : RoutingCandidatesOutcome
+
+    data object ActorClosed : RoutingCandidatesOutcome
+
+    data object InvalidInput : RoutingCandidatesOutcome
+
+    data class EngineError(val status: TvRouteStatus) : RoutingCandidatesOutcome
+}
+
 class NativeRoutingAdapter(
     private val bridge: NativeRoutingBridge,
     private val clock: Clock,
@@ -106,6 +127,141 @@ class NativeRoutingAdapter(
         waypoints: List<GeoCoordinate>,
         profile: BikeValhallaProfile,
     ): Route? = computeRoute(waypoints, profile)
+
+    suspend fun computeRouteCandidates(
+        waypoints: List<GeoCoordinate>,
+        profile: BikeValhallaProfile,
+        roadPreference: TvRouteRoadPreference = TvRouteRoadPreference.BIKE_PATHS_QUIET,
+        optimizationMode: TvRouteOptimizationMode = TvRouteOptimizationMode.FASTEST,
+        maxAlternates: Int = 0,
+        routeName: String = DEFAULT_ROUTE_NAME,
+    ): List<Route>? =
+        when (
+            val outcome = computeRouteCandidatesDetailed(
+                waypoints = waypoints,
+                routeName = routeName,
+                costing = TvRouteCosting.fromBikeProfile(profile),
+                roadPreference = roadPreference,
+                optimizationMode = optimizationMode,
+                maxAlternates = maxAlternates,
+            )
+        ) {
+            is RoutingCandidatesOutcome.Success ->
+                buildList(1 + outcome.alternates.size) {
+                    add(outcome.primary.route)
+                    outcome.alternates.forEach { add(it.route) }
+                }
+
+            RoutingCandidatesOutcome.NoSuitableEdges,
+            RoutingCandidatesOutcome.NoPath,
+            RoutingCandidatesOutcome.EpochMismatch,
+            RoutingCandidatesOutcome.OutOfSpace,
+            RoutingCandidatesOutcome.ActorClosed,
+            RoutingCandidatesOutcome.InvalidInput,
+            is RoutingCandidatesOutcome.EngineError,
+            -> null
+        }
+
+    suspend fun computeRouteCandidatesDetailed(
+        waypoints: List<GeoCoordinate>,
+        routeName: String = DEFAULT_ROUTE_NAME,
+        costing: TvRouteCosting? = null,
+        roadPreference: TvRouteRoadPreference = TvRouteRoadPreference.BIKE_PATHS_QUIET,
+        optimizationMode: TvRouteOptimizationMode = TvRouteOptimizationMode.FASTEST,
+        maxAlternates: Int = 0,
+    ): RoutingCandidatesOutcome = mutex.withLock {
+        if (waypoints.size < 2 || routeName.isBlank() ||
+            maxAlternates !in 0..NativeRouteOptionsV2.MAX_ALTERNATES
+        ) {
+            return@withLock RoutingCandidatesOutcome.InvalidInput
+        }
+        val handle = actorHandle
+        if (handle <= 0L) {
+            return@withLock RoutingCandidatesOutcome.ActorClosed
+        }
+        val options = NativeRouteOptionsV2(
+            costing = costing ?: defaultCosting,
+            roadPreference = roadPreference,
+            optimizationMode = optimizationMode,
+            searchCutoffMeters = searchCutoffMeters,
+            stepsFactor = stepsFactor,
+            maxAlternates = maxAlternates,
+        )
+        val response = bridge.routeV2(
+            actorHandle = handle,
+            waypoints = waypoints,
+            options = options,
+        )
+        when (response.status) {
+            TvRouteStatus.OK -> {
+                val primarySuccess = toRouteSuccess(response.primary, routeName)
+                if (primarySuccess == null) {
+                    emitDiagnostic("Routing actor returned invalid v2 primary payload")
+                    RoutingCandidatesOutcome.EngineError(TvRouteStatus.ERR_INTERNAL)
+                } else {
+                    val altSuccesses = response.alternates.mapIndexedNotNull { idx, alt ->
+                        toRouteSuccess(alt, "$routeName (${idx + 2})")
+                    }
+                    RoutingCandidatesOutcome.Success(
+                        primary = primarySuccess,
+                        alternates = altSuccesses,
+                    )
+                }
+            }
+
+            TvRouteStatus.ERR_NO_SUITABLE_EDGES -> {
+                emitDiagnostic("Routing v2 failed: TV_ROUTE_ERR_NO_SUITABLE_EDGES(171)")
+                RoutingCandidatesOutcome.NoSuitableEdges
+            }
+
+            TvRouteStatus.ERR_NO_PATH -> RoutingCandidatesOutcome.NoPath
+            TvRouteStatus.ERR_EPOCH_MISMATCH -> {
+                emitDiagnostic("Routing v2 failed: TV_ROUTE_ERR_EPOCH_MISMATCH")
+                RoutingCandidatesOutcome.EpochMismatch
+            }
+
+            TvRouteStatus.ERR_ENOSPC -> {
+                emitDiagnostic("Routing v2 failed: TV_ROUTE_ERR_ENOSPC")
+                RoutingCandidatesOutcome.OutOfSpace
+            }
+
+            TvRouteStatus.ERR_INVALID_ARG -> RoutingCandidatesOutcome.InvalidInput
+            TvRouteStatus.ERR_OUT_OF_MEMORY,
+            TvRouteStatus.ERR_IO,
+            TvRouteStatus.ERR_CORRUPT_ARCHIVE,
+            TvRouteStatus.ERR_NOT_FOUND,
+            TvRouteStatus.ERR_INTERNAL,
+            -> {
+                emitDiagnostic("Routing v2 failed: status=${response.status}")
+                RoutingCandidatesOutcome.EngineError(response.status)
+            }
+        }
+    }
+
+    private fun toRouteSuccess(
+        response: NativeRouteResponse,
+        routeName: String,
+    ): RoutingOutcome.Success? {
+        if (response.polyline6.isBlank() ||
+            !response.distanceMeters.isFinite() ||
+            response.distanceMeters < 0.0
+        ) {
+            return null
+        }
+        return RoutingOutcome.Success(
+            route = Route(
+                id = uuidGenerator.next(),
+                name = routeName,
+                encodedPolyline = response.polyline6,
+                polylinePrecision = Route.DEFAULT_POLYLINE_PRECISION,
+                distanceMeters = response.distanceMeters,
+                createdAtMs = clock.nowEpochMs().coerceAtLeast(0L),
+            ),
+            durationSeconds = response.durationSeconds.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+            maxSnapDistanceMeters = response.maxSnapDistanceMeters.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+            tilesTraversed = response.tilesTraversed.coerceAtLeast(0),
+        )
+    }
 
     private suspend fun computeRouteWithCosting(
         waypoints: List<GeoCoordinate>,

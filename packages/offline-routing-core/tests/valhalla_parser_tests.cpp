@@ -202,7 +202,7 @@ void test_build_valhalla_request_json_schemas() {
     REQUIRE(locate_req.find("\"search_cutoff\":250}") != std::string::npos);
 
     const std::string route_req = build_valhalla_route_request_json(shape, 500.0, 50.0);
-    REQUIRE(route_req.find("\"search_cutoff\":500}") != std::string::npos);
+    REQUIRE(route_req.find("\"radius\":15,\"search_cutoff\":500}") != std::string::npos);
     REQUIRE(route_req.find("\"steps_factor\":50.00}") != std::string::npos);
 
     const std::string road_req = build_valhalla_route_request_json(shape, 500.0, 50.0, TV_ROUTE_COSTING_BICYCLE_ROAD);
@@ -225,6 +225,181 @@ void test_build_valhalla_request_json_schemas() {
     REQUIRE(parse_valhalla_trace_json(city_req, &dummy) == TV_ROUTE_ERR_NO_SUITABLE_EDGES);
 }
 
+void test_build_valhalla_route_request_v2_matrix() {
+    const std::vector<tv_route_coord_t> two_wps = {{55.751000, 37.617000}, {55.762000, 37.635000}};
+    const std::vector<tv_route_coord_t> three_wps = {
+        {55.751000, 37.617000}, {55.756000, 37.625000}, {55.762000, 37.635000}};
+
+    auto make_opts = [](tv_route_costing_t costing, tv_route_road_pref_t road, tv_route_opt_mode_t opt,
+                        uint32_t max_alts, double steps = 50.0) {
+        tv_route_options_v2_t o{};
+        o.struct_size = static_cast<uint32_t>(sizeof(tv_route_options_v2_t));
+        o.bike_costing = costing;
+        o.road_pref = road;
+        o.opt_mode = opt;
+        o.search_cutoff_m = 500.0;
+        o.steps_factor = steps;
+        o.max_alternates = max_alts;
+        o.flags = 0u;
+        return o;
+    };
+
+    tv_route_trace_result_t dummy{};
+
+    // 1. BIKE_PATHS_QUIET + CITY + FASTEST (never shortest:true, never alternates)
+    {
+        const auto o = make_opts(TV_ROUTE_COSTING_BICYCLE_CITY, TV_ROUTE_ROAD_BIKE_PATHS_QUIET,
+                                 TV_ROUTE_OPT_FASTEST, 2u);
+        const std::string q = build_valhalla_route_request_v2_json(two_wps, o, 500.0, 50.0);
+        REQUIRE(q.find("\"radius\":15,\"search_cutoff\":500}") != std::string::npos);
+        REQUIRE(q.find("\"bicycle_type\":\"Hybrid\"") != std::string::npos);
+        REQUIRE(q.find("\"shortest\":false") != std::string::npos);
+        REQUIRE(q.find("\"shortest\":true") == std::string::npos);
+        REQUIRE(q.find("\"alternates\"") == std::string::npos);
+        REQUIRE(q.find("\"use_roads\":0.05") != std::string::npos);
+        REQUIRE(q.find("\"use_hills\":0.50") != std::string::npos);
+        REQUIRE(q.find("\"use_living_streets\":0.90") != std::string::npos);
+        REQUIRE(q.find("\"use_tracks\":0.30") != std::string::npos);
+        REQUIRE(q.find("\"avoid_bad_surfaces\":0.75") != std::string::npos);
+        REQUIRE(q.find("\"alley_penalty\":750.0") != std::string::npos);
+        REQUIRE(q.find("\"service_penalty\":60.0") != std::string::npos);
+        REQUIRE(q.find("\"gate_penalty\":1800.0") != std::string::npos);
+        REQUIRE(q.find("\"private_access_penalty\":4500.0") != std::string::npos);
+        REQUIRE(q.find("\"steps_factor\":80.00") != std::string::npos);
+        REQUIRE(q.find("\"use_ferry\":0.0") != std::string::npos);
+        REQUIRE(parse_valhalla_trace_json(q, &dummy) == TV_ROUTE_ERR_NO_SUITABLE_EDGES);
+    }
+
+    // 2. ROADS_FAST + ROAD + FLATTEST (use_hills=0.0, alternates=2 on 2-waypoint, ROAD adjustments)
+    {
+        const auto o = make_opts(TV_ROUTE_COSTING_BICYCLE_ROAD, TV_ROUTE_ROAD_FAST_ROADS,
+                                 TV_ROUTE_OPT_FLATTEST, 2u, 100.0);
+        const std::string q = build_valhalla_route_request_v2_json(two_wps, o, 350.0, 100.0);
+        REQUIRE(q.find("\"radius\":15,\"search_cutoff\":350}") != std::string::npos);
+        REQUIRE(q.find("\"alternates\":2") != std::string::npos);
+        REQUIRE(q.find("\"bicycle_type\":\"Road\"") != std::string::npos);
+        REQUIRE(q.find("\"shortest\":false") != std::string::npos);
+        REQUIRE(q.find("\"use_roads\":0.88") != std::string::npos);
+        REQUIRE(q.find("\"use_hills\":0.00") != std::string::npos);
+        REQUIRE(q.find("\"use_living_streets\":0.20") != std::string::npos);
+        REQUIRE(q.find("\"use_tracks\":0.05") != std::string::npos);
+        REQUIRE(q.find("\"avoid_bad_surfaces\":1.00") != std::string::npos);
+        REQUIRE(q.find("\"alley_penalty\":1200.0") != std::string::npos);
+        REQUIRE(q.find("\"service_penalty\":90.0") != std::string::npos);
+        REQUIRE(q.find("\"steps_factor\":240.00") != std::string::npos);
+        REQUIRE(parse_valhalla_trace_json(q, &dummy) == TV_ROUTE_ERR_NO_SUITABLE_EDGES);
+
+        // Multi-waypoint (>2) MUST omit alternates even for FLATTEST
+        const std::string q3 = build_valhalla_route_request_v2_json(three_wps, o, 350.0, 50.0);
+        REQUIRE(q3.find("\"alternates\"") == std::string::npos);
+        REQUIRE(parse_valhalla_trace_json(q3, &dummy) == TV_ROUTE_ERR_NO_SUITABLE_EDGES);
+    }
+
+    // 3. MIXED_TRAILS + MTB + MORE_FOG (use_hills=0.40, MTB adjustments, alternates=2 on 2-wp)
+    {
+        const auto o = make_opts(TV_ROUTE_COSTING_BICYCLE_MTB, TV_ROUTE_ROAD_MIXED_TRAILS,
+                                 TV_ROUTE_OPT_MORE_FOG, 2u);
+        const std::string q = build_valhalla_route_request_v2_json(two_wps, o, 500.0, 50.0);
+        REQUIRE(q.find("\"alternates\":2") != std::string::npos);
+        REQUIRE(q.find("\"bicycle_type\":\"Mountain\"") != std::string::npos);
+        REQUIRE(q.find("\"use_roads\":0.10") != std::string::npos);
+        REQUIRE(q.find("\"use_hills\":0.40") != std::string::npos);
+        REQUIRE(q.find("\"use_living_streets\":0.85") != std::string::npos);
+        REQUIRE(q.find("\"use_tracks\":0.90") != std::string::npos);
+        REQUIRE(q.find("\"avoid_bad_surfaces\":0.00") != std::string::npos);
+        REQUIRE(q.find("\"alley_penalty\":450.0") != std::string::npos);
+        REQUIRE(q.find("\"service_penalty\":30.0") != std::string::npos);
+        REQUIRE(q.find("\"gate_penalty\":900.0") != std::string::npos);
+        REQUIRE(q.find("\"steps_factor\":35.00") != std::string::npos);
+        REQUIRE(parse_valhalla_trace_json(q, &dummy) == TV_ROUTE_ERR_NO_SUITABLE_EDGES);
+    }
+
+    // 4. ROAD + MIXED_TRAILS clamps use_tracks <= 0.25 and avoid_bad_surfaces >= 0.45
+    {
+        const auto o = make_opts(TV_ROUTE_COSTING_BICYCLE_ROAD, TV_ROUTE_ROAD_MIXED_TRAILS,
+                                 TV_ROUTE_OPT_FASTEST, 0u);
+        const std::string q = build_valhalla_route_request_v2_json(two_wps, o, 500.0, 50.0);
+        REQUIRE(q.find("\"use_roads\":0.25") != std::string::npos);
+        REQUIRE(q.find("\"use_tracks\":0.25") != std::string::npos);
+        REQUIRE(q.find("\"avoid_bad_surfaces\":0.45") != std::string::npos);
+    }
+
+    // 5. GRAVEL + BIKE_PATHS_QUIET raises use_tracks to >= 0.50
+    {
+        const auto o = make_opts(TV_ROUTE_COSTING_BICYCLE_GRAVEL, TV_ROUTE_ROAD_BIKE_PATHS_QUIET,
+                                 TV_ROUTE_OPT_MORE_FOG, 1u);
+        const std::string q = build_valhalla_route_request_v2_json(two_wps, o, 500.0, 50.0);
+        REQUIRE(q.find("\"bicycle_type\":\"Cross\"") != std::string::npos);
+        REQUIRE(q.find("\"use_tracks\":0.50") != std::string::npos);
+        REQUIRE(q.find("\"alternates\":1") != std::string::npos);
+    }
+}
+
+void test_parse_valhalla_route_v2_alternates_and_malformed_guards() {
+    const std::vector<tv_route_coord_t> primary_pts = {
+        {52.514500, 13.350100}, {52.518200, 13.376100}};
+    const std::vector<tv_route_coord_t> alt1_pts = {
+        {52.514500, 13.350100}, {52.521000, 13.362000}, {52.518200, 13.376100}};
+    const std::vector<tv_route_coord_t> alt2_pts = {
+        {52.514500, 13.350100}, {52.510500, 13.364000}, {52.518200, 13.376100}};
+
+    const std::string p_poly = encode_polyline6(primary_pts);
+    const std::string a1_poly = encode_polyline6(alt1_pts);
+    const std::string a2_poly = encode_polyline6(alt2_pts);
+
+    const std::string full_json =
+        "{\"trip\":{\"units\":\"kilometers\",\"summary\":{\"length\":2.10,\"time\":420.0},"
+        "\"legs\":[{\"shape\":\"" + json_escape(p_poly) + "\"}]},"
+        "\"alternates\":["
+        "{\"trip\":{\"units\":\"kilometers\",\"summary\":{\"length\":2.65,\"time\":510.0},"
+        "\"legs\":[{\"shape\":\"" + json_escape(a1_poly) + "\"}]}},"
+        "{\"trip\":{\"units\":\"kilometers\",\"summary\":{\"length\":2.85,\"time\":540.0},"
+        "\"legs\":[{\"shape\":\"" + json_escape(a2_poly) + "\"}]}}]}";
+
+    tv_route_response_t primary{};
+    tv_route_response_t alts[2]{};
+    uint32_t alt_count = 99u;
+    REQUIRE(parse_valhalla_route_json_v2(full_json, primary_pts, &primary, alts, 2u, &alt_count) ==
+            TV_ROUTE_OK);
+    REQUIRE(alt_count == 2u);
+    REQUIRE(std::abs(primary.distance_m - 2100.0) < 0.1);
+    REQUIRE(std::abs(alts[0].distance_m - 2650.0) < 0.1);
+    REQUIRE(std::abs(alts[0].duration_s - 510.0) < 0.1);
+    REQUIRE(alts[0].polyline6 != nullptr && std::string_view(alts[0].polyline6) == a1_poly);
+    REQUIRE(std::abs(alts[1].distance_m - 2850.0) < 0.1);
+    REQUIRE(alts[1].polyline6 != nullptr && std::string_view(alts[1].polyline6) == a2_poly);
+    tv_route_response_free(&primary);
+    tv_route_response_free(&alts[0]);
+    tv_route_response_free(&alts[1]);
+
+    // Cap at max_alternates = 1
+    alt_count = 99u;
+    REQUIRE(parse_valhalla_route_json_v2(full_json, primary_pts, &primary, alts, 1u, &alt_count) ==
+            TV_ROUTE_OK);
+    REQUIRE(alt_count == 1u);
+    REQUIRE(alts[1].polyline6 == nullptr);
+    tv_route_response_free(&primary);
+    tv_route_response_free(&alts[0]);
+
+    // Malformed / null / partial alternates MUST be skipped cleanly without failing primary or leaking
+    const std::string noisy_json =
+        "{\"trip\":{\"units\":\"kilometers\",\"summary\":{\"length\":2.10,\"time\":420.0},"
+        "\"legs\":[{\"shape\":\"" + json_escape(p_poly) + "\"}]},"
+        "\"alternates\":[null, 42, {}, {\"trip\":null},"
+        "{\"trip\":{\"summary\":{\"length\":-1.0,\"time\":10.0},\"legs\":[{\"shape\":\"\"}]}},"
+        "{\"trip\":{\"units\":\"kilometers\",\"summary\":{\"length\":2.65,\"time\":510.0},"
+        "\"legs\":[{\"shape\":\"" + json_escape(a1_poly) + "\"}]}}]}";
+
+    alt_count = 99u;
+    REQUIRE(parse_valhalla_route_json_v2(noisy_json, primary_pts, &primary, alts, 2u, &alt_count) ==
+            TV_ROUTE_OK);
+    REQUIRE(alt_count == 1u);
+    REQUIRE(std::abs(primary.distance_m - 2100.0) < 0.1);
+    REQUIRE(std::abs(alts[0].distance_m - 2650.0) < 0.1);
+    tv_route_response_free(&primary);
+    tv_route_response_free(&alts[0]);
+}
+
 } // namespace
 
 int main() {
@@ -235,6 +410,8 @@ int main() {
         test_parse_valhalla_trace_attributes();
         test_build_valhalla_config_json_complete();
         test_build_valhalla_request_json_schemas();
+        test_build_valhalla_route_request_v2_matrix();
+        test_parse_valhalla_route_v2_alternates_and_malformed_guards();
         std::printf("offline-routing-core Valhalla JSON parser regression tests: PASS\n");
         return EXIT_SUCCESS;
     } catch (const std::exception& e) {
