@@ -1,5 +1,6 @@
 package com.traverse.app.ui.flows
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
@@ -82,6 +83,7 @@ import com.traverse.designsystem.components.TvToastTone
 import com.traverse.designsystem.components.TvWarningActionCard
 import com.traverse.designsystem.generated.LocalTvTheme
 import com.traverse.designsystem.generated.TvColorTokens
+import com.traverse.designsystem.generated.TvTheme
 import com.traverse.domain.privacy.UnifiedExportSnapshot
 import kotlinx.coroutines.delay
 
@@ -89,6 +91,15 @@ internal object ActiveRideHudPolicy {
     const val RAIN_LOCK_UNLOCK_HOLD_MS: Int = 1_000
     const val FINISH_HOLD_MS: Int = 1_500
     const val FINISH_UNDO_WINDOW_SECONDS: Int = 5
+    const val FINISH_BUTTON_LABEL_RU: String = "Финиш · 1,5с"
+    const val HERO_SPEED_SCALE_MULTIPLIER: Float = 1.25f
+
+    fun resolvePauseButtonColors(theme: TvTheme): Pair<Color, Color> =
+        if (theme.isDarkAppearance) {
+            theme.colors.surfaceElevated to theme.colors.inkPrimary
+        } else {
+            theme.colors.inkPrimary to theme.colors.inkInverse
+        }
 
     fun resolveClimbColor(gradePercent: Double, colors: TvColorTokens): Color = when {
         gradePercent >= 8.0 -> colors.hudClimbHigh
@@ -133,6 +144,10 @@ fun RideHudActiveSunlightScreen(
     var rainLocked by remember { mutableStateOf(false) }
     var showMapOverlay by remember { mutableStateOf(false) }
     var finishUndoRemainingSec by remember { mutableIntStateOf(0) }
+
+    BackHandler(enabled = rainLocked) {
+        // Swallow wet-screen back gestures while Rain Lock is enabled.
+    }
 
     LaunchedEffect(finishUndoRemainingSec) {
         if (finishUndoRemainingSec <= 0) return@LaunchedEffect
@@ -206,7 +221,8 @@ fun RideHudActiveSunlightScreen(
                     }
                     HudMapToggleButton(
                         isMapVisible = showMapOverlay,
-                        onClick = { if (!rainLocked) showMapOverlay = !showMapOverlay },
+                        enabled = !rainLocked,
+                        onClick = { showMapOverlay = !showMapOverlay },
                         onDarkBanner = true,
                     )
                 }
@@ -245,7 +261,8 @@ fun RideHudActiveSunlightScreen(
                     }
                     HudMapToggleButton(
                         isMapVisible = showMapOverlay,
-                        onClick = { if (!rainLocked) showMapOverlay = !showMapOverlay },
+                        enabled = !rainLocked,
+                        onClick = { showMapOverlay = !showMapOverlay },
                         onDarkBanner = false,
                     )
                 }
@@ -273,7 +290,7 @@ fun RideHudActiveSunlightScreen(
                     ) {
                         Row(
                             modifier = Modifier
-                                .clickable(onClick = onRecenterInHud)
+                                .clickable(enabled = !rainLocked, onClick = onRecenterInHud)
                                 .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingSm),
                             horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
                             verticalAlignment = Alignment.CenterVertically,
@@ -299,7 +316,7 @@ fun RideHudActiveSunlightScreen(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onOpenGpsLostTunnel),
+                    .clickable(enabled = !rainLocked, onClick = onOpenGpsLostTunnel),
                 shape = RoundedCornerShape(theme.metrics.radiusMd),
                 color = theme.colors.surfaceHudCard,
             ) {
@@ -329,19 +346,22 @@ fun RideHudActiveSunlightScreen(
             TvToast(message = hud.errorMessage, tone = TvToastTone.Error)
         }
 
-        // 3. Hero Speed Card (64sp Oswald Bold tabular + moving timer, 100% opaque, zero nested borders)
+        // 3. Hero Speed Card (80sp Oswald Bold tabular + moving timer, balanced compact cycling-computer proportions)
+        val baseHeroSpeedStyle = theme.typography.hudSpeedHero.resolvedForFontScale(fontScale)
+        val scaledHeroSpeedStyle = baseHeroSpeedStyle.copy(
+            fontSize = baseHeroSpeedStyle.fontSize * ActiveRideHudPolicy.HERO_SPEED_SCALE_MULTIPLIER,
+            lineHeight = baseHeroSpeedStyle.lineHeight * ActiveRideHudPolicy.HERO_SPEED_SCALE_MULTIPLIER,
+        )
         Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
+            modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(theme.metrics.radiusXl),
             color = theme.colors.surfaceHudCard,
             shadowElevation = 0.dp,
         ) {
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(theme.metrics.spacingXl),
+                    .fillMaxWidth()
+                    .padding(horizontal = theme.metrics.spacingXl, vertical = theme.metrics.spacing3xl),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm, Alignment.CenterVertically),
             ) {
@@ -352,15 +372,17 @@ fun RideHudActiveSunlightScreen(
                 )
                 Text(
                     text = hud.hudSpeedCleanText,
-                    style = theme.typography.hudSpeedHero.resolvedForFontScale(fontScale),
+                    style = scaledHeroSpeedStyle,
                     color = theme.colors.inkPrimary,
                     maxLines = 1,
+                    softWrap = false,
                 )
                 Text(
                     text = hud.hudElapsedCleanText,
-                    style = theme.typography.metricInline.textStyle,
+                    style = theme.typography.metricLarge.resolvedForFontScale(fontScale),
                     color = theme.colors.hudTimerRed,
                     maxLines = 1,
+                    softWrap = false,
                 )
             }
         }
@@ -430,7 +452,7 @@ fun RideHudActiveSunlightScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(theme.metrics.spacingLg),
+                        .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingXl),
                     verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
                 ) {
                     Text(
@@ -462,7 +484,7 @@ fun RideHudActiveSunlightScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(theme.metrics.spacingLg),
+                        .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingXl),
                     verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
                 ) {
                     Text(
@@ -485,6 +507,8 @@ fun RideHudActiveSunlightScreen(
                 }
             }
         }
+
+        Spacer(modifier = Modifier.weight(1f))
 
         // Pending 5s Undo Finish banner
         if (finishUndoRemainingSec > 0) {
@@ -571,7 +595,7 @@ fun RideHudActiveSunlightScreen(
                 )
                 if (hud.canFinishRide) {
                     TvHoldActionButton(
-                        title = "Удерживайте · Финиш",
+                        title = ActiveRideHudPolicy.FINISH_BUTTON_LABEL_RU,
                         holdingTitle = "Завершаем…",
                         icon = TvIcon.FinishFlag,
                         holdDurationMillis = ActiveRideHudPolicy.FINISH_HOLD_MS,
@@ -579,7 +603,7 @@ fun RideHudActiveSunlightScreen(
                         onConfirm = {
                             finishUndoRemainingSec = ActiveRideHudPolicy.FINISH_UNDO_WINDOW_SECONDS
                         },
-                        modifier = Modifier.weight(1.55f),
+                        modifier = Modifier.weight(1.45f),
                     )
                 }
             }
@@ -592,6 +616,7 @@ private fun HudMapToggleButton(
     isMapVisible: Boolean,
     onClick: () -> Unit,
     onDarkBanner: Boolean,
+    enabled: Boolean = true,
 ) {
     val theme = LocalTvTheme.current
     val bgColor = if (onDarkBanner) {
@@ -613,7 +638,7 @@ private fun HudMapToggleButton(
     ) {
         Row(
             modifier = Modifier
-                .clickable(onClick = onClick)
+                .clickable(enabled = enabled, onClick = onClick)
                 .padding(horizontal = theme.metrics.spacingMd, vertical = theme.metrics.spacingSm),
             horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
             verticalAlignment = Alignment.CenterVertically,
@@ -676,6 +701,12 @@ private fun HudPauseResumeButton(
     modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
+    val (buttonBg, buttonFg) = ActiveRideHudPolicy.resolvePauseButtonColors(theme)
+    val buttonBorder = if (theme.isDarkAppearance) {
+        BorderStroke(theme.hairlineBorder, theme.colors.borderControl)
+    } else {
+        null
+    }
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -693,7 +724,8 @@ private fun HudPauseResumeButton(
             }
             .semantics { role = Role.Button },
         shape = RoundedCornerShape(theme.metrics.radiusLg),
-        color = theme.colors.inkPrimary,
+        color = buttonBg,
+        border = buttonBorder,
     ) {
         Row(
             modifier = Modifier
@@ -711,13 +743,14 @@ private fun HudPauseResumeButton(
             TvIconView(
                 icon = if (isPaused) TvIcon.Play else TvIcon.Pause,
                 size = theme.metrics.spacing2xl,
-                tint = theme.colors.inkInverse,
+                tint = buttonFg,
             )
             Text(
                 text = if (isPaused) "Продолжить" else "Пауза",
                 style = theme.typography.buttonLabel.textStyle,
-                color = theme.colors.inkInverse,
+                color = buttonFg,
                 maxLines = 1,
+                softWrap = false,
             )
         }
     }

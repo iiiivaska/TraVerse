@@ -70,7 +70,7 @@ internal data class OnboardingBikeStyleOption(
 
 internal val ONBOARDING_BIKE_STYLE_OPTIONS: List<OnboardingBikeStyleOption> = listOf(
     OnboardingBikeStyleOption(BikeValhallaProfile.CITY, "Город", TvIcon.Bicycle),
-    OnboardingBikeStyleOption(BikeValhallaProfile.ROAD, "Шоссе", TvIcon.Road),
+    OnboardingBikeStyleOption(BikeValhallaProfile.ROAD, "Шоссе", TvIcon.Bolt),
     OnboardingBikeStyleOption(BikeValhallaProfile.LIGHT_GRAVEL, "Гравий", TvIcon.Cycleway),
     OnboardingBikeStyleOption(BikeValhallaProfile.MTB, "MTB", TvIcon.Elevation),
 )
@@ -213,8 +213,8 @@ fun OnboardingWelcomeZeroLoginScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingLg),
             shape = RoundedCornerShape(cardCorner),
-            color = theme.colors.surfaceGlass,
-            border = BorderStroke(theme.hairlineBorder, theme.colors.surfaceGlassStroke),
+            color = theme.colors.surfaceCard.copy(alpha = 0.98f),
+            border = BorderStroke(theme.hairlineBorder, theme.colors.borderSeparator),
             shadowElevation = theme.elevation.dock.elevation,
         ) {
             Column(
@@ -276,61 +276,66 @@ fun OnboardingRegionPackDownloadingScreen(
             .background(theme.colors.surfaceBase)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .verticalScroll(rememberScrollState())
             .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacing2xl),
         verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingLg),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm)) {
-            Text(
-                text = "Как вы катаетесь?",
-                style = theme.typography.titleLarge.textStyle,
-                color = theme.colors.inkPrimary,
-            )
-            Text(
-                text = "Подберём подходящие маршруты и скачаем карту города для работы без интернета.",
-                style = theme.typography.bodySecondary.textStyle,
-                color = theme.colors.inkSecondary,
-            )
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
-            ) {
-                OnboardingBikeStyleCard(
-                    option = ONBOARDING_BIKE_STYLE_OPTIONS[0],
-                    isSelected = selectedStyle == ONBOARDING_BIKE_STYLE_OPTIONS[0].profile,
-                    onClick = { onSelectStyle(ONBOARDING_BIKE_STYLE_OPTIONS[0].profile) },
-                    modifier = Modifier.weight(1f),
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingLg),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm)) {
+                Text(
+                    text = "Как вы катаетесь?",
+                    style = theme.typography.titleLarge.textStyle,
+                    color = theme.colors.inkPrimary,
                 )
-                OnboardingBikeStyleCard(
-                    option = ONBOARDING_BIKE_STYLE_OPTIONS[1],
-                    isSelected = selectedStyle == ONBOARDING_BIKE_STYLE_OPTIONS[1].profile,
-                    onClick = { onSelectStyle(ONBOARDING_BIKE_STYLE_OPTIONS[1].profile) },
-                    modifier = Modifier.weight(1f),
+                Text(
+                    text = "Подберём подходящие маршруты и скачаем карту города для работы без интернета.",
+                    style = theme.typography.bodySecondary.textStyle,
+                    color = theme.colors.inkSecondary,
                 )
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
-            ) {
-                OnboardingBikeStyleCard(
-                    option = ONBOARDING_BIKE_STYLE_OPTIONS[2],
-                    isSelected = selectedStyle == ONBOARDING_BIKE_STYLE_OPTIONS[2].profile,
-                    onClick = { onSelectStyle(ONBOARDING_BIKE_STYLE_OPTIONS[2].profile) },
-                    modifier = Modifier.weight(1f),
-                )
-                OnboardingBikeStyleCard(
-                    option = ONBOARDING_BIKE_STYLE_OPTIONS[3],
-                    isSelected = selectedStyle == ONBOARDING_BIKE_STYLE_OPTIONS[3].profile,
-                    onClick = { onSelectStyle(ONBOARDING_BIKE_STYLE_OPTIONS[3].profile) },
-                    modifier = Modifier.weight(1f),
-                )
+
+            Column(verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+                ) {
+                    OnboardingBikeStyleCard(
+                        option = ONBOARDING_BIKE_STYLE_OPTIONS[0],
+                        isSelected = selectedStyle == ONBOARDING_BIKE_STYLE_OPTIONS[0].profile,
+                        onClick = { onSelectStyle(ONBOARDING_BIKE_STYLE_OPTIONS[0].profile) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    OnboardingBikeStyleCard(
+                        option = ONBOARDING_BIKE_STYLE_OPTIONS[1],
+                        isSelected = selectedStyle == ONBOARDING_BIKE_STYLE_OPTIONS[1].profile,
+                        onClick = { onSelectStyle(ONBOARDING_BIKE_STYLE_OPTIONS[1].profile) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+                ) {
+                    OnboardingBikeStyleCard(
+                        option = ONBOARDING_BIKE_STYLE_OPTIONS[2],
+                        isSelected = selectedStyle == ONBOARDING_BIKE_STYLE_OPTIONS[2].profile,
+                        onClick = { onSelectStyle(ONBOARDING_BIKE_STYLE_OPTIONS[2].profile) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    OnboardingBikeStyleCard(
+                        option = ONBOARDING_BIKE_STYLE_OPTIONS[3],
+                        isSelected = selectedStyle == ONBOARDING_BIKE_STYLE_OPTIONS[3].profile,
+                        onClick = { onSelectStyle(ONBOARDING_BIKE_STYLE_OPTIONS[3].profile) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
-
-        Spacer(modifier = Modifier.weight(1f, fill = false))
 
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -414,7 +419,7 @@ private fun OnboardingBikeStyleCard(
         shape = RoundedCornerShape(theme.metrics.radiusLg),
         color = bgColor,
         border = border,
-        shadowElevation = if (isSelected) 0.dp else theme.elevation.cardSubtle.elevation,
+        shadowElevation = 0.dp,
     ) {
         Column(
             modifier = Modifier

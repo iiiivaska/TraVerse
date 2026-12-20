@@ -156,6 +156,25 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
+internal fun resolveActiveBikeProfile(
+    activeBikeBrand: String?,
+    onboardingBikeStyle: BikeValhallaProfile,
+): BikeValhallaProfile =
+    activeBikeBrand?.let { BikeValhallaProfile.fromBikeBrand(it) } ?: onboardingBikeStyle
+
+internal fun computeGpsSignalLostDurationMs(
+    nowMs: Long,
+    lastSignalTimestampMs: Long?,
+    rideStartedAtMs: Long?,
+): Long {
+    val lastFixTs = lastSignalTimestampMs ?: rideStartedAtMs
+    return if (lastFixTs != null && lastFixTs > 0L) {
+        (nowMs - lastFixTs).coerceAtLeast(0L)
+    } else {
+        0L
+    }
+}
+
 @Composable
 fun TraVerseAppRoot(
     appGraph: TraVerseAppGraph,
@@ -322,8 +341,11 @@ fun TraVerseAppRoot(
         garageRootState.bikes.firstOrNull { it.bike.id == garageRootState.activeBikeId }
             ?: garageRootState.bikes.firstOrNull()
     }
-    val activeBikeProfile = remember(activeBikeItem) {
-        BikeValhallaProfile.fromBikeBrand(activeBikeItem?.bike?.brand)
+    val activeBikeProfile = remember(activeBikeItem, onboardingBikeStyle) {
+        resolveActiveBikeProfile(
+            activeBikeBrand = activeBikeItem?.bike?.brand,
+            onboardingBikeStyle = onboardingBikeStyle,
+        )
     }
 
     val resolveInstalledPackBBox: () -> RegionPackCatalogBBox? = {
@@ -411,15 +433,54 @@ fun TraVerseAppRoot(
         }
     }
 
+    val sensorLifecycleOwner = LocalLifecycleOwner.current
     val isHeadingRelevantScreen = navState.current.isMapHomeDestination ||
         navState.current == TraVerseDestination.RideHudActiveSunlight ||
         navState.current == TraVerseDestination.RideHudActiveNight
-    DisposableEffect(headingController, isHeadingRelevantScreen) {
-        if (isHeadingRelevantScreen) {
+    DisposableEffect(
+        sensorLifecycleOwner,
+        headingController,
+        locationController,
+        isHeadingRelevantScreen,
+        hasLocationPermission,
+        usePreviewFixtures,
+    ) {
+        fun startForegroundSensors() {
+            if (!isHeadingRelevantScreen) return
             headingController.start()
+            if (hasLocationPermission && !usePreviewFixtures) {
+                // INVARIANT: foreground signal feed only updates lastLocationSignal (onFix is no-op so FGS WAL recording is never duplicated).
+                locationController.startListening(
+                    onFix = {},
+                    onSignal = { signal -> appGraph.updateLastLocationSignal(signal) },
+                )
+            } else {
+                locationController.stopListening()
+            }
         }
-        onDispose {
+
+        fun stopForegroundSensors() {
             headingController.stop()
+            locationController.stopListening()
+        }
+
+        if (sensorLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            startForegroundSensors()
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> startForegroundSensors()
+                Lifecycle.Event.ON_PAUSE,
+                Lifecycle.Event.ON_STOP,
+                Lifecycle.Event.ON_DESTROY,
+                -> stopForegroundSensors()
+                else -> Unit
+            }
+        }
+        sensorLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            sensorLifecycleOwner.lifecycle.removeObserver(observer)
+            stopForegroundSensors()
         }
     }
 
@@ -456,12 +517,11 @@ fun TraVerseAppRoot(
             val nowMs = System.currentTimeMillis()
             liveHudElapsedMs = hudActiveTimer.elapsedActiveMs(SystemClock.elapsedRealtime())
             mapHost?.onHudTick(nowMs = nowMs, isActiveRideRecording = true)
-            val lastFixTs = appGraph.lastLocationSignal.value?.timestampMs
-            gpsSignalLostDurationMs = if (lastFixTs != null && lastFixTs > 0L) {
-                (nowMs - lastFixTs).coerceAtLeast(0L)
-            } else {
-                0L
-            }
+            gpsSignalLostDurationMs = computeGpsSignalLostDurationMs(
+                nowMs = nowMs,
+                lastSignalTimestampMs = appGraph.lastLocationSignal.value?.timestampMs,
+                rideStartedAtMs = activeHudState.startedAtMs,
+            )
         }
     }
 
@@ -2040,6 +2100,17 @@ fun TraVerseAppRoot(
             -> {
                 val hudState = activeHudState
                 val questTargetKm = liveQuestMetrics.distanceKm.takeIf { it > 0.0 }
+                val liveClimbTelemetry = remember(
+                    liveRouteProgress,
+                    liveQuestMetrics.elevationProfileMeters,
+                    liveQuestMetrics.distanceMeters,
+                ) {
+                    TraVerseUiProjector.computeLiveClimbTelemetry(
+                        routeProgress = liveRouteProgress,
+                        elevationProfileMeters = liveQuestMetrics.elevationProfileMeters,
+                        fallbackTotalRouteMeters = liveQuestMetrics.distanceMeters,
+                    )
+                }
                 val projectedHud = remember(
                     hudState,
                     usePreviewFixtures,
@@ -2053,6 +2124,7 @@ fun TraVerseAppRoot(
                     isHudVoiceEnabled,
                     liveRouteProgress,
                     gpsSignalLostDurationMs,
+                    liveClimbTelemetry,
                 ) {
                     val base = TraVerseUiProjector.projectRideHud(
                         state = hudState,
@@ -2065,6 +2137,8 @@ fun TraVerseAppRoot(
                         isVoiceEnabled = isHudVoiceEnabled,
                         routeProgress = liveRouteProgress,
                         gpsSignalLostDurationMs = gpsSignalLostDurationMs,
+                        currentGradePercent = liveClimbTelemetry?.first,
+                        climbRemainingMeters = liveClimbTelemetry?.second,
                     )
                     if (locationPermissionDenied && !hasLocationPermission) {
                         base.copy(statusChipLabel = "НЕТ ДОСТУПА К GPS · РАЗРЕШИТЕ ГЕОЛОКАЦИЮ")
@@ -2656,7 +2730,7 @@ fun TraVerseAppRoot(
                 GarageEditBikeScreen(
                     isEditing = isEditing,
                     initialBikeName = if (isEditing) garage.bikeName else "",
-                    initialProfile = if (isEditing) garage.activeBikeProfile else BikeValhallaProfile.CITY,
+                    initialProfile = if (isEditing) garage.activeBikeProfile else onboardingBikeStyle,
                     initialIsPrimary = if (isEditing) garage.activeBikeIsPrimary else garage.bikes.isEmpty(),
                     bikeId = targetBikeId,
                     onBack = { navigateBackOrToTab(RootTab.GARAGE) },

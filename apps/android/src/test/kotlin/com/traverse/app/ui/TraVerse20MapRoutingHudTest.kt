@@ -1,12 +1,15 @@
 package com.traverse.app.ui
 
 import android.hardware.SensorManager
+import androidx.lifecycle.Lifecycle
 import com.traverse.app.di.AndroidLocalPreferences
 import com.traverse.app.di.AppThemeSelection
 import com.traverse.app.di.RegionPackCatalogBBox
 import com.traverse.app.di.RegionPackDownloadUiState
 import com.traverse.app.ui.components.AtlasBackdropStyle
+import com.traverse.app.ui.components.LiveMapOverlayPolicy
 import com.traverse.app.ui.components.ManualRouteMapInteractionPolicy
+import com.traverse.app.ui.components.TraVerseFogStylePolicy
 import com.traverse.app.ui.components.buildElevationScrubFeatureCollection
 import com.traverse.app.ui.components.buildExactWaypointPinFeatures
 import com.traverse.app.ui.components.exactWaypointMarkerPinId
@@ -15,13 +18,17 @@ import com.traverse.app.ui.components.rootTabDisplayLabelRu
 import com.traverse.app.ui.components.rootTabTvIcon
 import com.traverse.app.ui.flows.ActiveRideHudPolicy
 import com.traverse.app.ui.flows.ONBOARDING_BIKE_STYLE_OPTIONS
+import com.traverse.app.ui.flows.ROUTE_BUILDER_CLOSE_LOOP_CHIP_LABEL_RU
 import com.traverse.app.ui.flows.formatOnboardingMapStatusLine
 import com.traverse.app.ui.flows.loopPresetShortLabelRu
 import com.traverse.app.ui.flows.roadPreferenceShortLabelRu
 import com.traverse.app.ui.flows.routeOptimizationShortLabelRu
+import com.traverse.app.ui.flows.shouldShowCloseLoopChip
 import com.traverse.app.ui.io.AndroidHeadingMath
+import com.traverse.app.ui.io.AndroidHeadingSensorController
 import com.traverse.app.ui.io.AndroidLocationSignalSample
 import com.traverse.app.ui.io.CompassHeadingSample
+import com.traverse.app.ui.io.HeadingSensorBackend
 import com.traverse.app.ui.model.AtlasDisplayProjection
 import com.traverse.app.ui.model.TraVerseUiProjector
 import com.traverse.app.ui.navigation.RootTab
@@ -39,6 +46,7 @@ import com.traverse.domain.navigation.MapCameraTrackingEngine
 import com.traverse.domain.navigation.MapCameraTrackingMode
 import com.traverse.domain.navigation.OfflineCoverageStatus
 import com.traverse.domain.navigation.PackCoverageCandidate
+import com.traverse.domain.navigation.RouteProgress
 import com.traverse.domain.quest.BikeValhallaProfile
 import com.traverse.domain.quest.FogLoopStrategy
 import com.traverse.domain.quest.LoopDistancePreset
@@ -369,5 +377,176 @@ class TraVerse20MapRoutingHudTest {
         assertEquals(TvIcon.Journal, rootTabTvIcon(RootTab.DATA))
         assertEquals(TvIcon.Settings, rootTabTvIcon(RootTab.SETTINGS))
         assertEquals(listOf("Карта", "Гараж", "Журнал", "Настройки"), RootTab.entries.map(::rootTabDisplayLabelRu))
+    }
+
+    @Test
+    fun headingSensorPausesOnLifecyclePauseAndRejectsNanRotationVectors() {
+        var registerCount = 0
+        var unregisterCount = 0
+        var callback: ((FloatArray) -> Unit)? = null
+        val fakeBackend = object : HeadingSensorBackend {
+            override fun isAvailable(): Boolean = true
+            override fun register(
+                onRotationVector: (FloatArray) -> Unit,
+                onAccuracyChanged: (Int) -> Unit,
+            ): Boolean {
+                registerCount += 1
+                callback = onRotationVector
+                return true
+            }
+
+            override fun unregister() {
+                unregisterCount += 1
+                callback = null
+            }
+        }
+        val controller = AndroidHeadingSensorController(
+            backend = fakeBackend,
+            displayRotationProvider = { 0 },
+            rotationVectorToAzimuthDeg = { values, _ -> (values[0] * 180.0) },
+            nowMs = { 1_770_000_000_000L },
+        )
+
+        // ON_RESUME starts sensor; ON_PAUSE stops sensor immediately (zero background battery drain).
+        controller.handleLifecycleEvent(Lifecycle.Event.ON_RESUME, enabled = true)
+        assertTrue(controller.isListening)
+        assertEquals(1, registerCount)
+
+        // NaN / Infinity / short vectors must be rejected before invoking getRotationMatrixFromVector.
+        assertFalse(AndroidHeadingMath.areRotationVectorValuesFinite(floatArrayOf(0.1f, 0.2f)))
+        assertFalse(AndroidHeadingMath.areRotationVectorValuesFinite(floatArrayOf(Float.NaN, 0.1f, 0.2f)))
+        assertFalse(AndroidHeadingMath.areRotationVectorValuesFinite(floatArrayOf(0.1f, Float.POSITIVE_INFINITY, 0.2f)))
+        assertFalse(AndroidHeadingMath.areRotationVectorValuesFinite(floatArrayOf(0.1f, 0.2f, 0.3f, Float.NaN)))
+        assertTrue(AndroidHeadingMath.areRotationVectorValuesFinite(floatArrayOf(0.1f, 0.2f, 0.3f, 0.9f)))
+
+        callback?.invoke(floatArrayOf(Float.NaN, 0.2f, 0.3f))
+        assertNull(controller.heading.value)
+
+        callback?.invoke(floatArrayOf(0.5f, 0.0f, 0.0f, 0.866f))
+        assertEquals(90.0, assertNotNull(controller.heading.value).headingDeg, 0.01)
+
+        controller.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE, enabled = true)
+        assertFalse(controller.isListening)
+        assertEquals(1, unregisterCount)
+
+        // Disabled screen never starts on ON_RESUME.
+        controller.handleLifecycleEvent(Lifecycle.Event.ON_RESUME, enabled = false)
+        assertFalse(controller.isListening)
+        assertEquals(1, registerCount)
+    }
+
+    @Test
+    fun gpsSignalLostDurationGrowsPastFiveSecondsWithoutNewSignals() {
+        val rideStartMs = 1_770_000_000_000L
+        // No live signal yet -> falls back to rideStartedAtMs, grows past 5s and triggers weak GPS banner.
+        assertEquals(2_000L, computeGpsSignalLostDurationMs(rideStartMs + 2_000L, lastSignalTimestampMs = null, rideStartedAtMs = rideStartMs))
+        val lostMs = computeGpsSignalLostDurationMs(rideStartMs + 6_500L, lastSignalTimestampMs = null, rideStartedAtMs = rideStartMs)
+        assertTrue(lostMs > 5_000L)
+
+        val hudWeak = TraVerseUiProjector.projectRideHud(
+            state = ActiveRideHudUiState(phase = RideRecordingPhase.RECORDING, startedAtMs = rideStartMs),
+            gpsSignalLostDurationMs = lostMs,
+        )
+        assertTrue(hudWeak.isGpsWeakOrLost)
+
+        // Fresh signal arrives -> duration drops back under 5s.
+        val freshMs = computeGpsSignalLostDurationMs(
+            nowMs = rideStartMs + 8_000L,
+            lastSignalTimestampMs = rideStartMs + 7_500L,
+            rideStartedAtMs = rideStartMs,
+        )
+        assertEquals(500L, freshMs)
+        val hudOk = TraVerseUiProjector.projectRideHud(
+            state = ActiveRideHudUiState(phase = RideRecordingPhase.RECORDING, startedAtMs = rideStartMs),
+            gpsSignalLostDurationMs = freshMs,
+        )
+        assertFalse(hudOk.isGpsWeakOrLost)
+    }
+
+    @Test
+    fun onboardingBikeStyleIsPreservedWhenGarageIsEmpty() {
+        assertEquals(BikeValhallaProfile.ROAD, resolveActiveBikeProfile(activeBikeBrand = null, onboardingBikeStyle = BikeValhallaProfile.ROAD))
+        assertEquals(BikeValhallaProfile.LIGHT_GRAVEL, resolveActiveBikeProfile(activeBikeBrand = null, onboardingBikeStyle = BikeValhallaProfile.LIGHT_GRAVEL))
+        assertEquals(BikeValhallaProfile.MTB, resolveActiveBikeProfile(activeBikeBrand = null, onboardingBikeStyle = BikeValhallaProfile.MTB))
+        // When a garage bike exists, its stored brand takes precedence.
+        assertEquals(
+            BikeValhallaProfile.MTB,
+            resolveActiveBikeProfile(activeBikeBrand = BikeValhallaProfile.MTB.storageCode, onboardingBikeStyle = BikeValhallaProfile.ROAD),
+        )
+    }
+
+    @Test
+    fun liveClimbTelemetryActivatesHudClimbCardOnSteepGrades() {
+        val profile = listOf(100.0, 108.0, 120.0, 134.0, 134.0, 130.0)
+        // 5 segments over 1000 m -> 200 m per segment. Segment 1->2 rises +12 m / 200 m = +6.0%, climbing through index 3 (600 m).
+        val progress = RouteProgress(
+            alongRouteMeters = 250.0,
+            crossTrackMeters = 2.0,
+            remainingRouteMeters = 750.0,
+            totalRouteMeters = 1_000.0,
+            nextManeuver = null,
+            distanceToNextManeuverMeters = null,
+        )
+        val climb = assertNotNull(
+            TraVerseUiProjector.computeLiveClimbTelemetry(
+                routeProgress = progress,
+                elevationProfileMeters = profile,
+                fallbackTotalRouteMeters = 1_000.0,
+            ),
+        )
+        assertEquals(6.0, climb.first, 0.1)
+        assertEquals(350, climb.second)
+
+        val hudWithClimb = TraVerseUiProjector.projectRideHud(
+            state = ActiveRideHudUiState(phase = RideRecordingPhase.RECORDING, confirmedFixCount = 120),
+            currentGradePercent = climb.first,
+            climbRemainingMeters = climb.second,
+        )
+        assertEquals(6.0, assertNotNull(hudWithClimb.activeClimbGradePercent), 0.1)
+        assertEquals(350, hudWithClimb.activeClimbRemainingMeters)
+
+        // Flat / descending segment returns null.
+        val flatProgress = progress.copy(alongRouteMeters = 700.0, remainingRouteMeters = 300.0)
+        assertNull(TraVerseUiProjector.computeLiveClimbTelemetry(flatProgress, profile, 1_000.0))
+    }
+
+    @Test
+    fun round2DesignerVisualPoliciesFogOverlayHudAndOnboardingMatchSpec() {
+        val cubeFog = TraVerseFogStylePolicy.buildFogVisualConfig(TvTheme.resolve(TvVisualPreset.CUBE))
+        val viceFog = TraVerseFogStylePolicy.buildFogVisualConfig(TvTheme.resolve(TvVisualPreset.VICE))
+        assertEquals(0.20f, cubeFog.fogTintRgba.clampedA, 0.001f)
+        assertEquals(0.50f, viceFog.fogTintRgba.clampedA, 0.001f)
+        assertTrue(cubeFog.fogTintRgba.clampedR > 0.65f, "Light fog tint must stay airy and bright, not dark charcoal")
+        assertTrue(cubeFog.frontierStrokeRgba.clampedA < 0.70f, "Frontier stroke must stay delicate")
+
+        // Onboarding Step 1 (COLD_START_FOG) must NEVER render red planned route or explored cells.
+        assertFalse(
+            LiveMapOverlayPolicy.shouldRenderPlannedRoute(
+                backdrop = AtlasBackdropStyle.COLD_START_FOG,
+                isManualRouteBuilderActive = false,
+                isExactRouteBuilderActive = false,
+                hasPlannedRoute = true,
+            ),
+        )
+        assertFalse(LiveMapOverlayPolicy.shouldRenderExploredCells(AtlasBackdropStyle.COLD_START_FOG))
+        assertTrue(LiveMapOverlayPolicy.shouldRenderExploredCells(AtlasBackdropStyle.STANDARD_QUEST))
+
+        // HUD 1-line Finish label, 80sp hero speed multiplier, and calm dark-graphite Pause button in Vice.
+        assertEquals("Финиш · 1,5с", ActiveRideHudPolicy.FINISH_BUTTON_LABEL_RU)
+        assertEquals(1.25f, ActiveRideHudPolicy.HERO_SPEED_SCALE_MULTIPLIER)
+        val cubeHud = TvTheme.resolve(TvVisualPreset.CUBE, TvThemeMode.SunlightHud)
+        val viceHud = TvTheme.resolve(TvVisualPreset.VICE, TvThemeMode.SunlightHud)
+        assertEquals(cubeHud.colors.inkPrimary to cubeHud.colors.inkInverse, ActiveRideHudPolicy.resolvePauseButtonColors(cubeHud))
+        assertEquals(viceHud.colors.surfaceElevated to viceHud.colors.inkPrimary, ActiveRideHudPolicy.resolvePauseButtonColors(viceHud))
+
+        // Route builder "Замкнуть" chip only appears at >= 2 waypoints; Onboarding Шоссе uses clean Fastest icon.
+        assertEquals("Замкнуть", ROUTE_BUILDER_CLOSE_LOOP_CHIP_LABEL_RU)
+        assertFalse(shouldShowCloseLoopChip(0))
+        assertFalse(shouldShowCloseLoopChip(1))
+        assertTrue(shouldShowCloseLoopChip(2))
+        assertEquals(
+            TvIcon.Bolt,
+            ONBOARDING_BIKE_STYLE_OPTIONS.first { it.profile == BikeValhallaProfile.ROAD }.icon,
+        )
     }
 }

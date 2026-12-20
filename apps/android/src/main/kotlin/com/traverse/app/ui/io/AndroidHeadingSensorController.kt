@@ -7,6 +7,8 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.view.Surface
 import android.view.WindowManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.traverse.domain.navigation.MapCameraTrackingEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -22,6 +24,13 @@ data class CompassHeadingSample(
 }
 
 object AndroidHeadingMath {
+    fun areRotationVectorValuesFinite(values: FloatArray): Boolean {
+        if (values.size < 3) return false
+        if (!values[0].isFinite() || !values[1].isFinite() || !values[2].isFinite()) return false
+        if (values.size >= 4 && !values[3].isFinite()) return false
+        return true
+    }
+
     fun accuracyStatusToDegrees(sensorAccuracy: Int): Double = when (sensorAccuracy) {
         SensorManager.SENSOR_STATUS_ACCURACY_HIGH -> 10.0
         SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM -> 22.0
@@ -71,44 +80,35 @@ object AndroidHeadingMath {
     }
 }
 
-class AndroidHeadingSensorController(
+internal interface HeadingSensorBackend {
+    fun isAvailable(): Boolean
+    fun register(onRotationVector: (FloatArray) -> Unit, onAccuracyChanged: (Int) -> Unit): Boolean
+    fun unregister()
+}
+
+private class SystemHeadingSensorBackend(
     context: Context,
-) {
+) : HeadingSensorBackend {
     private val appContext = context.applicationContext
     private val sensorManager = appContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
-    private val _heading = MutableStateFlow<CompassHeadingSample?>(null)
-    val heading: StateFlow<CompassHeadingSample?> = _heading.asStateFlow()
-
     private var activeListener: SensorEventListener? = null
-    private var currentAccuracyDeg: Double = 22.0
 
-    fun isAvailable(): Boolean = resolveHeadingSensor() != null
+    override fun isAvailable(): Boolean = resolveHeadingSensor() != null
 
-    fun start(onHeading: ((CompassHeadingSample) -> Unit)? = null): Boolean {
+    override fun register(
+        onRotationVector: (FloatArray) -> Unit,
+        onAccuracyChanged: (Int) -> Unit,
+    ): Boolean {
         val manager = sensorManager ?: return false
         val sensor = resolveHeadingSensor() ?: return false
-        stop()
-
-        val rotationMatrix = FloatArray(9)
+        unregister()
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent) {
-                if (event.values.size < 3) return
-                SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
-                val azimuthDeg = AndroidHeadingMath.rotationMatrixToAzimuthDeg(
-                    rotationMatrix = rotationMatrix,
-                    displayRotation = resolveDisplayRotation(),
-                )
-                val sample = CompassHeadingSample(
-                    headingDeg = azimuthDeg,
-                    accuracyDeg = currentAccuracyDeg,
-                    timestampMs = System.currentTimeMillis(),
-                )
-                _heading.value = sample
-                onHeading?.invoke(sample)
+                onRotationVector(event.values)
             }
 
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
-                currentAccuracyDeg = AndroidHeadingMath.accuracyStatusToDegrees(accuracy)
+                onAccuracyChanged(accuracy)
             }
         }
         val registered = runCatching {
@@ -120,7 +120,7 @@ class AndroidHeadingSensorController(
         return registered
     }
 
-    fun stop() {
+    override fun unregister() {
         val listener = activeListener ?: return
         activeListener = null
         runCatching { sensorManager?.unregisterListener(listener) }
@@ -131,10 +131,97 @@ class AndroidHeadingSensorController(
         return manager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
             ?: manager.getDefaultSensor(Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR)
     }
+}
 
-    @Suppress("DEPRECATION")
-    private fun resolveDisplayRotation(): Int = runCatching {
-        val wm = appContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-        wm?.defaultDisplay?.rotation ?: Surface.ROTATION_0
-    }.getOrDefault(Surface.ROTATION_0)
+private fun resolveDisplayRotationProvider(context: Context): () -> Int {
+    val appContext = context.applicationContext
+    return {
+        @Suppress("DEPRECATION")
+        runCatching {
+            val wm = appContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+            wm?.defaultDisplay?.rotation ?: Surface.ROTATION_0
+        }.getOrDefault(Surface.ROTATION_0)
+    }
+}
+
+class AndroidHeadingSensorController internal constructor(
+    private val backend: HeadingSensorBackend,
+    private val displayRotationProvider: () -> Int,
+    private val rotationVectorToAzimuthDeg: (FloatArray, Int) -> Double,
+    private val nowMs: () -> Long = { System.currentTimeMillis() },
+) {
+    constructor(context: Context) : this(
+        backend = SystemHeadingSensorBackend(context),
+        displayRotationProvider = resolveDisplayRotationProvider(context),
+        rotationVectorToAzimuthDeg = { values, displayRotation ->
+            val rotationMatrix = FloatArray(9)
+            SensorManager.getRotationMatrixFromVector(rotationMatrix, values)
+            AndroidHeadingMath.rotationMatrixToAzimuthDeg(
+                rotationMatrix = rotationMatrix,
+                displayRotation = displayRotation,
+            )
+        },
+    )
+
+    private val _heading = MutableStateFlow<CompassHeadingSample?>(null)
+    val heading: StateFlow<CompassHeadingSample?> = _heading.asStateFlow()
+
+    private var listening: Boolean = false
+    private var currentAccuracyDeg: Double = 22.0
+
+    val isListening: Boolean
+        get() = listening
+
+    fun isAvailable(): Boolean = backend.isAvailable()
+
+    fun handleLifecycleEvent(
+        event: Lifecycle.Event,
+        enabled: Boolean,
+        onHeading: ((CompassHeadingSample) -> Unit)? = null,
+    ) {
+        when (event) {
+            Lifecycle.Event.ON_RESUME -> if (enabled) start(onHeading) else stop()
+            Lifecycle.Event.ON_PAUSE,
+            Lifecycle.Event.ON_STOP,
+            Lifecycle.Event.ON_DESTROY,
+            -> stop()
+            else -> Unit
+        }
+    }
+
+    fun createLifecycleObserver(
+        enabled: Boolean,
+        onHeading: ((CompassHeadingSample) -> Unit)? = null,
+    ): LifecycleEventObserver = LifecycleEventObserver { _, event ->
+        handleLifecycleEvent(event = event, enabled = enabled, onHeading = onHeading)
+    }
+
+    fun start(onHeading: ((CompassHeadingSample) -> Unit)? = null): Boolean {
+        stop()
+        val registered = backend.register(
+            onRotationVector = { values ->
+                if (!AndroidHeadingMath.areRotationVectorValuesFinite(values)) return@register
+                val azimuthDeg = rotationVectorToAzimuthDeg(values, displayRotationProvider())
+                if (!azimuthDeg.isFinite()) return@register
+                val sample = CompassHeadingSample(
+                    headingDeg = MapCameraTrackingEngine.normalizeDegrees(azimuthDeg),
+                    accuracyDeg = currentAccuracyDeg,
+                    timestampMs = nowMs(),
+                )
+                _heading.value = sample
+                onHeading?.invoke(sample)
+            },
+            onAccuracyChanged = { accuracy ->
+                currentAccuracyDeg = AndroidHeadingMath.accuracyStatusToDegrees(accuracy)
+            },
+        )
+        listening = registered
+        return registered
+    }
+
+    fun stop() {
+        if (!listening) return
+        listening = false
+        backend.unregister()
+    }
 }

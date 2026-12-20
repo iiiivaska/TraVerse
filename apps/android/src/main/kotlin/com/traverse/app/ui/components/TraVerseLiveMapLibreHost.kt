@@ -13,10 +13,13 @@ import android.location.Location
 import android.location.LocationManager
 import android.os.Handler
 import android.os.Looper
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.ViewConfiguration
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -109,6 +112,65 @@ data class MapLayerVisibility(
     val showRelief: Boolean = false,
     val showBuildings3d: Boolean = true,
 )
+
+internal object TraVerseFogStylePolicy {
+    const val LIGHT_TARGET_FOG_OPACITY: Float = 0.20f
+    const val DARK_TARGET_FOG_OPACITY: Float = 0.50f
+    const val LIGHT_FRONTIER_STROKE_ALPHA: Float = 0.58f
+    const val DARK_FRONTIER_STROKE_ALPHA: Float = 0.68f
+    const val LIGHT_FRONTIER_HALO_ALPHA: Float = 0.07f
+    const val DARK_FRONTIER_HALO_ALPHA: Float = 0.11f
+
+    // INVARIANT: packages/map-fog-engine clamps shader u_opacity to [0.70, 0.85]; pre-blending tint
+    // from ground -> fog by (targetAlpha / 0.70) achieves exact 20% daylight / 50% night ground haze.
+    fun buildFogVisualConfig(theme: TvTheme): FogVisualConfig {
+        val shaderOpacity = FogVisualConfig.MIN_OPACITY.toFloat()
+        val targetAlpha = if (theme.isDarkAppearance) DARK_TARGET_FOG_OPACITY else LIGHT_TARGET_FOG_OPACITY
+        val blend = (targetAlpha / shaderOpacity).coerceIn(0f, 1f)
+        val ground = theme.mapFog.ground
+        val fog = theme.mapFog.fog
+        val tintR = ground.red + (fog.red - ground.red) * blend
+        val tintG = ground.green + (fog.green - ground.green) * blend
+        val tintB = ground.blue + (fog.blue - ground.blue) * blend
+        val frontierStroke = theme.mapFog.frontierStroke
+        val frontierHalo = theme.mapFog.frontierHalo
+        val strokeAlpha = if (theme.isDarkAppearance) DARK_FRONTIER_STROKE_ALPHA else LIGHT_FRONTIER_STROKE_ALPHA
+        val haloAlpha = if (theme.isDarkAppearance) DARK_FRONTIER_HALO_ALPHA else LIGHT_FRONTIER_HALO_ALPHA
+
+        return FogVisualConfig(
+            opacity = FogVisualConfig.MIN_OPACITY,
+            fogTintRgba = FogTintRgba(tintR, tintG, tintB, targetAlpha),
+            frontierStrokeRgba = FogTintRgba(
+                frontierStroke.red,
+                frontierStroke.green,
+                frontierStroke.blue,
+                strokeAlpha,
+            ),
+            frontierHaloRgba = FogTintRgba(
+                frontierHalo.red,
+                frontierHalo.green,
+                frontierHalo.blue,
+                haloAlpha,
+            ),
+        )
+    }
+}
+
+internal object LiveMapOverlayPolicy {
+    fun shouldRenderPlannedRoute(
+        backdrop: AtlasBackdropStyle,
+        isManualRouteBuilderActive: Boolean,
+        isExactRouteBuilderActive: Boolean,
+        hasPlannedRoute: Boolean,
+    ): Boolean {
+        if (backdrop == AtlasBackdropStyle.COLD_START_FOG) return false
+        if (hasPlannedRoute) return true
+        return !isManualRouteBuilderActive && !isExactRouteBuilderActive
+    }
+
+    fun shouldRenderExploredCells(backdrop: AtlasBackdropStyle): Boolean =
+        backdrop != AtlasBackdropStyle.COLD_START_FOG
+}
 
 internal object ManualRouteMapInteractionPolicy {
     fun shouldHandleBuilderMapClick(
@@ -473,7 +535,7 @@ internal fun offlineStyle(
             "line",
             "regional",
             "water",
-            """"line-color":"${m.waterStrokeHex}","line-width":1.5""",
+            """"line-color":"${m.waterStrokeHex}","line-width":1.6""",
             minZoom = regionalMinZoom,
         )
         layers += layer(
@@ -507,6 +569,53 @@ internal fun offlineStyle(
             "regional",
             "building",
             """"fill-extrusion-color":"${m.buildingHex}","fill-extrusion-opacity":0.52,"fill-extrusion-height":["*",["to-number",["get","render_height"],4],${if (relief) 1.5 else 1.0}]""",
+            minZoom = regionalMinZoom,
+        )
+        // Subtle basemap read-through layers sit above the attached fog CustomLayer (anchored to buildings-3d)
+        // so streets, parks, and rivers remain legible through airy 20% daylight / 50% night fog while staying
+        // color-identical over explored areas.
+        val hintParkOpacity = if (theme.isDarkAppearance) 0.24 else 0.44
+        val hintWaterOpacity = if (theme.isDarkAppearance) 0.30 else 0.48
+        val hintRoadCasingOpacity = if (theme.isDarkAppearance) 0.28 else 0.40
+        val hintRoadOpacity = if (theme.isDarkAppearance) 0.40 else 0.54
+        layers += layer(
+            "fog-hint-parks",
+            "fill",
+            "regional",
+            "park",
+            """"fill-color":"${m.parkHex}","fill-opacity":$hintParkOpacity""",
+            minZoom = regionalMinZoom,
+        )
+        layers += layer(
+            "fog-hint-water",
+            "fill",
+            "regional",
+            "water",
+            """"fill-color":"${m.waterHex}","fill-opacity":$hintWaterOpacity""",
+            minZoom = regionalMinZoom,
+        )
+        layers += layer(
+            "fog-hint-water-stroke",
+            "line",
+            "regional",
+            "water",
+            """"line-color":"${m.waterStrokeHex}","line-width":1.4,"line-opacity":$hintWaterOpacity""",
+            minZoom = regionalMinZoom,
+        )
+        layers += layer(
+            "fog-hint-roads-casing",
+            "line",
+            "regional",
+            "transportation",
+            """"line-color":"${m.roadCasingHex}","line-width":["interpolate",["linear"],["zoom"],11,1.4,16,5.6],"line-opacity":$hintRoadCasingOpacity""",
+            minZoom = regionalMinZoom,
+        )
+        layers += layer(
+            "fog-hint-roads",
+            "line",
+            "regional",
+            "transportation",
+            """"line-color":"${m.roadFillHex}","line-width":["interpolate",["linear"],["zoom"],11,0.8,16,3.6],"line-opacity":$hintRoadOpacity""",
             minZoom = regionalMinZoom,
         )
     }
@@ -777,6 +886,8 @@ internal fun TraVerseLiveMapLibreHost(
             active.uiSettings.isLogoEnabled = false
             // INVARIANT: ADR-002 §5.1 — keep native MapLibre ODbL attribution enabled whenever live OSM vector tiles render.
             active.uiSettings.isAttributionEnabled = true
+            active.uiSettings.attributionGravity = Gravity.TOP or Gravity.END
+            active.uiSettings.setAttributionTintColor(theme.colors.inkTertiary.toArgb())
             active.uiSettings.isCompassEnabled = false
             active.addOnCameraIdleListener(idle)
             active.addOnCameraMoveStartedListener(moveStarted)
@@ -821,27 +932,7 @@ internal fun TraVerseLiveMapLibreHost(
                 if (valid) {
                     controller.onStyleReloaded()
                     controller.attachToMap(active, loaded, aboveLayerId = fogAnchorLayerId)
-                    val fog = theme.mapFog.fog
-                    val frontierStroke = theme.mapFog.frontierStroke
-                    val frontierHalo = theme.mapFog.frontierHalo
-                    controller.setFogStyle(
-                        FogVisualConfig(
-                            opacity = theme.mapFog.fogAlpha.toDouble(),
-                            fogTintRgba = FogTintRgba(fog.red, fog.green, fog.blue, theme.mapFog.fogAlpha),
-                            frontierStrokeRgba = FogTintRgba(
-                                frontierStroke.red,
-                                frontierStroke.green,
-                                frontierStroke.blue,
-                                frontierStroke.alpha,
-                            ),
-                            frontierHaloRgba = FogTintRgba(
-                                frontierHalo.red,
-                                frontierHalo.green,
-                                frontierHalo.blue,
-                                theme.mapFog.frontierHaloAlpha,
-                            ),
-                        ),
-                    )
+                    controller.setFogStyle(TraVerseFogStylePolicy.buildFogVisualConfig(theme))
                     val amberFillArgb = theme.colors.accentAmber.toArgb()
                     val dockBorderArgb = theme.colors.surfaceDock.toArgb()
                     val maneuverInkArgb = theme.colors.hudManeuverInk.toArgb()
@@ -885,9 +976,20 @@ internal fun TraVerseLiveMapLibreHost(
         }
     }
 
-    LaunchedEffect(map, bottomMapPaddingPx) {
+    LaunchedEffect(map, bottomMapPaddingPx, atlas.isExactRouteBuilderActive, theme) {
         val active = map ?: return@LaunchedEffect
         active.setPadding(0, 0, 0, bottomMapPaddingPx)
+        val densityPx = context.resources.displayMetrics.density
+        val statusTopPx = ViewCompat.getRootWindowInsets(view)
+            ?.getInsets(WindowInsetsCompat.Type.statusBars())
+            ?.top
+            ?.takeIf { it > 0 }
+            ?: (42f * densityPx).toInt()
+        val topExtraPx = if (atlas.isExactRouteBuilderActive) (68f * densityPx).toInt() else (14f * densityPx).toInt()
+        val sidePx = (14f * densityPx).toInt()
+        active.uiSettings.attributionGravity = Gravity.TOP or Gravity.END
+        active.uiSettings.setAttributionMargins(sidePx, statusTopPx + topExtraPx, sidePx, 0)
+        active.uiSettings.setAttributionTintColor(theme.colors.inkTertiary.toArgb())
     }
 
     LaunchedEffect(map, style, hasLocationPermission) {
@@ -961,8 +1063,17 @@ internal fun TraVerseLiveMapLibreHost(
         val fogVisible = layerVisibility.showFog &&
             atlas.isFogOverlayVisible &&
             atlas.fogDisplayMode != FogDisplayMode.CLEAN_MAP
-        loaded.getLayer(MapEngineController.DEFAULT_FOG_LAYER_ID)
-            ?.setProperties(PropertyFactory.visibility(if (fogVisible) "visible" else "none"))
+        val fogVisProp = PropertyFactory.visibility(if (fogVisible) "visible" else "none")
+        loaded.getLayer(MapEngineController.DEFAULT_FOG_LAYER_ID)?.setProperties(fogVisProp)
+        for (hintLayerId in listOf(
+            "fog-hint-parks",
+            "fog-hint-water",
+            "fog-hint-water-stroke",
+            "fog-hint-roads-casing",
+            "fog-hint-roads",
+        )) {
+            loaded.getLayer(hintLayerId)?.setProperties(fogVisProp)
+        }
         loaded.getLayer("cycleways")
             ?.setProperties(PropertyFactory.visibility(if (layerVisibility.showCycleways) "visible" else "none"))
         loaded.getLayer("buildings-3d")
@@ -1284,10 +1395,26 @@ internal fun TraVerseLiveMapLibreHost(
             }
         }
     }
-    val route = remember(atlas.plannedRoute, previewLine, atlas.isManualRouteBuilderActive, atlas.isExactRouteBuilderActive) {
-        atlas.plannedRoute?.let {
-            LineString.fromPolyline(it.encodedPolyline, it.polylinePrecision)
-        } ?: if (atlas.isManualRouteBuilderActive || atlas.isExactRouteBuilderActive) null else previewLine
+    val route = remember(
+        backdrop,
+        atlas.plannedRoute,
+        previewLine,
+        atlas.isManualRouteBuilderActive,
+        atlas.isExactRouteBuilderActive,
+    ) {
+        if (!LiveMapOverlayPolicy.shouldRenderPlannedRoute(
+                backdrop = backdrop,
+                isManualRouteBuilderActive = atlas.isManualRouteBuilderActive,
+                isExactRouteBuilderActive = atlas.isExactRouteBuilderActive,
+                hasPlannedRoute = atlas.plannedRoute != null,
+            )
+        ) {
+            null
+        } else {
+            atlas.plannedRoute?.let {
+                LineString.fromPolyline(it.encodedPolyline, it.polylinePrecision)
+            } ?: previewLine
+        }
     }
     LaunchedEffect(style, route) {
         val source = style?.getSourceAs<GeoJsonSource>("route") ?: return@LaunchedEffect
@@ -1302,8 +1429,12 @@ internal fun TraVerseLiveMapLibreHost(
     LaunchedEffect(host, atlas.territory, previewLine, backdrop) {
         withContext(Dispatchers.Default) {
             if (!graph.fogPrepAdapter.open()) return@withContext
-            val ids = atlas.territory.unlockedHexes.mapTo(mutableSetOf()) { it.id }
-            if (host.preview && backdrop != AtlasBackdropStyle.COLD_START_FOG) {
+            val ids = if (LiveMapOverlayPolicy.shouldRenderExploredCells(backdrop)) {
+                atlas.territory.unlockedHexes.mapTo(mutableSetOf()) { it.id }
+            } else {
+                mutableSetOf()
+            }
+            if (host.preview && LiveMapOverlayPolicy.shouldRenderExploredCells(backdrop)) {
                 for ((a, b) in previewLine?.coordinates().orEmpty().zipWithNext()) {
                     for (step in 0..50) {
                         val t = step / 50.0

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,6 +35,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -118,6 +120,10 @@ internal fun routeOptimizationShortLabelRu(opt: RouteOptimization): String = whe
 }
 
 internal fun loopPresetShortLabelRu(preset: LoopDistancePreset): String = "${preset.targetKm} км"
+
+internal const val ROUTE_BUILDER_CLOSE_LOOP_CHIP_LABEL_RU: String = "Замкнуть"
+
+internal fun shouldShowCloseLoopChip(waypointCount: Int): Boolean = waypointCount >= 2
 
 @Composable
 fun MapHomeDefaultScreen(
@@ -429,42 +435,53 @@ private fun AtlasMapOperateScreen(
                     onStartRide = onStartExactRouteRide,
                     onExportGpx = onExportExactRouteGpx,
                     onScrubElevationFraction = onScrubElevationFraction,
-                    modifier = Modifier.navigationBarsPadding(),
                 )
             } else {
-                TvMapDetentSheet(
-                    detent = sheetDetent,
-                    onDetentChange = { next ->
-                        sheetDetent = next
-                        if (next == TvSheetDetent.Peek) {
-                            onScrubElevationFraction(null)
-                        }
-                    },
-                    containerHeight = containerHeightDp.dp,
-                    onMapBottomPaddingChange = onMapBottomPaddingChange,
-                ) { currentDetent ->
-                    AtlasDetentSheetContent(
-                        detent = currentDetent,
-                        quest = quest,
-                        exactRoute = exactRoute,
-                        scrubReadout = scrubReadout,
-                        onExpandToHalf = { sheetDetent = TvSheetDetent.Half },
-                        onEnterRouteBuilder = {
-                            TvHaptics.perform(view, TvHapticCue.MediumImpact)
-                            sheetDetent = TvSheetDetent.Peek
-                            onEnterExactRouteBuilder()
-                        },
-                        onStartFreeRide = {
-                            TvHaptics.perform(view, TvHapticCue.HeavyImpact)
-                            onStartFreeRide()
-                        },
-                        onSelectSmartLoopPreset = onSelectSmartLoopPreset,
-                        onSelectSmartLoopStrategy = onSelectSmartLoopStrategy,
-                        onShuffleSmartLoopSector = onShuffleSmartLoopSector,
-                        onSetRoutingPreferences = onSetRoutingPreferences,
-                        onExportGpx = onExportExactRouteGpx,
-                        onScrubElevationFraction = onScrubElevationFraction,
+                val matteSheetTheme = remember(theme) {
+                    theme.copy(
+                        colors = theme.colors.copy(
+                            surfaceGlass = theme.colors.surfaceCard.copy(alpha = 0.98f),
+                            surfaceGlassStroke = theme.colors.borderSeparator,
+                        ),
                     )
+                }
+                CompositionLocalProvider(LocalTvTheme provides matteSheetTheme) {
+                    TvMapDetentSheet(
+                        detent = sheetDetent,
+                        onDetentChange = { next ->
+                            sheetDetent = next
+                            if (next == TvSheetDetent.Peek) {
+                                onScrubElevationFraction(null)
+                            }
+                        },
+                        containerHeight = containerHeightDp.dp,
+                        onMapBottomPaddingChange = onMapBottomPaddingChange,
+                    ) { currentDetent ->
+                        CompositionLocalProvider(LocalTvTheme provides theme) {
+                            AtlasDetentSheetContent(
+                                detent = currentDetent,
+                                quest = quest,
+                                exactRoute = exactRoute,
+                                scrubReadout = scrubReadout,
+                                onExpandToHalf = { sheetDetent = TvSheetDetent.Half },
+                                onEnterRouteBuilder = {
+                                    TvHaptics.perform(view, TvHapticCue.MediumImpact)
+                                    sheetDetent = TvSheetDetent.Peek
+                                    onEnterExactRouteBuilder()
+                                },
+                                onStartFreeRide = {
+                                    TvHaptics.perform(view, TvHapticCue.HeavyImpact)
+                                    onStartFreeRide()
+                                },
+                                onSelectSmartLoopPreset = onSelectSmartLoopPreset,
+                                onSelectSmartLoopStrategy = onSelectSmartLoopStrategy,
+                                onShuffleSmartLoopSector = onShuffleSmartLoopSector,
+                                onSetRoutingPreferences = onSetRoutingPreferences,
+                                onExportGpx = onExportExactRouteGpx,
+                                onScrubElevationFraction = onScrubElevationFraction,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -515,8 +532,8 @@ private fun PassiveCityProgressPill(
             .heightIn(min = theme.metrics.safeAreaBottom + theme.strongBorder)
             .semantics { role = Role.Button },
         shape = RoundedCornerShape(theme.metrics.radiusPill),
-        color = theme.colors.surfaceGlass,
-        border = BorderStroke(theme.hairlineBorder, theme.colors.surfaceGlassStroke),
+        color = theme.colors.surfaceCard.copy(alpha = 0.98f),
+        border = BorderStroke(theme.hairlineBorder, theme.colors.borderSeparator),
         shadowElevation = theme.elevation.cardSubtle.elevation,
     ) {
         Row(
@@ -565,8 +582,8 @@ private fun RouteBuilderTopGlassBar(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(theme.metrics.radiusPill),
-        color = theme.colors.surfaceGlass,
-        border = BorderStroke(theme.hairlineBorder, theme.colors.surfaceGlassStroke),
+        color = theme.colors.surfaceCard.copy(alpha = 0.98f),
+        border = BorderStroke(theme.hairlineBorder, theme.colors.borderSeparator),
         shadowElevation = theme.elevation.cardSubtle.elevation,
     ) {
         Row(
@@ -643,8 +660,8 @@ private fun CircularGlassMapButton(
                 role = Role.Button
             },
         shape = CircleShape,
-        color = theme.colors.surfaceGlass,
-        border = BorderStroke(theme.hairlineBorder, theme.colors.surfaceGlassStroke),
+        color = theme.colors.surfaceCard.copy(alpha = 0.98f),
+        border = BorderStroke(theme.hairlineBorder, theme.colors.borderSeparator),
         shadowElevation = theme.elevation.floatingControl.elevation,
     ) {
         Box(
@@ -952,17 +969,19 @@ private fun ExactRouteBuilderSheet(
     val theme = LocalTvTheme.current
     val sheetCorner = theme.metrics.radiusXl + theme.metrics.spacingXs
     val iconButtonSize = theme.metrics.touchMin + theme.metrics.spacingXs
+    val compactPillHeight = theme.metrics.spacing3xl + theme.strongBorder
 
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(topStart = sheetCorner, topEnd = sheetCorner, bottomStart = 0.dp, bottomEnd = 0.dp),
-        color = theme.colors.surfaceGlass,
-        border = BorderStroke(theme.hairlineBorder, theme.colors.surfaceGlassStroke),
+        color = theme.colors.surfaceCard.copy(alpha = 0.98f),
+        border = BorderStroke(theme.hairlineBorder, theme.colors.borderSeparator),
         shadowElevation = theme.elevation.dock.elevation,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(
                     start = theme.metrics.spacingLg,
                     end = theme.metrics.spacingLg,
@@ -995,7 +1014,7 @@ private fun ExactRouteBuilderSheet(
                     exactRoute.waypoints.forEach { wp ->
                         Surface(
                             modifier = Modifier
-                                .heightIn(min = theme.metrics.touchMin)
+                                .height(compactPillHeight)
                                 .semantics {
                                     role = Role.Button
                                     contentDescription = "Удалить точку ${wp.number}"
@@ -1006,7 +1025,7 @@ private fun ExactRouteBuilderSheet(
                             Row(
                                 modifier = Modifier
                                     .clickable { onRemoveWaypoint(wp.id) }
-                                    .padding(horizontal = theme.metrics.spacingMd, vertical = theme.metrics.spacingSm),
+                                    .padding(horizontal = theme.metrics.spacingMd),
                                 horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -1024,44 +1043,48 @@ private fun ExactRouteBuilderSheet(
                         }
                     }
 
-                    Surface(
-                        modifier = Modifier
-                            .heightIn(min = theme.metrics.touchMin)
-                            .semantics {
-                                role = Role.Button
-                                selected = exactRoute.returnToOrigin
-                            },
-                        shape = RoundedCornerShape(theme.metrics.radiusPill),
-                        color = if (exactRoute.returnToOrigin) theme.colors.accentPrimaryTint else theme.colors.surfaceElevated,
-                        border = if (exactRoute.returnToOrigin) {
-                            BorderStroke(theme.hairlineBorder, theme.colors.accentPrimary)
-                        } else {
-                            null
-                        },
-                    ) {
-                        Row(
+                    if (shouldShowCloseLoopChip(exactRoute.waypoints.size)) {
+                        Surface(
                             modifier = Modifier
-                                .clickable(onClick = onToggleLoop)
-                                .padding(horizontal = theme.metrics.spacingMd, vertical = theme.metrics.spacingSm),
-                            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
-                            verticalAlignment = Alignment.CenterVertically,
+                                .height(compactPillHeight)
+                                .semantics {
+                                    role = Role.Button
+                                    selected = exactRoute.returnToOrigin
+                                },
+                            shape = RoundedCornerShape(theme.metrics.radiusPill),
+                            color = if (exactRoute.returnToOrigin) theme.colors.accentPrimaryTint else theme.colors.surfaceElevated,
+                            border = if (exactRoute.returnToOrigin) {
+                                BorderStroke(theme.hairlineBorder, theme.colors.accentPrimary)
+                            } else {
+                                null
+                            },
                         ) {
-                            TvIconView(
-                                icon = TvIcon.Loop,
-                                size = theme.metrics.spacingLg,
-                                tint = if (exactRoute.returnToOrigin) theme.colors.accentPrimary else theme.colors.inkPrimary,
-                            )
-                            Text(
-                                text = "Петля",
-                                style = theme.typography.bodySecondary.textStyle,
-                                color = if (exactRoute.returnToOrigin) theme.colors.accentPrimary else theme.colors.inkPrimary,
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .clickable(onClick = onToggleLoop)
+                                    .padding(horizontal = theme.metrics.spacingMd),
+                                horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                TvIconView(
+                                    icon = TvIcon.Loop,
+                                    size = theme.metrics.spacingLg,
+                                    tint = if (exactRoute.returnToOrigin) theme.colors.accentPrimary else theme.colors.inkPrimary,
+                                )
+                                Text(
+                                    text = ROUTE_BUILDER_CLOSE_LOOP_CHIP_LABEL_RU,
+                                    style = theme.typography.captionMetric.textStyle,
+                                    color = if (exactRoute.returnToOrigin) theme.colors.accentPrimary else theme.colors.inkPrimary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // Block 1: Smart Fog Loop 1-tap (15 / 30 / 50 km)
+            // Block 1: Smart Fog Loop 1-tap (15 / 30 / 50 km compact 34dp pills)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1083,7 +1106,7 @@ private fun ExactRouteBuilderSheet(
                         val active = exactRoute.smartLoopPreset == preset && exactRoute.waypoints.isEmpty() && exactRoute.hasComputedRoute
                         Surface(
                             modifier = Modifier
-                                .heightIn(min = theme.metrics.touchMin)
+                                .height(compactPillHeight)
                                 .semantics {
                                     role = Role.Button
                                     selected = active
@@ -1095,13 +1118,15 @@ private fun ExactRouteBuilderSheet(
                             Box(
                                 modifier = Modifier
                                     .clickable { onSelectSmartLoopPreset(preset) }
-                                    .padding(horizontal = theme.metrics.spacingMd, vertical = theme.metrics.spacingSm),
+                                    .padding(horizontal = theme.metrics.spacingMd),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
                                     text = loopPresetShortLabelRu(preset),
                                     style = theme.typography.captionMetric.textStyle,
                                     color = if (active) theme.colors.accentPrimary else theme.colors.inkPrimary,
+                                    maxLines = 1,
+                                    softWrap = false,
                                 )
                             }
                         }
@@ -1479,6 +1504,10 @@ private fun LayerSwitchRow(
             colors = SwitchDefaults.colors(
                 checkedThumbColor = theme.colors.inkOnAccent,
                 checkedTrackColor = theme.colors.accentPrimary,
+                checkedBorderColor = theme.colors.accentPrimary,
+                uncheckedThumbColor = theme.colors.inkTertiary,
+                uncheckedTrackColor = theme.colors.surfaceElevated,
+                uncheckedBorderColor = theme.colors.borderControl,
             ),
         )
     }
@@ -1492,12 +1521,14 @@ private fun ThemeQuickSwatchCard(
     modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
+    val cubePreview = remember { TvTheme.resolve(TvVisualPreset.CUBE) }
+    val vicePreview = remember { TvTheme.resolve(TvVisualPreset.VICE) }
     val previewTheme = remember(selection) {
         when (selection) {
-            AppThemeSelection.AUTO -> TvTheme.resolve(TvVisualPreset.CUBE)
-            AppThemeSelection.CUBE -> TvTheme.resolve(TvVisualPreset.CUBE)
+            AppThemeSelection.AUTO -> cubePreview
+            AppThemeSelection.CUBE -> cubePreview
             AppThemeSelection.HORIZON -> TvTheme.resolve(TvVisualPreset.HORIZON)
-            AppThemeSelection.VICE -> TvTheme.resolve(TvVisualPreset.VICE)
+            AppThemeSelection.VICE -> vicePreview
         }
     }
     Column(
@@ -1527,13 +1558,49 @@ private fun ThemeQuickSwatchCard(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(0.68f)
-                        .height(theme.metrics.spacingXs + theme.strongBorder)
-                        .clip(RoundedCornerShape(theme.metrics.radiusPill))
-                        .background(previewTheme.mapFog.plannedRoute),
-                )
+                if (selection == AppThemeSelection.AUTO) {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .background(cubePreview.mapFog.ground),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .background(vicePreview.mapFog.ground),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth(0.68f)
+                            .height(theme.metrics.spacingXs + theme.strongBorder)
+                            .clip(RoundedCornerShape(theme.metrics.radiusPill)),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .background(cubePreview.mapFog.plannedRoute),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .background(vicePreview.mapFog.plannedRoute),
+                        )
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.68f)
+                            .height(theme.metrics.spacingXs + theme.strongBorder)
+                            .clip(RoundedCornerShape(theme.metrics.radiusPill))
+                            .background(previewTheme.mapFog.plannedRoute),
+                    )
+                }
             }
         }
         Text(

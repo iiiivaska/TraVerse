@@ -1062,6 +1062,38 @@ object TraVerseUiProjector {
         }
     }
 
+    fun computeLiveClimbTelemetry(
+        routeProgress: RouteProgress?,
+        elevationProfileMeters: List<Double>,
+        fallbackTotalRouteMeters: Double = 0.0,
+    ): Pair<Double, Int>? {
+        val progress = routeProgress ?: return null
+        val safeElev = elevationProfileMeters.filter { it.isFinite() }
+        if (safeElev.size < 2) return null
+        val totalMeters = progress.totalRouteMeters.takeIf { it.isFinite() && it > 20.0 }
+            ?: fallbackTotalRouteMeters.takeIf { it.isFinite() && it > 20.0 }
+            ?: return null
+        val segments = safeElev.size - 1
+        val stepMeters = totalMeters / segments.toDouble()
+        if (!stepMeters.isFinite() || stepMeters < 1.0) return null
+
+        val fraction = (progress.alongRouteMeters / totalMeters).coerceIn(0.0, 1.0)
+        val idx = (fraction * segments).toInt().coerceIn(0, segments - 1)
+        val gradePercent = ((safeElev[idx + 1] - safeElev[idx]) / stepMeters) * 100.0
+        if (!gradePercent.isFinite() || gradePercent < 3.0) return null
+
+        var endIdx = idx + 1
+        while (endIdx < segments) {
+            val nextGrade = ((safeElev[endIdx + 1] - safeElev[endIdx]) / stepMeters) * 100.0
+            if (!nextGrade.isFinite() || nextGrade < 1.5) break
+            endIdx += 1
+        }
+        val remainingMeters = ((endIdx * stepMeters) - progress.alongRouteMeters)
+            .roundToInt()
+            .coerceAtLeast(10)
+        return gradePercent to remainingMeters
+    }
+
     fun projectRideHud(
         state: ActiveRideHudUiState,
         usePreviewFixtures: Boolean = false,
