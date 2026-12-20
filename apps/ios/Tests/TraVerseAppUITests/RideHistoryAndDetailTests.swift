@@ -575,4 +575,57 @@ final class RideHistoryAndDetailTests: XCTestCase {
         XCTAssertTrue(store.showsBottomTabBar)
         XCTAssertTrue(store.rideHistory.allSummaries.isEmpty)
     }
+
+    @MainActor
+    func testApplyGarageBikesResetsStaleRideHistoryBikeFilterAndPreservesExisting() async {
+        let bikeA = PersistedBikeWithMileage(
+            bike: PersistedBike(id: TraVerseUuidV7Generator.generate(), name: "Gravel A", valhallaProfile: .lightGravel, isDefault: true),
+            totalDistanceMeters: 15_000.0,
+            rideCount: 1
+        )
+        let bikeB = PersistedBikeWithMileage(
+            bike: PersistedBike(id: TraVerseUuidV7Generator.generate(), name: "Road B", valhallaProfile: .road, isDefault: false),
+            totalDistanceMeters: 10_000.0,
+            rideCount: 1
+        )
+        let summaries: [PersistedRideSummary] = [
+            PersistedRideSummary(
+                id: TraVerseUuidV7Generator.generate(), riderId: "r", bikeId: bikeA.id, title: "Ride A",
+                startedAtMs: 2_000_000, endedAtMs: 3_000_000, distanceMeters: 15_000.0,
+                unlockedHexCount: 10, provenance: PersistedRideProvenance(sourceProvider: .nativeGps)
+            ),
+            PersistedRideSummary(
+                id: TraVerseUuidV7Generator.generate(), riderId: "r", bikeId: bikeB.id, title: "Ride B",
+                startedAtMs: 1_000_000, endedAtMs: 2_000_000, distanceMeters: 10_000.0,
+                unlockedHexCount: 5, provenance: PersistedRideProvenance(sourceProvider: .nativeGps)
+            ),
+        ]
+
+        let store = TraVerseUiStore(initialRoute: .dataHub)
+        store.applyGarageBikes([bikeA, bikeB])
+        store.onLoadRideSummaries = { summaries }
+        store.refreshRideHistory()
+        await store.waitForRideHistoryRefresh()
+
+        store.setRideHistoryBikeFilter(bikeB.id)
+        XCTAssertEqual(store.rideHistory.totalRidesCount, 1)
+
+        // Updating bikes while bikeB still exists preserves bikeFilterId
+        store.applyGarageBikes([bikeA, bikeB])
+        XCTAssertEqual(store.rideHistory.bikeFilterId, bikeB.id)
+        XCTAssertEqual(store.rideHistory.totalRidesCount, 1)
+
+        // Deleting bikeB resets stale bikeFilterId to nil and recomputes filtered totals
+        store.applyGarageBikes([bikeA])
+        XCTAssertNil(store.rideHistory.bikeFilterId)
+        XCTAssertEqual(store.rideHistory.totalRidesCount, 2)
+        XCTAssertEqual(store.rideHistory.totalDistanceKm, 25.0, accuracy: 0.01)
+
+        // Deleting the last bike also resets an active filter cleanly
+        store.setRideHistoryBikeFilter(bikeA.id)
+        XCTAssertEqual(store.rideHistory.totalRidesCount, 1)
+        store.applyGarageBikes([])
+        XCTAssertNil(store.rideHistory.bikeFilterId)
+        XCTAssertEqual(store.rideHistory.totalRidesCount, 2)
+    }
 }

@@ -2347,6 +2347,11 @@ public final class TraVerseUiStore: ObservableObject {
     public func applyGarageBikes(_ items: [PersistedBikeWithMileage]) {
         bikeGarage.bikes = items
         bikeGarage.bikeCount = items.count
+        if let activeBikeFilterId = rideHistory.bikeFilterId,
+           !items.contains(where: { $0.id == activeBikeFilterId }) {
+            rideHistory.bikeFilterId = nil
+            rideHistory.recomputeFilteredTotals()
+        }
         guard !items.isEmpty else {
             bikeGarage.selectedBikeId = nil
             bikeGarage.bikeName = "Мой велосипед"
