@@ -1,6 +1,12 @@
 #if canImport(SwiftUI)
 import SwiftUI
 
+public enum TvHoldGesturePhase: Equatable, Sendable {
+    case idle
+    case insideBounds
+    case outsideBounds
+}
+
 public enum TvHoldActionMath {
     public static func progress(elapsedSeconds: Double, durationSeconds: Double) -> Double {
         guard elapsedSeconds.isFinite, durationSeconds.isFinite, durationSeconds > 0 else {
@@ -33,6 +39,46 @@ public enum TvHoldActionMath {
         if clamped >= (1.0 / 3.0) { return 1.0 / 3.0 }
         return 0.0
     }
+
+    public static func isPointWithinHoldBounds(
+        location: CGPoint,
+        size: CGSize,
+        slop: CGFloat = 0
+    ) -> Bool {
+        guard size.width > 0, size.height > 0 else { return false }
+        let safeSlop = max(slop, 0)
+        let bounds = CGRect(origin: .zero, size: size).insetBy(dx: -safeSlop, dy: -safeSlop)
+        return bounds.contains(location)
+    }
+
+    public static func resolveGesturePhase(
+        isGestureActive: Bool,
+        location: CGPoint,
+        boundsSize: CGSize,
+        slop: CGFloat = 0
+    ) -> TvHoldGesturePhase {
+        guard isGestureActive else { return .idle }
+        return isPointWithinHoldBounds(location: location, size: boundsSize, slop: slop)
+            ? .insideBounds
+            : .outsideBounds
+    }
+
+    public static func shouldContinueHold(
+        isGestureActive: Bool,
+        enabled: Bool,
+        hasConfirmedCurrentGesture: Bool,
+        location: CGPoint,
+        boundsSize: CGSize,
+        slop: CGFloat = 0
+    ) -> Bool {
+        guard enabled, !hasConfirmedCurrentGesture else { return false }
+        return resolveGesturePhase(
+            isGestureActive: isGestureActive,
+            location: location,
+            boundsSize: boundsSize,
+            slop: slop
+        ) == .insideBounds
+    }
 }
 
 public struct TvHoldActionButton: View {
@@ -47,8 +93,15 @@ public struct TvHoldActionButton: View {
     private let overrideReduceMotion: Bool?
     private let onConfirm: () -> Void
 
-    @State private var isHolding: Bool = false
+    // WHY / INVARIANT: @GestureState resets automatically to .idle on iOS system gesture
+    // cancellation (.cancelled — Notification Center, Control Center, Home swipe), ensuring
+    // holdTask is always cancelled and never fires onConfirm() spuriously. Keeping .insideBounds
+    // / .outsideBounds distinct from .idle also prevents re-triggering while the finger stays down.
+    @GestureState private var gesturePhase: TvHoldGesturePhase = .idle
+    @State private var buttonSize: CGSize = .zero
     @State private var progress: Double = 0.0
+    @State private var hasConfirmedCurrentGesture: Bool = false
+    @State private var holdGeneration: Int = 0
     @State private var holdTask: Task<Void, Never>?
 
     public init(
@@ -73,6 +126,10 @@ public struct TvHoldActionButton: View {
         overrideReduceMotion ?? systemReduceMotion
     }
 
+    private var isActivelyHolding: Bool {
+        gesturePhase == .insideBounds && enabled && !hasConfirmedCurrentGesture
+    }
+
     private var displayedProgress: Double {
         isMotionReduced ? TvHoldActionMath.discreteProgress(for: progress) : progress
     }
@@ -82,13 +139,13 @@ public struct TvHoldActionButton: View {
         let isSunlight = theme.isOpaqueSurfaceRequired
         let shape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
         let baseBg = enabled ? theme.colors.accentPrimaryTint : theme.colors.surfaceElevated
-        let baseInk = enabled ? theme.colors.accentPrimary : theme.colors.inkMuted
+        let baseInk = enabled ? theme.colors.inkPrimary : theme.colors.inkMuted
         let borderColor: Color = {
             if !enabled { return theme.colors.borderSubtle }
             return isSunlight ? theme.colors.borderStrong : theme.colors.accentPrimary
         }()
         let borderWidth: TvDimension = isSunlight ? sizing.borderStrong : sizing.hairline
-        let labelText = (isHolding ? (holdingTitle ?? title) : title)
+        let labelText = (isActivelyHolding ? (holdingTitle ?? title) : title)
 
         ZStack {
             shape.fill(baseBg)
@@ -103,6 +160,10 @@ public struct TvHoldActionButton: View {
                             : nil,
                         value: displayedProgress
                     )
+                    .onAppear { buttonSize = proxy.size }
+                    .onChange(of: proxy.size) { newSize in
+                        buttonSize = newSize
+                    }
             }
             .clipShape(shape)
 
@@ -118,27 +179,53 @@ public struct TvHoldActionButton: View {
         }
         .frame(maxWidth: .infinity, minHeight: theme.metrics.touchHudPrimary)
         .overlay(shape.strokeBorder(borderColor, lineWidth: borderWidth))
-        .scaleEffect(isHolding && !isMotionReduced ? 0.98 : 1.0)
-        .animation(TvMotion.resolved(TvMotion.hudPauseToggle, reduceMotion: isMotionReduced), value: isHolding)
+        .scaleEffect(isActivelyHolding && !isMotionReduced ? 0.98 : 1.0)
+        .animation(TvMotion.resolved(TvMotion.hudPauseToggle, reduceMotion: isMotionReduced), value: isActivelyHolding)
         .opacity(enabled ? 1.0 : 0.65)
         .contentShape(shape)
         .gesture(
             DragGesture(minimumDistance: 0)
-                .onChanged { _ in
-                    guard enabled, !isHolding else { return }
-                    startHold()
+                .updating($gesturePhase) { value, state, _ in
+                    state = TvHoldActionMath.resolveGesturePhase(
+                        isGestureActive: true,
+                        location: value.location,
+                        boundsSize: buttonSize
+                    )
                 }
                 .onEnded { _ in
+                    hasConfirmedCurrentGesture = false
                     cancelHold()
                 }
         )
+        .onChange(of: gesturePhase) { phase in
+            switch phase {
+            case .insideBounds:
+                if enabled && !hasConfirmedCurrentGesture {
+                    startHold()
+                } else {
+                    cancelHold()
+                }
+            case .outsideBounds:
+                cancelHold()
+            case .idle:
+                hasConfirmedCurrentGesture = false
+                cancelHold()
+            }
+        }
+        .onChange(of: enabled) { isEnabled in
+            if !isEnabled {
+                hasConfirmedCurrentGesture = false
+                cancelHold()
+            }
+        }
         .onDisappear {
+            hasConfirmedCurrentGesture = false
             cancelHold()
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityHint("Hold to confirm")
-        .accessibilityValue(isHolding ? "\(Int((displayedProgress * 100.0).rounded()))%" : "")
+        .accessibilityValue(isActivelyHolding ? "\(Int((displayedProgress * 100.0).rounded()))%" : "")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction {
             guard enabled else { return }
@@ -162,16 +249,17 @@ public struct TvHoldActionButton: View {
     }
 
     private func startHold() {
-        isHolding = true
+        guard holdTask == nil, enabled, !hasConfirmedCurrentGesture else { return }
+        holdGeneration &+= 1
+        let generation = holdGeneration
         progress = 0.0
-        holdTask?.cancel()
         let duration = holdDurationSeconds
         let stepNs: UInt64 = 16_000_000
 
         holdTask = Task { @MainActor in
             let startDate = Date()
             var previous = 0.0
-            while !Task.isCancelled && isHolding {
+            while !Task.isCancelled && holdGeneration == generation && gesturePhase == .insideBounds && enabled {
                 let elapsed = Date().timeIntervalSince(startDate)
                 let current = TvHoldActionMath.progress(elapsedSeconds: elapsed, durationSeconds: duration)
                 if let cue = TvHoldActionMath.hapticMilestone(previousProgress: previous, currentProgress: current) {
@@ -180,20 +268,32 @@ public struct TvHoldActionButton: View {
                 progress = current
                 previous = current
                 if current >= 1.0 {
-                    isHolding = false
-                    onConfirm()
+                    guard !Task.isCancelled, holdGeneration == generation, gesturePhase == .insideBounds, enabled else {
+                        return
+                    }
+                    hasConfirmedCurrentGesture = true
+                    holdTask = nil
                     progress = 0.0
+                    onConfirm()
                     return
                 }
-                try? await Task.sleep(nanoseconds: stepNs)
+                do {
+                    try await Task.sleep(nanoseconds: stepNs)
+                } catch {
+                    return
+                }
+            }
+            if holdGeneration == generation {
+                progress = 0.0
+                holdTask = nil
             }
         }
     }
 
     private func cancelHold() {
+        holdGeneration &+= 1
         holdTask?.cancel()
         holdTask = nil
-        isHolding = false
         progress = 0.0
     }
 }

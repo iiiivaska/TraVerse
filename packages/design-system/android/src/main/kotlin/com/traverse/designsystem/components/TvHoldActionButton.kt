@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -94,6 +95,7 @@ fun TvHoldActionButton(
     val isSunlight = theme.isOpaqueSurfaceRequired
     val view = LocalView.current
     val scope = rememberCoroutineScope()
+    val latestEnabled by rememberUpdatedState(enabled)
     val latestOnConfirm by rememberUpdatedState(onConfirm)
 
     var isHolding by remember { mutableStateOf(false) }
@@ -113,7 +115,7 @@ fun TvHoldActionButton(
     val safeDurationMs = holdDurationMillis.coerceAtLeast(250)
     val shape = RoundedCornerShape(theme.metrics.radiusLg)
     val baseBg = if (enabled) theme.colors.accentPrimaryTint else theme.colors.surfaceElevated
-    val baseInk = if (enabled) theme.colors.accentPrimary else theme.colors.inkMuted
+    val baseInk = if (enabled) theme.colors.inkPrimary else theme.colors.inkMuted
     val borderColor = when {
         !enabled -> theme.colors.borderSubtle
         isSunlight -> theme.colors.borderStrong
@@ -121,6 +123,13 @@ fun TvHoldActionButton(
     }
     val borderWidth = if (isSunlight) sizing.borderStrong else sizing.hairline
     val labelText = if (isHolding) (holdingTitle ?: title) else title
+
+    LaunchedEffect(enabled) {
+        if (!enabled) {
+            isHolding = false
+            rawProgress.snapTo(0f)
+        }
+    }
 
     Surface(
         modifier = modifier
@@ -176,17 +185,22 @@ fun TvHoldActionButton(
                                         previous = value
                                     }
                                     isHolding = false
-                                    latestOnConfirm()
+                                    if (latestEnabled) {
+                                        latestOnConfirm()
+                                    }
                                     rawProgress.snapTo(0f)
                                 } catch (_: CancellationException) {
                                     rawProgress.snapTo(0f)
                                 }
                             }
-                            tryAwaitRelease()
-                            isHolding = false
-                            if (holdJob.isActive) {
-                                holdJob.cancel()
-                                scope.launch { rawProgress.snapTo(0f) }
+                            try {
+                                tryAwaitRelease()
+                            } finally {
+                                isHolding = false
+                                if (holdJob.isActive) {
+                                    holdJob.cancel()
+                                    scope.launch { rawProgress.snapTo(0f) }
+                                }
                             }
                         },
                     )

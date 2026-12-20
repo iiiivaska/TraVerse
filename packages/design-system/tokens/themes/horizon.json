@@ -128,7 +128,7 @@
   },
   "ink": {
     "primary": { "$value": "#16201C", "$type": "color", "$description": "Forest slate primary headings and numerals" },
-    "secondary": { "$value": "#52605A", "$type": "color", "$description": "Supporting labels and metadata" },
+    "secondary": { "$value": "#3E4D47", "$type": "color", "$description": "Supporting labels and metadata (WCAG AAA >= 7:1)" },
     "tertiary": { "$value": "#7A8881", "$type": "color", "$description": "Placeholders and inactive icon tint" },
     "on-accent": { "$value": "#FFFFFF", "$type": "color", "$description": "Foreground ink on primary cobalt fill" },
     "inverse": { "$value": "#FFFFFF", "$type": "color", "$description": "Foreground ink on dark inverted controls" }

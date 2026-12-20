@@ -467,19 +467,16 @@ def _verify_preset_wcag(
                     f"({rgba.hex_canonical}); all SunlightHUD {group}/* tokens must be strictly opaque (alpha == 1.0)"
                 )
 
-    # Vice sunset magenta (#FF3B8B) on dark/sunlight uses bold 16pt SemiBold CTA (>= 3.0:1 AA Large UI);
-    # Cube (#D92D20 = 5.08:1) and Horizon (#0F62FE = 4.68:1) exceed 4.5:1 AA normal.
-    min_on_accent = 3.0 if (preset_id == "vice" and mode_slug != "atlas-light") else 4.5
     rules: list[tuple[str, str, float]] = [
         ("ink.primary", "surface.base", 15.0 if is_sunlight else 14.0),
         ("ink.primary", "surface.card", 15.0 if is_sunlight else 14.0),
         ("ink.primary", "surface.hud-base", 15.0 if is_sunlight else 14.0),
         ("ink.primary", "surface.hud-card", 15.0 if is_sunlight else 14.0),
-        ("ink.secondary", "surface.base", 12.0 if is_sunlight else 4.9),
-        ("ink.secondary", "surface.card", 12.0 if is_sunlight else 5.2),
+        ("ink.secondary", "surface.base", 12.0 if is_sunlight else 7.0),
+        ("ink.secondary", "surface.card", 12.0 if is_sunlight else 7.0),
         ("ink.inverse", "surface.inverse-pill", 14.0),
         ("hud.maneuver-ink", "hud.maneuver-bg", 11.0),
-        ("ink.on-accent", "accent.primary", min_on_accent),
+        ("ink.on-accent", "accent.primary", 4.5),
     ]
 
     report: dict[str, float] = {}
@@ -494,6 +491,16 @@ def _verify_preset_wcag(
                 f"{label}: WCAG contrast failure for '{fg_key}' ({fg.hex_canonical}) on "
                 f"'{bg_key}' ({bg.hex_canonical}) = {ratio:.2f}:1 < required {min_ratio:.1f}:1"
             )
+
+    # Verify TvHoldActionButton resting contrast (ink.primary over accent.primary-tint composited on surface.hud-base)
+    hold_bg = composite_over(full["accent.primary-tint"], full["surface.hud-base"])
+    hold_ratio = wcag_contrast_ratio(full["ink.primary"], hold_bg)
+    report["ink.primary_on_accent.primary-tint"] = round(hold_ratio, 2)
+    if hold_ratio < 10.0:
+        failures.append(
+            f"{label}: WCAG contrast failure for resting hold button 'ink.primary' on "
+            f"'accent.primary-tint' = {hold_ratio:.2f}:1 < required 10.0:1"
+        )
     if failures:
         raise TokenValidationError("\n".join(failures))
     return report

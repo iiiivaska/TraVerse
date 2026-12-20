@@ -20,7 +20,7 @@
           },
           "ink": {
             "primary": "#141619",
-            "secondary": "#585D68",
+            "secondary": "#484D57",
             "tertiary": "#7A808C",
             "on-accent": "#FFFFFF",
             "inverse": "#FFFFFF"
@@ -91,7 +91,7 @@
             "primary": "#F4F6FA",
             "secondary": "#D2D9E6",
             "tertiary": "#A4AEC0",
-            "on-accent": "#FFFFFF",
+            "on-accent": "#0B0F17",
             "inverse": "#0B0F17"
           },
           "border": {
@@ -130,7 +130,7 @@
     "primary": { "$value": "#F4F6FA", "$type": "color", "$description": "Primary headings, numerals, and body text" },
     "secondary": { "$value": "#9CA6B8", "$type": "color", "$description": "Supporting labels and metadata" },
     "tertiary": { "$value": "#6E788A", "$type": "color", "$description": "Placeholders and inactive icon tint" },
-    "on-accent": { "$value": "#FFFFFF", "$type": "color", "$description": "Foreground ink on sunset magenta fill" },
+    "on-accent": { "$value": "#0B0F17", "$type": "color", "$description": "Dark obsidian ink on sunset magenta fill (WCAG AA 5.71:1)" },
     "inverse": { "$value": "#0D111A", "$type": "color", "$description": "Foreground ink on inverted light controls" }
   },
   "border": {

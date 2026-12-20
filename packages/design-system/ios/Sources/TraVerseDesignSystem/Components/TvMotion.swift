@@ -83,6 +83,14 @@ public enum TvMotion {
         maintenanceReset
     ]
 
+    public static func resolvedDurationSeconds(_ spec: TvTimingSpec, reduceMotion: Bool) -> Double {
+        let clamped = max(0.0, spec.durationSeconds)
+        if reduceMotion {
+            return min(clamped, reduceMotionCrossfade.durationSeconds)
+        }
+        return clamped
+    }
+
     #if canImport(SwiftUI)
     public static func resolved(_ spec: TvSpringSpec, reduceMotion: Bool) -> Animation {
         if reduceMotion {
@@ -92,13 +100,11 @@ public enum TvMotion {
     }
 
     public static func resolvedEaseOut(_ spec: TvTimingSpec, reduceMotion: Bool) -> Animation {
-        let duration = reduceMotion ? reduceMotionCrossfade.durationSeconds : spec.durationSeconds
-        return .easeOut(duration: duration)
+        .easeOut(duration: resolvedDurationSeconds(spec, reduceMotion: reduceMotion))
     }
 
     public static func resolvedEaseInOut(_ spec: TvTimingSpec, reduceMotion: Bool) -> Animation {
-        let duration = reduceMotion ? reduceMotionCrossfade.durationSeconds : spec.durationSeconds
-        return .easeInOut(duration: duration)
+        .easeInOut(duration: resolvedDurationSeconds(spec, reduceMotion: reduceMotion))
     }
     #endif
 }

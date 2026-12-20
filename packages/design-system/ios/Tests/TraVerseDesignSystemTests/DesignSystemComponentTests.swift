@@ -185,7 +185,16 @@ final class DesignSystemComponentTests: XCTestCase {
         XCTAssertEqual(TvMotion.tabSwitch.durationMilliseconds, 160)
         XCTAssertEqual(TvMotion.themeCrossfade.durationMilliseconds, 240)
 
-        // Hold button progress and milestone haptics
+        // Reduce Motion uses min(spec.duration, 150ms) so 0ms elevationScrub stays 0ms
+        XCTAssertEqual(TvMotion.resolvedDurationSeconds(TvMotion.elevationScrub, reduceMotion: false), 0.0, accuracy: 0.0001)
+        XCTAssertEqual(TvMotion.resolvedDurationSeconds(TvMotion.elevationScrub, reduceMotion: true), 0.0, accuracy: 0.0001)
+        XCTAssertEqual(TvMotion.resolvedDurationSeconds(TvMotion.fogReveal, reduceMotion: false), 0.36, accuracy: 0.0001)
+        XCTAssertEqual(TvMotion.resolvedDurationSeconds(TvMotion.fogReveal, reduceMotion: true), 0.15, accuracy: 0.0001)
+        XCTAssertEqual(TvMotion.resolvedDurationSeconds(TvMotion.tabSwitch, reduceMotion: true), 0.15, accuracy: 0.0001)
+        XCTAssertEqual(TvMotion.resolvedDurationSeconds(TvTimingSpec(durationSeconds: 0.08), reduceMotion: true), 0.08, accuracy: 0.0001)
+        XCTAssertEqual(TvMotion.resolvedDurationSeconds(TvTimingSpec(durationSeconds: -0.1), reduceMotion: true), 0.0, accuracy: 0.0001)
+
+        // Hold button progress, bounds exit, system cancellation, and milestone haptics
         XCTAssertEqual(TvHoldActionMath.progress(elapsedSeconds: -1.0, durationSeconds: 1.5), 0.0)
         XCTAssertEqual(TvHoldActionMath.progress(elapsedSeconds: 0.75, durationSeconds: 1.5), 0.5, accuracy: 0.001)
         XCTAssertEqual(TvHoldActionMath.progress(elapsedSeconds: 2.0, durationSeconds: 1.5), 1.0)
@@ -195,6 +204,78 @@ final class DesignSystemComponentTests: XCTestCase {
         XCTAssertNil(TvHoldActionMath.hapticMilestone(previousProgress: 0.40, currentProgress: 0.50))
         XCTAssertEqual(TvHoldActionMath.discreteProgress(for: 0.2), 0.0)
         XCTAssertEqual(TvHoldActionMath.discreteProgress(for: 0.5), 1.0 / 3.0, accuracy: 0.001)
+
+        let holdBounds = CGSize(width: 320, height: 64)
+        XCTAssertTrue(TvHoldActionMath.isPointWithinHoldBounds(location: CGPoint(x: 160, y: 32), size: holdBounds))
+        XCTAssertTrue(TvHoldActionMath.isPointWithinHoldBounds(location: CGPoint(x: 0, y: 0), size: holdBounds))
+        XCTAssertFalse(TvHoldActionMath.isPointWithinHoldBounds(location: CGPoint(x: -1, y: 32), size: holdBounds))
+        XCTAssertFalse(TvHoldActionMath.isPointWithinHoldBounds(location: CGPoint(x: 321, y: 32), size: holdBounds))
+        XCTAssertFalse(TvHoldActionMath.isPointWithinHoldBounds(location: CGPoint(x: 160, y: 65), size: holdBounds))
+        XCTAssertFalse(TvHoldActionMath.isPointWithinHoldBounds(location: CGPoint(x: 10, y: 10), size: .zero))
+        XCTAssertTrue(TvHoldActionMath.isPointWithinHoldBounds(location: CGPoint(x: -4, y: 32), size: holdBounds, slop: 8))
+
+        XCTAssertEqual(
+            TvHoldActionMath.resolveGesturePhase(isGestureActive: false, location: CGPoint(x: 160, y: 32), boundsSize: holdBounds),
+            .idle
+        )
+        XCTAssertEqual(
+            TvHoldActionMath.resolveGesturePhase(isGestureActive: true, location: CGPoint(x: 160, y: 32), boundsSize: holdBounds),
+            .insideBounds
+        )
+        XCTAssertEqual(
+            TvHoldActionMath.resolveGesturePhase(isGestureActive: true, location: CGPoint(x: 160, y: 90), boundsSize: holdBounds),
+            .outsideBounds
+        )
+
+        XCTAssertTrue(
+            TvHoldActionMath.shouldContinueHold(
+                isGestureActive: true,
+                enabled: true,
+                hasConfirmedCurrentGesture: false,
+                location: CGPoint(x: 160, y: 32),
+                boundsSize: holdBounds
+            )
+        )
+        // System cancellation resets active state -> hold must stop
+        XCTAssertFalse(
+            TvHoldActionMath.shouldContinueHold(
+                isGestureActive: false,
+                enabled: true,
+                hasConfirmedCurrentGesture: false,
+                location: CGPoint(x: 160, y: 32),
+                boundsSize: holdBounds
+            )
+        )
+        // Dragging finger outside button bounds -> hold must cancel immediately
+        XCTAssertFalse(
+            TvHoldActionMath.shouldContinueHold(
+                isGestureActive: true,
+                enabled: true,
+                hasConfirmedCurrentGesture: false,
+                location: CGPoint(x: 160, y: -12),
+                boundsSize: holdBounds
+            )
+        )
+        // Disabling button mid-hold -> hold must cancel immediately
+        XCTAssertFalse(
+            TvHoldActionMath.shouldContinueHold(
+                isGestureActive: true,
+                enabled: false,
+                hasConfirmedCurrentGesture: false,
+                location: CGPoint(x: 160, y: 32),
+                boundsSize: holdBounds
+            )
+        )
+        // Keeping finger down after confirmation -> must not re-trigger
+        XCTAssertFalse(
+            TvHoldActionMath.shouldContinueHold(
+                isGestureActive: true,
+                enabled: true,
+                hasConfirmedCurrentGesture: true,
+                location: CGPoint(x: 160, y: 32),
+                boundsSize: holdBounds
+            )
+        )
 
         // 3-detent map sheet height & velocity snap physics
         let container = 844.0
@@ -223,18 +304,74 @@ final class DesignSystemComponentTests: XCTestCase {
             .half
         )
 
-        // Instantiate new components across all 9 preset x mode themes
+        // Instantiate new components across all 9 preset x mode themes (enabled and disabled)
         for preset in TvVisualPreset.allCases {
             for mode in TvThemeMode.allCases {
                 let theme = TvTheme.resolve(preset: preset, mode: mode)
                 let hold = TvHoldActionButton(title: "Hold to finish", overrideReduceMotion: true)
                 XCTAssertTrue(hold.isMotionReduced)
                 XCTAssertNotNil(hold.body)
+                let disabledHold = TvHoldActionButton(title: "Hold to finish", enabled: false)
+                XCTAssertNotNil(disabledHold.body)
                 let sheet = TvMapDetentSheet(detent: .constant(.peek), containerHeight: 844) { _ in
                     Text("Sheet")
                 }
                 XCTAssertNotNil(sheet.body)
                 XCTAssertEqual(theme.preset, preset)
+                if preset == .vice && mode != .atlasLight {
+                    XCTAssertEqual(theme.rawColors.inkOnAccent.hex, "#0B0F17")
+                }
+            }
+        }
+    }
+
+    func testHoldButtonAndPresetWcagContrastAcrossAllNineThemes() {
+        func linearize(_ channel: Double) -> Double {
+            channel <= 0.03928 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
+        }
+        func luminance(_ c: TvColorRGBA) -> Double {
+            0.2126 * linearize(c.red) + 0.7152 * linearize(c.green) + 0.0722 * linearize(c.blue)
+        }
+        func composite(_ fg: TvColorRGBA, over bg: TvColorRGBA) -> TvColorRGBA {
+            let a = fg.alpha
+            return TvColorRGBA(
+                red: fg.red * a + bg.red * (1.0 - a),
+                green: fg.green * a + bg.green * (1.0 - a),
+                blue: fg.blue * a + bg.blue * (1.0 - a),
+                alpha: 1.0,
+                hex: "#COMPOSITED"
+            )
+        }
+        func contrast(_ a: TvColorRGBA, _ b: TvColorRGBA) -> Double {
+            let l1 = max(luminance(a), luminance(b))
+            let l2 = min(luminance(a), luminance(b))
+            return (l1 + 0.05) / (l2 + 0.05)
+        }
+
+        for preset in TvVisualPreset.allCases {
+            for mode in TvThemeMode.allCases {
+                let theme = TvTheme.resolve(preset: preset, mode: mode)
+                let restingBg = composite(theme.rawColors.accentPrimaryTint, over: theme.rawColors.surfaceHudBase)
+                let restingRatio = contrast(theme.rawColors.inkPrimary, restingBg)
+                XCTAssertGreaterThanOrEqual(
+                    restingRatio,
+                    10.0,
+                    "Resting TvHoldActionButton contrast failed for \(preset.rawValue)/\(mode.rawValue)"
+                )
+
+                let onAccentRatio = contrast(theme.rawColors.inkOnAccent, theme.rawColors.accentPrimary)
+                XCTAssertGreaterThanOrEqual(
+                    onAccentRatio,
+                    4.5,
+                    "inkOnAccent contrast failed for \(preset.rawValue)/\(mode.rawValue)"
+                )
+
+                let secondaryMin = mode == .sunlightHud ? 12.0 : 7.0
+                XCTAssertGreaterThanOrEqual(
+                    contrast(theme.rawColors.inkSecondary, theme.rawColors.surfaceBase),
+                    secondaryMin,
+                    "inkSecondary on surfaceBase failed for \(preset.rawValue)/\(mode.rawValue)"
+                )
             }
         }
     }

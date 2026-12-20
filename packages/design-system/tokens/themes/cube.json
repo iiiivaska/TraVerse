@@ -128,7 +128,7 @@
   },
   "ink": {
     "primary": { "$value": "#141619", "$type": "color", "$description": "Primary headings, numerals, and body text" },
-    "secondary": { "$value": "#636973", "$type": "color", "$description": "Supporting labels and metadata" },
+    "secondary": { "$value": "#4A4F57", "$type": "color", "$description": "Supporting labels and metadata (WCAG AAA >= 7:1)" },
     "tertiary": { "$value": "#8A9099", "$type": "color", "$description": "Placeholders and inactive icon tint" },
     "on-accent": { "$value": "#FFFFFF", "$type": "color", "$description": "Foreground ink on primary accent fill" },
     "inverse": { "$value": "#FFFFFF", "$type": "color", "$description": "Foreground ink on dark inverted controls" }

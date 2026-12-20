@@ -83,6 +83,11 @@ object TvMotion {
         maintenanceReset,
     )
 
+    fun resolvedDurationMillis(spec: TvTimingSpec, reduceMotion: Boolean): Int {
+        val clamped = spec.durationMillis.coerceAtLeast(0)
+        return if (reduceMotion) minOf(clamped, reduceMotionCrossfade.durationMillis) else clamped
+    }
+
     fun resolvedFloatSpec(spec: TvSpringSpec, reduceMotion: Boolean): AnimationSpec<Float> =
         if (reduceMotion) reduceMotionCrossfade.toTweenSpec() else spec.toSpringSpec()
 
@@ -90,7 +95,7 @@ object TvMotion {
         if (reduceMotion) reduceMotionCrossfade.toTweenSpec() else spec.toSpringSpec()
 
     fun resolvedTimingSpec(spec: TvTimingSpec, reduceMotion: Boolean): TweenSpec<Float> =
-        if (reduceMotion) reduceMotionCrossfade.toTweenSpec() else spec.toTweenSpec()
+        TvTimingSpec(durationMillis = resolvedDurationMillis(spec, reduceMotion)).toTweenSpec()
 }
 
 object TvHaptics {

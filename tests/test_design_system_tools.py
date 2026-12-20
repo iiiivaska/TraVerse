@@ -75,8 +75,58 @@ class TestDesignSystemTokenSSOT(unittest.TestCase):
 
         vice_dark = vt.presets[("vice", "atlas-dark")]
         self.assertEqual(vice_dark.tokens["surface.base"].hex_canonical, "#0D111A")
+        self.assertEqual(vice_dark.tokens["ink.on-accent"].hex_canonical, "#0B0F17")
         self.assertEqual(vice_dark.tokens["map.planned-route"].hex_canonical, "#FF3B8B")
         self.assertEqual(vice_dark.tokens["map.route-casing"].hex_canonical, "#0A0D14")
+
+        vice_sunlight = vt.presets[("vice", "sunlight-hud")]
+        self.assertEqual(vice_sunlight.tokens["ink.on-accent"].hex_canonical, "#0B0F17")
+
+        # Strict WCAG thresholds across all 9 preset x mode themes
+        for (preset_id, mode_slug), rp in vt.presets.items():
+            self.assertGreaterEqual(
+                rp.contrast_report["ink.on-accent_on_accent.primary"],
+                4.5,
+                f"{preset_id}/{mode_slug} ink.on-accent contrast below 4.5:1",
+            )
+            min_secondary = 12.0 if mode_slug == "sunlight-hud" else 7.0
+            self.assertGreaterEqual(
+                rp.contrast_report["ink.secondary_on_surface.base"],
+                min_secondary,
+                f"{preset_id}/{mode_slug} ink.secondary on surface.base below {min_secondary}:1",
+            )
+            self.assertGreaterEqual(
+                rp.contrast_report["ink.secondary_on_surface.card"],
+                min_secondary,
+                f"{preset_id}/{mode_slug} ink.secondary on surface.card below {min_secondary}:1",
+            )
+            self.assertGreaterEqual(
+                rp.contrast_report["ink.primary_on_accent.primary-tint"],
+                10.0,
+                f"{preset_id}/{mode_slug} resting hold button contrast below 10.0:1",
+            )
+
+        # Reject low-contrast white ink.on-accent (#FFFFFF on #FF3B8B = 3.36:1 < 4.5:1) in Vice dark
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_root = _copy_design_system(Path(tmp))
+            vice_path = copy_root / "tokens/themes/vice.json"
+            vice_data = json.loads(vice_path.read_text(encoding="utf-8"))
+            vice_data["ink"]["on-accent"]["$value"] = "#FFFFFF"
+            vice_path.write_text(json.dumps(vice_data, indent=2) + "\n", encoding="utf-8")
+            with self.assertRaises(token_gen.TokenValidationError) as ctx:
+                token_gen.validate_tokens(copy_root)
+            self.assertIn("ink.on-accent", str(ctx.exception))
+
+        # Reject sub-AAA (< 7.0:1) day ink.secondary in Cube atlas-light
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_root = _copy_design_system(Path(tmp))
+            cube_path = copy_root / "tokens/themes/cube.json"
+            cube_data = json.loads(cube_path.read_text(encoding="utf-8"))
+            cube_data["ink"]["secondary"]["$value"] = "#636973"
+            cube_path.write_text(json.dumps(cube_data, indent=2) + "\n", encoding="utf-8")
+            with self.assertRaises(token_gen.TokenValidationError) as ctx:
+                token_gen.validate_tokens(copy_root)
+            self.assertIn("ink.secondary", str(ctx.exception))
 
         # Reject translucent SunlightHUD in Cube preset
         with tempfile.TemporaryDirectory() as tmp:

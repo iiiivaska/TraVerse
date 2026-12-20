@@ -11,6 +11,7 @@ import com.traverse.designsystem.components.TvMapDetentMetrics
 import com.traverse.designsystem.components.TvMediaSummaryStatus
 import com.traverse.designsystem.components.TvMetricAccent
 import com.traverse.designsystem.components.TvMotion
+import com.traverse.designsystem.components.TvTimingSpec
 import com.traverse.designsystem.components.TvPillSelection
 import com.traverse.designsystem.components.TvPrimaryButtonState
 import com.traverse.designsystem.components.TvProfileMetricItem
@@ -240,6 +241,21 @@ class DesignSystemComponentsUnitTest {
         assertEquals(0, TvMotion.elevationScrub.durationMillis)
         assertEquals(160, TvMotion.tabSwitch.durationMillis)
         assertEquals(240, TvMotion.themeCrossfade.durationMillis)
+
+        // Reduce Motion caps via min(spec.duration, 150ms) so 0ms elevationScrub stays 0ms
+        assertEquals(0, TvMotion.resolvedDurationMillis(TvMotion.elevationScrub, reduceMotion = false))
+        assertEquals(0, TvMotion.resolvedDurationMillis(TvMotion.elevationScrub, reduceMotion = true))
+        assertEquals(0, TvMotion.resolvedTimingSpec(TvMotion.elevationScrub, reduceMotion = true).durationMillis)
+        assertEquals(360, TvMotion.resolvedDurationMillis(TvMotion.fogReveal, reduceMotion = false))
+        assertEquals(150, TvMotion.resolvedDurationMillis(TvMotion.fogReveal, reduceMotion = true))
+        assertEquals(150, TvMotion.resolvedTimingSpec(TvMotion.fogReveal, reduceMotion = true).durationMillis)
+        assertEquals(80, TvMotion.resolvedDurationMillis(TvTimingSpec(80), reduceMotion = true))
+        assertEquals(0, TvMotion.resolvedDurationMillis(TvTimingSpec(-50), reduceMotion = true))
+
+        val viceDark = TvTheme.resolve(TvVisualPreset.VICE, TvThemeMode.AtlasDark)
+        val viceSunlight = TvTheme.resolve(TvVisualPreset.VICE, TvThemeMode.SunlightHud)
+        assertEquals(0xFF0B0F17L.toInt(), viceDark.colors.inkOnAccent.value.shr(32).toInt())
+        assertEquals(0xFF0B0F17L.toInt(), viceSunlight.colors.inkOnAccent.value.shr(32).toInt())
 
         assertEquals(0f, TvHoldActionMath.progress(-100L, 1500L), 0.001f)
         assertEquals(0.5f, TvHoldActionMath.progress(750L, 1500L), 0.001f)

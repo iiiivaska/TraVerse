@@ -1,6 +1,6 @@
 package com.traverse.designsystem.components
 
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -18,13 +18,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
@@ -32,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import com.traverse.designsystem.TvGlassSurfaceRecipe
 import com.traverse.designsystem.TvSurfaceMode
 import com.traverse.designsystem.generated.LocalTvTheme
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 enum class TvSheetDetent(val heightFraction: Float) {
@@ -118,8 +123,10 @@ fun TvMapDetentSheet(
     val sizing = TvComponentSizing(theme)
     val density = LocalDensity.current
     val view = LocalView.current
+    val scope = rememberCoroutineScope()
     val latestDetent by rememberUpdatedState(detent)
     val latestOnDetentChange by rememberUpdatedState(onDetentChange)
+    val latestReduceMotion by rememberUpdatedState(reduceMotion)
 
     val recipe = TvGlassSurfaceRecipe.resolve(
         themeMode = theme.mode,
@@ -134,14 +141,27 @@ fun TvMapDetentSheet(
     val maxHeightDp = TvMapDetentMetrics.heightDp(TvSheetDetent.Full, containerDp, peekMinDp)
     val targetHeightDp = TvMapDetentMetrics.heightDp(detent, containerDp, peekMinDp)
 
+    var isDragging by remember { mutableStateOf(false) }
+    var liveDragHeightDp by remember { mutableFloatStateOf(targetHeightDp) }
+    var dragStartHeightDp by remember { mutableFloatStateOf(targetHeightDp) }
     var dragTranslationDp by remember { mutableFloatStateOf(0f) }
-    var lastDragDeltaDp by remember { mutableFloatStateOf(0f) }
+    var dragTranslationPx by remember { mutableFloatStateOf(0f) }
+    var hasRecordedStartSample by remember { mutableStateOf(false) }
+    var pendingSnapVelocityDpPerSec by remember { mutableFloatStateOf(0f) }
+    val heightAnimatable = remember { Animatable(targetHeightDp) }
+    val velocityTracker = remember { VelocityTracker() }
 
-    val animatedHeight by animateDpAsState(
-        targetValue = (targetHeightDp - dragTranslationDp).coerceIn(minHeightDp, maxHeightDp).dp,
-        animationSpec = TvMotion.resolvedDpSpec(TvMotion.sheetDetent, reduceMotion),
-        label = "tvMapDetentSheetHeight",
-    )
+    LaunchedEffect(targetHeightDp, isDragging) {
+        if (!isDragging) {
+            val initialVelocity = if (latestReduceMotion) 0f else pendingSnapVelocityDpPerSec
+            pendingSnapVelocityDpPerSec = 0f
+            heightAnimatable.animateTo(
+                targetValue = targetHeightDp,
+                animationSpec = TvMotion.resolvedFloatSpec(TvMotion.sheetDetent, latestReduceMotion),
+                initialVelocity = initialVelocity,
+            )
+        }
+    }
 
     LaunchedEffect(detent, containerDp, peekMinDp) {
         val paddingDp = TvMapDetentMetrics.bottomMapPaddingDp(detent, containerDp, peekMinDp)
@@ -157,42 +177,72 @@ fun TvMapDetentSheet(
     val bgColor = if (isOpaque) theme.colors.surfaceHudBase else theme.colors.surfaceGlass
     val borderColor = if (isOpaque) theme.colors.borderStrong else theme.colors.surfaceGlassStroke
     val borderWidth = if (isOpaque) theme.elevation.dock.sunlightBorderWidth else sizing.hairline
+    val displayedHeightDp = (if (isDragging) liveDragHeightDp else heightAnimatable.value)
+        .coerceIn(minHeightDp, maxHeightDp)
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .height(animatedHeight)
+            .height(displayedHeightDp.dp)
             .pointerInput(containerDp, peekMinDp) {
                 detectVerticalDragGestures(
                     onDragStart = {
+                        val currentHeight = heightAnimatable.value.coerceIn(minHeightDp, maxHeightDp)
+                        liveDragHeightDp = currentHeight
+                        dragStartHeightDp = currentHeight
                         dragTranslationDp = 0f
-                        lastDragDeltaDp = 0f
+                        dragTranslationPx = 0f
+                        hasRecordedStartSample = false
+                        pendingSnapVelocityDpPerSec = 0f
+                        velocityTracker.resetTracking()
+                        isDragging = true
                     },
                     onVerticalDrag = { change, dragAmountPx ->
                         change.consume()
+                        if (!hasRecordedStartSample) {
+                            velocityTracker.addPosition(change.previousUptimeMillis, Offset.Zero)
+                            hasRecordedStartSample = true
+                        }
+                        dragTranslationPx += dragAmountPx
+                        velocityTracker.addPosition(change.uptimeMillis, Offset(0f, dragTranslationPx))
                         val deltaDp = with(density) { dragAmountPx.toDp().value }
                         dragTranslationDp += deltaDp
-                        lastDragDeltaDp = deltaDp
+                        liveDragHeightDp = (dragStartHeightDp - dragTranslationDp).coerceIn(minHeightDp, maxHeightDp)
                     },
                     onDragEnd = {
-                        val approxVelocityDp = lastDragDeltaDp * 60f
+                        val velocityPxPerSec = velocityTracker.calculateVelocity().y
+                        val velocityDpPerSec = with(density) { velocityPxPerSec.toDp().value }
                         val next = TvMapDetentMetrics.resolveNextDetent(
                             current = latestDetent,
                             dragTranslationDp = dragTranslationDp,
-                            velocityDpPerSec = approxVelocityDp,
+                            velocityDpPerSec = velocityDpPerSec,
                             containerHeightDp = containerDp,
                             peekMinHeightDp = peekMinDp,
                         )
+                        val releaseHeight = liveDragHeightDp
+                        dragTranslationDp = 0f
+                        dragTranslationPx = 0f
+                        hasRecordedStartSample = false
+                        pendingSnapVelocityDpPerSec = -velocityDpPerSec
                         if (next != latestDetent) {
                             TvHaptics.perform(view, TvHapticCue.LightImpact)
                             latestOnDetentChange(next)
                         }
-                        dragTranslationDp = 0f
-                        lastDragDeltaDp = 0f
+                        scope.launch {
+                            heightAnimatable.snapTo(releaseHeight)
+                            isDragging = false
+                        }
                     },
                     onDragCancel = {
+                        val releaseHeight = liveDragHeightDp
                         dragTranslationDp = 0f
-                        lastDragDeltaDp = 0f
+                        dragTranslationPx = 0f
+                        hasRecordedStartSample = false
+                        pendingSnapVelocityDpPerSec = 0f
+                        scope.launch {
+                            heightAnimatable.snapTo(releaseHeight)
+                            isDragging = false
+                        }
                     },
                 )
             },
