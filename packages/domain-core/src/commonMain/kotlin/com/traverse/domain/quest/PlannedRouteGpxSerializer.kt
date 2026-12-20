@@ -9,6 +9,11 @@ object PlannedRouteGpxSerializer {
     private const val COORD_DECIMALS: Int = 6
     private const val ELEVATION_DECIMALS: Int = 1
 
+    private data class ResolvedGpxWaypoint(
+        val coordinate: GeoCoordinate,
+        val escapedName: String,
+    )
+
     fun serialize(
         route: Route,
         selectedHexes: List<SelectedRouteHex> = emptyList(),
@@ -39,6 +44,74 @@ object PlannedRouteGpxSerializer {
         metadataDescription: String? = null,
         elevationResolver: ((Double, Double) -> Double?)? = null,
     ): String {
+        val resolvedWaypoints = selectedHexes.mapIndexed { index, hex ->
+            val wptName = waypointNames.getOrNull(index)
+                ?.let(::escapeXml)
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?: "Hex ${index + 1}"
+            ResolvedGpxWaypoint(coordinate = hex.center, escapedName = wptName)
+        }
+        return serializeResolved(
+            routeName = routeName,
+            routePoints = routePoints,
+            waypoints = resolvedWaypoints,
+            metadataDescription = metadataDescription,
+            elevationResolver = elevationResolver,
+        )
+    }
+
+    fun serializeWaypoints(
+        route: Route,
+        waypoints: List<PlannedWaypoint> = emptyList(),
+        routeName: String = route.name,
+        metadataDescription: String? = null,
+        elevationResolver: ((Double, Double) -> Double?)? = null,
+    ): String {
+        val decodedPoints = QuestRouteMetricsCalculator.decodePolyline(
+            encoded = route.encodedPolyline,
+            precision = route.polylinePrecision,
+        )
+        return serializeWaypoints(
+            routeName = routeName,
+            routePoints = decodedPoints,
+            waypoints = waypoints,
+            metadataDescription = metadataDescription,
+            elevationResolver = elevationResolver,
+        )
+    }
+
+    fun serializeWaypoints(
+        routeName: String,
+        routePoints: List<GeoCoordinate>,
+        waypoints: List<PlannedWaypoint> = emptyList(),
+        metadataDescription: String? = null,
+        elevationResolver: ((Double, Double) -> Double?)? = null,
+    ): String {
+        val resolvedWaypoints = waypoints.mapIndexed { index, pin ->
+            val wptName = pin.label
+                ?.let(::escapeXml)
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?: "Точка ${index + 1}"
+            ResolvedGpxWaypoint(coordinate = pin.coordinate, escapedName = wptName)
+        }
+        return serializeResolved(
+            routeName = routeName,
+            routePoints = routePoints,
+            waypoints = resolvedWaypoints,
+            metadataDescription = metadataDescription,
+            elevationResolver = elevationResolver,
+        )
+    }
+
+    private fun serializeResolved(
+        routeName: String,
+        routePoints: List<GeoCoordinate>,
+        waypoints: List<ResolvedGpxWaypoint>,
+        metadataDescription: String?,
+        elevationResolver: ((Double, Double) -> Double?)?,
+    ): String {
         require(routePoints.size >= 2) {
             "At least two route points are required for GPX serialization"
         }
@@ -47,7 +120,7 @@ object PlannedRouteGpxSerializer {
         val safeName = escapeXml(routeName).trim().ifEmpty { DEFAULT_ROUTE_NAME }
         val safeDesc = metadataDescription?.let(::escapeXml)?.trim()?.takeIf { it.isNotEmpty() }
 
-        val sb = StringBuilder(256 + routePoints.size * 96 + selectedHexes.size * 96)
+        val sb = StringBuilder(256 + routePoints.size * 96 + waypoints.size * 96)
         sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
         sb.append("<gpx version=\"1.1\" creator=\"TraVerse\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n")
         sb.append("  <metadata>\n")
@@ -57,22 +130,17 @@ object PlannedRouteGpxSerializer {
         }
         sb.append("  </metadata>\n")
 
-        for ((index, hex) in selectedHexes.withIndex()) {
-            val wptName = waypointNames.getOrNull(index)
-                ?.let(::escapeXml)
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
-                ?: "Hex ${index + 1}"
-            val elev = resolveFiniteElevation(elevationResolver, hex.center)
+        for (waypoint in waypoints) {
+            val elev = resolveFiniteElevation(elevationResolver, waypoint.coordinate)
             sb.append("  <wpt lat=\"")
-                .append(formatDecimal(hex.center.latDeg, COORD_DECIMALS))
+                .append(formatDecimal(waypoint.coordinate.latDeg, COORD_DECIMALS))
                 .append("\" lon=\"")
-                .append(formatDecimal(hex.center.lonDeg, COORD_DECIMALS))
+                .append(formatDecimal(waypoint.coordinate.lonDeg, COORD_DECIMALS))
                 .append("\">\n")
             if (elev != null) {
                 sb.append("    <ele>").append(formatDecimal(elev, ELEVATION_DECIMALS)).append("</ele>\n")
             }
-            sb.append("    <name>").append(wptName).append("</name>\n")
+            sb.append("    <name>").append(waypoint.escapedName).append("</name>\n")
             sb.append("  </wpt>\n")
         }
 

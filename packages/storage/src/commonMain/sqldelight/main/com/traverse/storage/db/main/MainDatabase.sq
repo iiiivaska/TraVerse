@@ -185,6 +185,15 @@ SELECT provenance_bit, unlocked_at_ms FROM ride_hex_witness WHERE h3_res10 = ?;
 selectAllWitnesses:
 SELECT h3_res10, provenance_bit, unlocked_at_ms FROM ride_hex_witness;
 
+selectEarliestNonHkHexUnlocks:
+SELECT
+    h3_res10,
+    MIN(unlocked_at_ms) AS first_unlocked_at_ms,
+    MAX(provenance_bit) AS sample_provenance
+FROM ride_hex_witness
+GROUP BY h3_res10
+ORDER BY first_unlocked_at_ms ASC, h3_res10 ASC;
+
 insertRideRes7Index:
 INSERT OR REPLACE INTO ride_res7_index(ride_id, h3_res7) VALUES (?, ?);
 

@@ -33,6 +33,9 @@ class IosAtlasStorage @Throws(Exception::class) constructor(mainPath: String, hk
     fun unlockedCellIds(): List<Long> = cacheDb.unlockedHexCacheDatabaseQueries.selectUnlockedCellIds().executeAsList()
 
     @Throws(Exception::class)
+    fun shareSafeUnlockedHexTimelineJson(): String = repository.shareSafeUnlockedHexTimelineJsonBlocking()
+
+    @Throws(Exception::class)
     fun hasRide(rideId: String): Boolean = repository.hasRideBlocking(rideId)
 
     @Throws(Exception::class)
