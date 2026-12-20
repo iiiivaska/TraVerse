@@ -69,6 +69,8 @@ import com.traverse.presentation.atlas.AtlasMapViewModel
 import com.traverse.presentation.atlas.RegionPackHexIndexPort
 import com.traverse.presentation.garage.BikeGarageViewModel
 import com.traverse.presentation.garage.MaintenanceScheduleStore
+import com.traverse.presentation.history.RideDetailViewModel
+import com.traverse.presentation.history.RideHistoryViewModel
 import com.traverse.presentation.imports.BulkImportViewModel
 import com.traverse.presentation.imports.ImportCheckpointStore
 import com.traverse.presentation.packs.RegionPackCatalogDescriptor
@@ -209,6 +211,8 @@ class TraVerseAppGraph private constructor(
     val bulkImportViewModel: BulkImportViewModel,
     val privacyZoneViewModel: PrivacyZoneViewModel,
     val bikeGarageViewModel: BikeGarageViewModel,
+    val rideHistoryViewModel: RideHistoryViewModel,
+    val rideDetailViewModel: RideDetailViewModel,
     val paywallViewModel: PaywallViewModel,
     val regionPackManagerViewModel: RegionPackManagerViewModel,
     val regionPacksRoot: File,
@@ -805,6 +809,18 @@ class TraVerseAppGraph private constructor(
                 redactor = redactor,
                 scope = vmScope,
             )
+            val rideHistoryViewModel = RideHistoryViewModel(
+                storagePort = storageHandle.repository,
+                redactor = redactor,
+                scope = vmScope,
+            )
+            val rideDetailViewModel = RideDetailViewModel(
+                storagePort = storageHandle.repository,
+                circleClipper = circleClipperAdapter,
+                redactor = redactor,
+                scope = vmScope,
+                elevationResolver = { lat, lon -> resolvedDemProvider.elevationMeters(lat, lon) },
+            )
             val paywallViewModel = PaywallViewModel(
                 storagePort = storageHandle.repository,
                 entitlementProvider = entitlementAdapter,
@@ -950,6 +966,8 @@ class TraVerseAppGraph private constructor(
                 bulkImportViewModel = bulkImportViewModel,
                 privacyZoneViewModel = privacyZoneViewModel,
                 bikeGarageViewModel = bikeGarageViewModel,
+                rideHistoryViewModel = rideHistoryViewModel,
+                rideDetailViewModel = rideDetailViewModel,
                 paywallViewModel = paywallViewModel,
                 regionPackManagerViewModel = regionPackManagerViewModel,
                 regionPacksRoot = regionPacksRoot,

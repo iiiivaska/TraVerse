@@ -38,6 +38,7 @@ class MainActivity : ComponentActivity() {
     private var requestedThemeOverride by mutableStateOf<TvThemeMode?>(null)
     private var requestedPreviewFixtures by mutableStateOf(false)
     private var requestedSeedPr6Fixture by mutableStateOf(false)
+    private var requestedSeedRideHistoryFixture by mutableStateOf(false)
     private var requestedDebugCamera by mutableStateOf<DebugCameraOverride?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -47,6 +48,9 @@ class MainActivity : ComponentActivity() {
         val appGraph = (application as TraVerseApplication).appGraph
         if (requestedSeedPr6Fixture) {
             seedDebugPr6FixtureIfNeeded(appGraph)
+        }
+        if (requestedSeedRideHistoryFixture) {
+            seedDebugRideHistoryFixtureIfNeeded(appGraph)
         }
 
         setContent {
@@ -97,6 +101,7 @@ class MainActivity : ComponentActivity() {
         }
         requestedPreviewFixtures = intent.getBooleanExtra(EXTRA_PREVIEW_FIXTURES, false)
         requestedSeedPr6Fixture = intent.getBooleanExtra(EXTRA_SEED_PR6_FIXTURE, false)
+        requestedSeedRideHistoryFixture = intent.getBooleanExtra(EXTRA_SEED_RIDE_HISTORY_FIXTURE, false)
         val camLat = intent.getDoubleExtra(EXTRA_DEBUG_CAMERA_LAT, Double.NaN)
         val camLon = intent.getDoubleExtra(EXTRA_DEBUG_CAMERA_LON, Double.NaN)
         val camZoom = intent.getDoubleExtra(EXTRA_DEBUG_CAMERA_ZOOM, Double.NaN)
@@ -221,11 +226,189 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun seedDebugRideHistoryFixtureIfNeeded(appGraph: com.traverse.app.di.TraVerseAppGraph) {
+        val isDebuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (!isDebuggable) return
+        runBlocking {
+            val nowMs = appGraph.clock.nowEpochMs()
+            val existingBikes = appGraph.storage.getAllBikes()
+            val gravelBikeId = existingBikes.firstOrNull { it.name.contains("Grizl") }?.id ?: run {
+                val created = Bike(
+                    id = appGraph.idGenerator.next(),
+                    name = "Canyon Grizl CF 7",
+                    brand = "LIGHT_GRAVEL",
+                    isPrimary = existingBikes.isEmpty(),
+                    cumulativeDistanceMeters = 47_100.0,
+                    createdAtMs = nowMs - 86_400_000L * 10L,
+                )
+                appGraph.storage.saveBike(created)
+                created.id
+            }
+            val roadBikeId = existingBikes.firstOrNull { it.name.contains("Tarmac") }?.id ?: run {
+                val created = Bike(
+                    id = appGraph.idGenerator.next(),
+                    name = "Specialized Tarmac SL7",
+                    brand = "ROAD",
+                    isPrimary = false,
+                    cumulativeDistanceMeters = 41_200.0,
+                    createdAtMs = nowMs - 86_400_000L * 5L,
+                )
+                appGraph.storage.saveBike(created)
+                created.id
+            }
+
+            if (appGraph.storage.getAllPrivacyZones().isEmpty()) {
+                appGraph.storage.savePrivacyZone(
+                    PrivacyZone(
+                        id = appGraph.idGenerator.next(),
+                        name = "Дом",
+                        kind = PrivacyZoneKind.HOME,
+                        centerLatDeg = 55.7420,
+                        centerLonDeg = 37.6020,
+                        radiusMeters = 500.0,
+                        jitterLatDeg = 0.0004,
+                        jitterLonDeg = 0.0004,
+                        createdAtMs = nowMs - 86_400_000L,
+                        active = true,
+                    ),
+                )
+            }
+
+            if (appGraph.storage.getAllRideSummaries().size < 3) {
+                val startRes8 = runCatching { appGraph.h3.cell(GeoCoordinate(55.7558, 37.6173), 8) }.getOrNull()
+                    ?: HexId(0x881f1d4817fffffL)
+                val baseCell = runCatching { appGraph.h3.cell(GeoCoordinate(55.7558, 37.6173), 10) }.getOrNull()
+                val ringCells = buildSet {
+                    if (baseCell != null) {
+                        add(baseCell)
+                        addAll(runCatching { appGraph.h3.gridDiskK1(baseCell) }.getOrDefault(emptyList()))
+                    }
+                }
+                val res7Cells = ringCells.mapNotNull { runCatching { appGraph.h3.parent(it, 7) }.getOrNull() }.toSet()
+
+                val ride1Id = appGraph.idGenerator.next()
+                val seg1Points = List(14) { idx ->
+                    val frac = idx / 13.0
+                    val lat = 55.7420 + frac * 0.0180
+                    val lon = 37.6020 + frac * 0.0220
+                    val alt = 126.0 + kotlin.math.sin(frac * kotlin.math.PI) * 54.0 + idx * 1.4
+                    TrackPoint(lat, lon, nowMs - 5_400_000L + idx * 180_000L, altitudeMeters = alt)
+                }
+                val seg2Points = List(12) { idx ->
+                    val frac = idx / 11.0
+                    val lat = 55.7625 + frac * 0.0110
+                    val lon = 37.6280 + frac * 0.0160
+                    val alt = 148.0 + kotlin.math.sin(frac * kotlin.math.PI) * 38.0
+                    TrackPoint(lat, lon, nowMs - 2_400_000L + idx * 180_000L, altitudeMeters = alt)
+                }
+                appGraph.storage.saveRide(
+                    Ride(
+                        id = ride1Id,
+                        riderId = appGraph.riderId,
+                        bikeId = gravelBikeId,
+                        title = "Набережные Москвы · Вечерний круг",
+                        startedAtMs = nowMs - 5_400_000L,
+                        endedAtMs = nowMs - 600_000L,
+                        distanceMeters = 28_400.0,
+                        startH3Res8 = startRes8,
+                        unlockedHexIds = ringCells,
+                        res7FilterHexIds = res7Cells,
+                        track = Track(
+                            id = appGraph.idGenerator.next(),
+                            rideId = ride1Id,
+                            segments = listOf(
+                                TrackSegment(index = 0, points = seg1Points),
+                                TrackSegment(index = 1, points = seg2Points),
+                            ),
+                        ),
+                        provenance = RideProvenance(
+                            sourceProvider = SourceProvider.NATIVE_GPS,
+                            integrityFlag = IntegrityFlag.CLEAN,
+                            socialVisibilityEligible = true,
+                        ),
+                    ),
+                )
+
+                val ride2Id = appGraph.idGenerator.next()
+                appGraph.storage.saveRide(
+                    Ride(
+                        id = ride2Id,
+                        riderId = appGraph.riderId,
+                        bikeId = roadBikeId,
+                        title = "Лосиный Остров · Гравийный прогон",
+                        startedAtMs = nowMs - 90_000_000L,
+                        endedAtMs = nowMs - 84_600_000L,
+                        distanceMeters = 41_200.0,
+                        startH3Res8 = startRes8,
+                        unlockedHexIds = ringCells.take(5).toSet(),
+                        res7FilterHexIds = res7Cells,
+                        track = Track(
+                            id = appGraph.idGenerator.next(),
+                            rideId = ride2Id,
+                            segments = listOf(
+                                TrackSegment(
+                                    index = 0,
+                                    points = listOf(
+                                        TrackPoint(55.7920, 37.6850, nowMs - 90_000_000L, altitudeMeters = 142.0),
+                                        TrackPoint(55.8140, 37.7210, nowMs - 87_000_000L, altitudeMeters = 168.0),
+                                        TrackPoint(55.8290, 37.7520, nowMs - 84_600_000L, altitudeMeters = 151.0),
+                                    ),
+                                ),
+                            ),
+                        ),
+                        provenance = RideProvenance(
+                            sourceProvider = SourceProvider.FILE_IMPORT_GPX,
+                            integrityFlag = IntegrityFlag.CLEAN,
+                            socialVisibilityEligible = true,
+                        ),
+                    ),
+                )
+
+                val ride3Id = appGraph.idGenerator.next()
+                appGraph.storage.saveRide(
+                    Ride(
+                        id = ride3Id,
+                        riderId = appGraph.riderId,
+                        bikeId = gravelBikeId,
+                        title = "Крылатские Холмы · Интервалы",
+                        startedAtMs = nowMs - 172_800_000L,
+                        endedAtMs = nowMs - 169_500_000L,
+                        distanceMeters = 18_700.0,
+                        startH3Res8 = startRes8,
+                        unlockedHexIds = ringCells.take(4).toSet(),
+                        res7FilterHexIds = res7Cells,
+                        track = Track(
+                            id = appGraph.idGenerator.next(),
+                            rideId = ride3Id,
+                            segments = listOf(
+                                TrackSegment(
+                                    index = 0,
+                                    points = listOf(
+                                        TrackPoint(55.7580, 37.4190, nowMs - 172_800_000L, altitudeMeters = 135.0),
+                                        TrackPoint(55.7640, 37.4310, nowMs - 171_000_000L, altitudeMeters = 192.0),
+                                        TrackPoint(55.7560, 37.4250, nowMs - 169_500_000L, altitudeMeters = 140.0),
+                                    ),
+                                ),
+                            ),
+                        ),
+                        provenance = RideProvenance(
+                            sourceProvider = SourceProvider.NATIVE_GPS,
+                            integrityFlag = IntegrityFlag.CLEAN,
+                            socialVisibilityEligible = true,
+                        ),
+                    ),
+                )
+            }
+            appGraph.maintenanceStore?.refreshFromStorage()
+        }
+    }
+
     companion object {
         const val EXTRA_START_SCREEN: String = "start_screen"
         const val EXTRA_THEME_MODE: String = "theme_mode"
         const val EXTRA_PREVIEW_FIXTURES: String = "preview_fixtures"
         const val EXTRA_SEED_PR6_FIXTURE: String = "seed_pr6_fixture"
+        const val EXTRA_SEED_RIDE_HISTORY_FIXTURE: String = "seed_ride_history_fixture"
         const val EXTRA_DEBUG_CAMERA_LAT: String = "debug_camera_lat"
         const val EXTRA_DEBUG_CAMERA_LON: String = "debug_camera_lon"
         const val EXTRA_DEBUG_CAMERA_ZOOM: String = "debug_camera_zoom"
