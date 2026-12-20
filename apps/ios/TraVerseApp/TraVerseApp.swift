@@ -29,7 +29,7 @@ private struct TraVerseAppShellView: View {
     var body: some View {
         Group {
             if let store = controller.store {
-                TraVerseRootView(store: store)
+                TraVerseRootView(store: store, handlesOpenURL: false)
             } else if let errorMessage = controller.startupError {
                 VStack(spacing: fallbackTheme.metrics.spacingMd) {
                     Text("TraVerse")
@@ -52,6 +52,9 @@ private struct TraVerseAppShellView: View {
                     .tvTheme(fallbackTheme)
             }
         }
+        .onOpenURL { url in
+            controller.handleIncomingURL(url)
+        }
     }
 }
 
@@ -66,6 +69,7 @@ private final class TraVerseAppController: ObservableObject {
     @Published private(set) var startupError: String?
 
     private var started = false
+    private let deepLinkBuffer = ColdStartDeepLinkBuffer()
     private var autoDownloadTriggered = false
     private var autoUpgradePolicy = RegionPackAutoUpgradePolicy()
     private var routeCancellable: AnyCancellable?
@@ -106,6 +110,10 @@ private final class TraVerseAppController: ObservableObject {
         } catch {
             startupError = "Не удалось инициализировать локальное ядро TraVerse. Перезапустите приложение."
         }
+    }
+
+    func handleIncomingURL(_ url: URL) {
+        deepLinkBuffer.receive(url, store: store)
     }
 
     func handleRouteTransition(_ route: TraVerseScreenRoute) {
@@ -361,6 +369,9 @@ private final class TraVerseAppController: ObservableObject {
         weakStore = uiStore
         bridge.attach(store: uiStore)
         uiStore.attachVoiceAnnouncer(IosOfflineVoiceAnnouncer())
+        let liveActivityController = IosRideLiveActivityController(client: SystemRideLiveActivityClient())
+        uiStore.attachLiveActivityController(liveActivityController)
+        liveActivityController.reconcileOnLaunch(isRideActive: uiStore.activeRide.isRideActive)
         uiStore.attachHealthKitWriteBack(writeBackAdapter)
         #if canImport(UIKit)
         if let existingObserver = protectedDataObserver {
@@ -527,6 +538,7 @@ private final class TraVerseAppController: ObservableObject {
         }
 
         self.store = uiStore
+        deepLinkBuffer.flushIfNeeded(into: uiStore)
         routeCancellable = uiStore.$currentRoute
             .removeDuplicates()
             .sink { [weak self] route in

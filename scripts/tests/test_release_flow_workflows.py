@@ -89,17 +89,140 @@ class ReleaseFlowWorkflowsTest(unittest.TestCase):
         self.assertEqual(root_pkg.get("version-file"), "VERSION")
 
         extra_files = root_pkg.get("extra-files") or []
-        ios_extra = next((f for f in extra_files if f.get("path") == "apps/ios/TraVerseApp/project.yml"), None)
-        self.assertIsNotNone(ios_extra, "Expected apps/ios/TraVerseApp/project.yml in extra-files")
-        self.assertEqual(
-            ios_extra["jsonpath"],
+        ios_extras = [f for f in extra_files if f.get("path") == "apps/ios/TraVerseApp/project.yml"]
+        ios_jsonpaths = {f.get("jsonpath") for f in ios_extras}
+        self.assertIn(
             "$.targets.TraVerseApp.settings.base.MARKETING_VERSION",
+            ios_jsonpaths,
+            "Expected TraVerseApp MARKETING_VERSION in extra-files",
+        )
+        self.assertIn(
+            "$.targets.TraVerseLiveActivityExtension.settings.base.MARKETING_VERSION",
+            ios_jsonpaths,
+            "Expected TraVerseLiveActivityExtension MARKETING_VERSION in extra-files",
         )
 
-        # Verify that jsonpath actually resolves in apps/ios/TraVerseApp/project.yml.
+        # Verify that both jsonpaths resolve in apps/ios/TraVerseApp/project.yml and Live Activity keeps zero restricted entitlements.
         ios_proj = _load_yaml(REPO_ROOT / "apps/ios/TraVerseApp/project.yml")
-        marketing_ver = ios_proj["targets"]["TraVerseApp"]["settings"]["base"]["MARKETING_VERSION"]
+        app_target = ios_proj["targets"]["TraVerseApp"]
+        marketing_ver = app_target["settings"]["base"]["MARKETING_VERSION"]
         self.assertEqual(str(marketing_ver), version_text)
+        self.assertTrue(app_target["info"]["properties"].get("NSSupportsLiveActivities"))
+
+        ext_target = ios_proj["targets"]["TraVerseLiveActivityExtension"]
+        ext_base = ext_target["settings"]["base"]
+        self.assertEqual(str(ext_base["MARKETING_VERSION"]), version_text)
+        self.assertEqual(ext_base["PRODUCT_BUNDLE_IDENTIFIER"], "$(TRAVERSE_BUNDLE_ID).LiveActivity")
+        self.assertNotIn("entitlements", ext_target)
+        ext_dep_products = {d.get("product") for d in ext_target.get("dependencies") or []}
+        self.assertEqual(ext_dep_products, {"TraVerseLiveActivityContract", "TraVerseDesignSystem"})
+
+        build_script = (REPO_ROOT / "scripts/build-ios-testflight.sh").read_text(encoding="utf-8")
+        self.assertIn("PlugIns/TraVerseLiveActivityExtension.appex", build_script)
+        self.assertIn('parent_name.endswith(".appex")', build_script)
+        self.assertIn("--live-activity-provisioning-profile", build_script)
+        self.assertIn('live_bundle_id = f"{bundle_id}.LiveActivity"', build_script)
+
+    def test_build_ios_testflight_live_activity_manual_profile_flag_and_auto_resolve(self) -> None:
+        script_path = REPO_ROOT / "scripts/build-ios-testflight.sh"
+        syntax = subprocess.run(["bash", "-n", str(script_path)], capture_output=True, text=True, check=False)
+        self.assertEqual(syntax.returncode, 0, f"bash -n failed: {syntax.stderr}")
+
+        help_res = subprocess.run(
+            ["bash", str(script_path), "--help"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertIn("--live-activity-provisioning-profile", help_res.stdout)
+
+        # Exercise the embedded mobileprovision resolver against synthetic profiles (main app + .LiveActivity).
+        script_text = script_path.read_text(encoding="utf-8")
+        match = re.search(
+            r'RESOLVED_PROFILE_META="\$\(python3 - "\$PROVISIONING_PROFILE_UUID" "\$PROVISIONING_PROFILE_NAME" "\$LIVE_ACTIVITY_PROFILE_SPECIFIER" "\$BUNDLE_ID" "\$TEAM_ID" <<\'PY\'\n(.*?)\nPY\n\)"',
+            script_text,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(match, "Expected embedded profile resolver block in build-ios-testflight.sh")
+        resolver_code = match.group(1)
+
+        with tempfile.TemporaryDirectory(prefix="trv-mobileprovision-") as tmp:
+            tmp_path = Path(tmp)
+            fake_bin = tmp_path / "bin"
+            fake_bin.mkdir()
+            profiles_dir = tmp_path / "profiles"
+            profiles_dir.mkdir()
+
+            import plistlib
+
+            main_profile = {
+                "UUID": "11111111-1111-1111-1111-111111111111",
+                "Name": "TraVerse AppStore",
+                "TeamIdentifier": ["TEAM123456"],
+                "Entitlements": {"application-identifier": "TEAM123456.com.iiiivaska.TraVerse"},
+            }
+            live_profile = {
+                "UUID": "22222222-2222-2222-2222-222222222222",
+                "Name": "TraVerse LiveActivity AppStore",
+                "TeamIdentifier": ["TEAM123456"],
+                "Entitlements": {"application-identifier": "TEAM123456.com.iiiivaska.TraVerse.LiveActivity"},
+            }
+            (profiles_dir / "main.mobileprovision").write_bytes(plistlib.dumps(main_profile))
+            (profiles_dir / "live.mobileprovision").write_bytes(plistlib.dumps(live_profile))
+
+            # Stub `security cms -D -i <path>` to simply output the raw plist bytes.
+            sec_stub = fake_bin / "security"
+            sec_stub.write_text("#!/usr/bin/env bash\ncat \"$4\"\n", encoding="utf-8")
+            sec_stub.chmod(0o755)
+
+            env = {
+                **os.environ,
+                "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}",
+                "TRAVERSE_PROVISIONING_PROFILES_DIR": str(profiles_dir),
+            }
+            # 1) Auto-resolve .LiveActivity profile when omitted
+            auto_res = subprocess.run(
+                [
+                    "python3",
+                    "-c",
+                    resolver_code,
+                    "11111111-1111-1111-1111-111111111111",
+                    "",
+                    "",
+                    "com.iiiivaska.TraVerse",
+                    "",
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertEqual(
+                auto_res.stdout.strip(),
+                "11111111-1111-1111-1111-111111111111\tTraVerse AppStore\tTEAM123456\tTraVerse LiveActivity AppStore",
+            )
+
+            # 2) Explicit UUID resolves canonical Name for .LiveActivity profile
+            explicit_res = subprocess.run(
+                [
+                    "python3",
+                    "-c",
+                    resolver_code,
+                    "",
+                    "TraVerse AppStore",
+                    "22222222-2222-2222-2222-222222222222",
+                    "com.iiiivaska.TraVerse",
+                    "",
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertEqual(
+                explicit_res.stdout.strip(),
+                "11111111-1111-1111-1111-111111111111\tTraVerse AppStore\tTEAM123456\tTraVerse LiveActivity AppStore",
+            )
 
     def test_release_please_workflow_chains_staging_and_production(self) -> None:
         doc = _load_yaml(WORKFLOWS_DIR / "release-please.yml")

@@ -13,6 +13,10 @@ let package = Package(
             targets: ["TraVerseAppCore"]
         ),
         .library(
+            name: "TraVerseLiveActivityContract",
+            targets: ["TraVerseLiveActivityContract"]
+        ),
+        .library(
             name: "TraVerseAppUI",
             targets: ["TraVerseAppUI"]
         ),
@@ -31,9 +35,15 @@ let package = Package(
             path: "Sources/TraVerseAppCore"
         ),
         .target(
+            name: "TraVerseLiveActivityContract",
+            dependencies: [],
+            path: "Sources/TraVerseLiveActivityContract"
+        ),
+        .target(
             name: "TraVerseAppUI",
             dependencies: [
                 "TraVerseAppCore",
+                "TraVerseLiveActivityContract",
                 .product(name: "MapFogEngine", package: "map-fog-engine"),
                 .product(name: "ZIPFoundation", package: "ZIPFoundation"),
                 .product(name: "RevenueCat", package: "purchases-ios-spm"),
@@ -52,6 +62,7 @@ let package = Package(
             dependencies: [
                 "TraVerseAppUI",
                 "TraVerseAppCore",
+                "TraVerseLiveActivityContract",
                 .product(name: "MapFogEngine", package: "map-fog-engine"),
                 .product(name: "ZIPFoundation", package: "ZIPFoundation"),
                 .product(name: "RevenueCat", package: "purchases-ios-spm"),

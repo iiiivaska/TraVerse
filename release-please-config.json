@@ -23,6 +23,11 @@
           "type": "yaml",
           "path": "apps/ios/TraVerseApp/project.yml",
           "jsonpath": "$.targets.TraVerseApp.settings.base.MARKETING_VERSION"
+        },
+        {
+          "type": "yaml",
+          "path": "apps/ios/TraVerseApp/project.yml",
+          "jsonpath": "$.targets.TraVerseLiveActivityExtension.settings.base.MARKETING_VERSION"
         }
       ]
     }

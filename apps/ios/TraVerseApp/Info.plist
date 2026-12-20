@@ -32,6 +32,8 @@
 	<string>Allow background location so TraVerse can continuously record your 1Hz cycling Track and reveal Fog of War even when your screen is locked in your pocket.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>TraVerse uses your location to show your position on the offline cycling atlas, reveal Fog of War hexes along your ride, and generate nearby cycling Quests.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>TRAVERSE_REGION_PACK_CDN_URL</key>
 	<string>$(TRAVERSE_REGION_PACK_CDN_URL)</string>
 	<key>TRAVERSE_REVENUECAT_IOS_KEY</key>
