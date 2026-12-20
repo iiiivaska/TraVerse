@@ -738,4 +738,217 @@ final class HealthKitWriteBackTests: XCTestCase {
             [hkStore.thirdPartyEmptyPrefixWorkoutID.uuidString, hkStore.thirdPartyWorkoutID.uuidString]
         )
     }
+
+    func testFlushReentrancyPreservesConcurrentPendingAndLedgerWritesAndPreventsInFlightDuplicate() async throws {
+        actor GatedCyclingWorkoutWriter: CyclingWorkoutWriting {
+            private(set) var writtenRideIDs: [String] = []
+            private var errorByRideID: [String: Error] = [:]
+            private var pausedRideID: String?
+            private var pauseEnteredContinuation: CheckedContinuation<Void, Never>?
+            private var pauseReleaseContinuation: CheckedContinuation<Void, Never>?
+            private var hasEnteredPause = false
+
+            func setError(_ error: Error?, for rideId: String) {
+                errorByRideID[rideId] = error
+            }
+
+            func armPause(for rideId: String) {
+                pausedRideID = rideId
+                hasEnteredPause = false
+            }
+
+            func waitUntilPaused() async {
+                if hasEnteredPause { return }
+                await withCheckedContinuation { continuation in
+                    pauseEnteredContinuation = continuation
+                }
+            }
+
+            func resumePausedWrite() {
+                pauseReleaseContinuation?.resume()
+                pauseReleaseContinuation = nil
+            }
+
+            func writeCyclingWorkout(_ payload: CyclingWorkoutWritePayload) async throws {
+                if let error = errorByRideID[payload.rideId] {
+                    throw error
+                }
+                if pausedRideID == payload.rideId {
+                    pausedRideID = nil
+                    hasEnteredPause = true
+                    pauseEnteredContinuation?.resume()
+                    pauseEnteredContinuation = nil
+                    await withCheckedContinuation { continuation in
+                        pauseReleaseContinuation = continuation
+                    }
+                }
+                writtenRideIDs.append(payload.rideId)
+            }
+        }
+
+        let writer = GatedCyclingWorkoutWriter()
+        let auth = SpyHealthKitWriteAuthorizationChecker(
+            available: true,
+            currentStatus: .sharingAuthorized,
+            requestedStatus: .sharingAuthorized
+        )
+        let adapter = IosHealthKitWriteBackAdapter(
+            healthKitDirectoryURL: storagePaths.healthKitDirectoryURL,
+            writer: writer,
+            authorizationChecker: auth,
+            userDefaults: defaults
+        )
+        _ = await adapter.setWriteBackEnabled(true)
+
+        let rideA = TraVerseUuidV7Generator.generate()
+        let rideB = TraVerseUuidV7Generator.generate()
+        let rideC = TraVerseUuidV7Generator.generate()
+
+        let recordA = makeCleanNativeRide(rideId: rideA)
+        let recordB = makeCleanNativeRide(rideId: rideB)
+        let recordC = makeCleanNativeRide(rideId: rideC)
+
+        // Seed Ride_A into pending_writeback.json via databaseInaccessible.
+        await writer.setError(HealthKitWriteBackError.databaseInaccessible, for: rideA)
+        let seededA = await adapter.enqueueOrWriteCompletedRide(recordA)
+        XCTAssertEqual(seededA, .queuedLockedDatabase(rideId: rideA))
+
+        // Arm Ride_A to suspend inside flushPendingWriteBacks(), Ride_B to fail locked, Ride_C to succeed.
+        await writer.setError(nil, for: rideA)
+        await writer.setError(HealthKitWriteBackError.databaseInaccessible, for: rideB)
+        await writer.armPause(for: rideA)
+
+        let flushTask = Task {
+            await adapter.flushPendingWriteBacks()
+        }
+        await writer.waitUntilPaused()
+
+        // While flush is suspended on Ride_A:
+        // 1. Concurrent write for Ride_A must be rejected as already in-flight.
+        let duplicateA = await adapter.enqueueOrWriteCompletedRide(recordA)
+        XCTAssertEqual(duplicateA, .skippedAlreadyWritten)
+
+        // 2. Concurrent Ride_B hitting databaseInaccessible must persist to pending_writeback.json.
+        let outcomeB = await adapter.enqueueOrWriteCompletedRide(recordB)
+        XCTAssertEqual(outcomeB, .queuedLockedDatabase(rideId: rideB))
+
+        // 3. Concurrent Ride_C succeeding must persist to writeback_ledger.json.
+        let outcomeC = await adapter.enqueueOrWriteCompletedRide(recordC)
+        XCTAssertEqual(outcomeC, .written(rideId: rideC))
+
+        // Resume Ride_A flush and wait for flush completion.
+        await writer.resumePausedWrite()
+        let flushedCount = await flushTask.value
+        XCTAssertEqual(flushedCount, 1)
+
+        // Verify disk state via a fresh adapter: Ride_B is preserved in pending, Ride_C & Ride_A are both in ledger.
+        let reloaded = IosHealthKitWriteBackAdapter(
+            healthKitDirectoryURL: storagePaths.healthKitDirectoryURL,
+            writer: writer,
+            authorizationChecker: auth,
+            userDefaults: defaults
+        )
+        let pendingOnDisk = await reloaded.pendingRideIDs()
+        let writtenOnDisk = await reloaded.writtenRideIDs()
+        XCTAssertEqual(pendingOnDisk, [rideB])
+        XCTAssertEqual(writtenOnDisk, Set([rideA, rideC]))
+
+        let writerCalls = await writer.writtenRideIDs
+        XCTAssertEqual(writerCalls.filter { $0 == rideA }.count, 1)
+        XCTAssertEqual(writerCalls.filter { $0 == rideC }.count, 1)
+        XCTAssertFalse(writerCalls.contains(rideB))
+    }
+
+    func testFlushStopsImmediatelyWhenWriteBackDisabledDuringMultiItemAwait() async throws {
+        actor MultiItemGatedWriter: CyclingWorkoutWriting {
+            private(set) var writtenRideIDs: [String] = []
+            private var failAllLocked = true
+            private var pauseRideID: String?
+            private var enteredPause = false
+            private var enteredContinuation: CheckedContinuation<Void, Never>?
+            private var releaseContinuation: CheckedContinuation<Void, Never>?
+
+            func setFailAllLocked(_ locked: Bool) {
+                failAllLocked = locked
+            }
+
+            func armPause(for rideId: String) {
+                pauseRideID = rideId
+                enteredPause = false
+            }
+
+            func waitUntilPaused() async {
+                if enteredPause { return }
+                await withCheckedContinuation { continuation in
+                    enteredContinuation = continuation
+                }
+            }
+
+            func resumePausedWrite() {
+                releaseContinuation?.resume()
+                releaseContinuation = nil
+            }
+
+            func writeCyclingWorkout(_ payload: CyclingWorkoutWritePayload) async throws {
+                if failAllLocked {
+                    throw HealthKitWriteBackError.databaseInaccessible
+                }
+                if pauseRideID == payload.rideId {
+                    pauseRideID = nil
+                    enteredPause = true
+                    enteredContinuation?.resume()
+                    enteredContinuation = nil
+                    await withCheckedContinuation { continuation in
+                        releaseContinuation = continuation
+                    }
+                }
+                writtenRideIDs.append(payload.rideId)
+            }
+        }
+
+        let writer = MultiItemGatedWriter()
+        let auth = SpyHealthKitWriteAuthorizationChecker(
+            available: true,
+            currentStatus: .sharingAuthorized,
+            requestedStatus: .sharingAuthorized
+        )
+        let adapter = IosHealthKitWriteBackAdapter(
+            healthKitDirectoryURL: storagePaths.healthKitDirectoryURL,
+            writer: writer,
+            authorizationChecker: auth,
+            userDefaults: defaults
+        )
+        _ = await adapter.setWriteBackEnabled(true)
+
+        let ride1 = TraVerseUuidV7Generator.generate()
+        let ride2 = TraVerseUuidV7Generator.generate()
+        let q1 = await adapter.enqueueOrWriteCompletedRide(makeCleanNativeRide(rideId: ride1))
+        let q2 = await adapter.enqueueOrWriteCompletedRide(makeCleanNativeRide(rideId: ride2))
+        XCTAssertEqual(q1, .queuedLockedDatabase(rideId: ride1))
+        XCTAssertEqual(q2, .queuedLockedDatabase(rideId: ride2))
+
+        await writer.setFailAllLocked(false)
+        await writer.armPause(for: ride1)
+
+        let flushTask = Task {
+            await adapter.flushPendingWriteBacks()
+        }
+        await writer.waitUntilPaused()
+
+        // User disables write-back while Ride_1 is mid-await.
+        let toggleOff = await adapter.setWriteBackEnabled(false)
+        XCTAssertEqual(toggleOff, .disabled)
+
+        await writer.resumePausedWrite()
+        let flushedCount = await flushTask.value
+        XCTAssertEqual(flushedCount, 1)
+
+        // Ride_1 completed and was recorded; Ride_2 must NOT be written and remains queued.
+        let writerCalls = await writer.writtenRideIDs
+        XCTAssertEqual(writerCalls, [ride1])
+        let remainingPending = await adapter.pendingRideIDs()
+        XCTAssertEqual(remainingPending, [ride2])
+        let writtenLedger = await adapter.writtenRideIDs()
+        XCTAssertEqual(writtenLedger, [ride1])
+    }
 }

@@ -310,54 +310,72 @@ public actor IosHealthKitWriteBackAdapter: TraVerseHealthKitWriteBackPort {
             return 0
         }
 
-        let pending = loadPendingPayloads()
-        guard !pending.isEmpty else { return 0 }
+        let snapshot = loadPendingPayloads()
+        guard !snapshot.isEmpty else { return 0 }
 
         isFlushing = true
         defer { isFlushing = false }
 
-        var writtenIds = loadWrittenRideIDs()
-        var remaining: [CyclingWorkoutWritePayload] = []
         var flushedCount = 0
-        var stopFlushing = false
+        var evictedRideIDs: Set<String> = []
 
-        for payload in pending {
-            if stopFlushing {
-                remaining.append(payload)
-                continue
+        for payload in snapshot {
+            // INVARIANT: Re-check opt-in & auth on every iteration (and across awaits) so disabling write-back mid-flush stops immediately.
+            guard preferenceBox.isEnabled,
+                  authorizationChecker.isHealthDataAvailable(),
+                  authorizationChecker.workoutSharingAuthorizationStatus() == .sharingAuthorized else {
+                break
             }
+
             let rideId = payload.rideId.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !rideId.isEmpty,
                   payload.cleanDistanceMeters >= Self.minimumCleanDistanceMeters,
                   payload.routePoints.count >= Self.minimumRoutePointCount,
                   LiveHealthKitImportAdapter.isSelfAuthoredExternalUUID(payload.externalUUID) else {
+                if !rideId.isEmpty {
+                    evictedRideIDs.insert(rideId)
+                }
+                removePendingPayload(rideId: payload.rideId)
                 continue
             }
-            if writtenIds.contains(rideId) {
+
+            // INVARIANT: Re-read fresh ledger on every iteration so concurrent writes across actor re-entrancy are never clobbered.
+            if loadWrittenRideIDs().contains(rideId) {
+                evictedRideIDs.insert(rideId)
+                removePendingPayload(rideId: payload.rideId)
                 continue
             }
             if inFlightRideIds.contains(rideId) {
-                remaining.append(payload)
                 continue
             }
 
             inFlightRideIds.insert(rideId)
-            defer { inFlightRideIds.remove(rideId) }
-
             do {
+                defer { inFlightRideIds.remove(rideId) }
                 try await writer.writeCyclingWorkout(payload)
-                writtenIds.insert(rideId)
-                persistWrittenRideIDs(writtenIds)
+
+                var latestWritten = loadWrittenRideIDs()
+                latestWritten.insert(rideId)
+                persistWrittenRideIDs(latestWritten)
+                evictedRideIDs.insert(rideId)
+                removePendingPayload(rideId: payload.rideId)
                 flushedCount += 1
             } catch {
-                remaining.append(payload)
                 if Self.isDatabaseInaccessibleError(error) || Self.isAuthorizationError(error) {
-                    stopFlushing = true
+                    break
                 }
             }
         }
 
-        persistPendingPayloads(remaining)
+        if !evictedRideIDs.isEmpty {
+            let latestPending = loadPendingPayloads()
+            let updatedPending = latestPending.filter {
+                !evictedRideIDs.contains($0.rideId.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+            if updatedPending.count != latestPending.count {
+                persistPendingPayloads(updatedPending)
+            }
+        }
         return flushedCount
     }
 
@@ -551,11 +569,8 @@ public struct LiveHealthKitWriteAuthorizationChecker: HealthKitWriteAuthorizatio
         if let distanceType = HKObjectType.quantityType(forIdentifier: .distanceCycling) {
             shareTypes.insert(distanceType)
         }
-        let readTypes: Set<HKObjectType> = [
-            HKObjectType.workoutType(),
-            HKSeriesType.workoutRoute(),
-        ]
-        try await store.requestAuthorization(toShare: shareTypes, read: readTypes)
+        // INVARIANT: Apple 5.1.1(iv) / 5.1.3 — Least privilege: write-back opt-in requests share-only permissions; read is requested solely on explicit HealthKit import.
+        try await store.requestAuthorization(toShare: shareTypes, read: [])
         return Self.mapStatus(store.authorizationStatus(for: HKObjectType.workoutType()))
     }
 
