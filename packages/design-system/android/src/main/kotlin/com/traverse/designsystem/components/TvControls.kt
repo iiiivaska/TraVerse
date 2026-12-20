@@ -145,7 +145,7 @@ fun TvPrimaryButton(
         ) {
             Text(
                 text = title,
-                style = theme.typography.monoLabel.textStyle.copy(fontWeight = FontWeight.Bold),
+                style = theme.typography.buttonLabel.textStyle,
                 color = titleColor,
                 modifier = Modifier.weight(1f),
             )
@@ -213,7 +213,7 @@ fun TvSecondaryButton(
         ) {
             Text(
                 text = title,
-                style = theme.typography.monoLabel.textStyle.copy(fontWeight = FontWeight.Bold),
+                style = theme.typography.buttonLabel.textStyle,
                 color = if (isDisabled) theme.colors.inkMuted else theme.colors.inkPrimary,
                 textAlign = TextAlign.Center,
             )

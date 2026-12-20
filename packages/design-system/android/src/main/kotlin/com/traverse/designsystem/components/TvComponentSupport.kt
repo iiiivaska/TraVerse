@@ -1,52 +1,80 @@
 package com.traverse.designsystem.components
 
-import androidx.compose.foundation.Canvas
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
+import com.traverse.designsystem.R
 import com.traverse.designsystem.generated.LocalTvTheme
 import com.traverse.designsystem.generated.TvElevationTokens
 import com.traverse.designsystem.generated.TvMetricTokens
 import com.traverse.designsystem.generated.TvTheme
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
-enum class TvIcon {
-    ArrowRight,
-    Pause,
-    Play,
-    Lock,
-    Voice,
-    Plus,
-    Hexagon,
-    Layers,
-    Recenter,
-    TurnRight,
-    TurnLeft,
-    Straight,
-    Shield,
-    Warning,
-    SignalLost,
-    Check,
-    Info,
-    Refresh,
+enum class TvIcon(
+    val materialSymbolName: String,
+    val sfSymbolName: String,
+    @DrawableRes val drawableRes: Int,
+) {
+    // Legacy 18 cases preserved for 100% source compatibility
+    ArrowRight("arrow_forward", "arrow.right", R.drawable.tv_ic_arrow_right),
+    Pause("pause", "pause.fill", R.drawable.tv_ic_pause),
+    Play("play_arrow", "play.fill", R.drawable.tv_ic_play),
+    Lock("lock", "lock.fill", R.drawable.tv_ic_lock),
+    Voice("volume_up", "speaker.wave.2", R.drawable.tv_ic_voice),
+    Plus("add", "plus", R.drawable.tv_ic_plus),
+    Hexagon("hexagon", "hexagon", R.drawable.tv_ic_hexagon),
+    Layers("layers", "square.3.layers.3d", R.drawable.tv_ic_layers),
+    Recenter("my_location", "location.fill", R.drawable.tv_ic_recenter),
+    TurnRight("turn_right", "arrow.turn.up.right", R.drawable.tv_ic_turn_right),
+    TurnLeft("turn_left", "arrow.turn.up.left", R.drawable.tv_ic_turn_left),
+    Straight("straight", "arrow.up", R.drawable.tv_ic_straight),
+    Shield("verified_user", "shield.lefthalf.filled", R.drawable.tv_ic_shield),
+    Warning("warning", "exclamationmark.triangle", R.drawable.tv_ic_warning),
+    SignalLost("location_off", "location.slash", R.drawable.tv_ic_signal_lost),
+    Check("check", "checkmark", R.drawable.tv_ic_check),
+    Info("info", "info.circle", R.drawable.tv_ic_info),
+    Refresh("refresh", "arrow.clockwise", R.drawable.tv_ic_refresh),
+
+    // TraVerse 2.0 native icon expansion (completing all 36 spec symbols)
+    Map("map", "map", R.drawable.tv_ic_map),
+    Journal("auto_stories", "book.pages", R.drawable.tv_ic_journal),
+    Bicycle("pedal_bike", "bicycle", R.drawable.tv_ic_bicycle),
+    Settings("settings", "gearshape", R.drawable.tv_ic_settings),
+    Back("arrow_back", "chevron.backward", R.drawable.tv_ic_back),
+    ChevronForward("chevron_right", "chevron.forward", R.drawable.tv_ic_chevron_forward),
+    Close("close", "xmark", R.drawable.tv_ic_close),
+    Compass("explore", "safari", R.drawable.tv_ic_compass),
+    Route("route", "point.topleft.down.to.point.bottomright.curvepath", R.drawable.tv_ic_route),
+    Loop("loop", "repeat", R.drawable.tv_ic_loop),
+    Undo("undo", "arrow.uturn.backward", R.drawable.tv_ic_undo),
+    Trash("delete_outline", "trash", R.drawable.tv_ic_trash),
+    DragHandle("drag_handle", "line.3.horizontal", R.drawable.tv_ic_drag_handle),
+    FinishFlag("sports_score", "flag.checkered", R.drawable.tv_ic_finish_flag),
+    RainDrop("water_drop", "drop", R.drawable.tv_ic_rain_drop),
+    VoiceMuted("volume_off", "speaker.slash", R.drawable.tv_ic_voice_muted),
+    Elevation("terrain", "mountain.2", R.drawable.tv_ic_elevation),
+    Cycleway("directions_bike", "bicycle.circle", R.drawable.tv_ic_cycleway),
+    Road("add_road", "road.lanes", R.drawable.tv_ic_road),
+    Bolt("bolt", "bolt", R.drawable.tv_ic_bolt),
+    FlatTerrain("trending_flat", "arrow.right", R.drawable.tv_ic_flat_terrain),
+    Link("link", "link", R.drawable.tv_ic_link),
+    Wrench("build", "wrench.and.screwdriver", R.drawable.tv_ic_wrench),
+    Rotate3d("360", "rotate.3d", R.drawable.tv_ic_rotate_3d),
+    PlayCircle("play_circle", "play.circle", R.drawable.tv_ic_play_circle),
+    Share("ios_share", "square.and.arrow.up", R.drawable.tv_ic_share),
+    DownloadOffline("download_for_offline", "arrow.down.circle", R.drawable.tv_ic_download_offline),
+    Archive("inventory_2", "archivebox", R.drawable.tv_ic_archive),
 }
 
 @Immutable
@@ -95,6 +123,8 @@ internal data class TvComponentSizing(
     val skeletonLineSm: Dp get() = metrics.spacingSm + borderStrong
     val skeletonLineMd: Dp get() = metrics.spacingMd
     val skeletonLineLg: Dp get() = metrics.spacingXl
+    val sheetPeekMinHeight: Dp get() = metrics.touchHudPrimary + metrics.touchHudSecondary
+    val sheetCornerRadius: Dp get() = metrics.radiusXl + metrics.spacingXs
 }
 
 internal const val TV_ACCESSIBILITY_FONT_SCALE_THRESHOLD: Float = 1.6f
@@ -105,256 +135,14 @@ fun TvIconView(
     size: Dp,
     tint: Color,
     modifier: Modifier = Modifier,
+    contentDescription: String? = null,
 ) {
-    val theme = LocalTvTheme.current
-    val strokeDp = TvComponentSizing(theme).borderStrong
-
-    Canvas(modifier = modifier.size(size)) {
-        val w = this.size.width
-        val h = this.size.height
-        val stroke = Stroke(
-            width = strokeDp.toPx(),
-            cap = StrokeCap.Round,
-            join = StrokeJoin.Round,
-        )
-
-        when (icon) {
-            TvIcon.ArrowRight -> {
-                drawLine(tint, Offset(w * 0.22f, h * 0.50f), Offset(w * 0.78f, h * 0.50f), stroke.width, StrokeCap.Round)
-                val head = Path().apply {
-                    moveTo(w * 0.54f, h * 0.26f)
-                    lineTo(w * 0.78f, h * 0.50f)
-                    lineTo(w * 0.54f, h * 0.74f)
-                }
-                drawPath(head, tint, style = stroke)
-            }
-
-            TvIcon.Pause -> {
-                val barW = w * 0.16f
-                val barH = h * 0.58f
-                val topY = h * 0.21f
-                val r = CornerRadius(barW * 0.4f, barW * 0.4f)
-                drawRoundRect(tint, Offset(w * 0.26f, topY), Size(barW, barH), r)
-                drawRoundRect(tint, Offset(w * 0.58f, topY), Size(barW, barH), r)
-            }
-
-            TvIcon.Play -> {
-                val tri = Path().apply {
-                    moveTo(w * 0.30f, h * 0.20f)
-                    lineTo(w * 0.78f, h * 0.50f)
-                    lineTo(w * 0.30f, h * 0.80f)
-                    close()
-                }
-                drawPath(tri, tint)
-            }
-
-            TvIcon.Lock -> {
-                drawRoundRect(
-                    color = tint,
-                    topLeft = Offset(w * 0.24f, h * 0.46f),
-                    size = Size(w * 0.52f, h * 0.38f),
-                    cornerRadius = CornerRadius(w * 0.10f, w * 0.10f),
-                    style = stroke,
-                )
-                drawArc(
-                    color = tint,
-                    startAngle = 180f,
-                    sweepAngle = 180f,
-                    useCenter = false,
-                    topLeft = Offset(w * 0.34f, h * 0.18f),
-                    size = Size(w * 0.32f, h * 0.32f),
-                    style = stroke,
-                )
-                drawLine(tint, Offset(w * 0.34f, h * 0.34f), Offset(w * 0.34f, h * 0.46f), stroke.width, StrokeCap.Round)
-                drawLine(tint, Offset(w * 0.66f, h * 0.34f), Offset(w * 0.66f, h * 0.46f), stroke.width, StrokeCap.Round)
-            }
-
-            TvIcon.Voice -> {
-                val speaker = Path().apply {
-                    moveTo(w * 0.18f, h * 0.40f)
-                    lineTo(w * 0.34f, h * 0.40f)
-                    lineTo(w * 0.52f, h * 0.24f)
-                    lineTo(w * 0.52f, h * 0.76f)
-                    lineTo(w * 0.34f, h * 0.60f)
-                    lineTo(w * 0.18f, h * 0.60f)
-                    close()
-                }
-                drawPath(speaker, tint, style = stroke)
-                drawArc(
-                    color = tint,
-                    startAngle = -45f,
-                    sweepAngle = 90f,
-                    useCenter = false,
-                    topLeft = Offset(w * 0.38f, h * 0.34f),
-                    size = Size(w * 0.32f, h * 0.32f),
-                    style = stroke,
-                )
-                drawArc(
-                    color = tint,
-                    startAngle = -45f,
-                    sweepAngle = 90f,
-                    useCenter = false,
-                    topLeft = Offset(w * 0.26f, h * 0.22f),
-                    size = Size(w * 0.56f, h * 0.56f),
-                    style = stroke,
-                )
-            }
-
-            TvIcon.Plus -> {
-                drawLine(tint, Offset(w * 0.50f, h * 0.22f), Offset(w * 0.50f, h * 0.78f), stroke.width, StrokeCap.Round)
-                drawLine(tint, Offset(w * 0.22f, h * 0.50f), Offset(w * 0.78f, h * 0.50f), stroke.width, StrokeCap.Round)
-            }
-
-            TvIcon.Hexagon -> {
-                val hex = Path().apply {
-                    for (idx in 0 until 6) {
-                        val angle = (idx * 60.0 - 90.0) * PI / 180.0
-                        val px = (w * 0.50 + w * 0.38 * cos(angle)).toFloat()
-                        val py = (h * 0.50 + h * 0.38 * sin(angle)).toFloat()
-                        if (idx == 0) moveTo(px, py) else lineTo(px, py)
-                    }
-                    close()
-                }
-                drawPath(hex, tint, style = stroke)
-            }
-
-            TvIcon.Layers -> {
-                val top = Path().apply {
-                    moveTo(w * 0.50f, h * 0.18f)
-                    lineTo(w * 0.84f, h * 0.36f)
-                    lineTo(w * 0.50f, h * 0.54f)
-                    lineTo(w * 0.16f, h * 0.36f)
-                    close()
-                }
-                val mid = Path().apply {
-                    moveTo(w * 0.16f, h * 0.54f)
-                    lineTo(w * 0.50f, h * 0.72f)
-                    lineTo(w * 0.84f, h * 0.54f)
-                }
-                val bot = Path().apply {
-                    moveTo(w * 0.16f, h * 0.70f)
-                    lineTo(w * 0.50f, h * 0.86f)
-                    lineTo(w * 0.84f, h * 0.70f)
-                }
-                drawPath(top, tint, style = stroke)
-                drawPath(mid, tint, style = stroke)
-                drawPath(bot, tint, style = stroke)
-            }
-
-            TvIcon.Recenter, TvIcon.SignalLost -> {
-                drawCircle(tint, radius = w * 0.24f, center = Offset(w * 0.50f, h * 0.50f), style = stroke)
-                drawLine(tint, Offset(w * 0.50f, h * 0.12f), Offset(w * 0.50f, h * 0.26f), stroke.width, StrokeCap.Round)
-                drawLine(tint, Offset(w * 0.50f, h * 0.74f), Offset(w * 0.50f, h * 0.88f), stroke.width, StrokeCap.Round)
-                drawLine(tint, Offset(w * 0.12f, h * 0.50f), Offset(w * 0.26f, h * 0.50f), stroke.width, StrokeCap.Round)
-                drawLine(tint, Offset(w * 0.74f, h * 0.50f), Offset(w * 0.88f, h * 0.50f), stroke.width, StrokeCap.Round)
-                if (icon == TvIcon.SignalLost) {
-                    drawLine(tint, Offset(w * 0.20f, h * 0.20f), Offset(w * 0.80f, h * 0.80f), stroke.width, StrokeCap.Round)
-                } else {
-                    drawCircle(tint, radius = w * 0.06f, center = Offset(w * 0.50f, h * 0.50f))
-                }
-            }
-
-            TvIcon.TurnRight -> {
-                val path = Path().apply {
-                    moveTo(w * 0.30f, h * 0.80f)
-                    lineTo(w * 0.30f, h * 0.42f)
-                    quadraticTo(w * 0.30f, h * 0.28f, w * 0.44f, h * 0.28f)
-                    lineTo(w * 0.76f, h * 0.28f)
-                }
-                val head = Path().apply {
-                    moveTo(w * 0.58f, h * 0.14f)
-                    lineTo(w * 0.76f, h * 0.28f)
-                    lineTo(w * 0.58f, h * 0.42f)
-                }
-                drawPath(path, tint, style = stroke)
-                drawPath(head, tint, style = stroke)
-            }
-
-            TvIcon.TurnLeft -> {
-                val path = Path().apply {
-                    moveTo(w * 0.70f, h * 0.80f)
-                    lineTo(w * 0.70f, h * 0.42f)
-                    quadraticTo(w * 0.70f, h * 0.28f, w * 0.56f, h * 0.28f)
-                    lineTo(w * 0.24f, h * 0.28f)
-                }
-                val head = Path().apply {
-                    moveTo(w * 0.42f, h * 0.14f)
-                    lineTo(w * 0.24f, h * 0.28f)
-                    lineTo(w * 0.42f, h * 0.42f)
-                }
-                drawPath(path, tint, style = stroke)
-                drawPath(head, tint, style = stroke)
-            }
-
-            TvIcon.Straight -> {
-                drawLine(tint, Offset(w * 0.50f, h * 0.82f), Offset(w * 0.50f, h * 0.20f), stroke.width, StrokeCap.Round)
-                val head = Path().apply {
-                    moveTo(w * 0.30f, h * 0.38f)
-                    lineTo(w * 0.50f, h * 0.20f)
-                    lineTo(w * 0.70f, h * 0.38f)
-                }
-                drawPath(head, tint, style = stroke)
-            }
-
-            TvIcon.Shield -> {
-                val shield = Path().apply {
-                    moveTo(w * 0.50f, h * 0.14f)
-                    lineTo(w * 0.80f, h * 0.26f)
-                    lineTo(w * 0.80f, h * 0.52f)
-                    quadraticTo(w * 0.78f, h * 0.76f, w * 0.50f, h * 0.86f)
-                    quadraticTo(w * 0.22f, h * 0.76f, w * 0.20f, h * 0.52f)
-                    lineTo(w * 0.20f, h * 0.26f)
-                    close()
-                }
-                drawPath(shield, tint, style = stroke)
-            }
-
-            TvIcon.Warning -> {
-                val tri = Path().apply {
-                    moveTo(w * 0.50f, h * 0.16f)
-                    lineTo(w * 0.86f, h * 0.82f)
-                    lineTo(w * 0.14f, h * 0.82f)
-                    close()
-                }
-                drawPath(tri, tint, style = stroke)
-                drawLine(tint, Offset(w * 0.50f, h * 0.40f), Offset(w * 0.50f, h * 0.58f), stroke.width, StrokeCap.Round)
-                drawCircle(tint, radius = w * 0.05f, center = Offset(w * 0.50f, h * 0.72f))
-            }
-
-            TvIcon.Check -> {
-                val path = Path().apply {
-                    moveTo(w * 0.20f, h * 0.52f)
-                    lineTo(w * 0.42f, h * 0.74f)
-                    lineTo(w * 0.80f, h * 0.28f)
-                }
-                drawPath(path, tint, style = stroke)
-            }
-
-            TvIcon.Info -> {
-                drawCircle(tint, radius = w * 0.34f, center = Offset(w * 0.50f, h * 0.50f), style = stroke)
-                drawLine(tint, Offset(w * 0.50f, h * 0.46f), Offset(w * 0.50f, h * 0.68f), stroke.width, StrokeCap.Round)
-                drawCircle(tint, radius = w * 0.05f, center = Offset(w * 0.50f, h * 0.35f))
-            }
-
-            TvIcon.Refresh -> {
-                drawArc(
-                    color = tint,
-                    startAngle = -60f,
-                    sweepAngle = 300f,
-                    useCenter = false,
-                    topLeft = Offset(w * 0.20f, h * 0.20f),
-                    size = Size(w * 0.60f, h * 0.60f),
-                    style = stroke,
-                )
-                val head = Path().apply {
-                    moveTo(w * 0.66f, h * 0.16f)
-                    lineTo(w * 0.78f, h * 0.30f)
-                    lineTo(w * 0.60f, h * 0.34f)
-                }
-                drawPath(head, tint, style = stroke)
-            }
-        }
-    }
+    Icon(
+        painter = painterResource(id = icon.drawableRes),
+        contentDescription = contentDescription,
+        modifier = modifier.size(size),
+        tint = tint,
+    )
 }
 
 @Composable

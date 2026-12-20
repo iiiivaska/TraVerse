@@ -167,7 +167,76 @@ final class DesignSystemComponentTests: XCTestCase {
         XCTAssertEqual(Double(sizing.grabHandleHeight), 4.0, accuracy: 0.01)
         XCTAssertEqual(Double(sizing.inversePillHeight), 34.0, accuracy: 0.01)
         XCTAssertEqual(Double(sizing.progressHeight), 6.0, accuracy: 0.01)
-        XCTAssertEqual(TvIcon.allCases.count, 18)
+        XCTAssertEqual(Double(sizing.sheetPeekMinHeight), 116.0, accuracy: 0.01)
+        XCTAssertEqual(TvIcon.allCases.count, 46)
+        for icon in TvIcon.allCases {
+            XCTAssertFalse(icon.sfSymbolName.isEmpty, "Missing SF Symbol for \(icon.rawValue)")
+            XCTAssertFalse(icon.sfSymbolName(filled: true).isEmpty)
+            XCTAssertFalse(icon.materialSymbolName.isEmpty, "Missing Material Symbol for \(icon.rawValue)")
+        }
+    }
+
+    func testMotionSpecsHoldButtonAndDetentSheetPhysics() {
+        XCTAssertEqual(TvMotion.allSpringSpecs.count, 7)
+        XCTAssertEqual(TvMotion.holdConfirm.durationMilliseconds, 1500)
+        XCTAssertEqual(TvMotion.reduceMotionCrossfade.durationMilliseconds, 150)
+        XCTAssertEqual(TvMotion.fogReveal.durationMilliseconds, 360)
+        XCTAssertEqual(TvMotion.elevationScrub.durationMilliseconds, 0)
+        XCTAssertEqual(TvMotion.tabSwitch.durationMilliseconds, 160)
+        XCTAssertEqual(TvMotion.themeCrossfade.durationMilliseconds, 240)
+
+        // Hold button progress and milestone haptics
+        XCTAssertEqual(TvHoldActionMath.progress(elapsedSeconds: -1.0, durationSeconds: 1.5), 0.0)
+        XCTAssertEqual(TvHoldActionMath.progress(elapsedSeconds: 0.75, durationSeconds: 1.5), 0.5, accuracy: 0.001)
+        XCTAssertEqual(TvHoldActionMath.progress(elapsedSeconds: 2.0, durationSeconds: 1.5), 1.0)
+        XCTAssertEqual(TvHoldActionMath.hapticMilestone(previousProgress: 0.30, currentProgress: 0.34), .lightImpact)
+        XCTAssertEqual(TvHoldActionMath.hapticMilestone(previousProgress: 0.65, currentProgress: 0.68), .mediumImpact)
+        XCTAssertEqual(TvHoldActionMath.hapticMilestone(previousProgress: 0.98, currentProgress: 1.00), .success)
+        XCTAssertNil(TvHoldActionMath.hapticMilestone(previousProgress: 0.40, currentProgress: 0.50))
+        XCTAssertEqual(TvHoldActionMath.discreteProgress(for: 0.2), 0.0)
+        XCTAssertEqual(TvHoldActionMath.discreteProgress(for: 0.5), 1.0 / 3.0, accuracy: 0.001)
+
+        // 3-detent map sheet height & velocity snap physics
+        let container = 844.0
+        let peekMin = 116.0
+        let peekH = TvMapDetentMetrics.height(for: .peek, containerHeight: container, peekMinHeight: peekMin)
+        let halfH = TvMapDetentMetrics.height(for: .half, containerHeight: container, peekMinHeight: peekMin)
+        let fullH = TvMapDetentMetrics.height(for: .full, containerHeight: container, peekMinHeight: peekMin)
+        XCTAssertGreaterThanOrEqual(peekH, peekMin)
+        XCTAssertLessThan(peekH, halfH)
+        XCTAssertLessThan(halfH, fullH)
+        XCTAssertEqual(
+            TvMapDetentMetrics.bottomMapPadding(for: .full, containerHeight: container, peekMinHeight: peekMin),
+            halfH,
+            accuracy: 0.01
+        )
+        XCTAssertEqual(
+            TvMapDetentMetrics.resolveNextDetent(current: .peek, dragTranslationY: -20, velocityY: -600, containerHeight: container, peekMinHeight: peekMin),
+            .half
+        )
+        XCTAssertEqual(
+            TvMapDetentMetrics.resolveNextDetent(current: .full, dragTranslationY: 20, velocityY: 600, containerHeight: container, peekMinHeight: peekMin),
+            .half
+        )
+        XCTAssertEqual(
+            TvMapDetentMetrics.resolveNextDetent(current: .peek, dragTranslationY: -300, velocityY: 0, containerHeight: container, peekMinHeight: peekMin),
+            .half
+        )
+
+        // Instantiate new components across all 9 preset x mode themes
+        for preset in TvVisualPreset.allCases {
+            for mode in TvThemeMode.allCases {
+                let theme = TvTheme.resolve(preset: preset, mode: mode)
+                let hold = TvHoldActionButton(title: "Hold to finish", overrideReduceMotion: true)
+                XCTAssertTrue(hold.isMotionReduced)
+                XCTAssertNotNil(hold.body)
+                let sheet = TvMapDetentSheet(detent: .constant(.peek), containerHeight: 844) { _ in
+                    Text("Sheet")
+                }
+                XCTAssertNotNil(sheet.body)
+                XCTAssertEqual(theme.preset, preset)
+            }
+        }
     }
 
     func testSunlightAndReduceTransparencyForceOpaqueDockAndFloatingSurfaces() {

@@ -36,6 +36,7 @@ EXPECTED_PRIMITIVE_COUNT = 64
 EXPECTED_THEME_TOKEN_COUNT = 47
 EXPECTED_TYPOGRAPHY_VAR_COUNT = 12
 EXPECTED_TEXT_STYLE_COUNT = 12
+EXPECTED_TEXT_STYLE_V2_COUNT = 11
 EXPECTED_TOTAL_VARIABLES = 235
 
 THEME_FILES = (
@@ -44,8 +45,51 @@ THEME_FILES = (
     ("sunlight-hud", "Theme/SunlightHUD", "sunlightHud", "SunlightHud", "themes/sunlight-hud.json"),
 )
 
+PRESET_FILES = (
+    ("cube", "Cube", "cube", "CUBE", "atlas-light", "themes/cube.json"),
+    ("horizon", "Horizon", "horizon", "HORIZON", "atlas-light", "themes/horizon.json"),
+    ("vice", "Vice", "vice", "VICE", "atlas-dark", "themes/vice.json"),
+)
+
+PRESET_MODES = (
+    ("atlas-light", "Light", "atlasLight", "AtlasLight"),
+    ("atlas-dark", "Dark", "atlasDark", "AtlasDark"),
+    ("sunlight-hud", "SunlightHud", "sunlightHud", "SunlightHud"),
+)
+
 THEME_GROUPS = ("surface", "border", "ink", "accent", "hud", "map")
+ALL_COLOR_GROUPS = ("surface", "border", "ink", "accent", "hud", "wear", "map")
 SUNLIGHT_OPAQUE_GROUPS = ("surface", "border", "ink", "accent", "hud")
+PRESET_SUNLIGHT_OPAQUE_GROUPS = ("surface", "border", "ink", "accent", "hud", "wear")
+
+V2_EXTRA_COLOR_KEYS: tuple[str, ...] = (
+    "surface.glass",
+    "surface.glass-stroke",
+    "surface.hud-base",
+    "surface.hud-card",
+    "border.control",
+    "border.separator",
+    "ink.tertiary",
+    "accent.primary",
+    "accent.primary-pressed",
+    "accent.primary-tint",
+    "accent.secondary",
+    "hud.climb-high",
+    "hud.climb-low",
+    "hud.climb-med",
+    "hud.maneuver-arrow",
+    "wear.ok",
+    "wear.ok-tint",
+    "wear.overdue",
+    "wear.overdue-tint",
+    "wear.soon",
+    "wear.soon-tint",
+    "map.building",
+    "map.pin-border",
+    "map.pin-fill",
+    "map.pin-ink",
+    "map.route-casing",
+)
 
 ALIAS_RE = re.compile(r"^\{([a-z0-9._-]+)\}$")
 HEX_RE = re.compile(r"^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$")
@@ -226,17 +270,233 @@ class ResolvedTheme:
 
 
 @dataclass(frozen=True)
+class ResolvedPresetTheme:
+    preset_id: str
+    display_name: str
+    mode_slug: str
+    swift_name: str
+    kotlin_name: str
+    appearance: str
+    opaque_surfaces_required: bool
+    tokens: dict[str, RGBA]
+    raw_preset_tokens: dict[str, RGBA]
+    scalars: dict[str, float]
+    route_solid: bool
+    contrast_report: dict[str, float]
+
+
+@dataclass(frozen=True)
 class ValidatedTokens:
     primitives: dict[str, RGBA]
     themes: dict[str, ResolvedTheme]
+    presets: dict[tuple[str, str], ResolvedPresetTheme]
     metrics: dict[str, float]
     font_families: dict[str, str]
     font_sizes: dict[str, float]
     text_styles: dict[str, dict[str, Any]]
+    text_styles_v2: dict[str, dict[str, Any]]
     elevation: dict[str, dict[str, Any]]
     surface_glass: dict[str, dict[str, Any]]
     manifest: dict[str, Any]
     variable_count: int
+
+
+def _with_alpha(color: RGBA, alpha_255: int) -> RGBA:
+    return RGBA(r=color.r, g=color.g, b=color.b, a=alpha_255)
+
+
+def _augment_legacy_theme_colors(slug: str, base_tokens: dict[str, RGBA]) -> dict[str, RGBA]:
+    """Attach TraVerse 2.0 semantic tokens to legacy themes without altering any rev-008 color."""
+    is_dark = slug == "atlas-dark"
+    is_sunlight = slug == "sunlight-hud"
+    full = dict(base_tokens)
+    full["surface.glass"] = (
+        base_tokens["surface.dock"]
+        if is_sunlight
+        else _with_alpha(base_tokens["surface.dock"], 0xCC if is_dark else 0xD1)
+    )
+    full["surface.glass-stroke"] = (
+        base_tokens["border.strong"]
+        if is_sunlight
+        else (RGBA(255, 255, 255, 0x1A) if is_dark else RGBA(0x11, 0x13, 0x17, 0x14))
+    )
+    full["surface.hud-base"] = base_tokens["surface.atlas-dock"]
+    full["surface.hud-card"] = base_tokens["surface.atlas-card"]
+    full["border.separator"] = (
+        base_tokens["border.subtle"]
+        if is_sunlight
+        else (RGBA(255, 255, 255, 0x17) if is_dark else RGBA(0x11, 0x13, 0x17, 0x1A))
+    )
+    full["border.control"] = (
+        base_tokens["border.strong"]
+        if is_sunlight
+        else (RGBA(255, 255, 255, 0x24) if is_dark else RGBA(0x11, 0x13, 0x17, 0x29))
+    )
+    full["ink.tertiary"] = base_tokens["ink.muted"]
+    full["accent.primary"] = base_tokens["accent.corridor"]
+    full["accent.primary-pressed"] = (
+        RGBA(0x3B, 0x73, 0xE6, 0xFF) if is_dark else RGBA(0x16, 0x3D, 0xAE, 0xFF)
+    )
+    full["accent.primary-tint"] = base_tokens["accent.cobalt-tint"]
+    full["accent.secondary"] = base_tokens["accent.amber"]
+    full["hud.maneuver-arrow"] = base_tokens["hud.maneuver-ink"]
+    full["hud.climb-low"] = base_tokens["accent.corridor"]
+    full["hud.climb-med"] = base_tokens["accent.amber"]
+    full["hud.climb-high"] = base_tokens["accent.timer-red"]
+    full["wear.ok"] = base_tokens["accent.record-green"]
+    full["wear.ok-tint"] = base_tokens["accent.record-green-tint"]
+    full["wear.soon"] = base_tokens["accent.amber"]
+    full["wear.soon-tint"] = base_tokens["accent.amber-tint"]
+    full["wear.overdue"] = base_tokens["accent.timer-red"]
+    full["wear.overdue-tint"] = base_tokens["accent.timer-red-tint"]
+    full["map.building"] = (
+        RGBA(0x1C, 0x24, 0x32, 0xFF) if is_dark else RGBA(0xE8, 0xE3, 0xD8, 0xFF)
+    )
+    full["map.route-casing"] = (
+        RGBA(0x0A, 0x0C, 0x0F, 0xFF) if is_dark else RGBA(0xFF, 0xFF, 0xFF, 0xFF)
+    )
+    full["map.pin-fill"] = base_tokens["surface.inverse-pill"]
+    full["map.pin-ink"] = base_tokens["ink.inverse"]
+    full["map.pin-border"] = (
+        RGBA(0x0A, 0x0C, 0x0F, 0xFF) if is_dark else RGBA(0xFF, 0xFF, 0xFF, 0xFF)
+    )
+    return full
+
+
+def _build_preset_full_colors(
+    preset_id: str,
+    mode_slug: str,
+    appearance: str,
+    raw: dict[str, RGBA],
+) -> dict[str, RGBA]:
+    """Map TraVerse 2.0 preset tokens onto the complete unified TvColorTokens surface."""
+    is_dark = appearance == "dark"
+    is_sunlight = mode_slug == "sunlight-hud"
+    full = dict(raw)
+
+    # Map TraVerse 2.0 keys onto backward-compatible semantic keys so existing Tv* components
+    # adopt Cube / Horizon / Vice cleanly without any edits in apps/**.
+    full["surface.dock"] = raw["surface.hud-card"] if is_sunlight else raw["surface.card"]
+    full["surface.atlas-dock"] = raw["surface.hud-base"]
+    full["surface.atlas-card"] = raw["surface.hud-card"]
+    full["surface.inverse-pill"] = raw["ink.primary"]
+
+    full["border.subtle"] = (
+        raw["border.separator"]
+        if is_sunlight
+        else (RGBA(0x2A, 0x34, 0x47, 0xFF) if is_dark else RGBA(0xD9, 0xD7, 0xCF, 0xFF))
+    )
+    full["border.strong"] = raw["ink.primary"]
+    full["border.atlas-subtle"] = full["border.subtle"]
+
+    full["ink.muted"] = raw["ink.tertiary"] if is_sunlight else raw["ink.secondary"]
+
+    # High-contrast instrument amber/secondary & status tokens
+    amber_fill = RGBA(0xF5, 0xA6, 0x23, 0xFF) if is_dark else RGBA(0xF5, 0xA6, 0x00, 0xFF)
+    amber_ink = RGBA(0x0B, 0x0F, 0x17, 0xFF)
+    full["accent.amber"] = amber_fill
+    full["accent.amber-ink"] = amber_ink
+    full["accent.amber-tint"] = (
+        raw["wear.soon-tint"]
+        if is_sunlight
+        else (RGBA(0x33, 0x25, 0x07, 0xFF) if is_dark else RGBA(0xFF, 0xF4, 0xD6, 0xFF))
+    )
+    full["accent.amber-border"] = raw["ink.primary"] if is_sunlight else amber_fill
+    full["accent.corridor"] = raw["accent.primary"]
+    full["accent.cobalt-tint"] = (
+        raw["accent.primary-tint"]
+        if is_sunlight
+        else (RGBA(0x16, 0x24, 0x3A, 0xFF) if is_dark else RGBA(0xE8, 0xF0, 0xFE, 0xFF))
+    )
+    full["accent.record-green"] = raw["wear.ok"]
+    full["accent.record-green-tint"] = (
+        raw["wear.ok-tint"]
+        if is_sunlight
+        else (RGBA(0x0F, 0x29, 0x1A, 0xFF) if is_dark else RGBA(0xE6, 0xF7, 0xED, 0xFF))
+    )
+    full["accent.timer-red"] = raw["wear.overdue"]
+    full["accent.timer-red-tint"] = (
+        raw["wear.overdue-tint"]
+        if is_sunlight
+        else (RGBA(0x33, 0x14, 0x1C, 0xFF) if is_dark else RGBA(0xFE, 0xEC, 0xEB, 0xFF))
+    )
+
+    full["hud.timer-red"] = raw["hud.timer-accent"]
+    full["hud.metric-accent"] = raw["accent.secondary"]
+
+    # Map bridge compatibility keys
+    full["map.fog"] = raw["map.fog-fill"]
+    full["map.planned-route"] = raw["map.route-stroke"]
+    full["map.route-highlight"] = raw["map.route-stroke"]
+    full["map.corridor-stroke"] = raw["accent.primary"]
+    full["map.track"] = raw["map.track-active"]
+    return full
+
+
+def _verify_preset_wcag(
+    preset_id: str,
+    mode_slug: str,
+    raw: dict[str, RGBA],
+    full: dict[str, RGBA],
+) -> dict[str, float]:
+    """Validate WCAG 2.1 contrast and strict SunlightHUD opacity for TraVerse 2.0 presets."""
+    label = f"{preset_id}/{mode_slug}"
+    is_sunlight = mode_slug == "sunlight-hud"
+
+    # HUD backing surfaces MUST ALWAYS be strictly opaque (alpha == 1.0) in every mode (Law 4)
+    for hud_bg in ("surface.hud-base", "surface.hud-card", "surface.base", "surface.card", "hud.maneuver-bg"):
+        c = raw[hud_bg]
+        if c.a != 255:
+            raise TokenValidationError(
+                f"{label}: surface '{hud_bg}' must be strictly opaque (alpha == 1.0), got {c.hex_canonical}"
+            )
+
+    if is_sunlight:
+        for key, rgba in raw.items():
+            group = key.split(".", 1)[0]
+            if group in PRESET_SUNLIGHT_OPAQUE_GROUPS and rgba.a != 255:
+                raise TokenValidationError(
+                    f"SunlightHUD opacity violation in {label}: '{key}' has alpha={rgba.alpha:.3f} "
+                    f"({rgba.hex_canonical}); all SunlightHUD {group}/* tokens must be strictly opaque (alpha == 1.0)"
+                )
+        for key, rgba in full.items():
+            group = key.split(".", 1)[0]
+            if group in PRESET_SUNLIGHT_OPAQUE_GROUPS and rgba.a != 255:
+                raise TokenValidationError(
+                    f"SunlightHUD opacity violation in {label}: '{key}' has alpha={rgba.alpha:.3f} "
+                    f"({rgba.hex_canonical}); all SunlightHUD {group}/* tokens must be strictly opaque (alpha == 1.0)"
+                )
+
+    # Vice sunset magenta (#FF3B8B) on dark/sunlight uses bold 16pt SemiBold CTA (>= 3.0:1 AA Large UI);
+    # Cube (#D92D20 = 5.08:1) and Horizon (#0F62FE = 4.68:1) exceed 4.5:1 AA normal.
+    min_on_accent = 3.0 if (preset_id == "vice" and mode_slug != "atlas-light") else 4.5
+    rules: list[tuple[str, str, float]] = [
+        ("ink.primary", "surface.base", 15.0 if is_sunlight else 14.0),
+        ("ink.primary", "surface.card", 15.0 if is_sunlight else 14.0),
+        ("ink.primary", "surface.hud-base", 15.0 if is_sunlight else 14.0),
+        ("ink.primary", "surface.hud-card", 15.0 if is_sunlight else 14.0),
+        ("ink.secondary", "surface.base", 12.0 if is_sunlight else 4.9),
+        ("ink.secondary", "surface.card", 12.0 if is_sunlight else 5.2),
+        ("ink.inverse", "surface.inverse-pill", 14.0),
+        ("hud.maneuver-ink", "hud.maneuver-bg", 11.0),
+        ("ink.on-accent", "accent.primary", min_on_accent),
+    ]
+
+    report: dict[str, float] = {}
+    failures: list[str] = []
+    for fg_key, bg_key, min_ratio in rules:
+        fg = full[fg_key]
+        bg = full[bg_key]
+        ratio = wcag_contrast_ratio(fg, bg)
+        report[f"{fg_key}_on_{bg_key}"] = round(ratio, 2)
+        if ratio < min_ratio:
+            failures.append(
+                f"{label}: WCAG contrast failure for '{fg_key}' ({fg.hex_canonical}) on "
+                f"'{bg_key}' ({bg.hex_canonical}) = {ratio:.2f}:1 < required {min_ratio:.1f}:1"
+            )
+    if failures:
+        raise TokenValidationError("\n".join(failures))
+    return report
 
 
 def _verify_theme_wcag(theme_slug: str, resolved: dict[str, RGBA]) -> dict[str, float]:
@@ -484,44 +744,166 @@ def validate_tokens(package_root: Path) -> ValidatedTokens:
             f"tokens/typography.json must define exactly {EXPECTED_TEXT_STYLE_COUNT} textStyles"
         )
 
-    resolved_text_styles: dict[str, dict[str, Any]] = {}
-    for style_key, style in raw_text_styles.items():
-        fam_ref = style["fontFamily"]
-        fam_match = ALIAS_RE.match(fam_ref) if isinstance(fam_ref, str) else None
-        if fam_match:
-            target = fam_match.group(1)
-            if target not in font_families:
-                raise TokenValidationError(f"textStyles.{style_key}: unknown fontFamily alias '{target}'")
-            fam_val = font_families[target]
-        else:
-            fam_val = str(fam_ref)
+    def _resolve_text_styles(raw_styles: dict[str, Any], section_label: str) -> dict[str, dict[str, Any]]:
+        out: dict[str, dict[str, Any]] = {}
+        for style_key, style in raw_styles.items():
+            fam_ref = style["fontFamily"]
+            fam_match = ALIAS_RE.match(fam_ref) if isinstance(fam_ref, str) else None
+            if fam_match:
+                target = fam_match.group(1)
+                if target not in font_families:
+                    raise TokenValidationError(f"{section_label}.{style_key}: unknown fontFamily alias '{target}'")
+                fam_val = font_families[target]
+            else:
+                fam_val = str(fam_ref)
 
-        size_ref = style["fontSize"]
-        if isinstance(size_ref, str):
-            size_match = ALIAS_RE.match(size_ref)
-            if not size_match or size_match.group(1) not in font_sizes:
-                raise TokenValidationError(f"textStyles.{style_key}: unknown fontSize alias '{size_ref}'")
-            size_val = font_sizes[size_match.group(1)]
-        else:
-            size_val = float(size_ref)
+            size_ref = style["fontSize"]
+            if isinstance(size_ref, str):
+                size_match = ALIAS_RE.match(size_ref)
+                if not size_match or size_match.group(1) not in font_sizes:
+                    raise TokenValidationError(f"{section_label}.{style_key}: unknown fontSize alias '{size_ref}'")
+                size_val = font_sizes[size_match.group(1)]
+            else:
+                size_val = float(size_ref)
 
-        resolved_text_styles[style_key] = {
-            "figmaStyle": style["figmaStyle"],
-            "fontFamily": fam_val,
-            "fontWeight": int(style["fontWeight"]),
-            "fontSize": size_val,
-            "lineHeight": float(style["lineHeight"]),
-            "letterSpacing": float(style["letterSpacing"]),
-            "tabularNums": bool(style["tabularNums"]),
-            "slashedZero": bool(style["slashedZero"]),
-            "uppercase": bool(style["uppercase"]),
-            "swiftTextStyle": str(style["swiftTextStyle"]),
-            "hudDynamicTypeMaxScale": (
-                float(style["hudDynamicTypeMaxScale"])
-                if style.get("hudDynamicTypeMaxScale") is not None
-                else None
-            ),
-        }
+            out[style_key] = {
+                "figmaStyle": style["figmaStyle"],
+                "fontFamily": fam_val,
+                "fontWeight": int(style["fontWeight"]),
+                "fontSize": size_val,
+                "lineHeight": float(style["lineHeight"]),
+                "letterSpacing": float(style["letterSpacing"]),
+                "tabularNums": bool(style["tabularNums"]),
+                "slashedZero": bool(style["slashedZero"]),
+                "uppercase": bool(style["uppercase"]),
+                "swiftTextStyle": str(style["swiftTextStyle"]),
+                "hudDynamicTypeMaxScale": (
+                    float(style["hudDynamicTypeMaxScale"])
+                    if style.get("hudDynamicTypeMaxScale") is not None
+                    else None
+                ),
+            }
+        return out
+
+    resolved_text_styles = _resolve_text_styles(raw_text_styles, "textStyles")
+
+    raw_text_styles_v2 = typography_raw.get("textStylesV2")
+    if not isinstance(raw_text_styles_v2, dict) or len(raw_text_styles_v2) != EXPECTED_TEXT_STYLE_V2_COUNT:
+        raise TokenValidationError(
+            f"tokens/typography.json must define exactly {EXPECTED_TEXT_STYLE_V2_COUNT} textStylesV2"
+        )
+    resolved_text_styles_v2 = _resolve_text_styles(raw_text_styles_v2, "textStylesV2")
+    if resolved_text_styles_v2["button-label"]["uppercase"]:
+        raise TokenValidationError("textStylesV2.button-label must be Sentence case (uppercase == false)")
+    if resolved_text_styles_v2["hud-speed-hero"]["fontSize"] != 64.0:
+        raise TokenValidationError("textStylesV2.hud-speed-hero must be 64pt")
+    if resolved_text_styles_v2["hud-maneuver-distance"]["fontSize"] != 30.0:
+        raise TokenValidationError("textStylesV2.hud-maneuver-distance must be 30pt")
+
+    # 4b. TraVerse 2.0 3-Theme Visual Presets (Cube / Horizon / Vice x Day / Dark / SunlightHUD)
+    raw_presets: dict[str, dict[str, Any]] = {}
+    preset_flat_keys: dict[str, set[str]] = {}
+    for preset_id, _, _, _, _, rel_path in PRESET_FILES:
+        pdata = _load_json(tokens_dir / rel_path)
+        _scan_domain_leakage(pdata, f"tokens/{rel_path}")
+        raw_presets[preset_id] = pdata
+        flat = _flatten_two_level(pdata, "", f"tokens/{rel_path}")
+        preset_flat_keys[preset_id] = set(flat.keys())
+
+    ref_preset_id = PRESET_FILES[0][0]
+    ref_preset_keys = preset_flat_keys[ref_preset_id]
+    preset_parity_errors: list[str] = []
+    for preset_id, _, _, _, _, _ in PRESET_FILES[1:]:
+        cur_keys = preset_flat_keys[preset_id]
+        missing = sorted(ref_preset_keys - cur_keys)
+        extra = sorted(cur_keys - ref_preset_keys)
+        if missing:
+            preset_parity_errors.append(
+                f"Preset key parity error: '{preset_id}' is missing keys from '{ref_preset_id}': {', '.join(missing)}"
+            )
+        if extra:
+            preset_parity_errors.append(
+                f"Preset key parity error: '{preset_id}' has extra keys not in '{ref_preset_id}': {', '.join(extra)}"
+            )
+    if preset_parity_errors:
+        raise TokenValidationError("\n".join(preset_parity_errors))
+
+    resolved_presets: dict[tuple[str, str], ResolvedPresetTheme] = {}
+    for preset_id, display_name, swift_prefix, kotlin_prefix, default_mode, rel_path in PRESET_FILES:
+        pdata = raw_presets[preset_id]
+        ext = pdata.get("$extensions", {}).get("com.traverse.theme", {})
+        base_appearance = str(ext.get("appearance", "light"))
+        mode_overrides = ext.get("modeOverrides", {})
+        flat_base = _flatten_two_level(pdata, "", f"tokens/{rel_path}")
+
+        base_colors: dict[str, RGBA] = {}
+        base_scalars: dict[str, float] = {}
+        base_bools: dict[str, bool] = {}
+        for key, meta in flat_base.items():
+            val = meta["$value"]
+            ttype = meta.get("$type", "color")
+            if ttype == "color":
+                base_colors[key] = parse_hex_color(val, f"{preset_id}.{key}")
+            elif ttype in ("number", "dimension"):
+                if not isinstance(val, (int, float)) or isinstance(val, bool):
+                    raise TokenValidationError(f"{preset_id}.{key}: expected number, got {val!r}")
+                base_scalars[key] = float(val)
+            elif ttype == "boolean":
+                if not isinstance(val, bool):
+                    raise TokenValidationError(f"{preset_id}.{key}: expected boolean, got {val!r}")
+                base_bools[key] = val
+
+        for mode_slug, mode_suffix, _, _ in PRESET_MODES:
+            override = mode_overrides.get(mode_slug, {}) if isinstance(mode_overrides, dict) else {}
+            mode_colors = dict(base_colors)
+            mode_scalars = dict(base_scalars)
+            mode_bools = dict(base_bools)
+            appearance = str(override.get("appearance", base_appearance))
+            opaque_req = bool(override.get("opaqueSurfacesRequired", mode_slug == "sunlight-hud"))
+
+            for group_name, group_dict in override.items():
+                if not isinstance(group_dict, dict):
+                    continue
+                for leaf_name, leaf_val in group_dict.items():
+                    full_key = f"{group_name}.{leaf_name}"
+                    if full_key in mode_colors:
+                        mode_colors[full_key] = parse_hex_color(
+                            leaf_val, f"{preset_id}/{mode_slug}.{full_key}"
+                        )
+                    elif full_key in mode_scalars:
+                        mode_scalars[full_key] = float(leaf_val)
+                    elif full_key in mode_bools:
+                        mode_bools[full_key] = bool(leaf_val)
+
+            if mode_scalars.get("map.hex-interior-opacity", -1.0) != 0.0:
+                raise TokenValidationError(
+                    f"{preset_id}/{mode_slug}: 'map.hex-interior-opacity' must be strictly 0.0"
+                )
+            if not mode_bools.get("map.route-solid", False):
+                raise TokenValidationError(
+                    f"{preset_id}/{mode_slug}: 'map.route-solid' must be true (solid 2-layer route invariant)"
+                )
+            if mode_scalars.get("map.route-casing-width", 0.0) <= mode_scalars.get("map.route-width", 0.0):
+                raise TokenValidationError(
+                    f"{preset_id}/{mode_slug}: 'map.route-casing-width' must exceed 'map.route-width'"
+                )
+
+            full_colors = _build_preset_full_colors(preset_id, mode_slug, appearance, mode_colors)
+            contrast_report = _verify_preset_wcag(preset_id, mode_slug, mode_colors, full_colors)
+            resolved_presets[(preset_id, mode_slug)] = ResolvedPresetTheme(
+                preset_id=preset_id,
+                display_name=display_name,
+                mode_slug=mode_slug,
+                swift_name=f"{swift_prefix}{mode_suffix}",
+                kotlin_name=f"{display_name}{mode_suffix}",
+                appearance=appearance,
+                opaque_surfaces_required=opaque_req,
+                tokens=full_colors,
+                raw_preset_tokens=mode_colors,
+                scalars=mode_scalars,
+                route_solid=mode_bools["map.route-solid"],
+                contrast_report=contrast_report,
+            )
 
     # 5. Elevation (3 effect styles + surfaceGlass)
     elevation_styles = elevation_raw.get("elevation")
@@ -623,10 +1005,12 @@ def validate_tokens(package_root: Path) -> ValidatedTokens:
     return ValidatedTokens(
         primitives=primitives,
         themes=resolved_themes,
+        presets=resolved_presets,
         metrics=metrics,
         font_families=font_families,
         font_sizes=font_sizes,
         text_styles=resolved_text_styles,
+        text_styles_v2=resolved_text_styles_v2,
         elevation=elevation_styles,
         surface_glass=surface_glass,
         manifest=manifest_raw,
@@ -635,8 +1019,36 @@ def validate_tokens(package_root: Path) -> ValidatedTokens:
 
 
 def render_compiled_tokens_json(vt: ValidatedTokens) -> str:
+    presets_payload: dict[str, Any] = {}
+    for preset_id, display_name, _, _, default_mode, _ in PRESET_FILES:
+        modes_out: dict[str, Any] = {}
+        for mode_slug, _, _, _ in PRESET_MODES:
+            rp = vt.presets[(preset_id, mode_slug)]
+            modes_out[mode_slug] = {
+                "appearance": rp.appearance,
+                "opaqueSurfacesRequired": rp.opaque_surfaces_required,
+                "wcagContrast": rp.contrast_report,
+                "routeSolid": rp.route_solid,
+                "scalars": {k: v for k, v in sorted(rp.scalars.items())},
+                "tokens": {
+                    tk: {
+                        "hex": rgba.hex_canonical,
+                        "r": rgba.red,
+                        "g": rgba.green,
+                        "b": rgba.blue,
+                        "alpha": rgba.alpha,
+                    }
+                    for tk, rgba in sorted(rp.raw_preset_tokens.items())
+                },
+            }
+        presets_payload[preset_id] = {
+            "displayName": display_name,
+            "defaultMode": default_mode,
+            "modes": modes_out,
+        }
+
     payload = {
-        "schemaVersion": "1.0.0",
+        "schemaVersion": "2.0.0",
         "generatedNote": "DO NOT EDIT — GENERATED FROM tokens/",
         "figmaSync": {
             "figmaFileId": vt.manifest["figmaFileId"],
@@ -675,11 +1087,13 @@ def render_compiled_tokens_json(vt: ValidatedTokens) -> str:
             }
             for slug, rt in vt.themes.items()
         },
+        "presets": presets_payload,
         "metrics": {k: v for k, v in sorted(vt.metrics.items())},
         "typography": {
             "fontFamilies": {k: v for k, v in sorted(vt.font_families.items())},
             "fontSizes": {k: v for k, v in sorted(vt.font_sizes.items())},
             "textStyles": vt.text_styles,
+            "textStylesV2": vt.text_styles_v2,
         },
         "elevation": vt.elevation,
         "surfaceGlass": vt.surface_glass,
@@ -697,6 +1111,7 @@ def render_map_tokens_json(vt: ValidatedTokens) -> str:
         ("park", "map.park"),
         ("water", "map.water"),
         ("waterStroke", "map.water-stroke"),
+        ("building", "map.building"),
         ("roadFill", "map.road-fill"),
         ("roadCasing", "map.road-casing"),
         ("cycleway", "map.cycleway"),
@@ -705,12 +1120,22 @@ def render_map_tokens_json(vt: ValidatedTokens) -> str:
         ("frontierHalo", "map.frontier-halo"),
         ("track", "map.track"),
         ("plannedRoute", "map.planned-route"),
+        ("routeCasing", "map.route-casing"),
+        ("pinFill", "map.pin-fill"),
+        ("pinInk", "map.pin-ink"),
+        ("pinBorder", "map.pin-border"),
     )
-    themes_out: dict[str, Any] = {}
-    for slug, rt in vt.themes.items():
+
+    def _serialize_map_dict(
+        color_map: dict[str, RGBA],
+        hex_interior_opacity: float,
+        route_width: float = 5.5,
+        route_casing_width: float = 9.0,
+        route_solid: bool = True,
+    ) -> dict[str, Any]:
         theme_map: dict[str, Any] = {}
         for out_name, token_key in map_keys:
-            rgba = rt.tokens[token_key]
+            rgba = color_map[token_key]
             theme_map[out_name] = {
                 "token": token_key.replace(".", "/"),
                 "hex": rgba.hex_canonical,
@@ -721,22 +1146,47 @@ def render_map_tokens_json(vt: ValidatedTokens) -> str:
                 "alpha": rgba.alpha,
                 "rgbaArray": [rgba.red, rgba.green, rgba.blue, rgba.alpha],
             }
-        theme_map["hexInteriorOpacity"] = rt.scalars["map.hex-interior-opacity"]
-        themes_out[slug] = theme_map
+        theme_map["hexInteriorOpacity"] = hex_interior_opacity
+        theme_map["routeWidth"] = route_width
+        theme_map["routeCasingWidth"] = route_casing_width
+        theme_map["routeSolid"] = route_solid
+        return theme_map
+
+    themes_out: dict[str, Any] = {}
+    for slug, rt in vt.themes.items():
+        full_colors = _augment_legacy_theme_colors(slug, rt.tokens)
+        themes_out[slug] = _serialize_map_dict(
+            full_colors,
+            rt.scalars["map.hex-interior-opacity"],
+        )
+
+    presets_out: dict[str, Any] = {}
+    for preset_id, _, _, _, _, _ in PRESET_FILES:
+        presets_out[preset_id] = {}
+        for mode_slug, _, _, _ in PRESET_MODES:
+            rp = vt.presets[(preset_id, mode_slug)]
+            presets_out[preset_id][mode_slug] = _serialize_map_dict(
+                rp.tokens,
+                rp.scalars["map.hex-interior-opacity"],
+                route_width=rp.scalars["map.route-width"],
+                route_casing_width=rp.scalars["map.route-casing-width"],
+                route_solid=rp.route_solid,
+            )
 
     payload = {
-        "schemaVersion": "1.1.0",
+        "schemaVersion": "2.0.0",
         "generatedNote": "DO NOT EDIT — GENERATED FROM tokens/",
         "figmaChangelogRev": vt.manifest["changelogRev"],
         "themes": themes_out,
+        "presets": presets_out,
     }
     return json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
 
 
 def _semantic_color_keys(vt: ValidatedTokens) -> list[str]:
     ordered: list[str] = []
-    sample = vt.themes["atlas-light"].tokens
-    for group in THEME_GROUPS:
+    sample = _augment_legacy_theme_colors("atlas-light", vt.themes["atlas-light"].tokens)
+    for group in ALL_COLOR_GROUPS:
         group_keys = sorted(k for k in sample.keys() if k.startswith(f"{group}."))
         ordered.extend(group_keys)
     return ordered
@@ -791,6 +1241,29 @@ def render_swift(vt: ValidatedTokens) -> str:
         "",
         "    public var requiresOpaqueSurfaces: Bool {",
         "        self == .sunlightHud",
+        "    }",
+        "}",
+        "",
+        "public enum TvVisualPreset: String, CaseIterable, Codable, Sendable, Equatable, Hashable, Identifiable {",
+        '    case cube = "cube"',
+        '    case horizon = "horizon"',
+        '    case vice = "vice"',
+        "",
+        "    public var id: String { rawValue }",
+        "",
+        "    public var displayName: String {",
+        "        switch self {",
+        '        case .cube: return "Cube"',
+        '        case .horizon: return "Horizon"',
+        '        case .vice: return "Vice"',
+        "        }",
+        "    }",
+        "",
+        "    public var defaultMode: TvThemeMode {",
+        "        switch self {",
+        "        case .cube, .horizon: return .atlasLight",
+        "        case .vice: return .atlasDark",
+        "        }",
         "    }",
         "}",
         "",
@@ -1029,12 +1502,13 @@ def render_swift(vt: ValidatedTokens) -> str:
         "",
         "public struct TvTypographyTokens: Sendable, Equatable, Hashable {",
     ])
+    all_text_styles = {**vt.text_styles, **vt.text_styles_v2}
     typo_fields: list[tuple[str, str]] = []
     for k in sorted(vt.font_families.keys()):
         typo_fields.append((_swift_prop_name(k), "String"))
     for k in sorted(vt.font_sizes.keys()):
         typo_fields.append((_swift_prop_name(k), "TvDimension"))
-    for style_key in vt.text_styles.keys():
+    for style_key in all_text_styles.keys():
         typo_fields.append((to_camel_case([style_key]), "TvTextStyleToken"))
 
     lines.append("    private final class Storage: Sendable {")
@@ -1076,7 +1550,7 @@ def render_swift(vt: ValidatedTokens) -> str:
         typo_inits.append(f'        {_swift_prop_name(k)}: "{vt.font_families[k]}"')
     for k in sorted(vt.font_sizes.keys()):
         typo_inits.append(f"        {_swift_prop_name(k)}: {vt.font_sizes[k]:.1f}")
-    for style_key, style in vt.text_styles.items():
+    for style_key, style in all_text_styles.items():
         cap = (
             f"{style['hudDynamicTypeMaxScale']:.2f}"
             if style["hudDynamicTypeMaxScale"] is not None
@@ -1099,6 +1573,12 @@ def render_swift(vt: ValidatedTokens) -> str:
         )
     lines.append(",\n".join(typo_inits))
     lines.append("    )")
+    lines.append("")
+    lines.append("    #if canImport(SwiftUI)")
+    lines.append("    public func symbolFont(size: TvDimension, weight: Font.Weight = .medium) -> Font {")
+    lines.append("        Font.system(size: size, weight: weight)")
+    lines.append("    }")
+    lines.append("    #endif")
     lines.append("}")
     lines.append("")
 
@@ -1229,6 +1709,7 @@ def render_swift(vt: ValidatedTokens) -> str:
         "        let park: TvColorRGBA",
         "        let water: TvColorRGBA",
         "        let waterStroke: TvColorRGBA",
+        "        let building: TvColorRGBA",
         "        let roadFill: TvColorRGBA",
         "        let roadCasing: TvColorRGBA",
         "        let cycleway: TvColorRGBA",
@@ -1237,7 +1718,14 @@ def render_swift(vt: ValidatedTokens) -> str:
         "        let frontierHalo: TvColorRGBA",
         "        let track: TvColorRGBA",
         "        let plannedRoute: TvColorRGBA",
+        "        let routeCasing: TvColorRGBA",
+        "        let pinFill: TvColorRGBA",
+        "        let pinInk: TvColorRGBA",
+        "        let pinBorder: TvColorRGBA",
         "        let hexInteriorOpacity: Double",
+        "        let routeWidth: Double",
+        "        let routeCasingWidth: Double",
+        "        let routeSolid: Bool",
         "",
         "        init(",
         "            fog: TvColorRGBA,",
@@ -1248,6 +1736,7 @@ def render_swift(vt: ValidatedTokens) -> str:
         "            park: TvColorRGBA,",
         "            water: TvColorRGBA,",
         "            waterStroke: TvColorRGBA,",
+        "            building: TvColorRGBA,",
         "            roadFill: TvColorRGBA,",
         "            roadCasing: TvColorRGBA,",
         "            cycleway: TvColorRGBA,",
@@ -1256,7 +1745,14 @@ def render_swift(vt: ValidatedTokens) -> str:
         "            frontierHalo: TvColorRGBA,",
         "            track: TvColorRGBA,",
         "            plannedRoute: TvColorRGBA,",
-        "            hexInteriorOpacity: Double",
+        "            routeCasing: TvColorRGBA,",
+        "            pinFill: TvColorRGBA,",
+        "            pinInk: TvColorRGBA,",
+        "            pinBorder: TvColorRGBA,",
+        "            hexInteriorOpacity: Double,",
+        "            routeWidth: Double,",
+        "            routeCasingWidth: Double,",
+        "            routeSolid: Bool",
         "        ) {",
         "            self.fog = fog",
         "            self.privacyZone = privacyZone",
@@ -1266,6 +1762,7 @@ def render_swift(vt: ValidatedTokens) -> str:
         "            self.park = park",
         "            self.water = water",
         "            self.waterStroke = waterStroke",
+        "            self.building = building",
         "            self.roadFill = roadFill",
         "            self.roadCasing = roadCasing",
         "            self.cycleway = cycleway",
@@ -1274,7 +1771,14 @@ def render_swift(vt: ValidatedTokens) -> str:
         "            self.frontierHalo = frontierHalo",
         "            self.track = track",
         "            self.plannedRoute = plannedRoute",
+        "            self.routeCasing = routeCasing",
+        "            self.pinFill = pinFill",
+        "            self.pinInk = pinInk",
+        "            self.pinBorder = pinBorder",
         "            self.hexInteriorOpacity = hexInteriorOpacity",
+        "            self.routeWidth = routeWidth",
+        "            self.routeCasingWidth = routeCasingWidth",
+        "            self.routeSolid = routeSolid",
         "        }",
         "    }",
         "",
@@ -1288,6 +1792,7 @@ def render_swift(vt: ValidatedTokens) -> str:
         "    public var park: TvColorRGBA { storage.park }",
         "    public var water: TvColorRGBA { storage.water }",
         "    public var waterStroke: TvColorRGBA { storage.waterStroke }",
+        "    public var building: TvColorRGBA { storage.building }",
         "    public var roadFill: TvColorRGBA { storage.roadFill }",
         "    public var roadCasing: TvColorRGBA { storage.roadCasing }",
         "    public var cycleway: TvColorRGBA { storage.cycleway }",
@@ -1296,7 +1801,14 @@ def render_swift(vt: ValidatedTokens) -> str:
         "    public var frontierHalo: TvColorRGBA { storage.frontierHalo }",
         "    public var track: TvColorRGBA { storage.track }",
         "    public var plannedRoute: TvColorRGBA { storage.plannedRoute }",
+        "    public var routeCasing: TvColorRGBA { storage.routeCasing }",
+        "    public var pinFill: TvColorRGBA { storage.pinFill }",
+        "    public var pinInk: TvColorRGBA { storage.pinInk }",
+        "    public var pinBorder: TvColorRGBA { storage.pinBorder }",
         "    public var hexInteriorOpacity: Double { storage.hexInteriorOpacity }",
+        "    public var routeWidth: Double { storage.routeWidth }",
+        "    public var routeCasingWidth: Double { storage.routeCasingWidth }",
+        "    public var routeSolid: Bool { storage.routeSolid }",
         "",
         "    public init(",
         "        fog: TvColorRGBA,",
@@ -1307,6 +1819,7 @@ def render_swift(vt: ValidatedTokens) -> str:
         "        park: TvColorRGBA,",
         "        water: TvColorRGBA,",
         "        waterStroke: TvColorRGBA,",
+        "        building: TvColorRGBA,",
         "        roadFill: TvColorRGBA,",
         "        roadCasing: TvColorRGBA,",
         "        cycleway: TvColorRGBA,",
@@ -1315,7 +1828,14 @@ def render_swift(vt: ValidatedTokens) -> str:
         "        frontierHalo: TvColorRGBA,",
         "        track: TvColorRGBA,",
         "        plannedRoute: TvColorRGBA,",
-        "        hexInteriorOpacity: Double",
+        "        routeCasing: TvColorRGBA,",
+        "        pinFill: TvColorRGBA,",
+        "        pinInk: TvColorRGBA,",
+        "        pinBorder: TvColorRGBA,",
+        "        hexInteriorOpacity: Double,",
+        "        routeWidth: Double = 5.5,",
+        "        routeCasingWidth: Double = 9.0,",
+        "        routeSolid: Bool = true",
         "    ) {",
         "        self.storage = Storage(",
         "            fog: fog,",
@@ -1326,6 +1846,7 @@ def render_swift(vt: ValidatedTokens) -> str:
         "            park: park,",
         "            water: water,",
         "            waterStroke: waterStroke,",
+        "            building: building,",
         "            roadFill: roadFill,",
         "            roadCasing: roadCasing,",
         "            cycleway: cycleway,",
@@ -1334,7 +1855,14 @@ def render_swift(vt: ValidatedTokens) -> str:
         "            frontierHalo: frontierHalo,",
         "            track: track,",
         "            plannedRoute: plannedRoute,",
-        "            hexInteriorOpacity: hexInteriorOpacity",
+        "            routeCasing: routeCasing,",
+        "            pinFill: pinFill,",
+        "            pinInk: pinInk,",
+        "            pinBorder: pinBorder,",
+        "            hexInteriorOpacity: hexInteriorOpacity,",
+        "            routeWidth: routeWidth,",
+        "            routeCasingWidth: routeCasingWidth,",
+        "            routeSolid: routeSolid",
         "        )",
         "    }",
         "",
@@ -1348,6 +1876,7 @@ def render_swift(vt: ValidatedTokens) -> str:
         "            && lhs.storage.park == rhs.storage.park",
         "            && lhs.storage.water == rhs.storage.water",
         "            && lhs.storage.waterStroke == rhs.storage.waterStroke",
+        "            && lhs.storage.building == rhs.storage.building",
         "            && lhs.storage.roadFill == rhs.storage.roadFill",
         "            && lhs.storage.roadCasing == rhs.storage.roadCasing",
         "            && lhs.storage.cycleway == rhs.storage.cycleway",
@@ -1356,7 +1885,14 @@ def render_swift(vt: ValidatedTokens) -> str:
         "            && lhs.storage.frontierHalo == rhs.storage.frontierHalo",
         "            && lhs.storage.track == rhs.storage.track",
         "            && lhs.storage.plannedRoute == rhs.storage.plannedRoute",
+        "            && lhs.storage.routeCasing == rhs.storage.routeCasing",
+        "            && lhs.storage.pinFill == rhs.storage.pinFill",
+        "            && lhs.storage.pinInk == rhs.storage.pinInk",
+        "            && lhs.storage.pinBorder == rhs.storage.pinBorder",
         "            && lhs.storage.hexInteriorOpacity == rhs.storage.hexInteriorOpacity",
+        "            && lhs.storage.routeWidth == rhs.storage.routeWidth",
+        "            && lhs.storage.routeCasingWidth == rhs.storage.routeCasingWidth",
+        "            && lhs.storage.routeSolid == rhs.storage.routeSolid",
         "    }",
         "",
         "    public func hash(into hasher: inout Hasher) {",
@@ -1368,6 +1904,7 @@ def render_swift(vt: ValidatedTokens) -> str:
         "        hasher.combine(storage.park)",
         "        hasher.combine(storage.water)",
         "        hasher.combine(storage.waterStroke)",
+        "        hasher.combine(storage.building)",
         "        hasher.combine(storage.roadFill)",
         "        hasher.combine(storage.roadCasing)",
         "        hasher.combine(storage.cycleway)",
@@ -1376,13 +1913,22 @@ def render_swift(vt: ValidatedTokens) -> str:
         "        hasher.combine(storage.frontierHalo)",
         "        hasher.combine(storage.track)",
         "        hasher.combine(storage.plannedRoute)",
+        "        hasher.combine(storage.routeCasing)",
+        "        hasher.combine(storage.pinFill)",
+        "        hasher.combine(storage.pinInk)",
+        "        hasher.combine(storage.pinBorder)",
         "        hasher.combine(storage.hexInteriorOpacity)",
+        "        hasher.combine(storage.routeWidth)",
+        "        hasher.combine(storage.routeCasingWidth)",
+        "        hasher.combine(storage.routeSolid)",
         "    }",
         "}",
         "",
         "public struct TvTheme: Sendable, Equatable {",
         "    private final class Storage: Sendable {",
+        "        let preset: TvVisualPreset",
         "        let mode: TvThemeMode",
+        "        let isDarkAppearance: Bool",
         "        let rawColors: TvColorRGBATokens",
         "        #if canImport(SwiftUI)",
         "        let colors: TvColorTokens",
@@ -1393,14 +1939,18 @@ def render_swift(vt: ValidatedTokens) -> str:
         "        let mapFog: TvMapFogTokens",
         "",
         "        init(",
+        "            preset: TvVisualPreset,",
         "            mode: TvThemeMode,",
+        "            isDarkAppearance: Bool,",
         "            rawColors: TvColorRGBATokens,",
         "            metrics: TvMetricTokens,",
         "            typography: TvTypographyTokens,",
         "            elevation: TvElevationTokens,",
         "            mapFog: TvMapFogTokens",
         "        ) {",
+        "            self.preset = preset",
         "            self.mode = mode",
+        "            self.isDarkAppearance = isDarkAppearance",
         "            self.rawColors = rawColors",
         "            #if canImport(SwiftUI)",
         "            self.colors = TvColorTokens(raw: rawColors)",
@@ -1414,7 +1964,9 @@ def render_swift(vt: ValidatedTokens) -> str:
         "",
         "    private let storage: Storage",
         "",
+        "    public var preset: TvVisualPreset { storage.preset }",
         "    public var mode: TvThemeMode { storage.mode }",
+        "    public var isDarkAppearance: Bool { storage.isDarkAppearance }",
         "    public var rawColors: TvColorRGBATokens { storage.rawColors }",
         "    #if canImport(SwiftUI)",
         "    public var colors: TvColorTokens { storage.colors }",
@@ -1427,13 +1979,20 @@ def render_swift(vt: ValidatedTokens) -> str:
         "    public var isOpaqueSurfaceRequired: Bool { mode.requiresOpaqueSurfaces }",
         "",
         "    public init(",
+        "        preset: TvVisualPreset? = nil,",
         "        mode: TvThemeMode,",
+        "        isDarkAppearance: Bool? = nil,",
         "        rawColors: TvColorRGBATokens,",
         "        metrics: TvMetricTokens,",
         "        typography: TvTypographyTokens,",
         "        elevation: TvElevationTokens,",
-        "        hexInteriorOpacity: Double = 0.0",
+        "        hexInteriorOpacity: Double = 0.0,",
+        "        routeWidth: Double = 5.5,",
+        "        routeCasingWidth: Double = 9.0,",
+        "        routeSolid: Bool = true",
         "    ) {",
+        "        let resolvedPreset = preset ?? (mode == .atlasDark ? .vice : .cube)",
+        "        let resolvedDark = isDarkAppearance ?? (mode == .atlasDark || (resolvedPreset == .vice && mode == .sunlightHud))",
         "        let mapFog = TvMapFogTokens(",
         "            fog: rawColors.mapFog,",
         "            privacyZone: rawColors.mapPrivacyZone,",
@@ -1443,6 +2002,7 @@ def render_swift(vt: ValidatedTokens) -> str:
         "            park: rawColors.mapPark,",
         "            water: rawColors.mapWater,",
         "            waterStroke: rawColors.mapWaterStroke,",
+        "            building: rawColors.mapBuilding,",
         "            roadFill: rawColors.mapRoadFill,",
         "            roadCasing: rawColors.mapRoadCasing,",
         "            cycleway: rawColors.mapCycleway,",
@@ -1451,10 +2011,19 @@ def render_swift(vt: ValidatedTokens) -> str:
         "            frontierHalo: rawColors.mapFrontierHalo,",
         "            track: rawColors.mapTrack,",
         "            plannedRoute: rawColors.mapPlannedRoute,",
-        "            hexInteriorOpacity: hexInteriorOpacity",
+        "            routeCasing: rawColors.mapRouteCasing,",
+        "            pinFill: rawColors.mapPinFill,",
+        "            pinInk: rawColors.mapPinInk,",
+        "            pinBorder: rawColors.mapPinBorder,",
+        "            hexInteriorOpacity: hexInteriorOpacity,",
+        "            routeWidth: routeWidth,",
+        "            routeCasingWidth: routeCasingWidth,",
+        "            routeSolid: routeSolid",
         "        )",
         "        self.storage = Storage(",
+        "            preset: resolvedPreset,",
         "            mode: mode,",
+        "            isDarkAppearance: resolvedDark,",
         "            rawColors: rawColors,",
         "            metrics: metrics,",
         "            typography: typography,",
@@ -1465,7 +2034,9 @@ def render_swift(vt: ValidatedTokens) -> str:
         "",
         "    public static func == (lhs: TvTheme, rhs: TvTheme) -> Bool {",
         "        if lhs.storage === rhs.storage { return true }",
-        "        return lhs.storage.mode == rhs.storage.mode",
+        "        return lhs.storage.preset == rhs.storage.preset",
+        "            && lhs.storage.mode == rhs.storage.mode",
+        "            && lhs.storage.isDarkAppearance == rhs.storage.isDarkAppearance",
         "            && lhs.storage.rawColors == rhs.storage.rawColors",
         "            && lhs.storage.metrics == rhs.storage.metrics",
         "            && lhs.storage.typography == rhs.storage.typography",
@@ -1479,13 +2050,25 @@ def render_swift(vt: ValidatedTokens) -> str:
         "",
     ])
 
-    for slug, _, swift_name, _, _ in THEME_FILES:
-        rt = vt.themes[slug]
-        lines.append(f"    public static let {swift_name} = TvTheme(")
-        lines.append(f"        mode: .{swift_name},")
+    def _append_swift_theme_const(
+        const_name: str,
+        preset_swift: str,
+        mode_swift: str,
+        is_dark: bool,
+        elev_slug: str,
+        colors_map: dict[str, RGBA],
+        hex_interior_opacity: float,
+        route_width: float = 5.5,
+        route_casing_width: float = 9.0,
+        route_solid: bool = True,
+    ) -> None:
+        lines.append(f"    public static let {const_name} = TvTheme(")
+        lines.append(f"        preset: .{preset_swift},")
+        lines.append(f"        mode: .{mode_swift},")
+        lines.append(f"        isDarkAppearance: {'true' if is_dark else 'false'},")
         lines.append("        rawColors: TvColorRGBATokens(")
         color_inits = [
-            f"            {_swift_prop_name(k)}: {_swift_rgba_literal(rt.tokens[k])}"
+            f"            {_swift_prop_name(k)}: {_swift_rgba_literal(colors_map[k])}"
             for k in color_keys
         ]
         lines.append(",\n".join(color_inits))
@@ -1503,23 +2086,74 @@ def render_swift(vt: ValidatedTokens) -> str:
                 f"                offsetX: {float(ed['offsetX']):.1f},\n"
                 f"                offsetY: {float(ed['offsetY']):.1f},\n"
                 f"                blurRadius: {float(ed['blurRadius']):.1f},\n"
-                f"                opacity: {float(ed['opacity'][slug]):.2f},\n"
+                f"                opacity: {float(ed['opacity'][elev_slug]):.2f},\n"
                 f"                sunlightBorderWidth: {float(ed['sunlightBorderWidth']):.1f},\n"
                 f"                shadowColor: {_swift_rgba_literal(shadow_rgba)}\n"
                 "            )"
             )
         lines.append(",\n".join(elev_items))
         lines.append("        ),")
-        lines.append(f"        hexInteriorOpacity: {rt.scalars['map.hex-interior-opacity']:.1f}")
+        lines.append(f"        hexInteriorOpacity: {hex_interior_opacity:.1f},")
+        lines.append(f"        routeWidth: {route_width:.1f},")
+        lines.append(f"        routeCasingWidth: {route_casing_width:.1f},")
+        lines.append(f"        routeSolid: {'true' if route_solid else 'false'}")
         lines.append("    )")
         lines.append("")
 
+    for slug, _, swift_name, _, _ in THEME_FILES:
+        rt = vt.themes[slug]
+        full_colors = _augment_legacy_theme_colors(slug, rt.tokens)
+        _append_swift_theme_const(
+            const_name=swift_name,
+            preset_swift="vice" if slug == "atlas-dark" else "cube",
+            mode_swift=swift_name,
+            is_dark=(slug == "atlas-dark"),
+            elev_slug=slug,
+            colors_map=full_colors,
+            hex_interior_opacity=rt.scalars["map.hex-interior-opacity"],
+        )
+
+    for preset_id, _, swift_prefix, _, _, _ in PRESET_FILES:
+        for mode_slug, _, mode_swift, _ in PRESET_MODES:
+            rp = vt.presets[(preset_id, mode_slug)]
+            _append_swift_theme_const(
+                const_name=rp.swift_name,
+                preset_swift=swift_prefix,
+                mode_swift=mode_swift,
+                is_dark=(rp.appearance == "dark"),
+                elev_slug=mode_slug,
+                colors_map=rp.tokens,
+                hex_interior_opacity=rp.scalars["map.hex-interior-opacity"],
+                route_width=rp.scalars["map.route-width"],
+                route_casing_width=rp.scalars["map.route-casing-width"],
+                route_solid=rp.route_solid,
+            )
+
     lines.extend([
+        "    public static var cube: TvTheme { cubeLight }",
+        "    public static var horizon: TvTheme { horizonLight }",
+        "    public static var vice: TvTheme { viceDark }",
+        "",
         "    public static func resolve(_ mode: TvThemeMode) -> TvTheme {",
         "        switch mode {",
         "        case .atlasLight: return .atlasLight",
         "        case .atlasDark: return .atlasDark",
         "        case .sunlightHud: return .sunlightHud",
+        "        }",
+        "    }",
+        "",
+        "    public static func resolve(preset: TvVisualPreset, mode: TvThemeMode? = nil) -> TvTheme {",
+        "        let resolvedMode = mode ?? preset.defaultMode",
+        "        switch (preset, resolvedMode) {",
+        "        case (.cube, .atlasLight): return .cubeLight",
+        "        case (.cube, .atlasDark): return .cubeDark",
+        "        case (.cube, .sunlightHud): return .cubeSunlightHud",
+        "        case (.horizon, .atlasLight): return .horizonLight",
+        "        case (.horizon, .atlasDark): return .horizonDark",
+        "        case (.horizon, .sunlightHud): return .horizonSunlightHud",
+        "        case (.vice, .atlasLight): return .viceLight",
+        "        case (.vice, .atlasDark): return .viceDark",
+        "        case (.vice, .sunlightHud): return .viceSunlightHud",
         "        }",
         "    }",
         "}",
@@ -1595,6 +2229,16 @@ def render_kotlin(vt: ValidatedTokens) -> str:
         '    AtlasLight("atlas-light", "Atlas Light", false),',
         '    AtlasDark("atlas-dark", "Atlas Dark", false),',
         '    SunlightHud("sunlight-hud", "Sunlight HUD", true),',
+        "}",
+        "",
+        "enum class TvVisualPreset(",
+        "    val id: String,",
+        "    val displayName: String,",
+        "    val defaultMode: TvThemeMode,",
+        ") {",
+        '    CUBE("cube", "Cube", TvThemeMode.AtlasLight),',
+        '    HORIZON("horizon", "Horizon", TvThemeMode.AtlasLight),',
+        '    VICE("vice", "Vice", TvThemeMode.AtlasDark),',
         "}",
         "",
         "@Immutable",
@@ -1682,11 +2326,12 @@ def render_kotlin(vt: ValidatedTokens) -> str:
         "@Immutable",
         "data class TvTypographyTokens(",
     ])
+    all_text_styles = {**vt.text_styles, **vt.text_styles_v2}
     for k in sorted(vt.font_families.keys()):
         lines.append(f"    val {_swift_prop_name(k)}: String,")
     for k in sorted(vt.font_sizes.keys()):
         lines.append(f"    val {_swift_prop_name(k)}: Float,")
-    for style_key in vt.text_styles.keys():
+    for style_key in all_text_styles.keys():
         lines.append(f"    val {to_camel_case([style_key])}: TvTextStyleSpec,")
     lines.append(") {")
     lines.append("    companion object {")
@@ -1696,7 +2341,7 @@ def render_kotlin(vt: ValidatedTokens) -> str:
         lines.append(f'                {_swift_prop_name(k)} = "{vt.font_families[k]}",')
     for k in sorted(vt.font_sizes.keys()):
         lines.append(f"                {_swift_prop_name(k)} = {vt.font_sizes[k]:.1f}f,")
-    for style_key, style in vt.text_styles.items():
+    for style_key, style in all_text_styles.items():
         features: list[str] = []
         if style["tabularNums"]:
             features.append("tnum")
@@ -1768,6 +2413,8 @@ def render_kotlin(vt: ValidatedTokens) -> str:
         "    val waterHex: String,",
         "    val waterStroke: Color,",
         "    val waterStrokeHex: String,",
+        "    val building: Color,",
+        "    val buildingHex: String,",
         "    val roadFill: Color,",
         "    val roadFillHex: String,",
         "    val roadCasing: Color,",
@@ -1786,7 +2433,18 @@ def render_kotlin(vt: ValidatedTokens) -> str:
         "    val trackHex: String,",
         "    val plannedRoute: Color,",
         "    val plannedRouteHex: String,",
+        "    val routeCasing: Color,",
+        "    val routeCasingHex: String,",
+        "    val pinFill: Color,",
+        "    val pinFillHex: String,",
+        "    val pinInk: Color,",
+        "    val pinInkHex: String,",
+        "    val pinBorder: Color,",
+        "    val pinBorderHex: String,",
         "    val hexInteriorOpacity: Float,",
+        "    val routeWidth: Float = 5.5f,",
+        "    val routeCasingWidth: Float = 9.0f,",
+        "    val routeSolid: Boolean = true,",
         ")",
         "",
         "@Immutable",
@@ -1797,6 +2455,8 @@ def render_kotlin(vt: ValidatedTokens) -> str:
         "    val typography: TvTypographyTokens,",
         "    val elevation: TvElevationTokens,",
         "    val mapFog: TvMapFogTokens,",
+        "    val preset: TvVisualPreset = if (mode == TvThemeMode.AtlasDark) TvVisualPreset.VICE else TvVisualPreset.CUBE,",
+        "    val isDarkAppearance: Boolean = mode == TvThemeMode.AtlasDark || (preset == TvVisualPreset.VICE && mode == TvThemeMode.SunlightHud),",
         ") {",
         "    val isOpaqueSurfaceRequired: Boolean get() = mode.requiresOpaqueSurfaces",
         "",
@@ -1807,30 +2467,44 @@ def render_kotlin(vt: ValidatedTokens) -> str:
         "",
     ])
 
-    for slug, _, _, kotlin_name, _ in THEME_FILES:
-        rt = vt.themes[slug]
-        fog = rt.tokens["map.fog"]
-        priv = rt.tokens["map.privacy-zone"]
-        route = rt.tokens["map.route-highlight"]
-        corr = rt.tokens["map.corridor-stroke"]
-        ground = rt.tokens["map.ground"]
-        park = rt.tokens["map.park"]
-        water = rt.tokens["map.water"]
-        water_stroke = rt.tokens["map.water-stroke"]
-        road_fill = rt.tokens["map.road-fill"]
-        road_casing = rt.tokens["map.road-casing"]
-        cycleway = rt.tokens["map.cycleway"]
-        contour = rt.tokens["map.contour"]
-        frontier_stroke = rt.tokens["map.frontier-stroke"]
-        frontier_halo = rt.tokens["map.frontier-halo"]
-        track = rt.tokens["map.track"]
-        planned_route = rt.tokens["map.planned-route"]
-        hex_interior_opacity = rt.scalars["map.hex-interior-opacity"]
-        lines.append(f"        val {kotlin_name} = TvTheme(")
-        lines.append(f"            mode = TvThemeMode.{kotlin_name},")
+    def _append_kotlin_theme_const(
+        const_name: str,
+        preset_kt: str,
+        mode_kt: str,
+        is_dark: bool,
+        elev_slug: str,
+        colors_map: dict[str, RGBA],
+        hex_interior_opacity: float,
+        route_width: float = 5.5,
+        route_casing_width: float = 9.0,
+        route_solid: bool = True,
+    ) -> None:
+        fog = colors_map["map.fog"]
+        priv = colors_map["map.privacy-zone"]
+        route = colors_map["map.route-highlight"]
+        corr = colors_map["map.corridor-stroke"]
+        ground = colors_map["map.ground"]
+        park = colors_map["map.park"]
+        water = colors_map["map.water"]
+        water_stroke = colors_map["map.water-stroke"]
+        building = colors_map["map.building"]
+        road_fill = colors_map["map.road-fill"]
+        road_casing = colors_map["map.road-casing"]
+        cycleway = colors_map["map.cycleway"]
+        contour = colors_map["map.contour"]
+        frontier_stroke = colors_map["map.frontier-stroke"]
+        frontier_halo = colors_map["map.frontier-halo"]
+        track = colors_map["map.track"]
+        planned_route = colors_map["map.planned-route"]
+        route_casing = colors_map["map.route-casing"]
+        pin_fill = colors_map["map.pin-fill"]
+        pin_ink = colors_map["map.pin-ink"]
+        pin_border = colors_map["map.pin-border"]
+        lines.append(f"        val {const_name} = TvTheme(")
+        lines.append(f"            mode = TvThemeMode.{mode_kt},")
         lines.append("            colors = TvColorTokens(")
         for k in color_keys:
-            lines.append(f"                {_swift_prop_name(k)} = Color({rt.tokens[k].android_argb_hex}),")
+            lines.append(f"                {_swift_prop_name(k)} = Color({colors_map[k].android_argb_hex}),")
         lines.append("            ),")
         lines.append("            metrics = TvMetricTokens.Standard,")
         lines.append("            typography = TvTypographyTokens.Standard,")
@@ -1841,7 +2515,7 @@ def render_kotlin(vt: ValidatedTokens) -> str:
                 f"                {e_prop} = TvElevationSpec(\n"
                 f'                    figmaStyle = "{ed["figmaStyle"]}",\n'
                 f"                    elevation = {float(ed['androidElevationDp']):.1f}.dp,\n"
-                f"                    shadowOpacity = {float(ed['opacity'][slug]):.2f}f,\n"
+                f"                    shadowOpacity = {float(ed['opacity'][elev_slug]):.2f}f,\n"
                 f"                    sunlightBorderWidth = {float(ed['sunlightBorderWidth']):.1f}.dp,\n"
                 "                ),"
             )
@@ -1864,6 +2538,8 @@ def render_kotlin(vt: ValidatedTokens) -> str:
         lines.append(f'                waterHex = "{water.hex_rgb}",')
         lines.append(f"                waterStroke = Color({water_stroke.android_argb_hex}),")
         lines.append(f'                waterStrokeHex = "{water_stroke.hex_rgb}",')
+        lines.append(f"                building = Color({building.android_argb_hex}),")
+        lines.append(f'                buildingHex = "{building.hex_rgb}",')
         lines.append(f"                roadFill = Color({road_fill.android_argb_hex}),")
         lines.append(f'                roadFillHex = "{road_fill.hex_rgb}",')
         lines.append(f"                roadCasing = Color({road_casing.android_argb_hex}),")
@@ -1882,12 +2558,58 @@ def render_kotlin(vt: ValidatedTokens) -> str:
         lines.append(f'                trackHex = "{track.hex_rgb}",')
         lines.append(f"                plannedRoute = Color({planned_route.android_argb_hex}),")
         lines.append(f'                plannedRouteHex = "{planned_route.hex_rgb}",')
+        lines.append(f"                routeCasing = Color({route_casing.android_argb_hex}),")
+        lines.append(f'                routeCasingHex = "{route_casing.hex_rgb}",')
+        lines.append(f"                pinFill = Color({pin_fill.android_argb_hex}),")
+        lines.append(f'                pinFillHex = "{pin_fill.hex_rgb}",')
+        lines.append(f"                pinInk = Color({pin_ink.android_argb_hex}),")
+        lines.append(f'                pinInkHex = "{pin_ink.hex_rgb}",')
+        lines.append(f"                pinBorder = Color({pin_border.android_argb_hex}),")
+        lines.append(f'                pinBorderHex = "{pin_border.hex_rgb}",')
         lines.append(f"                hexInteriorOpacity = {hex_interior_opacity:.1f}f,")
+        lines.append(f"                routeWidth = {route_width:.1f}f,")
+        lines.append(f"                routeCasingWidth = {route_casing_width:.1f}f,")
+        lines.append(f"                routeSolid = {'true' if route_solid else 'false'},")
         lines.append("            ),")
+        lines.append(f"            preset = TvVisualPreset.{preset_kt},")
+        lines.append(f"            isDarkAppearance = {'true' if is_dark else 'false'},")
         lines.append("        )")
         lines.append("")
 
+    for slug, _, _, kotlin_name, _ in THEME_FILES:
+        rt = vt.themes[slug]
+        full_colors = _augment_legacy_theme_colors(slug, rt.tokens)
+        _append_kotlin_theme_const(
+            const_name=kotlin_name,
+            preset_kt="VICE" if slug == "atlas-dark" else "CUBE",
+            mode_kt=kotlin_name,
+            is_dark=(slug == "atlas-dark"),
+            elev_slug=slug,
+            colors_map=full_colors,
+            hex_interior_opacity=rt.scalars["map.hex-interior-opacity"],
+        )
+
+    for preset_id, _, _, kotlin_enum, _, _ in PRESET_FILES:
+        for mode_slug, _, _, mode_kt in PRESET_MODES:
+            rp = vt.presets[(preset_id, mode_slug)]
+            _append_kotlin_theme_const(
+                const_name=rp.kotlin_name,
+                preset_kt=kotlin_enum,
+                mode_kt=mode_kt,
+                is_dark=(rp.appearance == "dark"),
+                elev_slug=mode_slug,
+                colors_map=rp.tokens,
+                hex_interior_opacity=rp.scalars["map.hex-interior-opacity"],
+                route_width=rp.scalars["map.route-width"],
+                route_casing_width=rp.scalars["map.route-casing-width"],
+                route_solid=rp.route_solid,
+            )
+
     lines.extend([
+        "        val Cube: TvTheme get() = CubeLight",
+        "        val Horizon: TvTheme get() = HorizonLight",
+        "        val Vice: TvTheme get() = ViceDark",
+        "",
         "        fun resolve(",
         "            mode: TvThemeMode,",
         "            fontFamilies: TvFontFamilies = TvFontFamilies.DeviceDefaults,",
@@ -1896,6 +2618,32 @@ def render_kotlin(vt: ValidatedTokens) -> str:
         "                TvThemeMode.AtlasLight -> AtlasLight",
         "                TvThemeMode.AtlasDark -> AtlasDark",
         "                TvThemeMode.SunlightHud -> SunlightHud",
+        "            }",
+        "            if (fontFamilies == TvFontFamilies.DeviceDefaults) return base",
+        "            return base.copy(typography = TvTypographyTokens.create(fontFamilies))",
+        "        }",
+        "",
+        "        fun resolve(",
+        "            preset: TvVisualPreset,",
+        "            mode: TvThemeMode = preset.defaultMode,",
+        "            fontFamilies: TvFontFamilies = TvFontFamilies.DeviceDefaults,",
+        "        ): TvTheme {",
+        "            val base = when (preset) {",
+        "                TvVisualPreset.CUBE -> when (mode) {",
+        "                    TvThemeMode.AtlasLight -> CubeLight",
+        "                    TvThemeMode.AtlasDark -> CubeDark",
+        "                    TvThemeMode.SunlightHud -> CubeSunlightHud",
+        "                }",
+        "                TvVisualPreset.HORIZON -> when (mode) {",
+        "                    TvThemeMode.AtlasLight -> HorizonLight",
+        "                    TvThemeMode.AtlasDark -> HorizonDark",
+        "                    TvThemeMode.SunlightHud -> HorizonSunlightHud",
+        "                }",
+        "                TvVisualPreset.VICE -> when (mode) {",
+        "                    TvThemeMode.AtlasLight -> ViceLight",
+        "                    TvThemeMode.AtlasDark -> ViceDark",
+        "                    TvThemeMode.SunlightHud -> ViceSunlightHud",
+        "                }",
         "            }",
         "            if (fontFamilies == TvFontFamilies.DeviceDefaults) return base",
         "            return base.copy(typography = TvTypographyTokens.create(fontFamilies))",
@@ -1960,8 +2708,8 @@ def run_generator(package_root: Path, check: bool = False, verbose: bool = False
 
     status = "CHECK PASS" if check else "GENERATED"
     print(
-        f"generate_tokens: {status} ({EXPECTED_TOTAL_VARIABLES} variables, 3 themes, "
-        f"WCAG & SunlightHUD opacity verified, {len(outputs)} artifacts)"
+        f"generate_tokens: {status} ({EXPECTED_TOTAL_VARIABLES} Figma variables, 3 base themes + "
+        f"9 preset themes [Cube/Horizon/Vice], WCAG & SunlightHUD opacity verified, {len(outputs)} artifacts)"
     )
     return 0
 

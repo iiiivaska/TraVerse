@@ -225,4 +225,77 @@ final class DesignSystemTokenTests: XCTestCase {
         XCTAssertEqual(Set([TvMetricTokens.standard, TvTheme.atlasLight.metrics]).count, 1)
         XCTAssertEqual(Set([TvTypographyTokens.standard, TvTheme.atlasDark.typography]).count, 1)
     }
+
+    func testVisualPresetsResolveAllNineCombinationsWithValidHexAndOpaqueSunlightHud() {
+        XCTAssertEqual(TvVisualPreset.allCases, [.cube, .horizon, .vice])
+
+        let cubeDay = TvTheme.resolve(preset: .cube, mode: .atlasLight)
+        XCTAssertEqual(cubeDay.preset, .cube)
+        XCTAssertEqual(cubeDay.mode, .atlasLight)
+        XCTAssertFalse(cubeDay.isDarkAppearance)
+        XCTAssertEqual(cubeDay.rawColors.surfaceBase.hex, "#F5F4EF")
+        XCTAssertEqual(cubeDay.rawColors.inkPrimary.hex, "#141619")
+        XCTAssertEqual(cubeDay.rawColors.accentPrimary.hex, "#D92D20")
+        XCTAssertEqual(cubeDay.mapFog.plannedRoute.hex, "#D92D20")
+        XCTAssertEqual(cubeDay.mapFog.routeCasing.hex, "#FFFFFF")
+        XCTAssertTrue(cubeDay.mapFog.routeSolid)
+        XCTAssertEqual(cubeDay.mapFog.hexInteriorOpacity, 0.0)
+        XCTAssertEqual(cubeDay.rawColors.wearOk.hex, "#16A34A")
+        XCTAssertEqual(cubeDay.rawColors.wearSoon.hex, "#D97706")
+        XCTAssertEqual(cubeDay.rawColors.wearOverdue.hex, "#D92D20")
+
+        let horizonDay = TvTheme.resolve(preset: .horizon, mode: .atlasLight)
+        XCTAssertEqual(horizonDay.rawColors.surfaceBase.hex, "#F7F5EE")
+        XCTAssertEqual(horizonDay.rawColors.inkPrimary.hex, "#16201C")
+        XCTAssertEqual(horizonDay.mapFog.plannedRoute.hex, "#0F62FE")
+        XCTAssertEqual(horizonDay.mapFog.routeCasing.hex, "#FFFFFF")
+        XCTAssertEqual(horizonDay.mapFog.frontierStroke.hex, "#D95D39")
+
+        let viceDark = TvTheme.resolve(preset: .vice, mode: .atlasDark)
+        XCTAssertTrue(viceDark.isDarkAppearance)
+        XCTAssertEqual(viceDark.rawColors.surfaceBase.hex, "#0D111A")
+        XCTAssertEqual(viceDark.mapFog.plannedRoute.hex, "#FF3B8B")
+        XCTAssertEqual(viceDark.mapFog.routeCasing.hex, "#0A0D14")
+        XCTAssertEqual(viceDark.mapFog.frontierStroke.hex, "#F5A623")
+
+        for preset in TvVisualPreset.allCases {
+            for mode in TvThemeMode.allCases {
+                let resolved = TvTheme.resolve(preset: preset, mode: mode)
+                XCTAssertEqual(resolved.preset, preset)
+                XCTAssertEqual(resolved.mode, mode)
+                XCTAssertEqual(resolved.mapFog.hexInteriorOpacity, 0.0)
+                XCTAssertTrue(resolved.mapFog.routeSolid)
+                XCTAssertEqual(resolved.rawColors.surfaceHudBase.alpha, 1.0, accuracy: 0.0001)
+                XCTAssertEqual(resolved.rawColors.surfaceHudCard.alpha, 1.0, accuracy: 0.0001)
+                if mode == .sunlightHud {
+                    XCTAssertTrue(resolved.isOpaqueSurfaceRequired)
+                    for surface in resolved.rawColors.surfaceValues {
+                        XCTAssertEqual(
+                            surface.value.alpha,
+                            1.0,
+                            accuracy: 0.0001,
+                            "SunlightHUD surface '\(surface.name)' in \(preset.rawValue) must be opaque"
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    func testTypographyV2SentenceCaseAndHudRoles() {
+        let typo = TvTypographyTokens.standard
+        XCTAssertEqual(typo.buttonLabel.fontSize, 16.0)
+        XCTAssertEqual(typo.buttonLabel.fontWeight, 600)
+        XCTAssertFalse(typo.buttonLabel.uppercase)
+        XCTAssertEqual(typo.sectionTitle.fontSize, 17.0)
+        XCTAssertFalse(typo.sectionTitle.uppercase)
+        XCTAssertEqual(typo.captionMetric.fontSize, 12.0)
+        XCTAssertTrue(typo.captionMetric.tabularNums)
+        XCTAssertEqual(typo.hudSpeedHero.fontSize, 64.0)
+        XCTAssertTrue(typo.hudSpeedHero.tabularNums)
+        XCTAssertEqual(typo.hudSpeedHero.hudDynamicTypeMaxScale, 1.25)
+        XCTAssertEqual(typo.hudManeuverDistance.fontSize, 30.0)
+        XCTAssertTrue(typo.hudManeuverDistance.tabularNums)
+        XCTAssertEqual(typo.hudManeuverDistance.hudDynamicTypeMaxScale, 1.30)
+    }
 }

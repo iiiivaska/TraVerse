@@ -3,16 +3,21 @@ package com.traverse.designsystem
 import com.traverse.designsystem.components.TV_METRIC_MIN_SCALE
 import com.traverse.designsystem.components.TvComponentSizing
 import com.traverse.designsystem.components.TvDownloadRowState
+import com.traverse.designsystem.components.TvHapticCue
+import com.traverse.designsystem.components.TvHoldActionMath
 import com.traverse.designsystem.components.TvIcon
 import com.traverse.designsystem.components.TvLeaderRowAccent
+import com.traverse.designsystem.components.TvMapDetentMetrics
 import com.traverse.designsystem.components.TvMediaSummaryStatus
 import com.traverse.designsystem.components.TvMetricAccent
+import com.traverse.designsystem.components.TvMotion
 import com.traverse.designsystem.components.TvPillSelection
 import com.traverse.designsystem.components.TvPrimaryButtonState
 import com.traverse.designsystem.components.TvProfileMetricItem
 import com.traverse.designsystem.components.TvProfileMetricTone
 import com.traverse.designsystem.components.TvRoundHudButtonRole
 import com.traverse.designsystem.components.TvSecondaryButtonState
+import com.traverse.designsystem.components.TvSheetDetent
 import com.traverse.designsystem.components.TvStatusBannerTone
 import com.traverse.designsystem.components.TvStatusChipState
 import com.traverse.designsystem.components.TvTierBadgeTone
@@ -24,6 +29,7 @@ import com.traverse.designsystem.components.resolveMediaSummaryEyebrowColor
 import com.traverse.designsystem.components.resolveProfileMetricTextColor
 import com.traverse.designsystem.generated.TvTheme
 import com.traverse.designsystem.generated.TvThemeMode
+import com.traverse.designsystem.generated.TvVisualPreset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -149,7 +155,12 @@ class DesignSystemComponentsUnitTest {
         assertEquals(3, TvStatusChipState.entries.size)
         assertEquals(3, TvStatusBannerTone.entries.size)
         assertEquals(3, TvToastTone.entries.size)
-        assertEquals(18, TvIcon.entries.size)
+        assertEquals(46, TvIcon.entries.size)
+        TvIcon.entries.forEach { icon ->
+            assertTrue("Missing materialSymbolName for $icon", icon.materialSymbolName.isNotEmpty())
+            assertTrue("Missing sfSymbolName for $icon", icon.sfSymbolName.isNotEmpty())
+            assertTrue("Missing drawableRes for $icon", icon.drawableRes != 0)
+        }
 
         val item = TvProfileMetricItem(
             id = "wear-1",
@@ -169,5 +180,93 @@ class DesignSystemComponentsUnitTest {
         assertEquals(1f, clampScrubberValue(1.8f), 0.0001f)
         assertEquals(0f, clampScrubberValue(Float.NaN), 0.0001f)
         assertEquals(0f, clampScrubberValue(Float.POSITIVE_INFINITY), 0.0001f)
+    }
+
+    @Test
+    fun visualPresetsResolveAllNineCombinationsWithSolidCasedRoutesAndOpaqueHud() {
+        assertEquals(listOf(TvVisualPreset.CUBE, TvVisualPreset.HORIZON, TvVisualPreset.VICE), TvVisualPreset.entries)
+
+        val cubeDay = TvTheme.resolve(TvVisualPreset.CUBE, TvThemeMode.AtlasLight)
+        assertEquals(TvVisualPreset.CUBE, cubeDay.preset)
+        assertFalse(cubeDay.isDarkAppearance)
+        assertEquals("#D92D20", cubeDay.mapFog.plannedRouteHex)
+        assertEquals("#FFFFFF", cubeDay.mapFog.routeCasingHex)
+        assertTrue(cubeDay.mapFog.routeSolid)
+        assertEquals(0f, cubeDay.mapFog.hexInteriorOpacity, 0.0001f)
+
+        val horizonDay = TvTheme.resolve(TvVisualPreset.HORIZON, TvThemeMode.AtlasLight)
+        assertEquals("#0F62FE", horizonDay.mapFog.plannedRouteHex)
+        assertEquals("#FFFFFF", horizonDay.mapFog.routeCasingHex)
+        assertEquals("#D95D39", horizonDay.mapFog.frontierStrokeHex)
+
+        val viceDark = TvTheme.resolve(TvVisualPreset.VICE, TvThemeMode.AtlasDark)
+        assertTrue(viceDark.isDarkAppearance)
+        assertEquals("#FF3B8B", viceDark.mapFog.plannedRouteHex)
+        assertEquals("#0A0D14", viceDark.mapFog.routeCasingHex)
+        assertEquals("#F5A623", viceDark.mapFog.frontierStrokeHex)
+
+        TvVisualPreset.entries.forEach { preset ->
+            TvThemeMode.entries.forEach { mode ->
+                val theme = TvTheme.resolve(preset, mode)
+                assertEquals(preset, theme.preset)
+                assertEquals(mode, theme.mode)
+                assertTrue(theme.mapFog.routeSolid)
+                assertEquals(1f, theme.colors.surfaceHudBase.alpha, 0.0001f)
+                assertEquals(1f, theme.colors.surfaceHudCard.alpha, 0.0001f)
+                if (mode == TvThemeMode.SunlightHud) {
+                    assertTrue(theme.isOpaqueSurfaceRequired)
+                    assertEquals(1f, theme.colors.surfaceGlass.alpha, 0.0001f)
+                    assertEquals(1f, theme.colors.accentPrimaryTint.alpha, 0.0001f)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun typographyV2SentenceCaseMotionHoldAndSheetDetents() {
+        val typo = TvTheme.Cube.typography
+        assertEquals(16f, typo.buttonLabel.textStyle.fontSize.value, 0.01f)
+        assertFalse(typo.buttonLabel.uppercase)
+        assertEquals(17f, typo.sectionTitle.textStyle.fontSize.value, 0.01f)
+        assertFalse(typo.sectionTitle.uppercase)
+        assertEquals(12f, typo.captionMetric.textStyle.fontSize.value, 0.01f)
+        assertEquals(64f, typo.hudSpeedHero.textStyle.fontSize.value, 0.01f)
+        assertEquals(30f, typo.hudManeuverDistance.textStyle.fontSize.value, 0.01f)
+
+        assertEquals(7, TvMotion.allSpringSpecs.size)
+        assertEquals(1500, TvMotion.holdConfirm.durationMillis)
+        assertEquals(150, TvMotion.reduceMotionCrossfade.durationMillis)
+        assertEquals(360, TvMotion.fogReveal.durationMillis)
+        assertEquals(0, TvMotion.elevationScrub.durationMillis)
+        assertEquals(160, TvMotion.tabSwitch.durationMillis)
+        assertEquals(240, TvMotion.themeCrossfade.durationMillis)
+
+        assertEquals(0f, TvHoldActionMath.progress(-100L, 1500L), 0.001f)
+        assertEquals(0.5f, TvHoldActionMath.progress(750L, 1500L), 0.001f)
+        assertEquals(1f, TvHoldActionMath.progress(2000L, 1500L), 0.001f)
+        assertEquals(TvHapticCue.LightImpact, TvHoldActionMath.hapticMilestone(0.30f, 0.34f))
+        assertEquals(TvHapticCue.MediumImpact, TvHoldActionMath.hapticMilestone(0.65f, 0.68f))
+        assertEquals(TvHapticCue.Success, TvHoldActionMath.hapticMilestone(0.98f, 1.0f))
+        assertEquals(null, TvHoldActionMath.hapticMilestone(0.40f, 0.50f))
+        assertEquals(0f, TvHoldActionMath.discreteProgress(0.2f), 0.001f)
+        assertEquals(1f / 3f, TvHoldActionMath.discreteProgress(0.5f), 0.001f)
+
+        val container = 844f
+        val peekMin = 116f
+        val peekH = TvMapDetentMetrics.heightDp(TvSheetDetent.Peek, container, peekMin)
+        val halfH = TvMapDetentMetrics.heightDp(TvSheetDetent.Half, container, peekMin)
+        val fullH = TvMapDetentMetrics.heightDp(TvSheetDetent.Full, container, peekMin)
+        assertTrue(peekH >= peekMin)
+        assertTrue(peekH < halfH)
+        assertTrue(halfH < fullH)
+        assertEquals(halfH, TvMapDetentMetrics.bottomMapPaddingDp(TvSheetDetent.Full, container, peekMin), 0.01f)
+        assertEquals(
+            TvSheetDetent.Half,
+            TvMapDetentMetrics.resolveNextDetent(TvSheetDetent.Peek, -20f, -600f, container, peekMin),
+        )
+        assertEquals(
+            TvSheetDetent.Half,
+            TvMapDetentMetrics.resolveNextDetent(TvSheetDetent.Full, 20f, 600f, container, peekMin),
+        )
     }
 }

@@ -18,6 +18,7 @@ import com.traverse.designsystem.generated.LocalTvTheme
 import com.traverse.designsystem.generated.TvFontFamilies
 import com.traverse.designsystem.generated.TvTheme
 import com.traverse.designsystem.generated.TvThemeMode
+import com.traverse.designsystem.generated.TvVisualPreset
 
 enum class TvSurfaceMode(val displayName: String) {
     Glass("Translucent Surface"),
@@ -69,11 +70,11 @@ data class TvGlassSurfaceRecipe(
     }
 }
 
-private fun TvTheme.toMaterialColorScheme(): ColorScheme = when (mode) {
-    TvThemeMode.AtlasDark -> darkColorScheme(
-        primary = colors.accentCorridor,
+private fun TvTheme.toMaterialColorScheme(): ColorScheme = if (isDarkAppearance) {
+    darkColorScheme(
+        primary = colors.accentPrimary,
         onPrimary = colors.inkOnAccent,
-        secondary = colors.accentAmber,
+        secondary = colors.accentSecondary,
         onSecondary = colors.accentAmberInk,
         background = colors.surfaceBase,
         onBackground = colors.inkPrimary,
@@ -85,10 +86,11 @@ private fun TvTheme.toMaterialColorScheme(): ColorScheme = when (mode) {
         error = colors.accentTimerRed,
         onError = colors.inkOnAccent,
     )
-    TvThemeMode.AtlasLight, TvThemeMode.SunlightHud -> lightColorScheme(
-        primary = colors.accentCorridor,
+} else {
+    lightColorScheme(
+        primary = colors.accentPrimary,
         onPrimary = colors.inkOnAccent,
-        secondary = colors.accentAmber,
+        secondary = colors.accentSecondary,
         onSecondary = colors.accentAmberInk,
         background = colors.surfaceBase,
         onBackground = colors.inkPrimary,
@@ -109,6 +111,22 @@ fun TvThemeProvider(
     content: @Composable () -> Unit,
 ) {
     val theme = remember(mode, fontFamilies) { TvTheme.resolve(mode, fontFamilies) }
+    CompositionLocalProvider(LocalTvTheme provides theme) {
+        MaterialTheme(
+            colorScheme = theme.toMaterialColorScheme(),
+            content = content,
+        )
+    }
+}
+
+@Composable
+fun TvThemeProvider(
+    preset: TvVisualPreset,
+    mode: TvThemeMode = preset.defaultMode,
+    fontFamilies: TvFontFamilies = TvFontFamilies.DeviceDefaults,
+    content: @Composable () -> Unit,
+) {
+    val theme = remember(preset, mode, fontFamilies) { TvTheme.resolve(preset, mode, fontFamilies) }
     CompositionLocalProvider(LocalTvTheme provides theme) {
         MaterialTheme(
             colorScheme = theme.toMaterialColorScheme(),
