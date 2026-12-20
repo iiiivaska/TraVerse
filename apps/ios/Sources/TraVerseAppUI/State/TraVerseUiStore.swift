@@ -827,7 +827,11 @@ public final class TraVerseUiStore: ObservableObject {
 
     private func applyLiveClimbFromElevationProfile(totalRouteMeters: Double) {
         let profile = atlasMap.reliefElevationSamplesMeters
-        guard profile.count >= 2 else { return }
+        guard profile.count >= 2 else {
+            activeRide.currentGradePercent = nil
+            activeRide.climbRemainingMeters = nil
+            return
+        }
         let climb = Self.computeActiveClimb(
             elevationProfileMeters: profile,
             totalRouteMeters: totalRouteMeters,
@@ -2153,6 +2157,8 @@ public final class TraVerseUiStore: ObservableObject {
             }
             activeRide.completedRideId = nil
             activeRide.isScreenLocked = false
+            activeRide.currentGradePercent = nil
+            activeRide.climbRemainingMeters = nil
             activeRide.maneuverDistanceText = nil
             activeRide.maneuverInstructionText = nil
             activeRide.maneuverIcon = .straight
@@ -2179,6 +2185,10 @@ public final class TraVerseUiStore: ObservableObject {
         lastLiveActivityProgress = voiceGuidance.currentRouteProgress(for: latestUserLocation)
         hasActiveVoiceRideSession = true
         activeRide.hasActivePlannedRoute = activeQuestRoutePoints.count >= 2
+        if !activeRide.hasActivePlannedRoute || atlasMap.reliefElevationSamplesMeters.count < 2 {
+            activeRide.currentGradePercent = nil
+            activeRide.climbRemainingMeters = nil
+        }
         activeRide.isMiniMapVisible = false
         activeRide.isPendingFinishUndoActive = false
         activeRide.pendingFinishUndoSecondsRemaining = 0
@@ -2472,6 +2482,8 @@ public final class TraVerseUiStore: ObservableObject {
                 )
                 appGraph?.locationSession.stopBackgroundSession()
                 intentForwarder?.loadPostRideSummary(rideId: completedId)
+                activeRide.currentGradePercent = nil
+                activeRide.climbRemainingMeters = nil
                 activeRide.phase = .summary
                 navigate(to: .postRideAntiCheat)
             }
@@ -2487,6 +2499,8 @@ public final class TraVerseUiStore: ObservableObject {
             elapsedMs: finalElapsedMs,
             newHexCount: lastActiveRideNewHexCount
         )
+        activeRide.currentGradePercent = nil
+        activeRide.climbRemainingMeters = nil
         activeRide.phase = .summary
         navigate(to: .postRideAntiCheat)
     }

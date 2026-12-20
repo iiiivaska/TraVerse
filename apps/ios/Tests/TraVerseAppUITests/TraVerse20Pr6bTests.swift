@@ -652,4 +652,155 @@ final class TraVerse20Pr6bTests: XCTestCase {
         // 5. Onboarding Step 1 (.coldStartFog) hides user location puck
         XCTAssertFalse(LiveMapLibreViewportProvider.shouldShowUserLocation(style: .coldStartFog, isLocationAuthorized: true))
     }
+
+    // MARK: - 8. Sparse Marching Squares 25km Corridor, 5000-Hex Benchmark, Multi-City & Climb Reset
+
+    func testSparseMarchingSquares25KmLCorridorPreserves100PercentOfStreets() {
+        // 25 km L-shaped corridor in Moscow: 12.6 km east (including x = 12_577 m) + 12.5 km north, spaced 105 m apart.
+        let originLat = 55.7000
+        let originLon = 37.5000
+        let metersPerDegLat = 111_320.0
+        let metersPerDegLon = metersPerDegLat * cos(originLat * .pi / 180.0)
+
+        var cells: [FogCellInput] = []
+        var id: UInt64 = 1
+        // East leg: 0 m .. 12_600 m (includes x = 12_577 m northern avenue junction)
+        var x = 0.0
+        while x <= 12_600.0 {
+            cells.append(FogCellInput(cellId: id, parentBucketId: 1, centerLat: originLat, centerLon: originLon + x / metersPerDegLon))
+            id += 1
+            x += 105.0
+        }
+        // Explicitly include exact x = 12_577 m point and north avenue from there up to 12_500 m north
+        let junctionLon = originLon + 12_577.0 / metersPerDegLon
+        var y = 0.0
+        while y <= 12_500.0 {
+            cells.append(FogCellInput(cellId: id, parentBucketId: 2, centerLat: originLat + y / metersPerDegLat, centerLon: junctionLon))
+            id += 1
+            y += 105.0
+        }
+
+        let geometry = FogUnionContourBuilder.build(cells: cells)
+        XCTAssertLessThanOrEqual(geometry.gridStepMeters, 50.0)
+        XCTAssertEqual(geometry.revealedHoles.count, 1)
+
+        // 100% of corridor points MUST be inside the merged revealed union (0 dropped streets!)
+        var missed = 0
+        for cell in cells {
+            let pt = RedactedGeoPoint(latDeg: cell.centerLat, lonDeg: cell.centerLon)
+            if !FogUnionContourBuilder.contains(pt, in: geometry) {
+                missed += 1
+            }
+        }
+        XCTAssertEqual(missed, 0, "Zero revealed corridor points may disappear under fog on a 25 km corridor")
+    }
+
+    func testSparseMarchingSquares5000HexCityNetworkBuildsUnder400MsWithFineStep() {
+        // 5,000+ hexes across a 30 km Moscow street grid (10 east-west avenues + 10 north-south avenues).
+        let originLat = 55.6200
+        let originLon = 37.3800
+        let metersPerDegLat = 111_320.0
+        let metersPerDegLon = metersPerDegLat * cos(originLat * .pi / 180.0)
+
+        var cells: [FogCellInput] = []
+        cells.reserveCapacity(5_200)
+        var id: UInt64 = 1
+        // 10 horizontal avenues x 260 points (spacing 115 m -> ~30 km) = 2,600 cells
+        for row in 0..<10 {
+            let lat = originLat + (Double(row) * 3_000.0) / metersPerDegLat
+            for stepIdx in 0..<260 {
+                let lon = originLon + (Double(stepIdx) * 115.0) / metersPerDegLon
+                cells.append(FogCellInput(cellId: id, parentBucketId: UInt64(row + 1), centerLat: lat, centerLon: lon))
+                id += 1
+            }
+        }
+        // 10 vertical avenues x 260 points (spacing 115 m -> ~30 km) = 2,600 cells -> 5,200 total
+        for col in 0..<10 {
+            let lon = originLon + (Double(col) * 3_000.0) / metersPerDegLon
+            for stepIdx in 0..<260 {
+                let lat = originLat + (Double(stepIdx) * 115.0) / metersPerDegLat
+                cells.append(FogCellInput(cellId: id, parentBucketId: UInt64(col + 20), centerLat: lat, centerLon: lon))
+                id += 1
+            }
+        }
+        XCTAssertGreaterThanOrEqual(cells.count, 5_000)
+
+        let t0 = CFAbsoluteTimeGetCurrent()
+        let geometry = FogUnionContourBuilder.build(cells: cells)
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - t0) * 1_000.0
+
+        XCTAssertLessThanOrEqual(geometry.gridStepMeters, 50.0)
+        XCTAssertFalse(geometry.revealedHoles.isEmpty)
+        XCTAssertLessThan(elapsedMs, 400.0, "Sparse Marching Squares for \(cells.count) hexes took \(elapsedMs) ms (budget < 400 ms)")
+
+        // Spot-check sample points across all corners & center of the 30 km city network
+        for idx in stride(from: 0, to: cells.count, by: 25) {
+            let pt = RedactedGeoPoint(latDeg: cells[idx].centerLat, lonDeg: cells[idx].centerLon)
+            XCTAssertTrue(FogUnionContourBuilder.contains(pt, in: geometry), "Sample hex #\(idx) missing from 30 km city union")
+        }
+    }
+
+    func testSparseMarchingSquaresMultiCityPerClusterProjectionNoDistortion() {
+        // Moscow (55.7558, 37.6173) + Minsk (53.9006, 27.5590) simultaneously revealed
+        let moscow: [FogCellInput] = [
+            FogCellInput(cellId: 101, parentBucketId: 1, centerLat: 55.7558, centerLon: 37.6173),
+            FogCellInput(cellId: 102, parentBucketId: 1, centerLat: 55.7558, centerLon: 37.6190),
+        ]
+        let minsk: [FogCellInput] = [
+            FogCellInput(cellId: 201, parentBucketId: 2, centerLat: 53.9006, centerLon: 27.5590),
+            FogCellInput(cellId: 202, parentBucketId: 2, centerLat: 53.9006, centerLon: 27.5606),
+        ]
+
+        let combined = FogUnionContourBuilder.build(cells: moscow + minsk)
+        XCTAssertEqual(combined.revealedHoles.count, 2)
+        for cell in moscow + minsk {
+            XCTAssertTrue(
+                FogUnionContourBuilder.contains(RedactedGeoPoint(latDeg: cell.centerLat, lonDeg: cell.centerLon), in: combined)
+            )
+        }
+
+        // Verify Minsk ring width in meters matches ~2x revealRadius + center separation (no latitude cos distortion from Moscow)
+        let minskRing = combined.revealedHoles.first { ring in
+            ring.contains { abs($0.lonDeg - 27.56) < 0.05 }
+        }
+        XCTAssertNotNil(minskRing)
+        if let minskRing {
+            let minLat = minskRing.map(\.latDeg).min() ?? 0
+            let maxLat = minskRing.map(\.latDeg).max() ?? 0
+            let heightMeters = (maxLat - minLat) * 111_320.0
+            XCTAssertGreaterThan(heightMeters, 150.0)
+            XCTAssertLessThan(heightMeters, 220.0)
+        }
+    }
+
+    @MainActor
+    func testNewFreeRideResetsStaleClimbGradeAndRemainingMeters() {
+        let store = TraVerseUiStore(initialRoute: .mapHomeDefault)
+        store.atlasMap.reliefElevationSamplesMeters = [120, 134, 148, 162]
+        store.setActiveQuestRoute(
+            [
+                RedactedGeoPoint(latDeg: 55.75, lonDeg: 37.61),
+                RedactedGeoPoint(latDeg: 55.755, lonDeg: 37.61),
+            ],
+            totalDistanceMeters: 600.0
+        )
+        store.startQuestRide(questTitle: "Подъём")
+        store.activeRide.currentGradePercent = 6.4
+        store.activeRide.climbRemainingMeters = 340
+        XCTAssertTrue(store.activeRide.showsClimbCard)
+
+        store.finishActiveRide()
+        XCTAssertNil(store.activeRide.currentGradePercent)
+        XCTAssertNil(store.activeRide.climbRemainingMeters)
+
+        // Start a fresh free ride with no planned route and no elevation profile -> climb stays nil
+        store.atlasMap.reliefElevationSamplesMeters = []
+        store.setActiveQuestRoute([], totalDistanceMeters: 0.0)
+        store.activeRide.currentGradePercent = 5.2
+        store.activeRide.climbRemainingMeters = 210
+        store.startQuestRide(questTitle: nil)
+        XCTAssertNil(store.activeRide.currentGradePercent)
+        XCTAssertNil(store.activeRide.climbRemainingMeters)
+        XCTAssertFalse(store.activeRide.showsClimbCard)
+    }
 }

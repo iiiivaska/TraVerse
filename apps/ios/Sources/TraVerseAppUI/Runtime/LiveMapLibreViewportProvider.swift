@@ -177,6 +177,8 @@ public enum VectorFogLayerPolicy {
     public static let frontierHaloWidthPt: Double = 3.0
     public static let frontierHaloMaxOpacity: Double = 0.14
     public static let revealUnionRadiusMeters: Double = 92.0
+    public static let sparseGridStepMeters: Double = 42.0
+    public static let simplifyToleranceMeters: Double = 2.5
 
     public static func fogFillOpacity(for theme: TvTheme) -> Double {
         min(max(theme.mapFog.fog.alpha, 0.0), 1.0)
@@ -191,6 +193,19 @@ public struct FogUnionGeometry: Sendable, Equatable {
     public let revealedHoles: [[RedactedGeoPoint]]
     public let enclosedFogIslands: [[RedactedGeoPoint]]
     public let frontierRings: [[RedactedGeoPoint]]
+    public let gridStepMeters: Double
+
+    public init(
+        revealedHoles: [[RedactedGeoPoint]],
+        enclosedFogIslands: [[RedactedGeoPoint]],
+        frontierRings: [[RedactedGeoPoint]],
+        gridStepMeters: Double = VectorFogLayerPolicy.sparseGridStepMeters
+    ) {
+        self.revealedHoles = revealedHoles
+        self.enclosedFogIslands = enclosedFogIslands
+        self.frontierRings = frontierRings
+        self.gridStepMeters = gridStepMeters
+    }
 
     public static let empty = FogUnionGeometry(revealedHoles: [], enclosedFogIslands: [], frontierRings: [])
 }
@@ -201,60 +216,76 @@ public enum FogUnionContourBuilder {
         var y: Double
     }
 
-    private struct GridBucket: Hashable {
-        let x: Int
-        let y: Int
+    private struct GeoCell: Sendable {
+        let lat: Double
+        let lon: Double
     }
 
-    private struct EdgeKey: Hashable {
-        let x: Int
-        let y: Int
-        let horizontal: Bool
+    private struct GeoBucket: Hashable {
+        let latBin: Int
+        let lonBin: Int
     }
 
     private struct DirectedSegment {
-        let fromKey: EdgeKey
-        let toKey: EdgeKey
+        let fromKey: Int64
+        let toKey: Int64
         let fromPoint: Vec2
         let toPoint: Vec2
     }
 
+    private static let coordBias: Int64 = 1 << 27
+    private static let coordMask: Int64 = (1 << 28) - 1
+
+    @inline(__always)
+    private static func packNode(_ ix: Int, _ iy: Int) -> Int64 {
+        (Int64(ix) + coordBias) << 28 | ((Int64(iy) + coordBias) & coordMask)
+    }
+
+    @inline(__always)
+    private static func unpackNode(_ key: Int64) -> (Int, Int) {
+        let ix = Int((key >> 28) - coordBias)
+        let iy = Int((key & coordMask) - coordBias)
+        return (ix, iy)
+    }
+
+    @inline(__always)
+    private static func packEdge(_ ix: Int, _ iy: Int, horizontal: Bool) -> Int64 {
+        ((Int64(ix) + coordBias) << 29)
+            | (((Int64(iy) + coordBias) & coordMask) << 1)
+            | (horizontal ? 1 : 0)
+    }
+
     public static func build(
         cells: [FogCellInput],
-        revealRadiusMeters: Double = VectorFogLayerPolicy.revealUnionRadiusMeters
+        revealRadiusMeters: Double = VectorFogLayerPolicy.revealUnionRadiusMeters,
+        gridStepMeters: Double = VectorFogLayerPolicy.sparseGridStepMeters,
+        simplifyToleranceMeters: Double = VectorFogLayerPolicy.simplifyToleranceMeters
     ) -> FogUnionGeometry {
         guard !cells.isEmpty else { return .empty }
         let radius = max(30.0, revealRadiusMeters)
+        // INVARIANT: Sparse step stays strictly < 0.5 * radius so 50+ km city loops never drop streets between grid lines.
+        let step = min(max(12.0, gridStepMeters), radius * 0.48)
 
-        // Deduplicate & project into local equirectangular meters around centroid.
-        let meanLat = cells.reduce(0.0) { $0 + $1.centerLat } / Double(cells.count)
-        let meanLon = cells.reduce(0.0) { $0 + $1.centerLon } / Double(cells.count)
-        let metersPerDegLat = 111_320.0
-        let cosLat = max(0.15, cos(meanLat * .pi / 180.0))
-        let metersPerDegLon = metersPerDegLat * cosLat
-
-        var points: [Vec2] = []
-        points.reserveCapacity(cells.count)
-        for cell in cells where cell.centerLat.isFinite && cell.centerLon.isFinite {
-            let x = (cell.centerLon - meanLon) * metersPerDegLon
-            let y = (cell.centerLat - meanLat) * metersPerDegLat
-            points.append(Vec2(x: x, y: y))
+        var validCells: [GeoCell] = []
+        validCells.reserveCapacity(cells.count)
+        for cell in cells where cell.centerLat.isFinite && cell.centerLon.isFinite
+            && (-85.0...85.0).contains(cell.centerLat)
+            && (-180.0...180.0).contains(cell.centerLon) {
+            validCells.append(GeoCell(lat: cell.centerLat, lon: cell.centerLon))
         }
-        guard !points.isEmpty else { return .empty }
+        guard !validCells.isEmpty else { return .empty }
 
-        let clusters = clusterPoints(points, linkDistanceMeters: radius * 3.1)
+        let clusters = clusterGeoCells(validCells, linkDistanceMeters: radius * 3.1)
         var revealedHoles: [[RedactedGeoPoint]] = []
         var enclosedFogIslands: [[RedactedGeoPoint]] = []
         var frontierRings: [[RedactedGeoPoint]] = []
 
         for cluster in clusters {
-            let (holes, islands) = extractClusterContours(
-                points: cluster,
+            let (holes, islands) = extractSparseClusterContours(
+                cells: cluster,
                 radius: radius,
-                meanLat: meanLat,
-                meanLon: meanLon,
-                metersPerDegLat: metersPerDegLat,
-                metersPerDegLon: metersPerDegLon
+                step: step,
+                simplifyToleranceMeters: simplifyToleranceMeters
             )
             revealedHoles.append(contentsOf: holes)
             enclosedFogIslands.append(contentsOf: islands)
@@ -265,45 +296,57 @@ public enum FogUnionContourBuilder {
         return FogUnionGeometry(
             revealedHoles: revealedHoles,
             enclosedFogIslands: enclosedFogIslands,
-            frontierRings: frontierRings
+            frontierRings: frontierRings,
+            gridStepMeters: step
         )
     }
 
-    private static func clusterPoints(_ points: [Vec2], linkDistanceMeters: Double) -> [[Vec2]] {
-        let cellSize = max(50.0, linkDistanceMeters)
+    private static func clusterGeoCells(_ cells: [GeoCell], linkDistanceMeters: Double) -> [[GeoCell]] {
+        let metersPerDegLat = 111_320.0
+        let latStepDeg = max(1e-5, linkDistanceMeters / metersPerDegLat)
+        let lonStepDeg = latStepDeg * 2.0
         let linkSq = linkDistanceMeters * linkDistanceMeters
-        var buckets: [GridBucket: [Int]] = [:]
-        buckets.reserveCapacity(points.count)
-        for (idx, p) in points.enumerated() {
-            let key = GridBucket(x: Int(floor(p.x / cellSize)), y: Int(floor(p.y / cellSize)))
+
+        var buckets: [GeoBucket: [Int]] = [:]
+        buckets.reserveCapacity(cells.count)
+        for (idx, c) in cells.enumerated() {
+            let key = GeoBucket(
+                latBin: Int(floor(c.lat / latStepDeg)),
+                lonBin: Int(floor(c.lon / lonStepDeg))
+            )
             buckets[key, default: []].append(idx)
         }
 
-        var visited = Array(repeating: false, count: points.count)
-        var result: [[Vec2]] = []
+        var visited = Array(repeating: false, count: cells.count)
+        var result: [[GeoCell]] = []
         var queue: [Int] = []
 
-        for startIdx in 0..<points.count where !visited[startIdx] {
+        for startIdx in 0..<cells.count where !visited[startIdx] {
             visited[startIdx] = true
             queue.removeAll(keepingCapacity: true)
             queue.append(startIdx)
-            var cluster: [Vec2] = []
+            var cluster: [GeoCell] = []
             var head = 0
             while head < queue.count {
                 let cur = queue[head]
                 head += 1
-                let p = points[cur]
-                cluster.append(p)
-                let bx = Int(floor(p.x / cellSize))
-                let by = Int(floor(p.y / cellSize))
-                for dx in -1...1 {
-                    for dy in -1...1 {
-                        guard let candidates = buckets[GridBucket(x: bx + dx, y: by + dy)] else { continue }
+                let a = cells[cur]
+                cluster.append(a)
+                let latBin = Int(floor(a.lat / latStepDeg))
+                let lonBin = Int(floor(a.lon / lonStepDeg))
+                let cosLat = max(0.15, cos(a.lat * .pi / 180.0))
+                let lonSearchHalf = max(1, Int(ceil(1.0 / (2.0 * cosLat))))
+                for dLat in -1...1 {
+                    for dLon in -lonSearchHalf...lonSearchHalf {
+                        guard let candidates = buckets[GeoBucket(latBin: latBin + dLat, lonBin: lonBin + dLon)] else {
+                            continue
+                        }
                         for other in candidates where !visited[other] {
-                            let q = points[other]
-                            let ddx = p.x - q.x
-                            let ddy = p.y - q.y
-                            if ddx * ddx + ddy * ddy <= linkSq {
+                            let b = cells[other]
+                            let dy = (b.lat - a.lat) * metersPerDegLat
+                            let midCos = max(0.15, cos(((a.lat + b.lat) * 0.5) * .pi / 180.0))
+                            let dx = (b.lon - a.lon) * metersPerDegLat * midCos
+                            if dx * dx + dy * dy <= linkSq {
                                 visited[other] = true
                                 queue.append(other)
                             }
@@ -316,168 +359,194 @@ public enum FogUnionContourBuilder {
         return result
     }
 
-    private static func extractClusterContours(
-        points: [Vec2],
+    private static func extractSparseClusterContours(
+        cells: [GeoCell],
         radius: Double,
-        meanLat: Double,
-        meanLon: Double,
-        metersPerDegLat: Double,
-        metersPerDegLon: Double
+        step: Double,
+        simplifyToleranceMeters: Double
     ) -> (holes: [[RedactedGeoPoint]], islands: [[RedactedGeoPoint]]) {
-        var minX = points[0].x
-        var maxX = points[0].x
-        var minY = points[0].y
-        var maxY = points[0].y
-        for p in points {
-            minX = min(minX, p.x)
-            maxX = max(maxX, p.x)
-            minY = min(minY, p.y)
-            maxY = max(maxY, p.y)
+        // Per-cluster local tangent projection eliminates multi-city latitude distortion (e.g. Moscow + Minsk + SPb).
+        let invCount = 1.0 / Double(cells.count)
+        var sumLat = 0.0
+        var sumLon = 0.0
+        for c in cells {
+            sumLat += c.lat
+            sumLon += c.lon
         }
+        let meanLat = sumLat * invCount
+        let meanLon = sumLon * invCount
+        let metersPerDegLat = 111_320.0
+        let cosLat = max(0.15, cos(meanLat * .pi / 180.0))
+        let metersPerDegLon = metersPerDegLat * cosLat
 
-        let span = max(maxX - minX, maxY - minY)
-        let step = max(12.0, (span + radius * 4.0) / 76.0)
-        let pad = radius + step * 2.5
-        let originX = minX - pad
-        let originY = minY - pad
-        let cols = max(4, Int(ceil((maxX + pad - originX) / step)))
-        let rows = max(4, Int(ceil((maxY + pad - originY) / step)))
+        // Cutoff > radius + sqrt(2) * step guarantees every corner of any active Marching Squares cell is populated.
+        let cutoff = radius + step * 1.5
+        let cutoffSq = cutoff * cutoff
+        let radiusSq = radius * radius
+        let outsideFallbackDist = cutoff - radius
+        let invStep = 1.0 / step
 
-        let bucketSize = radius
-        var spatial: [GridBucket: [Vec2]] = [:]
-        spatial.reserveCapacity(points.count)
-        for p in points {
-            let key = GridBucket(x: Int(floor(p.x / bucketSize)), y: Int(floor(p.y / bucketSize)))
-            spatial[key, default: []].append(p)
-        }
+        // O(K) sparse distance splat around each revealed cell only (zero scanning of empty fog).
+        var nodeMinDistSq: [Int64: Double] = [:]
+        nodeMinDistSq.reserveCapacity(cells.count * 12)
 
-        func signedDistance(x: Double, y: Double) -> Double {
-            let bx = Int(floor(x / bucketSize))
-            let by = Int(floor(y / bucketSize))
-            var minDistSq = Double.greatestFiniteMagnitude
-            for dx in -2...2 {
-                for dy in -2...2 {
-                    guard let list = spatial[GridBucket(x: bx + dx, y: by + dy)] else { continue }
-                    for pt in list {
-                        let ddx = x - pt.x
-                        let ddy = y - pt.y
-                        let d2 = ddx * ddx + ddy * ddy
-                        if d2 < minDistSq { minDistSq = d2 }
+        for c in cells {
+            let px = (c.lon - meanLon) * metersPerDegLon
+            let py = (c.lat - meanLat) * metersPerDegLat
+            let minIx = Int(floor((px - cutoff) * invStep))
+            let maxIx = Int(ceil((px + cutoff) * invStep))
+            let minIy = Int(floor((py - cutoff) * invStep))
+            let maxIy = Int(ceil((py + cutoff) * invStep))
+
+            for iy in minIy...maxIy {
+                let dy = Double(iy) * step - py
+                let dy2 = dy * dy
+                if dy2 > cutoffSq { continue }
+                for ix in minIx...maxIx {
+                    let dx = Double(ix) * step - px
+                    let d2 = dx * dx + dy2
+                    if d2 <= cutoffSq {
+                        let key = packNode(ix, iy)
+                        if let existing = nodeMinDistSq[key] {
+                            if d2 < existing {
+                                nodeMinDistSq[key] = d2
+                            }
+                        } else {
+                            nodeMinDistSq[key] = d2
+                        }
                     }
                 }
             }
-            if minDistSq == Double.greatestFiniteMagnitude {
-                return radius * 2.0
-            }
-            return sqrt(minDistSq) - radius
         }
 
-        let strideX = cols + 1
-        var field = Array(repeating: 0.0, count: (rows + 1) * strideX)
-        for j in 0...rows {
-            let py = originY + Double(j) * step
-            let rowOffset = j * strideX
-            for i in 0...cols {
-                let px = originX + Double(i) * step
-                field[rowOffset + i] = signedDistance(x: px, y: py)
-            }
+        // Collect only boundary-touching Marching Squares cells (skip deep interior nodes surrounded on all 8 sides).
+        var activeSquares: Set<Int64> = []
+        activeSquares.reserveCapacity(nodeMinDistSq.count / 2)
+
+        for (nodeKey, d2) in nodeMinDistSq where d2 < radiusSq {
+            let (ix, iy) = unpackNode(nodeKey)
+            let isInterior =
+                (nodeMinDistSq[packNode(ix - 1, iy)] ?? cutoffSq) < radiusSq
+                && (nodeMinDistSq[packNode(ix + 1, iy)] ?? cutoffSq) < radiusSq
+                && (nodeMinDistSq[packNode(ix, iy - 1)] ?? cutoffSq) < radiusSq
+                && (nodeMinDistSq[packNode(ix, iy + 1)] ?? cutoffSq) < radiusSq
+                && (nodeMinDistSq[packNode(ix - 1, iy - 1)] ?? cutoffSq) < radiusSq
+                && (nodeMinDistSq[packNode(ix + 1, iy - 1)] ?? cutoffSq) < radiusSq
+                && (nodeMinDistSq[packNode(ix - 1, iy + 1)] ?? cutoffSq) < radiusSq
+                && (nodeMinDistSq[packNode(ix + 1, iy + 1)] ?? cutoffSq) < radiusSq
+            if isInterior { continue }
+
+            activeSquares.insert(packNode(ix - 1, iy - 1))
+            activeSquares.insert(packNode(ix, iy - 1))
+            activeSquares.insert(packNode(ix - 1, iy))
+            activeSquares.insert(packNode(ix, iy))
         }
 
+        @inline(__always)
+        func signedDist(_ ix: Int, _ iy: Int) -> Double {
+            if let d2 = nodeMinDistSq[packNode(ix, iy)] {
+                return sqrt(d2) - radius
+            }
+            return outsideFallbackDist
+        }
+
+        @inline(__always)
         func interp(_ v0: Double, _ v1: Double) -> Double {
             let denom = v0 - v1
             guard abs(denom) > 1e-9 else { return 0.5 }
             return min(max(v0 / denom, 0.01), 0.99)
         }
 
-        var outgoing: [EdgeKey: [DirectedSegment]] = [:]
-        for j in 0..<rows {
-            let y0 = originY + Double(j) * step
+        var outgoing: [Int64: [DirectedSegment]] = [:]
+        outgoing.reserveCapacity(activeSquares.count * 2)
+
+        for sqKey in activeSquares {
+            let (i, j) = unpackNode(sqKey)
+            let dBL = signedDist(i, j)
+            let dBR = signedDist(i + 1, j)
+            let dTR = signedDist(i + 1, j + 1)
+            let dTL = signedDist(i, j + 1)
+
+            let mask = (dBL < 0 ? 1 : 0)
+                | (dBR < 0 ? 2 : 0)
+                | (dTR < 0 ? 4 : 0)
+                | (dTL < 0 ? 8 : 0)
+            if mask == 0 || mask == 15 { continue }
+
+            let x0 = Double(i) * step
+            let x1 = x0 + step
+            let y0 = Double(j) * step
             let y1 = y0 + step
-            let row0 = j * strideX
-            let row1 = (j + 1) * strideX
-            for i in 0..<cols {
-                let dBL = field[row0 + i]
-                let dBR = field[row0 + i + 1]
-                let dTR = field[row1 + i + 1]
-                let dTL = field[row1 + i]
 
-                let mask = (dBL < 0 ? 1 : 0)
-                    | (dBR < 0 ? 2 : 0)
-                    | (dTR < 0 ? 4 : 0)
-                    | (dTL < 0 ? 8 : 0)
-                if mask == 0 || mask == 15 { continue }
+            let kBottom = packEdge(i, j, horizontal: true)
+            let kTop = packEdge(i, j + 1, horizontal: true)
+            let kLeft = packEdge(i, j, horizontal: false)
+            let kRight = packEdge(i + 1, j, horizontal: false)
 
-                let x0 = originX + Double(i) * step
-                let x1 = x0 + step
+            let pBottom = Vec2(x: x0 + interp(dBL, dBR) * step, y: y0)
+            let pTop = Vec2(x: x0 + interp(dTL, dTR) * step, y: y1)
+            let pLeft = Vec2(x: x0, y: y0 + interp(dBL, dTL) * step)
+            let pRight = Vec2(x: x1, y: y0 + interp(dBR, dTR) * step)
 
-                let kBottom = EdgeKey(x: i, y: j, horizontal: true)
-                let kTop = EdgeKey(x: i, y: j + 1, horizontal: true)
-                let kLeft = EdgeKey(x: i, y: j, horizontal: false)
-                let kRight = EdgeKey(x: i + 1, y: j, horizontal: false)
+            @inline(__always)
+            func emit(_ fk: Int64, _ fp: Vec2, _ tk: Int64, _ tp: Vec2) {
+                outgoing[fk, default: []].append(
+                    DirectedSegment(fromKey: fk, toKey: tk, fromPoint: fp, toPoint: tp)
+                )
+            }
 
-                let pBottom = Vec2(x: x0 + interp(dBL, dBR) * step, y: y0)
-                let pTop = Vec2(x: x0 + interp(dTL, dTR) * step, y: y1)
-                let pLeft = Vec2(x: x0, y: y0 + interp(dBL, dTL) * step)
-                let pRight = Vec2(x: x1, y: y0 + interp(dBR, dTR) * step)
-
-                func emit(_ fk: EdgeKey, _ fp: Vec2, _ tk: EdgeKey, _ tp: Vec2) {
-                    outgoing[fk, default: []].append(
-                        DirectedSegment(fromKey: fk, toKey: tk, fromPoint: fp, toPoint: tp)
-                    )
-                }
-
-                // CCW winding around revealed (d < 0) keeps revealed on the LEFT.
-                switch mask {
-                case 1:
-                    emit(kBottom, pBottom, kLeft, pLeft)
-                case 2:
-                    emit(kRight, pRight, kBottom, pBottom)
-                case 3:
-                    emit(kRight, pRight, kLeft, pLeft)
-                case 4:
-                    emit(kTop, pTop, kRight, pRight)
-                case 5:
-                    let dCenter = 0.25 * (dBL + dBR + dTR + dTL)
-                    if dCenter < 0 {
-                        emit(kBottom, pBottom, kRight, pRight)
-                        emit(kTop, pTop, kLeft, pLeft)
-                    } else {
-                        emit(kBottom, pBottom, kLeft, pLeft)
-                        emit(kTop, pTop, kRight, pRight)
-                    }
-                case 6:
-                    emit(kTop, pTop, kBottom, pBottom)
-                case 7:
-                    emit(kTop, pTop, kLeft, pLeft)
-                case 8:
-                    emit(kLeft, pLeft, kTop, pTop)
-                case 9:
-                    emit(kBottom, pBottom, kTop, pTop)
-                case 10:
-                    let dCenter = 0.25 * (dBL + dBR + dTR + dTL)
-                    if dCenter < 0 {
-                        emit(kLeft, pLeft, kBottom, pBottom)
-                        emit(kRight, pRight, kTop, pTop)
-                    } else {
-                        emit(kRight, pRight, kBottom, pBottom)
-                        emit(kLeft, pLeft, kTop, pTop)
-                    }
-                case 11:
-                    emit(kRight, pRight, kTop, pTop)
-                case 12:
-                    emit(kLeft, pLeft, kRight, pRight)
-                case 13:
+            // CCW winding around revealed (d < 0) keeps revealed on the LEFT.
+            switch mask {
+            case 1:
+                emit(kBottom, pBottom, kLeft, pLeft)
+            case 2:
+                emit(kRight, pRight, kBottom, pBottom)
+            case 3:
+                emit(kRight, pRight, kLeft, pLeft)
+            case 4:
+                emit(kTop, pTop, kRight, pRight)
+            case 5:
+                let dCenter = 0.25 * (dBL + dBR + dTR + dTL)
+                if dCenter < 0 {
                     emit(kBottom, pBottom, kRight, pRight)
-                case 14:
-                    emit(kLeft, pLeft, kBottom, pBottom)
-                default:
-                    break
+                    emit(kTop, pTop, kLeft, pLeft)
+                } else {
+                    emit(kBottom, pBottom, kLeft, pLeft)
+                    emit(kTop, pTop, kRight, pRight)
                 }
+            case 6:
+                emit(kTop, pTop, kBottom, pBottom)
+            case 7:
+                emit(kTop, pTop, kLeft, pLeft)
+            case 8:
+                emit(kLeft, pLeft, kTop, pTop)
+            case 9:
+                emit(kBottom, pBottom, kTop, pTop)
+            case 10:
+                let dCenter = 0.25 * (dBL + dBR + dTR + dTL)
+                if dCenter < 0 {
+                    emit(kLeft, pLeft, kBottom, pBottom)
+                    emit(kRight, pRight, kTop, pTop)
+                } else {
+                    emit(kRight, pRight, kBottom, pBottom)
+                    emit(kLeft, pLeft, kTop, pTop)
+                }
+            case 11:
+                emit(kRight, pRight, kTop, pTop)
+            case 12:
+                emit(kLeft, pLeft, kRight, pRight)
+            case 13:
+                emit(kBottom, pBottom, kRight, pRight)
+            case 14:
+                emit(kLeft, pLeft, kBottom, pBottom)
+            default:
+                break
             }
         }
 
         var holes: [[RedactedGeoPoint]] = []
         var islands: [[RedactedGeoPoint]] = []
+        let maxLoopSafety = max(20_000, activeSquares.count * 4)
 
         while let startKey = outgoing.keys.first {
             guard var bucket = outgoing[startKey], !bucket.isEmpty else {
@@ -494,7 +563,7 @@ public enum FogUnionContourBuilder {
             var loop: [Vec2] = [firstSeg.fromPoint, firstSeg.toPoint]
             var currentKey = firstSeg.toKey
             var safety = 0
-            while currentKey != startKey && safety < 20_000 {
+            while currentKey != startKey && safety < maxLoopSafety {
                 safety += 1
                 guard var nextBucket = outgoing[currentKey], !nextBucket.isEmpty else { break }
                 let seg = nextBucket.removeLast()
@@ -512,10 +581,11 @@ public enum FogUnionContourBuilder {
                 loop.removeLast()
             }
             let smoothed = chaikinSmoothClosed(loop)
-            guard smoothed.count >= 3 else { continue }
+            let simplified = simplifyClosedRing(smoothed, tolerance: max(0.5, simplifyToleranceMeters))
+            guard simplified.count >= 3 else { continue }
 
-            let area = signedPolygonArea(smoothed)
-            var geoRing: [RedactedGeoPoint] = smoothed.map { v in
+            let area = signedPolygonArea(simplified)
+            var geoRing: [RedactedGeoPoint] = simplified.map { v in
                 RedactedGeoPoint(
                     latDeg: meanLat + v.y / metersPerDegLat,
                     lonDeg: meanLon + v.x / metersPerDegLon
@@ -547,6 +617,90 @@ public enum FogUnionContourBuilder {
         return out
     }
 
+    private static func simplifyClosedRing(_ ring: [Vec2], tolerance: Double) -> [Vec2] {
+        guard ring.count > 4, tolerance > 0 else { return ring }
+        let tolSq = tolerance * tolerance
+
+        // Split closed ring at farthest vertex from ring[0], run iterative Douglas-Peucker on both arcs.
+        let p0 = ring[0]
+        var splitIdx = ring.count / 2
+        var maxDistSq = -1.0
+        for i in 1..<ring.count {
+            let dx = ring[i].x - p0.x
+            let dy = ring[i].y - p0.y
+            let d2 = dx * dx + dy * dy
+            if d2 > maxDistSq {
+                maxDistSq = d2
+                splitIdx = i
+            }
+        }
+
+        let arcA = Array(ring[0...splitIdx])
+        var arcB = Array(ring[splitIdx..<ring.count])
+        arcB.append(ring[0])
+
+        let simpA = douglasPeucker(arcA, tolSq: tolSq)
+        let simpB = douglasPeucker(arcB, tolSq: tolSq)
+
+        var merged = simpA
+        if simpB.count > 2 {
+            merged.append(contentsOf: simpB[1..<(simpB.count - 1)])
+        }
+        return merged.count >= 3 ? merged : ring
+    }
+
+    private static func douglasPeucker(_ pts: [Vec2], tolSq: Double) -> [Vec2] {
+        guard pts.count > 2 else { return pts }
+        var keep = Array(repeating: false, count: pts.count)
+        keep[0] = true
+        keep[pts.count - 1] = true
+
+        var stack: [(Int, Int)] = [(0, pts.count - 1)]
+        while let (start, end) = stack.popLast() {
+            guard end > start + 1 else { continue }
+            let a = pts[start]
+            let b = pts[end]
+            let abx = b.x - a.x
+            let aby = b.y - a.y
+            let abLenSq = abx * abx + aby * aby
+
+            var bestIdx = -1
+            var bestDistSq = -1.0
+            for idx in (start + 1)..<end {
+                let p = pts[idx]
+                let distSq: Double
+                if abLenSq <= 1e-12 {
+                    let dx = p.x - a.x
+                    let dy = p.y - a.y
+                    distSq = dx * dx + dy * dy
+                } else {
+                    let t = min(1.0, max(0.0, ((p.x - a.x) * abx + (p.y - a.y) * aby) / abLenSq))
+                    let projX = a.x + t * abx
+                    let projY = a.y + t * aby
+                    let dx = p.x - projX
+                    let dy = p.y - projY
+                    distSq = dx * dx + dy * dy
+                }
+                if distSq > bestDistSq {
+                    bestDistSq = distSq
+                    bestIdx = idx
+                }
+            }
+            if bestIdx != -1 && bestDistSq > tolSq {
+                keep[bestIdx] = true
+                stack.append((start, bestIdx))
+                stack.append((bestIdx, end))
+            }
+        }
+
+        var out: [Vec2] = []
+        out.reserveCapacity(pts.count)
+        for i in 0..<pts.count where keep[i] {
+            out.append(pts[i])
+        }
+        return out
+    }
+
     private static func signedPolygonArea(_ ring: [Vec2]) -> Double {
         guard ring.count >= 3 else { return 0.0 }
         var sum = 0.0
@@ -556,6 +710,37 @@ public enum FogUnionContourBuilder {
             sum += a.x * b.y - b.x * a.y
         }
         return 0.5 * sum
+    }
+
+    /// Ray-casting point-in-polygon check (excluding any enclosed fog islands) for verification & tests.
+    public static func contains(_ point: RedactedGeoPoint, in geometry: FogUnionGeometry) -> Bool {
+        var insideAnyHole = false
+        for ring in geometry.revealedHoles where pointInRing(point, ring: ring) {
+            insideAnyHole = true
+            break
+        }
+        guard insideAnyHole else { return false }
+        for island in geometry.enclosedFogIslands where pointInRing(point, ring: island) {
+            return false
+        }
+        return true
+    }
+
+    private static func pointInRing(_ p: RedactedGeoPoint, ring: [RedactedGeoPoint]) -> Bool {
+        guard ring.count >= 3 else { return false }
+        var inside = false
+        var j = ring.count - 1
+        for i in 0..<ring.count {
+            let yi = ring[i].latDeg
+            let xi = ring[i].lonDeg
+            let yj = ring[j].latDeg
+            let xj = ring[j].lonDeg
+            let intersects = ((yi > p.latDeg) != (yj > p.latDeg))
+                && (p.lonDeg < (xj - xi) * (p.latDeg - yi) / ((yj - yi) == 0 ? 1e-12 : (yj - yi)) + xi)
+            if intersects { inside.toggle() }
+            j = i
+        }
+        return inside
     }
 }
 
@@ -587,6 +772,11 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     public var onUserCameraGesture: (@MainActor (_ bearingDeg: Double) -> Void)?
     public private(set) var maskedPrivacyZones: [NativeCircle] = []
     private var reloadID: UInt64 = 0
+    private var cellsRevision: UInt64 = 0
+    private var privacyZonesRevision: UInt64 = 0
+    private var cachedUnmaskedFogUnion: (cellsRevision: UInt64, geometry: FogUnionGeometry)?
+    private var cachedMaskedFogUnion: (cellsRevision: UInt64, privacyRevision: UInt64, geometry: FogUnionGeometry)?
+    private var maskedPrecomputeTask: Task<Void, Never>?
     private let viewports = NSHashTable<AtlasFogViewport>.weakObjects()
     public private(set) var center: RedactedGeoPoint
     #if canImport(MapLibre) && canImport(UIKit)
@@ -859,11 +1049,52 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         }
         guard !same else { return }
         maskedPrivacyZones = zones
+        privacyZonesRevision &+= 1
+        cachedMaskedFogUnion = nil
+        let targetCellsRevision = cellsRevision
+        let targetPrivacyRevision = privacyZonesRevision
+        let currentCells = cells
+        let zonesSnapshot = zones
+        maskedPrecomputeTask?.cancel()
+        if !currentCells.isEmpty && !zonesSnapshot.isEmpty {
+            maskedPrecomputeTask = Task { @MainActor [weak self] in
+                let built = await Task.detached(priority: .utility) {
+                    let filtered = LiveMapLibreViewportProvider.filterCells(currentCells, excluding: zonesSnapshot)
+                    return FogUnionContourBuilder.build(cells: filtered)
+                }.value
+                guard !Task.isCancelled,
+                      let self,
+                      self.cellsRevision == targetCellsRevision,
+                      self.privacyZonesRevision == targetPrivacyRevision else { return }
+                self.cachedMaskedFogUnion = (targetCellsRevision, targetPrivacyRevision, built)
+            }
+        }
         for viewport in viewports.allObjects where viewport.excludesPrivacyZones {
             let filtered = Self.filterCells(cells, excluding: zones)
             try? viewport.replaceCells(filtered)
         }
         revision &+= 1
+    }
+
+    public func cachedOrBuildFogUnionGeometry(maskPrivacyZones: Bool) -> FogUnionGeometry {
+        guard !cells.isEmpty else { return .empty }
+        if !maskPrivacyZones || maskedPrivacyZones.isEmpty {
+            if let cached = cachedUnmaskedFogUnion, cached.cellsRevision == cellsRevision {
+                return cached.geometry
+            }
+            let built = FogUnionContourBuilder.build(cells: cells)
+            cachedUnmaskedFogUnion = (cellsRevision, built)
+            return built
+        }
+        if let cached = cachedMaskedFogUnion,
+           cached.cellsRevision == cellsRevision,
+           cached.privacyRevision == privacyZonesRevision {
+            return cached.geometry
+        }
+        let filtered = Self.filterCells(cells, excluding: maskedPrivacyZones)
+        let built = FogUnionContourBuilder.build(cells: filtered)
+        cachedMaskedFogUnion = (cellsRevision, privacyZonesRevision, built)
+        return built
     }
 
     public static func makePrivacyCircleCoordinates(
@@ -896,17 +1127,17 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         }
     }
 
-    public static let minPerExportTrimMeters: Double = 50.0
-    public static let maxPerExportTrimMeters: Double = 150.0
+    public nonisolated static let minPerExportTrimMeters: Double = 50.0
+    public nonisolated static let maxPerExportTrimMeters: Double = 150.0
 
-    public static func resolvePerExportTrimMeters(_ override: Double? = nil) -> Double {
+    public nonisolated static func resolvePerExportTrimMeters(_ override: Double? = nil) -> Double {
         if let override, override.isFinite {
             return max(minPerExportTrimMeters, min(override, maxPerExportTrimMeters))
         }
         return Double.random(in: minPerExportTrimMeters...maxPerExportTrimMeters)
     }
 
-    public static func isCoordinate(
+    public nonisolated static func isCoordinate(
         _ point: RedactedGeoPoint,
         insideAny zones: [NativeCircle],
         extraRadiusMeters: Double = 0.0
@@ -1060,7 +1291,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         )
     }
 
-    public static func filterCells(
+    public nonisolated static func filterCells(
         _ cells: [FogCellInput],
         excluding zones: [NativeCircle],
         extraTrimMeters: Double? = nil
@@ -1087,19 +1318,33 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     func reloadExploredCells(nativeCore: any NativeCoreBridging, readIDs: @escaping @Sendable () async throws -> [UInt64]) async throws {
         reloadID &+= 1
         let request = reloadID
-        let updated = try await Task.detached(priority: .userInitiated) {
-            try await readIDs().map { id in
+        let zonesSnapshot = maskedPrivacyZones
+        let targetPrivacyRev = privacyZonesRevision
+        let computed = try await Task.detached(priority: .userInitiated) {
+            let updated: [FogCellInput] = try await readIDs().map { id in
                 let center = try nativeCore.cellToLatLng(id)
                 let parent = try nativeCore.cellToParent(id, resolution: 7)
                 return FogCellInput(cellId: id, parentBucketId: parent, centerLat: center.lat, centerLon: center.lon)
             }
+            let maskedForShare = LiveMapLibreViewportProvider.filterCells(updated, excluding: zonesSnapshot)
+            let unmaskedUnion = FogUnionContourBuilder.build(cells: updated)
+            let maskedUnion: FogUnionGeometry? = zonesSnapshot.isEmpty
+                ? nil
+                : FogUnionContourBuilder.build(cells: maskedForShare)
+            return (updated, maskedForShare, unmaskedUnion, maskedUnion)
         }.value
-        guard request == reloadID, updated != cells else { return }
-        let maskedForShare = Self.filterCells(updated, excluding: maskedPrivacyZones)
+        guard request == reloadID, computed.0 != cells else { return }
         for viewport in viewports.allObjects {
-            try viewport.replaceCells(viewport.excludesPrivacyZones ? maskedForShare : updated)
+            try viewport.replaceCells(viewport.excludesPrivacyZones ? computed.1 : computed.0)
         }
-        cells = updated
+        cells = computed.0
+        cellsRevision &+= 1
+        cachedUnmaskedFogUnion = (cellsRevision, computed.2)
+        if let maskedUnion = computed.3, privacyZonesRevision == targetPrivacyRev {
+            cachedMaskedFogUnion = (cellsRevision, targetPrivacyRev, maskedUnion)
+        } else {
+            cachedMaskedFogUnion = nil
+        }
         revision &+= 1
     }
 
@@ -2029,19 +2274,9 @@ private struct AtlasMapView: UIViewRepresentable {
 
             let isColdOnboarding = view.settings.style == .coldStartFog
             let shouldMaskPrivacy = view.settings.style == .sharePostcard && view.settings.privacyZoneMasked
-            let activeCells: [FogCellInput]
-            if isColdOnboarding {
-                activeCells = []
-            } else if shouldMaskPrivacy {
-                activeCells = LiveMapLibreViewportProvider.filterCells(
-                    view.provider.cells,
-                    excluding: view.provider.maskedPrivacyZones
-                )
-            } else {
-                activeCells = view.provider.cells
-            }
-
-            let unionGeo = FogUnionContourBuilder.build(cells: activeCells)
+            let unionGeo: FogUnionGeometry = isColdOnboarding
+                ? .empty
+                : view.provider.cachedOrBuildFogUnionGeometry(maskPrivacyZones: shouldMaskPrivacy)
             var worldCoords = [
                 CLLocationCoordinate2D(latitude: -85.0, longitude: -180.0),
                 CLLocationCoordinate2D(latitude: -85.0, longitude: 180.0),
