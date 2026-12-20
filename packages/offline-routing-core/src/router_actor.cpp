@@ -84,11 +84,33 @@ bool is_valid_lat_lon(double lat, double lon) noexcept {
            lat >= -90.0 && lat <= 90.0 && lon >= -180.0 && lon <= 180.0;
 }
 
+constexpr double kMaxStepsFactor = 10000.0;
+
 double effective_search_cutoff(double requested_m) noexcept {
     if (requested_m <= 0.0) {
         return TV_ROUTE_DEFAULT_SEARCH_CUTOFF_M;
     }
     return std::min(requested_m, TV_ROUTE_MAX_SEARCH_CUTOFF_M);
+}
+
+double effective_steps_factor(double requested) noexcept {
+    if (!std::isfinite(requested) || requested <= 0.0) {
+        return TV_ROUTE_DEFAULT_STEPS_FACTOR;
+    }
+    return std::min(requested, kMaxStepsFactor);
+}
+
+// INVARIANT: Read C11 unscoped enum fields as raw uint32_t bytes before typed load to avoid C++20 UB.
+template <typename EnumT>
+bool load_valid_enum_raw(const EnumT* field_ptr, uint32_t max_value, EnumT& out_val) noexcept {
+    static_assert(sizeof(EnumT) == sizeof(uint32_t), "C11 ABI enum must be 32-bit");
+    uint32_t raw = 0u;
+    std::memcpy(&raw, field_ptr, sizeof(raw));
+    if (raw > max_value) {
+        return false;
+    }
+    out_val = static_cast<EnumT>(raw);
+    return true;
 }
 
 class RouterActorImpl {
@@ -211,45 +233,17 @@ public:
         });
     }
 
-    static bool is_valid_bicycle_costing(tv_route_costing_t costing) noexcept {
-        switch (costing) {
-            case TV_ROUTE_COSTING_BICYCLE:
-            case TV_ROUTE_COSTING_BICYCLE_ROAD:
-            case TV_ROUTE_COSTING_BICYCLE_GRAVEL:
-            case TV_ROUTE_COSTING_BICYCLE_MTB:
-            case TV_ROUTE_COSTING_BICYCLE_CITY:
-                return true;
-            default:
-                return false;
-        }
-    }
-
-    static bool is_valid_road_pref(tv_route_road_pref_t pref) noexcept {
-        switch (pref) {
-            case TV_ROUTE_ROAD_BIKE_PATHS_QUIET:
-            case TV_ROUTE_ROAD_FAST_ROADS:
-            case TV_ROUTE_ROAD_MIXED_TRAILS:
-                return true;
-            default:
-                return false;
-        }
-    }
-
-    static bool is_valid_opt_mode(tv_route_opt_mode_t mode) noexcept {
-        switch (mode) {
-            case TV_ROUTE_OPT_FASTEST:
-            case TV_ROUTE_OPT_FLATTEST:
-            case TV_ROUTE_OPT_MORE_FOG:
-                return true;
-            default:
-                return false;
-        }
-    }
-
     tv_route_status_t route(const tv_route_request_t* req, tv_route_response_t* out_resp) {
         if (req == nullptr || out_resp == nullptr || req->waypoints == nullptr ||
-            req->waypoint_count < 2u || !is_valid_bicycle_costing(req->costing) ||
+            req->waypoint_count < 2u ||
             !std::isfinite(req->search_cutoff_m) || !std::isfinite(req->steps_factor)) {
+            return TV_ROUTE_ERR_INVALID_ARG;
+        }
+        tv_route_costing_t costing = TV_ROUTE_COSTING_BICYCLE;
+        if (!load_valid_enum_raw(
+                &req->costing,
+                static_cast<uint32_t>(TV_ROUTE_COSTING_BICYCLE_CITY),
+                costing)) {
             return TV_ROUTE_ERR_INVALID_ARG;
         }
         for (size_t i = 0; i < req->waypoint_count; ++i) {
@@ -260,10 +254,8 @@ public:
         std::memset(out_resp, 0, sizeof(*out_resp));
 
         std::vector<tv_route_coord_t> waypoints(req->waypoints, req->waypoints + req->waypoint_count);
-        const tv_route_costing_t costing = req->costing;
         const double cutoff_m = effective_search_cutoff(req->search_cutoff_m);
-        const double steps_factor =
-            (req->steps_factor <= 0.0) ? TV_ROUTE_DEFAULT_STEPS_FACTOR : req->steps_factor;
+        const double steps_factor = effective_steps_factor(req->steps_factor);
 
         return submit([this, waypoints = std::move(waypoints), costing, cutoff_m, steps_factor, out_resp]() {
             return route_on_worker(waypoints, costing, cutoff_m, steps_factor, out_resp);
@@ -281,10 +273,22 @@ public:
         if (waypoints_in == nullptr || waypoint_count < 2u || opts == nullptr || out_primary == nullptr) {
             return TV_ROUTE_ERR_INVALID_ARG;
         }
+        tv_route_costing_t bike_costing = TV_ROUTE_COSTING_BICYCLE;
+        tv_route_road_pref_t road_pref = TV_ROUTE_ROAD_BIKE_PATHS_QUIET;
+        tv_route_opt_mode_t opt_mode = TV_ROUTE_OPT_FASTEST;
         if (opts->struct_size != sizeof(tv_route_options_v2_t) ||
-            !is_valid_bicycle_costing(opts->bike_costing) ||
-            !is_valid_road_pref(opts->road_pref) ||
-            !is_valid_opt_mode(opts->opt_mode) ||
+            !load_valid_enum_raw(
+                &opts->bike_costing,
+                static_cast<uint32_t>(TV_ROUTE_COSTING_BICYCLE_CITY),
+                bike_costing) ||
+            !load_valid_enum_raw(
+                &opts->road_pref,
+                static_cast<uint32_t>(TV_ROUTE_ROAD_MIXED_TRAILS),
+                road_pref) ||
+            !load_valid_enum_raw(
+                &opts->opt_mode,
+                static_cast<uint32_t>(TV_ROUTE_OPT_MORE_FOG),
+                opt_mode) ||
             !std::isfinite(opts->search_cutoff_m) ||
             !std::isfinite(opts->steps_factor) ||
             opts->max_alternates > TV_ROUTE_MAX_ALTERNATES ||
@@ -312,10 +316,17 @@ public:
         }
 
         std::vector<tv_route_coord_t> waypoints(waypoints_in, waypoints_in + waypoint_count);
-        const tv_route_options_v2_t opts_copy = *opts;
         const double cutoff_m = effective_search_cutoff(opts->search_cutoff_m);
-        const double steps_factor =
-            (opts->steps_factor <= 0.0) ? TV_ROUTE_DEFAULT_STEPS_FACTOR : opts->steps_factor;
+        const double steps_factor = effective_steps_factor(opts->steps_factor);
+        tv_route_options_v2_t opts_copy{};
+        opts_copy.struct_size = opts->struct_size;
+        opts_copy.bike_costing = bike_costing;
+        opts_copy.road_pref = road_pref;
+        opts_copy.opt_mode = opt_mode;
+        opts_copy.search_cutoff_m = cutoff_m;
+        opts_copy.steps_factor = steps_factor;
+        opts_copy.max_alternates = opts->max_alternates;
+        opts_copy.flags = 0u;
 
         return submit([this,
                        waypoints = std::move(waypoints),

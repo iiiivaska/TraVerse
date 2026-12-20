@@ -765,15 +765,33 @@ void test_actor_route_v2_validation_and_alternates() {
         REQUIRE(tv_route_actor_route_v2(actor, two_pts, 2u, &opts, &primary, alts, nullptr) ==
                 TV_ROUTE_ERR_INVALID_ARG);
 
+        constexpr uint32_t kBadRawEnum = 99u;
         auto bad_road = opts;
-        bad_road.road_pref = static_cast<tv_route_road_pref_t>(99);
+        std::memcpy(&bad_road.road_pref, &kBadRawEnum, sizeof(kBadRawEnum));
         REQUIRE(tv_route_actor_route_v2(actor, two_pts, 2u, &bad_road, &primary, alts, &alt_count) ==
                 TV_ROUTE_ERR_INVALID_ARG);
 
         auto bad_opt = opts;
-        bad_opt.opt_mode = static_cast<tv_route_opt_mode_t>(99);
+        std::memcpy(&bad_opt.opt_mode, &kBadRawEnum, sizeof(kBadRawEnum));
         REQUIRE(tv_route_actor_route_v2(actor, two_pts, 2u, &bad_opt, &primary, alts, &alt_count) ==
                 TV_ROUTE_ERR_INVALID_ARG);
+
+        auto bad_costing = opts;
+        std::memcpy(&bad_costing.bike_costing, &kBadRawEnum, sizeof(kBadRawEnum));
+        REQUIRE(tv_route_actor_route_v2(actor, two_pts, 2u, &bad_costing, &primary, alts, &alt_count) ==
+                TV_ROUTE_ERR_INVALID_ARG);
+
+        tv_route_request_t bad_v1_req{two_pts, 2u, TV_ROUTE_COSTING_BICYCLE, 500.0, 50.0};
+        std::memcpy(&bad_v1_req.costing, &kBadRawEnum, sizeof(kBadRawEnum));
+        REQUIRE(tv_route_actor_route(actor, &bad_v1_req, &primary) == TV_ROUTE_ERR_INVALID_ARG);
+
+        // Extreme steps_factor (1e300) is clamped safely without +inf overflow or buffer truncation
+        auto huge_steps = opts;
+        huge_steps.steps_factor = 1e300;
+        huge_steps.max_alternates = 0u;
+        REQUIRE(tv_route_actor_route_v2(actor, two_pts, 2u, &huge_steps, &primary, nullptr, nullptr) ==
+                TV_ROUTE_OK);
+        tv_route_response_free(&primary);
     }
 
     // 2. FLATTEST with 2 waypoints + max_alternates=2 produces primary + 2 distinct alternates

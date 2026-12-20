@@ -333,6 +333,20 @@ void test_build_valhalla_route_request_v2_matrix() {
         REQUIRE(q.find("\"use_tracks\":0.50") != std::string::npos);
         REQUIRE(q.find("\"alternates\":1") != std::string::npos);
     }
+
+    // 6. Extreme steps_factor (1e300) clamps safely at 10000.0 (no +inf overflow or opts_buf truncation)
+    {
+        const auto o = make_opts(TV_ROUTE_COSTING_BICYCLE_ROAD, TV_ROUTE_ROAD_FAST_ROADS,
+                                 TV_ROUTE_OPT_FASTEST, 0u, 1e300);
+        const std::string q = build_valhalla_route_request_v2_json(two_wps, o, 500.0, 1e300);
+        REQUIRE(q.find("\"steps_factor\":24000.00") != std::string::npos);
+        REQUIRE(q.find("\"use_ferry\":0.0}}}") != std::string::npos);
+        REQUIRE(parse_valhalla_trace_json(q, &dummy) == TV_ROUTE_ERR_NO_SUITABLE_EDGES);
+
+        const std::string v1_q = build_valhalla_route_request_json(two_wps, 500.0, 1e300);
+        REQUIRE(v1_q.find("\"steps_factor\":10000.00}") != std::string::npos);
+        REQUIRE(parse_valhalla_trace_json(v1_q, &dummy) == TV_ROUTE_ERR_NO_SUITABLE_EDGES);
+    }
 }
 
 void test_parse_valhalla_route_v2_alternates_and_malformed_guards() {

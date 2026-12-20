@@ -600,6 +600,11 @@ std::string build_valhalla_route_request_json(
             bicycle_type = nullptr;
             break;
     }
+    constexpr double kMaxStepsFactor = 10000.0;
+    const double clamped_steps =
+        (!std::isfinite(steps_factor) || steps_factor <= 0.0)
+            ? TV_ROUTE_DEFAULT_STEPS_FACTOR
+            : std::min(steps_factor, kMaxStepsFactor);
     char tail_buf[192]{};
     if (bicycle_type != nullptr) {
         std::snprintf(
@@ -608,14 +613,14 @@ std::string build_valhalla_route_request_json(
             "],\"costing\":\"bicycle\",\"units\":\"kilometers\","
             "\"costing_options\":{\"bicycle\":{\"bicycle_type\":\"%s\",\"steps_factor\":%.2f}}}",
             bicycle_type,
-            steps_factor);
+            clamped_steps);
     } else {
         std::snprintf(
             tail_buf,
             sizeof(tail_buf),
             "],\"costing\":\"bicycle\",\"units\":\"kilometers\","
             "\"costing_options\":{\"bicycle\":{\"steps_factor\":%.2f}}}",
-            steps_factor);
+            clamped_steps);
     }
     req_json += tail_buf;
     return req_json;
@@ -720,7 +725,13 @@ std::string build_valhalla_route_request_v2_json(
             break;
     }
 
-    const double effective_steps = base_steps_factor * (steps_factor / TV_ROUTE_DEFAULT_STEPS_FACTOR);
+    constexpr double kMaxStepsFactor = 10000.0;
+    const double clamped_steps =
+        (!std::isfinite(steps_factor) || steps_factor <= 0.0)
+            ? TV_ROUTE_DEFAULT_STEPS_FACTOR
+            : std::min(steps_factor, kMaxStepsFactor);
+    const double effective_steps =
+        base_steps_factor * (clamped_steps / TV_ROUTE_DEFAULT_STEPS_FACTOR);
 
     double use_hills = 0.50;
     uint32_t effective_alternates = 0u;
