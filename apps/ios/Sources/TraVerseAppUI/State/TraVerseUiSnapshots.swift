@@ -701,6 +701,29 @@ public struct HealthKitOnboardingUiSnapshot: Sendable, Equatable {
     public static let liveEmpty = HealthKitOnboardingUiSnapshot()
 }
 
+public struct HealthKitWriteBackUiSnapshot: Sendable, Equatable {
+    public var isEnabled: Bool
+    public var isUpdatingAuthorization: Bool
+    public var statusMessage: String?
+    public var errorMessage: String?
+
+    public init(
+        isEnabled: Bool = false,
+        isUpdatingAuthorization: Bool = false,
+        statusMessage: String? = nil,
+        errorMessage: String? = nil
+    ) {
+        self.isEnabled = isEnabled
+        self.isUpdatingAuthorization = isUpdatingAuthorization
+        self.statusMessage = statusMessage
+        self.errorMessage = errorMessage
+    }
+
+    public static let previewDefault = HealthKitWriteBackUiSnapshot()
+
+    public static let liveEmpty = HealthKitWriteBackUiSnapshot()
+}
+
 public struct BulkImportUiSnapshot: Sendable, Equatable {
     public var phase: TraVerseBulkImportPhase
     public var archiveName: String

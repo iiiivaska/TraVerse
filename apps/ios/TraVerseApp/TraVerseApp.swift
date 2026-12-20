@@ -4,6 +4,9 @@ import MapFogEngine
 import SwiftUI
 import TraVerseAppCore
 import TraVerseDesignSystem
+#if canImport(UIKit)
+import UIKit
+#endif
 
 @main
 struct TraVerseApp: App {
@@ -84,7 +87,15 @@ private final class TraVerseAppController: ObservableObject {
     private var storagePaths: TraVerseStoragePaths?
     private var atlasStorage: LiveAtlasRideStorage?
     private var demProvider: RegionPackDemProvider?
+    private var healthKitWriteBackAdapter: IosHealthKitWriteBackAdapter?
+    private var protectedDataObserver: NSObjectProtocol?
     private var catalogEntries: [RegionPackCatalogEntry] = []
+
+    deinit {
+        if let protectedDataObserver {
+            NotificationCenter.default.removeObserver(protectedDataObserver)
+        }
+    }
 
     func startIfNeeded() async {
         guard !started else { return }
@@ -217,6 +228,23 @@ private final class TraVerseAppController: ObservableObject {
             billingAdapter: billingAdapter,
             installedPackDirectory: installedPack
         )
+        #if canImport(HealthKit) && os(iOS)
+        let writeBackAdapter = IosHealthKitWriteBackAdapter(
+            healthKitDirectoryURL: paths.healthKitDirectoryURL,
+            writer: LiveHealthKitCyclingWorkoutWriter(),
+            authorizationChecker: LiveHealthKitWriteAuthorizationChecker(),
+            userDefaults: .standard
+        )
+        #else
+        let writeBackAdapter = IosHealthKitWriteBackAdapter(
+            healthKitDirectoryURL: paths.healthKitDirectoryURL,
+            writer: UnavailableCyclingWorkoutWriter(),
+            authorizationChecker: UnavailableHealthKitWriteAuthorizationChecker(),
+            userDefaults: .standard
+        )
+        #endif
+        self.healthKitWriteBackAdapter = writeBackAdapter
+        bridge.attachHealthKitWriteBack(writeBackAdapter)
         // INVARIANT: ADR-003 §2.5 — restore persisted Rides, Hexes, and Privacy Zones from main.sqlite before exposing UI or GPX export.
         try bridge.loadPersistedState()
         self.runtimeBridge = bridge
@@ -333,6 +361,25 @@ private final class TraVerseAppController: ObservableObject {
         weakStore = uiStore
         bridge.attach(store: uiStore)
         uiStore.attachVoiceAnnouncer(IosOfflineVoiceAnnouncer())
+        uiStore.attachHealthKitWriteBack(writeBackAdapter)
+        #if canImport(UIKit)
+        if let existingObserver = protectedDataObserver {
+            NotificationCenter.default.removeObserver(existingObserver)
+        }
+        protectedDataObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.protectedDataDidBecomeAvailableNotification,
+            object: nil,
+            queue: nil
+        ) { [weak writeBackAdapter] _ in
+            guard let writeBackAdapter else { return }
+            Task(priority: .utility) {
+                _ = await writeBackAdapter.flushPendingWriteBacks()
+            }
+        }
+        #endif
+        Task(priority: .utility) { [weak writeBackAdapter] in
+            _ = await writeBackAdapter?.flushPendingWriteBacks()
+        }
         uiStore.onRefreshTerritoryStats = { [weak self] in
             await self?.recalculateTerritoryStats()
         }

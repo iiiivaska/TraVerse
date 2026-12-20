@@ -12,6 +12,7 @@ import UIKit
 public final class TraVerseUiStore: ObservableObject {
     public static let themePreferenceDefaultsKey = "traverse.ui.theme_preference.v1"
     public static let voiceGuidanceEnabledDefaultsKey = "traverse.hud.voice_enabled.v1"
+    public static let healthKitWriteBackEnabledDefaultsKey = IosHealthKitWriteBackAdapter.writeBackEnabledDefaultsKey
     public static let homePackQuotaIdDefaultsKey = "traverse.quota.home_region_pack_id.v1"
     public static let homePackSwitchEpochDefaultsKey = "traverse.quota.last_home_pack_switch_epoch_ms.v1"
     public static let homePackMaxWallClockDefaultsKey = "traverse.quota.max_seen_wall_clock_ms.v1"
@@ -40,6 +41,7 @@ public final class TraVerseUiStore: ObservableObject {
     @Published public var manualBackup: ManualBackupUiSnapshot
     @Published public var paywall: PaywallUiSnapshot
     @Published public var healthKitOnboarding: HealthKitOnboardingUiSnapshot
+    @Published public var healthKitWriteBack: HealthKitWriteBackUiSnapshot
     @Published public var regionPackManager: RegionPackManagerSnapshot = .defaultCatalog
     @Published public var territoryDashboard: TerritoryDashboardSnapshot = .empty
     @Published public var milestonePostcardSpec: MilestonePostcardSpec?
@@ -86,6 +88,7 @@ public final class TraVerseUiStore: ObservableObject {
     private let backupPort: (any TraVerseAtlasBackupPort)?
     private let activityImportPort: (any TraVerseActivityImportPort)?
     private let healthKitImportPort: (any TraVerseHealthKitImportPort)?
+    private var healthKitWriteBackPort: (any TraVerseHealthKitWriteBackPort)?
     private let routeGpxExportPort: (any TraVerseRouteGpxExportPort)?
     private let regionPackDownloadPort: (any TraVerseRegionPackDownloadPort)?
     private let onRegionPackInstalled: (@MainActor (String) async -> Void)?
@@ -150,6 +153,7 @@ public final class TraVerseUiStore: ObservableObject {
         backupPort: (any TraVerseAtlasBackupPort)? = nil,
         activityImportPort: (any TraVerseActivityImportPort)? = nil,
         healthKitImportPort: (any TraVerseHealthKitImportPort)? = nil,
+        healthKitWriteBackPort: (any TraVerseHealthKitWriteBackPort)? = nil,
         routeGpxExportPort: (any TraVerseRouteGpxExportPort)? = nil,
         regionPackDownloadPort: (any TraVerseRegionPackDownloadPort)? = nil,
         onRegionPackInstalled: (@MainActor (String) async -> Void)? = nil,
@@ -164,6 +168,7 @@ public final class TraVerseUiStore: ObservableObject {
         manualBackup: ManualBackupUiSnapshot = .previewDefault,
         paywall: PaywallUiSnapshot = .previewDefault,
         healthKitOnboarding: HealthKitOnboardingUiSnapshot = .previewDefault,
+        healthKitWriteBack: HealthKitWriteBackUiSnapshot? = nil,
         voiceAnnouncer: any RideVoiceAnnouncing = NoOpIosVoiceAnnouncer(),
         voiceLocaleProvider: @escaping @Sendable () -> VoiceLocale = { VoiceLocale.currentSystemDefault() }
     ) {
@@ -207,6 +212,7 @@ public final class TraVerseUiStore: ObservableObject {
         self.backupPort = backupPort
         self.activityImportPort = activityImportPort
         self.healthKitImportPort = healthKitImportPort
+        self.healthKitWriteBackPort = healthKitWriteBackPort
         self.routeGpxExportPort = routeGpxExportPort
         self.regionPackDownloadPort = regionPackDownloadPort
         self.onRegionPackInstalled = onRegionPackInstalled
@@ -238,6 +244,20 @@ public final class TraVerseUiStore: ObservableObject {
         self.manualBackup = manualBackup
         self.paywall = paywall
         self.healthKitOnboarding = healthKitOnboarding
+        if let healthKitWriteBack {
+            self.healthKitWriteBack = healthKitWriteBack
+        } else {
+            let restoredWriteBackEnabled: Bool = {
+                if let healthKitWriteBackPort {
+                    return healthKitWriteBackPort.isWriteBackEnabled
+                }
+                if let userDefaults, userDefaults.object(forKey: Self.healthKitWriteBackEnabledDefaultsKey) != nil {
+                    return userDefaults.bool(forKey: Self.healthKitWriteBackEnabledDefaultsKey)
+                }
+                return false
+            }()
+            self.healthKitWriteBack = HealthKitWriteBackUiSnapshot(isEnabled: restoredWriteBackEnabled)
+        }
         self.intentForwarder = intentForwarder ?? Self.makeKmpIntentForwarder(graph: appGraph)
         restoreRegionPackQuotaWithKeychainMigration()
         applyDevProEntitlementOverrideIfNeeded()
@@ -462,6 +482,11 @@ public final class TraVerseUiStore: ObservableObject {
     }
 
     public func handleAppDidBecomeActive() {
+        if let writeBackPort = healthKitWriteBackPort {
+            Task(priority: .utility) {
+                _ = await writeBackPort.flushPendingWriteBacks()
+            }
+        }
         guard !activeRide.isRideActive else { return }
         if Self.routeNeedsPassiveForegroundLocation(currentRoute) {
             requestLocationAuthorizationAndStartForegroundTrackingIfNeeded()
@@ -490,6 +515,59 @@ public final class TraVerseUiStore: ObservableObject {
 
     public func attachVoiceAnnouncer(_ announcer: any RideVoiceAnnouncing) {
         voiceGuidance.replaceAnnouncer(announcer)
+    }
+
+    public func attachHealthKitWriteBack(_ port: any TraVerseHealthKitWriteBackPort) {
+        healthKitWriteBackPort = port
+        healthKitWriteBack.isEnabled = port.isWriteBackEnabled
+    }
+
+    public func setHealthKitWriteBackEnabled(_ enabled: Bool) async {
+        healthKitWriteBack.errorMessage = nil
+        healthKitWriteBack.statusMessage = nil
+
+        guard enabled else {
+            userDefaults?.set(false, forKey: Self.healthKitWriteBackEnabledDefaultsKey)
+            if let port = healthKitWriteBackPort {
+                _ = await port.setWriteBackEnabled(false)
+            }
+            healthKitWriteBack.isEnabled = false
+            return
+        }
+
+        guard !healthKitWriteBack.isUpdatingAuthorization else { return }
+        healthKitWriteBack.isUpdatingAuthorization = true
+        defer { healthKitWriteBack.isUpdatingAuthorization = false }
+
+        guard let port = healthKitWriteBackPort else {
+            userDefaults?.set(false, forKey: Self.healthKitWriteBackEnabledDefaultsKey)
+            healthKitWriteBack.isEnabled = false
+            healthKitWriteBack.statusMessage = "Apple Health недоступен на этом устройстве — запись отключена."
+            return
+        }
+
+        let result = await port.setWriteBackEnabled(true)
+        switch result {
+        case .enabled:
+            userDefaults?.set(true, forKey: Self.healthKitWriteBackEnabledDefaultsKey)
+            healthKitWriteBack.isEnabled = true
+            healthKitWriteBack.statusMessage = "Запись живых GPS-заездов в Apple Health включена."
+        case .disabled:
+            userDefaults?.set(false, forKey: Self.healthKitWriteBackEnabledDefaultsKey)
+            healthKitWriteBack.isEnabled = false
+        case .revertedUnavailable:
+            userDefaults?.set(false, forKey: Self.healthKitWriteBackEnabledDefaultsKey)
+            healthKitWriteBack.isEnabled = false
+            healthKitWriteBack.statusMessage = "Apple Health недоступен на этом устройстве — запись отключена."
+        case .revertedDenied:
+            userDefaults?.set(false, forKey: Self.healthKitWriteBackEnabledDefaultsKey)
+            healthKitWriteBack.isEnabled = false
+            healthKitWriteBack.statusMessage = "Доступ на запись в Apple Health не предоставлен — проверьте «Здоровье» → «Доступ» → TraVerse."
+        case .revertedError:
+            userDefaults?.set(false, forKey: Self.healthKitWriteBackEnabledDefaultsKey)
+            healthKitWriteBack.isEnabled = false
+            healthKitWriteBack.statusMessage = "Не удалось запросить доступ к Apple Health — запись отключена."
+        }
     }
 
     public func setActiveQuestRoute(

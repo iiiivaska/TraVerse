@@ -873,6 +873,57 @@ public struct SettingsHubView: View {
             .background(theme.colors.surfaceAtlasDock, in: cardShape)
             .overlay(cardShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
 
+            Text("APPLE HEALTH")
+                .tvTextStyle(theme.typography.monoCapsule)
+                .foregroundStyle(theme.colors.inkMuted)
+
+            VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
+                HStack(alignment: .center, spacing: theme.metrics.spacingMd) {
+                    VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
+                        Text("Записывать поездки в Apple Health")
+                            .tvTextStyle(theme.typography.bodyMedium)
+                            .foregroundStyle(theme.colors.inkPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text("Только живые GPS-заезды TraVerse · Импорт файлов никогда не выгружается")
+                            .tvTextStyle(theme.typography.bodyCaption)
+                            .foregroundStyle(theme.colors.inkSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Toggle(
+                        "Записывать поездки в Apple Health",
+                        isOn: Binding(
+                            get: { store.healthKitWriteBack.isEnabled },
+                            set: { newValue in
+                                Task {
+                                    await store.setHealthKitWriteBackEnabled(newValue)
+                                }
+                            }
+                        )
+                    )
+                    .labelsHidden()
+                    .tint(theme.colors.accentRecordGreen)
+                    .disabled(store.healthKitWriteBack.isUpdatingAuthorization)
+                    .accessibilityLabel("Записывать поездки в Apple Health")
+                }
+                .frame(minHeight: theme.metrics.touchMin)
+
+                if let statusMessage = store.healthKitWriteBack.statusMessage {
+                    TvToast(
+                        message: statusMessage,
+                        tone: store.healthKitWriteBack.isEnabled ? .success : .info,
+                        showIcon: false
+                    )
+                } else if let errorMessage = store.healthKitWriteBack.errorMessage {
+                    TvToast(message: errorMessage, tone: .error)
+                }
+            }
+            .padding(theme.metrics.spacingLg)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(theme.colors.surfaceAtlasDock, in: cardShape)
+            .overlay(cardShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
+
             // Ethical TraVerse Pro Banner Card
             Button {
                 store.navigate(to: .paywallProOffer)
