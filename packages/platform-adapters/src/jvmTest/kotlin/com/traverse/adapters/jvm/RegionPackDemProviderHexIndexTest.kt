@@ -16,7 +16,11 @@ import java.nio.file.Files
 import java.util.zip.CRC32
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 class RegionPackDemProviderHexIndexTest {
 
@@ -73,6 +77,32 @@ class RegionPackDemProviderHexIndexTest {
             assertNull(provider.countUnlockedHexesInPack("../ru-mow-moscow-center", unlocked))
             assertNull(provider.totalRideableHexCount("a/b"))
             assertNull(provider.totalRideableHexCount(""))
+            assertNull(provider.rideableHexSnapshot("../ru-mow-moscow-center"))
+            assertNull(provider.rideableHexSnapshot("a/b"))
+            assertNull(provider.rideableHexSnapshot(""))
+            assertNull(provider.rideableHexSnapshot("fr-paris"))
+
+            // rideableHexSnapshot exposes already-parsed TVHX arrays with ZERO duplicate disk reads
+            val readsBeforeSnapshot = provider.fileReadCount
+            val reloadsBeforeSnapshot = provider.reloadCount
+            val moscowSnapshot = assertNotNull(provider.rideableHexSnapshot("ru-mow-moscow-center"))
+            val moscowSnapshotAgain = assertNotNull(provider.rideableHexSnapshot("ru-mow-moscow-center"))
+            assertSame(moscowSnapshot, moscowSnapshotAgain)
+            assertEquals(readsBeforeSnapshot, provider.fileReadCount)
+            assertEquals(reloadsBeforeSnapshot, provider.reloadCount)
+            assertEquals(3, moscowSnapshot.size)
+            assertTrue(moscowSnapshot.containsCell(moscowHexA.raw))
+            assertTrue(moscowSnapshot.containsCell(moscowHexB.raw))
+            assertTrue(moscowSnapshot.containsCell(moscowVoidElevHex.raw))
+            assertFalse(moscowSnapshot.containsCell(berlinHex.raw))
+            assertEquals(145, moscowSnapshot.elevationOrNull(moscowHexA.raw))
+            assertEquals(152, moscowSnapshot.elevationOrNull(moscowHexB.raw))
+            assertNull(moscowSnapshot.elevationOrNull(moscowVoidElevHex.raw))
+
+            val berlinSnapshot = assertNotNull(provider.rideableHexSnapshot("de-be-berlin"))
+            assertEquals(readsBeforeSnapshot, provider.fileReadCount)
+            assertEquals(1, berlinSnapshot.size)
+            assertEquals(38, berlinSnapshot.elevationOrNull(berlinHex.raw))
         } finally {
             tempRoot.deleteRecursively()
         }

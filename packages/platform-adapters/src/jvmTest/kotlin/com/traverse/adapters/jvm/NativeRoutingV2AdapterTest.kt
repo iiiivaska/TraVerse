@@ -16,7 +16,11 @@ import com.traverse.adapters.redactor.TraVerseRedactor
 import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.UuidV7Generator
 import com.traverse.domain.ports.Clock
+import com.traverse.domain.ports.RoutingEnginePort
 import com.traverse.domain.quest.BikeValhallaProfile
+import com.traverse.domain.quest.RoadPreference
+import com.traverse.domain.quest.RouteOptimization
+import com.traverse.domain.quest.RoutingPreferences
 import kotlinx.coroutines.test.runTest
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -233,6 +237,73 @@ class NativeRoutingV2AdapterTest {
         assertEquals(3_200.0, success.primary.route.distanceMeters)
         assertTrue(success.alternates.isEmpty())
         assertEquals(TvRouteCosting.MTB, legacyBridge.lastCosting)
+    }
+
+    @Test
+    fun computeRouteWithPreferencesBridgesAllRoutingPreferencesViaRoutingEnginePort() = runTest {
+        val bridge = RecordingV2RoutingBridge()
+        val adapter = NativeRoutingAdapter(bridge, clock, uuidGen, redactor)
+        val port: RoutingEnginePort = adapter
+        val waypoints = listOf(GeoCoordinate(55.7510, 37.6170), GeoCoordinate(55.7640, 37.6380))
+
+        // Closed actor returns null
+        assertNull(
+            port.computeRouteWithPreferences(
+                waypoints = waypoints,
+                profile = BikeValhallaProfile.CITY,
+                preferences = RoutingPreferences.DEFAULT,
+                maxAlternates = 2,
+            ),
+        )
+        assertTrue(adapter.open("/var/tmp/active_tiles_v2.tar"))
+
+        val cases = listOf(
+            Triple(RoadPreference.BIKE_PATHS_QUIET, TvRouteRoadPreference.BIKE_PATHS_QUIET, RouteOptimization.FASTEST to TvRouteOptimizationMode.FASTEST),
+            Triple(RoadPreference.ROADS_FAST, TvRouteRoadPreference.FAST_ROADS, RouteOptimization.FLATTEST to TvRouteOptimizationMode.FLATTEST),
+            Triple(RoadPreference.MIXED_TRAILS, TvRouteRoadPreference.MIXED_TRAILS, RouteOptimization.MORE_FOG to TvRouteOptimizationMode.MORE_FOG),
+        )
+        for ((roadPref, expectedNativeRoad, optPair) in cases) {
+            val (optMode, expectedNativeOpt) = optPair
+            val result = port.computeRouteWithPreferences(
+                waypoints = waypoints,
+                profile = BikeValhallaProfile.LIGHT_GRAVEL,
+                preferences = RoutingPreferences(roadPreference = roadPref, optimization = optMode),
+                maxAlternates = 2,
+            )
+            val candidates = assertNotNull(result)
+            assertEquals(5_100.0, candidates.primary.distanceMeters)
+            assertEquals(2, candidates.alternates.size)
+            assertEquals(5_450.0, candidates.alternates[0].distanceMeters)
+            assertEquals(5_820.0, candidates.alternates[1].distanceMeters)
+
+            val sent = assertNotNull(bridge.lastOptions)
+            assertEquals(TvRouteCosting.GRAVEL, sent.costing)
+            assertEquals(expectedNativeRoad, sent.roadPreference)
+            assertEquals(expectedNativeOpt, sent.optimizationMode)
+            assertEquals(2, sent.maxAlternates)
+        }
+
+        // Invalid maxAlternates or engine error returns null
+        assertNull(
+            port.computeRouteWithPreferences(
+                waypoints = waypoints,
+                profile = BikeValhallaProfile.ROAD,
+                preferences = RoutingPreferences.DEFAULT,
+                maxAlternates = 5,
+            ),
+        )
+        bridge.nextCandidates = NativeRouteCandidatesResponse(status = TvRouteStatus.ERR_NO_SUITABLE_EDGES)
+        assertNull(
+            port.computeRouteWithPreferences(
+                waypoints = waypoints,
+                profile = BikeValhallaProfile.ROAD,
+                preferences = RoutingPreferences(
+                    roadPreference = RoadPreference.ROADS_FAST,
+                    optimization = RouteOptimization.MORE_FOG,
+                ),
+                maxAlternates = 1,
+            ),
+        )
     }
 
     @Test

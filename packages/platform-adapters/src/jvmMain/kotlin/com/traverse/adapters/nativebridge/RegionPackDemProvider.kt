@@ -1,6 +1,7 @@
 package com.traverse.adapters.nativebridge
 
 import com.traverse.domain.model.HexId
+import com.traverse.domain.quest.RideableHexSnapshot
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -35,6 +36,11 @@ class RegionPackDemProvider(
         val h3Ids: LongArray,
         val elevations: ShortArray,
     ) {
+        val snapshot: RideableHexSnapshot = RideableHexSnapshot(
+            sortedH3Ids = h3Ids,
+            elevationsMeters = elevations,
+        )
+
         fun containsCell(cellId: Long): Boolean {
             var lo = 0
             var hi = h3Ids.size - 1
@@ -172,6 +178,11 @@ class RegionPackDemProvider(
     fun totalRideableHexCount(packId: String): Long? {
         if (!isSafePackLookupId(packId)) return null
         return loadSnapshotIfNeeded().tablesByPackId[packId]?.h3Ids?.size?.toLong()
+    }
+
+    fun rideableHexSnapshot(packId: String): RideableHexSnapshot? {
+        if (!isSafePackLookupId(packId)) return null
+        return loadSnapshotIfNeeded().tablesByPackId[packId]?.snapshot
     }
 
     private fun isSafePackLookupId(packId: String): Boolean =

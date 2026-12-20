@@ -4,9 +4,13 @@ import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.Route
 import com.traverse.domain.model.UuidV7Generator
 import com.traverse.domain.ports.Clock
+import com.traverse.domain.ports.ComputedRouteCandidates
 import com.traverse.domain.ports.RedactorPort
 import com.traverse.domain.ports.RoutingEnginePort
 import com.traverse.domain.quest.BikeValhallaProfile
+import com.traverse.domain.quest.RoadPreference
+import com.traverse.domain.quest.RouteOptimization
+import com.traverse.domain.quest.RoutingPreferences
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -127,6 +131,47 @@ class NativeRoutingAdapter(
         waypoints: List<GeoCoordinate>,
         profile: BikeValhallaProfile,
     ): Route? = computeRoute(waypoints, profile)
+
+    override suspend fun computeRouteWithPreferences(
+        waypoints: List<GeoCoordinate>,
+        profile: BikeValhallaProfile,
+        preferences: RoutingPreferences,
+        maxAlternates: Int,
+    ): ComputedRouteCandidates? {
+        val nativeRoadPref = when (preferences.roadPreference) {
+            RoadPreference.BIKE_PATHS_QUIET -> TvRouteRoadPreference.BIKE_PATHS_QUIET
+            RoadPreference.ROADS_FAST -> TvRouteRoadPreference.FAST_ROADS
+            RoadPreference.MIXED_TRAILS -> TvRouteRoadPreference.MIXED_TRAILS
+        }
+        val nativeOptMode = when (preferences.optimization) {
+            RouteOptimization.FASTEST -> TvRouteOptimizationMode.FASTEST
+            RouteOptimization.FLATTEST -> TvRouteOptimizationMode.FLATTEST
+            RouteOptimization.MORE_FOG -> TvRouteOptimizationMode.MORE_FOG
+        }
+        return when (
+            val outcome = computeRouteCandidatesDetailed(
+                waypoints = waypoints,
+                costing = TvRouteCosting.fromBikeProfile(profile),
+                roadPreference = nativeRoadPref,
+                optimizationMode = nativeOptMode,
+                maxAlternates = maxAlternates,
+            )
+        ) {
+            is RoutingCandidatesOutcome.Success -> ComputedRouteCandidates(
+                primary = outcome.primary.route,
+                alternates = outcome.alternates.map { it.route },
+            )
+
+            RoutingCandidatesOutcome.NoSuitableEdges,
+            RoutingCandidatesOutcome.NoPath,
+            RoutingCandidatesOutcome.EpochMismatch,
+            RoutingCandidatesOutcome.OutOfSpace,
+            RoutingCandidatesOutcome.ActorClosed,
+            RoutingCandidatesOutcome.InvalidInput,
+            is RoutingCandidatesOutcome.EngineError,
+            -> null
+        }
+    }
 
     suspend fun computeRouteCandidates(
         waypoints: List<GeoCoordinate>,
