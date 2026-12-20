@@ -219,6 +219,16 @@ struct ScopedRouteResponse {
     ~ScopedRouteResponse() noexcept { tv_route_response_free(&value); }
 };
 
+template <size_t N>
+struct ScopedRouteResponseArray {
+    tv_route_response_t values[N]{};
+    ~ScopedRouteResponseArray() noexcept {
+        for (size_t i = 0u; i < N; ++i) {
+            tv_route_response_free(&values[i]);
+        }
+    }
+};
+
 template <typename T, void (*Closer)(T*)>
 class HandleRegistry {
 public:
@@ -441,6 +451,38 @@ bool decode_route_costing(jint code, tv_route_costing_t& out) noexcept {
             return true;
         case static_cast<jint>(TV_ROUTE_COSTING_BICYCLE_CITY):
             out = TV_ROUTE_COSTING_BICYCLE_CITY;
+            return true;
+        default:
+            return false;
+    }
+}
+
+bool decode_road_pref(jint code, tv_route_road_pref_t& out) noexcept {
+    switch (code) {
+        case static_cast<jint>(TV_ROUTE_ROAD_BIKE_PATHS_QUIET):
+            out = TV_ROUTE_ROAD_BIKE_PATHS_QUIET;
+            return true;
+        case static_cast<jint>(TV_ROUTE_ROAD_FAST_ROADS):
+            out = TV_ROUTE_ROAD_FAST_ROADS;
+            return true;
+        case static_cast<jint>(TV_ROUTE_ROAD_MIXED_TRAILS):
+            out = TV_ROUTE_ROAD_MIXED_TRAILS;
+            return true;
+        default:
+            return false;
+    }
+}
+
+bool decode_opt_mode(jint code, tv_route_opt_mode_t& out) noexcept {
+    switch (code) {
+        case static_cast<jint>(TV_ROUTE_OPT_FASTEST):
+            out = TV_ROUTE_OPT_FASTEST;
+            return true;
+        case static_cast<jint>(TV_ROUTE_OPT_FLATTEST):
+            out = TV_ROUTE_OPT_FLATTEST;
+            return true;
+        case static_cast<jint>(TV_ROUTE_OPT_MORE_FOG):
+            out = TV_ROUTE_OPT_MORE_FOG;
             return true;
         default:
             return false;
@@ -1203,6 +1245,184 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeComputeWithCosti
         );
     } catch (...) {
         throw_java_exception(env, "java/lang/RuntimeException", "Native route compute failure");
+        return nullptr;
+    }
+}
+
+JNIEXPORT jobjectArray JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeComputeWithOptionsV2Native(
+    JNIEnv* env,
+    jclass /*clazz*/,
+    jlong handle,
+    jdoubleArray waypoint_lat_lons,
+    jdouble search_cutoff_m,
+    jdouble steps_factor,
+    jint costing_code,
+    jint road_pref_code,
+    jint opt_mode_code,
+    jint max_alternates,
+    jdoubleArray out_metrics
+) {
+    try {
+        constexpr jsize kRouteV2MetricsLen = 14;
+        if (env == nullptr || waypoint_lat_lons == nullptr || out_metrics == nullptr) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Route arrays must not be null");
+            return nullptr;
+        }
+        const jsize wp_len = env->GetArrayLength(waypoint_lat_lons);
+        if (env->ExceptionCheck()) return nullptr;
+        const jsize metrics_len = env->GetArrayLength(out_metrics);
+        if (env->ExceptionCheck()) return nullptr;
+        if (wp_len < 4 || (wp_len % 2) != 0 || (wp_len / 2) > kMaxWaypoints ||
+            metrics_len < kRouteV2MetricsLen) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Waypoint or metrics array bounds invalid");
+            return nullptr;
+        }
+        if (!std::isfinite(search_cutoff_m) || search_cutoff_m <= 0.0 ||
+            !std::isfinite(steps_factor) || steps_factor <= 0.0 ||
+            max_alternates < 0 || max_alternates > static_cast<jint>(TV_ROUTE_MAX_ALTERNATES)) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid routing v2 options");
+            return nullptr;
+        }
+
+        tv_route_costing_t costing = TV_ROUTE_COSTING_BICYCLE;
+        tv_route_road_pref_t road_pref = TV_ROUTE_ROAD_BIKE_PATHS_QUIET;
+        tv_route_opt_mode_t opt_mode = TV_ROUTE_OPT_FASTEST;
+        if (!decode_route_costing(costing_code, costing) ||
+            !decode_road_pref(road_pref_code, road_pref) ||
+            !decode_opt_mode(opt_mode_code, opt_mode)) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid routing v2 enum code");
+            return nullptr;
+        }
+
+        std::vector<jdouble> wp_buf(static_cast<size_t>(wp_len));
+        env->GetDoubleArrayRegion(waypoint_lat_lons, 0, wp_len, wp_buf.data());
+        if (env->ExceptionCheck()) return nullptr;
+
+        const jsize wp_count = wp_len / 2;
+        std::vector<tv_route_coord_t> coords(static_cast<size_t>(wp_count));
+        for (jsize i = 0; i < wp_count; ++i) {
+            const double lat = wp_buf[static_cast<size_t>(i) * 2u];
+            const double lon = wp_buf[static_cast<size_t>(i) * 2u + 1u];
+            if (!is_valid_lat_lon(lat, lon)) {
+                throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid waypoint coordinate");
+                return nullptr;
+            }
+            coords[static_cast<size_t>(i)] = tv_route_coord_t{lat, lon};
+        }
+
+        jdouble metrics[kRouteV2MetricsLen] = {};
+        metrics[0] = static_cast<jdouble>(TV_ROUTE_ERR_INVALID_ARG);
+
+        auto entry = actor_registry().get(handle);
+        if (!entry) {
+            env->SetDoubleArrayRegion(out_metrics, 0, kRouteV2MetricsLen, metrics);
+            return nullptr;
+        }
+
+        ScopedRouteResponse primary;
+        ScopedRouteResponseArray<TV_ROUTE_MAX_ALTERNATES> alternates;
+        uint32_t alt_count = 0u;
+        tv_route_status_t st = TV_ROUTE_ERR_INVALID_ARG;
+        {
+            std::lock_guard<std::mutex> lock(entry->op_mu);
+            if (entry->raw != nullptr) {
+                tv_route_options_v2_t opts{};
+                opts.struct_size = static_cast<uint32_t>(sizeof(tv_route_options_v2_t));
+                opts.bike_costing = costing;
+                opts.road_pref = road_pref;
+                opts.opt_mode = opt_mode;
+                opts.search_cutoff_m = std::min(search_cutoff_m, TV_ROUTE_MAX_SEARCH_CUTOFF_M);
+                opts.steps_factor = steps_factor;
+                opts.max_alternates = static_cast<uint32_t>(max_alternates);
+                opts.flags = 0u;
+                st = tv_route_actor_route_v2(
+                    entry->raw,
+                    coords.data(),
+                    coords.size(),
+                    &opts,
+                    &primary.value,
+                    (max_alternates > 0) ? alternates.values : nullptr,
+                    (max_alternates > 0) ? &alt_count : nullptr
+                );
+            }
+        }
+
+        const uint32_t capped_alts =
+            (st == TV_ROUTE_OK) ? std::min<uint32_t>(alt_count, TV_ROUTE_MAX_ALTERNATES) : 0u;
+
+        // Collect valid alternates that have a non-null polyline6.
+        std::vector<const tv_route_response_t*> valid_alts;
+        valid_alts.reserve(capped_alts);
+        for (uint32_t i = 0u; i < capped_alts; ++i) {
+            if (alternates.values[i].polyline6 != nullptr && alternates.values[i].polyline6[0] != '\0') {
+                valid_alts.push_back(&alternates.values[i]);
+            }
+        }
+
+        metrics[0] = static_cast<jdouble>(st);
+        metrics[1] = static_cast<jdouble>(valid_alts.size());
+        metrics[2] = primary.value.distance_m;
+        metrics[3] = primary.value.duration_s;
+        metrics[4] = primary.value.max_snap_distance_m;
+        metrics[5] = static_cast<jdouble>(primary.value.tiles_traversed);
+        for (size_t i = 0u; i < valid_alts.size(); ++i) {
+            const size_t base = 2u + (i + 1u) * 4u;
+            metrics[base + 0u] = valid_alts[i]->distance_m;
+            metrics[base + 1u] = valid_alts[i]->duration_s;
+            metrics[base + 2u] = valid_alts[i]->max_snap_distance_m;
+            metrics[base + 3u] = static_cast<jdouble>(valid_alts[i]->tiles_traversed);
+        }
+
+        env->SetDoubleArrayRegion(out_metrics, 0, kRouteV2MetricsLen, metrics);
+        if (env->ExceptionCheck() || st != TV_ROUTE_OK || primary.value.polyline6 == nullptr) {
+            return nullptr;
+        }
+
+        jclass str_class = env->FindClass("java/lang/String");
+        if (str_class == nullptr || env->ExceptionCheck()) {
+            return nullptr;
+        }
+        const jsize out_count = static_cast<jsize>(1u + valid_alts.size());
+        jobjectArray out_arr = env->NewObjectArray(out_count, str_class, nullptr);
+        env->DeleteLocalRef(str_class);
+        if (out_arr == nullptr || env->ExceptionCheck()) {
+            return nullptr;
+        }
+
+        jstring primary_poly = new_sanitized_ascii_jstring(env, primary.value.polyline6);
+        if (primary_poly == nullptr || env->ExceptionCheck()) {
+            if (primary_poly != nullptr) env->DeleteLocalRef(primary_poly);
+            env->DeleteLocalRef(out_arr);
+            return nullptr;
+        }
+        env->SetObjectArrayElement(out_arr, 0, primary_poly);
+        env->DeleteLocalRef(primary_poly);
+        if (env->ExceptionCheck()) {
+            env->DeleteLocalRef(out_arr);
+            return nullptr;
+        }
+
+        for (size_t i = 0u; i < valid_alts.size(); ++i) {
+            jstring alt_poly = new_sanitized_ascii_jstring(env, valid_alts[i]->polyline6);
+            if (alt_poly == nullptr || env->ExceptionCheck()) {
+                if (alt_poly != nullptr) env->DeleteLocalRef(alt_poly);
+                env->DeleteLocalRef(out_arr);
+                return nullptr;
+            }
+            env->SetObjectArrayElement(out_arr, static_cast<jsize>(i + 1u), alt_poly);
+            env->DeleteLocalRef(alt_poly);
+            if (env->ExceptionCheck()) {
+                env->DeleteLocalRef(out_arr);
+                return nullptr;
+            }
+        }
+        return out_arr;
+    } catch (const std::bad_alloc&) {
+        throw_java_exception(env, "java/lang/OutOfMemoryError", "Native route v2 allocation failed");
+        return nullptr;
+    } catch (...) {
+        throw_java_exception(env, "java/lang/RuntimeException", "Native route v2 compute failure");
         return nullptr;
     }
 }

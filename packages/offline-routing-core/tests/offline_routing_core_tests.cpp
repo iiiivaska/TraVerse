@@ -696,6 +696,148 @@ void test_concurrent_assemble_same_output_dir() {
     }
 }
 
+void test_actor_route_v2_validation_and_alternates() {
+    TempDir tmp("tv-route-v2");
+    const auto l0 = make_synthetic_tile_payload(9001u, 16384u);
+    const auto l1 = make_synthetic_tile_payload(9002u, 16384u);
+    const auto l2_a = make_synthetic_tile_payload(9003u, 16384u);
+    const auto l2_b = make_synthetic_tile_payload(9004u, 16384u);
+
+    const fs::path pack_a = tmp.path / "pack_a.tar";
+    const fs::path pack_b = tmp.path / "pack_b.tar";
+    const fs::path out_dir = tmp.path / "active";
+    write_synthetic_tar(pack_a, {{"0/003/198.gph", l0},
+                                 {"1/051/313.gph", l1},
+                                 {"2/000/820/133.gph", l2_a}});
+    write_synthetic_tar(pack_b, {{"0/003/198.gph", l0},
+                                 {"1/051/313.gph", l1},
+                                 {"2/000/821/573.gph", l2_b}});
+
+    const std::string a_str = pack_a.string();
+    const std::string b_str = pack_b.string();
+    const std::string out_str = out_dir.string();
+
+    tv_route_pack_input_t ab_in[2]{{a_str.c_str(), "epoch-2026-12"},
+                                   {b_str.c_str(), "epoch-2026-12"}};
+    tv_route_assembly_result_t ab_res{};
+    REQUIRE(tv_route_assemble_packs(ab_in, 2u, out_str.c_str(), 0u, 0u, &ab_res) == TV_ROUTE_OK);
+
+    tv_route_actor_t* actor = nullptr;
+    REQUIRE(tv_route_actor_open(ab_res.combined_tar_path, &actor) == TV_ROUTE_OK);
+
+    const tv_route_coord_t two_pts[2] = {{52.49000, 13.35010}, {52.51450, 13.35010}};
+    const tv_route_coord_t three_pts[3] = {
+        {52.48500, 13.35010}, {52.49500, 13.35010}, {52.51450, 13.35010}};
+
+    tv_route_options_v2_t opts{};
+    opts.struct_size = static_cast<uint32_t>(sizeof(tv_route_options_v2_t));
+    opts.bike_costing = TV_ROUTE_COSTING_BICYCLE_GRAVEL;
+    opts.road_pref = TV_ROUTE_ROAD_BIKE_PATHS_QUIET;
+    opts.opt_mode = TV_ROUTE_OPT_FLATTEST;
+    opts.search_cutoff_m = 500.0;
+    opts.steps_factor = 50.0;
+    opts.max_alternates = 2u;
+    opts.flags = 0u;
+
+    tv_route_response_t primary{};
+    tv_route_response_t alts[2]{};
+    uint32_t alt_count = 0u;
+
+    // 1. Struct / option guard validation
+    {
+        auto bad_size = opts;
+        bad_size.struct_size = 4u;
+        REQUIRE(tv_route_actor_route_v2(actor, two_pts, 2u, &bad_size, &primary, alts, &alt_count) ==
+                TV_ROUTE_ERR_INVALID_ARG);
+
+        auto bad_flags = opts;
+        bad_flags.flags = 1u;
+        REQUIRE(tv_route_actor_route_v2(actor, two_pts, 2u, &bad_flags, &primary, alts, &alt_count) ==
+                TV_ROUTE_ERR_INVALID_ARG);
+
+        auto bad_alts = opts;
+        bad_alts.max_alternates = 3u;
+        REQUIRE(tv_route_actor_route_v2(actor, two_pts, 2u, &bad_alts, &primary, alts, &alt_count) ==
+                TV_ROUTE_ERR_INVALID_ARG);
+
+        REQUIRE(tv_route_actor_route_v2(actor, two_pts, 2u, &opts, &primary, nullptr, &alt_count) ==
+                TV_ROUTE_ERR_INVALID_ARG);
+        REQUIRE(tv_route_actor_route_v2(actor, two_pts, 2u, &opts, &primary, alts, nullptr) ==
+                TV_ROUTE_ERR_INVALID_ARG);
+
+        constexpr uint32_t kBadRawEnum = 99u;
+        auto bad_road = opts;
+        std::memcpy(&bad_road.road_pref, &kBadRawEnum, sizeof(kBadRawEnum));
+        REQUIRE(tv_route_actor_route_v2(actor, two_pts, 2u, &bad_road, &primary, alts, &alt_count) ==
+                TV_ROUTE_ERR_INVALID_ARG);
+
+        auto bad_opt = opts;
+        std::memcpy(&bad_opt.opt_mode, &kBadRawEnum, sizeof(kBadRawEnum));
+        REQUIRE(tv_route_actor_route_v2(actor, two_pts, 2u, &bad_opt, &primary, alts, &alt_count) ==
+                TV_ROUTE_ERR_INVALID_ARG);
+
+        auto bad_costing = opts;
+        std::memcpy(&bad_costing.bike_costing, &kBadRawEnum, sizeof(kBadRawEnum));
+        REQUIRE(tv_route_actor_route_v2(actor, two_pts, 2u, &bad_costing, &primary, alts, &alt_count) ==
+                TV_ROUTE_ERR_INVALID_ARG);
+
+        tv_route_request_t bad_v1_req{two_pts, 2u, TV_ROUTE_COSTING_BICYCLE, 500.0, 50.0};
+        std::memcpy(&bad_v1_req.costing, &kBadRawEnum, sizeof(kBadRawEnum));
+        REQUIRE(tv_route_actor_route(actor, &bad_v1_req, &primary) == TV_ROUTE_ERR_INVALID_ARG);
+
+        // Extreme steps_factor (1e300) is clamped safely without +inf overflow or buffer truncation
+        auto huge_steps = opts;
+        huge_steps.steps_factor = 1e300;
+        huge_steps.max_alternates = 0u;
+        REQUIRE(tv_route_actor_route_v2(actor, two_pts, 2u, &huge_steps, &primary, nullptr, nullptr) ==
+                TV_ROUTE_OK);
+        tv_route_response_free(&primary);
+    }
+
+    // 2. FLATTEST with 2 waypoints + max_alternates=2 produces primary + 2 distinct alternates
+    REQUIRE(tv_route_actor_route_v2(actor, two_pts, 2u, &opts, &primary, alts, &alt_count) ==
+            TV_ROUTE_OK);
+    REQUIRE(primary.distance_m > 2500.0 && primary.polyline6 != nullptr);
+    REQUIRE(alt_count == 2u);
+    REQUIRE(alts[0].polyline6 != nullptr && alts[1].polyline6 != nullptr);
+    REQUIRE(std::string_view(alts[0].polyline6) != std::string_view(primary.polyline6));
+    REQUIRE(std::string_view(alts[1].polyline6) != std::string_view(primary.polyline6));
+    REQUIRE(std::string_view(alts[0].polyline6) != std::string_view(alts[1].polyline6));
+    tv_route_response_free(&primary);
+    tv_route_response_free(&alts[0]);
+    tv_route_response_free(&alts[1]);
+
+    // 3. FASTEST forces 0 alternates even when max_alternates=2
+    auto fastest = opts;
+    fastest.opt_mode = TV_ROUTE_OPT_FASTEST;
+    alt_count = 7u;
+    REQUIRE(tv_route_actor_route_v2(actor, two_pts, 2u, &fastest, &primary, alts, &alt_count) ==
+            TV_ROUTE_OK);
+    REQUIRE(alt_count == 0u);
+    REQUIRE(primary.distance_m > 2500.0);
+    tv_route_response_free(&primary);
+
+    // 4. MORE_FOG with 3 waypoints forces 0 alternates
+    auto more_fog = opts;
+    more_fog.opt_mode = TV_ROUTE_OPT_MORE_FOG;
+    alt_count = 7u;
+    REQUIRE(tv_route_actor_route_v2(actor, three_pts, 3u, &more_fog, &primary, alts, &alt_count) ==
+            TV_ROUTE_OK);
+    REQUIRE(alt_count == 0u);
+    REQUIRE(primary.distance_m > 3000.0);
+    tv_route_response_free(&primary);
+
+    // 5. max_alternates=0 allows nullptr for out_alternates / out_alternate_count
+    auto no_alts = opts;
+    no_alts.max_alternates = 0u;
+    REQUIRE(tv_route_actor_route_v2(actor, two_pts, 2u, &no_alts, &primary, nullptr, nullptr) ==
+            TV_ROUTE_OK);
+    REQUIRE(primary.distance_m > 2500.0);
+    tv_route_response_free(&primary);
+
+    tv_route_actor_close(actor);
+}
+
 } // namespace
 
 int main() {
@@ -708,8 +850,9 @@ int main() {
         test_actor_stack_cutoff_171_routing_and_trace();
         test_hypothesis_4_live_unlink_v1_concurrent_dual_actor_zero_sigbus();
         test_concurrent_assemble_same_output_dir();
+        test_actor_route_v2_validation_and_alternates();
 
-        std::printf("offline-routing-core C++20 TDD suite: ALL 8 SUITES PASS\n");
+        std::printf("offline-routing-core C++20 TDD suite: ALL 9 SUITES PASS\n");
         return EXIT_SUCCESS;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "TEST FAILED: uncaught exception: %s\n", e.what());

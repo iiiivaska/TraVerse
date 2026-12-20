@@ -190,7 +190,7 @@ public struct NativeWalRecoveryResult: Sendable {
     }
 }
 
-public enum NativeBicycleRoutingProfile: Int32, Sendable, Equatable {
+public enum NativeBicycleRoutingProfile: Int32, Sendable, Equatable, Hashable {
     case defaultBicycle = 0
     case road = 1
     case gravel = 2
@@ -202,6 +202,142 @@ public enum NativeBicycleRoutingProfile: Int32, Sendable, Equatable {
         tv_route_costing_t(rawValue: UInt32(rawValue))
     }
     #endif
+}
+
+public enum NativeRoadPreference: Int32, Sendable, Equatable, Hashable {
+    case bikePathsQuiet = 0
+    case fastRoads = 1
+    case mixedTrails = 2
+
+    #if canImport(RecABI)
+    internal var cRoadPref: tv_route_road_pref_t {
+        tv_route_road_pref_t(rawValue: UInt32(rawValue))
+    }
+    #endif
+}
+
+public enum NativeRouteOptimization: Int32, Sendable, Equatable, Hashable {
+    case fastest = 0
+    case flattest = 1
+    case moreFog = 2
+
+    #if canImport(RecABI)
+    internal var cOptMode: tv_route_opt_mode_t {
+        tv_route_opt_mode_t(rawValue: UInt32(rawValue))
+    }
+    #endif
+}
+
+public struct NativeRoutingPreferences: Sendable, Equatable, Hashable {
+    public static let maxSupportedAlternates: Int = 2
+    public static let `default` = NativeRoutingPreferences()
+
+    public let profile: NativeBicycleRoutingProfile
+    public let roadPreference: NativeRoadPreference
+    public let optimization: NativeRouteOptimization
+    public let maxAlternates: Int
+
+    public init(
+        profile: NativeBicycleRoutingProfile = .defaultBicycle,
+        roadPreference: NativeRoadPreference = .bikePathsQuiet,
+        optimization: NativeRouteOptimization = .fastest,
+        maxAlternates: Int = 0
+    ) {
+        self.profile = profile
+        self.roadPreference = roadPreference
+        self.optimization = optimization
+        self.maxAlternates = min(max(maxAlternates, 0), Self.maxSupportedAlternates)
+    }
+}
+
+internal struct RoutingActorCacheKey: Equatable, Hashable, Sendable {
+    let packDirectoryPath: String
+    let routingTarPath: String
+    let fileSize: UInt64
+    let fileMtimeSeconds: Int64
+    let fileMtimeNanoseconds: Int64
+    let graphEpochId: String
+
+    static func make(packDirectory: URL, graphEpochId: String) throws -> RoutingActorCacheKey {
+        let stdPackDir = packDirectory.standardizedFileURL
+        let routingTarURL = stdPackDir.appendingPathComponent("routing.tar").standardizedFileURL
+        var st = stat()
+        guard stat(routingTarURL.path, &st) == 0 else {
+            throw NativeCoreBridgeError.nativeStatus(3)
+        }
+        #if canImport(Darwin)
+        let mtimeSec = Int64(st.st_mtimespec.tv_sec)
+        let mtimeNsec = Int64(st.st_mtimespec.tv_nsec)
+        #else
+        let mtimeSec = Int64(st.st_mtim.tv_sec)
+        let mtimeNsec = Int64(st.st_mtim.tv_nsec)
+        #endif
+        return RoutingActorCacheKey(
+            packDirectoryPath: stdPackDir.path,
+            routingTarPath: routingTarURL.path,
+            fileSize: UInt64(max(0, st.st_size)),
+            fileMtimeSeconds: mtimeSec,
+            fileMtimeNanoseconds: mtimeNsec,
+            graphEpochId: graphEpochId
+        )
+    }
+}
+
+internal final class RoutingActorCache<Handle>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cachedKey: RoutingActorCacheKey?
+    private var cachedHandle: Handle?
+    private var cachedCloser: ((Handle) -> Void)?
+    private var openCount = 0
+    private var reuseCount = 0
+    private var closeCount = 0
+
+    deinit {
+        invalidate()
+    }
+
+    var stats: (opens: Int, reuses: Int, closes: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (openCount, reuseCount, closeCount)
+    }
+
+    func withActor<T>(
+        key: RoutingActorCacheKey,
+        open: () throws -> Handle,
+        close: @escaping (Handle) -> Void,
+        body: (Handle) throws -> T
+    ) throws -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        if cachedKey == key, let existing = cachedHandle {
+            reuseCount += 1
+            return try body(existing)
+        }
+        closeLocked()
+        let opened = try open()
+        cachedKey = key
+        cachedHandle = opened
+        cachedCloser = close
+        openCount += 1
+        return try body(opened)
+    }
+
+    func invalidate() {
+        lock.lock()
+        defer { lock.unlock() }
+        closeLocked()
+    }
+
+    private func closeLocked() {
+        if let oldHandle = cachedHandle, let oldCloser = cachedCloser {
+            cachedKey = nil
+            cachedHandle = nil
+            cachedCloser = nil
+            oldCloser(oldHandle)
+            closeCount += 1
+        }
+    }
 }
 
 public protocol NativeCoreBridging: Sendable {
@@ -224,6 +360,11 @@ public protocol NativeCoreBridging: Sendable {
         waypoints: [RedactedGeoPoint],
         profile: NativeBicycleRoutingProfile
     ) throws -> [RedactedGeoPoint]
+    func bicycleRouteCandidates(
+        packDirectory: URL,
+        waypoints: [RedactedGeoPoint],
+        preferences: NativeRoutingPreferences
+    ) throws -> [[RedactedGeoPoint]]
     func openWal(path: String) throws -> UInt64
     func appendWalFix(handle: UInt64, point: NativeTrackPoint) throws
     func recoverWal(path: String, gapBreakMs: UInt64) throws -> NativeWalRecoveryResult
@@ -239,6 +380,13 @@ public extension NativeCoreBridging {
         profile: NativeBicycleRoutingProfile
     ) throws -> [RedactedGeoPoint] {
         try bicycleRoute(packDirectory: packDirectory, waypoints: waypoints)
+    }
+    func bicycleRouteCandidates(
+        packDirectory: URL,
+        waypoints: [RedactedGeoPoint],
+        preferences: NativeRoutingPreferences
+    ) throws -> [[RedactedGeoPoint]] {
+        [try bicycleRoute(packDirectory: packDirectory, waypoints: waypoints, profile: preferences.profile)]
     }
     func openWal(path: String) throws -> UInt64 { throw NativeCoreBridgeError.unavailable }
     func appendWalFix(handle: UInt64, point: NativeTrackPoint) throws { throw NativeCoreBridgeError.unavailable }
@@ -275,6 +423,20 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
     // INVARIANT: ADR-003 §2.3 — readers-writer lock lets concurrent 1Hz WAL fsync, Valhalla routing, and ZIP imports run without mutual exclusion while close() waits for in-flight calls.
     private let rwLock: UnsafeMutablePointer<pthread_rwlock_t>
     private var handle: UnsafeMutableRawPointer?
+    // INVARIANT: Lock ordering is strictly rwLock -> routeActorCache.lock; close() invalidates cached actor before dlclose().
+    private let routeActorCache = RoutingActorCache<OpaquePointer>()
+    internal var allowRouteV2Symbol: Bool = true
+
+    internal var routeActorCacheStats: (opens: Int, reuses: Int, closes: Int) {
+        routeActorCache.stats
+    }
+
+    public func invalidateCachedRouteActor() {
+        pthread_rwlock_rdlock(rwLock)
+        defer { pthread_rwlock_unlock(rwLock) }
+        guard handle != nil else { return }
+        routeActorCache.invalidate()
+    }
 
     public init(libraryPath: String) throws {
         guard !libraryPath.isEmpty else {
@@ -625,57 +787,160 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
         waypoints: [RedactedGeoPoint],
         profile: NativeBicycleRoutingProfile
     ) throws -> [RedactedGeoPoint] {
+        let candidates = try bicycleRouteCandidates(
+            packDirectory: packDirectory,
+            waypoints: waypoints,
+            preferences: NativeRoutingPreferences(profile: profile)
+        )
+        guard let primary = candidates.first else {
+            throw NativeCoreBridgeError.unavailable
+        }
+        return primary
+    }
+
+    public func bicycleRouteCandidates(
+        packDirectory: URL,
+        waypoints: [RedactedGeoPoint],
+        preferences: NativeRoutingPreferences
+    ) throws -> [[RedactedGeoPoint]] {
         struct Metadata: Decodable { let graph_epoch_id: String }
-        let metadata = try JSONDecoder().decode(Metadata.self, from: Data(contentsOf: packDirectory.appendingPathComponent("manifest.json")))
+        let metadata = try JSONDecoder().decode(
+            Metadata.self,
+            from: Data(contentsOf: packDirectory.appendingPathComponent("manifest.json"))
+        )
+        let cacheKey = try RoutingActorCacheKey.make(
+            packDirectory: packDirectory,
+            graphEpochId: metadata.graph_epoch_id
+        )
         let destination = packDirectory.appendingPathComponent("routing")
         try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+
         return try withLibrary { lib in
-            typealias Assemble = @convention(c) (UnsafePointer<tv_route_pack_input_t>, Int, UnsafePointer<CChar>, UInt64, UInt64,
-                UnsafeMutablePointer<tv_route_assembly_result_t>) -> tv_route_status_t
+            typealias Assemble = @convention(c) (
+                UnsafePointer<tv_route_pack_input_t>, Int, UnsafePointer<CChar>, UInt64, UInt64,
+                UnsafeMutablePointer<tv_route_assembly_result_t>
+            ) -> tv_route_status_t
             typealias Open = @convention(c) (UnsafePointer<CChar>, UnsafeMutablePointer<OpaquePointer?>) -> tv_route_status_t
             typealias Close = @convention(c) (OpaquePointer) -> Void
-            typealias Route = @convention(c) (OpaquePointer, UnsafePointer<tv_route_request_t>, UnsafeMutablePointer<tv_route_response_t>) -> tv_route_status_t
+            typealias RouteV1 = @convention(c) (
+                OpaquePointer, UnsafePointer<tv_route_request_t>, UnsafeMutablePointer<tv_route_response_t>
+            ) -> tv_route_status_t
+            typealias RouteV2 = @convention(c) (
+                OpaquePointer, UnsafePointer<tv_route_coord_t>?, Int, UnsafePointer<tv_route_options_v2_t>?,
+                UnsafeMutablePointer<tv_route_response_t>?, UnsafeMutablePointer<tv_route_response_t>?,
+                UnsafeMutablePointer<UInt32>?
+            ) -> tv_route_status_t
             typealias Free = @convention(c) (UnsafeMutablePointer<tv_route_response_t>) -> Void
+
             let assemble = try symbol(lib, "tv_route_assemble_packs", as: Assemble.self)
-            let open = try symbol(lib, "tv_route_actor_open", as: Open.self)
-            let close = try symbol(lib, "tv_route_actor_close", as: Close.self)
-            let route = try symbol(lib, "tv_route_actor_route", as: Route.self)
-            let free = try symbol(lib, "tv_route_response_free", as: Free.self)
-            var output = tv_route_assembly_result_t()
-            try packDirectory.appendingPathComponent("routing.tar").path.withCString { path in
-                try metadata.graph_epoch_id.withCString { epoch in
-                    var pack = tv_route_pack_input_t(tar_path: path, graph_epoch_id: epoch)
-                    try check(Int32(assemble(&pack, 1, destination.path, 0, 0, &output).rawValue))
+            let openActor = try symbol(lib, "tv_route_actor_open", as: Open.self)
+            let closeActor = try symbol(lib, "tv_route_actor_close", as: Close.self)
+            let freeResp = try symbol(lib, "tv_route_response_free", as: Free.self)
+
+            return try routeActorCache.withActor(
+                key: cacheKey,
+                open: {
+                    var output = tv_route_assembly_result_t()
+                    try cacheKey.routingTarPath.withCString { path in
+                        try metadata.graph_epoch_id.withCString { epoch in
+                            var pack = tv_route_pack_input_t(tar_path: path, graph_epoch_id: epoch)
+                            try self.check(Int32(assemble(&pack, 1, destination.path, 0, 0, &output).rawValue))
+                        }
+                    }
+                    var opened: OpaquePointer?
+                    try withUnsafeBytes(of: &output.combined_tar_path) {
+                        try self.check(Int32(openActor($0.bindMemory(to: CChar.self).baseAddress!, &opened).rawValue))
+                    }
+                    guard let opened else { throw NativeCoreBridgeError.unavailable }
+                    return opened
+                },
+                close: { actor in
+                    closeActor(actor)
+                },
+                body: { actor in
+                    let coords = waypoints.map { tv_route_coord_t(lat: $0.latDeg, lon: $0.lonDeg) }
+                    if allowRouteV2Symbol, let rawV2 = dlsym(lib, "tv_route_actor_route_v2") {
+                        let routeV2 = unsafeBitCast(rawV2, to: RouteV2.self)
+                        var primary = tv_route_response_t()
+                        var alternates = [tv_route_response_t](
+                            repeating: tv_route_response_t(),
+                            count: NativeRoutingPreferences.maxSupportedAlternates
+                        )
+                        var altCount: UInt32 = 0
+                        defer {
+                            freeResp(&primary)
+                            for idx in alternates.indices {
+                                freeResp(&alternates[idx])
+                            }
+                        }
+                        var opts = tv_route_options_v2_t(
+                            struct_size: UInt32(MemoryLayout<tv_route_options_v2_t>.size),
+                            bike_costing: preferences.profile.cCosting,
+                            road_pref: preferences.roadPreference.cRoadPref,
+                            opt_mode: preferences.optimization.cOptMode,
+                            search_cutoff_m: 500,
+                            steps_factor: 50,
+                            max_alternates: UInt32(preferences.maxAlternates),
+                            flags: 0
+                        )
+                        try coords.withUnsafeBufferPointer { coordBuf in
+                            try alternates.withUnsafeMutableBufferPointer { altBuf in
+                                try withUnsafeMutablePointer(to: &altCount) { altCountPtr in
+                                    let status = Int32(routeV2(
+                                        actor,
+                                        coordBuf.baseAddress,
+                                        coordBuf.count,
+                                        &opts,
+                                        &primary,
+                                        preferences.maxAlternates > 0 ? altBuf.baseAddress : nil,
+                                        preferences.maxAlternates > 0 ? altCountPtr : nil
+                                    ).rawValue)
+                                    try self.check(status)
+                                }
+                            }
+                        }
+                        var routes: [[RedactedGeoPoint]] = []
+                        routes.reserveCapacity(1 + Int(min(altCount, UInt32(NativeRoutingPreferences.maxSupportedAlternates))))
+                        let primaryPts = UnsafeBufferPointer(start: primary.geometry_points, count: Int(primary.point_count)).map {
+                            RedactedGeoPoint(latDeg: $0.lat, lonDeg: $0.lon)
+                        }
+                        routes.append(primaryPts)
+                        let validAltCount = Int(min(altCount, UInt32(NativeRoutingPreferences.maxSupportedAlternates)))
+                        for idx in 0..<validAltCount where alternates[idx].point_count > 0 {
+                            let altPts = UnsafeBufferPointer(
+                                start: alternates[idx].geometry_points,
+                                count: Int(alternates[idx].point_count)
+                            ).map { RedactedGeoPoint(latDeg: $0.lat, lonDeg: $0.lon) }
+                            routes.append(altPts)
+                        }
+                        return routes
+                    }
+
+                    // INVARIANT: Graceful fallback to v1 tv_route_actor_route on older TraVerseNativeCore binaries.
+                    let routeV1 = try self.symbol(lib, "tv_route_actor_route", as: RouteV1.self)
+                    var result = tv_route_response_t()
+                    defer { freeResp(&result) }
+                    try coords.withUnsafeBufferPointer {
+                        var request = tv_route_request_t(
+                            waypoints: $0.baseAddress,
+                            waypoint_count: $0.count,
+                            costing: preferences.profile.cCosting,
+                            search_cutoff_m: 500,
+                            steps_factor: 50
+                        )
+                        var status = Int32(routeV1(actor, &request, &result).rawValue)
+                        if status == Int32(TV_ROUTE_ERR_INVALID_ARG.rawValue), preferences.profile != .defaultBicycle {
+                            request.costing = TV_ROUTE_COSTING_BICYCLE
+                            status = Int32(routeV1(actor, &request, &result).rawValue)
+                        }
+                        try self.check(status)
+                    }
+                    let primaryPts = UnsafeBufferPointer(start: result.geometry_points, count: Int(result.point_count)).map {
+                        RedactedGeoPoint(latDeg: $0.lat, lonDeg: $0.lon)
+                    }
+                    return [primaryPts]
                 }
-            }
-            var actor: OpaquePointer?
-            try withUnsafeBytes(of: &output.combined_tar_path) {
-                try check(Int32(open($0.bindMemory(to: CChar.self).baseAddress!, &actor).rawValue))
-            }
-            guard let actor else { throw NativeCoreBridgeError.unavailable }
-            defer { close(actor) }
-            let coords = waypoints.map { tv_route_coord_t(lat: $0.latDeg, lon: $0.lonDeg) }
-            var result = tv_route_response_t()
-            defer { free(&result) }
-            try coords.withUnsafeBufferPointer {
-                var request = tv_route_request_t(
-                    waypoints: $0.baseAddress,
-                    waypoint_count: $0.count,
-                    costing: profile.cCosting,
-                    search_cutoff_m: 500,
-                    steps_factor: 50
-                )
-                var status = Int32(route(actor, &request, &result).rawValue)
-                // INVARIANT: Backwards-compatible fallback if an older TraVerseNativeCore dylib rejects extended bicycle costing enum values.
-                if status == Int32(TV_ROUTE_ERR_INVALID_ARG.rawValue), profile != .defaultBicycle {
-                    request.costing = TV_ROUTE_COSTING_BICYCLE
-                    status = Int32(route(actor, &request, &result).rawValue)
-                }
-                try check(status)
-            }
-            return UnsafeBufferPointer(start: result.geometry_points, count: Int(result.point_count)).map {
-                RedactedGeoPoint(latDeg: $0.lat, lonDeg: $0.lon)
-            }
+            )
         }
     }
 
@@ -779,6 +1044,8 @@ public final class DlopenNativeCoreBridge: NativeCoreBridging, @unchecked Sendab
 
     public func close() {
         pthread_rwlock_wrlock(rwLock)
+        // INVARIANT: close any cached tv_route_actor_t BEFORE dlclose() unmaps the native library.
+        routeActorCache.invalidate()
         let current = handle
         handle = nil
         pthread_rwlock_unlock(rwLock)

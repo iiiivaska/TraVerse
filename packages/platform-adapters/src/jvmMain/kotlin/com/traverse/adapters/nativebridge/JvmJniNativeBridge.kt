@@ -351,6 +351,74 @@ class JvmJniNativeBridge private constructor() {
                 polyline6 = polyline.orEmpty(),
             )
         }
+
+        override fun routeV2(
+            actorHandle: Long,
+            waypoints: List<GeoCoordinate>,
+            options: NativeRouteOptionsV2,
+        ): NativeRouteCandidatesResponse {
+            if (actorHandle <= 0L || waypoints.size < 2 || waypoints.size > MAX_WAYPOINTS) {
+                return NativeRouteCandidatesResponse(status = TvRouteStatus.ERR_INVALID_ARG)
+            }
+            val flatWaypoints = DoubleArray(waypoints.size * 2)
+            for (i in waypoints.indices) {
+                val wp = waypoints[i]
+                if (!isValidLatLon(wp.latDeg, wp.lonDeg)) {
+                    return NativeRouteCandidatesResponse(status = TvRouteStatus.ERR_INVALID_ARG)
+                }
+                flatWaypoints[i * 2] = wp.latDeg
+                flatWaypoints[i * 2 + 1] = wp.lonDeg
+            }
+            val outMetrics = DoubleArray(ROUTE_V2_METRICS_LENGTH)
+            val polylines = routeComputeWithOptionsV2Native(
+                handle = actorHandle,
+                waypointLatLons = flatWaypoints,
+                searchCutoffM = options.searchCutoffMeters,
+                stepsFactor = options.stepsFactor,
+                costingCode = options.costing.code,
+                roadPrefCode = options.roadPreference.code,
+                optModeCode = options.optimizationMode.code,
+                maxAlternates = options.maxAlternates,
+                outMetrics = outMetrics,
+            )
+            val status = TvRouteStatus.fromCode(outMetrics[0].toInt())
+            if (status != TvRouteStatus.OK || polylines == null || polylines.isEmpty()) {
+                return NativeRouteCandidatesResponse(status = status)
+            }
+            val primary = NativeRouteResponse(
+                status = status,
+                distanceMeters = outMetrics[2],
+                durationSeconds = outMetrics[3],
+                maxSnapDistanceMeters = outMetrics[4],
+                tilesTraversed = outMetrics[5].toInt(),
+                polyline6 = polylines[0],
+            )
+            val altCount = outMetrics[1].toInt()
+                .coerceIn(0, NativeRouteOptionsV2.MAX_ALTERNATES)
+                .coerceAtMost((polylines.size - 1).coerceAtLeast(0))
+            val alternates = ArrayList<NativeRouteResponse>(altCount)
+            for (i in 0 until altCount) {
+                val base = 2 + (i + 1) * 4
+                val poly = polylines[i + 1]
+                if (poly.isNotBlank()) {
+                    alternates.add(
+                        NativeRouteResponse(
+                            status = TvRouteStatus.OK,
+                            distanceMeters = outMetrics[base],
+                            durationSeconds = outMetrics[base + 1],
+                            maxSnapDistanceMeters = outMetrics[base + 2],
+                            tilesTraversed = outMetrics[base + 3].toInt(),
+                            polyline6 = poly,
+                        ),
+                    )
+                }
+            }
+            return NativeRouteCandidatesResponse(
+                status = TvRouteStatus.OK,
+                primary = primary,
+                alternates = alternates,
+            )
+        }
     }
 
     val fogPrep: NativeFogPrepBridge = object : NativeFogPrepBridge {
@@ -515,6 +583,7 @@ class JvmJniNativeBridge private constructor() {
         private const val MAX_CIRCLES: Int = 32
         private const val MAX_WAYPOINTS: Int = 64
         private const val MAX_FOG_CELLS: Int = 200_000
+        private const val ROUTE_V2_METRICS_LENGTH: Int = 14
 
         fun load(libraryName: String = NativeLoaderConfig.PLATFORM_JNI_LIBRARY_NAME): JvmJniNativeBridge {
             require(libraryName.isNotBlank()) { "libraryName must not be blank" }
@@ -640,6 +709,19 @@ class JvmJniNativeBridge private constructor() {
             costingCode: Int,
             outMetrics: DoubleArray,
         ): String?
+
+        @JvmStatic
+        private external fun routeComputeWithOptionsV2Native(
+            handle: Long,
+            waypointLatLons: DoubleArray,
+            searchCutoffM: Double,
+            stepsFactor: Double,
+            costingCode: Int,
+            roadPrefCode: Int,
+            optModeCode: Int,
+            maxAlternates: Int,
+            outMetrics: DoubleArray,
+        ): Array<String>?
 
         @JvmStatic
         private external fun fogAbiVersionNative(): Int
