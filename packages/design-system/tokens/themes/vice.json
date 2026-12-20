@@ -1,0 +1,189 @@
+{
+  "$schema": "https://tr.designtokens.org/format/",
+  "$extensions": {
+    "com.traverse.theme": {
+      "id": "vice",
+      "displayName": "Vice",
+      "appearance": "dark",
+      "isDefaultNight": true,
+      "modeOverrides": {
+        "atlas-light": {
+          "appearance": "light",
+          "surface": {
+            "base": "#F5F1EB",
+            "card": "#FFFFFF",
+            "elevated": "#EAE4DC",
+            "glass": "#F5F1EBD1",
+            "glass-stroke": "#14161914",
+            "hud-base": "#F5F1EB",
+            "hud-card": "#FFFFFF"
+          },
+          "ink": {
+            "primary": "#141619",
+            "secondary": "#484D57",
+            "tertiary": "#7A808C",
+            "on-accent": "#FFFFFF",
+            "inverse": "#FFFFFF"
+          },
+          "border": {
+            "separator": "#1416191A",
+            "control": "#14161929",
+            "focus": "#D61F69"
+          },
+          "accent": {
+            "primary": "#D61F69",
+            "primary-pressed": "#B41757",
+            "primary-tint": "#D61F691A",
+            "secondary": "#D97706"
+          },
+          "map": {
+            "ground": "#F5F1EB",
+            "park": "#D6E5D4",
+            "water": "#BEE0F0",
+            "water-stroke": "#96C4DC",
+            "building": "#EAE4DC",
+            "road-fill": "#FFFFFF",
+            "road-casing": "#DDD6CC",
+            "cycleway": "#0F766E",
+            "contour": "#C7BFB480",
+            "fog-fill": "#14161938",
+            "frontier-stroke": "#D97706",
+            "frontier-halo": "#D9770629",
+            "route-stroke": "#E11D74",
+            "route-casing": "#FFFFFF",
+            "pin-fill": "#D61F69",
+            "pin-ink": "#FFFFFF",
+            "pin-border": "#FFFFFF",
+            "track-active": "#0284C7",
+            "privacy-zone": "#0F766E29"
+          },
+          "hud": {
+            "maneuver-bg": "#141619",
+            "maneuver-ink": "#FFFFFF",
+            "maneuver-arrow": "#FF3B8B",
+            "timer-accent": "#D61F69",
+            "climb-low": "#0284C7",
+            "climb-med": "#D97706",
+            "climb-high": "#D61F69"
+          },
+          "wear": {
+            "ok": "#15803D",
+            "ok-tint": "#15803D1F",
+            "soon": "#D97706",
+            "soon-tint": "#D977061F",
+            "overdue": "#E11D48",
+            "overdue-tint": "#E11D481F"
+          }
+        },
+        "sunlight-hud": {
+          "appearance": "dark",
+          "opaqueSurfacesRequired": true,
+          "surface": {
+            "base": "#0B0F17",
+            "card": "#141A26",
+            "elevated": "#1E2636",
+            "glass": "#0B0F17",
+            "glass-stroke": "#4B566B",
+            "hud-base": "#0B0F17",
+            "hud-card": "#141A26"
+          },
+          "ink": {
+            "primary": "#F4F6FA",
+            "secondary": "#D2D9E6",
+            "tertiary": "#A4AEC0",
+            "on-accent": "#0B0F17",
+            "inverse": "#0B0F17"
+          },
+          "border": {
+            "separator": "#394459",
+            "control": "#D2D9E6",
+            "focus": "#FF3B8B"
+          },
+          "accent": {
+            "primary": "#FF3B8B",
+            "primary-pressed": "#E02875",
+            "primary-tint": "#3A1529",
+            "secondary": "#F5A623"
+          },
+          "wear": {
+            "ok": "#22C55E",
+            "ok-tint": "#0F291A",
+            "soon": "#F59E0B",
+            "soon-tint": "#332507",
+            "overdue": "#F43F5E",
+            "overdue-tint": "#33141C"
+          }
+        }
+      }
+    }
+  },
+  "surface": {
+    "base": { "$value": "#0D111A", "$type": "color", "$description": "Deep obsidian evening screen background" },
+    "card": { "$value": "#151B27", "$type": "color", "$description": "Clean dark elevated card surface without neon borders" },
+    "elevated": { "$value": "#1E2636", "$type": "color", "$description": "Secondary dark control and input surface" },
+    "glass": { "$value": "#121824CC", "$type": "color", "$description": "Translucent dark glass overlay above live map" },
+    "glass-stroke": { "$value": "#FFFFFF1A", "$type": "color", "$description": "Subtle optical edge on dark map glass overlay" },
+    "hud-base": { "$value": "#0B0F17", "$type": "color", "$description": "Strictly opaque OLED active telemetry background" },
+    "hud-card": { "$value": "#141A26", "$type": "color", "$description": "Strictly opaque OLED active telemetry card surface" }
+  },
+  "ink": {
+    "primary": { "$value": "#F4F6FA", "$type": "color", "$description": "Primary headings, numerals, and body text" },
+    "secondary": { "$value": "#9CA6B8", "$type": "color", "$description": "Supporting labels and metadata" },
+    "tertiary": { "$value": "#6E788A", "$type": "color", "$description": "Placeholders and inactive icon tint" },
+    "on-accent": { "$value": "#0B0F17", "$type": "color", "$description": "Dark obsidian ink on sunset magenta fill (WCAG AA 5.71:1)" },
+    "inverse": { "$value": "#0D111A", "$type": "color", "$description": "Foreground ink on inverted light controls" }
+  },
+  "border": {
+    "separator": { "$value": "#FFFFFF17", "$type": "color", "$description": "Subtle white hairline list separator" },
+    "control": { "$value": "#FFFFFF24", "$type": "color", "$description": "Secondary dark control outline" },
+    "focus": { "$value": "#FF3B8B", "$type": "color", "$description": "Accessibility and keyboard focus outline" }
+  },
+  "accent": {
+    "primary": { "$value": "#FF3B8B", "$type": "color", "$description": "Sunset magenta primary action accent" },
+    "primary-pressed": { "$value": "#E02875", "$type": "color", "$description": "Pressed primary sunset magenta accent" },
+    "primary-tint": { "$value": "#FF3B8B24", "$type": "color", "$description": "Soft magenta selection and confirmation tint" },
+    "secondary": { "$value": "#F5A623", "$type": "color", "$description": "Warm amber frontier and milestone accent" }
+  },
+  "map": {
+    "ground": { "$value": "#0D111A", "$type": "color", "$description": "Deep obsidian night map ground fill" },
+    "park": { "$value": "#13211E", "$type": "color", "$description": "Night parks and woodland fill" },
+    "water": { "$value": "#0E2238", "$type": "color", "$description": "Night rivers and lakes fill" },
+    "water-stroke": { "$value": "#173759", "$type": "color", "$description": "Night water shoreline stroke" },
+    "building": { "$value": "#161C29", "$type": "color", "$description": "Night 2D and 3D building extrusion fill" },
+    "road-fill": { "$value": "#1E2636", "$type": "color", "$description": "Night primary and secondary road fill" },
+    "road-casing": { "$value": "#121722", "$type": "color", "$description": "Night road casing outline" },
+    "cycleway": { "$value": "#2DD4BF", "$type": "color", "$description": "Night turquoise background cycleway line" },
+    "contour": { "$value": "#26324580", "$type": "color", "$description": "Night topographic elevation contour line" },
+    "fog-fill": { "$value": "#05070CA8", "$type": "color", "$description": "Unified night GPU fog overlay tint at 66 percent" },
+    "frontier-stroke": { "$value": "#F5A623", "$type": "color", "$description": "Night amber outer frontier perimeter stroke" },
+    "frontier-halo": { "$value": "#F5A62333", "$type": "color", "$description": "Night amber outer frontier subtle halo" },
+    "hex-interior-opacity": { "$value": 0.0, "$type": "number", "$description": "Zero interior cell grid opacity" },
+    "route-stroke": { "$value": "#FF3B8B", "$type": "color", "$description": "Solid sunset magenta route stroke" },
+    "route-casing": { "$value": "#0A0D14", "$type": "color", "$description": "Deep obsidian outer route casing" },
+    "route-width": { "$value": 5.5, "$type": "dimension", "$description": "Solid route core stroke width in pt" },
+    "route-casing-width": { "$value": 9.0, "$type": "dimension", "$description": "Solid route outer casing width in pt" },
+    "route-solid": { "$value": true, "$type": "boolean", "$description": "Enforces solid non-dashed route geometry" },
+    "pin-fill": { "$value": "#FF3B8B", "$type": "color", "$description": "Numbered waypoint pin fill" },
+    "pin-ink": { "$value": "#FFFFFF", "$type": "color", "$description": "Numbered waypoint pin label ink" },
+    "pin-border": { "$value": "#0D111A", "$type": "color", "$description": "Numbered waypoint pin dark outer ring" },
+    "track-active": { "$value": "#38BDF8", "$type": "color", "$description": "Recorded active night track stroke" },
+    "privacy-zone": { "$value": "#2DD4BF2E", "$type": "color", "$description": "Night privacy area circle overlay tint" }
+  },
+  "hud": {
+    "maneuver-bg": { "$value": "#192233", "$type": "color", "$description": "Top turn maneuver night banner background" },
+    "maneuver-ink": { "$value": "#F4F6FA", "$type": "color", "$description": "Turn maneuver distance and street ink" },
+    "maneuver-arrow": { "$value": "#FF3B8B", "$type": "color", "$description": "Turn maneuver directional arrow ink" },
+    "timer-accent": { "$value": "#FF5C9E", "$type": "color", "$description": "Active movement timer readout accent" },
+    "climb-low": { "$value": "#38BDF8", "$type": "color", "$description": "Gentle climb gradient below 4 percent" },
+    "climb-med": { "$value": "#F5A623", "$type": "color", "$description": "Moderate climb gradient 4 to 7.9 percent" },
+    "climb-high": { "$value": "#FF3B8B", "$type": "color", "$description": "Steep climb gradient 8 percent and above" }
+  },
+  "wear": {
+    "ok": { "$value": "#22C55E", "$type": "color", "$description": "Healthy component wear status above 40 percent" },
+    "ok-tint": { "$value": "#22C55E29", "$type": "color", "$description": "Soft background tint for healthy wear status" },
+    "soon": { "$value": "#F59E0B", "$type": "color", "$description": "Service soon component wear status 16 to 40 percent" },
+    "soon-tint": { "$value": "#F59E0B29", "$type": "color", "$description": "Soft background tint for service soon status" },
+    "overdue": { "$value": "#F43F5E", "$type": "color", "$description": "Overdue component wear status at or below 15 percent" },
+    "overdue-tint": { "$value": "#F43F5E2E", "$type": "color", "$description": "Soft background tint for overdue wear status" }
+  }
+}

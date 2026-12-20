@@ -2,6 +2,7 @@
 import SwiftUI
 
 public enum TvIcon: String, CaseIterable, Sendable, Equatable, Hashable, Identifiable {
+    // Legacy 18 cases preserved for 100% source compatibility
     case arrowRight
     case pause
     case play
@@ -21,7 +22,151 @@ public enum TvIcon: String, CaseIterable, Sendable, Equatable, Hashable, Identif
     case info
     case refresh
 
+    // TraVerse 2.0 native icon expansion (completing all 36 spec symbols)
+    case map
+    case journal
+    case bicycle
+    case settings
+    case back
+    case chevronForward
+    case close
+    case compass
+    case route
+    case loop
+    case undo
+    case trash
+    case dragHandle
+    case finishFlag
+    case rainDrop
+    case voiceMuted
+    case elevation
+    case cycleway
+    case road
+    case bolt
+    case flatTerrain
+    case link
+    case wrench
+    case rotate3d
+    case playCircle
+    case share
+    case downloadOffline
+    case archive
+
     public var id: String { rawValue }
+
+    public var sfSymbolName: String {
+        sfSymbolName(filled: false)
+    }
+
+    public func sfSymbolName(filled: Bool) -> String {
+        switch self {
+        case .arrowRight: return "arrow.right"
+        case .pause: return "pause.fill"
+        case .play: return "play.fill"
+        case .lock: return "lock.fill"
+        case .voice: return "speaker.wave.2"
+        case .plus: return "plus"
+        case .hexagon: return filled ? "hexagon.fill" : "hexagon"
+        case .layers: return "square.3.layers.3d"
+        case .recenter: return filled ? "location.fill" : "location"
+        case .turnRight: return "arrow.turn.up.right"
+        case .turnLeft: return "arrow.turn.up.left"
+        case .straight: return "arrow.up"
+        case .shield: return "shield.lefthalf.filled"
+        case .warning: return filled ? "exclamationmark.triangle.fill" : "exclamationmark.triangle"
+        case .signalLost: return "location.slash"
+        case .check: return "checkmark"
+        case .info: return filled ? "info.circle.fill" : "info.circle"
+        case .refresh: return "arrow.clockwise"
+        case .map: return filled ? "map.fill" : "map"
+        case .journal:
+            if #available(iOS 17.0, macOS 14.0, *) {
+                return filled ? "book.pages.fill" : "book.pages"
+            }
+            return filled ? "book.fill" : "book"
+        case .bicycle: return "bicycle"
+        case .settings: return filled ? "gearshape.fill" : "gearshape"
+        case .back: return "chevron.backward"
+        case .chevronForward: return "chevron.forward"
+        case .close: return "xmark"
+        case .compass: return filled ? "safari.fill" : "safari"
+        case .route: return "point.topleft.down.to.point.bottomright.curvepath"
+        case .loop: return "repeat"
+        case .undo: return "arrow.uturn.backward"
+        case .trash: return filled ? "trash.fill" : "trash"
+        case .dragHandle: return "line.3.horizontal"
+        case .finishFlag: return "flag.checkered"
+        case .rainDrop: return filled ? "drop.fill" : "drop"
+        case .voiceMuted: return "speaker.slash"
+        case .elevation: return filled ? "mountain.2.fill" : "mountain.2"
+        case .cycleway: return filled ? "bicycle.circle.fill" : "bicycle.circle"
+        case .road: return "road.lanes"
+        case .bolt: return filled ? "bolt.fill" : "bolt"
+        case .flatTerrain: return "arrow.right"
+        case .link: return "link"
+        case .wrench: return filled ? "wrench.and.screwdriver.fill" : "wrench.and.screwdriver"
+        case .rotate3d:
+            if #available(iOS 17.0, macOS 14.0, *) {
+                return "rotate.3d"
+            }
+            return "arrow.triangle.2.circlepath"
+        case .playCircle: return filled ? "play.circle.fill" : "play.circle"
+        case .share: return "square.and.arrow.up"
+        case .downloadOffline: return filled ? "arrow.down.circle.fill" : "arrow.down.circle"
+        case .archive: return filled ? "archivebox.fill" : "archivebox"
+        }
+    }
+
+    public var materialSymbolName: String {
+        switch self {
+        case .arrowRight: return "arrow_forward"
+        case .pause: return "pause"
+        case .play: return "play_arrow"
+        case .lock: return "lock"
+        case .voice: return "volume_up"
+        case .plus: return "add"
+        case .hexagon: return "hexagon"
+        case .layers: return "layers"
+        case .recenter: return "my_location"
+        case .turnRight: return "turn_right"
+        case .turnLeft: return "turn_left"
+        case .straight: return "straight"
+        case .shield: return "verified_user"
+        case .warning: return "warning"
+        case .signalLost: return "location_off"
+        case .check: return "check"
+        case .info: return "info"
+        case .refresh: return "refresh"
+        case .map: return "map"
+        case .journal: return "auto_stories"
+        case .bicycle: return "pedal_bike"
+        case .settings: return "settings"
+        case .back: return "arrow_back"
+        case .chevronForward: return "chevron_right"
+        case .close: return "close"
+        case .compass: return "explore"
+        case .route: return "route"
+        case .loop: return "loop"
+        case .undo: return "undo"
+        case .trash: return "delete_outline"
+        case .dragHandle: return "drag_handle"
+        case .finishFlag: return "sports_score"
+        case .rainDrop: return "water_drop"
+        case .voiceMuted: return "volume_off"
+        case .elevation: return "terrain"
+        case .cycleway: return "directions_bike"
+        case .road: return "add_road"
+        case .bolt: return "bolt"
+        case .flatTerrain: return "trending_flat"
+        case .link: return "link"
+        case .wrench: return "build"
+        case .rotate3d: return "360"
+        case .playCircle: return "play_circle"
+        case .share: return "ios_share"
+        case .downloadOffline: return "download_for_offline"
+        case .archive: return "inventory_2"
+        }
+    }
 }
 
 struct TvComponentSizing {
@@ -72,6 +217,8 @@ struct TvComponentSizing {
     var skeletonLineSm: TvDimension { metrics.spacingSm + borderStrong }
     var skeletonLineMd: TvDimension { metrics.spacingMd }
     var skeletonLineLg: TvDimension { metrics.spacingXl }
+    var sheetPeekMinHeight: TvDimension { metrics.touchHudPrimary + metrics.touchHudSecondary }
+    var sheetCornerRadius: TvDimension { metrics.radiusXl + metrics.spacingXs }
 }
 
 public struct TvIconView: View {
@@ -80,245 +227,29 @@ public struct TvIconView: View {
     private let icon: TvIcon
     private let size: TvDimension
     private let color: Color
+    private let weight: Font.Weight
+    private let filled: Bool
 
-    public init(_ icon: TvIcon, size: TvDimension, color: Color) {
+    public init(
+        _ icon: TvIcon,
+        size: TvDimension,
+        color: Color,
+        weight: Font.Weight = .medium,
+        filled: Bool = false
+    ) {
         self.icon = icon
         self.size = size
         self.color = color
+        self.weight = weight
+        self.filled = filled
     }
 
     public var body: some View {
-        let strokeWidth = TvComponentSizing(theme: theme).borderStrong
-        Canvas { context, canvasSize in
-            let w = canvasSize.width
-            let h = canvasSize.height
-            let strokeStyle = StrokeStyle(lineWidth: strokeWidth, lineCap: .round, lineJoin: .round)
-
-            switch icon {
-            case .arrowRight:
-                var path = Path()
-                path.move(to: CGPoint(x: w * 0.22, y: h * 0.50))
-                path.addLine(to: CGPoint(x: w * 0.78, y: h * 0.50))
-                path.move(to: CGPoint(x: w * 0.54, y: h * 0.26))
-                path.addLine(to: CGPoint(x: w * 0.78, y: h * 0.50))
-                path.addLine(to: CGPoint(x: w * 0.54, y: h * 0.74))
-                context.stroke(path, with: .color(color), style: strokeStyle)
-
-            case .pause:
-                let barW = w * 0.16
-                let barH = h * 0.58
-                let topY = h * 0.21
-                let leftRect = CGRect(x: w * 0.26, y: topY, width: barW, height: barH)
-                let rightRect = CGRect(x: w * 0.58, y: topY, width: barW, height: barH)
-                context.fill(Path(roundedRect: leftRect, cornerRadius: barW * 0.4), with: .color(color))
-                context.fill(Path(roundedRect: rightRect, cornerRadius: barW * 0.4), with: .color(color))
-
-            case .play:
-                var path = Path()
-                path.move(to: CGPoint(x: w * 0.30, y: h * 0.20))
-                path.addLine(to: CGPoint(x: w * 0.78, y: h * 0.50))
-                path.addLine(to: CGPoint(x: w * 0.30, y: h * 0.80))
-                path.closeSubpath()
-                context.fill(path, with: .color(color))
-
-            case .lock:
-                let bodyRect = CGRect(x: w * 0.24, y: h * 0.46, width: w * 0.52, height: h * 0.38)
-                context.stroke(Path(roundedRect: bodyRect, cornerRadius: w * 0.10), with: .color(color), style: strokeStyle)
-                var shackle = Path()
-                shackle.move(to: CGPoint(x: w * 0.34, y: h * 0.46))
-                shackle.addLine(to: CGPoint(x: w * 0.34, y: h * 0.34))
-                shackle.addArc(
-                    center: CGPoint(x: w * 0.50, y: h * 0.34),
-                    radius: w * 0.16,
-                    startAngle: .degrees(180),
-                    endAngle: .degrees(0),
-                    clockwise: false
-                )
-                shackle.addLine(to: CGPoint(x: w * 0.66, y: h * 0.46))
-                context.stroke(shackle, with: .color(color), style: strokeStyle)
-
-            case .voice:
-                var speaker = Path()
-                speaker.move(to: CGPoint(x: w * 0.18, y: h * 0.40))
-                speaker.addLine(to: CGPoint(x: w * 0.34, y: h * 0.40))
-                speaker.addLine(to: CGPoint(x: w * 0.52, y: h * 0.24))
-                speaker.addLine(to: CGPoint(x: w * 0.52, y: h * 0.76))
-                speaker.addLine(to: CGPoint(x: w * 0.34, y: h * 0.60))
-                speaker.addLine(to: CGPoint(x: w * 0.18, y: h * 0.60))
-                speaker.closeSubpath()
-                context.stroke(speaker, with: .color(color), style: strokeStyle)
-                var wave1 = Path()
-                wave1.addArc(
-                    center: CGPoint(x: w * 0.54, y: h * 0.50),
-                    radius: w * 0.16,
-                    startAngle: .degrees(-45),
-                    endAngle: .degrees(45),
-                    clockwise: false
-                )
-                var wave2 = Path()
-                wave2.addArc(
-                    center: CGPoint(x: w * 0.54, y: h * 0.50),
-                    radius: w * 0.28,
-                    startAngle: .degrees(-45),
-                    endAngle: .degrees(45),
-                    clockwise: false
-                )
-                context.stroke(wave1, with: .color(color), style: strokeStyle)
-                context.stroke(wave2, with: .color(color), style: strokeStyle)
-
-            case .plus:
-                var path = Path()
-                path.move(to: CGPoint(x: w * 0.50, y: h * 0.22))
-                path.addLine(to: CGPoint(x: w * 0.50, y: h * 0.78))
-                path.move(to: CGPoint(x: w * 0.22, y: h * 0.50))
-                path.addLine(to: CGPoint(x: w * 0.78, y: h * 0.50))
-                context.stroke(path, with: .color(color), style: strokeStyle)
-
-            case .hexagon:
-                var path = Path()
-                for idx in 0..<6 {
-                    let angle = (Double(idx) * 60.0 - 90.0) * .pi / 180.0
-                    let pt = CGPoint(
-                        x: w * 0.50 + w * 0.38 * cos(angle),
-                        y: h * 0.50 + h * 0.38 * sin(angle)
-                    )
-                    if idx == 0 { path.move(to: pt) } else { path.addLine(to: pt) }
-                }
-                path.closeSubpath()
-                context.stroke(path, with: .color(color), style: strokeStyle)
-
-            case .layers:
-                var top = Path()
-                top.move(to: CGPoint(x: w * 0.50, y: h * 0.18))
-                top.addLine(to: CGPoint(x: w * 0.84, y: h * 0.36))
-                top.addLine(to: CGPoint(x: w * 0.50, y: h * 0.54))
-                top.addLine(to: CGPoint(x: w * 0.16, y: h * 0.36))
-                top.closeSubpath()
-                var mid = Path()
-                mid.move(to: CGPoint(x: w * 0.16, y: h * 0.54))
-                mid.addLine(to: CGPoint(x: w * 0.50, y: h * 0.72))
-                mid.addLine(to: CGPoint(x: w * 0.84, y: h * 0.54))
-                var bot = Path()
-                bot.move(to: CGPoint(x: w * 0.16, y: h * 0.70))
-                bot.addLine(to: CGPoint(x: w * 0.50, y: h * 0.86))
-                bot.addLine(to: CGPoint(x: w * 0.84, y: h * 0.70))
-                context.stroke(top, with: .color(color), style: strokeStyle)
-                context.stroke(mid, with: .color(color), style: strokeStyle)
-                context.stroke(bot, with: .color(color), style: strokeStyle)
-
-            case .recenter, .signalLost:
-                let ring = CGRect(x: w * 0.26, y: h * 0.26, width: w * 0.48, height: h * 0.48)
-                context.stroke(Path(ellipseIn: ring), with: .color(color), style: strokeStyle)
-                var ticks = Path()
-                ticks.move(to: CGPoint(x: w * 0.50, y: h * 0.12))
-                ticks.addLine(to: CGPoint(x: w * 0.50, y: h * 0.26))
-                ticks.move(to: CGPoint(x: w * 0.50, y: h * 0.74))
-                ticks.addLine(to: CGPoint(x: w * 0.50, y: h * 0.88))
-                ticks.move(to: CGPoint(x: w * 0.12, y: h * 0.50))
-                ticks.addLine(to: CGPoint(x: w * 0.26, y: h * 0.50))
-                ticks.move(to: CGPoint(x: w * 0.74, y: h * 0.50))
-                ticks.addLine(to: CGPoint(x: w * 0.88, y: h * 0.50))
-                if icon == .signalLost {
-                    ticks.move(to: CGPoint(x: w * 0.20, y: h * 0.20))
-                    ticks.addLine(to: CGPoint(x: w * 0.80, y: h * 0.80))
-                } else {
-                    let dot = CGRect(x: w * 0.44, y: h * 0.44, width: w * 0.12, height: h * 0.12)
-                    context.fill(Path(ellipseIn: dot), with: .color(color))
-                }
-                context.stroke(ticks, with: .color(color), style: strokeStyle)
-
-            case .turnRight:
-                var path = Path()
-                path.move(to: CGPoint(x: w * 0.30, y: h * 0.80))
-                path.addLine(to: CGPoint(x: w * 0.30, y: h * 0.42))
-                path.addQuadCurve(to: CGPoint(x: w * 0.44, y: h * 0.28), control: CGPoint(x: w * 0.30, y: h * 0.28))
-                path.addLine(to: CGPoint(x: w * 0.76, y: h * 0.28))
-                path.move(to: CGPoint(x: w * 0.58, y: h * 0.14))
-                path.addLine(to: CGPoint(x: w * 0.76, y: h * 0.28))
-                path.addLine(to: CGPoint(x: w * 0.58, y: h * 0.42))
-                context.stroke(path, with: .color(color), style: strokeStyle)
-
-            case .turnLeft:
-                var path = Path()
-                path.move(to: CGPoint(x: w * 0.70, y: h * 0.80))
-                path.addLine(to: CGPoint(x: w * 0.70, y: h * 0.42))
-                path.addQuadCurve(to: CGPoint(x: w * 0.56, y: h * 0.28), control: CGPoint(x: w * 0.70, y: h * 0.28))
-                path.addLine(to: CGPoint(x: w * 0.24, y: h * 0.28))
-                path.move(to: CGPoint(x: w * 0.42, y: h * 0.14))
-                path.addLine(to: CGPoint(x: w * 0.24, y: h * 0.28))
-                path.addLine(to: CGPoint(x: w * 0.42, y: h * 0.42))
-                context.stroke(path, with: .color(color), style: strokeStyle)
-
-            case .straight:
-                var path = Path()
-                path.move(to: CGPoint(x: w * 0.50, y: h * 0.82))
-                path.addLine(to: CGPoint(x: w * 0.50, y: h * 0.20))
-                path.move(to: CGPoint(x: w * 0.30, y: h * 0.38))
-                path.addLine(to: CGPoint(x: w * 0.50, y: h * 0.20))
-                path.addLine(to: CGPoint(x: w * 0.70, y: h * 0.38))
-                context.stroke(path, with: .color(color), style: strokeStyle)
-
-            case .shield:
-                var path = Path()
-                path.move(to: CGPoint(x: w * 0.50, y: h * 0.14))
-                path.addLine(to: CGPoint(x: w * 0.80, y: h * 0.26))
-                path.addLine(to: CGPoint(x: w * 0.80, y: h * 0.52))
-                path.addQuadCurve(to: CGPoint(x: w * 0.50, y: h * 0.86), control: CGPoint(x: w * 0.78, y: h * 0.76))
-                path.addQuadCurve(to: CGPoint(x: w * 0.20, y: h * 0.52), control: CGPoint(x: w * 0.22, y: h * 0.76))
-                path.addLine(to: CGPoint(x: w * 0.20, y: h * 0.26))
-                path.closeSubpath()
-                context.stroke(path, with: .color(color), style: strokeStyle)
-
-            case .warning:
-                var tri = Path()
-                tri.move(to: CGPoint(x: w * 0.50, y: h * 0.16))
-                tri.addLine(to: CGPoint(x: w * 0.86, y: h * 0.82))
-                tri.addLine(to: CGPoint(x: w * 0.14, y: h * 0.82))
-                tri.closeSubpath()
-                context.stroke(tri, with: .color(color), style: strokeStyle)
-                var stem = Path()
-                stem.move(to: CGPoint(x: w * 0.50, y: h * 0.40))
-                stem.addLine(to: CGPoint(x: w * 0.50, y: h * 0.58))
-                context.stroke(stem, with: .color(color), style: strokeStyle)
-                let dot = CGRect(x: w * 0.45, y: h * 0.67, width: w * 0.10, height: h * 0.10)
-                context.fill(Path(ellipseIn: dot), with: .color(color))
-
-            case .check:
-                var path = Path()
-                path.move(to: CGPoint(x: w * 0.20, y: h * 0.52))
-                path.addLine(to: CGPoint(x: w * 0.42, y: h * 0.74))
-                path.addLine(to: CGPoint(x: w * 0.80, y: h * 0.28))
-                context.stroke(path, with: .color(color), style: strokeStyle)
-
-            case .info:
-                let circle = CGRect(x: w * 0.16, y: h * 0.16, width: w * 0.68, height: h * 0.68)
-                context.stroke(Path(ellipseIn: circle), with: .color(color), style: strokeStyle)
-                var stem = Path()
-                stem.move(to: CGPoint(x: w * 0.50, y: h * 0.46))
-                stem.addLine(to: CGPoint(x: w * 0.50, y: h * 0.68))
-                context.stroke(stem, with: .color(color), style: strokeStyle)
-                let dot = CGRect(x: w * 0.45, y: h * 0.30, width: w * 0.10, height: h * 0.10)
-                context.fill(Path(ellipseIn: dot), with: .color(color))
-
-            case .refresh:
-                var arc = Path()
-                arc.addArc(
-                    center: CGPoint(x: w * 0.50, y: h * 0.50),
-                    radius: w * 0.30,
-                    startAngle: .degrees(-60),
-                    endAngle: .degrees(240),
-                    clockwise: false
-                )
-                context.stroke(arc, with: .color(color), style: strokeStyle)
-                var head = Path()
-                head.move(to: CGPoint(x: w * 0.66, y: h * 0.16))
-                head.addLine(to: CGPoint(x: w * 0.78, y: h * 0.30))
-                head.addLine(to: CGPoint(x: w * 0.60, y: h * 0.34))
-                context.stroke(head, with: .color(color), style: strokeStyle)
-            }
-        }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
+        Image(systemName: icon.sfSymbolName(filled: filled))
+            .font(theme.typography.symbolFont(size: size, weight: weight))
+            .foregroundStyle(color)
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
     }
 }
 

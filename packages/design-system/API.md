@@ -7,12 +7,16 @@
 | Symbol | Role |
 | --- | --- |
 | `TvThemeMode` | Theme enum: `.atlasLight`, `.atlasDark`, `.sunlightHud` (`requiresOpaqueSurfaces`). |
-| `TvTheme` | Immutable theme bundle (`colors`, `rawColors`, `metrics`, `typography`, `elevation`, `mapFog`) with static presets and `TvTheme.resolve(_:)`. |
+| `TvVisualPreset` | Visual theme preset enum: `.cube`, `.horizon`, `.vice` (`CUBE`, `HORIZON`, `VICE`). |
+| `TvTheme` | Immutable 8-byte boxed theme bundle (`preset`, `mode`, `isDarkAppearance`, `colors`, `rawColors`, `metrics`, `typography`, `elevation`, `mapFog`) with `TvTheme.resolve(_:)` and `TvTheme.resolve(preset:mode:)`. |
 | `@Environment(\.tvTheme)` / `.tvTheme(_:)` | SwiftUI environment injection for active theme. |
-| `TvTextStyleToken` / `.tvTextStyle(_:)` | Dynamic Type `Font.custom(_:size:relativeTo:)` with `monospacedDigit()` and exact numeric `hudDynamicTypeMaxScale` clamping via `effectiveFontSize(for:)` / `font(for:)` on handlebar HUD styles. |
+| `TvTextStyleToken` / `.tvTextStyle(_:)` | Dynamic Type typography including Typography 2.0 Sentence-case styles (`buttonLabel`, `sectionTitle`, `captionMetric`, `hudSpeedHero` 64pt, `hudManeuverDistance` 30pt) with `monospacedDigit()` and exact numeric `hudDynamicTypeMaxScale` clamping. |
 | `TvGlassSurfaceRecipe` / `.tvSurfaceGlass(...)` | Resolves `iOS 26` `.glassEffect`, `iOS 16.4–25` `.ultraThinMaterial`, or strictly opaque backing when `SunlightHUD` or `Reduce Transparency` is active. |
-| `TvMapFogTokens` | Typed map overlay colors (`fog`, `privacyZone`, `routeHighlight`, `corridorStroke`) matching `generated/map-tokens.json`. |
-| `TvIcon` / `TvIconView` | Domain-neutral vector iconography shared across controls, cards, overlays, and state banners. |
+| `TvMapFogTokens` | Typed map overlay colors (`fog`, `privacyZone`, `routeHighlight`, `plannedRoute`, `routeCasing`, `building`, `pinFill`, `pinInk`, `pinBorder`, `routeWidth`, `routeCasingWidth`, `routeSolid`) matching `generated/map-tokens.json`. |
+| `TvIcon` / `TvIconView` | 46 native domain-neutral symbols backed by SF Symbols (iOS) and Material Symbols Rounded Vector Drawables (Android). |
+| `TvMotion` / `TvHaptics` | 12 canonical Operate Mode spring/timing constants, haptic cues, and Reduce Motion `150ms` crossfade resolver. |
+| `TvHoldActionButton` | Tactile `1.5 s` press-and-hold confirmation button with linear fill sweep, progressive haptic ticks, opaque `SunlightHUD` mode, and Reduce Motion / accessibility fallback. |
+| `TvMapDetentSheet` | Interactive 3-detent (`Peek / Half / Full`) bottom sheet with vertical drag gesture, velocity-aware snapping, and synchronous map bottom-padding metrics. |
 
 ### Tier A Domain-Neutral Components (23 `Tv*` Components — 1:1 SwiftUI & Compose Parity)
 

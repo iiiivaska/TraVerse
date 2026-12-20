@@ -61,8 +61,7 @@ public struct TvPrimaryButton: View {
 
         return HStack(spacing: theme.metrics.spacingMd) {
             Text(title)
-                .tvTextStyle(theme.typography.monoLabel)
-                .fontWeight(.bold)
+                .tvTextStyle(theme.typography.buttonLabel)
                 .foregroundStyle(titleColor)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
@@ -142,8 +141,7 @@ public struct TvSecondaryButton: View {
 
         Button(action: action) {
             Text(title)
-                .tvTextStyle(theme.typography.monoLabel)
-                .fontWeight(.bold)
+                .tvTextStyle(theme.typography.buttonLabel)
                 .foregroundStyle(isDisabled ? theme.colors.inkMuted : theme.colors.inkPrimary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
