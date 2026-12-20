@@ -4,13 +4,22 @@ import TraVerseAppCore
 public struct CyclingWorkout: Sendable {
     public let id: UUID
     public let sourceBundleID: String?
+    public let externalUUID: String?
     public let startMs, endMs: Int64
     public let distance: Double
     public let readRoute: @Sendable () async throws -> [NativeTrackPoint]
 
-    public init(id: UUID, startMs: Int64, endMs: Int64, distance: Double, sourceBundleID: String? = nil,
-                readRoute: @escaping @Sendable () async throws -> [NativeTrackPoint]) {
+    public init(
+        id: UUID,
+        startMs: Int64,
+        endMs: Int64,
+        distance: Double,
+        sourceBundleID: String? = nil,
+        externalUUID: String? = nil,
+        readRoute: @escaping @Sendable () async throws -> [NativeTrackPoint]
+    ) {
         self.sourceBundleID = sourceBundleID
+        self.externalUUID = externalUUID
         self.id = id
         self.startMs = startMs
         self.endMs = endMs
@@ -24,24 +33,69 @@ public protocol CyclingWorkoutReading: Sendable {
 }
 
 public struct LiveHealthKitImportAdapter: TraVerseHealthKitImportPort {
+    // INVARIANT: Mirror KMP MultiSourceDeduplicator.DEFAULT_SELF_BUNDLE_IDS & TRAVERSE_NATIVE_HEALTHKIT_EXTERNAL_UUID_PREFIX.
+    public static let defaultKnownSelfBundleIDs: Set<String> = [
+        "com.traverse.app",
+        "com.iiiivaska.TraVerse",
+        "com.iiiivaska.traverse.app",
+        "com.traverse.simulatorhost",
+    ]
+    public static let nativeExternalUUIDPrefix = "traverse:native:"
+
+    public static func defaultSelfBundleIDs(mainBundleIdentifier: String? = Bundle.main.bundleIdentifier) -> Set<String> {
+        var ids = defaultKnownSelfBundleIDs
+        if let mainBundleIdentifier {
+            let trimmed = mainBundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                ids.insert(trimmed)
+            }
+        }
+        return ids
+    }
+
+    public static func isSelfAuthoredExternalUUID(_ externalUUID: String?) -> Bool {
+        guard let trimmed = externalUUID?.trimmingCharacters(in: .whitespacesAndNewlines),
+              trimmed.count > nativeExternalUUIDPrefix.count else {
+            return false
+        }
+        return trimmed.lowercased().hasPrefix(nativeExternalUUIDPrefix)
+    }
+
     private let store: any CyclingWorkoutReading
     private let storage: any AtlasRideStorage
     private let nativeCore: any NativeCoreBridging
     private let riderID: String
     private let elevationProvider: NativeElevationProvider?
+    private let normalizedSelfBundleIDs: Set<String>
 
     public init(
         store: any CyclingWorkoutReading,
         storage: any AtlasRideStorage,
         nativeCore: any NativeCoreBridging,
         riderID: String,
-        elevationProvider: NativeElevationProvider? = nil
+        elevationProvider: NativeElevationProvider? = nil,
+        selfBundleIDs: Set<String> = LiveHealthKitImportAdapter.defaultSelfBundleIDs()
     ) {
         self.store = store
         self.storage = storage
         self.nativeCore = nativeCore
         self.riderID = riderID
         self.elevationProvider = elevationProvider
+        self.normalizedSelfBundleIDs = Set(
+            selfBundleIDs.compactMap { raw in
+                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                return trimmed.isEmpty ? nil : trimmed
+            }
+        )
+    }
+
+    internal func isSelfAuthoredWorkout(_ workout: CyclingWorkout) -> Bool {
+        if let bundleID = workout.sourceBundleID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           !bundleID.isEmpty,
+           normalizedSelfBundleIDs.contains(bundleID) {
+            return true
+        }
+        return Self.isSelfAuthoredExternalUUID(workout.externalUUID)
     }
 
     public func requestAuthorizationAndImportRides() async throws -> HealthKitImportResult {
@@ -50,6 +104,7 @@ public struct LiveHealthKitImportAdapter: TraVerseHealthKitImportPort {
         var opened = 0
         for workout in try await store.authorizedCyclingWorkouts() {
             try Task.checkCancellation()
+            guard !isSelfAuthoredWorkout(workout) else { continue }
             guard try await !storage.hasExternalWorkout(workout.id) else { continue }
             let points = try await workout.readRoute()
             guard let first = points.first else { continue }
@@ -156,11 +211,16 @@ public struct HealthKitCyclingStore: CyclingWorkoutReading {
         try await store.requestAuthorization(toShare: [], read: [HKObjectType.workoutType(), HKSeriesType.workoutRoute()])
         let query = HKSampleQueryDescriptor(predicates: [.workout(HKQuery.predicateForWorkouts(with: .cycling))], sortDescriptors: [])
         return try await query.result(for: store).map { workout in
-            CyclingWorkout(id: workout.uuid, startMs: Int64(workout.startDate.timeIntervalSince1970 * 1000),
-                endMs: Int64(workout.endDate.timeIntervalSince1970 * 1000), distance: workout.totalDistance?.doubleValue(for: .meter()) ?? 0,
-                sourceBundleID: workout.sourceRevision.source.bundleIdentifier) {
-                    try await Self.readRoute(for: workout, from: store)
-                }
+            CyclingWorkout(
+                id: workout.uuid,
+                startMs: Int64(workout.startDate.timeIntervalSince1970 * 1000),
+                endMs: Int64(workout.endDate.timeIntervalSince1970 * 1000),
+                distance: workout.totalDistance?.doubleValue(for: .meter()) ?? 0,
+                sourceBundleID: workout.sourceRevision.source.bundleIdentifier,
+                externalUUID: workout.metadata?[HKMetadataKeyExternalUUID] as? String
+            ) {
+                try await Self.readRoute(for: workout, from: store)
+            }
         }
     }
 

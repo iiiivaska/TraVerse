@@ -72,6 +72,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     private let demProvider: RegionPackDemProvider?
     private let elevationProvider: NativeElevationProvider?
     private let billingAdapter: LiveRevenueCatBillingAdapter?
+    private var healthKitWriteBackPort: (any TraVerseHealthKitWriteBackPort)?
     private weak var pauseController: (any RideRecordingPauseControlling)?
     private weak var store: TraVerseUiStore?
 
@@ -99,6 +100,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         demProvider: RegionPackDemProvider? = nil,
         elevationProvider: NativeElevationProvider? = nil,
         billingAdapter: LiveRevenueCatBillingAdapter? = nil,
+        healthKitWriteBackPort: (any TraVerseHealthKitWriteBackPort)? = nil,
         pauseController: (any RideRecordingPauseControlling)? = nil,
         installedPackDirectory: URL? = nil
     ) {
@@ -109,8 +111,15 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         self.demProvider = demProvider
         self.elevationProvider = elevationProvider
         self.billingAdapter = billingAdapter
+        self.healthKitWriteBackPort = healthKitWriteBackPort
         self.pauseController = pauseController
         self.installedPackDirectory = installedPackDirectory
+    }
+
+    public func attachHealthKitWriteBack(_ port: any TraVerseHealthKitWriteBackPort) {
+        lock.withLock {
+            healthKitWriteBackPort = port
+        }
     }
 
     public func attachPauseController(_ controller: any RideRecordingPauseControlling) {
@@ -508,11 +517,17 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         // INVARIANT: ADR-003 §2.1–2.3 — commit Ride/Track/Hex to main.sqlite before removing WAL; never clobber Quest planned Route with completed Track.
         try persistence.saveMainRideSync(record: record)
         let refreshedBikes = (try? persistence.listBikesWithMileageSync()) ?? []
-        let storeRef = lock.withLock { () -> TraVerseUiStore? in
+        let (storeRef, writeBackPort) = lock.withLock { () -> (TraVerseUiStore?, (any TraVerseHealthKitWriteBackPort)?) in
             unlockedCells.formUnion(record.unlockedHexIds)
             cachedBikes = refreshedBikes
             activeOverrideTarget = .recordedRide(ride, title: title, questId: questId)
-            return store
+            return (store, healthKitWriteBackPort)
+        }
+        if let writeBackPort {
+            // INVARIANT: HealthKit write-back runs asynchronously AFTER main.sqlite commit so locked DB/errors never block ride saving.
+            Task(priority: .utility) {
+                _ = await writeBackPort.enqueueOrWriteCompletedRide(record)
+            }
         }
         if let storeRef {
             Task { @MainActor in
