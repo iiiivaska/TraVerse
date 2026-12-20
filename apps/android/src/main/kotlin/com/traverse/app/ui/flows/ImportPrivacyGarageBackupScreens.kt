@@ -447,11 +447,12 @@ fun GarageBikeDetailDefaultScreen(
             }
         }
 
-        // Clean technical bike vector silhouette slot (3D-ready container, 0 map backdrop)
         BikeShowcaseSlot3DReady(
             bikeName = garage.bikeName,
             profile = garage.activeBikeProfile,
             odometerText = garage.bikeOdometerText,
+            chainWearFraction = garage.chainWearFraction,
+            padsWearFraction = garage.padsWearFraction,
         )
 
         // 1-tap Valhalla routing profile segments
