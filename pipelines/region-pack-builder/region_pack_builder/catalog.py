@@ -21,6 +21,7 @@ _SAFE_PATH_SEGMENT_RE = re.compile(r"\A[a-zA-Z0-9._-]{1,128}\Z")
 _HEX64_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 
 _DEFAULT_DISPLAY_NAMES: dict[str, str] = {
+    "by-hm-minsk": "Минск",
     "ru-mow-moscow": "Москва",
     "ru-mow-moscow-center": "Moscow Center",
     "ru-spe-saint-petersburg": "Санкт-Петербург",

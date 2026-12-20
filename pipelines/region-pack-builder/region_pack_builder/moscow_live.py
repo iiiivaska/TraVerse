@@ -149,7 +149,7 @@ def basemap(config, cache, out):
         )
 
 
-def clip_roads(source, box, dest):
+def clip_roads(source, box, dest, *, allow_sidepath_footways=False):
     west, south, east, north = box
     selected = set()
     extracted = dest.with_name("referenced.osm.pbf")
@@ -183,6 +183,21 @@ def clip_roads(source, box, dest):
             ):
                 tags = dict(obj.tags)
                 del tags["amenity"]
+                writer.add(obj.replace(tags=tags))
+            # INVARIANT (Belarus OSM / ПДД РБ п. 148): carriageways carry bicycle=use_sidepath while
+            # parallel sidewalks/crossings omit bicycle=yes; opt-in keeps the cycling graph connected
+            # without reopening motorways, trunks, steps, or explicit bicycle=no/private ways.
+            elif (
+                allow_sidepath_footways
+                and obj.is_way()
+                and obj.tags.get("highway") in ("footway", "pedestrian")
+                and "bicycle" not in obj.tags
+                and obj.tags.get("access") not in ("no", "private")
+                and obj.tags.get("foot") not in ("no", "private")
+                and obj.tags.get("indoor") != "yes"
+            ):
+                tags = dict(obj.tags)
+                tags["bicycle"] = "yes"
                 writer.add(obj.replace(tags=tags))
             else:
                 writer.add(obj)
@@ -248,7 +263,12 @@ def prepare(config, cache, work):
     with osmium.io.Reader(source) as reader:
         timestamp = reader.header().get("osmosis_replication_timestamp")
     cropped = work / "roads.osm.pbf"
-    clip_roads(source, config["bbox"], cropped)
+    clip_roads(
+        source,
+        config["bbox"],
+        cropped,
+        allow_sidepath_footways=bool(config.get("allow_sidepath_footways", False)),
+    )
     cfg = build_graph(cropped, work)
     dem_mosaic = load_skadi_dem_mosaic(config, cache, download)
     records = graph_cells(cfg, work / "tiles", config["bbox"], dem_mosaic)

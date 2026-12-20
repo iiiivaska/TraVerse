@@ -1,0 +1,21 @@
+{
+  "pack_id": "by-hm-minsk",
+  "display_name": "Минск",
+  "epoch_name": "minsk",
+  "bbox": [27.32, 53.80, 27.74, 53.99],
+  "checkpoints_lat_lon": {
+    "nemiga": [53.9056, 27.5540],
+    "drozdy": [53.9380, 27.4950],
+    "minsk_sea": [53.9620, 27.4100],
+    "gorky_park": [53.9045, 27.5740],
+    "loshitsa_park": [53.8540, 27.5840],
+    "academy_of_sciences": [53.9218, 27.5990],
+    "tsnyanskoye": [53.9620, 27.5820],
+    "uruchye": [53.9450, 27.6880],
+    "kamennaya_gorka": [53.9070, 27.4360]
+  },
+  "tilejson": "https://tiles.openfreemap.org/planet",
+  "osm_source": "https://download.geofabrik.de/europe/belarus-latest.osm.pbf",
+  "dem_base_url": "https://s3.amazonaws.com/elevation-tiles-prod/skadi",
+  "allow_sidepath_footways": true
+}
