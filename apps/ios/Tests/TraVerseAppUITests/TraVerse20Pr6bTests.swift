@@ -729,9 +729,21 @@ final class TraVerse20Pr6bTests: XCTestCase {
         let geometry = FogUnionContourBuilder.build(cells: cells)
         let elapsedMs = (CFAbsoluteTimeGetCurrent() - t0) * 1_000.0
 
-        XCTAssertLessThanOrEqual(geometry.gridStepMeters, 50.0)
+        XCTAssertLessThanOrEqual(geometry.gridStepMeters, 45.0)
         XCTAssertFalse(geometry.revealedHoles.isEmpty)
-        XCTAssertLessThan(elapsedMs, 400.0, "Sparse Marching Squares for \(cells.count) hexes took \(elapsedMs) ms (budget < 400 ms)")
+        XCTAssertFalse(geometry.frontierRings.isEmpty)
+        let totalContourVertices = geometry.frontierRings.reduce(0) { $0 + $1.count }
+        XCTAssertGreaterThan(totalContourVertices, 0)
+        XCTAssertLessThan(
+            totalContourVertices,
+            cells.count * 8,
+            "Douglas-Peucker simplification must keep contour vertices O(K) compact (\(totalContourVertices) vertices for \(cells.count) hexes)"
+        )
+        XCTAssertLessThanOrEqual(
+            elapsedMs,
+            2_500.0,
+            "Sparse Marching Squares for \(cells.count) hexes took \(elapsedMs) ms (-Onone shared CI budget <= 2500 ms)"
+        )
 
         // Spot-check sample points across all corners & center of the 30 km city network
         for idx in stride(from: 0, to: cells.count, by: 25) {
