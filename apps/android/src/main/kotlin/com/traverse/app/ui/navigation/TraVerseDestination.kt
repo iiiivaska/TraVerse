@@ -151,6 +151,12 @@ enum class TraVerseDestination(
         figmaNodeId = "179:1136",
         defaultThemeMode = TvThemeMode.AtlasDark,
     ),
+    RideDetail(
+        flow = TraVerseFlow.IMPORT_PRIVACY_GARAGE_BACKUP,
+        figmaScreenName = "Data/RideDetail/FullScreen",
+        figmaNodeId = "179:1137",
+        defaultThemeMode = TvThemeMode.AtlasLight,
+    ),
     SettingsHub(
         flow = TraVerseFlow.IMPORT_PRIVACY_GARAGE_BACKUP,
         figmaScreenName = "Settings/Hub/Light",
@@ -207,6 +213,7 @@ enum class TraVerseDestination(
             -> RootTab.GARAGE
             DataHub,
             DataMilestoneShareCard,
+            RideDetail,
             ImportLocalBulkZip,
             SettingsBackupManualZip,
             -> RootTab.DATA
@@ -240,6 +247,7 @@ enum class TraVerseDestination(
 @Immutable
 data class TraVerseNavigationState(
     val backStack: List<TraVerseDestination> = listOf(TraVerseDestination.OnboardingWelcomeZeroLogin),
+    val activeRideDetailId: String? = null,
 ) {
     init {
         require(backStack.isNotEmpty()) { "Navigation backStack must not be empty" }
@@ -264,7 +272,22 @@ data class TraVerseNavigationState(
         } else {
             backStack + destination
         }
-        return copy(backStack = nextStack)
+        return copy(
+            backStack = nextStack,
+            activeRideDetailId = if (destination == TraVerseDestination.RideDetail) activeRideDetailId else null,
+        )
+    }
+
+    fun openRideDetail(rideId: String): TraVerseNavigationState {
+        val nextStack = if (current == TraVerseDestination.RideDetail) {
+            backStack
+        } else {
+            backStack + TraVerseDestination.RideDetail
+        }
+        return copy(
+            backStack = nextStack,
+            activeRideDetailId = rideId,
+        )
     }
 
     fun selectRootTab(tab: RootTab, isDarkTheme: Boolean = false): TraVerseNavigationState {
@@ -274,15 +297,22 @@ data class TraVerseNavigationState(
             RootTab.DATA -> TraVerseDestination.DataHub
             RootTab.SETTINGS -> TraVerseDestination.SettingsHub
         }
-        return TraVerseNavigationState(backStack = listOf(target))
+        return TraVerseNavigationState(backStack = listOf(target), activeRideDetailId = null)
     }
 
     fun resetTo(destination: TraVerseDestination): TraVerseNavigationState =
-        TraVerseNavigationState(backStack = listOf(destination))
+        TraVerseNavigationState(
+            backStack = listOf(destination),
+            activeRideDetailId = if (destination == TraVerseDestination.RideDetail) activeRideDetailId else null,
+        )
 
     fun popBack(): TraVerseNavigationState {
         if (!canGoBack) return this
-        return copy(backStack = backStack.dropLast(1))
+        val nextStack = backStack.dropLast(1)
+        return copy(
+            backStack = nextStack,
+            activeRideDetailId = if (nextStack.last() == TraVerseDestination.RideDetail) activeRideDetailId else null,
+        )
     }
 
     fun applyActiveRideEffect(
@@ -331,15 +361,34 @@ data class TraVerseNavigationState(
                 TraVerseNavigationState(backStack = listOf(initialDestination))
             }
 
-        fun encodeBackStack(state: TraVerseNavigationState): List<String> =
-            state.backStack.map { it.name }
+        private const val SAVER_RIDE_ID_PREFIX = "rideId:"
+
+        fun encodeBackStack(state: TraVerseNavigationState): List<String> = buildList {
+            state.backStack.forEach { add(it.name) }
+            val rideId = state.activeRideDetailId
+            if (!rideId.isNullOrBlank() && state.current == TraVerseDestination.RideDetail) {
+                add("$SAVER_RIDE_ID_PREFIX$rideId")
+            }
+        }
 
         fun decodeBackStack(
             saved: List<String>,
             fallback: TraVerseDestination = TraVerseDestination.OnboardingWelcomeZeroLogin,
         ): TraVerseNavigationState {
-            val restored = saved.mapNotNull { TraVerseDestination.fromRouteName(it) }
-            return TraVerseNavigationState(backStack = restored.ifEmpty { listOf(fallback) })
+            var restoredRideId: String? = null
+            val restored = saved.mapNotNull { entry ->
+                if (entry.startsWith(SAVER_RIDE_ID_PREFIX)) {
+                    restoredRideId = entry.removePrefix(SAVER_RIDE_ID_PREFIX).takeIf { it.isNotBlank() }
+                    null
+                } else {
+                    TraVerseDestination.fromRouteName(entry)
+                }
+            }
+            val stack = restored.ifEmpty { listOf(fallback) }
+            return TraVerseNavigationState(
+                backStack = stack,
+                activeRideDetailId = if (stack.last() == TraVerseDestination.RideDetail) restoredRideId else null,
+            )
         }
 
         fun saver(

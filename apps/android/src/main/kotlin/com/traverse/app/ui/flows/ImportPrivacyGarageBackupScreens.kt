@@ -82,6 +82,8 @@ import com.traverse.designsystem.generated.LocalTvTheme
 import com.traverse.domain.model.UuidV7
 import com.traverse.domain.quest.BikeValhallaProfile
 import com.traverse.domain.territory.TerritoryMilestoneEvaluator
+import com.traverse.presentation.history.RideHistoryUiState
+import com.traverse.presentation.history.RideSourceFilter
 import com.traverse.presentation.imports.BulkImportPhase
 import com.traverse.storage.AtlasDatabaseSummary
 import kotlin.math.PI
@@ -773,12 +775,17 @@ fun GarageEditBikeScreen(
 
 @Composable
 fun DataHubScreen(
+    rideHistory: RideHistoryUiState,
     territoryDashboard: TerritoryDashboardProjection,
     bulkImport: BulkImportDisplayProjection,
     databaseSummary: AtlasDatabaseSummary,
     backupStatusMessage: String?,
     backupStatusTone: TvToastTone,
     isBackupBusy: Boolean,
+    onSelectRideHistorySource: (RideSourceFilter) -> Unit,
+    onSelectRideHistoryBike: (UuidV7?) -> Unit,
+    onOpenRideDetail: (UuidV7) -> Unit,
+    onResetRideHistoryFilters: () -> Unit,
     onOpenMilestonePostcard: () -> Unit,
     onPickImportFiles: () -> Unit,
     onOpenImportDetails: () -> Unit,
@@ -804,9 +811,17 @@ fun DataHubScreen(
             color = theme.colors.inkPrimary,
         )
         Text(
-            text = "Остров территории, достижения по 4 столпам, локальный импорт треков и .zip бэкап Атласа.",
+            text = "История заездов, остров территории, достижения по 4 столпам, импорт треков и .zip бэкап Атласа.",
             style = theme.typography.bodyRegular.textStyle,
             color = theme.colors.inkSecondary,
+        )
+
+        RideHistoryLedgerSection(
+            state = rideHistory,
+            onSelectSourceFilter = onSelectRideHistorySource,
+            onSelectBikeFilter = onSelectRideHistoryBike,
+            onOpenRideDetail = onOpenRideDetail,
+            onResetFilters = onResetRideHistoryFilters,
         )
 
         // Territory Island & 4 Achievement Pillars Dashboard Card

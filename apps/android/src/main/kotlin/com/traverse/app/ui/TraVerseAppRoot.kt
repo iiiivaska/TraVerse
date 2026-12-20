@@ -59,6 +59,8 @@ import com.traverse.app.ui.flows.PaywallProFreeComparisonScreen
 import com.traverse.app.ui.flows.PaywallProOfferScreen
 import com.traverse.app.ui.flows.PostRideAntiCheatQuarantineScreen
 import com.traverse.app.ui.flows.PostRideShareCardPrivacyZoneScreen
+import com.traverse.app.ui.flows.RideDetailExportHelper
+import com.traverse.app.ui.flows.RideDetailScreen
 import com.traverse.app.ui.flows.RideHudActiveSunlightScreen
 import com.traverse.app.ui.flows.RideHudGpsLostTunnelScreen
 import com.traverse.app.ui.flows.SettingsBackupManualZipScreen
@@ -106,6 +108,10 @@ import com.traverse.domain.territory.TerritoryMilestoneEvaluator
 import com.traverse.presentation.atlas.AtlasMapIntent
 import com.traverse.presentation.garage.BikeGarageEffect
 import com.traverse.presentation.garage.BikeGarageIntent
+import com.traverse.presentation.history.RideDetailEffect
+import com.traverse.presentation.history.RideDetailIntent
+import com.traverse.presentation.history.RideHistoryIntent
+import com.traverse.presentation.history.RideSourceFilter
 import com.traverse.presentation.imports.BulkImportEffect
 import com.traverse.presentation.imports.BulkImportIntent
 import com.traverse.presentation.packs.RegionPackCatalogDescriptor
@@ -182,6 +188,8 @@ fun TraVerseAppRoot(
     var isBackupBusy by remember { mutableStateOf(false) }
     var shareStatusMessage by remember { mutableStateOf<String?>(null) }
     var shareStatusTone by remember { mutableStateOf(TvToastTone.Info) }
+    var rideDetailStatusMessage by remember { mutableStateOf<String?>(null) }
+    var rideDetailStatusTone by remember { mutableStateOf(TvToastTone.Info) }
     var milestoneShareStatusMessage by remember { mutableStateOf<String?>(null) }
     var milestoneShareStatusTone by remember { mutableStateOf(TvToastTone.Info) }
     var isMilestonePostcardRendering by remember { mutableStateOf(false) }
@@ -634,6 +642,9 @@ fun TraVerseAppRoot(
         ) {
             refreshDatabaseSummary()
         }
+        if (navState.current == TraVerseDestination.DataHub) {
+            appGraph.rideHistoryViewModel.onIntent(RideHistoryIntent.Refresh)
+        }
     }
 
     LaunchedEffect(mapHost, hasLocationPermission) {
@@ -816,6 +827,7 @@ fun TraVerseAppRoot(
                     "Восстановлено: ${summary.restoredRides} Ride, ${summary.restoredBikes} Bike, ${summary.restoredMaintenanceSchedules} ТО, ${summary.rebuiltUnlockedHexCount} Hex"
                 appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.Load)
                 appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
+                appGraph.rideHistoryViewModel.onIntent(RideHistoryIntent.Refresh)
                 appGraph.privacyZoneViewModel.onIntent(PrivacyZoneIntent.Load)
                 appGraph.paywallViewModel.onIntent(PaywallIntent.Load(isRideActive = false))
                 refreshDatabaseSummary()
@@ -890,6 +902,7 @@ fun TraVerseAppRoot(
         }
         appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.Load)
         appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
+        appGraph.rideHistoryViewModel.onIntent(RideHistoryIntent.Refresh)
         appGraph.privacyZoneViewModel.onIntent(PrivacyZoneIntent.Load)
         appGraph.paywallViewModel.onIntent(PaywallIntent.Load(isRideActive = false))
         appGraph.regionPackManagerViewModel.onIntent(
@@ -904,6 +917,7 @@ fun TraVerseAppRoot(
         if (recoveredRides.isNotEmpty()) {
             appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory)
             appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
+            appGraph.rideHistoryViewModel.onIntent(RideHistoryIntent.Refresh)
         }
 
         launch {
@@ -917,6 +931,7 @@ fun TraVerseAppRoot(
                         appGraph.postRideSummaryViewModel.onIntent(PostRideSummaryIntent.LoadRide(effect.ride.id))
                         appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory)
                         appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
+                        appGraph.rideHistoryViewModel.onIntent(RideHistoryIntent.Refresh)
                         refreshDatabaseSummary()
                         navState = navState.applyActiveRideEffect(effect)
                     }
@@ -1019,11 +1034,13 @@ fun TraVerseAppRoot(
                             pendingPromotePrimaryBikeId = null
                             appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.SelectActiveBike(effect.bikeId))
                         }
+                        appGraph.rideHistoryViewModel.onIntent(RideHistoryIntent.Refresh)
                         refreshDatabaseSummary()
                     }
                     is BikeGarageEffect.BikeDeleted -> {
                         chainWearSliderOverride = null
                         padsWearSliderOverride = null
+                        appGraph.rideHistoryViewModel.onIntent(RideHistoryIntent.Refresh)
                         refreshDatabaseSummary()
                     }
                     is BikeGarageEffect.ActiveBikeChanged -> {
@@ -1048,6 +1065,8 @@ fun TraVerseAppRoot(
                 }
                 if (effect is BulkImportEffect.BatchCompleted) {
                     appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory)
+                    appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
+                    appGraph.rideHistoryViewModel.onIntent(RideHistoryIntent.Refresh)
                     refreshDatabaseSummary()
                     val firstQuarantined = appGraph.bulkImportViewModel.uiState.value.quarantinedRideIds.firstOrNull()
                     if (firstQuarantined != null) {
@@ -1104,6 +1123,111 @@ fun TraVerseAppRoot(
 
                     PostRideSummaryEffect.DescentOverridden -> {
                         appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory)
+                    }
+                }
+            }
+        }
+        launch {
+            appGraph.rideDetailViewModel.effects.collect { effect ->
+                when (effect) {
+                    is RideDetailEffect.MetadataSaved -> {
+                        rideDetailStatusTone = TvToastTone.Success
+                        rideDetailStatusMessage = "Изменения заезда сохранены"
+                        appGraph.rideHistoryViewModel.onIntent(RideHistoryIntent.Refresh)
+                        appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
+                        refreshDatabaseSummary()
+                    }
+
+                    is RideDetailEffect.ShareExportReady -> {
+                        val detailUi = appGraph.rideDetailViewModel.uiState.value
+                        val currentRide = detailUi.ride
+                        val rideTitle = currentRide?.title?.takeIf { it.isNotBlank() } ?: "Заезд TraVerse"
+                        val kmText = TraVerseUiProjector.formatDecimal((currentRide?.distanceMeters ?: 0.0) / 1000.0, 1)
+                        val activeZones = maxOf(detailUi.activePrivacyZoneCount, effect.snapshot.appliedZoneIds.size)
+                        val unlockedHexCount = currentRide?.unlockedHexIds?.size ?: effect.snapshot.maskedHexIds.size
+                        try {
+                            val artifact = withContext(Dispatchers.IO) {
+                                AndroidShareExportGateway.prepareArtifact(
+                                    cacheDir = context.cacheDir,
+                                    rideTitle = rideTitle,
+                                    distanceKmText = kmText,
+                                    snapshot = effect.snapshot,
+                                    theme = TvTheme.AtlasDark,
+                                    activePrivacyZoneCount = activeZones,
+                                    unlockedHexCount = unlockedHexCount,
+                                )
+                            }
+                            AndroidShareExportGateway.launchSharesheet(context, artifact, rideTitle)
+                            rideDetailStatusTone = TvToastTone.Success
+                            rideDetailStatusMessage = if (activeZones > 0) {
+                                "Открытка 9:16 и защищённый GPX готовы (обрезка ${artifact.trimmedMeters} м)"
+                            } else {
+                                "Открытка 9:16 и GPX готовы"
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (err: Throwable) {
+                            rideDetailStatusTone = TvToastTone.Error
+                            rideDetailStatusMessage = appGraph.redactor.redactMessage(
+                                err.message ?: "Не удалось подготовить экспорт открытки 9:16",
+                            )
+                        }
+                    }
+
+                    is RideDetailEffect.GpxExportReady -> {
+                        val detailUi = appGraph.rideDetailViewModel.uiState.value
+                        val currentRide = detailUi.ride
+                        val rideTitle = currentRide?.title?.takeIf { it.isNotBlank() } ?: "Заезд TraVerse"
+                        val kmText = TraVerseUiProjector.formatDecimal((currentRide?.distanceMeters ?: 0.0) / 1000.0, 1)
+                        val activeZones = maxOf(detailUi.activePrivacyZoneCount, effect.snapshot.appliedZoneIds.size)
+                        try {
+                            val gpxFile = withContext(Dispatchers.IO) {
+                                RideDetailExportHelper.prepareMaskedGpxFile(
+                                    cacheDir = context.cacheDir,
+                                    rideTitle = rideTitle,
+                                    snapshot = effect.snapshot,
+                                )
+                            }
+                            val summaryText = AndroidShareExportGateway.buildShareSummaryText(
+                                rideTitle = rideTitle,
+                                distanceKmText = kmText,
+                                snapshot = effect.snapshot,
+                                activePrivacyZoneCount = activeZones,
+                            )
+                            RideDetailExportHelper.launchMaskedGpxSharesheet(
+                                context = context,
+                                gpxFile = gpxFile,
+                                rideTitle = rideTitle,
+                                summaryText = summaryText,
+                            )
+                            rideDetailStatusTone = TvToastTone.Success
+                            rideDetailStatusMessage = "Защищённый трек .gpx 1.1 готов к экспорту"
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (err: Throwable) {
+                            rideDetailStatusTone = TvToastTone.Error
+                            rideDetailStatusMessage = appGraph.redactor.redactMessage(
+                                err.message ?: "Не удалось экспортировать .gpx",
+                            )
+                        }
+                    }
+
+                    is RideDetailEffect.ShareBlockedHealthKit -> {
+                        rideDetailStatusTone = TvToastTone.Error
+                        rideDetailStatusMessage = effect.reason
+                    }
+
+                    is RideDetailEffect.RideDeleted -> {
+                        rideDetailStatusMessage = null
+                        appGraph.rideHistoryViewModel.onIntent(RideHistoryIntent.Refresh)
+                        appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.RefreshTerritory)
+                        appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
+                        refreshDatabaseSummary()
+                        navState = if (navState.canGoBack) {
+                            navState.popBack()
+                        } else {
+                            navState.selectRootTab(RootTab.DATA, isDarkTheme = userDarkThemeEnabled)
+                        }
                     }
                 }
             }
@@ -1683,6 +1807,7 @@ fun TraVerseAppRoot(
             }
 
             TraVerseDestination.DataHub -> {
+                val rideHistoryState by appGraph.rideHistoryViewModel.uiState.collectAsStateWithLifecycle()
                 val importState by appGraph.bulkImportViewModel.uiState.collectAsStateWithLifecycle()
                 val bulkImport = remember(
                     importState,
@@ -1712,12 +1837,28 @@ fun TraVerseAppRoot(
                     )
                 }
                 DataHubScreen(
+                    rideHistory = rideHistoryState,
                     territoryDashboard = territoryDashboard,
                     bulkImport = bulkImport,
                     databaseSummary = databaseSummary,
                     backupStatusMessage = backupStatusMessage,
                     backupStatusTone = backupStatusTone,
                     isBackupBusy = isBackupBusy,
+                    onSelectRideHistorySource = { filter ->
+                        appGraph.rideHistoryViewModel.onIntent(RideHistoryIntent.SetSourceFilter(filter))
+                    },
+                    onSelectRideHistoryBike = { bikeId ->
+                        appGraph.rideHistoryViewModel.onIntent(RideHistoryIntent.SetBikeFilter(bikeId))
+                    },
+                    onOpenRideDetail = { rideId ->
+                        rideDetailStatusMessage = null
+                        appGraph.rideDetailViewModel.onIntent(RideDetailIntent.Load(rideId))
+                        navState = navState.openRideDetail(rideId.value)
+                    },
+                    onResetRideHistoryFilters = {
+                        appGraph.rideHistoryViewModel.onIntent(RideHistoryIntent.SetSourceFilter(RideSourceFilter.ALL))
+                        appGraph.rideHistoryViewModel.onIntent(RideHistoryIntent.SetBikeFilter(null))
+                    },
                     onOpenMilestonePostcard = {
                         milestoneShareStatusMessage = null
                         navigateTo(TraVerseDestination.DataMilestoneShareCard)
@@ -1734,6 +1875,53 @@ fun TraVerseAppRoot(
                         restoreBackupLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
                     },
                     onOpenBackupDetails = { navigateTo(TraVerseDestination.SettingsBackupManualZip) },
+                )
+            }
+
+            TraVerseDestination.RideDetail -> {
+                val rideDetailState by appGraph.rideDetailViewModel.uiState.collectAsStateWithLifecycle()
+                val rideHistoryState by appGraph.rideHistoryViewModel.uiState.collectAsStateWithLifecycle()
+                val activeRideId = navState.activeRideDetailId
+                LaunchedEffect(activeRideId, rideHistoryState.allSummaries) {
+                    val targetId = activeRideId?.let { raw -> runCatching { UuidV7(raw) }.getOrNull() }
+                        ?: rideHistoryState.allSummaries.firstOrNull()?.id
+                    if (targetId != null &&
+                        rideDetailState.ride?.id != targetId &&
+                        !rideDetailState.isLoading
+                    ) {
+                        appGraph.rideDetailViewModel.onIntent(RideDetailIntent.Load(targetId))
+                    }
+                }
+                RideDetailScreen(
+                    state = rideDetailState,
+                    statusMessage = rideDetailStatusMessage,
+                    statusTone = rideDetailStatusTone,
+                    onBack = { navigateBackOrToTab(RootTab.DATA) },
+                    onTogglePrivacyPreview = {
+                        appGraph.rideDetailViewModel.onIntent(RideDetailIntent.ToggleOnDevicePrivacyPreview)
+                    },
+                    onSaveMetadata = { title, bikeId ->
+                        rideDetailStatusMessage = null
+                        appGraph.rideDetailViewModel.onIntent(
+                            RideDetailIntent.SaveMetadata(title = title, bikeId = bikeId),
+                        )
+                    },
+                    onExportPostcard = {
+                        rideDetailStatusMessage = null
+                        appGraph.rideDetailViewModel.onIntent(
+                            RideDetailIntent.PrepareShareExport(seed = appGraph.clock.nowEpochMs()),
+                        )
+                    },
+                    onExportGpx = {
+                        rideDetailStatusMessage = null
+                        appGraph.rideDetailViewModel.onIntent(
+                            RideDetailIntent.ExportGpx(seed = appGraph.clock.nowEpochMs()),
+                        )
+                    },
+                    onConfirmDelete = {
+                        rideDetailStatusMessage = null
+                        appGraph.rideDetailViewModel.onIntent(RideDetailIntent.DeleteRide)
+                    },
                 )
             }
 
