@@ -6,6 +6,7 @@ import com.traverse.app.di.TraVerseAppGraph
 import com.traverse.app.di.TraVerseNativeBridges
 import com.traverse.app.di.TraVerseStorageHandle
 import com.traverse.app.di.TraVerseStoragePaths
+import com.traverse.app.ui.model.RideHudActiveTimer
 import com.traverse.domain.model.HexId
 import com.traverse.domain.model.UuidV7Generator
 import com.traverse.domain.navigation.LiveManeuverSymbol
@@ -621,6 +622,195 @@ class AndroidRideRichNotificationTest {
                 isAlreadyOnHud = false,
             ),
         )
+    }
+
+    @Test
+    fun sharedActiveTimerKeepsHudAndLockScreenNotificationSyncedAcross20MinPauseWhileUiStoppedAndRecreated() {
+        val sharedTimer = RideHudActiveTimer()
+        val notificationController = AndroidRideNotificationUpdateController(activeTimer = sharedTimer)
+        val startEpochMs = 1_765_094_400_000L
+        val twelveMinMs = 12L * 60L * 1_000L
+        val twentyMinMs = 20L * 60L * 1_000L
+        val threeMinMs = 3L * 60L * 1_000L
+
+        // 00:00 — Ride starts while HUD is visible in foreground
+        val startState = ActiveRideHudUiState(
+            phase = RideRecordingPhase.RECORDING,
+            startedAtMs = startEpochMs,
+            elapsedActiveMs = 0L,
+            distanceMeters = 0.0,
+            currentSpeedMps = 6.0,
+            newHexCount = 0,
+        )
+        assertEquals(0L, sharedTimer.onStateChanged(startState.phase, startState.startedAtMs, nowMonoMs = 0L))
+        val initialNotif = assertNotNull(
+            notificationController.evaluateUpdate(
+                hudState = startState,
+                routeProgress = null,
+                bikeProfile = BikeValhallaProfile.CITY,
+                nowEpochMs = startEpochMs,
+                nowMonoMs = 0L,
+            ),
+        )
+        assertEquals(startEpochMs, initialNotif.whenEpochMs)
+
+        // 12:00 — Screen is locked (MainActivity enters ON_STOP, HUD stops collecting Flow).
+        // Rider taps [Пауза] on lock-screen notification; FGS updates sharedTimer & notification.
+        val pausedAt12MinState = startState.copy(
+            phase = RideRecordingPhase.PAUSED,
+            elapsedActiveMs = twelveMinMs,
+            distanceMeters = 5_200.0,
+            currentSpeedMps = 0.0,
+            newHexCount = 9,
+        )
+        val pausedNotif = assertNotNull(
+            notificationController.evaluateUpdate(
+                hudState = pausedAt12MinState,
+                routeProgress = null,
+                bikeProfile = BikeValhallaProfile.CITY,
+                nowEpochMs = startEpochMs + twelveMinMs,
+                nowMonoMs = twelveMinMs,
+            ),
+        )
+        assertFalse(pausedNotif.usesChronometer)
+        assertEquals("Пауза · 12:00", pausedNotif.title)
+
+        // 32:00 (after 20 minutes paused) — MainActivity wakes / recreates on [Открыть HUD] while still PAUSED.
+        // Shared timer MUST still report exactly 12:00 (NOT 32:00!).
+        val monoAt32Min = twelveMinMs + twentyMinMs
+        val hudElapsedWhileStillPaused = sharedTimer.onStateChanged(
+            phase = RideRecordingPhase.PAUSED,
+            startedAtMs = startEpochMs,
+            nowMonoMs = monoAt32Min,
+        )
+        assertEquals(twelveMinMs, hudElapsedWhileStillPaused)
+
+        // 32:00 — Rider taps [Продолжить] on lock screen while UI is still stopped.
+        val resumedAt32MinState = pausedAt12MinState.copy(
+            phase = RideRecordingPhase.RECORDING,
+            currentSpeedMps = 6.5,
+        )
+        val resumedEpoch = startEpochMs + monoAt32Min
+        val resumedNotif = assertNotNull(
+            notificationController.evaluateUpdate(
+                hudState = resumedAt32MinState,
+                routeProgress = null,
+                bikeProfile = BikeValhallaProfile.CITY,
+                nowEpochMs = resumedEpoch,
+                nowMonoMs = monoAt32Min,
+            ),
+        )
+        assertTrue(resumedNotif.usesChronometer)
+        assertEquals(resumedEpoch - twelveMinMs, resumedNotif.whenEpochMs)
+
+        // 35:00 (3 minutes after resuming) — Rider unlocks / taps [Открыть HUD] (even after Activity recreation).
+        // Both recreated HUD and notification chronometer report exact 15:00 (zero 20-minute pause inflation!).
+        val monoAt35Min = monoAt32Min + threeMinMs
+        val epochAt35Min = startEpochMs + monoAt35Min
+        val expectedActiveMs = twelveMinMs + threeMinMs // 15:00
+
+        val recreatedHudInitialRead = sharedTimer.elapsedActiveMs(monoAt35Min)
+        val recreatedHudOnStateChanged = sharedTimer.onStateChanged(
+            phase = RideRecordingPhase.RECORDING,
+            startedAtMs = startEpochMs,
+            nowMonoMs = monoAt35Min,
+        )
+        val notificationChronometerElapsedAt35Min = epochAt35Min - assertNotNull(resumedNotif.whenEpochMs)
+
+        assertEquals(expectedActiveMs, recreatedHudInitialRead)
+        assertEquals(expectedActiveMs, recreatedHudOnStateChanged)
+        assertEquals(expectedActiveMs, notificationChronometerElapsedAt35Min)
+
+        // Non-terminal service reset while PAUSED preserves accumulated active time; terminal reset clears it.
+        sharedTimer.onStateChanged(RideRecordingPhase.PAUSED, startEpochMs, nowMonoMs = monoAt35Min)
+        notificationController.reset(resetActiveTimer = false)
+        assertEquals(expectedActiveMs, sharedTimer.elapsedActiveMs(monoAt35Min + 60_000L))
+        notificationController.reset(resetActiveTimer = true)
+        assertEquals(0L, sharedTimer.elapsedActiveMs(monoAt35Min + 60_000L))
+    }
+
+    @Test
+    fun lockScreenResumeAndPauseEnforceForegroundPromotionStrictlyBeforeGpsStart() {
+        // Case 1: ACTION_RESUME on unpromoted Service when OS rejects background foreground promotion ->
+        // MUST NOT start GPS listener or dispatch ResumeRide; MUST invoke permission-loss/stop handler.
+        var promoteAttempts = 0
+        var startGpsCalls = 0
+        var resumeDispatches = 0
+        var permissionLostCalls = 0
+        var pushCalls = 0
+
+        val deniedOutcome = TraVerseRideRecordingService.handleLockScreenAction(
+            action = TraVerseRideRecordingService.ACTION_RESUME,
+            phase = RideRecordingPhase.PAUSED,
+            hasLocationPermission = true,
+            hasFgsLocationPermission = true,
+            isForegroundPromoted = false,
+            ensureForegroundPromoted = { promoteAttempts++; false },
+            stopListening = {},
+            startListening = { startGpsCalls++; true },
+            dispatchPause = {},
+            dispatchResume = { resumeDispatches++ },
+            onPermissionLost = { permissionLostCalls++ },
+            stopSelf = {},
+            onNotificationImmediatePush = { pushCalls++ },
+        )
+        assertEquals(LockScreenActionOutcome.FOREGROUND_PROMOTION_DENIED_STOP_SERVICE, deniedOutcome)
+        assertEquals(1, promoteAttempts)
+        assertEquals(0, startGpsCalls)
+        assertEquals(0, resumeDispatches)
+        assertEquals(1, permissionLostCalls)
+        assertEquals(0, pushCalls)
+
+        // Case 2: ACTION_RESUME on unpromoted Service when promotion succeeds ->
+        // ensureForegroundPromoted MUST run strictly before startListening and dispatchResume.
+        val callOrder = mutableListOf<String>()
+        val promotedOutcome = TraVerseRideRecordingService.handleLockScreenAction(
+            action = TraVerseRideRecordingService.ACTION_RESUME,
+            phase = RideRecordingPhase.PAUSED,
+            hasLocationPermission = true,
+            hasFgsLocationPermission = true,
+            isForegroundPromoted = false,
+            ensureForegroundPromoted = { callOrder += "ensureForegroundPromoted"; true },
+            stopListening = { callOrder += "stopListening" },
+            startListening = { callOrder += "startListening"; true },
+            dispatchPause = { callOrder += "dispatchPause" },
+            dispatchResume = { callOrder += "dispatchResume" },
+            onPermissionLost = { callOrder += "onPermissionLost" },
+            stopSelf = { callOrder += "stopSelf" },
+            onNotificationImmediatePush = { callOrder += "pushNotification" },
+        )
+        assertEquals(LockScreenActionOutcome.RESUMED_GPS_LISTENING, promotedOutcome)
+        assertEquals(
+            listOf("ensureForegroundPromoted", "startListening", "dispatchResume", "pushNotification"),
+            callOrder,
+        )
+
+        // Case 3: ACTION_PAUSE on unpromoted Service when OS denies promotion ->
+        // stops GPS, honors PauseRide, and stops Service cleanly without pushing an unpromoted notification.
+        var pauseStopListeningCalls = 0
+        var pauseDispatchCalls = 0
+        var pauseStopSelfCalls = 0
+        var pausePushCalls = 0
+        val pauseDeniedOutcome = TraVerseRideRecordingService.handleLockScreenAction(
+            action = TraVerseRideRecordingService.ACTION_PAUSE,
+            phase = RideRecordingPhase.RECORDING,
+            hasLocationPermission = true,
+            hasFgsLocationPermission = true,
+            isForegroundPromoted = false,
+            ensureForegroundPromoted = { false },
+            stopListening = { pauseStopListeningCalls++ },
+            startListening = { true },
+            dispatchPause = { pauseDispatchCalls++ },
+            dispatchResume = {},
+            onPermissionLost = {},
+            stopSelf = { pauseStopSelfCalls++ },
+            onNotificationImmediatePush = { pausePushCalls++ },
+        )
+        assertEquals(LockScreenActionOutcome.FOREGROUND_PROMOTION_DENIED_STOP_SERVICE, pauseDeniedOutcome)
+        assertEquals(1, pauseStopListeningCalls)
+        assertEquals(1, pauseDispatchCalls)
+        assertEquals(1, pauseStopSelfCalls)
+        assertEquals(0, pausePushCalls)
     }
 
     private fun storagePaths(root: File): TraVerseStoragePaths {

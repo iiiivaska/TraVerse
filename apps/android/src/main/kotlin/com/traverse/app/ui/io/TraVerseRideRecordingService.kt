@@ -67,11 +67,13 @@ enum class LockScreenActionOutcome {
     RESUMED_GPS_LISTENING,
     STOP_SERVICE,
     PERMISSION_LOST_STOP_SERVICE,
+    FOREGROUND_PROMOTION_DENIED_STOP_SERVICE,
     NO_OP,
 }
 
-class AndroidRideNotificationUpdateController {
-    private val activeTimer = RideHudActiveTimer()
+class AndroidRideNotificationUpdateController(
+    private val activeTimer: RideHudActiveTimer = RideHudActiveTimer(),
+) {
     private var lastPushedSnapshot: RideLiveTelemetrySnapshot? = null
     private var lastPushedDistanceMeters: Double = 0.0
     private var lastPushedAtMonoMs: Long? = null
@@ -131,18 +133,20 @@ class AndroidRideNotificationUpdateController {
         return TraVerseRideRecordingService.buildNotificationModel(snapshot)
     }
 
-    fun reset() {
+    fun reset(resetActiveTimer: Boolean = true) {
         lastPushedSnapshot = null
         lastPushedDistanceMeters = 0.0
         lastPushedAtMonoMs = null
-        activeTimer.onStateChanged(RideRecordingPhase.IDLE, startedAtMs = null, nowMonoMs = 0L)
+        if (resetActiveTimer) {
+            activeTimer.onStateChanged(RideRecordingPhase.IDLE, startedAtMs = null, nowMonoMs = 0L)
+        }
     }
 }
 
 class TraVerseRideRecordingService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val locationController by lazy { AndroidLocationFeedController(applicationContext) }
-    private val notificationController = AndroidRideNotificationUpdateController()
+    private val notificationController = AndroidRideNotificationUpdateController(activeTimer = sharedRideHudActiveTimer)
     private var telemetryObserverJob: Job? = null
     private var isForegroundPromoted: Boolean = false
     private var isGpsListening: Boolean = false
@@ -151,12 +155,15 @@ class TraVerseRideRecordingService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
+        val appGraph = (application as? TraVerseApplication)?.appGraph
         if (action == ACTION_STOP) {
-            stopRecordingAndSelf()
+            val hudState = appGraph?.activeRideHudViewModel?.uiState?.value
+            stopRecordingAndSelf(
+                preservePausedTimer = hudState?.phase == RideRecordingPhase.PAUSED,
+                startedAtMs = hudState?.startedAtMs,
+            )
             return START_NOT_STICKY
         }
-
-        val appGraph = (application as? TraVerseApplication)?.appGraph
 
         if (action == ACTION_PAUSE || action == ACTION_RESUME) {
             if (appGraph == null) {
@@ -169,6 +176,8 @@ class TraVerseRideRecordingService : Service() {
                 phase = currentPhase,
                 hasLocationPermission = locationController.hasAnyLocationPermission(),
                 hasFgsLocationPermission = locationController.hasForegroundLocationServicePermission(),
+                isForegroundPromoted = isForegroundPromoted,
+                ensureForegroundPromoted = { ensureForegroundPromoted(appGraph, isAppInForeground = false) },
                 stopListening = { stopGpsListening() },
                 startListening = { ensureGpsListening(appGraph) },
                 dispatchPause = { appGraph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.PauseRide) },
@@ -179,7 +188,13 @@ class TraVerseRideRecordingService : Service() {
                         snapshot = locationController.readPermissionSnapshot(isAppInForeground = false),
                     )
                 },
-                stopSelf = { stopRecordingAndSelf() },
+                stopSelf = {
+                    val hudState = appGraph.activeRideHudViewModel.uiState.value
+                    stopRecordingAndSelf(
+                        preservePausedTimer = hudState.phase == RideRecordingPhase.PAUSED,
+                        startedAtMs = hudState.startedAtMs,
+                    )
+                },
                 onNotificationImmediatePush = { pushNotificationForCurrentState(appGraph, force = false) },
             )
             if (outcome == LockScreenActionOutcome.PAUSED_KEEP_FGS_ALIVE ||
@@ -193,31 +208,10 @@ class TraVerseRideRecordingService : Service() {
         val snapshot = locationController.readPermissionSnapshot(isAppInForeground = true)
         val hasFgsLocationPermission = locationController.hasForegroundLocationServicePermission()
         if (!isForegroundPromoted) {
-            if (!canStartForegroundLocationService(snapshot, Build.VERSION.SDK_INT, hasFgsLocationPermission)) {
+            if (!ensureForegroundPromoted(appGraph, isAppInForeground = true)) {
                 handlePermissionLossOrBlockedStart(appGraph, snapshot)
                 return START_NOT_STICKY
             }
-
-            val initialNotification = buildInitialNotification(appGraph)
-            // INVARIANT: ADR-003 §2.3 — guard API 31+ ForegroundServiceStartNotAllowedException (IllegalStateException) and API 34+ SecurityException.
-            val promotedToForeground = try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    startForeground(NOTIFICATION_ID, initialNotification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
-                } else {
-                    startForeground(NOTIFICATION_ID, initialNotification)
-                }
-                true
-            } catch (_: SecurityException) {
-                false
-            } catch (_: IllegalStateException) {
-                false
-            }
-            if (!promotedToForeground) {
-                handlePermissionLossOrBlockedStart(appGraph, snapshot)
-                return START_NOT_STICKY
-            }
-            isForegroundPromoted = true
-            isForegroundRunning = true
         } else if (!locationController.hasAnyLocationPermission() || !hasFgsLocationPermission) {
             handlePermissionLossOrBlockedStart(appGraph, snapshot)
             return START_NOT_STICKY
@@ -257,12 +251,53 @@ class TraVerseRideRecordingService : Service() {
     override fun onDestroy() {
         telemetryObserverJob?.cancel()
         telemetryObserverJob = null
-        notificationController.reset()
+        val hudState = (application as? TraVerseApplication)?.appGraph?.activeRideHudViewModel?.uiState?.value
+        if (hudState?.phase == RideRecordingPhase.PAUSED) {
+            sharedRideHudActiveTimer.onStateChanged(
+                phase = RideRecordingPhase.PAUSED,
+                startedAtMs = hudState.startedAtMs,
+                nowMonoMs = SystemClock.elapsedRealtime(),
+            )
+            notificationController.reset(resetActiveTimer = false)
+        } else {
+            notificationController.reset(resetActiveTimer = true)
+        }
         stopGpsListening()
         isForegroundPromoted = false
         isForegroundRunning = false
         serviceScope.cancel()
         super.onDestroy()
+    }
+
+    private fun ensureForegroundPromoted(
+        appGraph: TraVerseAppGraph?,
+        isAppInForeground: Boolean,
+    ): Boolean {
+        if (isForegroundPromoted) return true
+        val snapshot = locationController.readPermissionSnapshot(isAppInForeground = isAppInForeground)
+        val hasFgsLocationPermission = locationController.hasForegroundLocationServicePermission()
+        if (!canStartForegroundLocationService(snapshot, Build.VERSION.SDK_INT, hasFgsLocationPermission)) {
+            return false
+        }
+        val initialNotification = buildInitialNotification(appGraph)
+        // INVARIANT: ADR-003 §2.3 — guard API 31+ ForegroundServiceStartNotAllowedException (IllegalStateException) and API 34+ SecurityException.
+        val promoted = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, initialNotification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+            } else {
+                startForeground(NOTIFICATION_ID, initialNotification)
+            }
+            true
+        } catch (_: SecurityException) {
+            false
+        } catch (_: IllegalStateException) {
+            false
+        }
+        if (promoted) {
+            isForegroundPromoted = true
+            isForegroundRunning = true
+        }
+        return promoted
     }
 
     private fun ensureTelemetryObserver(appGraph: TraVerseAppGraph) {
@@ -316,7 +351,10 @@ class TraVerseRideRecordingService : Service() {
                         if (!locationController.hasAnyLocationPermission() ||
                             !locationController.hasForegroundLocationServicePermission()
                         ) {
-                            stopRecordingAndSelf()
+                            stopRecordingAndSelf(
+                                preservePausedTimer = true,
+                                startedAtMs = hudState.startedAtMs,
+                            )
                             return@collect
                         }
                         maybeNotify(
@@ -440,10 +478,16 @@ class TraVerseRideRecordingService : Service() {
         appGraph: TraVerseAppGraph?,
         snapshot: AndroidLocationPermissionSnapshot,
     ) {
+        var preservePausedTimer = false
+        var startedAtMs: Long? = null
         if (appGraph != null) {
-            val phase = appGraph.activeRideHudViewModel.uiState.value.phase
-            if (phase == RideRecordingPhase.RECORDING) {
+            val state = appGraph.activeRideHudViewModel.uiState.value
+            startedAtMs = state.startedAtMs
+            if (state.phase == RideRecordingPhase.RECORDING) {
                 appGraph.activeRideHudViewModel.onIntent(ActiveRideHudIntent.MarkSystemInterruption)
+                preservePausedTimer = true
+            } else if (state.phase == RideRecordingPhase.PAUSED) {
+                preservePausedTimer = true
             }
             serviceScope.launch {
                 appGraph.locationSessionAdapter.onAuthorizationChanged(
@@ -451,13 +495,25 @@ class TraVerseRideRecordingService : Service() {
                 )
             }
         }
-        stopRecordingAndSelf()
+        stopRecordingAndSelf(preservePausedTimer = preservePausedTimer, startedAtMs = startedAtMs)
     }
 
-    private fun stopRecordingAndSelf() {
+    private fun stopRecordingAndSelf(
+        preservePausedTimer: Boolean = false,
+        startedAtMs: Long? = null,
+    ) {
         telemetryObserverJob?.cancel()
         telemetryObserverJob = null
-        notificationController.reset()
+        if (preservePausedTimer) {
+            sharedRideHudActiveTimer.onStateChanged(
+                phase = RideRecordingPhase.PAUSED,
+                startedAtMs = startedAtMs,
+                nowMonoMs = SystemClock.elapsedRealtime(),
+            )
+            notificationController.reset(resetActiveTimer = false)
+        } else {
+            notificationController.reset(resetActiveTimer = true)
+        }
         stopGpsListening()
         isForegroundPromoted = false
         isForegroundRunning = false
@@ -592,6 +648,9 @@ class TraVerseRideRecordingService : Service() {
 
         @Volatile
         private var isForegroundRunning: Boolean = false
+
+        // INVARIANT: Shared synchronized active-ride timer keeps Lock-Screen notification chronometer and Active Ride HUD elapsed time in sync across ON_STOP pauses and Activity recreation.
+        internal val sharedRideHudActiveTimer: RideHudActiveTimer = RideHudActiveTimer()
 
         // INVARIANT: ADR-003 & ADR-006 — zero GPS coordinates, hex IDs, or PII in notification text.
         fun buildPrivacySafeNotificationContent(): Pair<String, String> =
@@ -779,6 +838,8 @@ class TraVerseRideRecordingService : Service() {
             phase: RideRecordingPhase,
             hasLocationPermission: Boolean,
             hasFgsLocationPermission: Boolean = true,
+            isForegroundPromoted: Boolean = true,
+            ensureForegroundPromoted: () -> Boolean = { isForegroundPromoted },
             stopListening: () -> Unit,
             startListening: () -> Boolean,
             dispatchPause: () -> Unit,
@@ -796,14 +857,24 @@ class TraVerseRideRecordingService : Service() {
                 RideRecordingPhase.RECORDING -> {
                     stopListening()
                     dispatchPause()
-                    onNotificationImmediatePush()
-                    LockScreenActionOutcome.PAUSED_KEEP_FGS_ALIVE
+                    if (!isForegroundPromoted && !ensureForegroundPromoted()) {
+                        stopSelf()
+                        LockScreenActionOutcome.FOREGROUND_PROMOTION_DENIED_STOP_SERVICE
+                    } else {
+                        onNotificationImmediatePush()
+                        LockScreenActionOutcome.PAUSED_KEEP_FGS_ALIVE
+                    }
                 }
 
                 RideRecordingPhase.PAUSED -> {
                     stopListening()
-                    onNotificationImmediatePush()
-                    LockScreenActionOutcome.PAUSED_KEEP_FGS_ALIVE
+                    if (!isForegroundPromoted && !ensureForegroundPromoted()) {
+                        stopSelf()
+                        LockScreenActionOutcome.FOREGROUND_PROMOTION_DENIED_STOP_SERVICE
+                    } else {
+                        onNotificationImmediatePush()
+                        LockScreenActionOutcome.PAUSED_KEEP_FGS_ALIVE
+                    }
                 }
 
                 RideRecordingPhase.IDLE,
@@ -821,6 +892,10 @@ class TraVerseRideRecordingService : Service() {
                         stopListening()
                         onPermissionLost()
                         LockScreenActionOutcome.PERMISSION_LOST_STOP_SERVICE
+                    } else if (!isForegroundPromoted && !ensureForegroundPromoted()) {
+                        stopListening()
+                        onPermissionLost()
+                        LockScreenActionOutcome.FOREGROUND_PROMOTION_DENIED_STOP_SERVICE
                     } else if (!startListening()) {
                         onPermissionLost()
                         LockScreenActionOutcome.PERMISSION_LOST_STOP_SERVICE
@@ -836,6 +911,10 @@ class TraVerseRideRecordingService : Service() {
                         stopListening()
                         onPermissionLost()
                         LockScreenActionOutcome.PERMISSION_LOST_STOP_SERVICE
+                    } else if (!isForegroundPromoted && !ensureForegroundPromoted()) {
+                        stopListening()
+                        onPermissionLost()
+                        LockScreenActionOutcome.FOREGROUND_PROMOTION_DENIED_STOP_SERVICE
                     } else if (!startListening()) {
                         onPermissionLost()
                         LockScreenActionOutcome.PERMISSION_LOST_STOP_SERVICE

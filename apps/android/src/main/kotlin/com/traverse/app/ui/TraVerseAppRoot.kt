@@ -146,6 +146,7 @@ fun TraVerseAppRoot(
     initialThemeOverride: TvThemeMode? = null,
     usePreviewFixtures: Boolean = false,
     openActiveHudRequestToken: Int = 0,
+    hudActiveTimer: RideHudActiveTimer = TraVerseRideRecordingService.sharedRideHudActiveTimer,
     onActiveThemeChanged: ((TvThemeMode) -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -221,8 +222,9 @@ fun TraVerseAppRoot(
     var liveQuestMetrics by remember { mutableStateOf(QuestRouteMetrics.empty()) }
     var liveQuestRoutePoints by remember { mutableStateOf<List<GeoCoordinate>>(emptyList()) }
     var hasInitialAtlasLoaded by remember(appGraph) { mutableStateOf(false) }
-    val hudActiveTimer = remember(appGraph) { RideHudActiveTimer() }
-    var liveHudElapsedMs by remember(appGraph) { mutableStateOf(0L) }
+    var liveHudElapsedMs by remember(appGraph, hudActiveTimer) {
+        mutableStateOf(hudActiveTimer.elapsedActiveMs(SystemClock.elapsedRealtime()))
+    }
     val lastLiveCoordinate by appGraph.lastLiveCoordinate.collectAsStateWithLifecycle()
     val isHudVoiceEnabled by appGraph.voiceGuidanceController.isVoiceEnabled.collectAsStateWithLifecycle()
     val liveRouteProgress by appGraph.voiceGuidanceController.routeProgress.collectAsStateWithLifecycle()
@@ -672,10 +674,11 @@ fun TraVerseAppRoot(
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, locationController) {
+    DisposableEffect(lifecycleOwner, locationController, hudActiveTimer) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 syncLocationAuthorization()
+                liveHudElapsedMs = hudActiveTimer.elapsedActiveMs(SystemClock.elapsedRealtime())
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
