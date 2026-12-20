@@ -48,6 +48,10 @@ import com.traverse.app.observability.AndroidApplicationExitInfoCollector
 import com.traverse.app.observability.AndroidBootMonotonicClock
 import com.traverse.app.observability.AndroidInstallSourceDetector
 import com.traverse.app.observability.AndroidUncaughtExceptionHandlerBridge
+import com.traverse.app.ui.io.AndroidOfflineVoiceAnnouncer
+import com.traverse.app.ui.io.NoOpRideVoiceAnnouncer
+import com.traverse.app.ui.io.RideVoiceAnnouncing
+import com.traverse.app.ui.io.RideVoiceGuidanceController
 import com.traverse.domain.dedup.MultiSourceDeduplicator
 import com.traverse.domain.entitlements.EntitlementEngine
 import com.traverse.domain.entitlements.ProductSku
@@ -59,6 +63,7 @@ import com.traverse.domain.model.UuidV7
 import com.traverse.domain.model.UuidV7Generator
 import com.traverse.domain.ports.Clock
 import com.traverse.domain.ports.RecordingPort
+import com.traverse.domain.quest.QuestRouteMetricsCalculator
 import com.traverse.presentation.atlas.AtlasMapIntent
 import com.traverse.presentation.atlas.AtlasMapViewModel
 import com.traverse.presentation.atlas.RegionPackHexIndexPort
@@ -211,6 +216,7 @@ class TraVerseAppGraph private constructor(
     val regionPackDownloader: AndroidRegionPackDownloadAdapter,
     val regionPackInstallCoordinator: RegionPackInstallCoordinator,
     val maintenanceStore: MaintenanceWearController?,
+    val voiceGuidanceController: RideVoiceGuidanceController,
     private val _lastLiveCoordinate: MutableStateFlow<GeoCoordinate?>,
     private val activityTracker: CurrentActivityTracker?,
     private val uncaughtExceptionBridge: AndroidUncaughtExceptionHandlerBridge,
@@ -251,6 +257,7 @@ class TraVerseAppGraph private constructor(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        voiceGuidanceController.shutdown()
         activityTracker?.close()
         uncaughtExceptionBridge.uninstall()
         observabilityHub.onAppBackgrounded()
@@ -287,6 +294,7 @@ class TraVerseAppGraph private constructor(
             telemetryBackend: TelemetryBackendPort? = null,
             regionPackCdnBaseUrl: String? = null,
             regionPackHttpTransport: RegionPackHttpTransport? = null,
+            voiceAnnouncer: RideVoiceAnnouncing? = null,
             onDiagnostic: ((String) -> Unit)? = null,
         ): TraVerseAppGraph {
             val paths = TraVerseStoragePaths.forAndroid(context)
@@ -415,6 +423,7 @@ class TraVerseAppGraph private constructor(
                 observabilityHub = obsHub,
                 regionPackCdnBaseUrl = resolvedCdnUrl,
                 regionPackHttpTransport = regionPackHttpTransport,
+                voiceAnnouncer = voiceAnnouncer ?: AndroidOfflineVoiceAnnouncer(context),
                 onDiagnostic = onDiagnostic,
             )
         }
@@ -513,6 +522,7 @@ class TraVerseAppGraph private constructor(
                 buildConfigUrl = BuildConfig.TRAVERSE_REGION_PACK_CDN_URL,
             ),
             regionPackHttpTransport: RegionPackHttpTransport? = null,
+            voiceAnnouncer: RideVoiceAnnouncing = NoOpRideVoiceAnnouncer,
             onDiagnostic: ((String) -> Unit)? = null,
         ): TraVerseAppGraph {
             val redactor = TraVerseRedactor()
@@ -707,6 +717,11 @@ class TraVerseAppGraph private constructor(
                 },
             )
             installCoordinatorRef.set(regionPackInstallCoordinator)
+            val voiceGuidanceController = RideVoiceGuidanceController(
+                announcer = voiceAnnouncer,
+                localPreferences = localPreferences,
+                clock = clock,
+            )
             val activeRideHudViewModel = ActiveRideHudViewModel(
                 recordingPort = lifecycleRecordingPort,
                 storagePort = storageHandle.repository,
@@ -728,6 +743,29 @@ class TraVerseAppGraph private constructor(
                     } else if (!isNowActive && (wasRideActive || resolvedObsHub.isRideActive())) {
                         wasRideActive = false
                         resolvedObsHub.onRideFinished()
+                    }
+                    voiceGuidanceController.onHudStateChanged(
+                        state = hudState,
+                        latestCoordinate = lastLiveCoordFlow.value,
+                    )
+                }
+            }
+            var lastVoiceRouteKey: Pair<UuidV7, String>? = null
+            vmScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                atlasMapViewModel.uiState.collect { atlasState ->
+                    val route = atlasState.plannedRoute
+                    val routeKey = route?.let { it.id to it.encodedPolyline }
+                    if (routeKey != lastVoiceRouteKey) {
+                        lastVoiceRouteKey = routeKey
+                        val points = if (route != null) {
+                            QuestRouteMetricsCalculator.decodePolyline(
+                                encoded = route.encodedPolyline,
+                                precision = route.polylinePrecision,
+                            )
+                        } else {
+                            emptyList()
+                        }
+                        voiceGuidanceController.updatePlannedRoute(points)
                     }
                 }
             }
@@ -919,6 +957,7 @@ class TraVerseAppGraph private constructor(
                 regionPackDownloader = regionPackDownloader,
                 regionPackInstallCoordinator = regionPackInstallCoordinator,
                 maintenanceStore = scheduleStore as? MaintenanceWearController,
+                voiceGuidanceController = voiceGuidanceController,
                 _lastLiveCoordinate = lastLiveCoordFlow,
                 activityTracker = activityTracker,
                 uncaughtExceptionBridge = uncaughtExceptionBridge,

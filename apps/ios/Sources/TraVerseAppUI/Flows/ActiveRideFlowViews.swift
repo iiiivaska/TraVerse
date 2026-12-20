@@ -207,6 +207,7 @@ private struct ActiveRideHudShellView: View {
                         ) {
                             store.toggleRideVoiceGuidance()
                         }
+                        .accessibilityValue(store.activeRide.isVoiceGuidanceEnabled ? "Включено" : "Выключено")
                         .disabled(store.activeRide.isScreenLocked)
                     }
                     .frame(maxWidth: .infinity)

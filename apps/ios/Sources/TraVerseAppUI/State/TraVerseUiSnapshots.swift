@@ -576,7 +576,7 @@ public struct ActiveRideHudUiSnapshot: Sendable, Equatable {
         targetDurationLabel: "—",
         maneuverDistanceText: nil,
         maneuverInstructionText: nil,
-        maneuverIcon: .turnRight,
+        maneuverIcon: .straight,
         isScreenLocked: false,
         isVoiceGuidanceEnabled: true,
         isGpsSignalLost: false,

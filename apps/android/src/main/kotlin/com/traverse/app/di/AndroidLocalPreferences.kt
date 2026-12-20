@@ -176,12 +176,21 @@ class AndroidLocalPreferences(
             }
         }
 
+    var isHudVoiceEnabled: Boolean
+        @Synchronized
+        get() = store.getBoolean(KEY_HUD_VOICE_ENABLED, defaultValue = true)
+        @Synchronized
+        set(value) {
+            store.putBoolean(KEY_HUD_VOICE_ENABLED, value)
+        }
+
     override fun toString(): String = "AndroidLocalPreferences(<redacted>)"
 
     companion object {
         const val KEY_RIDER_ID: String = "traverse.local.rider_id.v1"
         const val KEY_ONBOARDING_COMPLETED: String = "traverse.onboarding.completed.v1"
         const val KEY_ACTIVE_REGION_PACK_ID: String = "traverse.active.region_pack_id.v1"
+        const val KEY_HUD_VOICE_ENABLED: String = "traverse.hud.voice_enabled.v1"
         const val FULL_MOSCOW_PACK_ID: String = "ru-mow-moscow"
         const val LEGACY_MOSCOW_CENTER_PACK_ID: String = "ru-mow-moscow-center"
         const val DEFAULT_REGION_PACK_ID: String = FULL_MOSCOW_PACK_ID
