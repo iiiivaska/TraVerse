@@ -476,7 +476,7 @@ def _verify_preset_wcag(
         ("ink.secondary", "surface.card", 12.0 if is_sunlight else 7.0),
         ("ink.inverse", "surface.inverse-pill", 14.0),
         ("hud.maneuver-ink", "hud.maneuver-bg", 11.0),
-        ("ink.on-accent", "accent.primary", 4.5),
+        ("ink.on-accent", "accent.primary", 4.8),
     ]
 
     report: dict[str, float] = {}

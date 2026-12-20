@@ -65,6 +65,11 @@ class TestDesignSystemTokenSSOT(unittest.TestCase):
         self.assertEqual(cube_day.tokens["ink.primary"].hex_canonical, "#141619")
         self.assertEqual(cube_day.tokens["map.planned-route"].hex_canonical, "#D92D20")
         self.assertEqual(cube_day.tokens["map.route-casing"].hex_canonical, "#FFFFFF")
+        self.assertEqual(cube_day.tokens["map.fog-fill"].hex_canonical, "#14161933")
+        self.assertAlmostEqual(cube_day.tokens["map.fog-fill"].alpha, 0.20, places=2)
+        self.assertEqual(cube_day.tokens["map.frontier-halo"].hex_canonical, "#C27D1426")
+        self.assertGreaterEqual(cube_day.tokens["map.frontier-halo"].alpha, 0.14)
+        self.assertLessEqual(cube_day.tokens["map.frontier-halo"].alpha, 0.16)
         self.assertTrue(cube_day.route_solid)
 
         horizon_day = vt.presets[("horizon", "atlas-light")]
@@ -72,22 +77,40 @@ class TestDesignSystemTokenSSOT(unittest.TestCase):
         self.assertEqual(horizon_day.tokens["ink.primary"].hex_canonical, "#16201C")
         self.assertEqual(horizon_day.tokens["map.planned-route"].hex_canonical, "#0F62FE")
         self.assertEqual(horizon_day.tokens["map.frontier-stroke"].hex_canonical, "#D95D39")
+        self.assertEqual(horizon_day.tokens["map.fog-fill"].hex_canonical, "#16201C30")
+        self.assertGreaterEqual(horizon_day.tokens["map.fog-fill"].alpha, 0.18)
+        self.assertLessEqual(horizon_day.tokens["map.fog-fill"].alpha, 0.22)
+        self.assertEqual(horizon_day.tokens["map.frontier-halo"].hex_canonical, "#D95D3926")
+        self.assertGreaterEqual(horizon_day.tokens["map.frontier-halo"].alpha, 0.14)
+        self.assertLessEqual(horizon_day.tokens["map.frontier-halo"].alpha, 0.16)
 
         vice_dark = vt.presets[("vice", "atlas-dark")]
         self.assertEqual(vice_dark.tokens["surface.base"].hex_canonical, "#0D111A")
-        self.assertEqual(vice_dark.tokens["ink.on-accent"].hex_canonical, "#0B0F17")
+        self.assertEqual(vice_dark.tokens["accent.primary"].hex_canonical, "#D91B68")
+        self.assertEqual(vice_dark.tokens["accent.primary-pressed"].hex_canonical, "#B51455")
+        self.assertEqual(vice_dark.tokens["ink.on-accent"].hex_canonical, "#FFFFFF")
+        self.assertEqual(vice_dark.tokens["map.road-fill"].hex_canonical, "#242E42")
+        self.assertEqual(vice_dark.tokens["map.water"].hex_canonical, "#122B47")
+        self.assertEqual(vice_dark.tokens["map.fog-fill"].hex_canonical, "#05070C80")
         self.assertEqual(vice_dark.tokens["map.planned-route"].hex_canonical, "#FF3B8B")
         self.assertEqual(vice_dark.tokens["map.route-casing"].hex_canonical, "#0A0D14")
 
         vice_sunlight = vt.presets[("vice", "sunlight-hud")]
-        self.assertEqual(vice_sunlight.tokens["ink.on-accent"].hex_canonical, "#0B0F17")
+        self.assertEqual(vice_sunlight.tokens["accent.primary"].hex_canonical, "#D91B68")
+        self.assertEqual(vice_sunlight.tokens["accent.primary-pressed"].hex_canonical, "#B51455")
+        self.assertEqual(vice_sunlight.tokens["ink.on-accent"].hex_canonical, "#FFFFFF")
 
-        # Strict WCAG thresholds across all 9 preset x mode themes
+        # Strict WCAG thresholds & crisp white ink.on-accent across all 9 preset x mode themes
         for (preset_id, mode_slug), rp in vt.presets.items():
+            self.assertEqual(
+                rp.tokens["ink.on-accent"].hex_canonical,
+                "#FFFFFF",
+                f"{preset_id}/{mode_slug} must use crisp white #FFFFFF ink.on-accent",
+            )
             self.assertGreaterEqual(
                 rp.contrast_report["ink.on-accent_on_accent.primary"],
-                4.5,
-                f"{preset_id}/{mode_slug} ink.on-accent contrast below 4.5:1",
+                4.8,
+                f"{preset_id}/{mode_slug} ink.on-accent contrast below 4.8:1",
             )
             min_secondary = 12.0 if mode_slug == "sunlight-hud" else 7.0
             self.assertGreaterEqual(
@@ -106,12 +129,12 @@ class TestDesignSystemTokenSSOT(unittest.TestCase):
                 f"{preset_id}/{mode_slug} resting hold button contrast below 10.0:1",
             )
 
-        # Reject low-contrast white ink.on-accent (#FFFFFF on #FF3B8B = 3.36:1 < 4.5:1) in Vice dark
+        # Reject low-contrast white ink.on-accent (#FFFFFF on bright neon #FF3B8B = 3.36:1 < 4.8:1) in Vice dark
         with tempfile.TemporaryDirectory() as tmp:
             copy_root = _copy_design_system(Path(tmp))
             vice_path = copy_root / "tokens/themes/vice.json"
             vice_data = json.loads(vice_path.read_text(encoding="utf-8"))
-            vice_data["ink"]["on-accent"]["$value"] = "#FFFFFF"
+            vice_data["accent"]["primary"]["$value"] = "#FF3B8B"
             vice_path.write_text(json.dumps(vice_data, indent=2) + "\n", encoding="utf-8")
             with self.assertRaises(token_gen.TokenValidationError) as ctx:
                 token_gen.validate_tokens(copy_root)
@@ -578,6 +601,21 @@ class TestPhase2ComponentParity(unittest.TestCase):
         drawable_dir = DS_ROOT / "android/src/main/res/drawable"
         drawables = sorted(drawable_dir.glob("tv_ic_*.xml"))
         self.assertEqual(len(drawables), 46)
+
+        swift_hold = (
+            DS_ROOT / "ios/Sources/TraVerseDesignSystem/Components/TvHoldActionButton.swift"
+        ).read_text(encoding="utf-8")
+        kotlin_hold = (
+            DS_ROOT / "android/src/main/kotlin/com/traverse/designsystem/components/TvHoldActionButton.kt"
+        ).read_text(encoding="utf-8")
+        self.assertIn("sizing.borderMedium", swift_hold)
+        self.assertNotIn("borderStrong", swift_hold)
+        self.assertIn(".lineLimit(1)", swift_hold)
+        self.assertIn(".minimumScaleFactor(", swift_hold)
+        self.assertIn("sizing.borderMedium", kotlin_hold)
+        self.assertNotIn("borderStrong", kotlin_hold)
+        self.assertIn("maxLines = 1", kotlin_hold)
+        self.assertIn("MIN_LABEL_SCALE: Float = 0.85f", kotlin_hold)
 
 
 if __name__ == "__main__":

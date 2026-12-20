@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -33,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -41,11 +43,25 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import com.traverse.designsystem.generated.LocalTvTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 object TvHoldActionMath {
+    const val RESTING_BORDER_ALPHA: Float = 0.45f
+    const val HOLDING_BORDER_ALPHA: Float = 1.0f
+    const val MIN_LABEL_SCALE: Float = 0.85f
+    private const val LABEL_SCALE_STEP: Float = 0.95f
+
+    fun borderAlpha(isHolding: Boolean): Float =
+        if (isHolding) HOLDING_BORDER_ALPHA else RESTING_BORDER_ALPHA
+
+    fun nextLabelScaleFactor(current: Float, hasOverflow: Boolean): Float {
+        if (!hasOverflow || current <= MIN_LABEL_SCALE) return current
+        return (current * LABEL_SCALE_STEP).coerceAtLeast(MIN_LABEL_SCALE)
+    }
+
     fun progress(elapsedMillis: Long, durationMillis: Long): Float {
         if (durationMillis <= 0L || elapsedMillis <= 0L) return 0f
         return (elapsedMillis.toFloat() / durationMillis.toFloat()).coerceIn(0f, 1f)
@@ -92,7 +108,7 @@ fun TvHoldActionButton(
 ) {
     val theme = LocalTvTheme.current
     val sizing = TvComponentSizing(theme)
-    val isSunlight = theme.isOpaqueSurfaceRequired
+    val fontScale = LocalDensity.current.fontScale
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val latestEnabled by rememberUpdatedState(enabled)
@@ -111,18 +127,24 @@ fun TvHoldActionButton(
         animationSpec = TvMotion.resolvedFloatSpec(TvMotion.hudPauseToggle, reduceMotion),
         label = "tvHoldButtonScale",
     )
+    val borderAlpha by animateFloatAsState(
+        targetValue = TvHoldActionMath.borderAlpha(isHolding),
+        animationSpec = TvMotion.resolvedFloatSpec(TvMotion.hudPauseToggle, reduceMotion),
+        label = "tvHoldButtonBorderAlpha",
+    )
 
     val safeDurationMs = holdDurationMillis.coerceAtLeast(250)
     val shape = RoundedCornerShape(theme.metrics.radiusLg)
     val baseBg = if (enabled) theme.colors.accentPrimaryTint else theme.colors.surfaceElevated
     val baseInk = if (enabled) theme.colors.inkPrimary else theme.colors.inkMuted
-    val borderColor = when {
-        !enabled -> theme.colors.borderSubtle
-        isSunlight -> theme.colors.borderStrong
-        else -> theme.colors.accentPrimary
+    val borderColor = if (enabled) {
+        theme.colors.accentPrimary.copy(alpha = borderAlpha)
+    } else {
+        theme.colors.borderSubtle
     }
-    val borderWidth = if (isSunlight) sizing.borderStrong else sizing.hairline
+    val borderWidth = sizing.borderMedium
     val labelText = if (isHolding) (holdingTitle ?: title) else title
+    var labelScaleFactor by remember(labelText, fontScale) { mutableFloatStateOf(1f) }
 
     LaunchedEffect(enabled) {
         if (!enabled) {
@@ -222,6 +244,13 @@ fun TvHoldActionButton(
                 icon = icon,
                 labelText = labelText,
                 tint = baseInk,
+                scaleFactor = labelScaleFactor,
+                onVisualOverflow = {
+                    val next = TvHoldActionMath.nextLabelScaleFactor(labelScaleFactor, hasOverflow = true)
+                    if (next < labelScaleFactor) {
+                        labelScaleFactor = next
+                    }
+                },
             )
 
             Box(
@@ -238,6 +267,7 @@ fun TvHoldActionButton(
                     icon = icon,
                     labelText = labelText,
                     tint = theme.colors.inkOnAccent,
+                    scaleFactor = labelScaleFactor,
                 )
             }
         }
@@ -249,9 +279,20 @@ private fun HoldButtonLabelRow(
     icon: TvIcon,
     labelText: String,
     tint: Color,
+    scaleFactor: Float,
+    onVisualOverflow: (() -> Unit)? = null,
 ) {
     val theme = LocalTvTheme.current
     val sizing = TvComponentSizing(theme)
+    val baseStyle = theme.typography.buttonLabel.textStyle
+    val resolvedStyle = if (scaleFactor < 1f) {
+        baseStyle.copy(
+            fontSize = baseStyle.fontSize * scaleFactor,
+            lineHeight = baseStyle.lineHeight * scaleFactor,
+        )
+    } else {
+        baseStyle
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -263,9 +304,18 @@ private fun HoldButtonLabelRow(
         TvIconView(icon = icon, size = sizing.iconLg, tint = tint)
         Text(
             text = labelText,
-            style = theme.typography.buttonLabel.textStyle,
+            style = resolvedStyle,
             color = tint,
             textAlign = TextAlign.Center,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+            onTextLayout = { result ->
+                if (result.hasVisualOverflow) {
+                    onVisualOverflow?.invoke()
+                }
+            },
         )
     }
 }

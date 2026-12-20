@@ -8,6 +8,14 @@ public enum TvHoldGesturePhase: Equatable, Sendable {
 }
 
 public enum TvHoldActionMath {
+    public static let restingBorderOpacity: Double = 0.45
+    public static let holdingBorderOpacity: Double = 1.0
+    public static let minimumLabelScaleFactor: CGFloat = 0.85
+
+    public static func borderOpacity(isActivelyHolding: Bool) -> Double {
+        isActivelyHolding ? holdingBorderOpacity : restingBorderOpacity
+    }
+
     public static func progress(elapsedSeconds: Double, durationSeconds: Double) -> Double {
         guard elapsedSeconds.isFinite, durationSeconds.isFinite, durationSeconds > 0 else {
             return 0.0
@@ -136,15 +144,13 @@ public struct TvHoldActionButton: View {
 
     public var body: some View {
         let sizing = TvComponentSizing(theme: theme)
-        let isSunlight = theme.isOpaqueSurfaceRequired
         let shape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
         let baseBg = enabled ? theme.colors.accentPrimaryTint : theme.colors.surfaceElevated
         let baseInk = enabled ? theme.colors.inkPrimary : theme.colors.inkMuted
-        let borderColor: Color = {
-            if !enabled { return theme.colors.borderSubtle }
-            return isSunlight ? theme.colors.borderStrong : theme.colors.accentPrimary
-        }()
-        let borderWidth: TvDimension = isSunlight ? sizing.borderStrong : sizing.hairline
+        let borderColor: Color = enabled
+            ? theme.colors.accentPrimary.opacity(TvHoldActionMath.borderOpacity(isActivelyHolding: isActivelyHolding))
+            : theme.colors.borderSubtle
+        let borderWidth: TvDimension = sizing.borderMedium
         let labelText = (isActivelyHolding ? (holdingTitle ?? title) : title)
 
         ZStack {
@@ -240,8 +246,9 @@ public struct TvHoldActionButton: View {
             Text(text)
                 .tvTextStyle(theme.typography.buttonLabel)
                 .foregroundStyle(color)
+                .lineLimit(1)
+                .minimumScaleFactor(TvHoldActionMath.minimumLabelScaleFactor)
                 .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, theme.metrics.spacingLg)
         .padding(.vertical, theme.metrics.spacingMd)
