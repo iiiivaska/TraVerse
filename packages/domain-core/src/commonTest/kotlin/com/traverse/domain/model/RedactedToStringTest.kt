@@ -1,15 +1,34 @@
 package com.traverse.domain.model
 
 import com.traverse.domain.entitlements.QuotaState
+import com.traverse.domain.navigation.CameraTrackingSnapshot
+import com.traverse.domain.navigation.HeadingSource
+import com.traverse.domain.navigation.LiveManeuverSymbol
+import com.traverse.domain.navigation.LiveRidePhaseBadge
+import com.traverse.domain.navigation.MapCameraTrackingMode
+import com.traverse.domain.navigation.OfflineCoverageAssessment
+import com.traverse.domain.navigation.OfflineCoverageStatus
+import com.traverse.domain.navigation.PackCoverageCandidate
+import com.traverse.domain.navigation.RideLiveTelemetrySnapshot
 import com.traverse.domain.ports.ClipCircle
 import com.traverse.domain.ports.ClippedTrackResult
 import com.traverse.domain.privacy.MaskedFogCorridor
 import com.traverse.domain.privacy.UnifiedExportSnapshot
+import com.traverse.domain.quest.FogLoopStrategy
 import com.traverse.domain.quest.HexTapOutcome
+import com.traverse.domain.quest.LoopDistancePreset
+import com.traverse.domain.quest.QuestRouteMetrics
+import com.traverse.domain.quest.RegionBBox
+import com.traverse.domain.quest.RideableHexSnapshot
 import com.traverse.domain.quest.SelectedRouteHex
+import com.traverse.domain.quest.SmartFogLoopCandidate
+import com.traverse.domain.quest.SmartFogLoopResult
+import com.traverse.domain.territory.AtlasTimeLapseEngine
 import com.traverse.domain.territory.RegionPackExplorationProgress
 import com.traverse.domain.territory.TerritoryIslandStats
 import com.traverse.domain.territory.TerritoryMilestoneEvaluator
+import com.traverse.domain.territory.TimeLapseKeyframe
+import com.traverse.domain.territory.TimedHexUnlock
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -115,6 +134,73 @@ class RedactedToStringTest {
         )
         val selectedRouteHex = SelectedRouteHex(hexId, coord, isUnexplored = true)
         val hexTapUpdated = HexTapOutcome.Updated(listOf(selectedRouteHex))
+        val rideableSnapshot = RideableHexSnapshot(longArrayOf(hexId.raw), shortArrayOf(155.toShort()))
+        val smartLoopCandidate = SmartFogLoopCandidate(
+            waypoints = listOf(coord, coord),
+            anchorHexIds = listOf(hexId),
+            sectorIndex = 3,
+            sectorTitleRu = "Восточная петля",
+            preset = LoopDistancePreset.SHORT_15_KM,
+            strategy = FogLoopStrategy.MAX_NEW_HEXES,
+        )
+        val smartLoopResult = SmartFogLoopResult(
+            route = route,
+            metrics = QuestRouteMetrics.empty(),
+            candidate = smartLoopCandidate,
+            distanceErrorRatio = 0.04,
+        )
+        val liveTelemetry = RideLiveTelemetrySnapshot(
+            phase = LiveRidePhaseBadge.RECORDING,
+            elapsedActiveMs = 1_234_000L,
+            chronometerBaseEpochMs = 1_765_094_400_000L,
+            elapsedStaticText = "20:34",
+            distanceKmText = "18.4 КМ",
+            speedKmhText = "26.5 КМ/Ч",
+            newHexCount = 24,
+            maneuverSymbol = LiveManeuverSymbol.TURN_RIGHT,
+            maneuverDistanceText = "140 М",
+            maneuverInstructionRu = "НАПРАВО",
+            bikeProfileTagRu = "ГОРОД",
+        )
+        val cameraSnapshot = CameraTrackingSnapshot(
+            mode = MapCameraTrackingMode.FOLLOW_HEADING_UP,
+            resumeModeAfterAutoRecenter = MapCameraTrackingMode.FOLLOW_HEADING_UP,
+            cameraBearingDeg = 135.5,
+            cameraPitchDeg = 28.0,
+            smoothedHeadingDeg = 135.5,
+            headingSource = HeadingSource.GPS_COURSE,
+            freePanStartedAtMs = 5_000L,
+            autoRecenterRemainingSeconds = null,
+            shouldShowCompassRose = true,
+            animateCamera = true,
+        )
+        val packCoverageCandidate = PackCoverageCandidate(
+            packId = "de-berlin-brandenburg",
+            name = "Berlin & Brandenburg",
+            bbox = RegionBBox(52.40, 52.65, 13.20, 13.55),
+            isDownloaded = true,
+        )
+        val coverageAssessment = OfflineCoverageAssessment(
+            status = OfflineCoverageStatus.ACTIVE_PACK_COVERED,
+            activePackName = "Berlin & Brandenburg",
+            badgeTextRu = "BERLIN & BRANDENBURG · ОФЛАЙН ✓",
+        )
+        val timedHexUnlock = TimedHexUnlock(hexId = hexId, unlockedAtMs = 5_000L)
+        val timeLapseKeyframe = TimeLapseKeyframe(
+            index = 0,
+            epochMs = 5_000L,
+            endExclusiveCellIndex = 1,
+            cumulativeHexCount = 1,
+            deltaHexCount = 1,
+            cumulativeRideCount = 1,
+            cumulativeDistanceMeters = 12_345.0,
+            cumulativeDistanceKm = 12.345,
+            dateLabelRu = "12 ИЮН 2025",
+        )
+        val timeLapseTimeline = AtlasTimeLapseEngine.buildTimeline(
+            unlockedHexes = listOf(hex),
+            rideSummaries = listOf(rideSummary),
+        )
 
         assertEquals("HexId(<redacted>)", hexId.toString())
         assertEquals("8a1f1d48a4b7fff", hexId.toHexString())
@@ -143,6 +229,16 @@ class RedactedToStringTest {
         assertEquals("TerritoryMilestoneEvaluation(<redacted>)", milestoneEval.toString())
         assertEquals("SelectedRouteHex(<redacted>)", selectedRouteHex.toString())
         assertEquals("HexTapOutcome.Updated(<redacted>)", hexTapUpdated.toString())
+        assertEquals("RideableHexSnapshot(count=1)", rideableSnapshot.toString())
+        assertEquals("SmartFogLoopCandidate(<redacted>)", smartLoopCandidate.toString())
+        assertEquals("SmartFogLoopResult(<redacted>)", smartLoopResult.toString())
+        assertEquals("RideLiveTelemetrySnapshot(<redacted>)", liveTelemetry.toString())
+        assertEquals("CameraTrackingSnapshot(<redacted>)", cameraSnapshot.toString())
+        assertEquals("PackCoverageCandidate(<redacted>)", packCoverageCandidate.toString())
+        assertEquals("OfflineCoverageAssessment(<redacted>)", coverageAssessment.toString())
+        assertEquals("TimedHexUnlock(<redacted>)", timedHexUnlock.toString())
+        assertEquals("TimeLapseKeyframe(<redacted>)", timeLapseKeyframe.toString())
+        assertEquals("AtlasTimeLapseTimeline(<redacted>)", timeLapseTimeline.toString())
 
         val combined = listOf(
             hexId, hex, coord, point, segment, track, provenance, ride, rideSummary, route,
@@ -150,6 +246,9 @@ class RedactedToStringTest {
             clipCircle, clipResult, corridor, snapshot,
             islandStats, packProgress, milestoneEval,
             selectedRouteHex, hexTapUpdated,
+            rideableSnapshot, smartLoopCandidate, smartLoopResult,
+            liveTelemetry, cameraSnapshot, packCoverageCandidate, coverageAssessment,
+            timedHexUnlock, timeLapseKeyframe, timeLapseTimeline,
         ).joinToString(" | ")
 
         val forbiddenTokens = listOf(
@@ -158,6 +257,7 @@ class RedactedToStringTest {
             "HKWorkout", "WatchUltra2", "Secret Home Commute", "_p~iF",
             "MyCustomCarbonBike", "/Users/alice", "fit-secret-123",
             rideId.value, ride.riderId.value, "12345", "1000", "5000",
+            "18.4 КМ", "26.5 КМ/Ч", "135.5", "Восточная петля", "12 ИЮН 2025",
         )
         for (token in forbiddenTokens) {
             assertFalse(combined.contains(token), "Redacted toString() leaked '$token' in: $combined")

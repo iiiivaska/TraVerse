@@ -185,6 +185,14 @@ interface StoragePort {
     /** Returns the live materialized unlocked Hex set from the rebuildable cache. */
     suspend fun getLiveUnlockedHexes(): Set<Hex>
 
+    /**
+     * Returns unlocked Hexes strictly eligible for external sharing / Time-Lapse export (Apple 5.1.3),
+     * excluding HealthKit-only Hexes. Overridden by persistent storage to use earliest non-HealthKit
+     * witness timestamps even for graduated Hexes.
+     */
+    suspend fun getShareSafeUnlockedHexes(): Set<Hex> =
+        getLiveUnlockedHexes().filterTo(LinkedHashSet()) { it.isSocialAndBackupEligible }
+
     /** Rebuilds the materialized unlocked Hex cache deterministically from main + HealthKit witnesses. */
     suspend fun rebuildUnlockedHexes(): Set<Hex>
 
