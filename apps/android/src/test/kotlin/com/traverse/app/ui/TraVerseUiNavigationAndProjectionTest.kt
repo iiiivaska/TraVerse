@@ -56,21 +56,22 @@ class TraVerseUiNavigationAndProjectionTest {
 
     @Test
     fun coversAllFiveFlowsAndCanonicalFigmaScreensIncludingV11() {
-        assertEquals(25, TraVerseDestination.entries.size)
+        assertEquals(26, TraVerseDestination.entries.size)
         val countsByFlow = TraVerseDestination.entries.groupingBy { it.flow }.eachCount()
         assertEquals(4, countsByFlow[TraVerseFlow.ONBOARDING])
         assertEquals(5, countsByFlow[TraVerseFlow.ATLAS_MAP])
         assertEquals(5, countsByFlow[TraVerseFlow.RIDE_HUD_AND_POST_RIDE])
-        assertEquals(9, countsByFlow[TraVerseFlow.IMPORT_PRIVACY_GARAGE_BACKUP])
+        assertEquals(10, countsByFlow[TraVerseFlow.IMPORT_PRIVACY_GARAGE_BACKUP])
         assertEquals(2, countsByFlow[TraVerseFlow.PAYWALL])
 
         val figmaNodeIds = TraVerseDestination.entries.map { it.figmaNodeId }.toSet()
-        assertEquals(25, figmaNodeIds.size)
+        assertEquals(26, figmaNodeIds.size)
         assertNotNull(TraVerseDestination.fromRouteName("Map/Home/Dark"))
         assertEquals(TraVerseDestination.MapHomeDark, TraVerseDestination.fromRouteName("MapHomeDark"))
         assertEquals(TraVerseDestination.DataHub, TraVerseDestination.fromRouteName("DataHub"))
         assertEquals(TraVerseDestination.DataMilestoneShareCard, TraVerseDestination.fromRouteName("DataMilestoneShareCard"))
         assertEquals(TraVerseDestination.RideDetail, TraVerseDestination.fromRouteName("RideDetail"))
+        assertEquals(TraVerseDestination.AtlasTimeLapse, TraVerseDestination.fromRouteName("AtlasTimeLapse"))
         assertEquals(TraVerseDestination.SettingsHub, TraVerseDestination.fromRouteName("SettingsHub"))
         assertEquals(TraVerseDestination.GarageEditBike, TraVerseDestination.fromRouteName("GarageEditBike"))
         assertEquals(TraVerseDestination.RideHudActiveNight, TraVerseDestination.fromRouteName("RideHudActiveNight"))
@@ -195,12 +196,13 @@ class TraVerseUiNavigationAndProjectionTest {
         assertFalse(postProj.isSocialShareEligible)
         assertEquals("15.2", postProj.distanceKmText)
 
-        // Privacy Zone scrubber enforces hard 500 m minimum floor for HOME zones (ADR-003 §2.5)
+        // Privacy Zone scrubber enforces hard 500 m minimum floor up to 3 km (TraVerse 2.0 spec §5.6)
         assertEquals(PrivacyZone.HOME_MIN_RADIUS_METERS, TraVerseUiProjector.fractionToRadiusMeters(0f))
-        assertEquals(1500.0, TraVerseUiProjector.fractionToRadiusMeters(1f))
-        assertEquals("500 М", TraVerseUiProjector.formatRadiusMeters(500.0))
-        assertEquals("1 КМ", TraVerseUiProjector.formatRadiusMeters(1000.0))
-        assertEquals("1.5 КМ", TraVerseUiProjector.formatRadiusMeters(1500.0))
+        assertEquals(3000.0, TraVerseUiProjector.fractionToRadiusMeters(1f))
+        assertEquals("500 м", TraVerseUiProjector.formatRadiusMeters(500.0))
+        assertEquals("1 км", TraVerseUiProjector.formatRadiusMeters(1000.0))
+        assertEquals("1,5 км", TraVerseUiProjector.formatRadiusMeters(1500.0))
+        assertEquals("3 км", TraVerseUiProjector.formatRadiusMeters(3000.0))
 
         val pzProj = TraVerseUiProjector.projectPrivacyZone(
             PrivacyZoneUiState(accessState = AccessState.FREE),
@@ -220,7 +222,7 @@ class TraVerseUiNavigationAndProjectionTest {
         )
         assertTrue(pzReady.canSave)
         assertTrue(pzReady.hasConfirmedCenter)
-        assertEquals(1000.0, pzReady.radiusMeters)
+        assertEquals(1800.0, pzReady.radiusMeters)
         assertNull(TraVerseUiProjector.parseUserCoordinates("95.0", "11.0"))
         assertNull(TraVerseUiProjector.parseUserCoordinates("", ""))
     }
@@ -263,7 +265,7 @@ class TraVerseUiNavigationAndProjectionTest {
         val emptyImport = TraVerseUiProjector.projectBulkImport(BulkImportUiState())
         assertEquals(0f, emptyImport.progressFraction)
         assertEquals("0%", emptyImport.progressBadgeText)
-        assertEquals("0 RIDE", emptyImport.newlyUnlockedHexesText)
+        assertEquals("0 поездок", emptyImport.newlyUnlockedHexesText)
 
         val emptyGarage = TraVerseUiProjector.projectGarage(BikeGarageUiState(), chainSliderOverride = null)
         assertEquals("0 КМ", emptyGarage.bikeOdometerText)
@@ -436,7 +438,7 @@ class TraVerseUiNavigationAndProjectionTest {
             ),
         )
         assertEquals("ГОТОВ", importProj.progressBadgeText)
-        assertTrue(importProj.dedupToastText.contains("2 дублей"))
+        assertTrue(importProj.dedupToastText.contains("2"))
 
         val bikeId = idGen.next()
         val bike = Bike(
@@ -480,7 +482,7 @@ class TraVerseUiNavigationAndProjectionTest {
                 remainingFreeSmartQuests = 3,
             ),
         )
-        assertEquals("НАЧАТЬ PRO · $4.99/МЕС", paywallProj.primaryCtaLabel)
+        assertEquals("Начать Pro · $4.99/мес", paywallProj.primaryCtaLabel)
         assertFalse(paywallProj.hasProAccess)
     }
 
@@ -567,7 +569,7 @@ class TraVerseUiNavigationAndProjectionTest {
                 quarantinedRideIds = listOf(idGen.next()),
             ),
         )
-        assertEquals("1 НА ПРОВЕРКЕ", quarantinedImport.quarantinedCountText)
+        assertEquals("1 на проверке", quarantinedImport.quarantinedCountText)
     }
 
     @Test

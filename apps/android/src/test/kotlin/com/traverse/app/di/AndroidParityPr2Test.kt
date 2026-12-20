@@ -323,7 +323,7 @@ class AndroidParityPr2Test {
     @Test
     fun formatsCleanEmptyImportStateAndLiveDatabaseSummary() {
         val emptyImport = TraVerseUiProjector.projectBulkImport(BulkImportUiState())
-        assertEquals("Архив не выбран", emptyImport.archiveTitleText)
+        assertEquals("Файл не выбран", emptyImport.archiveTitleText)
         assertFalse(emptyImport.archiveTitleText.contains("export_strava_2026.zip"))
 
         val selectedImport = TraVerseUiProjector.projectBulkImport(

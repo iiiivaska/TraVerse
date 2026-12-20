@@ -337,6 +337,57 @@ object BikeProfileRouteSyncPolicy {
     }
 }
 
+enum class GarageWearComponent {
+    CHAIN,
+    PADS,
+}
+
+@Immutable
+data class PendingBikeWearDraft(
+    val initialChainKm: Double,
+    val chainLimitKm: Double = BikeWearOffsets.DEFAULT_CHAIN_LIMIT_KM,
+    val initialPadsKm: Double = 0.0,
+    val padsLimitKm: Double = BikeWearOffsets.DEFAULT_PADS_LIMIT_KM,
+)
+
+object BikeGarageWearHelper {
+    val CHAIN_LIMIT_PRESETS_KM: List<Int> = listOf(300, 500)
+    val PADS_LIMIT_PRESETS_KM: List<Int> = listOf(1500, 2500)
+
+    fun buildOffsetsForDraft(
+        bikeTotalKm: Double,
+        draft: PendingBikeWearDraft,
+    ): BikeWearOffsets {
+        val safeTotal = if (bikeTotalKm.isFinite()) maxOf(0.0, bikeTotalKm) else 0.0
+        val safeChainLimit = if (draft.chainLimitKm.isFinite() && draft.chainLimitKm > 0.0) {
+            draft.chainLimitKm
+        } else {
+            BikeWearOffsets.DEFAULT_CHAIN_LIMIT_KM
+        }
+        val safePadsLimit = if (draft.padsLimitKm.isFinite() && draft.padsLimitKm > 0.0) {
+            draft.padsLimitKm
+        } else {
+            BikeWearOffsets.DEFAULT_PADS_LIMIT_KM
+        }
+        val clampedChainKm = if (draft.initialChainKm.isFinite()) {
+            draft.initialChainKm.coerceIn(0.0, safeChainLimit)
+        } else {
+            0.0
+        }
+        val clampedPadsKm = if (draft.initialPadsKm.isFinite()) {
+            draft.initialPadsKm.coerceIn(0.0, safePadsLimit)
+        } else {
+            0.0
+        }
+        return BikeWearOffsets(
+            chainKmOffset = safeTotal - clampedChainKm,
+            chainLimitKm = safeChainLimit,
+            padsKmOffset = safeTotal - clampedPadsKm,
+            padsLimitKm = safePadsLimit,
+        ).normalized()
+    }
+}
+
 object BikeGarageIntentFactory {
     fun buildUpdateBikeIntent(
         state: BikeGarageUiState,
@@ -638,6 +689,17 @@ data class GarageDisplayProjection(
     val activeBikeTotalKm: Double = 0.0,
     val canManageSecondaryBikes: Boolean = false,
     val hasBikes: Boolean = false,
+    val bikeOdometerHumanText: String = "0 км за всё время",
+    val chainCurrentKm: Int = 0,
+    val chainLimitKm: Int = BikeWearOffsets.DEFAULT_CHAIN_LIMIT_KM.roundToInt(),
+    val chainRemainingKm: Int = BikeWearOffsets.DEFAULT_CHAIN_LIMIT_KM.roundToInt(),
+    val chainRemainingPercent: Int = 100,
+    val chainStatusSubtitleRu: String = "Через 300 км пора смазать",
+    val padsCurrentKm: Int = 0,
+    val padsLimitKm: Int = BikeWearOffsets.DEFAULT_PADS_LIMIT_KM.roundToInt(),
+    val padsRemainingKm: Int = BikeWearOffsets.DEFAULT_PADS_LIMIT_KM.roundToInt(),
+    val padsRemainingPercent: Int = 100,
+    val padsStatusSubtitleRu: String = "Осталось ~1 500 км",
 )
 
 @Immutable
@@ -667,6 +729,7 @@ data class TerritoryDashboardProjection(
     val totalAchievementsCount: Int,
     val pillars: List<TerritoryAchievementPillarUiModel>,
     val activePrivacyZoneCount: Int,
+    val masteryPercentPrecise: Double = masteryPercentInt.toDouble(),
 ) {
     companion object {
         fun empty(regionName: String = "Атлас"): TerritoryDashboardProjection = TerritoryDashboardProjection(
@@ -714,7 +777,7 @@ data class PaywallDisplayProjection(
 object TraVerseUiProjector {
     private const val QUEST_TARGET_KM = 16.3
     private const val PRIVACY_MIN_METERS = PrivacyZone.HOME_MIN_RADIUS_METERS
-    private const val PRIVACY_MAX_METERS = 1500.0
+    const val PRIVACY_MAX_METERS: Double = 3000.0
     private const val PREVIEW_ATLAS_HEXES = 538
     private const val PREVIEW_ATLAS_PERCENT = 49
 
@@ -1365,12 +1428,12 @@ object TraVerseUiProjector {
             else -> "Выберите .gpx, .tcx, .fit или .zip архив через проводник"
         }
         val dedupToast = if (hasLiveBatch || showDemo) {
-            "Дедупликация: $duplicates дублей пропущено (H3 ≥ 60% match)"
+            "Повторы пропущены автоматически: $duplicates"
         } else {
-            "Дедупликация активна: повторные треки (H3 ≥ 60%) не создадут дублей"
+            "Повторные поездки пропускаются автоматически — дублей не будет"
         }
         val archiveTitle = selectedArchiveName?.trim()?.takeIf { it.isNotEmpty() }
-            ?: if (showDemo) "Локальный архив треков (.zip)" else "Архив не выбран"
+            ?: if (showDemo) "Локальный архив поездок (.zip)" else "Файл не выбран"
 
         return BulkImportDisplayProjection(
             phase = state.phase,
@@ -1379,24 +1442,24 @@ object TraVerseUiProjector {
             subtitleText = subtitle,
             dedupToastText = dedupToast,
             newlyUnlockedHexesText = if (hasLiveBatch) {
-                "+$unlockedHexCount RIDE"
+                "+$unlockedHexCount поездок"
             } else if (showDemo) {
-                "+1 284 H3"
+                "+1 284 участка"
             } else {
-                "0 RIDE"
+                "0 поездок"
             },
             detectedBikeText = activeBikeName?.takeIf { it.isNotBlank() }
                 ?: if (showDemo) "Canyon Grizl CF 7" else "Не выбран (создайте в Гараже)",
             quarantinedCountText = if (hasLiveBatch) {
                 when {
-                    state.quarantinedRideIds.isNotEmpty() -> "${state.quarantinedRideIds.size} НА ПРОВЕРКЕ"
-                    state.failedCount > 0 -> "${state.failedCount} С ОШИБКОЙ"
-                    else -> "0 НА ПРОВЕРКЕ"
+                    state.quarantinedRideIds.isNotEmpty() -> "${state.quarantinedRideIds.size} на проверке"
+                    state.failedCount > 0 -> "${state.failedCount} с ошибкой"
+                    else -> "0 на проверке"
                 }
             } else if (showDemo) {
-                "2 ТРЕКА НА ПРОВЕРКЕ"
+                "2 на проверке"
             } else {
-                "0 НА ПРОВЕРКЕ"
+                "0 на проверке"
             },
             errorMessage = state.errorMessage,
             archiveTitleText = archiveTitle,
@@ -1425,9 +1488,9 @@ object TraVerseUiProjector {
         }
         val hasConfirmedCenter = hasExisting || selectedCenter != null
         val centerStatusText = when {
-            hasExisting -> "ЦЕНТР ЗАФИКСИРОВАН (JITTER СОХРАНЁН)"
-            selectedCenter != null -> "ЦЕНТР ВЫБРАН ПОЛЬЗОВАТЕЛЕМ"
-            else -> "УКАЖИТЕ ЦЕНТР НА КАРТЕ ИЛИ ВВЕДИТЕ КООРДИНАТЫ"
+            hasExisting -> "Центр зоны «${editingZone?.name ?: "Дом"}» защищён"
+            selectedCenter != null -> "Точка выбрана на карте"
+            else -> "Сдвиньте карту под метку «Дом»"
         }
 
         val saveIntent = when {
@@ -1506,6 +1569,18 @@ object TraVerseUiProjector {
             )
         }
 
+        val chainRemainingPct = (100 - chainPct).coerceIn(0, 100)
+        val padsRemainingKm = (padsLimitKm - padsKm).coerceAtLeast(0)
+        val padsRemainingPct = (100 - padsPct).coerceIn(0, 100)
+        val chainStatusSubtitle = when {
+            chainRemainingKm <= 0 -> "Пора смазать цепь"
+            else -> "Через ${formatIntSpaced(chainRemainingKm)} км пора смазать"
+        }
+        val padsStatusSubtitle = when {
+            padsRemainingKm <= 0 -> "Пора заменить колодки"
+            else -> "Осталось ~${formatIntSpaced(padsRemainingKm)} км"
+        }
+
         return GarageDisplayProjection(
             topBarTitle = "3D-ГАРАЖ · $bikeCount BIKE ($tierTag)",
             bikeName = bikeName,
@@ -1529,6 +1604,17 @@ object TraVerseUiProjector {
             activeBikeTotalKm = bikeTotalKm,
             canManageSecondaryBikes = state.canManageSecondaryBikes,
             hasBikes = activeItem != null,
+            bikeOdometerHumanText = "${formatIntSpaced(odometerKm)} км за всё время",
+            chainCurrentKm = chainKm,
+            chainLimitKm = chainLimitKm,
+            chainRemainingKm = chainRemainingKm,
+            chainRemainingPercent = chainRemainingPct,
+            chainStatusSubtitleRu = chainStatusSubtitle,
+            padsCurrentKm = padsKm,
+            padsLimitKm = padsLimitKm,
+            padsRemainingKm = padsRemainingKm,
+            padsRemainingPercent = padsRemainingPct,
+            padsStatusSubtitleRu = padsStatusSubtitle,
         )
     }
 
@@ -1600,6 +1686,7 @@ object TraVerseUiProjector {
             totalAchievementsCount = evaluation.achievements.size,
             pillars = pillars,
             activePrivacyZoneCount = activePrivacyZoneCount.coerceAtLeast(0),
+            masteryPercentPrecise = evaluation.activePackMasteryPercent.coerceIn(0.0, 100.0),
         )
     }
 
@@ -1645,17 +1732,17 @@ object TraVerseUiProjector {
         val annualCardPrice = annualFormatted?.let { "$it / год" } ?: "$29.99 / год"
         val monthlyCardPrice = monthlyFormatted?.let { "$it / мес" } ?: "$4.99 / мес"
         val lifetimeCardPrice = lifetimeFormatted?.let { "$it разово" } ?: "$79.99 разово"
-        val annualInline = annualFormatted?.let { "$it/ГОД" } ?: "$29.99/ГОД"
-        val monthlyInline = monthlyFormatted?.let { "$it/МЕС" } ?: "$4.99/МЕС"
+        val annualInline = annualFormatted?.let { "$it/год" } ?: "$29.99/год"
+        val monthlyInline = monthlyFormatted?.let { "$it/мес" } ?: "$4.99/мес"
         val lifetimeInline = lifetimeFormatted ?: "$79.99"
         val legalAnnual = annualFormatted?.let { "$it/год" } ?: "$29.99/год"
 
         val ctaLabel = when {
-            state.accessState.hasProAccess -> "TRAVERSE PRO АКТИВЕН"
-            state.isPurchasePending -> "ОЖИДАНИЕ ПОДТВЕРЖДЕНИЯ…"
-            state.selectedSku == ProductSku.PRO_MONTHLY -> "НАЧАТЬ PRO · $monthlyInline"
-            state.selectedSku == ProductSku.FOUNDING_LIFETIME -> "FOUNDING LIFETIME · $lifetimeInline"
-            else -> "14 ДНЕЙ БЕСПЛАТНО · $annualInline"
+            state.accessState.hasProAccess -> "TraVerse Pro активен"
+            state.isPurchasePending -> "Ожидание подтверждения…"
+            state.selectedSku == ProductSku.PRO_MONTHLY -> "Начать Pro · $monthlyInline"
+            state.selectedSku == ProductSku.FOUNDING_LIFETIME -> "Founding Lifetime · $lifetimeInline"
+            else -> "14 дней бесплатно · $annualInline"
         }
 
         return PaywallDisplayProjection(
@@ -1762,9 +1849,9 @@ object TraVerseUiProjector {
         val rounded = radiusMeters.roundToInt()
         return if (rounded >= 1000) {
             val km = rounded / 1000.0
-            if (rounded % 1000 == 0) "${rounded / 1000} КМ" else "${formatDecimal(km, 1)} КМ"
+            if (rounded % 1000 == 0) "${rounded / 1000} км" else "${formatDecimalCommaRu(km, 1)} км"
         } else {
-            "$rounded М"
+            "$rounded м"
         }
     }
 

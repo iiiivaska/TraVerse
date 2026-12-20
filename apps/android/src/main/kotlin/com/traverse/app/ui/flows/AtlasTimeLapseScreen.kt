@@ -1,0 +1,943 @@
+package com.traverse.app.ui.flows
+
+import android.content.ComponentCallbacks
+import android.content.res.Configuration
+import android.view.Gravity
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.traverse.adapters.nativebridge.FogFrameOutcome
+import com.traverse.adapters.nativebridge.NativeFogCellInput
+import com.traverse.adapters.nativebridge.NativeFogPrepAdapter
+import com.traverse.adapters.nativebridge.NativeFogViewport
+import com.traverse.app.di.OverviewBasemapExtractor
+import com.traverse.app.ui.components.LiveMapCameraPolicy
+import com.traverse.app.ui.components.LiveMapHost
+import com.traverse.app.ui.components.LocalMapHost
+import com.traverse.app.ui.components.OSM_ATTRIBUTION
+import com.traverse.app.ui.components.TraVerseFogStylePolicy
+import com.traverse.app.ui.components.hairlineBorder
+import com.traverse.app.ui.components.offlineStyle
+import com.traverse.app.ui.components.rememberAndroidReduceMotion
+import com.traverse.app.ui.components.strongBorder
+import com.traverse.app.ui.io.MilestonePostcardLayout
+import com.traverse.app.ui.io.MilestonePostcardSpec
+import com.traverse.app.ui.io.PostcardGeometryLayout
+import com.traverse.app.ui.model.TraVerseUiProjector
+import com.traverse.designsystem.components.TvHapticCue
+import com.traverse.designsystem.components.TvHaptics
+import com.traverse.designsystem.components.TvIcon
+import com.traverse.designsystem.components.TvIconView
+import com.traverse.designsystem.components.TvTactileScrubber
+import com.traverse.designsystem.components.TvToast
+import com.traverse.designsystem.components.TvToastTone
+import com.traverse.designsystem.generated.LocalTvTheme
+import com.traverse.domain.model.GeoCoordinate
+import com.traverse.domain.model.Hex
+import com.traverse.domain.model.HexId
+import com.traverse.domain.model.PrivacyZone
+import com.traverse.domain.territory.HexNeighborResolver
+import com.traverse.domain.territory.TerritoryMilestoneEvaluator
+import com.traverse.domain.territory.TimeLapseKeyframe
+import com.traverse.domain.territory.TimeLapsePlaybackSpeed
+import com.traverse.domain.territory.TimedHexUnlock
+import com.traverse.mapfog.FogGeometryBuffer
+import com.traverse.mapfog.FogLodMode
+import com.traverse.mapfog.MapEngineController
+import com.traverse.presentation.timelapse.AtlasTimeLapseShareSnapshot
+import com.traverse.presentation.timelapse.AtlasTimeLapseUiState
+import java.io.File
+import java.util.Locale
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapView
+import org.maplibre.android.maps.Style
+
+object AtlasTimeLapseUiFormatter {
+    fun formatTopCounterRu(keyframe: TimeLapseKeyframe?): String {
+        if (keyframe == null) return "0,0 км · +0 гексов"
+        val km = TraVerseUiProjector.formatDecimalCommaRu(keyframe.cumulativeDistanceKm, 1)
+        val hexPhrase = formatHexCountRu(keyframe.cumulativeHexCount)
+        return "$km км · +$hexPhrase"
+    }
+
+    fun formatDateLabelCleanRu(rawDateLabel: String?): String {
+        if (rawDateLabel.isNullOrBlank()) return "История открытий"
+        return rawDateLabel.lowercase(Locale("ru", "RU"))
+    }
+
+    fun formatRideCountRu(count: Int): String {
+        val abs = count.coerceAtLeast(0)
+        val mod100 = abs % 100
+        val mod10 = abs % 10
+        return when {
+            mod100 in 11..14 -> "$abs поездок"
+            mod10 == 1 -> "$abs поездка"
+            mod10 in 2..4 -> "$abs поездки"
+            else -> "$abs поездок"
+        }
+    }
+
+    fun formatHexCountRu(count: Int): String {
+        val abs = count.coerceAtLeast(0)
+        val mod100 = abs % 100
+        val mod10 = abs % 10
+        return when {
+            mod100 in 11..14 -> "${TraVerseUiProjector.formatIntSpaced(abs)} гексов"
+            mod10 == 1 -> "${TraVerseUiProjector.formatIntSpaced(abs)} гекс"
+            mod10 in 2..4 -> "${TraVerseUiProjector.formatIntSpaced(abs)} гекса"
+            else -> "${TraVerseUiProjector.formatIntSpaced(abs)} гексов"
+        }
+    }
+
+    fun nextSpeed(current: TimeLapsePlaybackSpeed): TimeLapsePlaybackSpeed = when (current) {
+        TimeLapsePlaybackSpeed.NORMAL_1X -> TimeLapsePlaybackSpeed.FAST_2X
+        TimeLapsePlaybackSpeed.FAST_2X -> TimeLapsePlaybackSpeed.NORMAL_1X
+    }
+
+    fun buildEraPostcardSpec(
+        regionName: String,
+        snapshot: AtlasTimeLapseShareSnapshot,
+        activePrivacyZones: List<PrivacyZone>,
+        hexCenterResolver: (HexId) -> GeoCoordinate?,
+        neighborResolver: HexNeighborResolver,
+    ): MilestonePostcardSpec {
+        // INVARIANT: Apple 5.1.3 & ADR-003 §2.5 — Era Postcard strictly uses SHARE_SAFE_NON_HEALTHKIT snapshot hexes with active Privacy Zones masked.
+        val shareSafeHexes = snapshot.visibleHexes.mapTo(LinkedHashSet(snapshot.visibleHexes.size)) { unlock ->
+            Hex(
+                id = unlock.hexId,
+                firstUnlockedAtMs = unlock.unlockedAtMs,
+                provenanceBitmask = Hex.PROVENANCE_NATIVE_GPS,
+            )
+        }
+        val evaluation = TerritoryMilestoneEvaluator.evaluateAchievements(
+            unlockedHexes = shareSafeHexes,
+            neighborResolver = neighborResolver,
+        )
+        val base = MilestonePostcardLayout.buildSpec(
+            regionName = regionName,
+            evaluation = evaluation,
+            unlockedHexes = shareSafeHexes,
+            activePrivacyZones = activePrivacyZones,
+            hexCenterResolver = hexCenterResolver,
+            neighborResolver = neighborResolver,
+        )
+        val eraDate = formatDateLabelCleanRu(snapshot.keyframe.dateLabelRu)
+        val kmText = TraVerseUiProjector.formatDecimalCommaRu(snapshot.keyframe.cumulativeDistanceKm, 1)
+        val hasPrivacyZone = activePrivacyZones.any { it.active } || snapshot.maskedPrivacyZoneHexCount > 0
+        return base.copy(
+            headlineText = "$regionName · $eraDate",
+            islandStatText = "$kmText км · +${formatHexCountRu(snapshot.keyframe.cumulativeHexCount)}",
+            unlockedHexesText = "${formatRideCountRu(snapshot.keyframe.cumulativeRideCount)} · Связная зона ${TraVerseUiProjector.formatIntSpaced(evaluation.islandStats.largestIslandCount)}",
+            achievementBadgeText = eraDate.uppercase(Locale("ru", "RU")),
+            headerBadgeText = if (hasPrivacyZone) "ДОМ СКРЫТ" else "ЭПОХА АТЛАСА",
+            privacyBadgeText = if (hasPrivacyZone) "Зона «Дом» скрыта" else "Локальный рендер",
+            showPrivacyZoneChip = hasPrivacyZone,
+            attributionText = PostcardGeometryLayout.OSM_ATTRIBUTION_TEXT,
+        )
+    }
+}
+
+@Composable
+fun AtlasTimeLapseScreen(
+    state: AtlasTimeLapseUiState,
+    regionName: String,
+    statusMessage: String?,
+    statusTone: TvToastTone,
+    isExportingPostcard: Boolean,
+    onLoad: (reduceMotion: Boolean) -> Unit,
+    onDisposeTimeLapse: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onScrubToKeyframe: (Int) -> Unit,
+    onStepDelta: (Int) -> Unit,
+    onSelectSpeed: (TimeLapsePlaybackSpeed) -> Unit,
+    onShareEraPostcard: () -> Unit,
+    onStartFirstRide: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val theme = LocalTvTheme.current
+    val view = LocalView.current
+    val host = LocalMapHost.current
+    val reduceMotion = rememberAndroidReduceMotion()
+
+    LaunchedEffect(reduceMotion) {
+        onLoad(reduceMotion)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            onDisposeTimeLapse()
+        }
+    }
+
+    val topCounterText = remember(state.currentKeyframe) {
+        AtlasTimeLapseUiFormatter.formatTopCounterRu(state.currentKeyframe)
+    }
+    val dateLabelText = remember(state.currentKeyframe?.dateLabelRu) {
+        AtlasTimeLapseUiFormatter.formatDateLabelCleanRu(state.currentKeyframe?.dateLabelRu)
+    }
+    val ridesSubtitleText = remember(state.currentKeyframe) {
+        val kf = state.currentKeyframe
+        if (kf == null) {
+            regionName
+        } else {
+            "$dateLabelText · ${AtlasTimeLapseUiFormatter.formatRideCountRu(kf.cumulativeRideCount)}"
+        }
+    }
+    val dockCorner = theme.metrics.radiusXl
+    val controlSize = theme.metrics.touchMin + theme.metrics.spacingXs
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(theme.mapFog.ground),
+    ) {
+        if (host != null) {
+            AtlasTimeLapseLiveMapView(
+                host = host,
+                visibleHexes = state.visibleHexes,
+                reduceMotion = reduceMotion,
+            )
+        } else {
+            AtlasTimeLapseFallbackCanvas(
+                visibleHexCount = state.visibleHexes.size,
+                totalHexCount = state.timeline?.totalHexCount ?: 0,
+            )
+        }
+
+        // Top floating glass bar: Close button (left) + Counter pill (right)
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingMd),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(
+                modifier = Modifier
+                    .size(controlSize)
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = "Закрыть таймлапс"
+                    },
+                shape = CircleShape,
+                color = theme.colors.surfaceGlass,
+                border = BorderStroke(theme.hairlineBorder, theme.colors.surfaceGlassStroke),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable {
+                            TvHaptics.perform(view, TvHapticCue.LightImpact)
+                            onClose()
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    TvIconView(
+                        icon = TvIcon.Close,
+                        size = theme.metrics.spacingXl,
+                        tint = theme.colors.inkPrimary,
+                    )
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(theme.metrics.radiusPill),
+                color = theme.colors.surfaceGlass,
+                border = BorderStroke(theme.hairlineBorder, theme.colors.surfaceGlassStroke),
+            ) {
+                Text(
+                    text = topCounterText,
+                    style = theme.typography.metricInline.textStyle,
+                    color = theme.colors.inkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(
+                        horizontal = theme.metrics.spacingLg,
+                        vertical = theme.metrics.spacingSm + theme.strongBorder,
+                    ),
+                )
+            }
+        }
+
+        // Bottom minimal glass control dock
+        Surface(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingMd),
+            shape = RoundedCornerShape(dockCorner),
+            color = theme.colors.surfaceGlass,
+            border = BorderStroke(theme.hairlineBorder, theme.colors.surfaceGlassStroke),
+            shadowElevation = if (theme.isDarkAppearance) 0.dp else theme.elevation.dock.elevation,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(theme.metrics.spacingLg),
+                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+            ) {
+                when {
+                    state.isLoading && state.timeline == null -> {
+                        Text(
+                            text = "Подготовка хронологии открытий…",
+                            style = theme.typography.bodySecondary.textStyle,
+                            color = theme.colors.inkSecondary,
+                        )
+                    }
+
+                    state.isEmpty -> {
+                        Text(
+                            text = "Пока нет открытых участков",
+                            style = theme.typography.sectionTitle.textStyle,
+                            color = theme.colors.inkPrimary,
+                        )
+                        Text(
+                            text = "Совершите первую поездку или импортируйте GPX/FIT, чтобы увидеть историю открытия города.",
+                            style = theme.typography.bodySecondary.textStyle,
+                            color = theme.colors.inkSecondary,
+                        )
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = controlSize)
+                                .semantics { role = Role.Button },
+                            shape = RoundedCornerShape(theme.metrics.radiusLg),
+                            color = theme.colors.accentPrimary,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = controlSize)
+                                    .clickable(onClick = onStartFirstRide)
+                                    .padding(horizontal = theme.metrics.spacingLg),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "Начать поездку",
+                                    style = theme.typography.buttonLabel.textStyle,
+                                    color = theme.colors.inkOnAccent,
+                                )
+                            }
+                        }
+                    }
+
+                    else -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Таймлапс атласа",
+                                    style = theme.typography.sectionTitle.textStyle,
+                                    color = theme.colors.inkPrimary,
+                                    maxLines = 1,
+                                )
+                                Text(
+                                    text = ridesSubtitleText,
+                                    style = theme.typography.bodySecondary.textStyle,
+                                    color = theme.colors.inkSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            // Privacy Zone indicator (always ON by default)
+                            if (state.maskPrivacyZones) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    TvIconView(
+                                        icon = TvIcon.Shield,
+                                        size = theme.metrics.spacingLg,
+                                        tint = theme.colors.wearOk,
+                                    )
+                                    Text(
+                                        text = "Дом скрыт",
+                                        style = theme.typography.captionMetric.textStyle,
+                                        color = theme.colors.inkSecondary,
+                                    )
+                                }
+                            }
+                        }
+
+                        if (state.growthCurveNormalized.size >= 2) {
+                            AtlasTimeLapseSparkline(
+                                points = state.growthCurveNormalized,
+                                progressFraction = state.progressFraction.toFloat(),
+                            )
+                        }
+
+                        // Timeline scrubber with >= 20dp outer horizontal safe inset for Android Predictive Back
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = theme.metrics.spacingXs),
+                        ) {
+                            val totalFrames = state.keyframeCount.coerceAtLeast(1)
+                            val frameLabel = "${state.currentKeyframeIndex + 1}/$totalFrames"
+                            TvTactileScrubber(
+                                value = state.progressFraction.toFloat(),
+                                valueLabel = frameLabel,
+                                onValueChange = { fraction ->
+                                    val lastIdx = (state.keyframeCount - 1).coerceAtLeast(0)
+                                    val nextIdx = (fraction * lastIdx).roundToInt().coerceIn(0, lastIdx)
+                                    if (nextIdx != state.currentKeyframeIndex) {
+                                        onScrubToKeyframe(nextIdx)
+                                    }
+                                },
+                                enabled = state.keyframeCount > 1,
+                                contentDescription = "Шкала времени таймлапса",
+                            )
+                        }
+
+                        if (!statusMessage.isNullOrBlank()) {
+                            TvToast(message = statusMessage, tone = statusTone)
+                        }
+                        val err = state.errorMessage
+                        if (!err.isNullOrBlank()) {
+                            TvToast(message = err, tone = TvToastTone.Error)
+                        }
+
+                        // Playback & share controls row
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            // Play / Pause primary circular button
+                            Surface(
+                                modifier = Modifier
+                                    .size(controlSize)
+                                    .semantics {
+                                        role = Role.Button
+                                        contentDescription = if (state.isPlaying) "Пауза" else "Воспроизвести"
+                                    },
+                                shape = CircleShape,
+                                color = theme.colors.accentPrimary,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clickable(enabled = state.keyframeCount > 1) {
+                                            TvHaptics.perform(view, TvHapticCue.MediumImpact)
+                                            onTogglePlayPause()
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    TvIconView(
+                                        icon = if (state.isPlaying) TvIcon.Pause else TvIcon.Play,
+                                        size = theme.metrics.spacingXl,
+                                        tint = theme.colors.inkOnAccent,
+                                    )
+                                }
+                            }
+
+                            // Step back / forward compact controls (helpful especially when Reduce Motion is enabled)
+                            Surface(
+                                modifier = Modifier
+                                    .size(controlSize)
+                                    .semantics {
+                                        role = Role.Button
+                                        contentDescription = "Предыдущий шаг"
+                                    },
+                                shape = RoundedCornerShape(theme.metrics.radiusMd),
+                                color = theme.colors.surfaceElevated,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clickable(enabled = state.currentKeyframeIndex > 0) {
+                                            TvHaptics.perform(view, TvHapticCue.Selection)
+                                            onStepDelta(-1)
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    TvIconView(
+                                        icon = TvIcon.Back,
+                                        size = theme.metrics.spacingLg,
+                                        tint = if (state.currentKeyframeIndex > 0) theme.colors.inkPrimary else theme.colors.inkTertiary,
+                                    )
+                                }
+                            }
+
+                            // Speed toggle 1× / 2×
+                            Surface(
+                                modifier = Modifier
+                                    .heightIn(min = controlSize)
+                                    .semantics {
+                                        role = Role.Button
+                                        contentDescription = "Скорость воспроизведения ${state.playbackSpeed.chipLabelRu}"
+                                    },
+                                shape = RoundedCornerShape(theme.metrics.radiusMd),
+                                color = theme.colors.surfaceElevated,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .heightIn(min = controlSize)
+                                        .clickable {
+                                            TvHaptics.perform(view, TvHapticCue.Selection)
+                                            onSelectSpeed(AtlasTimeLapseUiFormatter.nextSpeed(state.playbackSpeed))
+                                        }
+                                        .padding(horizontal = theme.metrics.spacingMd),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = state.playbackSpeed.chipLabelRu,
+                                        style = theme.typography.metricInline.textStyle,
+                                        color = theme.colors.inkPrimary,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.weight(1f))
+
+                            // Share 9:16 Era Postcard button
+                            Surface(
+                                modifier = Modifier
+                                    .heightIn(min = controlSize)
+                                    .semantics {
+                                        role = Role.Button
+                                        contentDescription = "Поделиться открыткой 9:16"
+                                    },
+                                shape = RoundedCornerShape(theme.metrics.radiusMd),
+                                color = theme.colors.surfaceElevated,
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .heightIn(min = controlSize)
+                                        .clickable(enabled = !isExportingPostcard) {
+                                            TvHaptics.perform(view, TvHapticCue.LightImpact)
+                                            onShareEraPostcard()
+                                        }
+                                        .padding(horizontal = theme.metrics.spacingMd),
+                                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    TvIconView(
+                                        icon = TvIcon.Share,
+                                        size = theme.metrics.spacingLg,
+                                        tint = theme.colors.inkPrimary,
+                                    )
+                                    Text(
+                                        text = if (isExportingPostcard) "Готовим…" else "Открытка 9:16",
+                                        style = theme.typography.buttonLabel.textStyle,
+                                        color = theme.colors.inkPrimary,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AtlasTimeLapseSparkline(
+    points: List<Double>,
+    progressFraction: Float,
+    modifier: Modifier = Modifier,
+) {
+    val theme = LocalTvTheme.current
+    val sparkHeight = theme.metrics.spacing3xl
+    val clampedProgress = progressFraction.coerceIn(0f, 1f)
+    val lineColor = theme.colors.accentPrimary
+    val mutedColor = theme.colors.borderControl
+    val strokePxWidth = theme.strongBorder
+
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(sparkHeight),
+    ) {
+        val w = size.width
+        val h = size.height
+        if (points.size < 2 || w <= 1f || h <= 1f) return@Canvas
+        val lastIdx = (points.size - 1).coerceAtLeast(1)
+        val fullPath = Path()
+        val activePath = Path()
+        val splitIdx = (clampedProgress * lastIdx).roundToInt().coerceIn(0, lastIdx)
+
+        for (i in points.indices) {
+            val x = w * (i.toFloat() / lastIdx.toFloat())
+            val y = h * (0.90f - points[i].toFloat().coerceIn(0f, 1f) * 0.78f)
+            if (i == 0) {
+                fullPath.moveTo(x, y)
+                activePath.moveTo(x, y)
+            } else {
+                fullPath.lineTo(x, y)
+                if (i <= splitIdx) activePath.lineTo(x, y)
+            }
+        }
+        val activeX = w * (splitIdx.toFloat() / lastIdx.toFloat())
+        val fillPath = Path().apply {
+            addPath(activePath)
+            lineTo(activeX, h)
+            lineTo(0f, h)
+            close()
+        }
+        drawPath(
+            path = fullPath,
+            color = mutedColor,
+            style = Stroke(width = strokePxWidth.toPx() * 0.75f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+        drawPath(
+            path = fillPath,
+            brush = Brush.verticalGradient(
+                listOf(lineColor.copy(alpha = 0.22f), lineColor.copy(alpha = 0.02f)),
+            ),
+        )
+        drawPath(
+            path = activePath,
+            color = lineColor,
+            style = Stroke(width = strokePxWidth.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+    }
+}
+
+@Composable
+private fun AtlasTimeLapseLiveMapView(
+    host: LiveMapHost,
+    visibleHexes: List<TimedHexUnlock>,
+    reduceMotion: Boolean,
+) {
+    val context = LocalContext.current
+    val owner = LocalLifecycleOwner.current
+    val theme = LocalTvTheme.current
+    val graph = host.graph
+    val downloadState by host.downloadState.collectAsStateWithLifecycle()
+    val installedPackDir = remember(host, downloadState) {
+        host.resolveInstalledPackDir(downloadState)
+    }
+    val tilesFile = remember(installedPackDir) {
+        installedPackDir?.let { File(it, "basemap.pmtiles").takeIf(File::isFile) }
+    }
+    val packBBox = remember(host, downloadState, tilesFile) {
+        if (tilesFile != null) host.resolvePackBBox(downloadState) else null
+    }
+    var overviewTilesFile by remember(context) {
+        mutableStateOf(
+            OverviewBasemapExtractor.destinationFile(context.noBackupFilesDir)
+                .takeIf { it.isFile && it.length() > 0L },
+        )
+    }
+    LaunchedEffect(context) {
+        val extracted = withContext(Dispatchers.IO) {
+            OverviewBasemapExtractor.ensureExtracted(context)
+        }
+        if (extracted != null && extracted.absolutePath != overviewTilesFile?.absolutePath) {
+            overviewTilesFile = extracted
+        }
+    }
+
+    val view = remember(context, owner) {
+        MapView(context, MapEngineController.defaultSurfaceViewOptions()).apply {
+            onCreate(null)
+        }
+    }
+    val controller = remember(view) { MapEngineController() }
+    // INVARIANT: isolated fogPrepAdapter ensures Time-Lapse playback never mutates or corrupts live Atlas fog state.
+    val timeLapseFogPrep = remember(graph) { NativeFogPrepAdapter(graph.nativeFogPrepBridge) }
+    var map by remember(view) { mutableStateOf<MapLibreMap?>(null) }
+    var style by remember(view) { mutableStateOf<Style?>(null) }
+    var viewport by remember(view) { mutableStateOf<NativeFogViewport?>(null) }
+    var cellVersion by remember { mutableIntStateOf(0) }
+
+    AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
+
+    DisposableEffect(view, timeLapseFogPrep) {
+        var alive = true
+        var started = false
+        var resumed = false
+        val lifecycle = object : DefaultLifecycleObserver {
+            override fun onStart(owner: LifecycleOwner) {
+                view.onStart()
+                started = true
+            }
+
+            override fun onResume(owner: LifecycleOwner) {
+                view.onResume()
+                resumed = true
+            }
+
+            override fun onPause(owner: LifecycleOwner) {
+                if (resumed) view.onPause()
+                resumed = false
+            }
+
+            override fun onStop(owner: LifecycleOwner) {
+                if (started) view.onStop()
+                started = false
+            }
+        }
+        val memory = object : ComponentCallbacks {
+            override fun onConfigurationChanged(newConfig: Configuration) = Unit
+            override fun onLowMemory() = view.onLowMemory()
+        }
+        val surface = object : SurfaceHolder.Callback {
+            override fun surfaceCreated(holder: SurfaceHolder) = controller.onSurfaceRecreated()
+            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+            override fun surfaceDestroyed(holder: SurfaceHolder) = Unit
+        }
+        val holder = (view.renderView as SurfaceView).holder
+        holder.addCallback(surface)
+        owner.lifecycle.addObserver(lifecycle)
+        context.registerComponentCallbacks(memory)
+        view.getMapAsync { if (alive) map = it }
+        onDispose {
+            alive = false
+            holder.removeCallback(surface)
+            owner.lifecycle.removeObserver(lifecycle)
+            context.unregisterComponentCallbacks(memory)
+            lifecycle.onPause(owner)
+            lifecycle.onStop(owner)
+            view.onDestroy()
+            controller.close()
+            runBlocking { timeLapseFogPrep.close() }
+        }
+    }
+
+    DisposableEffect(map, theme, tilesFile, overviewTilesFile, packBBox, reduceMotion) {
+        val active = map
+        var valid = true
+        style = null
+        val idle = MapLibreMap.OnCameraIdleListener {
+            active?.let {
+                val b = it.projection.visibleRegion.latLngBounds
+                viewport = NativeFogViewport(
+                    b.latitudeSouth,
+                    b.latitudeNorth,
+                    b.longitudeWest,
+                    b.longitudeEast,
+                    it.cameraPosition.zoom,
+                    it.cameraPosition.tilt.toFloat(),
+                    0.15f,
+                    System.nanoTime(),
+                )
+            }
+        }
+        if (active != null) {
+            active.uiSettings.isLogoEnabled = false
+            active.uiSettings.isAttributionEnabled = true
+            active.uiSettings.attributionGravity = Gravity.TOP or Gravity.END
+            active.uiSettings.setAttributionTintColor(theme.colors.inkTertiary.toArgb())
+            active.uiSettings.isCompassEnabled = false
+            active.addOnCameraIdleListener(idle)
+
+            val defaultTarget = LiveMapCameraPolicy.resolveRecenterTarget(
+                hasLocationPermission = false,
+                lastKnownUserLocation = null,
+                installedPackBBox = packBBox,
+            )
+            if (active.cameraPosition.zoom < 1.0) {
+                active.moveCamera(
+                    CameraUpdateFactory.newCameraPosition(
+                        CameraPosition.Builder()
+                            .target(LatLng(defaultTarget.latDeg, defaultTarget.lonDeg))
+                            .zoom(if (tilesFile != null) 12.6 else 4.5)
+                            .tilt(if (reduceMotion) 0.0 else 32.0)
+                            .build(),
+                    ),
+                )
+            }
+            val styleJson = offlineStyle(
+                overviewTiles = overviewTilesFile,
+                regionalTiles = tilesFile,
+                regionalPackBBox = packBBox,
+                theme = theme,
+                relief = false,
+            )
+            val fogAnchorLayerId = when {
+                tilesFile != null -> "buildings-3d"
+                overviewTilesFile != null -> "overview-roads"
+                else -> "ground"
+            }
+            active.setStyle(Style.Builder().fromJson(styleJson)) { loaded ->
+                if (valid) {
+                    controller.onStyleReloaded()
+                    controller.attachToMap(active, loaded, aboveLayerId = fogAnchorLayerId)
+                    controller.setFogStyle(TraVerseFogStylePolicy.buildFogVisualConfig(theme))
+                    style = loaded
+                    idle.onCameraIdle()
+                }
+            }
+        }
+        onDispose {
+            valid = false
+            active?.removeOnCameraIdleListener(idle)
+        }
+    }
+
+    LaunchedEffect(map, theme) {
+        val active = map ?: return@LaunchedEffect
+        val densityPx = context.resources.displayMetrics.density
+        val statusTopPx = ViewCompat.getRootWindowInsets(view)
+            ?.getInsets(WindowInsetsCompat.Type.statusBars())
+            ?.top
+            ?.takeIf { it > 0 }
+            ?: (42f * densityPx).toInt()
+        val sidePx = (14f * densityPx).toInt()
+        active.uiSettings.attributionGravity = Gravity.TOP or Gravity.END
+        active.uiSettings.setAttributionMargins(sidePx, statusTopPx + (64f * densityPx).toInt(), sidePx, 0)
+        active.uiSettings.setAttributionTintColor(theme.colors.inkTertiary.toArgb())
+    }
+
+    LaunchedEffect(timeLapseFogPrep, visibleHexes) {
+        withContext(Dispatchers.Default) {
+            if (!timeLapseFogPrep.open()) return@withContext
+            val cells = visibleHexes.mapNotNull { unlock ->
+                graph.h3.center(unlock.hexId)?.let { center ->
+                    NativeFogCellInput(
+                        unlock.hexId.raw,
+                        graph.h3.parent(unlock.hexId, 8).raw,
+                        center.latDeg,
+                        center.lonDeg,
+                        76f,
+                    )
+                }
+            }
+            timeLapseFogPrep.setExploredCells(cells)
+        }
+        cellVersion++
+    }
+
+    LaunchedEffect(viewport, style, cellVersion) {
+        val vp = viewport ?: return@LaunchedEffect
+        if (style == null || cellVersion == 0) return@LaunchedEffect
+        val result = withContext(Dispatchers.Default) {
+            timeLapseFogPrep.withSyncFrame(vp.copy(generationId = System.nanoTime())) { f ->
+                FogGeometryBuffer(
+                    f.generationId,
+                    f.anchorMercatorX,
+                    f.anchorMercatorY,
+                    f.zoom,
+                    f.cellVerticesXyr,
+                    f.capsuleVertices,
+                    f.culledCellCount,
+                    f.culledCapsuleCount,
+                    FogLodMode.valueOf(f.lodMode.name),
+                    f.dirty,
+                    f.dataVersion,
+                )
+            }
+        }
+        if (result is FogFrameOutcome.Ready) {
+            controller.updateFogGeometry(
+                result.value,
+                viewportWidthPx = view.width,
+                viewportHeightPx = view.height,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AtlasTimeLapseFallbackCanvas(
+    visibleHexCount: Int,
+    totalHexCount: Int,
+) {
+    val theme = LocalTvTheme.current
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(theme.mapFog.ground),
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            drawRect(color = theme.mapFog.fog)
+            val fraction = if (totalHexCount > 0) {
+                (visibleHexCount.toFloat() / totalHexCount.toFloat()).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            val radius = (minOf(w, h) * 0.36f) * (0.25f + 0.75f * fraction)
+            val center = Offset(w * 0.50f, h * 0.42f)
+            drawCircle(color = theme.mapFog.ground, radius = radius, center = center)
+            drawCircle(
+                color = theme.mapFog.frontierStroke,
+                radius = radius,
+                center = center,
+                style = Stroke(width = 4f),
+            )
+        }
+        Text(
+            text = OSM_ATTRIBUTION,
+            style = theme.typography.bodyCaption.textStyle,
+            color = theme.colors.inkTertiary,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(theme.metrics.spacingMd),
+        )
+    }
+}

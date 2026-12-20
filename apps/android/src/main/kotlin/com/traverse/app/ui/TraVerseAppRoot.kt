@@ -1,11 +1,16 @@
 package com.traverse.app.ui
 
 import android.app.Activity
+import android.content.Intent
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +23,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -27,15 +33,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.traverse.app.di.AppThemeSelection
+import com.traverse.app.di.BikeWearOffsets
 import com.traverse.app.di.BillingStorefrontCatalog
 import com.traverse.app.di.RegionPackCatalogBBox
 import com.traverse.app.di.RegionPackDownloadUiState
@@ -46,11 +54,14 @@ import com.traverse.app.ui.components.LiveMapCameraPolicy
 import com.traverse.app.ui.components.LocalMapHost
 import com.traverse.app.ui.components.MapLayerVisibility
 import com.traverse.app.ui.components.TraVerseBottomNavigationBar
-import com.traverse.app.ui.flows.DataHubScreen
+import com.traverse.app.ui.components.rememberAndroidReduceMotion
+import com.traverse.app.ui.flows.AtlasTimeLapseScreen
+import com.traverse.app.ui.flows.AtlasTimeLapseUiFormatter
 import com.traverse.app.ui.flows.DataMilestoneShareCardScreen
 import com.traverse.app.ui.flows.GarageBikeDetailDefaultScreen
 import com.traverse.app.ui.flows.GarageEditBikeScreen
 import com.traverse.app.ui.flows.ImportLocalBulkZipScreen
+import com.traverse.app.ui.flows.JournalLogbookScreen
 import com.traverse.app.ui.flows.MapHomeColdStartFogScreen
 import com.traverse.app.ui.flows.MapHomeDarkScreen
 import com.traverse.app.ui.flows.MapHomeDefaultScreen
@@ -84,9 +95,11 @@ import com.traverse.app.ui.io.AndroidWalCrashRecovery
 import com.traverse.app.ui.io.MilestonePostcardLayout
 import com.traverse.app.ui.io.TraVerseRideRecordingService
 import com.traverse.app.ui.model.BikeGarageIntentFactory
+import com.traverse.app.ui.model.BikeGarageWearHelper
 import com.traverse.app.ui.model.BikeProfileRouteSyncPolicy
 import com.traverse.app.ui.model.InitialQuestTriggerPolicy
 import com.traverse.app.ui.model.ManualRoutePackChangePolicy
+import com.traverse.app.ui.model.PendingBikeWearDraft
 import com.traverse.app.ui.model.PrivacyZoneChooserAction
 import com.traverse.app.ui.model.PrivacyZoneEditorCoordinator
 import com.traverse.app.ui.model.RideHudActiveTimer
@@ -143,9 +156,12 @@ import com.traverse.presentation.ride.ActiveRideHudIntent
 import com.traverse.presentation.ride.RideRecordingPhase
 import com.traverse.presentation.summary.PostRideSummaryEffect
 import com.traverse.presentation.summary.PostRideSummaryIntent
+import com.traverse.presentation.timelapse.AtlasTimeLapseEffect
+import com.traverse.presentation.timelapse.AtlasTimeLapseIntent
 import com.traverse.storage.AtlasDatabaseSummary
 import java.io.File
-import java.util.Locale
+import kotlin.math.roundToInt
+import androidx.compose.foundation.background
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -204,14 +220,22 @@ fun TraVerseAppRoot(
     var pendingChoosePrivacyZone by remember { mutableStateOf(false) }
     var isPrivacySaveInFlight by remember { mutableStateOf(false) }
     var privacyRadiusSliderOverride by remember { mutableStateOf<Float?>(null) }
-    var privacyLatInput by remember { mutableStateOf("") }
-    var privacyLonInput by remember { mutableStateOf("") }
     var privacyStatusMessage by remember { mutableStateOf<String?>(null) }
     var privacyStatusTone by remember { mutableStateOf(TvToastTone.Info) }
     var chainWearSliderOverride by remember { mutableStateOf<Float?>(null) }
     var padsWearSliderOverride by remember { mutableStateOf<Float?>(null) }
     var editingGarageBikeId by rememberSaveable { mutableStateOf<String?>(null) }
     var isEditingExistingBike by rememberSaveable { mutableStateOf(false) }
+    var pendingNewBikeWearDraft by remember { mutableStateOf<PendingBikeWearDraft?>(null) }
+    var garageUndoSnapshot by remember { mutableStateOf<Pair<UuidV7, BikeWearOffsets>?>(null) }
+    var garageUndoMessage by remember { mutableStateOf<String?>(null) }
+    var timeLapseStatusMessage by remember { mutableStateOf<String?>(null) }
+    var timeLapseStatusTone by remember { mutableStateOf(TvToastTone.Info) }
+    var isTimeLapseExporting by remember { mutableStateOf(false) }
+    var hideHomeOnMilestonePostcard by rememberSaveable { mutableStateOf(true) }
+    var diagnosticsStatusMessage by remember { mutableStateOf<String?>(null) }
+    var diagnosticsStatusTone by remember { mutableStateOf(TvToastTone.Info) }
+    val reduceMotion = rememberAndroidReduceMotion()
     var themeSelection by rememberSaveable(appGraph, initialThemeOverride, initialDestination) {
         mutableStateOf(
             when {
@@ -1123,7 +1147,7 @@ fun TraVerseAppRoot(
                     result
                 }
                 backupStatusTone = TvToastTone.Success
-                backupStatusMessage = "Атлас сохранён (${exported.byteCount} Б, SHA-256: ${exported.sha256Hex.take(12)}…)"
+                backupStatusMessage = "Резервная копия сохранена (${TraVerseUiProjector.formatDatabaseSize(exported.byteCount.toLong())})"
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
@@ -1152,7 +1176,7 @@ fun TraVerseAppRoot(
                 }
                 backupStatusTone = TvToastTone.Success
                 backupStatusMessage =
-                    "Восстановлено: ${summary.restoredRides} Ride, ${summary.restoredBikes} Bike, ${summary.restoredMaintenanceSchedules} ТО, ${summary.rebuiltUnlockedHexCount} Hex"
+                    "Восстановлено: поездок ${summary.restoredRides}, велосипедов ${summary.restoredBikes}, открытых участков ${summary.rebuiltUnlockedHexCount}"
                 appGraph.atlasMapViewModel.onIntent(AtlasMapIntent.Load)
                 appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
                 appGraph.rideHistoryViewModel.onIntent(RideHistoryIntent.Refresh)
@@ -1321,8 +1345,6 @@ fun TraVerseAppRoot(
                         pendingChoosePrivacyZone = updated.pendingChoosePrivacyZone
                         isPrivacySaveInFlight = updated.isSaveInFlight
                         privacyRadiusSliderOverride = null
-                        privacyLatInput = ""
-                        privacyLonInput = ""
                         privacyStatusTone = TvToastTone.Success
                         privacyStatusMessage = "Зона приватности сохранена"
                         refreshDatabaseSummary()
@@ -1336,8 +1358,6 @@ fun TraVerseAppRoot(
                         editingPrivacyZoneId = updated.editingPrivacyZoneId
                         isPrivacySaveInFlight = updated.isSaveInFlight
                         privacyRadiusSliderOverride = null
-                        privacyLatInput = ""
-                        privacyLonInput = ""
                         privacyStatusTone = TvToastTone.Info
                         privacyStatusMessage = "Зона приватности удалена"
                         refreshDatabaseSummary()
@@ -1349,6 +1369,17 @@ fun TraVerseAppRoot(
             appGraph.bikeGarageViewModel.effects.collect { effect ->
                 when (effect) {
                     is BikeGarageEffect.BikeSaved -> {
+                        val wearDraft = pendingNewBikeWearDraft
+                        if (wearDraft != null) {
+                            pendingNewBikeWearDraft = null
+                            // INVARIANT: P1-3 fix — persist initialChainKm & pads wear right after bike row commits in SQLite so values never reset to 0.
+                            val savedBike = appGraph.bikeGarageViewModel.uiState.value.bikes
+                                .firstOrNull { it.bike.id == effect.bikeId }
+                            val totalKm = (savedBike?.computedDistanceMeters ?: 0.0) / 1000.0
+                            val offsets = BikeGarageWearHelper.buildOffsetsForDraft(totalKm, wearDraft)
+                            appGraph.maintenanceStore?.setWearOffsets(effect.bikeId, offsets)
+                            appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
+                        }
                         val currentBikes = appGraph.bikeGarageViewModel.uiState.value.bikes
                         if (currentBikes.size == 1) {
                             val assigned = withContext(Dispatchers.IO) {
@@ -1562,6 +1593,71 @@ fun TraVerseAppRoot(
                 }
             }
         }
+        launch {
+            appGraph.atlasTimeLapseViewModel.effects.collect { effect ->
+                when (effect) {
+                    is AtlasTimeLapseEffect.ShareSnapshotReady -> {
+                        if (isTimeLapseExporting) return@collect
+                        isTimeLapseExporting = true
+                        try {
+                            val regionName = appGraph.atlasMapViewModel.uiState.value.activeRegionPack?.name ?: "Атлас"
+                            val zones = appGraph.privacyZoneViewModel.uiState.value.zones
+                            val eraSpec = withContext(Dispatchers.Default) {
+                                AtlasTimeLapseUiFormatter.buildEraPostcardSpec(
+                                    regionName = regionName,
+                                    snapshot = effect.snapshot,
+                                    activePrivacyZones = zones,
+                                    hexCenterResolver = { hexId -> runCatching { appGraph.h3.center(hexId) }.getOrNull() },
+                                    neighborResolver = HexNeighborResolver { cell ->
+                                        runCatching { appGraph.h3.gridDiskK1(cell) }.getOrDefault(emptyList())
+                                    },
+                                )
+                            }
+                            val pngFile = withContext(Dispatchers.Default) {
+                                AndroidPostcardRenderer.renderMilestone9x16Png(
+                                    cacheDir = context.cacheDir,
+                                    spec = eraSpec,
+                                    theme = TvTheme.AtlasDark,
+                                )
+                            }
+                            if (pngFile != null) {
+                                val summary = "${eraSpec.headlineText} · ${eraSpec.islandStatText} · ${eraSpec.attributionText} · TraVerse"
+                                AndroidShareExportGateway.launchMilestonePostcardSharesheet(
+                                    context = context,
+                                    pngFile = pngFile,
+                                    headline = eraSpec.headlineText,
+                                    summaryText = summary,
+                                )
+                                timeLapseStatusTone = TvToastTone.Success
+                                timeLapseStatusMessage = "Открытка 9:16 готова к отправке"
+                            } else {
+                                timeLapseStatusTone = TvToastTone.Error
+                                timeLapseStatusMessage = "Не удалось подготовить открытку 9:16"
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (err: Throwable) {
+                            timeLapseStatusTone = TvToastTone.Error
+                            timeLapseStatusMessage = appGraph.redactor.redactMessage(
+                                err.message ?: "Ошибка экспорта открытки 9:16",
+                            )
+                        } finally {
+                            isTimeLapseExporting = false
+                        }
+                    }
+
+                    AtlasTimeLapseEffect.Disposed -> Unit
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(garageUndoMessage) {
+        if (garageUndoMessage != null) {
+            delay(5_000L)
+            garageUndoMessage = null
+            garageUndoSnapshot = null
+        }
     }
 
     BackHandler(enabled = navState.canGoBack) {
@@ -1620,8 +1716,6 @@ fun TraVerseAppRoot(
         pendingChoosePrivacyZone = updated.pendingChoosePrivacyZone
         isPrivacySaveInFlight = updated.isSaveInFlight
         privacyRadiusSliderOverride = null
-        privacyLatInput = ""
-        privacyLonInput = ""
         privacyStatusMessage = null
         navigateTo(TraVerseDestination.SettingsPrivacyZoneEdit)
     }
@@ -1735,12 +1829,22 @@ fun TraVerseAppRoot(
                 }
             },
         ) { innerPadding ->
-            Box(
+            val transitionDurationMs = TvMotion.resolvedDurationMillis(TvMotion.tabSwitch, reduceMotion)
+            AnimatedContent(
+                targetState = navState.current,
+                transitionSpec = {
+                    fadeIn(
+                        animationSpec = androidx.compose.animation.core.tween(transitionDurationMs),
+                    ) togetherWith fadeOut(
+                        animationSpec = androidx.compose.animation.core.tween(transitionDurationMs),
+                    )
+                },
+                label = "rootDestinationTransition",
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding),
-            ) {
-                when (navState.current) {
+            ) { currentDestination ->
+                when (currentDestination) {
             TraVerseDestination.OnboardingWelcomeZeroLogin -> {
                 OnboardingWelcomeZeroLoginScreen(
                     onOpenAtlas = { navigateTo(TraVerseDestination.OnboardingRegionPackDownloading) },
@@ -2297,25 +2401,6 @@ fun TraVerseAppRoot(
             TraVerseDestination.DataHub -> {
                 val rideHistoryState by appGraph.rideHistoryViewModel.uiState.collectAsStateWithLifecycle()
                 val importState by appGraph.bulkImportViewModel.uiState.collectAsStateWithLifecycle()
-                val bulkImport = remember(
-                    importState,
-                    usePreviewFixtures,
-                    importReadErrorMessage,
-                    selectedImportArchiveName,
-                    activeBikeItem?.bike?.name,
-                ) {
-                    val base = TraVerseUiProjector.projectBulkImport(
-                        state = importState,
-                        usePreviewFixtures = usePreviewFixtures,
-                        selectedArchiveName = selectedImportArchiveName,
-                        activeBikeName = activeBikeItem?.bike?.name,
-                    )
-                    if (!importReadErrorMessage.isNullOrBlank()) {
-                        base.copy(errorMessage = importReadErrorMessage)
-                    } else {
-                        base
-                    }
-                }
                 val regionName = atlasRootState.activeRegionPack?.name ?: "Атлас"
                 val territoryDashboard = remember(territoryEvaluation, regionName, activePrivacyZoneCount) {
                     TraVerseUiProjector.projectTerritoryDashboard(
@@ -2324,14 +2409,18 @@ fun TraVerseAppRoot(
                         activePrivacyZoneCount = activePrivacyZoneCount,
                     )
                 }
-                DataHubScreen(
+                JournalLogbookScreen(
                     rideHistory = rideHistoryState,
                     territoryDashboard = territoryDashboard,
-                    bulkImport = bulkImport,
-                    databaseSummary = databaseSummary,
-                    backupStatusMessage = backupStatusMessage,
-                    backupStatusTone = backupStatusTone,
-                    isBackupBusy = isBackupBusy,
+                    onQuickImportFile = {
+                        if (AndroidActivityImportBuilder.canStartNewImportSelection(importState.phase)) {
+                            importReadErrorMessage = null
+                            activityImportLauncher.launch(arrayOf("*/*"))
+                        }
+                    },
+                    onStartFirstRide = {
+                        navState = navState.selectRootTab(RootTab.ATLAS, isDarkTheme = userDarkThemeEnabled)
+                    },
                     onSelectRideHistorySource = { filter ->
                         appGraph.rideHistoryViewModel.onIntent(RideHistoryIntent.SetSourceFilter(filter))
                     },
@@ -2347,22 +2436,52 @@ fun TraVerseAppRoot(
                         appGraph.rideHistoryViewModel.onIntent(RideHistoryIntent.SetSourceFilter(RideSourceFilter.ALL))
                         appGraph.rideHistoryViewModel.onIntent(RideHistoryIntent.SetBikeFilter(null))
                     },
+                    onOpenTimeLapse = {
+                        timeLapseStatusMessage = null
+                        navigateTo(TraVerseDestination.AtlasTimeLapse)
+                    },
                     onOpenMilestonePostcard = {
                         milestoneShareStatusMessage = null
                         navigateTo(TraVerseDestination.DataMilestoneShareCard)
                     },
-                    onPickImportFiles = {
-                        if (AndroidActivityImportBuilder.canStartNewImportSelection(importState.phase)) {
-                            importReadErrorMessage = null
-                            activityImportLauncher.launch(arrayOf("*/*"))
-                        }
+                )
+            }
+
+            TraVerseDestination.AtlasTimeLapse -> {
+                val timeLapseState by appGraph.atlasTimeLapseViewModel.uiState.collectAsStateWithLifecycle()
+                val regionName = atlasRootState.activeRegionPack?.name ?: "Атлас"
+                AtlasTimeLapseScreen(
+                    state = timeLapseState,
+                    regionName = regionName,
+                    statusMessage = timeLapseStatusMessage,
+                    statusTone = timeLapseStatusTone,
+                    isExportingPostcard = isTimeLapseExporting,
+                    onLoad = { isReduceMotion ->
+                        appGraph.atlasTimeLapseViewModel.onIntent(AtlasTimeLapseIntent.Load(reduceMotionEnabled = isReduceMotion))
                     },
-                    onOpenImportDetails = { navigateTo(TraVerseDestination.ImportLocalBulkZip) },
-                    onExportAtlasZip = { exportBackupLauncher.launch("traverse-atlas-backup.zip") },
-                    onRestoreAtlasZip = {
-                        restoreBackupLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
+                    onDisposeTimeLapse = {
+                        appGraph.atlasTimeLapseViewModel.onIntent(AtlasTimeLapseIntent.Dispose)
                     },
-                    onOpenBackupDetails = { navigateTo(TraVerseDestination.SettingsBackupManualZip) },
+                    onTogglePlayPause = {
+                        appGraph.atlasTimeLapseViewModel.onIntent(AtlasTimeLapseIntent.TogglePlayPause)
+                    },
+                    onScrubToKeyframe = { idx ->
+                        appGraph.atlasTimeLapseViewModel.onIntent(AtlasTimeLapseIntent.ScrubToKeyframe(idx))
+                    },
+                    onStepDelta = { delta ->
+                        appGraph.atlasTimeLapseViewModel.onIntent(AtlasTimeLapseIntent.StepDelta(delta))
+                    },
+                    onSelectSpeed = { speed ->
+                        appGraph.atlasTimeLapseViewModel.onIntent(AtlasTimeLapseIntent.SetPlaybackSpeed(speed))
+                    },
+                    onShareEraPostcard = {
+                        timeLapseStatusMessage = null
+                        appGraph.atlasTimeLapseViewModel.onIntent(AtlasTimeLapseIntent.PrepareShareSnapshot)
+                    },
+                    onStartFirstRide = {
+                        navState = navState.selectRootTab(RootTab.ATLAS, isDarkTheme = userDarkThemeEnabled)
+                    },
+                    onClose = { navigateBackOrToTab(RootTab.DATA) },
                 )
             }
 
@@ -2387,6 +2506,10 @@ fun TraVerseAppRoot(
                     onBack = { navigateBackOrToTab(RootTab.DATA) },
                     onTogglePrivacyPreview = {
                         appGraph.rideDetailViewModel.onIntent(RideDetailIntent.ToggleOnDevicePrivacyPreview)
+                    },
+                    onOpenTimeLapse = {
+                        timeLapseStatusMessage = null
+                        navigateTo(TraVerseDestination.AtlasTimeLapse)
                     },
                     onSaveMetadata = { title, bikeId ->
                         rideDetailStatusMessage = null
@@ -2416,17 +2539,20 @@ fun TraVerseAppRoot(
             TraVerseDestination.DataMilestoneShareCard -> {
                 val activeTheme = LocalTvTheme.current
                 val regionName = atlasRootState.activeRegionPack?.name ?: "Атлас"
+                val effectivePrivacyZones = remember(privacyRootState.zones, hideHomeOnMilestonePostcard) {
+                    if (hideHomeOnMilestonePostcard) privacyRootState.zones else emptyList()
+                }
                 val milestoneSpec = remember(
                     territoryEvaluation,
                     atlasRootState.territory.unlockedHexes,
-                    privacyRootState.zones,
+                    effectivePrivacyZones,
                     regionName,
                 ) {
                     MilestonePostcardLayout.buildSpec(
                         regionName = regionName,
                         evaluation = territoryEvaluation,
                         unlockedHexes = atlasRootState.territory.unlockedHexes,
-                        activePrivacyZones = privacyRootState.zones,
+                        activePrivacyZones = effectivePrivacyZones,
                         hexCenterResolver = { hexId -> runCatching { appGraph.h3.center(hexId) }.getOrNull() },
                         neighborResolver = HexNeighborResolver { cell ->
                             runCatching { appGraph.h3.gridDiskK1(cell) }.getOrDefault(emptyList())
@@ -2435,6 +2561,8 @@ fun TraVerseAppRoot(
                 }
                 DataMilestoneShareCardScreen(
                     spec = milestoneSpec,
+                    hideHomeEnabled = hideHomeOnMilestonePostcard,
+                    onToggleHideHome = { hideHomeOnMilestonePostcard = it },
                     statusMessage = milestoneShareStatusMessage,
                     statusTone = milestoneShareStatusTone,
                     isRenderingPng = isMilestonePostcardRendering,
@@ -2459,17 +2587,17 @@ fun TraVerseAppRoot(
                                         summaryText = shareSummary,
                                     )
                                     milestoneShareStatusTone = TvToastTone.Success
-                                    milestoneShareStatusMessage = "Открытка вехи 1080×1920 PNG готова к отправке"
+                                    milestoneShareStatusMessage = "Открытка 9:16 готова к отправке"
                                 } else {
                                     milestoneShareStatusTone = TvToastTone.Error
-                                    milestoneShareStatusMessage = "Не удалось отрендерить PNG-открытку 9:16"
+                                    milestoneShareStatusMessage = "Не удалось подготовить открытку 9:16"
                                 }
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (err: Throwable) {
                                 milestoneShareStatusTone = TvToastTone.Error
                                 milestoneShareStatusMessage = appGraph.redactor.redactMessage(
-                                    err.message ?: "Ошибка экспорта открытки вехи 9:16",
+                                    err.message ?: "Ошибка экспорта открытки 9:16",
                                 )
                             } finally {
                                 isMilestonePostcardRendering = false
@@ -2487,17 +2615,51 @@ fun TraVerseAppRoot(
                 val paywallState by appGraph.paywallViewModel.uiState.collectAsStateWithLifecycle()
                 SettingsHubScreen(
                     atlas = atlas,
-                    isDarkTheme = userDarkThemeEnabled,
+                    selectedTheme = themeSelection,
                     hasProAccess = paywallState.accessState.hasProAccess,
-                    onOpenPrivacyZones = choosePrivacyZone,
+                    diagnosticsStatusMessage = diagnosticsStatusMessage,
+                    diagnosticsStatusTone = diagnosticsStatusTone,
+                    onSelectTheme = selectAppTheme,
                     onOpenOfflinePacks = {
                         questExportStatusMessage = null
                         navigateTo(TraVerseDestination.MapHomeOffline)
                     },
-                    onToggleDarkTheme = { dark ->
-                        selectAppTheme(if (dark) AppThemeSelection.VICE else AppThemeSelection.CUBE)
-                    },
+                    onOpenPrivacyZones = choosePrivacyZone,
+                    onOpenImport = { navigateTo(TraVerseDestination.ImportLocalBulkZip) },
+                    onOpenBackup = { navigateTo(TraVerseDestination.SettingsBackupManualZip) },
                     onOpenPaywall = { navigateTo(TraVerseDestination.PaywallProOffer) },
+                    onExportDiagnostics = {
+                        uiScope.launch {
+                            try {
+                                val diagFile = withContext(Dispatchers.IO) {
+                                    val bundle = appGraph.observabilityHub.exportDiagnosticZip(persistToDisk = false)
+                                    val exportDir = File(context.cacheDir, "shared_exports").apply { mkdirs() }
+                                    File(exportDir, bundle.fileName).apply { writeBytes(bundle.zipBytes) }
+                                }
+                                val authority = "${context.packageName}.fileprovider"
+                                val uri = FileProvider.getUriForFile(context, authority, diagFile)
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "application/zip"
+                                    putExtra(Intent.EXTRA_SUBJECT, "TraVerse · Диагностика")
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                val chooser = Intent.createChooser(shareIntent, "Экспортировать диагностику").apply {
+                                    if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                context.startActivity(chooser)
+                                diagnosticsStatusTone = TvToastTone.Success
+                                diagnosticsStatusMessage = "Диагностический архив готов к отправке"
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (err: Throwable) {
+                                diagnosticsStatusTone = TvToastTone.Error
+                                diagnosticsStatusMessage = appGraph.redactor.redactMessage(
+                                    err.message ?: "Не удалось экспортировать диагностику",
+                                )
+                            }
+                        }
+                    },
                 )
             }
 
@@ -2525,7 +2687,7 @@ fun TraVerseAppRoot(
                 ImportLocalBulkZipScreen(
                     bulkImport = bulkImport,
                     databaseSummary = databaseSummary,
-                    onBackToAtlas = { navigateBackOrToTab(RootTab.DATA) },
+                    onBackToAtlas = { navigateBackOrToTab(RootTab.SETTINGS) },
                     onOpenPrivacyZone = choosePrivacyZone,
                     onPickSingleFile = {
                         if (AndroidActivityImportBuilder.canStartNewImportSelection(importState.phase)) {
@@ -2538,48 +2700,34 @@ fun TraVerseAppRoot(
 
             TraVerseDestination.SettingsPrivacyZoneEdit -> {
                 val privacyState = privacyRootState
-                val selectedCenter = remember(privacyLatInput, privacyLonInput) {
-                    TraVerseUiProjector.parseUserCoordinates(privacyLatInput, privacyLonInput)
+                val fallbackPackCenter = remember(packDownloadState, packCatalog) {
+                    LiveMapCameraPolicy.resolveRecenterTarget(
+                        hasLocationPermission = hasLocationPermission,
+                        lastKnownUserLocation = lastLiveCoordinate,
+                        installedPackBBox = resolveInstalledPackBBox(),
+                    )
                 }
+                val livePrivacyCenter = activeCameraCenter ?: fallbackPackCenter
                 val privacy = remember(
                     privacyState,
                     privacyRadiusSliderOverride,
-                    selectedCenter,
+                    livePrivacyCenter,
                     editingPrivacyZoneId,
                     isPrivacySaveInFlight,
                 ) {
                     val projected = TraVerseUiProjector.projectPrivacyZone(
                         state = privacyState,
                         sliderFractionOverride = privacyRadiusSliderOverride,
-                        selectedCenter = selectedCenter,
+                        selectedCenter = livePrivacyCenter,
                         editingPrivacyZoneId = editingPrivacyZoneId,
                     )
                     if (isPrivacySaveInFlight) projected.copy(canSave = false, isSaving = true) else projected
                 }
                 SettingsPrivacyZoneEditScreen(
                     privacy = privacy,
-                    latInput = privacyLatInput,
-                    lonInput = privacyLonInput,
+                    liveMapCenter = livePrivacyCenter,
                     privacyStatusMessage = privacyStatusMessage,
                     privacyStatusTone = privacyStatusTone,
-                    onLatInputChange = {
-                        privacyStatusMessage = null
-                        privacyLatInput = it
-                    },
-                    onLonInputChange = {
-                        privacyStatusMessage = null
-                        privacyLonInput = it
-                    },
-                    onUseMapOrPackCenter = {
-                        privacyStatusMessage = null
-                        val center = LiveMapCameraPolicy.resolveRecenterTarget(
-                            hasLocationPermission = false,
-                            lastKnownUserLocation = null,
-                            installedPackBBox = resolveInstalledPackBBox(),
-                        )
-                        privacyLatInput = String.format(Locale.US, "%.5f", center.latDeg)
-                        privacyLonInput = String.format(Locale.US, "%.5f", center.lonDeg)
-                    },
                     onRadiusFractionChange = {
                         privacyStatusMessage = null
                         privacyRadiusSliderOverride = it
@@ -2604,7 +2752,6 @@ fun TraVerseAppRoot(
                         privacyStatusMessage = null
                         appGraph.privacyZoneViewModel.onIntent(PrivacyZoneIntent.DeleteZone(targetId))
                     },
-                    onOpenManualBackup = { navigateTo(TraVerseDestination.SettingsBackupManualZip) },
                     onBackToAtlas = { navigateBackOrToTab(RootTab.SETTINGS) },
                 )
             }
@@ -2627,6 +2774,15 @@ fun TraVerseAppRoot(
                 }
                 GarageBikeDetailDefaultScreen(
                     garage = garage,
+                    undoToastMessage = garageUndoMessage,
+                    onUndoMaintenanceAction = {
+                        val snapshot = garageUndoSnapshot
+                        if (snapshot != null) {
+                            appGraph.maintenanceStore?.setWearOffsets(snapshot.first, snapshot.second)
+                            garageUndoSnapshot = null
+                            garageUndoMessage = null
+                        }
+                    },
                     onSelectBike = { bikeId ->
                         chainWearSliderOverride = null
                         padsWearSliderOverride = null
@@ -2653,35 +2809,14 @@ fun TraVerseAppRoot(
                             ),
                         )
                     },
-                    onChainSliderChange = { chainWearSliderOverride = it },
-                    onChainSliderCommit = {
-                        val targetBikeId = garage.activeBikeId
-                        val committedFraction = chainWearSliderOverride ?: garage.chainWearFraction
-                        if (targetBikeId != null) {
-                            appGraph.maintenanceStore?.setChainWearFraction(
-                                bikeId = targetBikeId,
-                                bikeTotalKm = garage.activeBikeTotalKm,
-                                wearFraction = committedFraction,
-                            )
-                        }
-                        chainWearSliderOverride = null
-                    },
-                    onPadsSliderChange = { padsWearSliderOverride = it },
-                    onPadsSliderCommit = {
-                        val targetBikeId = garage.activeBikeId
-                        val committedFraction = padsWearSliderOverride ?: garage.padsWearFraction
-                        if (targetBikeId != null) {
-                            appGraph.maintenanceStore?.setPadsWearFraction(
-                                bikeId = targetBikeId,
-                                bikeTotalKm = garage.activeBikeTotalKm,
-                                wearFraction = committedFraction,
-                            )
-                        }
-                        padsWearSliderOverride = null
-                    },
                     onResetChainLubrication = {
                         val targetBikeId = garage.activeBikeId
                         if (targetBikeId != null) {
+                            val previous = appGraph.maintenanceStore?.getWearOffsets(targetBikeId)
+                            if (previous != null) {
+                                garageUndoSnapshot = targetBikeId to previous
+                                garageUndoMessage = "Цепь смазана"
+                            }
                             appGraph.maintenanceStore?.resetChainLubrication(
                                 bikeId = targetBikeId,
                                 bikeTotalKm = garage.activeBikeTotalKm,
@@ -2692,15 +2827,17 @@ fun TraVerseAppRoot(
                     onResetPadsWear = {
                         val targetBikeId = garage.activeBikeId
                         if (targetBikeId != null) {
+                            val previous = appGraph.maintenanceStore?.getWearOffsets(targetBikeId)
+                            if (previous != null) {
+                                garageUndoSnapshot = targetBikeId to previous
+                                garageUndoMessage = "Колодки обновлены"
+                            }
                             appGraph.maintenanceStore?.resetPadsWear(
                                 bikeId = targetBikeId,
                                 bikeTotalKm = garage.activeBikeTotalKm,
                             )
                         }
                         padsWearSliderOverride = null
-                    },
-                    onRecalculateMileage = {
-                        appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.RecalculateMileage)
                     },
                 )
             }
@@ -2727,15 +2864,49 @@ fun TraVerseAppRoot(
                     }
                 }
                 val isEditing = targetBikeId != null
+                val targetOffsets = remember(targetBikeId, wearOffsetsByBikeId) {
+                    targetBikeId?.let { wearOffsetsByBikeId[it.value] }
+                }
+                val initialChainKm = remember(isEditing, targetOffsets, garage.activeBikeTotalKm) {
+                    if (isEditing && targetOffsets != null) {
+                        targetOffsets.chainCurrentKm(garage.activeBikeTotalKm).roundToInt()
+                    } else {
+                        0
+                    }
+                }
+                val initialChainLimitKm = remember(isEditing, targetOffsets) {
+                    (if (isEditing) targetOffsets?.chainLimitKm else null)?.roundToInt()
+                        ?: BikeWearOffsets.DEFAULT_CHAIN_LIMIT_KM.roundToInt()
+                }
+                val initialPadsKm = remember(isEditing, targetOffsets, garage.activeBikeTotalKm) {
+                    if (isEditing && targetOffsets != null) {
+                        targetOffsets.padsCurrentKm(garage.activeBikeTotalKm).roundToInt()
+                    } else {
+                        0
+                    }
+                }
+                val initialPadsLimitKm = remember(isEditing, targetOffsets) {
+                    (if (isEditing) targetOffsets?.padsLimitKm else null)?.roundToInt()
+                        ?: BikeWearOffsets.DEFAULT_PADS_LIMIT_KM.roundToInt()
+                }
                 GarageEditBikeScreen(
                     isEditing = isEditing,
                     initialBikeName = if (isEditing) garage.bikeName else "",
                     initialProfile = if (isEditing) garage.activeBikeProfile else onboardingBikeStyle,
                     initialIsPrimary = if (isEditing) garage.activeBikeIsPrimary else garage.bikes.isEmpty(),
+                    initialChainKm = initialChainKm,
+                    initialChainLimitKm = initialChainLimitKm,
+                    initialPadsKm = initialPadsKm,
+                    initialPadsLimitKm = initialPadsLimitKm,
                     bikeId = targetBikeId,
                     onBack = { navigateBackOrToTab(RootTab.GARAGE) },
-                    onSave = { name, profile, makePrimary ->
+                    onSave = { name, profile, makePrimary, wearDraft ->
                         if (targetBikeId != null) {
+                            val updatedOffsets = BikeGarageWearHelper.buildOffsetsForDraft(
+                                bikeTotalKm = garage.activeBikeTotalKm,
+                                draft = wearDraft,
+                            )
+                            appGraph.maintenanceStore?.setWearOffsets(targetBikeId, updatedOffsets)
                             if (makePrimary && !garage.activeBikeIsPrimary) {
                                 pendingPromotePrimaryBikeId = targetBikeId
                             }
@@ -2748,6 +2919,7 @@ fun TraVerseAppRoot(
                                 ),
                             )
                         } else {
+                            pendingNewBikeWearDraft = wearDraft
                             appGraph.bikeGarageViewModel.onIntent(
                                 BikeGarageIntent.AddBike(
                                     name = name,
@@ -2775,7 +2947,7 @@ fun TraVerseAppRoot(
                     backupStatusMessage = backupStatusMessage,
                     backupStatusTone = backupStatusTone,
                     isBackupBusy = isBackupBusy,
-                    onBackToAtlas = { navigateBackOrToTab(RootTab.DATA) },
+                    onBackToAtlas = { navigateBackOrToTab(RootTab.SETTINGS) },
                     onExportAtlasZip = {
                         exportBackupLauncher.launch("traverse-atlas-backup.zip")
                     },

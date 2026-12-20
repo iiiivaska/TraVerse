@@ -163,7 +163,9 @@ internal object LiveMapOverlayPolicy {
         isExactRouteBuilderActive: Boolean,
         hasPlannedRoute: Boolean,
     ): Boolean {
-        if (backdrop == AtlasBackdropStyle.COLD_START_FOG) return false
+        if (backdrop == AtlasBackdropStyle.COLD_START_FOG || backdrop == AtlasBackdropStyle.PRIVACY_ZONE_EDIT) {
+            return false
+        }
         if (hasPlannedRoute) return true
         return !isManualRouteBuilderActive && !isExactRouteBuilderActive
     }
@@ -850,6 +852,7 @@ internal fun TraVerseLiveMapLibreHost(
     }
 
     val latestIsActiveRideBackdrop by rememberUpdatedState(isActiveRideBackdrop)
+    val latestBackdropForCamera by rememberUpdatedState(backdrop)
     DisposableEffect(map, theme, relief, tilesFile, overviewTilesFile, packBBox) {
         val active = map
         var valid = true
@@ -873,6 +876,14 @@ internal fun TraVerseLiveMapLibreHost(
                 )
             }
         }
+        val moveListener = MapLibreMap.OnCameraMoveListener {
+            if (latestBackdropForCamera == AtlasBackdropStyle.PRIVACY_ZONE_EDIT) {
+                val target = active?.cameraPosition?.target
+                if (target != null && target.latitude.isFinite() && target.longitude.isFinite()) {
+                    host.updateActiveCameraCenter(GeoCoordinate(target.latitude, target.longitude))
+                }
+            }
+        }
         val moveStarted = MapLibreMap.OnCameraMoveStartedListener { reason ->
             if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
                 host.onUserMapGesture(
@@ -890,6 +901,7 @@ internal fun TraVerseLiveMapLibreHost(
             active.uiSettings.setAttributionTintColor(theme.colors.inkTertiary.toArgb())
             active.uiSettings.isCompassEnabled = false
             active.addOnCameraIdleListener(idle)
+            active.addOnCameraMoveListener(moveListener)
             active.addOnCameraMoveStartedListener(moveStarted)
             val camera = active.cameraPosition
             val debugCamera = host.debugCameraOverride
@@ -972,6 +984,7 @@ internal fun TraVerseLiveMapLibreHost(
         onDispose {
             valid = false
             active?.removeOnCameraIdleListener(idle)
+            active?.removeOnCameraMoveListener(moveListener)
             active?.removeOnCameraMoveStartedListener(moveStarted)
         }
     }
@@ -1086,11 +1099,25 @@ internal fun TraVerseLiveMapLibreHost(
             ?.setGeoJson(buildElevationScrubFeatureCollection(elevationScrubCoordinate))
     }
 
-    LaunchedEffect(style, privacyCenter) {
-        if (style != null && privacyCenter != null) {
+    var hasCenteredPrivacyCamera by remember(backdrop) { mutableStateOf(false) }
+    LaunchedEffect(style, backdrop, privacyCenter) {
+        if (style != null &&
+            backdrop == AtlasBackdropStyle.PRIVACY_ZONE_EDIT &&
+            privacyCenter != null &&
+            !hasCenteredPrivacyCamera
+        ) {
+            hasCenteredPrivacyCamera = true
             map?.moveCamera(
-                CameraUpdateFactory.newLatLng(LatLng(privacyCenter.latDeg, privacyCenter.lonDeg)),
+                CameraUpdateFactory.newCameraPosition(
+                    CameraPosition.Builder()
+                        .target(LatLng(privacyCenter.latDeg, privacyCenter.lonDeg))
+                        .zoom(13.2)
+                        .bearing(0.0)
+                        .tilt(0.0)
+                        .build(),
+                ),
             )
+            host.updateActiveCameraCenter(privacyCenter)
         }
     }
 
@@ -1115,6 +1142,8 @@ internal fun TraVerseLiveMapLibreHost(
                     .withProperties(
                         PropertyFactory.circleColor(theme.mapFog.privacyZone.css()),
                         PropertyFactory.circleOpacity(theme.mapFog.privacyZone.alpha),
+                        PropertyFactory.circleStrokeColor(theme.colors.accentPrimary.css()),
+                        PropertyFactory.circleStrokeWidth(2.0f),
                         PropertyFactory.circleRadius(radius),
                     ),
             )

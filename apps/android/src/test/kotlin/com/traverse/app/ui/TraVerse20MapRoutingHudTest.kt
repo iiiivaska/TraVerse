@@ -376,7 +376,7 @@ class TraVerse20MapRoutingHudTest {
         assertEquals(TvIcon.Bicycle, rootTabTvIcon(RootTab.GARAGE))
         assertEquals(TvIcon.Journal, rootTabTvIcon(RootTab.DATA))
         assertEquals(TvIcon.Settings, rootTabTvIcon(RootTab.SETTINGS))
-        assertEquals(listOf("Карта", "Гараж", "Журнал", "Настройки"), RootTab.entries.map(::rootTabDisplayLabelRu))
+        assertEquals(listOf("Карта", "Журнал", "Гараж", "Настройки"), RootTab.entries.map(::rootTabDisplayLabelRu))
     }
 
     @Test
