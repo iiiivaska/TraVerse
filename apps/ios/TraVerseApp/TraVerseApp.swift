@@ -274,6 +274,12 @@ private final class TraVerseAppController: ObservableObject {
             },
             onUserLocationUpdate: { [weak bridge] location in
                 bridge?.notifyUserLocationUpdated(location)
+            },
+            onHeadingUpdate: { [weak bridge] heading in
+                bridge?.notifyHeadingUpdated(heading)
+            },
+            onLocationTelemetryUpdate: { [weak bridge] telemetry in
+                bridge?.notifyLocationTelemetryUpdated(telemetry)
             }
         )
         bridge.attachPauseController(locationAdapter)
@@ -463,6 +469,24 @@ private final class TraVerseAppController: ObservableObject {
                 profile: profile
             )
         }
+        uiStore.onComputeExactWaypointRoute = { [weak self] waypoints, riderOrigin, returnToOrigin, profile, preferences in
+            await self?.computeExactWaypointRoute(
+                waypoints: waypoints,
+                riderOrigin: riderOrigin,
+                returnToOrigin: returnToOrigin,
+                profile: profile,
+                preferences: preferences
+            )
+        }
+        uiStore.onComputeSmartFogLoop = { [weak self] preset, strategy, variantIndex, profile, preferences in
+            await self?.computeSmartFogLoop(
+                preset: preset,
+                strategy: strategy,
+                variantIndex: variantIndex,
+                profile: profile,
+                preferences: preferences
+            )
+        }
         uiStore.onRestoreAutoQuest = { [weak self] in
             guard let self, let currentStore = self.store else { return }
             await self.computeAndApplyQuest(for: currentStore, variantIndex: self.questVariantIndex, updatePackMount: false)
@@ -561,7 +585,15 @@ private final class TraVerseAppController: ObservableObject {
     #if DEBUG
     private func applyDebugLaunchOverridesIfNeeded(to store: TraVerseUiStore) {
         let args = ProcessInfo.processInfo.arguments
-        if args.contains("--qa-theme-dark") {
+        if let presetIdx = args.firstIndex(of: "--qa-preset"), presetIdx + 1 < args.count {
+            switch args[presetIdx + 1].lowercased() {
+            case "cube": store.setVisualThemeSelection(.cube)
+            case "horizon": store.setVisualThemeSelection(.horizon)
+            case "vice": store.setVisualThemeSelection(.vice)
+            case "auto": store.setVisualThemeSelection(.auto)
+            default: break
+            }
+        } else if args.contains("--qa-theme-dark") {
             store.setThemePreference(.dark)
         } else if args.contains("--qa-theme-light") {
             store.setThemePreference(.light)
@@ -576,6 +608,46 @@ private final class TraVerseAppController: ObservableObject {
         if let routeIdx = args.firstIndex(of: "--qa-route"), routeIdx + 1 < args.count {
             let rawRoute = args[routeIdx + 1]
             switch rawRoute {
+            case "onboarding":
+                store.navigate(to: .onboardingWelcome)
+            case "onboarding-step2":
+                store.navigate(to: .onboardingRegionPack)
+            case "map":
+                store.navigate(to: store.preferredAtlasRoute)
+            case "route-builder":
+                store.navigate(to: store.preferredAtlasRoute)
+                mapProvider?.debugInitialZoomLevel = 13.5
+                store.setManualRouteBuilderActive(true)
+                let sampleCoords: [RedactedGeoPoint] = [
+                    RedactedGeoPoint(latDeg: 55.7528, lonDeg: 37.6075),
+                    RedactedGeoPoint(latDeg: 55.7595, lonDeg: 37.6185),
+                    RedactedGeoPoint(latDeg: 55.7532, lonDeg: 37.6295),
+                ]
+                for pt in sampleCoords {
+                    store.handleExactRouteMapTap(at: pt)
+                }
+            case "hud":
+                store.activeRide = ActiveRideHudUiSnapshot(
+                    phase: .recording,
+                    elapsedFormatted: "00:42:18",
+                    distanceKmFormatted: "18.4",
+                    avgSpeedKmhFormatted: "28.4",
+                    newHexesFormatted: "14",
+                    toQuestGoalKmFormatted: "6.2",
+                    progressFraction: 0.72,
+                    targetDurationLabel: "60 мин",
+                    maneuverDistanceText: "Через 220 м",
+                    maneuverInstructionText: "Направо на Фрунзенскую набережную",
+                    maneuverIcon: .turnRight,
+                    isScreenLocked: false,
+                    isVoiceGuidanceEnabled: true,
+                    isGpsSignalLost: false,
+                    currentGradePercent: 6.4,
+                    climbRemainingMeters: 340,
+                    hasActivePlannedRoute: true
+                )
+                let isVice = store.visualThemeSelection == .vice
+                store.navigate(to: isVice ? .rideHudActiveNight : .rideHudActiveSunlight)
             case "garage":
                 store.selectTab(.garage)
             case "data":
@@ -605,10 +677,10 @@ private final class TraVerseAppController: ObservableObject {
                 RedactedGeoPoint(latDeg: 55.7415, lonDeg: 37.6245),
             ]
             for pt in sampleCoords {
-                store.handleManualRouteMapTap(at: pt)
+                store.handleExactRouteMapTap(at: pt)
             }
             if args.contains("--qa-manual-loop") {
-                store.toggleManualRouteLoop()
+                store.toggleExactRouteLoop()
             }
         }
     }
@@ -682,6 +754,10 @@ private final class TraVerseAppController: ObservableObject {
         }
         store.activeRegionPackTotalHexCount = 120
         store.atlasMap.activePackName = "Москва"
+        store.updateUnlockedTerritoryStats(
+            unlockedHexCount: bridge.shareableUnlockedCellIDs().count,
+            totalHexCount: 120
+        )
         store.applyGarageBikes(bridge.persistedBikesWithMileageSnapshot())
         store.refreshTerritoryDashboard()
     }
@@ -865,6 +941,10 @@ private final class TraVerseAppController: ObservableObject {
         try? bridge.loadPersistedState()
         store.activeRegionPackTotalHexCount = 120
         store.atlasMap.activePackName = "Москва"
+        store.updateUnlockedTerritoryStats(
+            unlockedHexCount: bridge.shareableUnlockedCellIDs().count,
+            totalHexCount: 120
+        )
         store.applyGarageBikes(bridge.persistedBikesWithMileageSnapshot())
         store.refreshTerritoryDashboard()
         store.refreshRideHistory()
@@ -1094,6 +1174,73 @@ private final class TraVerseAppController: ObservableObject {
         guard let store else { return }
         questVariantIndex += 1
         await computeAndApplyQuest(for: store, variantIndex: questVariantIndex, updatePackMount: false)
+    }
+
+    private func computeExactWaypointRoute(
+        waypoints: [PlannedWaypoint],
+        riderOrigin: RedactedGeoPoint?,
+        returnToOrigin: Bool,
+        profile: BikeValhallaProfile,
+        preferences: TraVerseRoutingPreferences
+    ) async -> ExactWaypointComputedRoute? {
+        questGeneration &+= 1
+        guard let packDirectory = activePackDirectory,
+              let bridge = runtimeBridge,
+              !waypoints.isEmpty else {
+            return nil
+        }
+        let regionName = activePackDisplayName
+        let packId = packDirectory.lastPathComponent
+        let bbox = activePackBBox.map {
+            RegionPackCatalogBBox(minLon: $0.minLon, minLat: $0.minLat, maxLon: $0.maxLon, maxLat: $0.maxLat)
+        }
+        return await Task.detached(priority: .userInitiated) {
+            try? bridge.computeExactWaypointRoute(
+                waypoints: waypoints,
+                riderOrigin: riderOrigin,
+                activePackBBox: bbox,
+                returnToOrigin: returnToOrigin,
+                packDirectory: packDirectory,
+                packId: packId,
+                profile: profile,
+                preferences: preferences,
+                regionName: regionName
+            )
+        }.value
+    }
+
+    private func computeSmartFogLoop(
+        preset: LoopDistancePreset,
+        strategy: FogLoopStrategy,
+        variantIndex: Int,
+        profile: BikeValhallaProfile,
+        preferences: TraVerseRoutingPreferences
+    ) async -> SmartFogLoopResult? {
+        questGeneration &+= 1
+        guard let packDirectory = activePackDirectory,
+              let bridge = runtimeBridge else {
+            return nil
+        }
+        let regionName = activePackDisplayName
+        let packId = packDirectory.lastPathComponent
+        let bbox = activePackBBox.map {
+            RegionPackCatalogBBox(minLon: $0.minLon, minLat: $0.minLat, maxLon: $0.maxLon, maxLat: $0.maxLat)
+        }
+        let origin = store?.latestUserLocation ?? activePackCenter
+        return await Task.detached(priority: .userInitiated) {
+            try? bridge.computeSmartFogLoop(
+                riderOrigin: origin,
+                activePackBBox: bbox,
+                preset: preset,
+                strategy: strategy,
+                packDirectory: packDirectory,
+                packId: packId,
+                profile: profile,
+                preferences: preferences,
+                regionName: regionName,
+                variantIndex: variantIndex
+            )
+        }.value
     }
 
     private func computeManualRoute(

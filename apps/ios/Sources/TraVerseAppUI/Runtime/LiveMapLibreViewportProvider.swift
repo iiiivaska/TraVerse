@@ -50,9 +50,11 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
     public let syncPrivacyZone: Bool
     public let syncUserLocation: Bool
     public let syncManualHexes: Bool
+    public let syncExactWaypoints: Bool
+    public let syncElevationScrub: Bool
 
     public var needsAnyOverlaySync: Bool {
-        syncFog || syncRoute || syncPrivacyZone || syncUserLocation || syncManualHexes
+        syncFog || syncRoute || syncPrivacyZone || syncUserLocation || syncManualHexes || syncExactWaypoints || syncElevationScrub
     }
 
     public init(
@@ -61,7 +63,9 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
         syncRoute: Bool,
         syncPrivacyZone: Bool,
         syncUserLocation: Bool,
-        syncManualHexes: Bool = false
+        syncManualHexes: Bool = false,
+        syncExactWaypoints: Bool = false,
+        syncElevationScrub: Bool = false
     ) {
         self.reloadStyle = reloadStyle
         self.syncFog = syncFog
@@ -69,6 +73,8 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
         self.syncPrivacyZone = syncPrivacyZone
         self.syncUserLocation = syncUserLocation
         self.syncManualHexes = syncManualHexes
+        self.syncExactWaypoints = syncExactWaypoints
+        self.syncElevationScrub = syncElevationScrub
     }
 
     public static let allOverlays = MapOverlaySyncPlan(
@@ -77,7 +83,9 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
         syncRoute: true,
         syncPrivacyZone: true,
         syncUserLocation: true,
-        syncManualHexes: true
+        syncManualHexes: true,
+        syncExactWaypoints: true,
+        syncElevationScrub: true
     )
 
     public static func compute(
@@ -93,9 +101,13 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
         privacyRadiusChanged: Bool,
         userLocationChanged: Bool,
         locationAuthorizedChanged: Bool,
-        manualHexRevisionChanged: Bool = false
+        manualHexRevisionChanged: Bool = false,
+        themePresetChanged: Bool = false,
+        layersVisibilityChanged: Bool = false,
+        exactWaypointsRevisionChanged: Bool = false,
+        elevationScrubRevisionChanged: Bool = false
     ) -> MapOverlaySyncPlan {
-        let reloadStyle = themeModeChanged || reliefModeChanged || providerChanged || basemapChanged
+        let reloadStyle = themePresetChanged || themeModeChanged || reliefModeChanged || layersVisibilityChanged || providerChanged || basemapChanged
         if reloadStyle {
             return MapOverlaySyncPlan(
                 reloadStyle: true,
@@ -103,7 +115,9 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
                 syncRoute: false,
                 syncPrivacyZone: false,
                 syncUserLocation: false,
-                syncManualHexes: false
+                syncManualHexes: false,
+                syncExactWaypoints: false,
+                syncElevationScrub: false
             )
         }
         let syncFog = fogVisibilityChanged || revisionChanged || styleChanged || privacyZoneMaskedChanged
@@ -111,13 +125,17 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
         let syncPrivacyZone = styleChanged || privacyPreviewChanged || privacyRadiusChanged
         let syncUserLocation = styleChanged || userLocationChanged || locationAuthorizedChanged
         let syncManualHexes = styleChanged || manualHexRevisionChanged
+        let syncExactWaypoints = styleChanged || exactWaypointsRevisionChanged
+        let syncElevationScrub = styleChanged || elevationScrubRevisionChanged
         return MapOverlaySyncPlan(
             reloadStyle: false,
             syncFog: syncFog,
             syncRoute: syncRoute,
             syncPrivacyZone: syncPrivacyZone,
             syncUserLocation: syncUserLocation,
-            syncManualHexes: syncManualHexes
+            syncManualHexes: syncManualHexes,
+            syncExactWaypoints: syncExactWaypoints,
+            syncElevationScrub: syncElevationScrub
         )
     }
 }
@@ -126,8 +144,11 @@ public enum FogLayerZOrderPolicy {
     public static let aboveFogLayerIds: Set<String> = [
         "manual-hex-fill",
         "manual-hex-stroke",
+        "route-casing",
         "route",
         "manual-hex-pins",
+        "exact-waypoint-pins",
+        "elevation-scrub-marker",
         "privacy-zone-fill",
         "privacy-zone-stroke",
         "privacy-zone-center",
@@ -138,6 +159,12 @@ public enum FogLayerZOrderPolicy {
     public static func lowestAnchorLayerId(in existingLayerIds: [String]) -> String? {
         existingLayerIds.first(where: { aboveFogLayerIds.contains($0) })
     }
+}
+
+public enum RouteLineLayerPolicy {
+    public static let routeCasingLayerId = "route-casing"
+    public static let routeLayerId = "route"
+    public static let routeUsesDashPattern = false
 }
 
 @MainActor
@@ -151,12 +178,21 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     public var debugInitialZoomLevel: Double?
     public private(set) var route: [RedactedGeoPoint]
     public private(set) var manualSelectedHexes: [ManualSelectedRouteHex] = []
+    public private(set) var exactWaypoints: [PlannedWaypoint] = []
+    public private(set) var elevationScrubCoordinate: RedactedGeoPoint?
     private(set) var cells: [FogCellInput]
     @Published private(set) var revision: UInt64 = 0
     @Published public private(set) var manualHexRevision: UInt64 = 0
+    @Published public private(set) var exactWaypointsRevision: UInt64 = 0
+    @Published public private(set) var elevationScrubRevision: UInt64 = 0
     @Published public private(set) var recenterRevision: UInt64 = 0
+    @Published public private(set) var cameraTrackingRevision: UInt64 = 0
+    @Published public private(set) var dynamicBottomInset: Double?
     @Published public private(set) var latestUserLocation: RedactedGeoPoint?
     @Published public private(set) var privacyZonePreviewCenter: RedactedGeoPoint?
+    public var onRouteBuilderTapWithHitRadius: (@MainActor (_ coordinate: RedactedGeoPoint, _ hitRadiusMeters: Double) -> Void)?
+    public var onDragExactWaypoint: (@MainActor (_ waypointId: String, _ coordinate: RedactedGeoPoint, _ isEnded: Bool) -> Void)?
+    public var onUserCameraGesture: (@MainActor (_ bearingDeg: Double) -> Void)?
     public private(set) var maskedPrivacyZones: [NativeCircle] = []
     private var reloadID: UInt64 = 0
     private let viewports = NSHashTable<AtlasFogViewport>.weakObjects()
@@ -296,6 +332,28 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         guard manualSelectedHexes != hexes else { return }
         manualSelectedHexes = hexes
         manualHexRevision &+= 1
+    }
+
+    public func updateExactWaypoints(_ waypoints: [PlannedWaypoint]) {
+        guard exactWaypoints != waypoints else { return }
+        exactWaypoints = waypoints
+        exactWaypointsRevision &+= 1
+    }
+
+    public func updateElevationScrubCoordinate(_ coordinate: RedactedGeoPoint?) {
+        guard elevationScrubCoordinate != coordinate else { return }
+        elevationScrubCoordinate = coordinate
+        elevationScrubRevision &+= 1
+    }
+
+    public func setDynamicBottomInset(_ inset: Double?) {
+        let normalized = inset.flatMap { $0.isFinite ? max(0.0, $0) : nil }
+        guard dynamicBottomInset != normalized else { return }
+        dynamicBottomInset = normalized
+    }
+
+    public func requestCameraTrackingSync() {
+        cameraTrackingRevision &+= 1
     }
 
     public static func installedPackDirectories(in regionPacksRoot: URL) -> [URL] {
@@ -818,7 +876,11 @@ private struct LiveAtlasMapHost: View {
             latestUserLocation: provider.latestUserLocation,
             revision: provider.revision,
             manualHexRevision: provider.manualHexRevision,
+            exactWaypointsRevision: provider.exactWaypointsRevision,
+            elevationScrubRevision: provider.elevationScrubRevision,
             recenterRevision: provider.recenterRevision,
+            cameraTrackingRevision: provider.cameraTrackingRevision,
+            dynamicBottomInset: provider.dynamicBottomInset,
             privacyPreviewCenter: provider.privacyZonePreviewCenter,
             settings: settings,
             select: select
@@ -837,7 +899,11 @@ private struct AtlasMapView: UIViewRepresentable {
     let latestUserLocation: RedactedGeoPoint?
     let revision: UInt64
     let manualHexRevision: UInt64
+    let exactWaypointsRevision: UInt64
+    let elevationScrubRevision: UInt64
     let recenterRevision: UInt64
+    let cameraTrackingRevision: UInt64
+    let dynamicBottomInset: Double?
     let privacyPreviewCenter: RedactedGeoPoint?
     let settings: TraVerseMapViewportContext
     let select: ((RedactedGeoPoint) -> Void)?
@@ -847,8 +913,14 @@ private struct AtlasMapView: UIViewRepresentable {
     }
 
     private var viewDockInset: CGFloat {
+        if let dynamicBottomInset {
+            return CGFloat(dynamicBottomInset)
+        }
+        if let overrideInset = settings.bottomInsetOverride {
+            return CGFloat(overrideInset)
+        }
         switch settings.style {
-        case .atlasCorridor, .reliefHillshade: return theme.metrics.touchHudPrimary * 3.8
+        case .atlasCorridor, .reliefHillshade: return theme.metrics.touchHudPrimary * 2.2
         case .sunlightActiveRide: return theme.metrics.touchHudPrimary * 3.5
         default: return 0
         }
@@ -884,8 +956,12 @@ private struct AtlasMapView: UIViewRepresentable {
             style: settings.style,
             isLocationAuthorized: settings.isLocationAuthorized
         )
-        map.logoView.isHidden = isPostcard
-        map.attributionButton.isHidden = isPostcard
+        map.logoView.isHidden = isPostcard || settings.style == .coldStartFog
+        map.attributionButton.isHidden = isPostcard || settings.style == .coldStartFog
+        map.logoViewPosition = .bottomLeft
+        map.attributionButtonPosition = .bottomLeft
+        map.attributionButtonMargins = CGPoint(x: 102, y: 6)
+        map.compassView.isHidden = true
         map.isScrollEnabled = !isPostcard
         map.isZoomEnabled = !isPostcard
         map.isRotateEnabled = !isPostcard
@@ -917,6 +993,18 @@ private struct AtlasMapView: UIViewRepresentable {
         provider.registerMapView(map, style: settings.style)
         if let style = map.style { context.coordinator.mapView(map, didFinishLoading: style) }
         map.addGestureRecognizer(UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:))))
+        let longPress = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.longPressed(_:)))
+        longPress.minimumPressDuration = 0.22
+        longPress.delegate = context.coordinator
+        map.addGestureRecognizer(longPress)
+        let panObserver = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.userCameraGestureObserved(_:)))
+        panObserver.delegate = context.coordinator
+        panObserver.cancelsTouchesInView = false
+        map.addGestureRecognizer(panObserver)
+        let rotateObserver = UIRotationGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.userCameraGestureObserved(_:)))
+        rotateObserver.delegate = context.coordinator
+        rotateObserver.cancelsTouchesInView = false
+        map.addGestureRecognizer(rotateObserver)
         return map
     }
 
@@ -924,8 +1012,10 @@ private struct AtlasMapView: UIViewRepresentable {
         let delegate = context.coordinator
         let previous = delegate.view
         let basemapChanged = previous.basemap != basemap || previous.packBBox != packBBox || previous.overviewBasemap != overviewBasemap
-        // INVARIANT: Reloading map.styleJSON tears down PMTiles vector tiles and causes blank-map flashes; only reload styleJSON when basemap, theme mode, relief 3D style, or provider identity changes.
-        // Pure 1Hz GPS ticks and Privacy Zone radius drags update only their MLNShapeSource in-place without triggering fog submitViewport overscan.
+        let layersChanged = previous.settings.isCyclewaysVisible != settings.isCyclewaysVisible
+            || previous.settings.isContoursVisible != settings.isContoursVisible
+            || previous.settings.isBuildings3DVisible != settings.isBuildings3DVisible
+        // INVARIANT: Reloading map.styleJSON tears down PMTiles vector tiles and causes blank-map flashes; only reload styleJSON when basemap, theme preset/mode, relief/layer style, or provider identity changes.
         let syncPlan = MapOverlaySyncPlan.compute(
             themeModeChanged: previous.theme.mode != theme.mode,
             reliefModeChanged: previous.settings.isReliefMode != settings.isReliefMode,
@@ -939,15 +1029,22 @@ private struct AtlasMapView: UIViewRepresentable {
             privacyRadiusChanged: previous.settings.privacyRadiusMeters != settings.privacyRadiusMeters,
             userLocationChanged: previous.latestUserLocation != latestUserLocation,
             locationAuthorizedChanged: previous.settings.isLocationAuthorized != settings.isLocationAuthorized,
-            manualHexRevisionChanged: previous.manualHexRevision != manualHexRevision
+            manualHexRevisionChanged: previous.manualHexRevision != manualHexRevision,
+            themePresetChanged: previous.theme.preset != theme.preset,
+            layersVisibilityChanged: layersChanged,
+            exactWaypointsRevisionChanged: previous.exactWaypointsRevision != exactWaypointsRevision,
+            elevationScrubRevisionChanged: previous.elevationScrubRevision != elevationScrubRevision
         )
         let recenterRequested = previous.recenterRevision != recenterRevision
+        let cameraTrackingRequested = previous.cameraTrackingRevision != cameraTrackingRevision
+            || previous.settings.cameraTrackingMode != settings.cameraTrackingMode
+            || abs(previous.settings.cameraBearingDeg - settings.cameraBearingDeg) >= 1.5
+            || abs(previous.settings.cameraPitchDeg - settings.cameraPitchDeg) >= 1.5
 
         delegate.view = self
         provider.registerMapView(map, style: settings.style)
 
         let isPostcard = settings.style == .sharePostcard
-        // INVARIANT: Never enable showsUserLocation while .notDetermined — MapLibre's MLNLocationManager would prematurely trigger the iOS GPS prompt on Welcome and bypass #166 delayed start.
         let shouldShowLocation = LiveMapLibreViewportProvider.shouldShowUserLocation(
             style: settings.style,
             isLocationAuthorized: settings.isLocationAuthorized
@@ -955,13 +1052,19 @@ private struct AtlasMapView: UIViewRepresentable {
         if map.showsUserLocation != shouldShowLocation {
             map.showsUserLocation = shouldShowLocation
         }
-        map.logoView.isHidden = isPostcard
-        map.attributionButton.isHidden = isPostcard
-        map.isScrollEnabled = !isPostcard
+        map.logoView.isHidden = isPostcard || settings.style == .coldStartFog
+        map.attributionButton.isHidden = isPostcard || settings.style == .coldStartFog
+        map.logoViewPosition = .bottomLeft
+        map.attributionButtonPosition = .bottomLeft
+        map.attributionButtonMargins = CGPoint(x: 102, y: 6)
+        map.compassView.isHidden = true
+        if delegate.draggingWaypointId == nil {
+            map.isScrollEnabled = !isPostcard
+        }
         map.isZoomEnabled = !isPostcard
         map.isRotateEnabled = !isPostcard
         map.isPitchEnabled = !isPostcard
-        if previous.settings.style != settings.style {
+        if abs(map.contentInset.top - viewTopInset) > 0.5 || abs(map.contentInset.bottom - viewDockInset) > 0.5 {
             map.contentInset.top = viewTopInset
             map.contentInset.bottom = viewDockInset
         }
@@ -995,7 +1098,7 @@ private struct AtlasMapView: UIViewRepresentable {
             map.setCenter(
                 CLLocationCoordinate2D(latitude: liveUser.latDeg, longitude: liveUser.lonDeg),
                 zoomLevel: max(map.zoomLevel, 14),
-                animated: true
+                animated: settings.animateCamera
             )
         }
 
@@ -1008,11 +1111,20 @@ private struct AtlasMapView: UIViewRepresentable {
             if resolved.usedRealLocation {
                 delegate.hasAutoCenteredOnUserLocation = true
             }
-            map.setCenter(
-                CLLocationCoordinate2D(latitude: resolved.coordinate.latDeg, longitude: resolved.coordinate.lonDeg),
-                zoomLevel: max(map.zoomLevel, 14),
-                animated: true
-            )
+            let camera = map.camera
+            camera.centerCoordinate = CLLocationCoordinate2D(latitude: resolved.coordinate.latDeg, longitude: resolved.coordinate.lonDeg)
+            camera.heading = settings.cameraBearingDeg
+            camera.pitch = CGFloat(settings.isReliefMode ? max(42.0, settings.cameraPitchDeg) : settings.cameraPitchDeg)
+            map.setCamera(camera, withDuration: settings.animateCamera ? 0.30 : 0.0, animationTimingFunction: nil)
+        } else if cameraTrackingRequested && !isPostcard && settings.style != .privacyZoneEditor {
+            let camera = map.camera
+            if settings.cameraTrackingMode != .freePan,
+               let liveUser = Self.validCoordinate(from: map.userLocation?.location) ?? latestUserLocation {
+                camera.centerCoordinate = CLLocationCoordinate2D(latitude: liveUser.latDeg, longitude: liveUser.lonDeg)
+            }
+            camera.heading = settings.cameraBearingDeg
+            camera.pitch = CGFloat(settings.isReliefMode ? max(42.0, settings.cameraPitchDeg) : settings.cameraPitchDeg)
+            map.setCamera(camera, withDuration: settings.animateCamera ? 0.24 : 0.0, animationTimingFunction: nil)
         }
     }
 
@@ -1026,15 +1138,20 @@ private struct AtlasMapView: UIViewRepresentable {
         return RedactedGeoPoint(latDeg: location.coordinate.latitude, lonDeg: location.coordinate.longitude)
     }
 
-    @MainActor final class Coordinator: NSObject, @preconcurrency MLNMapViewDelegate {
+    @MainActor final class Coordinator: NSObject, @preconcurrency MLNMapViewDelegate, UIGestureRecognizerDelegate {
         private static let fogLayerId = "fog"
         private static let manualHexPolygonsSourceId = "manual-hex-polygons-source"
         private static let manualHexFillLayerId = "manual-hex-fill"
         private static let manualHexStrokeLayerId = "manual-hex-stroke"
         private static let manualHexPinsSourceId = "manual-hex-pins-source"
         private static let manualHexPinsLayerId = "manual-hex-pins"
+        private static let exactWaypointsSourceId = "exact-waypoint-pins-source"
+        private static let exactWaypointsLayerId = "exact-waypoint-pins"
+        private static let elevationScrubSourceId = "elevation-scrub-source"
+        private static let elevationScrubLayerId = "elevation-scrub-marker"
         private static let routeSourceId = "planned-route"
-        private static let routeLayerId = "route"
+        private static let routeCasingLayerId = RouteLineLayerPolicy.routeCasingLayerId
+        private static let routeLayerId = RouteLineLayerPolicy.routeLayerId
         private static let userLocationSourceId = "user-location-source"
         private static let userLocationHaloLayerId = "user-location-halo"
         private static let userLocationDotLayerId = "user-location-dot"
@@ -1047,11 +1164,19 @@ private struct AtlasMapView: UIViewRepresentable {
         var view: AtlasMapView
         let viewport: AtlasFogViewport?
         var hasAutoCenteredOnUserLocation = false
+        var draggingWaypointId: String?
 
         init(_ view: AtlasMapView) {
             self.view = view
             let shouldMaskPrivacy = view.settings.style == .sharePostcard && view.settings.privacyZoneMasked
             viewport = try? view.provider.openViewport(excludesPrivacyZones: shouldMaskPrivacy)
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            if gestureRecognizer is UILongPressGestureRecognizer {
+                return draggingWaypointId == nil
+            }
+            return true
         }
 
         func style(_ view: AtlasMapView) -> String {
@@ -1060,18 +1185,80 @@ private struct AtlasMapView: UIViewRepresentable {
                 packBBox: view.packBBox,
                 overviewBasemap: view.overviewBasemap,
                 theme: view.theme,
-                relief: view.settings.isReliefMode
+                relief: view.settings.isReliefMode,
+                cyclewaysVisible: view.settings.isCyclewaysVisible,
+                contoursVisible: view.settings.isContoursVisible,
+                buildingsVisible: view.settings.isBuildings3DVisible
             )) ?? "{}"
+        }
+
+        @objc func userCameraGestureObserved(_ gesture: UIGestureRecognizer) {
+            guard gesture.state == .began,
+                  let map = gesture.view as? MLNMapView,
+                  draggingWaypointId == nil else { return }
+            view.provider.onUserCameraGesture?(map.camera.heading)
         }
 
         @objc func tapped(_ gesture: UITapGestureRecognizer) {
             guard let map = gesture.view as? MLNMapView else { return }
-            let point = map.convert(gesture.location(in: map), toCoordinateFrom: map)
+            let location = gesture.location(in: map)
+            let point = map.convert(location, toCoordinateFrom: map)
             let geoPoint = RedactedGeoPoint(latDeg: point.latitude, lonDeg: point.longitude)
             if view.settings.style == .privacyZoneEditor, view.select != nil {
                 view.provider.setPrivacyZonePreviewCenter(geoPoint)
             }
+            if view.settings.isRouteBuilderActive, let routeTap = view.provider.onRouteBuilderTapWithHitRadius {
+                let hitMeters = ExactWaypointRouteBuilder.hitRadiusMetersForZoom(
+                    zoomLevel: map.zoomLevel,
+                    latitudeDeg: point.latitude
+                )
+                routeTap(geoPoint, hitMeters)
+                return
+            }
             view.select?(geoPoint)
+        }
+
+        @objc func longPressed(_ gesture: UILongPressGestureRecognizer) {
+            guard let map = gesture.view as? MLNMapView,
+                  view.settings.isRouteBuilderActive else { return }
+            let location = gesture.location(in: map)
+            let coord = map.convert(location, toCoordinateFrom: map)
+            let geoPoint = RedactedGeoPoint(latDeg: coord.latitude, lonDeg: coord.longitude)
+
+            switch gesture.state {
+            case .began:
+                var bestId: String?
+                var bestScreenDist: CGFloat = 32.0
+                for pin in view.provider.exactWaypoints {
+                    let pt = map.convert(
+                        CLLocationCoordinate2D(latitude: pin.coordinate.latDeg, longitude: pin.coordinate.lonDeg),
+                        toPointTo: map
+                    )
+                    let dist = hypot(pt.x - location.x, pt.y - location.y)
+                    if dist <= bestScreenDist {
+                        bestScreenDist = dist
+                        bestId = pin.id
+                    }
+                }
+                guard let hitId = bestId else { return }
+                draggingWaypointId = hitId
+                map.isScrollEnabled = false
+                TvHaptics.trigger(.mediumImpact)
+                view.provider.onDragExactWaypoint?(hitId, geoPoint, false)
+
+            case .changed:
+                guard let activeId = draggingWaypointId else { return }
+                view.provider.onDragExactWaypoint?(activeId, geoPoint, false)
+
+            case .ended, .cancelled, .failed:
+                guard let activeId = draggingWaypointId else { return }
+                draggingWaypointId = nil
+                map.isScrollEnabled = (view.settings.style != .sharePostcard)
+                view.provider.onDragExactWaypoint?(activeId, geoPoint, true)
+
+            default:
+                break
+            }
         }
 
         func mapViewRegionIsChanging(_ map: MLNMapView) {
@@ -1126,8 +1313,14 @@ private struct AtlasMapView: UIViewRepresentable {
             if plan.syncRoute {
                 syncRouteOverlay(on: style)
             }
-            if plan.syncManualHexes || plan.syncRoute {
-                ensureManualHexPinsAboveRoute(on: style)
+            if plan.syncExactWaypoints {
+                syncExactWaypointPins(on: style)
+            }
+            if plan.syncElevationScrub {
+                syncElevationScrubMarker(on: style)
+            }
+            if plan.syncManualHexes || plan.syncExactWaypoints || plan.syncElevationScrub || plan.syncRoute {
+                ensurePinsAboveRoute(on: style)
             }
             if plan.syncPrivacyZone {
                 syncPrivacyZoneOverlay(on: map, style: style)
@@ -1210,31 +1403,106 @@ private struct AtlasMapView: UIViewRepresentable {
             }
         }
 
-        private func ensureManualHexPinsAboveRoute(on style: MLNStyle) {
-            guard let pinLayer = style.layer(withIdentifier: Self.manualHexPinsLayerId),
-                  let routeLayer = style.layer(withIdentifier: Self.routeLayerId) else { return }
-            let layerIds = style.layers.map(\.identifier)
-            guard let pinIdx = layerIds.firstIndex(of: Self.manualHexPinsLayerId),
-                  let routeIdx = layerIds.firstIndex(of: Self.routeLayerId),
-                  pinIdx < routeIdx else { return }
-            style.removeLayer(pinLayer)
-            style.insertLayer(pinLayer, above: routeLayer)
+        private func ensurePinsAboveRoute(on style: MLNStyle) {
+            guard let routeLayer = style.layer(withIdentifier: Self.routeLayerId) else { return }
+            for topLayerId in [Self.manualHexPinsLayerId, Self.exactWaypointsLayerId, Self.elevationScrubLayerId] {
+                guard let topLayer = style.layer(withIdentifier: topLayerId) else { continue }
+                let layerIds = style.layers.map(\.identifier)
+                if let topIdx = layerIds.firstIndex(of: topLayerId),
+                   let routeIdx = layerIds.firstIndex(of: Self.routeLayerId),
+                   topIdx < routeIdx {
+                    style.removeLayer(topLayer)
+                    style.insertLayer(topLayer, above: routeLayer)
+                }
+            }
         }
 
-        private static func renderNumberedAmberPinImage(
+        private func syncExactWaypointPins(on style: MLNStyle) {
+            let pins = view.provider.exactWaypoints
+            guard view.settings.style == .atlasCorridor, !pins.isEmpty else {
+                if let layer = style.layer(withIdentifier: Self.exactWaypointsLayerId) {
+                    style.removeLayer(layer)
+                }
+                if let source = style.source(withIdentifier: Self.exactWaypointsSourceId) {
+                    style.removeSource(source)
+                }
+                return
+            }
+
+            for pinNumber in 1...ExactWaypointRouteBuilder.maxWaypoints {
+                let imageName = "exact-waypoint-pin-\(pinNumber)"
+                if let rendered = Self.renderExactWaypointPinImage(number: pinNumber, theme: view.theme) {
+                    style.setImage(rendered, forName: imageName)
+                }
+            }
+
+            let features: [MLNPointFeature] = pins.enumerated().map { idx, pin in
+                let feature = MLNPointFeature()
+                feature.coordinate = CLLocationCoordinate2D(latitude: pin.coordinate.latDeg, longitude: pin.coordinate.lonDeg)
+                let num = min(max(idx + 1, 1), ExactWaypointRouteBuilder.maxWaypoints)
+                feature.attributes = ["icon": "exact-waypoint-pin-\(num)"]
+                return feature
+            }
+            let collection = MLNShapeCollectionFeature(shapes: features)
+
+            if let source = style.source(withIdentifier: Self.exactWaypointsSourceId) as? MLNShapeSource {
+                source.shape = collection
+            } else {
+                let source = MLNShapeSource(identifier: Self.exactWaypointsSourceId, shape: collection, options: nil)
+                style.addSource(source)
+                let layer = MLNSymbolStyleLayer(identifier: Self.exactWaypointsLayerId, source: source)
+                layer.iconImageName = NSExpression(forKeyPath: "icon")
+                layer.iconAllowsOverlap = NSExpression(forConstantValue: true)
+                layer.iconIgnoresPlacement = NSExpression(forConstantValue: true)
+                style.addLayer(layer)
+            }
+        }
+
+        private func syncElevationScrubMarker(on style: MLNStyle) {
+            guard let coord = view.provider.elevationScrubCoordinate,
+                  view.settings.style == .atlasCorridor || view.settings.style == .reliefHillshade else {
+                if let layer = style.layer(withIdentifier: Self.elevationScrubLayerId) {
+                    style.removeLayer(layer)
+                }
+                if let source = style.source(withIdentifier: Self.elevationScrubSourceId) {
+                    style.removeSource(source)
+                }
+                return
+            }
+
+            let feature = MLNPointFeature()
+            feature.coordinate = CLLocationCoordinate2D(latitude: coord.latDeg, longitude: coord.lonDeg)
+            if let source = style.source(withIdentifier: Self.elevationScrubSourceId) as? MLNShapeSource {
+                source.shape = feature
+            } else {
+                let source = MLNShapeSource(identifier: Self.elevationScrubSourceId, shape: feature, options: nil)
+                style.addSource(source)
+                let layer = MLNCircleStyleLayer(identifier: Self.elevationScrubLayerId, source: source)
+                let fillColor: UIColor = .init(view.theme.colors.accentPrimary)
+                let borderColor: UIColor = .init(view.theme.colors.mapPinBorder)
+                layer.circleRadius = NSExpression(forConstantValue: 7.5)
+                layer.circleColor = NSExpression(forConstantValue: fillColor)
+                layer.circleStrokeColor = NSExpression(forConstantValue: borderColor)
+                layer.circleStrokeWidth = NSExpression(forConstantValue: 2.5)
+                style.addLayer(layer)
+            }
+        }
+
+        private static func renderExactWaypointPinImage(
             number: Int,
             theme: TvTheme
         ) -> UIImage? {
             let diameter = theme.metrics.spacingXl + theme.metrics.spacingXs
-            let borderWidth = theme.elevation.dock.sunlightBorderWidth
+            let borderWidth = theme.elevation.dock.sunlightBorderWidth + theme.elevation.cardSubtle.sunlightBorderWidth * 0.5
             let badge = ZStack {
                 Circle()
-                    .fill(theme.colors.accentAmber)
+                    .fill(theme.colors.mapPinFill)
                 Circle()
-                    .strokeBorder(theme.colors.surfaceDock, lineWidth: borderWidth)
+                    .strokeBorder(theme.colors.mapPinBorder, lineWidth: borderWidth)
                 Text("\(number)")
-                    .tvTextStyle(theme.typography.monoCapsule)
-                    .foregroundStyle(theme.colors.hudManeuverInk)
+                    .tvTextStyle(theme.typography.captionMetric)
+                    .fontWeight(.bold)
+                    .foregroundStyle(theme.colors.mapPinInk)
             }
             .frame(width: diameter, height: diameter)
             .tvTheme(theme)
@@ -1242,6 +1510,13 @@ private struct AtlasMapView: UIViewRepresentable {
             let renderer = ImageRenderer(content: badge)
             renderer.scale = UIScreen.main.scale
             return renderer.uiImage
+        }
+
+        private static func renderNumberedAmberPinImage(
+            number: Int,
+            theme: TvTheme
+        ) -> UIImage? {
+            renderExactWaypointPinImage(number: number, theme: theme)
         }
 
         private func syncUserLocationPuck(on map: MLNMapView, style: MLNStyle) {
@@ -1323,8 +1598,10 @@ private struct AtlasMapView: UIViewRepresentable {
                 : (view.provider.route.count >= 2 ? [view.provider.route] : [])
 
             guard !routeSegments.isEmpty else {
-                if let existingLayer = style.layer(withIdentifier: Self.routeLayerId) {
-                    style.removeLayer(existingLayer)
+                for layerId in [Self.routeLayerId, Self.routeCasingLayerId] {
+                    if let existingLayer = style.layer(withIdentifier: layerId) {
+                        style.removeLayer(existingLayer)
+                    }
                 }
                 if let existingSource = style.source(withIdentifier: Self.routeSourceId) {
                     style.removeSource(existingSource)
@@ -1341,29 +1618,45 @@ private struct AtlasMapView: UIViewRepresentable {
             let stroke: UIColor = isPostcardTrack
                 ? .init(view.theme.colors.mapTrack)
                 : .init(view.theme.colors.mapPlannedRoute)
-            let lineWidth: NSNumber = isPostcardTrack ? 4.5 : 3.6
+            let casingColor: UIColor = .init(view.theme.colors.mapRouteCasing)
+            let lineWidth = NSNumber(value: isPostcardTrack ? 4.5 : Double(view.theme.mapFog.routeWidth))
+            let casingWidth = NSNumber(value: isPostcardTrack ? 7.5 : Double(view.theme.mapFog.routeCasingWidth))
 
             if let existingSource = style.source(withIdentifier: Self.routeSourceId) as? MLNShapeSource {
                 existingSource.shape = shape
+                if let existingCasing = style.layer(withIdentifier: Self.routeCasingLayerId) as? MLNLineStyleLayer {
+                    existingCasing.lineColor = NSExpression(forConstantValue: casingColor)
+                    existingCasing.lineWidth = NSExpression(forConstantValue: casingWidth)
+                    existingCasing.lineDashPattern = nil
+                }
                 if let existingLayer = style.layer(withIdentifier: Self.routeLayerId) as? MLNLineStyleLayer {
                     existingLayer.lineColor = NSExpression(forConstantValue: stroke)
                     existingLayer.lineWidth = NSExpression(forConstantValue: lineWidth)
-                    existingLayer.lineDashPattern = isPostcardTrack ? nil : NSExpression(forConstantValue: [7, 6])
+                    existingLayer.lineDashPattern = nil
                 }
                 return
             }
 
             let source = MLNShapeSource(identifier: Self.routeSourceId, shape: shape, options: nil)
             style.addSource(source)
+
+            // INVARIANT: TraVerse 2.0 Anti-Slop Law #7 — planned/active route is ALWAYS a 100% solid 2-layer cased line (zero dashes).
+            let casingLayer = MLNLineStyleLayer(identifier: Self.routeCasingLayerId, source: source)
+            casingLayer.lineColor = NSExpression(forConstantValue: casingColor)
+            casingLayer.lineWidth = NSExpression(forConstantValue: casingWidth)
+            casingLayer.lineCap = NSExpression(forConstantValue: "round")
+            casingLayer.lineJoin = NSExpression(forConstantValue: "round")
+            casingLayer.lineDashPattern = nil
+
             let layer = MLNLineStyleLayer(identifier: Self.routeLayerId, source: source)
             layer.lineColor = NSExpression(forConstantValue: stroke)
             layer.lineWidth = NSExpression(forConstantValue: lineWidth)
             layer.lineCap = NSExpression(forConstantValue: "round")
             layer.lineJoin = NSExpression(forConstantValue: "round")
-            if !isPostcardTrack {
-                layer.lineDashPattern = NSExpression(forConstantValue: [7, 6])
-            }
+            layer.lineDashPattern = nil
+
             style.addLayer(layer)
+            style.insertLayer(casingLayer, below: layer)
         }
 
         func syncPrivacyZoneOverlay(on map: MLNMapView, style overrideStyle: MLNStyle? = nil) {

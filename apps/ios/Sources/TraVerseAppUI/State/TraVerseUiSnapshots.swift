@@ -39,6 +39,24 @@ public enum TraVerseBuildEntitlementPolicy {
     }
 }
 
+public enum TraVerseVisualThemeSelection: String, CaseIterable, Codable, Identifiable, Sendable, Equatable, Hashable {
+    case auto
+    case cube
+    case horizon
+    case vice
+
+    public var id: String { rawValue }
+
+    public var displayNameRu: String {
+        switch self {
+        case .auto: return "Авто"
+        case .cube: return "Cube"
+        case .horizon: return "Horizon"
+        case .vice: return "Vice"
+        }
+    }
+}
+
 public enum TraVerseThemePreference: String, CaseIterable, Identifiable, Sendable, Equatable, Hashable {
     case auto
     case light
@@ -343,10 +361,39 @@ public struct AtlasMapUiSnapshot: Sendable, Equatable {
     public var manualRouteTitle: String
     public var manualRouteToastMessage: String?
     public var manualRouteToastIsError: Bool
+    public var exactWaypoints: [PlannedWaypoint]
+    public var canUndoExactWaypoint: Bool
+    public var routingPreferences: TraVerseRoutingPreferences
+    public var smartLoopPreset: LoopDistancePreset
+    public var smartLoopStrategy: FogLoopStrategy
+    public var smartLoopVariantIndex: Int
+    public var smartLoopSectorTitle: String?
+    public var isCyclewaysLayerVisible: Bool
+    public var isContoursLayerVisible: Bool
+    public var isBuildings3DLayerVisible: Bool
+    public var elevationScrubFraction: Double?
+    public var elevationScrubMeters: Double?
+    public var elevationScrubDistanceKm: Double?
+    public var elevationScrubGradePercent: Double?
+    public var cameraTrackingMode: MapCameraTrackingMode
+    public var cameraBearingDeg: Double
+    public var cameraPitchDeg: Double
+    public var shouldShowCompassRose: Bool
+    public var animateCamera: Bool
+    public var gpsSignalQuality: GpsSignalQuality
+    public var gpsHorizontalAccuracyMeters: Double?
+    public var offlineCoverage: OfflineCoverageAssessment?
+    public var unlockedPercentTenths: Double
+
+    public var formattedUnlockedPercentRu: String {
+        let val = unlockedPercentTenths > 0 ? unlockedPercentTenths : Double(unlockedPercent)
+        let str = String(format: "%.1f", val).replacingOccurrences(of: ".", with: ",")
+        return "\(str)%"
+    }
 
     public init(
         isLoading: Bool = false,
-        locationTitle: String = "TRAVERSE · ЦЕНТР",
+        locationTitle: String = "Москва",
         unlockedPercent: Int = 49,
         unlockedHexCount: Int = 538,
         fogMode: TraVerseFogMode = .fogOfWar,
@@ -362,25 +409,25 @@ public struct AtlasMapUiSnapshot: Sendable, Equatable {
         activeDownloadProgress: Double = 0.68,
         hasOfflineDownloadInterruption: Bool = true,
         questEyebrowLight: String = "ВЕЛОКВЕСТ · 20 МИН · ОФЛАЙН ОК",
-        questTitleLight: String = "Ботанический квартал",
+        questTitleLight: String = "Свежий круг в туман",
         questSubtitleLight: String = "Утренний коридор к кромке тумана",
-        questPrimaryMetaLight: String = "6.8 КМ · +15 ГЕКСОВ H3",
+        questPrimaryMetaLight: String = "15.0 КМ · +18 ГЕКСОВ H3",
         questSecondaryMetaLight: String = "VALHALLA · ГОРОД",
         questEyebrowDark: String = "ВЕЧЕРНИЙ · 30 МИН",
         questTitleDark: String = "Набережная и старый шлюз",
         questSubtitleDark: String = "Освещённые велодорожки в туман",
-        questPrimaryMetaDark: String = "10.4 КМ · +24 ГЕКСА H3",
+        questPrimaryMetaDark: String = "15.0 КМ · +18 ГЕКСОВ H3",
         questSecondaryMetaDark: String = "VALHALLA · ГОРОД",
-        questEstimatedMinutes: Int = 20,
+        questEstimatedMinutes: Int = 45,
         questOriginNotice: String? = nil,
         isQuestUsingUserLocation: Bool = false,
         isUserOutsideInstalledPackBounds: Bool = false,
         locationStatusNotice: String? = nil,
-        reliefElevationGainText: String = "+142 М",
+        reliefElevationGainText: String = "+110 М",
         reliefMaxGradeText: String = "МАКС 5.4%",
-        reliefPeakLabel: String = "118 М · ПИК",
-        reliefSurfaceText: String = "+142 М · 82% АСФАЛЬТ",
-        reliefElevationSamplesMeters: [Double] = [84, 90, 108, 103, 118, 101, 93],
+        reliefPeakLabel: String = "148 М · ПИК",
+        reliefSurfaceText: String = "+110 М · 82% АСФАЛЬТ",
+        reliefElevationSamplesMeters: [Double] = [112, 118, 134, 128, 148, 131, 119],
         errorMessage: String? = nil,
         isManualRouteBuilderActive: Bool = false,
         manualSelectedHexes: [ManualSelectedRouteHex] = [],
@@ -392,9 +439,32 @@ public struct AtlasMapUiSnapshot: Sendable, Equatable {
         manualRouteHasDemData: Bool = false,
         manualRouteHasComputedRoute: Bool = false,
         manualRouteProfileTag: String = "VALHALLA · ГОРОД",
-        manualRouteTitle: String = "Ручной маршрут",
+        manualRouteTitle: String = "Свой маршрут",
         manualRouteToastMessage: String? = nil,
-        manualRouteToastIsError: Bool = false
+        manualRouteToastIsError: Bool = false,
+        exactWaypoints: [PlannedWaypoint] = [],
+        canUndoExactWaypoint: Bool = false,
+        routingPreferences: TraVerseRoutingPreferences = .default,
+        smartLoopPreset: LoopDistancePreset = .short15Km,
+        smartLoopStrategy: FogLoopStrategy = .maxNewHexes,
+        smartLoopVariantIndex: Int = 0,
+        smartLoopSectorTitle: String? = nil,
+        isCyclewaysLayerVisible: Bool = true,
+        isContoursLayerVisible: Bool = true,
+        isBuildings3DLayerVisible: Bool = true,
+        elevationScrubFraction: Double? = nil,
+        elevationScrubMeters: Double? = nil,
+        elevationScrubDistanceKm: Double? = nil,
+        elevationScrubGradePercent: Double? = nil,
+        cameraTrackingMode: MapCameraTrackingMode = .followNorthUp,
+        cameraBearingDeg: Double = 0.0,
+        cameraPitchDeg: Double = 0.0,
+        shouldShowCompassRose: Bool = false,
+        animateCamera: Bool = true,
+        gpsSignalQuality: GpsSignalQuality = .good,
+        gpsHorizontalAccuracyMeters: Double? = nil,
+        offlineCoverage: OfflineCoverageAssessment? = nil,
+        unlockedPercentTenths: Double = 18.4
     ) {
         self.isLoading = isLoading
         self.locationTitle = locationTitle
@@ -446,13 +516,36 @@ public struct AtlasMapUiSnapshot: Sendable, Equatable {
         self.manualRouteTitle = manualRouteTitle
         self.manualRouteToastMessage = manualRouteToastMessage
         self.manualRouteToastIsError = manualRouteToastIsError
+        self.exactWaypoints = exactWaypoints
+        self.canUndoExactWaypoint = canUndoExactWaypoint
+        self.routingPreferences = routingPreferences
+        self.smartLoopPreset = smartLoopPreset
+        self.smartLoopStrategy = smartLoopStrategy
+        self.smartLoopVariantIndex = smartLoopVariantIndex
+        self.smartLoopSectorTitle = smartLoopSectorTitle
+        self.isCyclewaysLayerVisible = isCyclewaysLayerVisible
+        self.isContoursLayerVisible = isContoursLayerVisible
+        self.isBuildings3DLayerVisible = isBuildings3DLayerVisible
+        self.elevationScrubFraction = elevationScrubFraction
+        self.elevationScrubMeters = elevationScrubMeters
+        self.elevationScrubDistanceKm = elevationScrubDistanceKm
+        self.elevationScrubGradePercent = elevationScrubGradePercent
+        self.cameraTrackingMode = cameraTrackingMode
+        self.cameraBearingDeg = cameraBearingDeg
+        self.cameraPitchDeg = cameraPitchDeg
+        self.shouldShowCompassRose = shouldShowCompassRose
+        self.animateCamera = animateCamera
+        self.gpsSignalQuality = gpsSignalQuality
+        self.gpsHorizontalAccuracyMeters = gpsHorizontalAccuracyMeters
+        self.offlineCoverage = offlineCoverage
+        self.unlockedPercentTenths = max(0.0, min(100.0, unlockedPercentTenths))
     }
 
     public static let previewDefault = AtlasMapUiSnapshot()
 
     public static let liveEmpty = AtlasMapUiSnapshot(
         isLoading: false,
-        locationTitle: "TRAVERSE · АТЛАС",
+        locationTitle: "Москва",
         unlockedPercent: 0,
         unlockedHexCount: 0,
         fogMode: .fogOfWar,
@@ -468,22 +561,23 @@ public struct AtlasMapUiSnapshot: Sendable, Equatable {
         activeDownloadProgress: 0.0,
         hasOfflineDownloadInterruption: false,
         questEyebrowLight: "ВЕЛОКВЕСТ · ОФЛАЙН",
-        questTitleLight: "Свободный заезд в туман",
-        questSubtitleLight: "Запись трека 1 Гц и открытие новых гексов",
-        questPrimaryMetaLight: "0.0 КМ · 0 ГЕКСОВ H3",
-        questSecondaryMetaLight: "GPS 1 ГЦ · ЛОКАЛЬНО",
+        questTitleLight: "Свежий круг в туман",
+        questSubtitleLight: "Прогулка по новым улицам",
+        questPrimaryMetaLight: "15.0 КМ · +0 ГЕКСОВ H3",
+        questSecondaryMetaLight: "ГОРОД",
         questEyebrowDark: "ВЕЧЕРНИЙ ВЫЕЗД · ОФЛАЙН",
-        questTitleDark: "Свободный заезд в туман",
-        questSubtitleDark: "Запись трека 1 Гц и открытие новых гексов",
-        questPrimaryMetaDark: "0.0 КМ · 0 ГЕКСОВ H3",
-        questSecondaryMetaDark: "GPS 1 ГЦ · ЛОКАЛЬНО",
+        questTitleDark: "Свежий круг в туман",
+        questSubtitleDark: "Прогулка по новым улицам",
+        questPrimaryMetaDark: "15.0 КМ · +0 ГЕКСОВ H3",
+        questSecondaryMetaDark: "ГОРОД",
         questEstimatedMinutes: 0,
         reliefElevationGainText: "0 М",
         reliefMaxGradeText: "МАКС 0%",
         reliefPeakLabel: "—",
-        reliefSurfaceText: "НЕТ ДАННЫХ РЕЛЬЕФА",
+        reliefSurfaceText: "Нет данных высот",
         reliefElevationSamplesMeters: [],
-        errorMessage: nil
+        errorMessage: nil,
+        unlockedPercentTenths: 0.0
     )
 }
 
@@ -510,22 +604,39 @@ public struct ActiveRideHudUiSnapshot: Sendable, Equatable {
     public var isMidRideEntitlementProtected: Bool
     public var completedRideId: String?
     public var errorMessage: String?
+    public var gpsLostSeconds: Int
+    public var currentGradePercent: Double?
+    public var climbRemainingMeters: Int?
+    public var isMiniMapVisible: Bool
+    public var cameraAutoRecenterSeconds: Int?
+    public var isPendingFinishUndoActive: Bool
+    public var pendingFinishUndoSecondsRemaining: Int
+    public var hasActivePlannedRoute: Bool
 
     public var isRideActive: Bool {
         phase == .recording || phase == .paused || phase == .finalizing
     }
 
+    public var showsWeakGpsWarning: Bool {
+        isGpsSignalLost || gpsLostSeconds > 5
+    }
+
+    public var showsClimbCard: Bool {
+        guard let grade = currentGradePercent, grade.isFinite else { return false }
+        return grade >= 3.0
+    }
+
     public init(
         phase: TraVerseRidePhase = .recording,
-        elapsedFormatted: String = "38:04",
-        distanceKmFormatted: String = "14.20",
-        avgSpeedKmhFormatted: String = "23.8",
-        newHexesFormatted: String = "018",
-        toQuestGoalKmFormatted: String = "2.1",
+        elapsedFormatted: String = "00:42:18",
+        distanceKmFormatted: String = "18.4",
+        avgSpeedKmhFormatted: String = "28.4",
+        newHexesFormatted: String = "14",
+        toQuestGoalKmFormatted: String = "6.2",
         progressFraction: Double = 0.63,
         targetDurationLabel: String = "60 МИН",
-        maneuverDistanceText: String? = "150 M",
-        maneuverInstructionText: String? = "НАПРАВО · НАБЕРЕЖНАЯ",
+        maneuverDistanceText: String? = "Через 220 м",
+        maneuverInstructionText: String? = "Направо на Фрунзенскую набережную",
         maneuverIcon: TvIcon = .turnRight,
         isScreenLocked: Bool = false,
         isVoiceGuidanceEnabled: Bool = true,
@@ -537,7 +648,15 @@ public struct ActiveRideHudUiSnapshot: Sendable, Equatable {
         walSavedPointsCount: Int = 2358,
         isMidRideEntitlementProtected: Bool = false,
         completedRideId: String? = nil,
-        errorMessage: String? = nil
+        errorMessage: String? = nil,
+        gpsLostSeconds: Int = 0,
+        currentGradePercent: Double? = nil,
+        climbRemainingMeters: Int? = nil,
+        isMiniMapVisible: Bool = false,
+        cameraAutoRecenterSeconds: Int? = nil,
+        isPendingFinishUndoActive: Bool = false,
+        pendingFinishUndoSecondsRemaining: Int = 0,
+        hasActivePlannedRoute: Bool = true
     ) {
         self.phase = phase
         self.elapsedFormatted = elapsedFormatted
@@ -561,6 +680,14 @@ public struct ActiveRideHudUiSnapshot: Sendable, Equatable {
         self.isMidRideEntitlementProtected = isMidRideEntitlementProtected
         self.completedRideId = completedRideId
         self.errorMessage = errorMessage
+        self.gpsLostSeconds = max(0, gpsLostSeconds)
+        self.currentGradePercent = currentGradePercent
+        self.climbRemainingMeters = climbRemainingMeters
+        self.isMiniMapVisible = isMiniMapVisible
+        self.cameraAutoRecenterSeconds = cameraAutoRecenterSeconds
+        self.isPendingFinishUndoActive = isPendingFinishUndoActive
+        self.pendingFinishUndoSecondsRemaining = max(0, pendingFinishUndoSecondsRemaining)
+        self.hasActivePlannedRoute = hasActivePlannedRoute
     }
 
     public static let previewDefault = ActiveRideHudUiSnapshot()
@@ -587,7 +714,15 @@ public struct ActiveRideHudUiSnapshot: Sendable, Equatable {
         walSavedPointsCount: 0,
         isMidRideEntitlementProtected: false,
         completedRideId: nil,
-        errorMessage: nil
+        errorMessage: nil,
+        gpsLostSeconds: 0,
+        currentGradePercent: nil,
+        climbRemainingMeters: nil,
+        isMiniMapVisible: false,
+        cameraAutoRecenterSeconds: nil,
+        isPendingFinishUndoActive: false,
+        pendingFinishUndoSecondsRemaining: 0,
+        hasActivePlannedRoute: false
     )
 }
 
