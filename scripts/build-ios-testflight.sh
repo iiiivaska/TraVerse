@@ -13,6 +13,7 @@ MARKETING_VERSION="${TRAVERSE_IOS_MARKETING_VERSION:-1.0.0}"
 BUILD_NUMBER="${TRAVERSE_IOS_BUILD_NUMBER:-2}"
 PROVISIONING_PROFILE_UUID="${TRAVERSE_IOS_PROVISIONING_PROFILE_UUID:-}"
 PROVISIONING_PROFILE_NAME="${TRAVERSE_IOS_PROVISIONING_PROFILE_NAME:-}"
+LIVE_ACTIVITY_PROFILE_SPECIFIER="${TRAVERSE_IOS_LIVE_ACTIVITY_PROFILE_SPECIFIER:-}"
 CODE_SIGN_IDENTITY="${TRAVERSE_IOS_CODE_SIGN_IDENTITY:-}"
 MANUAL_SIGNING=0
 CDN_URL="${TRAVERSE_REGION_PACK_CDN_URL:-https://pub-6cadd738390a47a6b63ecbd2a703a593.r2.dev}"
@@ -456,6 +457,7 @@ if [[ "$UNSIGNED" -eq 1 ]]; then
     "TRAVERSE_CODE_SIGN_STYLE=Manual"
     "TRAVERSE_CODE_SIGN_IDENTITY="
     "TRAVERSE_PROVISIONING_PROFILE_SPECIFIER="
+    "TRAVERSE_LIVE_ACTIVITY_PROFILE_SPECIFIER="
     "DEVELOPMENT_TEAM="
   )
 elif [[ "$MANUAL_SIGNING" -eq 1 ]]; then
@@ -468,6 +470,7 @@ elif [[ "$MANUAL_SIGNING" -eq 1 ]]; then
     "TRAVERSE_CODE_SIGN_STYLE=Manual"
     "TRAVERSE_CODE_SIGN_IDENTITY=$CODE_SIGN_IDENTITY"
     "TRAVERSE_PROVISIONING_PROFILE_SPECIFIER=$PROFILE_SPECIFIER"
+    "TRAVERSE_LIVE_ACTIVITY_PROFILE_SPECIFIER=$LIVE_ACTIVITY_PROFILE_SPECIFIER"
   )
 else
   echo "==> Archiving signed TraVerseApp.xcarchive (team=${TEAM_ID}, bundle=${BUNDLE_ID}, v${MARKETING_VERSION} build ${BUILD_NUMBER})..."
@@ -475,6 +478,7 @@ else
     "DEVELOPMENT_TEAM=$TEAM_ID"
     "TRAVERSE_CODE_SIGN_STYLE=Automatic"
     "TRAVERSE_PROVISIONING_PROFILE_SPECIFIER="
+    "TRAVERSE_LIVE_ACTIVITY_PROFILE_SPECIFIER="
     -allowProvisioningUpdates
   )
 fi
@@ -486,11 +490,17 @@ APP_BUNDLE="$ARCHIVE_PATH/Products/Applications/TraVerseApp.app"
 FW_BUNDLE="$APP_BUNDLE/Frameworks/TraVerseNativeCore.framework"
 FW_BIN="$FW_BUNDLE/TraVerseNativeCore"
 FW_PLIST="$FW_BUNDLE/Info.plist"
+APPEX_BUNDLE="$APP_BUNDLE/PlugIns/TraVerseLiveActivityExtension.appex"
+APPEX_BIN="$APPEX_BUNDLE/TraVerseLiveActivityExtension"
+APPEX_PLIST="$APPEX_BUNDLE/Info.plist"
 test -d "$APP_BUNDLE"
 test -f "$APP_BUNDLE/TraVerseApp"
 test -d "$FW_BUNDLE"
 test -f "$FW_BIN"
 test -f "$FW_PLIST"
+test -d "$APPEX_BUNDLE"
+test -f "$APPEX_BIN"
+test -f "$APPEX_PLIST"
 test -f "$APP_BUNDLE/tzdata.tar"
 test -f "$APP_BUNDLE/PrivacyInfo.xcprivacy"
 test -f "$APP_BUNDLE/Info.plist"
@@ -521,22 +531,43 @@ if ! grep -q "platform IOS$" <<<"$VTOOL_EMBEDDED" || grep -q "IOSSIMULATOR" <<<"
   exit 1
 fi
 
+FILE_APPEX="$(file "$APPEX_BIN")"
+if ! grep -q "arm64" <<<"$FILE_APPEX"; then
+  echo "error: TraVerseLiveActivityExtension binary is not arm64: $FILE_APPEX" >&2
+  exit 1
+fi
+
+VTOOL_APPEX="$(vtool -show-build "$APPEX_BIN")"
+if ! grep -q "platform IOS$" <<<"$VTOOL_APPEX" || grep -q "IOSSIMULATOR" <<<"$VTOOL_APPEX"; then
+  echo "error: TraVerseLiveActivityExtension binary is not platform IOS!" >&2
+  echo "$VTOOL_APPEX" >&2
+  exit 1
+fi
+
+OTOOL_APPEX="$(otool -L "$APPEX_BIN")"
+if grep -qE "MapLibre|TraVerseNativeCore|TraVerseStorage" <<<"$OTOOL_APPEX"; then
+  echo "error: TraVerseLiveActivityExtension MUST NOT link heavy frameworks (MapLibre/TraVerseNativeCore/TraVerseStorage)!" >&2
+  echo "$OTOOL_APPEX" >&2
+  exit 1
+fi
+
 INSTALL_NAME="$(otool -D "$FW_BIN" | tail -n +2 | tr -d '[:space:]')"
 if [[ "$INSTALL_NAME" != "@rpath/TraVerseNativeCore.framework/TraVerseNativeCore" ]]; then
   echo "error: Bad TraVerseNativeCore install_name: '$INSTALL_NAME'" >&2
   exit 1
 fi
 
-python3 - "$APP_BUNDLE" "$APP_BUNDLE/Info.plist" "$FW_PLIST" "$CDN_URL" "$BUNDLE_ID" "$MARKETING_VERSION" "$BUILD_NUMBER" <<'PY'
+python3 - "$APP_BUNDLE" "$APP_BUNDLE/Info.plist" "$FW_PLIST" "$APPEX_PLIST" "$CDN_URL" "$BUNDLE_ID" "$MARKETING_VERSION" "$BUILD_NUMBER" <<'PY'
 import os, plistlib, sys
 
-app_bundle_dir, plist_path, fw_plist_path, expected_cdn, expected_bundle_id, expected_version, expected_build = sys.argv[1:8]
+app_bundle_dir, plist_path, fw_plist_path, appex_plist_path, expected_cdn, expected_bundle_id, expected_version, expected_build = sys.argv[1:9]
 with open(plist_path, "rb") as f:
     info = plistlib.load(f)
 
 assert info.get("CFBundleIdentifier") == expected_bundle_id, (
     f"Bad main app CFBundleIdentifier: {info.get('CFBundleIdentifier')} != {expected_bundle_id}"
 )
+assert info.get("NSSupportsLiveActivities") is True, f"Missing/false NSSupportsLiveActivities: {info.get('NSSupportsLiveActivities')}"
 assert info.get("UIBackgroundModes") == ["location"], f"Bad UIBackgroundModes: {info.get('UIBackgroundModes')}"
 assert info.get("ITSAppUsesNonExemptEncryption") is False, f"Bad ITSAppUsesNonExemptEncryption: {info.get('ITSAppUsesNonExemptEncryption')}"
 assert info.get("TRAVERSE_REGION_PACK_CDN_URL") == expected_cdn, f"Bad CDN URL: {info.get('TRAVERSE_REGION_PACK_CDN_URL')}"
@@ -562,7 +593,25 @@ assert fw_info.get("CFBundleVersion") == expected_build, f"Bad FW build number: 
 assert fw_info.get("MinimumOSVersion") == "16.4", f"Bad FW MinimumOSVersion: {fw_info.get('MinimumOSVersion')}"
 assert fw_info.get("CFBundleSupportedPlatforms") == ["iPhoneOS"], f"Bad FW platforms: {fw_info.get('CFBundleSupportedPlatforms')}"
 
-# ITMS-90685 gate: every nested .bundle / .framework must have a unique CFBundleIdentifier != main app bundle ID.
+with open(appex_plist_path, "rb") as f:
+    appex_info = plistlib.load(f)
+
+expected_appex_id = f"{expected_bundle_id}.LiveActivity"
+assert appex_info.get("CFBundleIdentifier") == expected_appex_id, (
+    f"Bad LiveActivity .appex CFBundleIdentifier: {appex_info.get('CFBundleIdentifier')} != {expected_appex_id}"
+)
+assert appex_info.get("CFBundleShortVersionString") == expected_version, (
+    f"Bad LiveActivity .appex version: {appex_info.get('CFBundleShortVersionString')} != {expected_version}"
+)
+assert appex_info.get("CFBundleVersion") == expected_build, (
+    f"Bad LiveActivity .appex build number: {appex_info.get('CFBundleVersion')} != {expected_build}"
+)
+ns_ext = appex_info.get("NSExtension") or {}
+assert ns_ext.get("NSExtensionPointIdentifier") == "com.apple.widgetkit-extension", (
+    f"Bad LiveActivity NSExtensionPointIdentifier: {ns_ext.get('NSExtensionPointIdentifier')}"
+)
+
+# ITMS-90685 gate: every nested .bundle / .framework / .appex must have a unique CFBundleIdentifier != main app bundle ID.
 seen_bundle_ids = {expected_bundle_id: "Info.plist"}
 nested_bundles = []
 for root, _dirs, files in os.walk(app_bundle_dir):
@@ -573,7 +622,7 @@ for root, _dirs, files in os.walk(app_bundle_dir):
     if rel_plist == "Info.plist":
         continue
     parent_name = os.path.basename(root)
-    if not (parent_name.endswith(".bundle") or parent_name.endswith(".framework")):
+    if not (parent_name.endswith(".bundle") or parent_name.endswith(".framework") or parent_name.endswith(".appex")):
         continue
     with open(full_plist, "rb") as f:
         nested_info = plistlib.load(f)
@@ -589,7 +638,7 @@ for root, _dirs, files in os.walk(app_bundle_dir):
     nested_bundles.append((rel_plist, bid))
 
 print(
-    f"Verified Info.plist + TraVerseNativeCore.framework + {len(nested_bundles)} nested bundle(s) "
+    f"Verified Info.plist + TraVerseNativeCore.framework + TraVerseLiveActivityExtension.appex + {len(nested_bundles)} nested bundle(s) "
     f"(v{expected_version} build {expected_build}, ITMS-90171 & ITMS-90685 clean, 0 loose *.dylib, otool -D & vtool IOS OK)"
 )
 for rel_plist, bid in sorted(nested_bundles):
@@ -619,15 +668,18 @@ if [[ "$UNSIGNED" -eq 0 ]]; then
   )
   if [[ "$MANUAL_SIGNING" -eq 1 ]]; then
     PROFILE_SPECIFIER="${PROVISIONING_PROFILE_NAME:-$PROVISIONING_PROFILE_UUID}"
-    python3 - "$EXPORT_PLIST" "$TEAM_ID" "$CODE_SIGN_IDENTITY" "$BUNDLE_ID" "$PROFILE_SPECIFIER" <<'PY'
+    python3 - "$EXPORT_PLIST" "$TEAM_ID" "$CODE_SIGN_IDENTITY" "$BUNDLE_ID" "$PROFILE_SPECIFIER" "$LIVE_ACTIVITY_PROFILE_SPECIFIER" <<'PY'
 import plistlib, sys
 
-out_path, team_id, cert, bundle_id, profile = sys.argv[1:6]
+out_path, team_id, cert, bundle_id, profile, live_activity_profile = sys.argv[1:7]
+profiles = {bundle_id: profile}
+if live_activity_profile:
+    profiles[f"{bundle_id}.LiveActivity"] = live_activity_profile
 payload = {
     "destination": "export",
     "manageAppVersionAndBuildNumber": False,
     "method": "app-store-connect",
-    "provisioningProfiles": {bundle_id: profile},
+    "provisioningProfiles": profiles,
     "signingCertificate": cert,
     "signingStyle": "manual",
     "stripSwiftSymbols": True,

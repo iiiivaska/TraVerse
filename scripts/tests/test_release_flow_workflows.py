@@ -89,17 +89,37 @@ class ReleaseFlowWorkflowsTest(unittest.TestCase):
         self.assertEqual(root_pkg.get("version-file"), "VERSION")
 
         extra_files = root_pkg.get("extra-files") or []
-        ios_extra = next((f for f in extra_files if f.get("path") == "apps/ios/TraVerseApp/project.yml"), None)
-        self.assertIsNotNone(ios_extra, "Expected apps/ios/TraVerseApp/project.yml in extra-files")
-        self.assertEqual(
-            ios_extra["jsonpath"],
+        ios_extras = [f for f in extra_files if f.get("path") == "apps/ios/TraVerseApp/project.yml"]
+        ios_jsonpaths = {f.get("jsonpath") for f in ios_extras}
+        self.assertIn(
             "$.targets.TraVerseApp.settings.base.MARKETING_VERSION",
+            ios_jsonpaths,
+            "Expected TraVerseApp MARKETING_VERSION in extra-files",
+        )
+        self.assertIn(
+            "$.targets.TraVerseLiveActivityExtension.settings.base.MARKETING_VERSION",
+            ios_jsonpaths,
+            "Expected TraVerseLiveActivityExtension MARKETING_VERSION in extra-files",
         )
 
-        # Verify that jsonpath actually resolves in apps/ios/TraVerseApp/project.yml.
+        # Verify that both jsonpaths resolve in apps/ios/TraVerseApp/project.yml and Live Activity keeps zero restricted entitlements.
         ios_proj = _load_yaml(REPO_ROOT / "apps/ios/TraVerseApp/project.yml")
-        marketing_ver = ios_proj["targets"]["TraVerseApp"]["settings"]["base"]["MARKETING_VERSION"]
+        app_target = ios_proj["targets"]["TraVerseApp"]
+        marketing_ver = app_target["settings"]["base"]["MARKETING_VERSION"]
         self.assertEqual(str(marketing_ver), version_text)
+        self.assertTrue(app_target["info"]["properties"].get("NSSupportsLiveActivities"))
+
+        ext_target = ios_proj["targets"]["TraVerseLiveActivityExtension"]
+        ext_base = ext_target["settings"]["base"]
+        self.assertEqual(str(ext_base["MARKETING_VERSION"]), version_text)
+        self.assertEqual(ext_base["PRODUCT_BUNDLE_IDENTIFIER"], "$(TRAVERSE_BUNDLE_ID).LiveActivity")
+        self.assertNotIn("entitlements", ext_target)
+        ext_dep_products = {d.get("product") for d in ext_target.get("dependencies") or []}
+        self.assertEqual(ext_dep_products, {"TraVerseLiveActivityContract", "TraVerseDesignSystem"})
+
+        build_script = (REPO_ROOT / "scripts/build-ios-testflight.sh").read_text(encoding="utf-8")
+        self.assertIn("PlugIns/TraVerseLiveActivityExtension.appex", build_script)
+        self.assertIn('parent_name.endswith(".appex")', build_script)
 
     def test_release_please_workflow_chains_staging_and_production(self) -> None:
         doc = _load_yaml(WORKFLOWS_DIR / "release-please.yml")

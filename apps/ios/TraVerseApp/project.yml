@@ -51,6 +51,7 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false
         LSRequiresIPhoneOS: true
+        NSSupportsLiveActivities: true
         UILaunchScreen: {}
         UIBackgroundModes:
           - location
@@ -106,6 +107,8 @@ targets:
       - sdk: libsqlite3.tbd
       - package: Shell
         product: TraVerseAppCore
+      - package: Shell
+        product: TraVerseLiveActivityContract
       - package: MapLibre
         product: MapLibre
       - package: Design
@@ -116,6 +119,8 @@ targets:
         product: ZIPFoundation
       - package: RevenueCat
         product: RevenueCat
+      - target: TraVerseLiveActivityExtension
+        embed: true
     postBuildScripts:
       - name: Embed TraVerseNativeCore.framework
         basedOnDependencyAnalysis: false
@@ -166,6 +171,47 @@ targets:
           else
             codesign --force --sign - "$fw_dir"
           fi
+  # INVARIANT: Zero restricted entitlements (no aps-environment, no App Groups, no HealthKit) so local USB DevPro signing works out of the box.
+  TraVerseLiveActivityExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ../Sources/TraVerseLiveActivityWidget
+        excludes:
+          - Info.plist
+    info:
+      path: ../Sources/TraVerseLiveActivityWidget/Info.plist
+      properties:
+        CFBundleDisplayName: TraVerse Live Activity
+        CFBundlePackageType: XPC!
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        TRAVERSE_BUNDLE_ID: com.iiiivaska.TraVerse
+        PRODUCT_BUNDLE_IDENTIFIER: $(TRAVERSE_BUNDLE_ID).LiveActivity
+        DEVELOPMENT_TEAM: ""
+        TRAVERSE_CODE_SIGN_STYLE: Automatic
+        TRAVERSE_CODE_SIGN_IDENTITY: Apple Development
+        TRAVERSE_LIVE_ACTIVITY_PROFILE_SPECIFIER: ""
+        CODE_SIGN_STYLE: $(TRAVERSE_CODE_SIGN_STYLE)
+        CODE_SIGN_IDENTITY: $(TRAVERSE_CODE_SIGN_IDENTITY)
+        PROVISIONING_PROFILE_SPECIFIER: $(TRAVERSE_LIVE_ACTIVITY_PROFILE_SPECIFIER)
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "2"
+        TARGETED_DEVICE_FAMILY: "1"
+        SUPPORTS_MACCATALYST: NO
+        SWIFT_VERSION: "5.0"
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+        LD_RUNPATH_SEARCH_PATHS: $(inherited) @executable_path/Frameworks @executable_path/../../Frameworks
+    dependencies:
+      - package: Shell
+        product: TraVerseLiveActivityContract
+      - package: Design
+        product: TraVerseDesignSystem
 schemes:
   TraVerseApp:
     build:

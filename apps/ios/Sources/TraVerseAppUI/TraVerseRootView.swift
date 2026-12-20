@@ -50,6 +50,9 @@ public struct TraVerseRootView: View {
                     }
                 }
         )
+        .onOpenURL { url in
+            store.handleDeepLinkURL(url)
+        }
         .task(id: store.appGraph != nil) {
             await store.observeKmpStateStreams()
         }

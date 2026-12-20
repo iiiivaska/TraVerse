@@ -361,6 +361,9 @@ private final class TraVerseAppController: ObservableObject {
         weakStore = uiStore
         bridge.attach(store: uiStore)
         uiStore.attachVoiceAnnouncer(IosOfflineVoiceAnnouncer())
+        let liveActivityController = IosRideLiveActivityController(client: SystemRideLiveActivityClient())
+        uiStore.attachLiveActivityController(liveActivityController)
+        liveActivityController.reconcileOnLaunch(isRideActive: uiStore.activeRide.isRideActive)
         uiStore.attachHealthKitWriteBack(writeBackAdapter)
         #if canImport(UIKit)
         if let existingObserver = protectedDataObserver {
