@@ -1,5 +1,6 @@
 import Foundation
 import TraVerseAppCore
+import TraVerseDesignSystem
 import TraVerseLiveActivityContract
 import XCTest
 @testable import TraVerseAppUI
@@ -458,5 +459,79 @@ final class RideLiveActivityControllerTests: XCTestCase {
                 "Forbidden PII key matching '\(forbidden)' found in RideLiveActivityState JSON: \(lowerKeys)"
             )
         }
+    }
+
+    func testLeadingBadgeWcagContrastOnViceDark() throws {
+        let theme = TvTheme.viceDark
+        let colors = theme.rawColors
+
+        func relativeLuminance(_ c: TvColorRGBA) -> Double {
+            func linearize(_ channel: Double) -> Double {
+                channel <= 0.03928 ? (channel / 12.92) : pow((channel + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linearize(c.red) + 0.7152 * linearize(c.green) + 0.0722 * linearize(c.blue)
+        }
+
+        func contrastRatio(_ a: TvColorRGBA, _ b: TvColorRGBA) -> Double {
+            let l1 = max(relativeLuminance(a), relativeLuminance(b))
+            let l2 = min(relativeLuminance(a), relativeLuminance(b))
+            return (l1 + 0.05) / (l2 + 0.05)
+        }
+
+        // RideLiveActivityLeadingBadge uses surfaceHudCard (#141A26 on viceDark) as pill background,
+        // inkPrimary for headline, and accentAmber (maneuver / paused) or accentRecordGreen (free ride) for icon.
+        let headlineContrast = contrastRatio(colors.inkPrimary, colors.surfaceHudCard)
+        let maneuverAndPausedIconContrast = contrastRatio(colors.accentAmber, colors.surfaceHudCard)
+        let freeRideIconContrast = contrastRatio(colors.accentRecordGreen, colors.surfaceHudCard)
+        let hexMetricContrast = contrastRatio(colors.hudMetricAccent, colors.surfaceHudCard)
+
+        XCTAssertGreaterThanOrEqual(headlineContrast, 12.0, "Leading badge headline contrast must be >= 12:1 (got \(headlineContrast))")
+        XCTAssertGreaterThanOrEqual(maneuverAndPausedIconContrast, 7.0, "Leading badge maneuver/pause icon contrast must be >= 7:1 (got \(maneuverAndPausedIconContrast))")
+        XCTAssertGreaterThanOrEqual(freeRideIconContrast, 7.0, "Leading badge free-ride icon contrast must be >= 7:1 (got \(freeRideIconContrast))")
+        XCTAssertGreaterThanOrEqual(hexMetricContrast, 7.0, "Metric triad hex accent contrast must be >= 7:1 (got \(hexMetricContrast))")
+
+        // Guard against regressing widget theme back to atlasDark (where hudManeuverBg is bright amber).
+        let widgetPath = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources/TraVerseLiveActivityWidget/TraVerseRideLiveActivityWidget.swift")
+        let widgetSource = try String(contentsOf: widgetPath, encoding: .utf8)
+        XCTAssertTrue(widgetSource.contains("TvTheme.viceDark"), "TraVerseRideLiveActivityWidget must use TvTheme.viceDark for high-contrast badge readability")
+        XCTAssertFalse(widgetSource.contains("TvTheme.atlasDark"), "TraVerseRideLiveActivityWidget must not use TvTheme.atlasDark (amber-on-amber collision)")
+    }
+
+    @MainActor
+    func testColdStartDeepLinkBufferQueuesBeforeStoreReadyAndFlushesOnBootstrap() {
+        let buffer = ColdStartDeepLinkBuffer()
+        XCTAssertNil(buffer.pendingDeepLinkURL)
+
+        // Incoming widgetURL before bootstrap completes (store == nil) is buffered, not dropped.
+        buffer.receive(RideLiveActivityState.deepLinkURL, store: nil)
+        XCTAssertEqual(buffer.pendingDeepLinkURL, RideLiveActivityState.deepLinkURL)
+
+        // Once store is ready with an active ride, flushing routes directly to active Ride HUD and clears buffer.
+        let store = TraVerseUiStore(
+            initialRoute: .mapHomeDefault,
+            atlasMap: .liveEmpty,
+            activeRide: .liveEmpty
+        )
+        store.startQuestRide()
+        store.navigate(to: .settingsHub)
+        XCTAssertEqual(store.currentRoute, .settingsHub)
+
+        let handled = buffer.flushIfNeeded(into: store)
+        XCTAssertTrue(handled)
+        XCTAssertNil(buffer.pendingDeepLinkURL)
+        XCTAssertEqual(store.currentRoute, .rideHudActiveSunlight)
+
+        // Subsequent flush is a no-op.
+        XCTAssertFalse(buffer.flushIfNeeded(into: store))
+
+        // Once store is ready, receiving a URL dispatches immediately without buffering.
+        store.navigate(to: .settingsHub)
+        buffer.receive(RideLiveActivityState.deepLinkURL, store: store)
+        XCTAssertNil(buffer.pendingDeepLinkURL)
+        XCTAssertEqual(store.currentRoute, .rideHudActiveSunlight)
     }
 }

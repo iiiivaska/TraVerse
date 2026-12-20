@@ -13,7 +13,9 @@ struct TraVerseLiveActivityWidgetBundle: WidgetBundle {
 }
 
 struct TraVerseRideLiveActivityWidget: Widget {
-    private let theme = TvTheme.atlasDark
+    // INVARIANT: TvTheme.viceDark uses dark hudManeuverBg (#192233) & surfaceHudCard (#141A26),
+    // guaranteeing >=14:1 headline contrast and >=7:1 icon contrast on Lock Screen & Dynamic Island.
+    private let theme = TvTheme.viceDark
 
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: RideLiveActivityAttributes.self) { context in
@@ -215,7 +217,7 @@ private struct RideLiveActivityLeadingBadge: View {
         .padding(.vertical, theme.metrics.spacingXs)
         .background(
             RoundedRectangle(cornerRadius: theme.metrics.radiusPill)
-                .fill(theme.colors.hudManeuverBg)
+                .fill(theme.colors.surfaceHudCard)
         )
     }
 }

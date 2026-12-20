@@ -45,6 +45,8 @@ Options:
   --build-number <N>                    CFBundleVersion / CURRENT_PROJECT_VERSION (default: 2)
   --provisioning-profile-uuid <UUID>    Manual signing: provisioning profile UUID (auto-resolves Name if installed)
   --provisioning-profile-name <NAME>    Manual signing: provisioning profile Name (auto-resolves UUID if installed)
+  --live-activity-provisioning-profile <NAME_OR_UUID>
+                                        Manual signing: Live Activity (.LiveActivity) provisioning profile Name or UUID (auto-resolved if installed)
   --code-sign-identity <IDENTITY>       Manual signing: signing certificate identity (default: Apple Distribution)
   --cdn-url <URL>                       TRAVERSE_REGION_PACK_CDN_URL (default: live R2 Moscow catalog)
   --revenuecat-key <KEY>                TRAVERSE_REVENUECAT_IOS_KEY (default: empty -> safe Free fallback)
@@ -87,6 +89,11 @@ while [[ $# -gt 0 ]]; do
       MANUAL_SIGNING=1
       shift 2
       ;;
+    --live-activity-provisioning-profile)
+      LIVE_ACTIVITY_PROFILE_SPECIFIER="${2:?Missing value for --live-activity-provisioning-profile}"
+      MANUAL_SIGNING=1
+      shift 2
+      ;;
     --code-sign-identity)
       CODE_SIGN_IDENTITY="${2:?Missing value for --code-sign-identity}"
       MANUAL_SIGNING=1
@@ -124,7 +131,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ -n "$PROVISIONING_PROFILE_UUID" || -n "$PROVISIONING_PROFILE_NAME" || -n "$CODE_SIGN_IDENTITY" ]]; then
+if [[ -n "$PROVISIONING_PROFILE_UUID" || -n "$PROVISIONING_PROFILE_NAME" || -n "$LIVE_ACTIVITY_PROFILE_SPECIFIER" || -n "$CODE_SIGN_IDENTITY" ]]; then
   MANUAL_SIGNING=1
 fi
 
@@ -147,12 +154,14 @@ if [[ "$UNSIGNED" -eq 0 && "$MANUAL_SIGNING" -eq 1 ]]; then
     usage >&2
     exit 1
   fi
-  # Auto-resolve missing UUID/Name/TeamID from installed mobileprovision files when available.
-  RESOLVED_PROFILE_META="$(python3 - "$PROVISIONING_PROFILE_UUID" "$PROVISIONING_PROFILE_NAME" <<'PY'
+  # Auto-resolve missing UUID/Name/TeamID and .LiveActivity profile from installed mobileprovision files when available.
+  RESOLVED_PROFILE_META="$(python3 - "$PROVISIONING_PROFILE_UUID" "$PROVISIONING_PROFILE_NAME" "$LIVE_ACTIVITY_PROFILE_SPECIFIER" "$BUNDLE_ID" "$TEAM_ID" <<'PY'
 import glob, os, plistlib, subprocess, sys
 
-want_uuid, want_name = sys.argv[1], sys.argv[2]
-profiles_dir = os.path.expanduser("~/Library/MobileDevice/Provisioning Profiles")
+want_uuid, want_name, want_live_spec, bundle_id, want_team = sys.argv[1:6]
+profiles_dir = os.path.expanduser(
+    os.environ.get("TRAVERSE_PROVISIONING_PROFILES_DIR", "~/Library/MobileDevice/Provisioning Profiles")
+)
 
 def load_profile(path):
     res = subprocess.run(["security", "cms", "-D", "-i", path], capture_output=True, check=False)
@@ -163,35 +172,66 @@ def load_profile(path):
     except Exception:
         return None
 
-matched = None
-if want_uuid:
-    direct = os.path.join(profiles_dir, f"{want_uuid}.mobileprovision")
-    if os.path.isfile(direct):
-        matched = load_profile(direct)
-if matched is None and os.path.isdir(profiles_dir):
+all_profiles = []
+if os.path.isdir(profiles_dir):
     for p in sorted(glob.glob(os.path.join(profiles_dir, "*.mobileprovision"))):
         data = load_profile(p)
-        if not isinstance(data, dict):
-            continue
-        p_uuid = str(data.get("UUID", ""))
-        p_name = str(data.get("Name", ""))
-        if (want_uuid and p_uuid == want_uuid) or (want_name and p_name == want_name):
+        if isinstance(data, dict):
+            all_profiles.append(data)
+
+matched = None
+if want_uuid:
+    for data in all_profiles:
+        if str(data.get("UUID", "")) == want_uuid:
+            matched = data
+            break
+if matched is None and want_name:
+    for data in all_profiles:
+        if str(data.get("Name", "")) == want_name:
             matched = data
             break
 
+out_uuid = want_uuid
+out_name = want_name
+out_team = want_team
 if matched:
-    out_uuid = want_uuid or str(matched.get("UUID", ""))
-    out_name = want_name or str(matched.get("Name", ""))
+    out_uuid = out_uuid or str(matched.get("UUID", ""))
+    out_name = out_name or str(matched.get("Name", ""))
     teams = matched.get("TeamIdentifier") or []
-    out_team = str(teams[0]) if teams else ""
-    print(f"{out_uuid}\t{out_name}\t{out_team}")
+    out_team = out_team or (str(teams[0]) if teams else "")
+
+live_bundle_id = f"{bundle_id}.LiveActivity"
+live_matched = None
+if want_live_spec:
+    for data in all_profiles:
+        if str(data.get("UUID", "")) == want_live_spec or str(data.get("Name", "")) == want_live_spec:
+            live_matched = data
+            break
+else:
+    for data in all_profiles:
+        ent = data.get("Entitlements") or {}
+        app_id = str(ent.get("application-identifier") or "")
+        teams = [str(t) for t in (data.get("TeamIdentifier") or [])]
+        if out_team and teams and out_team not in teams:
+            continue
+        if app_id == f"{out_team}.{live_bundle_id}" or app_id.endswith(f".{live_bundle_id}"):
+            live_matched = data
+            break
+
+out_live_spec = str(live_matched.get("Name", "")) if live_matched else want_live_spec
+if not out_live_spec and live_matched:
+    out_live_spec = str(live_matched.get("UUID", ""))
+
+if matched or live_matched or out_live_spec:
+    print(f"{out_uuid}\t{out_name}\t{out_team}\t{out_live_spec}")
 PY
 )"
   if [[ -n "$RESOLVED_PROFILE_META" ]]; then
-    IFS=$'\t' read -r _res_uuid _res_name _res_team <<<"$RESOLVED_PROFILE_META"
+    IFS=$'\t' read -r _res_uuid _res_name _res_team _res_live_spec <<<"$RESOLVED_PROFILE_META"
     [[ -z "$PROVISIONING_PROFILE_UUID" && -n "$_res_uuid" ]] && PROVISIONING_PROFILE_UUID="$_res_uuid"
     [[ -z "$PROVISIONING_PROFILE_NAME" && -n "$_res_name" ]] && PROVISIONING_PROFILE_NAME="$_res_name"
     [[ -z "$TEAM_ID" && -n "$_res_team" ]] && TEAM_ID="$_res_team"
+    [[ -n "$_res_live_spec" ]] && LIVE_ACTIVITY_PROFILE_SPECIFIER="$_res_live_spec"
   fi
 fi
 

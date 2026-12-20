@@ -145,8 +145,8 @@ public struct SystemRideLiveActivityClient: RideLiveActivityClientPort {
 
 @MainActor
 public final class IosRideLiveActivityController {
-    public static let defaultStaleIntervalSeconds: TimeInterval = 60.0
-    public static let defaultSummaryDismissalSeconds: TimeInterval = 4.0
+    nonisolated public static let defaultStaleIntervalSeconds: TimeInterval = 60.0
+    nonisolated public static let defaultSummaryDismissalSeconds: TimeInterval = 4.0
     private static let sharpTurnThresholdDeg: Double = 115.0
 
     private let client: any RideLiveActivityClientPort
@@ -324,5 +324,28 @@ public final class IosRideLiveActivityController {
             await previous?.value
             await operation()
         }
+    }
+}
+
+@MainActor
+public final class ColdStartDeepLinkBuffer {
+    public private(set) var pendingDeepLinkURL: URL?
+
+    public init() {}
+
+    public func receive(_ url: URL, store: TraVerseUiStore?) {
+        if let store {
+            pendingDeepLinkURL = nil
+            store.handleDeepLinkURL(url)
+        } else {
+            pendingDeepLinkURL = url
+        }
+    }
+
+    @discardableResult
+    public func flushIfNeeded(into store: TraVerseUiStore) -> Bool {
+        guard let url = pendingDeepLinkURL else { return false }
+        pendingDeepLinkURL = nil
+        return store.handleDeepLinkURL(url)
     }
 }

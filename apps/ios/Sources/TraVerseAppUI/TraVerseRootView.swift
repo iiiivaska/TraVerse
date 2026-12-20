@@ -5,9 +5,11 @@ public struct TraVerseRootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject private var store: TraVerseUiStore
+    private let handlesOpenURL: Bool
 
-    public init(store: TraVerseUiStore) {
+    public init(store: TraVerseUiStore, handlesOpenURL: Bool = true) {
         self.store = store
+        self.handlesOpenURL = handlesOpenURL
     }
 
     public var body: some View {
@@ -51,7 +53,9 @@ public struct TraVerseRootView: View {
                 }
         )
         .onOpenURL { url in
-            store.handleDeepLinkURL(url)
+            if handlesOpenURL {
+                store.handleDeepLinkURL(url)
+            }
         }
         .task(id: store.appGraph != nil) {
             await store.observeKmpStateStreams()
