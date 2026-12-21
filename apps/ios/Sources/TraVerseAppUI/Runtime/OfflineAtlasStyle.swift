@@ -380,7 +380,12 @@ enum OfflineAtlasStyle {
                 sourceId: "basemap",
                 sourceLayer: "park",
                 paint: ["fill-color": m.park.hex, "fill-opacity": 0.88],
-                filter: ["all", ["==", ["geometry-type"], "Polygon"], ["!=", ["get", "class"], "protected_area"]],
+                filter: [
+                    "all",
+                    ["==", ["geometry-type"], "Polygon"],
+                    ["!=", ["get", "class"], "protected_area"],
+                    ["!=", ["get", "class"], "historic"],
+                ],
                 minZoom: effectiveMinZoom(7.0, floor: floorMinZoom)
             ),
             vectorLayer(
@@ -391,14 +396,6 @@ enum OfflineAtlasStyle {
                 paint: ["fill-color": m.forest.hex, "fill-opacity": 0.92],
                 filter: woodFilter,
                 minZoom: effectiveMinZoom(8.0, floor: floorMinZoom)
-            ),
-            vectorLayer(
-                "water",
-                "fill",
-                sourceId: "basemap",
-                sourceLayer: "water",
-                paint: ["fill-color": m.water.hex],
-                minZoom: effectiveMinZoom(7.0, floor: floorMinZoom)
             ),
             vectorLayer(
                 "waterways",
@@ -424,6 +421,14 @@ enum OfflineAtlasStyle {
                 layout: ["line-cap": "round", "line-join": "round"],
                 filter: ["==", ["get", "brunnel"], "tunnel"],
                 minZoom: effectiveMinZoom(13.0, floor: floorMinZoom)
+            ),
+            vectorLayer(
+                "water",
+                "fill",
+                sourceId: "basemap",
+                sourceLayer: "water",
+                paint: ["fill-color": m.water.hex],
+                minZoom: effectiveMinZoom(7.0, floor: floorMinZoom)
             ),
             vectorLayer(
                 "water-stroke",
@@ -906,7 +911,12 @@ enum OfflineAtlasStyle {
                     "text-max-width": 7,
                     "text-padding": 12,
                 ],
-                filter: ["==", ["geometry-type"], "Point"],
+                filter: [
+                    "all",
+                    ["==", ["geometry-type"], "Point"],
+                    ["!=", ["get", "class"], "protected_area"],
+                    ["!=", ["get", "class"], "historic"],
+                ],
                 minZoom: effectiveMinZoom(11.5, floor: floorMinZoom)
             ),
             vectorLayer(

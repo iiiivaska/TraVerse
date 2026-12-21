@@ -1,4 +1,6 @@
 import Foundation
+import MapFogEngine
+import TraVerseAppCore
 import TraVerseDesignSystem
 import XCTest
 @testable import TraVerseAppUI
@@ -121,8 +123,9 @@ final class Cartography20IosTests: XCTestCase {
             "landcover-sand",
             "parks",
             "landcover-wood",
-            "water",
             "waterways",
+            "waterways-tunnel",
+            "water",
             "water-stroke",
             "buildings-2d",
             "buildings-3d",
@@ -208,7 +211,8 @@ final class Cartography20IosTests: XCTestCase {
                 XCTAssertTrue(filterJson.contains("\"indoor\""), "\(roadLayerId) must exclude indoor")
             }
 
-            // Urban heritage buffer zones (protected_area) must not turn historic city centers solid green.
+            // Urban heritage buffer zones (protected_area) must not turn historic city centers solid green
+            // nor label UNESCO heritage sites in park-green ink.
             let parksLayer = try XCTUnwrap(map["parks"])
             let parksFilterJson = String(
                 decoding: try JSONSerialization.data(withJSONObject: try XCTUnwrap(parksLayer["filter"])),
@@ -216,6 +220,15 @@ final class Cartography20IosTests: XCTestCase {
             )
             XCTAssertTrue(parksFilterJson.contains("\"Polygon\""))
             XCTAssertTrue(parksFilterJson.contains("\"protected_area\""))
+
+            let parkLabelLayer = try XCTUnwrap(map["park-label"])
+            let parkLabelFilterJson = String(
+                decoding: try JSONSerialization.data(withJSONObject: try XCTUnwrap(parkLabelLayer["filter"])),
+                as: UTF8.self
+            )
+            XCTAssertTrue(parkLabelFilterJson.contains("\"Point\""))
+            XCTAssertTrue(parkLabelFilterJson.contains("\"protected_area\""))
+            XCTAssertTrue(parkLabelFilterJson.contains("\"historic\""))
 
             // 3D buildings filter out hide_3d == true, use render_min_height & vertical gradient, plus style light.
             let b3d = try XCTUnwrap(map["buildings-3d"])
@@ -297,5 +310,54 @@ final class Cartography20IosTests: XCTestCase {
         XCTAssertEqual(VectorFogLayerPolicy.frontierHaloOpacity(for: cube), cube.mapFog.frontierHalo.alpha, accuracy: 1e-4)
         XCTAssertEqual(VectorFogLayerPolicy.frontierHaloOpacity(for: horizon), horizon.mapFog.frontierHalo.alpha, accuracy: 1e-4)
         XCTAssertEqual(VectorFogLayerPolicy.frontierHaloOpacity(for: vice), vice.mapFog.frontierHalo.alpha, accuracy: 1e-4)
+
+        // PR-M1b Vice night polish: 41% fog opacity (#05081068) so night map stays legible under fog.
+        XCTAssertEqual(VectorFogLayerPolicy.fogFillOpacity(for: vice), 104.0 / 255.0, accuracy: 0.01)
+    }
+
+    func testFogUnionContourAppliesChaikinAfterSimplifyToSmoothCorners() throws {
+        // L-shaped cluster of revealed cells creates a sharp corner; running Douglas-Peucker first and Chaikin
+        // after must produce an even number of beveled vertices (2 * simplifiedCount) and eliminate raw 90-degree kinks.
+        let cells: [FogCellInput] = [
+            FogCellInput(cellId: 1, parentBucketId: 1, centerLat: 55.7520, centerLon: 37.6180),
+            FogCellInput(cellId: 2, parentBucketId: 1, centerLat: 55.7520, centerLon: 37.6194),
+            FogCellInput(cellId: 3, parentBucketId: 1, centerLat: 55.7520, centerLon: 37.6208),
+            FogCellInput(cellId: 4, parentBucketId: 1, centerLat: 55.7532, centerLon: 37.6208),
+            FogCellInput(cellId: 5, parentBucketId: 1, centerLat: 55.7544, centerLon: 37.6208),
+        ]
+        let geo = FogUnionContourBuilder.build(cells: cells)
+        XCTAssertEqual(geo.revealedHoles.count, 1)
+        let ring = try XCTUnwrap(geo.revealedHoles.first)
+        // Closed ring repeats first point; Chaikin post-pass bevels every sharp corner into smooth pairs.
+        let openCount = ring.count - 1
+        XCTAssertGreaterThanOrEqual(openCount, 12)
+
+        // Compute exterior turn angles at every vertex in local meters; Chaikin bevels cut sharp >= 85° kinks.
+        let metersPerDegLat = 111_320.0
+        let metersPerDegLon = metersPerDegLat * cos(55.753 * .pi / 180.0)
+        var maxTurnDeg = 0.0
+        for i in 0..<openCount {
+            let prev = ring[(i + openCount - 1) % openCount]
+            let curr = ring[i]
+            let next = ring[(i + 1) % openCount]
+            let v1x = (curr.lonDeg - prev.lonDeg) * metersPerDegLon
+            let v1y = (curr.latDeg - prev.latDeg) * metersPerDegLat
+            let v2x = (next.lonDeg - curr.lonDeg) * metersPerDegLon
+            let v2y = (next.latDeg - curr.latDeg) * metersPerDegLat
+            let n1 = hypot(v1x, v1y)
+            let n2 = hypot(v2x, v2y)
+            guard n1 > 1e-6, n2 > 1e-6 else { continue }
+            let cosAngle = min(1.0, max(-1.0, (v1x * v2x + v1y * v2y) / (n1 * n2)))
+            let turnDeg = acos(cosAngle) * 180.0 / .pi
+            if turnDeg > maxTurnDeg { maxTurnDeg = turnDeg }
+        }
+        XCTAssertLessThan(maxTurnDeg, 75.0, "Chaikin post-pass must soften sharp kinks below 75° (got \(maxTurnDeg)°)")
+
+        // Every input cell center must still remain strictly inside the smoothed revealed hole.
+        for c in cells {
+            XCTAssertTrue(
+                FogUnionContourBuilder.contains(RedactedGeoPoint(latDeg: c.centerLat, lonDeg: c.centerLon), in: geo)
+            )
+        }
     }
 }

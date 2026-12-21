@@ -143,6 +143,7 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
 public enum FogLayerZOrderPolicy {
     public static let aboveFogLayerIds: Set<String> = [
         "place-neighbourhood",
+        "place-suburb",
         "place-city",
         "manual-hex-fill",
         "manual-hex-stroke",
@@ -583,12 +584,12 @@ public enum FogUnionContourBuilder {
             if loop.count > 1 {
                 loop.removeLast()
             }
-            let smoothed = chaikinSmoothClosed(loop)
-            let simplified = simplifyClosedRing(smoothed, tolerance: max(0.5, simplifyToleranceMeters))
-            guard simplified.count >= 3 else { continue }
+            let simplified = simplifyClosedRing(loop, tolerance: max(0.5, simplifyToleranceMeters))
+            let smoothed = chaikinSmoothClosed(simplified)
+            guard smoothed.count >= 3 else { continue }
 
-            let area = signedPolygonArea(simplified)
-            var geoRing: [RedactedGeoPoint] = simplified.map { v in
+            let area = signedPolygonArea(smoothed)
+            var geoRing: [RedactedGeoPoint] = smoothed.map { v in
                 RedactedGeoPoint(
                     latDeg: meanLat + v.y / metersPerDegLat,
                     lonDeg: meanLon + v.x / metersPerDegLon
@@ -608,14 +609,32 @@ public enum FogUnionContourBuilder {
     }
 
     private static func chaikinSmoothClosed(_ ring: [Vec2]) -> [Vec2] {
-        guard ring.count >= 3 else { return ring }
+        let count = ring.count
+        guard count >= 3 else { return ring }
         var out: [Vec2] = []
-        out.reserveCapacity(ring.count * 2)
-        for i in 0..<ring.count {
-            let p0 = ring[i]
-            let p1 = ring[(i + 1) % ring.count]
-            out.append(Vec2(x: 0.75 * p0.x + 0.25 * p1.x, y: 0.75 * p0.y + 0.25 * p1.y))
+        out.reserveCapacity(count * 2)
+        // Cut every sharp/visible corner (>= ~25 deg turn) with textbook 25/75 Chaikin bevels while
+        // keeping already-gentle vertices single so large city networks stay O(K) compact.
+        let straightCosThreshold = 0.90
+        for i in 0..<count {
+            let p0 = ring[(i + count - 1) % count]
+            let p1 = ring[i]
+            let p2 = ring[(i + 1) % count]
+            let v1x = p1.x - p0.x
+            let v1y = p1.y - p0.y
+            let v2x = p2.x - p1.x
+            let v2y = p2.y - p1.y
+            let n1 = hypot(v1x, v1y)
+            let n2 = hypot(v2x, v2y)
+            if n1 > 1e-6, n2 > 1e-6 {
+                let cosTurn = (v1x * v2x + v1y * v2y) / (n1 * n2)
+                if cosTurn > straightCosThreshold {
+                    out.append(p1)
+                    continue
+                }
+            }
             out.append(Vec2(x: 0.25 * p0.x + 0.75 * p1.x, y: 0.25 * p0.y + 0.75 * p1.y))
+            out.append(Vec2(x: 0.75 * p1.x + 0.25 * p2.x, y: 0.75 * p1.y + 0.25 * p2.y))
         }
         return out
     }
