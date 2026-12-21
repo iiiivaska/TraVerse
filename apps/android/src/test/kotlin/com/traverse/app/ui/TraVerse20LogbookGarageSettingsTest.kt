@@ -709,6 +709,25 @@ class TraVerse20LogbookGarageSettingsTest {
         assertTrue(union.unexploredInnerRings.isEmpty(), "25 km L-corridor must have 0 internal honeycomb holes/pinches")
         assertEquals(1, union.frontierRings.size)
 
+        // Chaikin corner smoothing must preserve 100% point-in-polygon containment for all 251 corridor centers!
+        val outerRing = union.exploredOuterRings.first()
+        for (center in corridor) {
+            assertTrue(
+                isPointInsidePolygon(center, outerRing),
+                "Chaikin-smoothed union contour must contain corridor center (${center.latDeg}, ${center.lonDeg})",
+            )
+        }
+
+        // Single-cell circle contour with 1-pass Chaikin smoothing produces an organic smooth curve (>= 8 vertices, no 90-deg staircase)
+        val singleCell = SparseFogUnionBuilder.build(listOf(GeoCoordinate(originLat, originLon)))
+        assertEquals(1, singleCell.exploredOuterRings.size)
+        val singleRing = singleCell.exploredOuterRings.first()
+        assertTrue(singleRing.size >= 8, "Chaikin-smoothed single-cell contour should have organic curvature (got ${singleRing.size} vertices)")
+        assertTrue(isPointInsidePolygon(GeoCoordinate(originLat, originLon), singleRing))
+        assertEquals("fog-union-frontier-halo", SparseFogUnionBuilder.LAYER_FOG_FRONTIER_HALO_ID)
+        assertEquals(5.0f, SparseFogUnionBuilder.FRONTIER_HALO_WIDTH_DP, 0.001f)
+        assertEquals(3.0f, SparseFogUnionBuilder.FRONTIER_HALO_BLUR_DP, 0.001f)
+
         val maskFc = SparseFogUnionBuilder.buildMaskFeatureCollection(union)
         val frontierFc = SparseFogUnionBuilder.buildFrontierFeatureCollection(union)
         assertEquals(1, maskFc.features()?.size)
@@ -729,5 +748,21 @@ class TraVerse20LogbookGarageSettingsTest {
         )
         val maskedUnion = SparseFogUnionBuilder.build(corridor, maskedPrivacyZones = listOf(midZone))
         assertEquals(2, maskedUnion.exploredOuterRings.size, "500 m Privacy Zone at L-corner must split corridor into 2 clean outer contours")
+    }
+
+    private fun isPointInsidePolygon(point: GeoCoordinate, ring: List<GeoCoordinate>): Boolean {
+        var inside = false
+        var j = ring.lastIndex
+        for (i in ring.indices) {
+            val yi = ring[i].latDeg
+            val xi = ring[i].lonDeg
+            val yj = ring[j].latDeg
+            val xj = ring[j].lonDeg
+            val intersects = ((yi > point.latDeg) != (yj > point.latDeg)) &&
+                (point.lonDeg < (xj - xi) * (point.latDeg - yi) / (yj - yi) + xi)
+            if (intersects) inside = !inside
+            j = i
+        }
+        return inside
     }
 }

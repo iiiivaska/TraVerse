@@ -56,6 +56,7 @@ import com.traverse.designsystem.components.TvHapticCue
 import com.traverse.designsystem.components.TvHaptics
 import com.traverse.designsystem.generated.LocalTvTheme
 import com.traverse.designsystem.generated.TvTheme
+import com.traverse.designsystem.generated.TvVisualPreset
 import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.UuidV7
 import com.traverse.domain.navigation.CameraTrackingSnapshot
@@ -74,6 +75,7 @@ import com.traverse.mapfog.MapEngineController
 import com.traverse.presentation.atlas.AtlasMapIntent
 import com.traverse.presentation.atlas.FogDisplayMode
 import java.io.File
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -114,18 +116,20 @@ data class MapLayerVisibility(
 )
 
 internal object TraVerseFogStylePolicy {
-    const val LIGHT_TARGET_FOG_OPACITY: Float = 0.20f
-    const val DARK_TARGET_FOG_OPACITY: Float = 0.50f
-    const val LIGHT_FRONTIER_STROKE_ALPHA: Float = 0.58f
-    const val DARK_FRONTIER_STROKE_ALPHA: Float = 0.68f
-    const val LIGHT_FRONTIER_HALO_ALPHA: Float = 0.07f
-    const val DARK_FRONTIER_HALO_ALPHA: Float = 0.11f
+    const val FRONTIER_STROKE_OPACITY: Float = 0.90f
+    const val FRONTIER_HALO_MIN_OPACITY: Float = 0.16f
+    const val FRONTIER_HALO_MAX_OPACITY: Float = 0.22f
+
+    fun fogOpacity(theme: TvTheme): Float = theme.mapFog.fogAlpha.coerceIn(0f, 1f)
+
+    fun frontierHaloOpacity(theme: TvTheme): Float =
+        theme.mapFog.frontierHaloAlpha.coerceIn(FRONTIER_HALO_MIN_OPACITY, FRONTIER_HALO_MAX_OPACITY)
 
     // INVARIANT: packages/map-fog-engine clamps shader u_opacity to [0.70, 0.85]; pre-blending tint
-    // from ground -> fog by (targetAlpha / 0.70) achieves exact 20% daylight / 50% night ground haze.
+    // from ground -> fog by (fogAlpha / 0.70) matches the calibrated theme token alpha directly.
     fun buildFogVisualConfig(theme: TvTheme): FogVisualConfig {
         val shaderOpacity = FogVisualConfig.MIN_OPACITY.toFloat()
-        val targetAlpha = if (theme.isDarkAppearance) DARK_TARGET_FOG_OPACITY else LIGHT_TARGET_FOG_OPACITY
+        val targetAlpha = fogOpacity(theme)
         val blend = (targetAlpha / shaderOpacity).coerceIn(0f, 1f)
         val ground = theme.mapFog.ground
         val fog = theme.mapFog.fog
@@ -134,8 +138,7 @@ internal object TraVerseFogStylePolicy {
         val tintB = ground.blue + (fog.blue - ground.blue) * blend
         val frontierStroke = theme.mapFog.frontierStroke
         val frontierHalo = theme.mapFog.frontierHalo
-        val strokeAlpha = if (theme.isDarkAppearance) DARK_FRONTIER_STROKE_ALPHA else LIGHT_FRONTIER_STROKE_ALPHA
-        val haloAlpha = if (theme.isDarkAppearance) DARK_FRONTIER_HALO_ALPHA else LIGHT_FRONTIER_HALO_ALPHA
+        val haloAlpha = frontierHaloOpacity(theme)
 
         return FogVisualConfig(
             opacity = FogVisualConfig.MIN_OPACITY,
@@ -144,7 +147,7 @@ internal object TraVerseFogStylePolicy {
                 frontierStroke.red,
                 frontierStroke.green,
                 frontierStroke.blue,
-                strokeAlpha,
+                FRONTIER_STROKE_OPACITY,
             ),
             frontierHaloRgba = FogTintRgba(
                 frontierHalo.red,
@@ -445,6 +448,23 @@ internal val moscowQuestWaypoints =
 private fun Color.css() =
     "rgb(${(red * 255).toInt()},${(green * 255).toInt()},${(blue * 255).toInt()})"
 
+private fun Color.cssRgba() =
+    String.format(Locale.US, "rgba(%d,%d,%d,%.3f)", (red * 255).toInt(), (green * 255).toInt(), (blue * 255).toInt(), alpha)
+
+private fun String.rgbHex(): String =
+    if (length == 9 && startsWith("#")) substring(0, 7) else this
+
+private fun formatJsonFloat(value: Float): String = String.format(Locale.US, "%.4f", value)
+
+private fun formatZoom(zoom: Double): String =
+    if (zoom == zoom.toInt().toDouble()) zoom.toInt().toString() else zoom.toString()
+
+private const val OFFLINE_GLYPHS_URL = "asset://glyphs/{fontstack}/{range}.pbf"
+private const val RU_NAME_EXPR = """["coalesce",["get","name:ru"],["get","name"],["get","name:en"]]"""
+private const val HAS_ANY_NAME_FILTER = """["any",["has","name:ru"],["has","name"],["has","name:en"]]"""
+private const val SURFACE_ROAD_GUARDS =
+    """["!=",["get","brunnel"],"bridge"],["!=",["get","brunnel"],"tunnel"],["!=",["get","subclass"],"subway"],["!=",["get","indoor"],1],["==",["geometry-type"],"LineString"]"""
+
 internal fun offlineStyle(tiles: File, theme: TvTheme, relief: Boolean): String =
     offlineStyle(
         overviewTiles = null,
@@ -462,6 +482,10 @@ internal fun offlineStyle(
     relief: Boolean,
 ): String {
     val m = theme.mapFog
+    val isHorizon = theme.preset == TvVisualPreset.HORIZON
+    val labelHaloRgba = m.labelHalo.cssRgba()
+    val cyclewayDash = if (isHorizon) "[5,2.5]" else "[4,3]"
+
     fun layer(
         id: String,
         type: String,
@@ -470,11 +494,13 @@ internal fun offlineStyle(
         paint: String,
         filter: String = "",
         layout: String = "",
-        minZoom: Int? = null,
+        minZoom: Double? = null,
+        maxZoom: Double? = null,
     ): String {
-        val minZoomFragment = if (minZoom != null) """"minzoom":$minZoom,""" else ""
+        val minZoomFragment = if (minZoom != null) """"minzoom":${formatZoom(minZoom)},""" else ""
+        val maxZoomFragment = if (maxZoom != null) """"maxzoom":${formatZoom(maxZoom)},""" else ""
         val layoutFragment = if (layout.isNotEmpty()) """"layout":{$layout},""" else ""
-        return """{"id":"$id","type":"$type","source":"$sourceId","source-layer":"$sourceLayer",$minZoomFragment$filter$layoutFragment"paint":{$paint}}"""
+        return """{"id":"$id","type":"$type","source":"$sourceId","source-layer":"$sourceLayer",$minZoomFragment$maxZoomFragment$filter$layoutFragment"paint":{$paint}}"""
     }
 
     val sources = mutableListOf<String>()
@@ -503,9 +529,15 @@ internal fun offlineStyle(
     layers += """{"id":"ground","type":"background","paint":{"background-color":"${m.groundHex}"}}"""
 
     if (overviewTiles != null) {
-        // INVARIANT: no maxzoom cap on overview layers so MapLibre overzooms z6 everywhere outside a downloaded regional pack.
-        layers += layer("overview-landcover", "fill", "overview", "landcover", """"fill-color":"${m.groundHex}","fill-opacity":0.65""")
-        layers += layer("overview-landuse", "fill", "overview", "landuse", """"fill-color":"${m.groundHex}"""")
+        // INVARIANT: no maxzoom cap on overview geometry layers so MapLibre overzooms z6 everywhere outside a downloaded regional pack.
+        layers += layer(
+            "overview-landcover",
+            "fill",
+            "overview",
+            "landcover",
+            """"fill-color":["match",["get","class"],"wood","${m.forestHex}","grass","${m.grassHex}","sand","${m.sandHex}","${m.groundHex}"],"fill-opacity":0.70""",
+        )
+        layers += layer("overview-landuse", "fill", "overview", "landuse", """"fill-color":"${m.landuseResidentialHex}","fill-opacity":0.55""")
         layers += layer("overview-parks", "fill", "overview", "park", """"fill-color":"${m.parkHex}","fill-opacity":0.85""")
         layers += layer("overview-water", "fill", "overview", "water", """"fill-color":"${m.waterHex}"""")
         layers += layer("overview-waterways", "line", "overview", "waterway", """"line-color":"${m.waterStrokeHex}","line-width":1.0""")
@@ -521,14 +553,17 @@ internal fun offlineStyle(
             "line",
             "overview",
             "transportation",
-            """"line-color":"${m.roadFillHex}","line-width":["interpolate",["linear"],["zoom"],2,0.5,6,1.6,10,2.4]""",
+            """"line-color":"${m.roadMotorwayHex}","line-width":["interpolate",["linear"],["zoom"],2,0.5,6,1.6,10,2.4]""",
         )
         layers += layer(
             "overview-places",
-            "circle",
+            "symbol",
             "overview",
             "place",
-            """"circle-color":"${theme.colors.inkSecondary.css()}","circle-radius":["interpolate",["linear"],["zoom"],1,1.5,6,3.2]""",
+            """"text-color":"${m.labelPrimaryHex}","text-halo-color":"$labelHaloRgba","text-halo-width":1.6""",
+            filter = """"filter":["all",["in",["get","class"],["literal",["country","city"]]],$HAS_ANY_NAME_FILTER],""",
+            layout = """"text-field":$RU_NAME_EXPR,"text-font":["Noto Sans Medium"],"text-size":["interpolate",["linear"],["zoom"],1,10,4,12,6,14],"text-max-width":8,"text-padding":10""",
+            maxZoom = 7.0,
         )
     }
 
@@ -537,126 +572,437 @@ internal fun offlineStyle(
         layers += """{"id":"regional-ground","type":"fill","source":"regional-mask","minzoom":7,"paint":{"fill-color":"${m.groundHex}","fill-opacity":1.0}}"""
     }
 
+    val regionalBaseZoom = if (overviewTiles != null) 7.0 else 0.0
+    fun rZoom(target: Double): Double? = maxOf(regionalBaseZoom, target).takeIf { it > 0.0 }
+
     if (regionalTiles != null) {
-        val regionalMinZoom = if (overviewTiles != null) 7 else null
-        layers += layer("landuse", "fill", "regional", "landuse", """"fill-color":"${m.groundHex}"""", minZoom = regionalMinZoom)
+        // Multi-tone landscape & water
+        layers += layer(
+            "landuse-residential",
+            "fill",
+            "regional",
+            "landuse",
+            """"fill-color":"${m.landuseResidentialHex}","fill-opacity":0.78""",
+            filter = """"filter":["in",["get","class"],["literal",["residential","suburb","quarter","neighbourhood"]]],""",
+            minZoom = rZoom(10.0),
+        )
+        layers += layer(
+            "landuse-industrial",
+            "fill",
+            "regional",
+            "landuse",
+            """"fill-color":"${m.landuseIndustrialHex}","fill-opacity":0.75""",
+            filter = """"filter":["in",["get","class"],["literal",["industrial","commercial","retail","railway","garages","construction","quarry"]]],""",
+            minZoom = rZoom(10.0),
+        )
+        layers += layer(
+            "landuse-park",
+            "fill",
+            "regional",
+            "landuse",
+            """"fill-color":"${m.parkHex}","fill-opacity":0.78""",
+            filter = """"filter":["in",["get","class"],["literal",["park","recreation_ground","cemetery","pitch","stadium","playground","zoo","theme_park"]]],""",
+            minZoom = rZoom(11.0),
+        )
+        layers += layer(
+            "landcover-grass",
+            "fill",
+            "regional",
+            "landcover",
+            """"fill-color":"${m.grassHex}","fill-opacity":0.85""",
+            filter = """"filter":["any",["==",["get","class"],"grass"],["in",["get","subclass"],["literal",["park","garden","recreation_ground","meadow","grassland","village_green","orchard"]]]],""",
+            minZoom = rZoom(10.0),
+        )
+        layers += layer(
+            "landcover-sand",
+            "fill",
+            "regional",
+            "landcover",
+            """"fill-color":"${m.sandHex}","fill-opacity":0.90""",
+            filter = """"filter":["any",["==",["get","class"],"sand"],["in",["get","subclass"],["literal",["sand","beach"]]]],""",
+            minZoom = rZoom(11.0),
+        )
         layers += layer(
             "parks",
             "fill",
             "regional",
             "park",
-            """"fill-color":"${m.parkHex}","fill-opacity":0.92""",
-            minZoom = regionalMinZoom,
+            """"fill-color":"${m.parkHex}","fill-opacity":0.88""",
+            filter = """"filter":["==",["geometry-type"],"Polygon"],""",
+            minZoom = rZoom(7.0),
         )
-        layers += layer("water", "fill", "regional", "water", """"fill-color":"${m.waterHex}"""", minZoom = regionalMinZoom)
+        layers += layer(
+            "landcover-wood",
+            "fill",
+            "regional",
+            "landcover",
+            """"fill-color":"${m.forestHex}","fill-opacity":0.90""",
+            filter = """"filter":["any",["==",["get","class"],"wood"],["in",["get","subclass"],["literal",["wood","forest"]]]],""",
+            minZoom = rZoom(8.0),
+        )
+        // Waterways sit beneath water polygons so narrow streams render on land while wide river polygons mask centerlines.
+        layers += layer(
+            "waterways",
+            "line",
+            "regional",
+            "waterway",
+            """"line-color":"${m.waterStrokeHex}","line-width":["interpolate",["linear"],["zoom"],10,["match",["get","class"],"river",1.8,"canal",1.2,0.7],14,["match",["get","class"],"river",4.5,"canal",2.8,1.4],16,["match",["get","class"],"river",7.5,"canal",4.5,2.2]],"line-opacity":0.92""",
+            filter = """"filter":["!=",["get","brunnel"],"tunnel"],""",
+            layout = """"line-cap":"round","line-join":"round"""",
+            minZoom = rZoom(9.0),
+        )
+        layers += layer(
+            "waterways-tunnel",
+            "line",
+            "regional",
+            "waterway",
+            """"line-color":"${m.waterStrokeHex}","line-width":1.0,"line-dasharray":[3,3],"line-opacity":0.35""",
+            filter = """"filter":["==",["get","brunnel"],"tunnel"],""",
+            minZoom = rZoom(12.0),
+        )
+        layers += layer(
+            "water",
+            "fill",
+            "regional",
+            "water",
+            """"fill-color":"${m.waterHex}"""",
+            minZoom = rZoom(7.0),
+        )
         layers += layer(
             "water-stroke",
             "line",
             "regional",
             "water",
-            """"line-color":"${m.waterStrokeHex}","line-width":1.6""",
-            minZoom = regionalMinZoom,
+            """"line-color":"${m.waterStrokeHex}","line-width":["interpolate",["linear"],["zoom"],10,0.8,16,1.3],"line-opacity":0.85""",
+            minZoom = rZoom(9.0),
         )
+
+        // Architectural 2D + 3D buildings (hide_3d filter eliminates multi-part Z-fighting)
+        layers += layer(
+            "buildings-2d",
+            "fill",
+            "regional",
+            "building",
+            """"fill-color":"${m.buildingHex}","fill-outline-color":"${m.buildingOutlineHex}","fill-opacity":["interpolate",["linear"],["zoom"],13,0.0,13.6,0.88]""",
+            minZoom = rZoom(13.0),
+        )
+        val extrusionHeightExpr = if (relief) {
+            """["*",["coalesce",["get","render_height"],6],1.25]"""
+        } else {
+            """["coalesce",["get","render_height"],6]"""
+        }
+        layers += layer(
+            "buildings-3d",
+            "fill-extrusion",
+            "regional",
+            "building",
+            """"fill-extrusion-color":"${m.buildingHex}","fill-extrusion-base":["coalesce",["get","render_min_height"],0],"fill-extrusion-height":$extrusionHeightExpr,"fill-extrusion-vertical-gradient":true,"fill-extrusion-opacity":["interpolate",["linear"],["zoom"],14.5,0.0,15.2,0.84]""",
+            filter = """"filter":["!=",["get","hide_3d"],true],""",
+            minZoom = rZoom(14.5),
+        )
+
+        // Tunnels beneath surface roads (excluding rail/transit/subway/indoor)
+        val tunnelFilter =
+            """"filter":["all",["==",["get","brunnel"],"tunnel"],["!",["in",["get","class"],["literal",["rail","transit","path","ferry","aerialway"]]]],["!=",["get","subclass"],"subway"],["!=",["get","indoor"],1],["==",["geometry-type"],"LineString"]],"""
+        layers += layer(
+            "tunnel-casing",
+            "line",
+            "regional",
+            "transportation",
+            """"line-color":"${m.roadCasingHex}","line-width":["interpolate",["linear"],["zoom"],11,2.2,14,5.2,16,9.6],"line-dasharray":[3,3],"line-opacity":0.42""",
+            filter = tunnelFilter,
+            layout = """"line-join":"round"""",
+            minZoom = rZoom(11.0),
+        )
+        layers += layer(
+            "tunnel-fill",
+            "line",
+            "regional",
+            "transportation",
+            """"line-color":["match",["get","class"],["motorway","trunk"],"${m.roadMotorwayHex}","primary","${m.roadPrimaryHex}",["secondary","tertiary"],"${m.roadFillHex}","${m.roadMinorHex}"],"line-width":["interpolate",["linear"],["zoom"],11,1.2,14,3.6,16,7.6],"line-opacity":0.42""",
+            filter = tunnelFilter,
+            layout = """"line-join":"round"""",
+            minZoom = rZoom(11.0),
+        )
+
+        // Rail & surface tram (excluding tunnels and underground subways)
+        val railFilter =
+            """"filter":["all",["!=",["get","brunnel"],"tunnel"],["!=",["get","subclass"],"subway"],["!=",["get","indoor"],1],["any",["==",["get","class"],"rail"],["==",["get","subclass"],"tram"]]],"""
+        layers += layer(
+            "rail-base",
+            "line",
+            "regional",
+            "transportation",
+            """"line-color":"${m.railHex}","line-width":["interpolate",["linear"],["zoom"],11,0.7,14,1.2,16,1.8,18,2.4],"line-opacity":0.85""",
+            filter = railFilter,
+            minZoom = rZoom(11.0),
+        )
+        layers += layer(
+            "rail-dashes",
+            "line",
+            "regional",
+            "transportation",
+            """"line-color":"${m.railHex}","line-width":["interpolate",["linear"],["zoom"],12.5,1.8,16,3.6,18,4.8],"line-dasharray":[1,5],"line-opacity":0.70""",
+            filter = railFilter,
+            minZoom = rZoom(12.5),
+        )
+
+        // Park paths & footways
+        layers += layer(
+            "path-line",
+            "line",
+            "regional",
+            "transportation",
+            """"line-color":"${m.pathHex}","line-width":["interpolate",["linear"],["zoom"],14,0.9,16,1.5,18,2.2],"line-dasharray":[2,2.2],"line-opacity":0.82""",
+            filter = """"filter":["all",["==",["get","class"],"path"],["in",["get","subclass"],["literal",["footway","pedestrian","path","steps"]]],$SURFACE_ROAD_GUARDS],""",
+            layout = """"line-cap":"round","line-join":"round"""",
+            minZoom = rZoom(14.0),
+        )
+
+        // 6-Tier surface road hierarchy (strictly excluding bridges, tunnels, subways, indoor)
+        layers += layer(
+            "road-service",
+            "line",
+            "regional",
+            "transportation",
+            """"line-color":"${m.roadServiceHex}","line-width":["interpolate",["linear"],["zoom"],14.5,1.2,16,2.2,18,4.2],"line-opacity":0.72""",
+            filter = """"filter":["all",["in",["get","class"],["literal",["service","track"]]],$SURFACE_ROAD_GUARDS],""",
+            layout = """"line-cap":"round","line-join":"round"""",
+            minZoom = rZoom(14.5),
+        )
+        val minorFilter =
+            """"filter":["all",["in",["get","class"],["literal",["minor","residential"]]],$SURFACE_ROAD_GUARDS],"""
         layers += layer(
             "roads-casing",
             "line",
             "regional",
             "transportation",
-            """"line-color":"${m.roadCasingHex}","line-width":["interpolate",["linear"],["zoom"],11,1.6,16,6.2]""",
-            minZoom = regionalMinZoom,
+            """"line-color":"${m.roadMinorCasingHex}","line-width":["interpolate",["linear"],["zoom"],13.5,2.2,14,2.8,16,5.4,18,8.8],"line-opacity":["interpolate",["linear"],["zoom"],13.5,0.0,14.2,1.0]""",
+            filter = minorFilter,
+            layout = """"line-cap":"round","line-join":"round"""",
+            minZoom = rZoom(13.5),
         )
         layers += layer(
             "roads",
             "line",
             "regional",
             "transportation",
-            """"line-color":"${m.roadFillHex}","line-width":["interpolate",["linear"],["zoom"],11,0.8,16,4.0]""",
-            minZoom = regionalMinZoom,
+            """"line-color":"${m.roadMinorHex}","line-width":["interpolate",["linear"],["zoom"],12.5,0.9,14,1.8,16,4.4,18,7.8],"line-opacity":["interpolate",["linear"],["zoom"],12.5,0.0,13.5,1.0]""",
+            filter = minorFilter,
+            layout = """"line-cap":"round","line-join":"round"""",
+            minZoom = rZoom(12.5),
+        )
+        val secondaryFilter =
+            """"filter":["all",["in",["get","class"],["literal",["secondary","tertiary"]]],$SURFACE_ROAD_GUARDS],"""
+        layers += layer(
+            "road-secondary-casing",
+            "line",
+            "regional",
+            "transportation",
+            """"line-color":"${m.roadCasingHex}","line-width":["interpolate",["linear"],["zoom"],10,1.6,12,2.8,14,4.8,16,8.2,18,12.4]""",
+            filter = secondaryFilter,
+            layout = """"line-cap":"round","line-join":"round"""",
+            minZoom = rZoom(10.0),
+        )
+        layers += layer(
+            "road-secondary",
+            "line",
+            "regional",
+            "transportation",
+            """"line-color":"${m.roadFillHex}","line-width":["interpolate",["linear"],["zoom"],10,0.8,12,1.6,14,3.4,16,6.8,18,11.0]""",
+            filter = secondaryFilter,
+            layout = """"line-cap":"round","line-join":"round"""",
+            minZoom = rZoom(10.0),
+        )
+        val primaryFilter =
+            """"filter":["all",["==",["get","class"],"primary"],$SURFACE_ROAD_GUARDS],"""
+        layers += layer(
+            "road-primary-casing",
+            "line",
+            "regional",
+            "transportation",
+            """"line-color":"${m.roadPrimaryCasingHex}","line-width":["interpolate",["linear"],["zoom"],8,1.6,10,2.6,12,4.2,14,6.6,16,11.0,18,16.3]""",
+            filter = primaryFilter,
+            layout = """"line-cap":"round","line-join":"round"""",
+            minZoom = rZoom(8.0),
+        )
+        layers += layer(
+            "road-primary",
+            "line",
+            "regional",
+            "transportation",
+            """"line-color":"${m.roadPrimaryHex}","line-width":["interpolate",["linear"],["zoom"],8,0.8,10,1.2,12,2.4,14,4.8,16,9.2,18,14.5]""",
+            filter = primaryFilter,
+            layout = """"line-cap":"round","line-join":"round"""",
+            minZoom = rZoom(8.0),
+        )
+        val motorwayFilter =
+            """"filter":["all",["in",["get","class"],["literal",["motorway","trunk"]]],$SURFACE_ROAD_GUARDS],"""
+        layers += layer(
+            "road-motorway-casing",
+            "line",
+            "regional",
+            "transportation",
+            """"line-color":"${m.roadMotorwayCasingHex}","line-width":["interpolate",["linear"],["zoom"],6,["case",["==",["get","ramp"],1],1.2,1.8],10,["case",["==",["get","ramp"],1],2.4,3.8],12,["case",["==",["get","ramp"],1],3.4,5.2],14,["case",["==",["get","ramp"],1],5.2,8.0],16,["case",["==",["get","ramp"],1],8.6,13.5],18,["case",["==",["get","ramp"],1],13.0,20.0]]""",
+            filter = motorwayFilter,
+            layout = """"line-cap":"round","line-join":"round"""",
+            minZoom = rZoom(6.0),
+        )
+        layers += layer(
+            "road-motorway",
+            "line",
+            "regional",
+            "transportation",
+            """"line-color":"${m.roadMotorwayHex}","line-width":["interpolate",["linear"],["zoom"],6,["case",["==",["get","ramp"],1],0.6,1.0],10,["case",["==",["get","ramp"],1],1.2,1.8],12,["case",["==",["get","ramp"],1],2.0,3.2],14,["case",["==",["get","ramp"],1],3.6,6.0],16,["case",["==",["get","ramp"],1],6.8,11.5],18,["case",["==",["get","ramp"],1],11.0,18.0]]""",
+            filter = motorwayFilter,
+            layout = """"line-cap":"round","line-join":"round"""",
+            minZoom = rZoom(6.0),
+        )
+
+        // OpenMapTiles-compliant cycleways (subclass == "cycleway" OR bicycle == "designated", never tunnels)
+        val cyclewayFilter =
+            """"filter":["all",["!=",["get","brunnel"],"tunnel"],["!=",["get","subclass"],"subway"],["!=",["get","indoor"],1],["any",["==",["get","subclass"],"cycleway"],["==",["get","bicycle"],"designated"]]],"""
+        layers += layer(
+            "cycleway-casing",
+            "line",
+            "regional",
+            "transportation",
+            """"line-color":"${m.groundHex}","line-width":["interpolate",["linear"],["zoom"],12,2.8,14,3.6,16,4.6,18,5.6],"line-opacity":0.62""",
+            filter = cyclewayFilter,
+            layout = """"line-cap":"round","line-join":"round"""",
+            minZoom = rZoom(11.5),
         )
         layers += layer(
             "cycleways",
             "line",
             "regional",
             "transportation",
-            """"line-color":"${m.cyclewayHex}","line-width":2.2,"line-dasharray":[6,4]""",
-            filter = """"filter":["==","class","cycleway"],""",
-            minZoom = regionalMinZoom,
+            """"line-color":"${m.cyclewayHex}","line-width":["interpolate",["linear"],["zoom"],12,1.4,14,2.0,16,2.8,18,3.6],"line-dasharray":$cyclewayDash""",
+            filter = cyclewayFilter,
+            layout = """"line-cap":"round","line-join":"round"""",
+            minZoom = rZoom(11.5),
         )
+
+        // Bridges strictly ABOVE water and surface roads (+1.2dp shadow casing)
+        val bridgeFilter =
+            """"filter":["all",["==",["get","brunnel"],"bridge"],["in",["get","class"],["literal",["motorway","trunk","primary","secondary","tertiary","minor","residential","service"]]],["!=",["get","subclass"],"subway"],["!=",["get","indoor"],1],["==",["geometry-type"],"LineString"]],"""
         layers += layer(
-            "buildings-3d",
-            "fill-extrusion",
+            "bridge-casing",
+            "line",
             "regional",
-            "building",
-            """"fill-extrusion-color":"${m.buildingHex}","fill-extrusion-opacity":0.52,"fill-extrusion-height":["*",["to-number",["get","render_height"],4],${if (relief) 1.5 else 1.0}]""",
-            minZoom = regionalMinZoom,
+            "transportation",
+            """"line-color":"${m.bridgeCasingHex}","line-width":["interpolate",["linear"],["zoom"],10,["match",["get","class"],["motorway","trunk"],5.0,"primary",4.0,["secondary","tertiary"],2.8,1.8],14,["match",["get","class"],["motorway","trunk"],9.2,"primary",7.6,["secondary","tertiary"],6.0,4.0],16,["match",["get","class"],["motorway","trunk"],14.8,"primary",12.2,["secondary","tertiary"],9.4,6.6],18,["match",["get","class"],["motorway","trunk"],21.4,"primary",17.5,["secondary","tertiary"],13.6,10.0]]""",
+            filter = bridgeFilter,
+            layout = """"line-cap":"butt","line-join":"round"""",
+            minZoom = rZoom(10.0),
         )
-    }
-
-    // O(K) Sparse Marching-Squares Vector Union Fog mask sits cleanly above 3D buildings with 0 interior webbing.
-    val fogTargetOpacity = if (theme.isDarkAppearance) {
-        TraVerseFogStylePolicy.DARK_TARGET_FOG_OPACITY
-    } else {
-        TraVerseFogStylePolicy.LIGHT_TARGET_FOG_OPACITY
-    }
-    val frontierTargetOpacity = if (theme.isDarkAppearance) {
-        TraVerseFogStylePolicy.DARK_FRONTIER_STROKE_ALPHA
-    } else {
-        TraVerseFogStylePolicy.LIGHT_FRONTIER_STROKE_ALPHA
-    }
-    layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_MASK_ID}","type":"fill","source":"${SparseFogUnionBuilder.SOURCE_FOG_MASK_ID}","paint":{"fill-color":"${m.fogHex}","fill-opacity":$fogTargetOpacity}}"""
-
-    if (regionalTiles != null) {
-        val regionalMinZoom = if (overviewTiles != null) 7 else null
-        // Subtle basemap read-through layers sit above the vector fog mask so streets, parks, and rivers
-        // remain legible through airy 20% daylight / 50% night fog while staying crisp over explored areas.
-        val hintParkOpacity = if (theme.isDarkAppearance) 0.24 else 0.44
-        val hintWaterOpacity = if (theme.isDarkAppearance) 0.30 else 0.48
-        val hintRoadCasingOpacity = if (theme.isDarkAppearance) 0.28 else 0.40
-        val hintRoadOpacity = if (theme.isDarkAppearance) 0.40 else 0.54
         layers += layer(
-            "fog-hint-parks",
-            "fill",
+            "bridge-fill",
+            "line",
+            "regional",
+            "transportation",
+            """"line-color":["match",["get","class"],["motorway","trunk"],"${m.roadMotorwayHex}","primary","${m.roadPrimaryHex}",["secondary","tertiary"],"${m.roadFillHex}","${m.roadMinorHex}"],"line-width":["interpolate",["linear"],["zoom"],10,["match",["get","class"],["motorway","trunk"],1.8,"primary",1.2,["secondary","tertiary"],0.8,0.5],14,["match",["get","class"],["motorway","trunk"],6.0,"primary",4.8,["secondary","tertiary"],3.4,1.8],16,["match",["get","class"],["motorway","trunk"],11.5,"primary",9.2,["secondary","tertiary"],6.8,4.4],18,["match",["get","class"],["motorway","trunk"],18.0,"primary",14.5,["secondary","tertiary"],11.0,7.8]]""",
+            filter = bridgeFilter,
+            layout = """"line-cap":"round","line-join":"round"""",
+            minZoom = rZoom(10.0),
+        )
+
+        // Crisp 100% offline Cyrillic basemap labels BELOW fog (emerge vividly as territory unlocks)
+        layers += layer(
+            "water-name-line",
+            "symbol",
+            "regional",
+            "waterway",
+            """"text-color":"${m.labelWaterHex}","text-halo-color":"$labelHaloRgba","text-halo-width":1.6""",
+            filter = """"filter":$HAS_ANY_NAME_FILTER,""",
+            layout = """"symbol-placement":"line","symbol-spacing":380,"text-field":$RU_NAME_EXPR,"text-font":["Noto Sans Italic"],"text-size":["interpolate",["linear"],["zoom"],11,10.5,15,13],"text-letter-spacing":0.08,"text-max-angle":30""",
+            minZoom = rZoom(11.0),
+        )
+        layers += layer(
+            "water-name-point",
+            "symbol",
+            "regional",
+            "water_name",
+            """"text-color":"${m.labelWaterHex}","text-halo-color":"$labelHaloRgba","text-halo-width":1.6""",
+            filter = """"filter":$HAS_ANY_NAME_FILTER,""",
+            layout = """"text-field":$RU_NAME_EXPR,"text-font":["Noto Sans Italic"],"text-size":["interpolate",["linear"],["zoom"],11,10.5,15,12.5],"text-letter-spacing":0.05,"text-max-width":7,"text-padding":10""",
+            minZoom = rZoom(11.0),
+        )
+        layers += layer(
+            "park-label",
+            "symbol",
             "regional",
             "park",
-            """"fill-color":"${m.parkHex}","fill-opacity":$hintParkOpacity""",
-            minZoom = regionalMinZoom,
+            """"text-color":"${m.labelParkHex}","text-halo-color":"$labelHaloRgba","text-halo-width":1.6""",
+            filter = """"filter":["all",["==",["geometry-type"],"Point"],$HAS_ANY_NAME_FILTER],""",
+            layout = """"text-field":$RU_NAME_EXPR,"text-font":["Noto Sans Medium"],"text-size":["interpolate",["linear"],["zoom"],12,10.5,15,13],"text-letter-spacing":0.03,"text-max-width":7,"text-padding":12""",
+            minZoom = rZoom(12.0),
         )
         layers += layer(
-            "fog-hint-water",
-            "fill",
+            "road-label-minor",
+            "symbol",
             "regional",
-            "water",
-            """"fill-color":"${m.waterHex}","fill-opacity":$hintWaterOpacity""",
-            minZoom = regionalMinZoom,
+            "transportation_name",
+            """"text-color":"${m.labelSecondaryHex}","text-halo-color":"$labelHaloRgba","text-halo-width":1.5""",
+            filter = """"filter":["all",["in",["get","class"],["literal",["minor","residential"]]],$HAS_ANY_NAME_FILTER],""",
+            layout = """"symbol-placement":"line","symbol-spacing":280,"text-field":$RU_NAME_EXPR,"text-font":["Noto Sans Regular"],"text-size":["interpolate",["linear"],["zoom"],15,10,17,11.5],"text-max-angle":28,"text-padding":6""",
+            minZoom = rZoom(15.0),
         )
         layers += layer(
-            "fog-hint-water-stroke",
-            "line",
+            "road-label-secondary",
+            "symbol",
             "regional",
-            "water",
-            """"line-color":"${m.waterStrokeHex}","line-width":1.4,"line-opacity":$hintWaterOpacity""",
-            minZoom = regionalMinZoom,
+            "transportation_name",
+            """"text-color":"${m.labelPrimaryHex}","text-halo-color":"$labelHaloRgba","text-halo-width":1.6""",
+            filter = """"filter":["all",["in",["get","class"],["literal",["secondary","tertiary"]]],$HAS_ANY_NAME_FILTER],""",
+            layout = """"symbol-placement":"line","symbol-spacing":300,"text-field":$RU_NAME_EXPR,"text-font":["Noto Sans Medium"],"text-size":["interpolate",["linear"],["zoom"],13.5,10,16,12],"text-letter-spacing":0.01,"text-max-angle":30,"text-padding":6""",
+            minZoom = rZoom(13.5),
         )
         layers += layer(
-            "fog-hint-roads-casing",
-            "line",
+            "road-label-primary",
+            "symbol",
             "regional",
-            "transportation",
-            """"line-color":"${m.roadCasingHex}","line-width":["interpolate",["linear"],["zoom"],11,1.4,16,5.6],"line-opacity":$hintRoadCasingOpacity""",
-            minZoom = regionalMinZoom,
-        )
-        layers += layer(
-            "fog-hint-roads",
-            "line",
-            "regional",
-            "transportation",
-            """"line-color":"${m.roadFillHex}","line-width":["interpolate",["linear"],["zoom"],11,0.8,16,3.6],"line-opacity":$hintRoadOpacity""",
-            minZoom = regionalMinZoom,
+            "transportation_name",
+            """"text-color":"${m.labelPrimaryHex}","text-halo-color":"$labelHaloRgba","text-halo-width":1.8""",
+            filter = """"filter":["all",["in",["get","class"],["literal",["motorway","trunk","primary"]]],$HAS_ANY_NAME_FILTER],""",
+            layout = """"symbol-placement":"line","symbol-spacing":340,"text-field":$RU_NAME_EXPR,"text-font":["Noto Sans Medium"],"text-size":["interpolate",["linear"],["zoom"],12,10.5,16,13],"text-letter-spacing":0.02,"text-max-angle":30,"text-padding":6""",
+            minZoom = rZoom(12.0),
         )
     }
 
-    // Crisp 2dp outer union frontier stroke strictly along merged explored perimeter (zero interior grid).
-    layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_FRONTIER_ID}","type":"line","source":"${SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID}","layout":{"line-cap":"round","line-join":"round"},"paint":{"line-color":"${m.frontierStrokeHex}","line-opacity":$frontierTargetOpacity,"line-width":${SparseFogUnionBuilder.FRONTIER_STROKE_WIDTH_DP}}}"""
+    // O(K) Sparse Marching-Squares Vector Union Fog mask using calibrated theme token fog-fill alpha directly (0 fog-hint-* overdraw).
+    val fogOpacity = formatJsonFloat(TraVerseFogStylePolicy.fogOpacity(theme))
+    val frontierHaloOpacity = formatJsonFloat(TraVerseFogStylePolicy.frontierHaloOpacity(theme))
+    val frontierStrokeOpacity = formatJsonFloat(TraVerseFogStylePolicy.FRONTIER_STROKE_OPACITY)
+    layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_MASK_ID}","type":"fill","source":"${SparseFogUnionBuilder.SOURCE_FOG_MASK_ID}","paint":{"fill-color":"${m.fogHexRgb}","fill-opacity":$fogOpacity}}"""
+    layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_FRONTIER_HALO_ID}","type":"line","source":"${SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID}","layout":{"line-cap":"round","line-join":"round"},"paint":{"line-color":"${m.frontierHaloHex.rgbHex()}","line-width":${SparseFogUnionBuilder.FRONTIER_HALO_WIDTH_DP},"line-blur":${SparseFogUnionBuilder.FRONTIER_HALO_BLUR_DP},"line-opacity":$frontierHaloOpacity}}"""
+    layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_FRONTIER_ID}","type":"line","source":"${SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID}","layout":{"line-cap":"round","line-join":"round"},"paint":{"line-color":"${m.frontierStrokeHex}","line-opacity":$frontierStrokeOpacity,"line-width":${SparseFogUnionBuilder.FRONTIER_STROKE_WIDTH_DP}}}"""
+
+    if (regionalTiles != null) {
+        // Macro orientation labels ABOVE fog so riders can plan routes into unexplored districts & cities.
+        layers += layer(
+            "place-neighbourhood",
+            "symbol",
+            "regional",
+            "place",
+            """"text-color":"${m.labelSecondaryHex}","text-opacity":0.85,"text-halo-color":"$labelHaloRgba","text-halo-width":1.6""",
+            filter = """"filter":["all",["in",["get","class"],["literal",["suburb","quarter","neighbourhood"]]],$HAS_ANY_NAME_FILTER],""",
+            layout = """"text-field":$RU_NAME_EXPR,"text-font":["Noto Sans Medium"],"text-size":["interpolate",["linear"],["zoom"],11,10.5,14,13],"text-transform":"uppercase","text-letter-spacing":0.10,"text-max-width":8,"text-padding":16""",
+            minZoom = rZoom(11.0),
+            maxZoom = 15.5,
+        )
+        layers += layer(
+            "place-city",
+            "symbol",
+            "regional",
+            "place",
+            """"text-color":"${m.labelPrimaryHex}","text-halo-color":"$labelHaloRgba","text-halo-width":1.8""",
+            filter = """"filter":["all",["in",["get","class"],["literal",["city","town","village"]]],$HAS_ANY_NAME_FILTER],""",
+            layout = """"text-field":$RU_NAME_EXPR,"text-font":["Noto Sans Medium"],"text-size":["interpolate",["linear"],["zoom"],7,13,10,16,13,18],"text-letter-spacing":0.04,"text-max-width":8,"text-padding":12""",
+            minZoom = rZoom(7.0),
+            maxZoom = 13.5,
+        )
+    }
 
     val amberCss = theme.colors.accentAmber.css()
     layers += """{"id":"manual-hex-fill","type":"fill","source":"manual-hex-polygons","paint":{"fill-color":"$amberCss","fill-opacity":0.30}}"""
@@ -667,7 +1013,7 @@ internal fun offlineStyle(
     layers += """{"id":"elevation-scrub-marker","type":"circle","source":"elevation-scrub","paint":{"circle-color":"${m.pinFillHex}","circle-radius":7.0,"circle-stroke-color":"${m.pinBorderHex}","circle-stroke-width":2.5}}"""
     layers += """{"id":"manual-hex-pins","type":"symbol","source":"manual-hex-pins","layout":{"icon-image":["get","icon"],"icon-allow-overlap":true,"icon-ignore-placement":true,"icon-size":0.5}}"""
     layers += """{"id":"exact-waypoint-pins","type":"symbol","source":"exact-waypoint-pins","layout":{"icon-image":["get","icon"],"icon-allow-overlap":true,"icon-ignore-placement":true,"icon-size":0.5}}"""
-    return """{"version":8,"sources":{${sources.joinToString()}},"layers":[${layers.joinToString()}]}"""
+    return """{"version":8,"glyphs":"$OFFLINE_GLYPHS_URL","light":{"anchor":"viewport","intensity":0.32,"position":[1.2,210,45]},"sources":{${sources.joinToString()}},"layers":[${layers.joinToString()}]}"""
 }
 
 internal fun manualHexMarkerPinId(number: Int): String = "manual-hex-pin-$number"
@@ -1131,18 +1477,11 @@ internal fun TraVerseLiveMapLibreHost(
             atlas.fogDisplayMode != FogDisplayMode.CLEAN_MAP
         val fogVisProp = PropertyFactory.visibility(if (fogVisible) "visible" else "none")
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_MASK_ID)?.setProperties(fogVisProp)
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_HALO_ID)?.setProperties(fogVisProp)
         loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_ID)?.setProperties(fogVisProp)
-        for (hintLayerId in listOf(
-            "fog-hint-parks",
-            "fog-hint-water",
-            "fog-hint-water-stroke",
-            "fog-hint-roads-casing",
-            "fog-hint-roads",
-        )) {
-            loaded.getLayer(hintLayerId)?.setProperties(fogVisProp)
-        }
-        loaded.getLayer("cycleways")
-            ?.setProperties(PropertyFactory.visibility(if (layerVisibility.showCycleways) "visible" else "none"))
+        val cyclewayVisProp = PropertyFactory.visibility(if (layerVisibility.showCycleways) "visible" else "none")
+        loaded.getLayer("cycleway-casing")?.setProperties(cyclewayVisProp)
+        loaded.getLayer("cycleways")?.setProperties(cyclewayVisProp)
         loaded.getLayer("buildings-3d")
             ?.setProperties(PropertyFactory.visibility(if (layerVisibility.showBuildings3d) "visible" else "none"))
     }

@@ -19,6 +19,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -109,11 +110,18 @@ class WorldOverviewAndPackManagerTest {
             assertTrue(buildingsIdx > regionalWaterIdx)
             assertTrue(routeIdx > buildingsIdx)
 
-            // Overview layers must have NO maxzoom cap so MapLibre overzooms z6 everywhere outside packBBox.
+            // Overview geometry layers must have NO maxzoom cap so MapLibre overzooms z6 everywhere outside packBBox;
+            // overview-places symbol labels are capped at z0..z6 (maxzoom 7) to avoid colliding with regional labels.
             val overviewLayers = layers.filter { it["source"]?.jsonPrimitive?.content == "overview" }
             assertTrue(overviewLayers.isNotEmpty())
             for (layer in overviewLayers) {
-                assertNull(layer["maxzoom"], "Overview layer ${layer["id"]} must not set maxzoom")
+                val id = layer["id"]!!.jsonPrimitive.content
+                if (id == "overview-places") {
+                    assertEquals("symbol", layer["type"]!!.jsonPrimitive.content)
+                    assertEquals(7, layer["maxzoom"]!!.jsonPrimitive.intOrNull)
+                } else {
+                    assertNull(layer["maxzoom"], "Overview layer $id must not set maxzoom")
+                }
             }
 
             // regional-ground polygon must mask z6 vectors strictly inside packBBox at minzoom 7.
@@ -126,11 +134,13 @@ class WorldOverviewAndPackManagerTest {
                 regionalGround["paint"]!!.jsonObject["fill-color"]!!.jsonPrimitive.content,
             )
 
-            // Regional detail layers must start at minzoom 7.
+            // Regional detail layers must start at minzoom >= 7.
             val regionalLayers = layers.filter { it["source"]?.jsonPrimitive?.content == "regional" }
             assertTrue(regionalLayers.isNotEmpty())
             for (layer in regionalLayers) {
-                assertEquals(7, layer["minzoom"]!!.jsonPrimitive.intOrNull)
+                val minZoom = layer["minzoom"]!!.jsonPrimitive.doubleOrNull
+                assertNotNull(minZoom, "Regional layer ${layer["id"]} must define minzoom")
+                assertTrue(minZoom >= 7.0, "Regional layer ${layer["id"]} minzoom ($minZoom) must be >= 7")
             }
         }
     }
