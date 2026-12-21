@@ -53,9 +53,11 @@ final class WorldOverviewAndPackManagerTests: XCTestCase {
             let paint = try XCTUnwrap(regionalGround["paint"] as? [String: Any])
             XCTAssertEqual(paint["fill-color"] as? String, theme.mapFog.ground.hex)
 
-            // Regional detail layers start at minzoom 7.
+            // Regional detail layers start at minzoom >= 7 (progressive zoom hierarchy, never double-drawing over z0..z6 overview).
             for layer in layers where (layer["source"] as? String) == "basemap" {
-                XCTAssertEqual(layer["minzoom"] as? Int, 7)
+                let minZoom = (layer["minzoom"] as? NSNumber)?.doubleValue
+                XCTAssertNotNil(minZoom, "Regional layer \(layer["id"] ?? "") must set minzoom when overview is present")
+                XCTAssertGreaterThanOrEqual(minZoom ?? 0.0, 7.0, "Regional layer \(layer["id"] ?? "") must not draw below z7")
             }
         }
     }

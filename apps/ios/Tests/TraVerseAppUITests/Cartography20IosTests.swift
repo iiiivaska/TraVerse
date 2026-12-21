@@ -1,0 +1,301 @@
+import Foundation
+import TraVerseDesignSystem
+import XCTest
+@testable import TraVerseAppUI
+
+final class Cartography20IosTests: XCTestCase {
+    private let sampleBasemap = URL(fileURLWithPath: "/tmp/region_packs/ru-mow-moscow/basemap.pmtiles")
+    private let sampleOverview = URL(fileURLWithPath: "/tmp/world-overview-z0-z6.pmtiles")
+    private let moscowBBox = RegionPackCatalogBBox(minLon: 37.32, minLat: 55.57, maxLon: 37.88, maxLat: 55.92)
+
+    private func parseStyle(_ json: String) throws -> [String: Any] {
+        try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+    }
+
+    private func layersById(_ style: [String: Any]) throws -> (orderedIds: [String], map: [String: [String: Any]]) {
+        let layers = try XCTUnwrap(style["layers"] as? [[String: Any]])
+        var ordered: [String] = []
+        var map: [String: [String: Any]] = [:]
+        for layer in layers {
+            if let id = layer["id"] as? String {
+                ordered.append(id)
+                map[id] = layer
+            }
+        }
+        return (ordered, map)
+    }
+
+    func testOfflineGlyphsTemplateResolvesLocalFolderAndFallbackCleanly() throws {
+        let fallback = OfflineAtlasStyle.bundledGlyphsURLTemplate(bundle: Bundle(for: Self.self))
+        XCTAssertTrue(fallback.hasSuffix("/glyphs/{fontstack}/{range}.pbf") || fallback == "asset://glyphs/{fontstack}/{range}.pbf")
+        XCTAssertFalse(fallback.hasPrefix("http"))
+
+        let tmpBundleRoot = FileManager.default.temporaryDirectory.appendingPathComponent("glyphs-bundle-\(UUID().uuidString).bundle")
+        let glyphsDir = tmpBundleRoot.appendingPathComponent("glyphs/Noto Sans Regular", isDirectory: true)
+        try FileManager.default.createDirectory(at: glyphsDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpBundleRoot) }
+
+        let tempBundle = try XCTUnwrap(Bundle(url: tmpBundleRoot))
+        let resolved = OfflineAtlasStyle.bundledGlyphsURLTemplate(bundle: tempBundle)
+        XCTAssertTrue(resolved.hasPrefix("file://"))
+        XCTAssertTrue(resolved.hasSuffix("/glyphs/{fontstack}/{range}.pbf"))
+    }
+
+    func testAllSymbolLayersDeclareBundledNotoSansFontsAndRussianFirstCoalesce() throws {
+        let allowedFonts: Set<String> = [
+            OfflineAtlasStyle.fontRegular,
+            OfflineAtlasStyle.fontMedium,
+            OfflineAtlasStyle.fontItalic,
+        ]
+        let expectedTextField = ["coalesce", ["get", "name:ru"], ["get", "name"], ["get", "name:en"]] as NSArray
+
+        let json = try OfflineAtlasStyle.json(
+            basemap: sampleBasemap,
+            packBBox: moscowBBox,
+            overviewBasemap: sampleOverview,
+            theme: .cube,
+            relief: false
+        )
+        let style = try parseStyle(json)
+        let glyphs = try XCTUnwrap(style["glyphs"] as? String)
+        XCTAssertTrue(glyphs.contains("{fontstack}/{range}.pbf"))
+        XCTAssertFalse(glyphs.hasPrefix("http"))
+
+        let layers = try XCTUnwrap(style["layers"] as? [[String: Any]])
+        let symbolLayers = layers.filter { ($0["type"] as? String) == "symbol" }
+        XCTAssertGreaterThanOrEqual(symbolLayers.count, 9)
+
+        let symbolIds = Set(symbolLayers.compactMap { $0["id"] as? String })
+        XCTAssertTrue(symbolIds.contains("overview-places"))
+        XCTAssertTrue(symbolIds.contains("water-name-line"))
+        XCTAssertTrue(symbolIds.contains("water-name-point"))
+        XCTAssertTrue(symbolIds.contains("park-label"))
+        XCTAssertTrue(symbolIds.contains("road-label-minor"))
+        XCTAssertTrue(symbolIds.contains("road-label-secondary"))
+        XCTAssertTrue(symbolIds.contains("road-label-primary"))
+        XCTAssertTrue(symbolIds.contains("place-neighbourhood"))
+        XCTAssertTrue(symbolIds.contains("place-city"))
+
+        for layer in symbolLayers {
+            let id = layer["id"] as? String ?? "<unknown>"
+            let layout = try XCTUnwrap(layer["layout"] as? [String: Any], "Missing layout on \(id)")
+            let fonts = try XCTUnwrap(layout["text-font"] as? [String], "Missing text-font on \(id)")
+            XCTAssertEqual(fonts.count, 1, "Layer \(id) must specify a bundled Noto Sans stack")
+            XCTAssertTrue(allowedFonts.contains(fonts[0]), "Unexpected font \(fonts[0]) on \(id)")
+
+            let textField = try XCTUnwrap(layout["text-field"] as? [Any], "Missing text-field on \(id)")
+            XCTAssertEqual(textField as NSArray, expectedTextField, "Layer \(id) must use Russian-first coalesce expression")
+        }
+    }
+
+    func testCartography20LayerCountZOrderAndDeadContourRemoval() throws {
+        let json = try OfflineAtlasStyle.json(
+            basemap: sampleBasemap,
+            packBBox: moscowBBox,
+            overviewBasemap: sampleOverview,
+            theme: .horizon,
+            relief: true
+        )
+        let style = try parseStyle(json)
+        let (orderedIds, map) = try layersById(style)
+
+        let regionalLayers = orderedIds.filter { (map[$0]?["source"] as? String) == "basemap" }
+        XCTAssertGreaterThanOrEqual(regionalLayers.count, 32)
+
+        // Dead source-layer "contour" is removed.
+        XCTAssertFalse(orderedIds.contains("contours"))
+        for (_, layer) in map {
+            XCTAssertNotEqual(layer["source-layer"] as? String, "contour")
+        }
+
+        // Verify strict Cartography 2.0 Z-order sequence.
+        let expectedOrder = [
+            "background",
+            "overview-water",
+            "overview-places",
+            "regional-ground",
+            "landuse-residential",
+            "landuse-industrial",
+            "landuse-park",
+            "landcover-grass",
+            "landcover-sand",
+            "parks",
+            "landcover-wood",
+            "water",
+            "waterways",
+            "water-stroke",
+            "buildings-2d",
+            "buildings-3d",
+            "tunnel-casing",
+            "tunnel-fill",
+            "rail-base",
+            "rail-dashes",
+            "path-line",
+            "road-service",
+            "roads-casing",
+            "roads",
+            "road-secondary-casing",
+            "road-secondary",
+            "road-primary-casing",
+            "road-primary",
+            "road-motorway-casing",
+            "road-motorway",
+            "cycleways-casing",
+            "cycleways",
+            "bridge-casing",
+            "bridge-fill",
+            "water-name-line",
+            "water-name-point",
+            "park-label",
+            "road-label-minor",
+            "road-label-secondary",
+            "road-label-primary",
+            "place-neighbourhood",
+            "place-city",
+        ]
+        var prevIndex = -1
+        for id in expectedOrder {
+            let idx = try XCTUnwrap(orderedIds.firstIndex(of: id), "Missing layer \(id)")
+            XCTAssertGreaterThan(idx, prevIndex, "Layer \(id) out of Z-order")
+            prevIndex = idx
+        }
+
+        // Fog Z-order inserts Union Fog strictly ABOVE road-label-primary and BELOW place-neighbourhood & place-city.
+        XCTAssertEqual(FogLayerZOrderPolicy.lowestAnchorLayerId(in: orderedIds), "place-neighbourhood")
+    }
+
+    func testCyclewayFilterFixedSubwaysExcludedAnd3DBuildingsPreventZFighting() throws {
+        for preset in [TvVisualPreset.cube, .horizon, .vice] {
+            let theme = TvTheme.resolve(preset: preset)
+            let json = try OfflineAtlasStyle.json(
+                basemap: sampleBasemap,
+                theme: theme,
+                relief: false,
+                cyclewaysVisible: true,
+                buildingsVisible: true
+            )
+            let style = try parseStyle(json)
+            let (_, map) = try layersById(style)
+
+            // Cycleways must use OpenMapTiles subclass == "cycleway" / bicycle == "designated" (NOT broken class == "cycleway").
+            let cyclewayLayer = try XCTUnwrap(map["cycleways"])
+            let cyclewayFilterJson = String(
+                decoding: try JSONSerialization.data(withJSONObject: try XCTUnwrap(cyclewayLayer["filter"])),
+                as: UTF8.self
+            )
+            XCTAssertTrue(cyclewayFilterJson.contains("\"subclass\""))
+            XCTAssertTrue(cyclewayFilterJson.contains("\"cycleway\""))
+            XCTAssertTrue(cyclewayFilterJson.contains("\"bicycle\""))
+            XCTAssertTrue(cyclewayFilterJson.contains("\"designated\""))
+            XCTAssertTrue(cyclewayFilterJson.contains("\"tunnel\""))
+            XCTAssertFalse(cyclewayFilterJson.contains("[\"==\",\"class\",\"cycleway\"]"))
+
+            let cyclewayPaint = try XCTUnwrap(cyclewayLayer["paint"] as? [String: Any])
+            let dash = try XCTUnwrap(cyclewayPaint["line-dasharray"] as? [Double])
+            XCTAssertEqual(dash, preset == .horizon ? [5.0, 2.5] : [4.0, 3.0])
+
+            // Subways and indoor corridors must be excluded from all surface road, tunnel, and bridge layers.
+            for roadLayerId in [
+                "tunnel-fill", "road-service", "roads", "road-secondary",
+                "road-primary", "road-motorway", "bridge-fill",
+            ] {
+                let layer = try XCTUnwrap(map[roadLayerId])
+                let filterJson = String(
+                    decoding: try JSONSerialization.data(withJSONObject: try XCTUnwrap(layer["filter"])),
+                    as: UTF8.self
+                )
+                XCTAssertTrue(filterJson.contains("\"subway\""), "\(roadLayerId) must exclude subway")
+                XCTAssertTrue(filterJson.contains("\"indoor\""), "\(roadLayerId) must exclude indoor")
+            }
+
+            // Urban heritage buffer zones (protected_area) must not turn historic city centers solid green.
+            let parksLayer = try XCTUnwrap(map["parks"])
+            let parksFilterJson = String(
+                decoding: try JSONSerialization.data(withJSONObject: try XCTUnwrap(parksLayer["filter"])),
+                as: UTF8.self
+            )
+            XCTAssertTrue(parksFilterJson.contains("\"Polygon\""))
+            XCTAssertTrue(parksFilterJson.contains("\"protected_area\""))
+
+            // 3D buildings filter out hide_3d == true, use render_min_height & vertical gradient, plus style light.
+            let b3d = try XCTUnwrap(map["buildings-3d"])
+            let b3dFilterJson = String(
+                decoding: try JSONSerialization.data(withJSONObject: try XCTUnwrap(b3d["filter"])),
+                as: UTF8.self
+            )
+            XCTAssertTrue(b3dFilterJson.contains("\"hide_3d\""))
+            let b3dPaint = try XCTUnwrap(b3d["paint"] as? [String: Any])
+            XCTAssertEqual(b3dPaint["fill-extrusion-vertical-gradient"] as? Bool, true)
+            let b3dBaseJson = String(
+                decoding: try JSONSerialization.data(withJSONObject: try XCTUnwrap(b3dPaint["fill-extrusion-base"])),
+                as: UTF8.self
+            )
+            XCTAssertTrue(b3dBaseJson.contains("render_min_height"))
+
+            let light = try XCTUnwrap(style["light"] as? [String: Any])
+            XCTAssertEqual(light["anchor"] as? String, "viewport")
+            XCTAssertEqual(light["intensity"] as? Double, 0.32)
+        }
+    }
+
+    func testZeroHardcodedHexAcrossCubeHorizonAndViceAndDistinctThemeIdentity() throws {
+        let hexRegex = try NSRegularExpression(pattern: "#[0-9A-Fa-f]{6,8}")
+        var stylesByPreset: [TvVisualPreset: String] = [:]
+
+        for preset in [TvVisualPreset.cube, .horizon, .vice] {
+            let theme = TvTheme.resolve(preset: preset)
+            let json = try OfflineAtlasStyle.json(
+                basemap: sampleBasemap,
+                packBBox: moscowBBox,
+                overviewBasemap: sampleOverview,
+                theme: theme,
+                relief: false
+            )
+            stylesByPreset[preset] = json
+
+            let m = theme.mapFog
+            let allowedHexes: Set<String> = Set([
+                m.ground, m.landuseResidential, m.landuseIndustrial, m.forest, m.park,
+                m.grass, m.sand, m.water, m.waterStroke, m.building, m.buildingOutline,
+                m.roadMotorway, m.roadMotorwayCasing, m.roadPrimary, m.roadPrimaryCasing,
+                m.roadFill, m.roadCasing, m.roadMinor, m.roadMinorCasing, m.roadService,
+                m.path, m.cycleway, m.rail, m.bridgeCasing, m.contour,
+                m.labelPrimary, m.labelSecondary, m.labelHalo, m.labelWater, m.labelPark, m.labelTransit,
+            ].flatMap { color -> [String] in
+                let full = color.hex.uppercased()
+                let rgb = full.count == 9 ? String(full.prefix(7)) : full
+                return [full, rgb]
+            })
+
+            let matches = hexRegex.matches(in: json, range: NSRange(json.startIndex..., in: json))
+            XCTAssertGreaterThan(matches.count, 20)
+            for match in matches {
+                let found = String(json[Range(match.range, in: json)!]).uppercased()
+                XCTAssertTrue(allowedHexes.contains(found), "Unexpected hardcoded hex \(found) in \(preset.rawValue) style")
+            }
+        }
+
+        // Cube, Horizon, and Vice must produce distinctly different styles.
+        XCTAssertNotEqual(stylesByPreset[.cube], stylesByPreset[.horizon])
+        XCTAssertNotEqual(stylesByPreset[.cube], stylesByPreset[.vice])
+        XCTAssertNotEqual(stylesByPreset[.horizon], stylesByPreset[.vice])
+    }
+
+    func testHarmonizedVectorFogFrontierMetricsAndThemeOpacities() {
+        XCTAssertEqual(VectorFogLayerPolicy.frontierStrokeWidthPt, 2.0)
+        XCTAssertEqual(VectorFogLayerPolicy.frontierHaloWidthPt, 5.0)
+        XCTAssertEqual(VectorFogLayerPolicy.frontierHaloBlurPt, 3.0)
+
+        let cube = TvTheme.cube
+        let horizon = TvTheme.horizon
+        let vice = TvTheme.vice
+
+        XCTAssertEqual(VectorFogLayerPolicy.fogFillOpacity(for: cube), cube.mapFog.fog.alpha, accuracy: 1e-4)
+        XCTAssertEqual(VectorFogLayerPolicy.fogFillOpacity(for: horizon), horizon.mapFog.fog.alpha, accuracy: 1e-4)
+        XCTAssertEqual(VectorFogLayerPolicy.fogFillOpacity(for: vice), vice.mapFog.fog.alpha, accuracy: 1e-4)
+
+        XCTAssertEqual(VectorFogLayerPolicy.frontierHaloOpacity(for: cube), cube.mapFog.frontierHalo.alpha, accuracy: 1e-4)
+        XCTAssertEqual(VectorFogLayerPolicy.frontierHaloOpacity(for: horizon), horizon.mapFog.frontierHalo.alpha, accuracy: 1e-4)
+        XCTAssertEqual(VectorFogLayerPolicy.frontierHaloOpacity(for: vice), vice.mapFog.frontierHalo.alpha, accuracy: 1e-4)
+    }
+}
