@@ -101,11 +101,20 @@ class TestDesignSystemTokenSSOT(unittest.TestCase):
         self.assertEqual(vice_dark.tokens["accent.primary-pressed"].hex_canonical, "#B51455")
         self.assertEqual(vice_dark.tokens["ink.on-accent"].hex_canonical, "#FFFFFF")
         self.assertEqual(vice_dark.tokens["map.ground"].hex_canonical, "#0F1522")
-        self.assertEqual(vice_dark.tokens["map.road-motorway"].hex_canonical, "#394763")
+        self.assertEqual(vice_dark.tokens["map.road-motorway"].hex_canonical, "#455676")
+        self.assertEqual(vice_dark.tokens["map.road-primary"].hex_canonical, "#374766")
         self.assertEqual(vice_dark.tokens["map.road-fill"].hex_canonical, "#242F45")
         self.assertEqual(vice_dark.tokens["map.water"].hex_canonical, "#0D2A4A")
         self.assertEqual(vice_dark.tokens["map.label-primary"].hex_canonical, "#DCE4F2")
-        self.assertEqual(vice_dark.tokens["map.fog-fill"].hex_canonical, "#0508108A")
+        self.assertEqual(vice_dark.tokens["map.label-water"].hex_canonical, "#7AC2F5")
+        self.assertGreaterEqual(
+            token_gen.wcag_contrast_ratio(
+                vice_dark.tokens["map.label-water"], vice_dark.tokens["map.water"]
+            ),
+            4.5,
+        )
+        self.assertEqual(vice_dark.tokens["map.fog-fill"].hex_canonical, "#05081068")
+        self.assertAlmostEqual(vice_dark.tokens["map.fog-fill"].alpha, 0.41, places=2)
         self.assertEqual(vice_dark.tokens["map.frontier-halo"].hex_canonical, "#F5A6232E")
         self.assertEqual(vice_dark.tokens["map.planned-route"].hex_canonical, "#FF3B8B")
         self.assertEqual(vice_dark.tokens["map.route-casing"].hex_canonical, "#0A0D14")
@@ -114,6 +123,16 @@ class TestDesignSystemTokenSSOT(unittest.TestCase):
         self.assertEqual(vice_sunlight.tokens["accent.primary"].hex_canonical, "#D91B68")
         self.assertEqual(vice_sunlight.tokens["accent.primary-pressed"].hex_canonical, "#B51455")
         self.assertEqual(vice_sunlight.tokens["ink.on-accent"].hex_canonical, "#FFFFFF")
+        self.assertEqual(vice_sunlight.tokens["map.fog-fill"].hex_canonical, "#05081068")
+        self.assertEqual(vice_sunlight.tokens["map.road-motorway"].hex_canonical, "#455676")
+        self.assertEqual(vice_sunlight.tokens["map.road-primary"].hex_canonical, "#374766")
+        self.assertEqual(vice_sunlight.tokens["map.label-water"].hex_canonical, "#7AC2F5")
+        self.assertGreaterEqual(
+            token_gen.wcag_contrast_ratio(
+                vice_sunlight.tokens["map.label-water"], vice_sunlight.tokens["map.water"]
+            ),
+            4.5,
+        )
 
         # Strict WCAG thresholds & crisp white ink.on-accent across all 9 preset x mode themes
         for (preset_id, mode_slug), rp in vt.presets.items():
