@@ -326,18 +326,34 @@ final class DesignSystemComponentTests: XCTestCase {
                 if preset == .vice && mode != .atlasLight {
                     XCTAssertEqual(theme.rawColors.accentPrimary.hex, "#D91B68")
                     XCTAssertEqual(theme.rawColors.accentPrimaryPressed.hex, "#B51455")
-                    XCTAssertEqual(theme.mapFog.roadFill.hex, "#242E42")
-                    XCTAssertEqual(theme.mapFog.water.hex, "#122B47")
-                    XCTAssertEqual(theme.mapFog.fog.hex, "#05070C80")
+                    XCTAssertEqual(theme.mapFog.ground.hex, "#0F1522")
+                    XCTAssertEqual(theme.mapFog.forest.hex, "#112721")
+                    XCTAssertEqual(theme.mapFog.roadMotorway.hex, "#394763")
+                    XCTAssertEqual(theme.mapFog.roadFill.hex, "#242F45")
+                    XCTAssertEqual(theme.mapFog.water.hex, "#0D2A4A")
+                    XCTAssertEqual(theme.mapFog.labelPrimary.hex, "#DCE4F2")
+                    XCTAssertEqual(theme.mapFog.labelHalo.hex, "#0B101BEB")
+                    XCTAssertEqual(theme.mapFog.fog.hex, "#0508108A")
+                    XCTAssertEqual(theme.mapFog.frontierHalo.hex, "#F5A6232E")
                     XCTAssertEqual(theme.mapFog.plannedRoute.hex, "#FF3B8B")
                 }
                 if preset == .cube && mode != .atlasDark {
-                    XCTAssertEqual(theme.mapFog.fog.hex, "#14161933")
-                    XCTAssertEqual(theme.mapFog.frontierHalo.hex, "#C27D1426")
+                    XCTAssertEqual(theme.mapFog.ground.hex, "#F4F3EE")
+                    XCTAssertEqual(theme.mapFog.forest.hex, "#C2DCBA")
+                    XCTAssertEqual(theme.mapFog.roadMotorway.hex, "#F6D48A")
+                    XCTAssertEqual(theme.mapFog.labelPrimary.hex, "#252A32")
+                    XCTAssertEqual(theme.mapFog.fog.hex, "#181D2638")
+                    XCTAssertEqual(theme.mapFog.frontierHalo.hex, "#C27D1424")
                 }
                 if preset == .horizon && mode != .atlasDark {
-                    XCTAssertEqual(theme.mapFog.fog.hex, "#16201C30")
-                    XCTAssertEqual(theme.mapFog.frontierHalo.hex, "#D95D3926")
+                    XCTAssertEqual(theme.mapFog.ground.hex, "#F4EFE1")
+                    XCTAssertEqual(theme.mapFog.forest.hex, "#A8D09E")
+                    XCTAssertEqual(theme.mapFog.water.hex, "#8AC7E5")
+                    XCTAssertEqual(theme.mapFog.roadMotorway.hex, "#F2C572")
+                    XCTAssertEqual(theme.mapFog.path.hex, "#B68957")
+                    XCTAssertEqual(theme.mapFog.labelPrimary.hex, "#1D2C23")
+                    XCTAssertEqual(theme.mapFog.fog.hex, "#16241C36")
+                    XCTAssertEqual(theme.mapFog.frontierHalo.hex, "#D95D3924")
                 }
             }
         }
@@ -390,8 +406,37 @@ final class DesignSystemComponentTests: XCTestCase {
                     secondaryMin,
                     "inkSecondary on surfaceBase failed for \(preset.rawValue)/\(mode.rawValue)"
                 )
+
+                let labelHaloBg = composite(theme.mapFog.labelHalo, over: theme.mapFog.ground)
+                XCTAssertGreaterThanOrEqual(
+                    contrast(theme.mapFog.labelPrimary, labelHaloBg),
+                    7.0,
+                    "map.labelPrimary vs map.labelHalo failed for \(preset.rawValue)/\(mode.rawValue)"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    contrast(theme.mapFog.labelSecondary, labelHaloBg),
+                    4.5,
+                    "map.labelSecondary vs map.labelHalo failed for \(preset.rawValue)/\(mode.rawValue)"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    contrast(theme.mapFog.labelWater, labelHaloBg),
+                    4.5,
+                    "map.labelWater vs map.labelHalo failed for \(preset.rawValue)/\(mode.rawValue)"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    contrast(theme.mapFog.labelPark, labelHaloBg),
+                    4.5,
+                    "map.labelPark vs map.labelHalo failed for \(preset.rawValue)/\(mode.rawValue)"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    contrast(theme.mapFog.labelTransit, labelHaloBg),
+                    4.5,
+                    "map.labelTransit vs map.labelHalo failed for \(preset.rawValue)/\(mode.rawValue)"
+                )
             }
         }
+        XCTAssertEqual(MemoryLayout<TvTheme>.size, MemoryLayout<AnyObject>.size)
+        XCTAssertEqual(MemoryLayout<TvMapFogTokens>.size, MemoryLayout<AnyObject>.size)
     }
 
     func testSunlightAndReduceTransparencyForceOpaqueDockAndFloatingSurfaces() {

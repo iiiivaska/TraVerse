@@ -27,6 +27,9 @@ targets:
       - ../Sources/TraVerseAppUI
       - path: ../../../assets/basemap/world-overview-z0-z6.pmtiles
         buildPhase: resources
+      - path: ../../../assets/map-resources/glyphs
+        type: folder
+        buildPhase: resources
     entitlements:
       path: AtlasSimulator.entitlements
       properties:

@@ -43,6 +43,9 @@ targets:
         optional: true
       - path: ../../../assets/basemap/world-overview-z0-z6.pmtiles
         buildPhase: resources
+      - path: ../../../assets/map-resources/glyphs
+        type: folder
+        buildPhase: resources
     info:
       path: Info.plist
       properties:
