@@ -325,13 +325,13 @@ final class RideHistoryAndDetailTests: XCTestCase {
         store.resetRideHistoryFilters()
         XCTAssertEqual(store.rideHistory.totalRidesCount, 3)
 
-        // Push RideDetail -> hides bottom tab bar, shows back button to Данные
+        // Push RideDetail -> hides bottom tab bar, shows back button to Журнал
         store.openRideDetail(rideId: gpxId)
         await store.waitForRideDetailLoad()
         XCTAssertEqual(store.currentRoute, .rideDetail(rideId: gpxId))
         XCTAssertFalse(store.showsBottomTabBar)
         XCTAssertTrue(store.showsBackButton)
-        XCTAssertEqual(store.backParentTitle, "Данные")
+        XCTAssertEqual(store.backParentTitle, "Журнал")
         XCTAssertEqual(store.activePrimaryTab, .data)
 
         // Deleted-bike display label & safe nil coercion on save

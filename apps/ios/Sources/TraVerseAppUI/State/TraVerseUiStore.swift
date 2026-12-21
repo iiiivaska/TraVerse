@@ -12,6 +12,9 @@ import UIKit
 @MainActor
 public final class TraVerseUiStore: ObservableObject {
     public static let themePreferenceDefaultsKey = "traverse.ui.theme_preference.v1"
+    public static let visualThemeSelectionDefaultsKey = "traverse.ui.visual_theme_selection.v2"
+    public static let routingPreferencesDefaultsKey = "traverse.routing.preferences.v2"
+    public static let onboardingRidingStyleDefaultsKey = "traverse.ui.onboarding_riding_style.v1"
     public static let voiceGuidanceEnabledDefaultsKey = "traverse.hud.voice_enabled.v1"
     public static let healthKitWriteBackEnabledDefaultsKey = IosHealthKitWriteBackAdapter.writeBackEnabledDefaultsKey
     public static let homePackQuotaIdDefaultsKey = "traverse.quota.home_region_pack_id.v1"
@@ -21,6 +24,8 @@ public final class TraVerseUiStore: ObservableObject {
     @Published public var currentRoute: TraVerseScreenRoute
     @Published public var themeModeOverride: TvThemeMode?
     @Published public var themePreference: TraVerseThemePreference = .auto
+    @Published public var visualThemeSelection: TraVerseVisualThemeSelection = .auto
+    @Published public var selectedOnboardingRidingStyle: BikeValhallaProfile = .city
     @Published public var systemColorScheme: ColorScheme? {
         didSet {
             guard oldValue != systemColorScheme else { return }
@@ -69,6 +74,7 @@ public final class TraVerseUiStore: ObservableObject {
     public var onRefreshTerritoryStats: (@MainActor () async -> Void)?
     public var onRefreshDatabaseSummary: (@MainActor () async -> Void)?
     public var onRegenerateQuest: (@MainActor () async -> Void)?
+    public var onOnboardingRidingStyleChanged: ((BikeValhallaProfile) -> Void)?
     public var onOpenAppSettings: (@MainActor () -> Void)?
     public var onUserLocationUpdated: (@MainActor (RedactedGeoPoint) -> Void)?
     public var onDownloadManagedRegionPack: (@MainActor (String, @escaping @MainActor (Double) -> Void) async throws -> Bool)?
@@ -76,6 +82,8 @@ public final class TraVerseUiStore: ObservableObject {
     public var onActivateManagedRegionPack: (@MainActor (String) async -> Bool)?
     public var onDeleteManagedRegionPack: (@MainActor (String) async -> Bool)?
     public var onComputeManualRoute: (@MainActor (_ waypoints: [RedactedGeoPoint], _ selectedHexes: [ManualSelectedRouteHex], _ returnToOrigin: Bool, _ profile: BikeValhallaProfile) async -> ManualComputedRouteResult?)?
+    public var onComputeExactWaypointRoute: (@MainActor (_ waypoints: [PlannedWaypoint], _ riderOrigin: RedactedGeoPoint?, _ returnToOrigin: Bool, _ profile: BikeValhallaProfile, _ preferences: TraVerseRoutingPreferences) async -> ExactWaypointComputedRoute?)?
+    public var onComputeSmartFogLoop: (@MainActor (_ preset: LoopDistancePreset, _ strategy: FogLoopStrategy, _ variantIndex: Int, _ profile: BikeValhallaProfile, _ preferences: TraVerseRoutingPreferences) async -> SmartFogLoopResult?)?
     public var onRestoreAutoQuest: (@MainActor () async -> Void)?
     public var onResolveH3Cell: ((RedactedGeoPoint) -> UInt64?)?
     public var onResolveH3Center: ((UInt64) -> RedactedGeoPoint?)?
@@ -122,8 +130,17 @@ public final class TraVerseUiStore: ObservableObject {
     private var pendingCreatedPrivacyZoneName: String?
     private var managedPackDownloadTask: Task<Void, Never>?
     private var manualRouteTask: Task<Void, Never>?
+    private var exactRouteDebounceTask: Task<Void, Never>?
+    private var smartLoopTask: Task<Void, Never>?
+    private var finishUndoTask: Task<Void, Never>?
     private var manualRouteGeneration: UInt64 = 0
     private var manualRoutePoints: [RedactedGeoPoint] = []
+    private var exactWaypointUndoStack = ExactWaypointUndoStack()
+    private let cameraTrackingEngine = MapCameraTrackingEngine()
+    private var lastLiveSpeedMps: Double?
+    private var lastLiveFixEpochMs: Int64?
+    private var lastElevationScrubWasSteep: Bool = false
+    private var wasRecordingBeforeFinishUndo: Bool = false
     private var rideElapsedTimerTask: Task<Void, Never>?
     private var rideHistoryRefreshTask: Task<Void, Never>?
     private var rideDetailLoadTask: Task<Void, Never>?
@@ -153,6 +170,9 @@ public final class TraVerseUiStore: ObservableObject {
         padsWearCommitTask?.cancel()
         managedPackDownloadTask?.cancel()
         manualRouteTask?.cancel()
+        exactRouteDebounceTask?.cancel()
+        smartLoopTask?.cancel()
+        finishUndoTask?.cancel()
     }
 
     public init(
@@ -198,10 +218,20 @@ public final class TraVerseUiStore: ObservableObject {
             }
             return .auto
         }()
+        let restoredVisualSelection: TraVerseVisualThemeSelection = {
+            if let raw = userDefaults?.string(forKey: Self.visualThemeSelectionDefaultsKey),
+               let parsed = TraVerseVisualThemeSelection(rawValue: raw) {
+                return parsed
+            }
+            return .auto
+        }()
         self.themePreference = restoredThemePreference
+        self.visualThemeSelection = restoredVisualSelection
         let resolvedInitialRoute: TraVerseScreenRoute = {
             guard themeModeOverride == nil else { return initialRoute }
             if initialRoute == .mapHomeDefault || initialRoute == .mapHomeDark {
+                if restoredVisualSelection == .vice { return .mapHomeDark }
+                if restoredVisualSelection == .cube || restoredVisualSelection == .horizon { return .mapHomeDefault }
                 switch restoredThemePreference {
                 case .dark: return .mapHomeDark
                 case .light: return .mapHomeDefault
@@ -211,13 +241,19 @@ public final class TraVerseUiStore: ObservableObject {
             return initialRoute
         }()
         self.currentRoute = resolvedInitialRoute
-        switch restoredThemePreference {
-        case .dark:
+        if restoredVisualSelection == .vice {
             self.preferredAtlasRoute = .mapHomeDark
-        case .light:
+        } else if restoredVisualSelection == .cube || restoredVisualSelection == .horizon {
             self.preferredAtlasRoute = .mapHomeDefault
-        case .auto:
-            self.preferredAtlasRoute = (resolvedInitialRoute == .mapHomeDark) ? .mapHomeDark : .mapHomeDefault
+        } else {
+            switch restoredThemePreference {
+            case .dark:
+                self.preferredAtlasRoute = .mapHomeDark
+            case .light:
+                self.preferredAtlasRoute = .mapHomeDefault
+            case .auto:
+                self.preferredAtlasRoute = (resolvedInitialRoute == .mapHomeDark) ? .mapHomeDark : .mapHomeDefault
+            }
         }
         self.themeModeOverride = themeModeOverride
         self.surfaceGlassPreference = surfaceGlassPreference
@@ -237,6 +273,10 @@ public final class TraVerseUiStore: ObservableObject {
         var initialAtlas = atlasMap
         if let graph = appGraph {
             initialAtlas.locationAuthorization = graph.locationSession.authorizationStatus
+        }
+        if let prefsData = userDefaults?.data(forKey: Self.routingPreferencesDefaultsKey),
+           let decodedPrefs = try? JSONDecoder().decode(TraVerseRoutingPreferences.self, from: prefsData) {
+            initialAtlas.routingPreferences = decodedPrefs
         }
         let restoredVoiceEnabled: Bool = {
             if let userDefaults, userDefaults.object(forKey: Self.voiceGuidanceEnabledDefaultsKey) != nil {
@@ -259,7 +299,21 @@ public final class TraVerseUiStore: ObservableObject {
         self.postRide = postRide
         self.bulkImport = bulkImport
         self.privacyZone = privacyZone
-        self.bikeGarage = bikeGarage
+        let restoredRidingStyle: BikeValhallaProfile = {
+            guard let raw = userDefaults?.string(forKey: Self.onboardingRidingStyleDefaultsKey),
+                  let parsed = BikeValhallaProfile(rawValue: raw) else {
+                return .city
+            }
+            return parsed
+        }()
+        self.selectedOnboardingRidingStyle = restoredRidingStyle
+        var initialBikeGarage = bikeGarage
+        if initialBikeGarage.bikes.isEmpty && userDefaults?.string(forKey: Self.onboardingRidingStyleDefaultsKey) != nil {
+            initialBikeGarage.valhallaProfile = restoredRidingStyle
+            initialBikeGarage.valhallaProfileSubtitle = "Valhalla: \(restoredRidingStyle.displayName) · По умолч."
+            initialBikeGarage.valhallaProfileTag = restoredRidingStyle.upperTag
+        }
+        self.bikeGarage = initialBikeGarage
         self.manualBackup = manualBackup
         self.paywall = paywall
         self.healthKitOnboarding = healthKitOnboarding
@@ -280,6 +334,20 @@ public final class TraVerseUiStore: ObservableObject {
         self.intentForwarder = intentForwarder ?? Self.makeKmpIntentForwarder(graph: appGraph)
         restoreRegionPackQuotaWithKeychainMigration()
         applyDevProEntitlementOverrideIfNeeded()
+        bindLiveMapViewportCallbacksIfAvailable()
+    }
+
+    private func bindLiveMapViewportCallbacksIfAvailable() {
+        guard let liveMap = mapViewportProvider as? LiveMapLibreViewportProvider else { return }
+        liveMap.onRouteBuilderTapWithHitRadius = { [weak self] coord, hitMeters in
+            self?.handleExactRouteMapTap(at: coord, hitRadiusMeters: hitMeters)
+        }
+        liveMap.onDragExactWaypoint = { [weak self] waypointId, coord, isEnded in
+            self?.moveExactWaypoint(id: waypointId, to: coord, isEnded: isEnded)
+        }
+        liveMap.onUserCameraGesture = { [weak self] bearingDeg in
+            self?.handleUserMapCameraGesture(bearingDeg: bearingDeg)
+        }
     }
 
     public var effectiveHasProAccess: Bool {
@@ -304,6 +372,19 @@ public final class TraVerseUiStore: ObservableObject {
         privacyZone.canCreateMore = true
     }
 
+    public var resolvedVisualPreset: TvVisualPreset {
+        switch visualThemeSelection {
+        case .cube:
+            return .cube
+        case .horizon:
+            return .horizon
+        case .vice:
+            return .vice
+        case .auto:
+            return resolvedThemeMode == .atlasDark ? .vice : .cube
+        }
+    }
+
     public var resolvedThemeMode: TvThemeMode {
         if let themeModeOverride {
             return themeModeOverride
@@ -314,19 +395,26 @@ public final class TraVerseUiStore: ObservableObject {
         case .rideHudActiveNight, .postRideShareCard:
             return .atlasDark
         default:
-            switch themePreference {
-            case .dark:
-                return .atlasDark
-            case .light:
+            switch visualThemeSelection {
+            case .cube, .horizon:
                 return .atlasLight
+            case .vice:
+                return .atlasDark
             case .auto:
-                if let systemColorScheme {
-                    return systemColorScheme == .dark ? .atlasDark : .atlasLight
-                }
-                if currentRoute == .mapHomeDark || preferredAtlasRoute == .mapHomeDark {
+                switch themePreference {
+                case .dark:
                     return .atlasDark
+                case .light:
+                    return .atlasLight
+                case .auto:
+                    if let systemColorScheme {
+                        return systemColorScheme == .dark ? .atlasDark : .atlasLight
+                    }
+                    if currentRoute == .mapHomeDark || preferredAtlasRoute == .mapHomeDark {
+                        return .atlasDark
+                    }
+                    return currentRoute.defaultThemeMode
                 }
-                return currentRoute.defaultThemeMode
             }
         }
     }
@@ -340,7 +428,10 @@ public final class TraVerseUiStore: ObservableObject {
     }
 
     private func syncAutoThemeWithSystemColorScheme() {
-        guard themeModeOverride == nil, themePreference == .auto, let systemColorScheme else { return }
+        guard themeModeOverride == nil,
+              visualThemeSelection == .auto,
+              themePreference == .auto,
+              let systemColorScheme else { return }
         let targetAtlas: TraVerseScreenRoute = (systemColorScheme == .dark) ? .mapHomeDark : .mapHomeDefault
         if preferredAtlasRoute != targetAtlas {
             preferredAtlasRoute = targetAtlas
@@ -353,6 +444,10 @@ public final class TraVerseUiStore: ObservableObject {
     public func setThemePreference(_ preference: TraVerseThemePreference) {
         themePreference = preference
         userDefaults?.set(preference.rawValue, forKey: Self.themePreferenceDefaultsKey)
+        if visualThemeSelection != .auto {
+            visualThemeSelection = .auto
+            userDefaults?.set(TraVerseVisualThemeSelection.auto.rawValue, forKey: Self.visualThemeSelectionDefaultsKey)
+        }
         switch preference {
         case .dark:
             preferredAtlasRoute = .mapHomeDark
@@ -366,8 +461,30 @@ public final class TraVerseUiStore: ObservableObject {
         }
     }
 
+    public func setVisualThemeSelection(_ selection: TraVerseVisualThemeSelection) {
+        visualThemeSelection = selection
+        userDefaults?.set(selection.rawValue, forKey: Self.visualThemeSelectionDefaultsKey)
+        switch selection {
+        case .auto:
+            themePreference = .auto
+            userDefaults?.set(TraVerseThemePreference.auto.rawValue, forKey: Self.themePreferenceDefaultsKey)
+            preferredAtlasRoute = (systemColorScheme == .dark) ? .mapHomeDark : .mapHomeDefault
+        case .cube, .horizon:
+            themePreference = .light
+            userDefaults?.set(TraVerseThemePreference.light.rawValue, forKey: Self.themePreferenceDefaultsKey)
+            preferredAtlasRoute = .mapHomeDefault
+        case .vice:
+            themePreference = .dark
+            userDefaults?.set(TraVerseThemePreference.dark.rawValue, forKey: Self.themePreferenceDefaultsKey)
+            preferredAtlasRoute = .mapHomeDark
+        }
+        if themeModeOverride == nil && (currentRoute == .mapHomeDefault || currentRoute == .mapHomeDark) {
+            currentRoute = preferredAtlasRoute
+        }
+    }
+
     public var resolvedTheme: TvTheme {
-        TvTheme.resolve(resolvedThemeMode)
+        TvTheme.resolve(preset: resolvedVisualPreset, mode: resolvedThemeMode)
     }
 
     public var activePrimaryTab: TraVersePrimaryTab {
@@ -385,7 +502,9 @@ public final class TraVerseUiStore: ObservableObject {
 
     public var showsBottomTabBar: Bool {
         switch currentRoute {
-        case .mapHomeDefault, .mapHomeDark, .garageBikeDetail, .dataHub, .settingsHub:
+        case .mapHomeDefault, .mapHomeDark:
+            return !atlasMap.isManualRouteBuilderActive
+        case .garageBikeDetail, .dataHub, .settingsHub:
             return true
         default:
             return false
@@ -412,11 +531,11 @@ public final class TraVerseUiStore: ObservableObject {
         case .garageEditBike:
             return "Гараж"
         case .importLocalBulkZip, .settingsBackupManualZip, .dataMilestoneShareCard, .rideDetail:
-            return "Данные"
+            return "Журнал"
         case .settingsPrivacyZoneEdit, .mapHomeOffline, .paywallProOffer, .paywallProFreeComparison:
             return "Настройки"
         default:
-            return "Атлас"
+            return "Карта"
         }
     }
 
@@ -425,7 +544,7 @@ public final class TraVerseUiStore: ObservableObject {
         case .garageBikeDetail, .garageEditBike:
             return "Гараж"
         case .dataHub, .rideDetail, .importLocalBulkZip, .settingsBackupManualZip:
-            return "Данные"
+            return "Журнал"
         case .settingsHub, .settingsPrivacyZoneEdit, .mapHomeOffline:
             return "Настройки"
         case .paywallProOffer:
@@ -433,7 +552,7 @@ public final class TraVerseUiStore: ObservableObject {
         case .postRideAntiCheat:
             return "Финиш"
         default:
-            return "Атлас"
+            return "Карта"
         }
     }
 
@@ -679,6 +798,7 @@ public final class TraVerseUiStore: ObservableObject {
         if totalMeters > 1.0 {
             let covered = max(0.0, totalMeters - remainingMeters)
             activeRide.progressFraction = min(max(covered / totalMeters, 0.0), 1.0)
+            applyLiveClimbFromElevationProfile(totalRouteMeters: totalMeters)
         }
     }
 
@@ -701,7 +821,67 @@ public final class TraVerseUiStore: ObservableObject {
         if activeQuestTotalDistanceMeters > 1.0 {
             let covered = max(0.0, activeQuestTotalDistanceMeters - remainingMeters)
             activeRide.progressFraction = min(max(covered / activeQuestTotalDistanceMeters, 0.0), 1.0)
+            applyLiveClimbFromElevationProfile(totalRouteMeters: activeQuestTotalDistanceMeters)
         }
+    }
+
+    private func applyLiveClimbFromElevationProfile(totalRouteMeters: Double) {
+        let profile = atlasMap.reliefElevationSamplesMeters
+        guard profile.count >= 2 else {
+            activeRide.currentGradePercent = nil
+            activeRide.climbRemainingMeters = nil
+            return
+        }
+        let climb = Self.computeActiveClimb(
+            elevationProfileMeters: profile,
+            totalRouteMeters: totalRouteMeters,
+            progressFraction: activeRide.progressFraction
+        )
+        activeRide.currentGradePercent = climb.gradePercent
+        activeRide.climbRemainingMeters = climb.remainingMeters
+    }
+
+    public nonisolated static func computeActiveClimb(
+        elevationProfileMeters: [Double],
+        totalRouteMeters: Double,
+        progressFraction: Double
+    ) -> (gradePercent: Double?, remainingMeters: Int?) {
+        let count = elevationProfileMeters.count
+        guard count >= 2, totalRouteMeters.isFinite, totalRouteMeters >= 50.0 else {
+            return (nil, nil)
+        }
+        let clampedProgress = min(max(progressFraction.isFinite ? progressFraction : 0.0, 0.0), 1.0)
+        let segmentMeters = totalRouteMeters / Double(count - 1)
+        guard segmentMeters > 1.0 else { return (nil, nil) }
+
+        let startIndex = min(count - 2, max(0, Int((clampedProgress * Double(count - 1)).rounded(.down))))
+        let windowSteps = max(1, Int((120.0 / segmentMeters).rounded(.up)))
+        let windowEnd = min(count - 1, startIndex + windowSteps)
+        let windowDist = Double(windowEnd - startIndex) * segmentMeters
+        guard windowDist > 1.0 else { return (nil, nil) }
+
+        let elevStart = elevationProfileMeters[startIndex]
+        let elevEnd = elevationProfileMeters[windowEnd]
+        guard elevStart.isFinite, elevEnd.isFinite else { return (nil, nil) }
+        let gradePercent = ((elevEnd - elevStart) / windowDist) * 100.0
+        guard gradePercent >= 3.0 else {
+            return (nil, nil)
+        }
+
+        var climbEndIndex = windowEnd
+        while climbEndIndex < count - 1 {
+            let cur = elevationProfileMeters[climbEndIndex]
+            let next = elevationProfileMeters[climbEndIndex + 1]
+            guard cur.isFinite, next.isFinite else { break }
+            let segGrade = ((next - cur) / segmentMeters) * 100.0
+            if segGrade < 1.5 {
+                break
+            }
+            climbEndIndex += 1
+        }
+        let remainingMeters = max(10, Int((Double(climbEndIndex - startIndex) * segmentMeters).rounded()))
+        let roundedGrade = (gradePercent * 10.0).rounded() / 10.0
+        return (roundedGrade, remainingMeters)
     }
 
     public func makeMapViewportContext(for style: TraVerseMapBackdropStyle) -> TraVerseMapViewportContext {
@@ -720,7 +900,15 @@ public final class TraVerseUiStore: ObservableObject {
             privacyRadiusFraction: privacyZone.normalizedRadius,
             isGpsSignalLost: activeRide.isGpsSignalLost,
             isLocationAuthorized: isLocationAuthorized,
-            mapFogTokens: resolvedTheme.mapFog
+            mapFogTokens: resolvedTheme.mapFog,
+            isCyclewaysVisible: atlasMap.isCyclewaysLayerVisible,
+            isContoursVisible: atlasMap.isContoursLayerVisible,
+            isBuildings3DVisible: atlasMap.isBuildings3DLayerVisible,
+            isRouteBuilderActive: atlasMap.isManualRouteBuilderActive,
+            cameraTrackingMode: atlasMap.cameraTrackingMode,
+            cameraBearingDeg: atlasMap.cameraBearingDeg,
+            cameraPitchDeg: atlasMap.cameraPitchDeg,
+            animateCamera: atlasMap.animateCamera
         )
     }
 
@@ -870,8 +1058,11 @@ public final class TraVerseUiStore: ObservableObject {
         let clampedUnlocked = max(0, unlockedHexCount)
         atlasMap.unlockedHexCount = clampedUnlocked
         if let knownTotal = activeRegionPackTotalHexCount, knownTotal > 0 {
-            atlasMap.unlockedPercent = min(100, Int((Double(clampedUnlocked) / Double(knownTotal) * 100.0).rounded()))
+            let exactPct = min(100.0, (Double(clampedUnlocked) / Double(knownTotal)) * 100.0)
+            atlasMap.unlockedPercentTenths = (exactPct * 10.0).rounded() / 10.0
+            atlasMap.unlockedPercent = min(100, Int(exactPct.rounded()))
         } else if clampedUnlocked == 0 {
+            atlasMap.unlockedPercentTenths = 0.0
             atlasMap.unlockedPercent = 0
         }
     }
@@ -1002,8 +1193,635 @@ public final class TraVerseUiStore: ObservableObject {
             atlasMap.errorMessage = nil
         } else {
             atlasMap.isManualRouteBuilderActive = false
+            clearExactRoute(restoreAutoQuest: false)
             clearManualRoute(restoreAutoQuest: true)
         }
+    }
+
+    // MARK: - TraVerse 2.0 Exact 1..8 Waypoints, Valhalla RoutingPreferences & Smart Fog Loops
+
+    public func setRoadPreference(_ roadPreference: TraVerseRoadPreference) {
+        guard atlasMap.routingPreferences.roadPreference != roadPreference else { return }
+        atlasMap.routingPreferences.roadPreference = roadPreference
+        persistRoutingPreferences()
+        recomputeActiveRouteForPreferencesChange()
+    }
+
+    public func setRouteOptimization(_ optimization: TraVerseRouteOptimization) {
+        guard atlasMap.routingPreferences.optimization != optimization else { return }
+        atlasMap.routingPreferences.optimization = optimization
+        persistRoutingPreferences()
+        recomputeActiveRouteForPreferencesChange()
+    }
+
+    private func persistRoutingPreferences() {
+        if let data = try? JSONEncoder().encode(atlasMap.routingPreferences) {
+            userDefaults?.set(data, forKey: Self.routingPreferencesDefaultsKey)
+        }
+    }
+
+    private func recomputeActiveRouteForPreferencesChange() {
+        if !atlasMap.exactWaypoints.isEmpty {
+            launchExactRouteComputation(
+                waypoints: atlasMap.exactWaypoints,
+                returnToOrigin: atlasMap.manualRouteReturnToOrigin,
+                debounceNanoseconds: 0
+            )
+        } else if atlasMap.smartLoopSectorTitle != nil {
+            generateSmartFogLoop(preset: atlasMap.smartLoopPreset, variantIndex: atlasMap.smartLoopVariantIndex)
+        }
+    }
+
+    public func handleExactRouteMapTap(
+        at coordinate: RedactedGeoPoint,
+        hitRadiusMeters: Double = ExactWaypointRouteBuilder.defaultHitRadiusMeters
+    ) {
+        guard atlasMap.isManualRouteBuilderActive else { return }
+        let bbox = onActivePackBBox?() ?? (mapViewportProvider as? LiveMapLibreViewportProvider)?.packBBox
+        let previous = atlasMap.exactWaypoints
+        let outcome = ExactWaypointRouteBuilder.tapMap(
+            tap: coordinate,
+            current: previous,
+            activePackBBox: bbox,
+            hitRadiusMeters: hitRadiusMeters
+        )
+        switch outcome {
+        case .updated(let updated):
+            exactWaypointUndoStack.push(previous)
+            atlasMap.exactWaypoints = updated
+            atlasMap.canUndoExactWaypoint = exactWaypointUndoStack.canUndo
+            atlasMap.manualRouteToastMessage = nil
+            atlasMap.manualRouteToastIsError = false
+            atlasMap.smartLoopSectorTitle = nil
+            (mapViewportProvider as? LiveMapLibreViewportProvider)?.updateExactWaypoints(updated)
+            TvHaptics.trigger(.lightImpact)
+            if updated.isEmpty {
+                cancelManualRouteComputation(clearMapRoute: true)
+            } else {
+                launchExactRouteComputation(
+                    waypoints: updated,
+                    returnToOrigin: atlasMap.manualRouteReturnToOrigin,
+                    debounceNanoseconds: 0
+                )
+            }
+        case .limitReached(let maxWaypoints):
+            atlasMap.manualRouteToastIsError = false
+            atlasMap.manualRouteToastMessage = "Максимум \(maxWaypoints) точек на маршруте"
+        case .outsideRegionPack:
+            atlasMap.manualRouteToastIsError = false
+            atlasMap.manualRouteToastMessage = "Точка вне границ загруженной карты"
+        case .invalidCoordinate:
+            atlasMap.manualRouteToastIsError = true
+            atlasMap.manualRouteToastMessage = "Не удалось определить точку на карте"
+        }
+    }
+
+    public func moveExactWaypoint(id: String, to coordinate: RedactedGeoPoint, isEnded: Bool) {
+        guard atlasMap.isManualRouteBuilderActive else { return }
+        let bbox = onActivePackBBox?() ?? (mapViewportProvider as? LiveMapLibreViewportProvider)?.packBBox
+        let outcome = ExactWaypointRouteBuilder.moveWaypoint(
+            id: id,
+            to: coordinate,
+            current: atlasMap.exactWaypoints,
+            activePackBBox: bbox
+        )
+        guard case .updated(let updated) = outcome else { return }
+        atlasMap.exactWaypoints = updated
+        atlasMap.manualRouteToastMessage = nil
+        atlasMap.manualRouteToastIsError = false
+        (mapViewportProvider as? LiveMapLibreViewportProvider)?.updateExactWaypoints(updated)
+        launchExactRouteComputation(
+            waypoints: updated,
+            returnToOrigin: atlasMap.manualRouteReturnToOrigin,
+            debounceNanoseconds: isEnded ? 0 : 120_000_000
+        )
+    }
+
+    public func removeExactWaypoint(id: String) {
+        let previous = atlasMap.exactWaypoints
+        let updated = ExactWaypointRouteBuilder.removeWaypoint(id: id, current: previous)
+        guard updated.count != previous.count else { return }
+        exactWaypointUndoStack.push(previous)
+        atlasMap.exactWaypoints = updated
+        atlasMap.canUndoExactWaypoint = exactWaypointUndoStack.canUndo
+        atlasMap.manualRouteToastMessage = nil
+        atlasMap.manualRouteToastIsError = false
+        (mapViewportProvider as? LiveMapLibreViewportProvider)?.updateExactWaypoints(updated)
+        if updated.isEmpty {
+            cancelManualRouteComputation(clearMapRoute: true)
+        } else {
+            launchExactRouteComputation(
+                waypoints: updated,
+                returnToOrigin: atlasMap.manualRouteReturnToOrigin,
+                debounceNanoseconds: 0
+            )
+        }
+    }
+
+    public func undoExactWaypoint() {
+        guard let restored = exactWaypointUndoStack.pop() else { return }
+        atlasMap.exactWaypoints = restored
+        atlasMap.canUndoExactWaypoint = exactWaypointUndoStack.canUndo
+        atlasMap.manualRouteToastMessage = nil
+        atlasMap.manualRouteToastIsError = false
+        (mapViewportProvider as? LiveMapLibreViewportProvider)?.updateExactWaypoints(restored)
+        if restored.isEmpty {
+            cancelManualRouteComputation(clearMapRoute: true)
+        } else {
+            launchExactRouteComputation(
+                waypoints: restored,
+                returnToOrigin: atlasMap.manualRouteReturnToOrigin,
+                debounceNanoseconds: 0
+            )
+        }
+    }
+
+    public func toggleExactRouteLoop() {
+        atlasMap.manualRouteReturnToOrigin.toggle()
+        atlasMap.manualRouteToastMessage = nil
+        atlasMap.manualRouteToastIsError = false
+        if !atlasMap.exactWaypoints.isEmpty {
+            launchExactRouteComputation(
+                waypoints: atlasMap.exactWaypoints,
+                returnToOrigin: atlasMap.manualRouteReturnToOrigin,
+                debounceNanoseconds: 0
+            )
+        } else if !atlasMap.manualSelectedHexes.isEmpty {
+            launchManualRouteComputation(
+                selected: atlasMap.manualSelectedHexes,
+                returnToOrigin: atlasMap.manualRouteReturnToOrigin
+            )
+        }
+    }
+
+    public func clearExactRoute(restoreAutoQuest: Bool = false) {
+        exactRouteDebounceTask?.cancel()
+        exactRouteDebounceTask = nil
+        smartLoopTask?.cancel()
+        smartLoopTask = nil
+        cancelManualRouteComputation(clearMapRoute: !restoreAutoQuest)
+        exactWaypointUndoStack.clear()
+        atlasMap.exactWaypoints = []
+        atlasMap.canUndoExactWaypoint = false
+        atlasMap.manualRouteReturnToOrigin = false
+        atlasMap.smartLoopSectorTitle = nil
+        atlasMap.manualRouteToastMessage = nil
+        atlasMap.manualRouteToastIsError = false
+        scrubElevationProfile(fraction: nil)
+        (mapViewportProvider as? LiveMapLibreViewportProvider)?.updateExactWaypoints([])
+        if restoreAutoQuest, let onRestoreAutoQuest {
+            Task { @MainActor in
+                await onRestoreAutoQuest()
+            }
+        }
+    }
+
+    public func selectSmartLoopPreset(_ preset: LoopDistancePreset) {
+        atlasMap.smartLoopPreset = preset
+        generateSmartFogLoop(preset: preset, variantIndex: atlasMap.smartLoopVariantIndex)
+    }
+
+    public func cycleSmartLoopSector() {
+        let nextVariant = atlasMap.smartLoopVariantIndex + 1
+        atlasMap.smartLoopVariantIndex = nextVariant
+        generateSmartFogLoop(preset: atlasMap.smartLoopPreset, variantIndex: nextVariant)
+    }
+
+    public func generateSmartFogLoop(
+        preset: LoopDistancePreset? = nil,
+        variantIndex: Int? = nil
+    ) {
+        let resolvedPreset = preset ?? atlasMap.smartLoopPreset
+        let resolvedVariant = variantIndex ?? atlasMap.smartLoopVariantIndex
+        atlasMap.smartLoopPreset = resolvedPreset
+        atlasMap.smartLoopVariantIndex = resolvedVariant
+        let strategy: FogLoopStrategy = atlasMap.routingPreferences.optimization == .moreFog ? .maxNewHexes : .fastRecon
+        atlasMap.smartLoopStrategy = strategy
+
+        manualRouteGeneration &+= 1
+        let generation = manualRouteGeneration
+        smartLoopTask?.cancel()
+        exactRouteDebounceTask?.cancel()
+        manualRouteTask?.cancel()
+        atlasMap.isRoutingInProgress = true
+        atlasMap.manualRouteToastMessage = nil
+        atlasMap.manualRouteToastIsError = false
+
+        guard let computeLoop = onComputeSmartFogLoop else {
+            atlasMap.isRoutingInProgress = false
+            return
+        }
+        let activeProfile = bikeGarage.valhallaProfile
+        let prefs = atlasMap.routingPreferences
+
+        smartLoopTask = Task { @MainActor [weak self] in
+            let result = await computeLoop(resolvedPreset, strategy, resolvedVariant, activeProfile, prefs)
+            guard !Task.isCancelled, let self, self.manualRouteGeneration == generation else { return }
+            self.atlasMap.isRoutingInProgress = false
+            guard let result, result.routePoints.count >= 2 else {
+                self.atlasMap.manualRouteToastIsError = true
+                self.atlasMap.manualRouteToastMessage = "Не удалось подобрать петлю — попробуйте другой сектор"
+                return
+            }
+            let loopPins: [PlannedWaypoint] = Array(result.candidate.waypoints.dropLast()).prefix(ExactWaypointRouteBuilder.maxWaypoints).map {
+                PlannedWaypoint(coordinate: $0)
+            }
+            self.manualRoutePoints = result.routePoints
+            self.atlasMap.exactWaypoints = loopPins
+            self.atlasMap.manualRouteReturnToOrigin = true
+            self.atlasMap.manualRouteHasComputedRoute = true
+            self.atlasMap.manualRouteDistanceKm = result.metrics.distanceKm
+            self.atlasMap.manualRouteEstimatedMinutes = result.metrics.estimatedMinutes
+            self.atlasMap.manualRouteNewHexCount = result.metrics.newHexCount
+            self.atlasMap.manualRouteElevationGainMeters = result.metrics.elevationGainMeters
+            self.atlasMap.manualRouteHasDemData = result.metrics.hasDemData
+            self.atlasMap.manualRouteTitle = result.candidate.sectorTitleRu
+            self.atlasMap.smartLoopSectorTitle = result.candidate.sectorTitleRu
+            self.applyQuestMetrics(result.metrics)
+            self.setActiveQuestRoute(result.routePoints, totalDistanceMeters: result.metrics.distanceMeters)
+            let liveMap = self.mapViewportProvider as? LiveMapLibreViewportProvider
+            liveMap?.updateExactWaypoints(self.atlasMap.isManualRouteBuilderActive ? loopPins : [])
+            liveMap?.updateRoute(result.routePoints)
+        }
+    }
+
+    private func launchExactRouteComputation(
+        waypoints: [PlannedWaypoint],
+        returnToOrigin: Bool,
+        debounceNanoseconds: UInt64
+    ) {
+        let bbox = onActivePackBBox?() ?? (mapViewportProvider as? LiveMapLibreViewportProvider)?.packBBox
+        let valhallaWaypoints = ExactWaypointRouteBuilder.buildValhallaWaypoints(
+            waypoints: waypoints,
+            riderOrigin: latestUserLocation,
+            activePackBBox: bbox,
+            returnToOrigin: returnToOrigin
+        )
+        guard valhallaWaypoints.count >= 2 else {
+            cancelManualRouteComputation(clearMapRoute: true)
+            atlasMap.manualRouteToastIsError = false
+            atlasMap.manualRouteToastMessage = "Поставьте ещё точку на карте"
+            return
+        }
+
+        manualRouteGeneration &+= 1
+        let generation = manualRouteGeneration
+        exactRouteDebounceTask?.cancel()
+        manualRouteTask?.cancel()
+        atlasMap.isRoutingInProgress = true
+        atlasMap.manualRouteToastMessage = nil
+        atlasMap.manualRouteToastIsError = false
+        let activeProfile = bikeGarage.valhallaProfile
+        let prefs = atlasMap.routingPreferences
+        let originSnapshot = latestUserLocation
+
+        exactRouteDebounceTask = Task { @MainActor [weak self] in
+            if debounceNanoseconds > 0 {
+                try? await Task.sleep(nanoseconds: debounceNanoseconds)
+            }
+            guard !Task.isCancelled, let self, self.manualRouteGeneration == generation else { return }
+
+            let computed: ExactWaypointComputedRoute?
+            if let exactHandler = self.onComputeExactWaypointRoute {
+                computed = await exactHandler(waypoints, originSnapshot, returnToOrigin, activeProfile, prefs)
+            } else if let legacyHandler = self.onComputeManualRoute {
+                let legacyHexes = waypoints.enumerated().map { idx, pin in
+                    ManualSelectedRouteHex(hexId: UInt64(idx + 1), center: pin.coordinate, isUnexplored: true)
+                }
+                if let res = await legacyHandler(valhallaWaypoints, legacyHexes, returnToOrigin, activeProfile) {
+                    computed = ExactWaypointComputedRoute(routePoints: res.routePoints, metrics: res.metrics, preferences: prefs)
+                } else {
+                    computed = nil
+                }
+            } else {
+                computed = nil
+            }
+
+            guard !Task.isCancelled, self.manualRouteGeneration == generation else { return }
+            self.atlasMap.isRoutingInProgress = false
+            guard let computed, computed.routePoints.count >= 2 else {
+                self.manualRoutePoints = []
+                self.atlasMap.manualRouteHasComputedRoute = false
+                self.atlasMap.manualRouteToastIsError = true
+                self.atlasMap.manualRouteToastMessage = "Не удалось проложить веломаршрут между этими точками"
+                (self.mapViewportProvider as? LiveMapLibreViewportProvider)?.updateRoute([])
+                return
+            }
+
+            self.manualRoutePoints = computed.routePoints
+            self.atlasMap.manualRouteHasComputedRoute = true
+            self.atlasMap.manualRouteDistanceKm = computed.metrics.distanceKm
+            self.atlasMap.manualRouteEstimatedMinutes = computed.metrics.estimatedMinutes
+            self.atlasMap.manualRouteNewHexCount = computed.metrics.newHexCount
+            self.atlasMap.manualRouteElevationGainMeters = computed.metrics.elevationGainMeters
+            self.atlasMap.manualRouteHasDemData = computed.metrics.hasDemData
+            self.atlasMap.manualRouteTitle = computed.metrics.questTitle
+            self.atlasMap.reliefElevationSamplesMeters = computed.metrics.elevationProfileMeters
+            if computed.metrics.hasDemData {
+                let gainInt = Int(computed.metrics.elevationGainMeters.rounded())
+                self.atlasMap.reliefElevationGainText = "+\(gainInt) м"
+                if let peak = computed.metrics.peakElevationMeters {
+                    self.atlasMap.reliefPeakLabel = "\(Int(peak.rounded())) м"
+                }
+            }
+            self.setActiveQuestRoute(computed.routePoints, totalDistanceMeters: computed.metrics.distanceMeters)
+            (self.mapViewportProvider as? LiveMapLibreViewportProvider)?.updateRoute(computed.routePoints)
+        }
+    }
+
+    @discardableResult
+    public func exportExactRouteGpx() async -> URL? {
+        let points = !manualRoutePoints.isEmpty ? manualRoutePoints : activeQuestRoutePoints
+        guard points.count >= 2 else {
+            atlasMap.manualRouteToastIsError = false
+            atlasMap.manualRouteToastMessage = "Сначала постройте маршрут для экспорта в GPX"
+            return nil
+        }
+        do {
+            let xml = try ExactWaypointRouteBuilder.serializePlannedRouteGpx(
+                routeName: atlasMap.manualRouteTitle,
+                routePoints: points,
+                waypoints: atlasMap.exactWaypoints,
+                metadataDescription: "TraVerse · \(atlasMap.manualRouteTitle)",
+                elevationProvider: onResolveElevationMeters
+            )
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("traverse-route.gpx")
+            try Data(xml.utf8).write(to: url, options: .atomic)
+            atlasMap.manualRouteToastIsError = false
+            atlasMap.manualRouteToastMessage = "Маршрут готов к отправке в GPX"
+            return url
+        } catch {
+            atlasMap.manualRouteToastIsError = true
+            atlasMap.manualRouteToastMessage = "Не удалось сохранить GPX"
+            return nil
+        }
+    }
+
+    // MARK: - Elevation Profile Scrubbing (0ms Direct Map Marker Tracking)
+
+    public func scrubElevationProfile(fraction: Double?) {
+        guard let fraction, fraction.isFinite else {
+            atlasMap.elevationScrubFraction = nil
+            atlasMap.elevationScrubMeters = nil
+            atlasMap.elevationScrubDistanceKm = nil
+            atlasMap.elevationScrubGradePercent = nil
+            lastElevationScrubWasSteep = false
+            (mapViewportProvider as? LiveMapLibreViewportProvider)?.updateElevationScrubCoordinate(nil)
+            return
+        }
+        let clamped = min(max(fraction, 0.0), 1.0)
+        atlasMap.elevationScrubFraction = clamped
+        let samples = atlasMap.reliefElevationSamplesMeters
+        let routePts = !manualRoutePoints.isEmpty ? manualRoutePoints : activeQuestRoutePoints
+        let totalKm = atlasMap.manualRouteHasComputedRoute
+            ? atlasMap.manualRouteDistanceKm
+            : (activeQuestTotalDistanceMeters / 1_000.0)
+        atlasMap.elevationScrubDistanceKm = totalKm * clamped
+
+        if samples.count >= 2 {
+            let scaled = clamped * Double(samples.count - 1)
+            let lo = Int(floor(scaled))
+            let hi = min(samples.count - 1, lo + 1)
+            let t = scaled - Double(lo)
+            let elev = samples[lo] + (samples[hi] - samples[lo]) * t
+            atlasMap.elevationScrubMeters = elev
+            let segMeters = max(10.0, (totalKm * 1_000.0) / Double(samples.count - 1))
+            let grade = ((samples[hi] - samples[lo]) / segMeters) * 100.0
+            atlasMap.elevationScrubGradePercent = grade
+            let isSteep = abs(grade) >= 6.0
+            if isSteep && !lastElevationScrubWasSteep {
+                TvHaptics.trigger(.selection)
+            }
+            lastElevationScrubWasSteep = isSteep
+        }
+
+        if routePts.count >= 2 {
+            let idx = min(routePts.count - 1, max(0, Int((clamped * Double(routePts.count - 1)).rounded())))
+            (mapViewportProvider as? LiveMapLibreViewportProvider)?.updateElevationScrubCoordinate(routePts[idx])
+        }
+    }
+
+    // MARK: - Map Layers Sheet Toggles & Dynamic Sheet Bottom Inset
+
+    public func setFogOverlayVisible(_ visible: Bool) {
+        atlasMap.isFogOverlayVisible = visible
+    }
+
+    public func setCyclewaysLayerVisible(_ visible: Bool) {
+        atlasMap.isCyclewaysLayerVisible = visible
+    }
+
+    public func setContoursLayerVisible(_ visible: Bool) {
+        atlasMap.isContoursLayerVisible = visible
+        atlasMap.isReliefMode = visible && atlasMap.isBuildings3DLayerVisible
+    }
+
+    public func setBuildings3DLayerVisible(_ visible: Bool) {
+        atlasMap.isBuildings3DLayerVisible = visible
+    }
+
+    public func updateMapSheetBottomPadding(_ padding: Double) {
+        (mapViewportProvider as? LiveMapLibreViewportProvider)?.setDynamicBottomInset(padding)
+    }
+
+    // MARK: - v1.3-J Camera Tracking, Heading-Up, Compass, GPS Accuracy & Offline Coverage
+
+    public func updateReduceMotion(_ enabled: Bool) {
+        let snap = cameraTrackingEngine.setReduceMotion(
+            enabled,
+            nowMs: voiceClockEpochMs(),
+            isActiveRideRecording: activeRide.phase == .recording
+        )
+        applyCameraTrackingSnapshot(snap)
+    }
+
+    public func handleLiveHeadingUpdate(_ sample: LiveHeadingSample) {
+        let snap = cameraTrackingEngine.onCompassUpdate(
+            compassHeadingDeg: sample.headingDeg,
+            compassAccuracyDeg: sample.accuracyDeg,
+            speedMps: lastLiveSpeedMps,
+            nowMs: sample.timestampMs > 0 ? sample.timestampMs : voiceClockEpochMs(),
+            isActiveRideRecording: activeRide.phase == .recording
+        )
+        applyCameraTrackingSnapshot(snap)
+    }
+
+    public func handleLiveLocationTelemetryUpdate(_ telemetry: LiveLocationTelemetry) {
+        lastLiveSpeedMps = telemetry.speedMps
+        lastLiveFixEpochMs = telemetry.timestampMs > 0 ? telemetry.timestampMs : voiceClockEpochMs()
+        if activeRide.phase == .recording {
+            if let speedMps = telemetry.speedMps, speedMps.isFinite, speedMps >= 0 {
+                activeRide.liveSpeedKmhFormatted = String(format: "%.1f", max(0.0, speedMps * 3.6))
+            } else {
+                activeRide.liveSpeedKmhFormatted = "0.0"
+            }
+        } else if activeRide.phase == .paused {
+            activeRide.liveSpeedKmhFormatted = "0.0"
+        }
+        atlasMap.gpsHorizontalAccuracyMeters = telemetry.horizontalAccuracyMeters
+        let isAuthorized = atlasMap.locationAuthorization == .authorizedWhenInUse || atlasMap.locationAuthorization == .authorizedAlways
+        atlasMap.gpsSignalQuality = MapCameraTrackingEngine.classifyGpsSignal(
+            hasLocationPermission: isAuthorized,
+            horizontalAccuracyMeters: telemetry.horizontalAccuracyMeters,
+            fixAgeMs: 0
+        )
+        activeRide.gpsLostSeconds = 0
+        let snap = cameraTrackingEngine.onLocationUpdate(
+            fix: telemetry.point,
+            speedMps: telemetry.speedMps,
+            gpsCourseDeg: telemetry.courseDeg,
+            nowMs: telemetry.timestampMs > 0 ? telemetry.timestampMs : voiceClockEpochMs(),
+            isActiveRideRecording: activeRide.phase == .recording
+        )
+        applyCameraTrackingSnapshot(snap)
+        refreshOfflineCoverage(for: telemetry.point)
+    }
+
+    public func handleUserMapCameraGesture(bearingDeg: Double) {
+        let snap = cameraTrackingEngine.onUserPanOrRotateGesture(
+            nowMs: voiceClockEpochMs(),
+            currentCameraBearingDeg: bearingDeg,
+            isActiveRideRecording: activeRide.phase == .recording
+        )
+        applyCameraTrackingSnapshot(snap)
+    }
+
+    public func cycleMapCameraTrackingMode() {
+        let snap = cameraTrackingEngine.onCycleTrackingButtonTapped(
+            nowMs: voiceClockEpochMs(),
+            isActiveRideRecording: activeRide.phase == .recording
+        )
+        applyCameraTrackingSnapshot(snap)
+        recenterMap()
+    }
+
+    public func resetMapCompassNorth() {
+        let snap = cameraTrackingEngine.onCompassRoseTapped(
+            nowMs: voiceClockEpochMs(),
+            isActiveRideRecording: activeRide.phase == .recording
+        )
+        applyCameraTrackingSnapshot(snap)
+        (mapViewportProvider as? LiveMapLibreViewportProvider)?.requestCameraTrackingSync()
+    }
+
+    public func recenterHudCameraNow() {
+        let snap = cameraTrackingEngine.onManualRecenterInHud(
+            nowMs: voiceClockEpochMs(),
+            isActiveRideRecording: activeRide.phase == .recording
+        )
+        applyCameraTrackingSnapshot(snap)
+        (mapViewportProvider as? LiveMapLibreViewportProvider)?.requestRecenter()
+    }
+
+    public func refreshOfflineCoverage(for coordinate: RedactedGeoPoint? = nil) {
+        let target = coordinate ?? latestUserLocation
+        let installedDescriptors = onInstalledRegionPacks?() ?? []
+        let candidates: [PackCoverageCandidate] = installedDescriptors.compactMap { desc in
+            guard let bbox = desc.bbox else { return nil }
+            let name = RegionPackDisplayNameResolver.localizedName(packId: desc.packId)
+            return PackCoverageCandidate(packId: desc.packId, name: name, bbox: bbox, isDownloaded: true)
+        }
+        guard !candidates.isEmpty else {
+            atlasMap.offlineCoverage = OfflineCoverageAssessment(
+                status: .noPackInstalled,
+                badgeTextRu: "Обзор мира · скачать карту"
+            )
+            return
+        }
+        atlasMap.offlineCoverage = MapCameraTrackingEngine.classifyOfflineCoverage(
+            targetCoordinate: target,
+            activePackId: regionPackManager.activePackId,
+            packs: candidates
+        )
+    }
+
+    private func applyCameraTrackingSnapshot(_ snap: CameraTrackingSnapshot) {
+        atlasMap.cameraTrackingMode = snap.mode
+        atlasMap.cameraBearingDeg = snap.cameraBearingDeg
+        atlasMap.cameraPitchDeg = snap.cameraPitchDeg
+        atlasMap.shouldShowCompassRose = snap.shouldShowCompassRose
+        atlasMap.animateCamera = snap.animateCamera
+        activeRide.cameraAutoRecenterSeconds = snap.autoRecenterRemainingSeconds
+    }
+
+    // MARK: - HUD Rain Lock, Mini-Map, 5s Finish Undo & 2-Step Onboarding
+
+    public func setRideScreenLocked(_ locked: Bool) {
+        activeRide.isScreenLocked = locked
+        TvHaptics.trigger(locked ? .mediumImpact : .success)
+    }
+
+    public func toggleHudMiniMap() {
+        guard !activeRide.isScreenLocked else { return }
+        activeRide.isMiniMapVisible.toggle()
+        TvHaptics.trigger(.selection)
+    }
+
+    public func finishActiveRideWithUndoWindow(undoDurationSeconds: Int = 5) {
+        guard !activeRide.isScreenLocked,
+              activeRide.phase == .recording || activeRide.phase == .paused else { return }
+        wasRecordingBeforeFinishUndo = (activeRide.phase == .recording)
+        if activeRide.phase == .recording {
+            pauseRideElapsedTimer()
+            activeRide.phase = .paused
+            appGraph?.activeRideHud.pauseRide()
+        }
+        activeRide.isPendingFinishUndoActive = true
+        activeRide.pendingFinishUndoSecondsRemaining = max(1, undoDurationSeconds)
+        finishUndoTask?.cancel()
+        finishUndoTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            for remaining in stride(from: max(1, undoDurationSeconds), through: 1, by: -1) {
+                self.activeRide.pendingFinishUndoSecondsRemaining = remaining
+                do {
+                    try await Task.sleep(nanoseconds: 1_000_000_000)
+                } catch {
+                    return
+                }
+                guard !Task.isCancelled, self.activeRide.isPendingFinishUndoActive else { return }
+            }
+            self.activeRide.isPendingFinishUndoActive = false
+            self.activeRide.pendingFinishUndoSecondsRemaining = 0
+            self.finishActiveRide()
+        }
+    }
+
+    public func cancelPendingRideFinishUndo() {
+        guard activeRide.isPendingFinishUndoActive else { return }
+        finishUndoTask?.cancel()
+        finishUndoTask = nil
+        activeRide.isPendingFinishUndoActive = false
+        activeRide.pendingFinishUndoSecondsRemaining = 0
+        if wasRecordingBeforeFinishUndo && activeRide.phase == .paused {
+            toggleRidePause()
+        }
+        TvHaptics.trigger(.lightImpact)
+    }
+
+    public func selectOnboardingRidingStyle(_ profile: BikeValhallaProfile) {
+        selectedOnboardingRidingStyle = profile
+        userDefaults?.set(profile.rawValue, forKey: Self.onboardingRidingStyleDefaultsKey)
+        bikeGarage.valhallaProfile = profile
+        bikeGarage.valhallaProfileSubtitle = "Valhalla: \(profile.displayName) · По умолч."
+        bikeGarage.valhallaProfileTag = profile.upperTag
+        onOnboardingRidingStyleChanged?(profile)
+        TvHaptics.trigger(.selection)
+    }
+
+    public func completeOnboardingToAtlas() {
+        let chosen = selectedOnboardingRidingStyle
+        userDefaults?.set(chosen.rawValue, forKey: Self.onboardingRidingStyleDefaultsKey)
+        onOnboardingRidingStyleChanged?(chosen)
+        let saved = applyRidingStyleSelection(chosen, forceRecompute: true)
+        if saved
+            && !atlasMap.isManualRouteBuilderActive
+            && atlasMap.manualSelectedHexes.isEmpty
+            && atlasMap.exactWaypoints.isEmpty
+            && atlasMap.smartLoopSectorTitle == nil {
+            regenerateQuest()
+        }
+        navigate(to: preferredAtlasRoute)
     }
 
     public func handleManualRouteMapTap(at coordinate: RedactedGeoPoint) {
@@ -1339,12 +2157,15 @@ public final class TraVerseUiStore: ObservableObject {
             }
             activeRide.completedRideId = nil
             activeRide.isScreenLocked = false
+            activeRide.currentGradePercent = nil
+            activeRide.climbRemainingMeters = nil
             activeRide.maneuverDistanceText = nil
             activeRide.maneuverInstructionText = nil
             activeRide.maneuverIcon = .straight
             activeRide.elapsedFormatted = TraVerseUiFormatters.formatElapsed(milliseconds: 0)
             activeRide.distanceKmFormatted = "0.00"
             activeRide.avgSpeedKmhFormatted = "0.0"
+            activeRide.liveSpeedKmhFormatted = "0.0"
             activeRide.newHexesFormatted = "000"
             activeRide.walSavedPointsCount = 0
             activeRideTitleForBanner = questTitle ?? atlasMap.questTitleLight
@@ -1363,9 +2184,21 @@ public final class TraVerseUiStore: ObservableObject {
         lastActiveRideNewHexCount = 0
         lastLiveActivityProgress = voiceGuidance.currentRouteProgress(for: latestUserLocation)
         hasActiveVoiceRideSession = true
+        activeRide.hasActivePlannedRoute = activeQuestRoutePoints.count >= 2
+        if !activeRide.hasActivePlannedRoute || atlasMap.reliefElevationSamplesMeters.count < 2 {
+            activeRide.currentGradePercent = nil
+            activeRide.climbRemainingMeters = nil
+        }
+        activeRide.isMiniMapVisible = false
+        activeRide.isPendingFinishUndoActive = false
+        activeRide.pendingFinishUndoSecondsRemaining = 0
+        activeRide.gpsLostSeconds = 0
         activeRide.elapsedFormatted = TraVerseUiFormatters.formatElapsed(milliseconds: 0)
+        activeRide.liveSpeedKmhFormatted = "0.0"
         activeRide.phase = .recording
         activeRide.isGpsSignalLost = false
+        let hudCam = cameraTrackingEngine.setMode(.followHeadingUp, nowMs: voiceClockEpochMs(), isActiveRideRecording: true)
+        applyCameraTrackingSnapshot(hudCam)
         voiceGuidance.onRideStarted()
         startRideElapsedTimer()
         syncLiveActivity(phase: .recording, distanceMeters: 0.0, elapsedMs: 0, newHexCount: 0)
@@ -1490,6 +2323,16 @@ public final class TraVerseUiStore: ObservableObject {
                 }
                 let elapsedMs = self.currentActiveRideElapsedMs()
                 self.activeRide.elapsedFormatted = TraVerseUiFormatters.formatElapsed(milliseconds: elapsedMs)
+                let nowMs = self.voiceClockEpochMs()
+                if let lastFixMs = self.lastLiveFixEpochMs, nowMs > lastFixMs {
+                    let silentSec = Int((nowMs - lastFixMs) / 1_000)
+                    self.activeRide.gpsLostSeconds = silentSec > 5 ? silentSec : 0
+                }
+                let cameraSnap = self.cameraTrackingEngine.onTick(
+                    nowMs: nowMs,
+                    isActiveRideRecording: true
+                )
+                self.applyCameraTrackingSnapshot(cameraSnap)
             }
         }
     }
@@ -1588,6 +2431,7 @@ public final class TraVerseUiStore: ObservableObject {
         case .recording:
             pauseRideElapsedTimer()
             activeRide.phase = .paused
+            activeRide.liveSpeedKmhFormatted = "0.0"
             voiceGuidance.onRidePaused()
             syncLiveActivity(phase: .paused)
             appGraph?.activeRideHud.pauseRide()
@@ -1638,6 +2482,8 @@ public final class TraVerseUiStore: ObservableObject {
                 )
                 appGraph?.locationSession.stopBackgroundSession()
                 intentForwarder?.loadPostRideSummary(rideId: completedId)
+                activeRide.currentGradePercent = nil
+                activeRide.climbRemainingMeters = nil
                 activeRide.phase = .summary
                 navigate(to: .postRideAntiCheat)
             }
@@ -1653,6 +2499,8 @@ public final class TraVerseUiStore: ObservableObject {
             elapsedMs: finalElapsedMs,
             newHexCount: lastActiveRideNewHexCount
         )
+        activeRide.currentGradePercent = nil
+        activeRide.climbRemainingMeters = nil
         activeRide.phase = .summary
         navigate(to: .postRideAntiCheat)
     }
@@ -2489,11 +3337,12 @@ public final class TraVerseUiStore: ObservableObject {
             rideHistory.recomputeFilteredTotals()
         }
         guard !items.isEmpty else {
+            let fallbackProfile = selectedOnboardingRidingStyle
             bikeGarage.selectedBikeId = nil
             bikeGarage.bikeName = "Мой велосипед"
-            bikeGarage.valhallaProfile = .city
-            bikeGarage.valhallaProfileSubtitle = "Valhalla: Город · По умолч."
-            bikeGarage.valhallaProfileTag = "ГОРОД"
+            bikeGarage.valhallaProfile = fallbackProfile
+            bikeGarage.valhallaProfileSubtitle = "Valhalla: \(fallbackProfile.displayName) · По умолч."
+            bikeGarage.valhallaProfileTag = fallbackProfile.upperTag
             bikeGarage.totalDistanceLabel = "0 КМ"
             bikeGarage.rideCount = 0
             bikeGarage.chainKmCurrent = 0
@@ -2542,26 +3391,41 @@ public final class TraVerseUiStore: ObservableObject {
     public func switchActiveBikeValhallaProfile(_ profile: BikeValhallaProfile) -> Bool {
         let previousProfile = bikeGarage.valhallaProfile
         guard previousProfile != profile else { return true }
+        let saved = applyRidingStyleSelection(profile, forceRecompute: false)
+        if saved
+            && !atlasMap.isManualRouteBuilderActive
+            && atlasMap.manualSelectedHexes.isEmpty
+            && atlasMap.exactWaypoints.isEmpty
+            && atlasMap.smartLoopSectorTitle == nil {
+            regenerateQuest()
+        }
+        return saved
+    }
+
+    @discardableResult
+    private func applyRidingStyleSelection(_ profile: BikeValhallaProfile, forceRecompute: Bool) -> Bool {
+        let previousProfile = bikeGarage.valhallaProfile
+        selectedOnboardingRidingStyle = profile
+        userDefaults?.set(profile.rawValue, forKey: Self.onboardingRidingStyleDefaultsKey)
+        onOnboardingRidingStyleChanged?(profile)
         let currentItem = bikeGarage.bikes.first(where: { $0.id == bikeGarage.selectedBikeId })
-        let saved: Bool
+            ?? bikeGarage.bikes.first(where: { $0.bike.isDefault })
+            ?? bikeGarage.bikes.first
         if let currentItem {
-            saved = saveGarageBike(
+            return saveGarageBike(
                 id: currentItem.id,
                 name: currentItem.bike.name,
                 profile: profile,
                 isDefault: currentItem.bike.isDefault
             )
-        } else {
-            bikeGarage.valhallaProfile = profile
-            bikeGarage.valhallaProfileSubtitle = "Valhalla: \(profile.displayName) · По умолч."
-            bikeGarage.valhallaProfileTag = profile.upperTag
-            syncManualRouteWithActiveBikeProfile(previousProfile: previousProfile)
-            saved = true
         }
-        if saved && !atlasMap.isManualRouteBuilderActive && atlasMap.manualSelectedHexes.isEmpty {
-            regenerateQuest()
+        bikeGarage.valhallaProfile = profile
+        bikeGarage.valhallaProfileSubtitle = "Valhalla: \(profile.displayName) · По умолч."
+        bikeGarage.valhallaProfileTag = profile.upperTag
+        if forceRecompute || previousProfile != profile {
+            syncManualRouteWithActiveBikeProfile(previousProfile: forceRecompute ? (profile == .city ? .road : .city) : previousProfile)
         }
-        return saved
+        return true
     }
 
     @discardableResult
@@ -2721,10 +3585,19 @@ public final class TraVerseUiStore: ObservableObject {
 
     private func syncManualRouteWithActiveBikeProfile(previousProfile: BikeValhallaProfile) {
         let nextProfile = bikeGarage.valhallaProfile
-        if atlasMap.isManualRouteBuilderActive || !atlasMap.manualSelectedHexes.isEmpty {
+        if atlasMap.isManualRouteBuilderActive || !atlasMap.manualSelectedHexes.isEmpty || !atlasMap.exactWaypoints.isEmpty {
             atlasMap.manualRouteProfileTag = "VALHALLA · \(nextProfile.upperTag)"
         }
-        if previousProfile != nextProfile && !atlasMap.manualSelectedHexes.isEmpty {
+        guard previousProfile != nextProfile else { return }
+        if atlasMap.smartLoopSectorTitle != nil {
+            generateSmartFogLoop(preset: atlasMap.smartLoopPreset, variantIndex: atlasMap.smartLoopVariantIndex)
+        } else if !atlasMap.exactWaypoints.isEmpty {
+            launchExactRouteComputation(
+                waypoints: atlasMap.exactWaypoints,
+                returnToOrigin: atlasMap.manualRouteReturnToOrigin,
+                debounceNanoseconds: 0
+            )
+        } else if !atlasMap.manualSelectedHexes.isEmpty {
             launchManualRouteComputation(
                 selected: atlasMap.manualSelectedHexes,
                 returnToOrigin: atlasMap.manualRouteReturnToOrigin

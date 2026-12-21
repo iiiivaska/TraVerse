@@ -1,6 +1,60 @@
 import Compression
 import Foundation
 
+public struct RideableHexSnapshot: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible {
+    public static let srtmVoidElevationMeters: Int16 = -32768
+    private static let minValidElevationMeters: Int16 = -500
+    private static let maxValidElevationMeters: Int16 = 9000
+    public static let empty = RideableHexSnapshot(sortedH3Ids: [], elevationsMeters: [])
+
+    public let sortedH3Ids: [UInt64]
+    public let elevationsMeters: [Int16]
+
+    public var count: Int { sortedH3Ids.count }
+    public var isEmpty: Bool { sortedH3Ids.isEmpty }
+    public var description: String { "RideableHexSnapshot(count=\(sortedH3Ids.count))" }
+    public var debugDescription: String { description }
+
+    public init(sortedH3Ids: [UInt64], elevationsMeters: [Int16]) {
+        precondition(sortedH3Ids.count == elevationsMeters.count, "sortedH3Ids and elevationsMeters must have equal length")
+        self.sortedH3Ids = sortedH3Ids
+        self.elevationsMeters = elevationsMeters
+    }
+
+    public func containsCell(_ cellId: UInt64) -> Bool {
+        binarySearchIndex(of: cellId) != nil
+    }
+
+    public func elevationOrNull(_ cellId: UInt64) -> Int? {
+        guard let idx = binarySearchIndex(of: cellId) else { return nil }
+        let raw = elevationsMeters[idx]
+        return Self.isValidElevationMeters(raw) ? Int(raw) : nil
+    }
+
+    public static func isValidElevationMeters(_ elevation: Int16) -> Bool {
+        elevation != srtmVoidElevationMeters &&
+            elevation >= minValidElevationMeters &&
+            elevation <= maxValidElevationMeters
+    }
+
+    private func binarySearchIndex(of cellId: UInt64) -> Int? {
+        var lo = 0
+        var hi = sortedH3Ids.count - 1
+        while lo <= hi {
+            let mid = (lo + hi) >> 1
+            let current = sortedH3Ids[mid]
+            if current < cellId {
+                lo = mid + 1
+            } else if current > cellId {
+                hi = mid - 1
+            } else {
+                return mid
+            }
+        }
+        return nil
+    }
+}
+
 public final class RegionPackDemProvider: @unchecked Sendable {
     public static let hexIndexFilename = "hex_index.bin.zst"
     public static let srtmVoidElevationMeters: Int16 = -32768
@@ -145,6 +199,12 @@ public final class RegionPackDemProvider: @unchecked Sendable {
     public func totalRideableHexCount(packId: String) -> Int? {
         guard Self.isSafePackLookupId(packId) else { return nil }
         return loadSnapshotIfNeeded().tablesByPackId[packId]?.h3Ids.count
+    }
+
+    public func rideableHexSnapshot(packId: String) -> RideableHexSnapshot? {
+        guard Self.isSafePackLookupId(packId) else { return nil }
+        guard let table = loadSnapshotIfNeeded().tablesByPackId[packId] else { return nil }
+        return RideableHexSnapshot(sortedH3Ids: table.h3Ids, elevationsMeters: table.elevations)
     }
 
     private static func isSafePackLookupId(_ packId: String) -> Bool {

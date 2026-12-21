@@ -228,23 +228,29 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         packDirectory: URL? = nil,
         profile: BikeValhallaProfile? = nil
     ) throws -> [NativeTrackPoint] {
-        guard waypoints.count >= 2 else {
-            throw NativeCoreBridgeError.unavailable
-        }
-        let resolvedPackDirectory = packDirectory ?? lock.withLock { installedPackDirectory }
-        guard let resolvedPackDirectory else {
-            throw NativeCoreBridgeError.unavailable
-        }
-        let resolvedProfile = profile ?? activeBikeProfile()
-        // INVARIANT: Serialize native Valhalla pack assembly/routing so rapid manual hex taps never race on <pack>/routing/.
-        let routed = try routingLock.withLock {
-            try nativeCore.bicycleRoute(
-                packDirectory: resolvedPackDirectory,
-                waypoints: waypoints,
-                profile: resolvedProfile.nativeRoutingProfile
-            )
-        }
-        guard routed.count >= 2 else {
+        try computeQuestPlannedRoute(
+            waypoints: waypoints,
+            packDirectory: packDirectory,
+            profile: profile,
+            preferences: .default
+        )
+    }
+
+    @discardableResult
+    public func computeQuestPlannedRoute(
+        waypoints: [RedactedGeoPoint],
+        packDirectory: URL? = nil,
+        profile: BikeValhallaProfile? = nil,
+        preferences: TraVerseRoutingPreferences
+    ) throws -> [NativeTrackPoint] {
+        let candidates = try computeQuestRouteCandidates(
+            waypoints: waypoints,
+            packDirectory: packDirectory,
+            profile: profile,
+            preferences: preferences,
+            maxAlternates: 0
+        )
+        guard let routed = candidates.first, routed.count >= 2 else {
             throw NativeCoreBridgeError.unavailable
         }
         let plannedPoints = routed.enumerated().map { idx, coord in
@@ -254,6 +260,183 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             currentPlannedRoute = plannedPoints
         }
         return plannedPoints
+    }
+
+    public func computeQuestRouteCandidates(
+        waypoints: [RedactedGeoPoint],
+        packDirectory: URL? = nil,
+        profile: BikeValhallaProfile? = nil,
+        preferences: TraVerseRoutingPreferences = .default,
+        maxAlternates: Int = 0
+    ) throws -> [[RedactedGeoPoint]] {
+        guard waypoints.count >= 2 else {
+            throw NativeCoreBridgeError.unavailable
+        }
+        let resolvedPackDirectory = packDirectory ?? lock.withLock { installedPackDirectory }
+        guard let resolvedPackDirectory else {
+            throw NativeCoreBridgeError.unavailable
+        }
+        let resolvedProfile = profile ?? activeBikeProfile()
+        let nativePrefs = preferences.toNative(profile: resolvedProfile, maxAlternates: maxAlternates)
+        // INVARIANT: Serialize native Valhalla pack assembly/routing so rapid pin drags never race on <pack>/routing/.
+        let candidates = try routingLock.withLock {
+            try nativeCore.bicycleRouteCandidates(
+                packDirectory: resolvedPackDirectory,
+                waypoints: waypoints,
+                preferences: nativePrefs
+            )
+        }
+        guard let primary = candidates.first, primary.count >= 2 else {
+            throw NativeCoreBridgeError.unavailable
+        }
+        return candidates
+    }
+
+    public func computeExactWaypointRoute(
+        waypoints: [PlannedWaypoint],
+        riderOrigin: RedactedGeoPoint? = nil,
+        viewportOrigin: RedactedGeoPoint? = nil,
+        activePackBBox: RegionPackCatalogBBox? = nil,
+        returnToOrigin: Bool = false,
+        packDirectory: URL? = nil,
+        packId: String? = nil,
+        profile: BikeValhallaProfile? = nil,
+        preferences: TraVerseRoutingPreferences = .default,
+        regionName: String = "Атлас"
+    ) throws -> ExactWaypointComputedRoute? {
+        let valhallaWaypoints = ExactWaypointRouteBuilder.buildValhallaWaypoints(
+            waypoints: waypoints,
+            riderOrigin: riderOrigin,
+            activePackBBox: activePackBBox,
+            returnToOrigin: returnToOrigin,
+            viewportOrigin: viewportOrigin
+        )
+        guard valhallaWaypoints.count >= 2 else { return nil }
+        let resolvedPackDirectory = packDirectory ?? lock.withLock { installedPackDirectory }
+        guard let resolvedPackDirectory else { throw NativeCoreBridgeError.unavailable }
+        let resolvedProfile = profile ?? activeBikeProfile()
+        let maxAlts: Int = (preferences.optimization == .fastest || valhallaWaypoints.count != 2) ? 0 : 2
+        let candidates = try computeQuestRouteCandidates(
+            waypoints: valhallaWaypoints,
+            packDirectory: resolvedPackDirectory,
+            profile: resolvedProfile,
+            preferences: preferences,
+            maxAlternates: maxAlts
+        )
+
+        let unlocked = Set(allUnlockedCellIDs())
+        let effectivePackId = packId ?? resolvedPackDirectory.lastPathComponent
+        var detourCandidate: [RedactedGeoPoint]?
+        if preferences.optimization == .moreFog,
+           let snapshot = demProvider?.rideableHexSnapshot(packId: effectivePackId),
+           !snapshot.isEmpty,
+           let detour = ExactWaypointRouteBuilder.findMoreFogViaWaypoint(
+               valhallaWaypoints: valhallaWaypoints,
+               rideableSnapshot: snapshot,
+               alreadyUnlockedHexIds: unlocked,
+               hexCenterResolver: { [nativeCore] cell in
+                   guard let pair = try? nativeCore.cellToLatLng(cell) else { return nil }
+                   return RedactedGeoPoint(latDeg: pair.lat, lonDeg: pair.lon)
+               },
+               activePackBBox: activePackBBox
+           ) {
+            var detourWaypoints: [RedactedGeoPoint] = []
+            detourWaypoints.reserveCapacity(valhallaWaypoints.count + 1)
+            for (idx, pt) in valhallaWaypoints.enumerated() {
+                detourWaypoints.append(pt)
+                if idx == detour.insertAfterWaypointIndex {
+                    detourWaypoints.append(detour.viaCoordinate)
+                }
+            }
+            detourCandidate = try? computeQuestRouteCandidates(
+                waypoints: detourWaypoints,
+                packDirectory: resolvedPackDirectory,
+                profile: resolvedProfile,
+                preferences: preferences,
+                maxAlternates: 0
+            ).first
+        }
+
+        guard let best = ExactWaypointRouteBuilder.selectBestCandidate(
+            candidates: candidates,
+            preferences: preferences,
+            detourCandidate: detourCandidate,
+            alreadyUnlockedHexIds: unlocked,
+            nativeCore: nativeCore,
+            elevationProvider: elevationProvider,
+            profile: resolvedProfile,
+            regionName: regionName,
+            waypointCount: waypoints.count,
+            returnToOrigin: returnToOrigin
+        ) else {
+            return nil
+        }
+        let plannedPoints = best.routePoints.enumerated().map { idx, coord in
+            NativeTrackPoint(timestampMs: Int64(idx) * 1_000, lat: coord.latDeg, lon: coord.lonDeg, segment: 0)
+        }
+        lock.withLock {
+            currentPlannedRoute = plannedPoints
+        }
+        return best
+    }
+
+    public func computeSmartFogLoop(
+        riderOrigin: RedactedGeoPoint?,
+        activePackBBox: RegionPackCatalogBBox?,
+        preset: LoopDistancePreset,
+        strategy: FogLoopStrategy = .maxNewHexes,
+        packDirectory: URL? = nil,
+        packId: String? = nil,
+        profile: BikeValhallaProfile? = nil,
+        preferences: TraVerseRoutingPreferences = .default,
+        regionName: String = "Атлас",
+        variantIndex: Int = 0
+    ) throws -> SmartFogLoopResult? {
+        let resolvedPackDirectory = packDirectory ?? lock.withLock { installedPackDirectory }
+        guard let resolvedPackDirectory else { throw NativeCoreBridgeError.unavailable }
+        let resolvedProfile = profile ?? activeBikeProfile()
+        let effectivePackId = packId ?? resolvedPackDirectory.lastPathComponent
+        let snapshot = demProvider?.rideableHexSnapshot(packId: effectivePackId) ?? .empty
+        let unlocked = Set(allUnlockedCellIDs())
+        let result = SmartFogLoopGenerator.generateLoop(
+            riderOrigin: riderOrigin,
+            activePackBBox: activePackBBox,
+            preset: preset,
+            strategy: strategy,
+            bikeProfile: resolvedProfile,
+            regionName: regionName,
+            rideableSnapshot: snapshot,
+            unlockedHexIds: unlocked,
+            hexCenterResolver: { [nativeCore] cell in
+                guard let pair = try? nativeCore.cellToLatLng(cell) else { return nil }
+                return RedactedGeoPoint(latDeg: pair.lat, lonDeg: pair.lon)
+            },
+            cellResolver: { [nativeCore] pt in
+                try? nativeCore.latLngToCell(lat: pt.latDeg, lon: pt.lonDeg, resolution: 10)
+            },
+            nativeCore: nativeCore,
+            elevationProvider: elevationProvider,
+            variantIndex: variantIndex,
+            routeBuilder: { [weak self] loopWaypoints in
+                guard let self else { return nil }
+                return try? self.computeQuestRouteCandidates(
+                    waypoints: loopWaypoints,
+                    packDirectory: resolvedPackDirectory,
+                    profile: resolvedProfile,
+                    preferences: preferences,
+                    maxAlternates: 0
+                ).first
+            }
+        )
+        if let result {
+            let plannedPoints = result.routePoints.enumerated().map { idx, coord in
+                NativeTrackPoint(timestampMs: Int64(idx) * 1_000, lat: coord.latDeg, lon: coord.lonDeg, segment: 0)
+            }
+            lock.withLock {
+                currentPlannedRoute = plannedPoints
+            }
+        }
+        return result
     }
 
     public func clearPlannedRoute() {
@@ -290,12 +473,18 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         }
     }
 
+    private var fallbackRidingStyle: BikeValhallaProfile = .city
+
+    public func updateFallbackRidingStyle(_ profile: BikeValhallaProfile) {
+        lock.withLock { fallbackRidingStyle = profile }
+    }
+
     public func activeBikeProfile() -> BikeValhallaProfile {
         if let bikes = try? persistence.listBikesSync(), !bikes.isEmpty {
-            return (bikes.first(where: \.isDefault) ?? bikes.first)?.valhallaProfile ?? .city
+            return (bikes.first(where: \.isDefault) ?? bikes.first)?.valhallaProfile ?? lock.withLock { fallbackRidingStyle }
         }
         return lock.withLock {
-            (cachedBikes.first(where: { $0.bike.isDefault }) ?? cachedBikes.first)?.bike.valhallaProfile ?? .city
+            (cachedBikes.first(where: { $0.bike.isDefault }) ?? cachedBikes.first)?.bike.valhallaProfile ?? fallbackRidingStyle
         }
     }
 
@@ -725,6 +914,20 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         let storeRef = lock.withLock { store }
         Task { @MainActor in
             storeRef?.handleLiveUserLocationUpdate(location)
+        }
+    }
+
+    public func notifyHeadingUpdated(_ sample: LiveHeadingSample) {
+        let storeRef = lock.withLock { store }
+        Task { @MainActor in
+            storeRef?.handleLiveHeadingUpdate(sample)
+        }
+    }
+
+    public func notifyLocationTelemetryUpdated(_ telemetry: LiveLocationTelemetry) {
+        let storeRef = lock.withLock { store }
+        Task { @MainActor in
+            storeRef?.handleLiveLocationTelemetryUpdate(telemetry)
         }
     }
 

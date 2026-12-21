@@ -332,8 +332,10 @@ final class Issue166BootMapHudTests: XCTestCase {
             isInterrupted: false,
             isInstalled: false
         )
-        XCTAssertEqual(midSubtitle, "10 МБ из 20 МБ · Карта + Valhalla + H3")
+        XCTAssertEqual(midSubtitle, "Карта: Moscow Center · 10 МБ из 20 МБ — загружается в фоне")
         XCTAssertFalse(midSubtitle.contains("68 МБ"))
+        XCTAssertFalse(midSubtitle.contains("Valhalla"))
+        XCTAssertFalse(midSubtitle.contains("H3"))
 
         // Fallback parsing from sizeLabel when activePackTotalBytes is nil must also avoid hardcoded 68.0
         store.activePackTotalBytes = nil
@@ -345,7 +347,7 @@ final class Issue166BootMapHudTests: XCTestCase {
             isInterrupted: false,
             isInstalled: false
         )
-        XCTAssertEqual(parsedSubtitle, "10 МБ из 20 МБ · Карта + Valhalla + H3")
+        XCTAssertEqual(parsedSubtitle, "Карта: Moscow Center · 10 МБ из 20 МБ — загружается в фоне")
 
         // Bug Hypothesis #1: concurrent retryRegionPackDownload calls must not launch two parallel downloads
         let firstTask = Task { @MainActor in
@@ -374,7 +376,7 @@ final class Issue166BootMapHudTests: XCTestCase {
             isInterrupted: false,
             isInstalled: true
         )
-        XCTAssertTrue(installedSubtitle.contains("готовы офлайн"))
+        XCTAssertTrue(installedSubtitle.contains("готова к работе офлайн"))
     }
 
     @MainActor

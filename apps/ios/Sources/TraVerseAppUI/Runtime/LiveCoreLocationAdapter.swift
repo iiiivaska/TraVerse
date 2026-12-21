@@ -468,6 +468,49 @@ public final class LiveWalRideRecorder: @unchecked Sendable {
     }
 }
 
+public struct LiveHeadingSample: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let headingDeg: Double
+    public let accuracyDeg: Double
+    public let timestampMs: Int64
+
+    public init(headingDeg: Double, accuracyDeg: Double, timestampMs: Int64) {
+        self.headingDeg = headingDeg
+        self.accuracyDeg = accuracyDeg
+        self.timestampMs = timestampMs
+    }
+
+    public var description: String { "LiveHeadingSample(<redacted>)" }
+    public var debugDescription: String { description }
+}
+
+public struct LiveLocationTelemetry: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let point: RedactedGeoPoint
+    public let horizontalAccuracyMeters: Double
+    public let speedMps: Double?
+    public let courseDeg: Double?
+    public let altitudeMeters: Double?
+    public let timestampMs: Int64
+
+    public init(
+        point: RedactedGeoPoint,
+        horizontalAccuracyMeters: Double,
+        speedMps: Double?,
+        courseDeg: Double?,
+        altitudeMeters: Double?,
+        timestampMs: Int64
+    ) {
+        self.point = point
+        self.horizontalAccuracyMeters = horizontalAccuracyMeters
+        self.speedMps = speedMps
+        self.courseDeg = courseDeg
+        self.altitudeMeters = altitudeMeters
+        self.timestampMs = timestampMs
+    }
+
+    public var description: String { "LiveLocationTelemetry(<redacted>)" }
+    public var debugDescription: String { description }
+}
+
 public protocol LocationManagerControlling: AnyObject {
     var delegate: CLLocationManagerDelegate? { get set }
     var desiredAccuracy: CLLocationAccuracy { get set }
@@ -478,10 +521,34 @@ public protocol LocationManagerControlling: AnyObject {
     func requestAlwaysAuthorization()
     func startUpdatingLocation()
     func stopUpdatingLocation()
+    func startUpdatingHeadingIfAvailable()
+    func stopUpdatingHeadingIfAvailable()
     func configureFitnessBackgroundSession(allowsBackgroundUpdates: Bool)
 }
 
+public extension LocationManagerControlling {
+    func startUpdatingHeadingIfAvailable() {}
+    func stopUpdatingHeadingIfAvailable() {}
+}
+
 extension CLLocationManager: LocationManagerControlling {
+    public func startUpdatingHeadingIfAvailable() {
+        #if os(iOS)
+        if CLLocationManager.headingAvailable() {
+            headingFilter = 2.0
+            startUpdatingHeading()
+        }
+        #endif
+    }
+
+    public func stopUpdatingHeadingIfAvailable() {
+        #if os(iOS)
+        if CLLocationManager.headingAvailable() {
+            stopUpdatingHeading()
+        }
+        #endif
+    }
+
     public func configureFitnessBackgroundSession(allowsBackgroundUpdates: Bool) {
         desiredAccuracy = kCLLocationAccuracyBest
         distanceFilter = kCLDistanceFilterNone
@@ -535,12 +602,16 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
     private let onRejectedFix: (@Sendable (LocationFixRejectionReason) -> Void)?
     private let onAuthorizationChange: (@Sendable (LocationAuthorizationStatus, LocationAccuracyLevel) -> Void)?
     private let onUserLocationUpdate: (@Sendable (RedactedGeoPoint) -> Void)?
+    private let onHeadingUpdate: (@Sendable (LiveHeadingSample) -> Void)?
+    private let onLocationTelemetryUpdate: (@Sendable (LiveLocationTelemetry) -> Void)?
 
     private var _authorizationStatus: LocationAuthorizationStatus
     private var _accuracyAuthorization: LocationAccuracyLevel
     private var _isUpdatingLocation = false
     private var _isMonitoringForegroundLocation = false
     private var _latestUserLocation: RedactedGeoPoint?
+    private var _latestHorizontalAccuracyMeters: Double?
+    private var _latestHeadingSample: LiveHeadingSample?
     private let _hasBackgroundLocationCapability: Bool
     private var _backgroundLocationEnabled = false
     private var _activeRideId: String?
@@ -559,7 +630,9 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
         onAcceptedFix: (@Sendable (NativeTrackPoint) -> Void)? = nil,
         onRejectedFix: (@Sendable (LocationFixRejectionReason) -> Void)? = nil,
         onAuthorizationChange: (@Sendable (LocationAuthorizationStatus, LocationAccuracyLevel) -> Void)? = nil,
-        onUserLocationUpdate: (@Sendable (RedactedGeoPoint) -> Void)? = nil
+        onUserLocationUpdate: (@Sendable (RedactedGeoPoint) -> Void)? = nil,
+        onHeadingUpdate: (@Sendable (LiveHeadingSample) -> Void)? = nil,
+        onLocationTelemetryUpdate: (@Sendable (LiveLocationTelemetry) -> Void)? = nil
     ) {
         let resolvedManager = manager ?? CLLocationManager()
         self.manager = resolvedManager
@@ -570,6 +643,8 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
         self.onRejectedFix = onRejectedFix
         self.onAuthorizationChange = onAuthorizationChange
         self.onUserLocationUpdate = onUserLocationUpdate
+        self.onHeadingUpdate = onHeadingUpdate
+        self.onLocationTelemetryUpdate = onLocationTelemetryUpdate
         self._authorizationStatus = Self.mapAuthorizationStatus(resolvedManager.authorizationStatus)
         self._accuracyAuthorization = Self.mapAccuracyAuthorization(resolvedManager.accuracyAuthorization)
         self._hasBackgroundLocationCapability = Self.hasLocationBackgroundMode(in: bundle)
@@ -644,6 +719,14 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
         lock.withLock { _latestUserLocation }
     }
 
+    public var latestHorizontalAccuracyMeters: Double? {
+        lock.withLock { _latestHorizontalAccuracyMeters }
+    }
+
+    public var latestHeadingSample: LiveHeadingSample? {
+        lock.withLock { _latestHeadingSample }
+    }
+
     public var isPaused: Bool {
         lock.withLock { _isPaused }
     }
@@ -699,6 +782,7 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
             if shouldStart {
                 manager.configureFitnessBackgroundSession(allowsBackgroundUpdates: false)
                 manager.startUpdatingLocation()
+                manager.startUpdatingHeadingIfAvailable()
             }
         case .denied, .restricted:
             lock.withLock { _isMonitoringForegroundLocation = false }
@@ -713,6 +797,7 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
         }
         if shouldStop {
             manager.stopUpdatingLocation()
+            manager.stopUpdatingHeadingIfAvailable()
         }
     }
 
@@ -769,6 +854,7 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
         }
         #endif
         manager.startUpdatingLocation()
+        manager.startUpdatingHeadingIfAvailable()
     }
 
     public func stopBackgroundSession() {
@@ -787,6 +873,7 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
         }
         if wasUpdating {
             manager.stopUpdatingLocation()
+            manager.stopUpdatingHeadingIfAvailable()
         }
         if wasUpdating || wasBackgroundEnabled {
             manager.configureFitnessBackgroundSession(allowsBackgroundUpdates: false)
@@ -877,9 +964,11 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
             stopBackgroundSession()
         } else if shouldStopForegroundOnly {
             manager.stopUpdatingLocation()
+            manager.stopUpdatingHeadingIfAvailable()
         } else if shouldStartForeground {
             manager.configureFitnessBackgroundSession(allowsBackgroundUpdates: false)
             manager.startUpdatingLocation()
+            manager.startUpdatingHeadingIfAvailable()
         }
         onAuthorizationChange?(mappedStatus, mappedAccuracy)
     }
@@ -898,8 +987,24 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
                 && !(loc.coordinate.latitude == 0 && loc.coordinate.longitude == 0)
         }) {
             let point = RedactedGeoPoint(latDeg: best.coordinate.latitude, lonDeg: best.coordinate.longitude)
-            lock.withLock { _latestUserLocation = point }
+            let speedMps: Double? = (best.speed >= 0 && best.speed.isFinite) ? best.speed : nil
+            let courseDeg: Double? = (best.course >= 0 && best.course <= 360 && best.course.isFinite) ? best.course : nil
+            let altMeters: Double? = (best.verticalAccuracy >= 0 && best.altitude.isFinite) ? best.altitude : nil
+            let tsMs = Int64((best.timestamp.timeIntervalSince1970 * 1_000.0).rounded())
+            let telemetry = LiveLocationTelemetry(
+                point: point,
+                horizontalAccuracyMeters: best.horizontalAccuracy,
+                speedMps: speedMps,
+                courseDeg: courseDeg,
+                altitudeMeters: altMeters,
+                timestampMs: tsMs
+            )
+            lock.withLock {
+                _latestUserLocation = point
+                _latestHorizontalAccuracyMeters = best.horizontalAccuracy
+            }
             onUserLocationUpdate?(point)
+            onLocationTelemetryUpdate?(telemetry)
         }
 
         guard isRecording else { return }
@@ -910,6 +1015,31 @@ public final class LiveCoreLocationAdapter: NSObject, LocationSessionPort, Foreg
             }
         }
     }
+
+    public func ingestHeadingSample(_ sample: LiveHeadingSample) {
+        guard sample.headingDeg.isFinite,
+              (0.0...360.0).contains(sample.headingDeg),
+              sample.accuracyDeg.isFinite,
+              sample.accuracyDeg >= 0 else {
+            return
+        }
+        lock.withLock { _latestHeadingSample = sample }
+        onHeadingUpdate?(sample)
+    }
+
+    #if os(iOS)
+    public func locationManager(_ manager: CLLocationManager, didUpdateHeading newHeading: CLHeading) {
+        guard newHeading.headingAccuracy >= 0 else { return }
+        let rawHeading = newHeading.trueHeading >= 0 ? newHeading.trueHeading : newHeading.magneticHeading
+        guard rawHeading.isFinite, (0.0...360.0).contains(rawHeading) else { return }
+        let sample = LiveHeadingSample(
+            headingDeg: rawHeading,
+            accuracyDeg: newHeading.headingAccuracy,
+            timestampMs: Int64((newHeading.timestamp.timeIntervalSince1970 * 1_000.0).rounded())
+        )
+        ingestHeadingSample(sample)
+    }
+    #endif
 
     public func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         guard let clError = error as? CLError else { return }

@@ -100,6 +100,15 @@ public struct TraVerseMapViewportContext: Sendable, Equatable {
     public let isGpsSignalLost: Bool
     public let isLocationAuthorized: Bool
     public let mapFogTokens: TvMapFogTokens
+    public let isCyclewaysVisible: Bool
+    public let isContoursVisible: Bool
+    public let isBuildings3DVisible: Bool
+    public let isRouteBuilderActive: Bool
+    public let cameraTrackingMode: MapCameraTrackingMode
+    public let cameraBearingDeg: Double
+    public let cameraPitchDeg: Double
+    public let animateCamera: Bool
+    public let bottomInsetOverride: Double?
 
     public init(
         style: TraVerseMapBackdropStyle,
@@ -114,7 +123,16 @@ public struct TraVerseMapViewportContext: Sendable, Equatable {
         privacyRadiusFraction: Double,
         isGpsSignalLost: Bool,
         isLocationAuthorized: Bool = false,
-        mapFogTokens: TvMapFogTokens
+        mapFogTokens: TvMapFogTokens,
+        isCyclewaysVisible: Bool = true,
+        isContoursVisible: Bool = true,
+        isBuildings3DVisible: Bool = true,
+        isRouteBuilderActive: Bool = false,
+        cameraTrackingMode: MapCameraTrackingMode = .followNorthUp,
+        cameraBearingDeg: Double = 0.0,
+        cameraPitchDeg: Double = 0.0,
+        animateCamera: Bool = true,
+        bottomInsetOverride: Double? = nil
     ) {
         self.style = style
         self.regionPackName = regionPackName
@@ -129,6 +147,15 @@ public struct TraVerseMapViewportContext: Sendable, Equatable {
         self.isGpsSignalLost = isGpsSignalLost
         self.isLocationAuthorized = isLocationAuthorized
         self.mapFogTokens = mapFogTokens
+        self.isCyclewaysVisible = isCyclewaysVisible
+        self.isContoursVisible = isContoursVisible
+        self.isBuildings3DVisible = isBuildings3DVisible
+        self.isRouteBuilderActive = isRouteBuilderActive
+        self.cameraTrackingMode = cameraTrackingMode
+        self.cameraBearingDeg = cameraBearingDeg
+        self.cameraPitchDeg = cameraPitchDeg
+        self.animateCamera = animateCamera
+        self.bottomInsetOverride = bottomInsetOverride
     }
 }
 
@@ -312,12 +339,17 @@ struct TraVerseMapViewportBackdrop: View {
         quest.addQuadCurve(to: targetPt, control: CGPoint(x: w * 0.60, y: h * 0.33))
         context.stroke(
             quest,
-            with: .color(theme.colors.mapRouteHighlight),
-            style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round, dash: [10, 8])
+            with: .color(theme.colors.mapRouteCasing),
+            style: StrokeStyle(lineWidth: strokeWidth + 3.5, lineCap: .round, lineJoin: .round)
+        )
+        context.stroke(
+            quest,
+            with: .color(theme.colors.mapPlannedRoute),
+            style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round, lineJoin: .round)
         )
 
-        drawPin(context: &context, at: riderPt, fill: theme.colors.surfaceInversePill, ring: theme.colors.surfaceDock, radius: 14)
-        drawPin(context: &context, at: targetPt, fill: theme.colors.surfaceDock, ring: theme.colors.surfaceInversePill, radius: 13)
+        drawPin(context: &context, at: riderPt, fill: theme.colors.mapPinFill, ring: theme.colors.mapPinBorder, radius: 14)
+        drawPin(context: &context, at: targetPt, fill: theme.colors.mapPinFill, ring: theme.colors.mapPinBorder, radius: 13)
     }
 
     private func drawColdStartSpark(context: inout GraphicsContext, size: CGSize, borderWidth: CGFloat) {
@@ -370,8 +402,13 @@ struct TraVerseMapViewportBackdrop: View {
         nextLeg.addLine(to: nextTurnPt)
         context.stroke(
             nextLeg,
-            with: .color(theme.colors.inkPrimary),
-            style: StrokeStyle(lineWidth: strokeWidth * 0.8, lineCap: .round, dash: [10, 8])
+            with: .color(theme.colors.mapRouteCasing),
+            style: StrokeStyle(lineWidth: strokeWidth + 3.0, lineCap: .round, lineJoin: .round)
+        )
+        context.stroke(
+            nextLeg,
+            with: .color(theme.colors.mapPlannedRoute),
+            style: StrokeStyle(lineWidth: strokeWidth * 0.9, lineCap: .round, lineJoin: .round)
         )
 
         drawPin(context: &context, at: riderPt, fill: theme.colors.surfaceInversePill, ring: theme.colors.accentAmber, radius: 16)
@@ -475,6 +512,8 @@ struct TraVerseElevationProfileChart: View {
 
     let peakLabel: String
     var elevationSamples: [Double] = []
+    var scrubFraction: Double? = nil
+    var onScrubFraction: ((Double?) -> Void)? = nil
 
     static func normalizedChartPoints(samples: [Double]) -> (points: [(x: Double, y: Double)], peakIndex: Int?) {
         let finite = samples.filter(\.isFinite)
@@ -519,54 +558,83 @@ struct TraVerseElevationProfileChart: View {
         let shape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
         let normalized = Self.normalizedChartPoints(samples: elevationSamples)
 
-        ZStack(alignment: .topTrailing) {
-            Canvas { context, size in
-                let w = size.width
-                let h = size.height
-                guard w > 0, h > 0 else { return }
+        GeometryReader { proxy in
+            ZStack(alignment: .topTrailing) {
+                Canvas { context, size in
+                    let w = size.width
+                    let h = size.height
+                    guard w > 0, h > 0 else { return }
 
-                let pts = normalized.points.map { CGPoint(x: w * $0.x, y: h * $0.y) }
-                guard pts.count >= 2 else { return }
+                    let pts = normalized.points.map { CGPoint(x: w * $0.x, y: h * $0.y) }
+                    guard pts.count >= 2 else { return }
 
-                var area = Path()
-                area.move(to: CGPoint(x: 0, y: h))
-                for pt in pts {
-                    area.addLine(to: pt)
+                    var area = Path()
+                    area.move(to: CGPoint(x: 0, y: h))
+                    for pt in pts {
+                        area.addLine(to: pt)
+                    }
+                    area.addLine(to: CGPoint(x: w, y: h))
+                    area.closeSubpath()
+                    context.fill(area, with: .color(theme.colors.accentPrimaryTint))
+
+                    var ridge = Path()
+                    for (index, pt) in pts.enumerated() {
+                        if index == 0 { ridge.move(to: pt) } else { ridge.addLine(to: pt) }
+                    }
+                    context.stroke(ridge, with: .color(theme.colors.accentPrimary), style: StrokeStyle(lineWidth: sizing.borderStrong, lineCap: .round, lineJoin: .round))
+
+                    if let fraction = scrubFraction {
+                        let clamped = min(max(fraction, 0.0), 1.0)
+                        let idxF = clamped * Double(pts.count - 1)
+                        let lo = Int(floor(idxF))
+                        let hi = min(pts.count - 1, lo + 1)
+                        let t = CGFloat(idxF - Double(lo))
+                        let x = pts[lo].x + (pts[hi].x - pts[lo].x) * t
+                        let y = pts[lo].y + (pts[hi].y - pts[lo].y) * t
+                        var guide = Path()
+                        guide.move(to: CGPoint(x: x, y: 0))
+                        guide.addLine(to: CGPoint(x: x, y: h))
+                        context.stroke(guide, with: .color(theme.colors.accentPrimary.opacity(0.45)), lineWidth: sizing.hairline)
+                        let dotR = theme.metrics.spacingXs + sizing.borderStrong
+                        let dotRect = CGRect(x: x - dotR, y: y - dotR, width: dotR * 2, height: dotR * 2)
+                        context.fill(Path(ellipseIn: dotRect), with: .color(theme.colors.accentPrimary))
+                        context.stroke(Path(ellipseIn: dotRect), with: .color(theme.colors.surfaceCard), lineWidth: sizing.borderStrong)
+                    } else if let peakIdx = normalized.peakIndex, pts.indices.contains(peakIdx) {
+                        let peak = pts[peakIdx]
+                        let dotR = theme.metrics.spacingXs + sizing.hairline
+                        let dotRect = CGRect(x: peak.x - dotR, y: peak.y - dotR, width: dotR * 2, height: dotR * 2)
+                        context.fill(Path(ellipseIn: dotRect), with: .color(theme.colors.accentSecondary))
+                        context.stroke(Path(ellipseIn: dotRect), with: .color(theme.colors.surfaceCard), lineWidth: sizing.hairline)
+                    }
                 }
-                area.addLine(to: CGPoint(x: w, y: h))
-                area.closeSubpath()
-                context.fill(area, with: .color(theme.colors.surfaceElevated))
 
-                var ridge = Path()
-                for (index, pt) in pts.enumerated() {
-                    if index == 0 { ridge.move(to: pt) } else { ridge.addLine(to: pt) }
-                }
-                context.stroke(ridge, with: .color(theme.colors.inkPrimary), style: StrokeStyle(lineWidth: sizing.borderStrong, lineCap: .round, lineJoin: .round))
-
-                if let peakIdx = normalized.peakIndex, pts.indices.contains(peakIdx) {
-                    let peak = pts[peakIdx]
-                    let dotR = theme.metrics.spacingXs + sizing.hairline
-                    let dotRect = CGRect(x: peak.x - dotR, y: peak.y - dotR, width: dotR * 2, height: dotR * 2)
-                    context.fill(Path(ellipseIn: dotRect), with: .color(theme.colors.accentAmber))
-                    context.stroke(Path(ellipseIn: dotRect), with: .color(theme.colors.inkPrimary), lineWidth: sizing.hairline)
-                }
+                Text(peakLabel)
+                    .tvTextStyle(theme.typography.captionMetric)
+                    .foregroundStyle(theme.colors.inkSecondary)
+                    .padding(.horizontal, theme.metrics.spacingSm)
+                    .padding(.vertical, theme.metrics.spacingXs)
+                    .background(
+                        theme.colors.surfaceCard.opacity(0.92),
+                        in: RoundedRectangle(cornerRadius: theme.metrics.radiusPill, style: .continuous)
+                    )
+                    .padding(.top, theme.metrics.spacingSm)
+                    .padding(.trailing, theme.metrics.spacingSm)
             }
-
-            Text(peakLabel)
-                .tvTextStyle(theme.typography.monoCapsule)
-                .foregroundStyle(theme.colors.inkInverse)
-                .padding(.horizontal, theme.metrics.spacingSm)
-                .padding(.vertical, theme.metrics.spacingXs)
-                .background(
-                    theme.colors.surfaceInversePill,
-                    in: RoundedRectangle(cornerRadius: theme.metrics.radiusPill, style: .continuous)
-                )
-                .padding(.top, theme.metrics.spacingSm)
-                .padding(.trailing, theme.metrics.spacing2xl)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        guard let onScrubFraction, proxy.size.width > 1 else { return }
+                        let frac = min(max(Double(value.location.x / proxy.size.width), 0.0), 1.0)
+                        onScrubFraction(frac)
+                    }
+                    .onEnded { _ in
+                        onScrubFraction?(nil)
+                    }
+            )
         }
         .frame(maxWidth: .infinity, minHeight: sizing.elevationChartHeight, maxHeight: sizing.elevationChartHeight)
-        .background(theme.colors.surfaceCard, in: shape)
-        .overlay(shape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
+        .background(theme.colors.surfaceElevated, in: shape)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(peakLabel)
     }
@@ -627,12 +695,10 @@ struct TraVerseNavigationBackBar: View {
         HStack(spacing: theme.metrics.spacingSm) {
             Button(action: onBack) {
                 HStack(spacing: theme.metrics.spacingXs) {
-                    Text("‹")
-                        .tvTextStyle(theme.typography.headingH2)
-                        .foregroundStyle(theme.colors.accentCorridor)
+                    TvIconView(.back, size: theme.metrics.spacingMd + sizing.borderStrong, color: theme.colors.accentPrimary, weight: .semibold)
                     Text(parentLabel)
                         .tvTextStyle(theme.typography.bodyMedium)
-                        .foregroundStyle(theme.colors.accentCorridor)
+                        .foregroundStyle(theme.colors.accentPrimary)
                         .lineLimit(1)
                 }
                 .padding(.horizontal, theme.metrics.spacingMd)
@@ -671,122 +737,65 @@ struct TraVerseNavigationBackBar: View {
 }
 
 private struct TraVerseTabIconView: View {
-    @Environment(\.tvTheme) private var theme
-
     let tab: TraVersePrimaryTab
     let size: TvDimension
     let color: Color
+    let filled: Bool
 
     var body: some View {
-        let strokeWidth = TraVerseUiLayoutMetrics(theme: theme).borderStrong
-
-        Canvas { context, canvasSize in
-            let w = canvasSize.width
-            let h = canvasSize.height
-            let style = StrokeStyle(lineWidth: strokeWidth * 0.85, lineCap: .round, lineJoin: .round)
-
+        let icon: TvIcon = {
             switch tab {
-            case .atlas:
-                var hex = Path()
-                for idx in 0..<6 {
-                    let angle = (Double(idx) * 60.0 - 90.0) * .pi / 180.0
-                    let pt = CGPoint(
-                        x: w * 0.50 + w * 0.38 * cos(angle),
-                        y: h * 0.50 + h * 0.38 * sin(angle)
-                    )
-                    if idx == 0 { hex.move(to: pt) } else { hex.addLine(to: pt) }
-                }
-                hex.closeSubpath()
-                context.stroke(hex, with: .color(color), style: style)
-                let dot = CGRect(x: w * 0.38, y: h * 0.38, width: w * 0.24, height: h * 0.24)
-                context.stroke(Path(ellipseIn: dot), with: .color(color), style: style)
-
-            case .garage:
-                let r = w * 0.17
-                let leftWheel = CGRect(x: w * 0.24 - r, y: h * 0.66 - r, width: r * 2, height: r * 2)
-                let rightWheel = CGRect(x: w * 0.76 - r, y: h * 0.66 - r, width: r * 2, height: r * 2)
-                context.stroke(Path(ellipseIn: leftWheel), with: .color(color), style: style)
-                context.stroke(Path(ellipseIn: rightWheel), with: .color(color), style: style)
-
-                var frame = Path()
-                frame.move(to: CGPoint(x: w * 0.24, y: h * 0.66))
-                frame.addLine(to: CGPoint(x: w * 0.44, y: h * 0.42))
-                frame.addLine(to: CGPoint(x: w * 0.66, y: h * 0.42))
-                frame.addLine(to: CGPoint(x: w * 0.76, y: h * 0.66))
-                frame.move(to: CGPoint(x: w * 0.44, y: h * 0.42))
-                frame.addLine(to: CGPoint(x: w * 0.50, y: h * 0.66))
-                frame.addLine(to: CGPoint(x: w * 0.24, y: h * 0.66))
-                frame.move(to: CGPoint(x: w * 0.62, y: h * 0.34))
-                frame.addLine(to: CGPoint(x: w * 0.72, y: h * 0.34))
-                context.stroke(frame, with: .color(color), style: style)
-
-            case .data:
-                var tray = Path()
-                tray.move(to: CGPoint(x: w * 0.50, y: h * 0.18))
-                tray.addLine(to: CGPoint(x: w * 0.50, y: h * 0.62))
-                tray.move(to: CGPoint(x: w * 0.34, y: h * 0.48))
-                tray.addLine(to: CGPoint(x: w * 0.50, y: h * 0.64))
-                tray.addLine(to: CGPoint(x: w * 0.66, y: h * 0.48))
-                tray.move(to: CGPoint(x: w * 0.20, y: h * 0.68))
-                tray.addLine(to: CGPoint(x: w * 0.20, y: h * 0.80))
-                tray.addLine(to: CGPoint(x: w * 0.80, y: h * 0.80))
-                tray.addLine(to: CGPoint(x: w * 0.80, y: h * 0.68))
-                context.stroke(tray, with: .color(color), style: style)
-
-            case .settings:
-                let innerR = w * 0.17
-                let innerCircle = CGRect(x: w * 0.50 - innerR, y: h * 0.50 - innerR, width: innerR * 2, height: innerR * 2)
-                context.stroke(Path(ellipseIn: innerCircle), with: .color(color), style: style)
-                var rays = Path()
-                for idx in 0..<8 {
-                    let angle = (Double(idx) * 45.0) * .pi / 180.0
-                    rays.move(to: CGPoint(x: w * 0.50 + w * 0.26 * cos(angle), y: h * 0.50 + h * 0.26 * sin(angle)))
-                    rays.addLine(to: CGPoint(x: w * 0.50 + w * 0.39 * cos(angle), y: h * 0.50 + h * 0.39 * sin(angle)))
-                }
-                context.stroke(rays, with: .color(color), style: style)
+            case .atlas: return .map
+            case .garage: return .bicycle
+            case .data: return .journal
+            case .settings: return .settings
             }
-        }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
+        }()
+        TvIconView(icon, size: size, color: color, weight: filled ? .semibold : .medium, filled: filled)
     }
 }
 
 struct TraVerseBottomTabBar: View {
     @Environment(\.tvTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var store: TraVerseUiStore
 
     var body: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
         let activeTab = store.activePrimaryTab
-        let pillShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
+        let pillShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
 
         VStack(spacing: 0) {
             Rectangle()
-                .fill(theme.colors.borderAtlasSubtle)
+                .fill(theme.colors.borderSeparator)
                 .frame(height: sizing.hairline)
 
             HStack(spacing: theme.metrics.spacingXs) {
                 ForEach(TraVersePrimaryTab.allCases) { tab in
                     let isSelected = tab == activeTab
                     Button {
-                        store.selectTab(tab)
+                        TvHaptics.trigger(.selection)
+                        withAnimation(TvMotion.resolvedEaseOut(TvMotion.tabSwitch, reduceMotion: reduceMotion)) {
+                            store.selectTab(tab)
+                        }
                     } label: {
                         VStack(spacing: theme.metrics.spacingXs) {
                             TraVerseTabIconView(
                                 tab: tab,
                                 size: sizing.tabIconSize,
-                                color: isSelected ? theme.colors.inkInverse : theme.colors.inkMuted
+                                color: isSelected ? theme.colors.accentPrimary : theme.colors.inkSecondary,
+                                filled: isSelected
                             )
                             Text(tab.title)
-                                .tvTextStyle(theme.typography.monoCapsule)
-                                .foregroundStyle(isSelected ? theme.colors.inkInverse : theme.colors.inkMuted)
+                                .tvTextStyle(theme.typography.captionMetric)
+                                .foregroundStyle(isSelected ? theme.colors.accentPrimary : theme.colors.inkSecondary)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                         }
                         .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin)
                         .padding(.vertical, theme.metrics.spacingXs)
                         .background(
-                            isSelected ? theme.colors.surfaceInversePill : Color.clear,
+                            isSelected ? theme.colors.accentPrimaryTint : Color.clear,
                             in: pillShape
                         )
                     }
@@ -798,7 +807,7 @@ struct TraVerseBottomTabBar: View {
             .padding(.horizontal, theme.metrics.spacingSm)
             .padding(.top, theme.metrics.spacingSm)
             .padding(.bottom, theme.metrics.spacingSm)
-            .background(theme.colors.surfaceAtlasDock)
+            .background(theme.colors.surfaceCard)
         }
     }
 }

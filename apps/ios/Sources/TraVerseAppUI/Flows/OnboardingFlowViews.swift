@@ -1,6 +1,8 @@
 import SwiftUI
 import TraVerseDesignSystem
 
+// MARK: - Step 1: Clean 2-Step Onboarding (<= 45s, Zero Tech Jargon)
+
 public struct OnboardingWelcomeView: View {
     @Environment(\.tvTheme) private var theme
     @ObservedObject private var store: TraVerseUiStore
@@ -10,58 +12,95 @@ public struct OnboardingWelcomeView: View {
     }
 
     public var body: some View {
-        let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusXl + theme.metrics.spacingXs, style: .continuous)
+        let ctaShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
 
         ZStack(alignment: .bottom) {
-            VStack(spacing: 0) {
-                TraVerseMapViewportBackdrop(
-                    context: store.makeMapViewportContext(for: .atlasCorridor),
-                    provider: store.mapViewportProvider
-                )
-                    .frame(maxWidth: .infinity, minHeight: sizing.mapHeroHeight)
-                    .overlay(alignment: .top) {
-                        TvOverlayBadge(
-                            leadingText: "0 ЛОГИНОВ · 100% LOCAL-FIRST",
-                            trailingText: "traverse.bike",
-                            icon: .hexagon,
-                            surfacePreference: store.surfaceGlassPreference,
-                            overrideReduceTransparency: store.overrideReduceTransparency
-                        )
-                        .padding(.horizontal, theme.metrics.safeAreaSide)
-                        .padding(.top, theme.metrics.spacingLg)
-                    }
-                Spacer(minLength: 0)
-            }
-            .background(theme.colors.surfaceBase)
+            TraVerseMapViewportBackdrop(
+                context: store.makeMapViewportContext(for: .coldStartFog),
+                provider: store.mapViewportProvider
+            )
+            .ignoresSafeArea()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            TvTactileDock(
-                showGrabHandle: true,
-                surfacePreference: store.surfaceGlassPreference,
-                overrideReduceTransparency: store.overrideReduceTransparency
-            ) {
-                VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
-                    TvInverseHeaderPill(title: "TRAVERSE · ВЕЛО-АТЛАС", value: "H3 RES 10")
+            VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
+                Text("Открывай город с каждой поездкой")
+                    .tvTextStyle(theme.typography.titleScreen)
+                    .foregroundStyle(theme.colors.inkPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
 
-                    Text("Открывай свой мир\nс каждого выезда")
-                        .tvTextStyle(theme.typography.headingH1)
-                        .foregroundStyle(theme.colors.inkPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
+                Text("Проезжай по новым улицам — туман рассеется. Всё работает офлайн и хранится только на телефоне.")
+                    .tvTextStyle(theme.typography.bodySecondary)
+                    .foregroundStyle(theme.colors.inkSecondary)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
 
-                    Text("Туман войны рассеивается там, где проехало твоё колесо. За 10 секунд проложим безопасный офлайн-квест в неизведанные улицы рядом.")
-                        .tvTextStyle(theme.typography.bodyRegular)
-                        .foregroundStyle(theme.colors.inkSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    TvLeaderRow(label: "ОФЛАЙН-РОУТИНГ", value: "ON-DEVICE VALHALLA", accent: .cobalt)
-                    TvLeaderRow(label: "ЗАПИСЬ ТРЕКА", value: "WAL 1 ГЦ · 0 ПОТЕРЬ", accent: .default)
-
-                    TvPrimaryButton(title: "ОТКРЫТЬ МОЙ АТЛАС") {
-                        store.navigate(to: .onboardingRegionPack)
-                    }
+                Button {
+                    TvHaptics.trigger(.selection)
+                    store.navigate(to: .onboardingRegionPack)
+                } label: {
+                    Text("Продолжить")
+                        .tvTextStyle(theme.typography.buttonLabel)
+                        .foregroundStyle(theme.colors.inkOnAccent)
+                        .frame(maxWidth: .infinity, minHeight: theme.metrics.touchHudSecondary)
+                        .background(theme.colors.accentPrimary, in: ctaShape)
                 }
+                .buttonStyle(.plain)
+                .padding(.top, theme.metrics.spacingSm)
             }
+            .padding(theme.metrics.spacingXl)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .tvSurfaceGlass(
+                role: .dock,
+                cornerRadius: theme.metrics.radiusXl + theme.metrics.spacingXs,
+                preference: store.surfaceGlassPreference,
+                overrideReduceTransparency: store.overrideReduceTransparency
+            )
+            .clipShape(cardShape)
+            .padding(.horizontal, theme.metrics.safeAreaSide)
+            .padding(.bottom, theme.metrics.spacingLg)
         }
-        .background(theme.colors.surfaceBase)
+        .background(theme.mapFog.ground.color)
+    }
+}
+
+// MARK: - Step 2: Riding Style 2x2 Grid + Quiet Offline Map Line
+
+private struct OnboardingStyleCard: View {
+    @Environment(\.tvTheme) private var theme
+    let title: String
+    let icon: TvIcon
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        let shape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
+
+        Button(action: action) {
+            VStack(spacing: theme.metrics.spacingSm) {
+                TvIconView(
+                    icon,
+                    size: theme.metrics.spacingXl,
+                    color: isSelected ? theme.colors.accentPrimary : theme.colors.inkPrimary,
+                    weight: .medium
+                )
+                Text(title)
+                    .tvTextStyle(theme.typography.bodyPrimary)
+                    .fontWeight(isSelected ? .semibold : .regular)
+                    .foregroundStyle(isSelected ? theme.colors.accentPrimary : theme.colors.inkPrimary)
+            }
+            .frame(maxWidth: .infinity, minHeight: theme.metrics.touchHudPrimary + theme.metrics.spacingXl)
+            .background(isSelected ? theme.colors.accentPrimaryTint : theme.colors.surfaceCard, in: shape)
+            .overlay(
+                shape.strokeBorder(
+                    isSelected ? theme.colors.accentPrimary : Color.clear,
+                    lineWidth: isSelected ? sizing.borderStrong : 0
+                )
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 }
 
@@ -74,80 +113,117 @@ public struct OnboardingRegionPackDownloadingView: View {
     }
 
     public var body: some View {
+        let ctaShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
         let progress = min(max(store.atlasMap.activeDownloadProgress, 0.0), 1.0)
         let progressPct = Int((progress * 100.0).rounded())
         let isInterrupted = store.atlasMap.hasOfflineDownloadInterruption && !store.isRegionPackDownloading
         let isInstalled = !isInterrupted && progress >= 1.0 && !store.isRegionPackDownloading
-        let rowState: TvDownloadRowState = {
-            if isInterrupted { return .offlineError }
-            if isInstalled { return .installed }
-            return .downloading
-        }()
-        let rowActionLabel: String = {
-            if isInterrupted { return "ПОВТОРИТЬ" }
-            if isInstalled { return "ГОТОВ" }
-            return "\(progressPct)%"
-        }()
-        let rowSubtitle = Self.downloadSubtitle(
+        let statusLine = Self.downloadSubtitle(
             store: store,
             progress: progress,
             progressPct: progressPct,
             isInterrupted: isInterrupted,
             isInstalled: isInstalled
         )
+        let columns = [
+            GridItem(.flexible(), spacing: theme.metrics.spacingMd),
+            GridItem(.flexible(), spacing: theme.metrics.spacingMd),
+        ]
 
-        TraVerseScrollableColumn {
-            TvInverseHeaderPill(title: "ШАГ 1 ИЗ 3 · ПРЕВЬЮ 45 С", value: "REGION PACK")
-
-                Text("Готовим офлайн-карту\nтвоего города")
-                    .tvTextStyle(theme.typography.headingH1)
+        VStack(alignment: .leading, spacing: theme.metrics.spacingLg) {
+            VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
+                Text("Как вы катаетесь?")
+                    .tvTextStyle(theme.typography.titleLarge)
                     .foregroundStyle(theme.colors.inkPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
 
-                Text("Один компактный Region Pack объединяет векторную карту PMTiles, велограф Valhalla и индекс проезжаемых гексов H3 Res 10.")
-                    .tvTextStyle(theme.typography.bodyRegular)
+                Text("Подберём подходящие маршруты и скачаем карту города для работы без интернета.")
+                    .tvTextStyle(theme.typography.bodySecondary)
                     .foregroundStyle(theme.colors.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.top, theme.metrics.spacingXl)
 
-                TvDownloadRowCard(
-                    title: store.atlasMap.activePackName,
-                    subtitle: rowSubtitle,
-                    actionLabel: rowActionLabel,
-                    state: rowState,
-                    progress: progress,
-                    onAction: isInterrupted ? {
-                        Task {
-                            await store.retryRegionPackDownload()
-                        }
-                    } : nil
-                )
+            LazyVGrid(columns: columns, spacing: theme.metrics.spacingMd) {
+                OnboardingStyleCard(
+                    title: "Город",
+                    icon: .bicycle,
+                    isSelected: store.selectedOnboardingRidingStyle == .city
+                ) {
+                    store.selectOnboardingRidingStyle(.city)
+                }
+                OnboardingStyleCard(
+                    title: "Шоссе",
+                    icon: .road,
+                    isSelected: store.selectedOnboardingRidingStyle == .road
+                ) {
+                    store.selectOnboardingRidingStyle(.road)
+                }
+                OnboardingStyleCard(
+                    title: "Гравий",
+                    icon: .route,
+                    isSelected: store.selectedOnboardingRidingStyle == .lightGravel
+                ) {
+                    store.selectOnboardingRidingStyle(.lightGravel)
+                }
+                OnboardingStyleCard(
+                    title: "MTB",
+                    icon: .elevation,
+                    isSelected: store.selectedOnboardingRidingStyle == .mtb
+                ) {
+                    store.selectOnboardingRidingStyle(.mtb)
+                }
+            }
 
-                if let errorMessage = store.atlasMap.errorMessage {
-                    TvToast(message: errorMessage, tone: .error)
+            Spacer(minLength: theme.metrics.spacingMd)
+
+            VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
+                HStack(spacing: theme.metrics.spacingSm) {
+                    TvIconView(.downloadOffline, size: theme.metrics.spacingLg, color: theme.colors.inkSecondary, weight: .medium)
+                    Text(statusLine)
+                        .tvTextStyle(theme.typography.bodySecondary)
+                        .foregroundStyle(theme.colors.inkSecondary)
+                        .lineLimit(2)
                 }
 
-                TvStatusBanner(
-                    title: "ЗАПИСЬ GPS РАБОТАЕТ СРАЗУ БЕЗ ПАКА",
-                    message: "Базовый обзорный слой мира z0–z6 уже вшит в приложение. Докачку можно отложить до Wi-Fi.",
-                    tone: .amber
-                )
-
-                TvToast(
-                    message: "Резерв 150 МБ под WAL GPS защищён от ENOSPC",
-                    tone: .info,
-                    showIcon: false
-                )
-
-                TvPrimaryButton(title: isInstalled ? "ДАЛЕЕ · ПАК ГОТОВ" : "ДАЛЕЕ · ПОКА КАЧАЕТСЯ") {
-                    store.navigate(to: .onboardingImportHealthKit)
-                }
-
-                if !isInstalled {
-                    TvSecondaryButton(title: "ДОКАЧАТЬ ПО WI-FI ПОЗЖЕ") {
-                        store.navigate(to: .onboardingImportHealthKit)
+                if isInterrupted {
+                    Button {
+                        Task { await store.retryRegionPackDownload() }
+                    } label: {
+                        Text("Повторить загрузку карты")
+                            .tvTextStyle(theme.typography.bodySecondary)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(theme.colors.accentPrimary)
                     }
+                    .buttonStyle(.plain)
                 }
+
+                Button {
+                    TvHaptics.trigger(.selection)
+                    store.completeOnboardingToAtlas()
+                } label: {
+                    Text("Открыть карту")
+                        .tvTextStyle(theme.typography.buttonLabel)
+                        .foregroundStyle(theme.colors.inkOnAccent)
+                        .frame(maxWidth: .infinity, minHeight: theme.metrics.touchHudSecondary)
+                        .background(theme.colors.accentPrimary, in: ctaShape)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    store.navigate(to: .importLocalBulkZip)
+                } label: {
+                    Text("Импортировать прошлые поездки")
+                        .tvTextStyle(theme.typography.bodySecondary)
+                        .foregroundStyle(theme.colors.inkSecondary)
+                        .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin)
+                }
+                .buttonStyle(.plain)
+            }
         }
+        .padding(.horizontal, theme.metrics.safeAreaSide)
+        .padding(.bottom, theme.metrics.spacingLg)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(theme.colors.surfaceBase)
     }
 
     internal static func downloadSubtitle(
@@ -157,34 +233,41 @@ public struct OnboardingRegionPackDownloadingView: View {
         isInterrupted: Bool,
         isInstalled: Bool
     ) -> String {
+        let cityName = store.atlasMap.activePackName.isEmpty ? "города" : store.atlasMap.activePackName
         if isInterrupted {
-            return "Сеть прервана на \(progressPct)% · Прогресс сохранён"
+            return "Карта: \(cityName) · пауза на \(progressPct)% — загрузится позже"
         }
         if let totalBytes = store.activePackTotalBytes, totalBytes > 0 {
             let totalMb = max(1, Int((Double(totalBytes) / (1024.0 * 1024.0)).rounded()))
             if isInstalled {
-                return "\(totalMb) МБ · Карта + Valhalla + H3 готовы офлайн"
+                return "Карта: \(cityName) · \(totalMb) МБ — готова к работе офлайн"
             }
-            let downloadedMb: Int
-            if let downloadedBytes = store.activePackDownloadedBytes, downloadedBytes >= 0 {
-                downloadedMb = min(totalMb, Int((Double(downloadedBytes) / (1024.0 * 1024.0)).rounded()))
-            } else {
-                downloadedMb = min(totalMb, Int((Double(totalMb) * progress).rounded()))
+            if progress > 0.0 {
+                let downloadedMb: Int
+                if let downloadedBytes = store.activePackDownloadedBytes, downloadedBytes >= 0 {
+                    downloadedMb = min(totalMb, Int((Double(downloadedBytes) / (1024.0 * 1024.0)).rounded()))
+                } else {
+                    downloadedMb = min(totalMb, Int((Double(totalMb) * progress).rounded()))
+                }
+                return "Карта: \(cityName) · \(downloadedMb) МБ из \(totalMb) МБ — загружается в фоне"
             }
-            return "\(downloadedMb) МБ из \(totalMb) МБ · Карта + Valhalla + H3"
+            return "Карта: \(cityName) · \(totalMb) МБ — загрузится в фоне"
         }
         if let parsedMb = parseMegabytes(from: store.atlasMap.activePackSizeLabel) {
             let totalMb = max(1, Int(parsedMb.rounded()))
             if isInstalled {
-                return "\(store.atlasMap.activePackSizeLabel) · Карта + Valhalla + H3 готовы офлайн"
+                return "Карта: \(cityName) · \(totalMb) МБ — готова к работе офлайн"
             }
-            let downloadedMb = min(totalMb, Int((parsedMb * progress).rounded()))
-            return "\(downloadedMb) МБ из \(store.atlasMap.activePackSizeLabel) · Карта + Valhalla + H3"
+            if progress > 0.0 {
+                let downloadedMb = min(totalMb, Int((parsedMb * progress).rounded()))
+                return "Карта: \(cityName) · \(downloadedMb) МБ из \(totalMb) МБ — загружается в фоне"
+            }
+            return "Карта: \(cityName) · \(totalMb) МБ — загрузится в фоне"
         }
         if isInstalled {
-            return "Карта + Valhalla + H3 готовы офлайн"
+            return "Карта: \(cityName) — готова к работе офлайн"
         }
-        return "Подготовка загрузки · Карта + Valhalla + H3"
+        return "Карта: \(cityName) — загрузится в фоне"
     }
 
     internal static func parseMegabytes(from label: String) -> Double? {
@@ -204,6 +287,8 @@ public struct OnboardingRegionPackDownloadingView: View {
     }
 }
 
+// MARK: - Preserved Legacy Onboarding Routes (Zero Breaking API Churn for Router & Tests)
+
 public struct OnboardingImportHealthKitView: View {
     @Environment(\.tvTheme) private var theme
     @ObservedObject private var store: TraVerseUiStore
@@ -213,74 +298,50 @@ public struct OnboardingImportHealthKitView: View {
     }
 
     public var body: some View {
-        let sizing = TraVerseUiLayoutMetrics(theme: theme)
         let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
 
         TraVerseScrollableColumn {
-            TvInverseHeaderPill(title: "ШАГ 2 ИЗ 3 · ИСТОРИЯ ЗАЕЗДОВ", value: "APPLE HEALTH")
+            Text("Импорт прошлых поездок")
+                .tvTextStyle(theme.typography.titleLarge)
+                .foregroundStyle(theme.colors.inkPrimary)
 
-                Text("Раскрой прошлые\nпоездки за 1 тап")
-                    .tvTextStyle(theme.typography.headingH1)
+            VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
+                Text("Apple Health")
+                    .tvTextStyle(theme.typography.sectionTitle)
                     .foregroundStyle(theme.colors.inkPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
 
-                // INVARIANT: Apple 5.1.3(i) — explicitly communicate isolated hk.sqlite storage with zero cloud/backup upload.
-                VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
-                    Text("iOS · APPLE HEALTHKIT (ТОЛЬКО ЧТЕНИЕ)")
-                        .tvTextStyle(theme.typography.monoCapsule)
-                        .foregroundStyle(theme.colors.accentCorridor)
-                        .fixedSize(horizontal: false, vertical: true)
+                Text("Загрузим велопоездки с Apple Watch и приложений. Данные остаются только на устройстве.")
+                    .tvTextStyle(theme.typography.bodySecondary)
+                    .foregroundStyle(theme.colors.inkSecondary)
 
-                    Text("Найдём вело-треки с Apple Watch и приложений")
-                        .tvTextStyle(theme.typography.headingH2)
-                        .foregroundStyle(theme.colors.inkPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    Text("Хранится изолированно в hk.sqlite без iCloud-бэкапа (Apple 5.1.3). Ни один байт не уходит на сервер.")
-                        .tvTextStyle(theme.typography.bodyCaption)
-                        .foregroundStyle(theme.colors.inkSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    TvPrimaryButton(
-                        title: "РАСКРЫТЬ ИЗ APPLE HEALTH",
-                        state: store.healthKitOnboarding.isImporting ? .loading : .default
-                    ) {
-                        Task {
-                            await store.requestHealthKitImport()
-                        }
-                    }
-                    .padding(.top, theme.metrics.spacingXs)
-
-                    if let errorMessage = store.healthKitOnboarding.errorMessage {
-                        TvToast(message: errorMessage, tone: .error)
-                    } else if let statusMessage = store.healthKitOnboarding.statusMessage {
-                        TvToast(message: statusMessage, tone: .success)
-                    }
+                TvPrimaryButton(
+                    title: "Открыть из Apple Health",
+                    state: store.healthKitOnboarding.isImporting ? .loading : .default
+                ) {
+                    Task { await store.requestHealthKitImport() }
                 }
-                .padding(theme.metrics.spacingLg)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(theme.colors.surfaceDock, in: cardShape)
-                .overlay(cardShape.strokeBorder(theme.colors.borderStrong, lineWidth: sizing.borderMedium))
+                .padding(.top, theme.metrics.spacingXs)
 
-                TvEmptyStateCard(
-                    eyebrow: "0 ТРЕКОВ В HEALTH / GARMIN",
-                    title: "Начнём с чистого листа — без ошибок",
-                    message: "Даже без истории в Apple Health или с велокомпьютером Garmin Edge сразу доступен Первый квест от дома или импорт .fit/.gpx/ZIP.",
-                    primaryActionLabel: "Квест 15 мин (+8 гексов)",
-                    secondaryActionLabel: "Импорт треков",
-                    onPrimaryAction: { store.navigate(to: .mapHomeColdStartFog) },
-                    onSecondaryAction: { store.navigate(to: .importLocalBulkZip) }
-                )
-
-                TvSecondaryButton(title: "ИМПОРТ .FIT / .GPX / STRAVA ZIP") {
-                    store.navigate(to: .importLocalBulkZip)
+                if let errorMessage = store.healthKitOnboarding.errorMessage {
+                    TvToast(message: errorMessage, tone: .error)
+                } else if let statusMessage = store.healthKitOnboarding.statusMessage {
+                    TvToast(message: statusMessage, tone: .success)
                 }
+            }
+            .padding(theme.metrics.spacingLg)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(theme.colors.surfaceCard, in: cardShape)
 
-            Button(action: { store.navigate(to: .onboardingTrialSoftSkip) }) {
-                Text("Пропустить и перейти к Первому квесту →")
-                    .tvTextStyle(theme.typography.bodyMedium)
-                    .foregroundStyle(theme.colors.accentCorridor)
-                    .multilineTextAlignment(.center)
+            TvSecondaryButton(title: "Выбрать файлы GPX, FIT или ZIP") {
+                store.navigate(to: .importLocalBulkZip)
+            }
+
+            Button {
+                store.completeOnboardingToAtlas()
+            } label: {
+                Text("Перейти на карту")
+                    .tvTextStyle(theme.typography.bodyPrimary)
+                    .foregroundStyle(theme.colors.accentPrimary)
                     .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin)
             }
             .buttonStyle(.plain)
@@ -297,111 +358,47 @@ public struct OnboardingTrialSoftSkipView: View {
     }
 
     public var body: some View {
-        let sizing = TraVerseUiLayoutMetrics(theme: theme)
-        let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
-        let pillShape = RoundedRectangle(cornerRadius: theme.metrics.radiusPill, style: .continuous)
-
         TraVerseScrollableColumn {
-            HStack(spacing: theme.metrics.spacingSm) {
-                    Text("ШАГ 3 ИЗ 3 · 14Д ТРИАЛ")
-                        .tvTextStyle(theme.typography.monoCapsule)
-                        .foregroundStyle(theme.colors.inkMuted)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    Spacer(minLength: theme.metrics.spacingSm)
-
-                    Button(action: { store.continueFreeFromPaywall() }) {
-                        Text("Бесплатно ×")
-                            .tvTextStyle(theme.typography.bodyCaption)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(theme.colors.inkPrimary)
-                            .padding(.horizontal, sizing.mediumGap)
-                            .frame(minHeight: theme.metrics.touchMin)
-                            .background(theme.colors.surfaceCard, in: pillShape)
-                            .overlay(pillShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                Text("Первый квест готов!\nПопробуй TraVerse Pro")
-                    .tvTextStyle(theme.typography.headingH1)
+            HStack {
+                Text("TraVerse Pro")
+                    .tvTextStyle(theme.typography.titleLarge)
                     .foregroundStyle(theme.colors.inkPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button {
+                    store.continueFreeFromPaywall()
+                } label: {
+                    TvIconView(.close, size: theme.metrics.spacingLg, color: theme.colors.inkSecondary, weight: .semibold)
+                        .frame(width: theme.metrics.touchMin, height: theme.metrics.touchMin)
+                        .background(theme.colors.surfaceElevated, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Продолжить бесплатно")
+            }
 
-                TvMediaSummaryCard(
-                    eyebrow: "ТВОЙ ПЕРВЫЙ КВЕСТ · 15 МИН · ГОТОВ",
-                    title: "Парковый круг от дома",
-                    subtitle: "Безопасный старт в ближайший туман",
-                    primaryMeta: "5.2 КМ · +11 НОВЫХ ГЕКСОВ",
-                    secondaryMeta: "VALHALLA · ГОРОД",
-                    status: .ready,
-                    mediaTag: "Гараж ›"
+            Text("14 дней бесплатно, затем $29.99 в год. Отмена в любой момент.")
+                .tvTextStyle(theme.typography.bodySecondary)
+                .foregroundStyle(theme.colors.inkSecondary)
+
+            if let errorMessage = store.paywall.errorMessage, !errorMessage.isEmpty {
+                TvToast(message: Self.friendlyPaywallError(errorMessage), tone: .error)
+            }
+
+            if store.isDevProUnlockActive {
+                TvPrimaryButton(title: "Открыть карту") {
+                    store.navigate(to: store.preferredAtlasRoute)
+                }
+            } else {
+                TvPrimaryButton(
+                    title: "Попробовать 14 дней бесплатно",
+                    state: store.paywall.isPurchaseInProgress ? .loading : .default
                 ) {
-                    TraVerseMiniGarageThumbnail()
+                    store.startSelectedPaywallPurchase()
                 }
 
-                VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
-                    Text("ЧЕСТНЫЙ 14-ДНЕВНЫЙ ТРИАЛ · НАПОМИНАНИЕ ЗА 3 ДНЯ")
-                        .tvTextStyle(theme.typography.monoCapsule)
-                        .foregroundStyle(theme.colors.accentAmberInk)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    TvLeaderRow(label: "ДЕНЬ 1 · СЕГОДНЯ", value: "$0 · Весь мир и квесты")
-                    TvLeaderRow(label: "ДЕНЬ 11 · ПУШ", value: "Напоминание за 3 дня")
-                    TvLeaderRow(label: "ДЕНЬ 14", value: "$29.99/год · Отмена 1 тап")
+                TvSecondaryButton(title: "Продолжить бесплатно") {
+                    store.continueFreeFromPaywall()
                 }
-                .padding(theme.metrics.spacingLg)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(theme.colors.accentAmberTint, in: cardShape)
-                .overlay(cardShape.strokeBorder(theme.colors.accentAmberBorder, lineWidth: sizing.borderMedium))
-
-                TvSelectableTierCard(
-                    title: "TraVerse Pro · Годовой",
-                    priceText: "$29.99 / год",
-                    subtitle: "~$2.50 / мес · Автопродление, отмена в любой момент",
-                    badgeText: "14 ДНЕЙ БЕСПЛАТНО · ЛУЧШИЙ ВЫБОР",
-                    badgeTone: .highlighted,
-                    isSelected: true
-                ) {
-                    store.selectPaywallSku(.proAnnual)
-                }
-
-                if let errorMessage = store.paywall.errorMessage, !errorMessage.isEmpty {
-                    TvToast(
-                        message: Self.friendlyPaywallError(errorMessage),
-                        tone: .error
-                    )
-                }
-
-                if store.isDevProUnlockActive {
-                    TvStatusBanner(
-                        title: "DEV PRO АКТИВЕН (DEBUG-СБОРКА)",
-                        message: "В Debug-сборке все функции TraVerse Pro уже открыты — можно сразу переходить к Атласу.",
-                        tone: .amber
-                    )
-
-                    TvPrimaryButton(title: "ОТКРЫТЬ АТЛАС (DEV PRO)") {
-                        store.navigate(to: store.preferredAtlasRoute)
-                    }
-                } else {
-                    TvPrimaryButton(
-                        title: "НАЧАТЬ 14 ДНЕЙ БЕСПЛАТНО",
-                        state: store.paywall.isPurchaseInProgress ? .loading : .default
-                    ) {
-                        store.startSelectedPaywallPurchase()
-                    }
-
-                    TvSecondaryButton(title: "ПРОДОЛЖИТЬ БЕСПЛАТНО (3 КВЕСТА/МЕС)") {
-                        store.continueFreeFromPaywall()
-                    }
-                }
-
-            Text("Zero Data Lock-In: твои гексы и треки всегда остаются с тобой.\nАвтопродление $29.99/год после триала. Восстановить покупки · Условия · Приватность.")
-                .tvTextStyle(theme.typography.bodyCaption)
-                .foregroundStyle(theme.colors.inkMuted)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity)
+            }
         }
         .onChange(of: store.paywall.accessTier) { tier in
             if tier.hasProAccess {

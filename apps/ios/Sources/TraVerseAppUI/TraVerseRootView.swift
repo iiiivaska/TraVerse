@@ -4,6 +4,7 @@ import TraVerseDesignSystem
 public struct TraVerseRootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var store: TraVerseUiStore
     private let handlesOpenURL: Bool
 
@@ -13,6 +14,7 @@ public struct TraVerseRootView: View {
     }
 
     public var body: some View {
+        let targetColorScheme: ColorScheme = store.resolvedTheme.isDarkAppearance ? .dark : .light
         VStack(spacing: 0) {
             screenContent
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -23,6 +25,12 @@ public struct TraVerseRootView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(store.resolvedTheme.colors.surfaceBase)
         .tvTheme(store.resolvedTheme)
+        .environment(\.colorScheme, targetColorScheme)
+        .preferredColorScheme(targetColorScheme)
+        .animation(
+            TvMotion.resolvedEaseInOut(TvMotion.themeCrossfade, reduceMotion: reduceMotion),
+            value: store.resolvedTheme
+        )
         .onAppear {
             store.updateSystemColorScheme(colorScheme)
         }

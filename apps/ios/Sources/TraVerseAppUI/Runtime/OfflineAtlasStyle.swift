@@ -27,7 +27,10 @@ enum OfflineAtlasStyle {
         packBBox: RegionPackCatalogBBox? = nil,
         overviewBasemap: URL? = bundledOverviewURL(),
         theme: TvTheme,
-        relief: Bool
+        relief: Bool,
+        cyclewaysVisible: Bool = true,
+        contoursVisible: Bool = true,
+        buildingsVisible: Bool = true
     ) throws -> String {
         let m = theme.mapFog
         let c = theme.rawColors
@@ -43,7 +46,8 @@ enum OfflineAtlasStyle {
             sourceLayer: String,
             paint: [String: Any],
             filter: [Any]? = nil,
-            minZoom: Int? = nil
+            minZoom: Int? = nil,
+            visible: Bool = true
         ) -> [String: Any] {
             var dict: [String: Any] = [
                 "id": id,
@@ -52,6 +56,9 @@ enum OfflineAtlasStyle {
                 "source-layer": sourceLayer,
                 "paint": paint,
             ]
+            if !visible {
+                dict["layout"] = ["visibility": "none"]
+            }
             if let minZoom {
                 dict["minzoom"] = minZoom
             }
@@ -145,7 +152,7 @@ enum OfflineAtlasStyle {
                     "line-color": rgbHex(m.contour),
                     "line-opacity": m.contour.alpha,
                     "line-width": 1.0,
-                ], minZoom: regionalMinZoom),
+                ], minZoom: regionalMinZoom, visible: contoursVisible || relief),
                 vectorLayer("roads-casing", "line", sourceId: "basemap", sourceLayer: "transportation", paint: [
                     "line-color": m.roadCasing.hex,
                     "line-width": ["interpolate", ["linear"], ["zoom"], 8, 1.0, 12, 2.0, 16, 6.2] as [Any],
@@ -161,17 +168,18 @@ enum OfflineAtlasStyle {
                     sourceLayer: "transportation",
                     paint: [
                         "line-color": m.cycleway.hex,
-                        "line-width": 2.8,
-                        "line-dasharray": [6, 4],
+                        "line-width": 2.4,
+                        "line-dasharray": [5, 4],
                     ],
                     filter: ["==", "class", "cycleway"],
-                    minZoom: regionalMinZoom
+                    minZoom: regionalMinZoom,
+                    visible: cyclewaysVisible
                 ),
                 vectorLayer("buildings-3d", "fill-extrusion", sourceId: "basemap", sourceLayer: "building", paint: [
-                    "fill-extrusion-color": m.roadCasing.hex,
-                    "fill-extrusion-opacity": 0.45,
-                    "fill-extrusion-height": relief ? ["coalesce", ["get", "render_height"], 6] as [Any] : 0 as Any,
-                ], minZoom: regionalMinZoom),
+                    "fill-extrusion-color": m.building.hex,
+                    "fill-extrusion-opacity": 0.72,
+                    "fill-extrusion-height": (relief || buildingsVisible) ? ["coalesce", ["get", "render_height"], 6] as [Any] : 0 as Any,
+                ], minZoom: regionalMinZoom, visible: buildingsVisible || relief),
                 vectorLayer("places", "circle", sourceId: "basemap", sourceLayer: "place", paint: [
                     "circle-color": c.inkSecondary.hex,
                     "circle-radius": theme.metrics.spacingXs / 2,

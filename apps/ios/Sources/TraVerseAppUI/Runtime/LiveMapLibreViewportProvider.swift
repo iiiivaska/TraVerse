@@ -50,9 +50,11 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
     public let syncPrivacyZone: Bool
     public let syncUserLocation: Bool
     public let syncManualHexes: Bool
+    public let syncExactWaypoints: Bool
+    public let syncElevationScrub: Bool
 
     public var needsAnyOverlaySync: Bool {
-        syncFog || syncRoute || syncPrivacyZone || syncUserLocation || syncManualHexes
+        syncFog || syncRoute || syncPrivacyZone || syncUserLocation || syncManualHexes || syncExactWaypoints || syncElevationScrub
     }
 
     public init(
@@ -61,7 +63,9 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
         syncRoute: Bool,
         syncPrivacyZone: Bool,
         syncUserLocation: Bool,
-        syncManualHexes: Bool = false
+        syncManualHexes: Bool = false,
+        syncExactWaypoints: Bool = false,
+        syncElevationScrub: Bool = false
     ) {
         self.reloadStyle = reloadStyle
         self.syncFog = syncFog
@@ -69,6 +73,8 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
         self.syncPrivacyZone = syncPrivacyZone
         self.syncUserLocation = syncUserLocation
         self.syncManualHexes = syncManualHexes
+        self.syncExactWaypoints = syncExactWaypoints
+        self.syncElevationScrub = syncElevationScrub
     }
 
     public static let allOverlays = MapOverlaySyncPlan(
@@ -77,7 +83,9 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
         syncRoute: true,
         syncPrivacyZone: true,
         syncUserLocation: true,
-        syncManualHexes: true
+        syncManualHexes: true,
+        syncExactWaypoints: true,
+        syncElevationScrub: true
     )
 
     public static func compute(
@@ -93,9 +101,13 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
         privacyRadiusChanged: Bool,
         userLocationChanged: Bool,
         locationAuthorizedChanged: Bool,
-        manualHexRevisionChanged: Bool = false
+        manualHexRevisionChanged: Bool = false,
+        themePresetChanged: Bool = false,
+        layersVisibilityChanged: Bool = false,
+        exactWaypointsRevisionChanged: Bool = false,
+        elevationScrubRevisionChanged: Bool = false
     ) -> MapOverlaySyncPlan {
-        let reloadStyle = themeModeChanged || reliefModeChanged || providerChanged || basemapChanged
+        let reloadStyle = themePresetChanged || themeModeChanged || reliefModeChanged || layersVisibilityChanged || providerChanged || basemapChanged
         if reloadStyle {
             return MapOverlaySyncPlan(
                 reloadStyle: true,
@@ -103,7 +115,9 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
                 syncRoute: false,
                 syncPrivacyZone: false,
                 syncUserLocation: false,
-                syncManualHexes: false
+                syncManualHexes: false,
+                syncExactWaypoints: false,
+                syncElevationScrub: false
             )
         }
         let syncFog = fogVisibilityChanged || revisionChanged || styleChanged || privacyZoneMaskedChanged
@@ -111,13 +125,17 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
         let syncPrivacyZone = styleChanged || privacyPreviewChanged || privacyRadiusChanged
         let syncUserLocation = styleChanged || userLocationChanged || locationAuthorizedChanged
         let syncManualHexes = styleChanged || manualHexRevisionChanged
+        let syncExactWaypoints = styleChanged || exactWaypointsRevisionChanged
+        let syncElevationScrub = styleChanged || elevationScrubRevisionChanged
         return MapOverlaySyncPlan(
             reloadStyle: false,
             syncFog: syncFog,
             syncRoute: syncRoute,
             syncPrivacyZone: syncPrivacyZone,
             syncUserLocation: syncUserLocation,
-            syncManualHexes: syncManualHexes
+            syncManualHexes: syncManualHexes,
+            syncExactWaypoints: syncExactWaypoints,
+            syncElevationScrub: syncElevationScrub
         )
     }
 }
@@ -126,8 +144,11 @@ public enum FogLayerZOrderPolicy {
     public static let aboveFogLayerIds: Set<String> = [
         "manual-hex-fill",
         "manual-hex-stroke",
+        "route-casing",
         "route",
         "manual-hex-pins",
+        "exact-waypoint-pins",
+        "elevation-scrub-marker",
         "privacy-zone-fill",
         "privacy-zone-stroke",
         "privacy-zone-center",
@@ -137,6 +158,589 @@ public enum FogLayerZOrderPolicy {
 
     public static func lowestAnchorLayerId(in existingLayerIds: [String]) -> String? {
         existingLayerIds.first(where: { aboveFogLayerIds.contains($0) })
+    }
+}
+
+public enum RouteLineLayerPolicy {
+    public static let routeCasingLayerId = "route-casing"
+    public static let routeLayerId = "route"
+    public static let routeUsesDashPattern = false
+}
+
+public enum VectorFogLayerPolicy {
+    public static let fogFillSourceId = "vector-fog-fill-source"
+    public static let fogFillLayerId = "vector-fog-fill"
+    public static let fogFrontierSourceId = "vector-fog-frontier-source"
+    public static let fogFrontierHaloLayerId = "vector-fog-frontier-halo"
+    public static let fogFrontierStrokeLayerId = "vector-fog-frontier-stroke"
+    public static let frontierStrokeWidthPt: Double = 1.8
+    public static let frontierHaloWidthPt: Double = 3.0
+    public static let frontierHaloMaxOpacity: Double = 0.14
+    public static let revealUnionRadiusMeters: Double = 92.0
+    public static let sparseGridStepMeters: Double = 42.0
+    public static let simplifyToleranceMeters: Double = 2.5
+
+    public static func fogFillOpacity(for theme: TvTheme) -> Double {
+        min(max(theme.mapFog.fog.alpha, 0.0), 1.0)
+    }
+
+    public static func frontierHaloOpacity(for theme: TvTheme) -> Double {
+        min(max(theme.mapFog.frontierHalo.alpha, 0.0), frontierHaloMaxOpacity)
+    }
+}
+
+public struct FogUnionGeometry: Sendable, Equatable {
+    public let revealedHoles: [[RedactedGeoPoint]]
+    public let enclosedFogIslands: [[RedactedGeoPoint]]
+    public let frontierRings: [[RedactedGeoPoint]]
+    public let gridStepMeters: Double
+
+    public init(
+        revealedHoles: [[RedactedGeoPoint]],
+        enclosedFogIslands: [[RedactedGeoPoint]],
+        frontierRings: [[RedactedGeoPoint]],
+        gridStepMeters: Double = VectorFogLayerPolicy.sparseGridStepMeters
+    ) {
+        self.revealedHoles = revealedHoles
+        self.enclosedFogIslands = enclosedFogIslands
+        self.frontierRings = frontierRings
+        self.gridStepMeters = gridStepMeters
+    }
+
+    public static let empty = FogUnionGeometry(revealedHoles: [], enclosedFogIslands: [], frontierRings: [])
+}
+
+public enum FogUnionContourBuilder {
+    private struct Vec2: Sendable {
+        var x: Double
+        var y: Double
+    }
+
+    private struct GeoCell: Sendable {
+        let lat: Double
+        let lon: Double
+    }
+
+    private struct GeoBucket: Hashable {
+        let latBin: Int
+        let lonBin: Int
+    }
+
+    private struct DirectedSegment {
+        let fromKey: Int64
+        let toKey: Int64
+        let fromPoint: Vec2
+        let toPoint: Vec2
+    }
+
+    private static let coordBias: Int64 = 1 << 27
+    private static let coordMask: Int64 = (1 << 28) - 1
+
+    @inline(__always)
+    private static func packNode(_ ix: Int, _ iy: Int) -> Int64 {
+        (Int64(ix) + coordBias) << 28 | ((Int64(iy) + coordBias) & coordMask)
+    }
+
+    @inline(__always)
+    private static func unpackNode(_ key: Int64) -> (Int, Int) {
+        let ix = Int((key >> 28) - coordBias)
+        let iy = Int((key & coordMask) - coordBias)
+        return (ix, iy)
+    }
+
+    @inline(__always)
+    private static func packEdge(_ ix: Int, _ iy: Int, horizontal: Bool) -> Int64 {
+        ((Int64(ix) + coordBias) << 29)
+            | (((Int64(iy) + coordBias) & coordMask) << 1)
+            | (horizontal ? 1 : 0)
+    }
+
+    public static func build(
+        cells: [FogCellInput],
+        revealRadiusMeters: Double = VectorFogLayerPolicy.revealUnionRadiusMeters,
+        gridStepMeters: Double = VectorFogLayerPolicy.sparseGridStepMeters,
+        simplifyToleranceMeters: Double = VectorFogLayerPolicy.simplifyToleranceMeters
+    ) -> FogUnionGeometry {
+        guard !cells.isEmpty else { return .empty }
+        let radius = max(30.0, revealRadiusMeters)
+        // INVARIANT: Sparse step stays strictly < 0.5 * radius so 50+ km city loops never drop streets between grid lines.
+        let step = min(max(12.0, gridStepMeters), radius * 0.48)
+
+        var validCells: [GeoCell] = []
+        validCells.reserveCapacity(cells.count)
+        for cell in cells where cell.centerLat.isFinite && cell.centerLon.isFinite
+            && (-85.0...85.0).contains(cell.centerLat)
+            && (-180.0...180.0).contains(cell.centerLon) {
+            validCells.append(GeoCell(lat: cell.centerLat, lon: cell.centerLon))
+        }
+        guard !validCells.isEmpty else { return .empty }
+
+        let clusters = clusterGeoCells(validCells, linkDistanceMeters: radius * 3.1)
+        var revealedHoles: [[RedactedGeoPoint]] = []
+        var enclosedFogIslands: [[RedactedGeoPoint]] = []
+        var frontierRings: [[RedactedGeoPoint]] = []
+
+        for cluster in clusters {
+            let (holes, islands) = extractSparseClusterContours(
+                cells: cluster,
+                radius: radius,
+                step: step,
+                simplifyToleranceMeters: simplifyToleranceMeters
+            )
+            revealedHoles.append(contentsOf: holes)
+            enclosedFogIslands.append(contentsOf: islands)
+            frontierRings.append(contentsOf: holes)
+            frontierRings.append(contentsOf: islands)
+        }
+
+        return FogUnionGeometry(
+            revealedHoles: revealedHoles,
+            enclosedFogIslands: enclosedFogIslands,
+            frontierRings: frontierRings,
+            gridStepMeters: step
+        )
+    }
+
+    private static func clusterGeoCells(_ cells: [GeoCell], linkDistanceMeters: Double) -> [[GeoCell]] {
+        let metersPerDegLat = 111_320.0
+        let latStepDeg = max(1e-5, linkDistanceMeters / metersPerDegLat)
+        let lonStepDeg = latStepDeg * 2.0
+        let linkSq = linkDistanceMeters * linkDistanceMeters
+
+        var buckets: [GeoBucket: [Int]] = [:]
+        buckets.reserveCapacity(cells.count)
+        for (idx, c) in cells.enumerated() {
+            let key = GeoBucket(
+                latBin: Int(floor(c.lat / latStepDeg)),
+                lonBin: Int(floor(c.lon / lonStepDeg))
+            )
+            buckets[key, default: []].append(idx)
+        }
+
+        var visited = Array(repeating: false, count: cells.count)
+        var result: [[GeoCell]] = []
+        var queue: [Int] = []
+
+        for startIdx in 0..<cells.count where !visited[startIdx] {
+            visited[startIdx] = true
+            queue.removeAll(keepingCapacity: true)
+            queue.append(startIdx)
+            var cluster: [GeoCell] = []
+            var head = 0
+            while head < queue.count {
+                let cur = queue[head]
+                head += 1
+                let a = cells[cur]
+                cluster.append(a)
+                let latBin = Int(floor(a.lat / latStepDeg))
+                let lonBin = Int(floor(a.lon / lonStepDeg))
+                let cosLat = max(0.15, cos(a.lat * .pi / 180.0))
+                let lonSearchHalf = max(1, Int(ceil(1.0 / (2.0 * cosLat))))
+                for dLat in -1...1 {
+                    for dLon in -lonSearchHalf...lonSearchHalf {
+                        guard let candidates = buckets[GeoBucket(latBin: latBin + dLat, lonBin: lonBin + dLon)] else {
+                            continue
+                        }
+                        for other in candidates where !visited[other] {
+                            let b = cells[other]
+                            let dy = (b.lat - a.lat) * metersPerDegLat
+                            let midCos = max(0.15, cos(((a.lat + b.lat) * 0.5) * .pi / 180.0))
+                            let dx = (b.lon - a.lon) * metersPerDegLat * midCos
+                            if dx * dx + dy * dy <= linkSq {
+                                visited[other] = true
+                                queue.append(other)
+                            }
+                        }
+                    }
+                }
+            }
+            result.append(cluster)
+        }
+        return result
+    }
+
+    private static func extractSparseClusterContours(
+        cells: [GeoCell],
+        radius: Double,
+        step: Double,
+        simplifyToleranceMeters: Double
+    ) -> (holes: [[RedactedGeoPoint]], islands: [[RedactedGeoPoint]]) {
+        // Per-cluster local tangent projection eliminates multi-city latitude distortion (e.g. Moscow + Minsk + SPb).
+        let invCount = 1.0 / Double(cells.count)
+        var sumLat = 0.0
+        var sumLon = 0.0
+        for c in cells {
+            sumLat += c.lat
+            sumLon += c.lon
+        }
+        let meanLat = sumLat * invCount
+        let meanLon = sumLon * invCount
+        let metersPerDegLat = 111_320.0
+        let cosLat = max(0.15, cos(meanLat * .pi / 180.0))
+        let metersPerDegLon = metersPerDegLat * cosLat
+
+        // Cutoff > radius + sqrt(2) * step guarantees every corner of any active Marching Squares cell is populated.
+        let cutoff = radius + step * 1.5
+        let cutoffSq = cutoff * cutoff
+        let radiusSq = radius * radius
+        let outsideFallbackDist = cutoff - radius
+        let invStep = 1.0 / step
+
+        // O(K) sparse distance splat around each revealed cell only (zero scanning of empty fog).
+        var nodeMinDistSq: [Int64: Double] = [:]
+        nodeMinDistSq.reserveCapacity(cells.count * 12)
+
+        for c in cells {
+            let px = (c.lon - meanLon) * metersPerDegLon
+            let py = (c.lat - meanLat) * metersPerDegLat
+            let minIx = Int(floor((px - cutoff) * invStep))
+            let maxIx = Int(ceil((px + cutoff) * invStep))
+            let minIy = Int(floor((py - cutoff) * invStep))
+            let maxIy = Int(ceil((py + cutoff) * invStep))
+
+            for iy in minIy...maxIy {
+                let dy = Double(iy) * step - py
+                let dy2 = dy * dy
+                if dy2 > cutoffSq { continue }
+                for ix in minIx...maxIx {
+                    let dx = Double(ix) * step - px
+                    let d2 = dx * dx + dy2
+                    if d2 <= cutoffSq {
+                        let key = packNode(ix, iy)
+                        if let existing = nodeMinDistSq[key] {
+                            if d2 < existing {
+                                nodeMinDistSq[key] = d2
+                            }
+                        } else {
+                            nodeMinDistSq[key] = d2
+                        }
+                    }
+                }
+            }
+        }
+
+        // Collect only boundary-touching Marching Squares cells (skip deep interior nodes surrounded on all 8 sides).
+        var activeSquares: Set<Int64> = []
+        activeSquares.reserveCapacity(nodeMinDistSq.count / 2)
+
+        for (nodeKey, d2) in nodeMinDistSq where d2 < radiusSq {
+            let (ix, iy) = unpackNode(nodeKey)
+            let isInterior =
+                (nodeMinDistSq[packNode(ix - 1, iy)] ?? cutoffSq) < radiusSq
+                && (nodeMinDistSq[packNode(ix + 1, iy)] ?? cutoffSq) < radiusSq
+                && (nodeMinDistSq[packNode(ix, iy - 1)] ?? cutoffSq) < radiusSq
+                && (nodeMinDistSq[packNode(ix, iy + 1)] ?? cutoffSq) < radiusSq
+                && (nodeMinDistSq[packNode(ix - 1, iy - 1)] ?? cutoffSq) < radiusSq
+                && (nodeMinDistSq[packNode(ix + 1, iy - 1)] ?? cutoffSq) < radiusSq
+                && (nodeMinDistSq[packNode(ix - 1, iy + 1)] ?? cutoffSq) < radiusSq
+                && (nodeMinDistSq[packNode(ix + 1, iy + 1)] ?? cutoffSq) < radiusSq
+            if isInterior { continue }
+
+            activeSquares.insert(packNode(ix - 1, iy - 1))
+            activeSquares.insert(packNode(ix, iy - 1))
+            activeSquares.insert(packNode(ix - 1, iy))
+            activeSquares.insert(packNode(ix, iy))
+        }
+
+        @inline(__always)
+        func signedDist(_ ix: Int, _ iy: Int) -> Double {
+            if let d2 = nodeMinDistSq[packNode(ix, iy)] {
+                return sqrt(d2) - radius
+            }
+            return outsideFallbackDist
+        }
+
+        @inline(__always)
+        func interp(_ v0: Double, _ v1: Double) -> Double {
+            let denom = v0 - v1
+            guard abs(denom) > 1e-9 else { return 0.5 }
+            return min(max(v0 / denom, 0.01), 0.99)
+        }
+
+        var outgoing: [Int64: [DirectedSegment]] = [:]
+        outgoing.reserveCapacity(activeSquares.count * 2)
+
+        for sqKey in activeSquares {
+            let (i, j) = unpackNode(sqKey)
+            let dBL = signedDist(i, j)
+            let dBR = signedDist(i + 1, j)
+            let dTR = signedDist(i + 1, j + 1)
+            let dTL = signedDist(i, j + 1)
+
+            let mask = (dBL < 0 ? 1 : 0)
+                | (dBR < 0 ? 2 : 0)
+                | (dTR < 0 ? 4 : 0)
+                | (dTL < 0 ? 8 : 0)
+            if mask == 0 || mask == 15 { continue }
+
+            let x0 = Double(i) * step
+            let x1 = x0 + step
+            let y0 = Double(j) * step
+            let y1 = y0 + step
+
+            let kBottom = packEdge(i, j, horizontal: true)
+            let kTop = packEdge(i, j + 1, horizontal: true)
+            let kLeft = packEdge(i, j, horizontal: false)
+            let kRight = packEdge(i + 1, j, horizontal: false)
+
+            let pBottom = Vec2(x: x0 + interp(dBL, dBR) * step, y: y0)
+            let pTop = Vec2(x: x0 + interp(dTL, dTR) * step, y: y1)
+            let pLeft = Vec2(x: x0, y: y0 + interp(dBL, dTL) * step)
+            let pRight = Vec2(x: x1, y: y0 + interp(dBR, dTR) * step)
+
+            @inline(__always)
+            func emit(_ fk: Int64, _ fp: Vec2, _ tk: Int64, _ tp: Vec2) {
+                outgoing[fk, default: []].append(
+                    DirectedSegment(fromKey: fk, toKey: tk, fromPoint: fp, toPoint: tp)
+                )
+            }
+
+            // CCW winding around revealed (d < 0) keeps revealed on the LEFT.
+            switch mask {
+            case 1:
+                emit(kBottom, pBottom, kLeft, pLeft)
+            case 2:
+                emit(kRight, pRight, kBottom, pBottom)
+            case 3:
+                emit(kRight, pRight, kLeft, pLeft)
+            case 4:
+                emit(kTop, pTop, kRight, pRight)
+            case 5:
+                let dCenter = 0.25 * (dBL + dBR + dTR + dTL)
+                if dCenter < 0 {
+                    emit(kBottom, pBottom, kRight, pRight)
+                    emit(kTop, pTop, kLeft, pLeft)
+                } else {
+                    emit(kBottom, pBottom, kLeft, pLeft)
+                    emit(kTop, pTop, kRight, pRight)
+                }
+            case 6:
+                emit(kTop, pTop, kBottom, pBottom)
+            case 7:
+                emit(kTop, pTop, kLeft, pLeft)
+            case 8:
+                emit(kLeft, pLeft, kTop, pTop)
+            case 9:
+                emit(kBottom, pBottom, kTop, pTop)
+            case 10:
+                let dCenter = 0.25 * (dBL + dBR + dTR + dTL)
+                if dCenter < 0 {
+                    emit(kLeft, pLeft, kBottom, pBottom)
+                    emit(kRight, pRight, kTop, pTop)
+                } else {
+                    emit(kRight, pRight, kBottom, pBottom)
+                    emit(kLeft, pLeft, kTop, pTop)
+                }
+            case 11:
+                emit(kRight, pRight, kTop, pTop)
+            case 12:
+                emit(kLeft, pLeft, kRight, pRight)
+            case 13:
+                emit(kBottom, pBottom, kRight, pRight)
+            case 14:
+                emit(kLeft, pLeft, kBottom, pBottom)
+            default:
+                break
+            }
+        }
+
+        var holes: [[RedactedGeoPoint]] = []
+        var islands: [[RedactedGeoPoint]] = []
+        let maxLoopSafety = max(20_000, activeSquares.count * 4)
+
+        while let startKey = outgoing.keys.first {
+            guard var bucket = outgoing[startKey], !bucket.isEmpty else {
+                outgoing.removeValue(forKey: startKey)
+                continue
+            }
+            let firstSeg = bucket.removeLast()
+            if bucket.isEmpty {
+                outgoing.removeValue(forKey: startKey)
+            } else {
+                outgoing[startKey] = bucket
+            }
+
+            var loop: [Vec2] = [firstSeg.fromPoint, firstSeg.toPoint]
+            var currentKey = firstSeg.toKey
+            var safety = 0
+            while currentKey != startKey && safety < maxLoopSafety {
+                safety += 1
+                guard var nextBucket = outgoing[currentKey], !nextBucket.isEmpty else { break }
+                let seg = nextBucket.removeLast()
+                if nextBucket.isEmpty {
+                    outgoing.removeValue(forKey: currentKey)
+                } else {
+                    outgoing[currentKey] = nextBucket
+                }
+                loop.append(seg.toPoint)
+                currentKey = seg.toKey
+            }
+
+            guard loop.count >= 4 else { continue }
+            if loop.count > 1 {
+                loop.removeLast()
+            }
+            let smoothed = chaikinSmoothClosed(loop)
+            let simplified = simplifyClosedRing(smoothed, tolerance: max(0.5, simplifyToleranceMeters))
+            guard simplified.count >= 3 else { continue }
+
+            let area = signedPolygonArea(simplified)
+            var geoRing: [RedactedGeoPoint] = simplified.map { v in
+                RedactedGeoPoint(
+                    latDeg: meanLat + v.y / metersPerDegLat,
+                    lonDeg: meanLon + v.x / metersPerDegLon
+                )
+            }
+            if let first = geoRing.first {
+                geoRing.append(first)
+            }
+            if area >= 0 {
+                holes.append(geoRing)
+            } else {
+                islands.append(geoRing)
+            }
+        }
+
+        return (holes, islands)
+    }
+
+    private static func chaikinSmoothClosed(_ ring: [Vec2]) -> [Vec2] {
+        guard ring.count >= 3 else { return ring }
+        var out: [Vec2] = []
+        out.reserveCapacity(ring.count * 2)
+        for i in 0..<ring.count {
+            let p0 = ring[i]
+            let p1 = ring[(i + 1) % ring.count]
+            out.append(Vec2(x: 0.75 * p0.x + 0.25 * p1.x, y: 0.75 * p0.y + 0.25 * p1.y))
+            out.append(Vec2(x: 0.25 * p0.x + 0.75 * p1.x, y: 0.25 * p0.y + 0.75 * p1.y))
+        }
+        return out
+    }
+
+    private static func simplifyClosedRing(_ ring: [Vec2], tolerance: Double) -> [Vec2] {
+        guard ring.count > 4, tolerance > 0 else { return ring }
+        let tolSq = tolerance * tolerance
+
+        // Split closed ring at farthest vertex from ring[0], run iterative Douglas-Peucker on both arcs.
+        let p0 = ring[0]
+        var splitIdx = ring.count / 2
+        var maxDistSq = -1.0
+        for i in 1..<ring.count {
+            let dx = ring[i].x - p0.x
+            let dy = ring[i].y - p0.y
+            let d2 = dx * dx + dy * dy
+            if d2 > maxDistSq {
+                maxDistSq = d2
+                splitIdx = i
+            }
+        }
+
+        let arcA = Array(ring[0...splitIdx])
+        var arcB = Array(ring[splitIdx..<ring.count])
+        arcB.append(ring[0])
+
+        let simpA = douglasPeucker(arcA, tolSq: tolSq)
+        let simpB = douglasPeucker(arcB, tolSq: tolSq)
+
+        var merged = simpA
+        if simpB.count > 2 {
+            merged.append(contentsOf: simpB[1..<(simpB.count - 1)])
+        }
+        return merged.count >= 3 ? merged : ring
+    }
+
+    private static func douglasPeucker(_ pts: [Vec2], tolSq: Double) -> [Vec2] {
+        guard pts.count > 2 else { return pts }
+        var keep = Array(repeating: false, count: pts.count)
+        keep[0] = true
+        keep[pts.count - 1] = true
+
+        var stack: [(Int, Int)] = [(0, pts.count - 1)]
+        while let (start, end) = stack.popLast() {
+            guard end > start + 1 else { continue }
+            let a = pts[start]
+            let b = pts[end]
+            let abx = b.x - a.x
+            let aby = b.y - a.y
+            let abLenSq = abx * abx + aby * aby
+
+            var bestIdx = -1
+            var bestDistSq = -1.0
+            for idx in (start + 1)..<end {
+                let p = pts[idx]
+                let distSq: Double
+                if abLenSq <= 1e-12 {
+                    let dx = p.x - a.x
+                    let dy = p.y - a.y
+                    distSq = dx * dx + dy * dy
+                } else {
+                    let t = min(1.0, max(0.0, ((p.x - a.x) * abx + (p.y - a.y) * aby) / abLenSq))
+                    let projX = a.x + t * abx
+                    let projY = a.y + t * aby
+                    let dx = p.x - projX
+                    let dy = p.y - projY
+                    distSq = dx * dx + dy * dy
+                }
+                if distSq > bestDistSq {
+                    bestDistSq = distSq
+                    bestIdx = idx
+                }
+            }
+            if bestIdx != -1 && bestDistSq > tolSq {
+                keep[bestIdx] = true
+                stack.append((start, bestIdx))
+                stack.append((bestIdx, end))
+            }
+        }
+
+        var out: [Vec2] = []
+        out.reserveCapacity(pts.count)
+        for i in 0..<pts.count where keep[i] {
+            out.append(pts[i])
+        }
+        return out
+    }
+
+    private static func signedPolygonArea(_ ring: [Vec2]) -> Double {
+        guard ring.count >= 3 else { return 0.0 }
+        var sum = 0.0
+        for i in 0..<ring.count {
+            let a = ring[i]
+            let b = ring[(i + 1) % ring.count]
+            sum += a.x * b.y - b.x * a.y
+        }
+        return 0.5 * sum
+    }
+
+    /// Ray-casting point-in-polygon check (excluding any enclosed fog islands) for verification & tests.
+    public static func contains(_ point: RedactedGeoPoint, in geometry: FogUnionGeometry) -> Bool {
+        var insideAnyHole = false
+        for ring in geometry.revealedHoles where pointInRing(point, ring: ring) {
+            insideAnyHole = true
+            break
+        }
+        guard insideAnyHole else { return false }
+        for island in geometry.enclosedFogIslands where pointInRing(point, ring: island) {
+            return false
+        }
+        return true
+    }
+
+    private static func pointInRing(_ p: RedactedGeoPoint, ring: [RedactedGeoPoint]) -> Bool {
+        guard ring.count >= 3 else { return false }
+        var inside = false
+        var j = ring.count - 1
+        for i in 0..<ring.count {
+            let yi = ring[i].latDeg
+            let xi = ring[i].lonDeg
+            let yj = ring[j].latDeg
+            let xj = ring[j].lonDeg
+            let intersects = ((yi > p.latDeg) != (yj > p.latDeg))
+                && (p.lonDeg < (xj - xi) * (p.latDeg - yi) / ((yj - yi) == 0 ? 1e-12 : (yj - yi)) + xi)
+            if intersects { inside.toggle() }
+            j = i
+        }
+        return inside
     }
 }
 
@@ -151,14 +755,28 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     public var debugInitialZoomLevel: Double?
     public private(set) var route: [RedactedGeoPoint]
     public private(set) var manualSelectedHexes: [ManualSelectedRouteHex] = []
+    public private(set) var exactWaypoints: [PlannedWaypoint] = []
+    public private(set) var elevationScrubCoordinate: RedactedGeoPoint?
     private(set) var cells: [FogCellInput]
     @Published private(set) var revision: UInt64 = 0
     @Published public private(set) var manualHexRevision: UInt64 = 0
+    @Published public private(set) var exactWaypointsRevision: UInt64 = 0
+    @Published public private(set) var elevationScrubRevision: UInt64 = 0
     @Published public private(set) var recenterRevision: UInt64 = 0
+    @Published public private(set) var cameraTrackingRevision: UInt64 = 0
+    @Published public private(set) var dynamicBottomInset: Double?
     @Published public private(set) var latestUserLocation: RedactedGeoPoint?
     @Published public private(set) var privacyZonePreviewCenter: RedactedGeoPoint?
+    public var onRouteBuilderTapWithHitRadius: (@MainActor (_ coordinate: RedactedGeoPoint, _ hitRadiusMeters: Double) -> Void)?
+    public var onDragExactWaypoint: (@MainActor (_ waypointId: String, _ coordinate: RedactedGeoPoint, _ isEnded: Bool) -> Void)?
+    public var onUserCameraGesture: (@MainActor (_ bearingDeg: Double) -> Void)?
     public private(set) var maskedPrivacyZones: [NativeCircle] = []
     private var reloadID: UInt64 = 0
+    private var cellsRevision: UInt64 = 0
+    private var privacyZonesRevision: UInt64 = 0
+    private var cachedUnmaskedFogUnion: (cellsRevision: UInt64, geometry: FogUnionGeometry)?
+    private var cachedMaskedFogUnion: (cellsRevision: UInt64, privacyRevision: UInt64, geometry: FogUnionGeometry)?
+    private var maskedPrecomputeTask: Task<Void, Never>?
     private let viewports = NSHashTable<AtlasFogViewport>.weakObjects()
     public private(set) var center: RedactedGeoPoint
     #if canImport(MapLibre) && canImport(UIKit)
@@ -198,7 +816,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         style: TraVerseMapBackdropStyle,
         isLocationAuthorized: Bool
     ) -> Bool {
-        style != .sharePostcard && isLocationAuthorized
+        style != .sharePostcard && style != .coldStartFog && isLocationAuthorized
     }
 
     public nonisolated static func resolveRecenterTarget(
@@ -296,6 +914,28 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         guard manualSelectedHexes != hexes else { return }
         manualSelectedHexes = hexes
         manualHexRevision &+= 1
+    }
+
+    public func updateExactWaypoints(_ waypoints: [PlannedWaypoint]) {
+        guard exactWaypoints != waypoints else { return }
+        exactWaypoints = waypoints
+        exactWaypointsRevision &+= 1
+    }
+
+    public func updateElevationScrubCoordinate(_ coordinate: RedactedGeoPoint?) {
+        guard elevationScrubCoordinate != coordinate else { return }
+        elevationScrubCoordinate = coordinate
+        elevationScrubRevision &+= 1
+    }
+
+    public func setDynamicBottomInset(_ inset: Double?) {
+        let normalized = inset.flatMap { $0.isFinite ? max(0.0, $0) : nil }
+        guard dynamicBottomInset != normalized else { return }
+        dynamicBottomInset = normalized
+    }
+
+    public func requestCameraTrackingSync() {
+        cameraTrackingRevision &+= 1
     }
 
     public static func installedPackDirectories(in regionPacksRoot: URL) -> [URL] {
@@ -409,11 +1049,52 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         }
         guard !same else { return }
         maskedPrivacyZones = zones
+        privacyZonesRevision &+= 1
+        cachedMaskedFogUnion = nil
+        let targetCellsRevision = cellsRevision
+        let targetPrivacyRevision = privacyZonesRevision
+        let currentCells = cells
+        let zonesSnapshot = zones
+        maskedPrecomputeTask?.cancel()
+        if !currentCells.isEmpty && !zonesSnapshot.isEmpty {
+            maskedPrecomputeTask = Task { @MainActor [weak self] in
+                let built = await Task.detached(priority: .utility) {
+                    let filtered = LiveMapLibreViewportProvider.filterCells(currentCells, excluding: zonesSnapshot)
+                    return FogUnionContourBuilder.build(cells: filtered)
+                }.value
+                guard !Task.isCancelled,
+                      let self,
+                      self.cellsRevision == targetCellsRevision,
+                      self.privacyZonesRevision == targetPrivacyRevision else { return }
+                self.cachedMaskedFogUnion = (targetCellsRevision, targetPrivacyRevision, built)
+            }
+        }
         for viewport in viewports.allObjects where viewport.excludesPrivacyZones {
             let filtered = Self.filterCells(cells, excluding: zones)
             try? viewport.replaceCells(filtered)
         }
         revision &+= 1
+    }
+
+    public func cachedOrBuildFogUnionGeometry(maskPrivacyZones: Bool) -> FogUnionGeometry {
+        guard !cells.isEmpty else { return .empty }
+        if !maskPrivacyZones || maskedPrivacyZones.isEmpty {
+            if let cached = cachedUnmaskedFogUnion, cached.cellsRevision == cellsRevision {
+                return cached.geometry
+            }
+            let built = FogUnionContourBuilder.build(cells: cells)
+            cachedUnmaskedFogUnion = (cellsRevision, built)
+            return built
+        }
+        if let cached = cachedMaskedFogUnion,
+           cached.cellsRevision == cellsRevision,
+           cached.privacyRevision == privacyZonesRevision {
+            return cached.geometry
+        }
+        let filtered = Self.filterCells(cells, excluding: maskedPrivacyZones)
+        let built = FogUnionContourBuilder.build(cells: filtered)
+        cachedMaskedFogUnion = (cellsRevision, privacyZonesRevision, built)
+        return built
     }
 
     public static func makePrivacyCircleCoordinates(
@@ -446,17 +1127,17 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         }
     }
 
-    public static let minPerExportTrimMeters: Double = 50.0
-    public static let maxPerExportTrimMeters: Double = 150.0
+    public nonisolated static let minPerExportTrimMeters: Double = 50.0
+    public nonisolated static let maxPerExportTrimMeters: Double = 150.0
 
-    public static func resolvePerExportTrimMeters(_ override: Double? = nil) -> Double {
+    public nonisolated static func resolvePerExportTrimMeters(_ override: Double? = nil) -> Double {
         if let override, override.isFinite {
             return max(minPerExportTrimMeters, min(override, maxPerExportTrimMeters))
         }
         return Double.random(in: minPerExportTrimMeters...maxPerExportTrimMeters)
     }
 
-    public static func isCoordinate(
+    public nonisolated static func isCoordinate(
         _ point: RedactedGeoPoint,
         insideAny zones: [NativeCircle],
         extraRadiusMeters: Double = 0.0
@@ -610,7 +1291,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         )
     }
 
-    public static func filterCells(
+    public nonisolated static func filterCells(
         _ cells: [FogCellInput],
         excluding zones: [NativeCircle],
         extraTrimMeters: Double? = nil
@@ -637,19 +1318,33 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     func reloadExploredCells(nativeCore: any NativeCoreBridging, readIDs: @escaping @Sendable () async throws -> [UInt64]) async throws {
         reloadID &+= 1
         let request = reloadID
-        let updated = try await Task.detached(priority: .userInitiated) {
-            try await readIDs().map { id in
+        let zonesSnapshot = maskedPrivacyZones
+        let targetPrivacyRev = privacyZonesRevision
+        let computed = try await Task.detached(priority: .userInitiated) {
+            let updated: [FogCellInput] = try await readIDs().map { id in
                 let center = try nativeCore.cellToLatLng(id)
                 let parent = try nativeCore.cellToParent(id, resolution: 7)
                 return FogCellInput(cellId: id, parentBucketId: parent, centerLat: center.lat, centerLon: center.lon)
             }
+            let maskedForShare = LiveMapLibreViewportProvider.filterCells(updated, excluding: zonesSnapshot)
+            let unmaskedUnion = FogUnionContourBuilder.build(cells: updated)
+            let maskedUnion: FogUnionGeometry? = zonesSnapshot.isEmpty
+                ? nil
+                : FogUnionContourBuilder.build(cells: maskedForShare)
+            return (updated, maskedForShare, unmaskedUnion, maskedUnion)
         }.value
-        guard request == reloadID, updated != cells else { return }
-        let maskedForShare = Self.filterCells(updated, excluding: maskedPrivacyZones)
+        guard request == reloadID, computed.0 != cells else { return }
         for viewport in viewports.allObjects {
-            try viewport.replaceCells(viewport.excludesPrivacyZones ? maskedForShare : updated)
+            try viewport.replaceCells(viewport.excludesPrivacyZones ? computed.1 : computed.0)
         }
-        cells = updated
+        cells = computed.0
+        cellsRevision &+= 1
+        cachedUnmaskedFogUnion = (cellsRevision, computed.2)
+        if let maskedUnion = computed.3, privacyZonesRevision == targetPrivacyRev {
+            cachedMaskedFogUnion = (cellsRevision, targetPrivacyRev, maskedUnion)
+        } else {
+            cachedMaskedFogUnion = nil
+        }
         revision &+= 1
     }
 
@@ -818,7 +1513,11 @@ private struct LiveAtlasMapHost: View {
             latestUserLocation: provider.latestUserLocation,
             revision: provider.revision,
             manualHexRevision: provider.manualHexRevision,
+            exactWaypointsRevision: provider.exactWaypointsRevision,
+            elevationScrubRevision: provider.elevationScrubRevision,
             recenterRevision: provider.recenterRevision,
+            cameraTrackingRevision: provider.cameraTrackingRevision,
+            dynamicBottomInset: provider.dynamicBottomInset,
             privacyPreviewCenter: provider.privacyZonePreviewCenter,
             settings: settings,
             select: select
@@ -837,7 +1536,11 @@ private struct AtlasMapView: UIViewRepresentable {
     let latestUserLocation: RedactedGeoPoint?
     let revision: UInt64
     let manualHexRevision: UInt64
+    let exactWaypointsRevision: UInt64
+    let elevationScrubRevision: UInt64
     let recenterRevision: UInt64
+    let cameraTrackingRevision: UInt64
+    let dynamicBottomInset: Double?
     let privacyPreviewCenter: RedactedGeoPoint?
     let settings: TraVerseMapViewportContext
     let select: ((RedactedGeoPoint) -> Void)?
@@ -847,8 +1550,14 @@ private struct AtlasMapView: UIViewRepresentable {
     }
 
     private var viewDockInset: CGFloat {
+        if let dynamicBottomInset {
+            return CGFloat(dynamicBottomInset)
+        }
+        if let overrideInset = settings.bottomInsetOverride {
+            return CGFloat(overrideInset)
+        }
         switch settings.style {
-        case .atlasCorridor, .reliefHillshade: return theme.metrics.touchHudPrimary * 3.8
+        case .atlasCorridor, .reliefHillshade: return theme.metrics.touchHudPrimary * 2.2
         case .sunlightActiveRide: return theme.metrics.touchHudPrimary * 3.5
         default: return 0
         }
@@ -884,8 +1593,12 @@ private struct AtlasMapView: UIViewRepresentable {
             style: settings.style,
             isLocationAuthorized: settings.isLocationAuthorized
         )
-        map.logoView.isHidden = isPostcard
-        map.attributionButton.isHidden = isPostcard
+        map.logoView.isHidden = isPostcard || settings.style == .coldStartFog
+        map.attributionButton.isHidden = isPostcard || settings.style == .coldStartFog
+        map.logoViewPosition = .bottomLeft
+        map.attributionButtonPosition = .bottomLeft
+        map.attributionButtonMargins = CGPoint(x: 102, y: 6)
+        map.compassView.isHidden = true
         map.isScrollEnabled = !isPostcard
         map.isZoomEnabled = !isPostcard
         map.isRotateEnabled = !isPostcard
@@ -917,6 +1630,18 @@ private struct AtlasMapView: UIViewRepresentable {
         provider.registerMapView(map, style: settings.style)
         if let style = map.style { context.coordinator.mapView(map, didFinishLoading: style) }
         map.addGestureRecognizer(UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:))))
+        let longPress = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.longPressed(_:)))
+        longPress.minimumPressDuration = 0.22
+        longPress.delegate = context.coordinator
+        map.addGestureRecognizer(longPress)
+        let panObserver = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.userCameraGestureObserved(_:)))
+        panObserver.delegate = context.coordinator
+        panObserver.cancelsTouchesInView = false
+        map.addGestureRecognizer(panObserver)
+        let rotateObserver = UIRotationGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.userCameraGestureObserved(_:)))
+        rotateObserver.delegate = context.coordinator
+        rotateObserver.cancelsTouchesInView = false
+        map.addGestureRecognizer(rotateObserver)
         return map
     }
 
@@ -924,8 +1649,10 @@ private struct AtlasMapView: UIViewRepresentable {
         let delegate = context.coordinator
         let previous = delegate.view
         let basemapChanged = previous.basemap != basemap || previous.packBBox != packBBox || previous.overviewBasemap != overviewBasemap
-        // INVARIANT: Reloading map.styleJSON tears down PMTiles vector tiles and causes blank-map flashes; only reload styleJSON when basemap, theme mode, relief 3D style, or provider identity changes.
-        // Pure 1Hz GPS ticks and Privacy Zone radius drags update only their MLNShapeSource in-place without triggering fog submitViewport overscan.
+        let layersChanged = previous.settings.isCyclewaysVisible != settings.isCyclewaysVisible
+            || previous.settings.isContoursVisible != settings.isContoursVisible
+            || previous.settings.isBuildings3DVisible != settings.isBuildings3DVisible
+        // INVARIANT: Reloading map.styleJSON tears down PMTiles vector tiles and causes blank-map flashes; only reload styleJSON when basemap, theme preset/mode, relief/layer style, or provider identity changes.
         let syncPlan = MapOverlaySyncPlan.compute(
             themeModeChanged: previous.theme.mode != theme.mode,
             reliefModeChanged: previous.settings.isReliefMode != settings.isReliefMode,
@@ -939,15 +1666,22 @@ private struct AtlasMapView: UIViewRepresentable {
             privacyRadiusChanged: previous.settings.privacyRadiusMeters != settings.privacyRadiusMeters,
             userLocationChanged: previous.latestUserLocation != latestUserLocation,
             locationAuthorizedChanged: previous.settings.isLocationAuthorized != settings.isLocationAuthorized,
-            manualHexRevisionChanged: previous.manualHexRevision != manualHexRevision
+            manualHexRevisionChanged: previous.manualHexRevision != manualHexRevision,
+            themePresetChanged: previous.theme.preset != theme.preset,
+            layersVisibilityChanged: layersChanged,
+            exactWaypointsRevisionChanged: previous.exactWaypointsRevision != exactWaypointsRevision,
+            elevationScrubRevisionChanged: previous.elevationScrubRevision != elevationScrubRevision
         )
         let recenterRequested = previous.recenterRevision != recenterRevision
+        let cameraTrackingRequested = previous.cameraTrackingRevision != cameraTrackingRevision
+            || previous.settings.cameraTrackingMode != settings.cameraTrackingMode
+            || abs(previous.settings.cameraBearingDeg - settings.cameraBearingDeg) >= 1.5
+            || abs(previous.settings.cameraPitchDeg - settings.cameraPitchDeg) >= 1.5
 
         delegate.view = self
         provider.registerMapView(map, style: settings.style)
 
         let isPostcard = settings.style == .sharePostcard
-        // INVARIANT: Never enable showsUserLocation while .notDetermined — MapLibre's MLNLocationManager would prematurely trigger the iOS GPS prompt on Welcome and bypass #166 delayed start.
         let shouldShowLocation = LiveMapLibreViewportProvider.shouldShowUserLocation(
             style: settings.style,
             isLocationAuthorized: settings.isLocationAuthorized
@@ -955,13 +1689,19 @@ private struct AtlasMapView: UIViewRepresentable {
         if map.showsUserLocation != shouldShowLocation {
             map.showsUserLocation = shouldShowLocation
         }
-        map.logoView.isHidden = isPostcard
-        map.attributionButton.isHidden = isPostcard
-        map.isScrollEnabled = !isPostcard
+        map.logoView.isHidden = isPostcard || settings.style == .coldStartFog
+        map.attributionButton.isHidden = isPostcard || settings.style == .coldStartFog
+        map.logoViewPosition = .bottomLeft
+        map.attributionButtonPosition = .bottomLeft
+        map.attributionButtonMargins = CGPoint(x: 102, y: 6)
+        map.compassView.isHidden = true
+        if delegate.draggingWaypointId == nil {
+            map.isScrollEnabled = !isPostcard
+        }
         map.isZoomEnabled = !isPostcard
         map.isRotateEnabled = !isPostcard
         map.isPitchEnabled = !isPostcard
-        if previous.settings.style != settings.style {
+        if abs(map.contentInset.top - viewTopInset) > 0.5 || abs(map.contentInset.bottom - viewDockInset) > 0.5 {
             map.contentInset.top = viewTopInset
             map.contentInset.bottom = viewDockInset
         }
@@ -989,14 +1729,21 @@ private struct AtlasMapView: UIViewRepresentable {
 
         if !isPostcard,
            settings.style != .privacyZoneEditor,
+           !settings.isRouteBuilderActive,
            !delegate.hasAutoCenteredOnUserLocation,
            let liveUser = Self.validCoordinate(from: map.userLocation?.location) ?? latestUserLocation {
             delegate.hasAutoCenteredOnUserLocation = true
             map.setCenter(
                 CLLocationCoordinate2D(latitude: liveUser.latDeg, longitude: liveUser.lonDeg),
                 zoomLevel: max(map.zoomLevel, 14),
-                animated: true
+                animated: settings.animateCamera
             )
+        }
+
+        if settings.isRouteBuilderActive,
+           delegate.draggingWaypointId == nil,
+           (syncPlan.syncRoute || syncPlan.syncExactWaypoints || previous.settings.isRouteBuilderActive != settings.isRouteBuilderActive) {
+            delegate.fitCameraToRouteAndWaypoints(on: map, animated: settings.animateCamera)
         }
 
         if recenterRequested {
@@ -1008,11 +1755,20 @@ private struct AtlasMapView: UIViewRepresentable {
             if resolved.usedRealLocation {
                 delegate.hasAutoCenteredOnUserLocation = true
             }
-            map.setCenter(
-                CLLocationCoordinate2D(latitude: resolved.coordinate.latDeg, longitude: resolved.coordinate.lonDeg),
-                zoomLevel: max(map.zoomLevel, 14),
-                animated: true
-            )
+            let camera = map.camera
+            camera.centerCoordinate = CLLocationCoordinate2D(latitude: resolved.coordinate.latDeg, longitude: resolved.coordinate.lonDeg)
+            camera.heading = settings.cameraBearingDeg
+            camera.pitch = CGFloat(settings.isReliefMode ? max(42.0, settings.cameraPitchDeg) : settings.cameraPitchDeg)
+            map.setCamera(camera, withDuration: settings.animateCamera ? 0.30 : 0.0, animationTimingFunction: nil)
+        } else if cameraTrackingRequested && !isPostcard && settings.style != .privacyZoneEditor {
+            let camera = map.camera
+            if settings.cameraTrackingMode != .freePan,
+               let liveUser = Self.validCoordinate(from: map.userLocation?.location) ?? latestUserLocation {
+                camera.centerCoordinate = CLLocationCoordinate2D(latitude: liveUser.latDeg, longitude: liveUser.lonDeg)
+            }
+            camera.heading = settings.cameraBearingDeg
+            camera.pitch = CGFloat(settings.isReliefMode ? max(42.0, settings.cameraPitchDeg) : settings.cameraPitchDeg)
+            map.setCamera(camera, withDuration: settings.animateCamera ? 0.24 : 0.0, animationTimingFunction: nil)
         }
     }
 
@@ -1026,15 +1782,20 @@ private struct AtlasMapView: UIViewRepresentable {
         return RedactedGeoPoint(latDeg: location.coordinate.latitude, lonDeg: location.coordinate.longitude)
     }
 
-    @MainActor final class Coordinator: NSObject, @preconcurrency MLNMapViewDelegate {
+    @MainActor final class Coordinator: NSObject, @preconcurrency MLNMapViewDelegate, UIGestureRecognizerDelegate {
         private static let fogLayerId = "fog"
         private static let manualHexPolygonsSourceId = "manual-hex-polygons-source"
         private static let manualHexFillLayerId = "manual-hex-fill"
         private static let manualHexStrokeLayerId = "manual-hex-stroke"
         private static let manualHexPinsSourceId = "manual-hex-pins-source"
         private static let manualHexPinsLayerId = "manual-hex-pins"
+        private static let exactWaypointsSourceId = "exact-waypoint-pins-source"
+        private static let exactWaypointsLayerId = "exact-waypoint-pins"
+        private static let elevationScrubSourceId = "elevation-scrub-source"
+        private static let elevationScrubLayerId = "elevation-scrub-marker"
         private static let routeSourceId = "planned-route"
-        private static let routeLayerId = "route"
+        private static let routeCasingLayerId = RouteLineLayerPolicy.routeCasingLayerId
+        private static let routeLayerId = RouteLineLayerPolicy.routeLayerId
         private static let userLocationSourceId = "user-location-source"
         private static let userLocationHaloLayerId = "user-location-halo"
         private static let userLocationDotLayerId = "user-location-dot"
@@ -1047,11 +1808,19 @@ private struct AtlasMapView: UIViewRepresentable {
         var view: AtlasMapView
         let viewport: AtlasFogViewport?
         var hasAutoCenteredOnUserLocation = false
+        var draggingWaypointId: String?
 
         init(_ view: AtlasMapView) {
             self.view = view
             let shouldMaskPrivacy = view.settings.style == .sharePostcard && view.settings.privacyZoneMasked
             viewport = try? view.provider.openViewport(excludesPrivacyZones: shouldMaskPrivacy)
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            if gestureRecognizer is UILongPressGestureRecognizer {
+                return draggingWaypointId == nil
+            }
+            return true
         }
 
         func style(_ view: AtlasMapView) -> String {
@@ -1060,18 +1829,80 @@ private struct AtlasMapView: UIViewRepresentable {
                 packBBox: view.packBBox,
                 overviewBasemap: view.overviewBasemap,
                 theme: view.theme,
-                relief: view.settings.isReliefMode
+                relief: view.settings.isReliefMode,
+                cyclewaysVisible: view.settings.isCyclewaysVisible,
+                contoursVisible: view.settings.isContoursVisible,
+                buildingsVisible: view.settings.isBuildings3DVisible
             )) ?? "{}"
+        }
+
+        @objc func userCameraGestureObserved(_ gesture: UIGestureRecognizer) {
+            guard gesture.state == .began,
+                  let map = gesture.view as? MLNMapView,
+                  draggingWaypointId == nil else { return }
+            view.provider.onUserCameraGesture?(map.camera.heading)
         }
 
         @objc func tapped(_ gesture: UITapGestureRecognizer) {
             guard let map = gesture.view as? MLNMapView else { return }
-            let point = map.convert(gesture.location(in: map), toCoordinateFrom: map)
+            let location = gesture.location(in: map)
+            let point = map.convert(location, toCoordinateFrom: map)
             let geoPoint = RedactedGeoPoint(latDeg: point.latitude, lonDeg: point.longitude)
             if view.settings.style == .privacyZoneEditor, view.select != nil {
                 view.provider.setPrivacyZonePreviewCenter(geoPoint)
             }
+            if view.settings.isRouteBuilderActive, let routeTap = view.provider.onRouteBuilderTapWithHitRadius {
+                let hitMeters = ExactWaypointRouteBuilder.hitRadiusMetersForZoom(
+                    zoomLevel: map.zoomLevel,
+                    latitudeDeg: point.latitude
+                )
+                routeTap(geoPoint, hitMeters)
+                return
+            }
             view.select?(geoPoint)
+        }
+
+        @objc func longPressed(_ gesture: UILongPressGestureRecognizer) {
+            guard let map = gesture.view as? MLNMapView,
+                  view.settings.isRouteBuilderActive else { return }
+            let location = gesture.location(in: map)
+            let coord = map.convert(location, toCoordinateFrom: map)
+            let geoPoint = RedactedGeoPoint(latDeg: coord.latitude, lonDeg: coord.longitude)
+
+            switch gesture.state {
+            case .began:
+                var bestId: String?
+                var bestScreenDist: CGFloat = 32.0
+                for pin in view.provider.exactWaypoints {
+                    let pt = map.convert(
+                        CLLocationCoordinate2D(latitude: pin.coordinate.latDeg, longitude: pin.coordinate.lonDeg),
+                        toPointTo: map
+                    )
+                    let dist = hypot(pt.x - location.x, pt.y - location.y)
+                    if dist <= bestScreenDist {
+                        bestScreenDist = dist
+                        bestId = pin.id
+                    }
+                }
+                guard let hitId = bestId else { return }
+                draggingWaypointId = hitId
+                map.isScrollEnabled = false
+                TvHaptics.trigger(.mediumImpact)
+                view.provider.onDragExactWaypoint?(hitId, geoPoint, false)
+
+            case .changed:
+                guard let activeId = draggingWaypointId else { return }
+                view.provider.onDragExactWaypoint?(activeId, geoPoint, false)
+
+            case .ended, .cancelled, .failed:
+                guard let activeId = draggingWaypointId else { return }
+                draggingWaypointId = nil
+                map.isScrollEnabled = (view.settings.style != .sharePostcard)
+                view.provider.onDragExactWaypoint?(activeId, geoPoint, true)
+
+            default:
+                break
+            }
         }
 
         func mapViewRegionIsChanging(_ map: MLNMapView) {
@@ -1109,6 +1940,42 @@ private struct AtlasMapView: UIViewRepresentable {
             camera.pitch = view.settings.isReliefMode ? 42 : 0
             map.camera = camera
             syncDynamicOverlays(on: map, style: style)
+            if view.settings.isRouteBuilderActive {
+                fitCameraToRouteAndWaypoints(on: map, animated: false)
+            }
+        }
+
+        func fitCameraToRouteAndWaypoints(on map: MLNMapView, animated: Bool) {
+            var coords: [CLLocationCoordinate2D] = []
+            coords.reserveCapacity(view.provider.exactWaypoints.count + view.provider.route.count)
+            for pin in view.provider.exactWaypoints {
+                coords.append(CLLocationCoordinate2D(latitude: pin.coordinate.latDeg, longitude: pin.coordinate.lonDeg))
+            }
+            for pt in view.provider.route {
+                coords.append(CLLocationCoordinate2D(latitude: pt.latDeg, longitude: pt.lonDeg))
+            }
+            guard coords.count >= 2 else { return }
+
+            var minLat = coords[0].latitude
+            var maxLat = coords[0].latitude
+            var minLon = coords[0].longitude
+            var maxLon = coords[0].longitude
+            for c in coords {
+                minLat = min(minLat, c.latitude)
+                maxLat = max(maxLat, c.latitude)
+                minLon = min(minLon, c.longitude)
+                maxLon = max(maxLon, c.longitude)
+            }
+            guard (maxLat - minLat) > 0.0002 || (maxLon - minLon) > 0.0002 else { return }
+
+            let bounds = MLNCoordinateBounds(
+                sw: CLLocationCoordinate2D(latitude: minLat, longitude: minLon),
+                ne: CLLocationCoordinate2D(latitude: maxLat, longitude: maxLon)
+            )
+            // INVARIANT: Safe Route Builder framing keeps every numbered pin clear of the top pill and bottom sheet.
+            let insets = UIEdgeInsets(top: 120, left: 48, bottom: 380, right: 48)
+            let fitted = map.cameraThatFitsCoordinateBounds(bounds, edgePadding: insets)
+            map.setCamera(fitted, withDuration: animated ? 0.28 : 0.0, animationTimingFunction: nil)
         }
 
         func syncDynamicOverlays(
@@ -1126,8 +1993,14 @@ private struct AtlasMapView: UIViewRepresentable {
             if plan.syncRoute {
                 syncRouteOverlay(on: style)
             }
-            if plan.syncManualHexes || plan.syncRoute {
-                ensureManualHexPinsAboveRoute(on: style)
+            if plan.syncExactWaypoints {
+                syncExactWaypointPins(on: style)
+            }
+            if plan.syncElevationScrub {
+                syncElevationScrubMarker(on: style)
+            }
+            if plan.syncManualHexes || plan.syncExactWaypoints || plan.syncElevationScrub || plan.syncRoute {
+                ensurePinsAboveRoute(on: style)
             }
             if plan.syncPrivacyZone {
                 syncPrivacyZoneOverlay(on: map, style: style)
@@ -1210,31 +2083,106 @@ private struct AtlasMapView: UIViewRepresentable {
             }
         }
 
-        private func ensureManualHexPinsAboveRoute(on style: MLNStyle) {
-            guard let pinLayer = style.layer(withIdentifier: Self.manualHexPinsLayerId),
-                  let routeLayer = style.layer(withIdentifier: Self.routeLayerId) else { return }
-            let layerIds = style.layers.map(\.identifier)
-            guard let pinIdx = layerIds.firstIndex(of: Self.manualHexPinsLayerId),
-                  let routeIdx = layerIds.firstIndex(of: Self.routeLayerId),
-                  pinIdx < routeIdx else { return }
-            style.removeLayer(pinLayer)
-            style.insertLayer(pinLayer, above: routeLayer)
+        private func ensurePinsAboveRoute(on style: MLNStyle) {
+            guard let routeLayer = style.layer(withIdentifier: Self.routeLayerId) else { return }
+            for topLayerId in [Self.manualHexPinsLayerId, Self.exactWaypointsLayerId, Self.elevationScrubLayerId] {
+                guard let topLayer = style.layer(withIdentifier: topLayerId) else { continue }
+                let layerIds = style.layers.map(\.identifier)
+                if let topIdx = layerIds.firstIndex(of: topLayerId),
+                   let routeIdx = layerIds.firstIndex(of: Self.routeLayerId),
+                   topIdx < routeIdx {
+                    style.removeLayer(topLayer)
+                    style.insertLayer(topLayer, above: routeLayer)
+                }
+            }
         }
 
-        private static func renderNumberedAmberPinImage(
+        private func syncExactWaypointPins(on style: MLNStyle) {
+            let pins = view.provider.exactWaypoints
+            guard view.settings.style == .atlasCorridor, !pins.isEmpty else {
+                if let layer = style.layer(withIdentifier: Self.exactWaypointsLayerId) {
+                    style.removeLayer(layer)
+                }
+                if let source = style.source(withIdentifier: Self.exactWaypointsSourceId) {
+                    style.removeSource(source)
+                }
+                return
+            }
+
+            for pinNumber in 1...ExactWaypointRouteBuilder.maxWaypoints {
+                let imageName = "exact-waypoint-pin-\(pinNumber)"
+                if let rendered = Self.renderExactWaypointPinImage(number: pinNumber, theme: view.theme) {
+                    style.setImage(rendered, forName: imageName)
+                }
+            }
+
+            let features: [MLNPointFeature] = pins.enumerated().map { idx, pin in
+                let feature = MLNPointFeature()
+                feature.coordinate = CLLocationCoordinate2D(latitude: pin.coordinate.latDeg, longitude: pin.coordinate.lonDeg)
+                let num = min(max(idx + 1, 1), ExactWaypointRouteBuilder.maxWaypoints)
+                feature.attributes = ["icon": "exact-waypoint-pin-\(num)"]
+                return feature
+            }
+            let collection = MLNShapeCollectionFeature(shapes: features)
+
+            if let source = style.source(withIdentifier: Self.exactWaypointsSourceId) as? MLNShapeSource {
+                source.shape = collection
+            } else {
+                let source = MLNShapeSource(identifier: Self.exactWaypointsSourceId, shape: collection, options: nil)
+                style.addSource(source)
+                let layer = MLNSymbolStyleLayer(identifier: Self.exactWaypointsLayerId, source: source)
+                layer.iconImageName = NSExpression(forKeyPath: "icon")
+                layer.iconAllowsOverlap = NSExpression(forConstantValue: true)
+                layer.iconIgnoresPlacement = NSExpression(forConstantValue: true)
+                style.addLayer(layer)
+            }
+        }
+
+        private func syncElevationScrubMarker(on style: MLNStyle) {
+            guard let coord = view.provider.elevationScrubCoordinate,
+                  view.settings.style == .atlasCorridor || view.settings.style == .reliefHillshade else {
+                if let layer = style.layer(withIdentifier: Self.elevationScrubLayerId) {
+                    style.removeLayer(layer)
+                }
+                if let source = style.source(withIdentifier: Self.elevationScrubSourceId) {
+                    style.removeSource(source)
+                }
+                return
+            }
+
+            let feature = MLNPointFeature()
+            feature.coordinate = CLLocationCoordinate2D(latitude: coord.latDeg, longitude: coord.lonDeg)
+            if let source = style.source(withIdentifier: Self.elevationScrubSourceId) as? MLNShapeSource {
+                source.shape = feature
+            } else {
+                let source = MLNShapeSource(identifier: Self.elevationScrubSourceId, shape: feature, options: nil)
+                style.addSource(source)
+                let layer = MLNCircleStyleLayer(identifier: Self.elevationScrubLayerId, source: source)
+                let fillColor: UIColor = .init(view.theme.colors.accentPrimary)
+                let borderColor: UIColor = .init(view.theme.colors.mapPinBorder)
+                layer.circleRadius = NSExpression(forConstantValue: 7.5)
+                layer.circleColor = NSExpression(forConstantValue: fillColor)
+                layer.circleStrokeColor = NSExpression(forConstantValue: borderColor)
+                layer.circleStrokeWidth = NSExpression(forConstantValue: 2.5)
+                style.addLayer(layer)
+            }
+        }
+
+        private static func renderExactWaypointPinImage(
             number: Int,
             theme: TvTheme
         ) -> UIImage? {
             let diameter = theme.metrics.spacingXl + theme.metrics.spacingXs
-            let borderWidth = theme.elevation.dock.sunlightBorderWidth
+            let borderWidth = theme.elevation.dock.sunlightBorderWidth + theme.elevation.cardSubtle.sunlightBorderWidth * 0.5
             let badge = ZStack {
                 Circle()
-                    .fill(theme.colors.accentAmber)
+                    .fill(theme.colors.mapPinFill)
                 Circle()
-                    .strokeBorder(theme.colors.surfaceDock, lineWidth: borderWidth)
+                    .strokeBorder(theme.colors.mapPinBorder, lineWidth: borderWidth)
                 Text("\(number)")
-                    .tvTextStyle(theme.typography.monoCapsule)
-                    .foregroundStyle(theme.colors.hudManeuverInk)
+                    .tvTextStyle(theme.typography.captionMetric)
+                    .fontWeight(.bold)
+                    .foregroundStyle(theme.colors.mapPinInk)
             }
             .frame(width: diameter, height: diameter)
             .tvTheme(theme)
@@ -1242,6 +2190,13 @@ private struct AtlasMapView: UIViewRepresentable {
             let renderer = ImageRenderer(content: badge)
             renderer.scale = UIScreen.main.scale
             return renderer.uiImage
+        }
+
+        private static func renderNumberedAmberPinImage(
+            number: Int,
+            theme: TvTheme
+        ) -> UIImage? {
+            renderExactWaypointPinImage(number: number, theme: theme)
         }
 
         private func syncUserLocationPuck(on map: MLNMapView, style: MLNStyle) {
@@ -1290,41 +2245,192 @@ private struct AtlasMapView: UIViewRepresentable {
         }
 
         private func syncFogOverlay(on map: MLNMapView, style: MLNStyle) {
-            if view.settings.isFogOverlayVisible, let controller = viewport?.controller {
-                let isRecording = view.settings.style == .sunlightActiveRide
-                controller.setRenderBudget(isRecording ? .hudCruise20Fps : .interactive60Fps)
-                controller.setFogStyle(
-                    LiveMapLibreViewportProvider.makeFogVisualConfig(
-                        theme: view.theme,
-                        isRecordingActive: isRecording
-                    )
-                )
-                if style.layer(withIdentifier: Self.fogLayerId) == nil {
-                    let layer = AtlasFogLayer(controller)
-                    let layerIds = style.layers.map(\.identifier)
-                    if let anchorId = FogLayerZOrderPolicy.lowestAnchorLayerId(in: layerIds),
-                       let anchorLayer = style.layer(withIdentifier: anchorId) {
-                        style.insertLayer(layer, below: anchorLayer)
-                    } else {
-                        style.addLayer(layer)
+            if let legacyFog = style.layer(withIdentifier: Self.fogLayerId) {
+                style.removeLayer(legacyFog)
+            }
+            let fogLayerIds = [
+                VectorFogLayerPolicy.fogFrontierStrokeLayerId,
+                VectorFogLayerPolicy.fogFrontierHaloLayerId,
+                VectorFogLayerPolicy.fogFillLayerId,
+            ]
+            let fogSourceIds = [
+                VectorFogLayerPolicy.fogFrontierSourceId,
+                VectorFogLayerPolicy.fogFillSourceId,
+            ]
+
+            guard view.settings.isFogOverlayVisible else {
+                for layerId in fogLayerIds {
+                    if let existing = style.layer(withIdentifier: layerId) {
+                        style.removeLayer(existing)
                     }
                 }
-                mapView(map, regionDidChangeAnimated: false)
-                (style.layer(withIdentifier: Self.fogLayerId) as? MLNCustomStyleLayer)?.setNeedsDisplay()
-            } else if let existingFog = style.layer(withIdentifier: Self.fogLayerId) {
-                style.removeLayer(existingFog)
+                for sourceId in fogSourceIds {
+                    if let existing = style.source(withIdentifier: sourceId) {
+                        style.removeSource(existing)
+                    }
+                }
+                return
+            }
+
+            let isColdOnboarding = view.settings.style == .coldStartFog
+            let shouldMaskPrivacy = view.settings.style == .sharePostcard && view.settings.privacyZoneMasked
+            let unionGeo: FogUnionGeometry = isColdOnboarding
+                ? .empty
+                : view.provider.cachedOrBuildFogUnionGeometry(maskPrivacyZones: shouldMaskPrivacy)
+            var worldCoords = [
+                CLLocationCoordinate2D(latitude: -85.0, longitude: -180.0),
+                CLLocationCoordinate2D(latitude: -85.0, longitude: 180.0),
+                CLLocationCoordinate2D(latitude: 85.0, longitude: 180.0),
+                CLLocationCoordinate2D(latitude: 85.0, longitude: -180.0),
+                CLLocationCoordinate2D(latitude: -85.0, longitude: -180.0),
+            ]
+            let holePolygons: [MLNPolygon] = unionGeo.revealedHoles.compactMap { ring in
+                guard ring.count >= 4 else { return nil }
+                var coords = ring.map { CLLocationCoordinate2D(latitude: $0.latDeg, longitude: $0.lonDeg) }
+                return MLNPolygon(coordinates: &coords, count: UInt(coords.count))
+            }
+            let worldFogPolygon = MLNPolygon(
+                coordinates: &worldCoords,
+                count: UInt(worldCoords.count),
+                interiorPolygons: holePolygons.isEmpty ? nil : holePolygons
+            )
+            var fogPolygons: [MLNPolygon] = [worldFogPolygon]
+            for island in unionGeo.enclosedFogIslands where island.count >= 4 {
+                var coords = island.map { CLLocationCoordinate2D(latitude: $0.latDeg, longitude: $0.lonDeg) }
+                fogPolygons.append(MLNPolygon(coordinates: &coords, count: UInt(coords.count)))
+            }
+            let fogFillShape: MLNShape = fogPolygons.count == 1
+                ? fogPolygons[0]
+                : MLNMultiPolygon(polygons: fogPolygons)
+
+            let frontierPolylines: [MLNPolyline] = unionGeo.frontierRings.compactMap { ring in
+                guard ring.count >= 4 else { return nil }
+                var coords = ring.map { CLLocationCoordinate2D(latitude: $0.latDeg, longitude: $0.lonDeg) }
+                return MLNPolyline(coordinates: &coords, count: UInt(coords.count))
+            }
+            let frontierShape: MLNShape = frontierPolylines.isEmpty
+                ? MLNShapeCollection(shapes: [])
+                : (frontierPolylines.count == 1 ? frontierPolylines[0] : MLNMultiPolyline(polylines: frontierPolylines))
+
+            let baseFogColor: UIColor = .init(view.theme.colors.mapFog)
+            let fogRgbColor = baseFogColor.withAlphaComponent(1.0)
+            let fogOpacity = VectorFogLayerPolicy.fogFillOpacity(for: view.theme)
+
+            let baseStrokeColor: UIColor = .init(view.theme.colors.mapFrontierStroke)
+            let strokeRgbColor = baseStrokeColor.withAlphaComponent(1.0)
+            let strokeOpacity = view.theme.mapFog.frontierStroke.alpha
+
+            let baseHaloColor: UIColor = .init(view.theme.colors.mapFrontierHalo)
+            let haloRgbColor = baseHaloColor.withAlphaComponent(1.0)
+            let haloOpacity = VectorFogLayerPolicy.frontierHaloOpacity(for: view.theme)
+
+            if let existingFillSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFillSourceId) as? MLNShapeSource {
+                existingFillSource.shape = fogFillShape
+            } else {
+                let fillSource = MLNShapeSource(
+                    identifier: VectorFogLayerPolicy.fogFillSourceId,
+                    shape: fogFillShape,
+                    options: nil
+                )
+                style.addSource(fillSource)
+            }
+
+            if let existingFrontierSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFrontierSourceId) as? MLNShapeSource {
+                existingFrontierSource.shape = frontierShape
+            } else {
+                let frontierSource = MLNShapeSource(
+                    identifier: VectorFogLayerPolicy.fogFrontierSourceId,
+                    shape: frontierShape,
+                    options: nil
+                )
+                style.addSource(frontierSource)
+            }
+
+            let anchorLayer: MLNStyleLayer? = {
+                let layerIds = style.layers.map(\.identifier)
+                guard let anchorId = FogLayerZOrderPolicy.lowestAnchorLayerId(in: layerIds) else { return nil }
+                return style.layer(withIdentifier: anchorId)
+            }()
+
+            if let fillLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFillLayerId) as? MLNFillStyleLayer {
+                fillLayer.fillColor = NSExpression(forConstantValue: fogRgbColor)
+                fillLayer.fillOpacity = NSExpression(forConstantValue: NSNumber(value: fogOpacity))
+            } else if let fillSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFillSourceId) {
+                let fillLayer = MLNFillStyleLayer(identifier: VectorFogLayerPolicy.fogFillLayerId, source: fillSource)
+                fillLayer.fillColor = NSExpression(forConstantValue: fogRgbColor)
+                fillLayer.fillOpacity = NSExpression(forConstantValue: NSNumber(value: fogOpacity))
+                if let anchorLayer {
+                    style.insertLayer(fillLayer, below: anchorLayer)
+                } else {
+                    style.addLayer(fillLayer)
+                }
+            }
+
+            if let haloLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFrontierHaloLayerId) as? MLNLineStyleLayer {
+                haloLayer.lineColor = NSExpression(forConstantValue: haloRgbColor)
+                haloLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: haloOpacity))
+                haloLayer.lineWidth = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierHaloWidthPt))
+                haloLayer.lineBlur = NSExpression(forConstantValue: NSNumber(value: 2.0))
+            } else if let frontierSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFrontierSourceId) {
+                let haloLayer = MLNLineStyleLayer(identifier: VectorFogLayerPolicy.fogFrontierHaloLayerId, source: frontierSource)
+                haloLayer.lineColor = NSExpression(forConstantValue: haloRgbColor)
+                haloLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: haloOpacity))
+                haloLayer.lineWidth = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierHaloWidthPt))
+                haloLayer.lineBlur = NSExpression(forConstantValue: NSNumber(value: 2.0))
+                haloLayer.lineJoin = NSExpression(forConstantValue: "round")
+                haloLayer.lineCap = NSExpression(forConstantValue: "round")
+                if let fillLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFillLayerId) {
+                    style.insertLayer(haloLayer, above: fillLayer)
+                } else if let anchorLayer {
+                    style.insertLayer(haloLayer, below: anchorLayer)
+                } else {
+                    style.addLayer(haloLayer)
+                }
+            }
+
+            if let strokeLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFrontierStrokeLayerId) as? MLNLineStyleLayer {
+                strokeLayer.lineColor = NSExpression(forConstantValue: strokeRgbColor)
+                strokeLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: strokeOpacity))
+                strokeLayer.lineWidth = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierStrokeWidthPt))
+            } else if let frontierSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFrontierSourceId) {
+                let strokeLayer = MLNLineStyleLayer(identifier: VectorFogLayerPolicy.fogFrontierStrokeLayerId, source: frontierSource)
+                strokeLayer.lineColor = NSExpression(forConstantValue: strokeRgbColor)
+                strokeLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: strokeOpacity))
+                strokeLayer.lineWidth = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierStrokeWidthPt))
+                strokeLayer.lineJoin = NSExpression(forConstantValue: "round")
+                strokeLayer.lineCap = NSExpression(forConstantValue: "round")
+                if let haloLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFrontierHaloLayerId) {
+                    style.insertLayer(strokeLayer, above: haloLayer)
+                } else if let anchorLayer {
+                    style.insertLayer(strokeLayer, below: anchorLayer)
+                } else {
+                    style.addLayer(strokeLayer)
+                }
             }
         }
 
         private func syncRouteOverlay(on style: MLNStyle) {
+            if view.settings.style == .coldStartFog {
+                for layerId in [Self.routeLayerId, Self.routeCasingLayerId] {
+                    if let existingLayer = style.layer(withIdentifier: layerId) {
+                        style.removeLayer(existingLayer)
+                    }
+                }
+                if let existingSource = style.source(withIdentifier: Self.routeSourceId) {
+                    style.removeSource(existingSource)
+                }
+                return
+            }
             let shouldMaskPrivacy = view.settings.style == .sharePostcard && view.settings.privacyZoneMasked
             let routeSegments: [[RedactedGeoPoint]] = shouldMaskPrivacy
                 ? LiveMapLibreViewportProvider.filterRouteSegments(view.provider.route, excluding: view.provider.maskedPrivacyZones)
                 : (view.provider.route.count >= 2 ? [view.provider.route] : [])
 
             guard !routeSegments.isEmpty else {
-                if let existingLayer = style.layer(withIdentifier: Self.routeLayerId) {
-                    style.removeLayer(existingLayer)
+                for layerId in [Self.routeLayerId, Self.routeCasingLayerId] {
+                    if let existingLayer = style.layer(withIdentifier: layerId) {
+                        style.removeLayer(existingLayer)
+                    }
                 }
                 if let existingSource = style.source(withIdentifier: Self.routeSourceId) {
                     style.removeSource(existingSource)
@@ -1341,29 +2447,45 @@ private struct AtlasMapView: UIViewRepresentable {
             let stroke: UIColor = isPostcardTrack
                 ? .init(view.theme.colors.mapTrack)
                 : .init(view.theme.colors.mapPlannedRoute)
-            let lineWidth: NSNumber = isPostcardTrack ? 4.5 : 3.6
+            let casingColor: UIColor = .init(view.theme.colors.mapRouteCasing)
+            let lineWidth = NSNumber(value: isPostcardTrack ? 4.5 : Double(view.theme.mapFog.routeWidth))
+            let casingWidth = NSNumber(value: isPostcardTrack ? 7.5 : Double(view.theme.mapFog.routeCasingWidth))
 
             if let existingSource = style.source(withIdentifier: Self.routeSourceId) as? MLNShapeSource {
                 existingSource.shape = shape
+                if let existingCasing = style.layer(withIdentifier: Self.routeCasingLayerId) as? MLNLineStyleLayer {
+                    existingCasing.lineColor = NSExpression(forConstantValue: casingColor)
+                    existingCasing.lineWidth = NSExpression(forConstantValue: casingWidth)
+                    existingCasing.lineDashPattern = nil
+                }
                 if let existingLayer = style.layer(withIdentifier: Self.routeLayerId) as? MLNLineStyleLayer {
                     existingLayer.lineColor = NSExpression(forConstantValue: stroke)
                     existingLayer.lineWidth = NSExpression(forConstantValue: lineWidth)
-                    existingLayer.lineDashPattern = isPostcardTrack ? nil : NSExpression(forConstantValue: [7, 6])
+                    existingLayer.lineDashPattern = nil
                 }
                 return
             }
 
             let source = MLNShapeSource(identifier: Self.routeSourceId, shape: shape, options: nil)
             style.addSource(source)
+
+            // INVARIANT: TraVerse 2.0 Anti-Slop Law #7 — planned/active route is ALWAYS a 100% solid 2-layer cased line (zero dashes).
+            let casingLayer = MLNLineStyleLayer(identifier: Self.routeCasingLayerId, source: source)
+            casingLayer.lineColor = NSExpression(forConstantValue: casingColor)
+            casingLayer.lineWidth = NSExpression(forConstantValue: casingWidth)
+            casingLayer.lineCap = NSExpression(forConstantValue: "round")
+            casingLayer.lineJoin = NSExpression(forConstantValue: "round")
+            casingLayer.lineDashPattern = nil
+
             let layer = MLNLineStyleLayer(identifier: Self.routeLayerId, source: source)
             layer.lineColor = NSExpression(forConstantValue: stroke)
             layer.lineWidth = NSExpression(forConstantValue: lineWidth)
             layer.lineCap = NSExpression(forConstantValue: "round")
             layer.lineJoin = NSExpression(forConstantValue: "round")
-            if !isPostcardTrack {
-                layer.lineDashPattern = NSExpression(forConstantValue: [7, 6])
-            }
+            layer.lineDashPattern = nil
+
             style.addLayer(layer)
+            style.insertLayer(casingLayer, below: layer)
         }
 
         func syncPrivacyZoneOverlay(on map: MLNMapView, style overrideStyle: MLNStyle? = nil) {
