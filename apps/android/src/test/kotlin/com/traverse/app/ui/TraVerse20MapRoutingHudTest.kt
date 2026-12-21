@@ -60,6 +60,8 @@ import com.traverse.presentation.atlas.AtlasMapUiState
 import com.traverse.presentation.ride.ActiveRideHudUiState
 import com.traverse.presentation.ride.RideRecordingPhase
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -512,12 +514,19 @@ class TraVerse20MapRoutingHudTest {
 
     @Test
     fun round2DesignerVisualPoliciesFogOverlayHudAndOnboardingMatchSpec() {
-        val cubeFog = TraVerseFogStylePolicy.buildFogVisualConfig(TvTheme.resolve(TvVisualPreset.CUBE))
-        val viceFog = TraVerseFogStylePolicy.buildFogVisualConfig(TvTheme.resolve(TvVisualPreset.VICE))
-        assertEquals(0.20f, cubeFog.fogTintRgba.clampedA, 0.001f)
-        assertEquals(0.50f, viceFog.fogTintRgba.clampedA, 0.001f)
+        val cubeTheme = TvTheme.resolve(TvVisualPreset.CUBE)
+        val horizonTheme = TvTheme.resolve(TvVisualPreset.HORIZON)
+        val viceTheme = TvTheme.resolve(TvVisualPreset.VICE)
+        val cubeFog = TraVerseFogStylePolicy.buildFogVisualConfig(cubeTheme)
+        val horizonFog = TraVerseFogStylePolicy.buildFogVisualConfig(horizonTheme)
+        val viceFog = TraVerseFogStylePolicy.buildFogVisualConfig(viceTheme)
+        assertEquals(cubeTheme.mapFog.fogAlpha, cubeFog.fogTintRgba.clampedA, 0.002f)
+        assertEquals(horizonTheme.mapFog.fogAlpha, horizonFog.fogTintRgba.clampedA, 0.002f)
+        assertEquals(viceTheme.mapFog.fogAlpha, viceFog.fogTintRgba.clampedA, 0.002f)
         assertTrue(cubeFog.fogTintRgba.clampedR > 0.65f, "Light fog tint must stay airy and bright, not dark charcoal")
-        assertTrue(cubeFog.frontierStrokeRgba.clampedA < 0.70f, "Frontier stroke must stay delicate")
+        assertEquals(0.90f, cubeFog.frontierStrokeRgba.clampedA, 0.001f)
+        assertTrue(cubeFog.frontierHaloRgba.clampedA in 0.16f..0.22f, "Frontier halo must sit in [0.16, 0.22]")
+        assertTrue(viceFog.frontierHaloRgba.clampedA in 0.16f..0.22f, "Vice frontier halo must sit in [0.16, 0.22]")
 
         // Onboarding Step 1 (COLD_START_FOG) must NEVER render red planned route or explored cells.
         assertFalse(
@@ -548,5 +557,224 @@ class TraVerse20MapRoutingHudTest {
             TvIcon.Bolt,
             ONBOARDING_BIKE_STYLE_OPTIONS.first { it.profile == BikeValhallaProfile.ROAD }.icon,
         )
+    }
+
+    @Test
+    fun cartography20StyleIncludesOfflineCyrillicLabelsSixTierRoadsBridges3dGradientAndHaloFogWithZeroFogHints() {
+        val overview = File("/tmp/world-overview-z0-z6.pmtiles")
+        val regional = File("/tmp/ru-mow-moscow/basemap.pmtiles")
+        val bbox = RegionPackCatalogBBox(37.32, 55.57, 37.88, 55.92)
+        val bundledFonts = setOf("Noto Sans Regular", "Noto Sans Medium", "Noto Sans Italic")
+        val cube = TvTheme.resolve(TvVisualPreset.CUBE)
+        val horizon = TvTheme.resolve(TvVisualPreset.HORIZON)
+        val vice = TvTheme.resolve(TvVisualPreset.VICE)
+
+        // Distinct visual identities across Cube / Horizon / Vice
+        assertTrue(cube.mapFog.groundHex != horizon.mapFog.groundHex)
+        assertTrue(cube.mapFog.waterHex != horizon.mapFog.waterHex)
+        assertTrue(cube.mapFog.forestHex != horizon.mapFog.forestHex)
+        assertTrue(cube.mapFog.groundHex != vice.mapFog.groundHex)
+
+        for (theme in listOf(cube, horizon, vice)) {
+            val styleJson = offlineStyle(
+                overviewTiles = overview,
+                regionalTiles = regional,
+                regionalPackBBox = bbox,
+                theme = theme,
+                relief = false,
+            )
+            val root = Json.parseToJsonElement(styleJson).jsonObject
+            assertEquals("asset://glyphs/{fontstack}/{range}.pbf", root["glyphs"]!!.jsonPrimitive.content)
+
+            val light = assertNotNull(root["light"]?.jsonObject, "Style must define directional light")
+            assertEquals("viewport", light["anchor"]!!.jsonPrimitive.content)
+            assertEquals(0.32, light["intensity"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
+            assertEquals(listOf(1.2, 210.0, 45.0), light["position"]!!.jsonArray.map { it.jsonPrimitive.doubleOrNull!! })
+
+            val layers = root["layers"]!!.jsonArray.map { it.jsonObject }
+            val byId = layers.associateBy { it["id"]!!.jsonPrimitive.content }
+            val ids = layers.map { it["id"]!!.jsonPrimitive.content }
+
+            // ZERO muddy fog-hint-* overdraw layers
+            assertTrue(ids.none { it.startsWith("fog-hint-") }, "All fog-hint-* layers must be removed")
+
+            // Required landscape, water, 2D/3D buildings, 6-tier roads, rail, cycleways, bridges, labels, fog
+            val expectedOrder = listOf(
+                "ground",
+                "overview-places",
+                "regional-ground",
+                "landuse-residential",
+                "landuse-industrial",
+                "landuse-park",
+                "landcover-grass",
+                "landcover-sand",
+                "parks",
+                "landcover-wood",
+                "waterways",
+                "waterways-tunnel",
+                "water",
+                "water-stroke",
+                "buildings-2d",
+                "buildings-3d",
+                "tunnel-casing",
+                "tunnel-fill",
+                "rail-base",
+                "rail-dashes",
+                "path-line",
+                "road-service",
+                "roads-casing",
+                "roads",
+                "road-secondary-casing",
+                "road-secondary",
+                "road-primary-casing",
+                "road-primary",
+                "road-motorway-casing",
+                "road-motorway",
+                "cycleway-casing",
+                "cycleways",
+                "bridge-casing",
+                "bridge-fill",
+                "water-name-line",
+                "water-name-point",
+                "park-label",
+                "road-label-minor",
+                "road-label-secondary",
+                "road-label-primary",
+                "fog-union-mask",
+                "fog-union-frontier-halo",
+                "fog-union-frontier",
+                "place-neighbourhood",
+                "place-suburb",
+                "place-city",
+                "planned-route-casing",
+                "planned-route",
+                "exact-waypoint-pins",
+            )
+            var prevIdx = -1
+            for (id in expectedOrder) {
+                val idx = ids.indexOf(id)
+                assertTrue(idx > prevIdx, "Expected layer '$id' after index $prevIdx (actual=$idx) in ${theme.preset}")
+                prevIdx = idx
+            }
+
+            // Designer Z-order invariant: road-label-* and water-name-* sit BELOW fog; place-* sit strictly ABOVE fog
+            val fogMaskIdx = ids.indexOf("fog-union-mask")
+            val fogFrontierIdx = ids.indexOf("fog-union-frontier")
+            for (belowFogLabel in listOf(
+                "water-name-line",
+                "water-name-point",
+                "park-label",
+                "road-label-minor",
+                "road-label-secondary",
+                "road-label-primary",
+            )) {
+                assertTrue(ids.indexOf(belowFogLabel) < fogMaskIdx, "$belowFogLabel must sit below fog-union-mask")
+            }
+            for (aboveFogLabel in listOf("place-neighbourhood", "place-suburb", "place-city")) {
+                assertTrue(ids.indexOf(aboveFogLabel) > fogFrontierIdx, "$aboveFogLabel must sit strictly above fog-union-frontier")
+            }
+
+            // P1 regression: overview-parks, parks, and park-label must exclude UNESCO/boundary protected_area
+            for (parkLayerId in listOf("overview-parks", "parks", "park-label")) {
+                val filterStr = byId[parkLayerId]!!["filter"]!!.toString()
+                assertTrue(
+                    filterStr.contains("""["!=",["get","class"],"protected_area"]"""),
+                    "Layer $parkLayerId must exclude protected_area (got $filterStr)",
+                )
+            }
+
+            // P2 regression: path-line must exclude bicycle == designated so cycleways never double-render
+            val pathLineFilter = byId["path-line"]!!["filter"]!!.toString()
+            assertTrue(
+                pathLineFilter.contains("""["!=",["get","bicycle"],"designated"]"""),
+                "path-line must exclude bicycle=designated (got $pathLineFilter)",
+            )
+
+            // Every text symbol layer uses Russian-first coalesce and an explicitly bundled Noto Sans font stack
+            val textSymbolLayers = layers.filter {
+                it["type"]?.jsonPrimitive?.content == "symbol" &&
+                    it["layout"]?.jsonObject?.containsKey("text-field") == true
+            }
+            assertEquals(10, textSymbolLayers.size, "Expected 10 offline Cyrillic text symbol layers")
+            for (sym in textSymbolLayers) {
+                val layout = sym["layout"]!!.jsonObject
+                val fonts = layout["text-font"]!!.jsonArray.map { it.jsonPrimitive.content }
+                assertTrue(fonts.isNotEmpty() && fonts.all { it in bundledFonts }, "Invalid text-font on ${sym["id"]}: $fonts")
+                val textFieldJson = layout["text-field"]!!.toString()
+                assertEquals("""["coalesce",["get","name:ru"],["get","name"],["get","name:en"]]""", textFieldJson)
+            }
+
+            // Buildings 2D & 3D anti-Z-fighting + preserved alpha on buildingOutline + road-service opacity
+            val b2d = byId["buildings-2d"]!!
+            assertEquals(13.0, b2d["minzoom"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
+            assertEquals(theme.mapFog.buildingHex, b2d["paint"]!!.jsonObject["fill-color"]!!.jsonPrimitive.content)
+            val outlineColor = b2d["paint"]!!.jsonObject["fill-outline-color"]!!.jsonPrimitive.content
+            assertTrue(outlineColor.startsWith("rgba("), "buildings-2d fill-outline-color must preserve alpha via rgba(): $outlineColor")
+            if (theme.preset == TvVisualPreset.VICE) {
+                assertTrue(outlineColor.endsWith(",0.651)"), "Vice buildings-2d outline must preserve 0.651 alpha (got $outlineColor)")
+            }
+
+            val roadServiceOpacity = byId["road-service"]!!["paint"]!!.jsonObject["line-opacity"]!!.jsonPrimitive.doubleOrNull!!
+            assertEquals(minOf(theme.mapFog.roadServiceAlpha, 0.72f).toDouble(), roadServiceOpacity, 0.001)
+
+            val b3d = byId["buildings-3d"]!!
+            assertEquals(14.5, b3d["minzoom"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
+            assertTrue(b3d["filter"]!!.toString().contains("hide_3d"), "buildings-3d must filter out hide_3d == true")
+            assertEquals(true, b3d["paint"]!!.jsonObject["fill-extrusion-vertical-gradient"]!!.jsonPrimitive.booleanOrNull)
+            assertTrue(b3d["paint"]!!.jsonObject["fill-extrusion-base"]!!.toString().contains("render_min_height"))
+            assertTrue(b3d["paint"]!!.jsonObject["fill-extrusion-height"]!!.toString().contains("render_height"))
+
+            // Underground subways & indoor corridors excluded from all road/bridge/tunnel/rail/cycleway layers
+            val surfaceRoadIds = listOf(
+                "tunnel-casing",
+                "tunnel-fill",
+                "rail-base",
+                "rail-dashes",
+                "path-line",
+                "road-service",
+                "roads-casing",
+                "roads",
+                "road-secondary-casing",
+                "road-secondary",
+                "road-primary-casing",
+                "road-primary",
+                "road-motorway-casing",
+                "road-motorway",
+                "cycleway-casing",
+                "cycleways",
+                "bridge-casing",
+                "bridge-fill",
+            )
+            for (roadId in surfaceRoadIds) {
+                val filterStr = byId[roadId]!!["filter"]!!.toString()
+                assertTrue(filterStr.contains("subway"), "Layer $roadId must explicitly exclude subway")
+                assertTrue(filterStr.contains("indoor"), "Layer $roadId must explicitly exclude indoor")
+            }
+
+            // Fixed OpenMapTiles cycleways filter (NOT broken class == "cycleway")
+            val cycleways = byId["cycleways"]!!
+            val cwFilter = cycleways["filter"]!!.toString()
+            assertTrue(cwFilter.contains("subclass") && cwFilter.contains("cycleway"))
+            assertTrue(cwFilter.contains("bicycle") && cwFilter.contains("designated"))
+            assertFalse(cwFilter.contains("""["==","class","cycleway"]"""))
+            val cwDash = cycleways["paint"]!!.jsonObject["line-dasharray"]!!.jsonArray.map { it.jsonPrimitive.doubleOrNull!! }
+            assertEquals(if (theme.preset == TvVisualPreset.HORIZON) listOf(5.0, 2.5) else listOf(4.0, 3.0), cwDash)
+
+            // Calibrated fog mask + soft frontier halo + crisp 0.90 frontier stroke
+            val fogMaskPaint = byId["fog-union-mask"]!!["paint"]!!.jsonObject
+            assertEquals(theme.mapFog.fogHexRgb, fogMaskPaint["fill-color"]!!.jsonPrimitive.content)
+            assertEquals(theme.mapFog.fogAlpha.toDouble(), fogMaskPaint["fill-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
+
+            val haloPaint = byId["fog-union-frontier-halo"]!!["paint"]!!.jsonObject
+            assertEquals(5.0, haloPaint["line-width"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
+            assertEquals(3.0, haloPaint["line-blur"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
+            val haloOp = haloPaint["line-opacity"]!!.jsonPrimitive.doubleOrNull!!
+            assertTrue(haloOp in 0.16..0.22, "Halo opacity must be in [0.16, 0.22], got $haloOp")
+
+            val frontierPaint = byId["fog-union-frontier"]!!["paint"]!!.jsonObject
+            assertEquals(theme.mapFog.frontierStrokeHex, frontierPaint["line-color"]!!.jsonPrimitive.content)
+            assertEquals(2.0, frontierPaint["line-width"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
+            assertEquals(0.90, frontierPaint["line-opacity"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
+        }
     }
 }

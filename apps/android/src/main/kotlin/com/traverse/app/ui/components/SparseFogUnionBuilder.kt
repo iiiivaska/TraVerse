@@ -98,10 +98,13 @@ internal object SparseFogUnionBuilder {
     const val SIMPLIFY_TOLERANCE_METERS: Double = 2.5
     const val HEX_INTERIOR_OPACITY: Float = 0.0f
     const val FRONTIER_STROKE_WIDTH_DP: Float = 2.0f
+    const val FRONTIER_HALO_WIDTH_DP: Float = 5.0f
+    const val FRONTIER_HALO_BLUR_DP: Float = 3.0f
 
     const val SOURCE_FOG_MASK_ID: String = "fog-union-mask"
     const val LAYER_FOG_MASK_ID: String = "fog-union-mask"
     const val SOURCE_FOG_FRONTIER_ID: String = "fog-union-frontier"
+    const val LAYER_FOG_FRONTIER_HALO_ID: String = "fog-union-frontier-halo"
     const val LAYER_FOG_FRONTIER_ID: String = "fog-union-frontier"
 
     private const val METERS_PER_DEG_LAT: Double = 111_320.0
@@ -445,15 +448,16 @@ internal object SparseFogUnionBuilder {
             }
         }
 
-        // Stitch directed edges into closed rings in O(E)
+        // Stitch directed edges into closed rings in O(E), simplify collinear steps, then apply 1-pass Chaikin corner smoothing.
         val rawLoops = stitchClosedLoops(outgoing)
         for (loop in rawLoops) {
             val simplified = simplifyClosedRingIterative(loop, SIMPLIFY_TOLERANCE_METERS)
-            if (simplified.size < 3) continue
-            val signedArea = signedAreaMeters(simplified)
+            val smoothed = chaikinSmoothClosed(simplified)
+            if (smoothed.size < 3) continue
+            val signedArea = signedAreaMeters(smoothed)
             if (abs(signedArea) < MIN_RING_AREA_SQ_METERS) continue
 
-            val geoRing = simplified.map { pt ->
+            val geoRing = smoothed.map { pt ->
                 GeoCoordinate(
                     latDeg = meanLat + pt.y / METERS_PER_DEG_LAT,
                     lonDeg = meanLon + pt.x / metersPerDegLon,
@@ -466,6 +470,19 @@ internal object SparseFogUnionBuilder {
             }
             outFrontierRings.add(geoRing)
         }
+    }
+
+    private fun chaikinSmoothClosed(ring: List<Point2D>): List<Point2D> {
+        val n = ring.size
+        if (n < 3) return ring
+        val out = ArrayList<Point2D>(n * 2)
+        for (i in 0 until n) {
+            val p0 = ring[i]
+            val p1 = ring[(i + 1) % n]
+            out.add(Point2D(0.75 * p0.x + 0.25 * p1.x, 0.75 * p0.y + 0.25 * p1.y))
+            out.add(Point2D(0.25 * p0.x + 0.75 * p1.x, 0.25 * p0.y + 0.75 * p1.y))
+        }
+        return out
     }
 
     private fun interp(a: Float, b: Float): Double {
