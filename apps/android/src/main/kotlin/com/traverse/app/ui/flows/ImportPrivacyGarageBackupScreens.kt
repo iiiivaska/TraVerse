@@ -84,7 +84,9 @@ import com.traverse.app.ui.model.BulkImportDisplayProjection
 import com.traverse.app.ui.model.GarageDisplayProjection
 import com.traverse.app.ui.model.GarageWearComponent
 import com.traverse.app.ui.model.PendingBikeWearDraft
+import com.traverse.app.ui.model.PrivacyMaskDisplayStatus
 import com.traverse.app.ui.model.PrivacyZoneDisplayProjection
+import com.traverse.app.ui.model.PrivacyZoneStatusFormatter
 import com.traverse.app.ui.model.TraVerseUiProjector
 import com.traverse.app.ui.support.TraVerseLegalLinksRow
 import com.traverse.designsystem.components.TvDownloadRowCard
@@ -303,6 +305,7 @@ fun SettingsPrivacyZoneEditScreen(
                 privacyRadiusFraction = privacy.radiusSliderFraction,
                 privacyCenter = effectiveCenter,
                 privacyRadiusMeters = privacy.radiusMeters,
+                isPrivacyCenterLocked = privacy.hasExistingZone,
             )
 
             // Centered «Дом» pin fixed in the middle of the live map viewport
@@ -400,7 +403,7 @@ fun SettingsPrivacyZoneEditScreen(
 
                 Text(
                     text = if (privacy.hasExistingZone) {
-                        "Домашний адрес скрыт на открытках и при экспорте поездок."
+                        privacy.centerStatusText
                     } else {
                         "Передвиньте карту под метку «Дом» и выберите радиус — адрес скроется на открытках и в экспорте."
                     },
@@ -700,24 +703,26 @@ fun GarageBikeDetailDefaultScreen(
                 }
                 Surface(
                     modifier = Modifier
-                        .size(addButtonSize)
+                        .heightIn(min = theme.metrics.touchMin)
                         .semantics {
                             role = Role.Button
                             contentDescription = "Редактировать велосипед"
                         },
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(theme.metrics.radiusPill),
                     color = theme.colors.surfaceElevated,
                 ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .clickable(onClick = onOpenEditBike),
+                            .heightIn(min = theme.metrics.touchMin)
+                            .clickable(onClick = onOpenEditBike)
+                            .padding(horizontal = theme.metrics.spacingMd),
                         contentAlignment = Alignment.Center,
                     ) {
-                        TvIconView(
-                            icon = TvIcon.Wrench,
-                            size = theme.metrics.spacingLg + theme.strongBorder,
-                            tint = theme.colors.inkPrimary,
+                        Text(
+                            text = "Изм.",
+                            style = theme.typography.buttonLabel.textStyle,
+                            color = theme.colors.inkPrimary,
+                            maxLines = 1,
                         )
                     }
                 }
@@ -1419,6 +1424,7 @@ fun SettingsHubScreen(
     atlas: AtlasDisplayProjection,
     selectedTheme: AppThemeSelection,
     hasProAccess: Boolean,
+    privacySubtitleOverride: String? = null,
     diagnosticsStatusMessage: String? = null,
     diagnosticsStatusTone: TvToastTone = TvToastTone.Info,
     onSelectTheme: (AppThemeSelection) -> Unit,
@@ -1431,18 +1437,21 @@ fun SettingsHubScreen(
     modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
+    // Tokenized 120dp bottom clearance (64dp + 56dp) so attribution & diagnostics clear floating Tab Bar cleanly
+    val bottomClearance = theme.metrics.touchHudPrimary + theme.metrics.touchHudSecondary
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(theme.colors.surfaceBase)
             .statusBarsPadding()
+            .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(
                 start = theme.metrics.spacingLg,
                 end = theme.metrics.spacingLg,
                 top = theme.metrics.spacingMd,
-                bottom = theme.metrics.touchHudPrimary + theme.metrics.spacing2xl,
+                bottom = bottomClearance,
             ),
         verticalArrangement = Arrangement.spacedBy(theme.metrics.spacing2xl),
     ) {
@@ -1509,7 +1518,7 @@ fun SettingsHubScreen(
                             start = theme.metrics.spacingLg + theme.metrics.spacingXl + theme.metrics.spacingMd,
                         ),
                     )
-                    val privacySubtitle = if (atlas.activePrivacyZoneCount > 0) {
+                    val privacySubtitle = privacySubtitleOverride ?: if (atlas.activePrivacyZoneCount > 0) {
                         "Дом скрыт (${atlas.activePrivacyZoneCount})"
                     } else {
                         "Скрыть домашний адрес на карте"
@@ -1881,8 +1890,10 @@ fun SettingsBackupManualZipScreen(
 @Composable
 fun DataMilestoneShareCardScreen(
     spec: MilestonePostcardSpec,
+    privacyStatus: PrivacyMaskDisplayStatus = PrivacyZoneStatusFormatter.format(emptyList()),
     hideHomeEnabled: Boolean = true,
     onToggleHideHome: (Boolean) -> Unit = {},
+    onConfigurePrivacyZone: () -> Unit = {},
     statusMessage: String?,
     statusTone: TvToastTone,
     isRenderingPng: Boolean,
@@ -1891,6 +1902,7 @@ fun DataMilestoneShareCardScreen(
     modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
+    val effectiveHideHome = privacyStatus.hasActiveZones && hideHomeEnabled
 
     Column(
         modifier = modifier
@@ -1953,7 +1965,7 @@ fun DataMilestoneShareCardScreen(
                             val scaleX = w / (PostcardGeometryLayout.POSTCARD_WIDTH_PX - 128f)
                             val scaleY = h / 1144f
 
-                            if (hideHomeEnabled && spec.showPrivacyZoneChip) {
+                            if (effectiveHideHome && spec.showPrivacyZoneChip) {
                                 val markers = spec.constellation.privacyZoneMarkers
                                 for (marker in markers) {
                                     val cx = (marker.x - 64f) * scaleX
@@ -2007,7 +2019,11 @@ fun DataMilestoneShareCardScreen(
                         }
 
                         TvOverlayBadge(
-                            leadingText = if (hideHomeEnabled) "Дом скрыт (500 м)" else spec.privacyBadgeText,
+                            leadingText = when {
+                                !privacyStatus.hasActiveZones -> PrivacyZoneStatusFormatter.NOT_CONFIGURED_RU
+                                effectiveHideHome -> privacyStatus.badgeTextRu
+                                else -> "Полный трек"
+                            },
                             trailingText = spec.attributionText,
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
@@ -2038,7 +2054,7 @@ fun DataMilestoneShareCardScreen(
                 }
             }
 
-            // Toggle «Скрыть дом (500 м)» ON by default
+            // Honest Privacy Zone toggle: enabled with real radius when configured, disabled + tap-to-configure when 0 zones
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(theme.metrics.radiusLg),
@@ -2048,29 +2064,46 @@ fun DataMilestoneShareCardScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = theme.metrics.touchHudSecondary)
-                        .clickable { onToggleHideHome(!hideHomeEnabled) }
-                        .padding(horizontal = theme.metrics.spacingLg),
+                        .clickable {
+                            if (privacyStatus.hasActiveZones) {
+                                onToggleHideHome(!hideHomeEnabled)
+                            } else {
+                                onConfigurePrivacyZone()
+                            }
+                        }
+                        .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingSm),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Row(
+                        modifier = Modifier.weight(1f),
                         horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         TvIconView(
                             icon = TvIcon.Shield,
                             size = theme.metrics.spacingXl,
-                            tint = if (hideHomeEnabled) theme.colors.wearOk else theme.colors.inkTertiary,
+                            tint = if (effectiveHideHome) theme.colors.wearOk else theme.colors.inkTertiary,
                         )
-                        Text(
-                            text = "Скрыть дом (500 м)",
-                            style = theme.typography.bodyPrimary.textStyle,
-                            color = theme.colors.inkPrimary,
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs)) {
+                            Text(
+                                text = privacyStatus.toggleLabelRu,
+                                style = theme.typography.bodyPrimary.textStyle,
+                                color = theme.colors.inkPrimary,
+                            )
+                            if (!privacyStatus.helperHintRu.isNullOrBlank()) {
+                                Text(
+                                    text = privacyStatus.helperHintRu,
+                                    style = theme.typography.bodySecondary.textStyle,
+                                    color = theme.colors.inkSecondary,
+                                )
+                            }
+                        }
                     }
                     Switch(
-                        checked = hideHomeEnabled,
-                        onCheckedChange = onToggleHideHome,
+                        checked = effectiveHideHome,
+                        enabled = privacyStatus.hasActiveZones,
+                        onCheckedChange = { if (privacyStatus.hasActiveZones) onToggleHideHome(it) },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = theme.colors.inkOnAccent,
                             checkedTrackColor = theme.colors.accentPrimary,

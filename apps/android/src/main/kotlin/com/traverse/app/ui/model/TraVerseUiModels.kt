@@ -656,6 +656,89 @@ data class PrivacyZoneEditorCoordinator(
 }
 
 @Immutable
+data class PrivacyMaskDisplayStatus(
+    val hasActiveZones: Boolean,
+    val activeZoneCount: Int,
+    val primaryRadiusLabelRu: String?,
+    val badgeTextRu: String,
+    val toggleLabelRu: String,
+    val settingsSubtitleRu: String,
+    val helperHintRu: String?,
+)
+
+object PrivacyZoneStatusFormatter {
+    const val NOT_CONFIGURED_RU: String = "Зона «Дом» не настроена"
+
+    fun format(
+        zones: List<PrivacyZone>,
+        isMaskingEnabled: Boolean = true,
+    ): PrivacyMaskDisplayStatus {
+        val activeZones = zones.filter { it.active }
+        if (activeZones.isEmpty()) {
+            return PrivacyMaskDisplayStatus(
+                hasActiveZones = false,
+                activeZoneCount = 0,
+                primaryRadiusLabelRu = null,
+                badgeTextRu = NOT_CONFIGURED_RU,
+                toggleLabelRu = NOT_CONFIGURED_RU,
+                settingsSubtitleRu = "Скрыть домашний адрес на карте",
+                helperHintRu = "Настройте зону «Дом», чтобы скрыть адрес на открытке",
+            )
+        }
+        val primary = activeZones.firstOrNull { it.kind == PrivacyZoneKind.HOME } ?: activeZones.first()
+        val radiusLabel = TraVerseUiProjector.formatRadiusMeters(primary.radiusMeters)
+        val badge = if (isMaskingEnabled) "Дом скрыт ($radiusLabel)" else "Полный трек"
+        val settingsSub = if (activeZones.size == 1) {
+            "Дом скрыт ($radiusLabel)"
+        } else {
+            "Дом скрыт ($radiusLabel) · зон: ${activeZones.size}"
+        }
+        return PrivacyMaskDisplayStatus(
+            hasActiveZones = true,
+            activeZoneCount = activeZones.size,
+            primaryRadiusLabelRu = radiusLabel,
+            badgeTextRu = badge,
+            toggleLabelRu = "Скрыть дом ($radiusLabel)",
+            settingsSubtitleRu = settingsSub,
+            helperHintRu = null,
+        )
+    }
+}
+
+@Immutable
+data class PendingNewBikeSave(
+    val wearDraft: PendingBikeWearDraft,
+)
+
+object BikeSaveWearPersistenceHelper {
+    /**
+     * INVARIANT (P1-3): When saving the first bike, unowned historical rides MUST be assigned to
+     * [bikeId] STRICTLY BEFORE reading [resolveBikeTotalKm] and persisting [PendingNewBikeSave.wearDraft],
+     * so `initialChainKm` / `initialPadsKm` are anchored to the real post-assignment odometer.
+     */
+    suspend fun onBikeSaved(
+        bikeId: UuidV7,
+        bikeCountAfterSave: Int,
+        pendingNewBike: PendingNewBikeSave?,
+        assignUnownedRides: suspend (UuidV7) -> Int,
+        resolveBikeTotalKm: suspend (UuidV7) -> Double,
+        persistWearOffsets: (UuidV7, BikeWearOffsets) -> Unit,
+    ): Boolean {
+        val assigned = if (bikeCountAfterSave <= 1) {
+            runCatching { assignUnownedRides(bikeId) }.getOrDefault(0)
+        } else {
+            0
+        }
+        if (pendingNewBike != null) {
+            val totalKm = runCatching { resolveBikeTotalKm(bikeId) }.getOrDefault(0.0).coerceAtLeast(0.0)
+            val offsets = BikeGarageWearHelper.buildOffsetsForDraft(totalKm, pendingNewBike.wearDraft)
+            persistWearOffsets(bikeId, offsets)
+        }
+        return assigned > 0 || pendingNewBike != null
+    }
+}
+
+@Immutable
 data class GarageBikePillItem(
     val id: UuidV7,
     val name: String,
@@ -1488,7 +1571,7 @@ object TraVerseUiProjector {
         }
         val hasConfirmedCenter = hasExisting || selectedCenter != null
         val centerStatusText = when {
-            hasExisting -> "Центр зоны «${editingZone?.name ?: "Дом"}» защищён"
+            hasExisting -> "Центр зоны «${editingZone?.name ?: "Дом"}» зафиксирован для защиты приватности; вы можете изменить радиус или удалить и создать зону заново"
             selectedCenter != null -> "Точка выбрана на карте"
             else -> "Сдвиньте карту под метку «Дом»"
         }

@@ -125,6 +125,7 @@ fun AtlasMapBackdrop(
     privacyRadiusFraction: Float = 0.0f,
     privacyCenter: com.traverse.domain.model.GeoCoordinate? = null,
     privacyRadiusMeters: Double = 0.0,
+    isPrivacyCenterLocked: Boolean = false,
     overlayLabel: String? = null,
 ) {
     val host = LocalMapHost.current
@@ -148,6 +149,7 @@ fun AtlasMapBackdrop(
                 backdrop = style,
                 privacyCenter = privacyCenter,
                 privacyRadiusMeters = privacyRadiusMeters,
+                isPrivacyCenterLocked = isPrivacyCenterLocked,
             )
         } else {
             IllustratedMapBackdrop(style, privacyRadiusFraction)
@@ -541,19 +543,23 @@ fun TraVerseElevationChart(
 
     val scrubModifier = if (onScrubFractionChange != null && safeSamples.size >= 2) {
         Modifier
-            .pointerInput(safeSamples.size) {
+            .pointerInput(safeSamples.size, theme.metrics.spacingMd) {
+                val hPad = theme.metrics.spacingMd.toPx()
+                val usableW = (size.width - hPad * 2f).coerceAtLeast(1f)
                 detectTapGestures { offset ->
-                    val frac = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    val frac = ((offset.x - hPad) / usableW).coerceIn(0f, 1f)
                     latestOnScrub?.invoke(frac)
                 }
             }
-            .pointerInput(safeSamples.size) {
+            .pointerInput(safeSamples.size, theme.metrics.spacingMd) {
+                val hPad = theme.metrics.spacingMd.toPx()
+                val usableW = (size.width - hPad * 2f).coerceAtLeast(1f)
                 detectHorizontalDragGestures(
                     onDragEnd = { latestOnScrub?.invoke(null) },
                     onDragCancel = { latestOnScrub?.invoke(null) },
                 ) { change, _ ->
                     change.consume()
-                    val frac = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    val frac = ((change.position.x - hPad) / usableW).coerceIn(0f, 1f)
                     latestOnScrub?.invoke(frac)
                 }
             }
@@ -571,6 +577,8 @@ fun TraVerseElevationChart(
             .drawWithCache {
                 val w = size.width
                 val h = size.height
+                val hPadPx = theme.metrics.spacingMd.toPx()
+                val plotW = (w - hPadPx * 2f).coerceAtLeast(1f)
                 val strongPx = theme.strongBorder.toPx()
                 val hairlinePx = theme.hairlineBorder.toPx()
                 val spacingSmPx = theme.metrics.spacingSm.toPx()
@@ -591,7 +599,7 @@ fun TraVerseElevationChart(
                             peakVal = elev
                             peakIdx = idx
                         }
-                        val x = w * (idx.toFloat() / lastIdx.toFloat())
+                        val x = hPadPx + plotW * (idx.toFloat() / lastIdx.toFloat())
                         val normalized = if (maxElev - minElev <= 0.01) {
                             0.5f
                         } else {
@@ -603,7 +611,7 @@ fun TraVerseElevationChart(
                     points = built
                     peak = built[peakIdx]
                 } else {
-                    points = listOf(Offset(0f, h * 0.72f), Offset(w, h * 0.72f))
+                    points = listOf(Offset(hPadPx, h * 0.72f), Offset(w - hPadPx, h * 0.72f))
                     peak = null
                 }
 
@@ -615,8 +623,8 @@ fun TraVerseElevationChart(
                 }
                 val fillPath = Path().apply {
                     addPath(linePath)
-                    lineTo(w, h)
-                    lineTo(0f, h)
+                    lineTo(points.last().x, h)
+                    lineTo(points.first().x, h)
                     close()
                 }
                 val fillBrush = Brush.verticalGradient(

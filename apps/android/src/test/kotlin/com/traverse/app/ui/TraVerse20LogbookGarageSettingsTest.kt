@@ -5,7 +5,10 @@ import com.traverse.adapters.redactor.TraVerseRedactor
 import com.traverse.app.di.BikeWearOffsets
 import com.traverse.app.di.SqliteMaintenanceScheduleStore
 import com.traverse.app.ui.components.AtlasBackdropStyle
+import com.traverse.app.ui.components.FogUnionGeometryCache
+import com.traverse.app.ui.components.LiveMapCameraPolicy
 import com.traverse.app.ui.components.LiveMapOverlayPolicy
+import com.traverse.app.ui.components.SparseFogUnionBuilder
 import com.traverse.app.ui.components.bikeWearColorByRemainingResource
 import com.traverse.app.ui.components.bikeWearStatusBadgeByRemainingRu
 import com.traverse.app.ui.components.detectBike3DComponentTap
@@ -17,8 +20,11 @@ import com.traverse.app.ui.flows.JournalSegment
 import com.traverse.app.ui.flows.RideDetailTrackGeoJsonBuilder
 import com.traverse.app.ui.flows.RideHistoryUiFormatter
 import com.traverse.app.ui.model.BikeGarageWearHelper
+import com.traverse.app.ui.model.BikeSaveWearPersistenceHelper
 import com.traverse.app.ui.model.GarageWearComponent
 import com.traverse.app.ui.model.PendingBikeWearDraft
+import com.traverse.app.ui.model.PendingNewBikeSave
+import com.traverse.app.ui.model.PrivacyZoneStatusFormatter
 import com.traverse.app.ui.model.TraVerseUiProjector
 import com.traverse.app.ui.navigation.RootTab
 import com.traverse.app.ui.navigation.TraVerseDestination
@@ -40,6 +46,7 @@ import com.traverse.domain.model.Ride
 import com.traverse.domain.model.RideProvenance
 import com.traverse.domain.model.RideSummary
 import com.traverse.domain.model.SourceProvider
+import com.traverse.domain.model.Track
 import com.traverse.domain.model.TrackPoint
 import com.traverse.domain.model.TrackSegment
 import com.traverse.domain.model.UuidV7Generator
@@ -313,8 +320,21 @@ class TraVerse20LogbookGarageSettingsTest {
                 )
                 assertTrue(eraSpec.showPrivacyZoneChip)
                 assertEquals("ДОМ СКРЫТ", eraSpec.headerBadgeText)
+                assertEquals("Дом скрыт (500 м)", eraSpec.privacyBadgeText)
                 assertTrue(eraSpec.headlineText.startsWith("Москва"))
                 assertTrue(eraSpec.islandStatText.contains("12,4 км"))
+
+                // Honest status when 0 privacy zones are configured -> NEVER claims «Дом скрыт»
+                val noZoneSpec = AtlasTimeLapseUiFormatter.buildEraPostcardSpec(
+                    regionName = "Москва",
+                    snapshot = ready.snapshot,
+                    activePrivacyZones = emptyList(),
+                    hexCenterResolver = { coords[it] },
+                    neighborResolver = HexNeighborResolver { listOf(it) },
+                )
+                assertFalse(noZoneSpec.showPrivacyZoneChip)
+                assertEquals("ЭПОХА АТЛАСА", noZoneSpec.headerBadgeText)
+                assertEquals("Зона «Дом» не настроена", noZoneSpec.privacyBadgeText)
             } finally {
                 closeDb()
             }
@@ -463,6 +483,7 @@ class TraVerse20LogbookGarageSettingsTest {
             "ZIP-SLIP",
             "★",
             "Продолжить бесплатно ×",
+            "Остров H3",
         )
         for (fileName in checkedFiles) {
             val file = File(screensDir, fileName)
@@ -475,5 +496,238 @@ class TraVerse20LogbookGarageSettingsTest {
                 )
             }
         }
+        val mainActivityFile = File(screensDir.parentFile?.parentFile, "MainActivity.kt")
+        assertTrue(mainActivityFile.isFile, "Expected MainActivity.kt to exist")
+        assertFalse(mainActivityFile.readText(Charsets.UTF_8).contains("Остров H3"))
+    }
+
+    @Test
+    fun privacyZoneEditorBlocksGpsFollowAndLocksExistingZoneCenterAndHonestStatus() {
+        // QA P1 #1: GPS follow updates NEVER hijack camera in PRIVACY_ZONE_EDIT; existing zone locks scroll & center.
+        assertFalse(LiveMapCameraPolicy.shouldApplyFollowCameraUpdate(AtlasBackdropStyle.PRIVACY_ZONE_EDIT))
+        assertTrue(LiveMapCameraPolicy.shouldApplyFollowCameraUpdate(AtlasBackdropStyle.STANDARD_QUEST))
+        assertTrue(LiveMapCameraPolicy.shouldEnableMapScrollGestures(AtlasBackdropStyle.PRIVACY_ZONE_EDIT, isPrivacyCenterLocked = false))
+        assertFalse(LiveMapCameraPolicy.shouldEnableMapScrollGestures(AtlasBackdropStyle.PRIVACY_ZONE_EDIT, isPrivacyCenterLocked = true))
+        assertTrue(LiveMapCameraPolicy.shouldPropagateCameraMoveToPrivacyCenter(AtlasBackdropStyle.PRIVACY_ZONE_EDIT, isPrivacyCenterLocked = false))
+        assertFalse(LiveMapCameraPolicy.shouldPropagateCameraMoveToPrivacyCenter(AtlasBackdropStyle.PRIVACY_ZONE_EDIT, isPrivacyCenterLocked = true))
+
+        val zoneId = UuidV7Generator(Clock { 1_770_000_000_000L }, Random(9)).next()
+        val zone1500 = PrivacyZone(
+            id = zoneId,
+            name = "Дом",
+            kind = PrivacyZoneKind.HOME,
+            centerLatDeg = 55.742,
+            centerLonDeg = 37.602,
+            radiusMeters = 1_500.0,
+            jitterLatDeg = 0.0005,
+            jitterLonDeg = 0.0005,
+            createdAtMs = 1_770_000_000_000L,
+            active = true,
+        )
+        val existingProjection = TraVerseUiProjector.projectPrivacyZone(
+            state = PrivacyZoneUiState(zones = listOf(zone1500), accessState = AccessState.FREE, hasLoaded = true),
+            sliderFractionOverride = null,
+            selectedCenter = GeoCoordinate(59.93, 30.33), // unrelated map center must NOT overwrite existing zone center
+            editingPrivacyZoneId = zoneId.value,
+        )
+        assertTrue(existingProjection.hasExistingZone)
+        assertEquals(zone1500.effectiveCenterLatDeg, existingProjection.center?.latDeg)
+        assertEquals(zone1500.effectiveCenterLonDeg, existingProjection.center?.lonDeg)
+        assertTrue(existingProjection.centerStatusText.contains("зафиксирован"))
+
+        // QA P1 #2: Honest Privacy Zone status — 0 zones NEVER says «Дом скрыт»; 1500m shows real «1,5 км».
+        val emptyStatus = PrivacyZoneStatusFormatter.format(emptyList(), isMaskingEnabled = true)
+        assertFalse(emptyStatus.hasActiveZones)
+        assertEquals("Зона «Дом» не настроена", emptyStatus.badgeTextRu)
+        assertEquals("Зона «Дом» не настроена", emptyStatus.toggleLabelRu)
+        assertFalse(emptyStatus.badgeTextRu.contains("Дом скрыт"))
+        assertFalse(emptyStatus.toggleLabelRu.contains("500 м"))
+
+        val activeStatus = PrivacyZoneStatusFormatter.format(listOf(zone1500), isMaskingEnabled = true)
+        assertTrue(activeStatus.hasActiveZones)
+        assertEquals("1,5 км", activeStatus.primaryRadiusLabelRu)
+        assertEquals("Дом скрыт (1,5 км)", activeStatus.badgeTextRu)
+        assertEquals("Скрыть дом (1,5 км)", activeStatus.toggleLabelRu)
+        assertEquals("Дом скрыт (1,5 км)", activeStatus.settingsSubtitleRu)
+    }
+
+    @Test
+    fun firstBikeWith500KmPriorRidesPreservesInitialChainKmAndPaywallRejectClearsPendingDraft() = runBlocking {
+        val tempRoot = Files.createTempDirectory("trv-pr7a-p1-3-unowned-").toFile()
+        try {
+            val clock = Clock { 1_770_000_000_000L }
+            val idGen = UuidV7Generator(clock, Random(91))
+            val (repo, closeDb) = openTestStorage(tempRoot)
+            try {
+                // Seed 500 km of unowned historical rides imported before the user creates their first bike
+                val riderId = idGen.next()
+                val histRideId = idGen.next()
+                repo.saveRide(
+                    Ride(
+                        id = histRideId,
+                        riderId = riderId,
+                        bikeId = null,
+                        title = "Исторический импорт",
+                        startedAtMs = 1_769_000_000_000L,
+                        endedAtMs = 1_769_050_000_000L,
+                        distanceMeters = 500_000.0,
+                        startH3Res8 = HexId(0x881f1d4817fffffL),
+                        unlockedHexIds = setOf(HexId(0x8a1f1d481707fffL)),
+                        res7FilterHexIds = setOf(HexId(0x871f1d481ffffffL)),
+                        track = Track(
+                            id = idGen.next(),
+                            rideId = histRideId,
+                            segments = listOf(
+                                TrackSegment(
+                                    index = 0,
+                                    points = listOf(
+                                        TrackPoint(55.75, 37.61, 1_769_000_000_000L),
+                                        TrackPoint(55.76, 37.62, 1_769_050_000_000L),
+                                    ),
+                                ),
+                            ),
+                        ),
+                        provenance = RideProvenance(
+                            sourceProvider = SourceProvider.NATIVE_GPS,
+                            integrityFlag = IntegrityFlag.CLEAN,
+                        ),
+                    ),
+                )
+
+                val bike1Id = idGen.next()
+                repo.saveBike(
+                    Bike(
+                        id = bike1Id,
+                        name = "Canyon Grizl CF 7",
+                        brand = BikeValhallaProfile.LIGHT_GRAVEL.storageCode,
+                        isPrimary = true,
+                        cumulativeDistanceMeters = 0.0,
+                        createdAtMs = clock.nowEpochMs(),
+                    ),
+                )
+                val store = SqliteMaintenanceScheduleStore(repo, idGen, clock)
+
+                // (a) Create 1st bike with initialChainKm = 120 when 500 km unowned rides exist -> MUST stay 120 km (NOT 620 km!)
+                val pendingCreate = PendingNewBikeSave(
+                    wearDraft = PendingBikeWearDraft(
+                        initialChainKm = 120.0,
+                        chainLimitKm = 500.0,
+                        initialPadsKm = 300.0,
+                        padsLimitKm = 2500.0,
+                    ),
+                )
+                BikeSaveWearPersistenceHelper.onBikeSaved(
+                    bikeId = bike1Id,
+                    bikeCountAfterSave = 1,
+                    pendingNewBike = pendingCreate,
+                    assignUnownedRides = { repo.assignUnownedMainRidesToBike(it) },
+                    resolveBikeTotalKm = { id ->
+                        val b = repo.getBikeById(id)
+                        (b?.cumulativeDistanceMeters ?: 0.0) / 1000.0
+                    },
+                    persistWearOffsets = { id, offsets -> store.setWearOffsets(id, offsets) },
+                )
+
+                val updatedBike1 = assertNotNull(repo.getBikeById(bike1Id))
+                assertEquals(500_000.0, updatedBike1.cumulativeDistanceMeters, 1.0)
+                val storeReloaded = SqliteMaintenanceScheduleStore(repo, idGen, clock)
+                val offsetsAfterCreate = storeReloaded.getWearOffsets(bike1Id)
+                assertEquals(120.0, offsetsAfterCreate.chainCurrentKm(bikeTotalKm = 500.0), 0.1)
+                assertEquals(300.0, offsetsAfterCreate.padsCurrentKm(bikeTotalKm = 500.0), 0.1)
+
+                // (b) Free paywall rejects adding bike #2 -> pendingNewBikeSave cleared to null; editing bike #1 does NOT overwrite its wear
+                var pendingAfterPaywall: PendingNewBikeSave? = PendingNewBikeSave(
+                    wearDraft = PendingBikeWearDraft(initialChainKm = 0.0, chainLimitKm = 300.0, initialPadsKm = 0.0, padsLimitKm = 1500.0),
+                )
+                // Simulate PaywallRequired clearing pending state
+                pendingAfterPaywall = null
+                BikeSaveWearPersistenceHelper.onBikeSaved(
+                    bikeId = bike1Id,
+                    bikeCountAfterSave = 1,
+                    pendingNewBike = pendingAfterPaywall,
+                    assignUnownedRides = { repo.assignUnownedMainRidesToBike(it) },
+                    resolveBikeTotalKm = { (repo.getBikeById(it)?.cumulativeDistanceMeters ?: 0.0) / 1000.0 },
+                    persistWearOffsets = { id, offsets -> store.setWearOffsets(id, offsets) },
+                )
+                val offsetsAfterEdit = storeReloaded.getWearOffsets(bike1Id)
+                assertEquals(120.0, offsetsAfterEdit.chainCurrentKm(bikeTotalKm = 500.0), 0.1)
+                assertEquals(300.0, offsetsAfterEdit.padsCurrentKm(bikeTotalKm = 500.0), 0.1)
+            } finally {
+                closeDb()
+            }
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun sparseMarchingSquaresVectorUnionFog25KmLCorridorHasZeroPinchesAndCachesByRevision() {
+        assertTrue(SparseFogUnionBuilder.STEP_METERS <= 45.0)
+        assertEquals(42.0, SparseFogUnionBuilder.STEP_METERS, 0.001)
+        assertEquals(92.0, SparseFogUnionBuilder.CELL_RADIUS_METERS, 0.001)
+        assertEquals(0.0f, SparseFogUnionBuilder.HEX_INTERIOR_OPACITY, 0.0001f)
+        assertEquals(2.0f, SparseFogUnionBuilder.FRONTIER_STROKE_WIDTH_DP, 0.0001f)
+
+        // Bijective Long coordinate packing across negative & positive quadrants (0 collisions)
+        val packedKeys = HashSet<Long>()
+        for (ix in listOf(-50_000, -1, 0, 1, 50_000)) {
+            for (iy in listOf(-50_000, -1, 0, 1, 50_000)) {
+                assertTrue(packedKeys.add(SparseFogUnionBuilder.packGridKey(ix, iy)), "Collision at ($ix, $iy)")
+            }
+        }
+
+        // Build a 25 km L-shaped cycling corridor (12.5 km North + 12.5 km East, 100 m H3 spacing -> 251 centers)
+        val originLat = 55.7558
+        val originLon = 37.6173
+        val metersPerDegLat = 111_320.0
+        val metersPerDegLon = metersPerDegLat * kotlin.math.cos(Math.toRadians(originLat))
+        val corridor = ArrayList<GeoCoordinate>(251)
+        for (i in 0..125) {
+            corridor.add(GeoCoordinate(originLat + (i * 100.0) / metersPerDegLat, originLon))
+        }
+        val cornerLat = originLat + (125 * 100.0) / metersPerDegLat
+        for (j in 1..125) {
+            corridor.add(GeoCoordinate(cornerLat, originLon + (j * 100.0) / metersPerDegLon))
+        }
+
+        val cache = FogUnionGeometryCache()
+        var computeCalls = 0
+        val rev = SparseFogUnionBuilder.computeCentersRevision(corridor)
+        val union = cache.getOrCompute(rev, 0L) {
+            computeCalls++
+            SparseFogUnionBuilder.build(corridor, cellsRevision = rev, privacyZonesSignature = 0L)
+        }
+        val cachedAgain = cache.getOrCompute(rev, 0L) {
+            computeCalls++
+            SparseFogUnionBuilder.build(corridor, cellsRevision = rev, privacyZonesSignature = 0L)
+        }
+        assertEquals(1, computeCalls, "FogUnionGeometryCache must hit on identical (revision, privacyZonesSignature)")
+        assertEquals(union, cachedAgain)
+
+        // 100% continuous 25 km L-corridor: exactly 1 merged outer perimeter, 0 internal pinches/honeycomb holes!
+        assertEquals(1, union.exploredOuterRings.size, "25 km L-corridor must merge into a single continuous union contour")
+        assertTrue(union.unexploredInnerRings.isEmpty(), "25 km L-corridor must have 0 internal honeycomb holes/pinches")
+        assertEquals(1, union.frontierRings.size)
+
+        val maskFc = SparseFogUnionBuilder.buildMaskFeatureCollection(union)
+        val frontierFc = SparseFogUnionBuilder.buildFrontierFeatureCollection(union)
+        assertEquals(1, maskFc.features()?.size)
+        assertEquals(1, frontierFc.features()?.size)
+
+        // Verify Privacy Zone masking removes cells inside the zone from the union
+        val midZone = PrivacyZone(
+            id = UuidV7Generator(Clock { 1_770_000_000_000L }, Random(44)).next(),
+            name = "Дом",
+            kind = PrivacyZoneKind.HOME,
+            centerLatDeg = cornerLat,
+            centerLonDeg = originLon,
+            radiusMeters = 500.0,
+            jitterLatDeg = 0.0,
+            jitterLonDeg = 0.0,
+            createdAtMs = 1_770_000_000_000L,
+            active = true,
+        )
+        val maskedUnion = SparseFogUnionBuilder.build(corridor, maskedPrivacyZones = listOf(midZone))
+        assertEquals(2, maskedUnion.exploredOuterRings.size, "500 m Privacy Zone at L-corner must split corridor into 2 clean outer contours")
     }
 }

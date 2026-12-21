@@ -64,10 +64,13 @@ import com.traverse.adapters.nativebridge.NativeFogCellInput
 import com.traverse.adapters.nativebridge.NativeFogPrepAdapter
 import com.traverse.adapters.nativebridge.NativeFogViewport
 import com.traverse.app.di.OverviewBasemapExtractor
+import com.traverse.app.ui.components.FogUnionGeometry
+import com.traverse.app.ui.components.FogUnionGeometryCache
 import com.traverse.app.ui.components.LiveMapCameraPolicy
 import com.traverse.app.ui.components.LiveMapHost
 import com.traverse.app.ui.components.LocalMapHost
 import com.traverse.app.ui.components.OSM_ATTRIBUTION
+import com.traverse.app.ui.components.SparseFogUnionBuilder
 import com.traverse.app.ui.components.TraVerseFogStylePolicy
 import com.traverse.app.ui.components.hairlineBorder
 import com.traverse.app.ui.components.offlineStyle
@@ -76,6 +79,7 @@ import com.traverse.app.ui.components.strongBorder
 import com.traverse.app.ui.io.MilestonePostcardLayout
 import com.traverse.app.ui.io.MilestonePostcardSpec
 import com.traverse.app.ui.io.PostcardGeometryLayout
+import com.traverse.app.ui.model.PrivacyZoneStatusFormatter
 import com.traverse.app.ui.model.TraVerseUiProjector
 import com.traverse.designsystem.components.TvHapticCue
 import com.traverse.designsystem.components.TvHaptics
@@ -111,6 +115,7 @@ import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
+import org.maplibre.android.style.sources.GeoJsonSource
 
 object AtlasTimeLapseUiFormatter {
     fun formatTopCounterRu(keyframe: TimeLapseKeyframe?): String {
@@ -183,15 +188,15 @@ object AtlasTimeLapseUiFormatter {
         )
         val eraDate = formatDateLabelCleanRu(snapshot.keyframe.dateLabelRu)
         val kmText = TraVerseUiProjector.formatDecimalCommaRu(snapshot.keyframe.cumulativeDistanceKm, 1)
-        val hasPrivacyZone = activePrivacyZones.any { it.active } || snapshot.maskedPrivacyZoneHexCount > 0
+        val privacyStatus = PrivacyZoneStatusFormatter.format(activePrivacyZones, isMaskingEnabled = true)
         return base.copy(
             headlineText = "$regionName · $eraDate",
             islandStatText = "$kmText км · +${formatHexCountRu(snapshot.keyframe.cumulativeHexCount)}",
             unlockedHexesText = "${formatRideCountRu(snapshot.keyframe.cumulativeRideCount)} · Связная зона ${TraVerseUiProjector.formatIntSpaced(evaluation.islandStats.largestIslandCount)}",
             achievementBadgeText = eraDate.uppercase(Locale("ru", "RU")),
-            headerBadgeText = if (hasPrivacyZone) "ДОМ СКРЫТ" else "ЭПОХА АТЛАСА",
-            privacyBadgeText = if (hasPrivacyZone) "Зона «Дом» скрыта" else "Локальный рендер",
-            showPrivacyZoneChip = hasPrivacyZone,
+            headerBadgeText = if (privacyStatus.hasActiveZones) "ДОМ СКРЫТ" else "ЭПОХА АТЛАСА",
+            privacyBadgeText = privacyStatus.badgeTextRu,
+            showPrivacyZoneChip = privacyStatus.hasActiveZones,
             attributionText = PostcardGeometryLayout.OSM_ATTRIBUTION_TEXT,
         )
     }
@@ -201,6 +206,7 @@ object AtlasTimeLapseUiFormatter {
 fun AtlasTimeLapseScreen(
     state: AtlasTimeLapseUiState,
     regionName: String,
+    activePrivacyZones: List<PrivacyZone> = emptyList(),
     statusMessage: String?,
     statusTone: TvToastTone,
     isExportingPostcard: Boolean,
@@ -212,6 +218,7 @@ fun AtlasTimeLapseScreen(
     onSelectSpeed: (TimeLapsePlaybackSpeed) -> Unit,
     onShareEraPostcard: () -> Unit,
     onStartFirstRide: () -> Unit,
+    onOpenPrivacyZones: (() -> Unit)? = null,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -256,6 +263,7 @@ fun AtlasTimeLapseScreen(
             AtlasTimeLapseLiveMapView(
                 host = host,
                 visibleHexes = state.visibleHexes,
+                maskedPrivacyZones = if (state.maskPrivacyZones) activePrivacyZones else emptyList(),
                 reduceMotion = reduceMotion,
             )
         } else {
@@ -406,23 +414,41 @@ fun AtlasTimeLapseScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            // Privacy Zone indicator (always ON by default)
-                            if (state.maskPrivacyZones) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    TvIconView(
-                                        icon = TvIcon.Shield,
-                                        size = theme.metrics.spacingLg,
-                                        tint = theme.colors.wearOk,
-                                    )
-                                    Text(
-                                        text = "Дом скрыт",
-                                        style = theme.typography.captionMetric.textStyle,
-                                        color = theme.colors.inkSecondary,
-                                    )
-                                }
+                            // Honest Privacy Zone indicator: never claim «Дом скрыт» when 0 zones are configured.
+                            val privacyStatus = remember(activePrivacyZones, state.maskPrivacyZones) {
+                                PrivacyZoneStatusFormatter.format(
+                                    zones = activePrivacyZones,
+                                    isMaskingEnabled = state.maskPrivacyZones,
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .then(
+                                        if (!privacyStatus.hasActiveZones && onOpenPrivacyZones != null) {
+                                            Modifier.clickable(onClick = onOpenPrivacyZones)
+                                        } else {
+                                            Modifier
+                                        },
+                                    ),
+                                horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                TvIconView(
+                                    icon = TvIcon.Shield,
+                                    size = theme.metrics.spacingLg,
+                                    tint = if (privacyStatus.hasActiveZones && state.maskPrivacyZones) {
+                                        theme.colors.wearOk
+                                    } else {
+                                        theme.colors.inkTertiary
+                                    },
+                                )
+                                Text(
+                                    text = privacyStatus.badgeTextRu,
+                                    style = theme.typography.captionMetric.textStyle,
+                                    color = theme.colors.inkSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
 
@@ -498,13 +524,13 @@ fun AtlasTimeLapseScreen(
                                 }
                             }
 
-                            // Step back / forward compact controls (helpful especially when Reduce Motion is enabled)
+                            // Restart from beginning (↺)
                             Surface(
                                 modifier = Modifier
                                     .size(controlSize)
                                     .semantics {
                                         role = Role.Button
-                                        contentDescription = "Предыдущий шаг"
+                                        contentDescription = "Сначала"
                                     },
                                 shape = RoundedCornerShape(theme.metrics.radiusMd),
                                 color = theme.colors.surfaceElevated,
@@ -514,12 +540,12 @@ fun AtlasTimeLapseScreen(
                                         .fillMaxSize()
                                         .clickable(enabled = state.currentKeyframeIndex > 0) {
                                             TvHaptics.perform(view, TvHapticCue.Selection)
-                                            onStepDelta(-1)
+                                            onScrubToKeyframe(0)
                                         },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     TvIconView(
-                                        icon = TvIcon.Back,
+                                        icon = TvIcon.Refresh,
                                         size = theme.metrics.spacingLg,
                                         tint = if (state.currentKeyframeIndex > 0) theme.colors.inkPrimary else theme.colors.inkTertiary,
                                     )
@@ -668,6 +694,7 @@ private fun AtlasTimeLapseSparkline(
 private fun AtlasTimeLapseLiveMapView(
     host: LiveMapHost,
     visibleHexes: List<TimedHexUnlock>,
+    maskedPrivacyZones: List<PrivacyZone>,
     reduceMotion: Boolean,
 ) {
     val context = LocalContext.current
@@ -704,17 +731,14 @@ private fun AtlasTimeLapseLiveMapView(
             onCreate(null)
         }
     }
-    val controller = remember(view) { MapEngineController() }
-    // INVARIANT: isolated fogPrepAdapter ensures Time-Lapse playback never mutates or corrupts live Atlas fog state.
-    val timeLapseFogPrep = remember(graph) { NativeFogPrepAdapter(graph.nativeFogPrepBridge) }
+    // INVARIANT: isolated FogUnionGeometryCache ensures Time-Lapse scrubbing never mutates live Atlas fog state.
+    val timeLapseUnionCache = remember(view) { FogUnionGeometryCache(maxEntries = 16) }
     var map by remember(view) { mutableStateOf<MapLibreMap?>(null) }
     var style by remember(view) { mutableStateOf<Style?>(null) }
-    var viewport by remember(view) { mutableStateOf<NativeFogViewport?>(null) }
-    var cellVersion by remember { mutableIntStateOf(0) }
 
     AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
 
-    DisposableEffect(view, timeLapseFogPrep) {
+    DisposableEffect(view) {
         var alive = true
         var started = false
         var resumed = false
@@ -743,26 +767,16 @@ private fun AtlasTimeLapseLiveMapView(
             override fun onConfigurationChanged(newConfig: Configuration) = Unit
             override fun onLowMemory() = view.onLowMemory()
         }
-        val surface = object : SurfaceHolder.Callback {
-            override fun surfaceCreated(holder: SurfaceHolder) = controller.onSurfaceRecreated()
-            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
-            override fun surfaceDestroyed(holder: SurfaceHolder) = Unit
-        }
-        val holder = (view.renderView as SurfaceView).holder
-        holder.addCallback(surface)
         owner.lifecycle.addObserver(lifecycle)
         context.registerComponentCallbacks(memory)
         view.getMapAsync { if (alive) map = it }
         onDispose {
             alive = false
-            holder.removeCallback(surface)
             owner.lifecycle.removeObserver(lifecycle)
             context.unregisterComponentCallbacks(memory)
             lifecycle.onPause(owner)
             lifecycle.onStop(owner)
             view.onDestroy()
-            controller.close()
-            runBlocking { timeLapseFogPrep.close() }
         }
     }
 
@@ -770,28 +784,12 @@ private fun AtlasTimeLapseLiveMapView(
         val active = map
         var valid = true
         style = null
-        val idle = MapLibreMap.OnCameraIdleListener {
-            active?.let {
-                val b = it.projection.visibleRegion.latLngBounds
-                viewport = NativeFogViewport(
-                    b.latitudeSouth,
-                    b.latitudeNorth,
-                    b.longitudeWest,
-                    b.longitudeEast,
-                    it.cameraPosition.zoom,
-                    it.cameraPosition.tilt.toFloat(),
-                    0.15f,
-                    System.nanoTime(),
-                )
-            }
-        }
         if (active != null) {
             active.uiSettings.isLogoEnabled = false
             active.uiSettings.isAttributionEnabled = true
             active.uiSettings.attributionGravity = Gravity.TOP or Gravity.END
             active.uiSettings.setAttributionTintColor(theme.colors.inkTertiary.toArgb())
             active.uiSettings.isCompassEnabled = false
-            active.addOnCameraIdleListener(idle)
 
             val defaultTarget = LiveMapCameraPolicy.resolveRecenterTarget(
                 hasLocationPermission = false,
@@ -816,24 +814,14 @@ private fun AtlasTimeLapseLiveMapView(
                 theme = theme,
                 relief = false,
             )
-            val fogAnchorLayerId = when {
-                tilesFile != null -> "buildings-3d"
-                overviewTilesFile != null -> "overview-roads"
-                else -> "ground"
-            }
             active.setStyle(Style.Builder().fromJson(styleJson)) { loaded ->
                 if (valid) {
-                    controller.onStyleReloaded()
-                    controller.attachToMap(active, loaded, aboveLayerId = fogAnchorLayerId)
-                    controller.setFogStyle(TraVerseFogStylePolicy.buildFogVisualConfig(theme))
                     style = loaded
-                    idle.onCameraIdle()
                 }
             }
         }
         onDispose {
             valid = false
-            active?.removeOnCameraIdleListener(idle)
         }
     }
 
@@ -851,52 +839,31 @@ private fun AtlasTimeLapseLiveMapView(
         active.uiSettings.setAttributionTintColor(theme.colors.inkTertiary.toArgb())
     }
 
-    LaunchedEffect(timeLapseFogPrep, visibleHexes) {
-        withContext(Dispatchers.Default) {
-            if (!timeLapseFogPrep.open()) return@withContext
-            val cells = visibleHexes.mapNotNull { unlock ->
-                graph.h3.center(unlock.hexId)?.let { center ->
-                    NativeFogCellInput(
-                        unlock.hexId.raw,
-                        graph.h3.parent(unlock.hexId, 8).raw,
-                        center.latDeg,
-                        center.lonDeg,
-                        76f,
-                    )
-                }
-            }
-            timeLapseFogPrep.setExploredCells(cells)
-        }
-        cellVersion++
-    }
-
-    LaunchedEffect(viewport, style, cellVersion) {
-        val vp = viewport ?: return@LaunchedEffect
-        if (style == null || cellVersion == 0) return@LaunchedEffect
-        val result = withContext(Dispatchers.Default) {
-            timeLapseFogPrep.withSyncFrame(vp.copy(generationId = System.nanoTime())) { f ->
-                FogGeometryBuffer(
-                    f.generationId,
-                    f.anchorMercatorX,
-                    f.anchorMercatorY,
-                    f.zoom,
-                    f.cellVerticesXyr,
-                    f.capsuleVertices,
-                    f.culledCellCount,
-                    f.culledCapsuleCount,
-                    FogLodMode.valueOf(f.lodMode.name),
-                    f.dirty,
-                    f.dataVersion,
+    var unionGeometry by remember(view) { mutableStateOf(FogUnionGeometry.EMPTY) }
+    LaunchedEffect(visibleHexes, maskedPrivacyZones) {
+        unionGeometry = withContext(Dispatchers.Default) {
+            val centers = visibleHexes.mapNotNull { unlock -> graph.h3.center(unlock.hexId) }
+            val rev = SparseFogUnionBuilder.computeCentersRevision(centers)
+            val pzSig = SparseFogUnionBuilder.computePrivacyZonesSignature(maskedPrivacyZones)
+            timeLapseUnionCache.getOrCompute(rev, pzSig) {
+                SparseFogUnionBuilder.build(
+                    centers = centers,
+                    maskedPrivacyZones = maskedPrivacyZones,
+                    cellsRevision = rev,
+                    privacyZonesSignature = pzSig,
                 )
             }
         }
-        if (result is FogFrameOutcome.Ready) {
-            controller.updateFogGeometry(
-                result.value,
-                viewportWidthPx = view.width,
-                viewportHeightPx = view.height,
-            )
+    }
+
+    LaunchedEffect(style, unionGeometry) {
+        val loaded = style ?: return@LaunchedEffect
+        val (maskFc, frontierFc) = withContext(Dispatchers.Default) {
+            SparseFogUnionBuilder.buildMaskFeatureCollection(unionGeometry) to
+                SparseFogUnionBuilder.buildFrontierFeatureCollection(unionGeometry)
         }
+        loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID)?.setGeoJson(maskFc)
+        loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID)?.setGeoJson(frontierFc)
     }
 }
 

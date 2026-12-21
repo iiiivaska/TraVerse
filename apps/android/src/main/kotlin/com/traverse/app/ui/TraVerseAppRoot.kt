@@ -97,11 +97,14 @@ import com.traverse.app.ui.io.TraVerseRideRecordingService
 import com.traverse.app.ui.model.BikeGarageIntentFactory
 import com.traverse.app.ui.model.BikeGarageWearHelper
 import com.traverse.app.ui.model.BikeProfileRouteSyncPolicy
+import com.traverse.app.ui.model.BikeSaveWearPersistenceHelper
 import com.traverse.app.ui.model.InitialQuestTriggerPolicy
 import com.traverse.app.ui.model.ManualRoutePackChangePolicy
 import com.traverse.app.ui.model.PendingBikeWearDraft
+import com.traverse.app.ui.model.PendingNewBikeSave
 import com.traverse.app.ui.model.PrivacyZoneChooserAction
 import com.traverse.app.ui.model.PrivacyZoneEditorCoordinator
+import com.traverse.app.ui.model.PrivacyZoneStatusFormatter
 import com.traverse.app.ui.model.RideHudActiveTimer
 import com.traverse.app.ui.model.TraVerseUiProjector
 import com.traverse.app.ui.navigation.RootTab
@@ -226,7 +229,7 @@ fun TraVerseAppRoot(
     var padsWearSliderOverride by remember { mutableStateOf<Float?>(null) }
     var editingGarageBikeId by rememberSaveable { mutableStateOf<String?>(null) }
     var isEditingExistingBike by rememberSaveable { mutableStateOf(false) }
-    var pendingNewBikeWearDraft by remember { mutableStateOf<PendingBikeWearDraft?>(null) }
+    var pendingNewBikeSave by remember { mutableStateOf<PendingNewBikeSave?>(null) }
     var garageUndoSnapshot by remember { mutableStateOf<Pair<UuidV7, BikeWearOffsets>?>(null) }
     var garageUndoMessage by remember { mutableStateOf<String?>(null) }
     var timeLapseStatusMessage by remember { mutableStateOf<String?>(null) }
@@ -972,6 +975,12 @@ fun TraVerseAppRoot(
         territoryEvaluation = evaluation
     }
 
+    LaunchedEffect(garageRootState.errorMessage) {
+        if (!garageRootState.errorMessage.isNullOrBlank()) {
+            pendingNewBikeSave = null
+        }
+    }
+
     LaunchedEffect(navState.current) {
         if (navState.current == TraVerseDestination.DataHub ||
             navState.current == TraVerseDestination.DataMilestoneShareCard ||
@@ -1369,27 +1378,33 @@ fun TraVerseAppRoot(
             appGraph.bikeGarageViewModel.effects.collect { effect ->
                 when (effect) {
                     is BikeGarageEffect.BikeSaved -> {
-                        val wearDraft = pendingNewBikeWearDraft
-                        if (wearDraft != null) {
-                            pendingNewBikeWearDraft = null
-                            // INVARIANT: P1-3 fix — persist initialChainKm & pads wear right after bike row commits in SQLite so values never reset to 0.
-                            val savedBike = appGraph.bikeGarageViewModel.uiState.value.bikes
-                                .firstOrNull { it.bike.id == effect.bikeId }
-                            val totalKm = (savedBike?.computedDistanceMeters ?: 0.0) / 1000.0
-                            val offsets = BikeGarageWearHelper.buildOffsetsForDraft(totalKm, wearDraft)
-                            appGraph.maintenanceStore?.setWearOffsets(effect.bikeId, offsets)
+                        val pendingCreate = pendingNewBikeSave
+                        pendingNewBikeSave = null
+                        val currentBikesCount = appGraph.bikeGarageViewModel.uiState.value.bikes.size
+                        val shouldReload = BikeSaveWearPersistenceHelper.onBikeSaved(
+                            bikeId = effect.bikeId,
+                            bikeCountAfterSave = currentBikesCount,
+                            pendingNewBike = pendingCreate,
+                            assignUnownedRides = { bikeId ->
+                                withContext(Dispatchers.IO) {
+                                    appGraph.storage.assignUnownedMainRidesToBike(bikeId)
+                                }
+                            },
+                            resolveBikeTotalKm = { bikeId ->
+                                withContext(Dispatchers.IO) {
+                                    val storedBike = appGraph.storage.getBikeById(bikeId)
+                                    val ridesMeters = appGraph.storage.getMainRidesOnly()
+                                        .filter { it.bikeId == bikeId }
+                                        .sumOf { it.distanceMeters.coerceAtLeast(0.0) }
+                                    maxOf(storedBike?.cumulativeDistanceMeters ?: 0.0, ridesMeters) / 1000.0
+                                }
+                            },
+                            persistWearOffsets = { bikeId, offsets ->
+                                appGraph.maintenanceStore?.setWearOffsets(bikeId, offsets)
+                            },
+                        )
+                        if (shouldReload) {
                             appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
-                        }
-                        val currentBikes = appGraph.bikeGarageViewModel.uiState.value.bikes
-                        if (currentBikes.size == 1) {
-                            val assigned = withContext(Dispatchers.IO) {
-                                runCatching {
-                                    appGraph.storage.assignUnownedMainRidesToBike(effect.bikeId)
-                                }.getOrDefault(0)
-                            }
-                            if (assigned > 0) {
-                                appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.Load)
-                            }
                         }
                         if (pendingPromotePrimaryBikeId == effect.bikeId) {
                             pendingPromotePrimaryBikeId = null
@@ -1399,6 +1414,7 @@ fun TraVerseAppRoot(
                         refreshDatabaseSummary()
                     }
                     is BikeGarageEffect.BikeDeleted -> {
+                        pendingNewBikeSave = null
                         chainWearSliderOverride = null
                         padsWearSliderOverride = null
                         appGraph.rideHistoryViewModel.onIntent(RideHistoryIntent.Refresh)
@@ -1409,6 +1425,8 @@ fun TraVerseAppRoot(
                         padsWearSliderOverride = null
                     }
                     is BikeGarageEffect.PaywallRequired -> {
+                        // INVARIANT: clear stale pending create draft on Free-tier Paywall so editing bike #1 never overwrites its wear.
+                        pendingNewBikeSave = null
                         navState = navState.navigateTo(TraVerseDestination.PaywallProOffer)
                     }
                     else -> Unit
@@ -2453,6 +2471,7 @@ fun TraVerseAppRoot(
                 AtlasTimeLapseScreen(
                     state = timeLapseState,
                     regionName = regionName,
+                    activePrivacyZones = privacyRootState.zones,
                     statusMessage = timeLapseStatusMessage,
                     statusTone = timeLapseStatusTone,
                     isExportingPostcard = isTimeLapseExporting,
@@ -2481,6 +2500,7 @@ fun TraVerseAppRoot(
                     onStartFirstRide = {
                         navState = navState.selectRootTab(RootTab.ATLAS, isDarkTheme = userDarkThemeEnabled)
                     },
+                    onOpenPrivacyZones = choosePrivacyZone,
                     onClose = { navigateBackOrToTab(RootTab.DATA) },
                 )
             }
@@ -2499,8 +2519,12 @@ fun TraVerseAppRoot(
                         appGraph.rideDetailViewModel.onIntent(RideDetailIntent.Load(targetId))
                     }
                 }
+                val ridePrivacyStatus = remember(privacyRootState.zones) {
+                    PrivacyZoneStatusFormatter.format(privacyRootState.zones)
+                }
                 RideDetailScreen(
                     state = rideDetailState,
+                    primaryPrivacyRadiusLabel = ridePrivacyStatus.primaryRadiusLabelRu,
                     statusMessage = rideDetailStatusMessage,
                     statusTone = rideDetailStatusTone,
                     onBack = { navigateBackOrToTab(RootTab.DATA) },
@@ -2559,10 +2583,18 @@ fun TraVerseAppRoot(
                         },
                     )
                 }
+                val postcardPrivacyStatus = remember(privacyRootState.zones, hideHomeOnMilestonePostcard) {
+                    PrivacyZoneStatusFormatter.format(
+                        zones = privacyRootState.zones,
+                        isMaskingEnabled = hideHomeOnMilestonePostcard,
+                    )
+                }
                 DataMilestoneShareCardScreen(
                     spec = milestoneSpec,
+                    privacyStatus = postcardPrivacyStatus,
                     hideHomeEnabled = hideHomeOnMilestonePostcard,
                     onToggleHideHome = { hideHomeOnMilestonePostcard = it },
+                    onConfigurePrivacyZone = choosePrivacyZone,
                     statusMessage = milestoneShareStatusMessage,
                     statusTone = milestoneShareStatusTone,
                     isRenderingPng = isMilestonePostcardRendering,
@@ -2613,10 +2645,14 @@ fun TraVerseAppRoot(
                     TraVerseUiProjector.projectAtlas(atlasRootState, usePreviewFixtures, activePrivacyZoneCount)
                 }
                 val paywallState by appGraph.paywallViewModel.uiState.collectAsStateWithLifecycle()
+                val settingsPrivacyStatus = remember(privacyRootState.zones) {
+                    PrivacyZoneStatusFormatter.format(privacyRootState.zones)
+                }
                 SettingsHubScreen(
                     atlas = atlas,
                     selectedTheme = themeSelection,
                     hasProAccess = paywallState.accessState.hasProAccess,
+                    privacySubtitleOverride = settingsPrivacyStatus.settingsSubtitleRu,
                     diagnosticsStatusMessage = diagnosticsStatusMessage,
                     diagnosticsStatusTone = diagnosticsStatusTone,
                     onSelectTheme = selectAppTheme,
@@ -2707,7 +2743,12 @@ fun TraVerseAppRoot(
                         installedPackBBox = resolveInstalledPackBBox(),
                     )
                 }
-                val livePrivacyCenter = activeCameraCenter ?: fallbackPackCenter
+                val existingZoneCenter = remember(privacyState.zones, editingPrivacyZoneId) {
+                    privacyState.zones
+                        .find { it.id.value == editingPrivacyZoneId }
+                        ?.let { GeoCoordinate(it.effectiveCenterLatDeg, it.effectiveCenterLonDeg) }
+                }
+                val livePrivacyCenter = existingZoneCenter ?: activeCameraCenter ?: fallbackPackCenter
                 val privacy = remember(
                     privacyState,
                     privacyRadiusSliderOverride,
@@ -2789,16 +2830,19 @@ fun TraVerseAppRoot(
                         appGraph.bikeGarageViewModel.onIntent(BikeGarageIntent.SelectActiveBike(bikeId))
                     },
                     onOpenAddBike = {
+                        pendingNewBikeSave = null
                         editingGarageBikeId = null
                         isEditingExistingBike = false
                         navigateTo(TraVerseDestination.GarageEditBike)
                     },
                     onOpenEditBike = {
+                        pendingNewBikeSave = null
                         editingGarageBikeId = garage.activeBikeId?.value
                         isEditingExistingBike = garage.activeBikeId != null
                         navigateTo(TraVerseDestination.GarageEditBike)
                     },
                     onSelectValhallaProfile = { profile ->
+                        pendingNewBikeSave = null
                         val activeId = garage.activeBikeId ?: return@GarageBikeDetailDefaultScreen
                         appGraph.bikeGarageViewModel.onIntent(
                             BikeGarageIntentFactory.buildUpdateBikeIntent(
@@ -2899,9 +2943,13 @@ fun TraVerseAppRoot(
                     initialPadsKm = initialPadsKm,
                     initialPadsLimitKm = initialPadsLimitKm,
                     bikeId = targetBikeId,
-                    onBack = { navigateBackOrToTab(RootTab.GARAGE) },
+                    onBack = {
+                        pendingNewBikeSave = null
+                        navigateBackOrToTab(RootTab.GARAGE)
+                    },
                     onSave = { name, profile, makePrimary, wearDraft ->
                         if (targetBikeId != null) {
+                            pendingNewBikeSave = null
                             val updatedOffsets = BikeGarageWearHelper.buildOffsetsForDraft(
                                 bikeTotalKm = garage.activeBikeTotalKm,
                                 draft = wearDraft,
@@ -2919,7 +2967,7 @@ fun TraVerseAppRoot(
                                 ),
                             )
                         } else {
-                            pendingNewBikeWearDraft = wearDraft
+                            pendingNewBikeSave = PendingNewBikeSave(wearDraft = wearDraft)
                             appGraph.bikeGarageViewModel.onIntent(
                                 BikeGarageIntent.AddBike(
                                     name = name,

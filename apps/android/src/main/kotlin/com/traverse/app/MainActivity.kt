@@ -221,7 +221,7 @@ class MainActivity : ComponentActivity() {
                         riderId = appGraph.riderId,
                         bikeId = bikeId,
                         questId = appGraph.idGenerator.next(),
-                        title = "Набережные Москвы · Остров H3",
+                        title = "Набережные Москвы · Утренний круг",
                         startedAtMs = nowMs - 3_600_000L,
                         endedAtMs = nowMs,
                         distanceMeters = 28_400.0,

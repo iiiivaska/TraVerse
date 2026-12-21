@@ -13,6 +13,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -25,6 +26,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -423,16 +426,16 @@ fun JournalLogbookScreen(
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(
-                start = theme.metrics.spacingLg,
-                end = theme.metrics.spacingLg,
                 top = theme.metrics.spacingMd,
-                bottom = theme.metrics.touchHudPrimary + theme.metrics.spacing2xl,
+                bottom = theme.metrics.touchHudPrimary + theme.metrics.touchHudSecondary,
             ),
         verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingLg),
     ) {
         // Header: Журнал (title.large) + quick file import (+)
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = theme.metrics.spacingLg),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -473,6 +476,7 @@ fun JournalLogbookScreen(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(horizontal = theme.metrics.spacingLg)
                 .height(segmentHeight),
             shape = RoundedCornerShape(theme.metrics.radiusMd),
             color = theme.colors.surfaceElevated,
@@ -534,11 +538,18 @@ fun JournalLogbookScreen(
             }
 
             JournalSegment.PROGRESS -> {
-                JournalProgressSegmentContent(
-                    dashboard = territoryDashboard,
-                    onOpenTimeLapse = onOpenTimeLapse,
-                    onOpenMilestonePostcard = onOpenMilestonePostcard,
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = theme.metrics.spacingLg),
+                    verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingLg),
+                ) {
+                    JournalProgressSegmentContent(
+                        dashboard = territoryDashboard,
+                        onOpenTimeLapse = onOpenTimeLapse,
+                        onOpenMilestonePostcard = onOpenMilestonePostcard,
+                    )
+                }
             }
         }
     }
@@ -568,13 +579,17 @@ private fun JournalRidesSegmentContent(
 
     val historyError = state.errorMessage
     if (!historyError.isNullOrBlank()) {
-        TvToast(message = historyError, tone = TvToastTone.Error)
+        Box(modifier = Modifier.padding(horizontal = theme.metrics.spacingLg)) {
+            TvToast(message = historyError, tone = TvToastTone.Error)
+        }
     }
 
     when {
         state.isLoading && state.allSummaries.isEmpty() -> {
             Surface(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = theme.metrics.spacingLg),
                 shape = RoundedCornerShape(theme.metrics.radiusLg),
                 color = theme.colors.surfaceCard,
             ) {
@@ -588,28 +603,32 @@ private fun JournalRidesSegmentContent(
         }
 
         state.allSummaries.isEmpty() -> {
-            JournalRidesEmptyState(
-                onStartRide = onStartFirstRide,
-                onImportFiles = onImportFile,
-            )
+            Box(modifier = Modifier.padding(horizontal = theme.metrics.spacingLg)) {
+                JournalRidesEmptyState(
+                    onStartRide = onStartFirstRide,
+                    onImportFiles = onImportFile,
+                )
+            }
         }
 
         else -> {
-            // Calm compact filter strip only when multiple sources/bikes exist
+            // Edge-to-edge horizontal LazyRow filter chips (smooth bleed past screen edge without 16dp hard clip)
             val showFilters = state.allSummaries.size > 1 || state.bikes.size > 1
             if (showFilters) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+                val sourceFilters = remember {
                     listOf(
                         RideSourceFilter.ALL to "Все",
                         RideSourceFilter.NATIVE_GPS to "Записи",
                         RideSourceFilter.FILE_IMPORT to "Импорт",
-                    ).forEach { (filter, label) ->
+                    )
+                }
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = theme.metrics.spacingLg),
+                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    items(sourceFilters, key = { it.first.name }) { (filter, label) ->
                         JournalFilterPill(
                             label = label,
                             selected = state.sourceFilter == filter,
@@ -617,7 +636,7 @@ private fun JournalRidesSegmentContent(
                         )
                     }
                     if (state.bikes.size > 1) {
-                        state.bikes.forEach { bike ->
+                        items(state.bikes, key = { it.id.value }) { bike ->
                             JournalFilterPill(
                                 label = bike.name,
                                 selected = state.bikeFilterId == bike.id,
@@ -633,7 +652,9 @@ private fun JournalRidesSegmentContent(
 
             if (state.filteredSummaries.isEmpty()) {
                 Surface(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = theme.metrics.spacingLg),
                     shape = RoundedCornerShape(theme.metrics.radiusLg),
                     color = theme.colors.surfaceCard,
                     border = if (theme.isDarkAppearance) {
@@ -677,7 +698,9 @@ private fun JournalRidesSegmentContent(
                 }
             } else {
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = theme.metrics.spacingLg),
                     verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXl),
                 ) {
                     monthGroups.forEach { group ->
@@ -1251,6 +1274,7 @@ private fun JournalProgressSegmentContent(
 @Composable
 fun RideDetailScreen(
     state: RideDetailUiState,
+    primaryPrivacyRadiusLabel: String? = null,
     statusMessage: String?,
     statusTone: TvToastTone,
     onBack: () -> Unit,
@@ -1409,6 +1433,7 @@ fun RideDetailScreen(
                     scrubCoordinate = scrubReadout?.coordinate,
                     isMaskPrivacyZonesOnPreview = state.isMaskPrivacyZonesOnPreview,
                     activePrivacyZoneCount = state.activePrivacyZoneCount,
+                    primaryPrivacyRadiusLabel = primaryPrivacyRadiusLabel,
                     onTogglePrivacyPreview = onTogglePrivacyPreview,
                     onOpenTimeLapse = onOpenTimeLapse,
                 )
@@ -1733,6 +1758,7 @@ private fun RideDetailTrackMapHero(
     scrubCoordinate: GeoCoordinate?,
     isMaskPrivacyZonesOnPreview: Boolean,
     activePrivacyZoneCount: Int,
+    primaryPrivacyRadiusLabel: String? = null,
     onTogglePrivacyPreview: () -> Unit,
     onOpenTimeLapse: () -> Unit,
 ) {
@@ -1740,6 +1766,7 @@ private fun RideDetailTrackMapHero(
     val host = LocalMapHost.current
     // ~42% viewport height (280dp tokenized: 64*4 + 24 = 280dp)
     val mapHeight = theme.metrics.touchHudPrimary * 4 + theme.metrics.spacing2xl
+    val densePillBacking = theme.colors.surfaceCard.copy(alpha = 0.96f)
 
     Box(
         modifier = Modifier
@@ -1757,8 +1784,13 @@ private fun RideDetailTrackMapHero(
             RideDetailFallbackTrackCanvas(displaySegments = displaySegments)
         }
 
-        // Top-right quiet Privacy toggle when zones exist
+        // Top-right dense pill Privacy toggle strictly when active zones exist
         if (activePrivacyZoneCount > 0) {
+            val maskedLabel = if (!primaryPrivacyRadiusLabel.isNullOrBlank()) {
+                "Дом скрыт ($primaryPrivacyRadiusLabel)"
+            } else {
+                "Дом скрыт"
+            }
             Surface(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -1769,7 +1801,7 @@ private fun RideDetailTrackMapHero(
                         contentDescription = if (isMaskPrivacyZonesOnPreview) "Показать полный трек" else "Скрыть дом"
                     },
                 shape = RoundedCornerShape(theme.metrics.radiusPill),
-                color = theme.colors.surfaceGlass,
+                color = densePillBacking,
                 border = BorderStroke(theme.hairlineBorder, theme.colors.surfaceGlassStroke),
             ) {
                 Row(
@@ -1785,7 +1817,7 @@ private fun RideDetailTrackMapHero(
                         tint = if (isMaskPrivacyZonesOnPreview) theme.colors.wearOk else theme.colors.inkSecondary,
                     )
                     Text(
-                        text = if (isMaskPrivacyZonesOnPreview) "Дом скрыт" else "Полный трек",
+                        text = if (isMaskPrivacyZonesOnPreview) maskedLabel else "Полный трек",
                         style = theme.typography.captionMetric.textStyle,
                         color = theme.colors.inkPrimary,
                     )
@@ -1793,7 +1825,7 @@ private fun RideDetailTrackMapHero(
             }
         }
 
-        // Bottom-right floating glass Таймлапс button
+        // Bottom-right high-contrast dense pill Таймлапс button
         Surface(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
@@ -1804,7 +1836,7 @@ private fun RideDetailTrackMapHero(
                     contentDescription = "Открыть таймлапс заезда"
                 },
             shape = RoundedCornerShape(theme.metrics.radiusPill),
-            color = theme.colors.surfaceGlass,
+            color = densePillBacking,
             border = BorderStroke(theme.hairlineBorder, theme.colors.surfaceGlassStroke),
         ) {
             Row(
