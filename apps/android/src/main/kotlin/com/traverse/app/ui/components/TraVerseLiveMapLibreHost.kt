@@ -163,7 +163,9 @@ internal object LiveMapOverlayPolicy {
         isExactRouteBuilderActive: Boolean,
         hasPlannedRoute: Boolean,
     ): Boolean {
-        if (backdrop == AtlasBackdropStyle.COLD_START_FOG) return false
+        if (backdrop == AtlasBackdropStyle.COLD_START_FOG || backdrop == AtlasBackdropStyle.PRIVACY_ZONE_EDIT) {
+            return false
+        }
         if (hasPlannedRoute) return true
         return !isManualRouteBuilderActive && !isExactRouteBuilderActive
     }
@@ -210,6 +212,19 @@ internal object LiveMapCameraPolicy {
         isStyleLoaded: Boolean,
     ): Boolean = hasLocationPermission && isStyleLoaded
 
+    fun shouldApplyFollowCameraUpdate(backdrop: AtlasBackdropStyle): Boolean =
+        backdrop != AtlasBackdropStyle.PRIVACY_ZONE_EDIT
+
+    fun shouldEnableMapScrollGestures(
+        backdrop: AtlasBackdropStyle,
+        isPrivacyCenterLocked: Boolean,
+    ): Boolean = !(backdrop == AtlasBackdropStyle.PRIVACY_ZONE_EDIT && isPrivacyCenterLocked)
+
+    fun shouldPropagateCameraMoveToPrivacyCenter(
+        backdrop: AtlasBackdropStyle,
+        isPrivacyCenterLocked: Boolean,
+    ): Boolean = backdrop == AtlasBackdropStyle.PRIVACY_ZONE_EDIT && !isPrivacyCenterLocked
+
     fun resolveRecenterTarget(
         hasLocationPermission: Boolean,
         lastKnownUserLocation: GeoCoordinate?,
@@ -241,6 +256,8 @@ internal class LiveMapHost(
 ) {
     val downloadState: StateFlow<RegionPackDownloadUiState>
         get() = graph.regionPackInstallCoordinator.uiState
+
+    val fogUnionCache: FogUnionGeometryCache = FogUnionGeometryCache()
 
     private val cameraEngine = MapCameraTrackingEngine(
         initialMode = MapCameraTrackingMode.FOLLOW_NORTH_UP,
@@ -479,6 +496,8 @@ internal fun offlineStyle(
     sources += """"exact-waypoint-pins":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
     sources += """"elevation-scrub":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
     sources += """"route":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
+    sources += """"${SparseFogUnionBuilder.SOURCE_FOG_MASK_ID}":{"type":"geojson","data":{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[-180,-85],[180,-85],[180,85],[-180,85],[-180,-85]]]}}]}}"""
+    sources += """"${SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID}":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"""
 
     val layers = mutableListOf<String>()
     layers += """{"id":"ground","type":"background","paint":{"background-color":"${m.groundHex}"}}"""
@@ -571,9 +590,25 @@ internal fun offlineStyle(
             """"fill-extrusion-color":"${m.buildingHex}","fill-extrusion-opacity":0.52,"fill-extrusion-height":["*",["to-number",["get","render_height"],4],${if (relief) 1.5 else 1.0}]""",
             minZoom = regionalMinZoom,
         )
-        // Subtle basemap read-through layers sit above the attached fog CustomLayer (anchored to buildings-3d)
-        // so streets, parks, and rivers remain legible through airy 20% daylight / 50% night fog while staying
-        // color-identical over explored areas.
+    }
+
+    // O(K) Sparse Marching-Squares Vector Union Fog mask sits cleanly above 3D buildings with 0 interior webbing.
+    val fogTargetOpacity = if (theme.isDarkAppearance) {
+        TraVerseFogStylePolicy.DARK_TARGET_FOG_OPACITY
+    } else {
+        TraVerseFogStylePolicy.LIGHT_TARGET_FOG_OPACITY
+    }
+    val frontierTargetOpacity = if (theme.isDarkAppearance) {
+        TraVerseFogStylePolicy.DARK_FRONTIER_STROKE_ALPHA
+    } else {
+        TraVerseFogStylePolicy.LIGHT_FRONTIER_STROKE_ALPHA
+    }
+    layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_MASK_ID}","type":"fill","source":"${SparseFogUnionBuilder.SOURCE_FOG_MASK_ID}","paint":{"fill-color":"${m.fogHex}","fill-opacity":$fogTargetOpacity}}"""
+
+    if (regionalTiles != null) {
+        val regionalMinZoom = if (overviewTiles != null) 7 else null
+        // Subtle basemap read-through layers sit above the vector fog mask so streets, parks, and rivers
+        // remain legible through airy 20% daylight / 50% night fog while staying crisp over explored areas.
         val hintParkOpacity = if (theme.isDarkAppearance) 0.24 else 0.44
         val hintWaterOpacity = if (theme.isDarkAppearance) 0.30 else 0.48
         val hintRoadCasingOpacity = if (theme.isDarkAppearance) 0.28 else 0.40
@@ -619,6 +654,9 @@ internal fun offlineStyle(
             minZoom = regionalMinZoom,
         )
     }
+
+    // Crisp 2dp outer union frontier stroke strictly along merged explored perimeter (zero interior grid).
+    layers += """{"id":"${SparseFogUnionBuilder.LAYER_FOG_FRONTIER_ID}","type":"line","source":"${SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID}","layout":{"line-cap":"round","line-join":"round"},"paint":{"line-color":"${m.frontierStrokeHex}","line-opacity":$frontierTargetOpacity,"line-width":${SparseFogUnionBuilder.FRONTIER_STROKE_WIDTH_DP}}}"""
 
     val amberCss = theme.colors.accentAmber.css()
     layers += """{"id":"manual-hex-fill","type":"fill","source":"manual-hex-polygons","paint":{"fill-color":"$amberCss","fill-opacity":0.30}}"""
@@ -749,6 +787,7 @@ internal fun TraVerseLiveMapLibreHost(
     backdrop: AtlasBackdropStyle,
     privacyCenter: GeoCoordinate?,
     privacyRadiusMeters: Double,
+    isPrivacyCenterLocked: Boolean = false,
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
@@ -850,6 +889,8 @@ internal fun TraVerseLiveMapLibreHost(
     }
 
     val latestIsActiveRideBackdrop by rememberUpdatedState(isActiveRideBackdrop)
+    val latestBackdropForCamera by rememberUpdatedState(backdrop)
+    val latestIsPrivacyCenterLocked by rememberUpdatedState(isPrivacyCenterLocked)
     DisposableEffect(map, theme, relief, tilesFile, overviewTilesFile, packBBox) {
         val active = map
         var valid = true
@@ -858,7 +899,12 @@ internal fun TraVerseLiveMapLibreHost(
             active?.let {
                 val b = it.projection.visibleRegion.latLngBounds
                 val target = it.cameraPosition.target
-                if (target != null && target.latitude.isFinite() && target.longitude.isFinite()) {
+                val shouldUpdateCenter = latestBackdropForCamera != AtlasBackdropStyle.PRIVACY_ZONE_EDIT ||
+                    LiveMapCameraPolicy.shouldPropagateCameraMoveToPrivacyCenter(
+                        backdrop = latestBackdropForCamera,
+                        isPrivacyCenterLocked = latestIsPrivacyCenterLocked,
+                    )
+                if (shouldUpdateCenter && target != null && target.latitude.isFinite() && target.longitude.isFinite()) {
                     host.updateActiveCameraCenter(GeoCoordinate(target.latitude, target.longitude))
                 }
                 viewport = NativeFogViewport(
@@ -871,6 +917,18 @@ internal fun TraVerseLiveMapLibreHost(
                     0.15f,
                     System.nanoTime(),
                 )
+            }
+        }
+        val moveListener = MapLibreMap.OnCameraMoveListener {
+            if (LiveMapCameraPolicy.shouldPropagateCameraMoveToPrivacyCenter(
+                    backdrop = latestBackdropForCamera,
+                    isPrivacyCenterLocked = latestIsPrivacyCenterLocked,
+                )
+            ) {
+                val target = active?.cameraPosition?.target
+                if (target != null && target.latitude.isFinite() && target.longitude.isFinite()) {
+                    host.updateActiveCameraCenter(GeoCoordinate(target.latitude, target.longitude))
+                }
             }
         }
         val moveStarted = MapLibreMap.OnCameraMoveStartedListener { reason ->
@@ -890,6 +948,7 @@ internal fun TraVerseLiveMapLibreHost(
             active.uiSettings.setAttributionTintColor(theme.colors.inkTertiary.toArgb())
             active.uiSettings.isCompassEnabled = false
             active.addOnCameraIdleListener(idle)
+            active.addOnCameraMoveListener(moveListener)
             active.addOnCameraMoveStartedListener(moveStarted)
             val camera = active.cameraPosition
             val debugCamera = host.debugCameraOverride
@@ -930,9 +989,6 @@ internal fun TraVerseLiveMapLibreHost(
             }
             active.setStyle(Style.Builder().fromJson(styleJson)) { loaded ->
                 if (valid) {
-                    controller.onStyleReloaded()
-                    controller.attachToMap(active, loaded, aboveLayerId = fogAnchorLayerId)
-                    controller.setFogStyle(TraVerseFogStylePolicy.buildFogVisualConfig(theme))
                     val amberFillArgb = theme.colors.accentAmber.toArgb()
                     val dockBorderArgb = theme.colors.surfaceDock.toArgb()
                     val maneuverInkArgb = theme.colors.hudManeuverInk.toArgb()
@@ -963,7 +1019,6 @@ internal fun TraVerseLiveMapLibreHost(
                             ),
                         )
                     }
-                    controller.setRecordingActive(backdrop == AtlasBackdropStyle.SUNLIGHT_NAVIGATION)
                     style = loaded
                     idle.onCameraIdle()
                 }
@@ -972,6 +1027,7 @@ internal fun TraVerseLiveMapLibreHost(
         onDispose {
             valid = false
             active?.removeOnCameraIdleListener(idle)
+            active?.removeOnCameraMoveListener(moveListener)
             active?.removeOnCameraMoveStartedListener(moveStarted)
         }
     }
@@ -1003,8 +1059,17 @@ internal fun TraVerseLiveMapLibreHost(
         )
     }
 
-    LaunchedEffect(map, style, recenterTrigger) {
+    LaunchedEffect(map, backdrop, isPrivacyCenterLocked) {
+        val active = map ?: return@LaunchedEffect
+        active.uiSettings.isScrollGesturesEnabled = LiveMapCameraPolicy.shouldEnableMapScrollGestures(
+            backdrop = backdrop,
+            isPrivacyCenterLocked = isPrivacyCenterLocked,
+        )
+    }
+
+    LaunchedEffect(map, style, recenterTrigger, backdrop) {
         if (recenterTrigger <= 0L) return@LaunchedEffect
+        if (!LiveMapCameraPolicy.shouldApplyFollowCameraUpdate(backdrop)) return@LaunchedEffect
         val active = map ?: return@LaunchedEffect
         if (style == null) return@LaunchedEffect
         val userLocation = if (hasLocationPermission) {
@@ -1028,7 +1093,8 @@ internal fun TraVerseLiveMapLibreHost(
         if (snap.animateCamera) active.animateCamera(update) else active.moveCamera(update)
     }
 
-    LaunchedEffect(map, style, cameraSnapshot, lastLiveCoordinate) {
+    LaunchedEffect(map, style, backdrop, cameraSnapshot, lastLiveCoordinate) {
+        if (!LiveMapCameraPolicy.shouldApplyFollowCameraUpdate(backdrop)) return@LaunchedEffect
         val active = map ?: return@LaunchedEffect
         if (style == null) return@LaunchedEffect
         val snap = cameraSnapshot
@@ -1064,7 +1130,8 @@ internal fun TraVerseLiveMapLibreHost(
             atlas.isFogOverlayVisible &&
             atlas.fogDisplayMode != FogDisplayMode.CLEAN_MAP
         val fogVisProp = PropertyFactory.visibility(if (fogVisible) "visible" else "none")
-        loaded.getLayer(MapEngineController.DEFAULT_FOG_LAYER_ID)?.setProperties(fogVisProp)
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_MASK_ID)?.setProperties(fogVisProp)
+        loaded.getLayer(SparseFogUnionBuilder.LAYER_FOG_FRONTIER_ID)?.setProperties(fogVisProp)
         for (hintLayerId in listOf(
             "fog-hint-parks",
             "fog-hint-water",
@@ -1086,11 +1153,27 @@ internal fun TraVerseLiveMapLibreHost(
             ?.setGeoJson(buildElevationScrubFeatureCollection(elevationScrubCoordinate))
     }
 
-    LaunchedEffect(style, privacyCenter) {
-        if (style != null && privacyCenter != null) {
+    var hasCenteredPrivacyCamera by remember(backdrop, isPrivacyCenterLocked) { mutableStateOf(false) }
+    LaunchedEffect(style, backdrop, privacyCenter, isPrivacyCenterLocked) {
+        if (style != null &&
+            backdrop == AtlasBackdropStyle.PRIVACY_ZONE_EDIT &&
+            privacyCenter != null &&
+            (isPrivacyCenterLocked || !hasCenteredPrivacyCamera)
+        ) {
+            hasCenteredPrivacyCamera = true
             map?.moveCamera(
-                CameraUpdateFactory.newLatLng(LatLng(privacyCenter.latDeg, privacyCenter.lonDeg)),
+                CameraUpdateFactory.newCameraPosition(
+                    CameraPosition.Builder()
+                        .target(LatLng(privacyCenter.latDeg, privacyCenter.lonDeg))
+                        .zoom(13.2)
+                        .bearing(0.0)
+                        .tilt(0.0)
+                        .build(),
+                ),
             )
+            if (!isPrivacyCenterLocked) {
+                host.updateActiveCameraCenter(privacyCenter)
+            }
         }
     }
 
@@ -1115,6 +1198,8 @@ internal fun TraVerseLiveMapLibreHost(
                     .withProperties(
                         PropertyFactory.circleColor(theme.mapFog.privacyZone.css()),
                         PropertyFactory.circleOpacity(theme.mapFog.privacyZone.alpha),
+                        PropertyFactory.circleStrokeColor(theme.colors.accentPrimary.css()),
+                        PropertyFactory.circleStrokeWidth(2.0f),
                         PropertyFactory.circleRadius(radius),
                     ),
             )
@@ -1425,14 +1510,13 @@ internal fun TraVerseLiveMapLibreHost(
         }
     }
 
-    var cellVersion by remember { mutableIntStateOf(0) }
+    var fogUnionGeometry by remember(host) { mutableStateOf(FogUnionGeometry.EMPTY) }
     LaunchedEffect(host, atlas.territory, previewLine, backdrop) {
-        withContext(Dispatchers.Default) {
-            if (!graph.fogPrepAdapter.open()) return@withContext
+        fogUnionGeometry = withContext(Dispatchers.Default) {
             val ids = if (LiveMapOverlayPolicy.shouldRenderExploredCells(backdrop)) {
-                atlas.territory.unlockedHexes.mapTo(mutableSetOf()) { it.id }
+                atlas.territory.unlockedHexes.mapTo(LinkedHashSet()) { it.id }
             } else {
-                mutableSetOf()
+                LinkedHashSet()
             }
             if (host.preview && LiveMapOverlayPolicy.shouldRenderExploredCells(backdrop)) {
                 for ((a, b) in previewLine?.coordinates().orEmpty().zipWithNext()) {
@@ -1448,50 +1532,29 @@ internal fun TraVerseLiveMapLibreHost(
                     }
                 }
             }
-            graph.fogPrepAdapter.setExploredCells(
-                ids.mapNotNull { id ->
-                    graph.h3.center(id)?.let {
-                        NativeFogCellInput(
-                            id.raw,
-                            graph.h3.parent(id, 8).raw,
-                            it.latDeg,
-                            it.lonDeg,
-                            76f,
-                        )
-                    }
-                },
-            )
-        }
-        cellVersion++
-    }
-
-    LaunchedEffect(viewport, style, cellVersion) {
-        val vp = viewport ?: return@LaunchedEffect
-        if (style == null || cellVersion == 0) return@LaunchedEffect
-        val result = withContext(Dispatchers.Default) {
-            graph.fogPrepAdapter.withSyncFrame(vp.copy(generationId = System.nanoTime())) { f ->
-                FogGeometryBuffer(
-                    f.generationId,
-                    f.anchorMercatorX,
-                    f.anchorMercatorY,
-                    f.zoom,
-                    f.cellVerticesXyr,
-                    f.capsuleVertices,
-                    f.culledCellCount,
-                    f.culledCapsuleCount,
-                    FogLodMode.valueOf(f.lodMode.name),
-                    f.dirty,
-                    f.dataVersion,
+            val centers = ids.mapNotNull { id -> graph.h3.center(id) }
+            val revision = SparseFogUnionBuilder.computeCentersRevision(centers)
+            host.fogUnionCache.getOrCompute(
+                cellsRevision = revision,
+                privacyZonesSignature = 0L,
+            ) {
+                SparseFogUnionBuilder.build(
+                    centers = centers,
+                    cellsRevision = revision,
+                    privacyZonesSignature = 0L,
                 )
             }
         }
-        if (result is FogFrameOutcome.Ready) {
-            controller.updateFogGeometry(
-                result.value,
-                viewportWidthPx = view.width,
-                viewportHeightPx = view.height,
-            )
+    }
+
+    LaunchedEffect(style, fogUnionGeometry) {
+        val loaded = style ?: return@LaunchedEffect
+        val (maskFc, frontierFc) = withContext(Dispatchers.Default) {
+            SparseFogUnionBuilder.buildMaskFeatureCollection(fogUnionGeometry) to
+                SparseFogUnionBuilder.buildFrontierFeatureCollection(fogUnionGeometry)
         }
+        loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_MASK_ID)?.setGeoJson(maskFc)
+        loaded.getSourceAs<GeoJsonSource>(SparseFogUnionBuilder.SOURCE_FOG_FRONTIER_ID)?.setGeoJson(frontierFc)
     }
 }
 

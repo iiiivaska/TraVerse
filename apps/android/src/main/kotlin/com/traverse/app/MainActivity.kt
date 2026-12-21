@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.view.WindowCompat
+import com.traverse.app.di.AppThemeSelection
 import com.traverse.app.ui.TraVerseAppRoot
 import com.traverse.app.ui.io.TraVerseRideRecordingService
 import com.traverse.app.ui.navigation.TraVerseDestination
@@ -50,6 +51,7 @@ class MainActivity : ComponentActivity() {
         applyRideNotificationIntent(intent)
         applyDebugRouteIntent(intent)
         val appGraph = (application as TraVerseApplication).appGraph
+        applyDebugVisualPresetIfDebuggable(intent, appGraph)
         if (requestedSeedPr6Fixture) {
             seedDebugPr6FixtureIfNeeded(appGraph)
         }
@@ -91,6 +93,19 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         applyRideNotificationIntent(intent)
         applyDebugRouteIntent(intent)
+        applyDebugVisualPresetIfDebuggable(intent, (application as TraVerseApplication).appGraph)
+    }
+
+    private fun applyDebugVisualPresetIfDebuggable(
+        intent: Intent?,
+        appGraph: com.traverse.app.di.TraVerseAppGraph,
+    ) {
+        val isDebuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (!isDebuggable || intent == null) return
+        val rawPreset = intent.getStringExtra(EXTRA_VISUAL_PRESET)?.trim()
+        if (!rawPreset.isNullOrEmpty()) {
+            appGraph.localPreferences.themeSelection = AppThemeSelection.fromStorageCode(rawPreset)
+        }
     }
 
     private fun applyRideNotificationIntent(intent: Intent?) {
@@ -206,7 +221,7 @@ class MainActivity : ComponentActivity() {
                         riderId = appGraph.riderId,
                         bikeId = bikeId,
                         questId = appGraph.idGenerator.next(),
-                        title = "Набережные Москвы · Остров H3",
+                        title = "Набережные Москвы · Утренний круг",
                         startedAtMs = nowMs - 3_600_000L,
                         endedAtMs = nowMs,
                         distanceMeters = 28_400.0,
@@ -419,6 +434,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_START_SCREEN: String = "start_screen"
         const val EXTRA_THEME_MODE: String = "theme_mode"
+        const val EXTRA_VISUAL_PRESET: String = "visual_preset"
         const val EXTRA_PREVIEW_FIXTURES: String = "preview_fixtures"
         const val EXTRA_SEED_PR6_FIXTURE: String = "seed_pr6_fixture"
         const val EXTRA_SEED_RIDE_HISTORY_FIXTURE: String = "seed_ride_history_fixture"

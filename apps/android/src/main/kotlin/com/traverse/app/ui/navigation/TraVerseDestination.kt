@@ -7,9 +7,9 @@ import com.traverse.designsystem.generated.TvThemeMode
 import com.traverse.presentation.ride.ActiveRideHudEffect
 
 enum class RootTab(val labelRu: String) {
-    ATLAS("Атлас"),
+    ATLAS("Карта"),
+    DATA("Журнал"),
     GARAGE("Гараж"),
-    DATA("Данные"),
     SETTINGS("Настройки"),
 }
 
@@ -157,6 +157,12 @@ enum class TraVerseDestination(
         figmaNodeId = "179:1137",
         defaultThemeMode = TvThemeMode.AtlasLight,
     ),
+    AtlasTimeLapse(
+        flow = TraVerseFlow.IMPORT_PRIVACY_GARAGE_BACKUP,
+        figmaScreenName = "Journal/TimeLapse/FullScreen",
+        figmaNodeId = "179:1138",
+        defaultThemeMode = TvThemeMode.AtlasDark,
+    ),
     SettingsHub(
         flow = TraVerseFlow.IMPORT_PRIVACY_GARAGE_BACKUP,
         figmaScreenName = "Settings/Hub/Light",
@@ -214,11 +220,12 @@ enum class TraVerseDestination(
             DataHub,
             DataMilestoneShareCard,
             RideDetail,
-            ImportLocalBulkZip,
-            SettingsBackupManualZip,
+            AtlasTimeLapse,
             -> RootTab.DATA
             SettingsHub,
             SettingsPrivacyZoneEdit,
+            ImportLocalBulkZip,
+            SettingsBackupManualZip,
             MapHomeOffline,
             PaywallProOffer,
             PaywallProFreeComparison,

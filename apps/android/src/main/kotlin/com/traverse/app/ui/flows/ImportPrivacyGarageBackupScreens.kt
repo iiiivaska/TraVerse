@@ -1,94 +1,124 @@
 package com.traverse.app.ui.flows
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import com.traverse.app.BuildConfig
+import com.traverse.app.di.AppThemeSelection
+import com.traverse.app.di.BikeWearOffsets
 import com.traverse.app.ui.components.AtlasBackdropStyle
 import com.traverse.app.ui.components.AtlasMapBackdrop
 import com.traverse.app.ui.components.BikeShowcaseSlot3DReady
-import com.traverse.app.ui.components.TraVerseCompactChipButton
 import com.traverse.app.ui.components.TraVerseSecondaryTopBar
-import com.traverse.app.ui.components.TraVerseTintedInfoCard
+import com.traverse.app.ui.components.TraVerseThemePickerRow
+import com.traverse.app.ui.components.bikeWearColorByRemainingResource
+import com.traverse.app.ui.components.bikeWearStatusBadgeByRemainingRu
 import com.traverse.app.ui.components.hairlineBorder
+import com.traverse.app.ui.components.rememberAndroidReduceMotion
+import com.traverse.app.ui.components.strongBorder
 import com.traverse.app.ui.io.MilestonePostcardSpec
 import com.traverse.app.ui.io.PostcardGeometryLayout
 import com.traverse.app.ui.model.AtlasDisplayProjection
 import com.traverse.app.ui.model.BikeGarageIntentFactory
+import com.traverse.app.ui.model.BikeGarageWearHelper
 import com.traverse.app.ui.model.BulkImportDisplayProjection
 import com.traverse.app.ui.model.GarageDisplayProjection
+import com.traverse.app.ui.model.GarageWearComponent
+import com.traverse.app.ui.model.PendingBikeWearDraft
+import com.traverse.app.ui.model.PrivacyMaskDisplayStatus
 import com.traverse.app.ui.model.PrivacyZoneDisplayProjection
-import com.traverse.app.ui.model.TerritoryDashboardProjection
+import com.traverse.app.ui.model.PrivacyZoneStatusFormatter
 import com.traverse.app.ui.model.TraVerseUiProjector
 import com.traverse.app.ui.support.TraVerseLegalLinksRow
 import com.traverse.designsystem.components.TvDownloadRowCard
 import com.traverse.designsystem.components.TvDownloadRowState
-import com.traverse.designsystem.components.TvInverseHeaderPill
-import com.traverse.designsystem.components.TvLeaderRow
-import com.traverse.designsystem.components.TvLeaderRowAccent
+import com.traverse.designsystem.components.TvHapticCue
+import com.traverse.designsystem.components.TvHaptics
+import com.traverse.designsystem.components.TvIcon
+import com.traverse.designsystem.components.TvIconView
+import com.traverse.designsystem.components.TvMotion
 import com.traverse.designsystem.components.TvOverlayBadge
-import com.traverse.designsystem.components.TvPillSelection
-import com.traverse.designsystem.components.TvPillSwitcher
-import com.traverse.designsystem.components.TvPrimaryButton
-import com.traverse.designsystem.components.TvPrimaryButtonState
-import com.traverse.designsystem.components.TvSecondaryButton
-import com.traverse.designsystem.components.TvSecondaryButtonState
-import com.traverse.designsystem.components.TvTactileDock
 import com.traverse.designsystem.components.TvTactileScrubber
 import com.traverse.designsystem.components.TvToast
 import com.traverse.designsystem.components.TvToastTone
 import com.traverse.designsystem.generated.LocalTvTheme
+import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.UuidV7
 import com.traverse.domain.quest.BikeValhallaProfile
-import com.traverse.domain.territory.TerritoryMilestoneEvaluator
-import com.traverse.presentation.history.RideHistoryUiState
-import com.traverse.presentation.history.RideSourceFilter
 import com.traverse.presentation.imports.BulkImportPhase
 import com.traverse.storage.AtlasDatabaseSummary
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+internal val GARAGE_PROFILE_SEGMENTS: List<Pair<BikeValhallaProfile, String>> = listOf(
+    BikeValhallaProfile.LIGHT_GRAVEL to "Гравел",
+    BikeValhallaProfile.ROAD to "Шоссе",
+    BikeValhallaProfile.CITY to "Город",
+    BikeValhallaProfile.MTB to "MTB",
+)
 
 @Composable
 fun ImportLocalBulkZipScreen(
@@ -106,6 +136,7 @@ fun ImportLocalBulkZipScreen(
         BulkImportPhase.RUNNING -> TvDownloadRowState.Downloading
         BulkImportPhase.IDLE -> TvDownloadRowState.Default
     }
+    val actionHeight = theme.metrics.touchHudSecondary
 
     Column(
         modifier = modifier
@@ -113,8 +144,8 @@ fun ImportLocalBulkZipScreen(
             .background(theme.colors.surfaceBase),
     ) {
         TraVerseSecondaryTopBar(
-            parentLabel = "Данные",
-            screenTitle = "Импорт треков",
+            parentLabel = "Настройки",
+            screenTitle = "Импорт поездок",
             onBack = onBackToAtlas,
         )
 
@@ -124,21 +155,12 @@ fun ImportLocalBulkZipScreen(
                 .weight(1f)
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = theme.metrics.safeAreaSide, vertical = theme.metrics.spacingMd),
-            verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+                .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingLg),
+            verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingLg),
         ) {
-            TvInverseHeaderPill(
-                title = "ACTIVITY IMPORT · 100% ЛОКАЛЬНО",
-                value = "CLEAN-ROOM C++",
-            )
             Text(
-                text = "Импорт треков и архивов",
-                style = theme.typography.headingH1.textStyle.copy(fontWeight = FontWeight.Bold),
-                color = theme.colors.inkPrimary,
-            )
-            Text(
-                text = "Потоковая распаковка .fit / .gpx / .tcx и Strava/Garmin Bulk ZIP прямо на устройстве — без сервера, без Strava OAuth и без скрейпинга.",
-                style = theme.typography.bodyRegular.textStyle,
+                text = "Перенесите прошлые поездки из файлов .fit, .gpx, .tcx или архива .zip. Всё обрабатывается прямо на телефоне.",
+                style = theme.typography.bodySecondary.textStyle,
                 color = theme.colors.inkSecondary,
             )
 
@@ -161,46 +183,83 @@ fun ImportLocalBulkZipScreen(
                 TvToast(message = bulkImport.errorMessage, tone = TvToastTone.Error)
             }
 
-            TvLeaderRow(
-                label = "НОВЫХ ГЕКСОВ / ЗАЕЗДОВ",
-                value = bulkImport.newlyUnlockedHexesText,
-                accent = TvLeaderRowAccent.Cobalt,
-            )
-            TvLeaderRow(
-                label = "АКТИВНЫЙ ВЕЛОСИПЕД",
-                value = bulkImport.detectedBikeText,
-                accent = TvLeaderRowAccent.Default,
-            )
-            TvLeaderRow(
-                label = "КАРАНТИН АВТО-СЕГМЕНТОВ",
-                value = bulkImport.quarantinedCountText,
-                accent = TvLeaderRowAccent.Amber,
-            )
-            TvLeaderRow(
-                label = "ХРАНИЛИЩЕ MAIN.SQLITE",
-                value = TraVerseUiProjector.formatImportStorageRow(databaseSummary),
-                accent = TvLeaderRowAccent.Default,
-            )
-
-            TraVerseTintedInfoCard(
-                eyebrow = "ГАЙД BULK ZIP (STRAVA / GARMIN / WAHOO)",
-                body = "1. Запроси личный архив в настройках сервиса.\n2. Выбери скачанный .zip или треки через проводник Android (SAF).\n3. Можно свернуть — чекпоинт резюме сохранит прогресс.",
-                isBlueInfo = false,
-            )
-
-            TvPrimaryButton(
-                title = "ВЫБРАТЬ .FIT / .GPX / .TCX / .ZIP",
-                onClick = onPickSingleFile,
-                state = if (bulkImport.phase == BulkImportPhase.RUNNING) {
-                    TvPrimaryButtonState.Loading
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(theme.metrics.radiusLg),
+                color = theme.colors.surfaceCard,
+                border = if (theme.isDarkAppearance) {
+                    BorderStroke(theme.hairlineBorder, theme.colors.borderSeparator)
                 } else {
-                    TvPrimaryButtonState.Default
+                    null
                 },
-            )
-            TvSecondaryButton(
-                title = "НАСТРОИТЬ PRIVACY ZONE",
-                onClick = onOpenPrivacyZone,
-            )
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    SettingsKeyValueRow(label = "Импортировано", value = bulkImport.newlyUnlockedHexesText)
+                    HorizontalDivider(
+                        thickness = theme.hairlineBorder,
+                        color = theme.colors.borderSeparator,
+                        modifier = Modifier.padding(horizontal = theme.metrics.spacingLg),
+                    )
+                    SettingsKeyValueRow(label = "Велосипед", value = bulkImport.detectedBikeText)
+                    HorizontalDivider(
+                        thickness = theme.hairlineBorder,
+                        color = theme.colors.borderSeparator,
+                        modifier = Modifier.padding(horizontal = theme.metrics.spacingLg),
+                    )
+                    SettingsKeyValueRow(
+                        label = "Всего поездок на телефоне",
+                        value = TraVerseUiProjector.formatIntSpaced(databaseSummary.mainRideCount),
+                    )
+                }
+            }
+
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = actionHeight)
+                    .semantics { role = Role.Button },
+                shape = RoundedCornerShape(theme.metrics.radiusLg),
+                color = theme.colors.accentPrimary,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = actionHeight)
+                        .clickable(enabled = bulkImport.phase != BulkImportPhase.RUNNING, onClick = onPickSingleFile)
+                        .padding(horizontal = theme.metrics.spacingLg),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (bulkImport.phase == BulkImportPhase.RUNNING) "Импортируем…" else "Выбрать файлы или архив .zip",
+                        style = theme.typography.buttonLabel.textStyle,
+                        color = theme.colors.inkOnAccent,
+                    )
+                }
+            }
+
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = theme.metrics.touchMin + theme.metrics.spacingXs)
+                    .semantics { role = Role.Button },
+                shape = RoundedCornerShape(theme.metrics.radiusMd),
+                color = theme.colors.surfaceElevated,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = theme.metrics.touchMin + theme.metrics.spacingXs)
+                        .clickable(onClick = onOpenPrivacyZone)
+                        .padding(horizontal = theme.metrics.spacingLg),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "Настроить зоны приватности",
+                        style = theme.typography.buttonLabel.textStyle,
+                        color = theme.colors.inkPrimary,
+                    )
+                }
+            }
         }
     }
 }
@@ -208,21 +267,21 @@ fun ImportLocalBulkZipScreen(
 @Composable
 fun SettingsPrivacyZoneEditScreen(
     privacy: PrivacyZoneDisplayProjection,
-    latInput: String,
-    lonInput: String,
+    liveMapCenter: GeoCoordinate?,
     privacyStatusMessage: String?,
     privacyStatusTone: TvToastTone,
-    onLatInputChange: (String) -> Unit,
-    onLonInputChange: (String) -> Unit,
-    onUseMapOrPackCenter: () -> Unit,
     onRadiusFractionChange: (Float) -> Unit,
     onSavePrivacyZone: () -> Unit,
     onDeletePrivacyZone: () -> Unit,
-    onOpenManualBackup: () -> Unit,
     onBackToAtlas: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
+    val view = LocalView.current
+    val effectiveCenter = privacy.center ?: liveMapCenter
+    val pinSize = theme.metrics.touchMin
+    val actionHeight = theme.metrics.touchMin + theme.metrics.spacingXs
+    val dockCorner = theme.metrics.radiusXl
 
     Column(
         modifier = modifier
@@ -235,240 +294,81 @@ fun SettingsPrivacyZoneEditScreen(
             onBack = onBackToAtlas,
         )
 
+        // 65% Live MapLibre map with centered «Дом» pin — ZERO manual lat/lon text inputs!
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f),
+                .weight(0.65f),
         ) {
             AtlasMapBackdrop(
                 style = AtlasBackdropStyle.PRIVACY_ZONE_EDIT,
                 privacyRadiusFraction = privacy.radiusSliderFraction,
-                privacyCenter = privacy.center,
+                privacyCenter = effectiveCenter,
                 privacyRadiusMeters = privacy.radiusMeters,
-            )
-        }
-
-        TvTactileDock(
-            showGrabHandle = false,
-            modifier = Modifier.navigationBarsPadding(),
-        ) {
-            TvInverseHeaderPill(
-                title = "ЗАЩИТА АДРЕСА · JITTER",
-                value = privacy.zoneBadgeValue,
-            )
-            Text(
-                text = "Зона «${privacy.activeZoneName}» · Радиус ${privacy.radiusLabel.lowercase()}",
-                style = theme.typography.headingH2.textStyle.copy(fontWeight = FontWeight.Bold),
-                color = theme.colors.inkPrimary,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Text(
-                text = "Центр круга смещён случайно (persisted jitter), а при каждом экспорте .gpx и открытке добавляется сдвиг 50–150 м и разрыв <trkseg>.",
-                style = theme.typography.bodyCaption.textStyle,
-                color = theme.colors.inkSecondary,
-                modifier = Modifier.fillMaxWidth(),
+                isPrivacyCenterLocked = privacy.hasExistingZone,
             )
 
-            if (!privacy.hasExistingZone) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+            // Centered «Дом» pin fixed in the middle of the live map viewport
+            Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(theme.metrics.radiusPill),
+                    color = theme.colors.surfaceGlass,
+                    border = BorderStroke(theme.hairlineBorder, theme.colors.surfaceGlassStroke),
                 ) {
-                    OutlinedTextField(
-                        value = latInput,
-                        onValueChange = onLatInputChange,
-                        label = {
-                            Text(
-                                text = "Широта (lat)",
-                                style = theme.typography.bodyCaption.textStyle,
-                            )
-                        },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        textStyle = theme.typography.bodyMedium.textStyle,
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = lonInput,
-                        onValueChange = onLonInputChange,
-                        label = {
-                            Text(
-                                text = "Долгота (lon)",
-                                style = theme.typography.bodyCaption.textStyle,
-                            )
-                        },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        textStyle = theme.typography.bodyMedium.textStyle,
-                        modifier = Modifier.weight(1f),
+                    Text(
+                        text = privacy.activeZoneName,
+                        style = theme.typography.captionMetric.textStyle,
+                        color = theme.colors.inkPrimary,
+                        modifier = Modifier.padding(
+                            horizontal = theme.metrics.spacingSm,
+                            vertical = theme.metrics.spacingXs,
+                        ),
                     )
                 }
-                TvSecondaryButton(
-                    title = "ИСПОЛЬЗОВАТЬ ЦЕНТР КАРТЫ / ПАКА",
-                    onClick = onUseMapOrPackCenter,
-                )
-                if (!privacy.hasConfirmedCenter) {
-                    TvToast(
-                        message = "Укажите координаты центра зоны «Дом» ([-90..90], [-180..180]) перед сохранением",
-                        tone = TvToastTone.Info,
-                    )
+                Surface(
+                    modifier = Modifier.size(pinSize),
+                    shape = CircleShape,
+                    color = theme.colors.accentPrimary,
+                    border = BorderStroke(theme.strongBorder, theme.mapFog.pinBorder),
+                    shadowElevation = if (theme.isDarkAppearance) 0.dp else theme.elevation.floatingControl.elevation,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        TvIconView(
+                            icon = TvIcon.Shield,
+                            size = theme.metrics.spacingXl,
+                            tint = theme.colors.inkOnAccent,
+                            contentDescription = "Метка зоны приватности ${privacy.activeZoneName}",
+                        )
+                    }
                 }
             }
-
-            TvTactileScrubber(
-                value = privacy.radiusSliderFraction,
-                valueLabel = privacy.radiusLabel,
-                onValueChange = onRadiusFractionChange,
-                contentDescription = "Радиус Privacy Zone",
-            )
-
-            if (!privacyStatusMessage.isNullOrBlank()) {
-                TvToast(message = privacyStatusMessage, tone = privacyStatusTone)
-            }
-
-            if (!privacy.errorMessage.isNullOrBlank()) {
-                TvToast(message = privacy.errorMessage, tone = TvToastTone.Error)
-            }
-
-            TvLeaderRow(
-                label = "ЦЕНТР PRIVACY ZONE",
-                value = privacy.centerStatusText,
-                accent = if (privacy.hasConfirmedCenter) TvLeaderRowAccent.Cobalt else TvLeaderRowAccent.Amber,
-            )
-            TvLeaderRow(
-                label = "ОТКРЫТКИ И ЭКСПОРТ .GPX",
-                value = "АВТО-МАСКИРОВКА ВКЛ",
-                accent = TvLeaderRowAccent.Default,
-            )
-            TvLeaderRow(
-                label = "ZERO DATA LOCK-IN",
-                value = "АКТИВНА ДАЖЕ НА FREE",
-                accent = TvLeaderRowAccent.Default,
-            )
-
-            TvPrimaryButton(
-                title = "СОХРАНИТЬ PRIVACY ZONE",
-                onClick = onSavePrivacyZone,
-                state = when {
-                    privacy.isSaving -> TvPrimaryButtonState.Loading
-                    !privacy.canSave -> TvPrimaryButtonState.Disabled
-                    else -> TvPrimaryButtonState.Default
-                },
-            )
-            if (privacy.hasExistingZone) {
-                TvSecondaryButton(
-                    title = "УДАЛИТЬ ЗОНУ",
-                    onClick = onDeletePrivacyZone,
-                    state = if (privacy.isSaving) TvSecondaryButtonState.Disabled else TvSecondaryButtonState.Default,
-                )
-            }
-            TvSecondaryButton(
-                title = "ПЕРЕЙТИ К .ZIP БЭКАПУ АТЛАСА",
-                onClick = onOpenManualBackup,
-            )
-        }
-    }
-}
-
-@Composable
-fun GarageBikeDetailDefaultScreen(
-    garage: GarageDisplayProjection,
-    onSelectBike: (UuidV7) -> Unit,
-    onOpenAddBike: () -> Unit,
-    onOpenEditBike: () -> Unit,
-    onSelectValhallaProfile: (BikeValhallaProfile) -> Unit,
-    onChainSliderChange: (Float) -> Unit,
-    onChainSliderCommit: () -> Unit,
-    onPadsSliderChange: (Float) -> Unit,
-    onPadsSliderCommit: () -> Unit,
-    onResetChainLubrication: () -> Unit,
-    onResetPadsWear: () -> Unit = {},
-    onRecalculateMileage: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val theme = LocalTvTheme.current
-
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(theme.colors.surfaceBase)
-            .statusBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = theme.metrics.safeAreaSide, vertical = theme.metrics.spacingMd),
-        verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "ГАРАЖ",
-                    style = theme.typography.headingH1.textStyle.copy(fontWeight = FontWeight.Bold),
-                    color = theme.colors.inkPrimary,
-                )
-                Text(
-                    text = if (garage.hasBikes) {
-                        "${garage.bikeOdometerText} · ${garage.rideCount} заездов"
-                    } else {
-                        "Добавьте велосипед для профиля Valhalla"
-                    },
-                    style = theme.typography.bodyCaption.textStyle,
-                    color = theme.colors.inkSecondary,
-                )
-            }
-            TraVerseCompactChipButton(
-                label = "+ БАЙК",
-                inverted = true,
-                onClick = onOpenAddBike,
-            )
         }
 
-        // Bike switcher pills
-        Row(
+        // Bottom 35% clean dock: radius slider (500 м – 3 км) + Save
+        Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            garage.bikes.forEach { bikeItem ->
-                TraVerseCompactChipButton(
-                    label = if (bikeItem.isPrimary) "★ ${bikeItem.name}" else bikeItem.name,
-                    inverted = bikeItem.id == garage.activeBikeId,
-                    onClick = { onSelectBike(bikeItem.id) },
-                )
-            }
-            if (garage.bikes.isEmpty()) {
-                TraVerseCompactChipButton(
-                    label = "+ ДОБАВИТЬ ПЕРВЫЙ БАЙК",
-                    inverted = true,
-                    onClick = onOpenAddBike,
-                )
-            }
-        }
-
-        BikeShowcaseSlot3DReady(
-            bikeName = garage.bikeName,
-            profile = garage.activeBikeProfile,
-            odometerText = garage.bikeOdometerText,
-            chainWearFraction = garage.chainWearFraction,
-            padsWearFraction = garage.padsWearFraction,
-        )
-
-        // 1-tap Valhalla routing profile segments
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(theme.metrics.radiusLg),
-            color = theme.colors.surfaceAtlasDock,
-            border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
+                .weight(0.35f),
+            shape = RoundedCornerShape(topStart = dockCorner, topEnd = dockCorner, bottomStart = 0.dp, bottomEnd = 0.dp),
+            color = theme.colors.surfaceCard,
+            border = if (theme.isDarkAppearance) {
+                BorderStroke(theme.hairlineBorder, theme.colors.borderSeparator)
+            } else {
+                null
+            },
+            shadowElevation = if (theme.isDarkAppearance) 0.dp else theme.elevation.dock.elevation,
         ) {
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(theme.metrics.spacingMd),
-                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                    .fillMaxSize()
+                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingLg),
+                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -476,53 +376,401 @@ fun GarageBikeDetailDefaultScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "ПРОФИЛЬ VALHALLA",
-                        style = theme.typography.monoCapsule.textStyle,
-                        color = theme.colors.inkMuted,
+                        text = "Радиус скрытия",
+                        style = theme.typography.sectionTitle.textStyle,
+                        color = theme.colors.inkPrimary,
                     )
                     Text(
-                        text = garage.activeBikeProfile.upperTagRu,
-                        style = theme.typography.monoCapsule.textStyle,
-                        color = theme.colors.hudMetricAccent,
+                        text = privacy.radiusLabel,
+                        style = theme.typography.metricInline.textStyle,
+                        color = theme.colors.accentPrimary,
                     )
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+
+                // >= 20dp horizontal inset preserves Android Predictive Back edge gesture zone
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = theme.metrics.spacingXs),
                 ) {
-                    BikeValhallaProfile.entries.forEach { profile ->
-                        val selected = garage.activeBikeProfile == profile
-                        val shortLabel = when (profile) {
-                            BikeValhallaProfile.CITY -> "Город"
-                            BikeValhallaProfile.LIGHT_GRAVEL -> "Гревел"
-                            BikeValhallaProfile.ROAD -> "Шоссе"
-                            BikeValhallaProfile.MTB -> "MTB"
+                    TvTactileScrubber(
+                        value = privacy.radiusSliderFraction,
+                        valueLabel = "",
+                        onValueChange = onRadiusFractionChange,
+                        contentDescription = "Радиус зоны приватности от 500 метров до 3 километров",
+                    )
+                }
+
+                Text(
+                    text = if (privacy.hasExistingZone) {
+                        privacy.centerStatusText
+                    } else {
+                        "Передвиньте карту под метку «Дом» и выберите радиус — адрес скроется на открытках и в экспорте."
+                    },
+                    style = theme.typography.bodySecondary.textStyle,
+                    color = theme.colors.inkSecondary,
+                )
+
+                if (!privacyStatusMessage.isNullOrBlank()) {
+                    TvToast(message = privacyStatusMessage, tone = privacyStatusTone)
+                }
+                if (!privacy.errorMessage.isNullOrBlank()) {
+                    TvToast(message = privacy.errorMessage, tone = TvToastTone.Error)
+                }
+
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = actionHeight)
+                        .semantics { role = Role.Button },
+                    shape = RoundedCornerShape(theme.metrics.radiusMd),
+                    color = if (privacy.canSave) theme.colors.accentPrimary else theme.colors.surfaceElevated,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = actionHeight)
+                            .clickable(enabled = privacy.canSave && !privacy.isSaving) {
+                                TvHaptics.perform(view, TvHapticCue.Success)
+                                onSavePrivacyZone()
+                            }
+                            .padding(horizontal = theme.metrics.spacingLg),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = if (privacy.isSaving) "Сохраняем…" else "Сохранить",
+                            style = theme.typography.buttonLabel.textStyle,
+                            color = if (privacy.canSave) theme.colors.inkOnAccent else theme.colors.inkTertiary,
+                        )
+                    }
+                }
+
+                if (privacy.hasExistingZone) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = theme.metrics.touchMin)
+                            .clickable(enabled = !privacy.isSaving, onClick = onDeletePrivacyZone),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "Удалить зону",
+                            style = theme.typography.bodySecondary.textStyle,
+                            color = theme.colors.accentTimerRed,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun GarageBikeDetailDefaultScreen(
+    garage: GarageDisplayProjection,
+    undoToastMessage: String? = null,
+    onUndoMaintenanceAction: (() -> Unit)? = null,
+    onSelectBike: (UuidV7) -> Unit,
+    onOpenAddBike: () -> Unit,
+    onOpenEditBike: () -> Unit,
+    onSelectValhallaProfile: (BikeValhallaProfile) -> Unit,
+    onResetChainLubrication: () -> Unit,
+    onResetPadsWear: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    val theme = LocalTvTheme.current
+    val view = LocalView.current
+    val reduceMotion = rememberAndroidReduceMotion()
+    val scrollState = rememberScrollState()
+    val coroutineScope = rememberCoroutineScope()
+    val addButtonSize = theme.metrics.touchMin + theme.metrics.spacingXs
+    var focusedComponent by remember { mutableStateOf<GarageWearComponent?>(null) }
+
+    LaunchedEffect(focusedComponent) {
+        if (focusedComponent != null) {
+            delay(1_600L)
+            focusedComponent = null
+        }
+    }
+
+    val activeBikeIndex = remember(garage.bikes, garage.activeBikeId) {
+        garage.bikes.indexOfFirst { it.id == garage.activeBikeId }.coerceAtLeast(0)
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(theme.colors.surfaceBase)
+            .statusBarsPadding()
+            .verticalScroll(scrollState)
+            .padding(
+                start = theme.metrics.spacingLg,
+                end = theme.metrics.spacingLg,
+                top = theme.metrics.spacingMd,
+                bottom = theme.metrics.touchHudPrimary + theme.metrics.spacing2xl,
+            ),
+        verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingLg),
+    ) {
+        // Header: Гараж + (+)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Гараж",
+                style = theme.typography.titleLarge.textStyle,
+                color = theme.colors.inkPrimary,
+            )
+            Surface(
+                modifier = Modifier
+                    .size(addButtonSize)
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = "Добавить велосипед"
+                    },
+                shape = CircleShape,
+                color = theme.colors.surfaceElevated,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable {
+                            TvHaptics.perform(view, TvHapticCue.LightImpact)
+                            onOpenAddBike()
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    TvIconView(
+                        icon = TvIcon.Plus,
+                        size = theme.metrics.spacingXl,
+                        tint = theme.colors.inkPrimary,
+                    )
+                }
+            }
+        }
+
+        // 220dp Airy 3D Bike Showroom (with HorizontalPager + dots when >= 2 bikes)
+        if (garage.bikes.size >= 2) {
+            val pagerState = rememberPagerState(
+                initialPage = activeBikeIndex,
+                pageCount = { garage.bikes.size },
+            )
+            LaunchedEffect(activeBikeIndex) {
+                if (pagerState.currentPage != activeBikeIndex && activeBikeIndex in garage.bikes.indices) {
+                    pagerState.animateScrollToPage(activeBikeIndex)
+                }
+            }
+            LaunchedEffect(pagerState.settledPage) {
+                val settled = garage.bikes.getOrNull(pagerState.settledPage)
+                if (settled != null && settled.id != garage.activeBikeId) {
+                    onSelectBike(settled.id)
+                }
+            }
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxWidth(),
+                pageSpacing = theme.metrics.spacingMd,
+            ) { page ->
+                val item = garage.bikes[page]
+                val isActivePage = item.id == garage.activeBikeId
+                BikeShowcaseSlot3DReady(
+                    bikeName = item.name,
+                    profile = if (isActivePage) garage.activeBikeProfile else item.profile,
+                    odometerText = "${TraVerseUiProjector.formatIntSpaced(item.odometerKm)} км",
+                    chainWearFraction = if (isActivePage) garage.chainWearFraction else 0f,
+                    padsWearFraction = if (isActivePage) garage.padsWearFraction else 0f,
+                    focusedComponent = if (isActivePage) focusedComponent else null,
+                    onComponentTapped = { tapped ->
+                        focusedComponent = tapped
+                        coroutineScope.launch {
+                            scrollState.animateScrollTo(scrollState.maxValue)
                         }
+                    },
+                )
+            }
+            // Quiet pager indicator dots
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val dotActiveSize = theme.metrics.spacingSm
+                val dotInactiveSize = theme.metrics.spacingXs + theme.strongBorder
+                garage.bikes.forEachIndexed { idx, item ->
+                    val isCurrent = idx == pagerState.currentPage
+                    Box(
+                        modifier = Modifier
+                            .size(if (isCurrent) dotActiveSize else dotInactiveSize)
+                            .clip(CircleShape)
+                            .background(if (isCurrent) theme.colors.accentPrimary else theme.colors.borderControl)
+                            .clickable { onSelectBike(item.id) },
+                    )
+                }
+            }
+        } else {
+            BikeShowcaseSlot3DReady(
+                bikeName = garage.bikeName,
+                profile = garage.activeBikeProfile,
+                odometerText = garage.bikeOdometerHumanText,
+                chainWearFraction = garage.chainWearFraction,
+                padsWearFraction = garage.padsWearFraction,
+                focusedComponent = focusedComponent,
+                onComponentTapped = { tapped ->
+                    focusedComponent = tapped
+                    coroutineScope.launch {
+                        scrollState.animateScrollTo(scrollState.maxValue)
+                    }
+                },
+            )
+        }
+
+        if (!garage.hasBikes) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(theme.metrics.radiusLg),
+                color = theme.colors.surfaceCard,
+                border = if (theme.isDarkAppearance) {
+                    BorderStroke(theme.hairlineBorder, theme.colors.borderSeparator)
+                } else {
+                    null
+                },
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(theme.metrics.spacingXl),
+                    verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+                ) {
+                    Text(
+                        text = "Добавьте свой велосипед",
+                        style = theme.typography.titleScreen.textStyle,
+                        color = theme.colors.inkPrimary,
+                    )
+                    Text(
+                        text = "Мы настроим маршруты под тип байка и будем подсказывать, когда пора смазать цепь или поменять колодки.",
+                        style = theme.typography.bodySecondary.textStyle,
+                        color = theme.colors.inkSecondary,
+                    )
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = theme.metrics.touchHudSecondary)
+                            .semantics { role = Role.Button },
+                        shape = RoundedCornerShape(theme.metrics.radiusLg),
+                        color = theme.colors.accentPrimary,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = theme.metrics.touchHudSecondary)
+                                .clickable(onClick = onOpenAddBike)
+                                .padding(horizontal = theme.metrics.spacingLg),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "Добавить велосипед",
+                                style = theme.typography.buttonLabel.textStyle,
+                                color = theme.colors.inkOnAccent,
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            // Bike title + total km + edit button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                ) {
+                    Text(
+                        text = garage.bikeName,
+                        style = theme.typography.titleScreen.textStyle,
+                        color = theme.colors.inkPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = garage.bikeOdometerHumanText,
+                        style = theme.typography.bodySecondary.textStyle,
+                        color = theme.colors.inkSecondary,
+                    )
+                }
+                Surface(
+                    modifier = Modifier
+                        .heightIn(min = theme.metrics.touchMin)
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = "Редактировать велосипед"
+                        },
+                    shape = RoundedCornerShape(theme.metrics.radiusPill),
+                    color = theme.colors.surfaceElevated,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .heightIn(min = theme.metrics.touchMin)
+                            .clickable(onClick = onOpenEditBike)
+                            .padding(horizontal = theme.metrics.spacingMd),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "Изм.",
+                            style = theme.typography.buttonLabel.textStyle,
+                            color = theme.colors.inkPrimary,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+
+            // 1-tap Гравел | Шоссе | Город | MTB segmented profile switcher
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(theme.metrics.touchMin),
+                shape = RoundedCornerShape(theme.metrics.radiusMd),
+                color = theme.colors.surfaceElevated,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(theme.metrics.spacingXs),
+                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    GARAGE_PROFILE_SEGMENTS.forEach { (profile, label) ->
+                        val isSelected = garage.activeBikeProfile == profile
                         Surface(
                             modifier = Modifier
                                 .weight(1f)
-                                .defaultMinSize(minHeight = theme.metrics.touchMin)
-                                .semantics { role = Role.Button },
-                            shape = RoundedCornerShape(theme.metrics.radiusMd),
-                            color = if (selected) theme.colors.surfaceInversePill else theme.colors.surfaceAtlasCard,
-                            border = BorderStroke(
-                                theme.hairlineBorder,
-                                if (selected) theme.colors.borderStrong else theme.colors.borderAtlasSubtle,
-                            ),
+                                .fillMaxHeight()
+                                .semantics {
+                                    role = Role.Tab
+                                    selected = isSelected
+                                },
+                            shape = RoundedCornerShape(theme.metrics.radiusSm),
+                            color = if (isSelected) theme.colors.surfaceCard else Color.Transparent,
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minHeight = theme.metrics.touchMin)
-                                    .clickable(enabled = garage.hasBikes) { onSelectValhallaProfile(profile) }
-                                    .padding(horizontal = theme.metrics.spacingXs),
+                                    .fillMaxSize()
+                                    .clickable {
+                                        if (!isSelected) {
+                                            TvHaptics.perform(view, TvHapticCue.Selection)
+                                            onSelectValhallaProfile(profile)
+                                        }
+                                    },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
-                                    text = shortLabel,
-                                    style = theme.typography.monoCapsule.textStyle,
-                                    color = if (selected) theme.colors.inkInverse else theme.colors.inkPrimary,
-                                    textAlign = TextAlign.Center,
+                                    text = label,
+                                    style = theme.typography.captionMetric.textStyle,
+                                    color = if (isSelected) theme.colors.inkPrimary else theme.colors.inkSecondary,
                                     maxLines = 1,
                                 )
                             }
@@ -530,82 +778,218 @@ fun GarageBikeDetailDefaultScreen(
                     }
                 }
             }
-        }
 
-        // Tactile wear scrubbers: Chain (300 km) + Brake Pads (1 500 km) persisted in SQLite maintenance_schedules
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(theme.metrics.radiusLg),
-            color = theme.colors.surfaceAtlasDock,
-            border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
-        ) {
+            // Section «Уход и износ» (24dp air above, 10dp below title, 1 calm grouped card)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(theme.metrics.spacingMd),
-                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+                    .padding(top = theme.metrics.spacingSm),
+                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm + theme.strongBorder),
             ) {
-                TvInverseHeaderPill(
-                    title = "ОБСЛУЖИВАНИЕ · MAIN.SQLITE",
-                    value = garage.chainRemainingText,
+                Text(
+                    text = "Уход и износ",
+                    style = theme.typography.sectionTitle.textStyle,
+                    color = theme.colors.inkPrimary,
                 )
-                TvLeaderRow(
-                    label = garage.chainLabel,
-                    value = garage.chainPercentText,
-                    accent = TvLeaderRowAccent.Amber,
+
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(theme.metrics.radiusLg),
+                    color = theme.colors.surfaceCard,
+                    border = if (theme.isDarkAppearance) {
+                        BorderStroke(theme.hairlineBorder, theme.colors.borderSeparator)
+                    } else {
+                        null
+                    },
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        GarageWearItemRow(
+                            icon = TvIcon.Link,
+                            title = "Цепь",
+                            subtitle = garage.chainStatusSubtitleRu,
+                            wearFraction = garage.chainWearFraction,
+                            actionLabel = "Смазал",
+                            isHighlighted = focusedComponent == GarageWearComponent.CHAIN,
+                            reduceMotion = reduceMotion,
+                            onActionClick = {
+                                TvHaptics.perform(view, TvHapticCue.Success)
+                                onResetChainLubrication()
+                            },
+                        )
+                        HorizontalDivider(
+                            thickness = theme.hairlineBorder,
+                            color = theme.colors.borderSeparator,
+                            modifier = Modifier.padding(horizontal = theme.metrics.spacingLg),
+                        )
+                        GarageWearItemRow(
+                            icon = TvIcon.Wrench,
+                            title = "Колодки",
+                            subtitle = garage.padsStatusSubtitleRu,
+                            wearFraction = garage.padsWearFraction,
+                            actionLabel = "Заменил",
+                            isHighlighted = focusedComponent == GarageWearComponent.PADS,
+                            reduceMotion = reduceMotion,
+                            onActionClick = {
+                                TvHaptics.perform(view, TvHapticCue.Success)
+                                onResetPadsWear()
+                            },
+                        )
+                    }
+                }
+            }
+
+            // 5-second Undo toast after Смазал / Заменил
+            if (!undoToastMessage.isNullOrBlank()) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(theme.metrics.radiusMd),
+                    color = theme.colors.surfaceInversePill,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = theme.metrics.touchMin)
+                            .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingSm),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = undoToastMessage,
+                            style = theme.typography.bodySecondary.textStyle,
+                            color = theme.colors.inkInverse,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (onUndoMaintenanceAction != null) {
+                            TextButton(onClick = onUndoMaintenanceAction) {
+                                Text(
+                                    text = "Отменить",
+                                    style = theme.typography.buttonLabel.textStyle,
+                                    color = theme.colors.accentSecondary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!garage.errorMessage.isNullOrBlank()) {
+                TvToast(message = garage.errorMessage, tone = TvToastTone.Error)
+            }
+        }
+    }
+}
+
+@Composable
+private fun GarageWearItemRow(
+    icon: TvIcon,
+    title: String,
+    subtitle: String,
+    wearFraction: Float,
+    actionLabel: String,
+    isHighlighted: Boolean,
+    reduceMotion: Boolean,
+    onActionClick: () -> Unit,
+) {
+    val theme = LocalTvTheme.current
+    val targetWearColor = bikeWearColorByRemainingResource(wearFraction, theme.colors)
+    val animatedWearColor by animateColorAsState(
+        targetValue = targetWearColor,
+        animationSpec = TvMotion.themeCrossfade.toTweenSpec(),
+        label = "wearColorTransition",
+    )
+    val remainingFraction = (1f - wearFraction.coerceIn(0f, 1f)).coerceIn(0f, 1f)
+    val animatedRemaining by animateFloatAsState(
+        targetValue = remainingFraction,
+        animationSpec = TvMotion.resolvedFloatSpec(TvMotion.maintenanceReset, reduceMotion),
+        label = "wearBarFill",
+    )
+    val statusBadge = remember(wearFraction) { bikeWearStatusBadgeByRemainingRu(wearFraction) }
+    val rowBg by animateColorAsState(
+        targetValue = if (isHighlighted) theme.colors.accentPrimaryTint else Color.Transparent,
+        animationSpec = TvMotion.themeCrossfade.toTweenSpec(),
+        label = "wearFocusHighlight",
+    )
+    val barHeight = theme.metrics.spacingXs + theme.strongBorder // 6dp wear progress bar
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(rowBg)
+            .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingMd),
+        verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TvIconView(
+                icon = icon,
+                size = theme.metrics.spacingLg + theme.strongBorder,
+                tint = animatedWearColor,
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+            ) {
+                Text(
+                    text = title,
+                    style = theme.typography.bodyPrimary.textStyle.copy(fontWeight = FontWeight.SemiBold),
+                    color = theme.colors.inkPrimary,
                 )
-                TvTactileScrubber(
-                    value = garage.chainWearFraction,
-                    valueLabel = garage.chainScrubberLabel,
-                    onValueChange = onChainSliderChange,
-                    onValueChangeFinished = onChainSliderCommit,
-                    enabled = garage.hasBikes,
-                    contentDescription = "Износ цепи",
+                Text(
+                    text = subtitle,
+                    style = theme.typography.bodySecondary.textStyle,
+                    color = theme.colors.inkSecondary,
                 )
-                TvLeaderRow(
-                    label = garage.padsLabel,
-                    value = garage.padsPercentText,
-                    accent = TvLeaderRowAccent.Cobalt,
+            }
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+            ) {
+                Text(
+                    text = statusBadge,
+                    style = theme.typography.captionMetric.textStyle,
+                    color = animatedWearColor,
                 )
-                TvTactileScrubber(
-                    value = garage.padsWearFraction,
-                    valueLabel = garage.padsScrubberLabel,
-                    onValueChange = onPadsSliderChange,
-                    onValueChangeFinished = onPadsSliderCommit,
-                    enabled = garage.hasBikes,
-                    contentDescription = "Износ колодок",
-                )
-                if (garage.hasBikes) {
-                    TvSecondaryButton(
-                        title = "СМАЗАНО · СБРОСИТЬ ЦЕПЬ В 0 КМ",
-                        onClick = onResetChainLubrication,
-                    )
-                    TvSecondaryButton(
-                        title = "СБРОСИТЬ ТО / КОЛОДКИ В 0 КМ",
-                        onClick = onResetPadsWear,
+                Box(
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = theme.metrics.touchMin, minHeight = theme.metrics.touchMin)
+                        .clip(RoundedCornerShape(theme.metrics.radiusSm))
+                        .clickable(onClick = onActionClick)
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = "$actionLabel $title"
+                        }
+                        .padding(horizontal = theme.metrics.spacingSm),
+                    contentAlignment = Alignment.CenterEnd,
+                ) {
+                    Text(
+                        text = actionLabel,
+                        style = theme.typography.buttonLabel.textStyle,
+                        color = theme.colors.accentPrimary,
                     )
                 }
             }
         }
 
-        if (!garage.errorMessage.isNullOrBlank()) {
-            TvToast(message = garage.errorMessage, tone = TvToastTone.Error)
-        }
-
-        if (garage.hasBikes) {
-            TvPrimaryButton(
-                title = "ИЗМЕНИТЬ ВЕЛОСИПЕД",
-                onClick = onOpenEditBike,
-            )
-            TvSecondaryButton(
-                title = "ПЕРЕСЧИТАТЬ ПРОБЕГ (${garage.rideCount} ЗАЕЗДОВ)",
-                onClick = onRecalculateMileage,
-            )
-        } else {
-            TvPrimaryButton(
-                title = "ДОБАВИТЬ ВЕЛОСИПЕД",
-                onClick = onOpenAddBike,
-            )
+        // Clean 6dp resource progress bar
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(barHeight)
+                .clip(RoundedCornerShape(theme.metrics.radiusPill))
+                .background(theme.colors.surfaceElevated),
+        ) {
+            if (animatedRemaining > 0f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(animatedRemaining)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(theme.metrics.radiusPill))
+                        .background(animatedWearColor),
+                )
+            }
         }
     }
 }
@@ -616,9 +1000,13 @@ fun GarageEditBikeScreen(
     initialBikeName: String,
     initialProfile: BikeValhallaProfile,
     initialIsPrimary: Boolean,
+    initialChainKm: Int = 0,
+    initialChainLimitKm: Int = BikeWearOffsets.DEFAULT_CHAIN_LIMIT_KM.roundToInt(),
+    initialPadsKm: Int = 0,
+    initialPadsLimitKm: Int = BikeWearOffsets.DEFAULT_PADS_LIMIT_KM.roundToInt(),
     bikeId: UuidV7?,
     onBack: () -> Unit,
-    onSave: (name: String, profile: BikeValhallaProfile, makePrimary: Boolean) -> Unit,
+    onSave: (name: String, profile: BikeValhallaProfile, makePrimary: Boolean, wearDraft: PendingBikeWearDraft) -> Unit,
     onDelete: ((UuidV7) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
@@ -632,6 +1020,18 @@ fun GarageEditBikeScreen(
     var draftMakePrimary by remember(bikeId, initialIsPrimary, isEditing) {
         mutableStateOf(initialIsPrimary)
     }
+    var draftChainKmText by remember(bikeId, initialChainKm, isEditing) {
+        mutableStateOf(if (initialChainKm > 0) initialChainKm.toString() else "0")
+    }
+    var draftChainLimitKm by remember(bikeId, initialChainLimitKm, isEditing) {
+        mutableDoubleStateOf(initialChainLimitKm.toDouble().coerceAtLeast(100.0))
+    }
+    var draftPadsKmText by remember(bikeId, initialPadsKm, isEditing) {
+        mutableStateOf(if (initialPadsKm > 0) initialPadsKm.toString() else "0")
+    }
+    var draftPadsLimitKm by remember(bikeId, initialPadsLimitKm, isEditing) {
+        mutableDoubleStateOf(initialPadsLimitKm.toDouble().coerceAtLeast(300.0))
+    }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
     if (showDeleteConfirm && bikeId != null && onDelete != null) {
@@ -640,14 +1040,14 @@ fun GarageEditBikeScreen(
             title = {
                 Text(
                     text = "Удалить «$initialBikeName»?",
-                    style = theme.typography.headingH2.textStyle.copy(fontWeight = FontWeight.Bold),
+                    style = theme.typography.sectionTitle.textStyle,
                     color = theme.colors.inkPrimary,
                 )
             },
             text = {
                 Text(
-                    text = "Велосипед и его счётчики обслуживания будут удалены из Гаража. Ваши сохранённые заезды и гексы H3 останутся в Атласе.",
-                    style = theme.typography.bodyRegular.textStyle,
+                    text = "Велосипед и его счётчики обслуживания будут удалены. Все ваши поездки и открытая карта сохранятся.",
+                    style = theme.typography.bodySecondary.textStyle,
                     color = theme.colors.inkSecondary,
                 )
             },
@@ -660,7 +1060,7 @@ fun GarageEditBikeScreen(
                 ) {
                     Text(
                         text = "Удалить",
-                        style = theme.typography.monoLabel.textStyle.copy(fontWeight = FontWeight.Bold),
+                        style = theme.typography.buttonLabel.textStyle,
                         color = theme.colors.accentTimerRed,
                     )
                 }
@@ -669,7 +1069,7 @@ fun GarageEditBikeScreen(
                 TextButton(onClick = { showDeleteConfirm = false }) {
                     Text(
                         text = "Отмена",
-                        style = theme.typography.monoLabel.textStyle,
+                        style = theme.typography.buttonLabel.textStyle,
                         color = theme.colors.inkSecondary,
                     )
                 }
@@ -684,7 +1084,7 @@ fun GarageEditBikeScreen(
     ) {
         TraVerseSecondaryTopBar(
             parentLabel = "Гараж",
-            screenTitle = if (isEditing) "Редактировать байк" else "Новый байк",
+            screenTitle = if (isEditing) "Редактировать байк" else "Новый велосипед",
             onBack = onBack,
         )
 
@@ -694,46 +1094,197 @@ fun GarageEditBikeScreen(
                 .weight(1f)
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = theme.metrics.safeAreaSide, vertical = theme.metrics.spacingMd),
-            verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+                .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingLg),
+            verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingLg),
         ) {
-            TvInverseHeaderPill(
-                title = if (isEditing) "ПРОФИЛЬ ВЕЛОСИПЕДА" else "ДОБАВЛЕНИЕ В ГАРАЖ",
-                value = draftProfile.upperTagRu,
-            )
-
             OutlinedTextField(
                 value = draftName,
                 onValueChange = { draftName = it },
                 label = {
                     Text(
                         text = "Название велосипеда",
-                        style = theme.typography.bodyCaption.textStyle,
+                        style = theme.typography.bodySecondary.textStyle,
                     )
                 },
                 singleLine = true,
-                textStyle = theme.typography.bodyMedium.textStyle,
+                textStyle = theme.typography.bodyPrimary.textStyle,
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            Text(
-                text = "ПРОФИЛЬ МАРШРУТИЗАЦИИ VALHALLA",
-                style = theme.typography.monoCapsule.textStyle,
-                color = theme.colors.inkMuted,
-            )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+            // Bike profile selector
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
             ) {
-                BikeValhallaProfile.entries.forEach { profile ->
-                    TraVerseCompactChipButton(
-                        label = profile.displayNameRu,
-                        inverted = draftProfile == profile,
-                        onClick = { draftProfile = profile },
+                Text(
+                    text = "Профиль маршрутов",
+                    style = theme.typography.sectionTitle.textStyle,
+                    color = theme.colors.inkPrimary,
+                )
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(theme.metrics.touchMin),
+                    shape = RoundedCornerShape(theme.metrics.radiusMd),
+                    color = theme.colors.surfaceElevated,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(theme.metrics.spacingXs),
+                        horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                    ) {
+                        GARAGE_PROFILE_SEGMENTS.forEach { (profile, label) ->
+                            val isSelected = draftProfile == profile
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .semantics {
+                                        role = Role.RadioButton
+                                        selected = isSelected
+                                    },
+                                shape = RoundedCornerShape(theme.metrics.radiusSm),
+                                color = if (isSelected) theme.colors.surfaceCard else Color.Transparent,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clickable { draftProfile = profile },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = theme.typography.captionMetric.textStyle,
+                                        color = if (isSelected) theme.colors.inkPrimary else theme.colors.inkSecondary,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Chain initial km & limit presets (300 / 500 km) — fixes P1-3 initialChainKm reset!
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(theme.metrics.radiusLg),
+                color = theme.colors.surfaceCard,
+                border = if (theme.isDarkAppearance) {
+                    BorderStroke(theme.hairlineBorder, theme.colors.borderSeparator)
+                } else {
+                    null
+                },
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(theme.metrics.spacingLg),
+                    verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+                ) {
+                    Text(
+                        text = "Цепь",
+                        style = theme.typography.sectionTitle.textStyle,
+                        color = theme.colors.inkPrimary,
                     )
+                    OutlinedTextField(
+                        value = draftChainKmText,
+                        onValueChange = { raw ->
+                            draftChainKmText = raw.filter { it.isDigit() }.take(5)
+                        },
+                        label = {
+                            Text(
+                                text = "Текущий пробег цепи, км",
+                                style = theme.typography.bodySecondary.textStyle,
+                            )
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        textStyle = theme.typography.bodyPrimary.textStyle,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Интервал смазки",
+                            style = theme.typography.bodySecondary.textStyle,
+                            color = theme.colors.inkSecondary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        BikeGarageWearHelper.CHAIN_LIMIT_PRESETS_KM.forEach { presetKm ->
+                            val active = draftChainLimitKm.roundToInt() == presetKm
+                            WearLimitPresetPill(
+                                label = "$presetKm км",
+                                selected = active,
+                                onClick = { draftChainLimitKm = presetKm.toDouble() },
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Brake pads initial km & limit presets (1 500 / 2 500 km)
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(theme.metrics.radiusLg),
+                color = theme.colors.surfaceCard,
+                border = if (theme.isDarkAppearance) {
+                    BorderStroke(theme.hairlineBorder, theme.colors.borderSeparator)
+                } else {
+                    null
+                },
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(theme.metrics.spacingLg),
+                    verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+                ) {
+                    Text(
+                        text = "Тормозные колодки",
+                        style = theme.typography.sectionTitle.textStyle,
+                        color = theme.colors.inkPrimary,
+                    )
+                    OutlinedTextField(
+                        value = draftPadsKmText,
+                        onValueChange = { raw ->
+                            draftPadsKmText = raw.filter { it.isDigit() }.take(5)
+                        },
+                        label = {
+                            Text(
+                                text = "Текущий пробег колодок, км",
+                                style = theme.typography.bodySecondary.textStyle,
+                            )
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        textStyle = theme.typography.bodyPrimary.textStyle,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Ресурс колодок",
+                            style = theme.typography.bodySecondary.textStyle,
+                            color = theme.colors.inkSecondary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        BikeGarageWearHelper.PADS_LIMIT_PRESETS_KM.forEach { presetKm ->
+                            val active = draftPadsLimitKm.roundToInt() == presetKm
+                            WearLimitPresetPill(
+                                label = "${TraVerseUiProjector.formatIntSpaced(presetKm)} км",
+                                selected = active,
+                                onClick = { draftPadsLimitKm = presetKm.toDouble() },
+                            )
+                        }
+                    }
                 }
             }
 
@@ -742,386 +1293,128 @@ fun GarageEditBikeScreen(
                     activeBikeIsPrimary = initialIsPrimary,
                 )
             ) {
-                TvPillSwitcher(
-                    leftTitle = "ПО УМОЛЧ.",
-                    rightTitle = "ДОПОЛНИТ.",
-                    selection = if (draftMakePrimary) TvPillSelection.Left else TvPillSelection.Right,
-                    onSelect = { selection ->
-                        draftMakePrimary = selection == TvPillSelection.Left
-                    },
-                )
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(theme.metrics.radiusLg),
+                    color = theme.colors.surfaceCard,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = theme.metrics.touchHudSecondary)
+                            .clickable { draftMakePrimary = !draftMakePrimary }
+                            .padding(horizontal = theme.metrics.spacingLg),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Основной велосипед",
+                            style = theme.typography.bodyPrimary.textStyle,
+                            color = theme.colors.inkPrimary,
+                        )
+                        Switch(
+                            checked = draftMakePrimary,
+                            onCheckedChange = { draftMakePrimary = it },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = theme.colors.inkOnAccent,
+                                checkedTrackColor = theme.colors.accentPrimary,
+                                uncheckedThumbColor = theme.colors.inkTertiary,
+                                uncheckedTrackColor = theme.colors.surfaceElevated,
+                            ),
+                        )
+                    }
+                }
             }
 
-            TvPrimaryButton(
-                title = "СОХРАНИТЬ",
-                onClick = {
-                    val trimmed = draftName.trim()
-                    if (trimmed.isNotEmpty()) {
-                        onSave(trimmed, draftProfile, draftMakePrimary)
-                    }
-                },
-                state = if (draftName.trim().isNotEmpty()) TvPrimaryButtonState.Default else TvPrimaryButtonState.Disabled,
-            )
+            val canSave = draftName.trim().isNotEmpty()
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = theme.metrics.touchHudSecondary)
+                    .semantics { role = Role.Button },
+                shape = RoundedCornerShape(theme.metrics.radiusLg),
+                color = if (canSave) theme.colors.accentPrimary else theme.colors.surfaceElevated,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = theme.metrics.touchHudSecondary)
+                        .clickable(enabled = canSave) {
+                            val trimmed = draftName.trim()
+                            val parsedChainKm = draftChainKmText.toDoubleOrNull() ?: 0.0
+                            val parsedPadsKm = draftPadsKmText.toDoubleOrNull() ?: 0.0
+                            onSave(
+                                trimmed,
+                                draftProfile,
+                                draftMakePrimary,
+                                PendingBikeWearDraft(
+                                    initialChainKm = parsedChainKm,
+                                    chainLimitKm = draftChainLimitKm,
+                                    initialPadsKm = parsedPadsKm,
+                                    padsLimitKm = draftPadsLimitKm,
+                                ),
+                            )
+                        }
+                        .padding(horizontal = theme.metrics.spacingLg),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "Сохранить",
+                        style = theme.typography.buttonLabel.textStyle,
+                        color = if (canSave) theme.colors.inkOnAccent else theme.colors.inkTertiary,
+                    )
+                }
+            }
 
             if (isEditing && bikeId != null && onDelete != null) {
-                TvSecondaryButton(
-                    title = "УДАЛИТЬ ВЕЛОСИПЕД",
-                    onClick = { showDeleteConfirm = true },
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = theme.metrics.touchMin)
+                        .clickable { showDeleteConfirm = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "Удалить велосипед",
+                        style = theme.typography.bodySecondary.textStyle,
+                        color = theme.colors.accentTimerRed,
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-fun DataHubScreen(
-    rideHistory: RideHistoryUiState,
-    territoryDashboard: TerritoryDashboardProjection,
-    bulkImport: BulkImportDisplayProjection,
-    databaseSummary: AtlasDatabaseSummary,
-    backupStatusMessage: String?,
-    backupStatusTone: TvToastTone,
-    isBackupBusy: Boolean,
-    onSelectRideHistorySource: (RideSourceFilter) -> Unit,
-    onSelectRideHistoryBike: (UuidV7?) -> Unit,
-    onOpenRideDetail: (UuidV7) -> Unit,
-    onResetRideHistoryFilters: () -> Unit,
-    onOpenMilestonePostcard: () -> Unit,
-    onPickImportFiles: () -> Unit,
-    onOpenImportDetails: () -> Unit,
-    onExportAtlasZip: () -> Unit,
-    onRestoreAtlasZip: () -> Unit,
-    onOpenBackupDetails: () -> Unit,
-    modifier: Modifier = Modifier,
+private fun WearLimitPresetPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
 ) {
     val theme = LocalTvTheme.current
-
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(theme.colors.surfaceBase)
-            .statusBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = theme.metrics.safeAreaSide, vertical = theme.metrics.spacingMd),
-        verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+    Surface(
+        modifier = Modifier
+            .heightIn(min = theme.metrics.spacing3xl + theme.metrics.spacingXs)
+            .semantics {
+                role = Role.RadioButton
+                this.selected = selected
+            },
+        shape = RoundedCornerShape(theme.metrics.radiusPill),
+        color = if (selected) theme.colors.accentPrimaryTint else theme.colors.surfaceElevated,
+        border = if (selected) BorderStroke(theme.hairlineBorder, theme.colors.accentPrimary) else null,
     ) {
-        Text(
-            text = "Данные",
-            style = theme.typography.headingH1.textStyle.copy(fontWeight = FontWeight.Bold),
-            color = theme.colors.inkPrimary,
-        )
-        Text(
-            text = "История заездов, остров территории, достижения по 4 столпам, импорт треков и .zip бэкап Атласа.",
-            style = theme.typography.bodyRegular.textStyle,
-            color = theme.colors.inkSecondary,
-        )
-
-        RideHistoryLedgerSection(
-            state = rideHistory,
-            onSelectSourceFilter = onSelectRideHistorySource,
-            onSelectBikeFilter = onSelectRideHistoryBike,
-            onOpenRideDetail = onOpenRideDetail,
-            onResetFilters = onResetRideHistoryFilters,
-        )
-
-        // Territory Island & 4 Achievement Pillars Dashboard Card
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(theme.metrics.radiusLg),
-            color = theme.colors.surfaceAtlasDock,
-            border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
+        Box(
+            modifier = Modifier
+                .clickable(onClick = onClick)
+                .padding(horizontal = theme.metrics.spacingMd, vertical = theme.metrics.spacingSm),
+            contentAlignment = Alignment.Center,
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(theme.metrics.spacingMd),
-                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
-            ) {
-                TvInverseHeaderPill(
-                    title = "ОСТРОВ TERRITORY · H3 BFS",
-                    value = "${territoryDashboard.masteryPercentInt}% · ${territoryDashboard.regionName.uppercase()}",
-                )
-
-                // Active region exploration & 25/50/75/90% milestone pills
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = territoryDashboard.nextMilestoneText,
-                            style = theme.typography.bodyMedium.textStyle.copy(fontWeight = FontWeight.SemiBold),
-                            color = theme.colors.inkPrimary,
-                        )
-                        Text(
-                            text = "${TraVerseUiProjector.formatIntSpaced(territoryDashboard.shareableHexCount)} H3",
-                            style = theme.typography.monoCapsule.textStyle,
-                            color = theme.colors.accentCorridor,
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(theme.metrics.spacingSm)
-                            .clip(RoundedCornerShape(theme.metrics.radiusPill))
-                            .background(theme.colors.surfaceAtlasCard),
-                    ) {
-                        val barFraction = territoryDashboard.masteryProgressFraction.coerceIn(0f, 1f)
-                        if (barFraction > 0f) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(barFraction)
-                                    .fillMaxHeight()
-                                    .clip(RoundedCornerShape(theme.metrics.radiusPill))
-                                    .background(theme.colors.accentAmber),
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
-                    ) {
-                        TerritoryMilestoneEvaluator.REGION_MASTERY_PERCENT_THRESHOLDS.forEach { threshold ->
-                            val reached = territoryDashboard.masteryPercentInt >= threshold
-                            Surface(
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(theme.metrics.radiusSm),
-                                color = if (reached) theme.colors.surfaceInversePill else theme.colors.surfaceAtlasCard,
-                                border = BorderStroke(
-                                    theme.hairlineBorder,
-                                    if (reached) theme.colors.accentAmber else theme.colors.borderAtlasSubtle,
-                                ),
-                            ) {
-                                Text(
-                                    text = "$threshold%",
-                                    style = theme.typography.monoCapsule.textStyle,
-                                    color = if (reached) theme.colors.accentAmber else theme.colors.inkMuted,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = theme.metrics.spacingXs),
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Largest connected Territory Island stat
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(theme.metrics.radiusMd),
-                    color = theme.colors.surfaceAtlasCard,
-                    border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(theme.metrics.spacingMd),
-                        verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
-                    ) {
-                        TvLeaderRow(
-                            label = "ОСТРОВ ТЕРРИТОРИИ (СВЯЗНЫЙ H3)",
-                            value = "${TraVerseUiProjector.formatIntSpaced(territoryDashboard.largestIslandCount)} ГЕКСОВ",
-                            accent = TvLeaderRowAccent.Amber,
-                        )
-                        TvLeaderRow(
-                            label = "ВСЕГО ОСТРОВОВ · ДОСТИЖЕНИЯ",
-                            value = "${territoryDashboard.totalIslandCount} ОСТР. · ${territoryDashboard.unlockedAchievementsCount}/${territoryDashboard.totalAchievementsCount}",
-                            accent = TvLeaderRowAccent.Cobalt,
-                        )
-                    }
-                }
-
-                // 4 Achievement Pillars progress badges
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
-                ) {
-                    Text(
-                        text = "4 СТОЛПА ДОСТИЖЕНИЙ",
-                        style = theme.typography.monoCapsule.textStyle,
-                        color = theme.colors.inkMuted,
-                    )
-                    territoryDashboard.pillars.chunked(2).forEach { pair ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
-                        ) {
-                            pair.forEach { pillarUi ->
-                                Surface(
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(theme.metrics.radiusMd),
-                                    color = theme.colors.surfaceAtlasCard,
-                                    border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
-                                ) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(theme.metrics.spacingSm),
-                                        verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text(
-                                                text = pillarUi.titleRu,
-                                                style = theme.typography.bodyCaption.textStyle.copy(fontWeight = FontWeight.SemiBold),
-                                                color = theme.colors.inkPrimary,
-                                                maxLines = 1,
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                            Text(
-                                                text = pillarUi.badgeSummary,
-                                                style = theme.typography.monoCapsule.textStyle,
-                                                color = if (pillarUi.unlockedCount > 0) theme.colors.accentAmber else theme.colors.inkMuted,
-                                            )
-                                        }
-                                        Text(
-                                            text = pillarUi.progressLabel,
-                                            style = theme.typography.monoCapsule.textStyle,
-                                            color = theme.colors.inkSecondary,
-                                            maxLines = 1,
-                                        )
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(theme.metrics.spacingXs)
-                                                .clip(RoundedCornerShape(theme.metrics.radiusPill))
-                                                .background(theme.colors.surfaceBase),
-                                        ) {
-                                            val frac = pillarUi.progressFraction.coerceIn(0f, 1f)
-                                            if (frac > 0f) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth(frac)
-                                                        .fillMaxHeight()
-                                                        .clip(RoundedCornerShape(theme.metrics.radiusPill))
-                                                        .background(
-                                                            if (pillarUi.unlockedCount > 0) theme.colors.accentAmber else theme.colors.accentCorridor,
-                                                        ),
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                TvPrimaryButton(
-                    title = "ОТКРЫТКА ВЕХИ 9:16",
-                    onClick = onOpenMilestonePostcard,
-                )
-            }
-        }
-
-        // Local Bulk Import section (Android-honest, zero Apple HealthKit CTA)
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(theme.metrics.radiusLg),
-            color = theme.colors.surfaceAtlasDock,
-            border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(theme.metrics.spacingMd),
-                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
-            ) {
-                TvInverseHeaderPill(
-                    title = "ИМПОРТ ТРЕКОВ · ANDROID SAF",
-                    value = bulkImport.progressBadgeText,
-                )
-                Text(
-                    text = "Распакуйте локальные .fit / .gpx / .tcx или Strava/Garmin Bulk ZIP с автоматической дедупликацией (H3 ≥ 60%).",
-                    style = theme.typography.bodyCaption.textStyle,
-                    color = theme.colors.inkSecondary,
-                )
-                TvLeaderRow(
-                    label = "ПОСЛЕДНИЙ ИМПОРТ",
-                    value = bulkImport.newlyUnlockedHexesText,
-                    accent = TvLeaderRowAccent.Cobalt,
-                )
-                TvLeaderRow(
-                    label = "КАРАНТИН СЕГМЕНТОВ",
-                    value = bulkImport.quarantinedCountText,
-                    accent = TvLeaderRowAccent.Amber,
-                )
-                TvPrimaryButton(
-                    title = "ИМПОРТ .FIT / .GPX / .TCX / .ZIP",
-                    onClick = onPickImportFiles,
-                    state = if (bulkImport.phase == BulkImportPhase.RUNNING) {
-                        TvPrimaryButtonState.Loading
-                    } else {
-                        TvPrimaryButtonState.Default
-                    },
-                )
-                TvSecondaryButton(
-                    title = "ПОДРОБНЕЕ ОБ ИМПОРТЕ",
-                    onClick = onOpenImportDetails,
-                )
-            }
-        }
-
-        // Manual .zip Atlas Backup + live main.sqlite summary
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(theme.metrics.radiusLg),
-            color = theme.colors.surfaceAtlasDock,
-            border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(theme.metrics.spacingMd),
-                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
-            ) {
-                TvInverseHeaderPill(
-                    title = "БЭКАП АТЛАСА · MAIN.SQLITE",
-                    value = TraVerseUiProjector.formatDatabaseSize(databaseSummary.mainDatabaseSizeBytes),
-                )
-                TvLeaderRow(
-                    label = "ЗАЕЗДЫ В MAIN.SQLITE",
-                    value = "${databaseSummary.mainRideCount} RIDE",
-                    accent = TvLeaderRowAccent.Default,
-                )
-                TvLeaderRow(
-                    label = "ОТКРЫТЫЕ ГЕКСЫ H3",
-                    value = "${TraVerseUiProjector.formatIntSpaced(databaseSummary.unlockedHexCount)} ГЕКСОВ",
-                    accent = TvLeaderRowAccent.Cobalt,
-                )
-                TvLeaderRow(
-                    label = "ВЕЛОСИПЕДЫ И ЗОНЫ",
-                    value = "${databaseSummary.bikeCount} BIKE · ${databaseSummary.activePrivacyZoneCount} ЗОН",
-                    accent = TvLeaderRowAccent.Default,
-                )
-                if (!backupStatusMessage.isNullOrBlank()) {
-                    TvToast(message = backupStatusMessage, tone = backupStatusTone)
-                }
-                TvPrimaryButton(
-                    title = "ЭКСПОРТ АТЛАСА (.ZIP)",
-                    onClick = onExportAtlasZip,
-                    state = if (isBackupBusy) TvPrimaryButtonState.Loading else TvPrimaryButtonState.Default,
-                )
-                TvSecondaryButton(
-                    title = "ВОССТАНОВИТЬ ИЗ .ZIP",
-                    onClick = onRestoreAtlasZip,
-                    state = if (isBackupBusy) TvSecondaryButtonState.Disabled else TvSecondaryButtonState.Default,
-                )
-                TvSecondaryButton(
-                    title = "ПОДРОБНЕЕ О БЭКАПЕ И SHA-256",
-                    onClick = onOpenBackupDetails,
-                )
-            }
+            Text(
+                text = label,
+                style = theme.typography.captionMetric.textStyle,
+                color = if (selected) theme.colors.accentPrimary else theme.colors.inkPrimary,
+                maxLines = 1,
+            )
         }
     }
 }
@@ -1129,176 +1422,328 @@ fun DataHubScreen(
 @Composable
 fun SettingsHubScreen(
     atlas: AtlasDisplayProjection,
-    isDarkTheme: Boolean,
+    selectedTheme: AppThemeSelection,
     hasProAccess: Boolean,
-    onOpenPrivacyZones: () -> Unit,
+    privacySubtitleOverride: String? = null,
+    diagnosticsStatusMessage: String? = null,
+    diagnosticsStatusTone: TvToastTone = TvToastTone.Info,
+    onSelectTheme: (AppThemeSelection) -> Unit,
     onOpenOfflinePacks: () -> Unit,
-    onToggleDarkTheme: (Boolean) -> Unit,
+    onOpenPrivacyZones: () -> Unit,
+    onOpenImport: () -> Unit,
+    onOpenBackup: () -> Unit,
     onOpenPaywall: () -> Unit,
+    onExportDiagnostics: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
+    // Tokenized 120dp bottom clearance (64dp + 56dp) so attribution & diagnostics clear floating Tab Bar cleanly
+    val bottomClearance = theme.metrics.touchHudPrimary + theme.metrics.touchHudSecondary
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(theme.colors.surfaceBase)
             .statusBarsPadding()
+            .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = theme.metrics.safeAreaSide, vertical = theme.metrics.spacingMd),
-        verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+            .padding(
+                start = theme.metrics.spacingLg,
+                end = theme.metrics.spacingLg,
+                top = theme.metrics.spacingMd,
+                bottom = bottomClearance,
+            ),
+        verticalArrangement = Arrangement.spacedBy(theme.metrics.spacing2xl),
     ) {
         Text(
             text = "Настройки",
-            style = theme.typography.headingH1.textStyle.copy(fontWeight = FontWeight.Bold),
+            style = theme.typography.titleLarge.textStyle,
             color = theme.colors.inkPrimary,
         )
 
-        // Theme switch (Day / Night) synced across all 4 tabs
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(theme.metrics.radiusLg),
-            color = theme.colors.surfaceAtlasDock,
-            border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(theme.metrics.spacingMd),
-                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+        // Group 1 — Оформление (Авто / Cube / Horizon / Vice)
+        SettingsGroupSection(title = "Оформление") {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(theme.metrics.radiusLg),
+                color = theme.colors.surfaceCard,
+                border = if (theme.isDarkAppearance) {
+                    BorderStroke(theme.hairlineBorder, theme.colors.borderSeparator)
+                } else {
+                    null
+                },
             ) {
-                Text(
-                    text = "ТЕМА ОФОРМЛЕНИЯ",
-                    style = theme.typography.monoCapsule.textStyle,
-                    color = theme.colors.inkMuted,
-                )
-                TvPillSwitcher(
-                    leftTitle = "ДЕНЬ · БУМАГА",
-                    rightTitle = "НОЧЬ · ИНДИГО",
-                    selection = if (isDarkTheme) TvPillSelection.Right else TvPillSelection.Left,
-                    onSelect = { selection ->
-                        onToggleDarkTheme(selection == TvPillSelection.Right)
-                    },
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(theme.metrics.spacingLg),
+                    verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                ) {
+                    TraVerseThemePickerRow(
+                        selectedTheme = selectedTheme,
+                        onSelectTheme = onSelectTheme,
+                    )
+                }
             }
         }
 
-        // Privacy Zones
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(theme.metrics.radiusLg),
-            color = theme.colors.surfaceAtlasDock,
-            border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(theme.metrics.spacingMd),
-                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+        // Group 2 — Карта и приватность
+        SettingsGroupSection(title = "Карта и приватность") {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(theme.metrics.radiusLg),
+                color = theme.colors.surfaceCard,
+                border = if (theme.isDarkAppearance) {
+                    BorderStroke(theme.hairlineBorder, theme.colors.borderSeparator)
+                } else {
+                    null
+                },
             ) {
-                TvLeaderRow(
-                    label = "ЗОНЫ ПРИВАТНОСТИ",
-                    value = if (atlas.activePrivacyZoneCount > 0) "${atlas.activePrivacyZoneCount} АКТИВНО" else "НЕ НАСТРОЕНЫ",
-                    accent = if (atlas.activePrivacyZoneCount > 0) TvLeaderRowAccent.Cobalt else TvLeaderRowAccent.Amber,
-                )
-                Text(
-                    text = "Скрытие домашнего адреса на карте, в .gpx и на открытках 9:16 (jitter 50–150 м).",
-                    style = theme.typography.bodyCaption.textStyle,
-                    color = theme.colors.inkSecondary,
-                )
-                TvSecondaryButton(
-                    title = "НАСТРОИТЬ ЗОНЫ ПРИВАТНОСТИ",
-                    onClick = onOpenPrivacyZones,
-                )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    val offlineSubtitle = if (atlas.activePackSizeMb > 0) {
+                        "${atlas.activePackName} · ${atlas.activePackSizeMb} МБ"
+                    } else {
+                        "Скачать карту города"
+                    }
+                    SettingsListNavigationRow(
+                        icon = TvIcon.DownloadOffline,
+                        title = "Офлайн-карты",
+                        subtitle = offlineSubtitle,
+                        onClick = onOpenOfflinePacks,
+                    )
+                    HorizontalDivider(
+                        thickness = theme.hairlineBorder,
+                        color = theme.colors.borderSeparator,
+                        modifier = Modifier.padding(
+                            start = theme.metrics.spacingLg + theme.metrics.spacingXl + theme.metrics.spacingMd,
+                        ),
+                    )
+                    val privacySubtitle = privacySubtitleOverride ?: if (atlas.activePrivacyZoneCount > 0) {
+                        "Дом скрыт (${atlas.activePrivacyZoneCount})"
+                    } else {
+                        "Скрыть домашний адрес на карте"
+                    }
+                    SettingsListNavigationRow(
+                        icon = TvIcon.Shield,
+                        title = "Зоны приватности",
+                        subtitle = privacySubtitle,
+                        onClick = onOpenPrivacyZones,
+                    )
+                }
             }
         }
 
-        // Offline Region Packs (accessible in both Light & Dark themes!)
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(theme.metrics.radiusLg),
-            color = theme.colors.surfaceAtlasDock,
-            border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(theme.metrics.spacingMd),
-                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+        // Group 3 — Данные и перенос
+        SettingsGroupSection(title = "Данные и перенос") {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(theme.metrics.radiusLg),
+                color = theme.colors.surfaceCard,
+                border = if (theme.isDarkAppearance) {
+                    BorderStroke(theme.hairlineBorder, theme.colors.borderSeparator)
+                } else {
+                    null
+                },
             ) {
-                TvLeaderRow(
-                    label = "ОФЛАЙН-ПАКИ (REGION PACKS)",
-                    value = if (atlas.activePackSizeMb > 0) "${atlas.activePackSizeMb} МБ" else "НЕТ ПАКА",
-                    accent = TvLeaderRowAccent.Cobalt,
-                )
-                Text(
-                    text = "${atlas.activePackName} · ${atlas.activePackSummary}",
-                    style = theme.typography.bodyCaption.textStyle,
-                    color = theme.colors.inkSecondary,
-                )
-                TvSecondaryButton(
-                    title = "УПРАВЛЕНИЕ ОФЛАЙН-ПАКАМИ И GPX",
-                    onClick = onOpenOfflinePacks,
-                )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    SettingsListNavigationRow(
+                        icon = TvIcon.Plus,
+                        title = "Импорт поездок",
+                        subtitle = "Файлы .fit, .gpx, .tcx и архивы .zip",
+                        onClick = onOpenImport,
+                    )
+                    HorizontalDivider(
+                        thickness = theme.hairlineBorder,
+                        color = theme.colors.borderSeparator,
+                        modifier = Modifier.padding(
+                            start = theme.metrics.spacingLg + theme.metrics.spacingXl + theme.metrics.spacingMd,
+                        ),
+                    )
+                    SettingsListNavigationRow(
+                        icon = TvIcon.Archive,
+                        title = "Резервная копия",
+                        subtitle = "Все поездки, открытая карта и гараж",
+                        onClick = onOpenBackup,
+                    )
+                }
             }
         }
 
-        // TraVerse Pro / Paywall
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(theme.metrics.radiusLg),
-            color = theme.colors.surfaceAtlasDock,
-            border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(theme.metrics.spacingMd),
-                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+        // Group 4 — Подписка и приложение
+        SettingsGroupSection(title = "Подписка и приложение") {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(theme.metrics.radiusLg),
+                color = theme.colors.surfaceCard,
+                border = if (theme.isDarkAppearance) {
+                    BorderStroke(theme.hairlineBorder, theme.colors.borderSeparator)
+                } else {
+                    null
+                },
             ) {
-                TvLeaderRow(
-                    label = "TRAVERSE PRO",
-                    value = if (hasProAccess) "АКТИВЕН" else "FREE ТАРИФ",
-                    accent = if (hasProAccess) TvLeaderRowAccent.Cobalt else TvLeaderRowAccent.Amber,
-                )
-                Text(
-                    text = "Весь мир офлайн, безлимитные квесты в туман, до 3 зон приватности и неограниченный Гараж. Zero Data Lock-In.",
-                    style = theme.typography.bodyCaption.textStyle,
-                    color = theme.colors.inkSecondary,
-                )
-                TvPrimaryButton(
-                    title = if (hasProAccess) "СТАТУС TRAVERSE PRO" else "ПОПРОБОВАТЬ TRAVERSE PRO",
-                    onClick = onOpenPaywall,
-                )
-            }
-        }
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    SettingsListNavigationRow(
+                        icon = TvIcon.Hexagon,
+                        title = "TraVerse Pro",
+                        subtitle = if (hasProAccess) "Подписка активна" else "Все регионы мира и безлимитные маршруты",
+                        iconTint = theme.colors.accentPrimary,
+                        onClick = onOpenPaywall,
+                    )
+                    HorizontalDivider(
+                        thickness = theme.hairlineBorder,
+                        color = theme.colors.borderSeparator,
+                        modifier = Modifier.padding(
+                            start = theme.metrics.spacingLg + theme.metrics.spacingXl + theme.metrics.spacingMd,
+                        ),
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(theme.metrics.spacingLg),
+                        verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "О приложении",
+                                style = theme.typography.bodyPrimary.textStyle,
+                                color = theme.colors.inkPrimary,
+                            )
+                            Text(
+                                text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                                style = theme.typography.bodySecondary.textStyle,
+                                color = theme.colors.inkSecondary,
+                            )
+                        }
+                        Text(
+                            text = "Картография © OpenStreetMap contributors · Офлайн-маршрутизация Valhalla.",
+                            style = theme.typography.captionMetric.textStyle,
+                            color = theme.colors.inkTertiary,
+                        )
+                        TraVerseLegalLinksRow()
 
-        // About app
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(theme.metrics.radiusLg),
-            color = theme.colors.surfaceAtlasCard,
-            border = BorderStroke(theme.hairlineBorder, theme.colors.borderAtlasSubtle),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(theme.metrics.spacingMd),
-                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
-            ) {
-                TvLeaderRow(
-                    label = "О ПРИЛОЖЕНИИ",
-                    value = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                    accent = TvLeaderRowAccent.Default,
-                )
-                Text(
-                    text = "TraVerse · Офлайн-атлас велоисследований. Картография © OpenStreetMap contributors.",
-                    style = theme.typography.bodyCaption.textStyle,
-                    color = theme.colors.inkSecondary,
-                )
-                TraVerseLegalLinksRow()
+                        if (!diagnosticsStatusMessage.isNullOrBlank()) {
+                            TvToast(message = diagnosticsStatusMessage, tone = diagnosticsStatusTone)
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = theme.metrics.touchMin)
+                                .clickable(onClick = onExportDiagnostics),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            Text(
+                                text = "Экспортировать диагностику",
+                                style = theme.typography.bodySecondary.textStyle,
+                                color = theme.colors.inkSecondary,
+                            )
+                        }
+                    }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun SettingsGroupSection(
+    title: String,
+    content: @Composable () -> Unit,
+) {
+    val theme = LocalTvTheme.current
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm + theme.strongBorder),
+    ) {
+        Text(
+            text = title,
+            style = theme.typography.sectionTitle.textStyle,
+            color = theme.colors.inkPrimary,
+        )
+        content()
+    }
+}
+
+@Composable
+private fun SettingsListNavigationRow(
+    icon: TvIcon,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    iconTint: Color? = null,
+) {
+    val theme = LocalTvTheme.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = theme.metrics.touchHudSecondary + theme.metrics.spacingSm)
+            .clickable(onClick = onClick)
+            .semantics { role = Role.Button }
+            .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingMd),
+        horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TvIconView(
+            icon = icon,
+            size = theme.metrics.spacingXl,
+            tint = iconTint ?: theme.colors.inkSecondary,
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+        ) {
+            Text(
+                text = title,
+                style = theme.typography.bodyPrimary.textStyle,
+                color = theme.colors.inkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                style = theme.typography.bodySecondary.textStyle,
+                color = theme.colors.inkSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        TvIconView(
+            icon = TvIcon.ChevronForward,
+            size = theme.metrics.spacingLg,
+            tint = theme.colors.inkTertiary,
+        )
+    }
+}
+
+@Composable
+private fun SettingsKeyValueRow(
+    label: String,
+    value: String,
+) {
+    val theme = LocalTvTheme.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = theme.metrics.touchMin)
+            .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingMd),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = theme.typography.bodyPrimary.textStyle,
+            color = theme.colors.inkSecondary,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = value,
+            style = theme.typography.metricInline.textStyle,
+            color = theme.colors.inkPrimary,
+        )
     }
 }
 
@@ -1314,6 +1759,7 @@ fun SettingsBackupManualZipScreen(
     modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
+    val actionHeight = theme.metrics.touchHudSecondary
 
     Column(
         modifier = modifier
@@ -1321,8 +1767,8 @@ fun SettingsBackupManualZipScreen(
             .background(theme.colors.surfaceBase),
     ) {
         TraVerseSecondaryTopBar(
-            parentLabel = "Данные",
-            screenTitle = "Бэкап Атласа (.zip)",
+            parentLabel = "Настройки",
+            screenTitle = "Резервная копия",
             onBack = onBackToAtlas,
         )
 
@@ -1332,81 +1778,111 @@ fun SettingsBackupManualZipScreen(
                 .weight(1f)
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = theme.metrics.safeAreaSide, vertical = theme.metrics.spacingMd),
-            verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+                .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingLg),
+            verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingLg),
         ) {
-            TvInverseHeaderPill(
-                title = "АТЛАС-БЭКАП · ОФЛАЙН .ZIP",
-                value = "100% ЛОКАЛЬНО",
-            )
             Text(
-                text = "Ручной бэкап и перенос\nАтласа (.zip)",
-                style = theme.typography.headingH1.textStyle.copy(fontWeight = FontWeight.Bold),
-                color = theme.colors.inkPrimary,
-            )
-            Text(
-                text = "Сохрани свой многолетний Атлас на новый телефон через системный проводник Android (SAF) — всегда бесплатно и без облачных подписок.",
-                style = theme.typography.bodyRegular.textStyle,
+                text = "Все поездки, открытая карта и гараж в одном файле. Можно сохранить на телефон или перенести на новое устройство.",
+                style = theme.typography.bodySecondary.textStyle,
                 color = theme.colors.inkSecondary,
             )
 
-            TraVerseTintedInfoCard(
-                eyebrow = "БЕЗ ВНЕШНИХ ПДН · 100% ЛОКАЛЬНО",
-                body = "Архив собирается строго из main.sqlite (нативные GPS-треки, импорты файлов, Bike, Privacy Zone). При восстановлении кеш открытых гексов H3 пересобирается автоматически.",
-                isBlueInfo = true,
-            )
-
-            TvLeaderRow(
-                label = "ХРАНИЛИЩЕ",
-                value = "MAIN.SQLITE · ${TraVerseUiProjector.formatDatabaseSize(databaseSummary.mainDatabaseSizeBytes)}",
-                accent = TvLeaderRowAccent.Default,
-            )
-            TvLeaderRow(
-                label = "ЗАЕЗДЫ В MAIN.SQLITE",
-                value = "${databaseSummary.mainRideCount} RIDE",
-                accent = TvLeaderRowAccent.Default,
-            )
-            TvLeaderRow(
-                label = "ОТКРЫТЫЕ ГЕКСЫ H3",
-                value = "${TraVerseUiProjector.formatIntSpaced(databaseSummary.unlockedHexCount)} ГЕКСОВ",
-                accent = TvLeaderRowAccent.Cobalt,
-            )
-            TvLeaderRow(
-                label = "ВЕЛОСИПЕДЫ И PRIVACY ZONE",
-                value = "${databaseSummary.bikeCount} BIKE · ${databaseSummary.activePrivacyZoneCount} ЗОН",
-                accent = TvLeaderRowAccent.Default,
-            )
-            TvLeaderRow(
-                label = "ЦЕЛОСТНОСТЬ АРХИВА",
-                value = "SHA-256 + ZIP-SLIP GUARD",
-                accent = TvLeaderRowAccent.Default,
-            )
-
-            if (!backupStatusMessage.isNullOrBlank()) {
-                TvToast(
-                    message = backupStatusMessage,
-                    tone = backupStatusTone,
-                )
-            } else {
-                TvToast(
-                    message = "Выберите файл через системный SAF для экспорта или восстановления",
-                    tone = TvToastTone.Info,
-                    showIcon = false,
-                )
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(theme.metrics.radiusLg),
+                color = theme.colors.surfaceCard,
+                border = if (theme.isDarkAppearance) {
+                    BorderStroke(theme.hairlineBorder, theme.colors.borderSeparator)
+                } else {
+                    null
+                },
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    SettingsKeyValueRow(
+                        label = "Поездок",
+                        value = TraVerseUiProjector.formatIntSpaced(databaseSummary.mainRideCount),
+                    )
+                    HorizontalDivider(
+                        thickness = theme.hairlineBorder,
+                        color = theme.colors.borderSeparator,
+                        modifier = Modifier.padding(horizontal = theme.metrics.spacingLg),
+                    )
+                    SettingsKeyValueRow(
+                        label = "Открытых участков",
+                        value = TraVerseUiProjector.formatIntSpaced(databaseSummary.unlockedHexCount),
+                    )
+                    HorizontalDivider(
+                        thickness = theme.hairlineBorder,
+                        color = theme.colors.borderSeparator,
+                        modifier = Modifier.padding(horizontal = theme.metrics.spacingLg),
+                    )
+                    SettingsKeyValueRow(
+                        label = "Велосипедов и зон",
+                        value = "${databaseSummary.bikeCount} · ${databaseSummary.activePrivacyZoneCount}",
+                    )
+                    HorizontalDivider(
+                        thickness = theme.hairlineBorder,
+                        color = theme.colors.borderSeparator,
+                        modifier = Modifier.padding(horizontal = theme.metrics.spacingLg),
+                    )
+                    SettingsKeyValueRow(
+                        label = "Размер архива",
+                        value = TraVerseUiProjector.formatDatabaseSize(databaseSummary.mainDatabaseSizeBytes),
+                    )
+                }
             }
 
-            TvPrimaryButton(
-                title = "ЭКСПОРТИРОВАТЬ АТЛАС (.ZIP)",
-                onClick = onExportAtlasZip,
-                state = if (isBackupBusy) TvPrimaryButtonState.Loading else TvPrimaryButtonState.Default,
-            )
-            TvSecondaryButton(
-                title = "ВОССТАНОВИТЬ ИЗ .ZIP АРХИВА",
-                onClick = onRestoreAtlasZip,
-                state = if (isBackupBusy) TvSecondaryButtonState.Disabled else TvSecondaryButtonState.Default,
-            )
+            if (!backupStatusMessage.isNullOrBlank()) {
+                TvToast(message = backupStatusMessage, tone = backupStatusTone)
+            }
 
-            TraVerseLegalLinksRow()
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = actionHeight)
+                    .semantics { role = Role.Button },
+                shape = RoundedCornerShape(theme.metrics.radiusLg),
+                color = theme.colors.accentPrimary,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = actionHeight)
+                        .clickable(enabled = !isBackupBusy, onClick = onExportAtlasZip)
+                        .padding(horizontal = theme.metrics.spacingLg),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (isBackupBusy) "Сохраняем…" else "Сохранить копию (.zip)",
+                        style = theme.typography.buttonLabel.textStyle,
+                        color = theme.colors.inkOnAccent,
+                    )
+                }
+            }
+
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = theme.metrics.touchMin + theme.metrics.spacingXs)
+                    .semantics { role = Role.Button },
+                shape = RoundedCornerShape(theme.metrics.radiusMd),
+                color = theme.colors.surfaceElevated,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = theme.metrics.touchMin + theme.metrics.spacingXs)
+                        .clickable(enabled = !isBackupBusy, onClick = onRestoreAtlasZip)
+                        .padding(horizontal = theme.metrics.spacingLg),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "Восстановить из копии",
+                        style = theme.typography.buttonLabel.textStyle,
+                        color = theme.colors.inkPrimary,
+                    )
+                }
+            }
         }
     }
 }
@@ -1414,6 +1890,10 @@ fun SettingsBackupManualZipScreen(
 @Composable
 fun DataMilestoneShareCardScreen(
     spec: MilestonePostcardSpec,
+    privacyStatus: PrivacyMaskDisplayStatus = PrivacyZoneStatusFormatter.format(emptyList()),
+    hideHomeEnabled: Boolean = true,
+    onToggleHideHome: (Boolean) -> Unit = {},
+    onConfigurePrivacyZone: () -> Unit = {},
     statusMessage: String?,
     statusTone: TvToastTone,
     isRenderingPng: Boolean,
@@ -1422,6 +1902,7 @@ fun DataMilestoneShareCardScreen(
     modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
+    val effectiveHideHome = privacyStatus.hasActiveZones && hideHomeEnabled
 
     Column(
         modifier = modifier
@@ -1429,8 +1910,8 @@ fun DataMilestoneShareCardScreen(
             .background(theme.colors.surfaceBase),
     ) {
         TraVerseSecondaryTopBar(
-            parentLabel = "Данные",
-            screenTitle = "Открытка вехи 9:16",
+            parentLabel = "Журнал",
+            screenTitle = "Открытка 9:16",
             onBack = onBack,
         )
 
@@ -1439,21 +1920,20 @@ fun DataMilestoneShareCardScreen(
                 .fillMaxWidth()
                 .weight(1f)
                 .navigationBarsPadding()
-                .padding(horizontal = theme.metrics.safeAreaSide, vertical = theme.metrics.spacingMd),
+                .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingMd),
             verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
         ) {
-            TvInverseHeaderPill(
-                title = "TRAVERSE · ВЕХА АТЛАСА",
-                value = spec.headerBadgeText,
-            )
-
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
                 shape = RoundedCornerShape(theme.metrics.radiusXl),
                 color = theme.colors.surfaceCard,
-                border = BorderStroke(theme.hairlineBorder, theme.colors.borderSubtle),
+                border = if (theme.isDarkAppearance) {
+                    BorderStroke(theme.hairlineBorder, theme.colors.borderSeparator)
+                } else {
+                    null
+                },
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     Box(
@@ -1461,12 +1941,12 @@ fun DataMilestoneShareCardScreen(
                             .fillMaxWidth()
                             .weight(1f),
                     ) {
-                        val gridColor = theme.colors.borderSubtle
-                        val corridorColor = theme.mapFog.corridorStroke
-                        val amberColor = theme.colors.accentAmber
+                        val gridColor = theme.colors.borderSeparator
+                        val corridorColor = theme.mapFog.plannedRoute
+                        val amberColor = theme.colors.accentSecondary
                         val haloColor = theme.colors.inkInverse
                         val privacyFill = theme.mapFog.privacyZone
-                        val privacyStroke = theme.colors.borderFocus
+                        val privacyStroke = theme.colors.accentPrimary
 
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             val w = size.width
@@ -1485,7 +1965,7 @@ fun DataMilestoneShareCardScreen(
                             val scaleX = w / (PostcardGeometryLayout.POSTCARD_WIDTH_PX - 128f)
                             val scaleY = h / 1144f
 
-                            if (spec.showPrivacyZoneChip) {
+                            if (effectiveHideHome && spec.showPrivacyZoneChip) {
                                 val markers = spec.constellation.privacyZoneMarkers
                                 for (marker in markers) {
                                     val cx = (marker.x - 64f) * scaleX
@@ -1538,43 +2018,12 @@ fun DataMilestoneShareCardScreen(
                             }
                         }
 
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(theme.metrics.spacingMd)
-                                .clip(RoundedCornerShape(theme.metrics.radiusPill))
-                                .background(theme.colors.surfaceInversePill)
-                                .padding(horizontal = theme.metrics.spacingMd, vertical = theme.metrics.spacingXs),
-                        ) {
-                            Text(
-                                text = spec.achievementBadgeText,
-                                style = theme.typography.monoCapsule.textStyle,
-                                color = theme.colors.inkInverse,
-                            )
-                        }
-
-                        if (spec.showPrivacyZoneChip) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomStart)
-                                    .padding(
-                                        start = theme.metrics.spacingMd,
-                                        bottom = theme.metrics.touchHudPrimary + theme.metrics.spacingMd,
-                                    )
-                                    .clip(RoundedCornerShape(theme.metrics.radiusSm))
-                                    .background(theme.colors.borderFocus)
-                                    .padding(horizontal = theme.metrics.spacingSm, vertical = theme.metrics.spacingXs),
-                            ) {
-                                Text(
-                                    text = "PRIVACY ZONE",
-                                    style = theme.typography.monoCapsule.textStyle,
-                                    color = theme.colors.inkOnAccent,
-                                )
-                            }
-                        }
-
                         TvOverlayBadge(
-                            leadingText = spec.privacyBadgeText,
+                            leadingText = when {
+                                !privacyStatus.hasActiveZones -> PrivacyZoneStatusFormatter.NOT_CONFIGURED_RU
+                                effectiveHideHome -> privacyStatus.badgeTextRu
+                                else -> "Полный трек"
+                            },
                             trailingText = spec.attributionText,
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
@@ -1585,32 +2034,83 @@ fun DataMilestoneShareCardScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(theme.colors.surfaceDock)
+                            .background(theme.colors.surfaceElevated)
                             .padding(theme.metrics.spacingLg),
                         verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
                     ) {
                         Text(
-                            text = spec.islandStatText,
-                            style = theme.typography.headingH1.textStyle.copy(fontWeight = FontWeight.Bold),
-                            color = theme.colors.accentAmber,
+                            text = spec.headlineText,
+                            style = theme.typography.titleScreen.textStyle,
+                            color = theme.colors.inkPrimary,
                             maxLines = 1,
                         )
                         Text(
-                            text = spec.headlineText,
-                            style = theme.typography.headingH2.textStyle.copy(fontWeight = FontWeight.SemiBold),
-                            color = theme.colors.inkPrimary,
-                        )
-                        TvLeaderRow(
-                            label = spec.unlockedHexesText,
-                            value = "H3 RES 10",
-                            accent = TvLeaderRowAccent.Cobalt,
-                        )
-                        Text(
-                            text = spec.privacySummaryText,
-                            style = theme.typography.bodyCaption.textStyle,
+                            text = "${spec.islandStatText} · ${spec.unlockedHexesText}",
+                            style = theme.typography.bodySecondary.textStyle,
                             color = theme.colors.inkSecondary,
+                            maxLines = 2,
                         )
                     }
+                }
+            }
+
+            // Honest Privacy Zone toggle: enabled with real radius when configured, disabled + tap-to-configure when 0 zones
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(theme.metrics.radiusLg),
+                color = theme.colors.surfaceCard,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = theme.metrics.touchHudSecondary)
+                        .clickable {
+                            if (privacyStatus.hasActiveZones) {
+                                onToggleHideHome(!hideHomeEnabled)
+                            } else {
+                                onConfigurePrivacyZone()
+                            }
+                        }
+                        .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingSm),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TvIconView(
+                            icon = TvIcon.Shield,
+                            size = theme.metrics.spacingXl,
+                            tint = if (effectiveHideHome) theme.colors.wearOk else theme.colors.inkTertiary,
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs)) {
+                            Text(
+                                text = privacyStatus.toggleLabelRu,
+                                style = theme.typography.bodyPrimary.textStyle,
+                                color = theme.colors.inkPrimary,
+                            )
+                            if (!privacyStatus.helperHintRu.isNullOrBlank()) {
+                                Text(
+                                    text = privacyStatus.helperHintRu,
+                                    style = theme.typography.bodySecondary.textStyle,
+                                    color = theme.colors.inkSecondary,
+                                )
+                            }
+                        }
+                    }
+                    Switch(
+                        checked = effectiveHideHome,
+                        enabled = privacyStatus.hasActiveZones,
+                        onCheckedChange = { if (privacyStatus.hasActiveZones) onToggleHideHome(it) },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = theme.colors.inkOnAccent,
+                            checkedTrackColor = theme.colors.accentPrimary,
+                            uncheckedThumbColor = theme.colors.inkTertiary,
+                            uncheckedTrackColor = theme.colors.surfaceElevated,
+                        ),
+                    )
                 }
             }
 
@@ -1618,15 +2118,31 @@ fun DataMilestoneShareCardScreen(
                 TvToast(message = statusMessage, tone = statusTone)
             }
 
-            TvPrimaryButton(
-                title = "ПОДЕЛИТЬСЯ",
-                onClick = onShareMilestonePostcard,
-                state = if (isRenderingPng) TvPrimaryButtonState.Loading else TvPrimaryButtonState.Default,
-            )
-            TvSecondaryButton(
-                title = "ВЕРНУТЬСЯ В ДАННЫЕ",
-                onClick = onBack,
-            )
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = theme.metrics.touchHudSecondary)
+                    .semantics { role = Role.Button },
+                shape = RoundedCornerShape(theme.metrics.radiusLg),
+                color = theme.colors.accentPrimary,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = theme.metrics.touchHudSecondary)
+                        .clickable(enabled = !isRenderingPng, onClick = onShareMilestonePostcard)
+                        .padding(horizontal = theme.metrics.spacingLg),
+                    horizontalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TvIconView(icon = TvIcon.Share, size = theme.metrics.spacingXl, tint = theme.colors.inkOnAccent)
+                    Text(
+                        text = if (isRenderingPng) "Готовим открытку…" else "Поделиться",
+                        style = theme.typography.buttonLabel.textStyle,
+                        color = theme.colors.inkOnAccent,
+                    )
+                }
+            }
         }
     }
 }

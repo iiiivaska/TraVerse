@@ -2,35 +2,40 @@ package com.traverse.app.ui.flows
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
-import com.traverse.app.ui.components.TraVerseCompactChipButton
-import com.traverse.app.ui.components.TraVerseTintedInfoCard
+import com.traverse.app.ui.components.TraVerseSecondaryTopBar
 import com.traverse.app.ui.components.hairlineBorder
 import com.traverse.app.ui.model.PaywallDisplayProjection
 import com.traverse.app.ui.support.TraVerseLegalLinksRow
-import com.traverse.designsystem.components.TvInverseHeaderPill
-import com.traverse.designsystem.components.TvLeaderRow
-import com.traverse.designsystem.components.TvLeaderRowAccent
-import com.traverse.designsystem.components.TvPrimaryButton
-import com.traverse.designsystem.components.TvPrimaryButtonState
-import com.traverse.designsystem.components.TvSecondaryButton
+import com.traverse.designsystem.components.TvIcon
+import com.traverse.designsystem.components.TvIconView
 import com.traverse.designsystem.components.TvSelectableTierCard
 import com.traverse.designsystem.components.TvStatusBanner
 import com.traverse.designsystem.components.TvStatusBannerTone
@@ -51,6 +56,8 @@ fun PaywallProOfferScreen(
     modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
+    val closeSize = theme.metrics.touchMin + theme.metrics.spacingXs
+    val actionHeight = theme.metrics.touchHudSecondary
 
     Column(
         modifier = modifier
@@ -59,72 +66,100 @@ fun PaywallProOfferScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = theme.metrics.safeAreaSide, vertical = theme.metrics.spacingMd),
-        verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+            .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingMd),
+        verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingLg),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TraVerseCompactChipButton(
-                label = if (paywall.isRestoreInProgress) "Восстановление…" else "Восстановить покупки",
-                onClick = onRestorePurchases,
+            Box(
+                modifier = Modifier
+                    .defaultMinSize(minHeight = theme.metrics.touchMin)
+                    .clickable(onClick = onRestorePurchases),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Text(
+                    text = if (paywall.isRestoreInProgress) "Восстанавливаем…" else "Восстановить покупки",
+                    style = theme.typography.bodySecondary.textStyle,
+                    color = theme.colors.inkSecondary,
+                )
+            }
+            Surface(
+                modifier = Modifier
+                    .size(closeSize)
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = "Продолжить бесплатно"
+                    },
+                shape = CircleShape,
+                color = theme.colors.surfaceElevated,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable(onClick = onContinueFree),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    TvIconView(
+                        icon = TvIcon.Close,
+                        size = theme.metrics.spacingXl,
+                        tint = theme.colors.inkPrimary,
+                    )
+                }
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingSm)) {
+            Text(
+                text = "TraVerse Pro",
+                style = theme.typography.titleLarge.textStyle,
+                color = theme.colors.inkPrimary,
             )
-            TraVerseCompactChipButton(
-                label = "Продолжить бесплатно ×",
-                onClick = onContinueFree,
+            Text(
+                text = "Весь мир офлайн, безлимитные маршруты в туман, до 3 зон приватности и несколько велосипедов в гараже. Все ваши поездки всегда остаются у вас.",
+                style = theme.typography.bodySecondary.textStyle,
+                color = theme.colors.inkSecondary,
             )
         }
 
-        Text(
-            text = "Весь мир офлайн\nс TraVerse Pro",
-            style = theme.typography.headingH1.textStyle.copy(fontWeight = FontWeight.Bold),
-            color = theme.colors.inkPrimary,
-        )
-
-        TvStatusBanner(
-            title = "ZERO DATA LOCK-IN · НАПОМИНАНИЕ ЗА 3 ДНЯ ДО ОПЛАТЫ",
-            message = "После отмены все твои гексы, треки и .zip бэкап остаются навсегда. Без скрытых списаний и фальшивых таймеров.",
-            tone = TvStatusBannerTone.Success,
-        )
-
         if (paywall.showOfflineRecheckBanner) {
             TvStatusBanner(
-                title = "ОФЛАЙН-ПРОВЕРКА ПОДПИСКИ",
-                message = "Выйди в сеть, чтобы обновить статус Pro. Личные гексы, треки и .zip бэкап полностью доступны.",
+                title = "Офлайн-проверка подписки",
+                message = "Выйдите в сеть, чтобы обновить статус Pro. Личные поездки, открытая карта и резервная копия полностью доступны.",
                 tone = TvStatusBannerTone.Amber,
             )
         }
 
         TvSelectableTierCard(
-            title = "TraVerse Pro · Годовой",
+            title = "Годовой тариф",
             priceText = paywall.annualPriceLabel,
-            subtitle = "Автопродление, отмена в любой момент · 14 дней бесплатно",
+            subtitle = "14 дней бесплатно, затем автопродление · отмена в любой момент",
             isSelected = paywall.selectedSku == ProductSku.PRO_ANNUAL,
             onSelect = { onSelectSku(ProductSku.PRO_ANNUAL) },
-            badgeText = "14 ДНЕЙ БЕСПЛАТНО · ЛУЧШИЙ ВЫБОР",
+            badgeText = "14 дней бесплатно",
             badgeTone = TvTierBadgeTone.Highlighted,
         )
 
         TvSelectableTierCard(
-            title = "TraVerse Pro · Месячный",
+            title = "Месячный тариф",
             priceText = paywall.monthlyPriceLabel,
-            subtitle = "Помесячное продление · Без долгой привязки",
+            subtitle = "Помесячное продление без долгой привязки",
             isSelected = paywall.selectedSku == ProductSku.PRO_MONTHLY,
             onSelect = { onSelectSku(ProductSku.PRO_MONTHLY) },
-            badgeText = "ГИБКИЙ СЕЗОННЫЙ",
+            badgeText = null,
             badgeTone = TvTierBadgeTone.Subtle,
         )
 
         if (paywall.showFoundingLifetimeOffer) {
             TvSelectableTierCard(
-                title = "Founding Lifetime",
+                title = "Навсегда",
                 priceText = paywall.lifetimePriceLabel,
-                subtitle = "Разовая покупка · Весь Solo Pro + базовый Post-MVP",
+                subtitle = "Разовая покупка для всех офлайн-функций",
                 isSelected = paywall.selectedSku == ProductSku.FOUNDING_LIFETIME,
                 onSelect = { onSelectSku(ProductSku.FOUNDING_LIFETIME) },
-                badgeText = "ОКНО ЗАПУСКА V1.0",
+                badgeText = null,
                 badgeTone = TvTierBadgeTone.Accent,
             )
         }
@@ -133,25 +168,58 @@ fun PaywallProOfferScreen(
             TvToast(message = paywall.errorMessage, tone = TvToastTone.Info)
         }
 
-        TvPrimaryButton(
-            title = paywall.primaryCtaLabel,
-            onClick = onPurchaseSelected,
-            state = when {
-                paywall.isPurchaseInProgress -> TvPrimaryButtonState.Loading
-                paywall.hasProAccess -> TvPrimaryButtonState.Disabled
-                else -> TvPrimaryButtonState.Default
-            },
-        )
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = actionHeight)
+                .semantics { role = Role.Button },
+            shape = RoundedCornerShape(theme.metrics.radiusLg),
+            color = if (paywall.hasProAccess) theme.colors.surfaceElevated else theme.colors.accentPrimary,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = actionHeight)
+                    .clickable(enabled = !paywall.isPurchaseInProgress && !paywall.hasProAccess, onClick = onPurchaseSelected)
+                    .padding(horizontal = theme.metrics.spacingLg),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (paywall.isPurchaseInProgress) "Оформляем…" else paywall.primaryCtaLabel,
+                    style = theme.typography.buttonLabel.textStyle,
+                    color = if (paywall.hasProAccess) theme.colors.inkSecondary else theme.colors.inkOnAccent,
+                )
+            }
+        }
 
-        TvSecondaryButton(
-            title = "СРАВНИТЬ FREE VS PRO (БЕЗ МАНИПУЛЯЦИЙ)",
-            onClick = onOpenFreeComparison,
-        )
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = theme.metrics.touchMin + theme.metrics.spacingXs)
+                .semantics { role = Role.Button },
+            shape = RoundedCornerShape(theme.metrics.radiusMd),
+            color = theme.colors.surfaceElevated,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = theme.metrics.touchMin + theme.metrics.spacingXs)
+                    .clickable(onClick = onOpenFreeComparison)
+                    .padding(horizontal = theme.metrics.spacingLg),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "Сравнить Free и Pro",
+                    style = theme.typography.buttonLabel.textStyle,
+                    color = theme.colors.inkPrimary,
+                )
+            }
+        }
 
         Text(
-            text = "14 дней бесплатно, затем автопродление ${paywall.legalDisclosurePrice}.\nОтмена в настройках Google Play за 24 ч до продления.",
-            style = theme.typography.bodyCaption.textStyle,
-            color = theme.colors.inkMuted,
+            text = "14 дней бесплатно, затем автопродление ${paywall.legalDisclosurePrice}. Отмена в настройках Google Play за 24 часа до продления.",
+            style = theme.typography.captionMetric.textStyle,
+            color = theme.colors.inkTertiary,
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -167,63 +235,130 @@ fun PaywallProFreeComparisonScreen(
     modifier: Modifier = Modifier,
 ) {
     val theme = LocalTvTheme.current
+    val rows = listOf(
+        "Запись поездок и туман войны" to "Без ограничений в Free и Pro",
+        "Импорт .fit, .gpx, .tcx и .zip" to "Без ограничений в Free и Pro",
+        "Резервная копия (.zip)" to "Доступна в Free и Pro",
+        "Умные петли в туман" to "Free: 3 в месяц · Pro: безлимит",
+        "Офлайн-карты регионов" to "Free: 1 город · Pro: весь мир",
+        "Экспорт маршрута в GPX" to "Free: 1 · Pro: безлимит",
+        "Зоны приватности" to "Free: 1 · Pro: до 3",
+        "Велосипеды в гараже" to "Free: 1 · Pro: безлимит",
+    )
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(theme.colors.surfaceBase)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = theme.metrics.safeAreaSide, vertical = theme.metrics.spacingLg),
-        verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+            .background(theme.colors.surfaceBase),
     ) {
-        TvInverseHeaderPill(
-            title = "ЧЕСТНОЕ СРАВНЕНИЕ",
-            value = "FREE · PRO · LIFETIME",
-        )
-        Text(
-            text = "Щедрый Free навсегда.\nPro — для новых горизонтов.",
-            style = theme.typography.headingH1.textStyle.copy(fontWeight = FontWeight.Bold),
-            color = theme.colors.inkPrimary,
+        TraVerseSecondaryTopBar(
+            parentLabel = "TraVerse Pro",
+            screenTitle = "Сравнение тарифов",
+            onBack = onBackToOffer,
         )
 
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(theme.metrics.radiusLg),
-            color = theme.colors.surfaceDock,
-            border = BorderStroke(theme.hairlineBorder, theme.colors.borderSubtle),
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingLg),
+            verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingLg),
         ) {
-            Column(
+            Text(
+                text = "Бесплатная версия остаётся полноценной навсегда. Pro открывает поездки по всему миру.",
+                style = theme.typography.bodySecondary.textStyle,
+                color = theme.colors.inkSecondary,
+            )
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(theme.metrics.radiusLg),
+                color = theme.colors.surfaceCard,
+                border = if (theme.isDarkAppearance) {
+                    BorderStroke(theme.hairlineBorder, theme.colors.borderSeparator)
+                } else {
+                    null
+                },
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    rows.forEachIndexed { idx, (feature, value) ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = theme.metrics.spacingLg, vertical = theme.metrics.spacingMd),
+                            verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingXs),
+                        ) {
+                            Text(
+                                text = feature,
+                                style = theme.typography.bodyPrimary.textStyle,
+                                color = theme.colors.inkPrimary,
+                            )
+                            Text(
+                                text = value,
+                                style = theme.typography.bodySecondary.textStyle,
+                                color = theme.colors.inkSecondary,
+                            )
+                        }
+                        if (idx < rows.lastIndex) {
+                            HorizontalDivider(
+                                thickness = theme.hairlineBorder,
+                                color = theme.colors.borderSeparator,
+                                modifier = Modifier.padding(horizontal = theme.metrics.spacingLg),
+                            )
+                        }
+                    }
+                }
+            }
+
+            Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(theme.metrics.spacingLg),
-                verticalArrangement = Arrangement.spacedBy(theme.metrics.spacingMd),
+                    .heightIn(min = theme.metrics.touchHudSecondary)
+                    .semantics { role = Role.Button },
+                shape = RoundedCornerShape(theme.metrics.radiusLg),
+                color = theme.colors.accentPrimary,
             ) {
-                TvLeaderRow("GPS + FOG + H3", "FREE ∞ · PRO ∞", accent = TvLeaderRowAccent.Default)
-                TvLeaderRow("ИМПОРТ ZIP / .FIT", "FREE ∞ · PRO ∞", accent = TvLeaderRowAccent.Default)
-                TvLeaderRow("РУЧНОЙ .ZIP БЭКАП", "FREE ДА · PRO ДА", accent = TvLeaderRowAccent.Default)
-                TvLeaderRow("QUEST-Ы В ТУМАН", "FREE 3/М · PRO ∞", accent = TvLeaderRowAccent.Cobalt)
-                TvLeaderRow("REGION PACK-И", "FREE 1 · PRO МИР", accent = TvLeaderRowAccent.Cobalt)
-                TvLeaderRow("ЭКСПОРТ .GPX", "FREE 1 · PRO ∞", accent = TvLeaderRowAccent.Cobalt)
-                TvLeaderRow("PRIVACY ZONE", "FREE 1 · PRO ДО 3", accent = TvLeaderRowAccent.Amber)
-                TvLeaderRow("ВЕЛОГАРАЖ (BIKE)", "FREE 1 · PRO ∞", accent = TvLeaderRowAccent.Amber)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = theme.metrics.touchHudSecondary)
+                        .clickable(onClick = onBackToOffer)
+                        .padding(horizontal = theme.metrics.spacingLg),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "Выбрать тариф Pro",
+                        style = theme.typography.buttonLabel.textStyle,
+                        color = theme.colors.inkOnAccent,
+                    )
+                }
+            }
+
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = theme.metrics.touchMin + theme.metrics.spacingXs)
+                    .semantics { role = Role.Button },
+                shape = RoundedCornerShape(theme.metrics.radiusMd),
+                color = theme.colors.surfaceElevated,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = theme.metrics.touchMin + theme.metrics.spacingXs)
+                        .clickable(onClick = onStayFreeBackToAtlas)
+                        .padding(horizontal = theme.metrics.spacingLg),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "Остаться на Free",
+                        style = theme.typography.buttonLabel.textStyle,
+                        color = theme.colors.inkPrimary,
+                    )
+                }
             }
         }
-
-        TraVerseTintedInfoCard(
-            eyebrow = "ЧЕСТНЫЕ ГРАНИЦЫ FOUNDING LIFETIME ($79.99)",
-            body = "Покрывает весь Solo Pro и базовый Post-MVP (облачный синк, Friend-сравнение, async Group Ride). Не включает будущие платные серверные аддоны (live-радар/AI). Офлайн-кэш статуса 7–14 дней.",
-            isBlueInfo = false,
-        )
-
-        TvPrimaryButton(
-            title = "ВЫБРАТЬ ТАРИФ PRO ($29.99/ГОД)",
-            onClick = onBackToOffer,
-        )
-        TvSecondaryButton(
-            title = "ОСТАТЬСЯ НА FREE · В АТЛАС",
-            onClick = onStayFreeBackToAtlas,
-        )
     }
 }

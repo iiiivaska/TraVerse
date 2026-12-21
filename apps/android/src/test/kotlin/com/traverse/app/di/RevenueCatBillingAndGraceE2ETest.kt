@@ -238,7 +238,7 @@ class RevenueCatBillingAndGraceE2ETest {
                 )
                 assertEquals("2 490 ₽ / год", projectedOnline.annualPriceLabel)
                 assertEquals("449 ₽ / мес", projectedOnline.monthlyPriceLabel)
-                assertEquals("14 ДНЕЙ БЕСПЛАТНО · 2 490 ₽/ГОД", projectedOnline.primaryCtaLabel)
+                assertEquals("14 дней бесплатно · 2 490 ₽/год", projectedOnline.primaryCtaLabel)
 
                 // Online Offerings enables Founding Lifetime -> purchase -> verify permanent offline access after 400 days
                 backend.customerSnapshotProvider = {

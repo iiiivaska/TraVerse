@@ -87,6 +87,7 @@ import com.traverse.presentation.ride.ActiveRideHudViewModel
 import com.traverse.presentation.ride.StartCellResolverPort
 import com.traverse.presentation.summary.PostRideSummaryViewModel
 import com.traverse.presentation.summary.TrackHexResolverPort
+import com.traverse.presentation.timelapse.AtlasTimeLapseViewModel
 import com.traverse.storage.StorageRepository
 import com.traverse.storage.backup.AtlasBackupService
 import com.traverse.storage.backup.JvmZipArchiveCodec
@@ -195,6 +196,7 @@ class TraVerseAppGraph private constructor(
     val startCellResolver: StartCellResolverPort,
     val atlasBackupService: AtlasBackupService,
     val nativeRecording: NativeRecordingBridge,
+    val nativeFogPrepBridge: NativeFogPrepBridge,
     val demElevationProvider: DemElevationProvider,
     val regionPackHexIndex: RegionPackHexIndexPort,
     val h3: NativeH3Resolver,
@@ -215,6 +217,7 @@ class TraVerseAppGraph private constructor(
     val bikeGarageViewModel: BikeGarageViewModel,
     val rideHistoryViewModel: RideHistoryViewModel,
     val rideDetailViewModel: RideDetailViewModel,
+    val atlasTimeLapseViewModel: AtlasTimeLapseViewModel,
     val paywallViewModel: PaywallViewModel,
     val regionPackManagerViewModel: RegionPackManagerViewModel,
     val regionPacksRoot: File,
@@ -844,6 +847,14 @@ class TraVerseAppGraph private constructor(
                 scope = vmScope,
                 elevationResolver = { lat, lon -> resolvedDemProvider.elevationMeters(lat, lon) },
             )
+            val atlasTimeLapseViewModel = AtlasTimeLapseViewModel(
+                storagePort = storageHandle.repository,
+                redactor = redactor,
+                scope = vmScope,
+                hexCenterResolver = resolvedHexCenter,
+                privacyTrimSeed = clock.nowEpochMs(),
+                maskPrivacyZonesByDefault = true,
+            )
             val paywallViewModel = PaywallViewModel(
                 storagePort = storageHandle.repository,
                 entitlementProvider = entitlementAdapter,
@@ -971,6 +982,7 @@ class TraVerseAppGraph private constructor(
                 startCellResolver = resolvedStart,
                 atlasBackupService = atlasBackupService,
                 nativeRecording = observedRecordingBridge,
+                nativeFogPrepBridge = observedFogPrepBridge,
                 demElevationProvider = resolvedDemProvider,
                 regionPackHexIndex = resolvedRegionPackHexIndex,
                 h3 = h3,
@@ -991,6 +1003,7 @@ class TraVerseAppGraph private constructor(
                 bikeGarageViewModel = bikeGarageViewModel,
                 rideHistoryViewModel = rideHistoryViewModel,
                 rideDetailViewModel = rideDetailViewModel,
+                atlasTimeLapseViewModel = atlasTimeLapseViewModel,
                 paywallViewModel = paywallViewModel,
                 regionPackManagerViewModel = regionPackManagerViewModel,
                 regionPacksRoot = regionPacksRoot,
