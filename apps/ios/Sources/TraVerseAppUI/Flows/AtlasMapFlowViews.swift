@@ -764,11 +764,21 @@ private struct AtlasHomeShellView: View {
         let topTitle = "\(store.atlasMap.locationTitle) · открыто \(store.atlasMap.formattedUnlockedPercentRu)"
 
         GeometryReader { proxy in
+            let sizing = TraVerseUiLayoutMetrics(theme: theme)
+            let tabBarBottomOffset: TvDimension = store.showsBottomTabBar
+                ? sizing.floatingTabBarHeight + theme.metrics.spacingSm + theme.metrics.spacingSm + sizing.borderStrong
+                : 0
+            let effectiveSheetContainerHeight = max(
+                proxy.size.height - tabBarBottomOffset,
+                theme.metrics.touchHudPrimary + theme.metrics.touchHudSecondary
+            )
             let sheetHeight = TvMapDetentMetrics.height(
                 for: sheetDetent,
-                containerHeight: Double(proxy.size.height),
+                containerHeight: Double(effectiveSheetContainerHeight),
                 peekMinHeight: Double(theme.metrics.touchHudPrimary + theme.metrics.touchHudSecondary)
             )
+            let isFloatingPeekCard = store.showsBottomTabBar && sheetDetent == .peek
+            let floatingPeekShape = RoundedRectangle(cornerRadius: theme.metrics.radiusXl, style: .continuous)
 
             ZStack(alignment: .bottom) {
                 TraVerseMapViewportBackdrop(
@@ -840,7 +850,7 @@ private struct AtlasHomeShellView: View {
                         )
                     }
                     .padding(.trailing, theme.metrics.safeAreaSide)
-                    .padding(.bottom, TvDimension(sheetHeight) + theme.metrics.spacingMd)
+                    .padding(.bottom, TvDimension(sheetHeight) + tabBarBottomOffset + theme.metrics.spacingMd)
                 }
 
                 if isRouteBuilder {
@@ -855,11 +865,11 @@ private struct AtlasHomeShellView: View {
                 } else {
                     TvMapDetentSheet(
                         detent: $sheetDetent,
-                        containerHeight: proxy.size.height,
+                        containerHeight: effectiveSheetContainerHeight,
                         surfacePreference: store.surfaceGlassPreference,
                         overrideReduceTransparency: store.overrideReduceTransparency,
                         onMapBottomPaddingChange: { pad in
-                            store.updateMapSheetBottomPadding(Double(pad))
+                            store.updateMapSheetBottomPadding(Double(pad + tabBarBottomOffset))
                         }
                     ) { activeDetent in
                         if activeDetent == .peek {
@@ -882,6 +892,15 @@ private struct AtlasHomeShellView: View {
                             AtlasExpandedLoopSheetContent(store: store, isFull: activeDetent == .full)
                         }
                     }
+                    .clipShape(floatingPeekShape)
+                    .overlay {
+                        if isFloatingPeekCard {
+                            floatingPeekShape
+                                .strokeBorder(theme.colors.surfaceGlassStroke, lineWidth: sizing.hairline)
+                        }
+                    }
+                    .padding(.horizontal, isFloatingPeekCard ? theme.metrics.spacingMd : 0)
+                    .padding(.bottom, tabBarBottomOffset)
                 }
             }
         }

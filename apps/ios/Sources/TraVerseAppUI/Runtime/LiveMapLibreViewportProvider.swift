@@ -142,16 +142,19 @@ public struct MapOverlaySyncPlan: Equatable, Sendable {
 
 public enum FogLayerZOrderPolicy {
     public static let aboveFogLayerIds: Set<String> = [
+        "place-neighbourhood",
+        "place-suburb",
+        "place-city",
         "manual-hex-fill",
         "manual-hex-stroke",
+        "privacy-zone-fill",
+        "privacy-zone-stroke",
+        "privacy-zone-center",
         "route-casing",
         "route",
         "manual-hex-pins",
         "exact-waypoint-pins",
         "elevation-scrub-marker",
-        "privacy-zone-fill",
-        "privacy-zone-stroke",
-        "privacy-zone-center",
         "user-location-halo",
         "user-location-dot",
     ]
@@ -173,9 +176,10 @@ public enum VectorFogLayerPolicy {
     public static let fogFrontierSourceId = "vector-fog-frontier-source"
     public static let fogFrontierHaloLayerId = "vector-fog-frontier-halo"
     public static let fogFrontierStrokeLayerId = "vector-fog-frontier-stroke"
-    public static let frontierStrokeWidthPt: Double = 1.8
-    public static let frontierHaloWidthPt: Double = 3.0
-    public static let frontierHaloMaxOpacity: Double = 0.14
+    public static let frontierStrokeWidthPt: Double = 2.0
+    public static let frontierHaloWidthPt: Double = 5.0
+    public static let frontierHaloBlurPt: Double = 3.0
+    public static let frontierHaloMaxOpacity: Double = 0.24
     public static let revealUnionRadiusMeters: Double = 92.0
     public static let sparseGridStepMeters: Double = 42.0
     public static let simplifyToleranceMeters: Double = 2.5
@@ -580,12 +584,12 @@ public enum FogUnionContourBuilder {
             if loop.count > 1 {
                 loop.removeLast()
             }
-            let smoothed = chaikinSmoothClosed(loop)
-            let simplified = simplifyClosedRing(smoothed, tolerance: max(0.5, simplifyToleranceMeters))
-            guard simplified.count >= 3 else { continue }
+            let simplified = simplifyClosedRing(loop, tolerance: max(0.5, simplifyToleranceMeters))
+            let smoothed = chaikinSmoothClosed(simplified)
+            guard smoothed.count >= 3 else { continue }
 
-            let area = signedPolygonArea(simplified)
-            var geoRing: [RedactedGeoPoint] = simplified.map { v in
+            let area = signedPolygonArea(smoothed)
+            var geoRing: [RedactedGeoPoint] = smoothed.map { v in
                 RedactedGeoPoint(
                     latDeg: meanLat + v.y / metersPerDegLat,
                     lonDeg: meanLon + v.x / metersPerDegLon
@@ -605,14 +609,32 @@ public enum FogUnionContourBuilder {
     }
 
     private static func chaikinSmoothClosed(_ ring: [Vec2]) -> [Vec2] {
-        guard ring.count >= 3 else { return ring }
+        let count = ring.count
+        guard count >= 3 else { return ring }
         var out: [Vec2] = []
-        out.reserveCapacity(ring.count * 2)
-        for i in 0..<ring.count {
-            let p0 = ring[i]
-            let p1 = ring[(i + 1) % ring.count]
-            out.append(Vec2(x: 0.75 * p0.x + 0.25 * p1.x, y: 0.75 * p0.y + 0.25 * p1.y))
+        out.reserveCapacity(count * 2)
+        // Cut every sharp/visible corner (>= ~25 deg turn) with textbook 25/75 Chaikin bevels while
+        // keeping already-gentle vertices single so large city networks stay O(K) compact.
+        let straightCosThreshold = 0.90
+        for i in 0..<count {
+            let p0 = ring[(i + count - 1) % count]
+            let p1 = ring[i]
+            let p2 = ring[(i + 1) % count]
+            let v1x = p1.x - p0.x
+            let v1y = p1.y - p0.y
+            let v2x = p2.x - p1.x
+            let v2y = p2.y - p1.y
+            let n1 = hypot(v1x, v1y)
+            let n2 = hypot(v2x, v2y)
+            if n1 > 1e-6, n2 > 1e-6 {
+                let cosTurn = (v1x * v2x + v1y * v2y) / (n1 * n2)
+                if cosTurn > straightCosThreshold {
+                    out.append(p1)
+                    continue
+                }
+            }
             out.append(Vec2(x: 0.25 * p0.x + 0.75 * p1.x, y: 0.25 * p0.y + 0.75 * p1.y))
+            out.append(Vec2(x: 0.75 * p1.x + 0.25 * p2.x, y: 0.75 * p1.y + 0.25 * p2.y))
         }
         return out
     }
@@ -1502,6 +1524,24 @@ private struct OffscreenAtlasMask: View {
 import MapLibre
 import UIKit
 
+#if DEBUG
+private enum DebugMapCameraOverride {
+    private static func argDouble(_ flag: String) -> Double? {
+        let args = ProcessInfo.processInfo.arguments
+        guard let idx = args.firstIndex(of: flag), idx + 1 < args.count else { return nil }
+        return Double(args[idx + 1])
+    }
+
+    static var coordinate: RedactedGeoPoint? {
+        guard let lat = argDouble("--qa-lat"), let lon = argDouble("--qa-lon") else { return nil }
+        return RedactedGeoPoint(latDeg: lat, lonDeg: lon)
+    }
+
+    static var zoom: Double? { argDouble("--qa-zoom") }
+    static var pitch: Double? { argDouble("--qa-pitch") }
+}
+#endif
+
 private struct LiveAtlasMapHost: View {
     @ObservedObject var provider: LiveMapLibreViewportProvider
     let settings: TraVerseMapViewportContext
@@ -1609,6 +1649,23 @@ private struct AtlasMapView: UIViewRepresentable {
         map.isRotateEnabled = !isPostcard && settings.style != .privacyZoneEditor
         map.isPitchEnabled = !isPostcard && settings.style != .privacyZoneEditor
         let initialTarget: (coordinate: RedactedGeoPoint, usedRealLocation: Bool)
+        #if DEBUG
+        if let qaCoord = DebugMapCameraOverride.coordinate, settings.style != .privacyZoneEditor {
+            initialTarget = (coordinate: qaCoord, usedRealLocation: true)
+        } else if settings.style == .privacyZoneEditor {
+            // INVARIANT: Never let live GPS auto-follow hijack the Privacy Zone editor camera; open once at saved center or fallback.
+            let editorCoord = privacyPreviewCenter ?? latestUserLocation ?? center
+            initialTarget = (coordinate: editorCoord, usedRealLocation: false)
+        } else if !isPostcard {
+            initialTarget = LiveMapLibreViewportProvider.resolveRecenterTarget(
+                mapUserLocation: nil,
+                latestUserLocation: latestUserLocation,
+                fallbackCenter: center
+            )
+        } else {
+            initialTarget = (coordinate: center, usedRealLocation: false)
+        }
+        #else
         if settings.style == .privacyZoneEditor {
             // INVARIANT: Never let live GPS auto-follow hijack the Privacy Zone editor camera; open once at saved center or fallback.
             let editorCoord = privacyPreviewCenter ?? latestUserLocation ?? center
@@ -1622,10 +1679,16 @@ private struct AtlasMapView: UIViewRepresentable {
         } else {
             initialTarget = (coordinate: center, usedRealLocation: false)
         }
+        #endif
         if initialTarget.usedRealLocation {
             context.coordinator.hasAutoCenteredOnUserLocation = true
         }
         let initialZoom: Double = {
+            #if DEBUG
+            if let qaZoom = DebugMapCameraOverride.zoom {
+                return qaZoom
+            }
+            #endif
             if let debugZoom = provider.debugInitialZoomLevel {
                 return debugZoom
             }
@@ -1642,6 +1705,13 @@ private struct AtlasMapView: UIViewRepresentable {
             zoomLevel: initialZoom,
             animated: false
         )
+        #if DEBUG
+        if let qaPitch = DebugMapCameraOverride.pitch {
+            let cam = map.camera
+            cam.pitch = CGFloat(qaPitch)
+            map.camera = cam
+        }
+        #endif
         provider.registerMapView(map, style: settings.style)
         if let style = map.style { context.coordinator.mapView(map, didFinishLoading: style) }
         map.addGestureRecognizer(UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:))))
@@ -1797,7 +1867,15 @@ private struct AtlasMapView: UIViewRepresentable {
                 camera.centerCoordinate = CLLocationCoordinate2D(latitude: liveUser.latDeg, longitude: liveUser.lonDeg)
             }
             camera.heading = settings.cameraBearingDeg
+            #if DEBUG
+            if let qaPitch = DebugMapCameraOverride.pitch {
+                camera.pitch = CGFloat(qaPitch)
+            } else {
+                camera.pitch = CGFloat(settings.isReliefMode ? max(42.0, settings.cameraPitchDeg) : settings.cameraPitchDeg)
+            }
+            #else
             camera.pitch = CGFloat(settings.isReliefMode ? max(42.0, settings.cameraPitchDeg) : settings.cameraPitchDeg)
+            #endif
             map.setCamera(camera, withDuration: settings.animateCamera ? 0.24 : 0.0, animationTimingFunction: nil)
         }
     }
@@ -1984,7 +2062,15 @@ private struct AtlasMapView: UIViewRepresentable {
 
         func mapView(_ map: MLNMapView, didFinishLoading style: MLNStyle) {
             let camera = map.camera
+            #if DEBUG
+            if let qaPitch = DebugMapCameraOverride.pitch {
+                camera.pitch = CGFloat(qaPitch)
+            } else {
+                camera.pitch = view.settings.isReliefMode ? 42 : 0
+            }
+            #else
             camera.pitch = view.settings.isReliefMode ? 42 : 0
+            #endif
             map.camera = camera
             syncDynamicOverlays(on: map, style: style)
             if view.settings.isRouteBuilderActive {
@@ -2034,6 +2120,9 @@ private struct AtlasMapView: UIViewRepresentable {
             if plan.syncFog {
                 syncFogOverlay(on: map, style: style)
             }
+            if plan.syncPrivacyZone {
+                syncPrivacyZoneOverlay(on: map, style: style)
+            }
             if plan.syncManualHexes {
                 syncManualHexOverlays(on: style)
             }
@@ -2048,9 +2137,6 @@ private struct AtlasMapView: UIViewRepresentable {
             }
             if plan.syncManualHexes || plan.syncExactWaypoints || plan.syncElevationScrub || plan.syncRoute {
                 ensurePinsAboveRoute(on: style)
-            }
-            if plan.syncPrivacyZone {
-                syncPrivacyZoneOverlay(on: map, style: style)
             }
             if plan.syncUserLocation {
                 syncUserLocationPuck(on: map, style: style)
@@ -2417,13 +2503,13 @@ private struct AtlasMapView: UIViewRepresentable {
                 haloLayer.lineColor = NSExpression(forConstantValue: haloRgbColor)
                 haloLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: haloOpacity))
                 haloLayer.lineWidth = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierHaloWidthPt))
-                haloLayer.lineBlur = NSExpression(forConstantValue: NSNumber(value: 2.0))
+                haloLayer.lineBlur = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierHaloBlurPt))
             } else if let frontierSource = style.source(withIdentifier: VectorFogLayerPolicy.fogFrontierSourceId) {
                 let haloLayer = MLNLineStyleLayer(identifier: VectorFogLayerPolicy.fogFrontierHaloLayerId, source: frontierSource)
                 haloLayer.lineColor = NSExpression(forConstantValue: haloRgbColor)
                 haloLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: haloOpacity))
                 haloLayer.lineWidth = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierHaloWidthPt))
-                haloLayer.lineBlur = NSExpression(forConstantValue: NSNumber(value: 2.0))
+                haloLayer.lineBlur = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierHaloBlurPt))
                 haloLayer.lineJoin = NSExpression(forConstantValue: "round")
                 haloLayer.lineCap = NSExpression(forConstantValue: "round")
                 if let fillLayer = style.layer(withIdentifier: VectorFogLayerPolicy.fogFillLayerId) {
