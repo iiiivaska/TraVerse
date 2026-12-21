@@ -128,7 +128,7 @@ jobs:
             --output-dir "${TRAVERSE_ANDROID_VALHALLA_SDK_DIR}"
 
       - name: Set up Gradle 8.13
-        uses: gradle/actions/setup-gradle@v5
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "8.13"
 
@@ -182,7 +182,7 @@ jobs:
           java-version: "21"
 
       - name: Set up Gradle 8.13
-        uses: gradle/actions/setup-gradle@v5
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "8.13"
 
