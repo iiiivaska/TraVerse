@@ -41,6 +41,7 @@ public enum TraVerseScreenRoute: CaseIterable, Sendable, Equatable, Hashable, Id
 
     case dataHub
     case dataMilestoneShareCard
+    case atlasTimeLapse
     case rideDetail(rideId: String)
     case settingsHub
     case importLocalBulkZip
@@ -69,6 +70,7 @@ public enum TraVerseScreenRoute: CaseIterable, Sendable, Equatable, Hashable, Id
         .postRideShareCard,
         .dataHub,
         .dataMilestoneShareCard,
+        .atlasTimeLapse,
         .settingsHub,
         .importLocalBulkZip,
         .settingsPrivacyZoneEdit,
@@ -97,6 +99,7 @@ public enum TraVerseScreenRoute: CaseIterable, Sendable, Equatable, Hashable, Id
         case .postRideShareCard: return "PostRide/ShareCard/PrivacyZone"
         case .dataHub: return "Data/Hub/Light"
         case .dataMilestoneShareCard: return "Data/MilestoneShareCard/9x16"
+        case .atlasTimeLapse: return "Data/TimeLapse/Atlas"
         case .rideDetail(let rideId): return "Data/RideDetail/\(rideId)"
         case .settingsHub: return "Settings/Hub/Light"
         case .importLocalBulkZip: return "Import/Local/BulkZip"
@@ -132,7 +135,7 @@ public enum TraVerseScreenRoute: CaseIterable, Sendable, Equatable, Hashable, Id
             return .atlasMap
         case .rideHudActiveSunlight, .rideHudActiveNight, .rideHudGpsLostTunnel, .postRideAntiCheat, .postRideShareCard:
             return .activeRide
-        case .dataHub, .dataMilestoneShareCard, .rideDetail, .settingsHub, .importLocalBulkZip, .settingsPrivacyZoneEdit, .garageBikeDetail, .garageEditBike, .settingsBackupManualZip:
+        case .dataHub, .dataMilestoneShareCard, .atlasTimeLapse, .rideDetail, .settingsHub, .importLocalBulkZip, .settingsPrivacyZoneEdit, .garageBikeDetail, .garageEditBike, .settingsBackupManualZip:
             return .importPrivacyGarageBackup
         case .paywallProOffer, .paywallProFreeComparison:
             return .paywall
@@ -157,6 +160,7 @@ public enum TraVerseScreenRoute: CaseIterable, Sendable, Equatable, Hashable, Id
         case .postRideShareCard: return "88:839"
         case .dataHub: return "179:1135"
         case .dataMilestoneShareCard: return "179:1136"
+        case .atlasTimeLapse: return "179:1137"
         case .rideDetail: return "179:1135"
         case .settingsHub: return "179:1208"
         case .importLocalBulkZip: return "88:898"

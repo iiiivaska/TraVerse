@@ -8,7 +8,7 @@ final class TraVerseRootViewStackSafetyTests: XCTestCase {
     func testRootViewErasesEveryRouteToAnyViewAndConstructsCleanly() {
         let store = TraVerseUiStore()
         let allRoutes = TraVerseScreenRoute.allCases + [.rideDetail(rideId: "01900000-0000-7000-8000-000000000001")]
-        XCTAssertEqual(allRoutes.count, 25)
+        XCTAssertEqual(allRoutes.count, 26)
 
         for route in allRoutes {
             store.navigate(to: route)
@@ -28,6 +28,7 @@ final class TraVerseRootViewStackSafetyTests: XCTestCase {
         XCTAssertLessThanOrEqual(MemoryLayout<OnboardingTrialSoftSkipView>.size, 256)
         XCTAssertLessThanOrEqual(MemoryLayout<PaywallProOfferView>.size, 256)
         XCTAssertLessThanOrEqual(MemoryLayout<DataHubView>.size, 256)
+        XCTAssertLessThanOrEqual(MemoryLayout<AtlasTimeLapseView>.size, 256)
         XCTAssertLessThanOrEqual(MemoryLayout<RideDetailView>.size, 256)
         XCTAssertLessThanOrEqual(MemoryLayout<SettingsHubView>.size, 256)
         XCTAssertLessThanOrEqual(MemoryLayout<GarageBikeDetailView>.size, 256)

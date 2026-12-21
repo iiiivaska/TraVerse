@@ -88,6 +88,7 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     private var unlockedCells = Set<UInt64>()
     private var persistedPrivacyZones: [PersistedPrivacyZone] = []
     private var cachedBikes: [PersistedBikeWithMileage] = []
+    private var garageRevision: UInt64 = 0
     private var activeOverrideTarget: PostRideOverrideTarget?
     private var currentPlannedRoute: [NativeTrackPoint] = []
     private var _lastDescentOverrideError: String?
@@ -212,6 +213,15 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             return fresh
         }
         return []
+    }
+
+    // INVARIANT: Apple 5.1.3 — share-safe unlock timeline reads strictly from main.sqlite, never hk.sqlite.
+    public func shareSafeHexUnlockTimeline() throws -> [PersistedTimedHexUnlock] {
+        try persistence.shareSafeHexUnlockTimelineSync()
+    }
+
+    public func personalHexUnlockTimeline() throws -> [PersistedTimedHexUnlock] {
+        try persistence.personalHexUnlockTimelineSync()
     }
 
     public func completedQuestsCount() -> Int {
@@ -499,13 +509,22 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
     public func loadGarage() {
         do {
             let items = try persistence.listBikesWithMileageSync()
-            let storeRef = lock.withLock { () -> TraVerseUiStore? in
+            let (storeRef, revision) = lock.withLock { () -> (TraVerseUiStore?, UInt64) in
                 cachedBikes = items
-                return store
+                garageRevision &+= 1
+                return (store, garageRevision)
             }
-            Task { @MainActor in
-                storeRef?.applyGarageBikes(items)
-                storeRef?.refreshDatabaseSummary()
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    storeRef?.applyGarageBikes(items)
+                    storeRef?.refreshDatabaseSummary()
+                }
+            } else {
+                Task { @MainActor [weak self] in
+                    guard let self, self.lock.withLock({ self.garageRevision }) == revision else { return }
+                    storeRef?.applyGarageBikes(items)
+                    storeRef?.refreshDatabaseSummary()
+                }
             }
         } catch {
             let storeRef = lock.withLock { store }
@@ -548,6 +567,32 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
         padsKmLimit: Double?,
         isDefault: Bool
     ) -> Bool {
+        saveBike(
+            id: id,
+            name: name,
+            profile: profile,
+            chainKmOffset: chainKmOffset,
+            chainKmLimit: chainKmLimit,
+            padsKmOffset: padsKmOffset,
+            padsKmLimit: padsKmLimit,
+            isDefault: isDefault,
+            initialChainKm: nil,
+            initialPadsKm: nil
+        )
+    }
+
+    public func saveBike(
+        id: String?,
+        name: String,
+        profile: BikeValhallaProfile,
+        chainKmOffset: Double?,
+        chainKmLimit: Double?,
+        padsKmOffset: Double?,
+        padsKmLimit: Double?,
+        isDefault: Bool,
+        initialChainKm: Double?,
+        initialPadsKm: Double?
+    ) -> Bool {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
         let existing = (try? persistence.listBikesSync())?.first(where: { $0.id == id })
@@ -569,16 +614,56 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             createdAtMs: existing?.createdAtMs ?? Int64(Date().timeIntervalSince1970 * 1_000.0)
         )
         do {
-            try persistence.saveBikeSync(bike)
+            try persistence.saveBikeSync(bike, initialChainKm: initialChainKm, initialPadsKm: initialPadsKm)
             let updated = try persistence.listBikesWithMileageSync()
-            let storeRef = lock.withLock { () -> TraVerseUiStore? in
+            let (storeRef, revision) = lock.withLock { () -> (TraVerseUiStore?, UInt64) in
                 cachedBikes = updated
+                garageRevision &+= 1
+                return (store, garageRevision)
+            }
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    storeRef?.bikeGarage.selectedBikeId = bikeId
+                    storeRef?.applyGarageBikes(updated)
+                    storeRef?.refreshDatabaseSummary()
+                }
+            } else {
+                Task { @MainActor [weak self] in
+                    guard let self, self.lock.withLock({ self.garageRevision }) == revision else { return }
+                    storeRef?.bikeGarage.selectedBikeId = bikeId
+                    storeRef?.applyGarageBikes(updated)
+                    storeRef?.refreshDatabaseSummary()
+                }
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    public func deletePrivacyZone(zoneId: String) -> Bool {
+        do {
+            let deleted = try persistence.deletePrivacyZoneSync(zoneId: zoneId)
+            guard deleted else { return false }
+            let updatedZones = try persistence.activePrivacyZonesSync()
+            let storeRef = lock.withLock { () -> TraVerseUiStore? in
+                persistedPrivacyZones = updatedZones
                 return store
             }
-            Task { @MainActor in
-                storeRef?.bikeGarage.selectedBikeId = bikeId
-                storeRef?.applyGarageBikes(updated)
-                storeRef?.refreshDatabaseSummary()
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    storeRef?.atlasMap.privacyZoneMasked = !updatedZones.isEmpty
+                    storeRef?.privacyZone.activeZoneCount = updatedZones.count
+                    storeRef?.postRide.activePrivacyZoneCount = updatedZones.count
+                    storeRef?.refreshDatabaseSummary()
+                }
+            } else {
+                Task { @MainActor in
+                    storeRef?.atlasMap.privacyZoneMasked = !updatedZones.isEmpty
+                    storeRef?.privacyZone.activeZoneCount = updatedZones.count
+                    storeRef?.postRide.activePrivacyZoneCount = updatedZones.count
+                    storeRef?.refreshDatabaseSummary()
+                }
             }
             return true
         } catch {
@@ -591,16 +676,28 @@ public final class TraVerseLiveRuntimeBridge: TraVerseKmpIntentForwarding, Recov
             let deleted = try persistence.deleteBikeSync(bikeId: id)
             guard deleted else { return false }
             let updated = try persistence.listBikesWithMileageSync()
-            let storeRef = lock.withLock { () -> TraVerseUiStore? in
+            let (storeRef, revision) = lock.withLock { () -> (TraVerseUiStore?, UInt64) in
                 cachedBikes = updated
-                return store
+                garageRevision &+= 1
+                return (store, garageRevision)
             }
-            Task { @MainActor in
-                if storeRef?.bikeGarage.selectedBikeId == id {
-                    storeRef?.bikeGarage.selectedBikeId = nil
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    if storeRef?.bikeGarage.selectedBikeId == id {
+                        storeRef?.bikeGarage.selectedBikeId = nil
+                    }
+                    storeRef?.applyGarageBikes(updated)
+                    storeRef?.refreshDatabaseSummary()
                 }
-                storeRef?.applyGarageBikes(updated)
-                storeRef?.refreshDatabaseSummary()
+            } else {
+                Task { @MainActor [weak self] in
+                    guard let self, self.lock.withLock({ self.garageRevision }) == revision else { return }
+                    if storeRef?.bikeGarage.selectedBikeId == id {
+                        storeRef?.bikeGarage.selectedBikeId = nil
+                    }
+                    storeRef?.applyGarageBikes(updated)
+                    storeRef?.refreshDatabaseSummary()
+                }
             }
             return true
         } catch {

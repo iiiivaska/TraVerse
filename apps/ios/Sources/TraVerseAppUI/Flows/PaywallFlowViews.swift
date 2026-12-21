@@ -13,107 +13,116 @@ public struct PaywallProOfferView: View {
     public var body: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
         let pillShape = RoundedRectangle(cornerRadius: theme.metrics.radiusPill, style: .continuous)
+        let ctaTitle: String = {
+            if store.paywall.accessTier.hasProAccess { return "TraVerse Pro активен" }
+            if store.paywall.isPurchasePending { return "Ожидание подтверждения…" }
+            switch store.paywall.selectedSku {
+            case .proAnnual: return "Попробовать 14 дней · \(store.paywall.annualPriceDisplay)/год"
+            case .proMonthly: return "Оформить Pro · \(store.paywall.monthlyPriceDisplay)/мес"
+            case .foundingLifetime: return "Founding Lifetime · \(store.paywall.lifetimePriceDisplay)"
+            }
+        }()
 
         TraVerseScrollableColumn {
             TraVerseNavigationBackBar(
                 parentLabel: store.backParentTitle,
                 title: "TraVerse Pro",
-                trailingBadge: store.isDevProUnlockActive ? "DEV PRO" : nil,
                 onBack: { store.navigateBack() }
             )
 
             headerActions(sizing: sizing, pillShape: pillShape)
 
-                if store.isDevProUnlockActive {
-                    TvStatusBanner(
-                        title: "DEV PRO · DEBUG-СБОРКА",
-                        message: "В этой Debug-сборке все функции TraVerse Pro (квесты, гараж, зоны приватности, экспорт) разблокированы автоматически. В Release/TestFlight действует стандартный App Store Paywall.",
-                        tone: .amber
-                    )
-                }
+            if store.isDevProUnlockActive {
+                TvStatusBanner(
+                    title: "Режим разработки",
+                    message: "В этой сборке все функции TraVerse Pro открыты автоматически. В релизе действует стандартная подписка App Store.",
+                    tone: .amber
+                )
+            }
 
+            VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
                 Text("Весь мир офлайн\nс TraVerse Pro")
-                    .tvTextStyle(theme.typography.headingH1)
+                    .tvTextStyle(theme.typography.titleLarge)
                     .foregroundStyle(theme.colors.inkPrimary)
                     .fixedSize(horizontal: false, vertical: true)
 
+                Text("Все офлайн-карты городов, безлимит велосипедов в гараже, до 3 зон приватности и умные петли в туман. Ваши поездки и резервные копии всегда остаются с вами.")
+                    .tvTextStyle(theme.typography.bodySecondary)
+                    .foregroundStyle(theme.colors.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if store.paywall.showOfflineRecheckBanner {
                 TvStatusBanner(
-                    title: "ZERO DATA LOCK-IN · НАПОМИНАНИЕ ЗА 3 ДНЯ ДО ОПЛАТЫ",
-                    message: "После отмены все твои гексы, треки и .zip бэкап остаются навсегда. Без скрытых списаний и фальшивых таймеров.",
+                    title: "Офлайн-режим",
+                    message: "Статус подписки обновится при подключении к сети. Все локальные поездки и запись доступны.",
+                    tone: .amber
+                )
+            }
+
+            TvSelectableTierCard(
+                title: "Годовая подписка",
+                priceText: "\(store.paywall.annualPriceDisplay) / год",
+                subtitle: "14 дней бесплатно, затем автопродление. Отмена в любой момент.",
+                badgeText: "Выгоднее",
+                badgeTone: .highlighted,
+                isSelected: store.paywall.selectedSku == .proAnnual
+            ) {
+                store.selectPaywallSku(.proAnnual)
+            }
+
+            TvSelectableTierCard(
+                title: "Месячная подписка",
+                priceText: "\(store.paywall.monthlyPriceDisplay) / мес",
+                subtitle: "Гибкое помесячное продление без долгой привязки.",
+                badgeText: "Помесячно",
+                badgeTone: .subtle,
+                isSelected: store.paywall.selectedSku == .proMonthly
+            ) {
+                store.selectPaywallSku(.proMonthly)
+            }
+
+            if store.paywall.showFoundingLifetimeOffer {
+                TvSelectableTierCard(
+                    title: "Founding Lifetime",
+                    priceText: "\(store.paywall.lifetimePriceDisplay) разово",
+                    subtitle: "Разовая покупка для ранних пользователей TraVerse.",
+                    badgeText: "Разово",
+                    badgeTone: .accent,
+                    isSelected: store.paywall.selectedSku == .foundingLifetime
+                ) {
+                    store.selectPaywallSku(.foundingLifetime)
+                }
+            }
+
+            if store.paywall.accessTier.hasProAccess {
+                TvToast(
+                    message: "TraVerse Pro активен — все регионы, квесты и гараж открыты.",
                     tone: .success
                 )
+            }
 
-                if store.paywall.showOfflineRecheckBanner {
-                    TvStatusBanner(
-                        title: "ОФЛАЙН-КЭШ СТАТУСА (14 ДНЕЙ)",
-                        message: "Проверка подписки выполнится автоматически при появлении сети. Все локальные данные и запись заезда доступны.",
-                        tone: .amber
-                    )
-                }
+            if let errorMessage = store.paywall.errorMessage {
+                TvToast(
+                    message: Self.localizedBillingError(errorMessage),
+                    tone: .error
+                )
+            }
 
-                TvSelectableTierCard(
-                    title: "TraVerse Pro · Годовой",
-                    priceText: "\(store.paywall.annualPriceDisplay) / год",
-                    subtitle: "Автопродление, отмена в любой момент · 14 дней бесплатно",
-                    badgeText: "14 ДНЕЙ БЕСПЛАТНО · ЛУЧШИЙ ВЫБОР",
-                    badgeTone: .highlighted,
-                    isSelected: store.paywall.selectedSku == .proAnnual
-                ) {
-                    store.selectPaywallSku(.proAnnual)
-                }
+            TvPrimaryButton(
+                title: ctaTitle,
+                state: store.paywall.isPurchaseInProgress ? .loading : .default
+            ) {
+                store.startSelectedPaywallPurchase()
+            }
 
-                TvSelectableTierCard(
-                    title: "TraVerse Pro · Месячный",
-                    priceText: "\(store.paywall.monthlyPriceDisplay) / мес",
-                    subtitle: "Помесячное продление · Без долгой привязки",
-                    badgeText: "ГИБКИЙ СЕЗОННЫЙ",
-                    badgeTone: .subtle,
-                    isSelected: store.paywall.selectedSku == .proMonthly
-                ) {
-                    store.selectPaywallSku(.proMonthly)
-                }
+            TvSecondaryButton(title: "Сравнить Free и Pro") {
+                store.navigate(to: .paywallProFreeComparison)
+            }
 
-                if store.paywall.showFoundingLifetimeOffer {
-                    TvSelectableTierCard(
-                        title: "Founding Lifetime",
-                        priceText: "\(store.paywall.lifetimePriceDisplay) разово",
-                        subtitle: "Разовая покупка · Весь Solo Pro + базовый Post-MVP",
-                        badgeText: "ОКНО ЗАПУСКА v1.0",
-                        badgeTone: .accent,
-                        isSelected: store.paywall.selectedSku == .foundingLifetime
-                    ) {
-                        store.selectPaywallSku(.foundingLifetime)
-                    }
-                }
-
-                if store.paywall.accessTier.hasProAccess {
-                    TvToast(
-                        message: "TRAVERSE PRO АКТИВЕН · Все офлайн-функции, регионы и квесты разблокированы.",
-                        tone: .success
-                    )
-                }
-
-                if let errorMessage = store.paywall.errorMessage {
-                    TvToast(
-                        message: Self.localizedBillingError(errorMessage),
-                        tone: .error
-                    )
-                }
-
-                TvPrimaryButton(
-                    title: store.paywall.primaryCtaTitle,
-                    state: store.paywall.isPurchaseInProgress ? .loading : .default
-                ) {
-                    store.startSelectedPaywallPurchase()
-                }
-
-                TvSecondaryButton(title: "СРАВНИТЬ FREE VS PRO (БЕЗ МАНИПУЛЯЦИЙ)") {
-                    store.navigate(to: .paywallProFreeComparison)
-                }
-
-            Text("14 дней бесплатно, затем автопродление \(store.paywall.annualPriceDisplay)/год.\nОтмена в настройках Apple ID за 24 ч до продления.")
-                .tvTextStyle(theme.typography.bodyCaption)
-                .foregroundStyle(theme.colors.inkMuted)
+            Text("14 дней бесплатно, затем автопродление \(store.paywall.annualPriceDisplay)/год. Отмена в настройках Apple ID за 24 часа до продления.")
+                .tvTextStyle(theme.typography.captionMetric)
+                .foregroundStyle(theme.colors.inkTertiary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity)
@@ -144,9 +153,9 @@ public struct PaywallProOfferView: View {
         let restoreTitle = store.paywall.isRestoreInProgress ? "Восстанавливаем…" : "Восстановить покупки"
         let restoreButton = Button(action: { store.restorePaywallPurchases() }) {
             Text(restoreTitle)
-                .tvTextStyle(theme.typography.bodyCaption)
+                .tvTextStyle(theme.typography.bodySecondary)
                 .fontWeight(.medium)
-                .foregroundStyle(store.paywall.isRestoreInProgress ? theme.colors.inkMuted : theme.colors.inkSecondary)
+                .foregroundStyle(store.paywall.isRestoreInProgress ? theme.colors.inkTertiary : theme.colors.inkSecondary)
                 .padding(.horizontal, theme.metrics.spacingMd)
                 .frame(minHeight: theme.metrics.touchMin)
                 .background(theme.colors.surfaceCard, in: pillShape)
@@ -155,14 +164,16 @@ public struct PaywallProOfferView: View {
         .disabled(store.paywall.isRestoreInProgress)
 
         let closeButton = Button(action: { store.continueFreeFromPaywall() }) {
-            Text("Продолжить бесплатно ×")
-                .tvTextStyle(theme.typography.bodyCaption)
-                .fontWeight(.semibold)
-                .foregroundStyle(theme.colors.inkPrimary)
-                .padding(.horizontal, sizing.mediumGap)
-                .frame(minHeight: theme.metrics.touchMin)
-                .background(theme.colors.surfaceDock, in: pillShape)
-                .overlay(pillShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
+            HStack(spacing: theme.metrics.spacingXs) {
+                Text("Продолжить на Free")
+                    .tvTextStyle(theme.typography.bodySecondary)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(theme.colors.inkPrimary)
+                TvIconView(.close, size: theme.metrics.spacingMd, color: theme.colors.inkSecondary, weight: .semibold)
+            }
+            .padding(.horizontal, theme.metrics.spacingMd)
+            .frame(minHeight: theme.metrics.touchMin)
+            .background(theme.colors.surfaceCard, in: pillShape)
         }
         .buttonStyle(.plain)
 
@@ -196,56 +207,66 @@ public struct PaywallProFreeComparisonView: View {
         TraVerseScrollableColumn {
             TraVerseNavigationBackBar(
                 parentLabel: store.backParentTitle,
-                title: "Free vs Pro",
-                trailingBadge: store.isDevProUnlockActive ? "DEV PRO" : nil,
+                title: "Free и Pro",
                 onBack: { store.navigateBack() }
             )
 
-            TvInverseHeaderPill(title: "ЧЕСТНОЕ СРАВНЕНИЕ", value: "FREE · PRO · LIFETIME")
+            Text("Сравнение тарифов")
+                .tvTextStyle(theme.typography.titleLarge)
+                .foregroundStyle(theme.colors.inkPrimary)
+                .fixedSize(horizontal: false, vertical: true)
 
-                Text("Щедрый Free навсегда.\nPro — для новых горизонтов.")
-                    .tvTextStyle(theme.typography.headingH1)
-                    .foregroundStyle(theme.colors.inkPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
+            VStack(spacing: 0) {
+                comparisonRow(feature: "Запись поездок и туман войны", free: "Без лимита", pro: "Без лимита", sizing: sizing, showDivider: true)
+                comparisonRow(feature: "Импорт GPX, FIT, TCX и архивов", free: "Без лимита", pro: "Без лимита", sizing: sizing, showDivider: true)
+                comparisonRow(feature: "Резервная копия (.zip)", free: "Доступно", pro: "Доступно", sizing: sizing, showDivider: true)
+                comparisonRow(feature: "Офлайн-карты городов", free: "1 город", pro: "Весь мир", sizing: sizing, showDivider: true)
+                comparisonRow(feature: "Умные петли в туман", free: "3 в месяц", pro: "Без лимита", sizing: sizing, showDivider: true)
+                comparisonRow(feature: "Зоны приватности", free: "1 зона", pro: "До 3 зон", sizing: sizing, showDivider: true)
+                comparisonRow(feature: "Велосипеды в Гараже", free: "1 байк", pro: "Без лимита", sizing: sizing, showDivider: false)
+            }
+            .background(theme.colors.surfaceCard, in: cardShape)
 
-                VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
-                    TvLeaderRow(label: "GPS + FOG + H3", value: "FREE ∞ · PRO ∞")
-                    TvLeaderRow(label: "ИМПОРТ ZIP / .FIT", value: "FREE ∞ · PRO ∞")
-                    TvLeaderRow(label: "РУЧНОЙ .ZIP БЭКАП", value: "FREE ДА · PRO ДА")
-                    TvLeaderRow(label: "QUEST-Ы В ТУМАН", value: "FREE 3/М · PRO ∞", accent: .cobalt)
-                    TvLeaderRow(label: "REGION PACK-И", value: "FREE 1 · PRO МИР", accent: .cobalt)
-                    TvLeaderRow(label: "ЭКСПОРТ .GPX", value: "FREE 1 · PRO ∞", accent: .cobalt)
-                    TvLeaderRow(label: "PRIVACY ZONE", value: "FREE 1 · PRO ДО 3", accent: .amber)
-                    TvLeaderRow(label: "ВЕЛОГАРАЖ (BIKE)", value: "FREE 1 · PRO ∞", accent: .amber)
-                }
-                .padding(theme.metrics.spacingLg)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(theme.colors.surfaceCard, in: cardShape)
-                .overlay(cardShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
+            TvPrimaryButton(title: "Выбрать TraVerse Pro (\(store.paywall.annualPriceDisplay)/год)") {
+                store.selectPaywallSku(.proAnnual)
+                store.navigate(to: .paywallProOffer)
+            }
 
-                VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
-                    Text("ЧЕСТНЫЕ ГРАНИЦЫ FOUNDING LIFETIME (\(store.paywall.lifetimePriceDisplay))")
-                        .tvTextStyle(theme.typography.monoCapsule)
-                        .foregroundStyle(theme.colors.inkPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    Text("Покрывает весь Solo Pro и базовый Post-MVP (облачный синк, Friend-сравнение, async Group Ride). Не включает будущие платные серверные аддоны (live-радар/AI). Офлайн-кэш статуса 7–14 дней.")
-                        .tvTextStyle(theme.typography.bodyCaption)
-                        .foregroundStyle(theme.colors.inkSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(theme.metrics.spacingLg)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(theme.colors.surfaceCard, in: cardShape)
-                .overlay(cardShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
-
-                TvPrimaryButton(title: "ВЫБРАТЬ ТАРИФ PRO (\(store.paywall.annualPriceDisplay)/ГОД)") {
-                    store.selectPaywallSku(.proAnnual)
-                    store.navigate(to: .paywallProOffer)
-                }
-
-            TvSecondaryButton(title: "ОСТАТЬСЯ НА FREE · В АТЛАС") {
+            TvSecondaryButton(title: "Остаться на Free") {
                 store.continueFreeFromPaywall()
+            }
+        }
+    }
+
+    private func comparisonRow(
+        feature: String,
+        free: String,
+        pro: String,
+        sizing: TraVerseUiLayoutMetrics,
+        showDivider: Bool
+    ) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: theme.metrics.spacingSm) {
+                Text(feature)
+                    .tvTextStyle(theme.typography.bodySecondary)
+                    .foregroundStyle(theme.colors.inkPrimary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(free)
+                    .tvTextStyle(theme.typography.captionMetric)
+                    .foregroundStyle(theme.colors.inkSecondary)
+                Text(pro)
+                    .tvTextStyle(theme.typography.captionMetric)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(theme.colors.accentPrimary)
+            }
+            .padding(.horizontal, theme.metrics.spacingLg)
+            .padding(.vertical, theme.metrics.spacingMd)
+
+            if showDivider {
+                Rectangle()
+                    .fill(theme.colors.borderSeparator)
+                    .frame(height: sizing.hairline)
+                    .padding(.leading, theme.metrics.spacingLg)
             }
         }
     }

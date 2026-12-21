@@ -823,6 +823,7 @@ private struct PostcardExportCanvasView: View {
     let unlockedHexCount: Int
     let isPrivacyZoneMasked: Bool
     let privacyZoneName: String
+    let privacyZoneRadiusMeters: Int?
     #if canImport(UIKit)
     let mapSnapshotImage: UIImage?
     #endif
@@ -834,7 +835,8 @@ private struct PostcardExportCanvasView: View {
         let hexWord = PostRideShareCardView.russianHexWord(for: acceptedHexCount)
         let privacyCopy = PostRideShareCardView.privacyCopy(
             isPrivacyZoneMasked: isPrivacyZoneMasked,
-            privacyZoneName: privacyZoneName
+            privacyZoneName: privacyZoneName,
+            privacyZoneRadiusMeters: privacyZoneRadiusMeters
         )
 
         VStack(spacing: 0) {
@@ -933,21 +935,23 @@ public struct PostRideShareCardView: View {
 
     public static func privacyCopy(
         isPrivacyZoneMasked: Bool,
-        privacyZoneName: String
+        privacyZoneName: String,
+        privacyZoneRadiusMeters: Int? = nil
     ) -> PostcardPrivacyCopy {
         if isPrivacyZoneMasked {
+            let radiusSuffix = privacyZoneRadiusMeters.map { " (\(PrivacyZoneUiSnapshot.formatRadiusRu(Double($0))))" } ?? ""
             return PostcardPrivacyCopy(
                 headerPillValue: "ДОМ СКРЫТ",
-                overlayLeadingText: "Privacy Zone скрыта",
+                overlayLeadingText: "Дом скрыт\(radiusSuffix)",
                 showMapPrivacyPill: true,
-                footerText: "Зона «\(privacyZoneName)» скрыта (jitter 50–150 м) · 100% локально"
+                footerText: "Зона «\(privacyZoneName)» скрыта\(radiusSuffix) · 100% локально"
             )
         }
         return PostcardPrivacyCopy(
             headerPillValue: "АТЛАС · ЛОКАЛЬНО",
-            overlayLeadingText: "Privacy Zone не задана",
+            overlayLeadingText: "Зона «Дом» не настроена",
             showMapPrivacyPill: false,
-            footerText: "Privacy Zone не задана · настрой защиту дома в разделе «Приватность»"
+            footerText: "Зона «Дом» не настроена · можно добавить в Настройках"
         )
     }
 
@@ -956,9 +960,11 @@ public struct PostRideShareCardView: View {
         let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusXl, style: .continuous)
         let pillShape = RoundedRectangle(cornerRadius: theme.metrics.radiusPill, style: .continuous)
         let hexWord = Self.russianHexWord(for: store.postRide.acceptedHexCount)
+        let hasActivePrivacyZone = store.atlasMap.privacyZoneMasked && store.postRide.activePrivacyZoneCount > 0
         let privacyCopy = Self.privacyCopy(
-            isPrivacyZoneMasked: store.atlasMap.privacyZoneMasked,
-            privacyZoneName: store.postRide.privacyZoneName
+            isPrivacyZoneMasked: hasActivePrivacyZone,
+            privacyZoneName: store.postRide.privacyZoneName,
+            privacyZoneRadiusMeters: hasActivePrivacyZone ? (store.postRide.privacyZoneRadiusMeters ?? store.privacyZone.radiusMeters) : nil
         )
 
         TraVerseScrollableColumn {
@@ -1107,6 +1113,8 @@ public struct PostRideShareCardView: View {
         guard store.postRide.isSocialShareEligible else { return nil }
         let resolvedTheme = theme ?? store.resolvedTheme
         let mapContext = store.makeMapViewportContext(for: .sharePostcard)
+        let hasActivePrivacyZone = store.atlasMap.privacyZoneMasked && store.postRide.activePrivacyZoneCount > 0
+        let activeRadius = hasActivePrivacyZone ? (store.postRide.privacyZoneRadiusMeters ?? store.privacyZone.radiusMeters) : nil
         #if canImport(UIKit)
         let mapSnapshot = (store.mapViewportProvider as? LiveMapLibreViewportProvider)?.capturePostcardSnapshotImage()
         let content = PostcardExportCanvasView(
@@ -1117,8 +1125,9 @@ public struct PostRideShareCardView: View {
             regionTitle: store.atlasMap.locationTitle,
             unlockedPercent: store.atlasMap.unlockedPercent,
             unlockedHexCount: store.atlasMap.unlockedHexCount,
-            isPrivacyZoneMasked: store.atlasMap.privacyZoneMasked,
+            isPrivacyZoneMasked: hasActivePrivacyZone,
             privacyZoneName: store.postRide.privacyZoneName,
+            privacyZoneRadiusMeters: activeRadius,
             mapSnapshotImage: mapSnapshot
         )
         #else
@@ -1130,8 +1139,9 @@ public struct PostRideShareCardView: View {
             regionTitle: store.atlasMap.locationTitle,
             unlockedPercent: store.atlasMap.unlockedPercent,
             unlockedHexCount: store.atlasMap.unlockedHexCount,
-            isPrivacyZoneMasked: store.atlasMap.privacyZoneMasked,
-            privacyZoneName: store.postRide.privacyZoneName
+            isPrivacyZoneMasked: hasActivePrivacyZone,
+            privacyZoneName: store.postRide.privacyZoneName,
+            privacyZoneRadiusMeters: activeRadius
         )
         #endif
 

@@ -1,5 +1,8 @@
 import SwiftUI
 import TraVerseDesignSystem
+#if canImport(UIKit)
+import UIKit
+#endif
 
 public struct TraVerseRootView: View {
     @Environment(\.scenePhase) private var scenePhase
@@ -15,9 +18,23 @@ public struct TraVerseRootView: View {
 
     public var body: some View {
         let targetColorScheme: ColorScheme = store.resolvedTheme.isDarkAppearance ? .dark : .light
-        VStack(spacing: 0) {
-            screenContent
+        NavigationStack(
+            path: Binding(
+                get: { store.navigationStackPath },
+                set: { store.syncNavigationStackPath($0) }
+            )
+        ) {
+            rootScreenContent
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .tvHideNavigationBarOnIOS()
+                .navigationDestination(for: TraVerseScreenRoute.self) { pushedRoute in
+                    Self.makeScreenView(for: pushedRoute, store: store)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .tvHideNavigationBarOnIOS()
+                        .background(InteractivePopGestureEnabler())
+                }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             if store.showsBottomTabBar {
                 TraVerseBottomTabBar(store: store)
             }
@@ -49,17 +66,6 @@ public struct TraVerseRootView: View {
                 break
             }
         }
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 24, coordinateSpace: .local)
-                .onEnded { value in
-                    guard store.showsBackButton else { return }
-                    let startedNearLeftEdge = value.startLocation.x <= 32
-                    let swipedRight = value.translation.width > 72 && abs(value.translation.height) < 56
-                    if startedNearLeftEdge && swipedRight {
-                        store.navigateBack()
-                    }
-                }
-        )
         .onOpenURL { url in
             if handlesOpenURL {
                 store.handleDeepLinkURL(url)
@@ -70,10 +76,11 @@ public struct TraVerseRootView: View {
         }
     }
 
-    // WHY / INVARIANT: Erase top-level route branches to AnyView instead of a 25-case
+    // WHY / INVARIANT: Erase top-level route branches to AnyView instead of a 26-case
     // @ViewBuilder _ConditionalContent tree so Debug (-Onone) stays well inside iOS's 1 MB stack.
-    private var screenContent: AnyView {
-        Self.makeScreenView(for: store.currentRoute, store: store)
+    private var rootScreenContent: AnyView {
+        let effectiveRoot = store.navigationStackPath.isEmpty ? store.currentRoute : store.navigationRootRoute
+        return Self.makeScreenView(for: effectiveRoot, store: store)
     }
 
     public static func makeScreenView(for route: TraVerseScreenRoute, store: TraVerseUiStore) -> AnyView {
@@ -110,6 +117,8 @@ public struct TraVerseRootView: View {
             return AnyView(DataHubView(store: store))
         case .dataMilestoneShareCard:
             return AnyView(DataMilestoneShareCardView(store: store))
+        case .atlasTimeLapse:
+            return AnyView(AtlasTimeLapseView(store: store))
         case .rideDetail(let rideId):
             return AnyView(RideDetailView(store: store, rideId: rideId))
         case .settingsHub:
@@ -131,3 +140,42 @@ public struct TraVerseRootView: View {
         }
     }
 }
+
+private extension View {
+    @ViewBuilder
+    func tvHideNavigationBarOnIOS() -> some View {
+        #if os(iOS)
+        self.toolbar(.hidden, for: .navigationBar)
+        #else
+        self
+        #endif
+    }
+}
+
+private struct InteractivePopGestureEnabler: View {
+    var body: some View {
+        #if canImport(UIKit)
+        InteractivePopGestureEnablerRepresentable()
+        #else
+        Color.clear
+        #endif
+    }
+}
+
+#if canImport(UIKit)
+private struct InteractivePopGestureEnablerRepresentable: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> PopEnablerController {
+        PopEnablerController()
+    }
+
+    func updateUIViewController(_ uiViewController: PopEnablerController, context: Context) {}
+
+    final class PopEnablerController: UIViewController {
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            navigationController?.interactivePopGestureRecognizer?.isEnabled = true
+            navigationController?.interactivePopGestureRecognizer?.delegate = nil
+        }
+    }
+}
+#endif

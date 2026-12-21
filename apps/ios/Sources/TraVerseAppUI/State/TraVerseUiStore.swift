@@ -22,6 +22,10 @@ public final class TraVerseUiStore: ObservableObject {
     public static let homePackMaxWallClockDefaultsKey = "traverse.quota.max_seen_wall_clock_ms.v1"
 
     @Published public var currentRoute: TraVerseScreenRoute
+    @Published public private(set) var navigationRootRoute: TraVerseScreenRoute
+    @Published public var navigationStackPath: [TraVerseScreenRoute] = []
+    @Published public var journalSegment: TraVerseJournalSegment = .rides
+    @Published public var timeLapse: AtlasTimeLapseUiSnapshot = .empty
     @Published public var themeModeOverride: TvThemeMode?
     @Published public var themePreference: TraVerseThemePreference = .auto
     @Published public var visualThemeSelection: TraVerseVisualThemeSelection = .auto
@@ -101,6 +105,9 @@ public final class TraVerseUiStore: ObservableObject {
     public var onUpdateRideMetadata: (@MainActor (_ rideId: String, _ title: String?, _ bikeId: String?) async throws -> Bool)?
     public var onDeleteRide: (@MainActor (String) async throws -> Bool)?
     public var onExportRideGpx: (@MainActor (_ rideId: String, _ title: String, _ maskedSegments: [PersistedTrackSegment]) async throws -> URL)?
+    public var onLoadShareSafeHexUnlockTimeline: (@MainActor () async throws -> [PersistedTimedHexUnlock])?
+    public var onLoadPersonalHexUnlockTimeline: (@MainActor () async throws -> [PersistedTimedHexUnlock])?
+    public var onDeletePrivacyZone: (@MainActor (String) -> Bool)?
     private let refreshMapCells: (@MainActor () async throws -> Void)?
     private let backupPort: (any TraVerseAtlasBackupPort)?
     private let activityImportPort: (any TraVerseActivityImportPort)?
@@ -148,6 +155,13 @@ public final class TraVerseUiStore: ObservableObject {
     private var rideDetailGeneration: UInt64 = 0
     private var chainWearCommitTask: Task<Void, Never>?
     private var padsWearCommitTask: Task<Void, Never>?
+    private var maintenanceUndoTask: Task<Void, Never>?
+    private var lastMaintenanceUndoSnapshot: (bikeId: String, component: BikeMaintenanceFocus, previousOffset: Double)?
+    private var timeLapseLoadTask: Task<Void, Never>?
+    private var timeLapsePlaybackTask: Task<Void, Never>?
+    private var timeLapseFocusRideId: String?
+    private var cachedShareSafeHexTimeline: [PersistedTimedHexUnlock] = []
+    private var cachedPersonalHexTimeline: [PersistedTimedHexUnlock] = []
     private var rideAccumulatedActiveMs: Int64 = 0
     private var rideActiveSegmentStartUptimeNs: UInt64?
     internal var rideTimerTickNanoseconds: UInt64 = 1_000_000_000
@@ -168,6 +182,9 @@ public final class TraVerseUiStore: ObservableObject {
         rideDetailLoadTask?.cancel()
         chainWearCommitTask?.cancel()
         padsWearCommitTask?.cancel()
+        maintenanceUndoTask?.cancel()
+        timeLapseLoadTask?.cancel()
+        timeLapsePlaybackTask?.cancel()
         managedPackDownloadTask?.cancel()
         manualRouteTask?.cancel()
         exactRouteDebounceTask?.cancel()
@@ -241,6 +258,7 @@ public final class TraVerseUiStore: ObservableObject {
             return initialRoute
         }()
         self.currentRoute = resolvedInitialRoute
+        self.navigationRootRoute = resolvedInitialRoute
         if restoredVisualSelection == .vice {
             self.preferredAtlasRoute = .mapHomeDark
         } else if restoredVisualSelection == .cube || restoredVisualSelection == .horizon {
@@ -347,6 +365,9 @@ public final class TraVerseUiStore: ObservableObject {
         }
         liveMap.onUserCameraGesture = { [weak self] bearingDeg in
             self?.handleUserMapCameraGesture(bearingDeg: bearingDeg)
+        }
+        liveMap.onPrivacyZoneCameraCenterChanged = { [weak self] coord in
+            self?.handlePrivacyZoneCameraCenterChanged(coord)
         }
     }
 
@@ -491,9 +512,9 @@ public final class TraVerseUiStore: ObservableObject {
         switch currentRoute {
         case .garageBikeDetail, .garageEditBike:
             return .garage
-        case .dataHub, .dataMilestoneShareCard, .rideDetail, .importLocalBulkZip, .settingsBackupManualZip:
+        case .dataHub, .dataMilestoneShareCard, .atlasTimeLapse, .rideDetail:
             return .data
-        case .settingsHub, .settingsPrivacyZoneEdit, .mapHomeOffline, .paywallProOffer, .paywallProFreeComparison:
+        case .settingsHub, .settingsPrivacyZoneEdit, .mapHomeOffline, .importLocalBulkZip, .settingsBackupManualZip, .paywallProOffer, .paywallProFreeComparison:
             return .settings
         default:
             return .atlas
@@ -516,7 +537,7 @@ public final class TraVerseUiStore: ObservableObject {
         case .mapHomeOffline, .mapHomeColdStartFog, .mapReliefModeToggle,
              .paywallProOffer, .paywallProFreeComparison, .settingsBackupManualZip,
              .importLocalBulkZip, .settingsPrivacyZoneEdit, .garageEditBike,
-             .postRideShareCard, .dataMilestoneShareCard, .rideDetail:
+             .postRideShareCard, .dataMilestoneShareCard, .atlasTimeLapse, .rideDetail:
             return true
         default:
             return false
@@ -530,9 +551,9 @@ public final class TraVerseUiStore: ObservableObject {
         switch currentRoute {
         case .garageEditBike:
             return "Гараж"
-        case .importLocalBulkZip, .settingsBackupManualZip, .dataMilestoneShareCard, .rideDetail:
+        case .dataMilestoneShareCard, .atlasTimeLapse, .rideDetail:
             return "Журнал"
-        case .settingsPrivacyZoneEdit, .mapHomeOffline, .paywallProOffer, .paywallProFreeComparison:
+        case .settingsPrivacyZoneEdit, .mapHomeOffline, .importLocalBulkZip, .settingsBackupManualZip, .paywallProOffer, .paywallProFreeComparison:
             return "Настройки"
         default:
             return "Карта"
@@ -543,9 +564,9 @@ public final class TraVerseUiStore: ObservableObject {
         switch route {
         case .garageBikeDetail, .garageEditBike:
             return "Гараж"
-        case .dataHub, .rideDetail, .importLocalBulkZip, .settingsBackupManualZip:
+        case .dataHub, .rideDetail, .atlasTimeLapse:
             return "Журнал"
-        case .settingsHub, .settingsPrivacyZoneEdit, .mapHomeOffline:
+        case .settingsHub, .settingsPrivacyZoneEdit, .mapHomeOffline, .importLocalBulkZip, .settingsBackupManualZip:
             return "Настройки"
         case .paywallProOffer:
             return "TraVerse Pro"
@@ -553,6 +574,38 @@ public final class TraVerseUiStore: ObservableObject {
             return "Финиш"
         default:
             return "Карта"
+        }
+    }
+
+    public static func isNativePushDetailRoute(_ route: TraVerseScreenRoute) -> Bool {
+        switch route {
+        case .rideDetail, .atlasTimeLapse, .garageEditBike, .mapHomeOffline, .settingsPrivacyZoneEdit,
+             .importLocalBulkZip, .settingsBackupManualZip, .paywallProOffer,
+             .paywallProFreeComparison, .dataMilestoneShareCard, .postRideShareCard,
+             .mapReliefModeToggle, .mapHomeColdStartFog:
+            return true
+        default:
+            return false
+        }
+    }
+
+    public func syncNavigationStackPath(_ newPath: [TraVerseScreenRoute]) {
+        guard newPath != navigationStackPath else { return }
+        if newPath.count < navigationStackPath.count {
+            navigationStackPath = newPath
+            if let top = newPath.last {
+                navigationHistory = [navigationRootRoute] + Array(newPath.dropLast())
+                currentRoute = top
+            } else {
+                navigationHistory.removeAll()
+                currentRoute = navigationRootRoute
+            }
+            handleSideEffectsForRoute(currentRoute)
+        } else {
+            navigationStackPath = newPath
+            if let top = newPath.last {
+                currentRoute = top
+            }
         }
     }
 
@@ -898,6 +951,7 @@ public final class TraVerseUiStore: ObservableObject {
             privacyZoneMasked: atlasMap.privacyZoneMasked,
             privacyRadiusMeters: privacyZone.radiusMeters,
             privacyRadiusFraction: privacyZone.normalizedRadius,
+            isPrivacyZoneCenterLocked: privacyZone.isExistingZoneCenterLocked,
             isGpsSignalLost: activeRide.isGpsSignalLost,
             isLocationAuthorized: isLocationAuthorized,
             mapFogTokens: resolvedTheme.mapFog,
@@ -918,18 +972,19 @@ public final class TraVerseUiStore: ObservableObject {
 
     private func navigate(to route: TraVerseScreenRoute, recordHistory: Bool) {
         let previous = currentRoute
+        let isSecondaryPush: Bool = {
+            switch route {
+            case .mapHomeOffline, .mapHomeColdStartFog, .mapReliefModeToggle,
+                 .paywallProOffer, .paywallProFreeComparison, .settingsBackupManualZip,
+                 .importLocalBulkZip, .settingsPrivacyZoneEdit, .garageEditBike,
+                 .postRideShareCard, .dataMilestoneShareCard, .atlasTimeLapse, .rideDetail:
+                return true
+            default:
+                return false
+            }
+        }()
+
         if recordHistory && previous != route {
-            let isSecondaryPush: Bool = {
-                switch route {
-                case .mapHomeOffline, .mapHomeColdStartFog, .mapReliefModeToggle,
-                     .paywallProOffer, .paywallProFreeComparison, .settingsBackupManualZip,
-                     .importLocalBulkZip, .settingsPrivacyZoneEdit, .garageEditBike,
-                     .postRideShareCard, .dataMilestoneShareCard, .rideDetail:
-                    return true
-                default:
-                    return false
-                }
-            }()
             if isSecondaryPush {
                 if navigationHistory.last != previous {
                     navigationHistory.append(previous)
@@ -956,7 +1011,45 @@ public final class TraVerseUiStore: ObservableObject {
             }
         }()
 
+        if !recordHistory && previous != effectiveRoute {
+            if navigationStackPath.contains(effectiveRoute) {
+                while let last = navigationStackPath.last, last != effectiveRoute {
+                    navigationStackPath.removeLast()
+                }
+            } else if effectiveRoute == navigationRootRoute {
+                navigationStackPath.removeAll()
+            } else if !Self.isNativePushDetailRoute(effectiveRoute) {
+                navigationRootRoute = effectiveRoute
+                navigationStackPath.removeAll()
+            } else if let idx = navigationStackPath.lastIndex(of: effectiveRoute) {
+                navigationStackPath = Array(navigationStackPath.prefix(idx + 1))
+            } else {
+                navigationRootRoute = effectiveRoute
+                navigationStackPath.removeAll()
+            }
+        } else if previous != effectiveRoute {
+            if Self.isNativePushDetailRoute(effectiveRoute) && !Self.isNativePushDetailRoute(navigationRootRoute) && navigationRootRoute != .atlasTimeLapse {
+                if navigationStackPath.last != effectiveRoute {
+                    navigationStackPath.append(effectiveRoute)
+                }
+            } else {
+                navigationRootRoute = effectiveRoute
+                navigationStackPath.removeAll()
+            }
+        } else if navigationStackPath.isEmpty && navigationRootRoute != effectiveRoute {
+            navigationRootRoute = effectiveRoute
+        }
+
+        if previous == .garageEditBike && effectiveRoute != .garageEditBike {
+            clearGarageBikeEditDraft()
+        }
+
         currentRoute = effectiveRoute
+        handleSideEffectsForRoute(effectiveRoute, requestedRoute: route)
+    }
+
+    private func handleSideEffectsForRoute(_ effectiveRoute: TraVerseScreenRoute, requestedRoute: TraVerseScreenRoute? = nil) {
+        let route = requestedRoute ?? effectiveRoute
         switch effectiveRoute {
         case .mapHomeDefault, .mapHomeDark:
             preferredAtlasRoute = effectiveRoute
@@ -995,6 +1088,8 @@ public final class TraVerseUiStore: ObservableObject {
         case .rideDetail(let rideId):
             stopForegroundLocationTrackingIfIdle()
             loadRideDetail(rideId: rideId)
+        case .atlasTimeLapse:
+            stopForegroundLocationTrackingIfIdle()
         case .dataMilestoneShareCard:
             stopForegroundLocationTrackingIfIdle()
             milestoneShareStatusMessage = nil
@@ -2793,13 +2888,50 @@ public final class TraVerseUiStore: ObservableObject {
 
     public func selectPrivacyZoneCenter(_ center: RedactedGeoPoint) {
         if privacyZone.isExistingZoneCenterLocked {
-            privacyZone.errorMessage = "Центр существующей Privacy Zone зафиксирован для сохранения persisted jitter. Для смены адреса создайте новую зону."
+            privacyZone.errorMessage = "Центр сохранённой зоны зафиксирован для защиты адреса. Можно изменить радиус или удалить и создать зону заново."
             return
         }
         privacyZone.selectedCenter = center
         privacyZone.errorMessage = nil
         privacyZone.statusMessage = nil
         (mapViewportProvider as? LiveMapLibreViewportProvider)?.setPrivacyZonePreviewCenter(center)
+    }
+
+    public func handlePrivacyZoneCameraCenterChanged(_ center: RedactedGeoPoint) {
+        guard !privacyZone.isExistingZoneCenterLocked else { return }
+        privacyZone.selectedCenter = center
+        privacyZone.errorMessage = nil
+    }
+
+    @discardableResult
+    public func deleteActivePrivacyZone() -> Bool {
+        guard let zoneId = privacyZone.editingZoneId else { return false }
+        let deleted: Bool
+        if let onDeletePrivacyZone {
+            deleted = onDeletePrivacyZone(zoneId)
+        } else if let forwarder = intentForwarder {
+            deleted = forwarder.deletePrivacyZone(zoneId: zoneId)
+        } else {
+            deleted = true
+        }
+        guard deleted else {
+            privacyZone.errorMessage = "Не удалось удалить зону приватности."
+            return false
+        }
+        privacyZone.editingZoneId = nil
+        privacyZone.isExistingZoneCenterLocked = false
+        privacyZone.selectedCenter = nil
+        privacyZone.activeZoneCount = max(0, privacyZone.activeZoneCount - 1)
+        atlasMap.privacyZoneMasked = privacyZone.activeZoneCount > 0
+        postRide.activePrivacyZoneCount = privacyZone.activeZoneCount
+        if privacyZone.activeZoneCount == 0 {
+            postRide.privacyZoneRadiusMeters = nil
+        }
+        privacyZone.errorMessage = nil
+        privacyZone.statusMessage = "Зона удалена — выберите новое место на карте"
+        (mapViewportProvider as? LiveMapLibreViewportProvider)?.setPrivacyZonePreviewCenter(nil)
+        refreshDatabaseSummary()
+        return true
     }
 
     public func beginAddingNewPrivacyZone() {
@@ -2866,13 +2998,14 @@ public final class TraVerseUiStore: ObservableObject {
             privacyZone.isExistingZoneCenterLocked = true
             atlasMap.privacyZoneMasked = true
             postRide.activePrivacyZoneCount = privacyZone.activeZoneCount
-            privacyZone.statusMessage = "Privacy Zone «\(privacyZone.zoneName)» сохранена (\(privacyZone.formattedRadiusLower))"
+            postRide.privacyZoneRadiusMeters = privacyZone.radiusMeters
+            privacyZone.statusMessage = "Зона «\(privacyZone.zoneName)» сохранена (\(privacyZone.formattedRadiusLower))"
             refreshDatabaseSummary()
             return
         }
 
         if appGraph != nil {
-            privacyZone.errorMessage = "Адаптер сохранения Privacy Zone не подключён."
+            privacyZone.errorMessage = "Адаптер сохранения зоны приватности не подключён."
             return
         }
 
@@ -2882,7 +3015,8 @@ public final class TraVerseUiStore: ObservableObject {
         privacyZone.isExistingZoneCenterLocked = true
         atlasMap.privacyZoneMasked = true
         postRide.activePrivacyZoneCount = privacyZone.activeZoneCount
-        privacyZone.statusMessage = "Privacy Zone «\(privacyZone.zoneName)» сохранена (\(privacyZone.formattedRadiusLower))"
+        postRide.privacyZoneRadiusMeters = privacyZone.radiusMeters
+        privacyZone.statusMessage = "Зона «\(privacyZone.zoneName)» сохранена (\(privacyZone.formattedRadiusLower))"
     }
 
     public func savePrivacyZoneAndOpenGarage() {
@@ -2932,8 +3066,9 @@ public final class TraVerseUiStore: ObservableObject {
             privacyZone.zoneName = selected.name
             privacyZone.radiusMeters = max(
                 PrivacyZoneUiSnapshot.minHomeRadiusMeters,
-                Int(selected.radiusMeters.rounded())
+                min(PrivacyZoneUiSnapshot.maxRadiusMeters, Int(selected.radiusMeters.rounded()))
             )
+            postRide.privacyZoneRadiusMeters = privacyZone.radiusMeters
             privacyZone.selectedCenter = RedactedGeoPoint(
                 latDeg: selected.centerLatDeg,
                 lonDeg: selected.centerLonDeg
@@ -2941,6 +3076,7 @@ public final class TraVerseUiStore: ObservableObject {
         } else if zones.isEmpty && !isAwaitingCreatedPrivacyZoneSync {
             privacyZone.editingZoneId = nil
             privacyZone.isExistingZoneCenterLocked = false
+            postRide.privacyZoneRadiusMeters = nil
         }
         privacyZone.errorMessage = errorMessage
     }
@@ -3428,6 +3564,16 @@ public final class TraVerseUiStore: ObservableObject {
         return true
     }
 
+    public func clearGarageBikeEditDraft() {
+        bikeGarage.editingBikeId = nil
+        bikeGarage.editingBikeIsCreating = false
+        bikeGarage.errorMessage = nil
+    }
+
+    public func focusGarageMaintenanceComponent(_ component: BikeMaintenanceFocus?) {
+        bikeGarage.focusedMaintenanceComponent = component
+    }
+
     @discardableResult
     public func saveGarageBike(
         id: String? = nil,
@@ -3436,11 +3582,12 @@ public final class TraVerseUiStore: ObservableObject {
         isDefault: Bool = true,
         chainKmLimit: Double? = nil,
         padsKmLimit: Double? = nil,
-        currentChainKm: Int? = nil
+        currentChainKm: Int? = nil,
+        initialPadsKm: Int? = nil
     ) -> Bool {
         // INVARIANT: ADR-004 — Free tier allows 1 bike in Garage (editing that existing bike remains allowed); adding a 2nd+ bike requires Pro.
         if id == nil && !effectiveHasProAccess && (!bikeGarage.bikes.isEmpty || bikeGarage.bikeCount >= 1) {
-            bikeGarage.errorMessage = nil
+            clearGarageBikeEditDraft()
             bikeGarage.statusMessage = nil
             navigate(to: .paywallProOffer)
             return false
@@ -3464,9 +3611,18 @@ public final class TraVerseUiStore: ObservableObject {
             }
             return existing?.bike.chainKmOffset
         }()
+        let resolvedPadsOffset: Double? = {
+            if let initialPadsKm {
+                let totalKm = existing?.totalDistanceKm ?? 0.0
+                return totalKm - Double(max(0, initialPadsKm))
+            }
+            return existing?.bike.padsKmOffset
+        }()
         let resolvedChainLimit = chainKmLimit ?? existing?.bike.chainKmLimit ?? 300.0
         let resolvedPadsLimit = padsKmLimit ?? existing?.bike.padsKmLimit ?? 1500.0
-        let resolvedPadsOffset = existing?.bike.padsKmOffset ?? 0.0
+        // INVARIANT: P1-3 — Pass initialChainKm / initialPadsKm explicitly so SQLite applies wear offsets AFTER assigning unowned rides to the 1st bike.
+        let desiredInitialChainKm: Double? = currentChainKm.map { Double(max(0, $0)) }
+        let desiredInitialPadsKm: Double? = initialPadsKm.map { Double(max(0, $0)) }
 
         if let forwarder = intentForwarder {
             let previousProfile = bikeGarage.valhallaProfile
@@ -3478,10 +3634,12 @@ public final class TraVerseUiStore: ObservableObject {
                 chainKmLimit: resolvedChainLimit,
                 padsKmOffset: resolvedPadsOffset,
                 padsKmLimit: resolvedPadsLimit,
-                isDefault: isDefault
+                isDefault: isDefault,
+                initialChainKm: desiredInitialChainKm,
+                initialPadsKm: desiredInitialPadsKm
             )
             guard saved else {
-                bikeGarage.errorMessage = "Не удалось сохранить велосипед в main.sqlite."
+                bikeGarage.errorMessage = "Не удалось сохранить велосипед."
                 return false
             }
             if id == nil || id == bikeGarage.selectedBikeId || isDefault {
@@ -3491,6 +3649,13 @@ public final class TraVerseUiStore: ObservableObject {
                 bikeGarage.valhallaProfileTag = profile.upperTag
                 syncManualRouteWithActiveBikeProfile(previousProfile: previousProfile)
             }
+            if let currentChainKm {
+                bikeGarage.chainKmCurrent = max(0, currentChainKm)
+            }
+            if let initialPadsKm {
+                bikeGarage.padsKmCurrent = max(0, initialPadsKm)
+            }
+            clearGarageBikeEditDraft()
             bikeGarage.statusMessage = "Велосипед «\(trimmed)» сохранён (\(profile.displayName))"
             refreshDatabaseSummary()
             return true
@@ -3503,7 +3668,7 @@ public final class TraVerseUiStore: ObservableObject {
             valhallaProfile: profile,
             chainKmOffset: resolvedChainOffset ?? 0.0,
             chainKmLimit: resolvedChainLimit,
-            padsKmOffset: resolvedPadsOffset,
+            padsKmOffset: resolvedPadsOffset ?? 0.0,
             padsKmLimit: resolvedPadsLimit,
             isDefault: isDefault,
             createdAtMs: existing?.bike.createdAtMs ?? Int64(Date().timeIntervalSince1970 * 1_000.0)
@@ -3536,6 +3701,7 @@ public final class TraVerseUiStore: ObservableObject {
         updated.insert(wrapped, at: 0)
         bikeGarage.selectedBikeId = bikeId
         applyGarageBikes(updated)
+        clearGarageBikeEditDraft()
         bikeGarage.statusMessage = "Велосипед «\(trimmed)» сохранён (\(profile.displayName))"
         return true
     }
@@ -3726,13 +3892,296 @@ public final class TraVerseUiStore: ObservableObject {
     }
 
     public func resetChainLubrication() {
+        if let selectedId = bikeGarage.selectedBikeId,
+           let item = bikeGarage.bikes.first(where: { $0.id == selectedId }) {
+            armMaintenanceUndo(bikeId: selectedId, component: .chain, previousOffset: item.bike.chainKmOffset, message: "Счётчик цепи сброшен")
+        }
         commitChainWearScrubber(0.0)
+        TvHaptics.trigger(.success)
         bikeGarage.statusMessage = "Смазка цепи сброшена в 0 км"
     }
 
     public func resetBrakePads() {
+        if let selectedId = bikeGarage.selectedBikeId,
+           let item = bikeGarage.bikes.first(where: { $0.id == selectedId }) {
+            armMaintenanceUndo(bikeId: selectedId, component: .pads, previousOffset: item.bike.padsKmOffset, message: "Счётчик колодок сброшен")
+        }
         commitPadsWearScrubber(0.0)
+        TvHaptics.trigger(.success)
         bikeGarage.statusMessage = "Износ тормозных колодок сброшен в 0 км"
+    }
+
+    private func armMaintenanceUndo(
+        bikeId: String,
+        component: BikeMaintenanceFocus,
+        previousOffset: Double,
+        message: String
+    ) {
+        lastMaintenanceUndoSnapshot = (bikeId: bikeId, component: component, previousOffset: previousOffset)
+        bikeGarage.pendingMaintenanceUndoMessage = message
+        maintenanceUndoTask?.cancel()
+        maintenanceUndoTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.lastMaintenanceUndoSnapshot = nil
+            self.bikeGarage.pendingMaintenanceUndoMessage = nil
+        }
+    }
+
+    public func undoLastMaintenanceReset() {
+        guard let snap = lastMaintenanceUndoSnapshot else { return }
+        maintenanceUndoTask?.cancel()
+        maintenanceUndoTask = nil
+        lastMaintenanceUndoSnapshot = nil
+        bikeGarage.pendingMaintenanceUndoMessage = nil
+        guard let idx = bikeGarage.bikes.firstIndex(where: { $0.id == snap.bikeId }) else { return }
+        let item = bikeGarage.bikes[idx]
+        let restoredBike = PersistedBike(
+            id: item.bike.id,
+            name: item.bike.name,
+            valhallaProfile: item.bike.valhallaProfile,
+            chainKmOffset: snap.component == .chain ? snap.previousOffset : item.bike.chainKmOffset,
+            chainKmLimit: item.bike.chainKmLimit,
+            padsKmOffset: snap.component == .pads ? snap.previousOffset : item.bike.padsKmOffset,
+            padsKmLimit: item.bike.padsKmLimit,
+            isDefault: item.bike.isDefault,
+            createdAtMs: item.bike.createdAtMs
+        )
+        let restoredItem = PersistedBikeWithMileage(
+            bike: restoredBike,
+            totalDistanceMeters: item.totalDistanceMeters,
+            rideCount: item.rideCount
+        )
+        bikeGarage.bikes[idx] = restoredItem
+        if bikeGarage.selectedBikeId == snap.bikeId {
+            bikeGarage.chainKmCurrent = restoredItem.chainKmCurrent
+            bikeGarage.padsKmCurrent = restoredItem.padsKmCurrent
+        }
+        if let forwarder = intentForwarder {
+            _ = forwarder.saveBike(
+                id: restoredBike.id,
+                name: restoredBike.name,
+                profile: restoredBike.valhallaProfile,
+                chainKmOffset: snap.component == .chain ? snap.previousOffset : nil,
+                chainKmLimit: nil,
+                padsKmOffset: snap.component == .pads ? snap.previousOffset : nil,
+                padsKmLimit: nil,
+                isDefault: restoredBike.isDefault
+            )
+        }
+        bikeGarage.statusMessage = nil
+        TvHaptics.trigger(.lightImpact)
+    }
+
+    // MARK: - v1.3-K Interactive Atlas Time-Lapse (Apple 5.1.3 Strict Share Isolation)
+
+    public func openAtlasTimeLapse(focusRideId: String? = nil) {
+        stopTimeLapsePlayback()
+        timeLapseFocusRideId = focusRideId
+        timeLapse.errorMessage = nil
+        timeLapse.statusMessage = nil
+        if let focusRideId, rideDetail.ride?.id == focusRideId {
+            timeLapse.focusRideTitle = RideHistoryUiFormatter.formatRideTitle(
+                title: rideDetail.ride?.title,
+                startedAtMs: rideDetail.ride?.startedAtMs ?? 0
+            )
+            timeLapse.focusTrackSegments = rideDetail.displaySegments
+        } else {
+            timeLapse.focusRideTitle = nil
+            timeLapse.focusTrackSegments = []
+        }
+        navigate(to: .atlasTimeLapse)
+    }
+
+    public func loadAtlasTimeLapse(reduceMotion: Bool) {
+        timeLapseLoadTask?.cancel()
+        stopTimeLapsePlayback()
+        timeLapse.isLoading = true
+        timeLapse.errorMessage = nil
+        let activeZones = (onActivePrivacyZones?() ?? []).filter(\.active)
+        timeLapse.activePrivacyZoneCount = activeZones.count
+        timeLapse.activePrivacyRadiusMeters = activeZones.map { Int($0.radiusMeters.rounded()) }.max()
+
+        timeLapseLoadTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.timeLapse.isLoading = false }
+            do {
+                let shareSafeHexes: [PersistedTimedHexUnlock]
+                if let loader = self.onLoadShareSafeHexUnlockTimeline {
+                    shareSafeHexes = try await loader()
+                } else {
+                    shareSafeHexes = (self.onShareableUnlockedHexIds?() ?? [])
+                        .sorted()
+                        .map { PersistedTimedHexUnlock(hexId: $0, unlockedAtMs: 0, isSocialAndBackupEligible: true) }
+                }
+                let personalHexes: [PersistedTimedHexUnlock]
+                if let loader = self.onLoadPersonalHexUnlockTimeline {
+                    personalHexes = try await loader()
+                } else {
+                    personalHexes = shareSafeHexes
+                }
+                guard !Task.isCancelled else { return }
+                self.cachedShareSafeHexTimeline = shareSafeHexes
+                self.cachedPersonalHexTimeline = personalHexes
+                let hasHkRides = self.rideHistory.allSummaries.contains { $0.provenance.sourceProvider.isHealthKit }
+                let hasHkHexes = personalHexes.contains { !$0.isSocialAndBackupEligible }
+                self.timeLapse.hasHealthKitData = hasHkRides || hasHkHexes
+                if !self.timeLapse.hasHealthKitData {
+                    self.timeLapse.scope = .shareSafeNonHealthKit
+                }
+                self.rebuildTimeLapseTimeline(reduceMotion: reduceMotion, autoStartIfAllowed: true)
+            } catch is CancellationError {
+                return
+            } catch {
+                self.timeLapse.errorMessage = "Не удалось загрузить историю для таймлапса."
+            }
+        }
+    }
+
+    public func waitForTimeLapseLoad() async {
+        await timeLapseLoadTask?.value
+    }
+
+    public func setTimeLapseScope(_ scope: TimeLapseScope, reduceMotion: Bool) {
+        guard timeLapse.scope != scope else { return }
+        stopTimeLapsePlayback()
+        timeLapse.scope = scope
+        rebuildTimeLapseTimeline(reduceMotion: reduceMotion, autoStartIfAllowed: false)
+    }
+
+    public func setTimeLapseMaskPrivacyZones(_ enabled: Bool, reduceMotion: Bool) {
+        guard timeLapse.isMaskPrivacyZonesEnabled != enabled else { return }
+        stopTimeLapsePlayback()
+        timeLapse.isMaskPrivacyZonesEnabled = enabled
+        rebuildTimeLapseTimeline(reduceMotion: reduceMotion, autoStartIfAllowed: false)
+    }
+
+    public func scrubTimeLapse(progress: Double) {
+        stopTimeLapsePlayback()
+        guard let kf = timeLapse.timeline.keyframeAtProgress(progress) else { return }
+        timeLapse.currentKeyframeIndex = kf.index
+    }
+
+    public func cycleTimeLapseSpeed() {
+        timeLapse.speed = timeLapse.speed.nextSpeed
+    }
+
+    public func restartTimeLapse(reduceMotion: Bool) {
+        stopTimeLapsePlayback()
+        guard !timeLapse.timeline.keyframes.isEmpty else { return }
+        timeLapse.currentKeyframeIndex = 0
+        startTimeLapsePlayback(reduceMotion: reduceMotion)
+    }
+
+    public func toggleTimeLapsePlayback(reduceMotion: Bool) {
+        if timeLapse.isPlaying {
+            stopTimeLapsePlayback()
+        } else {
+            if timeLapse.currentKeyframeIndex >= max(0, timeLapse.timeline.keyframes.count - 1) {
+                timeLapse.currentKeyframeIndex = 0
+            }
+            startTimeLapsePlayback(reduceMotion: reduceMotion)
+        }
+    }
+
+    public func stopTimeLapsePlayback() {
+        timeLapsePlaybackTask?.cancel()
+        timeLapsePlaybackTask = nil
+        timeLapse.isPlaying = false
+    }
+
+    // INVARIANT: Apple 5.1.3 strict share lock — ALWAYS reads cachedShareSafeHexTimeline (main.sqlite ONLY) + enforces PrivacyZone masking.
+    public func buildShareSafeTimeLapseTimelineForExport() -> AtlasTimeLapseTimeline? {
+        let activeZones = (onActivePrivacyZones?() ?? []).filter(\.active)
+        let shareSafeTimeline = AtlasTimeLapseEngine.buildTimeline(
+            unlockedHexes: cachedShareSafeHexTimeline,
+            rideSummaries: rideHistory.allSummaries,
+            scope: .shareSafeNonHealthKit,
+            activePrivacyZones: activeZones,
+            maskPrivacyZones: true,
+            hexCenterResolver: onResolveH3Center,
+            privacyTrimSeed: UInt64(bitPattern: Int64(Date().timeIntervalSince1970 * 1_000.0)),
+            forExternalShare: true
+        )
+        return shareSafeTimeline.isEmpty ? nil : shareSafeTimeline
+    }
+
+    private func rebuildTimeLapseTimeline(reduceMotion: Bool, autoStartIfAllowed: Bool) {
+        let activeZones = (onActivePrivacyZones?() ?? []).filter(\.active)
+        timeLapse.activePrivacyZoneCount = activeZones.count
+        timeLapse.activePrivacyRadiusMeters = activeZones.map { Int($0.radiusMeters.rounded()) }.max()
+        let sourceHexes = (timeLapse.scope == .shareSafeNonHealthKit)
+            ? cachedShareSafeHexTimeline
+            : cachedPersonalHexTimeline
+        let timeline = AtlasTimeLapseEngine.buildTimeline(
+            unlockedHexes: sourceHexes,
+            rideSummaries: rideHistory.allSummaries,
+            scope: timeLapse.scope,
+            activePrivacyZones: activeZones,
+            maskPrivacyZones: timeLapse.isMaskPrivacyZonesEnabled && !activeZones.isEmpty,
+            hexCenterResolver: onResolveH3Center,
+            privacyTrimSeed: 42,
+            forExternalShare: false
+        )
+        timeLapse.timeline = timeline
+        timeLapse.currentKeyframeIndex = timeline.initialKeyframeIndex(reduceMotion: reduceMotion)
+        if autoStartIfAllowed && timeline.shouldAutoPlayOnOpen(reduceMotion: reduceMotion) {
+            startTimeLapsePlayback(reduceMotion: reduceMotion)
+        } else {
+            timeLapse.isPlaying = false
+        }
+    }
+
+    private func startTimeLapsePlayback(reduceMotion: Bool) {
+        let count = timeLapse.timeline.keyframes.count
+        guard count > 1 else {
+            timeLapse.isPlaying = false
+            return
+        }
+        timeLapsePlaybackTask?.cancel()
+        timeLapse.isPlaying = true
+        timeLapsePlaybackTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled && self.timeLapse.isPlaying {
+                let delayMs = AtlasTimeLapseEngine.frameDelayMs(
+                    keyframeCount: self.timeLapse.timeline.keyframes.count,
+                    speed: self.timeLapse.speed,
+                    reduceMotion: reduceMotion
+                )
+                try? await Task.sleep(nanoseconds: delayMs * 1_000_000)
+                guard !Task.isCancelled && self.timeLapse.isPlaying else { break }
+                let lastIdx = max(0, self.timeLapse.timeline.keyframes.count - 1)
+                if self.timeLapse.currentKeyframeIndex >= lastIdx {
+                    self.timeLapse.isPlaying = false
+                    break
+                }
+                self.timeLapse.currentKeyframeIndex += 1
+            }
+        }
+    }
+
+    // INVARIANT: Zero-PII diagnostic export (no coordinates, no H3 cell IDs, no personal paths).
+    public func exportDiagnosticsReport() -> URL? {
+        let payload: [String: Any] = [
+            "app": "TraVerse",
+            "version": "2.0",
+            "theme": visualThemeSelection.rawValue,
+            "rideCount": manualBackup.rideCount,
+            "bikeCount": bikeGarage.bikeCount,
+            "privacyZoneCount": privacyZone.activeZoneCount,
+            "downloadedPackCount": regionPackManager.downloadedPackCount,
+            "hasProAccess": effectiveHasProAccess,
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]) else {
+            return nil
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("traverse-diagnostics.json")
+        do {
+            try data.write(to: url, options: .atomic)
+            return url
+        } catch {
+            return nil
+        }
     }
 
     public func recalculateGarageMileage() {
@@ -3950,6 +4399,7 @@ public final class TraVerseUiStore: ObservableObject {
 
     public func applyLoadedRideDetail(_ loaded: PersistedRideDetail) {
         let activeZones = (onActivePrivacyZones?() ?? []).filter(\.active)
+        let activeRadius = activeZones.map { Int($0.radiusMeters.rounded()) }.max()
         let profile = RideElevationProfileSnapshot.compute(
             track: loaded.track,
             elevationResolver: onResolveElevationMeters
@@ -3970,9 +4420,11 @@ public final class TraVerseUiStore: ObservableObject {
             displaySegments: segments,
             isMaskPrivacyZonesOnPreview: maskOnPreview,
             activePrivacyZoneCount: activeZones.count,
+            activePrivacyRadiusMeters: activeRadius,
             isExternalShareAllowed: shareAllowed,
             shareBlockedReason: shareAllowed ? nil : RideDetailUiSnapshot.healthKitShareBlockedMessageRu,
             elevationProfile: profile,
+            elevationScrubFraction: nil,
             statusMessage: nil,
             errorMessage: nil
         )
@@ -3983,11 +4435,16 @@ public final class TraVerseUiStore: ObservableObject {
         let activeZones = (onActivePrivacyZones?() ?? []).filter(\.active)
         rideDetail.isMaskPrivacyZonesOnPreview = nextMask
         rideDetail.activePrivacyZoneCount = activeZones.count
+        rideDetail.activePrivacyRadiusMeters = activeZones.map { Int($0.radiusMeters.rounded()) }.max()
         rideDetail.displaySegments = RideDetailTrackGeometry.computeDisplaySegments(
             track: rideDetail.ride?.track,
             activePrivacyZones: activeZones,
             maskPrivacyZones: nextMask
         )
+    }
+
+    public func scrubRideDetailElevation(fraction: Double?) {
+        rideDetail.elevationScrubFraction = fraction.flatMap { $0.isFinite ? min(max($0, 0.0), 1.0) : nil }
     }
 
     @discardableResult
@@ -4533,7 +4990,20 @@ public protocol TraVerseKmpIntentForwarding: AnyObject, Sendable {
         padsKmLimit: Double?,
         isDefault: Bool
     ) -> Bool
+    func saveBike(
+        id: String?,
+        name: String,
+        profile: BikeValhallaProfile,
+        chainKmOffset: Double?,
+        chainKmLimit: Double?,
+        padsKmOffset: Double?,
+        padsKmLimit: Double?,
+        isDefault: Bool,
+        initialChainKm: Double?,
+        initialPadsKm: Double?
+    ) -> Bool
     func deleteBike(id: String) -> Bool
+    func deletePrivacyZone(zoneId: String) -> Bool
 }
 
 public extension TraVerseKmpIntentForwarding {
@@ -4578,7 +5048,35 @@ public extension TraVerseKmpIntentForwarding {
         saveBike(id: id, name: name, profile: profile, chainKmOffset: chainKmOffset, isDefault: isDefault)
     }
 
+    func saveBike(
+        id: String?,
+        name: String,
+        profile: BikeValhallaProfile,
+        chainKmOffset: Double?,
+        chainKmLimit: Double?,
+        padsKmOffset: Double?,
+        padsKmLimit: Double?,
+        isDefault: Bool,
+        initialChainKm: Double?,
+        initialPadsKm: Double?
+    ) -> Bool {
+        saveBike(
+            id: id,
+            name: name,
+            profile: profile,
+            chainKmOffset: chainKmOffset,
+            chainKmLimit: chainKmLimit,
+            padsKmOffset: padsKmOffset,
+            padsKmLimit: padsKmLimit,
+            isDefault: isDefault
+        )
+    }
+
     func deleteBike(id: String) -> Bool {
+        false
+    }
+
+    func deletePrivacyZone(zoneId: String) -> Bool {
         false
     }
 }

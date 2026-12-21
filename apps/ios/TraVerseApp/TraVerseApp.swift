@@ -515,6 +515,21 @@ private final class TraVerseAppController: ObservableObject {
                 try bridge.deleteRide(rideId: rideId)
             }.value
         }
+        uiStore.onLoadShareSafeHexUnlockTimeline = { [weak bridge] in
+            guard let bridge else { return [] }
+            return try await Task.detached(priority: .userInitiated) {
+                try bridge.shareSafeHexUnlockTimeline()
+            }.value
+        }
+        uiStore.onLoadPersonalHexUnlockTimeline = { [weak bridge] in
+            guard let bridge else { return [] }
+            return try await Task.detached(priority: .userInitiated) {
+                try bridge.personalHexUnlockTimeline()
+            }.value
+        }
+        uiStore.onDeletePrivacyZone = { [weak bridge] zoneId in
+            bridge?.deletePrivacyZone(zoneId: zoneId) ?? false
+        }
         syncRegionPackManagerState(for: uiStore)
 
         let restoredPersistedZones = bridge.persistedZonesSnapshot()
@@ -541,11 +556,12 @@ private final class TraVerseAppController: ObservableObject {
             )
         }
         uiStore.postRide.activePrivacyZoneCount = restoredZones.count
-        uiStore.atlasMap.activePackName = Self.defaultPackId
+        uiStore.postRide.privacyZoneRadiusMeters = restoredPersistedZones.map { Int($0.radiusMeters.rounded()) }.max()
+        uiStore.atlasMap.activePackName = RegionPackDisplayNameResolver.localizedName(packId: Self.defaultPackId)
         if installedPack == nil {
             uiStore.atlasMap.activePackSizeLabel = "—"
         }
-        uiStore.atlasMap.locationTitle = "TRAVERSE · АТЛАС"
+        uiStore.atlasMap.locationTitle = RegionPackDisplayNameResolver.localizedName(packId: Self.defaultPackId)
 
         uiStore.onOnboardingRidingStyleChanged = { [weak bridge] profile in
             bridge?.updateFallbackRidingStyle(profile)
@@ -654,8 +670,32 @@ private final class TraVerseAppController: ObservableObject {
                 store.navigate(to: isVice ? .rideHudActiveNight : .rideHudActiveSunlight)
             case "garage":
                 store.selectTab(.garage)
+            case "garage-edit":
+                store.selectTab(.garage)
+                store.openEditBikeScreen()
             case "data":
+                store.journalSegment = .rides
                 store.selectTab(.data)
+            case "logbook-progress":
+                store.journalSegment = .progress
+                store.selectTab(.data)
+            case "timelapse":
+                store.selectTab(.data)
+                store.openAtlasTimeLapse()
+            case "settings":
+                store.selectTab(.settings)
+            case "privacy-zone":
+                store.selectTab(.settings)
+                store.navigate(to: .settingsPrivacyZoneEdit)
+            case "import":
+                store.selectTab(.settings)
+                store.navigate(to: .importLocalBulkZip)
+            case "backup":
+                store.selectTab(.settings)
+                store.navigate(to: .settingsBackupManualZip)
+            case "paywall":
+                store.selectTab(.settings)
+                store.navigate(to: .paywallProOffer)
             case "milestone":
                 store.openMilestonePostcard()
             case "ride-detail":
@@ -739,7 +779,7 @@ private final class TraVerseAppController: ObservableObject {
                     rideId: TraVerseUuidV7Generator.generate(),
                     riderId: Self.loadOrCreateLocalRiderID(),
                     bikeId: bridge.activeDefaultBikeId(),
-                    title: "Набережные Москвы · Остров H3",
+                    title: "Набережные Москвы · Утренний круг",
                     startedAtMs: nowMs - 3_600_000,
                     endedAtMs: nowMs,
                     distanceMeters: 28_400.0,

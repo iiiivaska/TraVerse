@@ -354,13 +354,13 @@ final class TraVerseAppUITests: XCTestCase {
 
     func testAllNineteenFigmaScreensCoverFiveFlowsAndInstantiateAcrossAllThemes() {
         XCTAssertEqual(TraVerseFlow.allCases.count, 5)
-        XCTAssertEqual(TraVerseScreenRoute.allCases.count, 24)
+        XCTAssertEqual(TraVerseScreenRoute.allCases.count, 25)
 
         let byFlow = Dictionary(grouping: TraVerseScreenRoute.allCases, by: \.flow)
         XCTAssertEqual(byFlow[.onboarding]?.count, 4)
         XCTAssertEqual(byFlow[.atlasMap]?.count, 5)
         XCTAssertEqual(byFlow[.activeRide]?.count, 5)
-        XCTAssertEqual(byFlow[.importPrivacyGarageBackup]?.count, 8)
+        XCTAssertEqual(byFlow[.importPrivacyGarageBackup]?.count, 9)
         XCTAssertEqual(byFlow[.paywall]?.count, 2)
 
         for route in TraVerseScreenRoute.allCases {
@@ -505,7 +505,7 @@ final class TraVerseAppUITests: XCTestCase {
         store.updatePrivacyZoneRadius(normalizedValue: 0.5)
         store.savePrivacyZone()
         XCTAssertEqual(forwarder.savedPrivacyZones.count, 1)
-        XCTAssertEqual(forwarder.savedPrivacyZones.first?.1, 1000.0)
+        XCTAssertEqual(forwarder.savedPrivacyZones.first?.1, 1750.0)
         XCTAssertEqual(forwarder.savedPrivacyZones.first?.2, RedactedGeoPoint(latDeg: 52.3676, lonDeg: 4.9041))
         XCTAssertEqual(store.currentRoute, .settingsPrivacyZoneEdit)
         XCTAssertNotNil(store.privacyZone.statusMessage)
@@ -1076,8 +1076,8 @@ final class TraVerseAppUITests: XCTestCase {
         XCTAssertEqual(store.privacyZone.formattedRadiusLower, "500 м")
 
         store.updatePrivacyZoneRadius(normalizedValue: 1.5)
-        XCTAssertEqual(store.privacyZone.radiusMeters, 1500)
-        XCTAssertEqual(store.privacyZone.formattedRadiusLower, "1.5 км")
+        XCTAssertEqual(store.privacyZone.radiusMeters, 3000)
+        XCTAssertEqual(store.privacyZone.formattedRadiusLower, "3 км")
 
         let sunlightRecipe = TvGlassSurfaceRecipe.resolve(
             themeMode: TraVerseScreenRoute.rideHudActiveSunlight.defaultThemeMode,

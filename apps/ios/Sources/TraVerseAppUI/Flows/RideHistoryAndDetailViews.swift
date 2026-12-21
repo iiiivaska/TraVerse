@@ -11,7 +11,7 @@ import ImageIO
 import MapLibre
 #endif
 
-// MARK: - Formatting & Geometry Helpers (Parity with Android PR-W2-6a & KMP RideDetailViewModel)
+// MARK: - Formatting & Geometry Helpers (Parity with Android PR-20-7a & KMP RideDetailViewModel)
 
 public struct RideDetailTrackBounds: Equatable, Sendable {
     public let minLat: Double
@@ -38,6 +38,8 @@ public enum RideDetailTrackGeometry {
     public static let casingLayerIdentifier = "ride-detail-casing"
     public static let cleanLineLayerIdentifier = "ride-detail-line"
     public static let motorizedLineLayerIdentifier = "ride-detail-motorized"
+    public static let scrubMarkerSourceIdentifier = "ride-detail-scrub-source"
+    public static let scrubMarkerLayerIdentifier = "ride-detail-scrub-marker"
     private static let earthMetersPerDegreeLat: Double = 111_320.0
 
     // INVARIANT: Split tracks strictly around Privacy Zones and chord intersections so cut segments NEVER connect across Privacy Zones or pauses.
@@ -118,6 +120,19 @@ public enum RideDetailTrackGeometry {
         }
         guard found else { return nil }
         return RideDetailTrackBounds(minLat: minLat, maxLat: maxLat, minLon: minLon, maxLon: maxLon)
+    }
+
+    public static func coordinateAtFraction(
+        _ fraction: Double?,
+        displaySegments: [PersistedTrackSegment]
+    ) -> RedactedGeoPoint? {
+        guard let fraction, fraction.isFinite else { return nil }
+        let points = displaySegments.flatMap(\.points).filter { $0.latDeg.isFinite && $0.lonDeg.isFinite }
+        guard !points.isEmpty else { return nil }
+        let clamped = min(max(fraction, 0.0), 1.0)
+        let idx = min(max(Int((clamped * Double(points.count - 1)).rounded()), 0), points.count - 1)
+        let pt = points[idx]
+        return RedactedGeoPoint(latDeg: pt.latDeg, lonDeg: pt.lonDeg)
     }
 
     public static func buildGeoJsonFeatureCollection(displaySegments: [PersistedTrackSegment]) -> [String: Any] {
@@ -256,8 +271,14 @@ public enum RideDetailTrackGeometry {
     }
 }
 
+public struct RideMonthGroup: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let titleRu: String
+    public let rides: [PersistedRideSummary]
+}
+
 public enum RideHistoryUiFormatter {
-    public static let deletedBikeLabelRu = "Байк удалён / Без байка"
+    public static let deletedBikeLabelRu = "Байк удалён"
     public static let noBikeLabelRu = "Без байка"
 
     public static func formatRideTitle(
@@ -273,7 +294,7 @@ public enum RideHistoryUiFormatter {
         formatter.timeZone = timeZone
         formatter.dateFormat = "d MMM, HH:mm"
         let date = Date(timeIntervalSince1970: Double(max(0, startedAtMs)) / 1_000.0)
-        return "Заезд · \(formatter.string(from: date))"
+        return "Поездка · \(formatter.string(from: date))"
     }
 
     public static func formatRideDateTime(
@@ -283,9 +304,49 @@ public enum RideHistoryUiFormatter {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "ru_RU")
         formatter.timeZone = timeZone
-        formatter.dateFormat = "d MMM yyyy · HH:mm"
+        formatter.dateFormat = "d MMM, HH:mm"
         let date = Date(timeIntervalSince1970: Double(max(0, startedAtMs)) / 1_000.0)
         return formatter.string(from: date)
+    }
+
+    public static func formatMonthHeading(
+        startedAtMs: Int64,
+        timeZone: TimeZone = .current
+    ) -> (key: String, titleRu: String) {
+        let date = Date(timeIntervalSince1970: Double(max(0, startedAtMs)) / 1_000.0)
+        let keyFmt = DateFormatter()
+        keyFmt.locale = Locale(identifier: "en_US_POSIX")
+        keyFmt.timeZone = timeZone
+        keyFmt.dateFormat = "yyyy-MM"
+
+        let titleFmt = DateFormatter()
+        titleFmt.locale = Locale(identifier: "ru_RU")
+        titleFmt.timeZone = timeZone
+        titleFmt.dateFormat = "LLLL yyyy"
+        let raw = titleFmt.string(from: date)
+        let capitalized = raw.prefix(1).uppercased() + raw.dropFirst()
+        return (keyFmt.string(from: date), capitalized)
+    }
+
+    public static func groupByMonth(
+        _ summaries: [PersistedRideSummary],
+        timeZone: TimeZone = .current
+    ) -> [RideMonthGroup] {
+        var order: [String] = []
+        var titles: [String: String] = [:]
+        var buckets: [String: [PersistedRideSummary]] = [:]
+        for ride in summaries {
+            let (key, title) = formatMonthHeading(startedAtMs: ride.startedAtMs, timeZone: timeZone)
+            if buckets[key] == nil {
+                order.append(key)
+                titles[key] = title
+                buckets[key] = []
+            }
+            buckets[key]?.append(ride)
+        }
+        return order.map { key in
+            RideMonthGroup(id: key, titleRu: titles[key] ?? key, rides: buckets[key] ?? [])
+        }
     }
 
     public static func formatDurationHuman(_ durationMs: Int64) -> String {
@@ -294,26 +355,26 @@ public enum RideHistoryUiFormatter {
         let hours = totalMinutes / 60
         let minutes = totalMinutes % 60
         if hours > 0 {
-            return "\(hours)ч \(minutes)м"
+            return "\(hours) ч \(minutes) мин"
         }
         if totalMinutes > 0 {
-            return "\(minutes)м"
+            return "\(minutes) мин"
         }
-        return clampedMs > 0 ? "< 1м" : "0м"
+        return clampedMs > 0 ? "< 1 мин" : "0 мин"
     }
 
     public static func formatDistanceKm(_ distanceMeters: Double) -> String {
         let safeKm = distanceMeters.isFinite ? max(0.0, distanceMeters) / 1_000.0 : 0.0
-        return String(format: "%.1f км", safeKm)
+        return String(format: "%.1f км", safeKm).replacingOccurrences(of: ".", with: ",")
     }
 
     public static func formatAvgSpeedKmh(distanceMeters: Double, durationMs: Int64) -> String {
         guard distanceMeters.isFinite, distanceMeters > 0.0, durationMs > 0 else {
-            return "0.0 км/ч"
+            return "0,0 км/ч"
         }
         let kmh = (distanceMeters / (Double(durationMs) / 1_000.0)) * 3.6
-        guard kmh.isFinite else { return "0.0 км/ч" }
-        return String(format: "%.1f км/ч", kmh)
+        guard kmh.isFinite else { return "0,0 км/ч" }
+        return String(format: "%.1f км/ч", kmh).replacingOccurrences(of: ".", with: ",")
     }
 
     public static func sourceBadgeLabel(_ provider: PersistedSourceProvider) -> String {
@@ -327,10 +388,10 @@ public enum RideHistoryUiFormatter {
     public static func sourceDetailTag(_ provider: PersistedSourceProvider) -> String {
         switch provider {
         case .nativeGps: return "GPS"
-        case .fileImportFit: return "ИМПОРТ · FIT"
-        case .fileImportGpx: return "ИМПОРТ · GPX"
-        case .fileImportTcx: return "ИМПОРТ · TCX"
-        case .appleHealthKit: return "APPLE HEALTH"
+        case .fileImportFit: return "FIT"
+        case .fileImportGpx: return "GPX"
+        case .fileImportTcx: return "TCX"
+        case .appleHealthKit: return "Apple Health"
         }
     }
 
@@ -359,249 +420,248 @@ public enum RideHistoryUiFormatter {
         return availableBikes.first(where: { $0.id == rideBikeId })?.bike.name ?? deletedBikeLabelRu
     }
 
-    public static func formatHiddenPrivacyZonesRu(_ count: Int) -> String {
-        let absCount = max(0, count)
-        let mod100 = absCount % 100
-        let mod10 = absCount % 10
-        if (11...14).contains(mod100) {
-            return "скрыто \(absCount) зон приватности"
+    public static func formatHiddenPrivacyZonesRu(_ count: Int, radiusMeters: Int? = nil) -> String {
+        guard count > 0 else {
+            return "Зона «Дом» не настроена"
         }
-        if mod10 == 1 {
-            return "скрыта \(absCount) зона приватности"
+        if let radiusMeters {
+            return "Дом скрыт (\(PrivacyZoneUiSnapshot.formatRadiusRu(Double(radiusMeters))))"
         }
-        if (2...4).contains(mod10) {
-            return "скрыты \(absCount) зоны приватности"
-        }
-        return "скрыто \(absCount) зон приватности"
+        return "Дом скрыт"
     }
 }
 
-// MARK: - Ride History Ledger Section (Embedded inside Data Tab)
+// MARK: - Ride History Ledger Section (TraVerse 2.0 Logbook · Поездки)
 
 public struct RideHistoryLedgerSection: View {
     private static let initialVisibleLimit = 25
 
     @Environment(\.tvTheme) private var theme
     @ObservedObject private var store: TraVerseUiStore
+    public var onRequestQuickImport: (() -> Void)?
     @State private var visibleLimit: Int = RideHistoryLedgerSection.initialVisibleLimit
 
-    public init(store: TraVerseUiStore) {
+    public init(store: TraVerseUiStore, onRequestQuickImport: (() -> Void)? = nil) {
         self.store = store
+        self.onRequestQuickImport = onRequestQuickImport
     }
 
     public var body: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
         let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
-        let metricShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
         let history = store.rideHistory
         let visibleRides = Array(history.filteredSummaries.prefix(visibleLimit))
         let remainingCount = max(0, history.filteredSummaries.count - visibleRides.count)
+        let monthGroups = RideHistoryUiFormatter.groupByMonth(visibleRides)
 
         VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
-            TvInverseHeaderPill(
-                title: "ИСТОРИЯ ЗАЕЗДОВ · SQLITE",
-                value: "\(TraVerseUiStore.formatGroupedInt(history.totalRidesCount)) RIDE"
-            )
-
-            // Source filter chips: Все / GPS / Импорт / Apple Health
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: theme.metrics.spacingSm) {
-                    ForEach(RideHistorySourceFilter.allCases) { filter in
-                        rideHistoryFilterChip(
-                            label: filter.titleRu,
-                            selected: history.sourceFilter == filter,
-                            sizing: sizing
-                        ) {
-                            visibleLimit = Self.initialVisibleLimit
-                            store.setRideHistorySourceFilter(filter)
+            if !history.allSummaries.isEmpty {
+                // Edge-to-edge horizontal filter chips (Source + Bikes)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: theme.metrics.spacingSm) {
+                        ForEach(RideHistorySourceFilter.allCases) { filter in
+                            logbookFilterChip(
+                                label: filter.titleRu,
+                                selected: history.sourceFilter == filter
+                            ) {
+                                visibleLimit = Self.initialVisibleLimit
+                                store.setRideHistorySourceFilter(filter)
+                            }
+                        }
+                        if store.bikeGarage.bikes.count >= 2 {
+                            ForEach(store.bikeGarage.bikes) { item in
+                                logbookFilterChip(
+                                    label: item.bike.name,
+                                    selected: history.bikeFilterId == item.id
+                                ) {
+                                    visibleLimit = Self.initialVisibleLimit
+                                    store.setRideHistoryBikeFilter(
+                                        history.bikeFilterId == item.id ? nil : item.id
+                                    )
+                                }
+                            }
                         }
                     }
+                    .padding(.horizontal, theme.metrics.safeAreaSide)
                 }
+                .padding(.horizontal, -theme.metrics.safeAreaSide)
             }
-
-            // Bike filter chips: Все байки / specific bike
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: theme.metrics.spacingSm) {
-                    rideHistoryFilterChip(
-                        label: "Все байки",
-                        selected: history.bikeFilterId == nil,
-                        sizing: sizing
-                    ) {
-                        visibleLimit = Self.initialVisibleLimit
-                        store.setRideHistoryBikeFilter(nil)
-                    }
-                    ForEach(store.bikeGarage.bikes) { item in
-                        rideHistoryFilterChip(
-                            label: item.bike.name,
-                            selected: history.bikeFilterId == item.id,
-                            sizing: sizing
-                        ) {
-                            visibleLimit = Self.initialVisibleLimit
-                            store.setRideHistoryBikeFilter(item.id)
-                        }
-                    }
-                }
-            }
-
-            // Aggregated filtered totals
-            VStack(spacing: theme.metrics.spacingSm) {
-                HStack(spacing: theme.metrics.spacingSm) {
-                    rideTotalMetricCell(
-                        label: "ЗАЕЗДОВ",
-                        value: TraVerseUiStore.formatGroupedInt(history.totalRidesCount),
-                        valueColor: theme.colors.inkPrimary
-                    )
-                    rideTotalMetricCell(
-                        label: "ДИСТАНЦИЯ",
-                        value: String(format: "%.1f км", history.totalDistanceKm),
-                        valueColor: theme.colors.inkPrimary
-                    )
-                }
-                HStack(spacing: theme.metrics.spacingSm) {
-                    rideTotalMetricCell(
-                        label: "ВРЕМЯ",
-                        value: RideHistoryUiFormatter.formatDurationHuman(history.totalDurationMs),
-                        valueColor: theme.colors.inkSecondary
-                    )
-                    rideTotalMetricCell(
-                        label: "ГЕКСОВ",
-                        value: "+\(TraVerseUiStore.formatGroupedInt(history.totalUnlockedHexes))",
-                        valueColor: theme.colors.accentAmber
-                    )
-                }
-            }
-            .padding(theme.metrics.spacingMd)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(theme.colors.surfaceAtlasCard, in: metricShape)
-            .overlay(metricShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
 
             if let errorMessage = history.errorMessage {
                 TvToast(message: errorMessage, tone: .error)
             }
 
             if history.isLoading && history.allSummaries.isEmpty {
-                Text("Загрузка истории заездов…")
-                    .tvTextStyle(theme.typography.bodyCaption)
-                    .foregroundStyle(theme.colors.inkSecondary)
-                    .padding(.vertical, theme.metrics.spacingSm)
+                TvLoadingSkeleton(lineCount: 3)
             } else if history.allSummaries.isEmpty {
-                emptyStateCard(
-                    title: "История заездов пока пуста",
-                    subtitle: "Запишите первый заезд на вкладке «Атлас» или импортируйте .fit / .gpx / .tcx / .zip треки ниже.",
-                    actionTitle: nil,
-                    shape: metricShape,
-                    sizing: sizing,
-                    onAction: nil
-                )
+                cleanEmptyState(cardShape: cardShape, sizing: sizing)
             } else if history.filteredSummaries.isEmpty {
-                emptyStateCard(
-                    title: "Нет заездов по выбранному фильтру",
-                    subtitle: "Попробуйте выбрать другой источник или сбросить фильтр по велосипеду.",
-                    actionTitle: "СБРОСИТЬ ФИЛЬТРЫ",
-                    shape: metricShape,
-                    sizing: sizing
-                ) {
-                    visibleLimit = Self.initialVisibleLimit
-                    store.resetRideHistoryFilters()
+                VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
+                    Text("Нет поездок по выбранному фильтру")
+                        .tvTextStyle(theme.typography.sectionTitle)
+                        .foregroundStyle(theme.colors.inkPrimary)
+                    Text("Попробуйте выбрать другой источник или сбросить фильтр.")
+                        .tvTextStyle(theme.typography.bodySecondary)
+                        .foregroundStyle(theme.colors.inkSecondary)
+                    TvSecondaryButton(title: "Сбросить фильтры") {
+                        visibleLimit = Self.initialVisibleLimit
+                        store.resetRideHistoryFilters()
+                    }
                 }
+                .padding(theme.metrics.spacingLg)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(theme.colors.surfaceCard, in: cardShape)
             } else {
-                LazyVStack(spacing: theme.metrics.spacingSm) {
-                    ForEach(visibleRides) { summary in
-                        RideHistorySummaryCardView(
-                            summary: summary,
-                            bikes: store.bikeGarage.bikes
-                        ) {
-                            store.openRideDetail(rideId: summary.id)
+                ForEach(monthGroups) { group in
+                    VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
+                        Text(group.titleRu)
+                            .tvTextStyle(theme.typography.sectionTitle)
+                            .foregroundStyle(theme.colors.inkPrimary)
+                            .padding(.top, theme.metrics.spacingSm)
+
+                        VStack(spacing: 0) {
+                            ForEach(Array(group.rides.enumerated()), id: \.element.id) { idx, summary in
+                                RideHistoryRowView(
+                                    summary: summary,
+                                    bikes: store.bikeGarage.bikes
+                                ) {
+                                    store.openRideDetail(rideId: summary.id)
+                                }
+                                if idx < group.rides.count - 1 {
+                                    Rectangle()
+                                        .fill(theme.colors.borderSeparator)
+                                        .frame(height: sizing.hairline)
+                                        .padding(.leading, theme.metrics.touchMin + theme.metrics.spacingLg)
+                                }
+                            }
                         }
+                        .background(theme.colors.surfaceCard, in: cardShape)
                     }
-                    if remainingCount > 0 {
-                        TvSecondaryButton(title: "ПОКАЗАТЬ ЕЩЁ (\(remainingCount))") {
-                            visibleLimit += Self.initialVisibleLimit
-                        }
+                }
+
+                if remainingCount > 0 {
+                    TvSecondaryButton(title: "Показать ещё (\(remainingCount))") {
+                        visibleLimit += Self.initialVisibleLimit
                     }
+                }
+            }
+        }
+    }
+
+    private func cleanEmptyState(cardShape: RoundedRectangle, sizing: TraVerseUiLayoutMetrics) -> some View {
+        VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
+            ZStack {
+                RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
+                    .fill(theme.colors.surfaceElevated)
+                    .frame(width: theme.metrics.touchHudSecondary, height: theme.metrics.touchHudSecondary)
+                TvIconView(.route, size: theme.metrics.spacing2xl, color: theme.colors.accentPrimary, weight: .medium)
+            }
+
+            Text("Здесь появятся ваши поездки")
+                .tvTextStyle(theme.typography.titleScreen)
+                .foregroundStyle(theme.colors.inkPrimary)
+
+            Text("Запишите первый заезд на карте или загрузите прошлые маршруты из файлов.")
+                .tvTextStyle(theme.typography.bodySecondary)
+                .foregroundStyle(theme.colors.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            TvPrimaryButton(title: "Начать поездку") {
+                store.selectTab(.atlas)
+                store.startQuestRide()
+            }
+
+            TvSecondaryButton(title: "Импортировать GPX или FIT") {
+                if let onRequestQuickImport {
+                    onRequestQuickImport()
+                } else {
+                    store.navigate(to: .importLocalBulkZip)
                 }
             }
         }
         .padding(theme.metrics.spacingLg)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(theme.colors.surfaceAtlasDock, in: cardShape)
-        .overlay(cardShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
+        .background(theme.colors.surfaceCard, in: cardShape)
     }
 
-    private func rideHistoryFilterChip(
+    private func logbookFilterChip(
         label: String,
         selected: Bool,
-        sizing: TraVerseUiLayoutMetrics,
         action: @escaping () -> Void
     ) -> some View {
         let shape = RoundedRectangle(cornerRadius: theme.metrics.radiusPill, style: .continuous)
-        return Button(action: action) {
+        return Button {
+            TvHaptics.trigger(.selection)
+            action()
+        } label: {
             Text(label)
-                .tvTextStyle(theme.typography.monoCapsule)
-                .foregroundStyle(selected ? theme.colors.inkInverse : theme.colors.inkPrimary)
+                .tvTextStyle(theme.typography.bodySecondary)
+                .fontWeight(selected ? .semibold : .regular)
+                .foregroundStyle(selected ? theme.colors.inkOnAccent : theme.colors.inkPrimary)
                 .lineLimit(1)
                 .padding(.horizontal, theme.metrics.spacingMd)
                 .frame(minHeight: theme.metrics.touchMin)
-                .background(selected ? theme.colors.surfaceInversePill : theme.colors.surfaceAtlasCard, in: shape)
-                .overlay(
-                    shape.strokeBorder(
-                        selected ? theme.colors.surfaceInversePill : theme.colors.borderAtlasSubtle,
-                        lineWidth: sizing.hairline
-                    )
-                )
+                .background(selected ? theme.colors.accentPrimary : theme.colors.surfaceCard, in: shape)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
+}
 
-    private func rideTotalMetricCell(
-        label: String,
-        value: String,
-        valueColor: Color
-    ) -> some View {
-        VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
-            Text(label)
-                .tvTextStyle(theme.typography.monoCapsule)
-                .foregroundStyle(theme.colors.inkMuted)
-                .lineLimit(1)
-            Text(value)
-                .tvTextStyle(theme.typography.monoMetricMd)
-                .fontWeight(.bold)
-                .foregroundStyle(valueColor)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
+private struct RideTrackSilhouetteThumbnail: View {
+    @Environment(\.tvTheme) private var theme
+    let seed: Int
 
-    private func emptyStateCard(
-        title: String,
-        subtitle: String,
-        actionTitle: String?,
-        shape: RoundedRectangle,
-        sizing: TraVerseUiLayoutMetrics,
-        onAction: (() -> Void)?
-    ) -> some View {
-        VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
-            Text(title)
-                .tvTextStyle(theme.typography.headingH2)
-                .foregroundStyle(theme.colors.inkPrimary)
-            Text(subtitle)
-                .tvTextStyle(theme.typography.bodyCaption)
-                .foregroundStyle(theme.colors.inkSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-            if let actionTitle, let onAction {
-                TvSecondaryButton(title: actionTitle, action: onAction)
+    var body: some View {
+        let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        let shape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
+        let variant = abs(seed) % 3
+
+        Canvas { context, size in
+            let w = size.width
+            let h = size.height
+            guard w > 4, h > 4 else { return }
+            var path = Path()
+            switch variant {
+            case 0:
+                path.move(to: CGPoint(x: w * 0.18, y: h * 0.78))
+                path.addCurve(
+                    to: CGPoint(x: w * 0.82, y: h * 0.24),
+                    control1: CGPoint(x: w * 0.34, y: h * 0.28),
+                    control2: CGPoint(x: w * 0.66, y: h * 0.72)
+                )
+            case 1:
+                path.move(to: CGPoint(x: w * 0.24, y: h * 0.74))
+                path.addCurve(
+                    to: CGPoint(x: w * 0.76, y: h * 0.56),
+                    control1: CGPoint(x: w * 0.20, y: h * 0.20),
+                    control2: CGPoint(x: w * 0.80, y: h * 0.22)
+                )
+                path.addQuadCurve(
+                    to: CGPoint(x: w * 0.24, y: h * 0.74),
+                    control: CGPoint(x: w * 0.52, y: h * 0.82)
+                )
+            default:
+                path.move(to: CGPoint(x: w * 0.20, y: h * 0.34))
+                path.addCurve(
+                    to: CGPoint(x: w * 0.80, y: h * 0.72),
+                    control1: CGPoint(x: w * 0.52, y: h * 0.18),
+                    control2: CGPoint(x: w * 0.44, y: h * 0.84)
+                )
             }
+            context.stroke(
+                path,
+                with: .color(theme.colors.accentPrimary),
+                style: StrokeStyle(lineWidth: sizing.borderStrong, lineCap: .round, lineJoin: .round)
+            )
         }
-        .padding(theme.metrics.spacingMd)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(theme.colors.surfaceAtlasCard, in: shape)
-        .overlay(shape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
+        .frame(width: theme.metrics.touchMin, height: theme.metrics.touchMin)
+        .background(theme.colors.surfaceElevated, in: shape)
+        .accessibilityHidden(true)
     }
 }
 
-private struct RideHistorySummaryCardView: View {
+private struct RideHistoryRowView: View {
     @Environment(\.tvTheme) private var theme
 
     let summary: PersistedRideSummary
@@ -609,91 +669,58 @@ private struct RideHistorySummaryCardView: View {
     let onTap: () -> Void
 
     var body: some View {
-        let sizing = TraVerseUiLayoutMetrics(theme: theme)
-        let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
-        let chipShape = RoundedRectangle(cornerRadius: theme.metrics.radiusSm, style: .continuous)
-
         let titleText = RideHistoryUiFormatter.formatRideTitle(
             title: summary.title,
             startedAtMs: summary.startedAtMs
         )
         let dateText = RideHistoryUiFormatter.formatRideDateTime(startedAtMs: summary.startedAtMs)
         let distanceText = RideHistoryUiFormatter.formatDistanceKm(summary.distanceMeters)
-        let durationText = RideHistoryUiFormatter.formatDurationHuman(summary.durationMs)
-        let sourceLabel = RideHistoryUiFormatter.sourceBadgeLabel(summary.provenance.sourceProvider)
         let bikeLabel = RideHistoryUiFormatter.resolveRideBikeDisplayLabel(
             rideBikeId: summary.bikeId,
             availableBikes: bikes
         )
-        let isHealthKit = summary.provenance.sourceProvider.isHealthKit
+        let subtitle: String = summary.provenance.sourceProvider.isHealthKit
+            ? "\(dateText) · Apple Health"
+            : "\(dateText) · \(bikeLabel)"
 
         Button(action: onTap) {
-            VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
-                HStack(alignment: .center, spacing: theme.metrics.spacingSm) {
+            HStack(spacing: theme.metrics.spacingMd) {
+                RideTrackSilhouetteThumbnail(seed: summary.id.hashValue)
+
+                VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
                     Text(titleText)
-                        .tvTextStyle(theme.typography.bodyMedium)
+                        .tvTextStyle(theme.typography.bodyPrimary)
                         .fontWeight(.semibold)
                         .foregroundStyle(theme.colors.inkPrimary)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                    Spacer(minLength: theme.metrics.spacingXs)
-                    Text("+\(TraVerseUiStore.formatGroupedInt(summary.unlockedHexCount)) гексов")
-                        .tvTextStyle(theme.typography.monoCapsule)
-                        .fontWeight(.bold)
-                        .foregroundStyle(theme.colors.accentAmber)
-                        .lineLimit(1)
-                }
 
-                Text("\(dateText) · \(distanceText) · \(durationText)")
-                    .tvTextStyle(theme.typography.bodyCaption)
-                    .foregroundStyle(theme.colors.inkSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                HStack(spacing: theme.metrics.spacingXs) {
-                    Text(sourceLabel)
-                        .tvTextStyle(theme.typography.monoCapsule)
-                        .foregroundStyle(isHealthKit ? theme.colors.accentAmber : theme.colors.accentCorridor)
-                        .padding(.horizontal, theme.metrics.spacingSm)
-                        .padding(.vertical, theme.metrics.spacingXs)
-                        .background(
-                            isHealthKit ? theme.colors.accentAmberTint : theme.colors.accentCobaltTint,
-                            in: chipShape
-                        )
-                        .overlay(
-                            chipShape.strokeBorder(
-                                isHealthKit ? theme.colors.accentAmberBorder : theme.colors.accentCorridor,
-                                lineWidth: sizing.hairline
-                            )
-                        )
-
-                    Text(bikeLabel)
-                        .tvTextStyle(theme.typography.monoCapsule)
+                    Text(subtitle)
+                        .tvTextStyle(theme.typography.bodySecondary)
                         .foregroundStyle(theme.colors.inkSecondary)
                         .lineLimit(1)
-                        .padding(.horizontal, theme.metrics.spacingSm)
-                        .padding(.vertical, theme.metrics.spacingXs)
-                        .background(theme.colors.surfaceBase, in: chipShape)
-                        .overlay(chipShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
-
-                    Spacer(minLength: 0)
-
-                    Text("›")
-                        .tvTextStyle(theme.typography.bodyMedium)
-                        .foregroundStyle(theme.colors.inkMuted)
+                        .truncationMode(.tail)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Text(distanceText)
+                    .tvTextStyle(theme.typography.metricInline)
+                    .foregroundStyle(theme.colors.inkPrimary)
+                    .lineLimit(1)
+
+                TvIconView(.chevronForward, size: theme.metrics.spacingMd + theme.metrics.spacingXs * 0.5, color: theme.colors.inkTertiary, weight: .semibold)
             }
-            .padding(theme.metrics.spacingMd)
+            .padding(.horizontal, theme.metrics.spacingLg)
+            .padding(.vertical, theme.metrics.spacingMd)
             .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin, alignment: .leading)
-            .background(theme.colors.surfaceAtlasCard, in: cardShape)
-            .overlay(cardShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(titleText), \(distanceText), +\(summary.unlockedHexCount) гексов")
+        .accessibilityLabel("\(titleText), \(distanceText)")
     }
 }
 
-// MARK: - Full-Screen Ride Detail View (Auto-Hides Bottom Tab Bar, Top Bar ← Данные)
+// MARK: - Full-Screen Ride Detail View (TraVerse 2.0 — 42% Live Map, Time-Lapse, Scrubbing Elevation)
 
 private struct RideDetailShareSheetItem: Identifiable {
     let id = UUID()
@@ -740,100 +767,128 @@ public struct RideDetailView: View {
                     startedAtMs: ride.startedAtMs
                 )
             }
-            return "Детали заезда"
+            return "Детали поездки"
         }()
 
-        ScrollViewReader { scrollProxy in
-            TraVerseScrollableColumn {
-                TraVerseNavigationBackBar(
-                    parentLabel: store.backParentTitle,
-                    title: displayTitle,
-                    trailingBadge: ride?.provenance.sourceProvider.isHealthKit == true ? "HEALTH" : nil,
-                    onBack: { store.navigateBack() }
-                )
+        GeometryReader { proxy in
+            let mapHeight = max(theme.metrics.touchHudPrimary * 4, proxy.size.height * 0.42)
 
-                if detail.isLoading && ride == nil {
-                    Text("Загрузка трека и профиля высот…")
-                        .tvTextStyle(theme.typography.bodyRegular)
-                        .foregroundStyle(theme.colors.inkSecondary)
-                        .padding(theme.metrics.spacingLg)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(theme.colors.surfaceAtlasDock, in: cardShape)
-                        .overlay(cardShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
-                } else if let ride {
-                    // 1. Live MapLibre Track Preview (independent MLNPolylineFeature per segment, 0 cross-zone chords)
-                    RideDetailTrackMapCard(
-                        provider: store.mapViewportProvider as? LiveMapLibreViewportProvider,
-                        displaySegments: detail.displaySegments,
-                        isMaskPrivacyZonesOnPreview: detail.isMaskPrivacyZonesOnPreview,
-                        activePrivacyZoneCount: detail.activePrivacyZoneCount,
-                        onTogglePrivacyPreview: { store.toggleRideDetailPrivacyPreview() }
-                    )
+            ScrollViewReader { scrollProxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: theme.metrics.spacingLg) {
+                        if detail.isLoading && ride == nil {
+                            VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
+                                TraVerseNavigationBackBar(
+                                    parentLabel: store.backParentTitle,
+                                    title: displayTitle,
+                                    onBack: { store.navigateBack() }
+                                )
+                                TvLoadingSkeleton(lineCount: 4)
+                            }
+                            .padding(.horizontal, theme.metrics.safeAreaSide)
+                            .padding(.top, theme.metrics.spacingMd)
+                        } else if let ride {
+                            // 1. 42% Live MapLibre map with solid 2-layer route + floating glass Таймлапс button
+                            RideDetailTrackMapHero(
+                                provider: store.mapViewportProvider as? LiveMapLibreViewportProvider,
+                                displaySegments: detail.displaySegments,
+                                scrubCoordinate: RideDetailTrackGeometry.coordinateAtFraction(
+                                    detail.elevationScrubFraction,
+                                    displaySegments: detail.displaySegments
+                                ),
+                                height: mapHeight,
+                                parentBackLabel: store.backParentTitle,
+                                isMaskPrivacyZonesOnPreview: detail.isMaskPrivacyZonesOnPreview,
+                                activePrivacyZoneCount: detail.activePrivacyZoneCount,
+                                surfacePreference: store.surfaceGlassPreference,
+                                overrideReduceTransparency: store.overrideReduceTransparency,
+                                onBack: { store.navigateBack() },
+                                onTogglePrivacyPreview: { store.toggleRideDetailPrivacyPreview() },
+                                onOpenTimeLapse: {
+                                    TvHaptics.trigger(.selection)
+                                    store.openAtlasTimeLapse(focusRideId: ride.id)
+                                }
+                            )
 
-                    // 2. Key Metrics + Bike / Source badges
-                    rideMetricsCard(
-                        ride: ride,
-                        displayTitle: displayTitle,
-                        segmentCount: detail.displaySegments.count,
-                        cardShape: cardShape,
-                        sizing: sizing
-                    )
+                            VStack(alignment: .leading, spacing: theme.metrics.spacingLg) {
+                                // 2. Editable Title + Date & Bike + Single Calm 3-Metric Row
+                                rideHeaderAndMetricsSection(
+                                    ride: ride,
+                                    displayTitle: displayTitle,
+                                    detail: detail,
+                                    cardShape: cardShape,
+                                    sizing: sizing
+                                )
 
-                    // 3. 48-Point DEM / GPS Elevation Profile Chart (SwiftUI Canvas, 0 hardcoded colors)
-                    RideDetailElevationProfileCard(profile: detail.elevationProfile)
+                                // 3. Interactive Elevation Profile Chart (12pt horizontal Canvas inset, scrubs live map marker)
+                                RideDetailElevationProfileCard(
+                                    profile: detail.elevationProfile,
+                                    totalDistanceKm: max(0.0, ride.distanceMeters) / 1_000.0,
+                                    scrubFraction: detail.elevationScrubFraction,
+                                    onScrubFraction: { store.scrubRideDetailElevation(fraction: $0) }
+                                )
 
-                    // 4. Inline Metadata Edit Card (Rename Title + Reassign Bike, deleted-bike safe)
-                    metadataEditCard(
-                        ride: ride,
-                        isSaving: detail.isSavingMetadata,
-                        cardShape: cardShape,
-                        sizing: sizing
-                    )
+                                // 4. Bottom Action Row: Открытка 9:16 + Экспорт GPX (Strict Apple 5.1.3 Lock)
+                                reExportActionsSection(
+                                    ride: ride,
+                                    detail: detail,
+                                    displayTitle: displayTitle
+                                )
+                                .id("ride-detail-export-section")
 
-                    // 5. Re-Export Card (9:16 Postcard PNG & GPX 1.1 — Strict Apple 5.1.3(i) Lock)
-                    reExportCard(
-                        ride: ride,
-                        detail: detail,
-                        displayTitle: displayTitle,
-                        cardShape: cardShape,
-                        sizing: sizing
-                    )
-                    .id("ride-detail-export-section")
-
-                    // 6. Delete Ride Action with Confirmation Alert
-                    deleteRideCard(
-                        ride: ride,
-                        isDeleting: detail.isDeleting,
-                        cardShape: cardShape,
-                        sizing: sizing
-                    )
-                    .id("ride-detail-delete-section")
-                } else {
-                    TvToast(
-                        message: detail.errorMessage ?? "Заезд не найден",
-                        tone: .error
-                    )
-                    TvSecondaryButton(title: "ВЕРНУТЬСЯ К ДАННЫМ") {
-                        store.navigateBack()
+                                // 5. Quiet Delete Action
+                                Button {
+                                    isDeleteAlertPresented = true
+                                } label: {
+                                    HStack(spacing: theme.metrics.spacingSm) {
+                                        TvIconView(.trash, size: theme.metrics.spacingLg, color: theme.colors.accentTimerRed, weight: .medium)
+                                        Text(detail.isDeleting ? "Удаление…" : "Удалить поездку")
+                                            .tvTextStyle(theme.typography.buttonLabel)
+                                            .foregroundStyle(theme.colors.accentTimerRed)
+                                    }
+                                    .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin)
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(detail.isDeleting)
+                                .id("ride-detail-delete-section")
+                            }
+                            .padding(.horizontal, theme.metrics.safeAreaSide)
+                            .padding(.bottom, theme.metrics.spacing2xl)
+                        } else {
+                            VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
+                                TraVerseNavigationBackBar(
+                                    parentLabel: store.backParentTitle,
+                                    title: "Поездка",
+                                    onBack: { store.navigateBack() }
+                                )
+                                TvToast(message: detail.errorMessage ?? "Поездка не найдена", tone: .error)
+                                TvSecondaryButton(title: "Вернуться в Журнал") {
+                                    store.navigateBack()
+                                }
+                            }
+                            .padding(.horizontal, theme.metrics.safeAreaSide)
+                            .padding(.top, theme.metrics.spacingMd)
+                        }
                     }
                 }
-            }
-            #if DEBUG
-            .onAppear {
-                guard detail.ride != nil,
-                      ProcessInfo.processInfo.arguments.contains("--qa-scroll-export") else { return }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-                    scrollProxy.scrollTo("ride-detail-delete-section", anchor: .bottom)
+                .background(theme.colors.surfaceBase)
+                #if DEBUG
+                .onAppear {
+                    guard detail.ride != nil,
+                          ProcessInfo.processInfo.arguments.contains("--qa-scroll-export") else { return }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                        scrollProxy.scrollTo("ride-detail-delete-section", anchor: .bottom)
+                    }
                 }
-            }
-            .onChange(of: detail.ride?.id) { loadedId in
-                guard loadedId != nil,
-                      ProcessInfo.processInfo.arguments.contains("--qa-scroll-export") else { return }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-                    scrollProxy.scrollTo("ride-detail-delete-section", anchor: .bottom)
+                .onChange(of: detail.ride?.id) { loadedId in
+                    guard loadedId != nil,
+                          ProcessInfo.processInfo.arguments.contains("--qa-scroll-export") else { return }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                        scrollProxy.scrollTo("ride-detail-delete-section", anchor: .bottom)
+                    }
                 }
+                #endif
             }
-            #endif
         }
         .alert("Удалить «\(displayTitle)»?", isPresented: $isDeleteAlertPresented) {
             Button("Удалить", role: .destructive) {
@@ -845,8 +900,8 @@ public struct RideDetailView: View {
         } message: {
             Text(
                 ride?.provenance.sourceProvider.isHealthKit == true
-                    ? "Заезд Apple Health будет удалён из локальной базы hk.sqlite, а уникальные для него гексы H3 вернутся в туман."
-                    : "Заезд будет удалён из истории, пробег привязанного велосипеда пересчитается, а уникальные для этого трека гексы H3 вернутся в туман."
+                    ? "Поездка из Apple Health будет удалена из приложения, а уникальные участки снова скроет туман."
+                    : "Поездка будет удалена из журнала, пробег велосипеда обновится, а уникальные участки снова скроет туман."
             )
         }
         #if canImport(UIKit)
@@ -856,227 +911,160 @@ public struct RideDetailView: View {
         #endif
     }
 
-    private func rideMetricsCard(
+    private func rideHeaderAndMetricsSection(
         ride: PersistedRideDetail,
         displayTitle: String,
-        segmentCount: Int,
+        detail: RideDetailUiSnapshot,
         cardShape: RoundedRectangle,
         sizing: TraVerseUiLayoutMetrics
     ) -> some View {
         let kmText = RideHistoryUiFormatter.formatDistanceKm(ride.distanceMeters)
         let durationText = RideHistoryUiFormatter.formatDurationHuman(ride.durationMs)
-        let speedText = RideHistoryUiFormatter.formatAvgSpeedKmh(
-            distanceMeters: ride.distanceMeters,
-            durationMs: ride.durationMs
-        )
         let dateText = RideHistoryUiFormatter.formatRideDateTime(startedAtMs: ride.startedAtMs)
-        let sourceTag = RideHistoryUiFormatter.sourceDetailTag(ride.provenance.sourceProvider)
         let bikeLabel = RideHistoryUiFormatter.resolveRideBikeDisplayLabel(
             rideBikeId: ride.bikeId,
             availableBikes: store.bikeGarage.bikes
         )
-        let isDeletedBike = RideHistoryUiFormatter.isRideBikeDeleted(
-            rideBikeId: ride.bikeId,
-            availableBikes: store.bikeGarage.bikes
-        )
-
-        return VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
-            TvInverseHeaderPill(
-                title: "\(sourceTag) · \(dateText)".uppercased(),
-                value: "+\(TraVerseUiStore.formatGroupedInt(ride.unlockedHexIds.count)) H3"
-            )
-
-            Text(displayTitle)
-                .tvTextStyle(theme.typography.headingH1)
-                .foregroundStyle(theme.colors.inkPrimary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            HStack(spacing: theme.metrics.spacingSm) {
-                detailMetricCell(label: "ДИСТАНЦИЯ", value: kmText, valueColor: theme.colors.inkPrimary)
-                detailMetricCell(label: "ВРЕМЯ", value: durationText, valueColor: theme.colors.inkPrimary)
-                detailMetricCell(label: "СР. СКОРОСТЬ", value: speedText, valueColor: theme.colors.accentCorridor)
-            }
-
-            TvLeaderRow(
-                label: "ВЕЛОСИПЕД",
-                value: bikeLabel,
-                accent: isDeletedBike ? .amber : .default
-            )
-            TvLeaderRow(
-                label: "СЕГМЕНТОВ НА КАРТЕ",
-                value: "\(segmentCount)",
-                accent: .cobalt
-            )
-        }
-        .padding(theme.metrics.spacingLg)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(theme.colors.surfaceAtlasDock, in: cardShape)
-        .overlay(cardShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
-    }
-
-    private func detailMetricCell(label: String, value: String, valueColor: Color) -> some View {
-        VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
-            Text(label)
-                .tvTextStyle(theme.typography.monoCapsule)
-                .foregroundStyle(theme.colors.inkMuted)
-                .lineLimit(1)
-            Text(value)
-                .tvTextStyle(theme.typography.monoMetricMd)
-                .fontWeight(.bold)
-                .foregroundStyle(valueColor)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func metadataEditCard(
-        ride: PersistedRideDetail,
-        isSaving: Bool,
-        cardShape: RoundedRectangle,
-        sizing: TraVerseUiLayoutMetrics
-    ) -> some View {
+        let hexCountText = "+\(TraVerseUiStore.formatGroupedInt(ride.unlockedHexIds.count)) новых гексов"
         let fieldShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
         let isDeletedBike = RideHistoryUiFormatter.isRideBikeDeleted(
             rideBikeId: ride.bikeId,
             availableBikes: store.bikeGarage.bikes
         )
-        let unassignedChipLabel = isDeletedBike
-            ? RideHistoryUiFormatter.deletedBikeLabelRu
-            : RideHistoryUiFormatter.noBikeLabelRu
 
-        return VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
-            TvInverseHeaderPill(
-                title: "РЕДАКТИРОВАНИЕ ЗАЕЗДА",
-                value: isEditingMetadata ? "РЕДАКТОР" : "НАЗВАНИЕ И БАЙК"
-            )
-
+        return VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
             if !isEditingMetadata {
-                TvSecondaryButton(title: "ИЗМЕНИТЬ НАЗВАНИЕ И БАЙК") {
-                    draftTitle = ride.title ?? ""
-                    draftBikeId = RideHistoryUiFormatter.resolveEditableBikeId(
-                        rideBikeId: ride.bikeId,
-                        availableBikes: store.bikeGarage.bikes
-                    )
-                    isEditingMetadata = true
+                HStack(alignment: .top, spacing: theme.metrics.spacingSm) {
+                    VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
+                        Button {
+                            beginEditing(ride: ride)
+                        } label: {
+                            Text(displayTitle)
+                                .tvTextStyle(theme.typography.titleScreen)
+                                .foregroundStyle(theme.colors.inkPrimary)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .buttonStyle(.plain)
+
+                        Text("\(dateText) · \(bikeLabel)")
+                            .tvTextStyle(theme.typography.bodySecondary)
+                            .foregroundStyle(theme.colors.inkSecondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Button {
+                        beginEditing(ride: ride)
+                    } label: {
+                        Image(systemName: "pencil")
+                            .font(theme.typography.symbolFont(size: theme.metrics.spacingLg, weight: .medium))
+                            .foregroundStyle(theme.colors.inkPrimary)
+                            .frame(width: theme.metrics.touchMin, height: theme.metrics.touchMin)
+                            .background(theme.colors.surfaceElevated, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Редактировать название и велосипед")
                 }
             } else {
-                Text("НАЗВАНИЕ ЗАЕЗДА")
-                    .tvTextStyle(theme.typography.monoCapsule)
-                    .foregroundStyle(theme.colors.inkMuted)
+                VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
+                    TextField("Название поездки", text: $draftTitle)
+                        .tvTextStyle(theme.typography.bodyPrimary)
+                        .foregroundStyle(theme.colors.inkPrimary)
+                        .padding(.horizontal, theme.metrics.spacingMd)
+                        .frame(minHeight: theme.metrics.touchMin)
+                        .background(theme.colors.surfaceCard, in: fieldShape)
 
-                TextField("Например: Утренний гревел вдоль реки", text: $draftTitle)
-                    .tvTextStyle(theme.typography.bodyMedium)
-                    .foregroundStyle(theme.colors.inkPrimary)
-                    .padding(theme.metrics.spacingMd)
-                    .background(theme.colors.surfaceAtlasCard, in: fieldShape)
-                    .overlay(fieldShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
-
-                Text("ПРИВЯЗАННЫЙ ВЕЛОСИПЕД")
-                    .tvTextStyle(theme.typography.monoCapsule)
-                    .foregroundStyle(theme.colors.inkMuted)
-
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: theme.metrics.spacingSm) {
-                        metadataBikeChip(
-                            label: unassignedChipLabel,
-                            selected: draftBikeId == nil,
-                            sizing: sizing
-                        ) {
-                            draftBikeId = nil
-                        }
-                        ForEach(store.bikeGarage.bikes) { item in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: theme.metrics.spacingSm) {
                             metadataBikeChip(
-                                label: item.bike.name,
-                                selected: draftBikeId == item.id,
-                                sizing: sizing
-                            ) {
-                                draftBikeId = item.id
+                                label: isDeletedBike ? RideHistoryUiFormatter.deletedBikeLabelRu : RideHistoryUiFormatter.noBikeLabelRu,
+                                selected: draftBikeId == nil
+                            ) { draftBikeId = nil }
+
+                            ForEach(store.bikeGarage.bikes) { item in
+                                metadataBikeChip(
+                                    label: item.bike.name,
+                                    selected: draftBikeId == item.id
+                                ) { draftBikeId = item.id }
+                            }
+                        }
+                    }
+
+                    HStack(spacing: theme.metrics.spacingSm) {
+                        TvSecondaryButton(
+                            title: "Отмена",
+                            state: detail.isSavingMetadata ? .disabled : .default
+                        ) {
+                            isEditingMetadata = false
+                        }
+                        TvPrimaryButton(
+                            title: "Сохранить",
+                            state: detail.isSavingMetadata ? .loading : .default
+                        ) {
+                            Task {
+                                let saved = await store.saveRideDetailMetadata(
+                                    title: draftTitle,
+                                    bikeId: draftBikeId
+                                )
+                                if saved { isEditingMetadata = false }
                             }
                         }
                     }
                 }
-
-                if isDeletedBike {
-                    Text("Предыдущий байк удалён из Гаража — при сохранении привязка безопасно очистится (или выберите новый байк).")
-                        .tvTextStyle(theme.typography.bodyCaption)
-                        .foregroundStyle(theme.colors.inkSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                TvPrimaryButton(
-                    title: "СОХРАНИТЬ ИЗМЕНЕНИЯ",
-                    state: isSaving ? .loading : .default
-                ) {
-                    Task {
-                        let saved = await store.saveRideDetailMetadata(
-                            title: draftTitle,
-                            bikeId: draftBikeId
-                        )
-                        if saved {
-                            isEditingMetadata = false
-                        }
-                    }
-                }
-
-                TvSecondaryButton(
-                    title: "ОТМЕНА",
-                    state: isSaving ? .disabled : .default
-                ) {
-                    isEditingMetadata = false
-                }
+                .padding(theme.metrics.spacingMd)
+                .background(theme.colors.surfaceElevated, in: cardShape)
             }
+
+            // Single calm 3-metric row without nested card clutter
+            Text("\(kmText) · \(durationText) · \(hexCountText)")
+                .tvTextStyle(theme.typography.metricInline)
+                .foregroundStyle(theme.colors.inkPrimary)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(theme.metrics.spacingLg)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(theme.colors.surfaceAtlasDock, in: cardShape)
-        .overlay(cardShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
+    }
+
+    private func beginEditing(ride: PersistedRideDetail) {
+        draftTitle = ride.title ?? ""
+        draftBikeId = RideHistoryUiFormatter.resolveEditableBikeId(
+            rideBikeId: ride.bikeId,
+            availableBikes: store.bikeGarage.bikes
+        )
+        isEditingMetadata = true
     }
 
     private func metadataBikeChip(
         label: String,
         selected: Bool,
-        sizing: TraVerseUiLayoutMetrics,
         action: @escaping () -> Void
     ) -> some View {
         let shape = RoundedRectangle(cornerRadius: theme.metrics.radiusPill, style: .continuous)
         return Button(action: action) {
             Text(label)
-                .tvTextStyle(theme.typography.monoCapsule)
-                .foregroundStyle(selected ? theme.colors.inkInverse : theme.colors.inkPrimary)
+                .tvTextStyle(theme.typography.bodySecondary)
+                .fontWeight(selected ? .semibold : .regular)
+                .foregroundStyle(selected ? theme.colors.inkOnAccent : theme.colors.inkPrimary)
                 .lineLimit(1)
                 .padding(.horizontal, theme.metrics.spacingMd)
                 .frame(minHeight: theme.metrics.touchMin)
-                .background(selected ? theme.colors.surfaceInversePill : theme.colors.surfaceAtlasCard, in: shape)
-                .overlay(
-                    shape.strokeBorder(
-                        selected ? theme.colors.surfaceInversePill : theme.colors.borderAtlasSubtle,
-                        lineWidth: sizing.hairline
-                    )
-                )
+                .background(selected ? theme.colors.accentPrimary : theme.colors.surfaceCard, in: shape)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 
-    private func reExportCard(
+    private func reExportActionsSection(
         ride: PersistedRideDetail,
         detail: RideDetailUiSnapshot,
-        displayTitle: String,
-        cardShape: RoundedRectangle,
-        sizing: TraVerseUiLayoutMetrics
+        displayTitle: String
     ) -> some View {
         let canShare = detail.isExternalShareAllowed && !ride.provenance.sourceProvider.isHealthKit
-        return VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
-            TvInverseHeaderPill(
-                title: "ЭКСПОРТ · PRIVACY-SAFE",
-                value: canShare ? "9:16 + GPX" : "ЛОКАЛЬНО"
-            )
+        let ctaShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
 
+        return VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
             // INVARIANT: Apple 5.1.3(i) — APPLE_HEALTHKIT rides hard-disable external 9:16 PNG and .gpx export.
             if !canShare {
                 TvStatusBanner(
-                    title: "APPLE 5.1.3 · HEALTHKIT ОГРАНИЧЕНИЕ",
+                    title: "Ограничение Apple Health",
                     message: detail.shareBlockedReason ?? RideDetailUiSnapshot.healthKitShareBlockedMessageRu,
                     tone: .info
                 )
@@ -1089,81 +1077,58 @@ public struct RideDetailView: View {
                 TvToast(message: errorMessage, tone: .error)
             }
 
-            TvPrimaryButton(
-                title: "ПОДЕЛИТЬСЯ ОТКРЫТКОЙ 9:16",
-                state: {
-                    if detail.isPreparingExport { return .loading }
-                    if !canShare { return .disabled }
-                    return .default
-                }()
-            ) {
-                guard let maskedSegments = store.prepareMaskedSegmentsForExternalRideExport() else {
-                    return
-                }
-                if let pngURL = Self.renderRideDetailPostcardPng(
-                    ride: ride,
-                    displayTitle: displayTitle,
-                    maskedSegments: maskedSegments,
-                    elevationProfile: detail.elevationProfile,
-                    activePrivacyZoneCount: detail.activePrivacyZoneCount,
-                    theme: theme
-                ) {
-                    store.rideDetail.errorMessage = nil
-                    store.rideDetail.statusMessage = "Открытка 9:16 (1080×1920 PNG) готова к отправке"
-                    shareSheetItem = RideDetailShareSheetItem(fileURL: pngURL)
-                } else {
-                    store.rideDetail.errorMessage = "Не удалось сформировать PNG-открытку 9:16."
-                }
-            }
-
-            TvSecondaryButton(
-                title: "ЭКСПОРТ .GPX 1.1 (PRIVACY-SAFE)",
-                state: (canShare && !detail.isPreparingExport) ? .default : .disabled
-            ) {
-                Task {
-                    if let gpxURL = await store.exportRideDetailGpx() {
-                        shareSheetItem = RideDetailShareSheetItem(fileURL: gpxURL)
+            HStack(spacing: theme.metrics.spacingSm) {
+                Button {
+                    guard let maskedSegments = store.prepareMaskedSegmentsForExternalRideExport() else { return }
+                    if let pngURL = Self.renderRideDetailPostcardPng(
+                        ride: ride,
+                        displayTitle: displayTitle,
+                        maskedSegments: maskedSegments,
+                        elevationProfile: detail.elevationProfile,
+                        activePrivacyZoneCount: detail.activePrivacyZoneCount,
+                        activePrivacyRadiusMeters: detail.activePrivacyRadiusMeters,
+                        theme: theme
+                    ) {
+                        store.rideDetail.errorMessage = nil
+                        store.rideDetail.statusMessage = "Открытка 9:16 готова к отправке"
+                        shareSheetItem = RideDetailShareSheetItem(fileURL: pngURL)
+                    } else {
+                        store.rideDetail.errorMessage = "Не удалось подготовить открытку 9:16."
                     }
+                } label: {
+                    HStack(spacing: theme.metrics.spacingXs) {
+                        TvIconView(.share, size: theme.metrics.spacingLg, color: theme.colors.inkOnAccent, weight: .semibold)
+                        Text("Открытка 9:16")
+                            .tvTextStyle(theme.typography.buttonLabel)
+                            .foregroundStyle(theme.colors.inkOnAccent)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin + theme.metrics.spacingXs)
+                    .background(canShare ? theme.colors.accentPrimary : theme.colors.surfaceElevated, in: ctaShape)
                 }
+                .buttonStyle(.plain)
+                .disabled(!canShare || detail.isPreparingExport)
+
+                Button {
+                    Task {
+                        if let gpxURL = await store.exportRideDetailGpx() {
+                            shareSheetItem = RideDetailShareSheetItem(fileURL: gpxURL)
+                        }
+                    }
+                } label: {
+                    Text("Экспорт GPX")
+                        .tvTextStyle(theme.typography.buttonLabel)
+                        .foregroundStyle(canShare ? theme.colors.inkPrimary : theme.colors.inkTertiary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin + theme.metrics.spacingXs)
+                        .background(theme.colors.surfaceElevated, in: ctaShape)
+                }
+                .buttonStyle(.plain)
+                .disabled(!canShare || detail.isPreparingExport)
             }
         }
-        .padding(theme.metrics.spacingLg)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(theme.colors.surfaceAtlasDock, in: cardShape)
-        .overlay(cardShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
-    }
-
-    private func deleteRideCard(
-        ride: PersistedRideDetail,
-        isDeleting: Bool,
-        cardShape: RoundedRectangle,
-        sizing: TraVerseUiLayoutMetrics
-    ) -> some View {
-        VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
-            Text("УДАЛЕНИЕ ЗАЕЗДА")
-                .tvTextStyle(theme.typography.monoCapsule)
-                .foregroundStyle(theme.colors.accentTimerRed)
-
-            Text(
-                ride.provenance.sourceProvider.isHealthKit
-                    ? "Удалит запись из локальной базы Apple Health (hk.sqlite) и пересоберёт открытые гексы Атласа."
-                    : "Удалит запись из main.sqlite, скорректирует пробег велосипеда и пересоберёт открытые гексы Атласа."
-            )
-            .tvTextStyle(theme.typography.bodyCaption)
-            .foregroundStyle(theme.colors.inkSecondary)
-            .fixedSize(horizontal: false, vertical: true)
-
-            TvSecondaryButton(
-                title: isDeleting ? "УДАЛЕНИЕ…" : "УДАЛИТЬ ЗАЕЗД",
-                state: isDeleting ? .disabled : .default
-            ) {
-                isDeleteAlertPresented = true
-            }
-        }
-        .padding(theme.metrics.spacingLg)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(theme.colors.surfaceAtlasCard, in: cardShape)
-        .overlay(cardShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
     }
 
     @MainActor
@@ -1173,6 +1138,7 @@ public struct RideDetailView: View {
         maskedSegments: [PersistedTrackSegment],
         elevationProfile: RideElevationProfileSnapshot,
         activePrivacyZoneCount: Int,
+        activePrivacyRadiusMeters: Int? = nil,
         theme: TvTheme
     ) -> URL? {
         // INVARIANT: Apple 5.1.3(i) defense-in-depth — never render an external PNG for APPLE_HEALTHKIT rides.
@@ -1186,13 +1152,13 @@ public struct RideDetailView: View {
             ride: ride,
             maskedSegments: maskedSegments,
             elevationProfile: elevationProfile,
-            activePrivacyZoneCount: activePrivacyZoneCount
+            activePrivacyZoneCount: activePrivacyZoneCount,
+            activePrivacyRadiusMeters: activePrivacyRadiusMeters
         )
         let renderer = ImageRenderer(content: content)
         renderer.proposedSize = ProposedViewSize(width: 540, height: 960)
         renderer.scale = 2.0
 
-        // Fixed atomic temp path so repeated exports overwrite cleanly without leaking temp files.
         let fileURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("traverse-ride-detail-9x16.png")
 
@@ -1226,82 +1192,115 @@ public struct RideDetailView: View {
     }
 }
 
-// MARK: - Ride Detail Map Card (MapLibre Native + Multi-Segment MLNPolylineFeature)
+// MARK: - 42% Ride Detail Live MapLibre Hero (Solid 2-Layer Route + Scrub Marker + Floating Таймлапс)
 
-private struct RideDetailTrackMapCard: View {
+private struct RideDetailTrackMapHero: View {
     @Environment(\.tvTheme) private var theme
 
     let provider: LiveMapLibreViewportProvider?
     let displaySegments: [PersistedTrackSegment]
+    let scrubCoordinate: RedactedGeoPoint?
+    let height: CGFloat
+    let parentBackLabel: String
     let isMaskPrivacyZonesOnPreview: Bool
     let activePrivacyZoneCount: Int
+    let surfacePreference: TvSurfaceGlassPreference
+    let overrideReduceTransparency: Bool?
+    let onBack: () -> Void
     let onTogglePrivacyPreview: () -> Void
+    let onOpenTimeLapse: () -> Void
 
     var body: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
-        let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
-        let pillShape = RoundedRectangle(cornerRadius: theme.metrics.radiusPill, style: .continuous)
-        let mapHeight = theme.metrics.touchHudPrimary * 4
 
-        let caption: String = {
-            if activePrivacyZoneCount == 0 {
-                return "Зоны приватности не заданы · на карте показан полный трек"
+        ZStack {
+            #if canImport(MapLibre) && canImport(UIKit)
+            if let provider {
+                RideDetailLiveMapLibreView(
+                    basemap: provider.basemap,
+                    packBBox: provider.packBBox,
+                    overviewBasemap: provider.overviewBasemap,
+                    displaySegments: displaySegments,
+                    scrubCoordinate: scrubCoordinate
+                )
+            } else {
+                RideDetailFallbackTrackCanvas(displaySegments: displaySegments, scrubCoordinate: scrubCoordinate)
             }
-            if isMaskPrivacyZonesOnPreview {
-                return "Скрыть дом: ВКЛ · \(RideHistoryUiFormatter.formatHiddenPrivacyZonesRu(activePrivacyZoneCount)) (превью)"
-            }
-            return "Показать полный трек (только на экране) · Экспорт 9:16 и .gpx всегда маскирует Privacy Zone"
-        }()
-
-        VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
-            ZStack(alignment: .topTrailing) {
-                #if canImport(MapLibre) && canImport(UIKit)
-                if let provider {
-                    RideDetailLiveMapLibreView(
-                        basemap: provider.basemap,
-                        packBBox: provider.packBBox,
-                        overviewBasemap: provider.overviewBasemap,
-                        displaySegments: displaySegments
+            #else
+            RideDetailFallbackTrackCanvas(displaySegments: displaySegments, scrubCoordinate: scrubCoordinate)
+            #endif
+        }
+        .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
+        .overlay(alignment: .top) {
+            HStack(spacing: theme.metrics.spacingSm) {
+                Button(action: onBack) {
+                    HStack(spacing: theme.metrics.spacingXs) {
+                        TvIconView(.back, size: theme.metrics.spacingMd + sizing.borderStrong, color: theme.colors.inkPrimary, weight: .semibold)
+                        Text(parentBackLabel)
+                            .tvTextStyle(theme.typography.bodySecondary)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(theme.colors.inkPrimary)
+                    }
+                    .padding(.horizontal, theme.metrics.spacingMd)
+                    .frame(minHeight: theme.metrics.touchMin)
+                    .tvSurfaceGlass(
+                        role: .floatingControl,
+                        cornerRadius: theme.metrics.radiusPill,
+                        preference: surfacePreference,
+                        overrideReduceTransparency: overrideReduceTransparency
                     )
-                } else {
-                    RideDetailFallbackTrackCanvas(displaySegments: displaySegments)
-                }
-                #else
-                RideDetailFallbackTrackCanvas(displaySegments: displaySegments)
-                #endif
-
-                Button(action: onTogglePrivacyPreview) {
-                    Text(isMaskPrivacyZonesOnPreview ? "Показать полный трек" : "Скрыть дом")
-                        .tvTextStyle(theme.typography.monoCapsule)
-                        .foregroundStyle(isMaskPrivacyZonesOnPreview ? theme.colors.inkInverse : theme.colors.inkPrimary)
-                        .padding(.horizontal, theme.metrics.spacingMd)
-                        .frame(minHeight: theme.metrics.touchMin)
-                        .background(
-                            isMaskPrivacyZonesOnPreview ? theme.colors.surfaceInversePill : theme.colors.surfaceDock,
-                            in: pillShape
-                        )
-                        .overlay(
-                            pillShape.strokeBorder(
-                                isMaskPrivacyZonesOnPreview ? theme.colors.surfaceInversePill : theme.colors.borderSubtle,
-                                lineWidth: sizing.hairline
-                            )
-                        )
                 }
                 .buttonStyle(.plain)
-                .padding(theme.metrics.spacingSm)
-            }
-            .frame(maxWidth: .infinity, minHeight: mapHeight, maxHeight: mapHeight)
-            .clipShape(cardShape)
+                .accessibilityLabel("Назад: \(parentBackLabel)")
 
-            Text(caption)
-                .tvTextStyle(theme.typography.bodyCaption)
-                .foregroundStyle(theme.colors.inkSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, theme.metrics.spacingMd)
-                .padding(.bottom, theme.metrics.spacingMd)
+                Spacer(minLength: theme.metrics.spacingSm)
+
+                if activePrivacyZoneCount > 0 {
+                    Button(action: onTogglePrivacyPreview) {
+                        HStack(spacing: theme.metrics.spacingXs) {
+                            TvIconView(.shield, size: theme.metrics.spacingMd + sizing.borderStrong, color: isMaskPrivacyZonesOnPreview ? theme.colors.wearOk : theme.colors.inkSecondary)
+                            Text(isMaskPrivacyZonesOnPreview ? "Дом скрыт" : "Полный трек")
+                                .tvTextStyle(theme.typography.captionMetric)
+                                .foregroundStyle(theme.colors.inkPrimary)
+                        }
+                        .padding(.horizontal, theme.metrics.spacingMd)
+                        .frame(minHeight: theme.metrics.touchMin)
+                        .tvSurfaceGlass(
+                            role: .floatingControl,
+                            cornerRadius: theme.metrics.radiusPill,
+                            preference: surfacePreference,
+                            overrideReduceTransparency: overrideReduceTransparency
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, theme.metrics.safeAreaSide)
+            .padding(.top, theme.metrics.spacingSm)
         }
-        .background(theme.colors.surfaceAtlasDock, in: cardShape)
-        .overlay(cardShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
+        .overlay(alignment: .bottomTrailing) {
+            Button(action: onOpenTimeLapse) {
+                HStack(spacing: theme.metrics.spacingXs) {
+                    TvIconView(.playCircle, size: theme.metrics.spacingLg, color: theme.colors.accentPrimary, weight: .semibold)
+                    Text("Таймлапс")
+                        .tvTextStyle(theme.typography.bodySecondary)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(theme.colors.inkPrimary)
+                }
+                .padding(.horizontal, theme.metrics.spacingMd)
+                .frame(minHeight: theme.metrics.touchMin)
+                .tvSurfaceGlass(
+                    role: .floatingControl,
+                    cornerRadius: theme.metrics.radiusPill,
+                    preference: surfacePreference,
+                    overrideReduceTransparency: overrideReduceTransparency
+                )
+            }
+            .buttonStyle(.plain)
+            .padding(.trailing, theme.metrics.touchMin + theme.metrics.spacingSm)
+            .padding(.bottom, theme.metrics.spacingMd)
+            .accessibilityLabel("Открыть таймлапс поездки")
+        }
     }
 }
 
@@ -1325,6 +1324,7 @@ private struct RideDetailLiveMapLibreView: UIViewRepresentable {
     let packBBox: RegionPackCatalogBBox?
     let overviewBasemap: URL?
     let displaySegments: [PersistedTrackSegment]
+    let scrubCoordinate: RedactedGeoPoint?
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -1343,6 +1343,7 @@ private struct RideDetailLiveMapLibreView: UIViewRepresentable {
         map.logoView.isHidden = true
         map.attributionButton.isHidden = false
         map.showsUserLocation = false
+        map.compassView.isHidden = true
         map.onBoundsReady = { [weak coordinator = context.coordinator] mapView in
             coordinator?.fitCameraIfPossible(on: mapView)
         }
@@ -1355,10 +1356,12 @@ private struct RideDetailLiveMapLibreView: UIViewRepresentable {
     func updateUIView(_ map: RideDetailLayoutAwareMapView, context: Context) {
         let previous = context.coordinator.parent
         let styleChanged = previous.theme.mode != theme.mode
+            || previous.theme.preset != theme.preset
             || previous.basemap != basemap
             || previous.packBBox != packBBox
             || previous.overviewBasemap != overviewBasemap
         let segmentsChanged = previous.displaySegments != displaySegments
+        let scrubChanged = previous.scrubCoordinate != scrubCoordinate
         context.coordinator.parent = self
 
         if styleChanged {
@@ -1375,8 +1378,11 @@ private struct RideDetailLiveMapLibreView: UIViewRepresentable {
             context.coordinator.needsCameraFit = true
             if let style = map.style {
                 context.coordinator.syncTrackOverlay(on: map, style: style)
+                context.coordinator.syncScrubMarker(on: style)
             }
             context.coordinator.fitCameraIfPossible(on: map)
+        } else if scrubChanged, let style = map.style {
+            context.coordinator.syncScrubMarker(on: style)
         } else if context.coordinator.needsCameraFit {
             context.coordinator.fitCameraIfPossible(on: map)
         }
@@ -1393,12 +1399,13 @@ private struct RideDetailLiveMapLibreView: UIViewRepresentable {
 
         func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
             syncTrackOverlay(on: mapView, style: style)
+            syncScrubMarker(on: style)
             needsCameraFit = true
             fitCameraIfPossible(on: mapView)
         }
 
         func syncTrackOverlay(on mapView: MLNMapView, style: MLNStyle) {
-            // INVARIANT: Each surviving segment becomes an independent MLNPolylineFeature — NEVER connect across Privacy Zones or pauses.
+            // INVARIANT: Solid 2-layer cased route track (Law #7) with independent MLNPolylineFeature per segment (0 cross-zone chords).
             var features: [MLNPolylineFeature] = []
             features.reserveCapacity(parent.displaySegments.count)
             for segment in parent.displaySegments {
@@ -1428,8 +1435,8 @@ private struct RideDetailLiveMapLibreView: UIViewRepresentable {
             )
             style.addSource(source)
 
-            let casingColor: UIColor = .init(parent.theme.mapFog.roadFill.color)
-            let cleanTrackColor: UIColor = .init(parent.theme.mapFog.track.color)
+            let casingColor: UIColor = .init(parent.theme.colors.mapRouteCasing)
+            let cleanTrackColor: UIColor = .init(parent.theme.colors.mapPlannedRoute)
             let motorizedColor: UIColor = .init(parent.theme.colors.accentTimerRed)
 
             let casingLayer = MLNLineStyleLayer(
@@ -1437,7 +1444,7 @@ private struct RideDetailLiveMapLibreView: UIViewRepresentable {
                 source: source
             )
             casingLayer.lineColor = NSExpression(forConstantValue: casingColor)
-            casingLayer.lineWidth = NSExpression(forConstantValue: 7.0)
+            casingLayer.lineWidth = NSExpression(forConstantValue: 9.0)
             casingLayer.lineCap = NSExpression(forConstantValue: "round")
             casingLayer.lineJoin = NSExpression(forConstantValue: "round")
             style.addLayer(casingLayer)
@@ -1448,9 +1455,10 @@ private struct RideDetailLiveMapLibreView: UIViewRepresentable {
             )
             cleanLayer.predicate = NSPredicate(format: "motorized != YES")
             cleanLayer.lineColor = NSExpression(forConstantValue: cleanTrackColor)
-            cleanLayer.lineWidth = NSExpression(forConstantValue: 4.2)
+            cleanLayer.lineWidth = NSExpression(forConstantValue: 5.5)
             cleanLayer.lineCap = NSExpression(forConstantValue: "round")
             cleanLayer.lineJoin = NSExpression(forConstantValue: "round")
+            cleanLayer.lineDashPattern = nil
             style.addLayer(cleanLayer)
 
             let motorizedLayer = MLNLineStyleLayer(
@@ -1459,15 +1467,47 @@ private struct RideDetailLiveMapLibreView: UIViewRepresentable {
             )
             motorizedLayer.predicate = NSPredicate(format: "motorized == YES")
             motorizedLayer.lineColor = NSExpression(forConstantValue: motorizedColor)
-            motorizedLayer.lineWidth = NSExpression(forConstantValue: 4.2)
+            motorizedLayer.lineWidth = NSExpression(forConstantValue: 5.0)
             motorizedLayer.lineCap = NSExpression(forConstantValue: "round")
             motorizedLayer.lineJoin = NSExpression(forConstantValue: "round")
-            motorizedLayer.lineDashPattern = NSExpression(forConstantValue: [2.0, 1.5])
             style.addLayer(motorizedLayer)
         }
 
+        func syncScrubMarker(on style: MLNStyle) {
+            let features: [MLNPointFeature]
+            if let coord = parent.scrubCoordinate {
+                let pt = MLNPointFeature()
+                pt.coordinate = CLLocationCoordinate2D(latitude: coord.latDeg, longitude: coord.lonDeg)
+                features = [pt]
+            } else {
+                features = []
+            }
+            let collection = MLNShapeCollectionFeature(shapes: features)
+            if let existing = style.source(withIdentifier: RideDetailTrackGeometry.scrubMarkerSourceIdentifier) as? MLNShapeSource {
+                existing.shape = collection
+                return
+            }
+            let source = MLNShapeSource(
+                identifier: RideDetailTrackGeometry.scrubMarkerSourceIdentifier,
+                shape: collection,
+                options: nil
+            )
+            style.addSource(source)
+
+            let marker = MLNCircleStyleLayer(
+                identifier: RideDetailTrackGeometry.scrubMarkerLayerIdentifier,
+                source: source
+            )
+            let fillColor: UIColor = .init(parent.theme.colors.accentPrimary)
+            let strokeColor: UIColor = .init(parent.theme.colors.surfaceCard)
+            marker.circleRadius = NSExpression(forConstantValue: 7.5)
+            marker.circleColor = NSExpression(forConstantValue: fillColor)
+            marker.circleStrokeColor = NSExpression(forConstantValue: strokeColor)
+            marker.circleStrokeWidth = NSExpression(forConstantValue: 2.5)
+            style.addLayer(marker)
+        }
+
         func fitCameraIfPossible(on mapView: MLNMapView) {
-            // INVARIANT: Wait until SwiftUI lays out non-zero bounds so setVisibleCoordinateBounds never computes z0 on a 0×0 map frame.
             guard mapView.bounds.width > 1, mapView.bounds.height > 1 else {
                 needsCameraFit = true
                 return
@@ -1485,7 +1525,7 @@ private struct RideDetailLiveMapLibreView: UIViewRepresentable {
             } else {
                 let sidePad = min(CGFloat(parent.theme.metrics.spacing2xl), mapView.bounds.width * 0.16)
                 let topPad = min(CGFloat(parent.theme.metrics.spacing2xl + parent.theme.metrics.touchMin), mapView.bounds.height * 0.28)
-                let bottomPad = min(CGFloat(parent.theme.metrics.spacing2xl), mapView.bounds.height * 0.16)
+                let bottomPad = min(CGFloat(parent.theme.metrics.spacing2xl + parent.theme.metrics.touchMin), mapView.bounds.height * 0.28)
                 let mlBounds = MLNCoordinateBounds(
                     sw: CLLocationCoordinate2D(latitude: bounds.minLat, longitude: bounds.minLon),
                     ne: CLLocationCoordinate2D(latitude: bounds.maxLat, longitude: bounds.maxLon)
@@ -1505,6 +1545,7 @@ private struct RideDetailLiveMapLibreView: UIViewRepresentable {
 private struct RideDetailFallbackTrackCanvas: View {
     @Environment(\.tvTheme) private var theme
     let displaySegments: [PersistedTrackSegment]
+    var scrubCoordinate: RedactedGeoPoint? = nil
 
     var body: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
@@ -1523,10 +1564,9 @@ private struct RideDetailFallbackTrackCanvas: View {
             let drawH = max(1.0, h - pad * 2.0)
             let lonSpan = (bounds.maxLon - bounds.minLon) > 1e-6 ? (bounds.maxLon - bounds.minLon) : 1e-4
             let latSpan = (bounds.maxLat - bounds.minLat) > 1e-6 ? (bounds.maxLat - bounds.minLat) : 1e-4
-            let casingWidth = sizing.borderStrong * 3.2
-            let trackWidth = sizing.borderStrong * 2.0
+            let casingWidth = sizing.borderStrong * 3.8
+            let trackWidth = sizing.borderStrong * 2.3
 
-            // INVARIANT: Each segment builds its own Path so cut Privacy Zones or pauses never draw connecting chords.
             for segment in displaySegments where segment.points.count >= 2 {
                 var path = Path()
                 for (idx, pt) in segment.points.enumerated() {
@@ -1537,27 +1577,48 @@ private struct RideDetailFallbackTrackCanvas: View {
                 }
                 context.stroke(
                     path,
-                    with: .color(theme.mapFog.roadFill.color),
+                    with: .color(theme.colors.mapRouteCasing),
                     style: StrokeStyle(lineWidth: casingWidth, lineCap: .round, lineJoin: .round)
                 )
                 context.stroke(
                     path,
-                    with: .color(segment.suspectedMotorized ? theme.colors.accentTimerRed : theme.mapFog.track.color),
+                    with: .color(segment.suspectedMotorized ? theme.colors.accentTimerRed : theme.colors.mapPlannedRoute),
                     style: StrokeStyle(lineWidth: trackWidth, lineCap: .round, lineJoin: .round)
                 )
+            }
+
+            if let scrub = scrubCoordinate {
+                let normX = min(max((scrub.lonDeg - bounds.minLon) / lonSpan, 0.0), 1.0)
+                let normY = min(max((scrub.latDeg - bounds.minLat) / latSpan, 0.0), 1.0)
+                let pt = CGPoint(x: pad + CGFloat(normX) * drawW, y: pad + CGFloat(1.0 - normY) * drawH)
+                let r = theme.metrics.spacingSm
+                let rect = CGRect(x: pt.x - r, y: pt.y - r, width: r * 2, height: r * 2)
+                context.fill(Path(ellipseIn: rect), with: .color(theme.colors.accentPrimary))
+                context.stroke(Path(ellipseIn: rect), with: .color(theme.colors.surfaceCard), lineWidth: sizing.borderStrong)
             }
         }
     }
 }
 
-// MARK: - 48-Point DEM Elevation Profile Chart (SwiftUI Canvas, 0 Hardcoded Colors)
+// MARK: - Interactive 48-Point Elevation Profile Chart (12pt Horizontal Canvas Padding, Scrubs Live Map)
 
 public struct RideDetailElevationProfileCard: View {
     @Environment(\.tvTheme) private var theme
     public let profile: RideElevationProfileSnapshot
+    public var totalDistanceKm: Double
+    public var scrubFraction: Double?
+    public var onScrubFraction: ((Double?) -> Void)?
 
-    public init(profile: RideElevationProfileSnapshot) {
+    public init(
+        profile: RideElevationProfileSnapshot,
+        totalDistanceKm: Double = 0.0,
+        scrubFraction: Double? = nil,
+        onScrubFraction: ((Double?) -> Void)? = nil
+    ) {
         self.profile = profile
+        self.totalDistanceKm = totalDistanceKm
+        self.scrubFraction = scrubFraction
+        self.onScrubFraction = onScrubFraction
     }
 
     public var body: some View {
@@ -1566,149 +1627,174 @@ public struct RideDetailElevationProfileCard: View {
         let chartShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
         let safeSamples = profile.elevationProfileMeters.filter(\.isFinite)
         let gainInt = max(0, Int(profile.elevationGainMeters.rounded()))
-        let gainText = profile.hasElevationData ? "+\(TraVerseUiStore.formatGroupedInt(gainInt)) м" : "—"
-        let peakText = profile.peakElevationMeters.map { "\(Int($0.rounded())) м" } ?? "—"
-        let gradeText = profile.hasElevationData ? String(format: "%.1f%%", profile.maxGradePercent) : "—"
+        let summaryLabel: String = {
+            if let fraction = scrubFraction, safeSamples.count >= 2 {
+                let clamped = min(max(fraction, 0.0), 1.0)
+                let idxF = clamped * Double(safeSamples.count - 1)
+                let lo = Int(floor(idxF))
+                let hi = min(safeSamples.count - 1, lo + 1)
+                let t = idxF - Double(lo)
+                let elev = safeSamples[lo] + (safeSamples[hi] - safeSamples[lo]) * t
+                let km = totalDistanceKm * clamped
+                let kmStr = String(format: "%.1f км", km).replacingOccurrences(of: ".", with: ",")
+                return "\(kmStr) · \(Int(elev.rounded())) м"
+            }
+            if profile.hasElevationData {
+                let peak = profile.peakElevationMeters.map { " · пик \(Int($0.rounded())) м" } ?? ""
+                return "Набор +\(TraVerseUiStore.formatGroupedInt(gainInt)) м\(peak)"
+            }
+            return "Нет данных высот"
+        }()
         let chartHeight = theme.metrics.touchHudPrimary + theme.metrics.touchMin
 
         VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
-            TvInverseHeaderPill(
-                title: "ПРОФИЛЬ ВЫСОТ · 48 ТОЧЕК DEM",
-                value: profile.hasElevationData ? "+\(gainInt) М" : "НЕТ ДАННЫХ"
-            )
-
-            HStack(spacing: theme.metrics.spacingSm) {
-                elevationStatCell(label: "НАБОР", value: gainText, color: theme.colors.inkPrimary)
-                elevationStatCell(label: "ПИК", value: peakText, color: theme.colors.accentAmber)
-                elevationStatCell(label: "МАКС. УКЛОН", value: gradeText, color: theme.colors.accentCorridor)
+            HStack {
+                Text("Профиль высот")
+                    .tvTextStyle(theme.typography.sectionTitle)
+                    .foregroundStyle(theme.colors.inkPrimary)
+                Spacer(minLength: theme.metrics.spacingSm)
+                Text(summaryLabel)
+                    .tvTextStyle(theme.typography.bodySecondary)
+                    .foregroundStyle(scrubFraction != nil ? theme.colors.accentPrimary : theme.colors.inkSecondary)
             }
 
-            ZStack {
-                Canvas { context, size in
-                    let w = size.width
-                    let h = size.height
-                    guard w > 0, h > 0 else { return }
+            GeometryReader { proxy in
+                ZStack {
+                    Canvas { context, size in
+                        let w = size.width
+                        let h = size.height
+                        guard w > 0, h > 0 else { return }
 
-                    let gridColor = theme.colors.borderSubtle
-                    let lineColor = theme.colors.accentCorridor
-                    let peakHaloColor = theme.colors.surfaceDock
-                    let peakDotColor = theme.colors.accentAmber
-                    let hairlinePx = sizing.hairline
-                    let strokePx = sizing.borderStrong
-                    let dotRadius = theme.metrics.spacingSm * 0.7
+                        // INVARIANT: 12pt horizontal padding inside Canvas so start/end/peak/scrub dots never clip.
+                        let padX = min(theme.metrics.spacingMd, w * 0.12)
+                        let drawW = max(1.0, w - padX * 2.0)
+                        let gridColor = theme.colors.borderSeparator
+                        let lineColor = theme.colors.accentPrimary
+                        let peakHaloColor = theme.colors.surfaceCard
+                        let peakDotColor = theme.colors.accentSecondary
+                        let hairlinePx = sizing.hairline
+                        let strokePx = sizing.borderStrong
+                        let dotRadius = theme.metrics.spacingSm * 0.65
 
-                    for frac in [CGFloat(0.25), CGFloat(0.55), CGFloat(0.85)] {
-                        var gridLine = Path()
-                        gridLine.move(to: CGPoint(x: 0, y: h * frac))
-                        gridLine.addLine(to: CGPoint(x: w, y: h * frac))
-                        context.stroke(gridLine, with: .color(gridColor), lineWidth: hairlinePx)
-                    }
-
-                    guard profile.hasElevationData, safeSamples.count >= 2,
-                          let minElev = safeSamples.min(),
-                          let maxElev = safeSamples.max() else {
-                        var dashed = Path()
-                        dashed.move(to: CGPoint(x: 0, y: h * 0.68))
-                        dashed.addLine(to: CGPoint(x: w, y: h * 0.68))
-                        context.stroke(
-                            dashed,
-                            with: .color(gridColor),
-                            style: StrokeStyle(lineWidth: strokePx, dash: [12, 8])
-                        )
-                        return
-                    }
-
-                    let span = maxElev - minElev
-                    let isFlat = span <= 0.5
-                    var peakIdx = 0
-                    var peakVal = safeSamples[0]
-                    let lastIdx = max(1, safeSamples.count - 1)
-                    var pts: [CGPoint] = []
-                    pts.reserveCapacity(safeSamples.count)
-
-                    for (idx, elev) in safeSamples.enumerated() {
-                        if elev > peakVal {
-                            peakVal = elev
-                            peakIdx = idx
+                        for frac in [CGFloat(0.25), CGFloat(0.55), CGFloat(0.85)] {
+                            var gridLine = Path()
+                            gridLine.move(to: CGPoint(x: padX, y: h * frac))
+                            gridLine.addLine(to: CGPoint(x: padX + drawW, y: h * frac))
+                            context.stroke(gridLine, with: .color(gridColor), lineWidth: hairlinePx)
                         }
-                        let x = w * CGFloat(idx) / CGFloat(lastIdx)
-                        let normalized: CGFloat = isFlat
-                            ? 0.5
-                            : CGFloat(min(max((elev - minElev) / span, 0.0), 1.0))
-                        let y = h * (0.85 - normalized * 0.65)
-                        pts.append(CGPoint(x: x, y: y))
+
+                        guard profile.hasElevationData, safeSamples.count >= 2,
+                              let minElev = safeSamples.min(),
+                              let maxElev = safeSamples.max() else {
+                            return
+                        }
+
+                        let span = maxElev - minElev
+                        let isFlat = span <= 0.5
+                        var peakIdx = 0
+                        var peakVal = safeSamples[0]
+                        let lastIdx = max(1, safeSamples.count - 1)
+                        var pts: [CGPoint] = []
+                        pts.reserveCapacity(safeSamples.count)
+
+                        for (idx, elev) in safeSamples.enumerated() {
+                            if elev > peakVal {
+                                peakVal = elev
+                                peakIdx = idx
+                            }
+                            let x = padX + drawW * CGFloat(idx) / CGFloat(lastIdx)
+                            let normalized: CGFloat = isFlat
+                                ? 0.5
+                                : CGFloat(min(max((elev - minElev) / span, 0.0), 1.0))
+                            let y = h * (0.85 - normalized * 0.65)
+                            pts.append(CGPoint(x: x, y: y))
+                        }
+
+                        var linePath = Path()
+                        linePath.move(to: pts[0])
+                        for i in 1..<pts.count {
+                            let prev = pts[i - 1]
+                            let curr = pts[i]
+                            let midX = (prev.x + curr.x) * 0.5
+                            linePath.addCurve(
+                                to: curr,
+                                control1: CGPoint(x: midX, y: prev.y),
+                                control2: CGPoint(x: midX, y: curr.y)
+                            )
+                        }
+
+                        var areaPath = linePath
+                        areaPath.addLine(to: CGPoint(x: padX + drawW, y: h))
+                        areaPath.addLine(to: CGPoint(x: padX, y: h))
+                        areaPath.closeSubpath()
+
+                        context.fill(
+                            areaPath,
+                            with: .linearGradient(
+                                Gradient(colors: [lineColor.opacity(0.24), lineColor.opacity(0.02)]),
+                                startPoint: CGPoint(x: 0, y: 0),
+                                endPoint: CGPoint(x: 0, y: h)
+                            )
+                        )
+                        context.stroke(
+                            linePath,
+                            with: .color(lineColor),
+                            style: StrokeStyle(lineWidth: strokePx, lineCap: .round, lineJoin: .round)
+                        )
+
+                        if let fraction = scrubFraction {
+                            let clamped = min(max(fraction, 0.0), 1.0)
+                            let idxF = clamped * Double(pts.count - 1)
+                            let lo = Int(floor(idxF))
+                            let hi = min(pts.count - 1, lo + 1)
+                            let t = CGFloat(idxF - Double(lo))
+                            let sx = pts[lo].x + (pts[hi].x - pts[lo].x) * t
+                            let sy = pts[lo].y + (pts[hi].y - pts[lo].y) * t
+                            var guide = Path()
+                            guide.move(to: CGPoint(x: sx, y: 0))
+                            guide.addLine(to: CGPoint(x: sx, y: h))
+                            context.stroke(guide, with: .color(lineColor.opacity(0.45)), lineWidth: hairlinePx)
+                            let dotRect = CGRect(x: sx - dotRadius, y: sy - dotRadius, width: dotRadius * 2, height: dotRadius * 2)
+                            context.fill(Path(ellipseIn: dotRect), with: .color(lineColor))
+                            context.stroke(Path(ellipseIn: dotRect), with: .color(peakHaloColor), lineWidth: strokePx)
+                        } else {
+                            let peakPt = pts[peakIdx]
+                            let haloR = dotRadius * 1.35
+                            let haloRect = CGRect(x: peakPt.x - haloR, y: peakPt.y - haloR, width: haloR * 2, height: haloR * 2)
+                            let dotRect = CGRect(x: peakPt.x - dotRadius, y: peakPt.y - dotRadius, width: dotRadius * 2, height: dotRadius * 2)
+                            context.fill(Path(ellipseIn: haloRect), with: .color(peakHaloColor))
+                            context.fill(Path(ellipseIn: dotRect), with: .color(peakDotColor))
+                        }
                     }
 
-                    var linePath = Path()
-                    linePath.move(to: pts[0])
-                    for i in 1..<pts.count {
-                        let prev = pts[i - 1]
-                        let curr = pts[i]
-                        let midX = (prev.x + curr.x) * 0.5
-                        linePath.addCurve(
-                            to: curr,
-                            control1: CGPoint(x: midX, y: prev.y),
-                            control2: CGPoint(x: midX, y: curr.y)
-                        )
+                    if !profile.hasElevationData || safeSamples.count < 2 {
+                        Text("Нет данных рельефа для этой поездки")
+                            .tvTextStyle(theme.typography.bodySecondary)
+                            .foregroundStyle(theme.colors.inkTertiary)
                     }
-
-                    var areaPath = linePath
-                    areaPath.addLine(to: CGPoint(x: w, y: h))
-                    areaPath.addLine(to: CGPoint(x: 0, y: h))
-                    areaPath.closeSubpath()
-
-                    context.fill(
-                        areaPath,
-                        with: .linearGradient(
-                            Gradient(colors: [lineColor.opacity(0.28), lineColor.opacity(0.03)]),
-                            startPoint: CGPoint(x: 0, y: 0),
-                            endPoint: CGPoint(x: 0, y: h)
-                        )
-                    )
-                    context.stroke(
-                        linePath,
-                        with: .color(lineColor),
-                        style: StrokeStyle(lineWidth: strokePx, lineCap: .round, lineJoin: .round)
-                    )
-
-                    let peakPt = pts[peakIdx]
-                    let haloR = dotRadius * 1.35
-                    let haloRect = CGRect(x: peakPt.x - haloR, y: peakPt.y - haloR, width: haloR * 2, height: haloR * 2)
-                    let dotRect = CGRect(x: peakPt.x - dotRadius, y: peakPt.y - dotRadius, width: dotRadius * 2, height: dotRadius * 2)
-                    context.fill(Path(ellipseIn: haloRect), with: .color(peakHaloColor))
-                    context.fill(Path(ellipseIn: dotRect), with: .color(peakDotColor))
                 }
-
-                if !profile.hasElevationData || safeSamples.count < 2 {
-                    Text("Нет данных рельефа (GPS / DEM)")
-                        .tvTextStyle(theme.typography.bodyCaption)
-                        .foregroundStyle(theme.colors.inkMuted)
-                }
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            guard let onScrubFraction, profile.hasElevationData, proxy.size.width > 1 else { return }
+                            let padX = min(theme.metrics.spacingMd, proxy.size.width * 0.12)
+                            let drawW = max(1.0, proxy.size.width - padX * 2.0)
+                            let frac = min(max(Double((value.location.x - padX) / drawW), 0.0), 1.0)
+                            onScrubFraction(frac)
+                        }
+                        .onEnded { _ in
+                            onScrubFraction?(nil)
+                        }
+                )
             }
             .frame(maxWidth: .infinity, minHeight: chartHeight, maxHeight: chartHeight)
-            .background(theme.colors.surfaceAtlasCard, in: chartShape)
+            .background(theme.colors.surfaceElevated, in: chartShape)
             .clipShape(chartShape)
         }
         .padding(theme.metrics.spacingLg)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(theme.colors.surfaceAtlasDock, in: cardShape)
-        .overlay(cardShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
-    }
-
-    private func elevationStatCell(label: String, value: String, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
-            Text(label)
-                .tvTextStyle(theme.typography.monoCapsule)
-                .foregroundStyle(theme.colors.inkMuted)
-                .lineLimit(1)
-            Text(value)
-                .tvTextStyle(theme.typography.monoMetricMd)
-                .fontWeight(.bold)
-                .foregroundStyle(color)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.colors.surfaceCard, in: cardShape)
     }
 }
 
@@ -1721,42 +1807,27 @@ private struct RideDetailPostcardExportCanvasView: View {
     let maskedSegments: [PersistedTrackSegment]
     let elevationProfile: RideElevationProfileSnapshot
     let activePrivacyZoneCount: Int
+    let activePrivacyRadiusMeters: Int?
 
     var body: some View {
-        let sizing = TraVerseUiLayoutMetrics(theme: theme)
         let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusXl, style: .continuous)
-        let pillShape = RoundedRectangle(cornerRadius: theme.metrics.radiusPill, style: .continuous)
         let kmText = RideHistoryUiFormatter.formatDistanceKm(ride.distanceMeters)
         let durationText = RideHistoryUiFormatter.formatDurationHuman(ride.durationMs)
         let dateText = RideHistoryUiFormatter.formatRideDateTime(startedAtMs: ride.startedAtMs)
         let gainInt = max(0, Int(elevationProfile.elevationGainMeters.rounded()))
+        let privacyLabel = RideHistoryUiFormatter.formatHiddenPrivacyZonesRu(
+            activePrivacyZoneCount,
+            radiusMeters: activePrivacyRadiusMeters
+        )
 
         VStack(spacing: theme.metrics.spacingMd) {
-            TvInverseHeaderPill(
-                title: "TRAVERSE · ИСТОРИЯ ЗАЕЗДА",
-                value: "+\(TraVerseUiStore.formatGroupedInt(ride.unlockedHexIds.count)) H3"
-            )
-
             VStack(spacing: 0) {
                 ZStack(alignment: .bottom) {
                     RideDetailFallbackTrackCanvas(displaySegments: maskedSegments)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .overlay(alignment: .topLeading) {
-                            if activePrivacyZoneCount > 0 {
-                                Text("PRIVACY ZONE MASKED")
-                                    .tvTextStyle(theme.typography.monoCapsule)
-                                    .foregroundStyle(theme.colors.inkInverse)
-                                    .padding(.horizontal, theme.metrics.spacingMd)
-                                    .padding(.vertical, theme.metrics.spacingXs)
-                                    .background(theme.colors.surfaceInversePill, in: pillShape)
-                                    .padding(theme.metrics.spacingMd)
-                            }
-                        }
 
                     TvOverlayBadge(
-                        leadingText: activePrivacyZoneCount > 0
-                            ? "Privacy Zone скрыта"
-                            : "Локальный GPS-трек",
+                        leadingText: privacyLabel,
                         trailingText: "© OpenStreetMap contributors",
                         icon: .shield,
                         surfacePreference: .opaqueFallback,
@@ -1768,39 +1839,36 @@ private struct RideDetailPostcardExportCanvasView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
-                    Text("+\(TraVerseUiStore.formatGroupedInt(ride.unlockedHexIds.count)) H3 · \(kmText)")
-                        .tvTextStyle(theme.typography.displayHero)
-                        .foregroundStyle(theme.colors.accentAmber)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-
                     Text(displayTitle)
-                        .tvTextStyle(theme.typography.headingH2)
+                        .tvTextStyle(theme.typography.titleScreen)
                         .foregroundStyle(theme.colors.inkPrimary)
                         .lineLimit(2)
 
+                    Text("\(kmText) · \(durationText) · +\(TraVerseUiStore.formatGroupedInt(ride.unlockedHexIds.count)) новых гексов")
+                        .tvTextStyle(theme.typography.metricInline)
+                        .foregroundStyle(theme.colors.accentPrimary)
+
                     HStack(spacing: theme.metrics.spacingSm) {
-                        Text("\(dateText) · \(durationText)")
-                            .tvTextStyle(theme.typography.monoCapsule)
+                        Text(dateText)
+                            .tvTextStyle(theme.typography.bodySecondary)
                             .foregroundStyle(theme.colors.inkSecondary)
                         Spacer(minLength: theme.metrics.spacingSm)
                         if elevationProfile.hasElevationData {
-                            Text("+\(gainInt) М НАБОР")
-                                .tvTextStyle(theme.typography.monoCapsule)
-                                .foregroundStyle(theme.colors.accentCorridor)
+                            Text("Набор +\(gainInt) м")
+                                .tvTextStyle(theme.typography.bodySecondary)
+                                .foregroundStyle(theme.colors.inkSecondary)
                         }
                     }
 
-                    Text("TRAVERSE · TRAVERSE-BIKE.PAGES.DEV")
-                        .tvTextStyle(theme.typography.monoCapsule)
-                        .foregroundStyle(theme.colors.inkMuted)
+                    Text("TraVerse")
+                        .tvTextStyle(theme.typography.captionMetric)
+                        .foregroundStyle(theme.colors.inkTertiary)
                 }
                 .padding(theme.metrics.spacingLg)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(theme.colors.surfaceDock)
+                .background(theme.colors.surfaceCard)
             }
             .clipShape(cardShape)
-            .overlay(cardShape.strokeBorder(theme.colors.borderSubtle, lineWidth: sizing.hairline))
         }
         .padding(theme.metrics.spacingLg)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

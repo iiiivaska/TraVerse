@@ -72,17 +72,21 @@ final class Issue173IosP1E2EPolishTests: XCTestCase {
     func testPostcardPrivacyCopyIsHonestWhenNoPrivacyZonesConfigured() {
         let unmasked = PostRideShareCardView.privacyCopy(isPrivacyZoneMasked: false, privacyZoneName: "Дом")
         XCTAssertEqual(unmasked.headerPillValue, "АТЛАС · ЛОКАЛЬНО")
-        XCTAssertEqual(unmasked.overlayLeadingText, "Privacy Zone не задана")
+        XCTAssertEqual(unmasked.overlayLeadingText, "Зона «Дом» не настроена")
         XCTAssertFalse(unmasked.showMapPrivacyPill)
         XCTAssertFalse(unmasked.headerPillValue.contains("СКРЫТ"))
         XCTAssertFalse(unmasked.overlayLeadingText.contains("скрыта"))
         XCTAssertFalse(unmasked.footerText.contains("скрыта"))
 
-        let masked = PostRideShareCardView.privacyCopy(isPrivacyZoneMasked: true, privacyZoneName: "Дом")
+        let masked = PostRideShareCardView.privacyCopy(
+            isPrivacyZoneMasked: true,
+            privacyZoneName: "Дом",
+            privacyZoneRadiusMeters: 1500
+        )
         XCTAssertEqual(masked.headerPillValue, "ДОМ СКРЫТ")
-        XCTAssertEqual(masked.overlayLeadingText, "Privacy Zone скрыта")
+        XCTAssertEqual(masked.overlayLeadingText, "Дом скрыт (1,5 км)")
         XCTAssertTrue(masked.showMapPrivacyPill)
-        XCTAssertTrue(masked.footerText.contains("Зона «Дом» скрыта"))
+        XCTAssertTrue(masked.footerText.contains("Зона «Дом» скрыта (1,5 км)"))
     }
 
     // MARK: - P1-3 Chain Scrubber Negative Offset Round-Trip

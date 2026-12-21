@@ -138,6 +138,7 @@ public enum RegionPackDisplayNameResolver {
         "ru-mow-moscow": "Москва",
         "ru-mow-moscow-center": "Москва · Центр",
         "ru-spe-saint-petersburg": "Санкт-Петербург",
+        "by-hm-minsk": "Минск",
     ]
 
     public static func localizedName(packId: String, fallback: String? = nil) -> String {
@@ -257,6 +258,11 @@ public struct RegionPackManagerSnapshot: Sendable, Equatable {
             packId: "ru-spe-saint-petersburg",
             displayName: "Санкт-Петербург",
             sizeBytes: 98 * 1024 * 1024
+        ),
+        RegionPackManagerItemSnapshot(
+            packId: "by-hm-minsk",
+            displayName: "Минск",
+            sizeBytes: 61 * 1024 * 1024
         ),
     ]
 
@@ -746,6 +752,7 @@ public struct PostRideSummaryUiSnapshot: Sendable, Equatable {
     public var districtSummaryTitle: String
     public var postcardHeroHexes: Int
     public var privacyZoneName: String
+    public var privacyZoneRadiusMeters: Int?
     public var exportConfirmed: Bool
     public var errorMessage: String?
 
@@ -769,6 +776,7 @@ public struct PostRideSummaryUiSnapshot: Sendable, Equatable {
         districtSummaryTitle: String = "Ботанический квартал · Район открыт на 52%",
         postcardHeroHexes: Int = 24,
         privacyZoneName: String = "Дом",
+        privacyZoneRadiusMeters: Int? = 500,
         exportConfirmed: Bool = false,
         errorMessage: String? = nil
     ) {
@@ -787,6 +795,7 @@ public struct PostRideSummaryUiSnapshot: Sendable, Equatable {
         self.districtSummaryTitle = districtSummaryTitle
         self.postcardHeroHexes = postcardHeroHexes
         self.privacyZoneName = privacyZoneName
+        self.privacyZoneRadiusMeters = privacyZoneRadiusMeters
         self.exportConfirmed = exportConfirmed
         self.errorMessage = errorMessage
     }
@@ -809,6 +818,7 @@ public struct PostRideSummaryUiSnapshot: Sendable, Equatable {
         districtSummaryTitle: "Заезд завершён",
         postcardHeroHexes: 0,
         privacyZoneName: "Дом",
+        privacyZoneRadiusMeters: nil,
         exportConfirmed: false,
         errorMessage: nil
     )
@@ -935,7 +945,7 @@ public struct PrivacyZoneUiSnapshot: Sendable, Equatable {
     public var errorMessage: String?
 
     public static let minHomeRadiusMeters: Int = 500
-    public static let maxRadiusMeters: Int = 1500
+    public static let maxRadiusMeters: Int = 3000
 
     public var normalizedRadius: Double {
         let span = Double(Self.maxRadiusMeters - Self.minHomeRadiusMeters)
@@ -943,20 +953,24 @@ public struct PrivacyZoneUiSnapshot: Sendable, Equatable {
         return min(max(Double(radiusMeters - Self.minHomeRadiusMeters) / span, 0.0), 1.0)
     }
 
-    public var formattedRadiusLower: String {
-        if radiusMeters >= 1000 {
-            let km = Double(radiusMeters) / 1000.0
-            return String(format: "%.1f км", km)
+    public static func formatRadiusRu(_ meters: Double) -> String {
+        let clamped = max(0, Int(meters.rounded()))
+        if clamped >= 1000 {
+            if clamped % 1000 == 0 {
+                return "\(clamped / 1000) км"
+            }
+            let km = Double(clamped) / 1000.0
+            return String(format: "%.1f км", km).replacingOccurrences(of: ".", with: ",")
         }
-        return "\(radiusMeters) м"
+        return "\(clamped) м"
+    }
+
+    public var formattedRadiusLower: String {
+        Self.formatRadiusRu(Double(radiusMeters))
     }
 
     public var formattedRadiusUpper: String {
-        if radiusMeters >= 1000 {
-            let km = Double(radiusMeters) / 1000.0
-            return String(format: "%.1f КМ", km)
-        }
-        return "\(radiusMeters) М"
+        formattedRadiusLower.uppercased()
     }
 
     public init(
@@ -1046,6 +1060,16 @@ public struct BikeGarageUiSnapshot: Sendable, Equatable {
 
     public var editingBikeId: String?
     public var editingBikeIsCreating: Bool = false
+    public var focusedMaintenanceComponent: BikeMaintenanceFocus? = nil
+    public var pendingMaintenanceUndoMessage: String? = nil
+
+    public var chainRemainingPercent: Int {
+        max(0, min(100, Int(((1.0 - chainWearFraction) * 100.0).rounded())))
+    }
+
+    public var padsRemainingPercent: Int {
+        max(0, min(100, Int(((1.0 - padsWearFraction) * 100.0).rounded())))
+    }
 
     public init(
         isLoading: Bool = false,
@@ -1493,6 +1517,25 @@ public struct RideElevationProfileSnapshot: Sendable, Equatable {
     }
 }
 
+public enum TraVerseJournalSegment: String, CaseIterable, Identifiable, Sendable, Equatable, Hashable {
+    case rides
+    case progress
+
+    public var id: String { rawValue }
+
+    public var titleRu: String {
+        switch self {
+        case .rides: return "Поездки"
+        case .progress: return "Прогресс"
+        }
+    }
+}
+
+public enum BikeMaintenanceFocus: String, Sendable, Equatable, Hashable {
+    case chain
+    case pads
+}
+
 public struct RideDetailUiSnapshot: Sendable, Equatable {
     public static let healthKitShareBlockedMessageRu =
         "Данные Apple Health хранятся только локально (Apple 5.1.3)"
@@ -1505,9 +1548,11 @@ public struct RideDetailUiSnapshot: Sendable, Equatable {
     public var displaySegments: [PersistedTrackSegment]
     public var isMaskPrivacyZonesOnPreview: Bool
     public var activePrivacyZoneCount: Int
+    public var activePrivacyRadiusMeters: Int?
     public var isExternalShareAllowed: Bool
     public var shareBlockedReason: String?
     public var elevationProfile: RideElevationProfileSnapshot
+    public var elevationScrubFraction: Double?
     public var statusMessage: String?
     public var errorMessage: String?
 
@@ -1520,9 +1565,11 @@ public struct RideDetailUiSnapshot: Sendable, Equatable {
         displaySegments: [PersistedTrackSegment] = [],
         isMaskPrivacyZonesOnPreview: Bool = true,
         activePrivacyZoneCount: Int = 0,
+        activePrivacyRadiusMeters: Int? = nil,
         isExternalShareAllowed: Bool = false,
         shareBlockedReason: String? = nil,
         elevationProfile: RideElevationProfileSnapshot = RideElevationProfileSnapshot(),
+        elevationScrubFraction: Double? = nil,
         statusMessage: String? = nil,
         errorMessage: String? = nil
     ) {
@@ -1534,9 +1581,11 @@ public struct RideDetailUiSnapshot: Sendable, Equatable {
         self.displaySegments = displaySegments
         self.isMaskPrivacyZonesOnPreview = isMaskPrivacyZonesOnPreview
         self.activePrivacyZoneCount = max(0, activePrivacyZoneCount)
+        self.activePrivacyRadiusMeters = activePrivacyRadiusMeters
         self.isExternalShareAllowed = isExternalShareAllowed
         self.shareBlockedReason = shareBlockedReason
         self.elevationProfile = elevationProfile
+        self.elevationScrubFraction = elevationScrubFraction
         self.statusMessage = statusMessage
         self.errorMessage = errorMessage
     }
