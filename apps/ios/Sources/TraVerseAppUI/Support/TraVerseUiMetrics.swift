@@ -17,9 +17,11 @@ public extension EnvironmentValues {
 struct TraVerseScrollableColumn<Content: View>: View {
     @Environment(\.tvTheme) private var theme
     @Environment(\.tvSnapshotDisableScroll) private var disableScroll
+    private let bottomInsetExtra: TvDimension
     private let content: Content
 
-    init(@ViewBuilder content: () -> Content) {
+    init(bottomInsetExtra: TvDimension = 0, @ViewBuilder content: () -> Content) {
+        self.bottomInsetExtra = bottomInsetExtra
         self.content = content()
     }
 
@@ -28,7 +30,8 @@ struct TraVerseScrollableColumn<Content: View>: View {
             content
         }
         .padding(.horizontal, theme.metrics.safeAreaSide)
-        .padding(.vertical, theme.metrics.spacingLg)
+        .padding(.top, theme.metrics.spacingLg)
+        .padding(.bottom, theme.metrics.spacingLg + bottomInsetExtra)
         .frame(maxWidth: .infinity, alignment: .leading)
 
         if disableScroll {
@@ -68,11 +71,18 @@ struct TraVerseUiLayoutMetrics {
     var mapShortHeroHeight: TvDimension { metrics.touchHudPrimary * 6 }
     var postcardMapHeight: TvDimension { metrics.touchHudPrimary * 5 }
     var garageBackdropHeight: TvDimension { metrics.touchHudPrimary * 5 + metrics.spacing2xl }
-    var bikeShowcaseHeight: TvDimension { metrics.touchHudPrimary * 2 + metrics.spacingXs + borderStrong }
+    // TraVerse 2.0 §5.5: 220pt airy 3D bike showroom (touchHudPrimary=64 * 3 + spacingXl=20 + spacingSm=8 = 220pt)
+    var bikeShowcaseHeight: TvDimension { metrics.touchHudPrimary * 3 + metrics.spacingXl + metrics.spacingSm }
     var elevationChartHeight: TvDimension { metrics.touchHudSecondary * 2 }
     var switcherMaxWidth: TvDimension { metrics.touchHudPrimary * 3 + metrics.spacingLg }
     var compactPillMinWidth: TvDimension { metrics.touchMin + metrics.spacing2xl }
     var tabIconSize: TvDimension { metrics.spacingLg + borderStrong }
+    var floatingTabBarHeight: TvDimension { metrics.touchHudSecondary + metrics.spacingXs }
+    var floatingTabBarRadius: TvDimension { metrics.radiusXl + metrics.spacingXs }
+    var floatingTabBarClearance: TvDimension { metrics.touchHudPrimary * 2 }
+    var primaryCtaHeight: TvDimension { metrics.touchMin + metrics.spacingXs + borderStrong }
+    var progressBarHeight: TvDimension { metrics.spacingXs + borderStrong }
+    var themeTileHeight: TvDimension { metrics.touchHudSecondary + metrics.spacingXs }
 }
 
 public enum TraVerseMapBackdropStyle: Sendable, Equatable {
@@ -97,6 +107,7 @@ public struct TraVerseMapViewportContext: Sendable, Equatable {
     public let privacyZoneMasked: Bool
     public let privacyRadiusMeters: Int
     public let privacyRadiusFraction: Double
+    public let isPrivacyZoneCenterLocked: Bool
     public let isGpsSignalLost: Bool
     public let isLocationAuthorized: Bool
     public let mapFogTokens: TvMapFogTokens
@@ -121,6 +132,7 @@ public struct TraVerseMapViewportContext: Sendable, Equatable {
         privacyZoneMasked: Bool,
         privacyRadiusMeters: Int,
         privacyRadiusFraction: Double,
+        isPrivacyZoneCenterLocked: Bool = false,
         isGpsSignalLost: Bool,
         isLocationAuthorized: Bool = false,
         mapFogTokens: TvMapFogTokens,
@@ -144,6 +156,7 @@ public struct TraVerseMapViewportContext: Sendable, Equatable {
         self.privacyZoneMasked = privacyZoneMasked
         self.privacyRadiusMeters = privacyRadiusMeters
         self.privacyRadiusFraction = privacyRadiusFraction
+        self.isPrivacyZoneCenterLocked = isPrivacyZoneCenterLocked
         self.isGpsSignalLost = isGpsSignalLost
         self.isLocationAuthorized = isLocationAuthorized
         self.mapFogTokens = mapFogTokens
@@ -565,15 +578,18 @@ struct TraVerseElevationProfileChart: View {
                     let h = size.height
                     guard w > 0, h > 0 else { return }
 
-                    let pts = normalized.points.map { CGPoint(x: w * $0.x, y: h * $0.y) }
+                    // INVARIANT: 12pt horizontal inset inside Canvas so edge scrubber/peak dots never clip against chart bounds.
+                    let padX = min(theme.metrics.spacingMd, w * 0.12)
+                    let drawW = max(1.0, w - padX * 2.0)
+                    let pts = normalized.points.map { CGPoint(x: padX + drawW * $0.x, y: h * $0.y) }
                     guard pts.count >= 2 else { return }
 
                     var area = Path()
-                    area.move(to: CGPoint(x: 0, y: h))
+                    area.move(to: CGPoint(x: padX, y: h))
                     for pt in pts {
                         area.addLine(to: pt)
                     }
-                    area.addLine(to: CGPoint(x: w, y: h))
+                    area.addLine(to: CGPoint(x: padX + drawW, y: h))
                     area.closeSubpath()
                     context.fill(area, with: .color(theme.colors.accentPrimaryTint))
 
@@ -763,52 +779,52 @@ struct TraVerseBottomTabBar: View {
     var body: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
         let activeTab = store.activePrimaryTab
-        let pillShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
+        let pillShape = RoundedRectangle(cornerRadius: theme.metrics.radiusXl, style: .continuous)
 
-        VStack(spacing: 0) {
-            Rectangle()
-                .fill(theme.colors.borderSeparator)
-                .frame(height: sizing.hairline)
-
-            HStack(spacing: theme.metrics.spacingXs) {
-                ForEach(TraVersePrimaryTab.allCases) { tab in
-                    let isSelected = tab == activeTab
-                    Button {
-                        TvHaptics.trigger(.selection)
-                        withAnimation(TvMotion.resolvedEaseOut(TvMotion.tabSwitch, reduceMotion: reduceMotion)) {
-                            store.selectTab(tab)
-                        }
-                    } label: {
-                        VStack(spacing: theme.metrics.spacingXs) {
-                            TraVerseTabIconView(
-                                tab: tab,
-                                size: sizing.tabIconSize,
-                                color: isSelected ? theme.colors.accentPrimary : theme.colors.inkSecondary,
-                                filled: isSelected
-                            )
-                            Text(tab.title)
-                                .tvTextStyle(theme.typography.captionMetric)
-                                .foregroundStyle(isSelected ? theme.colors.accentPrimary : theme.colors.inkSecondary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin)
-                        .padding(.vertical, theme.metrics.spacingXs)
-                        .background(
-                            isSelected ? theme.colors.accentPrimaryTint : Color.clear,
-                            in: pillShape
-                        )
+        HStack(spacing: theme.metrics.spacingXs) {
+            ForEach(TraVersePrimaryTab.allCases) { tab in
+                let isSelected = tab == activeTab
+                Button {
+                    TvHaptics.trigger(.selection)
+                    withAnimation(TvMotion.resolvedEaseOut(TvMotion.tabSwitch, reduceMotion: reduceMotion)) {
+                        store.selectTab(tab)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(tab.title)
-                    .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+                } label: {
+                    VStack(spacing: theme.metrics.spacingXs) {
+                        TraVerseTabIconView(
+                            tab: tab,
+                            size: sizing.tabIconSize,
+                            color: isSelected ? theme.colors.accentPrimary : theme.colors.inkSecondary,
+                            filled: isSelected
+                        )
+                        Text(tab.title)
+                            .tvTextStyle(theme.typography.captionMetric)
+                            .foregroundStyle(isSelected ? theme.colors.accentPrimary : theme.colors.inkSecondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin)
+                    .padding(.vertical, theme.metrics.spacingXs)
+                    .background(
+                        isSelected ? theme.colors.accentPrimaryTint : Color.clear,
+                        in: pillShape
+                    )
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(tab.title)
+                .accessibilityAddTraits(isSelected ? [.isSelected] : [])
             }
-            .padding(.horizontal, theme.metrics.spacingSm)
-            .padding(.top, theme.metrics.spacingSm)
-            .padding(.bottom, theme.metrics.spacingSm)
-            .background(theme.colors.surfaceCard)
         }
+        .padding(.horizontal, theme.metrics.spacingSm)
+        .frame(minHeight: sizing.floatingTabBarHeight)
+        .tvSurfaceGlass(
+            role: .dock,
+            cornerRadius: sizing.floatingTabBarRadius,
+            preference: store.surfaceGlassPreference,
+            overrideReduceTransparency: store.overrideReduceTransparency
+        )
+        .padding(.horizontal, theme.metrics.spacingMd + sizing.borderStrong)
+        .padding(.bottom, theme.metrics.spacingSm)
     }
 }
 
@@ -854,7 +870,7 @@ struct BikeShowcaseSlot3DReady: View {
     let padsWearFraction: Double
     let initialPreset: Bike3DCameraPreset
     let reduceMotionOverride: Bool?
-    let onEdit: () -> Void
+    let onFocusComponent: ((BikeMaintenanceFocus) -> Void)?
 
     @State private var showcaseState: Bike3DShowcaseState
     @State private var animatedYaw: Double
@@ -863,6 +879,7 @@ struct BikeShowcaseSlot3DReady: View {
     @State private var targetProfile: BikeValhallaProfile
     @State private var morphProgress: Double = 1.0
     @State private var dragStartYaw: Double?
+    @State private var hasInteractedWithStage: Bool = false
     #if !canImport(UIKit)
     @State private var dragAxisLock: DragAxisLock = .undecided
     #endif
@@ -873,14 +890,14 @@ struct BikeShowcaseSlot3DReady: View {
         padsWearFraction: Double = 0.0,
         initialPreset: Bike3DCameraPreset = .threeQuarter,
         reduceMotionOverride: Bool? = nil,
-        onEdit: @escaping () -> Void
+        onFocusComponent: ((BikeMaintenanceFocus) -> Void)? = nil
     ) {
         self.profile = profile
         self.chainWearFraction = chainWearFraction
         self.padsWearFraction = padsWearFraction
         self.initialPreset = initialPreset
         self.reduceMotionOverride = reduceMotionOverride
-        self.onEdit = onEdit
+        self.onFocusComponent = onFocusComponent
         let initial = Bike3DShowcaseState(preset: initialPreset, showPresetLabel: false)
         _showcaseState = State(initialValue: initial)
         _animatedYaw = State(initialValue: Double(initial.yawRadians))
@@ -895,17 +912,12 @@ struct BikeShowcaseSlot3DReady: View {
 
     var body: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
-        let slotShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
-        let badgeShape = RoundedRectangle(cornerRadius: theme.metrics.radiusPill, style: .continuous)
-        let isDark = theme.mode == .atlasDark
+        let slotShape = RoundedRectangle(cornerRadius: theme.metrics.radiusXl, style: .continuous)
         let chainFloat = Float(chainWearFraction)
         let padsFloat = Float(padsWearFraction)
         let chainSeverity = ProceduralBike3DModel.wearSeverity(chainFloat)
         let padsSeverity = ProceduralBike3DModel.wearSeverity(padsFloat)
-        let chainColor = Bike3DShowcaseLogic.wearSeverityColor(chainSeverity, colors: theme.colors)
-        let padsColor = Bike3DShowcaseLogic.wearSeverityColor(padsSeverity, colors: theme.colors)
-        let dotSize = theme.metrics.spacingXs + sizing.borderStrong
-        let wearAccessibility = "Износ цепи: \(Bike3DShowcaseLogic.wearStatusLabelRu(chainSeverity)); тормозные колодки: \(Bike3DShowcaseLogic.wearStatusLabelRu(padsSeverity))"
+        let wearAccessibility = "Интерактивный 3D-велосипед. Цепь: \(Bike3DShowcaseLogic.wearStatusLabelRu(chainSeverity)); тормозные колодки: \(Bike3DShowcaseLogic.wearStatusLabelRu(padsSeverity)). Свайпните горизонтально для вращения или нажмите на узел для перехода к износу."
 
         let bikeCanvas = ProceduralBike3DCanvas(
             fromProfile: fromProfile,
@@ -920,21 +932,22 @@ struct BikeShowcaseSlot3DReady: View {
         .accessibilityHidden(true)
 
         GeometryReader { geometry in
+            let canvasSize = geometry.size
             #if !canImport(UIKit)
-            let slotWidth = max(Float(geometry.size.width), 1.0)
-            #else
-            let _ = geometry.size.width
+            let slotWidth = max(Float(canvasSize.width), 1.0)
             #endif
 
-            ZStack {
+            ZStack(alignment: .topTrailing) {
                 bikeCanvas
 
                 #if canImport(UIKit)
                 Bike3DHorizontalPanOverlay(
                     onDragStart: {
                         dragStartYaw = animatedYaw
-                        if showcaseState.showPresetLabel {
-                            showcaseState.showPresetLabel = false
+                        if !hasInteractedWithStage {
+                            withAnimation(TvMotion.resolvedEaseOut(TvMotion.tabSwitch, reduceMotion: effectiveReduceMotion)) {
+                                hasInteractedWithStage = true
+                            }
                         }
                     },
                     onDragChanged: { translationX, width in
@@ -955,12 +968,23 @@ struct BikeShowcaseSlot3DReady: View {
                             }
                         }
                         showcaseState.yawRadians = ProceduralBike3DModel.normalizeYawRadians(Float(animatedYaw))
-                        showcaseState.showPresetLabel = false
                     }
+                )
+                .simultaneousGesture(
+                    SpatialTapGesture()
+                        .onEnded { value in
+                            handleStageTap(at: value.location, canvasSize: canvasSize)
+                        }
                 )
                 #else
                 Color.clear
                     .contentShape(Rectangle())
+                    .simultaneousGesture(
+                        SpatialTapGesture()
+                            .onEnded { value in
+                                handleStageTap(at: value.location, canvasSize: canvasSize)
+                            }
+                    )
                     .simultaneousGesture(
                         DragGesture(minimumDistance: 10, coordinateSpace: .local)
                             .onChanged { value in
@@ -970,8 +994,8 @@ struct BikeShowcaseSlot3DReady: View {
                                     if abs(dx) >= abs(dy) * 1.15 {
                                         dragAxisLock = .horizontal
                                         dragStartYaw = animatedYaw
-                                        if showcaseState.showPresetLabel {
-                                            showcaseState.showPresetLabel = false
+                                        if !hasInteractedWithStage {
+                                            hasInteractedWithStage = true
                                         }
                                     } else {
                                         dragAxisLock = .vertical
@@ -999,113 +1023,30 @@ struct BikeShowcaseSlot3DReady: View {
                                     }
                                 }
                                 showcaseState.yawRadians = ProceduralBike3DModel.normalizeYawRadians(Float(animatedYaw))
-                                showcaseState.showPresetLabel = false
                             }
                     )
                 #endif
 
-                VStack(spacing: 0) {
-                    HStack(alignment: .center) {
-                        Button {
-                            let nextState = Bike3DShowcaseLogic.cyclePreset(showcaseState)
-                            showcaseState = nextState
-                            if Bike3DShowcaseLogic.shouldAnimateTransition(reduceMotion: effectiveReduceMotion) {
-                                let delta = Bike3DShowcaseLogic.shortestAngularDelta(
-                                    from: Float(animatedYaw),
-                                    to: nextState.yawRadians
-                                )
-                                withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
-                                    animatedYaw += Double(delta)
-                                    animatedPitch = Double(nextState.pitchRadians)
-                                }
-                            } else {
-                                animatedYaw = Double(nextState.yawRadians)
-                                animatedPitch = Double(nextState.pitchRadians)
-                            }
-                        } label: {
-                            Text(showcaseState.pillLabel)
-                                .tvTextStyle(theme.typography.monoCapsule)
-                                .foregroundStyle(theme.colors.inkPrimary)
-                                .padding(.horizontal, theme.metrics.spacingSm)
-                                .padding(.vertical, theme.metrics.spacingXs)
-                                .background(theme.colors.surfaceAtlasDock.opacity(0.90), in: badgeShape)
-                                .overlay(badgeShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
-                                .frame(minWidth: theme.metrics.touchMin, minHeight: theme.metrics.touchMin, alignment: .leading)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Ракурс 3D велосипеда: \(showcaseState.preset.shortLabelRu). Нажмите для смены угла обзора")
-
-                        Spacer(minLength: theme.metrics.spacingSm)
-
-                        Button(action: onEdit) {
-                            Text("Изм.")
-                                .tvTextStyle(theme.typography.monoCapsule)
-                                .foregroundStyle(theme.colors.inkPrimary)
-                                .padding(.horizontal, theme.metrics.spacingMd)
-                                .padding(.vertical, theme.metrics.spacingXs)
-                                .background(theme.colors.surfaceAtlasDock, in: badgeShape)
-                                .overlay(badgeShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
-                                .frame(minWidth: theme.metrics.touchMin, minHeight: theme.metrics.touchMin)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Изменить велосипед")
-                    }
-                    .padding(.horizontal, theme.metrics.spacingSm)
-
-                    Spacer(minLength: 0)
-
-                    HStack(alignment: .center, spacing: theme.metrics.spacingSm) {
-                        Text(profile.upperTag)
-                            .tvTextStyle(theme.typography.monoCapsule)
-                            .foregroundStyle(theme.colors.inkMuted)
-                            .lineLimit(1)
-
-                        Spacer(minLength: theme.metrics.spacingSm)
-
-                        HStack(spacing: theme.metrics.spacingSm) {
-                            HStack(spacing: theme.metrics.spacingXs) {
-                                Circle()
-                                    .fill(chainColor)
-                                    .frame(width: dotSize, height: dotSize)
-                                Text("Цепь")
-                                    .tvTextStyle(theme.typography.monoCapsule)
-                                    .foregroundStyle(theme.colors.inkSecondary)
-                                    .lineLimit(1)
-                            }
-                            HStack(spacing: theme.metrics.spacingXs) {
-                                Circle()
-                                    .fill(padsColor)
-                                    .frame(width: dotSize, height: dotSize)
-                                Text("Торм.")
-                                    .tvTextStyle(theme.typography.monoCapsule)
-                                    .foregroundStyle(theme.colors.inkSecondary)
-                                    .lineLimit(1)
-                            }
-                        }
-                        .padding(.horizontal, theme.metrics.spacingSm)
-                        .padding(.vertical, theme.metrics.spacingXs)
-                        .background(theme.colors.surfaceAtlasDock.opacity(0.90), in: badgeShape)
-                        .overlay(badgeShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(wearAccessibility)
-                    }
-                    .padding(.horizontal, theme.metrics.spacingMd)
-                    .padding(.bottom, theme.metrics.spacingXs)
+                // TraVerse 2.0 §5.5: Zero 4-corner badge clutter — ONLY 1 quiet rotate.3d cue fading out after first drag.
+                if !hasInteractedWithStage {
+                    TvIconView(.rotate3d, size: theme.metrics.spacingXl, color: theme.colors.inkTertiary, weight: .medium)
+                        .padding(theme.metrics.spacingMd)
+                        .transition(.opacity)
+                        .allowsHitTesting(false)
                 }
             }
         }
         .frame(maxWidth: .infinity, minHeight: sizing.bikeShowcaseHeight, maxHeight: sizing.bikeShowcaseHeight)
-        .background(isDark ? theme.colors.surfaceBase : theme.colors.surfaceAtlasCard, in: slotShape)
-        .overlay(slotShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
+        .background(theme.colors.surfaceCard, in: slotShape)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(wearAccessibility)
         .onChange(of: profile) { newProfile in
             guard newProfile != targetProfile else { return }
             fromProfile = targetProfile
             targetProfile = newProfile
             if Bike3DShowcaseLogic.shouldAnimateTransition(reduceMotion: effectiveReduceMotion) {
                 morphProgress = 0.0
-                withAnimation(.easeInOut(duration: 0.32)) {
+                withAnimation(TvMotion.resolved(TvMotion.profileMorph, reduceMotion: effectiveReduceMotion)) {
                     morphProgress = 1.0
                 }
             } else {
@@ -1114,10 +1055,32 @@ struct BikeShowcaseSlot3DReady: View {
             }
         }
     }
+
+    private func handleStageTap(at point: CGPoint, canvasSize: CGSize) {
+        guard let onFocusComponent else { return }
+        if let hitRole = Bike3DShowcaseLogic.hitTestWearComponent(
+            tapPoint: point,
+            canvasSize: canvasSize,
+            profile: targetProfile,
+            yawRadians: Float(animatedYaw),
+            pitchRadians: Float(animatedPitch)
+        ) {
+            TvHaptics.trigger(.selection)
+            switch hitRole {
+            case .chainDrivetrain:
+                onFocusComponent(.chain)
+            case .brakeCalipersRotors:
+                onFocusComponent(.pads)
+            default:
+                break
+            }
+        }
+    }
 }
 
 struct TraVerseGarageBikeHeroCard: View {
     @Environment(\.tvTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let bikeName: String
     let profile: BikeValhallaProfile
@@ -1128,6 +1091,7 @@ struct TraVerseGarageBikeHeroCard: View {
     let padsWearFraction: Double
     let onEdit: () -> Void
     let onSelectProfile: (BikeValhallaProfile) -> Void
+    let onFocusComponent: ((BikeMaintenanceFocus) -> Void)?
 
     init(
         bikeName: String,
@@ -1138,7 +1102,8 @@ struct TraVerseGarageBikeHeroCard: View {
         chainWearFraction: Double = 0.0,
         padsWearFraction: Double = 0.0,
         onEdit: @escaping () -> Void,
-        onSelectProfile: @escaping (BikeValhallaProfile) -> Void
+        onSelectProfile: @escaping (BikeValhallaProfile) -> Void,
+        onFocusComponent: ((BikeMaintenanceFocus) -> Void)? = nil
     ) {
         self.bikeName = bikeName
         self.profile = profile
@@ -1149,100 +1114,145 @@ struct TraVerseGarageBikeHeroCard: View {
         self.padsWearFraction = padsWearFraction
         self.onEdit = onEdit
         self.onSelectProfile = onSelectProfile
+        self.onFocusComponent = onFocusComponent
     }
 
     var body: some View {
-        let sizing = TraVerseUiLayoutMetrics(theme: theme)
-        let cardShape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
-        let pillShape = RoundedRectangle(cornerRadius: theme.metrics.radiusPill, style: .continuous)
         let segmentShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd, style: .continuous)
-        let subtitlePrefix = isDefault ? "Основной · " : ""
+        let segmentContainerShape = RoundedRectangle(cornerRadius: theme.metrics.radiusMd + theme.metrics.spacingXs, style: .continuous)
+        let distanceSubtitle = Self.formatTotalDistanceSubtitle(totalDistanceLabel)
 
-        VStack(alignment: .leading, spacing: theme.metrics.spacingMd) {
-            HStack(alignment: .top, spacing: theme.metrics.spacingSm) {
-                VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
-                    Text(bikeName)
-                        .tvTextStyle(theme.typography.headingH2)
-                        .foregroundStyle(theme.colors.inkPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    Text("\(subtitlePrefix)\(rideCount) заездов")
-                        .tvTextStyle(theme.typography.bodyCaption)
-                        .foregroundStyle(theme.colors.inkSecondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                Text(totalDistanceLabel)
-                    .tvTextStyle(theme.typography.monoCapsule)
-                    .foregroundStyle(theme.colors.inkPrimary)
-                    .padding(.horizontal, theme.metrics.spacingSm)
-                    .padding(.vertical, theme.metrics.spacingXs)
-                    .background(theme.colors.surfaceAtlasCard, in: pillShape)
-                    .overlay(pillShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
-            }
-
+        VStack(alignment: .leading, spacing: theme.metrics.spacingLg) {
             BikeShowcaseSlot3DReady(
                 profile: profile,
                 chainWearFraction: chainWearFraction,
                 padsWearFraction: padsWearFraction,
-                onEdit: onEdit
+                onFocusComponent: onFocusComponent
             )
 
-            VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
-                HStack {
-                    Text("ПРОФИЛЬ VALHALLA")
-                        .tvTextStyle(theme.typography.monoCapsule)
-                        .foregroundStyle(theme.colors.inkMuted)
-                    Spacer(minLength: theme.metrics.spacingSm)
-                    Text("Для квестов")
-                        .tvTextStyle(theme.typography.bodyCaption)
-                        .foregroundStyle(theme.colors.inkMuted)
+            HStack(alignment: .center, spacing: theme.metrics.spacingSm) {
+                VStack(alignment: .leading, spacing: theme.metrics.spacingXs) {
+                    Text(bikeName)
+                        .tvTextStyle(theme.typography.titleScreen)
+                        .foregroundStyle(theme.colors.inkPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Text(distanceSubtitle)
+                        .tvTextStyle(theme.typography.bodySecondary)
+                        .foregroundStyle(theme.colors.inkSecondary)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-                HStack(spacing: theme.metrics.spacingXs) {
-                    ForEach([BikeValhallaProfile.lightGravel, .road, .city, .mtb]) { item in
-                        let isSelected = item == profile
-                        let shortTitle: String = {
-                            switch item {
-                            case .lightGravel: return "Гравел"
-                            case .road: return "Шоссе"
-                            case .city: return "Город"
-                            case .mtb: return "MTB"
-                            }
-                        }()
+                Button(action: onEdit) {
+                    Image(systemName: "pencil")
+                        .font(theme.typography.symbolFont(size: theme.metrics.spacingLg, weight: .medium))
+                        .foregroundStyle(theme.colors.inkPrimary)
+                        .frame(width: theme.metrics.touchMin, height: theme.metrics.touchMin)
+                        .background(theme.colors.surfaceElevated, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Редактировать велосипед")
+            }
 
-                        Button {
-                            onSelectProfile(item)
-                        } label: {
-                            Text(shortTitle)
-                                .tvTextStyle(theme.typography.bodyCaption)
-                                .fontWeight(isSelected ? .semibold : .medium)
-                                .foregroundStyle(isSelected ? theme.colors.accentCorridor : theme.colors.inkSecondary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.85)
-                                .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin)
-                                .background(
-                                    isSelected ? theme.colors.accentCobaltTint : theme.colors.surfaceAtlasCard,
-                                    in: segmentShape
-                                )
-                                .overlay(
-                                    segmentShape.strokeBorder(
-                                        isSelected ? theme.colors.borderFocus : theme.colors.borderAtlasSubtle,
-                                        lineWidth: isSelected ? sizing.borderMedium : sizing.hairline
-                                    )
-                                )
+            HStack(spacing: theme.metrics.spacingXs) {
+                ForEach([BikeValhallaProfile.lightGravel, .road, .city, .mtb]) { item in
+                    let isSelected = item == profile
+                    let shortTitle: String = {
+                        switch item {
+                        case .lightGravel: return "Гравел"
+                        case .road: return "Шоссе"
+                        case .city: return "Город"
+                        case .mtb: return "MTB"
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Профиль Valhalla: \(shortTitle)")
-                        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+                    }()
+
+                    Button {
+                        TvHaptics.trigger(.selection)
+                        withAnimation(TvMotion.resolved(TvMotion.profileMorph, reduceMotion: reduceMotion)) {
+                            onSelectProfile(item)
+                        }
+                    } label: {
+                        Text(shortTitle)
+                            .tvTextStyle(theme.typography.bodySecondary)
+                            .fontWeight(isSelected ? .semibold : .regular)
+                            .foregroundStyle(isSelected ? theme.colors.inkPrimary : theme.colors.inkSecondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                            .frame(maxWidth: .infinity, minHeight: theme.metrics.touchMin)
+                            .background(
+                                isSelected ? theme.colors.surfaceCard : Color.clear,
+                                in: segmentShape
+                            )
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Профиль маршрутов: \(shortTitle)")
+                    .accessibilityAddTraits(isSelected ? [.isSelected] : [])
                 }
             }
+            .padding(theme.metrics.spacingXs)
+            .background(theme.colors.surfaceElevated, in: segmentContainerShape)
         }
-        .padding(theme.metrics.spacingLg)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(theme.colors.surfaceAtlasDock, in: cardShape)
-        .overlay(cardShape.strokeBorder(theme.colors.borderAtlasSubtle, lineWidth: sizing.hairline))
+    }
+
+    private static func formatTotalDistanceSubtitle(_ rawLabel: String) -> String {
+        let lower = rawLabel
+            .replacingOccurrences(of: " КМ", with: " км")
+            .replacingOccurrences(of: ".", with: ",")
+        return "\(lower) за всё время"
+    }
+}
+
+struct TraVerseAccentPrimaryButton: View {
+    @Environment(\.tvTheme) private var theme
+
+    let title: String
+    let leadingIcon: TvIcon?
+    let isLoading: Bool
+    let isDisabled: Bool
+    let action: () -> Void
+
+    init(
+        title: String,
+        leadingIcon: TvIcon? = nil,
+        isLoading: Bool = false,
+        isDisabled: Bool = false,
+        action: @escaping () -> Void
+    ) {
+        self.title = title
+        self.leadingIcon = leadingIcon
+        self.isLoading = isLoading
+        self.isDisabled = isDisabled
+        self.action = action
+    }
+
+    var body: some View {
+        let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        let shape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
+
+        Button {
+            guard !isLoading && !isDisabled else { return }
+            TvHaptics.trigger(.lightImpact)
+            action()
+        } label: {
+            HStack(spacing: theme.metrics.spacingSm) {
+                if isLoading {
+                    ProgressView()
+                        .tint(theme.colors.inkOnAccent)
+                } else if let leadingIcon {
+                    TvIconView(leadingIcon, size: theme.metrics.spacingLg, color: theme.colors.inkOnAccent, weight: .semibold)
+                }
+                Text(title)
+                    .tvTextStyle(theme.typography.buttonLabel)
+                    .foregroundStyle(theme.colors.inkOnAccent)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, minHeight: sizing.primaryCtaHeight)
+            .background(theme.colors.accentPrimary, in: shape)
+            .opacity(isDisabled ? 0.55 : 1.0)
+        }
+        .buttonStyle(.plain)
+        .disabled(isLoading || isDisabled)
     }
 }
 

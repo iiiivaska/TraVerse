@@ -93,43 +93,43 @@ final class GarageBike3DShowcaseTests: XCTestCase {
             let raw = theme.colors.raw
             let colors = theme.colors
 
-            XCTAssertEqual(Bike3DShowcaseLogic.wearRGBAForFraction(0.0, rawColors: raw), raw.accentRecordGreen)
-            XCTAssertEqual(Bike3DShowcaseLogic.wearRGBAForFraction(0.69, rawColors: raw), raw.accentRecordGreen)
-            XCTAssertEqual(Bike3DShowcaseLogic.wearRGBAForFraction(0.70, rawColors: raw), raw.accentAmber)
-            XCTAssertEqual(Bike3DShowcaseLogic.wearRGBAForFraction(0.94, rawColors: raw), raw.accentAmber)
-            XCTAssertEqual(Bike3DShowcaseLogic.wearRGBAForFraction(0.95, rawColors: raw), raw.hudTimerRed)
-            XCTAssertEqual(Bike3DShowcaseLogic.wearRGBAForFraction(1.25, rawColors: raw), raw.hudTimerRed)
+            XCTAssertEqual(Bike3DShowcaseLogic.wearRGBAForFraction(0.0, rawColors: raw), raw.wearOk)
+            XCTAssertEqual(Bike3DShowcaseLogic.wearRGBAForFraction(0.59, rawColors: raw), raw.wearOk)
+            XCTAssertEqual(Bike3DShowcaseLogic.wearRGBAForFraction(0.60, rawColors: raw), raw.wearSoon)
+            XCTAssertEqual(Bike3DShowcaseLogic.wearRGBAForFraction(0.84, rawColors: raw), raw.wearSoon)
+            XCTAssertEqual(Bike3DShowcaseLogic.wearRGBAForFraction(0.85, rawColors: raw), raw.wearOverdue)
+            XCTAssertEqual(Bike3DShowcaseLogic.wearRGBAForFraction(1.25, rawColors: raw), raw.wearOverdue)
 
             let chainOverdue = Bike3DShowcaseLogic.roleBaseColor(
                 .chainDrivetrain,
                 colors: colors,
-                chainWearFraction: 0.98,
+                chainWearFraction: 0.90,
                 padsWearFraction: 0.18
             )
             let padsOk = Bike3DShowcaseLogic.roleBaseColor(
                 .brakeCalipersRotors,
                 colors: colors,
-                chainWearFraction: 0.98,
+                chainWearFraction: 0.90,
                 padsWearFraction: 0.18
             )
-            XCTAssertEqual(chainOverdue, colors.hudTimerRed)
-            XCTAssertEqual(padsOk, colors.accentRecordGreen)
+            XCTAssertEqual(chainOverdue, colors.wearOverdue)
+            XCTAssertEqual(padsOk, colors.wearOk)
             XCTAssertNotEqual(chainOverdue, padsOk)
 
             let chainOk = Bike3DShowcaseLogic.roleBaseColor(
                 .chainDrivetrain,
                 colors: colors,
                 chainWearFraction: 0.25,
-                padsWearFraction: 0.80
+                padsWearFraction: 0.72
             )
             let padsDueSoon = Bike3DShowcaseLogic.roleBaseColor(
                 .brakeCalipersRotors,
                 colors: colors,
                 chainWearFraction: 0.25,
-                padsWearFraction: 0.80
+                padsWearFraction: 0.72
             )
-            XCTAssertEqual(chainOk, colors.accentRecordGreen)
-            XCTAssertEqual(padsDueSoon, colors.accentAmber)
+            XCTAssertEqual(chainOk, colors.wearOk)
+            XCTAssertEqual(padsDueSoon, colors.wearSoon)
         }
 
         XCTAssertEqual(Bike3DShowcaseLogic.wearStatusLabelRu(.ok), "норма")

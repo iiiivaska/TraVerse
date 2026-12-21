@@ -227,11 +227,22 @@ public struct MilestonePostcardSpec: Equatable, Sendable, CustomStringConvertibl
     public let headerBadgeText: String
     public let privacyBadgeText: String
     public let privacySummaryText: String
+    public let privacyRadiusMeters: Int?
     public let showPrivacyZoneChip: Bool
     public let attributionText: String
     public let dots: [MilestoneHexDot]
     public let privacyZoneMarkers: [MilestoneNormalizedPoint]
     public let maskedOutHexCount: Int
+
+    public var privacyStatusLabelRu: String {
+        guard showPrivacyZoneChip else {
+            return "Зона «Дом» не настроена"
+        }
+        if let radius = privacyRadiusMeters {
+            return "Дом скрыт (\(PrivacyZoneUiSnapshot.formatRadiusRu(Double(radius))))"
+        }
+        return "Дом скрыт"
+    }
 
     public var description: String { "MilestonePostcardSpec(<redacted>)" }
     public var debugDescription: String { "MilestonePostcardSpec(<redacted>)" }
@@ -245,6 +256,7 @@ public struct MilestonePostcardSpec: Equatable, Sendable, CustomStringConvertibl
         headerBadgeText: String,
         privacyBadgeText: String,
         privacySummaryText: String,
+        privacyRadiusMeters: Int? = nil,
         showPrivacyZoneChip: Bool,
         attributionText: String = "© OpenStreetMap contributors",
         dots: [MilestoneHexDot] = [],
@@ -259,6 +271,7 @@ public struct MilestonePostcardSpec: Equatable, Sendable, CustomStringConvertibl
         self.headerBadgeText = headerBadgeText
         self.privacyBadgeText = privacyBadgeText
         self.privacySummaryText = privacySummaryText
+        self.privacyRadiusMeters = privacyRadiusMeters
         self.showPrivacyZoneChip = showPrivacyZoneChip
         self.attributionText = attributionText
         self.dots = dots
@@ -602,17 +615,25 @@ public enum TerritoryMilestoneEvaluator {
             achievementBadge = "ДОСТИЖЕНИЯ · \(dashboard.unlockedAchievementsCount)/\(dashboard.totalAchievementsCount)"
         }
 
+        let primaryZoneRadiusMeters: Int? = activeZones
+            .map { Int($0.radiusMeters.rounded()) }
+            .max()
+        let formattedRadius = primaryZoneRadiusMeters.map { PrivacyZoneUiSnapshot.formatRadiusRu(Double($0)) }
+
         return MilestonePostcardSpec(
             regionName: safeRegion,
             headlineText: headline,
-            islandStatText: "ОСТРОВ · \(dashboard.largestIslandCount) ГЕКСОВ",
-            unlockedHexesText: "\(dashboard.shareableHexCount) ГЕКСОВ H3 · \(dashboard.totalIslandCount) ОСТР.",
+            islandStatText: "Связная зона · \(dashboard.largestIslandCount) участков",
+            unlockedHexesText: "\(dashboard.shareableHexCount) исследованных участков",
             achievementBadgeText: achievementBadge,
             headerBadgeText: hasPrivacyZone ? "ДОМ СКРЫТ" : "ЗОНА НЕ ЗАДАНА",
-            privacyBadgeText: hasPrivacyZone ? "Privacy Zone скрыта" : "Privacy Zone не задана",
+            privacyBadgeText: hasPrivacyZone
+                ? "Дом скрыт (\(formattedRadius ?? "500 м"))"
+                : "Зона «Дом» не настроена",
             privacySummaryText: hasPrivacyZone
-                ? "Зона «Дом» скрыта (+100 м буфер) · без данных Apple Health"
-                : "Privacy Zone не задана · 100% локальный рендер",
+                ? "Зона «Дом» скрыта (\(formattedRadius ?? "500 м")) · без данных Apple Health"
+                : "Зона «Дом» не настроена · можно добавить в Настройках",
+            privacyRadiusMeters: primaryZoneRadiusMeters,
             showPrivacyZoneChip: hasPrivacyZone,
             attributionText: osmAttributionText,
             dots: dots,

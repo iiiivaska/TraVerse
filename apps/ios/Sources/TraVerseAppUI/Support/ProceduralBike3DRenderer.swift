@@ -155,9 +155,9 @@ public enum Bike3DShowcaseLogic {
         rawColors: TvColorRGBATokens
     ) -> TvColorRGBA {
         switch severity {
-        case .ok: return rawColors.accentRecordGreen
-        case .dueSoon: return rawColors.accentAmber
-        case .overdue: return rawColors.hudTimerRed
+        case .ok: return rawColors.wearOk
+        case .dueSoon: return rawColors.wearSoon
+        case .overdue: return rawColors.wearOverdue
         }
     }
 
@@ -173,10 +173,71 @@ public enum Bike3DShowcaseLogic {
         colors: TvColorTokens
     ) -> Color {
         switch severity {
-        case .ok: return colors.accentRecordGreen
-        case .dueSoon: return colors.accentAmber
-        case .overdue: return colors.hudTimerRed
+        case .ok: return colors.wearOk
+        case .dueSoon: return colors.wearSoon
+        case .overdue: return colors.wearOverdue
         }
+    }
+
+    public static func wearSeverityTintColor(
+        _ severity: BikeWearSeverity,
+        colors: TvColorTokens
+    ) -> Color {
+        switch severity {
+        case .ok: return colors.wearOkTint
+        case .dueSoon: return colors.wearSoonTint
+        case .overdue: return colors.wearOverdueTint
+        }
+    }
+
+    public static func hitTestWearComponent(
+        tapPoint: CGPoint,
+        canvasSize: CGSize,
+        profile: BikeValhallaProfile,
+        yawRadians: Float,
+        pitchRadians: Float
+    ) -> Bike3DComponentRole? {
+        let w = canvasSize.width
+        let h = canvasSize.height
+        guard w > 1.0, h > 1.0 else { return nil }
+        let drawW = w * 0.86
+        let drawH = h * 0.68
+        let scale = min(drawW / 1.92, drawH / 1.18)
+        let centerX = w * 0.50
+        let centerY = h * 0.54
+        let hitThreshold: CGFloat = max(28.0, min(w, h) * 0.14)
+
+        let segments = ProceduralBike3DModel.projectRig(
+            profile: profile,
+            yawRadians: yawRadians,
+            pitchRadians: pitchRadians
+        )
+        var bestRole: Bike3DComponentRole?
+        var bestDist = hitThreshold
+
+        for seg in segments where seg.role == .chainDrivetrain || seg.role == .brakeCalipersRotors {
+            let a = CGPoint(x: centerX + CGFloat(seg.startX) * scale, y: centerY + CGFloat(seg.startY) * scale)
+            let b = CGPoint(x: centerX + CGFloat(seg.endX) * scale, y: centerY + CGFloat(seg.endY) * scale)
+            let dist = pointToSegmentDistance(point: tapPoint, a: a, b: b)
+            if dist < bestDist {
+                bestDist = dist
+                bestRole = seg.role
+            }
+        }
+        return bestRole
+    }
+
+    private static func pointToSegmentDistance(point: CGPoint, a: CGPoint, b: CGPoint) -> CGFloat {
+        let dx = b.x - a.x
+        let dy = b.y - a.y
+        let lenSq = dx * dx + dy * dy
+        guard lenSq > 1e-6 else {
+            return hypot(point.x - a.x, point.y - a.y)
+        }
+        let t = min(max(((point.x - a.x) * dx + (point.y - a.y) * dy) / lenSq, 0.0), 1.0)
+        let projX = a.x + t * dx
+        let projY = a.y + t * dy
+        return hypot(point.x - projX, point.y - projY)
     }
 
     public static func wearColorForFraction(
@@ -247,8 +308,9 @@ public enum ProceduralBike3DModel {
     public static let defaultPitchRadians: Float = 0.20
     public static let twoPi: Float = Float.pi * 2.0
 
-    public static let wearDueSoonThreshold: Float = 0.70
-    public static let wearOverdueThreshold: Float = 0.95
+    // INVARIANT: TraVerse 2.0 §2.2 & §5.5 wear remaining bands: > 40% ok (< 0.60 worn), 16–40% dueSoon (0.60..<0.85), <= 15% overdue (>= 0.85).
+    public static let wearDueSoonThreshold: Float = 0.60
+    public static let wearOverdueThreshold: Float = 0.85
 
     private static let cameraDistance: Float = 7.6
     private static let focalLength: Float = 2.45

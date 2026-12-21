@@ -851,6 +851,41 @@ public struct PersistedRideDetail: Equatable, Sendable, Identifiable, CustomStri
     }
 }
 
+public struct PersistedTimedHexUnlock: Codable, Equatable, Hashable, Comparable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let hexId: UInt64
+    public let unlockedAtMs: Int64
+    public let isSocialAndBackupEligible: Bool
+
+    public var description: String { "PersistedTimedHexUnlock(<redacted>)" }
+    public var debugDescription: String { "PersistedTimedHexUnlock(<redacted>)" }
+
+    public init(hexId: UInt64, unlockedAtMs: Int64, isSocialAndBackupEligible: Bool = true) {
+        self.hexId = hexId
+        self.unlockedAtMs = max(0, unlockedAtMs)
+        self.isSocialAndBackupEligible = isSocialAndBackupEligible
+    }
+
+    public static func < (lhs: PersistedTimedHexUnlock, rhs: PersistedTimedHexUnlock) -> Bool {
+        if lhs.unlockedAtMs != rhs.unlockedAtMs {
+            return lhs.unlockedAtMs < rhs.unlockedAtMs
+        }
+        return lhs.hexId < rhs.hexId
+    }
+
+    internal struct KmpWireDTO: Decodable {
+        let hexId: Int64
+        let unlockedAtMs: Int64
+
+        func toDomain(isSocialAndBackupEligible: Bool = true) -> PersistedTimedHexUnlock {
+            PersistedTimedHexUnlock(
+                hexId: UInt64(bitPattern: hexId),
+                unlockedAtMs: unlockedAtMs,
+                isSocialAndBackupEligible: isSocialAndBackupEligible
+            )
+        }
+    }
+}
+
 public protocol AtlasRidePersistencePort: Sendable {
     func hasPersistedRideSync(rideId: String) throws -> Bool
     func saveMainRideSync(record: AtlasMainRideRecord) throws
@@ -864,12 +899,15 @@ public protocol AtlasRidePersistencePort: Sendable {
     func deleteRideSync(rideId: String) throws -> Bool
     func unlockedCellIDsSync() throws -> [UInt64]
     func shareableUnlockedCellIDsSync() throws -> [UInt64]
+    func shareSafeHexUnlockTimelineSync() throws -> [PersistedTimedHexUnlock]
+    func personalHexUnlockTimelineSync() throws -> [PersistedTimedHexUnlock]
     func completedQuestsCountSync() throws -> Int
     func savePrivacyZoneSync(_ zone: PersistedPrivacyZone) throws
     func activePrivacyZonesSync() throws -> [PersistedPrivacyZone]
     func deletePrivacyZoneSync(zoneId: String) throws -> Bool
     func listBikesSync() throws -> [PersistedBike]
     func saveBikeSync(_ bike: PersistedBike) throws
+    func saveBikeSync(_ bike: PersistedBike, initialChainKm: Double?, initialPadsKm: Double?) throws
     @discardableResult
     func deleteBikeSync(bikeId: String) throws -> Bool
     func listBikesWithMileageSync() throws -> [PersistedBikeWithMileage]
@@ -896,9 +934,18 @@ public extension AtlasRidePersistencePort {
     @discardableResult
     func deleteRide(rideId: String) throws -> Bool { try deleteRideSync(rideId: rideId) }
     func shareableUnlockedCellIDsSync() throws -> [UInt64] { try unlockedCellIDsSync() }
+    func shareSafeHexUnlockTimelineSync() throws -> [PersistedTimedHexUnlock] {
+        try shareableUnlockedCellIDsSync().map { PersistedTimedHexUnlock(hexId: $0, unlockedAtMs: 0, isSocialAndBackupEligible: true) }
+    }
+    func personalHexUnlockTimelineSync() throws -> [PersistedTimedHexUnlock] {
+        try shareSafeHexUnlockTimelineSync()
+    }
     func completedQuestsCountSync() throws -> Int { 0 }
     func listBikesSync() throws -> [PersistedBike] { [] }
     func saveBikeSync(_ bike: PersistedBike) throws {}
+    func saveBikeSync(_ bike: PersistedBike, initialChainKm: Double?, initialPadsKm: Double?) throws {
+        try saveBikeSync(bike)
+    }
     @discardableResult
     func deleteBikeSync(bikeId: String) throws -> Bool { false }
     func listBikesWithMileageSync() throws -> [PersistedBikeWithMileage] { [] }
@@ -2043,6 +2090,142 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
         return ids
     }
 
+    // INVARIANT: Apple 5.1.3 — share-safe unlock timeline reads strictly from main.sqlite (non-HealthKit witnesses), never hk.sqlite.
+    public func shareSafeHexUnlockTimelineSync() throws -> [PersistedTimedHexUnlock] {
+        try lock.withLock {
+            guard let db else { return [] }
+            return try Self.readShareSafeHexUnlockTimeline(from: db)
+        }
+    }
+
+    public func personalHexUnlockTimelineSync() throws -> [PersistedTimedHexUnlock] {
+        try lock.withLock {
+            guard let db else { return [] }
+            var byHex: [UInt64: PersistedTimedHexUnlock] = [:]
+            for item in try Self.readShareSafeHexUnlockTimeline(from: db) {
+                byHex[item.hexId] = item
+            }
+            if let hkURL = hkDatabaseURL, FileManager.default.fileExists(atPath: hkURL.path) {
+                for hkItem in (try? Self.readHealthKitHexUnlockTimeline(at: hkURL)) ?? [] {
+                    if let existing = byHex[hkItem.hexId] {
+                        if hkItem.unlockedAtMs < existing.unlockedAtMs {
+                            byHex[hkItem.hexId] = PersistedTimedHexUnlock(
+                                hexId: hkItem.hexId,
+                                unlockedAtMs: hkItem.unlockedAtMs,
+                                isSocialAndBackupEligible: existing.isSocialAndBackupEligible
+                            )
+                        }
+                    } else {
+                        byHex[hkItem.hexId] = hkItem
+                    }
+                }
+            }
+            return byHex.values.sorted()
+        }
+    }
+
+    internal static func readShareSafeHexUnlockTimeline(at databaseURL: URL) throws -> [PersistedTimedHexUnlock] {
+        var handle: OpaquePointer?
+        guard sqlite3_open_v2(
+            databaseURL.path,
+            &handle,
+            SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX,
+            nil
+        ) == SQLITE_OK, let handle else {
+            if let handle { sqlite3_close(handle) }
+            throw CocoaError(.fileReadUnknown)
+        }
+        defer { sqlite3_close(handle) }
+        sqlite3_busy_timeout(handle, 1_000)
+        return try readShareSafeHexUnlockTimeline(from: handle)
+    }
+
+    internal static func readShareSafeHexUnlockTimeline(from db: OpaquePointer) throws -> [PersistedTimedHexUnlock] {
+        guard tableExists(db: db, name: "ride_hex_witness"),
+              tableExists(db: db, name: "rides") else {
+            return []
+        }
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        let sql = """
+            SELECT w.h3_res10, MIN(w.unlocked_at_ms) AS first_unlocked_at_ms
+            FROM ride_hex_witness w
+            INNER JOIN rides r ON r.id = w.ride_id
+            WHERE r.source_provider != 'APPLE_HEALTHKIT'
+              AND r.social_visibility_eligible != 0
+            GROUP BY w.h3_res10
+            ORDER BY first_unlocked_at_ms ASC, w.h3_res10 ASC;
+            """
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        var items = [PersistedTimedHexUnlock]()
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            let cell = UInt64(bitPattern: sqlite3_column_int64(stmt, 0))
+            let ts = sqlite3_column_int64(stmt, 1)
+            items.append(PersistedTimedHexUnlock(hexId: cell, unlockedAtMs: ts, isSocialAndBackupEligible: true))
+        }
+        return items.sorted()
+    }
+
+    internal static func readHealthKitHexUnlockTimeline(at databaseURL: URL) throws -> [PersistedTimedHexUnlock] {
+        var handle: OpaquePointer?
+        guard sqlite3_open_v2(
+            databaseURL.path,
+            &handle,
+            SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX,
+            nil
+        ) == SQLITE_OK, let handle else {
+            if let handle { sqlite3_close(handle) }
+            return []
+        }
+        defer { sqlite3_close(handle) }
+        sqlite3_busy_timeout(handle, 1_000)
+        if tableExists(db: handle, name: "hk_ride_hex_witness") {
+            var stmt: OpaquePointer?
+            defer { sqlite3_finalize(stmt) }
+            let sql = """
+                SELECT h3_res10, MIN(unlocked_at_ms) AS first_unlocked_at_ms
+                FROM hk_ride_hex_witness
+                GROUP BY h3_res10
+                ORDER BY first_unlocked_at_ms ASC, h3_res10 ASC;
+                """
+            if sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK {
+                var items = [PersistedTimedHexUnlock]()
+                while sqlite3_step(stmt) == SQLITE_ROW {
+                    let cell = UInt64(bitPattern: sqlite3_column_int64(stmt, 0))
+                    let ts = sqlite3_column_int64(stmt, 1)
+                    items.append(PersistedTimedHexUnlock(hexId: cell, unlockedAtMs: ts, isSocialAndBackupEligible: false))
+                }
+                return items.sorted()
+            }
+        }
+        if tableExists(db: handle, name: "hk_rides") {
+            var stmt: OpaquePointer?
+            defer { sqlite3_finalize(stmt) }
+            let sql = "SELECT started_at_ms, unlocked_hex_ids_json FROM hk_rides;"
+            if sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK {
+                var byHex: [UInt64: Int64] = [:]
+                while sqlite3_step(stmt) == SQLITE_ROW {
+                    let startedAtMs = sqlite3_column_int64(stmt, 0)
+                    guard let ptr = sqlite3_column_text(stmt, 1) else { continue }
+                    let rawJson = String(cString: ptr)
+                    guard let decoded = try? JSONDecoder().decode([Int64].self, from: Data(rawJson.utf8)) else { continue }
+                    for rawId in decoded {
+                        let cell = UInt64(bitPattern: rawId)
+                        if let existing = byHex[cell] {
+                            if startedAtMs < existing { byHex[cell] = startedAtMs }
+                        } else {
+                            byHex[cell] = startedAtMs
+                        }
+                    }
+                }
+                return byHex.map { PersistedTimedHexUnlock(hexId: $0.key, unlockedAtMs: $0.value, isSocialAndBackupEligible: false) }.sorted()
+            }
+        }
+        return []
+    }
+
     public func completedQuestsCountSync() throws -> Int {
         try lock.withLock {
             guard let db else { throw CocoaError(.fileReadUnknown) }
@@ -2173,9 +2356,18 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
     }
 
     public func saveBikeSync(_ bike: PersistedBike) throws {
+        try saveBikeSync(bike, initialChainKm: nil, initialPadsKm: nil)
+    }
+
+    public func saveBikeSync(_ bike: PersistedBike, initialChainKm: Double?, initialPadsKm: Double?) throws {
         try lock.withLock {
             guard let db else { throw CocoaError(.fileWriteUnknown) }
-            try Self.saveBike(bike, into: db)
+            try Self.saveBike(
+                bike,
+                into: db,
+                initialChainKm: initialChainKm,
+                initialPadsKm: initialPadsKm
+            )
         }
     }
 
@@ -2785,7 +2977,9 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
     internal static func saveBike(
         _ bike: PersistedBike,
         into db: OpaquePointer,
-        syncMaintenanceSchedules: Bool = true
+        syncMaintenanceSchedules: Bool = true,
+        initialChainKm: Double? = nil,
+        initialPadsKm: Double? = nil
     ) throws {
         let trimmedName = bike.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty, TraVerseUuidV7Generator.isValid(bike.id) else {
@@ -2859,8 +3053,49 @@ public final class SqliteAtlasMainStore: AtlasRidePersistencePort, @unchecked Se
                 }
             }
 
+            // INVARIANT: P1-3 — Apply initialChainKm / initialPadsKm offsets AFTER assigning unowned rides to the 1st bike
+            // so desired current wear km is preserved accurately regardless of historical unowned ride mileage.
+            var effectiveBike = bike
+            if initialChainKm != nil || initialPadsKm != nil {
+                var assignedMeters = 0.0
+                if tableExists(db: db, name: "rides") {
+                    var sumStmt: OpaquePointer?
+                    defer { sqlite3_finalize(sumStmt) }
+                    if sqlite3_prepare_v2(db, "SELECT COALESCE(SUM(distance_meters), 0.0) FROM rides WHERE bike_id = ?;", -1, &sumStmt, nil) == SQLITE_OK {
+                        bindTextStatic(sumStmt, index: 1, value: bike.id)
+                        if sqlite3_step(sumStmt) == SQLITE_ROW {
+                            assignedMeters = max(0.0, sqlite3_column_double(sumStmt, 0))
+                        }
+                    }
+                }
+                let assignedKm = assignedMeters / 1000.0
+                let resolvedChainOffset = initialChainKm.map { assignedKm - max(0.0, $0) } ?? bike.chainKmOffset
+                let resolvedPadsOffset = initialPadsKm.map { assignedKm - max(0.0, $0) } ?? bike.padsKmOffset
+                effectiveBike = PersistedBike(
+                    id: bike.id,
+                    name: trimmedName,
+                    valhallaProfile: bike.valhallaProfile,
+                    chainKmOffset: resolvedChainOffset,
+                    chainKmLimit: bike.chainKmLimit,
+                    padsKmOffset: resolvedPadsOffset,
+                    padsKmLimit: bike.padsKmLimit,
+                    isDefault: effectiveDefault,
+                    createdAtMs: bike.createdAtMs
+                )
+                var offsetStmt: OpaquePointer?
+                defer { sqlite3_finalize(offsetStmt) }
+                if sqlite3_prepare_v2(db, "UPDATE bikes SET chain_km_offset = ?, pads_km_offset = ? WHERE id = ?;", -1, &offsetStmt, nil) == SQLITE_OK {
+                    sqlite3_bind_double(offsetStmt, 1, effectiveBike.chainKmOffset)
+                    sqlite3_bind_double(offsetStmt, 2, effectiveBike.padsKmOffset)
+                    bindTextStatic(offsetStmt, index: 3, value: bike.id)
+                    guard sqlite3_step(offsetStmt) == SQLITE_DONE else {
+                        throw CocoaError(.fileWriteUnknown)
+                    }
+                }
+            }
+
             if syncMaintenanceSchedules {
-                try upsertWearSchedulesInCurrentTransaction(for: bike, into: db)
+                try upsertWearSchedulesInCurrentTransaction(for: effectiveBike, into: db)
             }
             try syncCumulativeDistancesInCurrentTransaction(db: db)
             try execSQLStatic(db, "COMMIT;")
@@ -3102,6 +3337,39 @@ public final class LiveAtlasRideStorage: AtlasRideStorage, AtlasRidePersistenceP
         }
     }
 
+    // INVARIANT: Apple 5.1.3 — share-safe unlock timeline reads IosAtlasStorage.shareSafeUnlockedHexTimelineJson() strictly from main.sqlite.
+    public func shareSafeHexUnlockTimelineSync() throws -> [PersistedTimedHexUnlock] {
+        let raw = try lock.withLock {
+            try openLocked().shareSafeUnlockedHexTimelineJson()
+        }
+        return try JSONDecoder()
+            .decode([PersistedTimedHexUnlock.KmpWireDTO].self, from: Data(raw.utf8))
+            .map { $0.toDomain(isSocialAndBackupEligible: true) }
+            .sorted()
+    }
+
+    public func personalHexUnlockTimelineSync() throws -> [PersistedTimedHexUnlock] {
+        var byHex: [UInt64: PersistedTimedHexUnlock] = [:]
+        for item in try shareSafeHexUnlockTimelineSync() {
+            byHex[item.hexId] = item
+        }
+        let hkItems = (try? SqliteAtlasMainStore.readHealthKitHexUnlockTimeline(at: paths.healthKitSqliteURL)) ?? []
+        for hkItem in hkItems {
+            if let existing = byHex[hkItem.hexId] {
+                if hkItem.unlockedAtMs < existing.unlockedAtMs {
+                    byHex[hkItem.hexId] = PersistedTimedHexUnlock(
+                        hexId: hkItem.hexId,
+                        unlockedAtMs: hkItem.unlockedAtMs,
+                        isSocialAndBackupEligible: existing.isSocialAndBackupEligible
+                    )
+                }
+            } else {
+                byHex[hkItem.hexId] = hkItem
+            }
+        }
+        return byHex.values.sorted()
+    }
+
     public func completedQuestsCountSync() throws -> Int {
         try lock.withLock {
             _ = try openLocked()
@@ -3209,10 +3477,19 @@ public final class LiveAtlasRideStorage: AtlasRideStorage, AtlasRidePersistenceP
     }
 
     public func saveBikeSync(_ bike: PersistedBike) throws {
+        try saveBikeSync(bike, initialChainKm: nil, initialPadsKm: nil)
+    }
+
+    public func saveBikeSync(_ bike: PersistedBike, initialChainKm: Double?, initialPadsKm: Double?) throws {
         try lock.withLock {
             _ = try openLocked()
             try SqliteAtlasMainStore.withReadWriteDatabase(at: paths.mainSqliteURL) { db in
-                try SqliteAtlasMainStore.saveBike(bike, into: db)
+                try SqliteAtlasMainStore.saveBike(
+                    bike,
+                    into: db,
+                    initialChainKm: initialChainKm,
+                    initialPadsKm: initialPadsKm
+                )
             }
         }
     }

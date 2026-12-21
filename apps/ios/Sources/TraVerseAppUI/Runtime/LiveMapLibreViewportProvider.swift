@@ -770,6 +770,7 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
     public var onRouteBuilderTapWithHitRadius: (@MainActor (_ coordinate: RedactedGeoPoint, _ hitRadiusMeters: Double) -> Void)?
     public var onDragExactWaypoint: (@MainActor (_ waypointId: String, _ coordinate: RedactedGeoPoint, _ isEnded: Bool) -> Void)?
     public var onUserCameraGesture: (@MainActor (_ bearingDeg: Double) -> Void)?
+    public var onPrivacyZoneCameraCenterChanged: (@MainActor (_ coordinate: RedactedGeoPoint) -> Void)?
     public private(set) var maskedPrivacyZones: [NativeCircle] = []
     private var reloadID: UInt64 = 0
     private var cellsRevision: UInt64 = 0
@@ -816,7 +817,10 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         style: TraVerseMapBackdropStyle,
         isLocationAuthorized: Bool
     ) -> Bool {
-        style != .sharePostcard && style != .coldStartFog && isLocationAuthorized
+        style != .sharePostcard
+            && style != .coldStartFog
+            && style != .privacyZoneEditor
+            && isLocationAuthorized
     }
 
     public nonisolated static func resolveRecenterTarget(
@@ -1599,17 +1603,25 @@ private struct AtlasMapView: UIViewRepresentable {
         map.attributionButtonPosition = .bottomLeft
         map.attributionButtonMargins = CGPoint(x: 102, y: 6)
         map.compassView.isHidden = true
-        map.isScrollEnabled = !isPostcard
+        let isLockedPrivacyEditor = settings.style == .privacyZoneEditor && settings.isPrivacyZoneCenterLocked
+        map.isScrollEnabled = !isPostcard && !isLockedPrivacyEditor
         map.isZoomEnabled = !isPostcard
-        map.isRotateEnabled = !isPostcard
-        map.isPitchEnabled = !isPostcard
-        let initialTarget: (coordinate: RedactedGeoPoint, usedRealLocation: Bool) = (!isPostcard && settings.style != .privacyZoneEditor)
-            ? LiveMapLibreViewportProvider.resolveRecenterTarget(
+        map.isRotateEnabled = !isPostcard && settings.style != .privacyZoneEditor
+        map.isPitchEnabled = !isPostcard && settings.style != .privacyZoneEditor
+        let initialTarget: (coordinate: RedactedGeoPoint, usedRealLocation: Bool)
+        if settings.style == .privacyZoneEditor {
+            // INVARIANT: Never let live GPS auto-follow hijack the Privacy Zone editor camera; open once at saved center or fallback.
+            let editorCoord = privacyPreviewCenter ?? latestUserLocation ?? center
+            initialTarget = (coordinate: editorCoord, usedRealLocation: false)
+        } else if !isPostcard {
+            initialTarget = LiveMapLibreViewportProvider.resolveRecenterTarget(
                 mapUserLocation: nil,
                 latestUserLocation: latestUserLocation,
                 fallbackCenter: center
             )
-            : (coordinate: center, usedRealLocation: false)
+        } else {
+            initialTarget = (coordinate: center, usedRealLocation: false)
+        }
         if initialTarget.usedRealLocation {
             context.coordinator.hasAutoCenteredOnUserLocation = true
         }
@@ -1619,6 +1631,9 @@ private struct AtlasMapView: UIViewRepresentable {
             }
             if basemap == nil {
                 return overviewBasemap != nil ? 4.5 : 12.0
+            }
+            if settings.style == .privacyZoneEditor {
+                return 13.4
             }
             return isPostcard ? 13.0 : 15.0
         }()
@@ -1695,12 +1710,13 @@ private struct AtlasMapView: UIViewRepresentable {
         map.attributionButtonPosition = .bottomLeft
         map.attributionButtonMargins = CGPoint(x: 102, y: 6)
         map.compassView.isHidden = true
+        let isLockedPrivacyEditor = settings.style == .privacyZoneEditor && settings.isPrivacyZoneCenterLocked
         if delegate.draggingWaypointId == nil {
-            map.isScrollEnabled = !isPostcard
+            map.isScrollEnabled = !isPostcard && !isLockedPrivacyEditor
         }
         map.isZoomEnabled = !isPostcard
-        map.isRotateEnabled = !isPostcard
-        map.isPitchEnabled = !isPostcard
+        map.isRotateEnabled = !isPostcard && settings.style != .privacyZoneEditor
+        map.isPitchEnabled = !isPostcard && settings.style != .privacyZoneEditor
         if abs(map.contentInset.top - viewTopInset) > 0.5 || abs(map.contentInset.bottom - viewDockInset) > 0.5 {
             map.contentInset.top = viewTopInset
             map.contentInset.bottom = viewDockInset
@@ -1708,7 +1724,7 @@ private struct AtlasMapView: UIViewRepresentable {
 
         if syncPlan.reloadStyle {
             map.styleJSON = delegate.style(self)
-            if basemapChanged, basemap != nil, !delegate.hasAutoCenteredOnUserLocation {
+            if basemapChanged, basemap != nil, settings.style != .privacyZoneEditor, !delegate.hasAutoCenteredOnUserLocation {
                 let target = LiveMapLibreViewportProvider.resolveRecenterTarget(
                     mapUserLocation: Self.validCoordinate(from: map.userLocation?.location),
                     latestUserLocation: latestUserLocation,
@@ -1725,6 +1741,20 @@ private struct AtlasMapView: UIViewRepresentable {
             }
         } else if syncPlan.needsAnyOverlaySync {
             delegate.syncDynamicOverlays(on: map, plan: syncPlan)
+        }
+
+        if settings.style == .privacyZoneEditor,
+           let previewCenter = privacyPreviewCenter,
+           (previous.settings.style != .privacyZoneEditor
+               || previous.settings.isPrivacyZoneCenterLocked != settings.isPrivacyZoneCenterLocked
+               || (settings.isPrivacyZoneCenterLocked && previous.privacyPreviewCenter != previewCenter)) {
+            delegate.isProgrammaticPrivacyCentering = true
+            map.setCenter(
+                CLLocationCoordinate2D(latitude: previewCenter.latDeg, longitude: previewCenter.lonDeg),
+                zoomLevel: max(map.zoomLevel, 13.0),
+                animated: false
+            )
+            delegate.isProgrammaticPrivacyCentering = false
         }
 
         if !isPostcard,
@@ -1746,7 +1776,7 @@ private struct AtlasMapView: UIViewRepresentable {
             delegate.fitCameraToRouteAndWaypoints(on: map, animated: settings.animateCamera)
         }
 
-        if recenterRequested {
+        if recenterRequested && settings.style != .privacyZoneEditor {
             let resolved = LiveMapLibreViewportProvider.resolveRecenterTarget(
                 mapUserLocation: Self.validCoordinate(from: map.userLocation?.location),
                 latestUserLocation: latestUserLocation,
@@ -1809,6 +1839,7 @@ private struct AtlasMapView: UIViewRepresentable {
         let viewport: AtlasFogViewport?
         var hasAutoCenteredOnUserLocation = false
         var draggingWaypointId: String?
+        var isProgrammaticPrivacyCentering = false
 
         init(_ view: AtlasMapView) {
             self.view = view
@@ -1848,8 +1879,14 @@ private struct AtlasMapView: UIViewRepresentable {
             let location = gesture.location(in: map)
             let point = map.convert(location, toCoordinateFrom: map)
             let geoPoint = RedactedGeoPoint(latDeg: point.latitude, lonDeg: point.longitude)
-            if view.settings.style == .privacyZoneEditor, view.select != nil {
+            if view.settings.style == .privacyZoneEditor {
+                guard !view.settings.isPrivacyZoneCenterLocked, view.select != nil else { return }
+                isProgrammaticPrivacyCentering = true
+                map.setCenter(point, animated: view.settings.animateCamera)
+                isProgrammaticPrivacyCentering = false
                 view.provider.setPrivacyZonePreviewCenter(geoPoint)
+                view.select?(geoPoint)
+                return
             }
             if view.settings.isRouteBuilderActive, let routeTap = view.provider.onRouteBuilderTapWithHitRadius {
                 let hitMeters = ExactWaypointRouteBuilder.hitRadiusMetersForZoom(
@@ -1933,6 +1970,16 @@ private struct AtlasMapView: UIViewRepresentable {
                 pitch: map.camera.pitch,
                 overscan: true
             )
+            if view.settings.style == .privacyZoneEditor,
+               !view.settings.isPrivacyZoneCenterLocked,
+               !isProgrammaticPrivacyCentering {
+                let c = map.centerCoordinate
+                if CLLocationCoordinate2DIsValid(c), !(c.latitude == 0 && c.longitude == 0) {
+                    let geo = RedactedGeoPoint(latDeg: c.latitude, lonDeg: c.longitude)
+                    view.provider.setPrivacyZonePreviewCenter(geo)
+                    view.provider.onPrivacyZoneCameraCenterChanged?(geo)
+                }
+            }
         }
 
         func mapView(_ map: MLNMapView, didFinishLoading style: MLNStyle) {
@@ -2410,7 +2457,7 @@ private struct AtlasMapView: UIViewRepresentable {
         }
 
         private func syncRouteOverlay(on style: MLNStyle) {
-            if view.settings.style == .coldStartFog {
+            if view.settings.style == .coldStartFog || view.settings.style == .privacyZoneEditor {
                 for layerId in [Self.routeLayerId, Self.routeCasingLayerId] {
                     if let existingLayer = style.layer(withIdentifier: layerId) {
                         style.removeLayer(existingLayer)

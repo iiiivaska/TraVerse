@@ -227,13 +227,13 @@ final class DesignV11Pr2IosTests: XCTestCase {
         )
         XCTAssertEqual(freeStore.currentRoute, .settingsPrivacyZoneEdit)
 
-        // User adjusts radius and taps "СОХРАНИТЬ PRIVACY ZONE" again -> MUST edit zone 1 cleanly, NOT pop Paywall!
-        freeStore.updatePrivacyZoneRadius(normalizedValue: 0.5) // 1000 m
+        // User adjusts radius and taps Save again -> MUST edit zone 1 cleanly, NOT pop Paywall!
+        freeStore.updatePrivacyZoneRadius(normalizedValue: 0.5) // 1750 m on 500..3000 range
         freeStore.savePrivacyZone()
         XCTAssertEqual(freeStore.currentRoute, .settingsPrivacyZoneEdit)
         XCTAssertEqual(freeStore.privacyZone.activeZoneCount, 1)
         XCTAssertEqual(try sqlite.activePrivacyZonesSync().count, 1)
-        XCTAssertEqual(try XCTUnwrap(try sqlite.activePrivacyZonesSync().first).radiusMeters, 1000.0, accuracy: 1.0)
+        XCTAssertEqual(try XCTUnwrap(try sqlite.activePrivacyZonesSync().first).radiusMeters, 1750.0, accuracy: 1.0)
 
         // Explicitly starting a 2nd distinct zone on Free MUST still route to Paywall!
         freeStore.beginAddingNewPrivacyZone()
@@ -478,12 +478,12 @@ final class DesignV11Pr2IosTests: XCTestCase {
         XCTAssertEqual(try sqlite.activePrivacyZonesSync().count, 1)
 
         // Adjust radius and tap Save again -> MUST update zone 1 (no duplicate zone!).
-        proStore.updatePrivacyZoneRadius(normalizedValue: 0.5) // 1000 m
+        proStore.updatePrivacyZoneRadius(normalizedValue: 0.5) // 1750 m
         proStore.savePrivacyZone()
         XCTAssertEqual(proStore.privacyZone.activeZoneCount, 1)
         let zonesAfterEdit = try sqlite.activePrivacyZonesSync()
         XCTAssertEqual(zonesAfterEdit.count, 1)
-        XCTAssertEqual(try XCTUnwrap(zonesAfterEdit.first).radiusMeters, 1000.0, accuracy: 1.0)
+        XCTAssertEqual(try XCTUnwrap(zonesAfterEdit.first).radiusMeters, 1750.0, accuracy: 1.0)
 
         // Tapping "+ Зона" unlocks center and creates zone 2 cleanly on Pro.
         proStore.beginAddingNewPrivacyZone()
@@ -533,14 +533,14 @@ final class DesignV11Pr2IosTests: XCTestCase {
         XCTAssertEqual(proStore.privacyZone.editingZoneId, zone1AfterCreate.id)
         XCTAssertEqual(zone1AfterCreate.radiusMeters, 500.0, accuracy: 1.0)
 
-        // 2. Tap "+ Зона" and create 2nd Privacy Zone at 600 m.
+        // 2. Tap "+ Зона" and create 2nd Privacy Zone at 750 m.
         proStore.beginAddingNewPrivacyZone()
         XCTAssertNil(proStore.privacyZone.editingZoneId)
         XCTAssertFalse(proStore.privacyZone.isExistingZoneCenterLocked)
         proStore.privacyZone.zoneName = "Офис"
         proStore.selectPrivacyZoneCenter(RedactedGeoPoint(latDeg: 55.7900, lonDeg: 37.6500))
         proStore.updatePrivacyZoneRadius(normalizedValue: 0.1)
-        XCTAssertEqual(proStore.privacyZone.radiusMeters, 600)
+        XCTAssertEqual(proStore.privacyZone.radiusMeters, 750)
         proStore.savePrivacyZone()
 
         let zonesAfterSecondCreate = try sqlite.activePrivacyZonesSync()
@@ -548,11 +548,11 @@ final class DesignV11Pr2IosTests: XCTestCase {
         let zone2AfterCreate = try XCTUnwrap(zonesAfterSecondCreate.first(where: { $0.id != zone1AfterCreate.id }))
         XCTAssertEqual(proStore.privacyZone.editingZoneId, zone2AfterCreate.id)
         XCTAssertTrue(proStore.privacyZone.isExistingZoneCenterLocked)
-        XCTAssertEqual(zone2AfterCreate.radiusMeters, 600.0, accuracy: 1.0)
+        XCTAssertEqual(zone2AfterCreate.radiusMeters, 750.0, accuracy: 1.0)
 
-        // 3. Adjust 2nd zone radius to 1200 m and tap Save again -> MUST update zone 2, leaving zone 1 untouched at 500 m!
+        // 3. Adjust 2nd zone radius to 2250 m and tap Save again -> MUST update zone 2, leaving zone 1 untouched at 500 m!
         proStore.updatePrivacyZoneRadius(normalizedValue: 0.7)
-        XCTAssertEqual(proStore.privacyZone.radiusMeters, 1200)
+        XCTAssertEqual(proStore.privacyZone.radiusMeters, 2250)
         proStore.savePrivacyZone()
 
         let zonesAfterSecondEdit = try sqlite.activePrivacyZonesSync()
@@ -562,7 +562,7 @@ final class DesignV11Pr2IosTests: XCTestCase {
         XCTAssertEqual(zone1Final.radiusMeters, 500.0, accuracy: 1.0, "Editing zone 2 must NEVER mutate zone 1 radius")
         XCTAssertEqual(zone1Final.name, "Дом")
         XCTAssertEqual(zone1Final.jitterLatDeg, zone1AfterCreate.jitterLatDeg, accuracy: 1e-9)
-        XCTAssertEqual(zone2Final.radiusMeters, 1200.0, accuracy: 1.0, "Editing zone 2 must update zone 2 radius to 1200 m")
+        XCTAssertEqual(zone2Final.radiusMeters, 2250.0, accuracy: 1.0, "Editing zone 2 must update zone 2 radius to 2250 m")
         XCTAssertEqual(zone2Final.jitterLatDeg, zone2AfterCreate.jitterLatDeg, accuracy: 1e-9)
         XCTAssertEqual(zone2Final.jitterLonDeg, zone2AfterCreate.jitterLonDeg, accuracy: 1e-9)
         XCTAssertEqual(proStore.privacyZone.editingZoneId, zone2AfterCreate.id)

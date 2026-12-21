@@ -3,6 +3,24 @@ import XCTest
 @testable import TraVerseAppCore
 
 final class ObservabilityTests: XCTestCase {
+    // WHY: Install a controlled no-op spy before registering TraVerseAppGraph so chaining a synthetic
+    // NSException (no stack frames) never invokes AppKit's HIExceptions.mm handler and SIGABRTs on macOS CI.
+    private static let isolatedUncaughtExceptionSpy: @convention(c) (NSException) -> Void = { _ in }
+
+    private func withIsolatedUncaughtExceptionSpy(_ body: () throws -> Void) rethrows {
+        let savedSystemHandler = NSGetUncaughtExceptionHandler()
+        NSSetUncaughtExceptionHandler(Self.isolatedUncaughtExceptionSpy)
+        defer { NSSetUncaughtExceptionHandler(savedSystemHandler) }
+        try body()
+    }
+
+    private func withIsolatedUncaughtExceptionSpy(_ body: () async throws -> Void) async rethrows {
+        let savedSystemHandler = NSGetUncaughtExceptionHandler()
+        NSSetUncaughtExceptionHandler(Self.isolatedUncaughtExceptionSpy)
+        defer { NSSetUncaughtExceptionHandler(savedSystemHandler) }
+        try await body()
+    }
+
     func testRedactedCustomStringConvertibleHelpersNeverLeakSensitiveFields() {
         let geo = RedactedGeoPoint(latDeg: 52.516275, lonDeg: 13.377704)
         let trackPoint = RedactedTrackPoint(latDeg: 52.516275, lonDeg: 13.377704, timestampMs: 1_770_000_000_000)
@@ -113,191 +131,200 @@ final class ObservabilityTests: XCTestCase {
     }
 
     func testAppGraphWiresUnhandledExceptionHookAndDiagnosticsDirectoryIsolation() throws {
-        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
-        XCTAssertEqual(paths.diagnosticsDirectoryURL.lastPathComponent, "TraVerseDiagnostics")
-        XCTAssertNotEqual(paths.diagnosticsDirectoryURL, paths.healthKitDirectoryURL)
+        try withIsolatedUncaughtExceptionSpy {
+            let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
+            XCTAssertEqual(paths.diagnosticsDirectoryURL.lastPathComponent, "TraVerseDiagnostics")
+            XCTAssertNotEqual(paths.diagnosticsDirectoryURL, paths.healthKitDirectoryURL)
 
-        let hook = KmpUnhandledExceptionHookBridge(redactor: StubRedactorPort())
-        let obsBundle = TraVerseObservabilityBundle(
-            environmentProvider: StoreKitAppTransactionEnvironmentProvider(isDebugBuild: false) { .production },
-            metricKitSubscriber: MetricKitDiagnosticSubscriber(
-                sink: ProductionMetricKitDiagnosticSink(diagnosticsDirectoryURL: paths.diagnosticsDirectoryURL)
-            ),
-            unhandledExceptionHook: hook
-        )
-        final class CaptureBox: @unchecked Sendable {
-            private let lock = NSLock()
-            private var messages: [String] = []
-            func append(_ m: String) { lock.lock(); messages.append(m); lock.unlock() }
-            var all: [String] { lock.lock(); defer { lock.unlock() }; return messages }
+            let hook = KmpUnhandledExceptionHookBridge(redactor: StubRedactorPort())
+            let obsBundle = TraVerseObservabilityBundle(
+                environmentProvider: StoreKitAppTransactionEnvironmentProvider(isDebugBuild: false) { .production },
+                metricKitSubscriber: MetricKitDiagnosticSubscriber(
+                    sink: ProductionMetricKitDiagnosticSink(diagnosticsDirectoryURL: paths.diagnosticsDirectoryURL)
+                ),
+                unhandledExceptionHook: hook
+            )
+            final class CaptureBox: @unchecked Sendable {
+                private let lock = NSLock()
+                private var messages: [String] = []
+                func append(_ m: String) { lock.lock(); messages.append(m); lock.unlock() }
+                var all: [String] { lock.lock(); defer { lock.unlock() }; return messages }
+            }
+            let captured = CaptureBox()
+            let spies = makeSpyScreenBundle()
+
+            let graph = try TraVerseAppGraph(
+                storagePaths: paths,
+                nativeCore: FakeNativeCoreBridge(),
+                locationSession: SpyLocationSessionPort(),
+                healthKit: SpyHealthKitPort(),
+                entitlements: StubOfflineRevenueCatPort(),
+                redactor: StubRedactorPort(),
+                screens: spies.bundle,
+                observability: obsBundle,
+                onUnhandledKmpException: { msg in captured.append(msg) }
+            )
+            defer { graph.close() }
+
+            XCTAssertTrue(hook.isInstalled)
+            hook.dispatchSyntheticUnhandledExceptionForTesting("Uncaught crash on hk.sqlite")
+            XCTAssertEqual(captured.all, ["Uncaught crash on [REDACTED_HEALTHKIT_PHI]"])
+
+            graph.close()
+            XCTAssertFalse(hook.isInstalled)
         }
-        let captured = CaptureBox()
-        let spies = makeSpyScreenBundle()
-
-        let graph = try TraVerseAppGraph(
-            storagePaths: paths,
-            nativeCore: FakeNativeCoreBridge(),
-            locationSession: SpyLocationSessionPort(),
-            healthKit: SpyHealthKitPort(),
-            entitlements: StubOfflineRevenueCatPort(),
-            redactor: StubRedactorPort(),
-            screens: spies.bundle,
-            observability: obsBundle,
-            onUnhandledKmpException: { msg in captured.append(msg) }
-        )
-
-        XCTAssertTrue(hook.isInstalled)
-        hook.dispatchSyntheticUnhandledExceptionForTesting("Uncaught crash on hk.sqlite")
-        XCTAssertEqual(captured.all, ["Uncaught crash on [REDACTED_HEALTHKIT_PHI]"])
-
-        graph.close()
-        XCTAssertFalse(hook.isInstalled)
     }
 
     func testDefaultProductionAppGraphRegistersRealUncaughtExceptionHandlerAndRestoresOnClose() throws {
-        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
+        try withIsolatedUncaughtExceptionSpy {
+            let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
 
-        final class CaptureBox: @unchecked Sendable {
-            private let lock = NSLock()
-            private var messages: [String] = []
-            func append(_ m: String) { lock.lock(); messages.append(m); lock.unlock() }
-            var all: [String] { lock.lock(); defer { lock.unlock() }; return messages }
-        }
-        let spies = makeSpyScreenBundle()
-
-        let previousHandler = NSGetUncaughtExceptionHandler()
-        // Production release graph with default observability bundle (no custom fatal sink/callback overrides)
-        let graph = try TraVerseAppGraph(
-            storagePaths: paths,
-            nativeCore: FakeNativeCoreBridge(),
-            locationSession: SpyLocationSessionPort(),
-            healthKit: SpyHealthKitPort(),
-            entitlements: StubOfflineRevenueCatPort(),
-            redactor: StubRedactorPort(),
-            screens: spies.bundle,
-            observability: nil,
-            environmentProvider: StoreKitAppTransactionEnvironmentProvider(isDebugBuild: false) { .production }
-        )
-
-        XCTAssertTrue(graph.observability.unhandledExceptionHook.isInstalled)
-        let registeredHandler = try XCTUnwrap(
-            NSGetUncaughtExceptionHandler(),
-            "Default production TraVerseAppGraph must register a real uncaught exception handler"
-        )
-
-        let uncaught = NSException(
-            name: NSExceptionName("KotlinIllegalStateException"),
-            reason: "/Users/alice/home.fit 52.516275,13.377704 hk.sqlite",
-            userInfo: ["path": "/var/mobile/Containers/Data"]
-        )
-        registeredHandler(uncaught)
-
-        // Default production fatal sink must persist a wire-compatible 3-line Sentry Envelope to disk
-        let diagFiles = try FileManager.default.contentsOfDirectory(
-            at: paths.diagnosticsDirectoryURL,
-            includingPropertiesForKeys: nil
-        )
-        let fatalFile = try XCTUnwrap(
-            diagFiles.first { $0.lastPathComponent.hasPrefix("sentry-fatal-") && $0.lastPathComponent.hasSuffix(".envelope") },
-            "Default production TraVerseAppGraph must persist fatal envelope on disk without custom callback"
-        )
-        let envelopeText = try String(contentsOf: fatalFile, encoding: .utf8)
-        let lines = envelopeText.trimmingCharacters(in: .newlines).components(separatedBy: "\n")
-        XCTAssertEqual(lines.count, 3, "Expected 3-line Sentry wire envelope")
-        XCTAssertTrue(lines[1].contains("\"type\":\"event\""))
-        XCTAssertTrue(lines[1].contains("\"length\":\(Data(lines[2].utf8).count)"))
-        XCTAssertTrue(lines[2].contains("\"level\":\"fatal\""))
-        XCTAssertTrue(lines[2].contains("\"type\":\"KotlinIllegalStateException\""))
-        XCTAssertFalse(envelopeText.contains("home.fit"))
-        XCTAssertFalse(envelopeText.contains("52.516"))
-        XCTAssertFalse(envelopeText.contains("hk.sqlite"))
-
-        // Verify persisted fatal envelope flushes to EU Sentry and deletes strictly after 2xx
-        let posted = CaptureBox()
-        let flushSink = ProductionFatalEnvelopeSink(
-            diagnosticsDirectoryURL: paths.diagnosticsDirectoryURL,
-            sentryEuDsn: "https://publickey@o123456.ingest.de.sentry.io/42",
-            envelopePoster: { url, auth, contentType, payload in
-                XCTAssertEqual(url.absoluteString, "https://o123456.ingest.de.sentry.io/api/42/envelope/")
-                XCTAssertTrue(auth.contains("sentry_key=publickey"))
-                XCTAssertEqual(contentType, "application/x-sentry-envelope")
-                posted.append(String(decoding: payload, as: UTF8.self))
-                return true
+            final class CaptureBox: @unchecked Sendable {
+                private let lock = NSLock()
+                private var messages: [String] = []
+                func append(_ m: String) { lock.lock(); messages.append(m); lock.unlock() }
+                var all: [String] { lock.lock(); defer { lock.unlock() }; return messages }
             }
-        )
-        XCTAssertEqual(flushSink.flushPersistedFatals(), 1)
-        XCTAssertEqual(posted.all.count, 1)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: fatalFile.path))
+            let spies = makeSpyScreenBundle()
 
-        graph.close()
-        XCTAssertFalse(graph.observability.unhandledExceptionHook.isInstalled)
-        let restoredPtr = NSGetUncaughtExceptionHandler().map { unsafeBitCast($0, to: UnsafeRawPointer.self) }
-        let previousPtr = previousHandler.map { unsafeBitCast($0, to: UnsafeRawPointer.self) }
-        XCTAssertEqual(restoredPtr, previousPtr, "Closing TraVerseAppGraph must restore prior NSUncaughtExceptionHandler")
+            let previousHandler = NSGetUncaughtExceptionHandler()
+            // Production release graph with default observability bundle (no custom fatal sink/callback overrides)
+            let graph = try TraVerseAppGraph(
+                storagePaths: paths,
+                nativeCore: FakeNativeCoreBridge(),
+                locationSession: SpyLocationSessionPort(),
+                healthKit: SpyHealthKitPort(),
+                entitlements: StubOfflineRevenueCatPort(),
+                redactor: StubRedactorPort(),
+                screens: spies.bundle,
+                observability: nil,
+                environmentProvider: StoreKitAppTransactionEnvironmentProvider(isDebugBuild: false) { .production }
+            )
+            defer { graph.close() }
+
+            XCTAssertTrue(graph.observability.unhandledExceptionHook.isInstalled)
+            let registeredHandler = try XCTUnwrap(
+                NSGetUncaughtExceptionHandler(),
+                "Default production TraVerseAppGraph must register a real uncaught exception handler"
+            )
+
+            let uncaught = NSException(
+                name: NSExceptionName("KotlinIllegalStateException"),
+                reason: "/Users/alice/home.fit 52.516275,13.377704 hk.sqlite",
+                userInfo: ["path": "/var/mobile/Containers/Data"]
+            )
+            registeredHandler(uncaught)
+
+            // Default production fatal sink must persist a wire-compatible 3-line Sentry Envelope to disk
+            let diagFiles = try FileManager.default.contentsOfDirectory(
+                at: paths.diagnosticsDirectoryURL,
+                includingPropertiesForKeys: nil
+            )
+            let fatalFile = try XCTUnwrap(
+                diagFiles.first { $0.lastPathComponent.hasPrefix("sentry-fatal-") && $0.lastPathComponent.hasSuffix(".envelope") },
+                "Default production TraVerseAppGraph must persist fatal envelope on disk without custom callback"
+            )
+            let envelopeText = try String(contentsOf: fatalFile, encoding: .utf8)
+            let lines = envelopeText.trimmingCharacters(in: .newlines).components(separatedBy: "\n")
+            XCTAssertEqual(lines.count, 3, "Expected 3-line Sentry wire envelope")
+            XCTAssertTrue(lines[1].contains("\"type\":\"event\""))
+            XCTAssertTrue(lines[1].contains("\"length\":\(Data(lines[2].utf8).count)"))
+            XCTAssertTrue(lines[2].contains("\"level\":\"fatal\""))
+            XCTAssertTrue(lines[2].contains("\"type\":\"KotlinIllegalStateException\""))
+            XCTAssertFalse(envelopeText.contains("home.fit"))
+            XCTAssertFalse(envelopeText.contains("52.516"))
+            XCTAssertFalse(envelopeText.contains("hk.sqlite"))
+
+            // Verify persisted fatal envelope flushes to EU Sentry and deletes strictly after 2xx
+            let posted = CaptureBox()
+            let flushSink = ProductionFatalEnvelopeSink(
+                diagnosticsDirectoryURL: paths.diagnosticsDirectoryURL,
+                sentryEuDsn: "https://publickey@o123456.ingest.de.sentry.io/42",
+                envelopePoster: { url, auth, contentType, payload in
+                    XCTAssertEqual(url.absoluteString, "https://o123456.ingest.de.sentry.io/api/42/envelope/")
+                    XCTAssertTrue(auth.contains("sentry_key=publickey"))
+                    XCTAssertEqual(contentType, "application/x-sentry-envelope")
+                    posted.append(String(decoding: payload, as: UTF8.self))
+                    return true
+                }
+            )
+            XCTAssertEqual(flushSink.flushPersistedFatals(), 1)
+            XCTAssertEqual(posted.all.count, 1)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: fatalFile.path))
+
+            graph.close()
+            XCTAssertFalse(graph.observability.unhandledExceptionHook.isInstalled)
+            let restoredPtr = NSGetUncaughtExceptionHandler().map { unsafeBitCast($0, to: UnsafeRawPointer.self) }
+            let previousPtr = previousHandler.map { unsafeBitCast($0, to: UnsafeRawPointer.self) }
+            XCTAssertEqual(restoredPtr, previousPtr, "Closing TraVerseAppGraph must restore prior NSUncaughtExceptionHandler")
+        }
     }
 
     func testDefaultProductionAppGraphDeliversAndPersistsAllowlistedMetricKitSummaries() throws {
-        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
+        try withIsolatedUncaughtExceptionSpy {
+            let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
 
-        final class SummaryBox: @unchecked Sendable {
-            private let lock = NSLock()
-            private var items: [MetricKitAllowlistedSummary] = []
-            func append(_ item: MetricKitAllowlistedSummary) { lock.lock(); items.append(item); lock.unlock() }
-            var all: [MetricKitAllowlistedSummary] { lock.lock(); defer { lock.unlock() }; return items }
+            final class SummaryBox: @unchecked Sendable {
+                private let lock = NSLock()
+                private var items: [MetricKitAllowlistedSummary] = []
+                func append(_ item: MetricKitAllowlistedSummary) { lock.lock(); items.append(item); lock.unlock() }
+                var all: [MetricKitAllowlistedSummary] { lock.lock(); defer { lock.unlock() }; return items }
+            }
+            let delivered = SummaryBox()
+            let spies = makeSpyScreenBundle()
+
+            let graph = try TraVerseAppGraph(
+                storagePaths: paths,
+                nativeCore: FakeNativeCoreBridge(),
+                locationSession: SpyLocationSessionPort(),
+                healthKit: SpyHealthKitPort(),
+                entitlements: StubOfflineRevenueCatPort(),
+                redactor: StubRedactorPort(),
+                screens: spies.bundle,
+                observability: nil,
+                onMetricKitSummary: { summary in delivered.append(summary) }
+            )
+            defer { graph.close() }
+
+            let rawInput = RawMetricKitDiagnosticInput(
+                crashCount: 1,
+                hangCount: 2,
+                jetsamCount: 3,
+                cpuExceptionCount: 4,
+                diskWriteExceptionCount: 5,
+                rawFreeTextMetadata: "/var/mobile/Containers/home.fit 52.516275,13.377704 de-berlin-brandenburg HKWorkout"
+            )
+            let summary = graph.observability.metricKitSubscriber.ingestAllowlisted(rawInput)
+            let expected = MetricKitAllowlistedSummary(
+                crashCount: 1,
+                hangCount: 2,
+                jetsamCount: 3,
+                cpuExceptionCount: 4,
+                diskWriteExceptionCount: 5
+            )
+            XCTAssertEqual(summary, expected)
+            XCTAssertEqual(delivered.all, [expected])
+
+            let persistedURL = paths.diagnosticsDirectoryURL.appendingPathComponent("metrickit_summary.json")
+            let persistedText = try String(contentsOf: persistedURL, encoding: .utf8)
+            XCTAssertTrue(persistedText.contains("\"crash_count\":1"))
+            XCTAssertTrue(persistedText.contains("\"disk_write_exception_count\":5"))
+            XCTAssertFalse(persistedText.contains("52.516"))
+            XCTAssertFalse(persistedText.contains("home.fit"))
+            XCTAssertFalse(persistedText.contains("HKWorkout"))
+
+            let resourceValues = try paths.diagnosticsDirectoryURL.resourceValues(forKeys: [.isExcludedFromBackupKey])
+            XCTAssertEqual(
+                resourceValues.isExcludedFromBackup,
+                true,
+                "TraVerseDiagnostics directory must set URLResourceValues.isExcludedFromBackup = true (ADR-006 §4.4)"
+            )
+
+            graph.close()
         }
-        let delivered = SummaryBox()
-        let spies = makeSpyScreenBundle()
-
-        let graph = try TraVerseAppGraph(
-            storagePaths: paths,
-            nativeCore: FakeNativeCoreBridge(),
-            locationSession: SpyLocationSessionPort(),
-            healthKit: SpyHealthKitPort(),
-            entitlements: StubOfflineRevenueCatPort(),
-            redactor: StubRedactorPort(),
-            screens: spies.bundle,
-            observability: nil,
-            onMetricKitSummary: { summary in delivered.append(summary) }
-        )
-
-        let rawInput = RawMetricKitDiagnosticInput(
-            crashCount: 1,
-            hangCount: 2,
-            jetsamCount: 3,
-            cpuExceptionCount: 4,
-            diskWriteExceptionCount: 5,
-            rawFreeTextMetadata: "/var/mobile/Containers/home.fit 52.516275,13.377704 de-berlin-brandenburg HKWorkout"
-        )
-        let summary = graph.observability.metricKitSubscriber.ingestAllowlisted(rawInput)
-        let expected = MetricKitAllowlistedSummary(
-            crashCount: 1,
-            hangCount: 2,
-            jetsamCount: 3,
-            cpuExceptionCount: 4,
-            diskWriteExceptionCount: 5
-        )
-        XCTAssertEqual(summary, expected)
-        XCTAssertEqual(delivered.all, [expected])
-
-        let persistedURL = paths.diagnosticsDirectoryURL.appendingPathComponent("metrickit_summary.json")
-        let persistedText = try String(contentsOf: persistedURL, encoding: .utf8)
-        XCTAssertTrue(persistedText.contains("\"crash_count\":1"))
-        XCTAssertTrue(persistedText.contains("\"disk_write_exception_count\":5"))
-        XCTAssertFalse(persistedText.contains("52.516"))
-        XCTAssertFalse(persistedText.contains("home.fit"))
-        XCTAssertFalse(persistedText.contains("HKWorkout"))
-
-        let resourceValues = try paths.diagnosticsDirectoryURL.resourceValues(forKeys: [.isExcludedFromBackupKey])
-        XCTAssertEqual(
-            resourceValues.isExcludedFromBackup,
-            true,
-            "TraVerseDiagnostics directory must set URLResourceValues.isExcludedFromBackup = true (ADR-006 §4.4)"
-        )
-
-        graph.close()
     }
 
     func testIosDiagnosticStorageGuardEnforcesBackupExclusionDiskCapAndWalReserve() throws {
@@ -391,79 +418,82 @@ final class ObservabilityTests: XCTestCase {
     }
 
     func testAppGraphInitDoesNotBlockOnSlowFatalSpoolUploadAndFlushesAsynchronously() throws {
-        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: base) }
-        let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
+        try withIsolatedUncaughtExceptionSpy {
+            let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: base) }
+            let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
 
-        let guardRef = IosDiagnosticStorageGuard(
-            directoryURL: paths.diagnosticsDirectoryURL,
-            freeSpaceProvider: { _ in 500 * 1024 * 1024 }
-        )
-        let preSeedSink = ProductionFatalEnvelopeSink(storageGuard: guardRef)
-        preSeedSink.recordUnhandledFatal(exceptionType: "StartupSlowUploadCrash")
+            let guardRef = IosDiagnosticStorageGuard(
+                directoryURL: paths.diagnosticsDirectoryURL,
+                freeSpaceProvider: { _ in 500 * 1024 * 1024 }
+            )
+            let preSeedSink = ProductionFatalEnvelopeSink(storageGuard: guardRef)
+            preSeedSink.recordUnhandledFatal(exceptionType: "StartupSlowUploadCrash")
 
-        let initReturnedGate = DispatchSemaphore(value: 0)
-        let uploadCompletedGate = DispatchSemaphore(value: 0)
-        final class ThreadFlag: @unchecked Sendable {
-            private let lock = NSLock()
-            var ranOnMainThread = false
-            var uploadedCount = 0
-            func record(isMain: Bool) {
-                lock.lock()
-                ranOnMainThread = ranOnMainThread || isMain
-                uploadedCount += 1
-                lock.unlock()
+            let initReturnedGate = DispatchSemaphore(value: 0)
+            let uploadCompletedGate = DispatchSemaphore(value: 0)
+            final class ThreadFlag: @unchecked Sendable {
+                private let lock = NSLock()
+                var ranOnMainThread = false
+                var uploadedCount = 0
+                func record(isMain: Bool) {
+                    lock.lock()
+                    ranOnMainThread = ranOnMainThread || isMain
+                    uploadedCount += 1
+                    lock.unlock()
+                }
             }
-        }
-        let flag = ThreadFlag()
+            let flag = ThreadFlag()
 
-        let slowSink = ProductionFatalEnvelopeSink(
-            storageGuard: guardRef,
-            sentryEuDsn: "https://publickey@o123456.ingest.de.sentry.io/42",
-            envelopePoster: { _, _, _, _ in
-                // Blocks until AFTER TraVerseAppGraph.init returns; would deadlock if init called flush synchronously.
-                let unlocked = initReturnedGate.wait(timeout: .now() + 5.0)
-                flag.record(isMain: Thread.isMainThread)
-                uploadCompletedGate.signal()
-                return unlocked == .success
+            let slowSink = ProductionFatalEnvelopeSink(
+                storageGuard: guardRef,
+                sentryEuDsn: "https://publickey@o123456.ingest.de.sentry.io/42",
+                envelopePoster: { _, _, _, _ in
+                    // Blocks until AFTER TraVerseAppGraph.init returns; would deadlock if init called flush synchronously.
+                    let unlocked = initReturnedGate.wait(timeout: .now() + 5.0)
+                    flag.record(isMain: Thread.isMainThread)
+                    uploadCompletedGate.signal()
+                    return unlocked == .success
+                }
+            )
+            let obsBundle = TraVerseObservabilityBundle(
+                environmentProvider: StoreKitAppTransactionEnvironmentProvider(isDebugBuild: false) { .production },
+                metricKitSubscriber: MetricKitDiagnosticSubscriber(
+                    sink: ProductionMetricKitDiagnosticSink(storageGuard: guardRef)
+                ),
+                unhandledExceptionHook: KmpUnhandledExceptionHookBridge(redactor: StubRedactorPort()),
+                fatalEnvelopeSink: slowSink
+            )
+
+            let graph = try TraVerseAppGraph(
+                storagePaths: paths,
+                nativeCore: FakeNativeCoreBridge(),
+                locationSession: SpyLocationSessionPort(),
+                healthKit: SpyHealthKitPort(),
+                entitlements: StubOfflineRevenueCatPort(),
+                redactor: StubRedactorPort(),
+                screens: makeSpyScreenBundle().bundle,
+                observability: obsBundle
+            )
+            defer { graph.close() }
+            // Release background uploader ONLY after graph init returned.
+            initReturnedGate.signal()
+            XCTAssertEqual(uploadCompletedGate.wait(timeout: .now() + 5.0), .success, "Background fatal flush did not execute")
+            XCTAssertFalse(flag.ranOnMainThread, "Fatal spool flush must run off the main thread")
+            XCTAssertEqual(flag.uploadedCount, 1)
+
+            // Wait briefly for post-2xx file deletion on the serial flush queue.
+            let deadline = Date().addingTimeInterval(2.0)
+            while Date() < deadline {
+                let files = (try? FileManager.default.contentsOfDirectory(at: paths.diagnosticsDirectoryURL, includingPropertiesForKeys: nil)) ?? []
+                if files.filter({ $0.lastPathComponent.hasSuffix(".envelope") }).isEmpty { break }
+                Thread.sleep(forTimeInterval: 0.02)
             }
-        )
-        let obsBundle = TraVerseObservabilityBundle(
-            environmentProvider: StoreKitAppTransactionEnvironmentProvider(isDebugBuild: false) { .production },
-            metricKitSubscriber: MetricKitDiagnosticSubscriber(
-                sink: ProductionMetricKitDiagnosticSink(storageGuard: guardRef)
-            ),
-            unhandledExceptionHook: KmpUnhandledExceptionHookBridge(redactor: StubRedactorPort()),
-            fatalEnvelopeSink: slowSink
-        )
-
-        let graph = try TraVerseAppGraph(
-            storagePaths: paths,
-            nativeCore: FakeNativeCoreBridge(),
-            locationSession: SpyLocationSessionPort(),
-            healthKit: SpyHealthKitPort(),
-            entitlements: StubOfflineRevenueCatPort(),
-            redactor: StubRedactorPort(),
-            screens: makeSpyScreenBundle().bundle,
-            observability: obsBundle
-        )
-        // Release background uploader ONLY after graph init returned.
-        initReturnedGate.signal()
-        XCTAssertEqual(uploadCompletedGate.wait(timeout: .now() + 5.0), .success, "Background fatal flush did not execute")
-        XCTAssertFalse(flag.ranOnMainThread, "Fatal spool flush must run off the main thread")
-        XCTAssertEqual(flag.uploadedCount, 1)
-
-        // Wait briefly for post-2xx file deletion on the serial flush queue.
-        let deadline = Date().addingTimeInterval(2.0)
-        while Date() < deadline {
-            let files = (try? FileManager.default.contentsOfDirectory(at: paths.diagnosticsDirectoryURL, includingPropertiesForKeys: nil)) ?? []
-            if files.filter({ $0.lastPathComponent.hasSuffix(".envelope") }).isEmpty { break }
-            Thread.sleep(forTimeInterval: 0.02)
+            let remaining = try FileManager.default.contentsOfDirectory(at: paths.diagnosticsDirectoryURL, includingPropertiesForKeys: nil)
+                .filter { $0.lastPathComponent.hasSuffix(".envelope") }
+            XCTAssertTrue(remaining.isEmpty, "Persisted fatal envelope must be deleted after async 2xx flush")
+            graph.close()
         }
-        let remaining = try FileManager.default.contentsOfDirectory(at: paths.diagnosticsDirectoryURL, includingPropertiesForKeys: nil)
-            .filter { $0.lastPathComponent.hasSuffix(".envelope") }
-        XCTAssertTrue(remaining.isEmpty, "Persisted fatal envelope must be deleted after async 2xx flush")
-        graph.close()
     }
 
     func testProductionIosUnhandledCrashPersistsStructuredAllowlistedStackFramesAndStripsUnsafePaths() throws {
@@ -618,41 +648,44 @@ final class ObservabilityTests: XCTestCase {
     }
 
     func testTestFlightBuildGraphAppliesTestFlightEnvironmentAndReleaseSuffixToFatalEnvelopes() async throws {
-        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: base) }
-        let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
+        try await withIsolatedUncaughtExceptionSpy {
+            let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: base) }
+            let paths = try TraVerseStoragePaths.defaultContainer(baseDirectory: base)
 
-        let graph = try TraVerseAppGraph(
-            storagePaths: paths,
-            nativeCore: FakeNativeCoreBridge(),
-            locationSession: SpyLocationSessionPort(),
-            healthKit: SpyHealthKitPort(),
-            entitlements: StubOfflineRevenueCatPort(),
-            redactor: StubRedactorPort(),
-            screens: makeSpyScreenBundle().bundle,
-            observability: nil,
-            environmentProvider: StoreKitAppTransactionEnvironmentProvider(isDebugBuild: false) { .sandbox }
-        )
+            let graph = try TraVerseAppGraph(
+                storagePaths: paths,
+                nativeCore: FakeNativeCoreBridge(),
+                locationSession: SpyLocationSessionPort(),
+                healthKit: SpyHealthKitPort(),
+                entitlements: StubOfflineRevenueCatPort(),
+                redactor: StubRedactorPort(),
+                screens: makeSpyScreenBundle().bundle,
+                observability: nil,
+                environmentProvider: StoreKitAppTransactionEnvironmentProvider(isDebugBuild: false) { .sandbox }
+            )
+            defer { graph.close() }
 
-        let resolvedEnv = await graph.awaitRuntimeEnvironmentResolution()
-        XCTAssertEqual(resolvedEnv, .testFlightBeta)
+            let resolvedEnv = await graph.awaitRuntimeEnvironmentResolution()
+            XCTAssertEqual(resolvedEnv, .testFlightBeta)
 
-        let handler = try XCTUnwrap(NSGetUncaughtExceptionHandler())
-        handler(NSException(name: NSExceptionName("TestFlightCrash"), reason: "secret /Users/demo/home.fit", userInfo: nil))
+            let handler = try XCTUnwrap(NSGetUncaughtExceptionHandler())
+            handler(NSException(name: NSExceptionName("TestFlightCrash"), reason: "secret /Users/demo/home.fit", userInfo: nil))
 
-        let diagFiles = try FileManager.default.contentsOfDirectory(at: paths.diagnosticsDirectoryURL, includingPropertiesForKeys: nil)
-        let fatalFile = try XCTUnwrap(
-            diagFiles.first { $0.lastPathComponent.hasPrefix("sentry-fatal-") && $0.lastPathComponent.hasSuffix(".envelope") }
-        )
-        let wireText = try String(contentsOf: fatalFile, encoding: .utf8)
-        let lines = wireText.trimmingCharacters(in: .newlines).components(separatedBy: "\n")
-        XCTAssertEqual(lines.count, 3)
-        let eventJson = lines[2]
-        XCTAssertTrue(eventJson.contains("\"environment\":\"testflight\""), eventJson)
-        XCTAssertTrue(eventJson.contains("\"release\":\"1.0.0+2-testflight\""), eventJson)
-        XCTAssertTrue(eventJson.contains("\"type\":\"TestFlightCrash\""), eventJson)
-        XCTAssertFalse(eventJson.contains("home.fit"), eventJson)
-        graph.close()
+            let diagFiles = try FileManager.default.contentsOfDirectory(at: paths.diagnosticsDirectoryURL, includingPropertiesForKeys: nil)
+            let fatalFile = try XCTUnwrap(
+                diagFiles.first { $0.lastPathComponent.hasPrefix("sentry-fatal-") && $0.lastPathComponent.hasSuffix(".envelope") }
+            )
+            let wireText = try String(contentsOf: fatalFile, encoding: .utf8)
+            let lines = wireText.trimmingCharacters(in: .newlines).components(separatedBy: "\n")
+            XCTAssertEqual(lines.count, 3)
+            let eventJson = lines[2]
+            XCTAssertTrue(eventJson.contains("\"environment\":\"testflight\""), eventJson)
+            XCTAssertTrue(eventJson.contains("\"release\":\"1.0.0+2-testflight\""), eventJson)
+            XCTAssertTrue(eventJson.contains("\"type\":\"TestFlightCrash\""), eventJson)
+            XCTAssertFalse(eventJson.contains("home.fit"), eventJson)
+            graph.close()
+        }
     }
 
     func testIosBlackBoxFileProtectionBackupExclusionWalReserveAndCapContract() throws {
