@@ -538,7 +538,14 @@ internal fun offlineStyle(
             """"fill-color":["match",["get","class"],"wood","${m.forestHex}","grass","${m.grassHex}","sand","${m.sandHex}","${m.groundHex}"],"fill-opacity":0.70""",
         )
         layers += layer("overview-landuse", "fill", "overview", "landuse", """"fill-color":"${m.landuseResidentialHex}","fill-opacity":0.55""")
-        layers += layer("overview-parks", "fill", "overview", "park", """"fill-color":"${m.parkHex}","fill-opacity":0.85""")
+        layers += layer(
+            "overview-parks",
+            "fill",
+            "overview",
+            "park",
+            """"fill-color":"${m.parkHex}","fill-opacity":0.85""",
+            filter = """"filter":["all",["==",["geometry-type"],"Polygon"],["!=",["get","class"],"protected_area"]],""",
+        )
         layers += layer("overview-water", "fill", "overview", "water", """"fill-color":"${m.waterHex}"""")
         layers += layer("overview-waterways", "line", "overview", "waterway", """"line-color":"${m.waterStrokeHex}","line-width":1.0""")
         layers += layer(
@@ -628,7 +635,7 @@ internal fun offlineStyle(
             "regional",
             "park",
             """"fill-color":"${m.parkHex}","fill-opacity":0.88""",
-            filter = """"filter":["==",["geometry-type"],"Polygon"],""",
+            filter = """"filter":["all",["==",["geometry-type"],"Polygon"],["!=",["get","class"],"protected_area"]],""",
             minZoom = rZoom(7.0),
         )
         layers += layer(
@@ -683,7 +690,7 @@ internal fun offlineStyle(
             "fill",
             "regional",
             "building",
-            """"fill-color":"${m.buildingHex}","fill-outline-color":"${m.buildingOutlineHex}","fill-opacity":["interpolate",["linear"],["zoom"],13,0.0,13.6,0.88]""",
+            """"fill-color":"${m.buildingHex}","fill-outline-color":"${m.buildingOutline.cssRgba()}","fill-opacity":["interpolate",["linear"],["zoom"],13,0.0,13.6,0.88]""",
             minZoom = rZoom(13.0),
         )
         val extrusionHeightExpr = if (relief) {
@@ -747,25 +754,26 @@ internal fun offlineStyle(
             minZoom = rZoom(12.5),
         )
 
-        // Park paths & footways
+        // Park paths & footways (exclude bicycle=designated so cycleways never double-render underneath)
         layers += layer(
             "path-line",
             "line",
             "regional",
             "transportation",
             """"line-color":"${m.pathHex}","line-width":["interpolate",["linear"],["zoom"],14,0.9,16,1.5,18,2.2],"line-dasharray":[2,2.2],"line-opacity":0.82""",
-            filter = """"filter":["all",["==",["get","class"],"path"],["in",["get","subclass"],["literal",["footway","pedestrian","path","steps"]]],$SURFACE_ROAD_GUARDS],""",
+            filter = """"filter":["all",["==",["get","class"],"path"],["in",["get","subclass"],["literal",["footway","pedestrian","path","steps"]]],["!=",["get","bicycle"],"designated"],$SURFACE_ROAD_GUARDS],""",
             layout = """"line-cap":"round","line-join":"round"""",
             minZoom = rZoom(14.0),
         )
 
         // 6-Tier surface road hierarchy (strictly excluding bridges, tunnels, subways, indoor)
+        val roadServiceOpacity = formatJsonFloat(minOf(m.roadServiceAlpha, 0.72f))
         layers += layer(
             "road-service",
             "line",
             "regional",
             "transportation",
-            """"line-color":"${m.roadServiceHex}","line-width":["interpolate",["linear"],["zoom"],14.5,1.2,16,2.2,18,4.2],"line-opacity":0.72""",
+            """"line-color":"${m.roadServiceHex}","line-width":["interpolate",["linear"],["zoom"],14.5,1.2,16,2.2,18,4.2],"line-opacity":$roadServiceOpacity""",
             filter = """"filter":["all",["in",["get","class"],["literal",["service","track"]]],$SURFACE_ROAD_GUARDS],""",
             layout = """"line-cap":"round","line-join":"round"""",
             minZoom = rZoom(14.5),
@@ -934,7 +942,7 @@ internal fun offlineStyle(
             "regional",
             "park",
             """"text-color":"${m.labelParkHex}","text-halo-color":"$labelHaloRgba","text-halo-width":1.6""",
-            filter = """"filter":["all",["==",["geometry-type"],"Point"],$HAS_ANY_NAME_FILTER],""",
+            filter = """"filter":["all",["==",["geometry-type"],"Point"],["!=",["get","class"],"protected_area"],$HAS_ANY_NAME_FILTER],""",
             layout = """"text-field":$RU_NAME_EXPR,"text-font":["Noto Sans Medium"],"text-size":["interpolate",["linear"],["zoom"],12,10.5,15,13],"text-letter-spacing":0.03,"text-max-width":7,"text-padding":12""",
             minZoom = rZoom(12.0),
         )
@@ -985,9 +993,20 @@ internal fun offlineStyle(
             "symbol",
             "regional",
             "place",
+            """"text-color":"${m.labelSecondaryHex}","text-opacity":0.78,"text-halo-color":"$labelHaloRgba","text-halo-width":1.5""",
+            filter = """"filter":["all",["==",["get","class"],"neighbourhood"],$HAS_ANY_NAME_FILTER],""",
+            layout = """"text-field":$RU_NAME_EXPR,"text-font":["Noto Sans Regular"],"text-size":["interpolate",["linear"],["zoom"],13,10.5,15,12],"text-letter-spacing":0.06,"text-max-width":8,"text-padding":16""",
+            minZoom = rZoom(13.0),
+            maxZoom = 16.0,
+        )
+        layers += layer(
+            "place-suburb",
+            "symbol",
+            "regional",
+            "place",
             """"text-color":"${m.labelSecondaryHex}","text-opacity":0.85,"text-halo-color":"$labelHaloRgba","text-halo-width":1.6""",
-            filter = """"filter":["all",["in",["get","class"],["literal",["suburb","quarter","neighbourhood"]]],$HAS_ANY_NAME_FILTER],""",
-            layout = """"text-field":$RU_NAME_EXPR,"text-font":["Noto Sans Medium"],"text-size":["interpolate",["linear"],["zoom"],11,10.5,14,13],"text-transform":"uppercase","text-letter-spacing":0.10,"text-max-width":8,"text-padding":16""",
+            filter = """"filter":["all",["in",["get","class"],["literal",["suburb","quarter"]]],$HAS_ANY_NAME_FILTER],""",
+            layout = """"text-field":$RU_NAME_EXPR,"text-font":["Noto Sans Medium"],"text-size":["interpolate",["linear"],["zoom"],11,11,14,13.5],"text-transform":"uppercase","text-letter-spacing":0.10,"text-max-width":8,"text-padding":18""",
             minZoom = rZoom(11.0),
             maxZoom = 15.5,
         )

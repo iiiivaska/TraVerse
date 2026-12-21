@@ -644,6 +644,7 @@ class TraVerse20MapRoutingHudTest {
                 "fog-union-frontier-halo",
                 "fog-union-frontier",
                 "place-neighbourhood",
+                "place-suburb",
                 "place-city",
                 "planned-route-casing",
                 "planned-route",
@@ -656,12 +657,45 @@ class TraVerse20MapRoutingHudTest {
                 prevIdx = idx
             }
 
+            // Designer Z-order invariant: road-label-* and water-name-* sit BELOW fog; place-* sit strictly ABOVE fog
+            val fogMaskIdx = ids.indexOf("fog-union-mask")
+            val fogFrontierIdx = ids.indexOf("fog-union-frontier")
+            for (belowFogLabel in listOf(
+                "water-name-line",
+                "water-name-point",
+                "park-label",
+                "road-label-minor",
+                "road-label-secondary",
+                "road-label-primary",
+            )) {
+                assertTrue(ids.indexOf(belowFogLabel) < fogMaskIdx, "$belowFogLabel must sit below fog-union-mask")
+            }
+            for (aboveFogLabel in listOf("place-neighbourhood", "place-suburb", "place-city")) {
+                assertTrue(ids.indexOf(aboveFogLabel) > fogFrontierIdx, "$aboveFogLabel must sit strictly above fog-union-frontier")
+            }
+
+            // P1 regression: overview-parks, parks, and park-label must exclude UNESCO/boundary protected_area
+            for (parkLayerId in listOf("overview-parks", "parks", "park-label")) {
+                val filterStr = byId[parkLayerId]!!["filter"]!!.toString()
+                assertTrue(
+                    filterStr.contains("""["!=",["get","class"],"protected_area"]"""),
+                    "Layer $parkLayerId must exclude protected_area (got $filterStr)",
+                )
+            }
+
+            // P2 regression: path-line must exclude bicycle == designated so cycleways never double-render
+            val pathLineFilter = byId["path-line"]!!["filter"]!!.toString()
+            assertTrue(
+                pathLineFilter.contains("""["!=",["get","bicycle"],"designated"]"""),
+                "path-line must exclude bicycle=designated (got $pathLineFilter)",
+            )
+
             // Every text symbol layer uses Russian-first coalesce and an explicitly bundled Noto Sans font stack
             val textSymbolLayers = layers.filter {
                 it["type"]?.jsonPrimitive?.content == "symbol" &&
                     it["layout"]?.jsonObject?.containsKey("text-field") == true
             }
-            assertEquals(9, textSymbolLayers.size, "Expected 9 offline Cyrillic text symbol layers")
+            assertEquals(10, textSymbolLayers.size, "Expected 10 offline Cyrillic text symbol layers")
             for (sym in textSymbolLayers) {
                 val layout = sym["layout"]!!.jsonObject
                 val fonts = layout["text-font"]!!.jsonArray.map { it.jsonPrimitive.content }
@@ -670,11 +704,18 @@ class TraVerse20MapRoutingHudTest {
                 assertEquals("""["coalesce",["get","name:ru"],["get","name"],["get","name:en"]]""", textFieldJson)
             }
 
-            // Buildings 2D & 3D anti-Z-fighting + vertical gradient + smooth fade-in
+            // Buildings 2D & 3D anti-Z-fighting + preserved alpha on buildingOutline + road-service opacity
             val b2d = byId["buildings-2d"]!!
             assertEquals(13.0, b2d["minzoom"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
             assertEquals(theme.mapFog.buildingHex, b2d["paint"]!!.jsonObject["fill-color"]!!.jsonPrimitive.content)
-            assertEquals(theme.mapFog.buildingOutlineHex, b2d["paint"]!!.jsonObject["fill-outline-color"]!!.jsonPrimitive.content)
+            val outlineColor = b2d["paint"]!!.jsonObject["fill-outline-color"]!!.jsonPrimitive.content
+            assertTrue(outlineColor.startsWith("rgba("), "buildings-2d fill-outline-color must preserve alpha via rgba(): $outlineColor")
+            if (theme.preset == TvVisualPreset.VICE) {
+                assertTrue(outlineColor.endsWith(",0.651)"), "Vice buildings-2d outline must preserve 0.651 alpha (got $outlineColor)")
+            }
+
+            val roadServiceOpacity = byId["road-service"]!!["paint"]!!.jsonObject["line-opacity"]!!.jsonPrimitive.doubleOrNull!!
+            assertEquals(minOf(theme.mapFog.roadServiceAlpha, 0.72f).toDouble(), roadServiceOpacity, 0.001)
 
             val b3d = byId["buildings-3d"]!!
             assertEquals(14.5, b3d["minzoom"]!!.jsonPrimitive.doubleOrNull!!, 0.001)
