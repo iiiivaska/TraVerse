@@ -220,15 +220,23 @@ class DesignSystemComponentsUnitTest {
         assertTrue(viceDark.isDarkAppearance)
         assertEquals("#0F1522", viceDark.mapFog.groundHex)
         assertEquals("#112721", viceDark.mapFog.forestHex)
-        assertEquals("#394763", viceDark.mapFog.roadMotorwayHex)
+        assertEquals("#455676", viceDark.mapFog.roadMotorwayHex)
+        assertEquals("#374766", viceDark.mapFog.roadPrimaryHex)
         assertEquals("#FF3B8B", viceDark.mapFog.plannedRouteHex)
         assertEquals("#0A0D14", viceDark.mapFog.routeCasingHex)
         assertEquals("#F5A623", viceDark.mapFog.frontierStrokeHex)
         assertEquals("#242F45", viceDark.mapFog.roadFillHex)
         assertEquals("#0D2A4A", viceDark.mapFog.waterHex)
         assertEquals("#DCE4F2", viceDark.mapFog.labelPrimaryHex)
-        assertEquals("#0508108A", viceDark.mapFog.fogHex)
+        assertEquals("#7AC2F5", viceDark.mapFog.labelWaterHex)
+        assertEquals("#05081068", viceDark.mapFog.fogHex)
         assertEquals("#F5A6232E", viceDark.mapFog.frontierHaloHex)
+
+        val viceSunlight = TvTheme.resolve(TvVisualPreset.VICE, TvThemeMode.SunlightHud)
+        assertEquals("#455676", viceSunlight.mapFog.roadMotorwayHex)
+        assertEquals("#374766", viceSunlight.mapFog.roadPrimaryHex)
+        assertEquals("#7AC2F5", viceSunlight.mapFog.labelWaterHex)
+        assertEquals("#05081068", viceSunlight.mapFog.fogHex)
 
         TvVisualPreset.entries.forEach { preset ->
             TvThemeMode.entries.forEach { mode ->
