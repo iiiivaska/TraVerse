@@ -152,6 +152,15 @@ private extension View {
     }
 }
 
+public enum TraVerseInteractivePopPolicy {
+    public static func shouldBeginInteractivePop(
+        viewControllerCount: Int,
+        hasActiveTransition: Bool
+    ) -> Bool {
+        viewControllerCount > 1 && !hasActiveTransition
+    }
+}
+
 private struct InteractivePopGestureEnabler: View {
     var body: some View {
         #if canImport(UIKit)
@@ -170,11 +179,56 @@ private struct InteractivePopGestureEnablerRepresentable: UIViewControllerRepres
 
     func updateUIViewController(_ uiViewController: PopEnablerController, context: Context) {}
 
-    final class PopEnablerController: UIViewController {
+    final class PopEnablerController: UIViewController, UIGestureRecognizerDelegate {
+        private weak var managedNavigationController: UINavigationController?
+        private weak var previousDelegate: (any UIGestureRecognizerDelegate)?
+
         override func didMove(toParent parent: UIViewController?) {
             super.didMove(toParent: parent)
-            navigationController?.interactivePopGestureRecognizer?.isEnabled = true
-            navigationController?.interactivePopGestureRecognizer?.delegate = nil
+            guard parent != nil, let nav = navigationController else {
+                restorePreviousDelegateIfNeeded()
+                return
+            }
+            if managedNavigationController !== nav {
+                restorePreviousDelegateIfNeeded()
+                managedNavigationController = nav
+                if let current = nav.interactivePopGestureRecognizer?.delegate, current !== self {
+                    previousDelegate = current
+                }
+            }
+            nav.interactivePopGestureRecognizer?.isEnabled = true
+            nav.interactivePopGestureRecognizer?.delegate = self
+        }
+
+        override func willMove(toParent parent: UIViewController?) {
+            super.willMove(toParent: parent)
+            if parent == nil {
+                restorePreviousDelegateIfNeeded()
+            }
+        }
+
+        deinit {
+            if let recognizer = managedNavigationController?.interactivePopGestureRecognizer,
+               recognizer.delegate === self {
+                recognizer.delegate = previousDelegate
+            }
+        }
+
+        private func restorePreviousDelegateIfNeeded() {
+            guard let recognizer = managedNavigationController?.interactivePopGestureRecognizer else { return }
+            if recognizer.delegate === self {
+                recognizer.delegate = previousDelegate
+            }
+            managedNavigationController = nil
+            previousDelegate = nil
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let nav = managedNavigationController ?? navigationController else { return false }
+            return TraVerseInteractivePopPolicy.shouldBeginInteractivePop(
+                viewControllerCount: nav.viewControllers.count,
+                hasActiveTransition: nav.transitionCoordinator != nil
+            )
         }
     }
 }

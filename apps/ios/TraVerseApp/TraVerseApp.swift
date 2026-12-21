@@ -885,7 +885,7 @@ private final class TraVerseAppController: ObservableObject {
             rideId: gpsRideId,
             riderId: riderId,
             bikeId: gravelBikeId,
-            title: "Утренний гревел · Набережные",
+            title: "Утренний гравел\u{00A0}· Набережные",
             startedAtMs: nowMs - 7_200_000,
             endedAtMs: nowMs - 3_600_000,
             distanceMeters: 24_600.0,

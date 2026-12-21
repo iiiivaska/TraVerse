@@ -4656,7 +4656,7 @@ public final class TraVerseUiStore: ObservableObject {
     public func exportManualAtlasZip(destinationDirectoryURL: URL? = nil) async {
         manualBackup.errorMessage = nil
         guard let backupPort, let storagePaths = appGraph?.storagePaths else {
-            manualBackup.errorMessage = "Сервис бэкапа AtlasBackupService не подключён — база main.sqlite не изменена."
+            manualBackup.errorMessage = "Не удалось создать резервную копию — сервис недоступен. Ваши поездки не изменены."
             return
         }
 
@@ -4675,14 +4675,14 @@ public final class TraVerseUiStore: ObservableObject {
             manualBackup.lastSnapshotTimestamp = "SHA-256 \(shortHash)"
             manualBackup.checksumVerifiedMessage = "Архив создан (\(result.byteCount) Б) · SHA-256 \(shortHash)"
         } catch {
-            manualBackup.errorMessage = "Не удалось создать .zip бэкап main.sqlite."
+            manualBackup.errorMessage = "Не удалось создать резервную копию. Попробуйте ещё раз."
         }
     }
 
     public func restoreManualAtlasZip(from archiveURL: URL) async {
         manualBackup.errorMessage = nil
         guard let backupPort, let storagePaths = appGraph?.storagePaths else {
-            manualBackup.errorMessage = "Сервис восстановления AtlasBackupService не подключён — база main.sqlite не изменена."
+            manualBackup.errorMessage = "Не удалось восстановить резервную копию — сервис недоступен. Ваши поездки не изменены."
             return
         }
 
@@ -4705,7 +4705,7 @@ public final class TraVerseUiStore: ObservableObject {
             let digestStatus = result.sidecarVerified ? "подтверждён" : "вычислен"
             manualBackup.checksumVerifiedMessage = "SHA-256 \(shortHash) \(digestStatus) · восстановлено \(result.restoredRideCount) Ride"
         } catch {
-            manualBackup.errorMessage = "Некорректный .zip архив или ошибка SHA-256 — база main.sqlite не изменена."
+            manualBackup.errorMessage = "Файл резервной копии повреждён или неполный — ваши поездки не изменены."
         }
     }
 

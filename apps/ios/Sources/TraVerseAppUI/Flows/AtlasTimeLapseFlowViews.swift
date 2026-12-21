@@ -1,4 +1,5 @@
 import Foundation
+import MapFogEngine
 import SwiftUI
 import TraVerseAppCore
 import TraVerseDesignSystem
@@ -1063,35 +1064,68 @@ private struct AtlasTimeLapseMapCanvas: View {
 
     private var fallbackCanvas: some View {
         let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        let cells: [FogCellInput] = unlockedCoordinates.enumerated().map { idx, pt in
+            FogCellInput(cellId: UInt64(idx + 1), parentBucketId: 0, centerLat: pt.latDeg, centerLon: pt.lonDeg)
+        }
+        let unionGeo = FogUnionContourBuilder.build(cells: cells)
         return Canvas { context, size in
             context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(theme.mapFog.ground.color))
-            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(theme.mapFog.fog.color))
             let allPoints: [RedactedGeoPoint] = !unlockedCoordinates.isEmpty
                 ? unlockedCoordinates
                 : trackSegments.flatMap(\.points).map { RedactedGeoPoint(latDeg: $0.latDeg, lonDeg: $0.lonDeg) }
             guard let minLat = allPoints.map(\.latDeg).min(),
                   let maxLat = allPoints.map(\.latDeg).max(),
                   let minLon = allPoints.map(\.lonDeg).min(),
-                  let maxLon = allPoints.map(\.lonDeg).max() else { return }
+                  let maxLon = allPoints.map(\.lonDeg).max() else {
+                context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(theme.mapFog.fog.color))
+                return
+            }
             let pad = min(size.width, size.height) * 0.16
             let drawW = max(1.0, size.width - pad * 2.0)
             let drawH = max(1.0, size.height - pad * 2.0)
-            let lonSpan = max(maxLon - minLon, 1e-4)
-            let latSpan = max(maxLat - minLat, 1e-4)
-            let dotR = max(sizing.borderStrong * 3.0, 5.0)
-            for pt in unlockedCoordinates {
-                let x = pad + CGFloat((pt.lonDeg - minLon) / lonSpan) * drawW
-                let y = pad + CGFloat(1.0 - (pt.latDeg - minLat) / latSpan) * drawH
-                context.fill(
-                    Path(ellipseIn: CGRect(x: x - dotR, y: y - dotR, width: dotR * 2, height: dotR * 2)),
-                    with: .color(theme.mapFog.frontierStroke.color.opacity(0.85))
+            let lonSpan = max(maxLon - minLon, 0.008)
+            let latSpan = max(maxLat - minLat, 0.008)
+            func project(_ pt: RedactedGeoPoint) -> CGPoint {
+                CGPoint(
+                    x: pad + CGFloat((pt.lonDeg - minLon) / lonSpan) * drawW,
+                    y: pad + CGFloat(1.0 - (pt.latDeg - minLat) / latSpan) * drawH
                 )
+            }
+
+            var fogPath = Path()
+            fogPath.addRect(CGRect(origin: .zero, size: size))
+            for ring in unionGeo.revealedHoles where ring.count >= 3 {
+                fogPath.move(to: project(ring[0]))
+                for pt in ring.dropFirst() { fogPath.addLine(to: project(pt)) }
+                fogPath.closeSubpath()
+            }
+            context.fill(fogPath, with: .color(theme.mapFog.fog.color), style: FillStyle(eoFill: true))
+
+            for ring in unionGeo.frontierRings where ring.count >= 3 {
+                var contour = Path()
+                contour.move(to: project(ring[0]))
+                for pt in ring.dropFirst() { contour.addLine(to: project(pt)) }
+                contour.closeSubpath()
+                context.stroke(contour, with: .color(theme.mapFog.frontierHalo.color), style: StrokeStyle(lineWidth: sizing.borderStrong * 2.5, lineCap: .round, lineJoin: .round))
+                context.stroke(contour, with: .color(theme.mapFog.frontierStroke.color), style: StrokeStyle(lineWidth: sizing.borderStrong, lineCap: .round, lineJoin: .round))
             }
         }
     }
 }
 
 #if canImport(MapLibre) && canImport(UIKit)
+private final class AtlasTimeLapseLayoutAwareMapView: MLNMapView {
+    var onBoundsReady: ((MLNMapView) -> Void)?
+    private var lastLaidOutSize: CGSize = .zero
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.width > 1, bounds.height > 1, bounds.size != lastLaidOutSize else { return }
+        lastLaidOutSize = bounds.size
+        onBoundsReady?(self)
+    }
+}
+
 private struct AtlasTimeLapseLiveMapLibreView: UIViewRepresentable {
     @Environment(\.tvTheme) var theme
 
@@ -1108,7 +1142,7 @@ private struct AtlasTimeLapseLiveMapLibreView: UIViewRepresentable {
         Coordinator(self)
     }
 
-    func makeUIView(context: Context) -> MLNMapView {
+    func makeUIView(context: Context) -> AtlasTimeLapseLayoutAwareMapView {
         let styleJson = (try? OfflineAtlasStyle.json(
             basemap: basemap,
             packBBox: packBBox,
@@ -1116,7 +1150,7 @@ private struct AtlasTimeLapseLiveMapLibreView: UIViewRepresentable {
             theme: theme,
             relief: false
         )) ?? "{}"
-        let map = MLNMapView(frame: .zero, styleJSON: styleJson)
+        let map = AtlasTimeLapseLayoutAwareMapView(frame: .zero, styleJSON: styleJson)
         map.delegate = context.coordinator
         map.logoView.isHidden = true
         map.attributionButton.isHidden = false
@@ -1127,18 +1161,23 @@ private struct AtlasTimeLapseLiveMapLibreView: UIViewRepresentable {
             zoomLevel: 12.6,
             animated: false
         )
+        let coordinator = context.coordinator
+        map.onBoundsReady = { [weak coordinator] readyMap in
+            guard let coordinator, !coordinator.hasFittedInitialBounds else { return }
+            coordinator.fitBoundsIfPossible(on: readyMap)
+        }
         if let style = map.style {
             context.coordinator.mapView(map, didFinishLoading: style)
         }
         return map
     }
 
-    func updateUIView(_ map: MLNMapView, context: Context) {
+    func updateUIView(_ map: AtlasTimeLapseLayoutAwareMapView, context: Context) {
         let previous = context.coordinator.parent
         let styleChanged = previous.theme.preset != theme.preset
             || previous.theme.mode != theme.mode
             || previous.basemap != basemap
-        let contentChanged = previous.unlockedCoordinates.count != unlockedCoordinates.count
+        let contentChanged = previous.unlockedCoordinates != unlockedCoordinates
             || abs(previous.progressFraction - progressFraction) > 0.001
             || previous.trackSegments.count != trackSegments.count
         context.coordinator.parent = self
@@ -1159,9 +1198,11 @@ private struct AtlasTimeLapseLiveMapLibreView: UIViewRepresentable {
 
     @MainActor
     final class Coordinator: NSObject, @preconcurrency MLNMapViewDelegate {
-        private static let hexSourceId = "timelapse-hex-source"
-        private static let hexHaloLayerId = "timelapse-hex-halo"
-        private static let hexDotLayerId = "timelapse-hex-dot"
+        private static let fogFillSourceId = "timelapse-fog-fill-source"
+        private static let fogFrontierSourceId = "timelapse-fog-frontier-source"
+        private static let fogFillLayerId = "timelapse-fog-fill"
+        private static let fogFrontierHaloLayerId = "timelapse-fog-frontier-halo"
+        private static let fogFrontierStrokeLayerId = "timelapse-fog-frontier-stroke"
         private static let trackSourceId = "timelapse-track-source"
         private static let trackCasingLayerId = "timelapse-track-casing"
         private static let trackLineLayerId = "timelapse-track-line"
@@ -1181,32 +1222,139 @@ private struct AtlasTimeLapseLiveMapLibreView: UIViewRepresentable {
         }
 
         func syncOverlay(on mapView: MLNMapView, style: MLNStyle) {
-            let pointFeatures: [MLNPointFeature] = parent.unlockedCoordinates.map { pt in
-                let f = MLNPointFeature()
-                f.coordinate = CLLocationCoordinate2D(latitude: pt.latDeg, longitude: pt.lonDeg)
-                return f
+            // TraVerse 2.0 + v1.3-K: Sparse Marching-Squares Vector Union Fog (soft fog + crisp outer frontier, zero debug dots).
+            let fogCells: [FogCellInput] = parent.unlockedCoordinates.enumerated().map { idx, pt in
+                FogCellInput(
+                    cellId: UInt64(idx + 1),
+                    parentBucketId: 0,
+                    centerLat: pt.latDeg,
+                    centerLon: pt.lonDeg
+                )
             }
-            let hexCollection = MLNShapeCollectionFeature(shapes: pointFeatures)
-            if let existing = style.source(withIdentifier: Self.hexSourceId) as? MLNShapeSource {
-                existing.shape = hexCollection
+            let unionGeo = FogUnionContourBuilder.build(cells: fogCells)
+
+            var worldCoords: [CLLocationCoordinate2D] = [
+                CLLocationCoordinate2D(latitude: -85.0, longitude: -179.9),
+                CLLocationCoordinate2D(latitude: 85.0, longitude: -179.9),
+                CLLocationCoordinate2D(latitude: 85.0, longitude: 179.9),
+                CLLocationCoordinate2D(latitude: -85.0, longitude: 179.9),
+                CLLocationCoordinate2D(latitude: -85.0, longitude: -179.9),
+            ]
+            let holePolygons: [MLNPolygon] = unionGeo.revealedHoles.compactMap { ring in
+                guard ring.count >= 4 else { return nil }
+                var coords = ring.map { CLLocationCoordinate2D(latitude: $0.latDeg, longitude: $0.lonDeg) }
+                return MLNPolygon(coordinates: &coords, count: UInt(coords.count))
+            }
+            let worldFogPolygon = MLNPolygon(
+                coordinates: &worldCoords,
+                count: UInt(worldCoords.count),
+                interiorPolygons: holePolygons.isEmpty ? nil : holePolygons
+            )
+            var fogPolygons: [MLNPolygon] = [worldFogPolygon]
+            for island in unionGeo.enclosedFogIslands where island.count >= 4 {
+                var coords = island.map { CLLocationCoordinate2D(latitude: $0.latDeg, longitude: $0.lonDeg) }
+                fogPolygons.append(MLNPolygon(coordinates: &coords, count: UInt(coords.count)))
+            }
+            let fogFillShape: MLNShape = fogPolygons.count == 1
+                ? fogPolygons[0]
+                : MLNMultiPolygon(polygons: fogPolygons)
+
+            let frontierPolylines: [MLNPolyline] = unionGeo.frontierRings.compactMap { ring in
+                guard ring.count >= 4 else { return nil }
+                var coords = ring.map { CLLocationCoordinate2D(latitude: $0.latDeg, longitude: $0.lonDeg) }
+                return MLNPolyline(coordinates: &coords, count: UInt(coords.count))
+            }
+            let frontierShape: MLNShape = frontierPolylines.isEmpty
+                ? MLNShapeCollection(shapes: [])
+                : (frontierPolylines.count == 1 ? frontierPolylines[0] : MLNMultiPolyline(polylines: frontierPolylines))
+
+            let baseFogColor: UIColor = .init(parent.theme.colors.mapFog)
+            let fogRgbColor = baseFogColor.withAlphaComponent(1.0)
+            let fogOpacity = VectorFogLayerPolicy.fogFillOpacity(for: parent.theme)
+
+            let baseStrokeColor: UIColor = .init(parent.theme.colors.mapFrontierStroke)
+            let strokeRgbColor = baseStrokeColor.withAlphaComponent(1.0)
+            let strokeOpacity = parent.theme.mapFog.frontierStroke.alpha
+
+            let baseHaloColor: UIColor = .init(parent.theme.colors.mapFrontierHalo)
+            let haloRgbColor = baseHaloColor.withAlphaComponent(1.0)
+            let haloOpacity = VectorFogLayerPolicy.frontierHaloOpacity(for: parent.theme)
+
+            if let existingFillSource = style.source(withIdentifier: Self.fogFillSourceId) as? MLNShapeSource {
+                existingFillSource.shape = fogFillShape
             } else {
-                let source = MLNShapeSource(identifier: Self.hexSourceId, shape: hexCollection, options: nil)
-                style.addSource(source)
-
-                let halo = MLNCircleStyleLayer(identifier: Self.hexHaloLayerId, source: source)
-                let haloColor: UIColor = .init(parent.theme.mapFog.frontierHalo.color)
-                halo.circleRadius = NSExpression(forConstantValue: 13.0)
-                halo.circleColor = NSExpression(forConstantValue: haloColor)
-                style.addLayer(halo)
-
-                let dot = MLNCircleStyleLayer(identifier: Self.hexDotLayerId, source: source)
-                let dotColor: UIColor = .init(parent.theme.mapFog.frontierStroke.color)
-                dot.circleRadius = NSExpression(forConstantValue: 6.5)
-                dot.circleColor = NSExpression(forConstantValue: dotColor)
-                style.addLayer(dot)
+                style.addSource(MLNShapeSource(identifier: Self.fogFillSourceId, shape: fogFillShape, options: nil))
             }
 
-            // Solid 2-layer animated track slice when replaying a ride
+            if let existingFrontierSource = style.source(withIdentifier: Self.fogFrontierSourceId) as? MLNShapeSource {
+                existingFrontierSource.shape = frontierShape
+            } else {
+                style.addSource(MLNShapeSource(identifier: Self.fogFrontierSourceId, shape: frontierShape, options: nil))
+            }
+
+            let anchorLayer: MLNStyleLayer? = {
+                let layerIds = style.layers.map(\.identifier)
+                guard let anchorId = FogLayerZOrderPolicy.lowestAnchorLayerId(in: layerIds) else { return nil }
+                return style.layer(withIdentifier: anchorId)
+            }()
+
+            if let fillLayer = style.layer(withIdentifier: Self.fogFillLayerId) as? MLNFillStyleLayer {
+                fillLayer.fillColor = NSExpression(forConstantValue: fogRgbColor)
+                fillLayer.fillOpacity = NSExpression(forConstantValue: NSNumber(value: fogOpacity))
+            } else if let fillSource = style.source(withIdentifier: Self.fogFillSourceId) {
+                let fillLayer = MLNFillStyleLayer(identifier: Self.fogFillLayerId, source: fillSource)
+                fillLayer.fillColor = NSExpression(forConstantValue: fogRgbColor)
+                fillLayer.fillOpacity = NSExpression(forConstantValue: NSNumber(value: fogOpacity))
+                if let anchorLayer {
+                    style.insertLayer(fillLayer, below: anchorLayer)
+                } else {
+                    style.addLayer(fillLayer)
+                }
+            }
+
+            if let haloLayer = style.layer(withIdentifier: Self.fogFrontierHaloLayerId) as? MLNLineStyleLayer {
+                haloLayer.lineColor = NSExpression(forConstantValue: haloRgbColor)
+                haloLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: haloOpacity))
+                haloLayer.lineWidth = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierHaloWidthPt))
+                haloLayer.lineBlur = NSExpression(forConstantValue: NSNumber(value: 2.0))
+            } else if let frontierSource = style.source(withIdentifier: Self.fogFrontierSourceId) {
+                let haloLayer = MLNLineStyleLayer(identifier: Self.fogFrontierHaloLayerId, source: frontierSource)
+                haloLayer.lineColor = NSExpression(forConstantValue: haloRgbColor)
+                haloLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: haloOpacity))
+                haloLayer.lineWidth = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierHaloWidthPt))
+                haloLayer.lineBlur = NSExpression(forConstantValue: NSNumber(value: 2.0))
+                haloLayer.lineJoin = NSExpression(forConstantValue: "round")
+                haloLayer.lineCap = NSExpression(forConstantValue: "round")
+                if let fillLayer = style.layer(withIdentifier: Self.fogFillLayerId) {
+                    style.insertLayer(haloLayer, above: fillLayer)
+                } else if let anchorLayer {
+                    style.insertLayer(haloLayer, below: anchorLayer)
+                } else {
+                    style.addLayer(haloLayer)
+                }
+            }
+
+            if let strokeLayer = style.layer(withIdentifier: Self.fogFrontierStrokeLayerId) as? MLNLineStyleLayer {
+                strokeLayer.lineColor = NSExpression(forConstantValue: strokeRgbColor)
+                strokeLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: strokeOpacity))
+                strokeLayer.lineWidth = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierStrokeWidthPt))
+            } else if let frontierSource = style.source(withIdentifier: Self.fogFrontierSourceId) {
+                let strokeLayer = MLNLineStyleLayer(identifier: Self.fogFrontierStrokeLayerId, source: frontierSource)
+                strokeLayer.lineColor = NSExpression(forConstantValue: strokeRgbColor)
+                strokeLayer.lineOpacity = NSExpression(forConstantValue: NSNumber(value: strokeOpacity))
+                strokeLayer.lineWidth = NSExpression(forConstantValue: NSNumber(value: VectorFogLayerPolicy.frontierStrokeWidthPt))
+                strokeLayer.lineJoin = NSExpression(forConstantValue: "round")
+                strokeLayer.lineCap = NSExpression(forConstantValue: "round")
+                if let haloLayer = style.layer(withIdentifier: Self.fogFrontierHaloLayerId) {
+                    style.insertLayer(strokeLayer, above: haloLayer)
+                } else if let anchorLayer {
+                    style.insertLayer(strokeLayer, below: anchorLayer)
+                } else {
+                    style.addLayer(strokeLayer)
+                }
+            }
+
+            // Solid 2-layer animated track slice when replaying a specific ride
             let trackFeatures = buildSlicedTrackFeatures()
             let trackCollection = MLNShapeCollectionFeature(shapes: trackFeatures)
             if let existingTrack = style.source(withIdentifier: Self.trackSourceId) as? MLNShapeSource {
@@ -1255,7 +1403,7 @@ private struct AtlasTimeLapseLiveMapLibreView: UIViewRepresentable {
             return result
         }
 
-        private func fitBoundsIfPossible(on mapView: MLNMapView) {
+        func fitBoundsIfPossible(on mapView: MLNMapView) {
             guard mapView.bounds.width > 1, mapView.bounds.height > 1 else { return }
             var coords: [CLLocationCoordinate2D] = parent.unlockedCoordinates.map {
                 CLLocationCoordinate2D(latitude: $0.latDeg, longitude: $0.lonDeg)
@@ -1321,24 +1469,43 @@ private struct TimeLapseEraPostcardCanvasView: View {
                 ZStack(alignment: .bottom) {
                     Canvas { context, size in
                         context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(theme.mapFog.ground.color))
-                        context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(theme.mapFog.fog.color))
+                        let fogCells: [FogCellInput] = coordinates.enumerated().map { idx, pt in
+                            FogCellInput(cellId: UInt64(idx + 1), parentBucketId: 0, centerLat: pt.latDeg, centerLon: pt.lonDeg)
+                        }
+                        let unionGeo = FogUnionContourBuilder.build(cells: fogCells)
                         guard let minLat = coordinates.map(\.latDeg).min(),
                               let maxLat = coordinates.map(\.latDeg).max(),
                               let minLon = coordinates.map(\.lonDeg).min(),
-                              let maxLon = coordinates.map(\.lonDeg).max() else { return }
+                              let maxLon = coordinates.map(\.lonDeg).max() else {
+                            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(theme.mapFog.fog.color))
+                            return
+                        }
                         let pad = min(size.width, size.height) * 0.14
                         let drawW = max(1.0, size.width - pad * 2.0)
                         let drawH = max(1.0, size.height - pad * 2.0)
-                        let lonSpan = max(maxLon - minLon, 1e-4)
-                        let latSpan = max(maxLat - minLat, 1e-4)
-                        let dotR = max(sizing.borderStrong * 3.0, 5.0)
-                        for pt in coordinates {
-                            let x = pad + CGFloat((pt.lonDeg - minLon) / lonSpan) * drawW
-                            let y = pad + CGFloat(1.0 - (pt.latDeg - minLat) / latSpan) * drawH
-                            context.fill(
-                                Path(ellipseIn: CGRect(x: x - dotR, y: y - dotR, width: dotR * 2, height: dotR * 2)),
-                                with: .color(theme.mapFog.frontierStroke.color)
+                        let lonSpan = max(maxLon - minLon, 0.008)
+                        let latSpan = max(maxLat - minLat, 0.008)
+                        func project(_ pt: RedactedGeoPoint) -> CGPoint {
+                            CGPoint(
+                                x: pad + CGFloat((pt.lonDeg - minLon) / lonSpan) * drawW,
+                                y: pad + CGFloat(1.0 - (pt.latDeg - minLat) / latSpan) * drawH
                             )
+                        }
+                        var fogPath = Path()
+                        fogPath.addRect(CGRect(origin: .zero, size: size))
+                        for ring in unionGeo.revealedHoles where ring.count >= 3 {
+                            fogPath.move(to: project(ring[0]))
+                            for pt in ring.dropFirst() { fogPath.addLine(to: project(pt)) }
+                            fogPath.closeSubpath()
+                        }
+                        context.fill(fogPath, with: .color(theme.mapFog.fog.color), style: FillStyle(eoFill: true))
+                        for ring in unionGeo.frontierRings where ring.count >= 3 {
+                            var contour = Path()
+                            contour.move(to: project(ring[0]))
+                            for pt in ring.dropFirst() { contour.addLine(to: project(pt)) }
+                            contour.closeSubpath()
+                            context.stroke(contour, with: .color(theme.mapFog.frontierHalo.color), style: StrokeStyle(lineWidth: sizing.borderStrong * 2.5, lineCap: .round, lineJoin: .round))
+                            context.stroke(contour, with: .color(theme.mapFog.frontierStroke.color), style: StrokeStyle(lineWidth: sizing.borderStrong, lineCap: .round, lineJoin: .round))
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)

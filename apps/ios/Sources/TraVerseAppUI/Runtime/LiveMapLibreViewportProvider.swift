@@ -817,7 +817,10 @@ public final class LiveMapLibreViewportProvider: TraVerseMapViewportProviding, O
         style: TraVerseMapBackdropStyle,
         isLocationAuthorized: Bool
     ) -> Bool {
-        style != .sharePostcard && style != .coldStartFog && isLocationAuthorized
+        style != .sharePostcard
+            && style != .coldStartFog
+            && style != .privacyZoneEditor
+            && isLocationAuthorized
     }
 
     public nonisolated static func resolveRecenterTarget(
@@ -2454,7 +2457,7 @@ private struct AtlasMapView: UIViewRepresentable {
         }
 
         private func syncRouteOverlay(on style: MLNStyle) {
-            if view.settings.style == .coldStartFog {
+            if view.settings.style == .coldStartFog || view.settings.style == .privacyZoneEditor {
                 for layerId in [Self.routeLayerId, Self.routeCasingLayerId] {
                     if let existingLayer = style.layer(withIdentifier: layerId) {
                         style.removeLayer(existingLayer)

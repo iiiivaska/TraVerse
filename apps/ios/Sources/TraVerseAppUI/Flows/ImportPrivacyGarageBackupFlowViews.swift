@@ -223,7 +223,7 @@ public struct DataHubView: View {
                 .background(theme.colors.surfaceCard, in: cardShape)
             }
 
-            TvPrimaryButton(title: "Открытка 9:16", trailingIcon: .share) {
+            TraVerseAccentPrimaryButton(title: "Открытка 9:16", leadingIcon: .share) {
                 store.openMilestonePostcard()
             }
         }
@@ -419,17 +419,24 @@ public struct DataMilestoneShareCardView: View {
         let activeZones = (store.onActivePrivacyZones?() ?? []).filter(\.active)
         let hasConfiguredZone = !activeZones.isEmpty
         let effectiveZones = (hasConfiguredZone && isHideHomeEnabled) ? activeZones : []
+        // INVARIANT: Always rebuild MilestonePostcardSpec against live activeZones so Privacy Zone
+        // edits/additions/deletions reflect immediately on both preview and exported 9:16 PNG.
         let spec: MilestonePostcardSpec = {
-            if let existing = store.milestonePostcardSpec, isHideHomeEnabled {
-                return existing
-            }
-            return TerritoryMilestoneEvaluator.buildMilestonePostcardSpec(
+            let liveSpec = TerritoryMilestoneEvaluator.buildMilestonePostcardSpec(
                 dashboard: store.territoryDashboard,
                 shareableHexIds: store.onShareableUnlockedHexIds?() ?? [],
                 activePrivacyZones: effectiveZones,
                 hexCenterResolver: store.onResolveH3Center ?? { _ in nil },
                 neighborsOf: store.onResolveH3Neighbors ?? { [$0] }
             )
+            if liveSpec.dots.isEmpty,
+               let cached = store.milestonePostcardSpec,
+               !cached.dots.isEmpty,
+               cached.showPrivacyZoneChip == (hasConfiguredZone && isHideHomeEnabled),
+               cached.privacyRadiusMeters == (hasConfiguredZone && isHideHomeEnabled ? activeZones.map { Int($0.radiusMeters.rounded()) }.max() : nil) {
+                return cached
+            }
+            return liveSpec
         }()
 
         TraVerseScrollableColumn {
@@ -511,7 +518,7 @@ public struct DataMilestoneShareCardView: View {
                 TvToast(message: statusMessage, tone: .success)
             }
 
-            TvPrimaryButton(title: "Поделиться", trailingIcon: .share) {
+            TraVerseAccentPrimaryButton(title: "Поделиться", leadingIcon: .share) {
                 if let pngURL = Self.renderMilestonePostcardPng(spec: spec, theme: theme) {
                     store.milestoneShareErrorMessage = nil
                     store.milestoneShareStatusMessage = "Открытка 9:16 готова к отправке"
@@ -602,10 +609,11 @@ public struct SettingsHubView: View {
             ? activeCityName
             : "\(activeCityName) · \(store.atlasMap.activePackSizeLabel)"
 
-        TraVerseScrollableColumn(bottomInsetExtra: sizing.floatingTabBarClearance) {
-            Text("Настройки")
-                .tvTextStyle(theme.typography.titleLarge)
-                .foregroundStyle(theme.colors.inkPrimary)
+        ScrollViewReader { scrollProxy in
+            TraVerseScrollableColumn(bottomInsetExtra: sizing.floatingTabBarClearance) {
+                Text("Настройки")
+                    .tvTextStyle(theme.typography.titleLarge)
+                    .foregroundStyle(theme.colors.inkPrimary)
 
             // Group 1 — Оформление (4 clean theme preview tiles: Авто, Cube, Horizon, Vice)
             VStack(alignment: .leading, spacing: theme.metrics.spacingSm) {
@@ -761,6 +769,19 @@ public struct SettingsHubView: View {
                 }
                 .background(theme.colors.surfaceCard, in: cardShape)
             }
+
+            Color.clear
+                .frame(height: sizing.floatingTabBarClearance)
+                .id("settings-bottom-clearance")
+        }
+        #if DEBUG
+        .onAppear {
+            guard ProcessInfo.processInfo.arguments.contains("--qa-scroll-bottom") else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                scrollProxy.scrollTo("settings-bottom-clearance", anchor: .bottom)
+            }
+        }
+        #endif
         }
         #if canImport(UIKit)
         .sheet(item: $diagnosticsShareItem) { item in
@@ -1255,9 +1276,9 @@ public struct SettingsPrivacyZoneEditView: View {
                                 .buttonStyle(.plain)
                             }
 
-                            TvPrimaryButton(
+                            TraVerseAccentPrimaryButton(
                                 title: "Сохранить",
-                                state: store.privacyZone.isSaving ? .loading : .default
+                                isLoading: store.privacyZone.isSaving
                             ) {
                                 store.savePrivacyZone()
                             }
@@ -1871,9 +1892,9 @@ public struct SettingsBackupManualZipView: View {
                 TvToast(message: "Резервная копия (.zip) готова к сохранению", tone: .success, showIcon: false)
             }
 
-            TvPrimaryButton(
+            TraVerseAccentPrimaryButton(
                 title: store.manualBackup.isExporting ? "Создаём копию…" : "Сохранить копию (.zip)",
-                state: store.manualBackup.isExporting ? .loading : .default
+                isLoading: store.manualBackup.isExporting
             ) {
                 Task {
                     await store.exportManualAtlasZip()
@@ -1881,7 +1902,9 @@ public struct SettingsBackupManualZipView: View {
             }
 
             if let archive = store.manualBackup.lastExportedArchiveURL {
-                ShareLink("Поделиться файлом копии", items: [archive, archive.appendingPathExtension("sha256")])
+                let shaURL = archive.appendingPathExtension("sha256")
+                let shareItems = FileManager.default.fileExists(atPath: shaURL.path) ? [archive, shaURL] : [archive]
+                ShareLink("Поделиться файлом копии", items: shareItems)
             }
 
             TvSecondaryButton(

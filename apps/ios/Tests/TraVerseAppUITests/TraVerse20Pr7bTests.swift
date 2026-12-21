@@ -502,4 +502,43 @@ final class TraVerse20Pr7bTests: XCTestCase {
             XCTAssertFalse(body.contains("37.6184"))
         }
     }
+
+    // MARK: - 5. Round 2 QA & Design Regression Tests
+
+    func testInteractivePopGesturePolicyPreventsRootSwipeFreeze() {
+        XCTAssertFalse(TraVerseInteractivePopPolicy.shouldBeginInteractivePop(viewControllerCount: 0, hasActiveTransition: false))
+        XCTAssertFalse(TraVerseInteractivePopPolicy.shouldBeginInteractivePop(viewControllerCount: 1, hasActiveTransition: false))
+        XCTAssertFalse(TraVerseInteractivePopPolicy.shouldBeginInteractivePop(viewControllerCount: 2, hasActiveTransition: true))
+        XCTAssertTrue(TraVerseInteractivePopPolicy.shouldBeginInteractivePop(viewControllerCount: 2, hasActiveTransition: false))
+        XCTAssertTrue(TraVerseInteractivePopPolicy.shouldBeginInteractivePop(viewControllerCount: 3, hasActiveTransition: false))
+    }
+
+    func testPrivacyZoneEditorHidesUserLocationPuck() {
+        XCTAssertFalse(LiveMapLibreViewportProvider.shouldShowUserLocation(style: .privacyZoneEditor, isLocationAuthorized: true))
+        XCTAssertFalse(LiveMapLibreViewportProvider.shouldShowUserLocation(style: .privacyZoneEditor, isLocationAuthorized: false))
+        XCTAssertTrue(LiveMapLibreViewportProvider.shouldShowUserLocation(style: .atlasCorridor, isLocationAuthorized: true))
+    }
+
+    @MainActor
+    func testBackupErrorsUseCleanHumanRussianWithoutTechnicalJargon() async {
+        let store = TraVerseUiStore(initialRoute: .settingsBackupManualZip)
+        await store.exportManualAtlasZip()
+        let exportErr = try? XCTUnwrap(store.manualBackup.errorMessage)
+        XCTAssertNotNil(exportErr)
+        if let exportErr {
+            XCTAssertFalse(exportErr.contains("AtlasBackupService"))
+            XCTAssertFalse(exportErr.contains("main.sqlite"))
+            XCTAssertFalse(exportErr.contains("SHA-256"))
+        }
+
+        let missingURL = FileManager.default.temporaryDirectory.appendingPathComponent("missing-backup.zip")
+        await store.restoreManualAtlasZip(from: missingURL)
+        let restoreErr = try? XCTUnwrap(store.manualBackup.errorMessage)
+        XCTAssertNotNil(restoreErr)
+        if let restoreErr {
+            XCTAssertFalse(restoreErr.contains("AtlasBackupService"))
+            XCTAssertFalse(restoreErr.contains("main.sqlite"))
+            XCTAssertFalse(restoreErr.contains("SHA-256"))
+        }
+    }
 }

@@ -79,7 +79,8 @@ struct TraVerseUiLayoutMetrics {
     var tabIconSize: TvDimension { metrics.spacingLg + borderStrong }
     var floatingTabBarHeight: TvDimension { metrics.touchHudSecondary + metrics.spacingXs }
     var floatingTabBarRadius: TvDimension { metrics.radiusXl + metrics.spacingXs }
-    var floatingTabBarClearance: TvDimension { metrics.touchHudPrimary + metrics.spacing2xl }
+    var floatingTabBarClearance: TvDimension { metrics.touchHudPrimary * 2 }
+    var primaryCtaHeight: TvDimension { metrics.touchMin + metrics.spacingXs + borderStrong }
     var progressBarHeight: TvDimension { metrics.spacingXs + borderStrong }
     var themeTileHeight: TvDimension { metrics.touchHudSecondary + metrics.spacingXs }
 }
@@ -1028,7 +1029,7 @@ struct BikeShowcaseSlot3DReady: View {
 
                 // TraVerse 2.0 §5.5: Zero 4-corner badge clutter — ONLY 1 quiet rotate.3d cue fading out after first drag.
                 if !hasInteractedWithStage {
-                    TvIconView(.rotate3d, size: theme.metrics.spacingLg, color: theme.colors.inkTertiary, weight: .medium)
+                    TvIconView(.rotate3d, size: theme.metrics.spacingXl, color: theme.colors.inkTertiary, weight: .medium)
                         .padding(theme.metrics.spacingMd)
                         .transition(.opacity)
                         .allowsHitTesting(false)
@@ -1199,6 +1200,59 @@ struct TraVerseGarageBikeHeroCard: View {
             .replacingOccurrences(of: " КМ", with: " км")
             .replacingOccurrences(of: ".", with: ",")
         return "\(lower) за всё время"
+    }
+}
+
+struct TraVerseAccentPrimaryButton: View {
+    @Environment(\.tvTheme) private var theme
+
+    let title: String
+    let leadingIcon: TvIcon?
+    let isLoading: Bool
+    let isDisabled: Bool
+    let action: () -> Void
+
+    init(
+        title: String,
+        leadingIcon: TvIcon? = nil,
+        isLoading: Bool = false,
+        isDisabled: Bool = false,
+        action: @escaping () -> Void
+    ) {
+        self.title = title
+        self.leadingIcon = leadingIcon
+        self.isLoading = isLoading
+        self.isDisabled = isDisabled
+        self.action = action
+    }
+
+    var body: some View {
+        let sizing = TraVerseUiLayoutMetrics(theme: theme)
+        let shape = RoundedRectangle(cornerRadius: theme.metrics.radiusLg, style: .continuous)
+
+        Button {
+            guard !isLoading && !isDisabled else { return }
+            TvHaptics.trigger(.lightImpact)
+            action()
+        } label: {
+            HStack(spacing: theme.metrics.spacingSm) {
+                if isLoading {
+                    ProgressView()
+                        .tint(theme.colors.inkOnAccent)
+                } else if let leadingIcon {
+                    TvIconView(leadingIcon, size: theme.metrics.spacingLg, color: theme.colors.inkOnAccent, weight: .semibold)
+                }
+                Text(title)
+                    .tvTextStyle(theme.typography.buttonLabel)
+                    .foregroundStyle(theme.colors.inkOnAccent)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, minHeight: sizing.primaryCtaHeight)
+            .background(theme.colors.accentPrimary, in: shape)
+            .opacity(isDisabled ? 0.55 : 1.0)
+        }
+        .buttonStyle(.plain)
+        .disabled(isLoading || isDisabled)
     }
 }
 

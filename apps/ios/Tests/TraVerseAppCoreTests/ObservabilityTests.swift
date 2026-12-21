@@ -167,6 +167,13 @@ final class ObservabilityTests: XCTestCase {
         }
         let spies = makeSpyScreenBundle()
 
+        let savedSystemHandler = NSGetUncaughtExceptionHandler()
+        // WHY: Install a controlled spy handler before TraVerseAppGraph so chaining a synthetic
+        // NSException (no stack frames) never invokes AppKit's HIExceptions.mm handler and SIGABRTs.
+        let spyPreviousHandler: @convention(c) (NSException) -> Void = { _ in }
+        NSSetUncaughtExceptionHandler(spyPreviousHandler)
+        defer { NSSetUncaughtExceptionHandler(savedSystemHandler) }
+
         let previousHandler = NSGetUncaughtExceptionHandler()
         // Production release graph with default observability bundle (no custom fatal sink/callback overrides)
         let graph = try TraVerseAppGraph(
