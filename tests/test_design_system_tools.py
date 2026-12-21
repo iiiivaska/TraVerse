@@ -63,25 +63,36 @@ class TestDesignSystemTokenSSOT(unittest.TestCase):
         cube_day = vt.presets[("cube", "atlas-light")]
         self.assertEqual(cube_day.tokens["surface.base"].hex_canonical, "#F5F4EF")
         self.assertEqual(cube_day.tokens["ink.primary"].hex_canonical, "#141619")
+        self.assertEqual(cube_day.tokens["map.ground"].hex_canonical, "#F4F3EE")
+        self.assertEqual(cube_day.tokens["map.forest"].hex_canonical, "#C2DCBA")
+        self.assertEqual(cube_day.tokens["map.water"].hex_canonical, "#B8D7EE")
+        self.assertEqual(cube_day.tokens["map.road-motorway"].hex_canonical, "#F6D48A")
+        self.assertEqual(cube_day.tokens["map.label-primary"].hex_canonical, "#252A32")
+        self.assertEqual(cube_day.tokens["map.label-halo"].hex_canonical, "#F6F5F0EB")
         self.assertEqual(cube_day.tokens["map.planned-route"].hex_canonical, "#D92D20")
         self.assertEqual(cube_day.tokens["map.route-casing"].hex_canonical, "#FFFFFF")
-        self.assertEqual(cube_day.tokens["map.fog-fill"].hex_canonical, "#14161933")
-        self.assertAlmostEqual(cube_day.tokens["map.fog-fill"].alpha, 0.20, places=2)
-        self.assertEqual(cube_day.tokens["map.frontier-halo"].hex_canonical, "#C27D1426")
-        self.assertGreaterEqual(cube_day.tokens["map.frontier-halo"].alpha, 0.14)
+        self.assertEqual(cube_day.tokens["map.fog-fill"].hex_canonical, "#181D2638")
+        self.assertAlmostEqual(cube_day.tokens["map.fog-fill"].alpha, 0.22, places=2)
+        self.assertEqual(cube_day.tokens["map.frontier-halo"].hex_canonical, "#C27D1424")
+        self.assertGreaterEqual(cube_day.tokens["map.frontier-halo"].alpha, 0.13)
         self.assertLessEqual(cube_day.tokens["map.frontier-halo"].alpha, 0.16)
         self.assertTrue(cube_day.route_solid)
 
         horizon_day = vt.presets[("horizon", "atlas-light")]
         self.assertEqual(horizon_day.tokens["surface.base"].hex_canonical, "#F7F5EE")
         self.assertEqual(horizon_day.tokens["ink.primary"].hex_canonical, "#16201C")
+        self.assertEqual(horizon_day.tokens["map.ground"].hex_canonical, "#F4EFE1")
+        self.assertEqual(horizon_day.tokens["map.forest"].hex_canonical, "#A8D09E")
+        self.assertEqual(horizon_day.tokens["map.water"].hex_canonical, "#8AC7E5")
+        self.assertEqual(horizon_day.tokens["map.road-motorway"].hex_canonical, "#F2C572")
+        self.assertEqual(horizon_day.tokens["map.path"].hex_canonical, "#B68957")
         self.assertEqual(horizon_day.tokens["map.planned-route"].hex_canonical, "#0F62FE")
         self.assertEqual(horizon_day.tokens["map.frontier-stroke"].hex_canonical, "#D95D39")
-        self.assertEqual(horizon_day.tokens["map.fog-fill"].hex_canonical, "#16201C30")
-        self.assertGreaterEqual(horizon_day.tokens["map.fog-fill"].alpha, 0.18)
-        self.assertLessEqual(horizon_day.tokens["map.fog-fill"].alpha, 0.22)
-        self.assertEqual(horizon_day.tokens["map.frontier-halo"].hex_canonical, "#D95D3926")
-        self.assertGreaterEqual(horizon_day.tokens["map.frontier-halo"].alpha, 0.14)
+        self.assertEqual(horizon_day.tokens["map.fog-fill"].hex_canonical, "#16241C36")
+        self.assertGreaterEqual(horizon_day.tokens["map.fog-fill"].alpha, 0.20)
+        self.assertLessEqual(horizon_day.tokens["map.fog-fill"].alpha, 0.23)
+        self.assertEqual(horizon_day.tokens["map.frontier-halo"].hex_canonical, "#D95D3924")
+        self.assertGreaterEqual(horizon_day.tokens["map.frontier-halo"].alpha, 0.13)
         self.assertLessEqual(horizon_day.tokens["map.frontier-halo"].alpha, 0.16)
 
         vice_dark = vt.presets[("vice", "atlas-dark")]
@@ -89,9 +100,13 @@ class TestDesignSystemTokenSSOT(unittest.TestCase):
         self.assertEqual(vice_dark.tokens["accent.primary"].hex_canonical, "#D91B68")
         self.assertEqual(vice_dark.tokens["accent.primary-pressed"].hex_canonical, "#B51455")
         self.assertEqual(vice_dark.tokens["ink.on-accent"].hex_canonical, "#FFFFFF")
-        self.assertEqual(vice_dark.tokens["map.road-fill"].hex_canonical, "#242E42")
-        self.assertEqual(vice_dark.tokens["map.water"].hex_canonical, "#122B47")
-        self.assertEqual(vice_dark.tokens["map.fog-fill"].hex_canonical, "#05070C80")
+        self.assertEqual(vice_dark.tokens["map.ground"].hex_canonical, "#0F1522")
+        self.assertEqual(vice_dark.tokens["map.road-motorway"].hex_canonical, "#394763")
+        self.assertEqual(vice_dark.tokens["map.road-fill"].hex_canonical, "#242F45")
+        self.assertEqual(vice_dark.tokens["map.water"].hex_canonical, "#0D2A4A")
+        self.assertEqual(vice_dark.tokens["map.label-primary"].hex_canonical, "#DCE4F2")
+        self.assertEqual(vice_dark.tokens["map.fog-fill"].hex_canonical, "#0508108A")
+        self.assertEqual(vice_dark.tokens["map.frontier-halo"].hex_canonical, "#F5A6232E")
         self.assertEqual(vice_dark.tokens["map.planned-route"].hex_canonical, "#FF3B8B")
         self.assertEqual(vice_dark.tokens["map.route-casing"].hex_canonical, "#0A0D14")
 
@@ -128,6 +143,39 @@ class TestDesignSystemTokenSSOT(unittest.TestCase):
                 10.0,
                 f"{preset_id}/{mode_slug} resting hold button contrast below 10.0:1",
             )
+            self.assertGreaterEqual(
+                rp.contrast_report["map.label-primary_on_map.label-halo"],
+                7.0,
+                f"{preset_id}/{mode_slug} map.label-primary contrast vs halo below 7.0:1",
+            )
+            for lbl_key in ("map.label-secondary", "map.label-water", "map.label-park", "map.label-transit"):
+                self.assertGreaterEqual(
+                    rp.contrast_report[f"{lbl_key}_on_map.label-halo"],
+                    4.5,
+                    f"{preset_id}/{mode_slug} {lbl_key} contrast vs halo below 4.5:1",
+                )
+
+        # Reject low-contrast map.label-primary (< 7.0:1 vs map.label-halo)
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_root = _copy_design_system(Path(tmp))
+            cube_path = copy_root / "tokens/themes/cube.json"
+            cube_data = json.loads(cube_path.read_text(encoding="utf-8"))
+            cube_data["map"]["label-primary"]["$value"] = "#7B828E"
+            cube_path.write_text(json.dumps(cube_data, indent=2) + "\n", encoding="utf-8")
+            with self.assertRaises(token_gen.TokenValidationError) as ctx:
+                token_gen.validate_tokens(copy_root)
+            self.assertIn("map.label-primary", str(ctx.exception))
+
+        # Reject low-contrast map.label-secondary (< 4.5:1 vs map.label-halo)
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_root = _copy_design_system(Path(tmp))
+            vice_path = copy_root / "tokens/themes/vice.json"
+            vice_data = json.loads(vice_path.read_text(encoding="utf-8"))
+            vice_data["map"]["label-secondary"]["$value"] = "#3D4759"
+            vice_path.write_text(json.dumps(vice_data, indent=2) + "\n", encoding="utf-8")
+            with self.assertRaises(token_gen.TokenValidationError) as ctx:
+                token_gen.validate_tokens(copy_root)
+            self.assertIn("map.label-secondary", str(ctx.exception))
 
         # Reject low-contrast white ink.on-accent (#FFFFFF on bright neon #FF3B8B = 3.36:1 < 4.8:1) in Vice dark
         with tempfile.TemporaryDirectory() as tmp:
@@ -616,6 +664,33 @@ class TestPhase2ComponentParity(unittest.TestCase):
         self.assertNotIn("borderStrong", kotlin_hold)
         self.assertIn("maxLines = 1", kotlin_hold)
         self.assertIn("MIN_LABEL_SCALE: Float = 0.85f", kotlin_hold)
+
+    def test_offline_noto_sans_pbf_glyph_bundle_integrity(self) -> None:
+        glyphs_root = REPO_ROOT / "assets/map-resources/glyphs"
+        self.assertTrue(glyphs_root.is_dir(), "Missing assets/map-resources/glyphs directory")
+
+        expected_stacks = ("Noto Sans Regular", "Noto Sans Medium", "Noto Sans Italic")
+        expected_ranges = ("0-255", "256-511", "512-767", "1024-1279", "8192-8447", "8448-8703")
+
+        all_files = sorted(p for p in (REPO_ROOT / "assets/map-resources").rglob("*") if p.is_file())
+        self.assertEqual(len(all_files), 18, "assets/map-resources must contain strictly the 18 .pbf glyph files")
+        for f in all_files:
+            self.assertEqual(f.suffix, ".pbf", f"Non-PBF file found inside assets/map-resources: {f}")
+
+        total_bytes = 0
+        for stack in expected_stacks:
+            for rng in expected_ranges:
+                pbf = glyphs_root / stack / f"{rng}.pbf"
+                self.assertTrue(pbf.is_file(), f"Missing PBF glyph file: {pbf}")
+                raw = pbf.read_bytes()
+                self.assertGreater(len(raw), 500, f"PBF file unexpectedly small: {pbf}")
+                self.assertEqual(raw[0], 0x0A, f"Invalid protobuf Fontstack tag in {pbf}: 0x{raw[0]:02x}")
+                self.assertNotIn(b"<html", raw[:256].lower(), f"HTML payload detected in {pbf}")
+                total_bytes += len(raw)
+
+        self.assertGreater(total_bytes, 100_000)
+        self.assertTrue((REPO_ROOT / "assets/map-glyphs-NOTICE.md").is_file())
+        self.assertTrue((REPO_ROOT / "THIRD_PARTY_NOTICES.md").is_file())
 
 
 if __name__ == "__main__":

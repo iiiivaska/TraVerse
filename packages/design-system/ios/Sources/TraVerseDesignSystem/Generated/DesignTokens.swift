@@ -132,24 +132,46 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
         let wearOverdueTint: TvColorRGBA
         let wearSoon: TvColorRGBA
         let wearSoonTint: TvColorRGBA
+        let mapBridgeCasing: TvColorRGBA
         let mapBuilding: TvColorRGBA
+        let mapBuildingOutline: TvColorRGBA
         let mapContour: TvColorRGBA
         let mapCorridorStroke: TvColorRGBA
         let mapCycleway: TvColorRGBA
         let mapFog: TvColorRGBA
+        let mapForest: TvColorRGBA
         let mapFrontierHalo: TvColorRGBA
         let mapFrontierStroke: TvColorRGBA
+        let mapGrass: TvColorRGBA
         let mapGround: TvColorRGBA
+        let mapLabelHalo: TvColorRGBA
+        let mapLabelPark: TvColorRGBA
+        let mapLabelPrimary: TvColorRGBA
+        let mapLabelSecondary: TvColorRGBA
+        let mapLabelTransit: TvColorRGBA
+        let mapLabelWater: TvColorRGBA
+        let mapLanduseIndustrial: TvColorRGBA
+        let mapLanduseResidential: TvColorRGBA
         let mapPark: TvColorRGBA
+        let mapPath: TvColorRGBA
         let mapPinBorder: TvColorRGBA
         let mapPinFill: TvColorRGBA
         let mapPinInk: TvColorRGBA
         let mapPlannedRoute: TvColorRGBA
         let mapPrivacyZone: TvColorRGBA
+        let mapRail: TvColorRGBA
         let mapRoadCasing: TvColorRGBA
         let mapRoadFill: TvColorRGBA
+        let mapRoadMinor: TvColorRGBA
+        let mapRoadMinorCasing: TvColorRGBA
+        let mapRoadMotorway: TvColorRGBA
+        let mapRoadMotorwayCasing: TvColorRGBA
+        let mapRoadPrimary: TvColorRGBA
+        let mapRoadPrimaryCasing: TvColorRGBA
+        let mapRoadService: TvColorRGBA
         let mapRouteCasing: TvColorRGBA
         let mapRouteHighlight: TvColorRGBA
+        let mapSand: TvColorRGBA
         let mapTrack: TvColorRGBA
         let mapWater: TvColorRGBA
         let mapWaterStroke: TvColorRGBA
@@ -206,24 +228,46 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
             wearOverdueTint: TvColorRGBA,
             wearSoon: TvColorRGBA,
             wearSoonTint: TvColorRGBA,
+            mapBridgeCasing: TvColorRGBA,
             mapBuilding: TvColorRGBA,
+            mapBuildingOutline: TvColorRGBA,
             mapContour: TvColorRGBA,
             mapCorridorStroke: TvColorRGBA,
             mapCycleway: TvColorRGBA,
             mapFog: TvColorRGBA,
+            mapForest: TvColorRGBA,
             mapFrontierHalo: TvColorRGBA,
             mapFrontierStroke: TvColorRGBA,
+            mapGrass: TvColorRGBA,
             mapGround: TvColorRGBA,
+            mapLabelHalo: TvColorRGBA,
+            mapLabelPark: TvColorRGBA,
+            mapLabelPrimary: TvColorRGBA,
+            mapLabelSecondary: TvColorRGBA,
+            mapLabelTransit: TvColorRGBA,
+            mapLabelWater: TvColorRGBA,
+            mapLanduseIndustrial: TvColorRGBA,
+            mapLanduseResidential: TvColorRGBA,
             mapPark: TvColorRGBA,
+            mapPath: TvColorRGBA,
             mapPinBorder: TvColorRGBA,
             mapPinFill: TvColorRGBA,
             mapPinInk: TvColorRGBA,
             mapPlannedRoute: TvColorRGBA,
             mapPrivacyZone: TvColorRGBA,
+            mapRail: TvColorRGBA,
             mapRoadCasing: TvColorRGBA,
             mapRoadFill: TvColorRGBA,
+            mapRoadMinor: TvColorRGBA,
+            mapRoadMinorCasing: TvColorRGBA,
+            mapRoadMotorway: TvColorRGBA,
+            mapRoadMotorwayCasing: TvColorRGBA,
+            mapRoadPrimary: TvColorRGBA,
+            mapRoadPrimaryCasing: TvColorRGBA,
+            mapRoadService: TvColorRGBA,
             mapRouteCasing: TvColorRGBA,
             mapRouteHighlight: TvColorRGBA,
+            mapSand: TvColorRGBA,
             mapTrack: TvColorRGBA,
             mapWater: TvColorRGBA,
             mapWaterStroke: TvColorRGBA
@@ -279,24 +323,46 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
             self.wearOverdueTint = wearOverdueTint
             self.wearSoon = wearSoon
             self.wearSoonTint = wearSoonTint
+            self.mapBridgeCasing = mapBridgeCasing
             self.mapBuilding = mapBuilding
+            self.mapBuildingOutline = mapBuildingOutline
             self.mapContour = mapContour
             self.mapCorridorStroke = mapCorridorStroke
             self.mapCycleway = mapCycleway
             self.mapFog = mapFog
+            self.mapForest = mapForest
             self.mapFrontierHalo = mapFrontierHalo
             self.mapFrontierStroke = mapFrontierStroke
+            self.mapGrass = mapGrass
             self.mapGround = mapGround
+            self.mapLabelHalo = mapLabelHalo
+            self.mapLabelPark = mapLabelPark
+            self.mapLabelPrimary = mapLabelPrimary
+            self.mapLabelSecondary = mapLabelSecondary
+            self.mapLabelTransit = mapLabelTransit
+            self.mapLabelWater = mapLabelWater
+            self.mapLanduseIndustrial = mapLanduseIndustrial
+            self.mapLanduseResidential = mapLanduseResidential
             self.mapPark = mapPark
+            self.mapPath = mapPath
             self.mapPinBorder = mapPinBorder
             self.mapPinFill = mapPinFill
             self.mapPinInk = mapPinInk
             self.mapPlannedRoute = mapPlannedRoute
             self.mapPrivacyZone = mapPrivacyZone
+            self.mapRail = mapRail
             self.mapRoadCasing = mapRoadCasing
             self.mapRoadFill = mapRoadFill
+            self.mapRoadMinor = mapRoadMinor
+            self.mapRoadMinorCasing = mapRoadMinorCasing
+            self.mapRoadMotorway = mapRoadMotorway
+            self.mapRoadMotorwayCasing = mapRoadMotorwayCasing
+            self.mapRoadPrimary = mapRoadPrimary
+            self.mapRoadPrimaryCasing = mapRoadPrimaryCasing
+            self.mapRoadService = mapRoadService
             self.mapRouteCasing = mapRouteCasing
             self.mapRouteHighlight = mapRouteHighlight
+            self.mapSand = mapSand
             self.mapTrack = mapTrack
             self.mapWater = mapWater
             self.mapWaterStroke = mapWaterStroke
@@ -356,24 +422,46 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
     public var wearOverdueTint: TvColorRGBA { storage.wearOverdueTint }
     public var wearSoon: TvColorRGBA { storage.wearSoon }
     public var wearSoonTint: TvColorRGBA { storage.wearSoonTint }
+    public var mapBridgeCasing: TvColorRGBA { storage.mapBridgeCasing }
     public var mapBuilding: TvColorRGBA { storage.mapBuilding }
+    public var mapBuildingOutline: TvColorRGBA { storage.mapBuildingOutline }
     public var mapContour: TvColorRGBA { storage.mapContour }
     public var mapCorridorStroke: TvColorRGBA { storage.mapCorridorStroke }
     public var mapCycleway: TvColorRGBA { storage.mapCycleway }
     public var mapFog: TvColorRGBA { storage.mapFog }
+    public var mapForest: TvColorRGBA { storage.mapForest }
     public var mapFrontierHalo: TvColorRGBA { storage.mapFrontierHalo }
     public var mapFrontierStroke: TvColorRGBA { storage.mapFrontierStroke }
+    public var mapGrass: TvColorRGBA { storage.mapGrass }
     public var mapGround: TvColorRGBA { storage.mapGround }
+    public var mapLabelHalo: TvColorRGBA { storage.mapLabelHalo }
+    public var mapLabelPark: TvColorRGBA { storage.mapLabelPark }
+    public var mapLabelPrimary: TvColorRGBA { storage.mapLabelPrimary }
+    public var mapLabelSecondary: TvColorRGBA { storage.mapLabelSecondary }
+    public var mapLabelTransit: TvColorRGBA { storage.mapLabelTransit }
+    public var mapLabelWater: TvColorRGBA { storage.mapLabelWater }
+    public var mapLanduseIndustrial: TvColorRGBA { storage.mapLanduseIndustrial }
+    public var mapLanduseResidential: TvColorRGBA { storage.mapLanduseResidential }
     public var mapPark: TvColorRGBA { storage.mapPark }
+    public var mapPath: TvColorRGBA { storage.mapPath }
     public var mapPinBorder: TvColorRGBA { storage.mapPinBorder }
     public var mapPinFill: TvColorRGBA { storage.mapPinFill }
     public var mapPinInk: TvColorRGBA { storage.mapPinInk }
     public var mapPlannedRoute: TvColorRGBA { storage.mapPlannedRoute }
     public var mapPrivacyZone: TvColorRGBA { storage.mapPrivacyZone }
+    public var mapRail: TvColorRGBA { storage.mapRail }
     public var mapRoadCasing: TvColorRGBA { storage.mapRoadCasing }
     public var mapRoadFill: TvColorRGBA { storage.mapRoadFill }
+    public var mapRoadMinor: TvColorRGBA { storage.mapRoadMinor }
+    public var mapRoadMinorCasing: TvColorRGBA { storage.mapRoadMinorCasing }
+    public var mapRoadMotorway: TvColorRGBA { storage.mapRoadMotorway }
+    public var mapRoadMotorwayCasing: TvColorRGBA { storage.mapRoadMotorwayCasing }
+    public var mapRoadPrimary: TvColorRGBA { storage.mapRoadPrimary }
+    public var mapRoadPrimaryCasing: TvColorRGBA { storage.mapRoadPrimaryCasing }
+    public var mapRoadService: TvColorRGBA { storage.mapRoadService }
     public var mapRouteCasing: TvColorRGBA { storage.mapRouteCasing }
     public var mapRouteHighlight: TvColorRGBA { storage.mapRouteHighlight }
+    public var mapSand: TvColorRGBA { storage.mapSand }
     public var mapTrack: TvColorRGBA { storage.mapTrack }
     public var mapWater: TvColorRGBA { storage.mapWater }
     public var mapWaterStroke: TvColorRGBA { storage.mapWaterStroke }
@@ -430,24 +518,46 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
         wearOverdueTint: TvColorRGBA,
         wearSoon: TvColorRGBA,
         wearSoonTint: TvColorRGBA,
+        mapBridgeCasing: TvColorRGBA,
         mapBuilding: TvColorRGBA,
+        mapBuildingOutline: TvColorRGBA,
         mapContour: TvColorRGBA,
         mapCorridorStroke: TvColorRGBA,
         mapCycleway: TvColorRGBA,
         mapFog: TvColorRGBA,
+        mapForest: TvColorRGBA,
         mapFrontierHalo: TvColorRGBA,
         mapFrontierStroke: TvColorRGBA,
+        mapGrass: TvColorRGBA,
         mapGround: TvColorRGBA,
+        mapLabelHalo: TvColorRGBA,
+        mapLabelPark: TvColorRGBA,
+        mapLabelPrimary: TvColorRGBA,
+        mapLabelSecondary: TvColorRGBA,
+        mapLabelTransit: TvColorRGBA,
+        mapLabelWater: TvColorRGBA,
+        mapLanduseIndustrial: TvColorRGBA,
+        mapLanduseResidential: TvColorRGBA,
         mapPark: TvColorRGBA,
+        mapPath: TvColorRGBA,
         mapPinBorder: TvColorRGBA,
         mapPinFill: TvColorRGBA,
         mapPinInk: TvColorRGBA,
         mapPlannedRoute: TvColorRGBA,
         mapPrivacyZone: TvColorRGBA,
+        mapRail: TvColorRGBA,
         mapRoadCasing: TvColorRGBA,
         mapRoadFill: TvColorRGBA,
+        mapRoadMinor: TvColorRGBA,
+        mapRoadMinorCasing: TvColorRGBA,
+        mapRoadMotorway: TvColorRGBA,
+        mapRoadMotorwayCasing: TvColorRGBA,
+        mapRoadPrimary: TvColorRGBA,
+        mapRoadPrimaryCasing: TvColorRGBA,
+        mapRoadService: TvColorRGBA,
         mapRouteCasing: TvColorRGBA,
         mapRouteHighlight: TvColorRGBA,
+        mapSand: TvColorRGBA,
         mapTrack: TvColorRGBA,
         mapWater: TvColorRGBA,
         mapWaterStroke: TvColorRGBA
@@ -504,24 +614,46 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
             wearOverdueTint: wearOverdueTint,
             wearSoon: wearSoon,
             wearSoonTint: wearSoonTint,
+            mapBridgeCasing: mapBridgeCasing,
             mapBuilding: mapBuilding,
+            mapBuildingOutline: mapBuildingOutline,
             mapContour: mapContour,
             mapCorridorStroke: mapCorridorStroke,
             mapCycleway: mapCycleway,
             mapFog: mapFog,
+            mapForest: mapForest,
             mapFrontierHalo: mapFrontierHalo,
             mapFrontierStroke: mapFrontierStroke,
+            mapGrass: mapGrass,
             mapGround: mapGround,
+            mapLabelHalo: mapLabelHalo,
+            mapLabelPark: mapLabelPark,
+            mapLabelPrimary: mapLabelPrimary,
+            mapLabelSecondary: mapLabelSecondary,
+            mapLabelTransit: mapLabelTransit,
+            mapLabelWater: mapLabelWater,
+            mapLanduseIndustrial: mapLanduseIndustrial,
+            mapLanduseResidential: mapLanduseResidential,
             mapPark: mapPark,
+            mapPath: mapPath,
             mapPinBorder: mapPinBorder,
             mapPinFill: mapPinFill,
             mapPinInk: mapPinInk,
             mapPlannedRoute: mapPlannedRoute,
             mapPrivacyZone: mapPrivacyZone,
+            mapRail: mapRail,
             mapRoadCasing: mapRoadCasing,
             mapRoadFill: mapRoadFill,
+            mapRoadMinor: mapRoadMinor,
+            mapRoadMinorCasing: mapRoadMinorCasing,
+            mapRoadMotorway: mapRoadMotorway,
+            mapRoadMotorwayCasing: mapRoadMotorwayCasing,
+            mapRoadPrimary: mapRoadPrimary,
+            mapRoadPrimaryCasing: mapRoadPrimaryCasing,
+            mapRoadService: mapRoadService,
             mapRouteCasing: mapRouteCasing,
             mapRouteHighlight: mapRouteHighlight,
+            mapSand: mapSand,
             mapTrack: mapTrack,
             mapWater: mapWater,
             mapWaterStroke: mapWaterStroke
@@ -581,24 +713,46 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
             && lhs.storage.wearOverdueTint == rhs.storage.wearOverdueTint
             && lhs.storage.wearSoon == rhs.storage.wearSoon
             && lhs.storage.wearSoonTint == rhs.storage.wearSoonTint
+            && lhs.storage.mapBridgeCasing == rhs.storage.mapBridgeCasing
             && lhs.storage.mapBuilding == rhs.storage.mapBuilding
+            && lhs.storage.mapBuildingOutline == rhs.storage.mapBuildingOutline
             && lhs.storage.mapContour == rhs.storage.mapContour
             && lhs.storage.mapCorridorStroke == rhs.storage.mapCorridorStroke
             && lhs.storage.mapCycleway == rhs.storage.mapCycleway
             && lhs.storage.mapFog == rhs.storage.mapFog
+            && lhs.storage.mapForest == rhs.storage.mapForest
             && lhs.storage.mapFrontierHalo == rhs.storage.mapFrontierHalo
             && lhs.storage.mapFrontierStroke == rhs.storage.mapFrontierStroke
+            && lhs.storage.mapGrass == rhs.storage.mapGrass
             && lhs.storage.mapGround == rhs.storage.mapGround
+            && lhs.storage.mapLabelHalo == rhs.storage.mapLabelHalo
+            && lhs.storage.mapLabelPark == rhs.storage.mapLabelPark
+            && lhs.storage.mapLabelPrimary == rhs.storage.mapLabelPrimary
+            && lhs.storage.mapLabelSecondary == rhs.storage.mapLabelSecondary
+            && lhs.storage.mapLabelTransit == rhs.storage.mapLabelTransit
+            && lhs.storage.mapLabelWater == rhs.storage.mapLabelWater
+            && lhs.storage.mapLanduseIndustrial == rhs.storage.mapLanduseIndustrial
+            && lhs.storage.mapLanduseResidential == rhs.storage.mapLanduseResidential
             && lhs.storage.mapPark == rhs.storage.mapPark
+            && lhs.storage.mapPath == rhs.storage.mapPath
             && lhs.storage.mapPinBorder == rhs.storage.mapPinBorder
             && lhs.storage.mapPinFill == rhs.storage.mapPinFill
             && lhs.storage.mapPinInk == rhs.storage.mapPinInk
             && lhs.storage.mapPlannedRoute == rhs.storage.mapPlannedRoute
             && lhs.storage.mapPrivacyZone == rhs.storage.mapPrivacyZone
+            && lhs.storage.mapRail == rhs.storage.mapRail
             && lhs.storage.mapRoadCasing == rhs.storage.mapRoadCasing
             && lhs.storage.mapRoadFill == rhs.storage.mapRoadFill
+            && lhs.storage.mapRoadMinor == rhs.storage.mapRoadMinor
+            && lhs.storage.mapRoadMinorCasing == rhs.storage.mapRoadMinorCasing
+            && lhs.storage.mapRoadMotorway == rhs.storage.mapRoadMotorway
+            && lhs.storage.mapRoadMotorwayCasing == rhs.storage.mapRoadMotorwayCasing
+            && lhs.storage.mapRoadPrimary == rhs.storage.mapRoadPrimary
+            && lhs.storage.mapRoadPrimaryCasing == rhs.storage.mapRoadPrimaryCasing
+            && lhs.storage.mapRoadService == rhs.storage.mapRoadService
             && lhs.storage.mapRouteCasing == rhs.storage.mapRouteCasing
             && lhs.storage.mapRouteHighlight == rhs.storage.mapRouteHighlight
+            && lhs.storage.mapSand == rhs.storage.mapSand
             && lhs.storage.mapTrack == rhs.storage.mapTrack
             && lhs.storage.mapWater == rhs.storage.mapWater
             && lhs.storage.mapWaterStroke == rhs.storage.mapWaterStroke
@@ -656,24 +810,46 @@ public struct TvColorRGBATokens: Sendable, Equatable, Hashable {
         hasher.combine(storage.wearOverdueTint)
         hasher.combine(storage.wearSoon)
         hasher.combine(storage.wearSoonTint)
+        hasher.combine(storage.mapBridgeCasing)
         hasher.combine(storage.mapBuilding)
+        hasher.combine(storage.mapBuildingOutline)
         hasher.combine(storage.mapContour)
         hasher.combine(storage.mapCorridorStroke)
         hasher.combine(storage.mapCycleway)
         hasher.combine(storage.mapFog)
+        hasher.combine(storage.mapForest)
         hasher.combine(storage.mapFrontierHalo)
         hasher.combine(storage.mapFrontierStroke)
+        hasher.combine(storage.mapGrass)
         hasher.combine(storage.mapGround)
+        hasher.combine(storage.mapLabelHalo)
+        hasher.combine(storage.mapLabelPark)
+        hasher.combine(storage.mapLabelPrimary)
+        hasher.combine(storage.mapLabelSecondary)
+        hasher.combine(storage.mapLabelTransit)
+        hasher.combine(storage.mapLabelWater)
+        hasher.combine(storage.mapLanduseIndustrial)
+        hasher.combine(storage.mapLanduseResidential)
         hasher.combine(storage.mapPark)
+        hasher.combine(storage.mapPath)
         hasher.combine(storage.mapPinBorder)
         hasher.combine(storage.mapPinFill)
         hasher.combine(storage.mapPinInk)
         hasher.combine(storage.mapPlannedRoute)
         hasher.combine(storage.mapPrivacyZone)
+        hasher.combine(storage.mapRail)
         hasher.combine(storage.mapRoadCasing)
         hasher.combine(storage.mapRoadFill)
+        hasher.combine(storage.mapRoadMinor)
+        hasher.combine(storage.mapRoadMinorCasing)
+        hasher.combine(storage.mapRoadMotorway)
+        hasher.combine(storage.mapRoadMotorwayCasing)
+        hasher.combine(storage.mapRoadPrimary)
+        hasher.combine(storage.mapRoadPrimaryCasing)
+        hasher.combine(storage.mapRoadService)
         hasher.combine(storage.mapRouteCasing)
         hasher.combine(storage.mapRouteHighlight)
+        hasher.combine(storage.mapSand)
         hasher.combine(storage.mapTrack)
         hasher.combine(storage.mapWater)
         hasher.combine(storage.mapWaterStroke)
@@ -753,24 +929,46 @@ public struct TvColorTokens: Sendable, Equatable {
     public var wearOverdueTint: Color { raw.wearOverdueTint.color }
     public var wearSoon: Color { raw.wearSoon.color }
     public var wearSoonTint: Color { raw.wearSoonTint.color }
+    public var mapBridgeCasing: Color { raw.mapBridgeCasing.color }
     public var mapBuilding: Color { raw.mapBuilding.color }
+    public var mapBuildingOutline: Color { raw.mapBuildingOutline.color }
     public var mapContour: Color { raw.mapContour.color }
     public var mapCorridorStroke: Color { raw.mapCorridorStroke.color }
     public var mapCycleway: Color { raw.mapCycleway.color }
     public var mapFog: Color { raw.mapFog.color }
+    public var mapForest: Color { raw.mapForest.color }
     public var mapFrontierHalo: Color { raw.mapFrontierHalo.color }
     public var mapFrontierStroke: Color { raw.mapFrontierStroke.color }
+    public var mapGrass: Color { raw.mapGrass.color }
     public var mapGround: Color { raw.mapGround.color }
+    public var mapLabelHalo: Color { raw.mapLabelHalo.color }
+    public var mapLabelPark: Color { raw.mapLabelPark.color }
+    public var mapLabelPrimary: Color { raw.mapLabelPrimary.color }
+    public var mapLabelSecondary: Color { raw.mapLabelSecondary.color }
+    public var mapLabelTransit: Color { raw.mapLabelTransit.color }
+    public var mapLabelWater: Color { raw.mapLabelWater.color }
+    public var mapLanduseIndustrial: Color { raw.mapLanduseIndustrial.color }
+    public var mapLanduseResidential: Color { raw.mapLanduseResidential.color }
     public var mapPark: Color { raw.mapPark.color }
+    public var mapPath: Color { raw.mapPath.color }
     public var mapPinBorder: Color { raw.mapPinBorder.color }
     public var mapPinFill: Color { raw.mapPinFill.color }
     public var mapPinInk: Color { raw.mapPinInk.color }
     public var mapPlannedRoute: Color { raw.mapPlannedRoute.color }
     public var mapPrivacyZone: Color { raw.mapPrivacyZone.color }
+    public var mapRail: Color { raw.mapRail.color }
     public var mapRoadCasing: Color { raw.mapRoadCasing.color }
     public var mapRoadFill: Color { raw.mapRoadFill.color }
+    public var mapRoadMinor: Color { raw.mapRoadMinor.color }
+    public var mapRoadMinorCasing: Color { raw.mapRoadMinorCasing.color }
+    public var mapRoadMotorway: Color { raw.mapRoadMotorway.color }
+    public var mapRoadMotorwayCasing: Color { raw.mapRoadMotorwayCasing.color }
+    public var mapRoadPrimary: Color { raw.mapRoadPrimary.color }
+    public var mapRoadPrimaryCasing: Color { raw.mapRoadPrimaryCasing.color }
+    public var mapRoadService: Color { raw.mapRoadService.color }
     public var mapRouteCasing: Color { raw.mapRouteCasing.color }
     public var mapRouteHighlight: Color { raw.mapRouteHighlight.color }
+    public var mapSand: Color { raw.mapSand.color }
     public var mapTrack: Color { raw.mapTrack.color }
     public var mapWater: Color { raw.mapWater.color }
     public var mapWaterStroke: Color { raw.mapWaterStroke.color }
@@ -1813,14 +2011,36 @@ public struct TvMapFogTokens: Sendable, Equatable, Hashable {
         let routeHighlight: TvColorRGBA
         let corridorStroke: TvColorRGBA
         let ground: TvColorRGBA
+        let landuseResidential: TvColorRGBA
+        let landuseIndustrial: TvColorRGBA
+        let forest: TvColorRGBA
         let park: TvColorRGBA
+        let grass: TvColorRGBA
+        let sand: TvColorRGBA
         let water: TvColorRGBA
         let waterStroke: TvColorRGBA
         let building: TvColorRGBA
+        let buildingOutline: TvColorRGBA
+        let roadMotorway: TvColorRGBA
+        let roadMotorwayCasing: TvColorRGBA
+        let roadPrimary: TvColorRGBA
+        let roadPrimaryCasing: TvColorRGBA
         let roadFill: TvColorRGBA
         let roadCasing: TvColorRGBA
+        let roadMinor: TvColorRGBA
+        let roadMinorCasing: TvColorRGBA
+        let roadService: TvColorRGBA
+        let path: TvColorRGBA
         let cycleway: TvColorRGBA
+        let rail: TvColorRGBA
+        let bridgeCasing: TvColorRGBA
         let contour: TvColorRGBA
+        let labelPrimary: TvColorRGBA
+        let labelSecondary: TvColorRGBA
+        let labelHalo: TvColorRGBA
+        let labelWater: TvColorRGBA
+        let labelPark: TvColorRGBA
+        let labelTransit: TvColorRGBA
         let frontierStroke: TvColorRGBA
         let frontierHalo: TvColorRGBA
         let track: TvColorRGBA
@@ -1840,14 +2060,36 @@ public struct TvMapFogTokens: Sendable, Equatable, Hashable {
             routeHighlight: TvColorRGBA,
             corridorStroke: TvColorRGBA,
             ground: TvColorRGBA,
+            landuseResidential: TvColorRGBA,
+            landuseIndustrial: TvColorRGBA,
+            forest: TvColorRGBA,
             park: TvColorRGBA,
+            grass: TvColorRGBA,
+            sand: TvColorRGBA,
             water: TvColorRGBA,
             waterStroke: TvColorRGBA,
             building: TvColorRGBA,
+            buildingOutline: TvColorRGBA,
+            roadMotorway: TvColorRGBA,
+            roadMotorwayCasing: TvColorRGBA,
+            roadPrimary: TvColorRGBA,
+            roadPrimaryCasing: TvColorRGBA,
             roadFill: TvColorRGBA,
             roadCasing: TvColorRGBA,
+            roadMinor: TvColorRGBA,
+            roadMinorCasing: TvColorRGBA,
+            roadService: TvColorRGBA,
+            path: TvColorRGBA,
             cycleway: TvColorRGBA,
+            rail: TvColorRGBA,
+            bridgeCasing: TvColorRGBA,
             contour: TvColorRGBA,
+            labelPrimary: TvColorRGBA,
+            labelSecondary: TvColorRGBA,
+            labelHalo: TvColorRGBA,
+            labelWater: TvColorRGBA,
+            labelPark: TvColorRGBA,
+            labelTransit: TvColorRGBA,
             frontierStroke: TvColorRGBA,
             frontierHalo: TvColorRGBA,
             track: TvColorRGBA,
@@ -1866,14 +2108,36 @@ public struct TvMapFogTokens: Sendable, Equatable, Hashable {
             self.routeHighlight = routeHighlight
             self.corridorStroke = corridorStroke
             self.ground = ground
+            self.landuseResidential = landuseResidential
+            self.landuseIndustrial = landuseIndustrial
+            self.forest = forest
             self.park = park
+            self.grass = grass
+            self.sand = sand
             self.water = water
             self.waterStroke = waterStroke
             self.building = building
+            self.buildingOutline = buildingOutline
+            self.roadMotorway = roadMotorway
+            self.roadMotorwayCasing = roadMotorwayCasing
+            self.roadPrimary = roadPrimary
+            self.roadPrimaryCasing = roadPrimaryCasing
             self.roadFill = roadFill
             self.roadCasing = roadCasing
+            self.roadMinor = roadMinor
+            self.roadMinorCasing = roadMinorCasing
+            self.roadService = roadService
+            self.path = path
             self.cycleway = cycleway
+            self.rail = rail
+            self.bridgeCasing = bridgeCasing
             self.contour = contour
+            self.labelPrimary = labelPrimary
+            self.labelSecondary = labelSecondary
+            self.labelHalo = labelHalo
+            self.labelWater = labelWater
+            self.labelPark = labelPark
+            self.labelTransit = labelTransit
             self.frontierStroke = frontierStroke
             self.frontierHalo = frontierHalo
             self.track = track
@@ -1896,14 +2160,36 @@ public struct TvMapFogTokens: Sendable, Equatable, Hashable {
     public var routeHighlight: TvColorRGBA { storage.routeHighlight }
     public var corridorStroke: TvColorRGBA { storage.corridorStroke }
     public var ground: TvColorRGBA { storage.ground }
+    public var landuseResidential: TvColorRGBA { storage.landuseResidential }
+    public var landuseIndustrial: TvColorRGBA { storage.landuseIndustrial }
+    public var forest: TvColorRGBA { storage.forest }
     public var park: TvColorRGBA { storage.park }
+    public var grass: TvColorRGBA { storage.grass }
+    public var sand: TvColorRGBA { storage.sand }
     public var water: TvColorRGBA { storage.water }
     public var waterStroke: TvColorRGBA { storage.waterStroke }
     public var building: TvColorRGBA { storage.building }
+    public var buildingOutline: TvColorRGBA { storage.buildingOutline }
+    public var roadMotorway: TvColorRGBA { storage.roadMotorway }
+    public var roadMotorwayCasing: TvColorRGBA { storage.roadMotorwayCasing }
+    public var roadPrimary: TvColorRGBA { storage.roadPrimary }
+    public var roadPrimaryCasing: TvColorRGBA { storage.roadPrimaryCasing }
     public var roadFill: TvColorRGBA { storage.roadFill }
     public var roadCasing: TvColorRGBA { storage.roadCasing }
+    public var roadMinor: TvColorRGBA { storage.roadMinor }
+    public var roadMinorCasing: TvColorRGBA { storage.roadMinorCasing }
+    public var roadService: TvColorRGBA { storage.roadService }
+    public var path: TvColorRGBA { storage.path }
     public var cycleway: TvColorRGBA { storage.cycleway }
+    public var rail: TvColorRGBA { storage.rail }
+    public var bridgeCasing: TvColorRGBA { storage.bridgeCasing }
     public var contour: TvColorRGBA { storage.contour }
+    public var labelPrimary: TvColorRGBA { storage.labelPrimary }
+    public var labelSecondary: TvColorRGBA { storage.labelSecondary }
+    public var labelHalo: TvColorRGBA { storage.labelHalo }
+    public var labelWater: TvColorRGBA { storage.labelWater }
+    public var labelPark: TvColorRGBA { storage.labelPark }
+    public var labelTransit: TvColorRGBA { storage.labelTransit }
     public var frontierStroke: TvColorRGBA { storage.frontierStroke }
     public var frontierHalo: TvColorRGBA { storage.frontierHalo }
     public var track: TvColorRGBA { storage.track }
@@ -1923,14 +2209,36 @@ public struct TvMapFogTokens: Sendable, Equatable, Hashable {
         routeHighlight: TvColorRGBA,
         corridorStroke: TvColorRGBA,
         ground: TvColorRGBA,
+        landuseResidential: TvColorRGBA,
+        landuseIndustrial: TvColorRGBA,
+        forest: TvColorRGBA,
         park: TvColorRGBA,
+        grass: TvColorRGBA,
+        sand: TvColorRGBA,
         water: TvColorRGBA,
         waterStroke: TvColorRGBA,
         building: TvColorRGBA,
+        buildingOutline: TvColorRGBA,
+        roadMotorway: TvColorRGBA,
+        roadMotorwayCasing: TvColorRGBA,
+        roadPrimary: TvColorRGBA,
+        roadPrimaryCasing: TvColorRGBA,
         roadFill: TvColorRGBA,
         roadCasing: TvColorRGBA,
+        roadMinor: TvColorRGBA,
+        roadMinorCasing: TvColorRGBA,
+        roadService: TvColorRGBA,
+        path: TvColorRGBA,
         cycleway: TvColorRGBA,
+        rail: TvColorRGBA,
+        bridgeCasing: TvColorRGBA,
         contour: TvColorRGBA,
+        labelPrimary: TvColorRGBA,
+        labelSecondary: TvColorRGBA,
+        labelHalo: TvColorRGBA,
+        labelWater: TvColorRGBA,
+        labelPark: TvColorRGBA,
+        labelTransit: TvColorRGBA,
         frontierStroke: TvColorRGBA,
         frontierHalo: TvColorRGBA,
         track: TvColorRGBA,
@@ -1950,14 +2258,36 @@ public struct TvMapFogTokens: Sendable, Equatable, Hashable {
             routeHighlight: routeHighlight,
             corridorStroke: corridorStroke,
             ground: ground,
+            landuseResidential: landuseResidential,
+            landuseIndustrial: landuseIndustrial,
+            forest: forest,
             park: park,
+            grass: grass,
+            sand: sand,
             water: water,
             waterStroke: waterStroke,
             building: building,
+            buildingOutline: buildingOutline,
+            roadMotorway: roadMotorway,
+            roadMotorwayCasing: roadMotorwayCasing,
+            roadPrimary: roadPrimary,
+            roadPrimaryCasing: roadPrimaryCasing,
             roadFill: roadFill,
             roadCasing: roadCasing,
+            roadMinor: roadMinor,
+            roadMinorCasing: roadMinorCasing,
+            roadService: roadService,
+            path: path,
             cycleway: cycleway,
+            rail: rail,
+            bridgeCasing: bridgeCasing,
             contour: contour,
+            labelPrimary: labelPrimary,
+            labelSecondary: labelSecondary,
+            labelHalo: labelHalo,
+            labelWater: labelWater,
+            labelPark: labelPark,
+            labelTransit: labelTransit,
             frontierStroke: frontierStroke,
             frontierHalo: frontierHalo,
             track: track,
@@ -1980,14 +2310,36 @@ public struct TvMapFogTokens: Sendable, Equatable, Hashable {
             && lhs.storage.routeHighlight == rhs.storage.routeHighlight
             && lhs.storage.corridorStroke == rhs.storage.corridorStroke
             && lhs.storage.ground == rhs.storage.ground
+            && lhs.storage.landuseResidential == rhs.storage.landuseResidential
+            && lhs.storage.landuseIndustrial == rhs.storage.landuseIndustrial
+            && lhs.storage.forest == rhs.storage.forest
             && lhs.storage.park == rhs.storage.park
+            && lhs.storage.grass == rhs.storage.grass
+            && lhs.storage.sand == rhs.storage.sand
             && lhs.storage.water == rhs.storage.water
             && lhs.storage.waterStroke == rhs.storage.waterStroke
             && lhs.storage.building == rhs.storage.building
+            && lhs.storage.buildingOutline == rhs.storage.buildingOutline
+            && lhs.storage.roadMotorway == rhs.storage.roadMotorway
+            && lhs.storage.roadMotorwayCasing == rhs.storage.roadMotorwayCasing
+            && lhs.storage.roadPrimary == rhs.storage.roadPrimary
+            && lhs.storage.roadPrimaryCasing == rhs.storage.roadPrimaryCasing
             && lhs.storage.roadFill == rhs.storage.roadFill
             && lhs.storage.roadCasing == rhs.storage.roadCasing
+            && lhs.storage.roadMinor == rhs.storage.roadMinor
+            && lhs.storage.roadMinorCasing == rhs.storage.roadMinorCasing
+            && lhs.storage.roadService == rhs.storage.roadService
+            && lhs.storage.path == rhs.storage.path
             && lhs.storage.cycleway == rhs.storage.cycleway
+            && lhs.storage.rail == rhs.storage.rail
+            && lhs.storage.bridgeCasing == rhs.storage.bridgeCasing
             && lhs.storage.contour == rhs.storage.contour
+            && lhs.storage.labelPrimary == rhs.storage.labelPrimary
+            && lhs.storage.labelSecondary == rhs.storage.labelSecondary
+            && lhs.storage.labelHalo == rhs.storage.labelHalo
+            && lhs.storage.labelWater == rhs.storage.labelWater
+            && lhs.storage.labelPark == rhs.storage.labelPark
+            && lhs.storage.labelTransit == rhs.storage.labelTransit
             && lhs.storage.frontierStroke == rhs.storage.frontierStroke
             && lhs.storage.frontierHalo == rhs.storage.frontierHalo
             && lhs.storage.track == rhs.storage.track
@@ -2008,14 +2360,36 @@ public struct TvMapFogTokens: Sendable, Equatable, Hashable {
         hasher.combine(storage.routeHighlight)
         hasher.combine(storage.corridorStroke)
         hasher.combine(storage.ground)
+        hasher.combine(storage.landuseResidential)
+        hasher.combine(storage.landuseIndustrial)
+        hasher.combine(storage.forest)
         hasher.combine(storage.park)
+        hasher.combine(storage.grass)
+        hasher.combine(storage.sand)
         hasher.combine(storage.water)
         hasher.combine(storage.waterStroke)
         hasher.combine(storage.building)
+        hasher.combine(storage.buildingOutline)
+        hasher.combine(storage.roadMotorway)
+        hasher.combine(storage.roadMotorwayCasing)
+        hasher.combine(storage.roadPrimary)
+        hasher.combine(storage.roadPrimaryCasing)
         hasher.combine(storage.roadFill)
         hasher.combine(storage.roadCasing)
+        hasher.combine(storage.roadMinor)
+        hasher.combine(storage.roadMinorCasing)
+        hasher.combine(storage.roadService)
+        hasher.combine(storage.path)
         hasher.combine(storage.cycleway)
+        hasher.combine(storage.rail)
+        hasher.combine(storage.bridgeCasing)
         hasher.combine(storage.contour)
+        hasher.combine(storage.labelPrimary)
+        hasher.combine(storage.labelSecondary)
+        hasher.combine(storage.labelHalo)
+        hasher.combine(storage.labelWater)
+        hasher.combine(storage.labelPark)
+        hasher.combine(storage.labelTransit)
         hasher.combine(storage.frontierStroke)
         hasher.combine(storage.frontierHalo)
         hasher.combine(storage.track)
@@ -2106,14 +2480,36 @@ public struct TvTheme: Sendable, Equatable {
             routeHighlight: rawColors.mapRouteHighlight,
             corridorStroke: rawColors.mapCorridorStroke,
             ground: rawColors.mapGround,
+            landuseResidential: rawColors.mapLanduseResidential,
+            landuseIndustrial: rawColors.mapLanduseIndustrial,
+            forest: rawColors.mapForest,
             park: rawColors.mapPark,
+            grass: rawColors.mapGrass,
+            sand: rawColors.mapSand,
             water: rawColors.mapWater,
             waterStroke: rawColors.mapWaterStroke,
             building: rawColors.mapBuilding,
+            buildingOutline: rawColors.mapBuildingOutline,
+            roadMotorway: rawColors.mapRoadMotorway,
+            roadMotorwayCasing: rawColors.mapRoadMotorwayCasing,
+            roadPrimary: rawColors.mapRoadPrimary,
+            roadPrimaryCasing: rawColors.mapRoadPrimaryCasing,
             roadFill: rawColors.mapRoadFill,
             roadCasing: rawColors.mapRoadCasing,
+            roadMinor: rawColors.mapRoadMinor,
+            roadMinorCasing: rawColors.mapRoadMinorCasing,
+            roadService: rawColors.mapRoadService,
+            path: rawColors.mapPath,
             cycleway: rawColors.mapCycleway,
+            rail: rawColors.mapRail,
+            bridgeCasing: rawColors.mapBridgeCasing,
             contour: rawColors.mapContour,
+            labelPrimary: rawColors.mapLabelPrimary,
+            labelSecondary: rawColors.mapLabelSecondary,
+            labelHalo: rawColors.mapLabelHalo,
+            labelWater: rawColors.mapLabelWater,
+            labelPark: rawColors.mapLabelPark,
+            labelTransit: rawColors.mapLabelTransit,
             frontierStroke: rawColors.mapFrontierStroke,
             frontierHalo: rawColors.mapFrontierHalo,
             track: rawColors.mapTrack,
@@ -2211,24 +2607,46 @@ public struct TvTheme: Sendable, Equatable {
             wearOverdueTint: TvColorRGBA(red: 0.996078, green: 0.925490, blue: 0.921569, alpha: 1.000000, hex: "#FEECEB"),
             wearSoon: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.000000, alpha: 1.000000, hex: "#F5A600"),
             wearSoonTint: TvColorRGBA(red: 1.000000, green: 0.956863, blue: 0.839216, alpha: 1.000000, hex: "#FFF4D6"),
+            mapBridgeCasing: TvColorRGBA(red: 0.725490, green: 0.705882, blue: 0.650980, alpha: 1.000000, hex: "#B9B4A6"),
             mapBuilding: TvColorRGBA(red: 0.909804, green: 0.890196, blue: 0.847059, alpha: 1.000000, hex: "#E8E3D8"),
+            mapBuildingOutline: TvColorRGBA(red: 0.823529, green: 0.807843, blue: 0.760784, alpha: 1.000000, hex: "#D2CEC2"),
             mapContour: TvColorRGBA(red: 0.709804, green: 0.607843, blue: 0.447059, alpha: 0.549020, hex: "#B59B728C"),
             mapCorridorStroke: TvColorRGBA(red: 0.113725, green: 0.305882, blue: 0.847059, alpha: 1.000000, hex: "#1D4ED8"),
             mapCycleway: TvColorRGBA(red: 0.078431, green: 0.490196, blue: 0.247059, alpha: 1.000000, hex: "#147D3F"),
             mapFog: TvColorRGBA(red: 0.874510, green: 0.850980, blue: 0.800000, alpha: 0.780392, hex: "#DFD9CCC7"),
+            mapForest: TvColorRGBA(red: 0.760784, green: 0.862745, blue: 0.729412, alpha: 1.000000, hex: "#C2DCBA"),
             mapFrontierHalo: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.000000, alpha: 0.180392, hex: "#F5A6002E"),
             mapFrontierStroke: TvColorRGBA(red: 0.850980, green: 0.545098, blue: 0.000000, alpha: 1.000000, hex: "#D98B00"),
+            mapGrass: TvColorRGBA(red: 0.886275, green: 0.937255, blue: 0.878431, alpha: 1.000000, hex: "#E2EFE0"),
             mapGround: TvColorRGBA(red: 0.952941, green: 0.937255, blue: 0.901961, alpha: 1.000000, hex: "#F3EFE6"),
+            mapLabelHalo: TvColorRGBA(red: 0.964706, green: 0.960784, blue: 0.941176, alpha: 0.921569, hex: "#F6F5F0EB"),
+            mapLabelPark: TvColorRGBA(red: 0.176471, green: 0.415686, blue: 0.258824, alpha: 1.000000, hex: "#2D6A42"),
+            mapLabelPrimary: TvColorRGBA(red: 0.145098, green: 0.164706, blue: 0.196078, alpha: 1.000000, hex: "#252A32"),
+            mapLabelSecondary: TvColorRGBA(red: 0.356863, green: 0.384314, blue: 0.431373, alpha: 1.000000, hex: "#5B626E"),
+            mapLabelTransit: TvColorRGBA(red: 0.290196, green: 0.321569, blue: 0.376471, alpha: 1.000000, hex: "#4A5260"),
+            mapLabelWater: TvColorRGBA(red: 0.168627, green: 0.400000, blue: 0.568627, alpha: 1.000000, hex: "#2B6691"),
+            mapLanduseIndustrial: TvColorRGBA(red: 0.901961, green: 0.886275, blue: 0.847059, alpha: 1.000000, hex: "#E6E2D8"),
+            mapLanduseResidential: TvColorRGBA(red: 0.925490, green: 0.909804, blue: 0.870588, alpha: 1.000000, hex: "#ECE8DE"),
             mapPark: TvColorRGBA(red: 0.776471, green: 0.886275, blue: 0.745098, alpha: 1.000000, hex: "#C6E2BE"),
+            mapPath: TvColorRGBA(red: 0.760784, green: 0.745098, blue: 0.698039, alpha: 1.000000, hex: "#C2BEB2"),
             mapPinBorder: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             mapPinFill: TvColorRGBA(red: 0.066667, green: 0.074510, blue: 0.090196, alpha: 1.000000, hex: "#111317"),
             mapPinInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             mapPlannedRoute: TvColorRGBA(red: 0.850980, green: 0.466667, blue: 0.023529, alpha: 1.000000, hex: "#D97706"),
             mapPrivacyZone: TvColorRGBA(red: 0.486275, green: 0.227451, blue: 0.929412, alpha: 0.219608, hex: "#7C3AED38"),
+            mapRail: TvColorRGBA(red: 0.698039, green: 0.686275, blue: 0.647059, alpha: 1.000000, hex: "#B2AFA5"),
             mapRoadCasing: TvColorRGBA(red: 0.788235, green: 0.760784, blue: 0.705882, alpha: 1.000000, hex: "#C9C2B4"),
             mapRoadFill: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRoadMinor: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRoadMinorCasing: TvColorRGBA(red: 0.886275, green: 0.874510, blue: 0.839216, alpha: 1.000000, hex: "#E2DFD6"),
+            mapRoadMotorway: TvColorRGBA(red: 0.964706, green: 0.831373, blue: 0.541176, alpha: 1.000000, hex: "#F6D48A"),
+            mapRoadMotorwayCasing: TvColorRGBA(red: 0.843137, green: 0.690196, blue: 0.388235, alpha: 1.000000, hex: "#D7B063"),
+            mapRoadPrimary: TvColorRGBA(red: 0.984314, green: 0.941176, blue: 0.811765, alpha: 1.000000, hex: "#FBF0CF"),
+            mapRoadPrimaryCasing: TvColorRGBA(red: 0.866667, green: 0.815686, blue: 0.682353, alpha: 1.000000, hex: "#DDD0AE"),
+            mapRoadService: TvColorRGBA(red: 0.968627, green: 0.964706, blue: 0.945098, alpha: 0.749020, hex: "#F7F6F1BF"),
             mapRouteCasing: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             mapRouteHighlight: TvColorRGBA(red: 0.784314, green: 0.509804, blue: 0.000000, alpha: 1.000000, hex: "#C88200"),
+            mapSand: TvColorRGBA(red: 0.937255, green: 0.913725, blue: 0.839216, alpha: 1.000000, hex: "#EFE9D6"),
             mapTrack: TvColorRGBA(red: 0.066667, green: 0.074510, blue: 0.090196, alpha: 1.000000, hex: "#111317"),
             mapWater: TvColorRGBA(red: 0.560784, green: 0.768627, blue: 0.933333, alpha: 1.000000, hex: "#8FC4EE"),
             mapWaterStroke: TvColorRGBA(red: 0.372549, green: 0.627451, blue: 0.839216, alpha: 1.000000, hex: "#5FA0D6")
@@ -2326,24 +2744,46 @@ public struct TvTheme: Sendable, Equatable {
             wearOverdueTint: TvColorRGBA(red: 0.200000, green: 0.078431, blue: 0.070588, alpha: 1.000000, hex: "#331412"),
             wearSoon: TvColorRGBA(red: 1.000000, green: 0.721569, blue: 0.109804, alpha: 1.000000, hex: "#FFB81C"),
             wearSoonTint: TvColorRGBA(red: 0.200000, green: 0.145098, blue: 0.027451, alpha: 1.000000, hex: "#332507"),
+            mapBridgeCasing: TvColorRGBA(red: 0.027451, green: 0.043137, blue: 0.074510, alpha: 1.000000, hex: "#070B13"),
             mapBuilding: TvColorRGBA(red: 0.109804, green: 0.141176, blue: 0.196078, alpha: 1.000000, hex: "#1C2432"),
+            mapBuildingOutline: TvColorRGBA(red: 0.152941, green: 0.200000, blue: 0.301961, alpha: 0.650980, hex: "#27334DA6"),
             mapContour: TvColorRGBA(red: 0.278431, green: 0.333333, blue: 0.411765, alpha: 0.549020, hex: "#4755698C"),
             mapCorridorStroke: TvColorRGBA(red: 0.321569, green: 0.545098, blue: 1.000000, alpha: 1.000000, hex: "#528BFF"),
             mapCycleway: TvColorRGBA(red: 0.203922, green: 0.827451, blue: 0.600000, alpha: 1.000000, hex: "#34D399"),
             mapFog: TvColorRGBA(red: 0.035294, green: 0.050980, blue: 0.078431, alpha: 0.839216, hex: "#090D14D6"),
+            mapForest: TvColorRGBA(red: 0.066667, green: 0.152941, blue: 0.129412, alpha: 1.000000, hex: "#112721"),
             mapFrontierHalo: TvColorRGBA(red: 1.000000, green: 0.721569, blue: 0.109804, alpha: 0.239216, hex: "#FFB81C3D"),
             mapFrontierStroke: TvColorRGBA(red: 1.000000, green: 0.721569, blue: 0.109804, alpha: 1.000000, hex: "#FFB81C"),
+            mapGrass: TvColorRGBA(red: 0.094118, green: 0.207843, blue: 0.180392, alpha: 1.000000, hex: "#18352E"),
             mapGround: TvColorRGBA(red: 0.070588, green: 0.094118, blue: 0.129412, alpha: 1.000000, hex: "#121821"),
+            mapLabelHalo: TvColorRGBA(red: 0.043137, green: 0.062745, blue: 0.105882, alpha: 0.921569, hex: "#0B101BEB"),
+            mapLabelPark: TvColorRGBA(red: 0.400000, green: 0.760784, blue: 0.588235, alpha: 1.000000, hex: "#66C296"),
+            mapLabelPrimary: TvColorRGBA(red: 0.862745, green: 0.894118, blue: 0.949020, alpha: 1.000000, hex: "#DCE4F2"),
+            mapLabelSecondary: TvColorRGBA(red: 0.556863, green: 0.611765, blue: 0.709804, alpha: 1.000000, hex: "#8E9CB5"),
+            mapLabelTransit: TvColorRGBA(red: 0.643137, green: 0.701961, blue: 0.800000, alpha: 1.000000, hex: "#A4B3CC"),
+            mapLabelWater: TvColorRGBA(red: 0.415686, green: 0.698039, blue: 0.909804, alpha: 1.000000, hex: "#6AB2E8"),
+            mapLanduseIndustrial: TvColorRGBA(red: 0.070588, green: 0.094118, blue: 0.133333, alpha: 1.000000, hex: "#121822"),
+            mapLanduseResidential: TvColorRGBA(red: 0.078431, green: 0.105882, blue: 0.149020, alpha: 1.000000, hex: "#141B26"),
             mapPark: TvColorRGBA(red: 0.090196, green: 0.200000, blue: 0.156863, alpha: 1.000000, hex: "#173328"),
+            mapPath: TvColorRGBA(red: 0.176471, green: 0.250980, blue: 0.305882, alpha: 1.000000, hex: "#2D404E"),
             mapPinBorder: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F"),
             mapPinFill: TvColorRGBA(red: 0.968627, green: 0.972549, blue: 0.980392, alpha: 1.000000, hex: "#F7F8FA"),
             mapPinInk: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F"),
             mapPlannedRoute: TvColorRGBA(red: 1.000000, green: 0.721569, blue: 0.109804, alpha: 1.000000, hex: "#FFB81C"),
             mapPrivacyZone: TvColorRGBA(red: 0.654902, green: 0.545098, blue: 0.980392, alpha: 0.278431, hex: "#A78BFA47"),
+            mapRail: TvColorRGBA(red: 0.172549, green: 0.211765, blue: 0.290196, alpha: 1.000000, hex: "#2C364A"),
             mapRoadCasing: TvColorRGBA(red: 0.035294, green: 0.050980, blue: 0.070588, alpha: 1.000000, hex: "#090D12"),
             mapRoadFill: TvColorRGBA(red: 0.160784, green: 0.203922, blue: 0.270588, alpha: 1.000000, hex: "#293445"),
+            mapRoadMinor: TvColorRGBA(red: 0.109804, green: 0.145098, blue: 0.215686, alpha: 1.000000, hex: "#1C2537"),
+            mapRoadMinorCasing: TvColorRGBA(red: 0.066667, green: 0.094118, blue: 0.149020, alpha: 1.000000, hex: "#111826"),
+            mapRoadMotorway: TvColorRGBA(red: 0.223529, green: 0.278431, blue: 0.388235, alpha: 1.000000, hex: "#394763"),
+            mapRoadMotorwayCasing: TvColorRGBA(red: 0.039216, green: 0.058824, blue: 0.101961, alpha: 1.000000, hex: "#0A0F1A"),
+            mapRoadPrimary: TvColorRGBA(red: 0.180392, green: 0.231373, blue: 0.329412, alpha: 1.000000, hex: "#2E3B54"),
+            mapRoadPrimaryCasing: TvColorRGBA(red: 0.047059, green: 0.066667, blue: 0.113725, alpha: 1.000000, hex: "#0C111D"),
+            mapRoadService: TvColorRGBA(red: 0.086275, green: 0.117647, blue: 0.180392, alpha: 0.690196, hex: "#161E2EB0"),
             mapRouteCasing: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F"),
             mapRouteHighlight: TvColorRGBA(red: 1.000000, green: 0.721569, blue: 0.109804, alpha: 1.000000, hex: "#FFB81C"),
+            mapSand: TvColorRGBA(red: 0.117647, green: 0.133333, blue: 0.168627, alpha: 1.000000, hex: "#1E222B"),
             mapTrack: TvColorRGBA(red: 0.972549, green: 0.980392, blue: 0.988235, alpha: 1.000000, hex: "#F8FAFC"),
             mapWater: TvColorRGBA(red: 0.062745, green: 0.172549, blue: 0.286275, alpha: 1.000000, hex: "#102C49"),
             mapWaterStroke: TvColorRGBA(red: 0.113725, green: 0.301961, blue: 0.482353, alpha: 1.000000, hex: "#1D4D7B")
@@ -2441,24 +2881,46 @@ public struct TvTheme: Sendable, Equatable {
             wearOverdueTint: TvColorRGBA(red: 0.996078, green: 0.925490, blue: 0.921569, alpha: 1.000000, hex: "#FEECEB"),
             wearSoon: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.000000, alpha: 1.000000, hex: "#F5A600"),
             wearSoonTint: TvColorRGBA(red: 1.000000, green: 0.956863, blue: 0.839216, alpha: 1.000000, hex: "#FFF4D6"),
+            mapBridgeCasing: TvColorRGBA(red: 0.725490, green: 0.705882, blue: 0.650980, alpha: 1.000000, hex: "#B9B4A6"),
             mapBuilding: TvColorRGBA(red: 0.909804, green: 0.890196, blue: 0.847059, alpha: 1.000000, hex: "#E8E3D8"),
+            mapBuildingOutline: TvColorRGBA(red: 0.823529, green: 0.807843, blue: 0.760784, alpha: 1.000000, hex: "#D2CEC2"),
             mapContour: TvColorRGBA(red: 0.709804, green: 0.607843, blue: 0.447059, alpha: 0.549020, hex: "#B59B728C"),
             mapCorridorStroke: TvColorRGBA(red: 0.113725, green: 0.305882, blue: 0.847059, alpha: 1.000000, hex: "#1D4ED8"),
             mapCycleway: TvColorRGBA(red: 0.078431, green: 0.490196, blue: 0.247059, alpha: 1.000000, hex: "#147D3F"),
             mapFog: TvColorRGBA(red: 0.874510, green: 0.850980, blue: 0.800000, alpha: 0.741176, hex: "#DFD9CCBD"),
+            mapForest: TvColorRGBA(red: 0.760784, green: 0.862745, blue: 0.729412, alpha: 1.000000, hex: "#C2DCBA"),
             mapFrontierHalo: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.000000, alpha: 0.180392, hex: "#F5A6002E"),
             mapFrontierStroke: TvColorRGBA(red: 0.850980, green: 0.545098, blue: 0.000000, alpha: 1.000000, hex: "#D98B00"),
+            mapGrass: TvColorRGBA(red: 0.886275, green: 0.937255, blue: 0.878431, alpha: 1.000000, hex: "#E2EFE0"),
             mapGround: TvColorRGBA(red: 0.952941, green: 0.937255, blue: 0.901961, alpha: 1.000000, hex: "#F3EFE6"),
+            mapLabelHalo: TvColorRGBA(red: 0.964706, green: 0.960784, blue: 0.941176, alpha: 0.921569, hex: "#F6F5F0EB"),
+            mapLabelPark: TvColorRGBA(red: 0.176471, green: 0.415686, blue: 0.258824, alpha: 1.000000, hex: "#2D6A42"),
+            mapLabelPrimary: TvColorRGBA(red: 0.145098, green: 0.164706, blue: 0.196078, alpha: 1.000000, hex: "#252A32"),
+            mapLabelSecondary: TvColorRGBA(red: 0.356863, green: 0.384314, blue: 0.431373, alpha: 1.000000, hex: "#5B626E"),
+            mapLabelTransit: TvColorRGBA(red: 0.290196, green: 0.321569, blue: 0.376471, alpha: 1.000000, hex: "#4A5260"),
+            mapLabelWater: TvColorRGBA(red: 0.168627, green: 0.400000, blue: 0.568627, alpha: 1.000000, hex: "#2B6691"),
+            mapLanduseIndustrial: TvColorRGBA(red: 0.901961, green: 0.886275, blue: 0.847059, alpha: 1.000000, hex: "#E6E2D8"),
+            mapLanduseResidential: TvColorRGBA(red: 0.925490, green: 0.909804, blue: 0.870588, alpha: 1.000000, hex: "#ECE8DE"),
             mapPark: TvColorRGBA(red: 0.776471, green: 0.886275, blue: 0.745098, alpha: 1.000000, hex: "#C6E2BE"),
+            mapPath: TvColorRGBA(red: 0.760784, green: 0.745098, blue: 0.698039, alpha: 1.000000, hex: "#C2BEB2"),
             mapPinBorder: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             mapPinFill: TvColorRGBA(red: 0.039216, green: 0.047059, blue: 0.058824, alpha: 1.000000, hex: "#0A0C0F"),
             mapPinInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             mapPlannedRoute: TvColorRGBA(red: 0.850980, green: 0.466667, blue: 0.023529, alpha: 1.000000, hex: "#D97706"),
             mapPrivacyZone: TvColorRGBA(red: 0.486275, green: 0.227451, blue: 0.929412, alpha: 0.219608, hex: "#7C3AED38"),
+            mapRail: TvColorRGBA(red: 0.698039, green: 0.686275, blue: 0.647059, alpha: 1.000000, hex: "#B2AFA5"),
             mapRoadCasing: TvColorRGBA(red: 0.788235, green: 0.760784, blue: 0.705882, alpha: 1.000000, hex: "#C9C2B4"),
             mapRoadFill: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRoadMinor: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRoadMinorCasing: TvColorRGBA(red: 0.886275, green: 0.874510, blue: 0.839216, alpha: 1.000000, hex: "#E2DFD6"),
+            mapRoadMotorway: TvColorRGBA(red: 0.964706, green: 0.831373, blue: 0.541176, alpha: 1.000000, hex: "#F6D48A"),
+            mapRoadMotorwayCasing: TvColorRGBA(red: 0.843137, green: 0.690196, blue: 0.388235, alpha: 1.000000, hex: "#D7B063"),
+            mapRoadPrimary: TvColorRGBA(red: 0.984314, green: 0.941176, blue: 0.811765, alpha: 1.000000, hex: "#FBF0CF"),
+            mapRoadPrimaryCasing: TvColorRGBA(red: 0.866667, green: 0.815686, blue: 0.682353, alpha: 1.000000, hex: "#DDD0AE"),
+            mapRoadService: TvColorRGBA(red: 0.968627, green: 0.964706, blue: 0.945098, alpha: 0.749020, hex: "#F7F6F1BF"),
             mapRouteCasing: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             mapRouteHighlight: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.000000, alpha: 1.000000, hex: "#F5A600"),
+            mapSand: TvColorRGBA(red: 0.937255, green: 0.913725, blue: 0.839216, alpha: 1.000000, hex: "#EFE9D6"),
             mapTrack: TvColorRGBA(red: 0.066667, green: 0.074510, blue: 0.090196, alpha: 1.000000, hex: "#111317"),
             mapWater: TvColorRGBA(red: 0.560784, green: 0.768627, blue: 0.933333, alpha: 1.000000, hex: "#8FC4EE"),
             mapWaterStroke: TvColorRGBA(red: 0.372549, green: 0.627451, blue: 0.839216, alpha: 1.000000, hex: "#5FA0D6")
@@ -2556,27 +3018,49 @@ public struct TvTheme: Sendable, Equatable {
             wearOverdueTint: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 0.121569, hex: "#D92D201F"),
             wearSoon: TvColorRGBA(red: 0.850980, green: 0.466667, blue: 0.023529, alpha: 1.000000, hex: "#D97706"),
             wearSoonTint: TvColorRGBA(red: 0.850980, green: 0.466667, blue: 0.023529, alpha: 0.121569, hex: "#D977061F"),
-            mapBuilding: TvColorRGBA(red: 0.909804, green: 0.901961, blue: 0.870588, alpha: 1.000000, hex: "#E8E6DE"),
-            mapContour: TvColorRGBA(red: 0.780392, green: 0.768627, blue: 0.721569, alpha: 0.501961, hex: "#C7C4B880"),
+            mapBridgeCasing: TvColorRGBA(red: 0.725490, green: 0.705882, blue: 0.650980, alpha: 1.000000, hex: "#B9B4A6"),
+            mapBuilding: TvColorRGBA(red: 0.898039, green: 0.886275, blue: 0.850980, alpha: 1.000000, hex: "#E5E2D9"),
+            mapBuildingOutline: TvColorRGBA(red: 0.823529, green: 0.807843, blue: 0.760784, alpha: 1.000000, hex: "#D2CEC2"),
+            mapContour: TvColorRGBA(red: 0.772549, green: 0.756863, blue: 0.705882, alpha: 0.501961, hex: "#C5C1B480"),
             mapCorridorStroke: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
-            mapCycleway: TvColorRGBA(red: 0.082353, green: 0.501961, blue: 0.239216, alpha: 1.000000, hex: "#15803D"),
-            mapFog: TvColorRGBA(red: 0.078431, green: 0.086275, blue: 0.098039, alpha: 0.200000, hex: "#14161933"),
-            mapFrontierHalo: TvColorRGBA(red: 0.760784, green: 0.490196, blue: 0.078431, alpha: 0.149020, hex: "#C27D1426"),
+            mapCycleway: TvColorRGBA(red: 0.086275, green: 0.501961, blue: 0.235294, alpha: 1.000000, hex: "#16803C"),
+            mapFog: TvColorRGBA(red: 0.094118, green: 0.113725, blue: 0.149020, alpha: 0.219608, hex: "#181D2638"),
+            mapForest: TvColorRGBA(red: 0.760784, green: 0.862745, blue: 0.729412, alpha: 1.000000, hex: "#C2DCBA"),
+            mapFrontierHalo: TvColorRGBA(red: 0.760784, green: 0.490196, blue: 0.078431, alpha: 0.141176, hex: "#C27D1424"),
             mapFrontierStroke: TvColorRGBA(red: 0.760784, green: 0.490196, blue: 0.078431, alpha: 1.000000, hex: "#C27D14"),
-            mapGround: TvColorRGBA(red: 0.952941, green: 0.949020, blue: 0.925490, alpha: 1.000000, hex: "#F3F2EC"),
-            mapPark: TvColorRGBA(red: 0.862745, green: 0.909804, blue: 0.835294, alpha: 1.000000, hex: "#DCE8D5"),
+            mapGrass: TvColorRGBA(red: 0.886275, green: 0.937255, blue: 0.878431, alpha: 1.000000, hex: "#E2EFE0"),
+            mapGround: TvColorRGBA(red: 0.956863, green: 0.952941, blue: 0.933333, alpha: 1.000000, hex: "#F4F3EE"),
+            mapLabelHalo: TvColorRGBA(red: 0.964706, green: 0.960784, blue: 0.941176, alpha: 0.921569, hex: "#F6F5F0EB"),
+            mapLabelPark: TvColorRGBA(red: 0.176471, green: 0.415686, blue: 0.258824, alpha: 1.000000, hex: "#2D6A42"),
+            mapLabelPrimary: TvColorRGBA(red: 0.145098, green: 0.164706, blue: 0.196078, alpha: 1.000000, hex: "#252A32"),
+            mapLabelSecondary: TvColorRGBA(red: 0.356863, green: 0.384314, blue: 0.431373, alpha: 1.000000, hex: "#5B626E"),
+            mapLabelTransit: TvColorRGBA(red: 0.290196, green: 0.321569, blue: 0.376471, alpha: 1.000000, hex: "#4A5260"),
+            mapLabelWater: TvColorRGBA(red: 0.168627, green: 0.400000, blue: 0.568627, alpha: 1.000000, hex: "#2B6691"),
+            mapLanduseIndustrial: TvColorRGBA(red: 0.901961, green: 0.894118, blue: 0.862745, alpha: 1.000000, hex: "#E6E4DC"),
+            mapLanduseResidential: TvColorRGBA(red: 0.925490, green: 0.917647, blue: 0.886275, alpha: 1.000000, hex: "#ECEAE2"),
+            mapPark: TvColorRGBA(red: 0.835294, green: 0.905882, blue: 0.800000, alpha: 1.000000, hex: "#D5E7CC"),
+            mapPath: TvColorRGBA(red: 0.760784, green: 0.745098, blue: 0.698039, alpha: 1.000000, hex: "#C2BEB2"),
             mapPinBorder: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             mapPinFill: TvColorRGBA(red: 0.078431, green: 0.086275, blue: 0.098039, alpha: 1.000000, hex: "#141619"),
             mapPinInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             mapPlannedRoute: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
             mapPrivacyZone: TvColorRGBA(red: 0.082353, green: 0.501961, blue: 0.239216, alpha: 0.160784, hex: "#15803D29"),
-            mapRoadCasing: TvColorRGBA(red: 0.866667, green: 0.854902, blue: 0.815686, alpha: 1.000000, hex: "#DDDAD0"),
+            mapRail: TvColorRGBA(red: 0.698039, green: 0.686275, blue: 0.647059, alpha: 1.000000, hex: "#B2AFA5"),
+            mapRoadCasing: TvColorRGBA(red: 0.835294, green: 0.823529, blue: 0.780392, alpha: 1.000000, hex: "#D5D2C7"),
             mapRoadFill: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRoadMinor: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRoadMinorCasing: TvColorRGBA(red: 0.886275, green: 0.874510, blue: 0.839216, alpha: 1.000000, hex: "#E2DFD6"),
+            mapRoadMotorway: TvColorRGBA(red: 0.964706, green: 0.831373, blue: 0.541176, alpha: 1.000000, hex: "#F6D48A"),
+            mapRoadMotorwayCasing: TvColorRGBA(red: 0.843137, green: 0.690196, blue: 0.388235, alpha: 1.000000, hex: "#D7B063"),
+            mapRoadPrimary: TvColorRGBA(red: 0.984314, green: 0.941176, blue: 0.811765, alpha: 1.000000, hex: "#FBF0CF"),
+            mapRoadPrimaryCasing: TvColorRGBA(red: 0.866667, green: 0.815686, blue: 0.682353, alpha: 1.000000, hex: "#DDD0AE"),
+            mapRoadService: TvColorRGBA(red: 0.968627, green: 0.964706, blue: 0.945098, alpha: 0.749020, hex: "#F7F6F1BF"),
             mapRouteCasing: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             mapRouteHighlight: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
+            mapSand: TvColorRGBA(red: 0.937255, green: 0.913725, blue: 0.839216, alpha: 1.000000, hex: "#EFE9D6"),
             mapTrack: TvColorRGBA(red: 0.078431, green: 0.086275, blue: 0.098039, alpha: 1.000000, hex: "#141619"),
-            mapWater: TvColorRGBA(red: 0.768627, green: 0.870588, blue: 0.941176, alpha: 1.000000, hex: "#C4DEF0"),
-            mapWaterStroke: TvColorRGBA(red: 0.619608, green: 0.772549, blue: 0.886275, alpha: 1.000000, hex: "#9EC5E2")
+            mapWater: TvColorRGBA(red: 0.721569, green: 0.843137, blue: 0.933333, alpha: 1.000000, hex: "#B8D7EE"),
+            mapWaterStroke: TvColorRGBA(red: 0.556863, green: 0.717647, blue: 0.850980, alpha: 1.000000, hex: "#8EB7D9")
         ),
         metrics: .standard,
         typography: .standard,
@@ -2671,24 +3155,46 @@ public struct TvTheme: Sendable, Equatable {
             wearOverdueTint: TvColorRGBA(red: 1.000000, green: 0.352941, blue: 0.305882, alpha: 0.180392, hex: "#FF5A4E2E"),
             wearSoon: TvColorRGBA(red: 0.960784, green: 0.619608, blue: 0.043137, alpha: 1.000000, hex: "#F59E0B"),
             wearSoonTint: TvColorRGBA(red: 0.960784, green: 0.619608, blue: 0.043137, alpha: 0.160784, hex: "#F59E0B29"),
+            mapBridgeCasing: TvColorRGBA(red: 0.023529, green: 0.031373, blue: 0.047059, alpha: 1.000000, hex: "#06080C"),
             mapBuilding: TvColorRGBA(red: 0.101961, green: 0.117647, blue: 0.152941, alpha: 1.000000, hex: "#1A1E27"),
+            mapBuildingOutline: TvColorRGBA(red: 0.152941, green: 0.176471, blue: 0.231373, alpha: 0.650980, hex: "#272D3BA6"),
             mapContour: TvColorRGBA(red: 0.172549, green: 0.203922, blue: 0.258824, alpha: 0.501961, hex: "#2C344280"),
             mapCorridorStroke: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
             mapCycleway: TvColorRGBA(red: 0.133333, green: 0.772549, blue: 0.368627, alpha: 1.000000, hex: "#22C55E"),
             mapFog: TvColorRGBA(red: 0.023529, green: 0.031373, blue: 0.047059, alpha: 0.658824, hex: "#06080CA8"),
+            mapForest: TvColorRGBA(red: 0.066667, green: 0.129412, blue: 0.105882, alpha: 1.000000, hex: "#11211B"),
             mapFrontierHalo: TvColorRGBA(red: 0.960784, green: 0.721569, blue: 0.180392, alpha: 0.200000, hex: "#F5B82E33"),
             mapFrontierStroke: TvColorRGBA(red: 0.960784, green: 0.721569, blue: 0.180392, alpha: 1.000000, hex: "#F5B82E"),
+            mapGrass: TvColorRGBA(red: 0.098039, green: 0.164706, blue: 0.137255, alpha: 1.000000, hex: "#192A23"),
             mapGround: TvColorRGBA(red: 0.062745, green: 0.070588, blue: 0.086275, alpha: 1.000000, hex: "#101216"),
+            mapLabelHalo: TvColorRGBA(red: 0.043137, green: 0.050980, blue: 0.070588, alpha: 0.921569, hex: "#0B0D12EB"),
+            mapLabelPark: TvColorRGBA(red: 0.400000, green: 0.760784, blue: 0.560784, alpha: 1.000000, hex: "#66C28F"),
+            mapLabelPrimary: TvColorRGBA(red: 0.901961, green: 0.909804, blue: 0.933333, alpha: 1.000000, hex: "#E6E8EE"),
+            mapLabelSecondary: TvColorRGBA(red: 0.603922, green: 0.639216, blue: 0.698039, alpha: 1.000000, hex: "#9AA3B2"),
+            mapLabelTransit: TvColorRGBA(red: 0.658824, green: 0.694118, blue: 0.760784, alpha: 1.000000, hex: "#A8B1C2"),
+            mapLabelWater: TvColorRGBA(red: 0.431373, green: 0.698039, blue: 0.901961, alpha: 1.000000, hex: "#6EB2E6"),
+            mapLanduseIndustrial: TvColorRGBA(red: 0.070588, green: 0.082353, blue: 0.105882, alpha: 1.000000, hex: "#12151B"),
+            mapLanduseResidential: TvColorRGBA(red: 0.078431, green: 0.090196, blue: 0.113725, alpha: 1.000000, hex: "#14171D"),
             mapPark: TvColorRGBA(red: 0.086275, green: 0.141176, blue: 0.117647, alpha: 1.000000, hex: "#16241E"),
+            mapPath: TvColorRGBA(red: 0.172549, green: 0.203922, blue: 0.258824, alpha: 1.000000, hex: "#2C3442"),
             mapPinBorder: TvColorRGBA(red: 0.062745, green: 0.070588, blue: 0.086275, alpha: 1.000000, hex: "#101216"),
             mapPinFill: TvColorRGBA(red: 0.941176, green: 0.266667, blue: 0.219608, alpha: 1.000000, hex: "#F04438"),
             mapPinInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             mapPlannedRoute: TvColorRGBA(red: 0.941176, green: 0.266667, blue: 0.219608, alpha: 1.000000, hex: "#F04438"),
             mapPrivacyZone: TvColorRGBA(red: 0.133333, green: 0.772549, blue: 0.368627, alpha: 0.180392, hex: "#22C55E2E"),
+            mapRail: TvColorRGBA(red: 0.180392, green: 0.203922, blue: 0.258824, alpha: 1.000000, hex: "#2E3442"),
             mapRoadCasing: TvColorRGBA(red: 0.043137, green: 0.050980, blue: 0.070588, alpha: 1.000000, hex: "#0B0D12"),
             mapRoadFill: TvColorRGBA(red: 0.133333, green: 0.152941, blue: 0.200000, alpha: 1.000000, hex: "#222733"),
+            mapRoadMinor: TvColorRGBA(red: 0.109804, green: 0.125490, blue: 0.168627, alpha: 1.000000, hex: "#1C202B"),
+            mapRoadMinorCasing: TvColorRGBA(red: 0.054902, green: 0.062745, blue: 0.086275, alpha: 1.000000, hex: "#0E1016"),
+            mapRoadMotorway: TvColorRGBA(red: 0.231373, green: 0.266667, blue: 0.341176, alpha: 1.000000, hex: "#3B4457"),
+            mapRoadMotorwayCasing: TvColorRGBA(red: 0.035294, green: 0.043137, blue: 0.062745, alpha: 1.000000, hex: "#090B10"),
+            mapRoadPrimary: TvColorRGBA(red: 0.184314, green: 0.215686, blue: 0.278431, alpha: 1.000000, hex: "#2F3747"),
+            mapRoadPrimaryCasing: TvColorRGBA(red: 0.043137, green: 0.050980, blue: 0.070588, alpha: 1.000000, hex: "#0B0D12"),
+            mapRoadService: TvColorRGBA(red: 0.090196, green: 0.105882, blue: 0.141176, alpha: 0.690196, hex: "#171B24B0"),
             mapRouteCasing: TvColorRGBA(red: 0.039216, green: 0.050980, blue: 0.078431, alpha: 1.000000, hex: "#0A0D14"),
             mapRouteHighlight: TvColorRGBA(red: 0.941176, green: 0.266667, blue: 0.219608, alpha: 1.000000, hex: "#F04438"),
+            mapSand: TvColorRGBA(red: 0.117647, green: 0.125490, blue: 0.149020, alpha: 1.000000, hex: "#1E2026"),
             mapTrack: TvColorRGBA(red: 0.960784, green: 0.956863, blue: 0.937255, alpha: 1.000000, hex: "#F5F4EF"),
             mapWater: TvColorRGBA(red: 0.054902, green: 0.133333, blue: 0.219608, alpha: 1.000000, hex: "#0E2238"),
             mapWaterStroke: TvColorRGBA(red: 0.090196, green: 0.215686, blue: 0.349020, alpha: 1.000000, hex: "#173759")
@@ -2786,27 +3292,49 @@ public struct TvTheme: Sendable, Equatable {
             wearOverdueTint: TvColorRGBA(red: 0.996078, green: 0.925490, blue: 0.921569, alpha: 1.000000, hex: "#FEECEB"),
             wearSoon: TvColorRGBA(red: 0.705882, green: 0.325490, blue: 0.035294, alpha: 1.000000, hex: "#B45309"),
             wearSoonTint: TvColorRGBA(red: 1.000000, green: 0.956863, blue: 0.839216, alpha: 1.000000, hex: "#FFF4D6"),
-            mapBuilding: TvColorRGBA(red: 0.909804, green: 0.901961, blue: 0.870588, alpha: 1.000000, hex: "#E8E6DE"),
-            mapContour: TvColorRGBA(red: 0.780392, green: 0.768627, blue: 0.721569, alpha: 0.501961, hex: "#C7C4B880"),
+            mapBridgeCasing: TvColorRGBA(red: 0.725490, green: 0.705882, blue: 0.650980, alpha: 1.000000, hex: "#B9B4A6"),
+            mapBuilding: TvColorRGBA(red: 0.898039, green: 0.886275, blue: 0.850980, alpha: 1.000000, hex: "#E5E2D9"),
+            mapBuildingOutline: TvColorRGBA(red: 0.823529, green: 0.807843, blue: 0.760784, alpha: 1.000000, hex: "#D2CEC2"),
+            mapContour: TvColorRGBA(red: 0.772549, green: 0.756863, blue: 0.705882, alpha: 0.501961, hex: "#C5C1B480"),
             mapCorridorStroke: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
-            mapCycleway: TvColorRGBA(red: 0.082353, green: 0.501961, blue: 0.239216, alpha: 1.000000, hex: "#15803D"),
-            mapFog: TvColorRGBA(red: 0.078431, green: 0.086275, blue: 0.098039, alpha: 0.200000, hex: "#14161933"),
-            mapFrontierHalo: TvColorRGBA(red: 0.760784, green: 0.490196, blue: 0.078431, alpha: 0.149020, hex: "#C27D1426"),
+            mapCycleway: TvColorRGBA(red: 0.086275, green: 0.501961, blue: 0.235294, alpha: 1.000000, hex: "#16803C"),
+            mapFog: TvColorRGBA(red: 0.094118, green: 0.113725, blue: 0.149020, alpha: 0.219608, hex: "#181D2638"),
+            mapForest: TvColorRGBA(red: 0.760784, green: 0.862745, blue: 0.729412, alpha: 1.000000, hex: "#C2DCBA"),
+            mapFrontierHalo: TvColorRGBA(red: 0.760784, green: 0.490196, blue: 0.078431, alpha: 0.141176, hex: "#C27D1424"),
             mapFrontierStroke: TvColorRGBA(red: 0.760784, green: 0.490196, blue: 0.078431, alpha: 1.000000, hex: "#C27D14"),
-            mapGround: TvColorRGBA(red: 0.952941, green: 0.949020, blue: 0.925490, alpha: 1.000000, hex: "#F3F2EC"),
-            mapPark: TvColorRGBA(red: 0.862745, green: 0.909804, blue: 0.835294, alpha: 1.000000, hex: "#DCE8D5"),
+            mapGrass: TvColorRGBA(red: 0.886275, green: 0.937255, blue: 0.878431, alpha: 1.000000, hex: "#E2EFE0"),
+            mapGround: TvColorRGBA(red: 0.956863, green: 0.952941, blue: 0.933333, alpha: 1.000000, hex: "#F4F3EE"),
+            mapLabelHalo: TvColorRGBA(red: 0.964706, green: 0.960784, blue: 0.941176, alpha: 0.921569, hex: "#F6F5F0EB"),
+            mapLabelPark: TvColorRGBA(red: 0.176471, green: 0.415686, blue: 0.258824, alpha: 1.000000, hex: "#2D6A42"),
+            mapLabelPrimary: TvColorRGBA(red: 0.145098, green: 0.164706, blue: 0.196078, alpha: 1.000000, hex: "#252A32"),
+            mapLabelSecondary: TvColorRGBA(red: 0.356863, green: 0.384314, blue: 0.431373, alpha: 1.000000, hex: "#5B626E"),
+            mapLabelTransit: TvColorRGBA(red: 0.290196, green: 0.321569, blue: 0.376471, alpha: 1.000000, hex: "#4A5260"),
+            mapLabelWater: TvColorRGBA(red: 0.168627, green: 0.400000, blue: 0.568627, alpha: 1.000000, hex: "#2B6691"),
+            mapLanduseIndustrial: TvColorRGBA(red: 0.901961, green: 0.894118, blue: 0.862745, alpha: 1.000000, hex: "#E6E4DC"),
+            mapLanduseResidential: TvColorRGBA(red: 0.925490, green: 0.917647, blue: 0.886275, alpha: 1.000000, hex: "#ECEAE2"),
+            mapPark: TvColorRGBA(red: 0.835294, green: 0.905882, blue: 0.800000, alpha: 1.000000, hex: "#D5E7CC"),
+            mapPath: TvColorRGBA(red: 0.760784, green: 0.745098, blue: 0.698039, alpha: 1.000000, hex: "#C2BEB2"),
             mapPinBorder: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             mapPinFill: TvColorRGBA(red: 0.078431, green: 0.086275, blue: 0.098039, alpha: 1.000000, hex: "#141619"),
             mapPinInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             mapPlannedRoute: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
             mapPrivacyZone: TvColorRGBA(red: 0.082353, green: 0.501961, blue: 0.239216, alpha: 0.160784, hex: "#15803D29"),
-            mapRoadCasing: TvColorRGBA(red: 0.866667, green: 0.854902, blue: 0.815686, alpha: 1.000000, hex: "#DDDAD0"),
+            mapRail: TvColorRGBA(red: 0.698039, green: 0.686275, blue: 0.647059, alpha: 1.000000, hex: "#B2AFA5"),
+            mapRoadCasing: TvColorRGBA(red: 0.835294, green: 0.823529, blue: 0.780392, alpha: 1.000000, hex: "#D5D2C7"),
             mapRoadFill: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRoadMinor: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRoadMinorCasing: TvColorRGBA(red: 0.886275, green: 0.874510, blue: 0.839216, alpha: 1.000000, hex: "#E2DFD6"),
+            mapRoadMotorway: TvColorRGBA(red: 0.964706, green: 0.831373, blue: 0.541176, alpha: 1.000000, hex: "#F6D48A"),
+            mapRoadMotorwayCasing: TvColorRGBA(red: 0.843137, green: 0.690196, blue: 0.388235, alpha: 1.000000, hex: "#D7B063"),
+            mapRoadPrimary: TvColorRGBA(red: 0.984314, green: 0.941176, blue: 0.811765, alpha: 1.000000, hex: "#FBF0CF"),
+            mapRoadPrimaryCasing: TvColorRGBA(red: 0.866667, green: 0.815686, blue: 0.682353, alpha: 1.000000, hex: "#DDD0AE"),
+            mapRoadService: TvColorRGBA(red: 0.968627, green: 0.964706, blue: 0.945098, alpha: 0.749020, hex: "#F7F6F1BF"),
             mapRouteCasing: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             mapRouteHighlight: TvColorRGBA(red: 0.850980, green: 0.176471, blue: 0.125490, alpha: 1.000000, hex: "#D92D20"),
+            mapSand: TvColorRGBA(red: 0.937255, green: 0.913725, blue: 0.839216, alpha: 1.000000, hex: "#EFE9D6"),
             mapTrack: TvColorRGBA(red: 0.078431, green: 0.086275, blue: 0.098039, alpha: 1.000000, hex: "#141619"),
-            mapWater: TvColorRGBA(red: 0.768627, green: 0.870588, blue: 0.941176, alpha: 1.000000, hex: "#C4DEF0"),
-            mapWaterStroke: TvColorRGBA(red: 0.619608, green: 0.772549, blue: 0.886275, alpha: 1.000000, hex: "#9EC5E2")
+            mapWater: TvColorRGBA(red: 0.721569, green: 0.843137, blue: 0.933333, alpha: 1.000000, hex: "#B8D7EE"),
+            mapWaterStroke: TvColorRGBA(red: 0.556863, green: 0.717647, blue: 0.850980, alpha: 1.000000, hex: "#8EB7D9")
         ),
         metrics: .standard,
         typography: .standard,
@@ -2901,27 +3429,49 @@ public struct TvTheme: Sendable, Equatable {
             wearOverdueTint: TvColorRGBA(red: 0.862745, green: 0.149020, blue: 0.149020, alpha: 0.121569, hex: "#DC26261F"),
             wearSoon: TvColorRGBA(red: 0.760784, green: 0.470588, blue: 0.011765, alpha: 1.000000, hex: "#C27803"),
             wearSoonTint: TvColorRGBA(red: 0.760784, green: 0.470588, blue: 0.011765, alpha: 0.121569, hex: "#C278031F"),
-            mapBuilding: TvColorRGBA(red: 0.917647, green: 0.898039, blue: 0.850980, alpha: 1.000000, hex: "#EAE5D9"),
-            mapContour: TvColorRGBA(red: 0.760784, green: 0.733333, blue: 0.658824, alpha: 0.549020, hex: "#C2BBA88C"),
+            mapBridgeCasing: TvColorRGBA(red: 0.701961, green: 0.666667, blue: 0.584314, alpha: 1.000000, hex: "#B3AA95"),
+            mapBuilding: TvColorRGBA(red: 0.894118, green: 0.866667, blue: 0.784314, alpha: 1.000000, hex: "#E4DDC8"),
+            mapBuildingOutline: TvColorRGBA(red: 0.803922, green: 0.768627, blue: 0.678431, alpha: 1.000000, hex: "#CDC4AD"),
+            mapContour: TvColorRGBA(red: 0.698039, green: 0.654902, blue: 0.556863, alpha: 0.650980, hex: "#B2A78EA6"),
             mapCorridorStroke: TvColorRGBA(red: 0.058824, green: 0.384314, blue: 0.996078, alpha: 1.000000, hex: "#0F62FE"),
-            mapCycleway: TvColorRGBA(red: 0.105882, green: 0.478431, blue: 0.294118, alpha: 1.000000, hex: "#1B7A4B"),
-            mapFog: TvColorRGBA(red: 0.086275, green: 0.125490, blue: 0.109804, alpha: 0.188235, hex: "#16201C30"),
-            mapFrontierHalo: TvColorRGBA(red: 0.850980, green: 0.364706, blue: 0.223529, alpha: 0.149020, hex: "#D95D3926"),
+            mapCycleway: TvColorRGBA(red: 0.058824, green: 0.482353, blue: 0.305882, alpha: 1.000000, hex: "#0F7B4E"),
+            mapFog: TvColorRGBA(red: 0.086275, green: 0.141176, blue: 0.109804, alpha: 0.211765, hex: "#16241C36"),
+            mapForest: TvColorRGBA(red: 0.658824, green: 0.815686, blue: 0.619608, alpha: 1.000000, hex: "#A8D09E"),
+            mapFrontierHalo: TvColorRGBA(red: 0.850980, green: 0.364706, blue: 0.223529, alpha: 0.141176, hex: "#D95D3924"),
             mapFrontierStroke: TvColorRGBA(red: 0.850980, green: 0.364706, blue: 0.223529, alpha: 1.000000, hex: "#D95D39"),
-            mapGround: TvColorRGBA(red: 0.956863, green: 0.945098, blue: 0.909804, alpha: 1.000000, hex: "#F4F1E8"),
-            mapPark: TvColorRGBA(red: 0.831373, green: 0.894118, blue: 0.784314, alpha: 1.000000, hex: "#D4E4C8"),
+            mapGrass: TvColorRGBA(red: 0.839216, green: 0.917647, blue: 0.780392, alpha: 1.000000, hex: "#D6EAC7"),
+            mapGround: TvColorRGBA(red: 0.956863, green: 0.937255, blue: 0.882353, alpha: 1.000000, hex: "#F4EFE1"),
+            mapLabelHalo: TvColorRGBA(red: 0.964706, green: 0.949020, blue: 0.901961, alpha: 0.921569, hex: "#F6F2E6EB"),
+            mapLabelPark: TvColorRGBA(red: 0.117647, green: 0.364706, blue: 0.207843, alpha: 1.000000, hex: "#1E5D35"),
+            mapLabelPrimary: TvColorRGBA(red: 0.113725, green: 0.172549, blue: 0.137255, alpha: 1.000000, hex: "#1D2C23"),
+            mapLabelSecondary: TvColorRGBA(red: 0.298039, green: 0.364706, blue: 0.325490, alpha: 1.000000, hex: "#4C5D53"),
+            mapLabelTransit: TvColorRGBA(red: 0.239216, green: 0.305882, blue: 0.270588, alpha: 1.000000, hex: "#3D4E45"),
+            mapLabelWater: TvColorRGBA(red: 0.101961, green: 0.360784, blue: 0.501961, alpha: 1.000000, hex: "#1A5C80"),
+            mapLanduseIndustrial: TvColorRGBA(red: 0.890196, green: 0.862745, blue: 0.796078, alpha: 1.000000, hex: "#E3DCCB"),
+            mapLanduseResidential: TvColorRGBA(red: 0.921569, green: 0.894118, blue: 0.827451, alpha: 1.000000, hex: "#EBE4D3"),
+            mapPark: TvColorRGBA(red: 0.760784, green: 0.874510, blue: 0.713725, alpha: 1.000000, hex: "#C2DFB6"),
+            mapPath: TvColorRGBA(red: 0.713725, green: 0.537255, blue: 0.341176, alpha: 1.000000, hex: "#B68957"),
             mapPinBorder: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             mapPinFill: TvColorRGBA(red: 0.086275, green: 0.125490, blue: 0.109804, alpha: 1.000000, hex: "#16201C"),
             mapPinInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             mapPlannedRoute: TvColorRGBA(red: 0.058824, green: 0.384314, blue: 0.996078, alpha: 1.000000, hex: "#0F62FE"),
             mapPrivacyZone: TvColorRGBA(red: 0.105882, green: 0.478431, blue: 0.294118, alpha: 0.160784, hex: "#1B7A4B29"),
-            mapRoadCasing: TvColorRGBA(red: 0.847059, green: 0.827451, blue: 0.772549, alpha: 1.000000, hex: "#D8D3C5"),
-            mapRoadFill: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRail: TvColorRGBA(red: 0.611765, green: 0.584314, blue: 0.525490, alpha: 1.000000, hex: "#9C9586"),
+            mapRoadCasing: TvColorRGBA(red: 0.811765, green: 0.780392, blue: 0.705882, alpha: 1.000000, hex: "#CFC7B4"),
+            mapRoadFill: TvColorRGBA(red: 1.000000, green: 0.992157, blue: 0.968627, alpha: 1.000000, hex: "#FFFDF7"),
+            mapRoadMinor: TvColorRGBA(red: 0.980392, green: 0.968627, blue: 0.933333, alpha: 1.000000, hex: "#FAF7EE"),
+            mapRoadMinorCasing: TvColorRGBA(red: 0.874510, green: 0.847059, blue: 0.780392, alpha: 1.000000, hex: "#DFD8C7"),
+            mapRoadMotorway: TvColorRGBA(red: 0.949020, green: 0.772549, blue: 0.447059, alpha: 1.000000, hex: "#F2C572"),
+            mapRoadMotorwayCasing: TvColorRGBA(red: 0.803922, green: 0.619608, blue: 0.294118, alpha: 1.000000, hex: "#CD9E4B"),
+            mapRoadPrimary: TvColorRGBA(red: 0.980392, green: 0.917647, blue: 0.674510, alpha: 1.000000, hex: "#FAEAAC"),
+            mapRoadPrimaryCasing: TvColorRGBA(red: 0.835294, green: 0.760784, blue: 0.505882, alpha: 1.000000, hex: "#D5C281"),
+            mapRoadService: TvColorRGBA(red: 0.945098, green: 0.921569, blue: 0.866667, alpha: 0.721569, hex: "#F1EBDDB8"),
             mapRouteCasing: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             mapRouteHighlight: TvColorRGBA(red: 0.058824, green: 0.384314, blue: 0.996078, alpha: 1.000000, hex: "#0F62FE"),
+            mapSand: TvColorRGBA(red: 0.937255, green: 0.878431, blue: 0.737255, alpha: 1.000000, hex: "#EFE0BC"),
             mapTrack: TvColorRGBA(red: 0.850980, green: 0.364706, blue: 0.223529, alpha: 1.000000, hex: "#D95D39"),
-            mapWater: TvColorRGBA(red: 0.733333, green: 0.850980, blue: 0.933333, alpha: 1.000000, hex: "#BBD9EE"),
-            mapWaterStroke: TvColorRGBA(red: 0.588235, green: 0.752941, blue: 0.874510, alpha: 1.000000, hex: "#96C0DF")
+            mapWater: TvColorRGBA(red: 0.541176, green: 0.780392, blue: 0.898039, alpha: 1.000000, hex: "#8AC7E5"),
+            mapWaterStroke: TvColorRGBA(red: 0.356863, green: 0.639216, blue: 0.784314, alpha: 1.000000, hex: "#5BA3C8")
         ),
         metrics: .standard,
         typography: .standard,
@@ -3016,24 +3566,46 @@ public struct TvTheme: Sendable, Equatable {
             wearOverdueTint: TvColorRGBA(red: 0.956863, green: 0.247059, blue: 0.368627, alpha: 0.180392, hex: "#F43F5E2E"),
             wearSoon: TvColorRGBA(red: 0.960784, green: 0.619608, blue: 0.043137, alpha: 1.000000, hex: "#F59E0B"),
             wearSoonTint: TvColorRGBA(red: 0.960784, green: 0.619608, blue: 0.043137, alpha: 0.160784, hex: "#F59E0B29"),
+            mapBridgeCasing: TvColorRGBA(red: 0.019608, green: 0.035294, blue: 0.050980, alpha: 1.000000, hex: "#05090D"),
             mapBuilding: TvColorRGBA(red: 0.086275, green: 0.129412, blue: 0.168627, alpha: 1.000000, hex: "#16212B"),
+            mapBuildingOutline: TvColorRGBA(red: 0.141176, green: 0.203922, blue: 0.258824, alpha: 0.650980, hex: "#243442A6"),
             mapContour: TvColorRGBA(red: 0.152941, green: 0.227451, blue: 0.290196, alpha: 0.501961, hex: "#273A4A80"),
             mapCorridorStroke: TvColorRGBA(red: 0.058824, green: 0.384314, blue: 0.996078, alpha: 1.000000, hex: "#0F62FE"),
             mapCycleway: TvColorRGBA(red: 0.203922, green: 0.827451, blue: 0.600000, alpha: 1.000000, hex: "#34D399"),
             mapFog: TvColorRGBA(red: 0.019608, green: 0.039216, blue: 0.058824, alpha: 0.658824, hex: "#050A0FA8"),
+            mapForest: TvColorRGBA(red: 0.058824, green: 0.141176, blue: 0.117647, alpha: 1.000000, hex: "#0F241E"),
             mapFrontierHalo: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.137255, alpha: 0.200000, hex: "#F5A62333"),
             mapFrontierStroke: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.137255, alpha: 1.000000, hex: "#F5A623"),
+            mapGrass: TvColorRGBA(red: 0.086275, green: 0.188235, blue: 0.152941, alpha: 1.000000, hex: "#163027"),
             mapGround: TvColorRGBA(red: 0.047059, green: 0.074510, blue: 0.094118, alpha: 1.000000, hex: "#0C1318"),
+            mapLabelHalo: TvColorRGBA(red: 0.031373, green: 0.054902, blue: 0.070588, alpha: 0.921569, hex: "#080E12EB"),
+            mapLabelPark: TvColorRGBA(red: 0.368627, green: 0.792157, blue: 0.580392, alpha: 1.000000, hex: "#5ECA94"),
+            mapLabelPrimary: TvColorRGBA(red: 0.890196, green: 0.925490, blue: 0.909804, alpha: 1.000000, hex: "#E3ECE8"),
+            mapLabelSecondary: TvColorRGBA(red: 0.568627, green: 0.658824, blue: 0.627451, alpha: 1.000000, hex: "#91A8A0"),
+            mapLabelTransit: TvColorRGBA(red: 0.623529, green: 0.709804, blue: 0.678431, alpha: 1.000000, hex: "#9FB5AD"),
+            mapLabelWater: TvColorRGBA(red: 0.360784, green: 0.752941, blue: 0.909804, alpha: 1.000000, hex: "#5CC0E8"),
+            mapLanduseIndustrial: TvColorRGBA(red: 0.058824, green: 0.090196, blue: 0.117647, alpha: 1.000000, hex: "#0F171E"),
+            mapLanduseResidential: TvColorRGBA(red: 0.062745, green: 0.101961, blue: 0.129412, alpha: 1.000000, hex: "#101A21"),
             mapPark: TvColorRGBA(red: 0.074510, green: 0.160784, blue: 0.133333, alpha: 1.000000, hex: "#132922"),
+            mapPath: TvColorRGBA(red: 0.219608, green: 0.278431, blue: 0.247059, alpha: 1.000000, hex: "#38473F"),
             mapPinBorder: TvColorRGBA(red: 0.047059, green: 0.074510, blue: 0.094118, alpha: 1.000000, hex: "#0C1318"),
             mapPinFill: TvColorRGBA(red: 0.058824, green: 0.384314, blue: 0.996078, alpha: 1.000000, hex: "#0F62FE"),
             mapPinInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             mapPlannedRoute: TvColorRGBA(red: 0.219608, green: 0.741176, blue: 0.972549, alpha: 1.000000, hex: "#38BDF8"),
             mapPrivacyZone: TvColorRGBA(red: 0.203922, green: 0.827451, blue: 0.600000, alpha: 0.180392, hex: "#34D3992E"),
+            mapRail: TvColorRGBA(red: 0.152941, green: 0.215686, blue: 0.270588, alpha: 1.000000, hex: "#273745"),
             mapRoadCasing: TvColorRGBA(red: 0.031373, green: 0.054902, blue: 0.070588, alpha: 1.000000, hex: "#080E12"),
             mapRoadFill: TvColorRGBA(red: 0.121569, green: 0.180392, blue: 0.231373, alpha: 1.000000, hex: "#1F2E3B"),
+            mapRoadMinor: TvColorRGBA(red: 0.094118, green: 0.145098, blue: 0.188235, alpha: 1.000000, hex: "#182530"),
+            mapRoadMinorCasing: TvColorRGBA(red: 0.043137, green: 0.066667, blue: 0.090196, alpha: 1.000000, hex: "#0B1117"),
+            mapRoadMotorway: TvColorRGBA(red: 0.200000, green: 0.290196, blue: 0.368627, alpha: 1.000000, hex: "#334A5E"),
+            mapRoadMotorwayCasing: TvColorRGBA(red: 0.027451, green: 0.047059, blue: 0.062745, alpha: 1.000000, hex: "#070C10"),
+            mapRoadPrimary: TvColorRGBA(red: 0.156863, green: 0.235294, blue: 0.301961, alpha: 1.000000, hex: "#283C4D"),
+            mapRoadPrimaryCasing: TvColorRGBA(red: 0.031373, green: 0.054902, blue: 0.070588, alpha: 1.000000, hex: "#080E12"),
+            mapRoadService: TvColorRGBA(red: 0.074510, green: 0.117647, blue: 0.156863, alpha: 0.690196, hex: "#131E28B0"),
             mapRouteCasing: TvColorRGBA(red: 0.039216, green: 0.050980, blue: 0.078431, alpha: 1.000000, hex: "#0A0D14"),
             mapRouteHighlight: TvColorRGBA(red: 0.219608, green: 0.741176, blue: 0.972549, alpha: 1.000000, hex: "#38BDF8"),
+            mapSand: TvColorRGBA(red: 0.113725, green: 0.133333, blue: 0.141176, alpha: 1.000000, hex: "#1D2224"),
             mapTrack: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.137255, alpha: 1.000000, hex: "#F5A623"),
             mapWater: TvColorRGBA(red: 0.047059, green: 0.145098, blue: 0.239216, alpha: 1.000000, hex: "#0C253D"),
             mapWaterStroke: TvColorRGBA(red: 0.086275, green: 0.239216, blue: 0.380392, alpha: 1.000000, hex: "#163D61")
@@ -3131,27 +3703,49 @@ public struct TvTheme: Sendable, Equatable {
             wearOverdueTint: TvColorRGBA(red: 0.996078, green: 0.925490, blue: 0.921569, alpha: 1.000000, hex: "#FEECEB"),
             wearSoon: TvColorRGBA(red: 0.705882, green: 0.325490, blue: 0.035294, alpha: 1.000000, hex: "#B45309"),
             wearSoonTint: TvColorRGBA(red: 1.000000, green: 0.956863, blue: 0.839216, alpha: 1.000000, hex: "#FFF4D6"),
-            mapBuilding: TvColorRGBA(red: 0.917647, green: 0.898039, blue: 0.850980, alpha: 1.000000, hex: "#EAE5D9"),
-            mapContour: TvColorRGBA(red: 0.760784, green: 0.733333, blue: 0.658824, alpha: 0.549020, hex: "#C2BBA88C"),
+            mapBridgeCasing: TvColorRGBA(red: 0.701961, green: 0.666667, blue: 0.584314, alpha: 1.000000, hex: "#B3AA95"),
+            mapBuilding: TvColorRGBA(red: 0.894118, green: 0.866667, blue: 0.784314, alpha: 1.000000, hex: "#E4DDC8"),
+            mapBuildingOutline: TvColorRGBA(red: 0.803922, green: 0.768627, blue: 0.678431, alpha: 1.000000, hex: "#CDC4AD"),
+            mapContour: TvColorRGBA(red: 0.698039, green: 0.654902, blue: 0.556863, alpha: 0.650980, hex: "#B2A78EA6"),
             mapCorridorStroke: TvColorRGBA(red: 0.058824, green: 0.384314, blue: 0.996078, alpha: 1.000000, hex: "#0F62FE"),
-            mapCycleway: TvColorRGBA(red: 0.105882, green: 0.478431, blue: 0.294118, alpha: 1.000000, hex: "#1B7A4B"),
-            mapFog: TvColorRGBA(red: 0.086275, green: 0.125490, blue: 0.109804, alpha: 0.188235, hex: "#16201C30"),
-            mapFrontierHalo: TvColorRGBA(red: 0.850980, green: 0.364706, blue: 0.223529, alpha: 0.149020, hex: "#D95D3926"),
+            mapCycleway: TvColorRGBA(red: 0.058824, green: 0.482353, blue: 0.305882, alpha: 1.000000, hex: "#0F7B4E"),
+            mapFog: TvColorRGBA(red: 0.086275, green: 0.141176, blue: 0.109804, alpha: 0.211765, hex: "#16241C36"),
+            mapForest: TvColorRGBA(red: 0.658824, green: 0.815686, blue: 0.619608, alpha: 1.000000, hex: "#A8D09E"),
+            mapFrontierHalo: TvColorRGBA(red: 0.850980, green: 0.364706, blue: 0.223529, alpha: 0.141176, hex: "#D95D3924"),
             mapFrontierStroke: TvColorRGBA(red: 0.850980, green: 0.364706, blue: 0.223529, alpha: 1.000000, hex: "#D95D39"),
-            mapGround: TvColorRGBA(red: 0.956863, green: 0.945098, blue: 0.909804, alpha: 1.000000, hex: "#F4F1E8"),
-            mapPark: TvColorRGBA(red: 0.831373, green: 0.894118, blue: 0.784314, alpha: 1.000000, hex: "#D4E4C8"),
+            mapGrass: TvColorRGBA(red: 0.839216, green: 0.917647, blue: 0.780392, alpha: 1.000000, hex: "#D6EAC7"),
+            mapGround: TvColorRGBA(red: 0.956863, green: 0.937255, blue: 0.882353, alpha: 1.000000, hex: "#F4EFE1"),
+            mapLabelHalo: TvColorRGBA(red: 0.964706, green: 0.949020, blue: 0.901961, alpha: 0.921569, hex: "#F6F2E6EB"),
+            mapLabelPark: TvColorRGBA(red: 0.117647, green: 0.364706, blue: 0.207843, alpha: 1.000000, hex: "#1E5D35"),
+            mapLabelPrimary: TvColorRGBA(red: 0.113725, green: 0.172549, blue: 0.137255, alpha: 1.000000, hex: "#1D2C23"),
+            mapLabelSecondary: TvColorRGBA(red: 0.298039, green: 0.364706, blue: 0.325490, alpha: 1.000000, hex: "#4C5D53"),
+            mapLabelTransit: TvColorRGBA(red: 0.239216, green: 0.305882, blue: 0.270588, alpha: 1.000000, hex: "#3D4E45"),
+            mapLabelWater: TvColorRGBA(red: 0.101961, green: 0.360784, blue: 0.501961, alpha: 1.000000, hex: "#1A5C80"),
+            mapLanduseIndustrial: TvColorRGBA(red: 0.890196, green: 0.862745, blue: 0.796078, alpha: 1.000000, hex: "#E3DCCB"),
+            mapLanduseResidential: TvColorRGBA(red: 0.921569, green: 0.894118, blue: 0.827451, alpha: 1.000000, hex: "#EBE4D3"),
+            mapPark: TvColorRGBA(red: 0.760784, green: 0.874510, blue: 0.713725, alpha: 1.000000, hex: "#C2DFB6"),
+            mapPath: TvColorRGBA(red: 0.713725, green: 0.537255, blue: 0.341176, alpha: 1.000000, hex: "#B68957"),
             mapPinBorder: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             mapPinFill: TvColorRGBA(red: 0.086275, green: 0.125490, blue: 0.109804, alpha: 1.000000, hex: "#16201C"),
             mapPinInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             mapPlannedRoute: TvColorRGBA(red: 0.058824, green: 0.384314, blue: 0.996078, alpha: 1.000000, hex: "#0F62FE"),
             mapPrivacyZone: TvColorRGBA(red: 0.105882, green: 0.478431, blue: 0.294118, alpha: 0.160784, hex: "#1B7A4B29"),
-            mapRoadCasing: TvColorRGBA(red: 0.847059, green: 0.827451, blue: 0.772549, alpha: 1.000000, hex: "#D8D3C5"),
-            mapRoadFill: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRail: TvColorRGBA(red: 0.611765, green: 0.584314, blue: 0.525490, alpha: 1.000000, hex: "#9C9586"),
+            mapRoadCasing: TvColorRGBA(red: 0.811765, green: 0.780392, blue: 0.705882, alpha: 1.000000, hex: "#CFC7B4"),
+            mapRoadFill: TvColorRGBA(red: 1.000000, green: 0.992157, blue: 0.968627, alpha: 1.000000, hex: "#FFFDF7"),
+            mapRoadMinor: TvColorRGBA(red: 0.980392, green: 0.968627, blue: 0.933333, alpha: 1.000000, hex: "#FAF7EE"),
+            mapRoadMinorCasing: TvColorRGBA(red: 0.874510, green: 0.847059, blue: 0.780392, alpha: 1.000000, hex: "#DFD8C7"),
+            mapRoadMotorway: TvColorRGBA(red: 0.949020, green: 0.772549, blue: 0.447059, alpha: 1.000000, hex: "#F2C572"),
+            mapRoadMotorwayCasing: TvColorRGBA(red: 0.803922, green: 0.619608, blue: 0.294118, alpha: 1.000000, hex: "#CD9E4B"),
+            mapRoadPrimary: TvColorRGBA(red: 0.980392, green: 0.917647, blue: 0.674510, alpha: 1.000000, hex: "#FAEAAC"),
+            mapRoadPrimaryCasing: TvColorRGBA(red: 0.835294, green: 0.760784, blue: 0.505882, alpha: 1.000000, hex: "#D5C281"),
+            mapRoadService: TvColorRGBA(red: 0.945098, green: 0.921569, blue: 0.866667, alpha: 0.721569, hex: "#F1EBDDB8"),
             mapRouteCasing: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             mapRouteHighlight: TvColorRGBA(red: 0.058824, green: 0.384314, blue: 0.996078, alpha: 1.000000, hex: "#0F62FE"),
+            mapSand: TvColorRGBA(red: 0.937255, green: 0.878431, blue: 0.737255, alpha: 1.000000, hex: "#EFE0BC"),
             mapTrack: TvColorRGBA(red: 0.850980, green: 0.364706, blue: 0.223529, alpha: 1.000000, hex: "#D95D39"),
-            mapWater: TvColorRGBA(red: 0.733333, green: 0.850980, blue: 0.933333, alpha: 1.000000, hex: "#BBD9EE"),
-            mapWaterStroke: TvColorRGBA(red: 0.588235, green: 0.752941, blue: 0.874510, alpha: 1.000000, hex: "#96C0DF")
+            mapWater: TvColorRGBA(red: 0.541176, green: 0.780392, blue: 0.898039, alpha: 1.000000, hex: "#8AC7E5"),
+            mapWaterStroke: TvColorRGBA(red: 0.356863, green: 0.639216, blue: 0.784314, alpha: 1.000000, hex: "#5BA3C8")
         ),
         metrics: .standard,
         typography: .standard,
@@ -3246,24 +3840,46 @@ public struct TvTheme: Sendable, Equatable {
             wearOverdueTint: TvColorRGBA(red: 0.882353, green: 0.113725, blue: 0.282353, alpha: 0.121569, hex: "#E11D481F"),
             wearSoon: TvColorRGBA(red: 0.850980, green: 0.466667, blue: 0.023529, alpha: 1.000000, hex: "#D97706"),
             wearSoonTint: TvColorRGBA(red: 0.850980, green: 0.466667, blue: 0.023529, alpha: 0.121569, hex: "#D977061F"),
+            mapBridgeCasing: TvColorRGBA(red: 0.737255, green: 0.698039, blue: 0.650980, alpha: 1.000000, hex: "#BCB2A6"),
             mapBuilding: TvColorRGBA(red: 0.917647, green: 0.894118, blue: 0.862745, alpha: 1.000000, hex: "#EAE4DC"),
+            mapBuildingOutline: TvColorRGBA(red: 0.831373, green: 0.800000, blue: 0.760784, alpha: 1.000000, hex: "#D4CCC2"),
             mapContour: TvColorRGBA(red: 0.780392, green: 0.749020, blue: 0.705882, alpha: 0.501961, hex: "#C7BFB480"),
             mapCorridorStroke: TvColorRGBA(red: 0.839216, green: 0.121569, blue: 0.411765, alpha: 1.000000, hex: "#D61F69"),
             mapCycleway: TvColorRGBA(red: 0.058824, green: 0.462745, blue: 0.431373, alpha: 1.000000, hex: "#0F766E"),
             mapFog: TvColorRGBA(red: 0.078431, green: 0.086275, blue: 0.098039, alpha: 0.200000, hex: "#14161933"),
+            mapForest: TvColorRGBA(red: 0.752941, green: 0.850980, blue: 0.752941, alpha: 1.000000, hex: "#C0D9C0"),
             mapFrontierHalo: TvColorRGBA(red: 0.850980, green: 0.466667, blue: 0.023529, alpha: 0.149020, hex: "#D9770626"),
             mapFrontierStroke: TvColorRGBA(red: 0.850980, green: 0.466667, blue: 0.023529, alpha: 1.000000, hex: "#D97706"),
+            mapGrass: TvColorRGBA(red: 0.878431, green: 0.929412, blue: 0.878431, alpha: 1.000000, hex: "#E0EDE0"),
             mapGround: TvColorRGBA(red: 0.960784, green: 0.945098, blue: 0.921569, alpha: 1.000000, hex: "#F5F1EB"),
+            mapLabelHalo: TvColorRGBA(red: 0.964706, green: 0.952941, blue: 0.929412, alpha: 0.921569, hex: "#F6F3EDEB"),
+            mapLabelPark: TvColorRGBA(red: 0.156863, green: 0.407843, blue: 0.262745, alpha: 1.000000, hex: "#286843"),
+            mapLabelPrimary: TvColorRGBA(red: 0.133333, green: 0.149020, blue: 0.188235, alpha: 1.000000, hex: "#222630"),
+            mapLabelSecondary: TvColorRGBA(red: 0.337255, green: 0.364706, blue: 0.419608, alpha: 1.000000, hex: "#565D6B"),
+            mapLabelTransit: TvColorRGBA(red: 0.274510, green: 0.301961, blue: 0.360784, alpha: 1.000000, hex: "#464D5C"),
+            mapLabelWater: TvColorRGBA(red: 0.141176, green: 0.400000, blue: 0.560784, alpha: 1.000000, hex: "#24668F"),
+            mapLanduseIndustrial: TvColorRGBA(red: 0.901961, green: 0.874510, blue: 0.839216, alpha: 1.000000, hex: "#E6DFD6"),
+            mapLanduseResidential: TvColorRGBA(red: 0.929412, green: 0.905882, blue: 0.874510, alpha: 1.000000, hex: "#EDE7DF"),
             mapPark: TvColorRGBA(red: 0.839216, green: 0.898039, blue: 0.831373, alpha: 1.000000, hex: "#D6E5D4"),
+            mapPath: TvColorRGBA(red: 0.768627, green: 0.729412, blue: 0.690196, alpha: 1.000000, hex: "#C4BAB0"),
             mapPinBorder: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             mapPinFill: TvColorRGBA(red: 0.839216, green: 0.121569, blue: 0.411765, alpha: 1.000000, hex: "#D61F69"),
             mapPinInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             mapPlannedRoute: TvColorRGBA(red: 0.882353, green: 0.113725, blue: 0.454902, alpha: 1.000000, hex: "#E11D74"),
             mapPrivacyZone: TvColorRGBA(red: 0.058824, green: 0.462745, blue: 0.431373, alpha: 0.160784, hex: "#0F766E29"),
+            mapRail: TvColorRGBA(red: 0.701961, green: 0.666667, blue: 0.627451, alpha: 1.000000, hex: "#B3AAA0"),
             mapRoadCasing: TvColorRGBA(red: 0.866667, green: 0.839216, blue: 0.800000, alpha: 1.000000, hex: "#DDD6CC"),
             mapRoadFill: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
+            mapRoadMinor: TvColorRGBA(red: 0.988235, green: 0.984314, blue: 0.976471, alpha: 1.000000, hex: "#FCFBF9"),
+            mapRoadMinorCasing: TvColorRGBA(red: 0.901961, green: 0.878431, blue: 0.843137, alpha: 1.000000, hex: "#E6E0D7"),
+            mapRoadMotorway: TvColorRGBA(red: 0.968627, green: 0.819608, blue: 0.603922, alpha: 1.000000, hex: "#F7D19A"),
+            mapRoadMotorwayCasing: TvColorRGBA(red: 0.850980, green: 0.674510, blue: 0.435294, alpha: 1.000000, hex: "#D9AC6F"),
+            mapRoadPrimary: TvColorRGBA(red: 0.988235, green: 0.933333, blue: 0.831373, alpha: 1.000000, hex: "#FCEED4"),
+            mapRoadPrimaryCasing: TvColorRGBA(red: 0.870588, green: 0.796078, blue: 0.682353, alpha: 1.000000, hex: "#DECBAE"),
+            mapRoadService: TvColorRGBA(red: 0.960784, green: 0.945098, blue: 0.921569, alpha: 0.749020, hex: "#F5F1EBBF"),
             mapRouteCasing: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             mapRouteHighlight: TvColorRGBA(red: 0.882353, green: 0.113725, blue: 0.454902, alpha: 1.000000, hex: "#E11D74"),
+            mapSand: TvColorRGBA(red: 0.949020, green: 0.905882, blue: 0.811765, alpha: 1.000000, hex: "#F2E7CF"),
             mapTrack: TvColorRGBA(red: 0.007843, green: 0.517647, blue: 0.780392, alpha: 1.000000, hex: "#0284C7"),
             mapWater: TvColorRGBA(red: 0.745098, green: 0.878431, blue: 0.941176, alpha: 1.000000, hex: "#BEE0F0"),
             mapWaterStroke: TvColorRGBA(red: 0.588235, green: 0.768627, blue: 0.862745, alpha: 1.000000, hex: "#96C4DC")
@@ -3361,27 +3977,49 @@ public struct TvTheme: Sendable, Equatable {
             wearOverdueTint: TvColorRGBA(red: 0.956863, green: 0.247059, blue: 0.368627, alpha: 0.180392, hex: "#F43F5E2E"),
             wearSoon: TvColorRGBA(red: 0.960784, green: 0.619608, blue: 0.043137, alpha: 1.000000, hex: "#F59E0B"),
             wearSoonTint: TvColorRGBA(red: 0.960784, green: 0.619608, blue: 0.043137, alpha: 0.160784, hex: "#F59E0B29"),
-            mapBuilding: TvColorRGBA(red: 0.086275, green: 0.109804, blue: 0.160784, alpha: 1.000000, hex: "#161C29"),
-            mapContour: TvColorRGBA(red: 0.149020, green: 0.196078, blue: 0.270588, alpha: 0.501961, hex: "#26324580"),
+            mapBridgeCasing: TvColorRGBA(red: 0.027451, green: 0.043137, blue: 0.074510, alpha: 1.000000, hex: "#070B13"),
+            mapBuilding: TvColorRGBA(red: 0.101961, green: 0.137255, blue: 0.211765, alpha: 1.000000, hex: "#1A2336"),
+            mapBuildingOutline: TvColorRGBA(red: 0.152941, green: 0.200000, blue: 0.301961, alpha: 0.650980, hex: "#27334DA6"),
+            mapContour: TvColorRGBA(red: 0.156863, green: 0.215686, blue: 0.313725, alpha: 0.501961, hex: "#28375080"),
             mapCorridorStroke: TvColorRGBA(red: 0.850980, green: 0.105882, blue: 0.407843, alpha: 1.000000, hex: "#D91B68"),
             mapCycleway: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 1.000000, hex: "#2DD4BF"),
-            mapFog: TvColorRGBA(red: 0.019608, green: 0.027451, blue: 0.047059, alpha: 0.501961, hex: "#05070C80"),
-            mapFrontierHalo: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.137255, alpha: 0.200000, hex: "#F5A62333"),
+            mapFog: TvColorRGBA(red: 0.019608, green: 0.031373, blue: 0.062745, alpha: 0.541176, hex: "#0508108A"),
+            mapForest: TvColorRGBA(red: 0.066667, green: 0.152941, blue: 0.129412, alpha: 1.000000, hex: "#112721"),
+            mapFrontierHalo: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.137255, alpha: 0.180392, hex: "#F5A6232E"),
             mapFrontierStroke: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.137255, alpha: 1.000000, hex: "#F5A623"),
-            mapGround: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.101961, alpha: 1.000000, hex: "#0D111A"),
-            mapPark: TvColorRGBA(red: 0.074510, green: 0.129412, blue: 0.117647, alpha: 1.000000, hex: "#13211E"),
+            mapGrass: TvColorRGBA(red: 0.094118, green: 0.207843, blue: 0.180392, alpha: 1.000000, hex: "#18352E"),
+            mapGround: TvColorRGBA(red: 0.058824, green: 0.082353, blue: 0.133333, alpha: 1.000000, hex: "#0F1522"),
+            mapLabelHalo: TvColorRGBA(red: 0.043137, green: 0.062745, blue: 0.105882, alpha: 0.921569, hex: "#0B101BEB"),
+            mapLabelPark: TvColorRGBA(red: 0.400000, green: 0.760784, blue: 0.588235, alpha: 1.000000, hex: "#66C296"),
+            mapLabelPrimary: TvColorRGBA(red: 0.862745, green: 0.894118, blue: 0.949020, alpha: 1.000000, hex: "#DCE4F2"),
+            mapLabelSecondary: TvColorRGBA(red: 0.556863, green: 0.611765, blue: 0.709804, alpha: 1.000000, hex: "#8E9CB5"),
+            mapLabelTransit: TvColorRGBA(red: 0.643137, green: 0.701961, blue: 0.800000, alpha: 1.000000, hex: "#A4B3CC"),
+            mapLabelWater: TvColorRGBA(red: 0.415686, green: 0.698039, blue: 0.909804, alpha: 1.000000, hex: "#6AB2E8"),
+            mapLanduseIndustrial: TvColorRGBA(red: 0.066667, green: 0.094118, blue: 0.149020, alpha: 1.000000, hex: "#111826"),
+            mapLanduseResidential: TvColorRGBA(red: 0.074510, green: 0.105882, blue: 0.168627, alpha: 1.000000, hex: "#131B2B"),
+            mapPark: TvColorRGBA(red: 0.086275, green: 0.188235, blue: 0.160784, alpha: 1.000000, hex: "#163029"),
+            mapPath: TvColorRGBA(red: 0.176471, green: 0.250980, blue: 0.305882, alpha: 1.000000, hex: "#2D404E"),
             mapPinBorder: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.101961, alpha: 1.000000, hex: "#0D111A"),
             mapPinFill: TvColorRGBA(red: 0.850980, green: 0.105882, blue: 0.407843, alpha: 1.000000, hex: "#D91B68"),
             mapPinInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             mapPlannedRoute: TvColorRGBA(red: 1.000000, green: 0.231373, blue: 0.545098, alpha: 1.000000, hex: "#FF3B8B"),
             mapPrivacyZone: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.180392, hex: "#2DD4BF2E"),
-            mapRoadCasing: TvColorRGBA(red: 0.070588, green: 0.090196, blue: 0.133333, alpha: 1.000000, hex: "#121722"),
-            mapRoadFill: TvColorRGBA(red: 0.141176, green: 0.180392, blue: 0.258824, alpha: 1.000000, hex: "#242E42"),
+            mapRail: TvColorRGBA(red: 0.172549, green: 0.211765, blue: 0.290196, alpha: 1.000000, hex: "#2C364A"),
+            mapRoadCasing: TvColorRGBA(red: 0.054902, green: 0.078431, blue: 0.129412, alpha: 1.000000, hex: "#0E1421"),
+            mapRoadFill: TvColorRGBA(red: 0.141176, green: 0.184314, blue: 0.270588, alpha: 1.000000, hex: "#242F45"),
+            mapRoadMinor: TvColorRGBA(red: 0.109804, green: 0.145098, blue: 0.215686, alpha: 1.000000, hex: "#1C2537"),
+            mapRoadMinorCasing: TvColorRGBA(red: 0.066667, green: 0.094118, blue: 0.149020, alpha: 1.000000, hex: "#111826"),
+            mapRoadMotorway: TvColorRGBA(red: 0.223529, green: 0.278431, blue: 0.388235, alpha: 1.000000, hex: "#394763"),
+            mapRoadMotorwayCasing: TvColorRGBA(red: 0.039216, green: 0.058824, blue: 0.101961, alpha: 1.000000, hex: "#0A0F1A"),
+            mapRoadPrimary: TvColorRGBA(red: 0.180392, green: 0.231373, blue: 0.329412, alpha: 1.000000, hex: "#2E3B54"),
+            mapRoadPrimaryCasing: TvColorRGBA(red: 0.047059, green: 0.066667, blue: 0.113725, alpha: 1.000000, hex: "#0C111D"),
+            mapRoadService: TvColorRGBA(red: 0.086275, green: 0.117647, blue: 0.180392, alpha: 0.690196, hex: "#161E2EB0"),
             mapRouteCasing: TvColorRGBA(red: 0.039216, green: 0.050980, blue: 0.078431, alpha: 1.000000, hex: "#0A0D14"),
             mapRouteHighlight: TvColorRGBA(red: 1.000000, green: 0.231373, blue: 0.545098, alpha: 1.000000, hex: "#FF3B8B"),
+            mapSand: TvColorRGBA(red: 0.117647, green: 0.133333, blue: 0.168627, alpha: 1.000000, hex: "#1E222B"),
             mapTrack: TvColorRGBA(red: 0.219608, green: 0.741176, blue: 0.972549, alpha: 1.000000, hex: "#38BDF8"),
-            mapWater: TvColorRGBA(red: 0.070588, green: 0.168627, blue: 0.278431, alpha: 1.000000, hex: "#122B47"),
-            mapWaterStroke: TvColorRGBA(red: 0.090196, green: 0.215686, blue: 0.349020, alpha: 1.000000, hex: "#173759")
+            mapWater: TvColorRGBA(red: 0.050980, green: 0.164706, blue: 0.290196, alpha: 1.000000, hex: "#0D2A4A"),
+            mapWaterStroke: TvColorRGBA(red: 0.117647, green: 0.298039, blue: 0.470588, alpha: 1.000000, hex: "#1E4C78")
         ),
         metrics: .standard,
         typography: .standard,
@@ -3476,27 +4114,49 @@ public struct TvTheme: Sendable, Equatable {
             wearOverdueTint: TvColorRGBA(red: 0.200000, green: 0.078431, blue: 0.109804, alpha: 1.000000, hex: "#33141C"),
             wearSoon: TvColorRGBA(red: 0.960784, green: 0.619608, blue: 0.043137, alpha: 1.000000, hex: "#F59E0B"),
             wearSoonTint: TvColorRGBA(red: 0.200000, green: 0.145098, blue: 0.027451, alpha: 1.000000, hex: "#332507"),
-            mapBuilding: TvColorRGBA(red: 0.086275, green: 0.109804, blue: 0.160784, alpha: 1.000000, hex: "#161C29"),
-            mapContour: TvColorRGBA(red: 0.149020, green: 0.196078, blue: 0.270588, alpha: 0.501961, hex: "#26324580"),
+            mapBridgeCasing: TvColorRGBA(red: 0.027451, green: 0.043137, blue: 0.074510, alpha: 1.000000, hex: "#070B13"),
+            mapBuilding: TvColorRGBA(red: 0.101961, green: 0.137255, blue: 0.211765, alpha: 1.000000, hex: "#1A2336"),
+            mapBuildingOutline: TvColorRGBA(red: 0.152941, green: 0.200000, blue: 0.301961, alpha: 0.650980, hex: "#27334DA6"),
+            mapContour: TvColorRGBA(red: 0.156863, green: 0.215686, blue: 0.313725, alpha: 0.501961, hex: "#28375080"),
             mapCorridorStroke: TvColorRGBA(red: 0.850980, green: 0.105882, blue: 0.407843, alpha: 1.000000, hex: "#D91B68"),
             mapCycleway: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 1.000000, hex: "#2DD4BF"),
-            mapFog: TvColorRGBA(red: 0.019608, green: 0.027451, blue: 0.047059, alpha: 0.501961, hex: "#05070C80"),
-            mapFrontierHalo: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.137255, alpha: 0.200000, hex: "#F5A62333"),
+            mapFog: TvColorRGBA(red: 0.019608, green: 0.031373, blue: 0.062745, alpha: 0.541176, hex: "#0508108A"),
+            mapForest: TvColorRGBA(red: 0.066667, green: 0.152941, blue: 0.129412, alpha: 1.000000, hex: "#112721"),
+            mapFrontierHalo: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.137255, alpha: 0.180392, hex: "#F5A6232E"),
             mapFrontierStroke: TvColorRGBA(red: 0.960784, green: 0.650980, blue: 0.137255, alpha: 1.000000, hex: "#F5A623"),
-            mapGround: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.101961, alpha: 1.000000, hex: "#0D111A"),
-            mapPark: TvColorRGBA(red: 0.074510, green: 0.129412, blue: 0.117647, alpha: 1.000000, hex: "#13211E"),
+            mapGrass: TvColorRGBA(red: 0.094118, green: 0.207843, blue: 0.180392, alpha: 1.000000, hex: "#18352E"),
+            mapGround: TvColorRGBA(red: 0.058824, green: 0.082353, blue: 0.133333, alpha: 1.000000, hex: "#0F1522"),
+            mapLabelHalo: TvColorRGBA(red: 0.043137, green: 0.062745, blue: 0.105882, alpha: 0.921569, hex: "#0B101BEB"),
+            mapLabelPark: TvColorRGBA(red: 0.400000, green: 0.760784, blue: 0.588235, alpha: 1.000000, hex: "#66C296"),
+            mapLabelPrimary: TvColorRGBA(red: 0.862745, green: 0.894118, blue: 0.949020, alpha: 1.000000, hex: "#DCE4F2"),
+            mapLabelSecondary: TvColorRGBA(red: 0.556863, green: 0.611765, blue: 0.709804, alpha: 1.000000, hex: "#8E9CB5"),
+            mapLabelTransit: TvColorRGBA(red: 0.643137, green: 0.701961, blue: 0.800000, alpha: 1.000000, hex: "#A4B3CC"),
+            mapLabelWater: TvColorRGBA(red: 0.415686, green: 0.698039, blue: 0.909804, alpha: 1.000000, hex: "#6AB2E8"),
+            mapLanduseIndustrial: TvColorRGBA(red: 0.066667, green: 0.094118, blue: 0.149020, alpha: 1.000000, hex: "#111826"),
+            mapLanduseResidential: TvColorRGBA(red: 0.074510, green: 0.105882, blue: 0.168627, alpha: 1.000000, hex: "#131B2B"),
+            mapPark: TvColorRGBA(red: 0.086275, green: 0.188235, blue: 0.160784, alpha: 1.000000, hex: "#163029"),
+            mapPath: TvColorRGBA(red: 0.176471, green: 0.250980, blue: 0.305882, alpha: 1.000000, hex: "#2D404E"),
             mapPinBorder: TvColorRGBA(red: 0.050980, green: 0.066667, blue: 0.101961, alpha: 1.000000, hex: "#0D111A"),
             mapPinFill: TvColorRGBA(red: 0.850980, green: 0.105882, blue: 0.407843, alpha: 1.000000, hex: "#D91B68"),
             mapPinInk: TvColorRGBA(red: 1.000000, green: 1.000000, blue: 1.000000, alpha: 1.000000, hex: "#FFFFFF"),
             mapPlannedRoute: TvColorRGBA(red: 1.000000, green: 0.231373, blue: 0.545098, alpha: 1.000000, hex: "#FF3B8B"),
             mapPrivacyZone: TvColorRGBA(red: 0.176471, green: 0.831373, blue: 0.749020, alpha: 0.180392, hex: "#2DD4BF2E"),
-            mapRoadCasing: TvColorRGBA(red: 0.070588, green: 0.090196, blue: 0.133333, alpha: 1.000000, hex: "#121722"),
-            mapRoadFill: TvColorRGBA(red: 0.141176, green: 0.180392, blue: 0.258824, alpha: 1.000000, hex: "#242E42"),
+            mapRail: TvColorRGBA(red: 0.172549, green: 0.211765, blue: 0.290196, alpha: 1.000000, hex: "#2C364A"),
+            mapRoadCasing: TvColorRGBA(red: 0.054902, green: 0.078431, blue: 0.129412, alpha: 1.000000, hex: "#0E1421"),
+            mapRoadFill: TvColorRGBA(red: 0.141176, green: 0.184314, blue: 0.270588, alpha: 1.000000, hex: "#242F45"),
+            mapRoadMinor: TvColorRGBA(red: 0.109804, green: 0.145098, blue: 0.215686, alpha: 1.000000, hex: "#1C2537"),
+            mapRoadMinorCasing: TvColorRGBA(red: 0.066667, green: 0.094118, blue: 0.149020, alpha: 1.000000, hex: "#111826"),
+            mapRoadMotorway: TvColorRGBA(red: 0.223529, green: 0.278431, blue: 0.388235, alpha: 1.000000, hex: "#394763"),
+            mapRoadMotorwayCasing: TvColorRGBA(red: 0.039216, green: 0.058824, blue: 0.101961, alpha: 1.000000, hex: "#0A0F1A"),
+            mapRoadPrimary: TvColorRGBA(red: 0.180392, green: 0.231373, blue: 0.329412, alpha: 1.000000, hex: "#2E3B54"),
+            mapRoadPrimaryCasing: TvColorRGBA(red: 0.047059, green: 0.066667, blue: 0.113725, alpha: 1.000000, hex: "#0C111D"),
+            mapRoadService: TvColorRGBA(red: 0.086275, green: 0.117647, blue: 0.180392, alpha: 0.690196, hex: "#161E2EB0"),
             mapRouteCasing: TvColorRGBA(red: 0.039216, green: 0.050980, blue: 0.078431, alpha: 1.000000, hex: "#0A0D14"),
             mapRouteHighlight: TvColorRGBA(red: 1.000000, green: 0.231373, blue: 0.545098, alpha: 1.000000, hex: "#FF3B8B"),
+            mapSand: TvColorRGBA(red: 0.117647, green: 0.133333, blue: 0.168627, alpha: 1.000000, hex: "#1E222B"),
             mapTrack: TvColorRGBA(red: 0.219608, green: 0.741176, blue: 0.972549, alpha: 1.000000, hex: "#38BDF8"),
-            mapWater: TvColorRGBA(red: 0.070588, green: 0.168627, blue: 0.278431, alpha: 1.000000, hex: "#122B47"),
-            mapWaterStroke: TvColorRGBA(red: 0.090196, green: 0.215686, blue: 0.349020, alpha: 1.000000, hex: "#173759")
+            mapWater: TvColorRGBA(red: 0.050980, green: 0.164706, blue: 0.290196, alpha: 1.000000, hex: "#0D2A4A"),
+            mapWaterStroke: TvColorRGBA(red: 0.117647, green: 0.298039, blue: 0.470588, alpha: 1.000000, hex: "#1E4C78")
         ),
         metrics: .standard,
         typography: .standard,
