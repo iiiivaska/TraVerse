@@ -2,14 +2,21 @@ package com.traverse.domain.model
 
 import com.traverse.domain.entitlements.QuotaState
 import com.traverse.domain.navigation.CameraTrackingSnapshot
+import com.traverse.domain.navigation.ElevationProfileScrubber
+import com.traverse.domain.navigation.ElevationScrubSample
 import com.traverse.domain.navigation.HeadingSource
 import com.traverse.domain.navigation.LiveManeuverSymbol
 import com.traverse.domain.navigation.LiveRidePhaseBadge
 import com.traverse.domain.navigation.MapCameraTrackingMode
+import com.traverse.domain.navigation.OffRouteDecision
 import com.traverse.domain.navigation.OfflineCoverageAssessment
 import com.traverse.domain.navigation.OfflineCoverageStatus
 import com.traverse.domain.navigation.PackCoverageCandidate
 import com.traverse.domain.navigation.RideLiveTelemetrySnapshot
+import com.traverse.domain.navigation.RouteManeuver as NavRouteManeuver
+import com.traverse.domain.navigation.RouteManeuverType
+import com.traverse.domain.navigation.RouteProgress
+import com.traverse.domain.navigation.UpcomingManeuver
 import com.traverse.domain.ports.ClipCircle
 import com.traverse.domain.ports.ClippedTrackResult
 import com.traverse.domain.ports.ComputedRouteCandidates
@@ -24,12 +31,19 @@ import com.traverse.domain.quest.PlannedWaypoint
 import com.traverse.domain.quest.QuestRouteMetrics
 import com.traverse.domain.quest.RegionBBox
 import com.traverse.domain.quest.RideableHexSnapshot
+import com.traverse.domain.quest.RouteOptimization
 import com.traverse.domain.quest.RoutingPreferences
 import com.traverse.domain.quest.SelectedRouteHex
 import com.traverse.domain.quest.SmartFogLoopCandidate
 import com.traverse.domain.quest.SmartFogLoopResult
 import com.traverse.domain.quest.WaypointEditOutcome
 import com.traverse.domain.quest.WaypointUndoStack
+import com.traverse.domain.routing.GpxGeometrySource
+import com.traverse.domain.routing.GpxRouteImportResult
+import com.traverse.domain.routing.ImportedGpxRouteDraft
+import com.traverse.domain.search.GazetteerEntry
+import com.traverse.domain.search.GazetteerKind
+import com.traverse.domain.search.GazetteerSearchResult
 import com.traverse.domain.territory.AtlasTimeLapseEngine
 import com.traverse.domain.territory.RegionPackExplorationProgress
 import com.traverse.domain.territory.TerritoryIslandStats
@@ -220,6 +234,97 @@ class RedactedToStringTest {
             unlockedHexes = listOf(hex),
             rideSummaries = listOf(rideSummary),
         )
+        val odinManeuver = RouteManeuver(
+            type = OdinManeuverType.RIGHT,
+            beginShapeIndex = 0,
+            endShapeIndex = 3,
+            roundaboutExitCount = 2,
+            lengthMeters = 180.0,
+            timeSeconds = 35.0,
+            streetName = "SecretHomeStreet 42",
+            verbalInstruction = "Turn right onto SecretHomeStreet 42",
+            coordinate = coord,
+        )
+        val navManeuver = NavRouteManeuver(
+            id = 1,
+            type = RouteManeuverType.TURN_RIGHT,
+            alongRouteMeters = 200.0,
+            lat = coord.latDeg,
+            lon = coord.lonDeg,
+            turnAngleDeg = 90.0,
+            odinType = OdinManeuverType.RIGHT,
+            streetName = "SecretHomeStreet 42",
+            verbalInstruction = "Turn right onto SecretHomeStreet 42",
+        )
+        val upcomingManeuver = UpcomingManeuver(
+            id = 1,
+            type = RouteManeuverType.TURN_RIGHT,
+            odinType = OdinManeuverType.RIGHT,
+            alongRouteMeters = 200.0,
+            distanceMeters = 150.0,
+            streetName = "SecretHomeStreet 42",
+            roundaboutExitCount = 0,
+            verbalInstruction = "Turn right onto SecretHomeStreet 42",
+        )
+        val routeProgress = RouteProgress(
+            alongRouteMeters = 50.0,
+            crossTrackMeters = 3.0,
+            remainingRouteMeters = 950.0,
+            totalRouteMeters = 1_000.0,
+            nextManeuver = navManeuver,
+            distanceToNextManeuverMeters = 150.0,
+            nextUpcomingManeuver = upcomingManeuver,
+            thenManeuver = upcomingManeuver,
+        )
+        val triggerReroute = OffRouteDecision.TriggerReroute(
+            remainingWaypoints = listOf(coord),
+            preferredOptimization = RouteOptimization.FASTEST,
+        )
+        val savedRoute = SavedRoute(
+            id = id(),
+            title = "SecretSavedRouteTitle",
+            regionPackId = "de-berlin-brandenburg",
+            encodedPolyline6 = "_p~iF~ps|U_ulLnnqC_mqNvxq`@",
+            waypoints = listOf(coord),
+            distanceMeters = 12_345.0,
+            elevationGainMeters = 140.0,
+            estimatedMinutes = 40,
+            source = SavedRouteSource.IMPORTED_GPX,
+            createdAtMs = 1_000L,
+        )
+        val importedDraft = ImportedGpxRouteDraft(
+            title = "SecretGpxDraftTitle",
+            points = listOf(coord, coord),
+            elevationsMeters = listOf(120.0, 130.0),
+            encodedPolyline6 = "_p~iF~ps|U_ulLnnqC_mqNvxq`@",
+            waypoints = listOf(coord, coord),
+            distanceMeters = 500.0,
+            elevationGainMeters = 10.0,
+            estimatedMinutes = 2,
+            isLoop = false,
+            sourceTag = GpxGeometrySource.ROUTE,
+        )
+        val importedSuccess = GpxRouteImportResult.Success(importedDraft)
+        val gazetteerEntry = GazetteerEntry(
+            kind = GazetteerKind.STREET,
+            coordinate = coord,
+            nameRu = "СекретнаяУлицаДома",
+            nameAlt = "SecretHomeAlley",
+        )
+        val gazetteerResult = GazetteerSearchResult(
+            entry = gazetteerEntry,
+            score = 920.0,
+            distanceFromCameraMeters = 45.0,
+            isExplored = true,
+        )
+        val scrubSample = ElevationScrubSample(
+            fraction = 0.5,
+            distanceKm = 2.5,
+            elevationMeters = 155.0,
+            gradePercent = 4.2,
+            coordinate = coord,
+        )
+        val scrubber = ElevationProfileScrubber.build(listOf(coord, coord), listOf(100.0, 120.0))
 
         assertEquals("HexId(<redacted>)", hexId.toString())
         assertEquals("8a1f1d48a4b7fff", hexId.toHexString())
@@ -264,6 +369,18 @@ class RedactedToStringTest {
         assertEquals("TimedHexUnlock(<redacted>)", timedHexUnlock.toString())
         assertEquals("TimeLapseKeyframe(<redacted>)", timeLapseKeyframe.toString())
         assertEquals("AtlasTimeLapseTimeline(<redacted>)", timeLapseTimeline.toString())
+        assertEquals("RouteManeuver(<redacted>)", odinManeuver.toString())
+        assertEquals("RouteManeuver(<redacted>)", navManeuver.toString())
+        assertEquals("UpcomingManeuver(<redacted>)", upcomingManeuver.toString())
+        assertEquals("RouteProgress(<redacted>)", routeProgress.toString())
+        assertEquals("OffRouteDecision.TriggerReroute(waypoints=1, optimization=FASTEST)", triggerReroute.toString())
+        assertEquals("SavedRoute(<redacted>)", savedRoute.toString())
+        assertEquals("ImportedGpxRouteDraft(<redacted>)", importedDraft.toString())
+        assertEquals("GpxRouteImportResult.Success(<redacted>)", importedSuccess.toString())
+        assertEquals("GazetteerEntry(<redacted>)", gazetteerEntry.toString())
+        assertEquals("GazetteerSearchResult(<redacted>)", gazetteerResult.toString())
+        assertEquals("ElevationScrubSample(<redacted>)", scrubSample.toString())
+        assertEquals("ElevationProfileScrubber(samples=2)", scrubber.toString())
 
         val combined = listOf(
             hexId, hex, coord, point, segment, track, provenance, ride, rideSummary, route,
@@ -275,6 +392,9 @@ class RedactedToStringTest {
             rideableSnapshot, smartLoopCandidate, smartLoopResult,
             liveTelemetry, cameraSnapshot, packCoverageCandidate, coverageAssessment,
             timedHexUnlock, timeLapseKeyframe, timeLapseTimeline,
+            odinManeuver, navManeuver, upcomingManeuver, routeProgress, triggerReroute,
+            savedRoute, importedDraft, importedSuccess, gazetteerEntry, gazetteerResult,
+            scrubSample, scrubber,
         ).joinToString(" | ")
 
         val forbiddenTokens = listOf(
@@ -284,7 +404,8 @@ class RedactedToStringTest {
             "MyCustomCarbonBike", "/Users/alice", "fit-secret-123",
             rideId.value, ride.riderId.value, "12345", "1000", "5000",
             "18.4 КМ", "26.5 КМ/Ч", "135.5", "Восточная петля", "12 ИЮН 2025",
-            "SecretHomePin",
+            "SecretHomePin", "SecretHomeStreet", "SecretSavedRouteTitle",
+            "SecretGpxDraftTitle", "СекретнаяУлицаДома", "SecretHomeAlley",
         )
         for (token in forbiddenTokens) {
             assertFalse(combined.contains(token), "Redacted toString() leaked '$token' in: $combined")
