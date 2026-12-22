@@ -200,6 +200,7 @@ data class Route(
     val distanceMeters: Double,
     val createdAtMs: Long,
     val questId: UuidV7? = null,
+    val maneuvers: List<RouteManeuver> = emptyList(),
 ) {
     init {
         require(name.isNotBlank()) { "Route name must not be blank" }

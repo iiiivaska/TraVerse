@@ -1,13 +1,16 @@
 package com.traverse.domain.navigation
 
 import com.traverse.domain.model.GeoCoordinate
+import com.traverse.domain.model.OdinManeuverType
 import com.traverse.domain.model.Route
+import com.traverse.domain.model.RouteManeuver as OdinRouteManeuver
 import com.traverse.domain.quest.QuestRouteMetricsCalculator
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -28,9 +31,76 @@ data class RouteManeuver(
     val lat: Double,
     val lon: Double,
     val turnAngleDeg: Double,
+    val odinType: OdinManeuverType? = null,
+    val streetName: String? = null,
+    val roundaboutExitCount: Int = 0,
+    val verbalInstruction: String? = null,
 ) {
-    // INVARIANT: ADR-006 §5.2 — never leak GPS coordinates into logs or crash breadcrumbs.
+    // INVARIANT: ADR-006 §5.2 — never leak GPS coordinates or street names into logs or crash breadcrumbs.
     override fun toString(): String = "RouteManeuver(<redacted>)"
+}
+
+data class UpcomingManeuver(
+    val id: Int,
+    val type: RouteManeuverType,
+    val odinType: OdinManeuverType? = null,
+    val alongRouteMeters: Double,
+    val distanceMeters: Double,
+    val streetName: String? = null,
+    val roundaboutExitCount: Int = 0,
+    val verbalInstruction: String? = null,
+    val turnAngleDeg: Double = 0.0,
+) {
+    /**
+     * Privacy-hardened Lock Screen / Live Activity label (ADR-003 & ADR-006).
+     * Strictly omits [streetName] and [verbalInstruction], returning only direction + distance.
+     */
+    fun lockScreenSafeLabel(locale: VoiceLocale = VoiceLocale.RU): String {
+        val safeDist = if (distanceMeters.isFinite() && distanceMeters >= 0.0) distanceMeters else 0.0
+        val direction = lockScreenDirectionOnly(locale)
+        val distancePrefix = formatLockScreenDistance(safeDist, locale)
+        return if (distancePrefix.isNotEmpty()) "$distancePrefix · $direction" else direction
+    }
+
+    private fun lockScreenDirectionOnly(locale: VoiceLocale): String {
+        if (roundaboutExitCount > 0 || odinType == OdinManeuverType.ROUNDABOUT_ENTER) {
+            return when (locale) {
+                VoiceLocale.RU -> if (roundaboutExitCount > 0) {
+                    "На кольце $roundaboutExitCount-й съезд"
+                } else {
+                    "Въезд на кольцо"
+                }
+
+                VoiceLocale.EN -> if (roundaboutExitCount > 0) {
+                    "Roundabout ${formatEnglishOrdinal(roundaboutExitCount)} exit"
+                } else {
+                    "Enter roundabout"
+                }
+            }
+        }
+        return when (locale) {
+            VoiceLocale.RU -> when (type) {
+                RouteManeuverType.TURN_LEFT -> "Налево"
+                RouteManeuverType.TURN_RIGHT -> "Направо"
+                RouteManeuverType.KEEP_LEFT -> "Держитесь левее"
+                RouteManeuverType.KEEP_RIGHT -> "Держитесь правее"
+                RouteManeuverType.U_TURN -> "Разворот"
+                RouteManeuverType.ARRIVE_GOAL -> "Финиш маршрута"
+            }
+
+            VoiceLocale.EN -> when (type) {
+                RouteManeuverType.TURN_LEFT -> "Turn left"
+                RouteManeuverType.TURN_RIGHT -> "Turn right"
+                RouteManeuverType.KEEP_LEFT -> "Keep left"
+                RouteManeuverType.KEEP_RIGHT -> "Keep right"
+                RouteManeuverType.U_TURN -> "U-turn"
+                RouteManeuverType.ARRIVE_GOAL -> "Arrive at destination"
+            }
+        }
+    }
+
+    // INVARIANT: ADR-006 §5.2 — never leak street names or verbal instructions into logs/breadcrumbs.
+    override fun toString(): String = "UpcomingManeuver(<redacted>)"
 }
 
 data class RouteProgress(
@@ -40,7 +110,12 @@ data class RouteProgress(
     val totalRouteMeters: Double,
     val nextManeuver: RouteManeuver?,
     val distanceToNextManeuverMeters: Double?,
-)
+    val nextUpcomingManeuver: UpcomingManeuver? = null,
+    val thenManeuver: UpcomingManeuver? = null,
+) {
+    // INVARIANT: ADR-006 §5.2 — prevent nested maneuver/street leaks in logs/breadcrumbs.
+    override fun toString(): String = "RouteProgress(<redacted>)"
+}
 
 object RouteManeuverExtractor {
     const val HEADING_WINDOW_METERS: Double = 25.0
@@ -52,6 +127,7 @@ object RouteManeuverExtractor {
     const val LOCAL_SEARCH_FORWARD_METERS: Double = 250.0
     const val CLOSED_LOOP_ENDPOINT_THRESHOLD_METERS: Double = 80.0
     const val LOOP_START_WINDOW_METERS: Double = 250.0
+    const val THEN_MANEUVER_MAX_GAP_METERS: Double = 180.0
 
     private const val EARTH_RADIUS_METERS: Double = 6_371_008.8
     private const val METERS_PER_DEG_LAT: Double = 111_320.0
@@ -74,7 +150,97 @@ object RouteManeuverExtractor {
             encoded = route.encodedPolyline,
             precision = route.polylinePrecision,
         )
+        if (route.maneuvers.isNotEmpty()) {
+            val odinConverted = extractFromOdin(route.maneuvers, points)
+            if (odinConverted.isNotEmpty()) return odinConverted
+        }
         return extractFromPoints(points)
+    }
+
+    fun extractFromOdin(
+        odinManeuvers: List<OdinRouteManeuver>,
+        routePoints: List<GeoCoordinate>,
+    ): List<RouteManeuver> {
+        if (odinManeuvers.isEmpty()) return emptyList()
+        val validPoints = filterValidPoints(routePoints)
+        val cumDist = if (validPoints.size >= 2) buildCumulativeDistances(validPoints) else DoubleArray(0)
+        val totalDistance = if (cumDist.isNotEmpty()) cumDist.last() else odinManeuvers.sumOf { it.lengthMeters }
+
+        val converted = ArrayList<RouteManeuver>(odinManeuvers.size)
+        var nextId = 0
+        var fallbackAlong = 0.0
+        var idx = 0
+        while (idx < odinManeuvers.size) {
+            val odin = odinManeuvers[idx]
+            val alongMeters = if (cumDist.isNotEmpty() && odin.beginShapeIndex in cumDist.indices) {
+                cumDist[odin.beginShapeIndex]
+            } else {
+                fallbackAlong.coerceIn(0.0, maxOf(0.0, totalDistance))
+            }
+            fallbackAlong += odin.lengthMeters
+
+            if (shouldSkipOdinManeuver(odin.type)) {
+                idx++
+                continue
+            }
+
+            // Merge immediate ROUNDABOUT_EXIT street name into ROUNDABOUT_ENTER and skip redundant exit step.
+            var resolvedStreet = odin.streetName?.trim()?.takeIf { it.isNotEmpty() }
+            var resolvedExitCount = odin.roundaboutExitCount
+            if (odin.type == OdinManeuverType.ROUNDABOUT_ENTER && idx + 1 < odinManeuvers.size) {
+                val following = odinManeuvers[idx + 1]
+                if (following.type == OdinManeuverType.ROUNDABOUT_EXIT) {
+                    if (resolvedStreet == null) {
+                        resolvedStreet = following.streetName?.trim()?.takeIf { it.isNotEmpty() }
+                    }
+                    if (resolvedExitCount == 0 && following.roundaboutExitCount > 0) {
+                        resolvedExitCount = following.roundaboutExitCount
+                    }
+                    fallbackAlong += following.lengthMeters
+                    idx++
+                }
+            }
+
+            val (mappedType, syntheticAngle) = mapOdinType(odin.type)
+            val coord = odin.coordinate
+                ?: validPoints.getOrNull(odin.beginShapeIndex)
+                ?: validPoints.lastOrNull()
+                ?: GeoCoordinate(0.0, 0.0)
+
+            converted.add(
+                RouteManeuver(
+                    id = nextId++,
+                    type = mappedType,
+                    alongRouteMeters = alongMeters,
+                    lat = coord.latDeg,
+                    lon = coord.lonDeg,
+                    turnAngleDeg = syntheticAngle,
+                    odinType = odin.type,
+                    streetName = resolvedStreet,
+                    roundaboutExitCount = resolvedExitCount,
+                    verbalInstruction = odin.verbalInstruction?.trim()?.takeIf { it.isNotEmpty() },
+                ),
+            )
+            idx++
+        }
+
+        if (converted.isEmpty() && validPoints.size < 2) return emptyList()
+
+        if (converted.lastOrNull()?.type != RouteManeuverType.ARRIVE_GOAL && validPoints.isNotEmpty()) {
+            val goal = validPoints.last()
+            converted.add(
+                RouteManeuver(
+                    id = nextId,
+                    type = RouteManeuverType.ARRIVE_GOAL,
+                    alongRouteMeters = totalDistance,
+                    lat = goal.latDeg,
+                    lon = goal.lonDeg,
+                    turnAngleDeg = 0.0,
+                    odinType = OdinManeuverType.DESTINATION,
+                ),
+            )
+        }
+        return converted
     }
 
     fun extractFromPoints(points: List<GeoCoordinate>): List<RouteManeuver> {
@@ -314,8 +480,25 @@ object RouteManeuverExtractor {
             ?: ProjectionMatch(alongRouteMeters = 0.0, crossTrackMeters = 0.0)
 
         val clampedAlong = resolved.alongRouteMeters.coerceIn(0.0, totalDistance)
-        val nextManeuver = maneuvers.firstOrNull { it.alongRouteMeters >= clampedAlong }
+        val nextIndex = maneuvers.indexOfFirst { it.alongRouteMeters >= clampedAlong }
+        val nextManeuver = if (nextIndex >= 0) maneuvers[nextIndex] else null
         val distanceToNext = nextManeuver?.let { (it.alongRouteMeters - clampedAlong).coerceAtLeast(0.0) }
+        val nextUpcoming = if (nextManeuver != null && distanceToNext != null) {
+            nextManeuver.toUpcoming(distanceToNext)
+        } else {
+            null
+        }
+        val thenManeuver = if (nextIndex >= 0 && nextIndex + 1 < maneuvers.size && nextManeuver != null) {
+            val second = maneuvers[nextIndex + 1]
+            val gapMeters = (second.alongRouteMeters - nextManeuver.alongRouteMeters).coerceAtLeast(0.0)
+            if (gapMeters <= THEN_MANEUVER_MAX_GAP_METERS) {
+                second.toUpcoming(gapMeters)
+            } else {
+                null
+            }
+        } else {
+            null
+        }
 
         return RouteProgress(
             alongRouteMeters = clampedAlong,
@@ -324,8 +507,67 @@ object RouteManeuverExtractor {
             totalRouteMeters = totalDistance,
             nextManeuver = nextManeuver,
             distanceToNextManeuverMeters = distanceToNext,
+            nextUpcomingManeuver = nextUpcoming,
+            thenManeuver = thenManeuver,
         )
     }
+
+    private fun shouldSkipOdinManeuver(type: OdinManeuverType): Boolean = when (type) {
+        OdinManeuverType.NONE,
+        OdinManeuverType.START,
+        OdinManeuverType.START_RIGHT,
+        OdinManeuverType.START_LEFT,
+        OdinManeuverType.BECOMES,
+        OdinManeuverType.CONTINUE,
+        OdinManeuverType.STAY_STRAIGHT,
+        -> true
+
+        else -> false
+    }
+
+    private fun mapOdinType(type: OdinManeuverType): Pair<RouteManeuverType, Double> = when (type) {
+        OdinManeuverType.SHARP_LEFT -> RouteManeuverType.TURN_LEFT to -125.0
+        OdinManeuverType.LEFT,
+        OdinManeuverType.RAMP_LEFT,
+        OdinManeuverType.EXIT_LEFT,
+        -> RouteManeuverType.TURN_LEFT to -90.0
+
+        OdinManeuverType.SLIGHT_LEFT,
+        OdinManeuverType.STAY_LEFT,
+        OdinManeuverType.MERGE_LEFT,
+        -> RouteManeuverType.KEEP_LEFT to -40.0
+
+        OdinManeuverType.SHARP_RIGHT -> RouteManeuverType.TURN_RIGHT to 125.0
+        OdinManeuverType.RIGHT,
+        OdinManeuverType.RAMP_RIGHT,
+        OdinManeuverType.EXIT_RIGHT,
+        OdinManeuverType.ROUNDABOUT_ENTER,
+        OdinManeuverType.ROUNDABOUT_EXIT,
+        -> RouteManeuverType.TURN_RIGHT to 90.0
+
+        OdinManeuverType.U_TURN_LEFT -> RouteManeuverType.U_TURN to -180.0
+        OdinManeuverType.U_TURN_RIGHT -> RouteManeuverType.U_TURN to 180.0
+
+        OdinManeuverType.DESTINATION,
+        OdinManeuverType.DESTINATION_RIGHT,
+        OdinManeuverType.DESTINATION_LEFT,
+        -> RouteManeuverType.ARRIVE_GOAL to 0.0
+
+        else -> RouteManeuverType.KEEP_RIGHT to 40.0
+    }
+
+    private fun RouteManeuver.toUpcoming(distanceMeters: Double): UpcomingManeuver =
+        UpcomingManeuver(
+            id = id,
+            type = type,
+            odinType = odinType,
+            alongRouteMeters = alongRouteMeters,
+            distanceMeters = distanceMeters,
+            streetName = streetName,
+            roundaboutExitCount = roundaboutExitCount,
+            verbalInstruction = verbalInstruction,
+            turnAngleDeg = turnAngleDeg,
+        )
 
     private fun classifyTurn(deltaDeg: Double): RouteManeuverType? {
         val absDelta = abs(deltaDeg)
@@ -446,6 +688,20 @@ class RideVoiceCueEngine(
         maxConfirmedMidRouteAlongMeters = 0.0
     }
 
+    fun onRouteRecalculated(locale: VoiceLocale = this.locale): RideVoiceUtterance {
+        announcedPreTurnManeuverIds.clear()
+        announcedTurnNowManeuverIds.clear()
+        lastTurnCueAtMs = null
+        maxConfirmedMidRouteAlongMeters = 0.0
+        return RideVoiceUtterance(
+            text = when (locale) {
+                VoiceLocale.RU -> "Маршрут перестроен"
+                VoiceLocale.EN -> "Route recalculated"
+            },
+            interruptCurrent = true,
+        )
+    }
+
     fun onRideStarted(): RideVoiceUtterance = RideVoiceUtterance(
         text = when (locale) {
             VoiceLocale.RU -> "Поездка начата. Хорошей дороги."
@@ -517,7 +773,8 @@ class RideVoiceCueEngine(
             }
 
             // 1. Immediate turn-now cue (<= 35 m) takes priority and interrupts current TTS.
-            for (maneuver in maneuvers) {
+            for (i in maneuvers.indices) {
+                val maneuver = maneuvers[i]
                 if (maneuver.id in announcedTurnNowManeuverIds) continue
                 val distanceToManeuver = maneuver.alongRouteMeters - alongRouteMeters
                 if (distanceToManeuver >= -PAST_MANEUVER_GRACE_METERS &&
@@ -533,15 +790,17 @@ class RideVoiceCueEngine(
                     announcedTurnNowManeuverIds.add(maneuver.id)
                     announcedPreTurnManeuverIds.add(maneuver.id)
                     lastTurnCueAtMs = nowMs
+                    val closeNext = findCloseThenManeuver(maneuvers, i)
                     return RideVoiceUtterance(
-                        text = formatTurnNow(maneuver.type),
+                        text = formatTurnNow(maneuver, closeNext),
                         interruptCurrent = true,
                     )
                 }
             }
 
             // 2. Pre-turn advance warning (90..165 m).
-            for (maneuver in maneuvers) {
+            for (i in maneuvers.indices) {
+                val maneuver = maneuvers[i]
                 if (maneuver.id in announcedPreTurnManeuverIds || maneuver.id in announcedTurnNowManeuverIds) {
                     continue
                 }
@@ -549,8 +808,9 @@ class RideVoiceCueEngine(
                 if (distanceToManeuver in PRE_TURN_MIN_METERS..PRE_TURN_MAX_METERS) {
                     announcedPreTurnManeuverIds.add(maneuver.id)
                     lastTurnCueAtMs = nowMs
+                    val closeNext = findCloseThenManeuver(maneuvers, i)
                     return RideVoiceUtterance(
-                        text = formatPreTurn(maneuver.type),
+                        text = formatPreTurn(maneuver, closeNext),
                         interruptCurrent = false,
                     )
                 }
@@ -581,43 +841,154 @@ class RideVoiceCueEngine(
         return null
     }
 
-    private fun formatPreTurn(type: RouteManeuverType): String = when (locale) {
-        VoiceLocale.RU -> when (type) {
-            RouteManeuverType.TURN_LEFT -> "Через 150 метров поверните налево"
-            RouteManeuverType.TURN_RIGHT -> "Через 150 метров поверните направо"
-            RouteManeuverType.KEEP_LEFT -> "Через 150 метров держитесь левее"
-            RouteManeuverType.KEEP_RIGHT -> "Через 150 метров держитесь правее"
-            RouteManeuverType.U_TURN -> "Через 150 метров выполните разворот"
-            RouteManeuverType.ARRIVE_GOAL -> "Через 150 метров финиш маршрута"
-        }
-
-        VoiceLocale.EN -> when (type) {
-            RouteManeuverType.TURN_LEFT -> "In 150 meters, turn left"
-            RouteManeuverType.TURN_RIGHT -> "In 150 meters, turn right"
-            RouteManeuverType.KEEP_LEFT -> "In 150 meters, keep left"
-            RouteManeuverType.KEEP_RIGHT -> "In 150 meters, keep right"
-            RouteManeuverType.U_TURN -> "In 150 meters, make a U-turn"
-            RouteManeuverType.ARRIVE_GOAL -> "In 150 meters, arrive at destination"
-        }
+    private fun findCloseThenManeuver(
+        maneuvers: List<RouteManeuver>,
+        currentIndex: Int,
+    ): RouteManeuver? {
+        if (currentIndex + 1 >= maneuvers.size) return null
+        val current = maneuvers[currentIndex]
+        val next = maneuvers[currentIndex + 1]
+        val gap = next.alongRouteMeters - current.alongRouteMeters
+        return if (gap >= 0.0 && gap <= RouteManeuverExtractor.THEN_MANEUVER_MAX_GAP_METERS) next else null
     }
 
-    private fun formatTurnNow(type: RouteManeuverType): String = when (locale) {
-        VoiceLocale.RU -> when (type) {
-            RouteManeuverType.TURN_LEFT -> "Поверните налево"
-            RouteManeuverType.TURN_RIGHT -> "Поверните направо"
-            RouteManeuverType.KEEP_LEFT -> "Держитесь левее"
-            RouteManeuverType.KEEP_RIGHT -> "Держитесь правее"
-            RouteManeuverType.U_TURN -> "Выполните разворот"
-            RouteManeuverType.ARRIVE_GOAL -> "Вы прибыли к финишу маршрута"
-        }
+    private fun formatPreTurn(maneuver: RouteManeuver, thenManeuver: RouteManeuver?): String {
+        val street = maneuver.streetName?.trim()?.takeIf { it.isNotEmpty() }
+        val isRoundabout = maneuver.roundaboutExitCount > 0 || maneuver.odinType == OdinManeuverType.ROUNDABOUT_ENTER
+        val base = when (locale) {
+            VoiceLocale.RU -> {
+                val core = if (isRoundabout) {
+                    if (maneuver.roundaboutExitCount > 0) {
+                        "Через 150 метров на кольце ${maneuver.roundaboutExitCount}-й съезд"
+                    } else {
+                        "Через 150 метров въезд на кольцо"
+                    }
+                } else {
+                    when (maneuver.type) {
+                        RouteManeuverType.TURN_LEFT -> "Через 150 метров поверните налево"
+                        RouteManeuverType.TURN_RIGHT -> "Через 150 метров поверните направо"
+                        RouteManeuverType.KEEP_LEFT -> "Через 150 метров держитесь левее"
+                        RouteManeuverType.KEEP_RIGHT -> "Через 150 метров держитесь правее"
+                        RouteManeuverType.U_TURN -> "Через 150 метров выполните разворот"
+                        RouteManeuverType.ARRIVE_GOAL -> "Через 150 метров финиш маршрута"
+                    }
+                }
+                if (street != null && maneuver.type != RouteManeuverType.ARRIVE_GOAL) "$core на $street" else core
+            }
 
-        VoiceLocale.EN -> when (type) {
-            RouteManeuverType.TURN_LEFT -> "Turn left now"
-            RouteManeuverType.TURN_RIGHT -> "Turn right now"
-            RouteManeuverType.KEEP_LEFT -> "Keep left"
-            RouteManeuverType.KEEP_RIGHT -> "Keep right"
-            RouteManeuverType.U_TURN -> "Make a U-turn now"
-            RouteManeuverType.ARRIVE_GOAL -> "You have arrived at your destination"
+            VoiceLocale.EN -> {
+                val core = if (isRoundabout) {
+                    if (maneuver.roundaboutExitCount > 0) {
+                        "In 150 meters, at the roundabout take the ${formatEnglishOrdinal(maneuver.roundaboutExitCount)} exit"
+                    } else {
+                        "In 150 meters, enter the roundabout"
+                    }
+                } else {
+                    when (maneuver.type) {
+                        RouteManeuverType.TURN_LEFT -> "In 150 meters, turn left"
+                        RouteManeuverType.TURN_RIGHT -> "In 150 meters, turn right"
+                        RouteManeuverType.KEEP_LEFT -> "In 150 meters, keep left"
+                        RouteManeuverType.KEEP_RIGHT -> "In 150 meters, keep right"
+                        RouteManeuverType.U_TURN -> "In 150 meters, make a U-turn"
+                        RouteManeuverType.ARRIVE_GOAL -> "In 150 meters, arrive at destination"
+                    }
+                }
+                if (street != null && maneuver.type != RouteManeuverType.ARRIVE_GOAL) "$core onto $street" else core
+            }
+        }
+        return appendThenClause(base, thenManeuver)
+    }
+
+    private fun formatTurnNow(maneuver: RouteManeuver, thenManeuver: RouteManeuver?): String {
+        val street = maneuver.streetName?.trim()?.takeIf { it.isNotEmpty() }
+        val isRoundabout = maneuver.roundaboutExitCount > 0 || maneuver.odinType == OdinManeuverType.ROUNDABOUT_ENTER
+        val base = when (locale) {
+            VoiceLocale.RU -> {
+                val core = if (isRoundabout) {
+                    if (maneuver.roundaboutExitCount > 0) {
+                        "На кольце ${maneuver.roundaboutExitCount}-й съезд"
+                    } else {
+                        "Въезд на кольцо"
+                    }
+                } else {
+                    when (maneuver.type) {
+                        RouteManeuverType.TURN_LEFT -> "Поверните налево"
+                        RouteManeuverType.TURN_RIGHT -> "Поверните направо"
+                        RouteManeuverType.KEEP_LEFT -> "Держитесь левее"
+                        RouteManeuverType.KEEP_RIGHT -> "Держитесь правее"
+                        RouteManeuverType.U_TURN -> "Выполните разворот"
+                        RouteManeuverType.ARRIVE_GOAL -> "Вы прибыли к финишу маршрута"
+                    }
+                }
+                if (street != null && maneuver.type != RouteManeuverType.ARRIVE_GOAL) "$core на $street" else core
+            }
+
+            VoiceLocale.EN -> {
+                val core = if (isRoundabout) {
+                    if (maneuver.roundaboutExitCount > 0) {
+                        "At the roundabout, take the ${formatEnglishOrdinal(maneuver.roundaboutExitCount)} exit"
+                    } else {
+                        "Enter the roundabout"
+                    }
+                } else {
+                    when (maneuver.type) {
+                        RouteManeuverType.TURN_LEFT -> "Turn left now"
+                        RouteManeuverType.TURN_RIGHT -> "Turn right now"
+                        RouteManeuverType.KEEP_LEFT -> "Keep left"
+                        RouteManeuverType.KEEP_RIGHT -> "Keep right"
+                        RouteManeuverType.U_TURN -> "Make a U-turn now"
+                        RouteManeuverType.ARRIVE_GOAL -> "You have arrived at your destination"
+                    }
+                }
+                if (street != null && maneuver.type != RouteManeuverType.ARRIVE_GOAL) "$core onto $street" else core
+            }
+        }
+        return appendThenClause(base, thenManeuver)
+    }
+
+    private fun appendThenClause(base: String, thenManeuver: RouteManeuver?): String {
+        if (thenManeuver == null) return base
+        val isRoundabout = thenManeuver.roundaboutExitCount > 0 || thenManeuver.odinType == OdinManeuverType.ROUNDABOUT_ENTER
+        return when (locale) {
+            VoiceLocale.RU -> {
+                val action = if (isRoundabout) {
+                    if (thenManeuver.roundaboutExitCount > 0) {
+                        "на кольце ${thenManeuver.roundaboutExitCount}-й съезд"
+                    } else {
+                        "въезд на кольцо"
+                    }
+                } else {
+                    when (thenManeuver.type) {
+                        RouteManeuverType.TURN_LEFT -> "поверните налево"
+                        RouteManeuverType.TURN_RIGHT -> "поверните направо"
+                        RouteManeuverType.KEEP_LEFT -> "держитесь левее"
+                        RouteManeuverType.KEEP_RIGHT -> "держитесь правее"
+                        RouteManeuverType.U_TURN -> "выполните разворот"
+                        RouteManeuverType.ARRIVE_GOAL -> "финиш маршрута"
+                    }
+                }
+                "$base. Затем $action"
+            }
+
+            VoiceLocale.EN -> {
+                val action = if (isRoundabout) {
+                    if (thenManeuver.roundaboutExitCount > 0) {
+                        "at the roundabout take the ${formatEnglishOrdinal(thenManeuver.roundaboutExitCount)} exit"
+                    } else {
+                        "enter the roundabout"
+                    }
+                } else {
+                    when (thenManeuver.type) {
+                        RouteManeuverType.TURN_LEFT -> "turn left"
+                        RouteManeuverType.TURN_RIGHT -> "turn right"
+                        RouteManeuverType.KEEP_LEFT -> "keep left"
+                        RouteManeuverType.KEEP_RIGHT -> "keep right"
+                        RouteManeuverType.U_TURN -> "make a U-turn"
+                        RouteManeuverType.ARRIVE_GOAL -> "arrive at destination"
+                    }
+                }
+                "$base, then $action"
+            }
         }
     }
 
@@ -668,6 +1039,49 @@ class RideVoiceCueEngine(
             val whole = tenths / 10L
             val frac = tenths % 10L
             return "$whole$decimalSeparator$frac"
+        }
+    }
+}
+
+private fun formatEnglishOrdinal(n: Int): String {
+    val safe = n.coerceAtLeast(1)
+    val mod100 = safe % 100
+    val suffix = when {
+        mod100 in 11..13 -> "th"
+        safe % 10 == 1 -> "st"
+        safe % 10 == 2 -> "nd"
+        safe % 10 == 3 -> "rd"
+        else -> "th"
+    }
+    return "$safe$suffix"
+}
+
+private fun formatLockScreenDistance(distanceMeters: Double, locale: VoiceLocale): String {
+    if (distanceMeters < 10.0) return ""
+    return if (distanceMeters >= 1_000.0) {
+        val tenths = ((distanceMeters / 1_000.0).coerceIn(0.0, 999_999.9) * 10.0).roundToLong()
+        val whole = tenths / 10L
+        val frac = tenths % 10L
+        when (locale) {
+            VoiceLocale.RU -> "Через $whole.$frac км"
+            VoiceLocale.EN -> "In $whole.$frac km"
+        }
+    } else {
+        val rounded = if (distanceMeters >= 100.0) {
+            ((distanceMeters / 10.0).roundToInt() * 10).coerceAtLeast(10)
+        } else {
+            ((distanceMeters / 5.0).roundToInt() * 5).coerceAtLeast(10)
+        }
+        if (rounded >= 1_000) {
+            when (locale) {
+                VoiceLocale.RU -> "Через 1.0 км"
+                VoiceLocale.EN -> "In 1.0 km"
+            }
+        } else {
+            when (locale) {
+                VoiceLocale.RU -> "Через $rounded м"
+                VoiceLocale.EN -> "In $rounded m"
+            }
         }
     }
 }

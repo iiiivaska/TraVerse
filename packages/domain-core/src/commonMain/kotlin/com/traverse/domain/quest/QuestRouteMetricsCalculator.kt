@@ -165,6 +165,35 @@ object QuestRouteMetricsCalculator {
         return points
     }
 
+    fun encodePolyline(
+        points: List<GeoCoordinate>,
+        precision: Int = Route.DEFAULT_POLYLINE_PRECISION,
+    ): String {
+        if (points.isEmpty()) return ""
+        val factor = 10.0.pow(precision.coerceIn(5, 6))
+        val out = StringBuilder(points.size * 8)
+        var prevLat = 0L
+        var prevLon = 0L
+        for (pt in points) {
+            val lat = kotlin.math.round(pt.latDeg * factor).toLong()
+            val lon = kotlin.math.round(pt.lonDeg * factor).toLong()
+            appendEncodedSignedDelta(out, lat - prevLat)
+            appendEncodedSignedDelta(out, lon - prevLon)
+            prevLat = lat
+            prevLon = lon
+        }
+        return out.toString()
+    }
+
+    private fun appendEncodedSignedDelta(out: StringBuilder, delta: Long) {
+        var value = if (delta < 0L) (delta shl 1).inv() else (delta shl 1)
+        while (value >= 0x20L) {
+            out.append((((0x20L or (value and 0x1FL)) + 63L).toInt()).toChar())
+            value = value ushr 5
+        }
+        out.append(((value + 63L).toInt()).toChar())
+    }
+
     fun fogQuestWaypoints(
         center: GeoCoordinate,
         bbox: RegionBBox?,
