@@ -222,7 +222,10 @@ class ElevationProfileScrubber private constructor(
             }
 
             val lat = (latDeg[segLo] + (latDeg[segHi] - latDeg[segLo]) * t).coerceIn(-90.0, 90.0)
-            val lon = (lonDeg[segLo] + (lonDeg[segHi] - lonDeg[segLo]) * t).coerceIn(-180.0, 180.0)
+            var dLon = lonDeg[segHi] - lonDeg[segLo]
+            if (dLon > 180.0) dLon -= 360.0 else if (dLon < -180.0) dLon += 360.0
+            var lon = lonDeg[segLo] + dLon * t
+            if (lon > 180.0) lon -= 360.0 else if (lon < -180.0) lon += 360.0
             val ele = elevationsMeters[segLo] + (elevationsMeters[segHi] - elevationsMeters[segLo]) * t
 
             val rawGrade = if (segLen >= 1.0) {

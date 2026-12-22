@@ -119,4 +119,26 @@ class ElevationProfileScrubberTest {
         assertTrue(abs(summit.elevationMeters - 300.0) < 0.1, "Exact O(log N) polyline lookup must hit sharp summit, got ${summit.elevationMeters}")
         assertTrue(abs(summit.distanceKm - 5.0) < 0.02)
     }
+
+    @Test
+    fun interpolatesShortestArcAcrossAntimeridianWithoutJumpingToZeroLongitude() {
+        val points = listOf(
+            GeoCoordinate(66.0, 179.999),
+            GeoCoordinate(66.0, -179.999),
+        )
+        val scrubber = ElevationProfileScrubber.build(points, listOf(50.0, 70.0))
+        val mid = scrubber.sampleAt(0.5)
+        assertNotNull(mid)
+        assertTrue(abs(mid.coordinate.lonDeg) >= 179.999, "Antimeridian midpoint must stay near ±180°, got ${mid.coordinate.lonDeg}")
+        assertTrue(abs(mid.coordinate.latDeg - 66.0) < 1e-6)
+        assertTrue(abs(mid.elevationMeters - 60.0) < 0.1)
+
+        val quarter = scrubber.sampleAt(0.25)
+        assertNotNull(quarter)
+        assertTrue(quarter.coordinate.lonDeg > 179.999, "Quarter point must lie on +179.9995°, got ${quarter.coordinate.lonDeg}")
+
+        val threeQuarter = scrubber.sampleAt(0.75)
+        assertNotNull(threeQuarter)
+        assertTrue(threeQuarter.coordinate.lonDeg < -179.999, "Three-quarter point must lie on -179.9995°, got ${threeQuarter.coordinate.lonDeg}")
+    }
 }
