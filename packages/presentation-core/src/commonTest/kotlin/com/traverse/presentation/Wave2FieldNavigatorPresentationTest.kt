@@ -4,6 +4,7 @@ import com.traverse.domain.entitlements.EntitlementEngine
 import com.traverse.domain.model.Bike
 import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.HexId
+import com.traverse.domain.model.IntegrityFlag
 import com.traverse.domain.model.MaintenanceSchedule
 import com.traverse.domain.model.OdinManeuverType
 import com.traverse.domain.model.RegionPack
@@ -11,6 +12,7 @@ import com.traverse.domain.model.Ride
 import com.traverse.domain.model.RideProvenance
 import com.traverse.domain.model.Route
 import com.traverse.domain.model.RouteManeuver
+import com.traverse.domain.model.SavedRoute
 import com.traverse.domain.model.SavedRouteSource
 import com.traverse.domain.model.SourceProvider
 import com.traverse.domain.model.Track
@@ -32,6 +34,8 @@ import com.traverse.presentation.atlas.AtlasMapEffect
 import com.traverse.presentation.atlas.AtlasMapIntent
 import com.traverse.presentation.atlas.AtlasMapViewModel
 import com.traverse.presentation.atlas.InMemoryRegionPackHexIndex
+import com.traverse.presentation.atlas.InMemorySavedRouteLibraryPort
+import com.traverse.presentation.atlas.SavedRouteLibraryPort
 import com.traverse.presentation.history.RideDetailEffect
 import com.traverse.presentation.history.RideDetailIntent
 import com.traverse.presentation.history.RideDetailViewModel
@@ -45,6 +49,7 @@ import com.traverse.presentation.ride.ActiveRideHudIntent
 import com.traverse.presentation.ride.ActiveRideHudViewModel
 import com.traverse.presentation.ride.RideRecordingPhase
 import com.traverse.presentation.summary.PostRideSummaryIntent
+import com.traverse.presentation.summary.PostRideSummaryModel
 import com.traverse.presentation.summary.PostRideSummaryViewModel
 import com.traverse.presentation.testsupport.FakeCircleClipperPort
 import com.traverse.presentation.testsupport.FakeClock
@@ -56,6 +61,7 @@ import com.traverse.presentation.timelapse.AtlasTimeLapseEffect
 import com.traverse.presentation.timelapse.AtlasTimeLapseIntent
 import com.traverse.presentation.timelapse.AtlasTimeLapseViewModel
 import com.traverse.presentation.timelapse.TimeLapsePeriodFilter
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
@@ -746,6 +752,369 @@ class Wave2FieldNavigatorPresentationTest {
             assertEquals(TimeLapsePeriodFilter.ALL_TIME, vm.uiState.value.periodFilter)
 
             effJob.cancel()
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun postRideSummaryCountsOnlyNewlyUnlockedHexesOnRepeatRideAndSupportsPrecomputedSummary() = runTest {
+        val storage = FakeStoragePort()
+        storage.saveRegionPack(
+            RegionPack(
+                packId = "by-hm-minsk",
+                name = "Минск",
+                packVersion = "v1",
+                graphEpochId = "epoch-minsk",
+                hexDenominatorVersion = 1,
+                valhallaTileIds = listOf("2/000/820/133"),
+                sizeBytes = 61L * 1024L * 1024L,
+                isDownloaded = true,
+                isHomePack = true,
+                totalRideableHexCount = 100L,
+            ),
+        )
+        val firstRideId = UuidV7.generate(1_759_000_000_000L)
+        val repeatRideId = UuidV7.generate(1_760_000_000_000L)
+        storage.saveRide(
+            Ride(
+                id = firstRideId,
+                riderId = riderId,
+                startedAtMs = 1_759_000_000_000L,
+                endedAtMs = 1_759_000_600_000L,
+                distanceMeters = 3_000.0,
+                startH3Res8 = startRes8,
+                unlockedHexIds = setOf(hex1, hex2),
+                provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
+            ),
+        )
+        storage.saveRide(
+            Ride(
+                id = repeatRideId,
+                riderId = riderId,
+                startedAtMs = 1_760_000_000_000L,
+                endedAtMs = 1_760_000_600_000L,
+                distanceMeters = 3_000.0,
+                startH3Res8 = startRes8,
+                unlockedHexIds = setOf(hex1, hex2),
+                provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
+            ),
+        )
+
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = PostRideSummaryViewModel(
+                storagePort = storage,
+                circleClipper = FakeCircleClipperPort(),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+            )
+            // Repeat ride over previously unlocked hexes -> 0 new hexes and cityPercentBefore == cityPercentAfter
+            vm.onIntent(PostRideSummaryIntent.LoadRide(repeatRideId))
+            advanceUntilIdle()
+            val repeatSummary = assertNotNull(vm.uiState.value.summaryModel)
+            assertEquals(0, repeatSummary.newHexesCount)
+            assertEquals(2.0, repeatSummary.cityPercentAfter, 1e-6)
+            assertEquals(repeatSummary.cityPercentAfter, repeatSummary.cityPercentBefore, 1e-6)
+
+            // Precomputed summary passed via LoadRide is honored
+            val customPrecomputed = repeatSummary.copy(
+                defaultTitle = "Из HUD",
+                largestClusterDelta = 5,
+            )
+            vm.onIntent(PostRideSummaryIntent.LoadRide(repeatRideId, precomputedSummary = customPrecomputed))
+            advanceUntilIdle()
+            assertEquals("Из HUD", vm.uiState.value.summaryModel?.defaultTitle)
+            assertEquals(5, vm.uiState.value.summaryModel?.largestClusterDelta)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun postRideSummaryExcludesTenMinutePauseFromActiveDurationAndUpdatesOnDescentOverride() = runTest {
+        val storage = FakeStoragePort()
+        val rideId = UuidV7.generate(1_760_000_000_000L)
+        val t0 = 1_760_000_000_000L
+        // 2 minutes moving (60s seg 0 + 60s seg 1) separated by a 10-minute manual pause gap (600s) + quarantined segment
+        val track = Track(
+            id = UuidV7.generate(t0 + 1L),
+            rideId = rideId,
+            segments = listOf(
+                TrackSegment(
+                    index = 0,
+                    points = listOf(
+                        TrackPoint(53.9000, 27.5500, timestampMs = t0, altitudeMeters = 200.0, speedMps = 6.0),
+                        TrackPoint(53.9032, 27.5500, timestampMs = t0 + 60_000L, altitudeMeters = 210.0, speedMps = 6.0),
+                    ),
+                ),
+                // 10-minute pause gap between t0+60s and t0+660s
+                TrackSegment(
+                    index = 1,
+                    points = listOf(
+                        TrackPoint(53.9032, 27.5500, timestampMs = t0 + 660_000L, altitudeMeters = 210.0, speedMps = 6.0),
+                        TrackPoint(53.9064, 27.5500, timestampMs = t0 + 720_000L, altitudeMeters = 225.0, speedMps = 6.0),
+                    ),
+                ),
+                TrackSegment(
+                    index = 2,
+                    points = listOf(
+                        TrackPoint(53.9064, 27.5500, timestampMs = t0 + 720_000L, altitudeMeters = 225.0, speedMps = 14.0),
+                        TrackPoint(53.9096, 27.5500, timestampMs = t0 + 750_000L, altitudeMeters = 240.0, speedMps = 14.0),
+                    ),
+                    suspectedMotorized = true,
+                ),
+            ),
+        )
+        storage.saveRide(
+            Ride(
+                id = rideId,
+                riderId = riderId,
+                startedAtMs = t0,
+                endedAtMs = t0 + 750_000L,
+                distanceMeters = 711.0,
+                startH3Res8 = startRes8,
+                unlockedHexIds = setOf(hex1),
+                track = track,
+                provenance = RideProvenance(
+                    sourceProvider = SourceProvider.NATIVE_GPS,
+                    integrityFlag = IntegrityFlag.TRIMMED_MOTORIZED,
+                ),
+            ),
+        )
+
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = PostRideSummaryViewModel(
+                storagePort = storage,
+                circleClipper = FakeCircleClipperPort(),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+                trackHexResolver = { setOf(hex2) },
+            )
+            vm.onIntent(PostRideSummaryIntent.LoadRide(rideId))
+            advanceUntilIdle()
+
+            val summaryBefore = assertNotNull(vm.uiState.value.summaryModel)
+            // Only the 2 clean 60s segments count -> 120_000 ms (NOT 750_000 ms!)
+            assertEquals(120_000L, summaryBefore.activeDurationMs)
+            // 711 m in 120 s = ~21.33 km/h (NOT ~3.4 km/h!)
+            assertTrue(summaryBefore.averageSpeedKmh > 20.0 && summaryBefore.averageSpeedKmh < 23.0)
+            assertEquals(25.0, summaryBefore.elevationGainMeters, 1e-6)
+
+            // Overriding quarantined descent restores segment 2 (+30s, +15m elevation gain, higher distance & avg speed)
+            vm.onIntent(PostRideSummaryIntent.OverrideQuarantinedDescent)
+            advanceUntilIdle()
+            val summaryAfter = assertNotNull(vm.uiState.value.summaryModel)
+            assertFalse(summaryAfter.hasQuarantinedSegments)
+            assertEquals(150_000L, summaryAfter.activeDurationMs)
+            assertEquals(40.0, summaryAfter.elevationGainMeters, 1e-6)
+            assertTrue(summaryAfter.averageSpeedKmh > summaryBefore.averageSpeedKmh)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun atlasMapClearRouteCancelsInFlightSavedRouteAndPastRideLoadAndSelectRegionPackResetsGazetteer() = runTest {
+        val clock = FakeClock(1_760_000_000_000L)
+        val storage = FakeStoragePort()
+        val moscowPack = RegionPack(
+            packId = "ru-mow-moscow",
+            name = "Москва",
+            packVersion = "v1",
+            graphEpochId = "epoch-mow",
+            hexDenominatorVersion = 1,
+            valhallaTileIds = listOf("2/000/820/133"),
+            sizeBytes = 94L * 1024L * 1024L,
+            isDownloaded = true,
+            isHomePack = true,
+            totalRideableHexCount = 1000L,
+        )
+        val minskPack = RegionPack(
+            packId = "by-hm-minsk",
+            name = "Минск",
+            packVersion = "v1",
+            graphEpochId = "epoch-minsk",
+            hexDenominatorVersion = 1,
+            valhallaTileIds = listOf("2/000/820/134"),
+            sizeBytes = 61L * 1024L * 1024L,
+            isDownloaded = true,
+            isHomePack = false,
+            totalRideableHexCount = 500L,
+        )
+        storage.saveRegionPack(moscowPack)
+        storage.saveRegionPack(minskPack)
+
+        val savedId = UuidV7.generate(1_760_000_000_001L)
+        val savedRoute = SavedRoute(
+            id = savedId,
+            title = "Задержанный маршрут",
+            regionPackId = "by-hm-minsk",
+            encodedPolyline6 = QuestRouteMetricsCalculator.encodePolyline(
+                listOf(GeoCoordinate(53.9000, 27.5500), GeoCoordinate(53.9100, 27.5600)),
+                6,
+            ),
+            distanceMeters = 1_500.0,
+            createdAtMs = clock.currentMs,
+        )
+        val loadGate = CompletableDeferred<SavedRoute?>()
+        val backingLib = InMemorySavedRouteLibraryPort()
+        backingLib.saveRoute(savedRoute)
+        val slowLibrary = object : SavedRouteLibraryPort by backingLib {
+            override suspend fun getRoute(routeId: String): SavedRoute? = loadGate.await()
+        }
+
+        val moscowGazGate = CompletableDeferred<List<GazetteerEntry>>()
+        val minskGazGate = CompletableDeferred<List<GazetteerEntry>>()
+        val gazPort = AtlasGazetteerPort { packId ->
+            if (packId == "ru-mow-moscow") moscowGazGate.await() else minskGazGate.await()
+        }
+
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = AtlasMapViewModel(
+                riderId = riderId,
+                storagePort = storage,
+                routingEngine = FakeRoutingEnginePort(),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+                clock = clock,
+                gazetteerPort = gazPort,
+                savedRouteLibrary = slowLibrary,
+            )
+            vm.onIntent(AtlasMapIntent.Load)
+            advanceUntilIdle()
+
+            // 1. Start loadSavedRouteForNavigation, then immediately ClearRoute before loadGate resolves
+            vm.loadSavedRouteForNavigation(savedId.value)
+            advanceUntilIdle()
+            vm.onIntent(AtlasMapIntent.ClearRoute)
+            loadGate.complete(savedRoute)
+            advanceUntilIdle()
+            assertNull(vm.uiState.value.plannedRoute)
+            assertFalse(vm.uiState.value.isRoutingInProgress)
+
+            // 2. Gazetteer generation guard & reset on SelectRegionPack
+            vm.openSearch()
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.isGazetteerIndexing)
+
+            // Switch pack to Minsk while Moscow gazetteer is still in-flight
+            vm.onIntent(AtlasMapIntent.SelectRegionPack("by-hm-minsk"))
+            assertTrue(vm.uiState.value.isGazetteerIndexing)
+
+            // Completing stale Moscow load MUST NOT clear isGazetteerIndexing or pollute Minsk results
+            moscowGazGate.complete(
+                listOf(GazetteerEntry(GazetteerKind.PARK, GeoCoordinate(55.75, 37.62), "Парк Зарядье")),
+            )
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.isGazetteerIndexing)
+
+            minskGazGate.complete(
+                listOf(GazetteerEntry(GazetteerKind.PARK, GeoCoordinate(53.9045, 27.5740), "Парк Горького")),
+            )
+            advanceUntilIdle()
+            assertFalse(vm.uiState.value.isGazetteerIndexing)
+
+            vm.updateSearchQuery("парк")
+            assertEquals(1, vm.uiState.value.searchResults.size)
+            assertEquals("Парк Горького", vm.uiState.value.searchResults[0].entry.nameRu)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun activeRideHudClearsNavigationRouteOnFinishAndIgnoresStaleInFlightReroute() = runTest {
+        val clock = FakeClock(1_760_000_000_000L)
+        val storage = FakeStoragePort()
+        val recording = FakeRecordingPort()
+        val routeCoords = listOf(
+            GeoCoordinate(53.9000, 27.5500),
+            GeoCoordinate(53.9050, 27.5500),
+            GeoCoordinate(53.9050, 27.5600),
+        )
+        val navRoute = Route(
+            id = UuidV7.generate(1_759_999_000_000L),
+            name = "Навигация",
+            encodedPolyline = QuestRouteMetricsCalculator.encodePolyline(routeCoords, 6),
+            distanceMeters = 1_200.0,
+            createdAtMs = clock.currentMs,
+        )
+
+        val rerouteGate = CompletableDeferred<Route?>()
+        val slowRerouter = object : RoutingEnginePort {
+            override suspend fun computeRoute(waypoints: List<GeoCoordinate>): Route? = null
+            override suspend fun computeRouteWithPreferences(
+                waypoints: List<GeoCoordinate>,
+                profile: BikeValhallaProfile,
+                preferences: RoutingPreferences,
+                maxAlternates: Int,
+            ): ComputedRouteCandidates? = rerouteGate.await()?.let { ComputedRouteCandidates(primary = it) }
+        }
+
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = ActiveRideHudViewModel(
+                recordingPort = recording,
+                storagePort = storage,
+                entitlementEngine = EntitlementEngine(clock),
+                clock = clock,
+                idGenerator = UuidV7Generator(clock, Random(123)),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+                routingEngine = slowRerouter,
+            )
+            vm.onIntent(
+                ActiveRideHudIntent.StartRide(
+                    riderId = riderId,
+                    navigationRoute = navRoute,
+                    navigationWaypoints = listOf(routeCoords.first(), routeCoords.last()),
+                ),
+            )
+            advanceUntilIdle()
+            assertNotNull(vm.uiState.value.activeRoute)
+
+            // Trigger 3 off-route fixes so slowRerouter enters in-flight state
+            val offRoutePts = listOf(
+                GeoCoordinate(53.9015, 27.5530),
+                GeoCoordinate(53.9018, 27.5535),
+                GeoCoordinate(53.9021, 27.5540),
+            )
+            for ((idx, pt) in offRoutePts.withIndex()) {
+                clock.advanceBy(3_000L)
+                vm.onIntent(
+                    ActiveRideHudIntent.RecordFix(
+                        point = TrackPoint(pt.latDeg, pt.lonDeg, timestampMs = clock.currentMs, speedMps = 6.0, horizontalAccuracyMeters = 5.0),
+                        discoveredHexId = hex1,
+                        startH3Res8 = if (idx == 0) startRes8 else null,
+                    ),
+                )
+                advanceUntilIdle()
+            }
+            assertTrue(vm.uiState.value.isRerouting)
+
+            // Finish ride while reroute is still suspended -> must cancel reroute & clear activeRoute
+            vm.onIntent(ActiveRideHudIntent.FinishRide)
+            advanceUntilIdle()
+            assertEquals(RideRecordingPhase.SUMMARY, vm.uiState.value.phase)
+            assertNull(vm.uiState.value.activeRoute)
+            assertFalse(vm.uiState.value.isRerouting)
+
+            // Late reroute completion after finishRide MUST be ignored
+            rerouteGate.complete(navRoute.copy(id = UuidV7.generate(clock.currentMs + 500L), name = "Поздний"))
+            advanceUntilIdle()
+            assertEquals(RideRecordingPhase.SUMMARY, vm.uiState.value.phase)
+            assertNull(vm.uiState.value.activeRoute)
+            assertEquals(0, vm.uiState.value.rerouteCount)
+
+            // Starting a subsequent free ride (navigationRoute = null) MUST NOT inherit the previous ride's route
+            vm.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId, navigationRoute = null))
+            advanceUntilIdle()
+            assertEquals(RideRecordingPhase.RECORDING, vm.uiState.value.phase)
+            assertNull(vm.uiState.value.activeRoute)
+            assertNull(vm.uiState.value.nextManeuver)
         } finally {
             scope.cancel()
         }

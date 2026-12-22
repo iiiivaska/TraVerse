@@ -458,6 +458,7 @@ public class AtlasMapViewModel(
     private var lastExactRegionName: String? = null
 
     private var gazetteerJob: Job? = null
+    private var gazetteerGeneration: Long = 0L
     private var gazetteerLoadedPackId: String? = null
     private var gazetteerEngine: OfflineGazetteerSearchEngine = OfflineGazetteerSearchEngine()
     private var lastSearchCameraCenter: GeoCoordinate? = null
@@ -553,6 +554,9 @@ public class AtlasMapViewModel(
         entries: List<GazetteerEntry>,
         packId: String? = currentState.activeRegionPackId,
     ) {
+        gazetteerGeneration++
+        gazetteerJob?.cancel()
+        gazetteerJob = null
         gazetteerEngine = OfflineGazetteerSearchEngine(entries)
         gazetteerLoadedPackId = packId
         updateState { it.copy(isGazetteerIndexing = false) }
@@ -751,75 +755,86 @@ public class AtlasMapViewModel(
     public fun loadSavedRouteForNavigation(routeId: String) {
         if (routeId.isBlank()) return
         cancelAllRouteJobs()
-        viewModelScope.launch {
-            val res = runCancellableCatching {
-                val saved = savedRouteLibrary.getRoute(routeId) ?: return@runCancellableCatching null
-                val nowMs = clock.nowEpochMs().coerceAtLeast(saved.createdAtMs)
-                savedRouteLibrary.touchUsed(routeId, nowMs)
-                val refreshed = savedRouteLibrary.listRoutes(regionPackId = null).map(SavedRouteSummary::fromSavedRoute)
-                saved to refreshed
-            }
-            res.fold(
-                onSuccess = { pair ->
-                    if (pair == null) {
-                        updateState { it.copy(errorMessage = "Сохранённый маршрут не найден") }
-                        return@fold
-                    }
-                    val (saved, refreshedList) = pair
-                    val route = saved.toDomainRoute()
-                    val unlockedHexIds = currentState.territory.unlockedHexes.mapTo(HashSet()) { it.id }
-                    val latLonCellResolver: ((Double, Double) -> HexId?)? =
-                        cellResolver?.let { fn -> { lat, lon -> fn(GeoCoordinate(lat, lon)) } }
-                    val predictedNew = ExactWaypointRoutePlanner.predictNewHexIds(
-                        route = route,
-                        alreadyUnlockedHexIds = unlockedHexIds,
-                        cellResolver = latLonCellResolver,
-                    )
-                    val metrics = QuestRouteMetricsCalculator.compute(
-                        route = route,
-                        alreadyUnlockedHexIds = unlockedHexIds,
-                        cellResolver = latLonCellResolver,
-                        elevationResolver = elevationResolver,
-                        profile = saved.bikeProfile,
-                        regionName = saved.title,
-                    )
-                    val scrubber = buildElevationScrubber(route)
-                    activeElevationScrubber = scrubber
-                    activePlannedRouteSource = saved.source
-                    activePlannedRouteOrigin = SourceProvider.NATIVE_GPS
-                    val plannedWaypoints = saved.waypoints.map { wp ->
-                        PlannedWaypoint(id = nextWaypointId(), coordinate = wp)
-                    }
-                    exactUndoStack = WaypointUndoStack.EMPTY
-                    updateState {
-                        it.copy(
-                            plannedRoute = route,
-                            plannedRouteMetrics = metrics,
-                            predictedNewHexIds = predictedNew,
-                            elevationScrubSamples = scrubber.samples,
-                            exactWaypoints = plannedWaypoints,
-                            canUndoWaypoint = false,
-                            exactRouteReturnToOrigin = saved.isLoop,
-                            activeBikeProfile = saved.bikeProfile,
-                            routingPreferences = RoutingPreferences(
-                                roadPreference = saved.roadPreference,
-                                optimization = saved.routeOptimization,
-                            ),
-                            savedRoutes = refreshedList,
-                            smartLoopSectorTitleRu = null,
-                            manualRouteBuilderStatus = null,
-                            errorMessage = null,
+        val requestId = ++latestRouteRequestId
+        routeJob = viewModelScope.launch {
+            updateState { it.copy(isRoutingInProgress = true, errorMessage = null) }
+            try {
+                val res = runCancellableCatching {
+                    val saved = savedRouteLibrary.getRoute(routeId) ?: return@runCancellableCatching null
+                    if (requestId != latestRouteRequestId) return@runCancellableCatching null
+                    val nowMs = clock.nowEpochMs().coerceAtLeast(saved.createdAtMs)
+                    savedRouteLibrary.touchUsed(routeId, nowMs)
+                    if (requestId != latestRouteRequestId) return@runCancellableCatching null
+                    val refreshed = savedRouteLibrary.listRoutes(regionPackId = null).map(SavedRouteSummary::fromSavedRoute)
+                    saved to refreshed
+                }
+                if (requestId != latestRouteRequestId) return@launch
+                res.fold(
+                    onSuccess = { pair ->
+                        if (pair == null) {
+                            updateState { it.copy(errorMessage = "Сохранённый маршрут не найден") }
+                            return@fold
+                        }
+                        val (saved, refreshedList) = pair
+                        val route = saved.toDomainRoute()
+                        val unlockedHexIds = currentState.territory.unlockedHexes.mapTo(HashSet()) { it.id }
+                        val latLonCellResolver: ((Double, Double) -> HexId?)? =
+                            cellResolver?.let { fn -> { lat, lon -> fn(GeoCoordinate(lat, lon)) } }
+                        val predictedNew = ExactWaypointRoutePlanner.predictNewHexIds(
+                            route = route,
+                            alreadyUnlockedHexIds = unlockedHexIds,
+                            cellResolver = latLonCellResolver,
                         )
-                    }
-                    emitEffect(AtlasMapEffect.SavedRouteLoaded(route))
-                    emitEffect(AtlasMapEffect.RouteComputed(route))
-                },
-                onFailure = { error ->
-                    updateState {
-                        it.copy(errorMessage = scrubError(redactor, error, "Не удалось загрузить сохранённый маршрут"))
-                    }
-                },
-            )
+                        val metrics = QuestRouteMetricsCalculator.compute(
+                            route = route,
+                            alreadyUnlockedHexIds = unlockedHexIds,
+                            cellResolver = latLonCellResolver,
+                            elevationResolver = elevationResolver,
+                            profile = saved.bikeProfile,
+                            regionName = saved.title,
+                        )
+                        val scrubber = buildElevationScrubber(route)
+                        activeElevationScrubber = scrubber
+                        activePlannedRouteSource = saved.source
+                        activePlannedRouteOrigin = SourceProvider.NATIVE_GPS
+                        val plannedWaypoints = saved.waypoints.map { wp ->
+                            PlannedWaypoint(id = nextWaypointId(), coordinate = wp)
+                        }
+                        exactUndoStack = WaypointUndoStack.EMPTY
+                        updateState {
+                            it.copy(
+                                plannedRoute = route,
+                                plannedRouteMetrics = metrics,
+                                predictedNewHexIds = predictedNew,
+                                elevationScrubSamples = scrubber.samples,
+                                exactWaypoints = plannedWaypoints,
+                                canUndoWaypoint = false,
+                                exactRouteReturnToOrigin = saved.isLoop,
+                                activeBikeProfile = saved.bikeProfile,
+                                routingPreferences = RoutingPreferences(
+                                    roadPreference = saved.roadPreference,
+                                    optimization = saved.routeOptimization,
+                                ),
+                                savedRoutes = refreshedList,
+                                smartLoopSectorTitleRu = null,
+                                manualRouteBuilderStatus = null,
+                                errorMessage = null,
+                            )
+                        }
+                        emitEffect(AtlasMapEffect.SavedRouteLoaded(route))
+                        emitEffect(AtlasMapEffect.RouteComputed(route))
+                    },
+                    onFailure = { error ->
+                        updateState {
+                            it.copy(errorMessage = scrubError(redactor, error, "Не удалось загрузить сохранённый маршрут"))
+                        }
+                    },
+                )
+            } finally {
+                if (requestId == latestRouteRequestId) {
+                    updateState { it.copy(isRoutingInProgress = false) }
+                }
+            }
         }
     }
 
@@ -965,123 +980,134 @@ public class AtlasMapViewModel(
             return
         }
         cancelAllRouteJobs()
-        viewModelScope.launch {
-            val res = runCancellableCatching { storagePort.getRideById(parsedId) }
-            res.fold(
-                onSuccess = { ride ->
-                    if (ride == null) {
-                        updateState { it.copy(errorMessage = "Заезд не найден") }
-                        return@fold
-                    }
-                    // INVARIANT: Apple 5.1.3 — strictly prohibit APPLE_HEALTHKIT rides from entering saved_routes / main.sqlite.
-                    if (ride.provenance.sourceProvider.isHealthKit) {
-                        updateState { it.copy(errorMessage = HEALTHKIT_ROUTE_BLOCKED_RU) }
-                        emitEffect(AtlasMapEffect.HealthKitRouteBlocked)
-                        return@fold
-                    }
-                    val rawPoints = ride.track?.segments
-                        ?.asSequence()
-                        ?.filterNot { it.suspectedMotorized }
-                        ?.flatMap { it.points.asSequence() }
-                        ?.toList()
-                        .orEmpty()
-                    if (rawPoints.size < 2) {
-                        updateState { it.copy(errorMessage = "У заезда недостаточно точек для повтора маршрута") }
-                        return@fold
-                    }
-                    val orderedPoints = if (reverse) rawPoints.asReversed() else rawPoints
-                    val coords = orderedPoints.map { GeoCoordinate(it.latDeg, it.lonDeg) }
-                    val encoded = QuestRouteMetricsCalculator.encodePolyline(
-                        points = coords,
-                        precision = Route.DEFAULT_POLYLINE_PRECISION,
-                    )
-                    var distMeters = 0.0
-                    for (i in 1 until coords.size) {
-                        val step = GeoMath.haversineMeters(
-                            coords[i - 1].latDeg,
-                            coords[i - 1].lonDeg,
-                            coords[i].latDeg,
-                            coords[i].lonDeg,
+        val requestId = ++latestRouteRequestId
+        routeJob = viewModelScope.launch {
+            updateState { it.copy(isRoutingInProgress = true, errorMessage = null) }
+            try {
+                val res = runCancellableCatching { storagePort.getRideById(parsedId) }
+                if (requestId != latestRouteRequestId) return@launch
+                res.fold(
+                    onSuccess = { ride ->
+                        if (ride == null) {
+                            updateState { it.copy(errorMessage = "Заезд не найден") }
+                            return@fold
+                        }
+                        // INVARIANT: Apple 5.1.3 — strictly prohibit APPLE_HEALTHKIT rides from entering saved_routes / main.sqlite.
+                        if (ride.provenance.sourceProvider.isHealthKit) {
+                            updateState { it.copy(errorMessage = HEALTHKIT_ROUTE_BLOCKED_RU) }
+                            emitEffect(AtlasMapEffect.HealthKitRouteBlocked)
+                            return@fold
+                        }
+                        val rawPoints = ride.track?.segments
+                            ?.asSequence()
+                            ?.filterNot { it.suspectedMotorized }
+                            ?.flatMap { it.points.asSequence() }
+                            ?.toList()
+                            .orEmpty()
+                        if (rawPoints.size < 2) {
+                            updateState { it.copy(errorMessage = "У заезда недостаточно точек для повтора маршрута") }
+                            return@fold
+                        }
+                        val orderedPoints = if (reverse) rawPoints.asReversed() else rawPoints
+                        val coords = orderedPoints.map { GeoCoordinate(it.latDeg, it.lonDeg) }
+                        val encoded = QuestRouteMetricsCalculator.encodePolyline(
+                            points = coords,
+                            precision = Route.DEFAULT_POLYLINE_PRECISION,
                         )
-                        if (step.isFinite() && step > 0.0) distMeters += step
-                    }
-                    val baseTitle = ride.title?.trim()?.takeIf { it.isNotEmpty() } ?: "Повтор заезда"
-                    val routeTitle = if (reverse) "$baseTitle (обратно)" else baseTitle
-                    val route = Route(
-                        id = nextWaypointId(),
-                        name = routeTitle,
-                        encodedPolyline = encoded,
-                        polylinePrecision = Route.DEFAULT_POLYLINE_PRECISION,
-                        distanceMeters = distMeters,
-                        createdAtMs = clock.nowEpochMs().coerceAtLeast(0L),
-                    )
-                    val unlockedHexIds = currentState.territory.unlockedHexes.mapTo(HashSet()) { it.id }
-                    val latLonCellResolver: ((Double, Double) -> HexId?)? =
-                        cellResolver?.let { fn -> { lat, lon -> fn(GeoCoordinate(lat, lon)) } }
-                    val predictedNew = ExactWaypointRoutePlanner.predictNewHexIds(
-                        route = route,
-                        alreadyUnlockedHexIds = unlockedHexIds,
-                        cellResolver = latLonCellResolver,
-                    )
-                    val resolvedElevations = orderedPoints.map { pt ->
-                        pt.altitudeMeters?.takeIf { it.isFinite() }
-                            ?: elevationResolver?.invoke(pt.latDeg, pt.lonDeg)?.takeIf { it.isFinite() }
-                    }
-                    val scrubber = ElevationProfileScrubber.build(
-                        routePoints = coords,
-                        elevationSamplesMeters = resolvedElevations,
-                    )
-                    val metrics = QuestRouteMetricsCalculator.compute(
-                        route = route,
-                        alreadyUnlockedHexIds = unlockedHexIds,
-                        cellResolver = latLonCellResolver,
-                        elevationResolver = elevationResolver,
-                        profile = currentState.activeBikeProfile,
-                        regionName = routeTitle,
-                    ).copy(
-                        questTitle = routeTitle,
-                        elevationGainMeters = maxOf(scrubber.elevationGainMeters, 0.0),
-                        newHexCount = predictedNew.size,
-                    )
-                    activeElevationScrubber = scrubber
-                    activePlannedRouteSource = SavedRouteSource.PAST_RIDE
-                    activePlannedRouteOrigin = ride.provenance.sourceProvider
-                    exactUndoStack = WaypointUndoStack.EMPTY
-                    updateState {
-                        it.copy(
-                            plannedRoute = route,
-                            plannedRouteMetrics = metrics,
-                            predictedNewHexIds = predictedNew,
-                            elevationScrubSamples = scrubber.samples,
-                            exactWaypoints = listOf(
-                                PlannedWaypoint(id = nextWaypointId(), coordinate = coords.first()),
-                                PlannedWaypoint(id = nextWaypointId(), coordinate = coords.last()),
-                            ),
-                            canUndoWaypoint = false,
-                            selectedRouteHexes = emptyList(),
-                            smartLoopSectorTitleRu = null,
-                            manualRouteBuilderStatus = null,
-                            errorMessage = null,
+                        var distMeters = 0.0
+                        for (i in 1 until coords.size) {
+                            val step = GeoMath.haversineMeters(
+                                coords[i - 1].latDeg,
+                                coords[i - 1].lonDeg,
+                                coords[i].latDeg,
+                                coords[i].lonDeg,
+                            )
+                            if (step.isFinite() && step > 0.0) distMeters += step
+                        }
+                        val baseTitle = ride.title?.trim()?.takeIf { it.isNotEmpty() } ?: "Повтор заезда"
+                        val routeTitle = if (reverse) "$baseTitle (обратно)" else baseTitle
+                        val route = Route(
+                            id = nextWaypointId(),
+                            name = routeTitle,
+                            encodedPolyline = encoded,
+                            polylinePrecision = Route.DEFAULT_POLYLINE_PRECISION,
+                            distanceMeters = distMeters,
+                            createdAtMs = clock.nowEpochMs().coerceAtLeast(0L),
                         )
-                    }
-                    emitEffect(AtlasMapEffect.RouteComputed(route))
-                },
-                onFailure = { error ->
-                    updateState {
-                        it.copy(errorMessage = scrubError(redactor, error, "Не удалось загрузить заезд"))
-                    }
-                },
-            )
+                        val unlockedHexIds = currentState.territory.unlockedHexes.mapTo(HashSet()) { it.id }
+                        val latLonCellResolver: ((Double, Double) -> HexId?)? =
+                            cellResolver?.let { fn -> { lat, lon -> fn(GeoCoordinate(lat, lon)) } }
+                        val predictedNew = ExactWaypointRoutePlanner.predictNewHexIds(
+                            route = route,
+                            alreadyUnlockedHexIds = unlockedHexIds,
+                            cellResolver = latLonCellResolver,
+                        )
+                        val resolvedElevations = orderedPoints.map { pt ->
+                            pt.altitudeMeters?.takeIf { it.isFinite() }
+                                ?: elevationResolver?.invoke(pt.latDeg, pt.lonDeg)?.takeIf { it.isFinite() }
+                        }
+                        val scrubber = ElevationProfileScrubber.build(
+                            routePoints = coords,
+                            elevationSamplesMeters = resolvedElevations,
+                        )
+                        val metrics = QuestRouteMetricsCalculator.compute(
+                            route = route,
+                            alreadyUnlockedHexIds = unlockedHexIds,
+                            cellResolver = latLonCellResolver,
+                            elevationResolver = elevationResolver,
+                            profile = currentState.activeBikeProfile,
+                            regionName = routeTitle,
+                        ).copy(
+                            questTitle = routeTitle,
+                            elevationGainMeters = maxOf(scrubber.elevationGainMeters, 0.0),
+                            newHexCount = predictedNew.size,
+                        )
+                        activeElevationScrubber = scrubber
+                        activePlannedRouteSource = SavedRouteSource.PAST_RIDE
+                        activePlannedRouteOrigin = ride.provenance.sourceProvider
+                        exactUndoStack = WaypointUndoStack.EMPTY
+                        updateState {
+                            it.copy(
+                                plannedRoute = route,
+                                plannedRouteMetrics = metrics,
+                                predictedNewHexIds = predictedNew,
+                                elevationScrubSamples = scrubber.samples,
+                                exactWaypoints = listOf(
+                                    PlannedWaypoint(id = nextWaypointId(), coordinate = coords.first()),
+                                    PlannedWaypoint(id = nextWaypointId(), coordinate = coords.last()),
+                                ),
+                                canUndoWaypoint = false,
+                                selectedRouteHexes = emptyList(),
+                                smartLoopSectorTitleRu = null,
+                                manualRouteBuilderStatus = null,
+                                errorMessage = null,
+                            )
+                        }
+                        emitEffect(AtlasMapEffect.RouteComputed(route))
+                    },
+                    onFailure = { error ->
+                        updateState {
+                            it.copy(errorMessage = scrubError(redactor, error, "Не удалось загрузить заезд"))
+                        }
+                    },
+                )
+            } finally {
+                if (requestId == latestRouteRequestId) {
+                    updateState { it.copy(isRoutingInProgress = false) }
+                }
+            }
         }
     }
 
     private fun loadGazetteerForPack(packId: String) {
         val port = gazetteerPort ?: return
         gazetteerJob?.cancel()
+        val generation = ++gazetteerGeneration
         updateState { it.copy(isGazetteerIndexing = true) }
         gazetteerJob = viewModelScope.launch {
             try {
                 val loaded = runCancellableCatching { port.loadEntriesForPack(packId) }
+                if (generation != gazetteerGeneration) return@launch
                 loaded.fold(
                     onSuccess = { entries ->
                         gazetteerEngine = OfflineGazetteerSearchEngine(entries)
@@ -1098,7 +1124,9 @@ public class AtlasMapViewModel(
                     },
                 )
             } finally {
-                updateState { it.copy(isGazetteerIndexing = false) }
+                if (generation == gazetteerGeneration) {
+                    updateState { it.copy(isGazetteerIndexing = false) }
+                }
             }
         }
     }
@@ -1249,12 +1277,25 @@ public class AtlasMapViewModel(
             updateState { it.copy(errorMessage = "Region Pack is not downloaded for offline use") }
             return
         }
+        val packChanged = currentState.activeRegionPackId != pack.packId
+        if (packChanged) {
+            gazetteerGeneration++
+            gazetteerJob?.cancel()
+            gazetteerJob = null
+            gazetteerLoadedPackId = null
+            gazetteerEngine = OfflineGazetteerSearchEngine()
+        }
         updateState {
             it.copy(
                 activeRegionPackId = pack.packId,
                 smartLoopPaywallRequired = false,
+                searchResults = if (packChanged) emptyList() else it.searchResults,
+                isGazetteerIndexing = if (packChanged) false else it.isGazetteerIndexing,
                 errorMessage = null,
             )
+        }
+        if (packChanged && gazetteerPort != null) {
+            loadGazetteerForPack(pack.packId)
         }
     }
 

@@ -370,7 +370,7 @@ uint64_t zxy_to_tile_id(uint8_t z, uint32_t x, uint32_t y) {
     for (uint64_t s = n / 2u; s > 0u; s >>= 1u) {
         const uint64_t rx = (cx & s) > 0u ? 1u : 0u;
         const uint64_t ry = (cy & s) > 0u ? 1u : 0u;
-        d += s * s * ((3u * rx) ^ ry);
+        d += s * s * ((uint64_t{3} * rx) ^ ry);
         if (ry == 0u) {
             if (rx == 1u) {
                 cx = n - 1u - cx;
@@ -397,7 +397,7 @@ bool write_synthetic_active_tiles_tar(const std::string& path) {
         {"2/000/820/133.gph", (820133u << 3u) | 2u},
         {"2/000/821/573.gph", (821573u << 3u) | 2u},
     };
-    const size_t index_size = 4u * 16u;
+    const size_t index_size = size_t{4} * 16u;
     const size_t index_padded = ((index_size + 511u) / 512u) * 512u;
     std::vector<uint8_t> index_buf;
     index_buf.reserve(index_size);

@@ -1,12 +1,15 @@
 package com.traverse.presentation.summary
 
 import androidx.lifecycle.viewModelScope
+import com.traverse.domain.model.GeoCoordinate
+import com.traverse.domain.model.Hex
 import com.traverse.domain.model.HexId
 import com.traverse.domain.model.IntegrityFlag
 import com.traverse.domain.model.MaintenanceSchedule
 import com.traverse.domain.model.Ride
 import com.traverse.domain.model.TrackSegment
 import com.traverse.domain.model.UuidV7
+import com.traverse.domain.navigation.RideAutoPauseDetector
 import com.traverse.domain.ports.CircleClipperPort
 import com.traverse.domain.ports.RedactorPort
 import com.traverse.domain.ports.StoragePort
@@ -83,6 +86,44 @@ public data class PostRideSummaryModel(
             return if (kmh.isFinite() && kmh >= 0.0) kmh else 0.0
         }
 
+        public fun computeActiveDurationMs(
+            segments: List<TrackSegment>,
+            fallbackDurationMs: Long,
+        ): Long {
+            var totalActiveMs = 0L
+            var hasTimestampedSpan = false
+            for (segment in segments) {
+                if (segment.suspectedMotorized || segment.points.size < 2) continue
+                val detector = RideAutoPauseDetector(enabled = true)
+                var prevPoint = segment.points.first()
+                detector.onFix(
+                    coordinate = GeoCoordinate(prevPoint.latDeg, prevPoint.lonDeg),
+                    speedMps = prevPoint.speedMps,
+                    nowMs = prevPoint.timestampMs,
+                )
+                for (idx in 1 until segment.points.size) {
+                    val pt = segment.points[idx]
+                    val dtMs = (pt.timestampMs - prevPoint.timestampMs).coerceAtLeast(0L)
+                    if (dtMs > 0L) {
+                        hasTimestampedSpan = true
+                    }
+                    val speedMps = pt.speedMps?.takeIf { it.isFinite() && it >= 0.0 } ?: if (dtMs > 0L) {
+                        GeoMath.haversineMeters(prevPoint, pt) / (dtMs.toDouble() / 1_000.0)
+                    } else {
+                        0.0
+                    }
+                    detector.onFix(
+                        coordinate = GeoCoordinate(pt.latDeg, pt.lonDeg),
+                        speedMps = speedMps,
+                        nowMs = pt.timestampMs,
+                    )
+                    prevPoint = pt
+                }
+                totalActiveMs += detector.totalActiveDurationMs
+            }
+            return if (hasTimestampedSpan) totalActiveMs else fallbackDurationMs.coerceAtLeast(0L)
+        }
+
         public fun computeElevationGainMeters(segments: List<TrackSegment>): Double {
             var gain = 0.0
             for (segment in segments) {
@@ -118,7 +159,10 @@ public data class PostRideSummaryUiState(
 }
 
 public sealed interface PostRideSummaryIntent {
-    public data class LoadRide(val rideId: UuidV7) : PostRideSummaryIntent
+    public data class LoadRide(
+        val rideId: UuidV7,
+        val precomputedSummary: PostRideSummaryModel? = null,
+    ) : PostRideSummaryIntent
 
     public data class UpdateRideTitle(
         val rideId: UuidV7,
@@ -171,7 +215,7 @@ public class PostRideSummaryViewModel(
 
     public fun onIntent(intent: PostRideSummaryIntent) {
         when (intent) {
-            is PostRideSummaryIntent.LoadRide -> loadRide(intent.rideId)
+            is PostRideSummaryIntent.LoadRide -> loadRide(intent.rideId, intent.precomputedSummary)
             is PostRideSummaryIntent.UpdateRideTitle -> updateRideTitle(intent.rideId, intent.title)
             PostRideSummaryIntent.OverrideQuarantinedDescent -> overrideQuarantinedDescent()
             is PostRideSummaryIntent.PrepareExportPreview -> prepareExportPreview(intent.seed, intent.forSocialShare)
@@ -226,7 +270,10 @@ public class PostRideSummaryViewModel(
         }
     }
 
-    private fun loadRide(rideId: UuidV7) {
+    private fun loadRide(
+        rideId: UuidV7,
+        precomputedSummary: PostRideSummaryModel? = null,
+    ) {
         val loadGeneration = ++rideLoadGeneration
         invalidateExportPreview()
         loadJob?.cancel()
@@ -287,43 +334,21 @@ public class PostRideSummaryViewModel(
                         val quarantined = ride.track?.segments?.count { it.suspectedMotorized } ?: 0
                         val socialEligible = ride.provenance.socialVisibilityEligible &&
                             !ride.provenance.sourceProvider.isHealthKit
-                        val activePack = ctx.packs.firstOrNull { it.isDownloaded && it.isHomePack }
-                            ?: ctx.packs.firstOrNull { it.isDownloaded }
-                            ?: ctx.packs.firstOrNull()
-                        val totalRideable = activePack?.totalRideableHexCount ?: 0L
-                        val shareableCountAfter = TerritoryMilestoneEvaluator.filterShareableHexes(ctx.unlockedHexes).size
-                        val newHexCount = ride.unlockedHexIds.size
-                        val pctAfter = if (totalRideable > 0L) {
-                            ((shareableCountAfter.toDouble() / totalRideable.toDouble()) * 100.0).coerceIn(0.0, 100.0)
+                        val model = if (precomputedSummary != null && precomputedSummary.rideId == ride.id) {
+                            precomputedSummary.copy(
+                                hasQuarantinedSegments = quarantined > 0 || ride.provenance.integrityFlag == IntegrityFlag.TRIMMED_MOTORIZED,
+                                isSocialShareEligible = socialEligible,
+                            )
                         } else {
-                            0.0
+                            buildSummaryModelFromStorage(
+                                ride = ride,
+                                unlockedHexes = ctx.unlockedHexes,
+                                packs = ctx.packs,
+                                overdueAlert = ctx.overdueAlert,
+                                quarantinedCount = quarantined,
+                                socialEligible = socialEligible,
+                            )
                         }
-                        val pctBefore = if (totalRideable > 0L && socialEligible) {
-                            (((shareableCountAfter - newHexCount).coerceAtLeast(0).toDouble() / totalRideable.toDouble()) * 100.0)
-                                .coerceIn(0.0, 100.0)
-                        } else {
-                            pctAfter
-                        }
-                        val activeDurationMs = ride.durationMs.coerceAtLeast(0L)
-                        val elevGain = PostRideSummaryModel.computeElevationGainMeters(ride.track?.segments.orEmpty())
-                        val model = PostRideSummaryModel(
-                            rideId = ride.id,
-                            defaultTitle = ride.title?.trim()?.takeIf { it.isNotEmpty() }
-                                ?: PostRideSummaryModel.defaultTitleForTimestamp(ride.startedAtMs),
-                            newHexesCount = newHexCount,
-                            cityPercentBefore = pctBefore,
-                            cityPercentAfter = pctAfter,
-                            largestClusterDelta = 0,
-                            distanceMeters = ride.distanceMeters,
-                            activeDurationMs = activeDurationMs,
-                            averageSpeedKmh = PostRideSummaryModel.computeAverageSpeedKmh(ride.distanceMeters, activeDurationMs),
-                            elevationGainMeters = elevGain,
-                            unlockedAchievements = emptyList(),
-                            overdueMaintenanceAlert = ctx.overdueAlert,
-                            hasQuarantinedSegments = quarantined > 0 || ride.provenance.integrityFlag == IntegrityFlag.TRIMMED_MOTORIZED,
-                            selectedBikeId = ride.bikeId,
-                            isSocialShareEligible = socialEligible,
-                        )
                         updateState {
                             it.copy(
                                 ride = ride,
@@ -397,20 +422,39 @@ public class PostRideSummaryViewModel(
                         ),
                     )
                     storagePort.ingestRideWithDeduplication(updatedRide)
-                    updatedRide
+                    val refreshedHexes = storagePort.getLiveUnlockedHexes()
+                    val refreshedPacks = storagePort.getAllRegionPacks()
+                    Triple(updatedRide, refreshedHexes, refreshedPacks)
                 }
                 // WHY: discard UI update if Rider switched to another Ride while saveRide() was suspended.
                 if (rideLoadGeneration != expectedGeneration || currentState.ride?.id != targetRideId) return@launch
                 result.fold(
-                    onSuccess = { updatedRide ->
+                    onSuccess = { (updatedRide, refreshedHexes, refreshedPacks) ->
+                        val socialEligible = updatedRide.provenance.socialVisibilityEligible &&
+                            !updatedRide.provenance.sourceProvider.isHealthKit
+                        val refreshedSummary = buildSummaryModelFromStorage(
+                            ride = updatedRide,
+                            unlockedHexes = refreshedHexes,
+                            packs = refreshedPacks,
+                            overdueAlert = currentState.summaryModel?.overdueMaintenanceAlert,
+                            quarantinedCount = 0,
+                            socialEligible = socialEligible,
+                        ).let { computed ->
+                            val existing = currentState.summaryModel
+                            if (existing != null) {
+                                computed.copy(
+                                    defaultTitle = existing.defaultTitle,
+                                    largestClusterDelta = existing.largestClusterDelta,
+                                    unlockedAchievements = existing.unlockedAchievements,
+                                )
+                            } else {
+                                computed
+                            }
+                        }
                         updateState {
                             it.copy(
                                 ride = updatedRide,
-                                summaryModel = it.summaryModel?.copy(
-                                    distanceMeters = updatedRide.distanceMeters,
-                                    newHexesCount = updatedRide.unlockedHexIds.size,
-                                    hasQuarantinedSegments = false,
-                                ),
+                                summaryModel = refreshedSummary,
                                 integrityFlag = updatedRide.provenance.integrityFlag,
                                 quarantinedSegmentCount = 0,
                                 exportPreview = null,
@@ -511,6 +555,71 @@ public class PostRideSummaryViewModel(
             return
         }
         tryEmitEffect(PostRideSummaryEffect.ExportReady(preview))
+    }
+
+    private fun buildSummaryModelFromStorage(
+        ride: Ride,
+        unlockedHexes: Set<Hex>,
+        packs: List<com.traverse.domain.model.RegionPack>,
+        overdueAlert: String?,
+        quarantinedCount: Int,
+        socialEligible: Boolean,
+    ): PostRideSummaryModel {
+        val activePack = packs.firstOrNull { it.isDownloaded && it.isHomePack }
+            ?: packs.firstOrNull { it.isDownloaded }
+            ?: packs.firstOrNull()
+        val totalRideable = activePack?.totalRideableHexCount ?: 0L
+        val unlockedById = unlockedHexes.associateBy { it.id }
+
+        // Count strictly hexes whose earliest witness timestamp belongs to this ride (firstUnlockedAtMs >= ride.startedAtMs).
+        val newHexCount = ride.unlockedHexIds.count { hexId ->
+            val hex = unlockedById[hexId]
+            hex != null && hex.firstUnlockedAtMs >= ride.startedAtMs
+        }
+        val shareableAfterCount = TerritoryMilestoneEvaluator.filterShareableHexes(unlockedHexes).size
+        val newlyUnlockedShareableCount = if (socialEligible) {
+            ride.unlockedHexIds.count { hexId ->
+                val hex = unlockedById[hexId]
+                hex != null && hex.isSocialAndBackupEligible && hex.firstUnlockedAtMs >= ride.startedAtMs
+            }
+        } else {
+            0
+        }
+        val pctAfter = if (totalRideable > 0L) {
+            ((shareableAfterCount.toDouble() / totalRideable.toDouble()) * 100.0).coerceIn(0.0, 100.0)
+        } else {
+            0.0
+        }
+        val pctBefore = if (totalRideable > 0L) {
+            (((shareableAfterCount - newlyUnlockedShareableCount).coerceAtLeast(0).toDouble() / totalRideable.toDouble()) * 100.0)
+                .coerceIn(0.0, 100.0)
+        } else {
+            0.0
+        }
+        val segments = ride.track?.segments.orEmpty()
+        val activeDurationMs = PostRideSummaryModel.computeActiveDurationMs(
+            segments = segments,
+            fallbackDurationMs = ride.durationMs,
+        )
+        val elevGain = PostRideSummaryModel.computeElevationGainMeters(segments)
+        return PostRideSummaryModel(
+            rideId = ride.id,
+            defaultTitle = ride.title?.trim()?.takeIf { it.isNotEmpty() }
+                ?: PostRideSummaryModel.defaultTitleForTimestamp(ride.startedAtMs),
+            newHexesCount = newHexCount,
+            cityPercentBefore = pctBefore,
+            cityPercentAfter = pctAfter,
+            largestClusterDelta = 0,
+            distanceMeters = ride.distanceMeters,
+            activeDurationMs = activeDurationMs,
+            averageSpeedKmh = PostRideSummaryModel.computeAverageSpeedKmh(ride.distanceMeters, activeDurationMs),
+            elevationGainMeters = elevGain,
+            unlockedAchievements = emptyList(),
+            overdueMaintenanceAlert = overdueAlert,
+            hasQuarantinedSegments = quarantinedCount > 0 || ride.provenance.integrityFlag == IntegrityFlag.TRIMMED_MOTORIZED,
+            selectedBikeId = ride.bikeId,
+            isSocialShareEligible = socialEligible,
+        )
     }
 
     private data class LoadedSummaryContext(

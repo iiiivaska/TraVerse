@@ -93,12 +93,15 @@ class NativeGazetteerBuilder(
         val binPath = gazetteerBinPath(packDir)
         if (fileExists(binPath)) {
             val existing = fileReader(binPath)
-            if (existing != null && OfflineGazetteerParser.parse(existing).isNotEmpty()) {
-                return GazetteerBuildStats(
-                    tilesScanned = 0,
-                    entriesWritten = OfflineGazetteerParser.parse(existing).size,
-                    elapsedMs = 0L,
-                )
+            if (existing != null) {
+                val parsed = OfflineGazetteerParser.parse(existing)
+                if (parsed.isNotEmpty()) {
+                    return GazetteerBuildStats(
+                        tilesScanned = 0,
+                        entriesWritten = parsed.size,
+                        elapsedMs = 0L,
+                    )
+                }
             }
         }
         return buildFromPmtiles(pmtilesPath = pmtilesPath, outputBinPath = binPath)

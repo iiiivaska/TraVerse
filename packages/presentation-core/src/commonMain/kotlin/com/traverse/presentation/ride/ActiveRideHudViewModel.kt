@@ -208,6 +208,7 @@ public class ActiveRideHudViewModel(
     private var entitlementJob: Job? = null
     private var rerouteJob: Job? = null
     private var rerouteGeneration: Long = 0L
+    private var activeSessionGeneration: Long = 0L
     private var entitlementGeneration: Long = 0L
     private var baselineUnlockedHexIds: Set<HexId> = emptySet()
     private var baselineShareableHexIds: Set<HexId> = emptySet()
@@ -322,13 +323,7 @@ public class ActiveRideHudViewModel(
     }
 
     public fun clearNavigationRoute() {
-        cancelInFlightReroute()
-        activeNavRoute = null
-        activeNavRoutePoints = emptyList()
-        activeNavManeuvers = emptyList()
-        lastAlongRouteMeters = null
-        rerouteEngine.reset()
-        voiceCueEngine.reset()
+        clearNavigationStateInternal()
         updateState {
             it.copy(
                 activeRoute = null,
@@ -423,6 +418,7 @@ public class ActiveRideHudViewModel(
                             val startedAtMs = ctx.startedAtMs
                             invalidateInFlightEntitlement()
                             cancelInFlightReroute()
+                            activeSessionGeneration++
                             baselineUnlockedHexIds = ctx.baseline
                             baselineShareableHexIds = ctx.baselineShareable
                             firstConfirmedPoint = null
@@ -756,6 +752,8 @@ public class ActiveRideHudViewModel(
         }
         if (!transitionGate.tryAcquire()) return
 
+        // Cancel any in-flight off-route reroute immediately so stale reroute results cannot mutate FINALIZING/SUMMARY state.
+        cancelInFlightReroute()
         // WHY: defer FINALIZING phase transition until fixMutex is acquired so already-queued RecordFix coroutines flush first.
         finalizeRequested = true
         viewModelScope.launch {
@@ -763,7 +761,12 @@ public class ActiveRideHudViewModel(
             try {
                 fixMutex.withLock {
                     updateState {
-                        it.copy(phase = RideRecordingPhase.FINALIZING, currentSpeedMps = 0.0, errorMessage = null)
+                        it.copy(
+                            phase = RideRecordingPhase.FINALIZING,
+                            currentSpeedMps = 0.0,
+                            isRerouting = false,
+                            errorMessage = null,
+                        )
                     }
                     val snapshot = currentState
                     val rideId = snapshot.activeRideId ?: return@withLock
@@ -890,6 +893,9 @@ public class ActiveRideHudViewModel(
                                     val ride = outcome.ride
                                     val postRideEval = outcome.postRideEval
                                     val downgradedAfterRide = postRideEval != null && !postRideEval.accessState.hasProAccess
+                                    // Clear active navigation route on ride completion so the next free StartRide(navigationRoute = null) never leaks it.
+                                    activeSessionGeneration++
+                                    clearNavigationStateInternal()
                                     updateState { current ->
                                         current.copy(
                                             phase = RideRecordingPhase.SUMMARY,
@@ -898,9 +904,17 @@ public class ActiveRideHudViewModel(
                                             postRideSummary = outcome.summaryModel,
                                             averageSpeedKmh = outcome.summaryModel.averageSpeedKmh,
                                             elevationGainMeters = outcome.summaryModel.elevationGainMeters,
+                                            activeRoute = null,
+                                            isOffRoute = false,
+                                            isRerouting = false,
+                                            nextManeuver = null,
+                                            nextManeuverStreetName = null,
+                                            nextManeuverRoundaboutExit = 0,
+                                            thenManeuver = null,
+                                            lockScreenSafeManeuverText = null,
+                                            remainingRouteMeters = null,
                                             isAutoPaused = false,
                                             gpsListeningRequired = false,
-                                            isRerouting = false,
                                             accessState = postRideEval?.accessState ?: current.accessState,
                                             isMidRideEntitlementProtected = false,
                                             errorMessage = null,
@@ -1046,7 +1060,8 @@ public class ActiveRideHudViewModel(
     }
 
     private fun clearSessionTracking() {
-        cancelInFlightReroute()
+        activeSessionGeneration++
+        clearNavigationStateInternal()
         baselineUnlockedHexIds = emptySet()
         baselineShareableHexIds = emptySet()
         firstConfirmedPoint = null
@@ -1065,14 +1080,25 @@ public class ActiveRideHudViewModel(
         autoPauseDetector.setEnabled(currentState.autoPauseEnabled)
     }
 
+    private fun clearNavigationStateInternal() {
+        cancelInFlightReroute()
+        activeNavRoute = null
+        activeNavRoutePoints = emptyList()
+        activeNavManeuvers = emptyList()
+        lastAlongRouteMeters = null
+        rerouteEngine.reset()
+        voiceCueEngine.reset()
+    }
+
     private fun launchOffRouteReroute(
         trigger: OffRouteDecision.TriggerReroute,
         triggerNowMs: Long,
     ) {
         val engine = routingEngine ?: return
-        if (rerouteJob?.isActive == true || rerouteEngine.inFlight) return
+        if (finalizeRequested || rerouteJob?.isActive == true || rerouteEngine.inFlight) return
 
         val gen = ++rerouteGeneration
+        val sessionGen = activeSessionGeneration
         val targetProfile = activeNavBikeProfile
         val targetPrefs = activeNavPreferences.copy(optimization = trigger.preferredOptimization)
         rerouteEngine.markRerouteStarted()
@@ -1087,7 +1113,14 @@ public class ActiveRideHudViewModel(
                     maxAlternates = 0,
                 )?.primary
             }
-            if (gen != rerouteGeneration || !currentState.isRideActive) return@launch
+            val livePhase = currentState.phase
+            if (gen != rerouteGeneration ||
+                sessionGen != activeSessionGeneration ||
+                finalizeRequested ||
+                (livePhase != RideRecordingPhase.RECORDING && livePhase != RideRecordingPhase.PAUSED)
+            ) {
+                return@launch
+            }
             val finishMs = maxOf(triggerNowMs, clock.nowEpochMs().coerceAtLeast(0L))
             result.fold(
                 onSuccess = { newRoute ->
@@ -1150,6 +1183,9 @@ public class ActiveRideHudViewModel(
         rerouteGeneration++
         rerouteJob?.cancel()
         rerouteJob = null
+        if (rerouteEngine.inFlight) {
+            rerouteEngine.markRerouteFailed(clock.nowEpochMs().coerceAtLeast(0L))
+        }
     }
 
     private suspend fun buildPostRideSummaryModel(
