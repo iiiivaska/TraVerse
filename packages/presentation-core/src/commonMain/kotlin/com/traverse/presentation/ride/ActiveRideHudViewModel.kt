@@ -226,6 +226,7 @@ public class ActiveRideHudViewModel(
     private val liveCoordinatesBuffer: MutableList<GeoCoordinate> = mutableListOf()
 
     private var activeNavRoute: Route? = null
+    private var activeNavWaypoints: List<GeoCoordinate> = emptyList()
     private var activeNavRoutePoints: List<GeoCoordinate> = emptyList()
     private var activeNavManeuvers: List<NavRouteManeuver> = emptyList()
     private var activeNavBikeProfile: BikeValhallaProfile = BikeValhallaProfile.CITY
@@ -284,6 +285,7 @@ public class ActiveRideHudViewModel(
         }
         val maneuvers = RouteManeuverExtractor.extract(route)
         activeNavRoute = route
+        activeNavWaypoints = effectiveWaypoints
         activeNavRoutePoints = points
         activeNavManeuvers = maneuvers
         activeNavBikeProfile = bikeProfile
@@ -463,6 +465,7 @@ public class ActiveRideHudViewModel(
                             } else if (preserveRoute != null) {
                                 attachNavigationRoute(
                                     route = preserveRoute,
+                                    waypoints = activeNavWaypoints,
                                     bikeProfile = activeNavBikeProfile,
                                     preferences = activeNavPreferences,
                                 )
@@ -1083,6 +1086,7 @@ public class ActiveRideHudViewModel(
     private fun clearNavigationStateInternal() {
         cancelInFlightReroute()
         activeNavRoute = null
+        activeNavWaypoints = emptyList()
         activeNavRoutePoints = emptyList()
         activeNavManeuvers = emptyList()
         lastAlongRouteMeters = null
@@ -1131,6 +1135,7 @@ public class ActiveRideHudViewModel(
                         )
                         val newManeuvers = RouteManeuverExtractor.extract(newRoute)
                         activeNavRoute = newRoute
+                        activeNavWaypoints = trigger.remainingWaypoints
                         activeNavRoutePoints = newPoints
                         activeNavManeuvers = newManeuvers
                         lastAlongRouteMeters = null

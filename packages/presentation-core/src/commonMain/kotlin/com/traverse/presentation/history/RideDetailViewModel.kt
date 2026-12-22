@@ -487,22 +487,42 @@ public class RideDetailViewModel(
             elevationResolver: ((Double, Double) -> Double?)?,
         ): RideSegmentElevationScrubber {
             if (track == null || track.segments.isEmpty()) return RideSegmentElevationScrubber.EMPTY
-            val slices = ArrayList<RideSegmentElevationScrubber.SegmentSlice>()
-            var runningDistanceMeters = 0.0
+            val eligible = ArrayList<Pair<List<GeoCoordinate>, List<Double?>>>()
+            var hasAnyElevation = false
             for (segment in track.segments) {
                 if (segment.suspectedMotorized || segment.points.size < 2) continue
                 val segCoords = ArrayList<GeoCoordinate>(segment.points.size)
                 val segElevations = ArrayList<Double?>(segment.points.size)
                 for (pt in segment.points) {
                     segCoords.add(GeoCoordinate(pt.latDeg, pt.lonDeg))
-                    segElevations.add(
-                        pt.altitudeMeters?.takeIf { it.isFinite() }
-                            ?: elevationResolver?.invoke(pt.latDeg, pt.lonDeg)?.takeIf { it.isFinite() },
-                    )
+                    val resolved = pt.altitudeMeters?.takeIf { it.isFinite() }
+                        ?: elevationResolver?.invoke(pt.latDeg, pt.lonDeg)?.takeIf { it.isFinite() }
+                    if (resolved != null) hasAnyElevation = true
+                    segElevations.add(resolved)
+                }
+                eligible.add(segCoords to segElevations)
+            }
+            if (eligible.isEmpty() || !hasAnyElevation) return RideSegmentElevationScrubber.EMPTY
+
+            val slices = ArrayList<RideSegmentElevationScrubber.SegmentSlice>(eligible.size)
+            var runningDistanceMeters = 0.0
+            var lastKnownElevation: Double? = null
+            for (idx in eligible.indices) {
+                val (segCoords, rawElevations) = eligible[idx]
+                val segHasElevation = rawElevations.any { it != null }
+                val effectiveElevations = if (segHasElevation) {
+                    lastKnownElevation = rawElevations.lastOrNull { it != null } ?: lastKnownElevation
+                    rawElevations
+                } else {
+                    val fallbackEle = lastKnownElevation
+                        ?: eligible.drop(idx + 1)
+                            .firstNotNullOfOrNull { (_, nextEles) -> nextEles.firstOrNull { it != null } }
+                        ?: 0.0
+                    List(segCoords.size) { fallbackEle }
                 }
                 val segScrubber = ElevationProfileScrubber.build(
                     routePoints = segCoords,
-                    elevationSamplesMeters = segElevations,
+                    elevationSamplesMeters = effectiveElevations,
                 )
                 if (segScrubber.isEmpty) continue
                 val segLengthMeters = (segScrubber.totalDistanceKm * 1_000.0).coerceAtLeast(0.0)

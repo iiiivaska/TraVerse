@@ -1620,4 +1620,178 @@ class Wave2FieldNavigatorPresentationTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun activeRideHudPreservesAttachedLoopWaypointsAcrossStartRideWithoutRoute() = runTest {
+        val t0 = 1_760_000_000_000L
+        val clock = FakeClock(t0)
+        val storage = FakeStoragePort()
+        val recording = FakeRecordingPort()
+
+        // Loop A -> B -> C -> D -> A (3 intermediate waypoints B, C, D)
+        val wpA = GeoCoordinate(53.9000, 27.5500)
+        val wpB = GeoCoordinate(53.9050, 27.5600)
+        val wpC = GeoCoordinate(53.9100, 27.5500)
+        val wpD = GeoCoordinate(53.9050, 27.5400)
+        val loopWaypoints = listOf(wpA, wpB, wpC, wpD, wpA)
+        val loopRoute = Route(
+            id = UuidV7.generate(t0),
+            name = "Минское кольцо",
+            encodedPolyline = QuestRouteMetricsCalculator.encodePolyline(loopWaypoints, 6),
+            distanceMeters = 4_000.0,
+            createdAtMs = t0,
+        )
+
+        val rerouteWaypointsCaptured = mutableListOf<List<GeoCoordinate>>()
+        val routing = FakeRoutingEnginePort().apply {
+            handler = { wps ->
+                rerouteWaypointsCaptured.add(wps)
+                Route(
+                    id = UuidV7.generate(clock.currentMs),
+                    name = "Rerouted Loop",
+                    encodedPolyline = QuestRouteMetricsCalculator.encodePolyline(wps, 6),
+                    distanceMeters = 3_800.0,
+                    createdAtMs = clock.currentMs,
+                )
+            }
+        }
+
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = ActiveRideHudViewModel(
+                recordingPort = recording,
+                storagePort = storage,
+                entitlementEngine = EntitlementEngine(clock),
+                clock = clock,
+                idGenerator = UuidV7Generator(clock, Random(99)),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+                routingEngine = routing,
+            )
+
+            // 1. Attach loop route with 3 intermediate pins BEFORE starting ride
+            vm.onIntent(
+                ActiveRideHudIntent.AttachNavigationRoute(
+                    route = loopRoute,
+                    waypoints = loopWaypoints,
+                ),
+            )
+            // 2. StartRide with navigationRoute = null -> must preserve attached loop waypoints!
+            vm.onIntent(ActiveRideHudIntent.StartRide(riderId = riderId, navigationRoute = null))
+            advanceUntilIdle()
+            assertEquals(loopRoute.id, vm.uiState.value.activeRoute?.id)
+
+            // 3. Go off-route (> 35 m away, >= 12 m apart, speed >= 1.8 m/s) -> reroute MUST retain intermediate loop pins B, C, D + A
+            for (sec in 0..5) {
+                clock.advanceBy(3_000L)
+                vm.onIntent(
+                    ActiveRideHudIntent.RecordFix(
+                        point = TrackPoint(
+                            latDeg = 53.9020 + sec * 0.0002,
+                            lonDeg = 27.5750,
+                            timestampMs = clock.currentMs,
+                            speedMps = 5.0,
+                        ),
+                        discoveredHexId = hex1,
+                        startH3Res8 = if (sec == 0) startRes8 else null,
+                    ),
+                )
+                advanceUntilIdle()
+            }
+
+            assertTrue(rerouteWaypointsCaptured.isNotEmpty(), "Expected off-route reroute to trigger")
+            val requestedWps = rerouteWaypointsCaptured.first()
+            // Must contain current off-route position + intermediate pins B, C, D + final A (NOT collapsed to [pos, A]!)
+            assertTrue(requestedWps.size >= 4, "Intermediate loop waypoints were lost: $requestedWps")
+            assertTrue(
+                requestedWps.any { kotlin.math.abs(it.latDeg - wpB.latDeg) < 1e-4 && kotlin.math.abs(it.lonDeg - wpB.lonDeg) < 1e-4 },
+                "Missing intermediate waypoint B in reroute",
+            )
+            assertTrue(
+                requestedWps.any { kotlin.math.abs(it.latDeg - wpC.latDeg) < 1e-4 && kotlin.math.abs(it.lonDeg - wpC.lonDeg) < 1e-4 },
+                "Missing intermediate waypoint C in reroute",
+            )
+            assertTrue(
+                requestedWps.any { kotlin.math.abs(it.latDeg - wpD.latDeg) < 1e-4 && kotlin.math.abs(it.lonDeg - wpD.lonDeg) < 1e-4 },
+                "Missing intermediate waypoint D in reroute",
+            )
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun rideDetailScrubberIncludesDistanceOfSegmentWithoutAltitudeData() = runTest {
+        val t0 = 1_760_000_000_000L
+        val storage = FakeStoragePort()
+        val rideId = UuidV7.generate(t0)
+
+        // Segment 0: ~1.0 km WITHOUT altitudeMeters (and no DEM resolver)
+        val seg0NoAlt = TrackSegment(
+            index = 0,
+            points = listOf(
+                TrackPoint(53.9000, 27.5500, timestampMs = t0, altitudeMeters = null),
+                TrackPoint(53.9090, 27.5500, timestampMs = t0 + 180_000L, altitudeMeters = null),
+            ),
+            suspectedMotorized = false,
+        )
+        // Segment 1: ~1.0 km WITH altitudeMeters
+        val seg1WithAlt = TrackSegment(
+            index = 1,
+            points = listOf(
+                TrackPoint(53.9090, 27.5500, timestampMs = t0 + 180_000L, altitudeMeters = 220.0),
+                TrackPoint(53.9180, 27.5500, timestampMs = t0 + 360_000L, altitudeMeters = 235.0),
+            ),
+            suspectedMotorized = false,
+        )
+        storage.saveRide(
+            Ride(
+                id = rideId,
+                riderId = riderId,
+                title = "Частичная высота",
+                startedAtMs = t0,
+                endedAtMs = t0 + 360_000L,
+                distanceMeters = 2_000.0,
+                startH3Res8 = startRes8,
+                unlockedHexIds = setOf(hex1),
+                track = Track(
+                    id = UuidV7.generate(t0 + 1L),
+                    rideId = rideId,
+                    segments = listOf(seg0NoAlt, seg1WithAlt),
+                ),
+                provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
+            ),
+        )
+
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = RideDetailViewModel(
+                storagePort = storage,
+                circleClipper = FakeCircleClipperPort(),
+                redactor = FakeRedactorPort(),
+                scope = scope,
+                elevationResolver = null,
+            )
+            vm.onIntent(RideDetailIntent.Load(rideId))
+            advanceUntilIdle()
+
+            val samples = vm.uiState.value.elevationScrubSamples
+            assertTrue(samples.isNotEmpty())
+            // Total scrubbed distance MUST include seg0 (1 km) + seg1 (1 km) = ~2.0 km!
+            assertTrue(
+                samples.last().distanceKm in 1.95..2.05,
+                "Expected ~2.0 km total scrubber distance, got ${samples.last().distanceKm}",
+            )
+            // sampleElevationAt(0.0) MUST return start of Segment 0 (53.9000), NOT Segment 1 (53.9090)!
+            val startSample = assertNotNull(vm.sampleElevationAt(0.0))
+            assertEquals(53.9000, startSample.coordinate.latDeg, 1e-4)
+            assertEquals(0.0, startSample.distanceKm, 1e-6)
+            // sampleElevationAt(1.0) returns end of Segment 1 (53.9180, 235 m)
+            val endSample = assertNotNull(vm.sampleElevationAt(1.0))
+            assertEquals(53.9180, endSample.coordinate.latDeg, 1e-4)
+            assertEquals(235.0, endSample.elevationMeters, 1e-4)
+        } finally {
+            scope.cancel()
+        }
+    }
 }
