@@ -2,12 +2,15 @@ package com.traverse.presentation.history
 
 import androidx.lifecycle.viewModelScope
 import com.traverse.domain.model.Bike
+import com.traverse.domain.model.GeoCoordinate
 import com.traverse.domain.model.PrivacyZone
 import com.traverse.domain.model.Ride
 import com.traverse.domain.model.Track
 import com.traverse.domain.model.TrackPoint
 import com.traverse.domain.model.TrackSegment
 import com.traverse.domain.model.UuidV7
+import com.traverse.domain.navigation.ElevationProfileScrubber
+import com.traverse.domain.navigation.ElevationScrubSample
 import com.traverse.domain.ports.CircleClipperPort
 import com.traverse.domain.ports.RedactorPort
 import com.traverse.domain.ports.StoragePort
@@ -51,6 +54,7 @@ public data class RideDetailUiState(
     val maxGradePercent: Double = 0.0,
     val peakElevationMeters: Double? = null,
     val elevationProfileMeters: List<Double> = emptyList(),
+    val elevationScrubSamples: List<ElevationScrubSample> = emptyList(),
     val hasElevationData: Boolean = false,
     val exportSnapshot: UnifiedExportSnapshot? = null,
     val errorMessage: String? = null,
@@ -69,6 +73,8 @@ public sealed interface RideDetailIntent {
     public data class PrepareShareExport(val seed: Long) : RideDetailIntent
 
     public data class ExportGpx(val seed: Long) : RideDetailIntent
+
+    public data class RepeatRideAsRoute(val reverse: Boolean = false) : RideDetailIntent
 
     public data object DeleteRide : RideDetailIntent
 
@@ -93,6 +99,7 @@ public class RideDetailViewModel(
     private val redactor: RedactorPort,
     scope: CoroutineScope,
     private val elevationResolver: ((Double, Double) -> Double?)? = null,
+    private val onRepeatRideAsRoute: ((Ride, Boolean) -> Unit)? = null,
 ) : StateViewModel<RideDetailUiState, RideDetailEffect>(
     initialState = RideDetailUiState(),
     scope = scope,
@@ -104,6 +111,7 @@ public class RideDetailViewModel(
     private var loadGeneration: Long = 0L
     private var exportRequestId: Long = 0L
     private var cachedPrivacyZones: List<PrivacyZone> = emptyList()
+    private var activeElevationScrubber: ElevationProfileScrubber = ElevationProfileScrubber.EMPTY
 
     public fun onIntent(intent: RideDetailIntent) {
         when (intent) {
@@ -112,15 +120,42 @@ public class RideDetailViewModel(
             RideDetailIntent.ToggleOnDevicePrivacyPreview -> toggleOnDevicePrivacyPreview()
             is RideDetailIntent.PrepareShareExport -> prepareExport(intent.seed, isGpx = false)
             is RideDetailIntent.ExportGpx -> prepareExport(intent.seed, isGpx = true)
+            is RideDetailIntent.RepeatRideAsRoute -> repeatRideAsRoute(intent.reverse)
             RideDetailIntent.DeleteRide -> deleteRide()
             RideDetailIntent.DismissError -> updateState { it.copy(errorMessage = null) }
         }
+    }
+
+    /**
+     * Pure 60/120 FPS elevation lookup along the loaded ride's non-motorized track geometry.
+     * Never mutates [RideDetailUiState].
+     */
+    public fun sampleElevationAt(fraction: Double): ElevationScrubSample? =
+        activeElevationScrubber.sampleAt(fraction)
+
+    public fun repeatRideAsRoute(reverse: Boolean = false): Boolean {
+        val ride = currentState.ride ?: return false
+        // INVARIANT: Apple 5.1.3 — APPLE_HEALTHKIT rides cannot be repeated/saved as routes in main.sqlite.
+        if (ride.provenance.sourceProvider.isHealthKit) {
+            updateState {
+                it.copy(
+                    isExternalShareAllowed = false,
+                    shareBlockedReason = HEALTHKIT_SHARE_BLOCKED_RU,
+                    errorMessage = HEALTHKIT_SHARE_BLOCKED_RU,
+                )
+            }
+            tryEmitEffect(RideDetailEffect.ShareBlockedHealthKit(HEALTHKIT_SHARE_BLOCKED_RU))
+            return false
+        }
+        onRepeatRideAsRoute?.invoke(ride, reverse)
+        return true
     }
 
     private fun load(rideId: UuidV7) {
         val generation = ++loadGeneration
         invalidateExport()
         loadJob?.cancel()
+        activeElevationScrubber = ElevationProfileScrubber.EMPTY
         // WHY: clear prior Ride synchronously before launching so SaveMetadata/Export/Delete cannot act on a stale Ride.
         updateState {
             it.copy(
@@ -135,6 +170,7 @@ public class RideDetailViewModel(
                 maxGradePercent = 0.0,
                 peakElevationMeters = null,
                 elevationProfileMeters = emptyList(),
+                elevationScrubSamples = emptyList(),
                 hasElevationData = false,
                 exportSnapshot = null,
                 errorMessage = null,
@@ -166,6 +202,8 @@ public class RideDetailViewModel(
                             return@fold
                         }
                         val profile = computeElevationProfile(ride.track, elevationResolver)
+                        val scrubber = buildElevationScrubber(ride.track, elevationResolver)
+                        activeElevationScrubber = scrubber
                         val externalShareAllowed = !ride.provenance.sourceProvider.isHealthKit &&
                             ride.provenance.socialVisibilityEligible
                         updateState { state ->
@@ -185,7 +223,8 @@ public class RideDetailViewModel(
                                 maxGradePercent = profile.maxGradePercent,
                                 peakElevationMeters = profile.peakElevationMeters,
                                 elevationProfileMeters = profile.elevationProfileMeters,
-                                hasElevationData = profile.hasElevationData,
+                                elevationScrubSamples = scrubber.samples,
+                                hasElevationData = profile.hasElevationData || !scrubber.isEmpty,
                                 exportSnapshot = null,
                                 errorMessage = null,
                             )
@@ -393,6 +432,7 @@ public class RideDetailViewModel(
                             updateState { it.copy(errorMessage = "Заезд уже удалён или не найден") }
                             return@fold
                         }
+                        activeElevationScrubber = ElevationProfileScrubber.EMPTY
                         updateState {
                             it.copy(
                                 ride = null,
@@ -403,6 +443,7 @@ public class RideDetailViewModel(
                                 maxGradePercent = 0.0,
                                 peakElevationMeters = null,
                                 elevationProfileMeters = emptyList(),
+                                elevationScrubSamples = emptyList(),
                                 hasElevationData = false,
                                 exportSnapshot = null,
                                 errorMessage = null,
@@ -440,6 +481,29 @@ public class RideDetailViewModel(
         private const val MIN_FALLBACK_GRADE_DISTANCE_METERS: Double = 1.0
         private const val MAX_PLAUSIBLE_GRADE_PCT: Double = 45.0
         private const val EARTH_METERS_PER_DEGREE_LAT: Double = 111_320.0
+
+        internal fun buildElevationScrubber(
+            track: Track?,
+            elevationResolver: ((Double, Double) -> Double?)?,
+        ): ElevationProfileScrubber {
+            if (track == null || track.segments.isEmpty()) return ElevationProfileScrubber.EMPTY
+            val coords = ArrayList<GeoCoordinate>()
+            val elevations = ArrayList<Double?>()
+            for (segment in track.segments) {
+                if (segment.suspectedMotorized) continue
+                for (pt in segment.points) {
+                    coords.add(GeoCoordinate(pt.latDeg, pt.lonDeg))
+                    elevations.add(
+                        pt.altitudeMeters?.takeIf { it.isFinite() }
+                            ?: elevationResolver?.invoke(pt.latDeg, pt.lonDeg)?.takeIf { it.isFinite() },
+                    )
+                }
+            }
+            return ElevationProfileScrubber.build(
+                routePoints = coords,
+                elevationSamplesMeters = elevations,
+            )
+        }
 
         internal fun computeElevationProfile(
             track: Track?,

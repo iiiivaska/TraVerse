@@ -419,6 +419,80 @@ class JvmJniNativeBridge private constructor() {
                 alternates = alternates,
             )
         }
+
+        override fun routeV3(
+            actorHandle: Long,
+            waypoints: List<GeoCoordinate>,
+            options: NativeRouteOptionsV3,
+        ): NativeRouteResponse? {
+            if (actorHandle <= 0L || waypoints.size < 2 || waypoints.size > MAX_WAYPOINTS) {
+                return NativeRouteResponse(status = TvRouteStatus.ERR_INVALID_ARG)
+            }
+            val flatWaypoints = DoubleArray(waypoints.size * 2)
+            for (i in waypoints.indices) {
+                val wp = waypoints[i]
+                if (!isValidLatLon(wp.latDeg, wp.lonDeg)) {
+                    return NativeRouteResponse(status = TvRouteStatus.ERR_INVALID_ARG)
+                }
+                flatWaypoints[i * 2] = wp.latDeg
+                flatWaypoints[i * 2 + 1] = wp.lonDeg
+            }
+            val outMetrics = DoubleArray(ROUTE_V3_METRICS_LENGTH)
+            val packed = routeComputeWithOptionsV3Native(
+                handle = actorHandle,
+                waypointLatLons = flatWaypoints,
+                searchCutoffM = options.base.searchCutoffMeters,
+                stepsFactor = options.base.stepsFactor,
+                costingCode = options.base.costing.code,
+                roadPrefCode = options.base.roadPreference.code,
+                optModeCode = options.base.optimizationMode.code,
+                languageCode = options.language.code,
+                outMetrics = outMetrics,
+            )
+            val status = TvRouteStatus.fromCode(outMetrics[0].toInt())
+            if (status != TvRouteStatus.OK || packed == null) {
+                return NativeRouteResponse(status = status)
+            }
+            val decoded = decodeRouteV3Payload(packed)
+                ?: return NativeRouteResponse(status = TvRouteStatus.ERR_INTERNAL)
+            return NativeRouteResponse(
+                status = TvRouteStatus.OK,
+                distanceMeters = outMetrics[1],
+                durationSeconds = outMetrics[2],
+                maxSnapDistanceMeters = outMetrics[3],
+                tilesTraversed = outMetrics[4].toInt(),
+                polyline6 = decoded.first,
+                maneuvers = decoded.second,
+            )
+        }
+    }
+
+    val gazetteer: NativeGazetteerBridge = object : NativeGazetteerBridge {
+        override fun buildFromPmtiles(
+            pmtilesPath: String,
+            outputBinPath: String,
+        ): NativeGazetteerBuildOutcome {
+            if (pmtilesPath.isBlank() || pmtilesPath.length > MAX_PATH_CHARS ||
+                outputBinPath.isBlank() || outputBinPath.length > MAX_PATH_CHARS
+            ) {
+                return NativeGazetteerBuildOutcome(status = TvGazetteerStatus.ERR_INVALID_ARG)
+            }
+            val outStats = IntArray(3)
+            val rc = gazetteerBuildFromPmtilesNative(
+                pmtilesPath = pmtilesPath,
+                outputBinPath = outputBinPath,
+                outStats = outStats,
+            )
+            val status = TvGazetteerStatus.fromCode(rc)
+            return NativeGazetteerBuildOutcome(
+                status = status,
+                stats = GazetteerBuildStats(
+                    tilesScanned = outStats[0].coerceAtLeast(0),
+                    entriesWritten = outStats[1].coerceAtLeast(0),
+                    elapsedMs = outStats[2].toLong().coerceAtLeast(0L),
+                ),
+            )
+        }
     }
 
     val fogPrep: NativeFogPrepBridge = object : NativeFogPrepBridge {
@@ -584,6 +658,8 @@ class JvmJniNativeBridge private constructor() {
         private const val MAX_WAYPOINTS: Int = 64
         private const val MAX_FOG_CELLS: Int = 200_000
         private const val ROUTE_V2_METRICS_LENGTH: Int = 14
+        private const val ROUTE_V3_METRICS_LENGTH: Int = 6
+        private const val MAX_MANEUVERS: Int = 4096
 
         fun load(libraryName: String = NativeLoaderConfig.PLATFORM_JNI_LIBRARY_NAME): JvmJniNativeBridge {
             require(libraryName.isNotBlank()) { "libraryName must not be blank" }
@@ -618,6 +694,77 @@ class JvmJniNativeBridge private constructor() {
                     add(NativeParsedTrack(format, points))
                 }
             }
+        }
+
+        private fun decodeRouteV3Payload(bytes: ByteArray): Pair<String, List<NativeRouteManeuver>>? {
+            if (bytes.size < 8) return null
+            var offset = 0
+            fun readU16Le(): Int {
+                val v = (bytes[offset].toInt() and 0xFF) or
+                    ((bytes[offset + 1].toInt() and 0xFF) shl 8)
+                offset += 2
+                return v
+            }
+            fun readU32Le(): Long {
+                val v = (bytes[offset].toLong() and 0xFFL) or
+                    ((bytes[offset + 1].toLong() and 0xFFL) shl 8) or
+                    ((bytes[offset + 2].toLong() and 0xFFL) shl 16) or
+                    ((bytes[offset + 3].toLong() and 0xFFL) shl 24)
+                offset += 4
+                return v
+            }
+            fun readI64Le(): Long {
+                var v = 0L
+                for (b in 0 until 8) {
+                    v = v or ((bytes[offset + b].toLong() and 0xFFL) shl (b * 8))
+                }
+                offset += 8
+                return v
+            }
+
+            val polyLen = readU32Le()
+            if (polyLen < 0L || polyLen > bytes.size - offset - 4) return null
+            val polyLenInt = polyLen.toInt()
+            val polyline6 = bytes.decodeToString(offset, offset + polyLenInt)
+            offset += polyLenInt
+
+            if (offset + 4 > bytes.size) return null
+            val maneuverCountLong = readU32Le()
+            if (maneuverCountLong < 0L || maneuverCountLong > MAX_MANEUVERS.toLong()) return null
+            val maneuverCount = maneuverCountLong.toInt()
+            val maneuvers = ArrayList<NativeRouteManeuver>(maneuverCount)
+
+            for (i in 0 until maneuverCount) {
+                // Minimum per maneuver: 4*4 + 2*8 + 2*2 = 36 bytes
+                if (offset + 36 > bytes.size) return null
+                val typeCode = readU32Le().toInt()
+                val beginShapeIndex = readU32Le().toInt()
+                val endShapeIndex = readU32Le().toInt()
+                val roundaboutExitCount = readU32Le().toInt()
+                val lengthMeters = Double.fromBits(readI64Le())
+                val timeSeconds = Double.fromBits(readI64Le())
+                val streetLen = readU16Le()
+                if (offset + streetLen + 2 > bytes.size) return null
+                val streetName = if (streetLen > 0) bytes.decodeToString(offset, offset + streetLen) else ""
+                offset += streetLen
+                val instrLen = readU16Le()
+                if (offset + instrLen > bytes.size) return null
+                val instruction = if (instrLen > 0) bytes.decodeToString(offset, offset + instrLen) else ""
+                offset += instrLen
+                maneuvers.add(
+                    NativeRouteManeuver(
+                        typeCode = typeCode,
+                        beginShapeIndex = beginShapeIndex,
+                        endShapeIndex = endShapeIndex,
+                        roundaboutExitCount = roundaboutExitCount,
+                        lengthMeters = lengthMeters,
+                        timeSeconds = timeSeconds,
+                        streetName = streetName,
+                        instruction = instruction,
+                    ),
+                )
+            }
+            return polyline6 to maneuvers
         }
 
         @JvmStatic private external fun latLngToCellNative(lat: Double, lon: Double, resolution: Int): Long
@@ -722,6 +869,26 @@ class JvmJniNativeBridge private constructor() {
             maxAlternates: Int,
             outMetrics: DoubleArray,
         ): Array<String>?
+
+        @JvmStatic
+        private external fun routeComputeWithOptionsV3Native(
+            handle: Long,
+            waypointLatLons: DoubleArray,
+            searchCutoffM: Double,
+            stepsFactor: Double,
+            costingCode: Int,
+            roadPrefCode: Int,
+            optModeCode: Int,
+            languageCode: Int,
+            outMetrics: DoubleArray,
+        ): ByteArray?
+
+        @JvmStatic
+        private external fun gazetteerBuildFromPmtilesNative(
+            pmtilesPath: String,
+            outputBinPath: String,
+            outStats: IntArray,
+        ): Int
 
         @JvmStatic
         private external fun fogAbiVersionNative(): Int

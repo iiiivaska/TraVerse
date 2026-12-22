@@ -1,6 +1,7 @@
 #include <jni.h>
 
 #include "tv_fog_core.h"
+#include "tv_gazetteer.h"
 #include "tv_rec_core.h"
 #include "tv_rec_mobile.h"
 #include "tv_route_core.h"
@@ -217,6 +218,11 @@ bool build_presampled_dem(
 struct ScopedRouteResponse {
     tv_route_response_t value{};
     ~ScopedRouteResponse() noexcept { tv_route_response_free(&value); }
+};
+
+struct ScopedRouteResponseV3 {
+    tv_route_response_v3_t value{};
+    ~ScopedRouteResponseV3() noexcept { tv_route_response_v3_free(&value); }
 };
 
 template <size_t N>
@@ -487,6 +493,45 @@ bool decode_opt_mode(jint code, tv_route_opt_mode_t& out) noexcept {
         default:
             return false;
     }
+}
+
+bool decode_language(jint code, tv_route_language_t& out) noexcept {
+    switch (code) {
+        case static_cast<jint>(TV_ROUTE_LANG_RU):
+            out = TV_ROUTE_LANG_RU;
+            return true;
+        case static_cast<jint>(TV_ROUTE_LANG_EN):
+            out = TV_ROUTE_LANG_EN;
+            return true;
+        default:
+            return false;
+    }
+}
+
+void append_le_u16(std::vector<uint8_t>& out, uint16_t v) {
+    out.push_back(static_cast<uint8_t>(v & 0xFFu));
+    out.push_back(static_cast<uint8_t>((v >> 8u) & 0xFFu));
+}
+
+void append_le_u32(std::vector<uint8_t>& out, uint32_t v) {
+    out.push_back(static_cast<uint8_t>(v & 0xFFu));
+    out.push_back(static_cast<uint8_t>((v >> 8u) & 0xFFu));
+    out.push_back(static_cast<uint8_t>((v >> 16u) & 0xFFu));
+    out.push_back(static_cast<uint8_t>((v >> 24u) & 0xFFu));
+}
+
+void append_le_u64(std::vector<uint8_t>& out, uint64_t v) {
+    append_le_u32(out, static_cast<uint32_t>(v & 0xFFFFFFFFu));
+    append_le_u32(out, static_cast<uint32_t>((v >> 32u) & 0xFFFFFFFFu));
+}
+
+size_t bounded_cstr_len(const char* s, size_t max_len) noexcept {
+    if (s == nullptr) return 0u;
+    size_t len = 0u;
+    while (len < max_len && s[len] != '\0') {
+        ++len;
+    }
+    return len;
 }
 
 }  // namespace traverse::adapters::jni_detail
@@ -1424,6 +1469,246 @@ Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeComputeWithOptio
     } catch (...) {
         throw_java_exception(env, "java/lang/RuntimeException", "Native route v2 compute failure");
         return nullptr;
+    }
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_routeComputeWithOptionsV3Native(
+    JNIEnv* env,
+    jclass /*clazz*/,
+    jlong handle,
+    jdoubleArray waypoint_lat_lons,
+    jdouble search_cutoff_m,
+    jdouble steps_factor,
+    jint costing_code,
+    jint road_pref_code,
+    jint opt_mode_code,
+    jint language_code,
+    jdoubleArray out_metrics
+) {
+    try {
+        constexpr jsize kRouteV3MetricsLen = 6;
+        if (env == nullptr || waypoint_lat_lons == nullptr || out_metrics == nullptr) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Route arrays must not be null");
+            return nullptr;
+        }
+        const jsize wp_len = env->GetArrayLength(waypoint_lat_lons);
+        if (env->ExceptionCheck()) return nullptr;
+        const jsize metrics_len = env->GetArrayLength(out_metrics);
+        if (env->ExceptionCheck()) return nullptr;
+        if (wp_len < 4 || (wp_len % 2) != 0 || (wp_len / 2) > kMaxWaypoints ||
+            metrics_len < kRouteV3MetricsLen) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Waypoint or metrics array bounds invalid");
+            return nullptr;
+        }
+        if (!std::isfinite(search_cutoff_m) || search_cutoff_m <= 0.0 ||
+            !std::isfinite(steps_factor) || steps_factor <= 0.0) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid routing v3 options");
+            return nullptr;
+        }
+
+        tv_route_costing_t costing = TV_ROUTE_COSTING_BICYCLE;
+        tv_route_road_pref_t road_pref = TV_ROUTE_ROAD_BIKE_PATHS_QUIET;
+        tv_route_opt_mode_t opt_mode = TV_ROUTE_OPT_FASTEST;
+        tv_route_language_t language = TV_ROUTE_LANG_RU;
+        if (!decode_route_costing(costing_code, costing) ||
+            !decode_road_pref(road_pref_code, road_pref) ||
+            !decode_opt_mode(opt_mode_code, opt_mode) ||
+            !decode_language(language_code, language)) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid routing v3 enum code");
+            return nullptr;
+        }
+
+        std::vector<jdouble> wp_buf(static_cast<size_t>(wp_len));
+        env->GetDoubleArrayRegion(waypoint_lat_lons, 0, wp_len, wp_buf.data());
+        if (env->ExceptionCheck()) return nullptr;
+
+        const jsize wp_count = wp_len / 2;
+        std::vector<tv_route_coord_t> coords(static_cast<size_t>(wp_count));
+        for (jsize i = 0; i < wp_count; ++i) {
+            const double lat = wp_buf[static_cast<size_t>(i) * 2u];
+            const double lon = wp_buf[static_cast<size_t>(i) * 2u + 1u];
+            if (!is_valid_lat_lon(lat, lon)) {
+                throw_java_exception(env, "java/lang/IllegalArgumentException", "Invalid waypoint coordinate");
+                return nullptr;
+            }
+            coords[static_cast<size_t>(i)] = tv_route_coord_t{lat, lon};
+        }
+
+        jdouble metrics[kRouteV3MetricsLen] = {};
+        metrics[0] = static_cast<jdouble>(TV_ROUTE_ERR_INVALID_ARG);
+
+        auto entry = actor_registry().get(handle);
+        if (!entry) {
+            env->SetDoubleArrayRegion(out_metrics, 0, kRouteV3MetricsLen, metrics);
+            return nullptr;
+        }
+
+        // INVARIANT: ScopedRouteResponseV3 guarantees tv_route_response_v3_free() runs on every exit path.
+        ScopedRouteResponseV3 resp;
+        tv_route_status_t st = TV_ROUTE_ERR_INVALID_ARG;
+        {
+            std::lock_guard<std::mutex> lock(entry->op_mu);
+            if (entry->raw != nullptr) {
+                tv_route_request_t req{};
+                req.waypoints = coords.data();
+                req.waypoint_count = coords.size();
+                req.costing = costing;
+                req.search_cutoff_m = std::min(search_cutoff_m, TV_ROUTE_MAX_SEARCH_CUTOFF_M);
+                req.steps_factor = steps_factor;
+
+                tv_route_options_v3_t opts{};
+                opts.base.struct_size = static_cast<uint32_t>(sizeof(tv_route_options_v2_t));
+                opts.base.bike_costing = costing;
+                opts.base.road_pref = road_pref;
+                opts.base.opt_mode = opt_mode;
+                opts.base.search_cutoff_m = req.search_cutoff_m;
+                opts.base.steps_factor = steps_factor;
+                opts.base.max_alternates = 0u;
+                opts.base.flags = 0u;
+                opts.language = static_cast<uint32_t>(language);
+
+                st = tv_route_actor_route_v3(entry->raw, &req, &opts, &resp.value);
+            }
+        }
+
+        const size_t maneuver_count =
+            (st == TV_ROUTE_OK && resp.value.maneuvers != nullptr)
+                ? std::min<size_t>(resp.value.maneuver_count, TV_ROUTE_MAX_MANEUVERS)
+                : 0u;
+
+        metrics[0] = static_cast<jdouble>(st);
+        metrics[1] = resp.value.base.distance_m;
+        metrics[2] = resp.value.base.duration_s;
+        metrics[3] = resp.value.base.max_snap_distance_m;
+        metrics[4] = static_cast<jdouble>(resp.value.base.tiles_traversed);
+        metrics[5] = static_cast<jdouble>(maneuver_count);
+
+        env->SetDoubleArrayRegion(out_metrics, 0, kRouteV3MetricsLen, metrics);
+        if (env->ExceptionCheck() || st != TV_ROUTE_OK || resp.value.base.polyline6 == nullptr) {
+            return nullptr;
+        }
+
+        const size_t poly_len = bounded_cstr_len(resp.value.base.polyline6, kMaxPolylineBytes);
+        // Pack polyline6 + UTF-8 maneuvers in a single LE jbyteArray so Russian UTF-8 never hits NewStringUTF MUTF-8 aborts
+        // and maneuver loops allocate zero per-item JNI local references.
+        std::vector<uint8_t> payload;
+        payload.reserve(8u + poly_len + maneuver_count * 64u);
+        append_le_u32(payload, static_cast<uint32_t>(poly_len));
+        payload.insert(
+            payload.end(),
+            reinterpret_cast<const uint8_t*>(resp.value.base.polyline6),
+            reinterpret_cast<const uint8_t*>(resp.value.base.polyline6) + poly_len
+        );
+        append_le_u32(payload, static_cast<uint32_t>(maneuver_count));
+        for (size_t i = 0u; i < maneuver_count; ++i) {
+            const tv_route_maneuver_t& m = resp.value.maneuvers[i];
+            const size_t street_len = bounded_cstr_len(m.street_name, sizeof(m.street_name));
+            const size_t instr_len = bounded_cstr_len(m.instruction, sizeof(m.instruction));
+            append_le_u32(payload, m.type);
+            append_le_u32(payload, m.begin_shape_index);
+            append_le_u32(payload, m.end_shape_index);
+            append_le_u32(payload, m.roundabout_exit_count);
+            append_le_u64(payload, std::bit_cast<uint64_t>(m.length_m));
+            append_le_u64(payload, std::bit_cast<uint64_t>(m.time_s));
+            append_le_u16(payload, static_cast<uint16_t>(street_len));
+            if (street_len > 0u) {
+                payload.insert(
+                    payload.end(),
+                    reinterpret_cast<const uint8_t*>(m.street_name),
+                    reinterpret_cast<const uint8_t*>(m.street_name) + street_len
+                );
+            }
+            append_le_u16(payload, static_cast<uint16_t>(instr_len));
+            if (instr_len > 0u) {
+                payload.insert(
+                    payload.end(),
+                    reinterpret_cast<const uint8_t*>(m.instruction),
+                    reinterpret_cast<const uint8_t*>(m.instruction) + instr_len
+                );
+            }
+        }
+
+        if (payload.size() > static_cast<size_t>(std::numeric_limits<jsize>::max())) {
+            throw_java_exception(env, "java/lang/IllegalStateException", "Route v3 payload size overflow");
+            return nullptr;
+        }
+        jbyteArray out = env->NewByteArray(static_cast<jsize>(payload.size()));
+        if (out == nullptr || env->ExceptionCheck()) {
+            return nullptr;
+        }
+        if (!payload.empty()) {
+            env->SetByteArrayRegion(
+                out,
+                0,
+                static_cast<jsize>(payload.size()),
+                reinterpret_cast<const jbyte*>(payload.data())
+            );
+            if (env->ExceptionCheck()) {
+                env->DeleteLocalRef(out);
+                return nullptr;
+            }
+        }
+        return out;
+    } catch (const std::bad_alloc&) {
+        throw_java_exception(env, "java/lang/OutOfMemoryError", "Native route v3 allocation failed");
+        return nullptr;
+    } catch (...) {
+        throw_java_exception(env, "java/lang/RuntimeException", "Native route v3 compute failure");
+        return nullptr;
+    }
+}
+
+JNIEXPORT jint JNICALL
+Java_com_traverse_adapters_nativebridge_JvmJniNativeBridge_gazetteerBuildFromPmtilesNative(
+    JNIEnv* env,
+    jclass /*clazz*/,
+    jstring pmtiles_path,
+    jstring output_bin_path,
+    jintArray out_stats
+) {
+    try {
+        if (env == nullptr || pmtiles_path == nullptr || output_bin_path == nullptr || out_stats == nullptr) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Gazetteer arguments must not be null");
+            return static_cast<jint>(TV_GAZETTEER_ERR_INVALID_ARG);
+        }
+        const jsize stats_len = env->GetArrayLength(out_stats);
+        if (env->ExceptionCheck()) {
+            return static_cast<jint>(TV_GAZETTEER_ERR_INVALID_ARG);
+        }
+        if (stats_len < 3) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Gazetteer stats array must have length >= 3");
+            return static_cast<jint>(TV_GAZETTEER_ERR_INVALID_ARG);
+        }
+        ScopedJniUtfChars pm_utf(env, pmtiles_path);
+        if (!pm_utf.valid()) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "PMTiles path out of bounds");
+            return static_cast<jint>(TV_GAZETTEER_ERR_INVALID_ARG);
+        }
+        ScopedJniUtfChars out_utf(env, output_bin_path);
+        if (!out_utf.valid()) {
+            throw_java_exception(env, "java/lang/IllegalArgumentException", "Gazetteer output path out of bounds");
+            return static_cast<jint>(TV_GAZETTEER_ERR_INVALID_ARG);
+        }
+
+        tv_gazetteer_stats_t stats{};
+        const int rc = tv_gazetteer_build_from_pmtiles(pm_utf.c_str(), out_utf.c_str(), &stats);
+        jint packed_stats[3] = {
+            static_cast<jint>(std::min<uint32_t>(stats.tiles_scanned, static_cast<uint32_t>(std::numeric_limits<jint>::max()))),
+            static_cast<jint>(std::min<uint32_t>(stats.entries_written, static_cast<uint32_t>(std::numeric_limits<jint>::max()))),
+            static_cast<jint>(std::min<uint32_t>(stats.elapsed_ms, static_cast<uint32_t>(std::numeric_limits<jint>::max()))),
+        };
+        env->SetIntArrayRegion(out_stats, 0, 3, packed_stats);
+        if (env->ExceptionCheck()) {
+            return static_cast<jint>(TV_GAZETTEER_ERR_IO);
+        }
+        return static_cast<jint>(rc);
+    } catch (const std::bad_alloc&) {
+        throw_java_exception(env, "java/lang/OutOfMemoryError", "Native gazetteer allocation failed");
+        return static_cast<jint>(TV_GAZETTEER_ERR_OOM);
+    } catch (...) {
+        throw_java_exception(env, "java/lang/RuntimeException", "Native gazetteer build failure");
+        return static_cast<jint>(TV_GAZETTEER_ERR_IO);
     }
 }
 

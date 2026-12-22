@@ -3,6 +3,7 @@ package com.traverse.presentation.summary
 import androidx.lifecycle.viewModelScope
 import com.traverse.domain.model.HexId
 import com.traverse.domain.model.IntegrityFlag
+import com.traverse.domain.model.MaintenanceSchedule
 import com.traverse.domain.model.Ride
 import com.traverse.domain.model.TrackSegment
 import com.traverse.domain.model.UuidV7
@@ -12,6 +13,8 @@ import com.traverse.domain.ports.StoragePort
 import com.traverse.domain.privacy.PrivacyZonePolicy
 import com.traverse.domain.privacy.UnifiedExportSnapshot
 import com.traverse.domain.privacy.UnifiedExportSnapshotOrchestrator
+import com.traverse.domain.territory.MilestoneAchievement
+import com.traverse.domain.territory.TerritoryMilestoneEvaluator
 import com.traverse.presentation.core.GeoMath
 import com.traverse.presentation.core.InFlightGate
 import com.traverse.presentation.core.StateViewModel
@@ -19,10 +22,90 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
+public data class PostRideSummaryModel(
+    val rideId: UuidV7,
+    val defaultTitle: String,
+    val newHexesCount: Int,
+    val cityPercentBefore: Double,
+    val cityPercentAfter: Double,
+    val largestClusterDelta: Int,
+    val distanceMeters: Double,
+    val activeDurationMs: Long,
+    val averageSpeedKmh: Double,
+    val elevationGainMeters: Double,
+    val unlockedAchievements: List<MilestoneAchievement> = emptyList(),
+    val overdueMaintenanceAlert: String? = null,
+    val hasQuarantinedSegments: Boolean = false,
+    val selectedBikeId: UuidV7? = null,
+    val isSocialShareEligible: Boolean = true,
+) {
+    // INVARIANT: ADR-006 §5.2 — never leak custom ride titles or identifiers into logs/breadcrumbs.
+    override fun toString(): String =
+        "PostRideSummaryModel(newHexes=$newHexesCount, hasQuarantine=$hasQuarantinedSegments, shareEligible=$isSocialShareEligible)"
+
+    public companion object {
+        private const val MILLIS_PER_HOUR: Long = 3_600_000L
+        private const val MILLIS_PER_DAY: Long = 86_400_000L
+
+        public fun defaultTitleForTimestamp(startedAtMs: Long): String {
+            val hourUtc = (((startedAtMs % MILLIS_PER_DAY) + MILLIS_PER_DAY) % MILLIS_PER_DAY) / MILLIS_PER_HOUR
+            return when (hourUtc.toInt()) {
+                in 5..11 -> "Утренний заезд"
+                in 12..17 -> "Дневной заезд"
+                in 18..22 -> "Вечерний заезд"
+                else -> "Ночной заезд"
+            }
+        }
+
+        public fun findOverdueMaintenanceAlert(
+            bikeOdometerMeters: Double,
+            schedules: List<MaintenanceSchedule>,
+            nowMs: Long,
+        ): String? {
+            for (schedule in schedules) {
+                val intervalM = schedule.intervalMeters
+                if (intervalM != null && (bikeOdometerMeters - schedule.lastServicedOdometerMeters) >= intervalM) {
+                    return "Пора обслужить: ${schedule.componentName}"
+                }
+                val intervalDays = schedule.intervalDays
+                val lastAt = schedule.lastServicedAtMs
+                if (intervalDays != null && lastAt != null && (nowMs - lastAt) >= intervalDays.toLong() * MILLIS_PER_DAY) {
+                    return "Пора обслужить: ${schedule.componentName}"
+                }
+            }
+            return null
+        }
+
+        public fun computeAverageSpeedKmh(distanceMeters: Double, activeDurationMs: Long): Double {
+            if (!distanceMeters.isFinite() || distanceMeters <= 0.0 || activeDurationMs <= 0L) return 0.0
+            val hours = activeDurationMs.toDouble() / MILLIS_PER_HOUR.toDouble()
+            val kmh = (distanceMeters / 1_000.0) / hours
+            return if (kmh.isFinite() && kmh >= 0.0) kmh else 0.0
+        }
+
+        public fun computeElevationGainMeters(segments: List<TrackSegment>): Double {
+            var gain = 0.0
+            for (segment in segments) {
+                if (segment.suspectedMotorized) continue
+                var prevAlt: Double? = null
+                for (pt in segment.points) {
+                    val alt = pt.altitudeMeters?.takeIf { it.isFinite() } ?: continue
+                    if (prevAlt != null && alt > prevAlt) {
+                        gain += (alt - prevAlt)
+                    }
+                    prevAlt = alt
+                }
+            }
+            return gain
+        }
+    }
+}
+
 public data class PostRideSummaryUiState(
     val isLoading: Boolean = false,
     val isPreparingExport: Boolean = false,
     val ride: Ride? = null,
+    val summaryModel: PostRideSummaryModel? = null,
     val integrityFlag: IntegrityFlag = IntegrityFlag.CLEAN,
     val quarantinedSegmentCount: Int = 0,
     val isSocialShareEligible: Boolean = false,
@@ -36,6 +119,11 @@ public data class PostRideSummaryUiState(
 
 public sealed interface PostRideSummaryIntent {
     public data class LoadRide(val rideId: UuidV7) : PostRideSummaryIntent
+
+    public data class UpdateRideTitle(
+        val rideId: UuidV7,
+        val title: String,
+    ) : PostRideSummaryIntent
 
     public data object OverrideQuarantinedDescent : PostRideSummaryIntent
 
@@ -84,11 +172,57 @@ public class PostRideSummaryViewModel(
     public fun onIntent(intent: PostRideSummaryIntent) {
         when (intent) {
             is PostRideSummaryIntent.LoadRide -> loadRide(intent.rideId)
+            is PostRideSummaryIntent.UpdateRideTitle -> updateRideTitle(intent.rideId, intent.title)
             PostRideSummaryIntent.OverrideQuarantinedDescent -> overrideQuarantinedDescent()
             is PostRideSummaryIntent.PrepareExportPreview -> prepareExportPreview(intent.seed, intent.forSocialShare)
             PostRideSummaryIntent.ConfirmExport -> confirmExport()
             PostRideSummaryIntent.ClearExportPreview -> invalidateExportPreview()
             PostRideSummaryIntent.DismissError -> updateState { it.copy(errorMessage = null) }
+        }
+    }
+
+    public fun updateRideTitle(rideId: String, title: String) {
+        val parsed = UuidV7.parseOrNull(rideId) ?: return
+        updateRideTitle(parsed, title)
+    }
+
+    public fun updateRideTitle(rideId: UuidV7, title: String) {
+        val normalized = title.trim()
+        if (normalized.isEmpty()) return
+        val expectedGeneration = rideLoadGeneration
+        viewModelScope.launch {
+            val res = runCancellableCatching {
+                val existing = storagePort.getRideById(rideId) ?: currentState.ride?.takeIf { it.id == rideId }
+                val updated = storagePort.updateRideMetadata(
+                    rideId = rideId,
+                    title = normalized,
+                    bikeId = existing?.bikeId,
+                )
+                if (updated) {
+                    storagePort.getRideById(rideId) ?: existing?.copy(title = normalized)
+                } else {
+                    null
+                }
+            }
+            if (expectedGeneration != rideLoadGeneration) return@launch
+            res.fold(
+                onSuccess = { refreshedRide ->
+                    if (refreshedRide != null && currentState.ride?.id == rideId) {
+                        updateState { state ->
+                            state.copy(
+                                ride = refreshedRide,
+                                summaryModel = state.summaryModel?.copy(defaultTitle = normalized),
+                                errorMessage = null,
+                            )
+                        }
+                    }
+                },
+                onFailure = { error ->
+                    updateState {
+                        it.copy(errorMessage = scrubError(redactor, error, "Не удалось обновить название заезда"))
+                    }
+                },
+            )
         }
     }
 
@@ -101,6 +235,7 @@ public class PostRideSummaryViewModel(
             it.copy(
                 isLoading = true,
                 ride = null,
+                summaryModel = null,
                 quarantinedSegmentCount = 0,
                 isSocialShareEligible = false,
                 exportPreview = null,
@@ -112,15 +247,35 @@ public class PostRideSummaryViewModel(
                 val result = runCancellableCatching {
                     val ride = storagePort.getRideById(rideId)
                     val zones = storagePort.getAllPrivacyZones()
-                    ride to zones
+                    val overdueAlert = if (ride?.bikeId != null) {
+                        val bike = storagePort.getBikeById(ride.bikeId!!)
+                        val schedules = storagePort.getMaintenanceSchedulesForBike(ride.bikeId!!)
+                        if (bike != null) {
+                            PostRideSummaryModel.findOverdueMaintenanceAlert(
+                                bikeOdometerMeters = bike.cumulativeDistanceMeters,
+                                schedules = schedules,
+                                nowMs = ride.endedAtMs,
+                            )
+                        } else {
+                            null
+                        }
+                    } else {
+                        null
+                    }
+                    val unlockedHexes = storagePort.getLiveUnlockedHexes()
+                    val packs = storagePort.getAllRegionPacks()
+                    LoadedSummaryContext(ride, zones, overdueAlert, unlockedHexes, packs)
                 }
                 if (loadGeneration != rideLoadGeneration) return@launch
                 result.fold(
-                    onSuccess = { (ride, zones) ->
+                    onSuccess = { ctx ->
+                        val ride = ctx.ride
+                        val zones = ctx.zones
                         if (ride == null) {
                             updateState {
                                 it.copy(
                                     ride = null,
+                                    summaryModel = null,
                                     activePrivacyZoneCount = PrivacyZonePolicy.activeZonesForExport(zones).size,
                                     exportPreview = null,
                                     errorMessage = "Ride not found",
@@ -132,9 +287,47 @@ public class PostRideSummaryViewModel(
                         val quarantined = ride.track?.segments?.count { it.suspectedMotorized } ?: 0
                         val socialEligible = ride.provenance.socialVisibilityEligible &&
                             !ride.provenance.sourceProvider.isHealthKit
+                        val activePack = ctx.packs.firstOrNull { it.isDownloaded && it.isHomePack }
+                            ?: ctx.packs.firstOrNull { it.isDownloaded }
+                            ?: ctx.packs.firstOrNull()
+                        val totalRideable = activePack?.totalRideableHexCount ?: 0L
+                        val shareableCountAfter = TerritoryMilestoneEvaluator.filterShareableHexes(ctx.unlockedHexes).size
+                        val newHexCount = ride.unlockedHexIds.size
+                        val pctAfter = if (totalRideable > 0L) {
+                            ((shareableCountAfter.toDouble() / totalRideable.toDouble()) * 100.0).coerceIn(0.0, 100.0)
+                        } else {
+                            0.0
+                        }
+                        val pctBefore = if (totalRideable > 0L && socialEligible) {
+                            (((shareableCountAfter - newHexCount).coerceAtLeast(0).toDouble() / totalRideable.toDouble()) * 100.0)
+                                .coerceIn(0.0, 100.0)
+                        } else {
+                            pctAfter
+                        }
+                        val activeDurationMs = ride.durationMs.coerceAtLeast(0L)
+                        val elevGain = PostRideSummaryModel.computeElevationGainMeters(ride.track?.segments.orEmpty())
+                        val model = PostRideSummaryModel(
+                            rideId = ride.id,
+                            defaultTitle = ride.title?.trim()?.takeIf { it.isNotEmpty() }
+                                ?: PostRideSummaryModel.defaultTitleForTimestamp(ride.startedAtMs),
+                            newHexesCount = newHexCount,
+                            cityPercentBefore = pctBefore,
+                            cityPercentAfter = pctAfter,
+                            largestClusterDelta = 0,
+                            distanceMeters = ride.distanceMeters,
+                            activeDurationMs = activeDurationMs,
+                            averageSpeedKmh = PostRideSummaryModel.computeAverageSpeedKmh(ride.distanceMeters, activeDurationMs),
+                            elevationGainMeters = elevGain,
+                            unlockedAchievements = emptyList(),
+                            overdueMaintenanceAlert = ctx.overdueAlert,
+                            hasQuarantinedSegments = quarantined > 0 || ride.provenance.integrityFlag == IntegrityFlag.TRIMMED_MOTORIZED,
+                            selectedBikeId = ride.bikeId,
+                            isSocialShareEligible = socialEligible,
+                        )
                         updateState {
                             it.copy(
                                 ride = ride,
+                                summaryModel = model,
                                 integrityFlag = ride.provenance.integrityFlag,
                                 quarantinedSegmentCount = quarantined,
                                 isSocialShareEligible = socialEligible,
@@ -213,6 +406,11 @@ public class PostRideSummaryViewModel(
                         updateState {
                             it.copy(
                                 ride = updatedRide,
+                                summaryModel = it.summaryModel?.copy(
+                                    distanceMeters = updatedRide.distanceMeters,
+                                    newHexesCount = updatedRide.unlockedHexIds.size,
+                                    hasQuarantinedSegments = false,
+                                ),
                                 integrityFlag = updatedRide.provenance.integrityFlag,
                                 quarantinedSegmentCount = 0,
                                 exportPreview = null,
@@ -314,4 +512,12 @@ public class PostRideSummaryViewModel(
         }
         tryEmitEffect(PostRideSummaryEffect.ExportReady(preview))
     }
+
+    private data class LoadedSummaryContext(
+        val ride: Ride?,
+        val zones: List<com.traverse.domain.model.PrivacyZone>,
+        val overdueAlert: String?,
+        val unlockedHexes: Set<com.traverse.domain.model.Hex>,
+        val packs: List<com.traverse.domain.model.RegionPack>,
+    )
 }
