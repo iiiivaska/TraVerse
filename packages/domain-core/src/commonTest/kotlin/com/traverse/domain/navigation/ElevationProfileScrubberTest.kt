@@ -60,7 +60,7 @@ class ElevationProfileScrubberTest {
         val sparseElevations = listOf(100.0, null, 150.0)
 
         val scrubber = ElevationProfileScrubber.build(points, sparseElevations)
-        assertEquals(3, scrubber.samples.size)
+        assertEquals(ElevationProfileScrubber.MAX_SAMPLES, scrubber.samples.size)
         val mid = scrubber.sampleAt(0.5)
         assertNotNull(mid)
         assertTrue(abs(mid.elevationMeters - 125.0) < 0.5)
@@ -68,5 +68,55 @@ class ElevationProfileScrubberTest {
         val noDem = ElevationProfileScrubber.build(points, listOf(null, null, null))
         assertTrue(noDem.isEmpty)
         assertNull(noDem.sampleAt(0.5))
+    }
+
+    @Test
+    fun followsExact90DegreeCornerOn3PointLRouteAndPreservesSharpElevationPeakOnLongRoute() {
+        // 3-vertex L-shaped route: (0,0) -> (0, 0.001) [~111.3 m East] -> (0.009, 0.001) [~1000.8 m North]
+        val corner = GeoCoordinate(0.0, 0.001)
+        val lRoute = listOf(
+            GeoCoordinate(0.0, 0.0),
+            corner,
+            GeoCoordinate(0.009, 0.001),
+        )
+        val lElevations = listOf(100.0, 120.0, 220.0)
+
+        val lScrubber = ElevationProfileScrubber.build(lRoute, lElevations)
+        // Must NOT clamp sample count to validPoints.size (3); emits full 128 equidistant samples!
+        assertEquals(ElevationProfileScrubber.MAX_SAMPLES, lScrubber.samples.size)
+
+        // fraction = 0.1 corresponds to ~111.2 m (right at the 90-degree corner, NOT 126 m off on chord!)
+        val atCorner = lScrubber.sampleAt(0.1)
+        assertNotNull(atCorner)
+        val distToCorner = RouteManeuverExtractor.haversineMeters(
+            atCorner.coordinate.latDeg,
+            atCorner.coordinate.lonDeg,
+            corner.latDeg,
+            corner.lonDeg,
+        )
+        assertTrue(distToCorner < 2.0, "Cursor must stay strictly on the 90° corner, was ${distToCorner}m away")
+        assertTrue(abs(atCorner.elevationMeters - 120.0) < 0.5)
+
+        // Midpoint along North leg (fraction = 0.55) must remain strictly on lon = 0.001
+        val northLeg = lScrubber.sampleAt(0.55)
+        assertNotNull(northLeg)
+        assertTrue(abs(northLeg.coordinate.lonDeg - 0.001) < 1e-6, "Cursor cut corner off North leg: ${northLeg.coordinate.lonDeg}")
+
+        // Long 10 km route (500 points) with a sharp peak at exact midpoint (5.0 km, +200 m summit)
+        val longPoints = List(501) { idx -> offset(idx * 20.0) }
+        val longElevations = List(501) { idx ->
+            when {
+                idx <= 245 -> 100.0
+                idx <= 250 -> 100.0 + (idx - 245) * 40.0 // sharp +200 m spike over 100 m
+                idx <= 255 -> 300.0 - (idx - 250) * 40.0 // sharp -200 m drop over 100 m
+                else -> 100.0
+            }
+        }
+        val peakScrubber = ElevationProfileScrubber.build(longPoints, longElevations)
+        assertEquals(ElevationProfileScrubber.MAX_SAMPLES, peakScrubber.samples.size)
+        val summit = peakScrubber.sampleAt(0.5)
+        assertNotNull(summit)
+        assertTrue(abs(summit.elevationMeters - 300.0) < 0.1, "Exact O(log N) polyline lookup must hit sharp summit, got ${summit.elevationMeters}")
+        assertTrue(abs(summit.distanceKm - 5.0) < 0.02)
     }
 }

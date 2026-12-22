@@ -242,14 +242,19 @@ class OffRouteAutoRerouteEngine(
                 wp.lonDeg,
             )
             val wpAlong = waypointAlongRouteMeters.getOrNull(idx)
-            val passedByAlong = isOnRoute &&
-                alongRouteMeters != null &&
-                alongRouteMeters.isFinite() &&
-                wpAlong != null &&
-                alongRouteMeters >= wpAlong
+            val hasAlongProgress = alongRouteMeters != null && alongRouteMeters.isFinite() && wpAlong != null
+            val passedByAlong = isOnRoute && hasAlongProgress && alongRouteMeters!! >= wpAlong!!
+            // Require consistent along-route progress when available so converging loop/out-and-back
+            // branches near the start never prematurely visit a future return-leg waypoint.
+            val alongConsistent = !hasAlongProgress ||
+                alongRouteMeters!! >= (wpAlong!! - WAYPOINT_VISIT_RADIUS_METERS)
+            val visitedByProximity = distToPin <= WAYPOINT_VISIT_RADIUS_METERS && alongConsistent
 
-            if (distToPin <= WAYPOINT_VISIT_RADIUS_METERS || passedByAlong) {
+            if (visitedByProximity || passedByAlong) {
                 highestVisitedWaypointIndex = idx
+            } else {
+                // Strictly advance the visited prefix sequentially without skipping unvisited pins.
+                break
             }
         }
     }

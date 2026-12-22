@@ -173,6 +173,68 @@ class OffRouteAutoRerouteEngineTest {
     }
 
     @Test
+    fun convergingLoopBranchNearStartNeverSkipsDistantPinOrCollapsesRoute() {
+        val start = offset(0.0, 0.0)
+        val distantPin = offset(600.0, 0.0)
+        val pinNearStart = offset(20.0, 15.0) // Only ~25 m from start on the return leg!
+        val finish = offset(0.0, 5.0)
+        val waypoints = listOf(start, distantPin, pinNearStart, finish)
+        val routePoints = listOf(start, distantPin, offset(600.0, 200.0), pinNearStart, finish)
+
+        val engine = OffRouteAutoRerouteEngine()
+        engine.setRoute(waypoints, routePoints)
+
+        // First fix near start is within 60 m of pinNearStart, yet distantPin is NOT visited!
+        assertEquals(
+            OffRouteDecision.StayOnRoute,
+            engine.evaluate(
+                riderCoordinate = offset(10.0, 5.0),
+                crossTrackMeters = 5.0,
+                alongRouteMeters = 10.0,
+                horizontalAccuracyMeters = 5.0,
+                speedMps = 5.0,
+                nowMs = 1_000L,
+            ),
+        )
+        assertEquals(0, engine.visitedWaypointIndex, "Must not skip unvisited distantPin")
+
+        // Going off-route shortly after start MUST keep both distantPin and pinNearStart
+        engine.evaluate(offset(50.0, 50.0), 50.0, alongRouteMeters = 50.0, horizontalAccuracyMeters = 5.0, speedMps = 5.0, nowMs = 3_000L)
+        engine.evaluate(offset(65.0, 55.0), 55.0, alongRouteMeters = 65.0, horizontalAccuracyMeters = 5.0, speedMps = 5.0, nowMs = 6_000L)
+        val offLoc = offset(80.0, 60.0)
+        val trigger = assertIs<OffRouteDecision.TriggerReroute>(
+            engine.evaluate(offLoc, 60.0, alongRouteMeters = 80.0, horizontalAccuracyMeters = 5.0, speedMps = 5.0, nowMs = 9_000L),
+        )
+        assertEquals(listOf(offLoc, distantPin, pinNearStart, finish), trigger.remainingWaypoints)
+
+        // Also verify out-and-back where the ONLY intermediate pin is near start on the return leg:
+        // alongRouteMeters near 0 must block premature proximity visit until rider nears wpAlong!
+        val outAndBack = OffRouteAutoRerouteEngine()
+        val oabWaypoints = listOf(start, pinNearStart, finish)
+        outAndBack.setRoute(oabWaypoints, routePoints)
+        outAndBack.evaluate(
+            riderCoordinate = offset(15.0, 10.0),
+            crossTrackMeters = 8.0,
+            alongRouteMeters = 15.0,
+            horizontalAccuracyMeters = 5.0,
+            speedMps = 5.0,
+            nowMs = 1_000L,
+        )
+        assertEquals(0, outAndBack.visitedWaypointIndex, "Along-route guard must prevent visiting return-leg pin at start")
+
+        // After riding around the loop (~1380 m along), proximity to pinNearStart visits it cleanly
+        outAndBack.evaluate(
+            riderCoordinate = offset(20.0, 15.0),
+            crossTrackMeters = 2.0,
+            alongRouteMeters = 1_380.0,
+            horizontalAccuracyMeters = 5.0,
+            speedMps = 5.0,
+            nowMs = 120_000L,
+        )
+        assertEquals(1, outAndBack.visitedWaypointIndex)
+    }
+
+    @Test
     fun enforcesInFlightGuard15sSuccessCooldownAnd30sTo60sExponentialFailureBackoff() {
         val engine = OffRouteAutoRerouteEngine()
         engine.setRoute(listOf(offset(0.0, 0.0), offset(1_000.0, 0.0)))

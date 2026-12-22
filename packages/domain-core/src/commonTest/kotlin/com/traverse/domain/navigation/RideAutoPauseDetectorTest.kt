@@ -94,7 +94,43 @@ class RideAutoPauseDetectorTest {
         disabled.onFix(offset(0.0), speedMps = 0.0, nowMs = 0L)
         val after = disabled.onFix(offset(0.0), speedMps = 0.0, nowMs = 20_000L)
         assertEquals(AutoPauseState.MOVING, after.state)
+        assertFalse(after.transitioned)
         assertEquals(20_000L, after.totalActiveDurationMs)
         assertEquals(0L, after.totalPausedDurationMs)
+    }
+
+    @Test
+    fun disablingAutoPauseWhileAutoPausedPreservesTransitionAndNeverInflatesActiveTime() {
+        val detector = RideAutoPauseDetector(enabled = true)
+        detector.onFix(offset(0.0), speedMps = 5.0, nowMs = 0L)
+        detector.onFix(offset(10.0), speedMps = 5.0, nowMs = 2_000L) // active = 2_000 ms
+
+        // Stop for 5 seconds -> AUTO_PAUSED at t = 8_000 ms
+        detector.onFix(offset(11.0), speedMps = 0.1, nowMs = 3_000L) // active = 3_000 ms
+        val paused = detector.onFix(offset(11.5), speedMps = 0.0, nowMs = 8_000L)
+        assertEquals(AutoPauseState.AUTO_PAUSED, paused.state)
+        assertEquals(3_000L, paused.totalActiveDurationMs)
+
+        // Remain paused until t = 18_000 ms
+        detector.onFix(offset(11.5), speedMps = 0.0, nowMs = 18_000L)
+        assertEquals(3_000L, detector.totalActiveDurationMs)
+
+        // User disables auto-pause while stopped; next fix arrives 10 s later at t = 28_000 ms
+        detector.setEnabled(false)
+        assertEquals(AutoPauseState.MOVING, detector.state)
+
+        val resumeTick = detector.onFix(offset(11.5), speedMps = 0.0, nowMs = 28_000L)
+        assertEquals(AutoPauseState.MOVING, resumeTick.state)
+        assertTrue(resumeTick.transitioned, "Disabling while AUTO_PAUSED must emit transition event")
+        assertEquals(0L, resumeTick.activeDurationDeltaMs, "Paused interval must NOT inflate active time")
+        assertEquals(3_000L, resumeTick.totalActiveDurationMs)
+        assertEquals(25_000L, resumeTick.totalPausedDurationMs)
+
+        // Subsequent fix while disabled accumulates active time normally without duplicate transition
+        val nextTick = detector.onFix(offset(11.5), speedMps = 0.0, nowMs = 30_000L)
+        assertEquals(AutoPauseState.MOVING, nextTick.state)
+        assertFalse(nextTick.transitioned)
+        assertEquals(2_000L, nextTick.activeDurationDeltaMs)
+        assertEquals(5_000L, nextTick.totalActiveDurationMs)
     }
 }

@@ -43,10 +43,15 @@ class RideAutoPauseDetector(
     private var stopWindowStartMs: Long? = null
     private var stopWindowAnchor: GeoCoordinate? = null
     private var pauseAnchor: GeoCoordinate? = null
+    private var pendingResumeFromDisable: Boolean = false
 
     fun setEnabled(enabled: Boolean) {
+        if (this.enabled == enabled) return
         this.enabled = enabled
         if (!enabled) {
+            if (state == AutoPauseState.AUTO_PAUSED) {
+                pendingResumeFromDisable = true
+            }
             state = AutoPauseState.MOVING
             stopWindowStartMs = null
             stopWindowAnchor = null
@@ -62,6 +67,7 @@ class RideAutoPauseDetector(
         stopWindowStartMs = null
         stopWindowAnchor = null
         pauseAnchor = null
+        pendingResumeFromDisable = false
     }
 
     fun onFix(
@@ -76,16 +82,40 @@ class RideAutoPauseDetector(
         val safeSpeed = speedMps?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
 
         if (!enabled) {
-            val wasPaused = state == AutoPauseState.AUTO_PAUSED
+            val wasPaused = state == AutoPauseState.AUTO_PAUSED || pendingResumeFromDisable
+            pendingResumeFromDisable = false
             state = AutoPauseState.MOVING
             stopWindowStartMs = null
             stopWindowAnchor = null
             pauseAnchor = null
+            if (wasPaused) {
+                // Close paused interval cleanly so disabling auto-pause never inflates active time.
+                totalPausedDurationMs += dtMs
+                return AutoPauseTickResult(
+                    state = state,
+                    transitioned = true,
+                    activeDurationDeltaMs = 0L,
+                    totalActiveDurationMs = totalActiveDurationMs,
+                    totalPausedDurationMs = totalPausedDurationMs,
+                )
+            }
             totalActiveDurationMs += dtMs
             return AutoPauseTickResult(
                 state = state,
-                transitioned = wasPaused,
+                transitioned = false,
                 activeDurationDeltaMs = dtMs,
+                totalActiveDurationMs = totalActiveDurationMs,
+                totalPausedDurationMs = totalPausedDurationMs,
+            )
+        }
+
+        if (pendingResumeFromDisable) {
+            pendingResumeFromDisable = false
+            totalPausedDurationMs += dtMs
+            return AutoPauseTickResult(
+                state = AutoPauseState.MOVING,
+                transitioned = true,
+                activeDurationDeltaMs = 0L,
                 totalActiveDurationMs = totalActiveDurationMs,
                 totalPausedDurationMs = totalPausedDurationMs,
             )
