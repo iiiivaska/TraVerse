@@ -5,7 +5,7 @@ Enforces ADR-001 §7 item 4 and ADR-005 §3.1 & §6 (Gate 2):
 - Runs `nm -gU` on Mach-O binaries (macOS/iOS .dylib/.framework) or
   `nm -D --defined-only` on ELF binaries (Linux/Android .so).
 - Fails if ANY exported symbol falls outside the strict allowlist:
-    tv_rec_* | tv_route_* | tv_fog_* | JNI_OnLoad | Java_com_traverse_*
+    tv_rec_* | tv_route_* | tv_gazetteer_* | tv_fog_* | JNI_OnLoad | Java_com_traverse_*
   (ignoring standard ELF linker-synthesized ABI symbols such as __bss_start,
    _edata, _end, _init, _fini, and ELF version-tag 'A' symbols).
 - Optionally verifies required symbols were NOT stripped (Hypothesis 1 guard).
@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 ALLOWED_SYMBOL_RE = re.compile(
-    r"^(?:tv_rec_|tv_route_|tv_fog_|Java_com_traverse_)[A-Za-z0-9_]+$|^JNI_OnLoad$"
+    r"^(?:tv_rec_|tv_route_|tv_gazetteer_|tv_fog_|Java_com_traverse_)[A-Za-z0-9_]+$|^JNI_OnLoad$"
 )
 
 # Standard ELF dynamic-linker synthesized symbols that GNU ld / lld emit on Linux/Android

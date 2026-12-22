@@ -347,6 +347,98 @@ public:
         });
     }
 
+    tv_route_status_t route_v3(
+        const tv_route_request_t* req,
+        const tv_route_options_v3_t* opts,
+        tv_route_response_v3_t* out_resp
+    ) {
+        if (req == nullptr || out_resp == nullptr || req->waypoints == nullptr ||
+            req->waypoint_count < 2u ||
+            !std::isfinite(req->search_cutoff_m) || !std::isfinite(req->steps_factor)) {
+            return TV_ROUTE_ERR_INVALID_ARG;
+        }
+        tv_route_costing_t req_costing = TV_ROUTE_COSTING_BICYCLE;
+        if (!load_valid_enum_raw(
+                &req->costing,
+                static_cast<uint32_t>(TV_ROUTE_COSTING_BICYCLE_CITY),
+                req_costing)) {
+            return TV_ROUTE_ERR_INVALID_ARG;
+        }
+
+        tv_route_options_v3_t opts_copy{};
+        opts_copy.base.struct_size = static_cast<uint32_t>(sizeof(tv_route_options_v2_t));
+        opts_copy.base.bike_costing = req_costing;
+        opts_copy.base.road_pref = TV_ROUTE_ROAD_BIKE_PATHS_QUIET;
+        opts_copy.base.opt_mode = TV_ROUTE_OPT_FASTEST;
+        opts_copy.base.search_cutoff_m = req->search_cutoff_m;
+        opts_copy.base.steps_factor = req->steps_factor;
+        opts_copy.base.max_alternates = 0u;
+        opts_copy.base.flags = 0u;
+        opts_copy.language = static_cast<uint32_t>(TV_ROUTE_LANG_RU);
+
+        if (opts != nullptr) {
+            tv_route_costing_t opt_costing = TV_ROUTE_COSTING_BICYCLE;
+            tv_route_road_pref_t opt_road = TV_ROUTE_ROAD_BIKE_PATHS_QUIET;
+            tv_route_opt_mode_t opt_mode = TV_ROUTE_OPT_FASTEST;
+            if ((opts->base.struct_size != 0u &&
+                 opts->base.struct_size != sizeof(tv_route_options_v2_t)) ||
+                !load_valid_enum_raw(
+                    &opts->base.bike_costing,
+                    static_cast<uint32_t>(TV_ROUTE_COSTING_BICYCLE_CITY),
+                    opt_costing) ||
+                !load_valid_enum_raw(
+                    &opts->base.road_pref,
+                    static_cast<uint32_t>(TV_ROUTE_ROAD_MIXED_TRAILS),
+                    opt_road) ||
+                !load_valid_enum_raw(
+                    &opts->base.opt_mode,
+                    static_cast<uint32_t>(TV_ROUTE_OPT_MORE_FOG),
+                    opt_mode) ||
+                !std::isfinite(opts->base.search_cutoff_m) ||
+                !std::isfinite(opts->base.steps_factor) ||
+                opts->base.max_alternates > TV_ROUTE_MAX_ALTERNATES ||
+                opts->base.flags != 0u ||
+                opts->language > static_cast<uint32_t>(TV_ROUTE_LANG_EN) ||
+                opts->reserved[0] != 0u || opts->reserved[1] != 0u || opts->reserved[2] != 0u) {
+                return TV_ROUTE_ERR_INVALID_ARG;
+            }
+            if (opts->base.struct_size == sizeof(tv_route_options_v2_t)) {
+                opts_copy.base.bike_costing = opt_costing;
+            }
+            opts_copy.base.road_pref = opt_road;
+            opts_copy.base.opt_mode = opt_mode;
+            if (opts->base.search_cutoff_m > 0.0) {
+                opts_copy.base.search_cutoff_m = opts->base.search_cutoff_m;
+            }
+            if (opts->base.steps_factor > 0.0) {
+                opts_copy.base.steps_factor = opts->base.steps_factor;
+            }
+            opts_copy.language = opts->language;
+        }
+
+        for (size_t i = 0; i < req->waypoint_count; ++i) {
+            if (!is_valid_lat_lon(req->waypoints[i].lat, req->waypoints[i].lon)) {
+                return TV_ROUTE_ERR_INVALID_ARG;
+            }
+        }
+        std::memset(out_resp, 0, sizeof(*out_resp));
+
+        std::vector<tv_route_coord_t> waypoints(req->waypoints, req->waypoints + req->waypoint_count);
+        const double cutoff_m = effective_search_cutoff(opts_copy.base.search_cutoff_m);
+        const double steps_factor = effective_steps_factor(opts_copy.base.steps_factor);
+        opts_copy.base.search_cutoff_m = cutoff_m;
+        opts_copy.base.steps_factor = steps_factor;
+
+        return submit([this,
+                       waypoints = std::move(waypoints),
+                       opts_copy,
+                       cutoff_m,
+                       steps_factor,
+                       out_resp]() {
+            return route_v3_on_worker(waypoints, opts_copy, cutoff_m, steps_factor, out_resp);
+        });
+    }
+
     tv_route_status_t trace_attributes(
         const tv_route_trace_request_t* req,
         tv_route_trace_result_t* out_res
@@ -984,6 +1076,80 @@ private:
 #endif
     }
 
+    tv_route_status_t route_v3_on_worker(
+        const std::vector<tv_route_coord_t>& waypoints,
+        const tv_route_options_v3_t& opts,
+        double cutoff_m,
+        double steps_factor,
+        tv_route_response_v3_t* out_resp
+    ) {
+#if defined(TV_ROUTE_WITH_VALHALLA) && TV_ROUTE_WITH_VALHALLA
+        if (!valhalla_actor_) {
+            return TV_ROUTE_ERR_INTERNAL;
+        }
+        try {
+            const std::string req_json =
+                build_valhalla_route_request_v3_json(waypoints, opts, cutoff_m, steps_factor);
+            const std::string raw_json = valhalla_actor_->route(req_json);
+            return parse_valhalla_route_json_v3(raw_json, waypoints, out_resp);
+        } catch (const valhalla::valhalla_exception_t& ex) {
+            if (ex.code == 171u) {
+                return TV_ROUTE_ERR_NO_SUITABLE_EDGES;
+            }
+            return TV_ROUTE_ERR_NO_PATH;
+        }
+#else
+        const tv_route_status_t base_st =
+            route_on_worker(waypoints, opts.base.bike_costing, cutoff_m, steps_factor, &out_resp->base);
+        if (base_st != TV_ROUTE_OK) {
+            return base_st;
+        }
+        if (out_resp->base.point_count < 2u) {
+            return TV_ROUTE_OK;
+        }
+        auto* mans = static_cast<tv_route_maneuver_t*>(std::calloc(2u, sizeof(tv_route_maneuver_t)));
+        if (mans == nullptr) {
+            tv_route_response_free(&out_resp->base);
+            std::memset(out_resp, 0, sizeof(*out_resp));
+            return TV_ROUTE_ERR_OUT_OF_MEMORY;
+        }
+        const uint32_t last_idx = out_resp->base.point_count - 1u;
+        const bool is_en = (opts.language == static_cast<uint32_t>(TV_ROUTE_LANG_EN));
+
+        mans[0].type = 1u; // Odin kStart
+        mans[0].begin_shape_index = 0u;
+        mans[0].end_shape_index = last_idx;
+        mans[0].roundabout_exit_count = 0u;
+        mans[0].length_m = out_resp->base.distance_m;
+        mans[0].time_s = out_resp->base.duration_s;
+        copy_utf8_truncated(
+            is_en ? "Cycleway" : "\xD0\x92\xD0\xB5\xD0\xBB\xD0\xBE\xD0\xB4\xD0\xBE\xD1\x80\xD0\xBE\xD0\xB6\xD0\xBA\xD0\xB0",
+            mans[0].street_name,
+            sizeof(mans[0].street_name));
+        copy_utf8_truncated(
+            is_en ? "Start cycling." : "\xD0\x9D\xD0\xB0\xD1\x87\xD0\xBD\xD0\xB8\xD1\x82\xD0\xB5 \xD0\xB4\xD0\xB2\xD0\xB8\xD0\xB6\xD0\xB5\xD0\xBD\xD0\xB8\xD0\xB5.",
+            mans[0].instruction,
+            sizeof(mans[0].instruction));
+
+        mans[1].type = 4u; // Odin kDestination
+        mans[1].begin_shape_index = last_idx;
+        mans[1].end_shape_index = last_idx;
+        mans[1].roundabout_exit_count = 0u;
+        mans[1].length_m = 0.0;
+        mans[1].time_s = 0.0;
+        mans[1].street_name[0] = '\0';
+        copy_utf8_truncated(
+            is_en ? "You have arrived at your destination."
+                  : "\xD0\x92\xD1\x8B \xD0\xBF\xD1\x80\xD0\xB8\xD0\xB1\xD1\x8B\xD0\xBB\xD0\xB8 \xD0\xB2 \xD0\xBF\xD1\x83\xD0\xBD\xD0\xBA\xD1\x82 \xD0\xBD\xD0\xB0\xD0\xB7\xD0\xBD\xD0\xB0\xD1\x87\xD0\xB5\xD0\xBD\xD0\xB8\xD1\x8F.",
+            mans[1].instruction,
+            sizeof(mans[1].instruction));
+
+        out_resp->maneuvers = mans;
+        out_resp->maneuver_count = 2u;
+        return TV_ROUTE_OK;
+#endif
+    }
+
     tv_route_status_t trace_on_worker(
         const std::vector<tv_route_coord_t>& shape,
         double cutoff_m,
@@ -1273,6 +1439,59 @@ TV_ROUTE_API void tv_route_response_free(tv_route_response_t* resp) {
     }
     std::free(resp->geometry_points);
     std::free(resp->polyline6);
+    std::memset(resp, 0, sizeof(*resp));
+}
+
+TV_ROUTE_API tv_route_status_t tv_route_actor_route_v3(
+    tv_route_actor_t* actor,
+    const tv_route_request_t* req,
+    const tv_route_options_v3_t* opts,
+    tv_route_response_v3_t* out_resp
+) {
+    auto* impl = traverse::route::detail::as_impl(actor);
+    if (impl == nullptr || req == nullptr || out_resp == nullptr) {
+        return TV_ROUTE_ERR_INVALID_ARG;
+    }
+    try {
+        const uint64_t t0_ns = traverse::route::detail::log_level_enabled(TV_ROUTE_LOG_CH_ACTOR, TV_ROUTE_LOG_DEBUG)
+            ? traverse::route::detail::log_monotonic_boot_ns()
+            : 0ull;
+        const tv_route_status_t st = impl->route_v3(req, opts, out_resp);
+        if (st == TV_ROUTE_OK) {
+            const uint64_t elapsed_us = (t0_ns != 0ull)
+                ? (traverse::route::detail::log_monotonic_boot_ns() - t0_ns) / 1000ull
+                : 0ull;
+            TV_ROUTE_LOG_EMIT(
+                TV_ROUTE_LOG_CH_ACTOR,
+                TV_ROUTE_LOG_DEBUG,
+                TV_ROUTE_EV_ROUTE_OK,
+                static_cast<int32_t>(TV_ROUTE_OK),
+                traverse::route::detail::kv_u64(TV_ROUTE_KEY_TILES_TRAVERSED, out_resp->base.tiles_traversed),
+                traverse::route::detail::kv_u64(TV_ROUTE_KEY_ELAPSED_US, elapsed_us),
+                traverse::route::detail::kv_f64(TV_ROUTE_KEY_DISTANCE_M, out_resp->base.distance_m, TV_ROUTE_SENS_GEO),
+                traverse::route::detail::kv_f64(TV_ROUTE_KEY_SNAP_M, out_resp->base.max_snap_distance_m, TV_ROUTE_SENS_GEO));
+        } else {
+            TV_ROUTE_LOG_EMIT(
+                TV_ROUTE_LOG_CH_ACTOR,
+                TV_ROUTE_LOG_WARN,
+                TV_ROUTE_EV_ROUTE_ERR,
+                static_cast<int32_t>(st),
+                traverse::route::detail::kv_u64(TV_ROUTE_KEY_WAYPOINT_CNT, req->waypoint_count));
+        }
+        return st;
+    } catch (const std::bad_alloc&) {
+        return TV_ROUTE_ERR_OUT_OF_MEMORY;
+    } catch (...) {
+        return TV_ROUTE_ERR_INTERNAL;
+    }
+}
+
+TV_ROUTE_API void tv_route_response_v3_free(tv_route_response_v3_t* resp) {
+    if (resp == nullptr) {
+        return;
+    }
+    tv_route_response_free(&resp->base);
+    std::free(resp->maneuvers);
     std::memset(resp, 0, sizeof(*resp));
 }
 

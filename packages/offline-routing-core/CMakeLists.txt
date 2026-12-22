@@ -25,6 +25,7 @@ add_library(traverse_offline_routing_obj OBJECT
     src/multipack_assembler.cpp
     src/router_actor.cpp
     src/valhalla_json.cpp
+    src/pmtiles_gazetteer.cpp
 )
 
 target_include_directories(traverse_offline_routing_obj

@@ -44,6 +44,7 @@ let package = Package(
                 "src/multipack_assembler.cpp",
                 "src/router_actor.cpp",
                 "src/valhalla_json.cpp",
+                "src/pmtiles_gazetteer.cpp",
             ],
             publicHeadersPath: "include",
             cxxSettings: [

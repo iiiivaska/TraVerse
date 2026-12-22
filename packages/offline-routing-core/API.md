@@ -1,7 +1,7 @@
 # `offline-routing-core` C11 ABI Contract (`tv_route_core.h`)
 
 - **ABI Version**: `TV_ROUTE_CORE_ABI_VERSION = 1u`
-- **Export Prefix**: `tv_route_*` (compiled with `-fvisibility=hidden`; public symbols marked `TV_ROUTE_API`)
+- **Export Prefix**: `tv_route_*`, `tv_gazetteer_*` (compiled with `-fvisibility=hidden`; public symbols marked `TV_ROUTE_API` / `TV_GAZETTEER_API`)
 - **Exception Boundary**: Zero C++ exceptions cross the C11 ABI.
 - **Engine Seam**: `TV_ROUTE_WITH_VALHALLA=OFF` (default host/SwiftPM CI deterministic L2 spatial-tile router over live `mmap` pages) or `TV_ROUTE_WITH_VALHALLA=ON` (`valhalla::tyr::actor_t` on `mjolnir.tile_extract`).
 
@@ -44,6 +44,9 @@
 | `tv_route_actor_worker_stack_size` | `tv_route_status_t tv_route_actor_worker_stack_size(const tv_route_actor_t* actor, size_t* out_stack_bytes)` | Returns the verified worker `pthread` stack size (`>= 16 MiB`). |
 | `tv_route_actor_route` | `tv_route_status_t tv_route_actor_route(tv_route_actor_t* actor, const tv_route_request_t* req, tv_route_response_t* out_resp)` | Computes an offline bicycle route serialized on the worker `pthread` (`search_cutoff_m <= 500`, `steps_factor = 50.0`). |
 | `tv_route_response_free` | `void tv_route_response_free(tv_route_response_t* resp)` | Releases heap-owned `geometry_points` and `polyline6` inside `tv_route_response_t`. |
+| `tv_route_actor_route_v3` | `tv_route_status_t tv_route_actor_route_v3(tv_route_actor_t* actor, const tv_route_request_t* req, const tv_route_options_v3_t* opts, tv_route_response_v3_t* out_resp)` | Computes an offline bicycle route with localized (`ru-RU` / `en-US`) Valhalla Odin maneuvers (`legs[].maneuvers[]` stitched across multi-leg geometry, capped at `4096`). |
+| `tv_route_response_v3_free` | `void tv_route_response_v3_free(tv_route_response_v3_t* resp)` | Releases heap-owned fields inside `tv_route_response_v3_t` (`base` + `maneuvers`) idempotently. |
+| `tv_gazetteer_build_from_pmtiles` | `int tv_gazetteer_build_from_pmtiles(const char* pmtiles_path, const char* output_bin_path, tv_gazetteer_stats_t* out_stats)` | Scans a PMTiles v3 MVT archive (`place`, `park`, `water_name`/`waterway`, `transportation_name`) and atomically writes a Little-Endian `TVGZ` v1 gazetteer binary (`.tmp` + `fsync` + `rename`). |
 | `tv_route_actor_locate` | `tv_route_status_t tv_route_actor_locate(tv_route_actor_t* actor, double lat, double lon, double search_cutoff_m, tv_route_locate_result_t* out_loc)` | Strictly Level 2 spatial locate within `search_cutoff_m <= 500 m` (returns `171` on uninstalled tiles with zero L0/L1 leakage). |
 | `tv_route_actor_trace_attributes` | `tv_route_status_t tv_route_actor_trace_attributes(tv_route_actor_t* actor, const tv_route_trace_request_t* req, tv_route_trace_result_t* out_res)` | Maps a coordinate shape against installed Level 2 tiles on the worker `pthread`. |
 | `tv_route_trace_result_free` | `void tv_route_trace_result_free(tv_route_trace_result_t* res)` | Releases heap-owned `tile_ids` inside `tv_route_trace_result_t`. |
