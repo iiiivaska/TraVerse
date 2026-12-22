@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cmath>
@@ -1494,8 +1495,31 @@ int run_tile_jobs(
     std::vector<std::vector<RawFeature>> per_thread_feats(num_threads);
     std::vector<uint32_t> per_thread_scanned(num_threads, 0u);
     std::vector<int> per_thread_err(num_threads, TV_GAZETTEER_OK);
+    std::atomic<bool> cancel{false};
     std::vector<std::thread> threads;
     threads.reserve(num_threads);
+
+    struct ThreadJoinGuard {
+        std::atomic<bool>& cancel_flag;
+        std::vector<std::thread>& pool;
+        bool cancel_on_exit = true;
+
+        void join_all() noexcept {
+            for (auto& th : pool) {
+                if (th.joinable()) {
+                    th.join();
+                }
+            }
+        }
+
+        ~ThreadJoinGuard() noexcept {
+            if (cancel_on_exit) {
+                cancel_flag.store(true, std::memory_order_relaxed);
+            }
+            join_all();
+        }
+    };
+    ThreadJoinGuard join_guard{cancel, threads, true};
 
     for (size_t tid = 0u; tid < num_threads; ++tid) {
         threads.emplace_back([&, tid]() {
@@ -1506,24 +1530,29 @@ int run_tile_jobs(
                 auto& local_out = per_thread_feats[tid];
                 uint32_t local_scanned = 0u;
                 for (size_t i = tid; i < jobs.size(); i += num_threads) {
+                    if (cancel.load(std::memory_order_relaxed)) {
+                        break;
+                    }
                     const int rc = scan_single_tile_job(
                         file_ptr, tile_comp, jobs[i], inflate_buf, tmp_feats, local_out, local_scanned);
                     if (rc != TV_GAZETTEER_OK) {
                         per_thread_err[tid] = rc;
+                        cancel.store(true, std::memory_order_relaxed);
                         break;
                     }
                 }
                 per_thread_scanned[tid] = local_scanned;
             } catch (const std::bad_alloc&) {
                 per_thread_err[tid] = TV_GAZETTEER_ERR_OOM;
+                cancel.store(true, std::memory_order_relaxed);
             } catch (...) {
                 per_thread_err[tid] = TV_GAZETTEER_ERR_IO;
+                cancel.store(true, std::memory_order_relaxed);
             }
         });
     }
-    for (auto& th : threads) {
-        th.join();
-    }
+    join_guard.cancel_on_exit = false;
+    join_guard.join_all();
 
     for (size_t tid = 0u; tid < num_threads; ++tid) {
         if (per_thread_err[tid] != TV_GAZETTEER_OK) {

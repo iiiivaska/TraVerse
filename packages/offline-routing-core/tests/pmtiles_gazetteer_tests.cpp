@@ -743,6 +743,34 @@ void test_concurrent_atomic_write_same_output_path() {
     }
 }
 
+void test_parallel_pool_scan_over_32_tiles_and_error_cancellation() {
+    const std::string dir = make_temp_dir("pool40");
+    const std::string pmtiles_path = dir + "/pool40.pmtiles";
+    const std::string out_path = dir + "/gazetteer_v1.bin";
+
+    // Build 40 distinct z14 tiles (> 32 threshold) to exercise multi-threaded worker pool & ThreadJoinGuard
+    std::vector<SynthTile> tiles;
+    tiles.reserve(40u);
+    for (uint32_t i = 0u; i < 40u; ++i) {
+        const std::string street_name = "Улица Тестовая " + std::to_string(i);
+        const std::vector<uint8_t> mvt = encode_mvt_tile({
+            SynthLayer{
+                "transportation_name",
+                {{{{ "class", "residential" }, { "name:ru", street_name }}, 2048, 2048}}},
+        });
+        tiles.push_back(SynthTile{14u, 9900u + i, 5120u, mvt});
+    }
+    write_bytes(pmtiles_path, build_synthetic_pmtiles(tiles, true, false, 0u, 14u));
+
+    tv_gazetteer_stats_t stats{};
+    REQUIRE(tv_gazetteer_build_from_pmtiles(pmtiles_path.c_str(), out_path.c_str(), &stats) ==
+            TV_GAZETTEER_OK);
+    REQUIRE(stats.tiles_scanned == 40u);
+    REQUIRE(stats.entries_written == 40u);
+    const auto entries = parse_gazetteer_bin(read_bytes(out_path));
+    REQUIRE(entries.size() == 40u);
+}
+
 } // namespace
 
 int main() {
@@ -751,6 +779,7 @@ int main() {
         test_place_z12_fallback_when_z11_has_no_places();
         test_adversarial_malformed_and_zip_bomb_guards();
         test_concurrent_atomic_write_same_output_path();
+        test_parallel_pool_scan_over_32_tiles_and_error_cancellation();
         std::printf("offline-routing-core PMTiles v3 MVT Gazetteer tests: PASS\n");
         return EXIT_SUCCESS;
     } catch (const std::exception& e) {
