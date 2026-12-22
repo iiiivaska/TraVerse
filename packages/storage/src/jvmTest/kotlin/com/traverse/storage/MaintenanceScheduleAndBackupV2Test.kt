@@ -172,7 +172,7 @@ class MaintenanceScheduleAndBackupV2Test {
                     },
                     parameters = 0,
                 ).value
-                assertEquals(2L, userVersion)
+                assertEquals(3L, userVersion)
 
                 val testBike = bike(1_765_000_010_000L, "Migrated Bike", primary = true)
                 val schedule = MaintenanceSchedule(
@@ -271,14 +271,14 @@ class MaintenanceScheduleAndBackupV2Test {
             zip
         }
 
-        // Verify v2 manifest, maintenance_schedules.json entry, and 0 HealthKit PHI
+        // Verify current manifest, maintenance_schedules.json entry, and 0 HealthKit PHI
         val decoded = codec.decode(v2BackupZip)
         assertTrue(AtlasBackupService.ENTRY_MAINTENANCE_SCHEDULES in decoded)
         val manifest = AtlasBackupService.BACKUP_JSON.decodeFromString<AtlasBackupManifest>(
             decoded.getValue(AtlasBackupService.ENTRY_MANIFEST).decodeToString(),
         )
         assertEquals(AtlasBackupManifest.CURRENT_FORMAT_VERSION, manifest.formatVersion)
-        assertEquals(2, manifest.formatVersion)
+        assertEquals(3, manifest.formatVersion)
         assertEquals(2, manifest.maintenanceScheduleCount)
         val allPayloadText = decoded.values.joinToString("\n") { it.decodeToString() }
         assertFalse("APPLE_HEALTHKIT" in allPayloadText)
@@ -359,8 +359,8 @@ class MaintenanceScheduleAndBackupV2Test {
         JvmStorageFactory.createInMemory().use { bundle ->
             val service = AtlasBackupService(bundle.repository, codec)
 
-            // Unsupported formatVersion 0 and 3
-            for (badVersion in listOf(0, 3)) {
+            // Unsupported formatVersion 0 and 4
+            for (badVersion in listOf(0, AtlasBackupManifest.CURRENT_FORMAT_VERSION + 1)) {
                 val badVersionZip = rawZip(
                     AtlasBackupService.ENTRY_MANIFEST to
                         """{"formatVersion":$badVersion,"exportedAtMs":1000,"includesHealthKitData":false,"rideCount":0,"bikeCount":0,"privacyZoneCount":0,"regionPackCount":0,"maintenanceScheduleCount":0}""",

@@ -82,6 +82,27 @@ class StoragePrivacyRedactionTest {
                 ),
             )
 
+            bundle.repository.saveSavedRoute(
+                SavedRouteRecord(
+                    id = UuidV7.generate(1_770_000_000_005L, rng).value,
+                    title = "SecretMorningLoop",
+                    regionPackId = "de-berlin-brandenburg",
+                    encodedPolyline6 = "u{~vFvyys@fS]",
+                    waypointsJson = """[{"lat":52.516275,"lon":13.377704}]""",
+                    distanceMeters = 18_400.0,
+                    elevationGainMeters = 145.0,
+                    estimatedMinutes = 52,
+                    bikeProfile = "GRAVEL",
+                    roadPreference = "BALANCED",
+                    routeOptimization = "UNEXPLORED",
+                    isLoop = true,
+                    isFavorite = true,
+                    sourceKind = SavedRouteRecord.SOURCE_USER_PLANNED,
+                    createdAtMs = 1_000L,
+                    lastUsedAtMs = 2_000L,
+                ),
+            )
+
             val rendered = buildString {
                 append(bundle.toString())
                 append(bundle.repository.getAllRides().toString())
@@ -89,9 +110,19 @@ class StoragePrivacyRedactionTest {
                 append(bundle.repository.getAllPrivacyZones().toString())
                 append(bundle.repository.getAllRegionPacks().toString())
                 append(bundle.repository.getLiveUnlockedHexes().toString())
+                append(bundle.repository.listSavedRoutes().toString())
             }
 
-            for (secret in listOf("52.516", "13.377", "8a1f1d48a4b7fff", "SecretApartment", "de-berlin-brandenburg", "HomeCommuterBike")) {
+            for (secret in listOf(
+                "52.516",
+                "13.377",
+                "8a1f1d48a4b7fff",
+                "SecretApartment",
+                "de-berlin-brandenburg",
+                "HomeCommuterBike",
+                "SecretMorningLoop",
+                "u{~vFvyys",
+            )) {
                 assertFalse(rendered.contains(secret), "Storage entity toString() leaked '$secret': $rendered")
             }
         }

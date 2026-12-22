@@ -28,6 +28,7 @@ import com.traverse.storage.db.hk.SelectAllHkRideSummaries
 import com.traverse.storage.db.main.MainDatabase
 import com.traverse.storage.db.main.Maintenance_schedules
 import com.traverse.storage.db.main.Rides
+import com.traverse.storage.db.main.Saved_routes
 import com.traverse.storage.db.main.SelectAllRideSummaries
 import com.traverse.storage.backup.AtlasBackupService
 import kotlinx.coroutines.runBlocking
@@ -57,7 +58,7 @@ class StorageRepository(
     private val hkDb: HealthKitDatabase,
     private val cacheDb: UnlockedHexCacheDatabase,
     private val json: Json = DEFAULT_JSON,
-) : StoragePort {
+) : StoragePort, SavedRouteStorage {
 
     internal fun exportAtlasEntries(exportedAtMs: Long): Map<String, ByteArray> = mainDb.transactionWithResult {
         runBlocking { AtlasBackupService.Contents(this@StorageRepository).exportEntries(exportedAtMs) }
@@ -152,6 +153,38 @@ class StorageRepository(
         val parsedBikeId = if (bikeId == null) null else UuidV7.parseOrNull(bikeId) ?: return false
         return runBlocking { updateRideMetadata(parsedRideId, title, parsedBikeId) }
     }
+
+    internal fun updateRideTitleBlocking(rideId: String, title: String): Boolean =
+        runBlocking { updateRideTitle(rideId, title) }
+
+    internal fun saveSavedRouteBlocking(
+        record: SavedRouteRecord,
+        originSource: String = SavedRouteRecord.DEFAULT_ORIGIN_SOURCE,
+    ) = runBlocking { saveSavedRoute(record, originSource) }
+
+    internal fun listSavedRoutesBlocking(regionPackId: String? = null): List<SavedRouteRecord> =
+        runBlocking { listSavedRoutes(regionPackId) }
+
+    internal fun savedRoutesJsonBlocking(regionPackId: String? = null): String =
+        BRIDGE_JSON.encodeToString(listSavedRoutesBlocking(regionPackId))
+
+    internal fun getSavedRouteBlocking(id: String): SavedRouteRecord? =
+        runBlocking { getSavedRoute(id) }
+
+    internal fun savedRouteByIdJsonBlocking(id: String): String? =
+        getSavedRouteBlocking(id)?.let { BRIDGE_JSON.encodeToString(it) }
+
+    internal fun setSavedRouteFavoriteBlocking(id: String, isFavorite: Boolean): Boolean =
+        runBlocking { setSavedRouteFavorite(id, isFavorite) }
+
+    internal fun touchSavedRouteUsedBlocking(id: String, usedAtMs: Long): Boolean =
+        runBlocking { touchSavedRouteUsed(id, usedAtMs) }
+
+    internal fun renameSavedRouteBlocking(id: String, title: String): Boolean =
+        runBlocking { renameSavedRoute(id, title) }
+
+    internal fun deleteSavedRouteBlocking(id: String): Boolean =
+        runBlocking { deleteSavedRoute(id) }
 
     internal fun deleteRideBlocking(rideId: String): Boolean {
         val parsedRideId = UuidV7.parseOrNull(rideId) ?: return false
@@ -552,6 +585,128 @@ class StorageRepository(
             true
         }
     }
+
+    suspend fun updateRideTitle(rideId: String, title: String): Boolean {
+        val parsedRideId = UuidV7.parseOrNull(rideId) ?: return false
+        val normalizedTitle = title.trim().ifEmpty { null }
+        val updatedInMain = mainDb.transactionWithResult {
+            if (mainDb.mainDatabaseQueries.selectRideMetadataById(parsedRideId.value).executeAsOneOrNull() == null) {
+                return@transactionWithResult false
+            }
+            mainDb.mainDatabaseQueries.updateRideTitle(
+                title = normalizedTitle,
+                id = parsedRideId.value,
+            )
+            true
+        }
+        if (updatedInMain) return true
+
+        // INVARIANT: Apple 5.1.3 / ADR-003 §2.1 — hk.sqlite title edits NEVER touch main.sqlite or bikes odometer.
+        return hkDb.transactionWithResult {
+            val hkSummary = hkDb.healthKitDatabaseQueries
+                .selectAllHkRideSummaries()
+                .executeAsList()
+                .firstOrNull { it.id == parsedRideId.value } ?: return@transactionWithResult false
+            hkDb.healthKitDatabaseQueries.updateHkRideMetadata(
+                title = normalizedTitle,
+                bike_id = hkSummary.bike_id,
+                id = parsedRideId.value,
+            )
+            true
+        }
+    }
+
+    override suspend fun saveSavedRoute(record: SavedRouteRecord, originSource: String) {
+        // INVARIANT: Apple 5.1.3 — reject APPLE_HEALTHKIT origin before any write to backup-eligible main.sqlite.
+        require(!SavedRouteRecord.isForbiddenHealthKitSource(originSource)) {
+            "Apple 5.1.3 violation: saved routes cannot originate from APPLE_HEALTHKIT"
+        }
+        require(!SavedRouteRecord.isForbiddenHealthKitSource(record.sourceKind)) {
+            "Apple 5.1.3 violation: saved routes cannot have APPLE_HEALTHKIT sourceKind"
+        }
+        mainDb.transaction {
+            mainDb.mainDatabaseQueries.upsertSavedRoute(
+                id = record.id,
+                title = record.title,
+                region_pack_id = record.regionPackId,
+                encoded_polyline6 = record.encodedPolyline6,
+                waypoints_json = record.waypointsJson,
+                distance_meters = record.distanceMeters,
+                elevation_gain_meters = record.elevationGainMeters,
+                estimated_minutes = record.estimatedMinutes.toLong(),
+                bike_profile = record.bikeProfile,
+                road_preference = record.roadPreference,
+                route_optimization = record.routeOptimization,
+                is_loop = if (record.isLoop) 1L else 0L,
+                is_favorite = if (record.isFavorite) 1L else 0L,
+                source_kind = record.sourceKind,
+                created_at_ms = record.createdAtMs,
+                last_used_at_ms = record.lastUsedAtMs,
+            )
+        }
+    }
+
+    override suspend fun listSavedRoutes(regionPackId: String?): List<SavedRouteRecord> {
+        val rows = if (regionPackId == null) {
+            mainDb.mainDatabaseQueries.selectAllSavedRoutes().executeAsList()
+        } else {
+            mainDb.mainDatabaseQueries.selectSavedRoutesByPack(regionPackId).executeAsList()
+        }
+        return rows.map(::mapSavedRoute)
+    }
+
+    override suspend fun getSavedRoute(id: String): SavedRouteRecord? =
+        mainDb.mainDatabaseQueries.selectSavedRouteById(id).executeAsOneOrNull()?.let(::mapSavedRoute)
+
+    override suspend fun setSavedRouteFavorite(id: String, isFavorite: Boolean): Boolean =
+        mainDb.transactionWithResult {
+            if (mainDb.mainDatabaseQueries.selectSavedRouteById(id).executeAsOneOrNull() == null) {
+                return@transactionWithResult false
+            }
+            mainDb.mainDatabaseQueries.setSavedRouteFavorite(
+                is_favorite = if (isFavorite) 1L else 0L,
+                id = id,
+            )
+            true
+        }
+
+    override suspend fun touchSavedRouteUsed(id: String, usedAtMs: Long): Boolean {
+        require(usedAtMs >= 0L) { "usedAtMs must be >= 0" }
+        return mainDb.transactionWithResult {
+            if (mainDb.mainDatabaseQueries.selectSavedRouteById(id).executeAsOneOrNull() == null) {
+                return@transactionWithResult false
+            }
+            mainDb.mainDatabaseQueries.touchSavedRouteUsed(
+                last_used_at_ms = usedAtMs,
+                id = id,
+            )
+            true
+        }
+    }
+
+    override suspend fun renameSavedRoute(id: String, title: String): Boolean {
+        val trimmed = title.trim()
+        require(trimmed.isNotEmpty()) { "Saved route title must not be blank" }
+        return mainDb.transactionWithResult {
+            if (mainDb.mainDatabaseQueries.selectSavedRouteById(id).executeAsOneOrNull() == null) {
+                return@transactionWithResult false
+            }
+            mainDb.mainDatabaseQueries.renameSavedRoute(
+                title = trimmed,
+                id = id,
+            )
+            true
+        }
+    }
+
+    override suspend fun deleteSavedRoute(id: String): Boolean =
+        mainDb.transactionWithResult {
+            if (mainDb.mainDatabaseQueries.selectSavedRouteById(id).executeAsOneOrNull() == null) {
+                return@transactionWithResult false
+            }
+            mainDb.mainDatabaseQueries.deleteSavedRouteById(id)
+            true
+        }
 
     override suspend fun getMainRidesOnly(): List<Ride> =
         mainDb.mainDatabaseQueries.selectAllRides().executeAsList().map { mapMainRide(it) }
@@ -1073,6 +1228,26 @@ class StorageRepository(
             intervalDays = row.interval_days?.toInt(),
             lastServicedAtMs = row.last_serviced_at_ms,
             lastServicedOdometerMeters = row.last_serviced_odometer_meters,
+        )
+
+    private fun mapSavedRoute(row: Saved_routes): SavedRouteRecord =
+        SavedRouteRecord(
+            id = row.id,
+            title = row.title,
+            regionPackId = row.region_pack_id,
+            encodedPolyline6 = row.encoded_polyline6,
+            waypointsJson = row.waypoints_json,
+            distanceMeters = row.distance_meters,
+            elevationGainMeters = row.elevation_gain_meters,
+            estimatedMinutes = row.estimated_minutes.toInt(),
+            bikeProfile = row.bike_profile,
+            roadPreference = row.road_preference,
+            routeOptimization = row.route_optimization,
+            isLoop = row.is_loop != 0L,
+            isFavorite = row.is_favorite != 0L,
+            sourceKind = row.source_kind,
+            createdAtMs = row.created_at_ms,
+            lastUsedAtMs = row.last_used_at_ms,
         )
 
     private fun mapMainRideSummary(row: SelectAllRideSummaries): RideSummary = RideSummary(
