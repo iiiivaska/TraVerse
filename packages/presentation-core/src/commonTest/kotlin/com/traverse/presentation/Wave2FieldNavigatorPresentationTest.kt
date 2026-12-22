@@ -35,6 +35,7 @@ import com.traverse.presentation.atlas.AtlasMapIntent
 import com.traverse.presentation.atlas.AtlasMapViewModel
 import com.traverse.presentation.atlas.InMemoryRegionPackHexIndex
 import com.traverse.presentation.atlas.InMemorySavedRouteLibraryPort
+import com.traverse.presentation.atlas.ManualRouteBuilderStatus
 import com.traverse.presentation.atlas.SavedRouteLibraryPort
 import com.traverse.presentation.history.RideDetailEffect
 import com.traverse.presentation.history.RideDetailIntent
@@ -1269,6 +1270,217 @@ class Wave2FieldNavigatorPresentationTest {
             assertEquals(60_000L, summary.activeDurationMs)
             // Clean segment 0 distance (~356m) / 60s = ~21.3 km/h (NOT halved to ~10.6 km/h by motorized 60s!)
             assertTrue(summary.averageSpeedKmh > 20.0 && summary.averageSpeedKmh < 23.0)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun atlasMapViewModelPersistsSavedRoutesWhenStoragePortImplementsSavedRouteLibraryPort() = runTest {
+        val sharedLibrary = InMemorySavedRouteLibraryPort()
+        class PersistentStorageDouble : FakeStoragePort(), SavedRouteLibraryPort by sharedLibrary
+
+        val clock = FakeClock(1_760_000_000_000L)
+        val wp1 = GeoCoordinate(53.9000, 27.5500)
+        val wp2 = GeoCoordinate(53.9050, 27.5560)
+        val routing = FakeRoutingEnginePort().apply {
+            handler = { wps ->
+                Route(
+                    id = UuidV7.generate(clock.currentMs),
+                    name = "Route",
+                    encodedPolyline = QuestRouteMetricsCalculator.encodePolyline(wps, 6),
+                    distanceMeters = 800.0,
+                    createdAtMs = clock.currentMs,
+                )
+            }
+        }
+
+        val scope1 = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        val savedId: String
+        try {
+            val vm1 = AtlasMapViewModel(
+                riderId = riderId,
+                storagePort = PersistentStorageDouble(),
+                routingEngine = routing,
+                redactor = FakeRedactorPort(),
+                scope = scope1,
+                clock = clock,
+            )
+            vm1.onIntent(AtlasMapIntent.CalculateRoute(listOf(wp1, wp2)))
+            advanceUntilIdle()
+            vm1.saveCurrentPlannedRoute("Сохранённый круг")
+            advanceUntilIdle()
+            assertEquals(1, vm1.uiState.value.savedRoutes.size)
+            savedId = vm1.uiState.value.savedRoutes[0].id
+        } finally {
+            scope1.cancel()
+        }
+
+        // Recreate AtlasMapViewModel without passing savedRouteLibrary explicitly
+        val scope2 = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm2 = AtlasMapViewModel(
+                riderId = riderId,
+                storagePort = PersistentStorageDouble(),
+                routingEngine = routing,
+                redactor = FakeRedactorPort(),
+                scope = scope2,
+                clock = clock,
+            )
+            vm2.onIntent(AtlasMapIntent.Load)
+            advanceUntilIdle()
+            assertEquals(1, vm2.uiState.value.savedRoutes.size)
+            assertEquals(savedId, vm2.uiState.value.savedRoutes[0].id)
+            assertEquals("Сохранённый круг", vm2.uiState.value.savedRoutes[0].title)
+        } finally {
+            scope2.cancel()
+        }
+    }
+
+    @Test
+    fun repeatPastRideBridgesTrackSegmentGapsViaRoutingEngineAndRejectsUnbridgeableGaps() = runTest {
+        val t0 = 1_760_000_000_000L
+        val clock = FakeClock(t0)
+        val storage = FakeStoragePort()
+
+        // Ride with two clean segments separated by an excised motorized segment (~1.1 km gap)
+        val seg1Start = TrackPoint(53.9000, 27.5500, timestampMs = t0, altitudeMeters = 200.0)
+        val seg1End = TrackPoint(53.9010, 27.5500, timestampMs = t0 + 30_000L, altitudeMeters = 205.0)
+        val motorizedPt = TrackPoint(53.9060, 27.5500, timestampMs = t0 + 90_000L, altitudeMeters = 210.0)
+        val seg2Start = TrackPoint(53.9110, 27.5500, timestampMs = t0 + 150_000L, altitudeMeters = 215.0)
+        val seg2End = TrackPoint(53.9120, 27.5500, timestampMs = t0 + 180_000L, altitudeMeters = 220.0)
+
+        val gappedRideId = UuidV7.generate(t0 + 1L)
+        storage.saveRide(
+            Ride(
+                id = gappedRideId,
+                riderId = riderId,
+                title = "Заезд с переездом",
+                startedAtMs = t0,
+                endedAtMs = t0 + 180_000L,
+                distanceMeters = 1_400.0,
+                startH3Res8 = startRes8,
+                unlockedHexIds = setOf(hex1),
+                track = Track(
+                    id = UuidV7.generate(t0 + 2L),
+                    rideId = gappedRideId,
+                    segments = listOf(
+                        TrackSegment(index = 0, points = listOf(seg1Start, seg1End), suspectedMotorized = false),
+                        TrackSegment(index = 1, points = listOf(seg1End, motorizedPt, seg2Start), suspectedMotorized = true),
+                        TrackSegment(index = 2, points = listOf(seg2Start, seg2End), suspectedMotorized = false),
+                    ),
+                ),
+                provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
+            ),
+        )
+
+        // Single continuous segment ride -> must preserve exact geometry without calling router
+        val singleSegRideId = UuidV7.generate(t0 + 10L)
+        storage.saveRide(
+            Ride(
+                id = singleSegRideId,
+                riderId = riderId,
+                title = "Непрерывный трек",
+                startedAtMs = t0,
+                endedAtMs = t0 + 60_000L,
+                distanceMeters = 220.0,
+                startH3Res8 = startRes8,
+                unlockedHexIds = setOf(hex1),
+                track = Track(
+                    id = UuidV7.generate(t0 + 11L),
+                    rideId = singleSegRideId,
+                    segments = listOf(
+                        TrackSegment(index = 0, points = listOf(seg1Start, seg1End), suspectedMotorized = false),
+                    ),
+                ),
+                provenance = RideProvenance(sourceProvider = SourceProvider.NATIVE_GPS),
+            ),
+        )
+
+        val roadDetourPoint = GeoCoordinate(53.9060, 27.5620)
+        val bridgeCalls = mutableListOf<List<GeoCoordinate>>()
+        var allowBridge = true
+        val routing = FakeRoutingEnginePort().apply {
+            handler = { wps ->
+                bridgeCalls.add(wps)
+                if (!allowBridge) {
+                    null
+                } else {
+                    Route(
+                        id = UuidV7.generate(clock.currentMs),
+                        name = "Bridge",
+                        encodedPolyline = QuestRouteMetricsCalculator.encodePolyline(
+                            listOf(wps.first(), roadDetourPoint, wps.last()),
+                            Route.DEFAULT_POLYLINE_PRECISION,
+                        ),
+                        distanceMeters = 1_600.0,
+                        createdAtMs = clock.currentMs,
+                    )
+                }
+            }
+        }
+
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = AtlasMapViewModel(
+                riderId = riderId,
+                storagePort = storage,
+                routingEngine = routing,
+                redactor = FakeRedactorPort(),
+                scope = scope,
+                clock = clock,
+            )
+            val effects = mutableListOf<AtlasMapEffect>()
+            val effJob = scope.launch { vm.effects.collect { effects.add(it) } }
+
+            // 1. Single continuous segment preserves exact original geometry with zero router calls
+            vm.repeatPastRideAsRoute(singleSegRideId.value, reverse = false)
+            advanceUntilIdle()
+            assertEquals(0, bridgeCalls.size)
+            val singleDecoded = QuestRouteMetricsCalculator.decodePolyline(
+                assertNotNull(vm.uiState.value.plannedRoute).encodedPolyline,
+                Route.DEFAULT_POLYLINE_PRECISION,
+            )
+            assertEquals(2, singleDecoded.size)
+
+            // 2. Excised motorized segment gap -> bridged via routingEngine (detour vertex spliced in, NOT straight chord)
+            vm.onIntent(AtlasMapIntent.ClearRoute)
+            vm.repeatPastRideAsRoute(gappedRideId.value, reverse = false)
+            advanceUntilIdle()
+            assertEquals(1, bridgeCalls.size)
+            assertEquals(seg1End.latDeg, bridgeCalls[0][0].latDeg, 1e-6)
+            assertEquals(seg2Start.latDeg, bridgeCalls[0][1].latDeg, 1e-6)
+            val bridgedRoute = assertNotNull(vm.uiState.value.plannedRoute)
+            val bridgedDecoded = QuestRouteMetricsCalculator.decodePolyline(
+                bridgedRoute.encodedPolyline,
+                Route.DEFAULT_POLYLINE_PRECISION,
+            )
+            assertEquals(5, bridgedDecoded.size)
+            assertTrue(
+                bridgedDecoded.any { kotlin.math.abs(it.lonDeg - roadDetourPoint.lonDeg) < 1e-4 },
+                "Bridged route must include road detour geometry rather than a direct straight chord",
+            )
+
+            // 3. Reverse mode bridges in reverse direction (seg2Start -> seg1End)
+            vm.repeatPastRideAsRoute(gappedRideId.value, reverse = true)
+            advanceUntilIdle()
+            assertEquals(2, bridgeCalls.size)
+            assertEquals(seg2Start.latDeg, bridgeCalls[1][0].latDeg, 1e-6)
+            assertEquals(seg1End.latDeg, bridgeCalls[1][1].latDeg, 1e-6)
+            assertEquals("Заезд с переездом (обратно)", vm.uiState.value.plannedRoute?.name)
+
+            // 4. Unbridgeable gap (router returns null) -> explicitly rejected, NEVER draws straight line
+            vm.onIntent(AtlasMapIntent.ClearRoute)
+            effects.clear()
+            allowBridge = false
+            vm.repeatPastRideAsRoute(gappedRideId.value, reverse = false)
+            advanceUntilIdle()
+            assertNull(vm.uiState.value.plannedRoute)
+            assertNotNull(vm.uiState.value.errorMessage)
+            assertEquals(ManualRouteBuilderStatus.ROUTE_UNAVAILABLE, vm.uiState.value.manualRouteBuilderStatus)
+            assertTrue(effects.any { it is AtlasMapEffect.RouteUnavailable })
+
+            effJob.cancel()
         } finally {
             scope.cancel()
         }

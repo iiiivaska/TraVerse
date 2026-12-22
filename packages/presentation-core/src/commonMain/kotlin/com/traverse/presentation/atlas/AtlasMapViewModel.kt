@@ -430,7 +430,7 @@ public class AtlasMapViewModel(
     private val clock: Clock = Clock { 0L },
     private val waypointIdGenerator: (() -> UuidV7)? = null,
     private val gazetteerPort: AtlasGazetteerPort? = null,
-    private val savedRouteLibrary: SavedRouteLibraryPort = InMemorySavedRouteLibraryPort(),
+    private val savedRouteLibrary: SavedRouteLibraryPort = resolveDefaultSavedRouteLibrary(storagePort),
 ) : StateViewModel<AtlasMapUiState, AtlasMapEffect>(
     initialState = AtlasMapUiState(
         territory = Territory(riderId = riderId, unlockedHexes = emptySet()),
@@ -998,18 +998,142 @@ public class AtlasMapViewModel(
                             emitEffect(AtlasMapEffect.HealthKitRouteBlocked)
                             return@fold
                         }
-                        val rawPoints = ride.track?.segments
-                            ?.asSequence()
-                            ?.filterNot { it.suspectedMotorized }
-                            ?.flatMap { it.points.asSequence() }
-                            ?.toList()
-                            .orEmpty()
-                        if (rawPoints.size < 2) {
+                        val eligibleSegments = mutableListOf<List<com.traverse.domain.model.TrackPoint>>()
+                        val excisedMotorizedBetween = mutableListOf<Boolean>()
+                        var sawMotorizedSinceLastClean = false
+                        for (segment in ride.track?.segments.orEmpty()) {
+                            if (segment.suspectedMotorized) {
+                                if (eligibleSegments.isNotEmpty()) {
+                                    sawMotorizedSinceLastClean = true
+                                }
+                                continue
+                            }
+                            if (segment.points.isEmpty()) continue
+                            if (eligibleSegments.isNotEmpty()) {
+                                excisedMotorizedBetween.add(sawMotorizedSinceLastClean)
+                            }
+                            eligibleSegments.add(segment.points)
+                            sawMotorizedSinceLastClean = false
+                        }
+                        val totalPoints = eligibleSegments.sumOf { it.size }
+                        if (totalPoints < 2) {
                             updateState { it.copy(errorMessage = "У заезда недостаточно точек для повтора маршрута") }
                             return@fold
                         }
-                        val orderedPoints = if (reverse) rawPoints.asReversed() else rawPoints
-                        val coords = orderedPoints.map { GeoCoordinate(it.latDeg, it.lonDeg) }
+                        val orderedSegments = if (reverse) {
+                            eligibleSegments.asReversed().map { it.asReversed() }
+                        } else {
+                            eligibleSegments
+                        }
+                        val orderedMotorizedGaps = if (reverse) {
+                            excisedMotorizedBetween.asReversed()
+                        } else {
+                            excisedMotorizedBetween
+                        }
+
+                        val coords = mutableListOf<GeoCoordinate>()
+                        val resolvedElevations = mutableListOf<Double?>()
+                        fun appendTrackPoint(pt: com.traverse.domain.model.TrackPoint) {
+                            val coord = GeoCoordinate(pt.latDeg, pt.lonDeg)
+                            val prev = coords.lastOrNull()
+                            if (prev != null &&
+                                GeoMath.haversineMeters(prev.latDeg, prev.lonDeg, coord.latDeg, coord.lonDeg) < 0.01
+                            ) {
+                                return
+                            }
+                            coords.add(coord)
+                            resolvedElevations.add(
+                                pt.altitudeMeters?.takeIf { it.isFinite() }
+                                    ?: elevationResolver?.invoke(pt.latDeg, pt.lonDeg)?.takeIf { it.isFinite() },
+                            )
+                        }
+
+                        for (pt in orderedSegments.first()) {
+                            appendTrackPoint(pt)
+                        }
+                        for (segIdx in 1 until orderedSegments.size) {
+                            val prevPt = orderedSegments[segIdx - 1].last()
+                            val nextPt = orderedSegments[segIdx].first()
+                            val prevCoord = GeoCoordinate(prevPt.latDeg, prevPt.lonDeg)
+                            val nextCoord = GeoCoordinate(nextPt.latDeg, nextPt.lonDeg)
+                            val gapMeters = GeoMath.haversineMeters(
+                                prevCoord.latDeg,
+                                prevCoord.lonDeg,
+                                nextCoord.latDeg,
+                                nextCoord.lonDeg,
+                            )
+                            val hadExcisedMotorized = orderedMotorizedGaps[segIdx - 1]
+                            val needsBridge = !gapMeters.isFinite() ||
+                                gapMeters > REPEAT_RIDE_GAP_THRESHOLD_METERS ||
+                                (hadExcisedMotorized && gapMeters > REPEAT_RIDE_EXCISED_MIN_BRIDGE_METERS)
+                            if (needsBridge) {
+                                val bridgeResult = runCancellableCatching {
+                                    routingEngine.computeRouteWithPreferences(
+                                        waypoints = listOf(prevCoord, nextCoord),
+                                        profile = currentState.activeBikeProfile,
+                                        preferences = currentState.routingPreferences,
+                                        maxAlternates = 0,
+                                    )
+                                }
+                                if (requestId != latestRouteRequestId) return@launch
+                                val bridgeRoute = bridgeResult.getOrNull()?.primary
+                                val bridgeCoords = bridgeRoute?.let {
+                                    QuestRouteMetricsCalculator.decodePolyline(
+                                        encoded = it.encodedPolyline,
+                                        precision = it.polylinePrecision,
+                                    )
+                                }.orEmpty()
+                                if (bridgeCoords.size < 2) {
+                                    updateState {
+                                        it.copy(
+                                            errorMessage = REPEAT_RIDE_GAP_UNBRIDGEABLE_RU,
+                                            manualRouteBuilderStatus = ManualRouteBuilderStatus.ROUTE_UNAVAILABLE,
+                                        )
+                                    }
+                                    emitEffect(AtlasMapEffect.RouteUnavailable)
+                                    return@launch
+                                }
+                                val startIdx = if (
+                                    GeoMath.haversineMeters(
+                                        coords.last().latDeg,
+                                        coords.last().lonDeg,
+                                        bridgeCoords.first().latDeg,
+                                        bridgeCoords.first().lonDeg,
+                                    ) <= 1.0
+                                ) {
+                                    1
+                                } else {
+                                    0
+                                }
+                                val endExclusive = if (
+                                    bridgeCoords.size > startIdx &&
+                                    GeoMath.haversineMeters(
+                                        bridgeCoords.last().latDeg,
+                                        bridgeCoords.last().lonDeg,
+                                        nextCoord.latDeg,
+                                        nextCoord.lonDeg,
+                                    ) <= 1.0
+                                ) {
+                                    bridgeCoords.size - 1
+                                } else {
+                                    bridgeCoords.size
+                                }
+                                for (bi in startIdx until endExclusive) {
+                                    val c = bridgeCoords[bi]
+                                    coords.add(c)
+                                    resolvedElevations.add(
+                                        elevationResolver?.invoke(c.latDeg, c.lonDeg)?.takeIf { it.isFinite() },
+                                    )
+                                }
+                            }
+                            for (pt in orderedSegments[segIdx]) {
+                                appendTrackPoint(pt)
+                            }
+                        }
+                        if (coords.size < 2) {
+                            updateState { it.copy(errorMessage = "У заезда недостаточно точек для повтора маршрута") }
+                            return@fold
+                        }
                         val encoded = QuestRouteMetricsCalculator.encodePolyline(
                             points = coords,
                             precision = Route.DEFAULT_POLYLINE_PRECISION,
@@ -1042,10 +1166,6 @@ public class AtlasMapViewModel(
                             alreadyUnlockedHexIds = unlockedHexIds,
                             cellResolver = latLonCellResolver,
                         )
-                        val resolvedElevations = orderedPoints.map { pt ->
-                            pt.altitudeMeters?.takeIf { it.isFinite() }
-                                ?: elevationResolver?.invoke(pt.latDeg, pt.lonDeg)?.takeIf { it.isFinite() }
-                        }
                         val scrubber = ElevationProfileScrubber.build(
                             routePoints = coords,
                             elevationSamplesMeters = resolvedElevations,
@@ -2751,6 +2871,10 @@ public class AtlasMapViewModel(
 
     private companion object {
         const val DEFAULT_REGION_PACK_ID: String = "ru-mow-moscow"
+        const val REPEAT_RIDE_GAP_THRESHOLD_METERS: Double = 120.0
+        const val REPEAT_RIDE_EXCISED_MIN_BRIDGE_METERS: Double = 5.0
+        const val REPEAT_RIDE_GAP_UNBRIDGEABLE_RU: String =
+            "Заезд содержит разрыв трека, который не удалось соединить по дорогам"
         const val HEALTHKIT_ROUTE_BLOCKED_RU: String =
             "Данные Apple Health хранятся только локально и не могут сохраняться как маршруты (Apple 5.1.3)"
     }
