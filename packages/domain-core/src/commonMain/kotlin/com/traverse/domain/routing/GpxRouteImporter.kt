@@ -104,8 +104,10 @@ object GpxRouteImporter {
         defaultLocale: VoiceLocale,
     ): GpxRouteImportResult {
         var sawGpxRoot = false
+        var closedGpxRoot = false
         var metadataName: String? = null
 
+        val openTagStack = ArrayList<String>()
         val routes = ArrayList<NamedPointGroup>()
         val tracks = ArrayList<NamedPointGroup>()
         val standaloneWaypoints = ArrayList<RawGpxPoint>()
@@ -139,7 +141,15 @@ object GpxRouteImporter {
 
         while (i < length) {
             val lt = xml.indexOf('<', i)
-            if (lt < 0) break
+            if (lt < 0) {
+                if (closedGpxRoot && hasNonWhitespace(xml, i, length)) {
+                    return GpxRouteImportResult.Failure(GpxImportError.MALFORMED_XML)
+                }
+                break
+            }
+            if (closedGpxRoot && hasNonWhitespace(xml, i, lt)) {
+                return GpxRouteImportResult.Failure(GpxImportError.MALFORMED_XML)
+            }
 
             // Skip XML comments <!-- ... -->
             if (xml.startsWith("<!--", lt)) {
@@ -167,7 +177,9 @@ object GpxRouteImporter {
             if (gt < 0) return GpxRouteImportResult.Failure(GpxImportError.MALFORMED_XML)
 
             val rawInside = xml.substring(lt + 1, gt).trim()
-            if (rawInside.isEmpty()) return GpxRouteImportResult.Failure(GpxImportError.MALFORMED_XML)
+            if (rawInside.isEmpty() || rawInside.startsWith('!')) {
+                return GpxRouteImportResult.Failure(GpxImportError.MALFORMED_XML)
+            }
 
             val isClosing = rawInside.startsWith('/')
             val isSelfClosing = !isClosing && rawInside.endsWith('/')
@@ -180,11 +192,19 @@ object GpxRouteImporter {
             val spaceIdx = body.indexOfFirst { it.isWhitespace() }
             val fullTagName = if (spaceIdx >= 0) body.substring(0, spaceIdx) else body
             val tag = localName(fullTagName)
+            if (tag.isEmpty()) return GpxRouteImportResult.Failure(GpxImportError.MALFORMED_XML)
             val attrsPart = if (spaceIdx >= 0) body.substring(spaceIdx + 1) else ""
 
             i = gt + 1
 
             if (isClosing) {
+                if (attrsPart.isNotEmpty() || openTagStack.isEmpty() || openTagStack.last() != tag) {
+                    return GpxRouteImportResult.Failure(GpxImportError.MALFORMED_XML)
+                }
+                openTagStack.removeAt(openTagStack.lastIndex)
+                if (tag == "gpx" && openTagStack.isEmpty()) {
+                    closedGpxRoot = true
+                }
                 when (tag) {
                     "metadata" -> inMetadata = false
                     "rte" -> {
@@ -208,8 +228,17 @@ object GpxRouteImporter {
                 continue
             }
 
+            if (closedGpxRoot) {
+                return GpxRouteImportResult.Failure(GpxImportError.MALFORMED_XML)
+            }
+
+            var consumedClosingTag = false
             when (tag) {
-                "gpx" -> sawGpxRoot = true
+                "gpx" -> {
+                    sawGpxRoot = true
+                    if (isSelfClosing) closedGpxRoot = true
+                }
+
                 "metadata" -> if (!isSelfClosing) inMetadata = true
                 "rte" -> if (!isSelfClosing) {
                     val grp = NamedPointGroup()
@@ -279,6 +308,7 @@ object GpxRouteImporter {
                     val (text, nextPos) = readElementText(xml, i, fullTagName)
                         ?: return GpxRouteImportResult.Failure(GpxImportError.MALFORMED_XML)
                     i = nextPos
+                    consumedClosingTag = true
                     val parsedEle = text.trim().toDoubleOrNull()
                     if (parsedEle != null && parsedEle.isFinite()) {
                         activePointEle = parsedEle
@@ -289,6 +319,7 @@ object GpxRouteImporter {
                     val (text, nextPos) = readElementText(xml, i, fullTagName)
                         ?: return GpxRouteImportResult.Failure(GpxImportError.MALFORMED_XML)
                     i = nextPos
+                    consumedClosingTag = true
                     val cleaned = decodeXmlEntities(text).trim().takeIf { it.isNotEmpty() }
                     if (cleaned != null) {
                         when {
@@ -301,9 +332,13 @@ object GpxRouteImporter {
                     }
                 }
             }
+
+            if (!isSelfClosing && !consumedClosingTag) {
+                openTagStack.add(tag)
+            }
         }
 
-        if (!sawGpxRoot) {
+        if (!sawGpxRoot || !closedGpxRoot || openTagStack.isNotEmpty() || activePointKind != null) {
             return GpxRouteImportResult.Failure(GpxImportError.MALFORMED_XML)
         }
 
@@ -484,6 +519,13 @@ object GpxRouteImporter {
         val px = ax + dx * t
         val py = ay + dy * t
         return sqrt(px * px + py * py)
+    }
+
+    private fun hasNonWhitespace(xml: String, start: Int, end: Int): Boolean {
+        for (idx in start until end) {
+            if (!xml[idx].isWhitespace()) return true
+        }
+        return false
     }
 
     private fun findTagClose(xml: String, startIndex: Int): Int {

@@ -164,6 +164,40 @@ class GpxRouteImporterTest {
     }
 
     @Test
+    fun rejectsTruncatedUnclosedAndMismatchedGpxXmlAsMalformedXml() {
+        // Truncated inside open <rtept> / <rte> / <gpx> (exact QA scenario)
+        assertEquals(
+            GpxRouteImportResult.Failure(GpxImportError.MALFORMED_XML),
+            GpxRouteImporter.parse("<gpx><rte><rtept lat=\"0\" lon=\"0\"/><rtept lat=\"0\" lon=\"0.01\"/><rtept lat=\"0\" lon=\"0.02\">"),
+        )
+        // Missing closing </gpx> and </rte>
+        assertEquals(
+            GpxRouteImportResult.Failure(GpxImportError.MALFORMED_XML),
+            GpxRouteImporter.parse("<gpx><rte><rtept lat=\"0\" lon=\"0\"/><rtept lat=\"0\" lon=\"0.01\"/>"),
+        )
+        // Missing closing </gpx> only
+        assertEquals(
+            GpxRouteImportResult.Failure(GpxImportError.MALFORMED_XML),
+            GpxRouteImporter.parse("<gpx><rte><rtept lat=\"0\" lon=\"0\"/><rtept lat=\"0\" lon=\"0.01\"/></rte>"),
+        )
+        // Truncated inside <trk><trkseg><trkpt>
+        assertEquals(
+            GpxRouteImportResult.Failure(GpxImportError.MALFORMED_XML),
+            GpxRouteImporter.parse("<gpx><trk><trkseg><trkpt lat=\"0\" lon=\"0\"/><trkpt lat=\"0\" lon=\"0.01\"/><trkpt lat=\"0\" lon=\"0.02\""),
+        )
+        // Mismatched closing tag (</trk> closing <rte>)
+        assertEquals(
+            GpxRouteImportResult.Failure(GpxImportError.MALFORMED_XML),
+            GpxRouteImporter.parse("<gpx><rte><rtept lat=\"0\" lon=\"0\"/><rtept lat=\"0\" lon=\"0.01\"/></trk></gpx>"),
+        )
+        // Truncated tag at EOF
+        assertEquals(
+            GpxRouteImportResult.Failure(GpxImportError.MALFORMED_XML),
+            GpxRouteImporter.parse("<gpx><wpt lat=\"0\" lon=\"0\"/><wpt lat=\"0\" lon=\"0.01\"/></gpx><"),
+        )
+    }
+
+    @Test
     fun savedRouteValidatesInvariantsAndConvertsToDomainRouteCleanly() {
         val id = UuidV7.generate(1_765_000_000_000L, Random(21))
         val saved = SavedRoute(
