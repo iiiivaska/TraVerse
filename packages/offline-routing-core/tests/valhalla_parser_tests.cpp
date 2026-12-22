@@ -414,6 +414,204 @@ void test_parse_valhalla_route_v2_alternates_and_malformed_guards() {
     tv_route_response_free(&alts[0]);
 }
 
+bool is_valid_utf8(std::string_view s) noexcept {
+    size_t i = 0u;
+    while (i < s.size()) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        if (c <= 0x7fu) {
+            ++i;
+        } else if ((c & 0xe0u) == 0xc0u) {
+            if (i + 1u >= s.size() || (static_cast<unsigned char>(s[i + 1u]) & 0xc0u) != 0x80u) {
+                return false;
+            }
+            i += 2u;
+        } else if ((c & 0xf0u) == 0xe0u) {
+            if (i + 2u >= s.size() ||
+                (static_cast<unsigned char>(s[i + 1u]) & 0xc0u) != 0x80u ||
+                (static_cast<unsigned char>(s[i + 2u]) & 0xc0u) != 0x80u) {
+                return false;
+            }
+            i += 3u;
+        } else if ((c & 0xf8u) == 0xf0u) {
+            if (i + 3u >= s.size() ||
+                (static_cast<unsigned char>(s[i + 1u]) & 0xc0u) != 0x80u ||
+                (static_cast<unsigned char>(s[i + 2u]) & 0xc0u) != 0x80u ||
+                (static_cast<unsigned char>(s[i + 3u]) & 0xc0u) != 0x80u) {
+                return false;
+            }
+            i += 4u;
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
+void test_build_valhalla_route_request_v3_directions_options() {
+    const std::vector<tv_route_coord_t> wps = {{55.751000, 37.617000}, {55.762000, 37.635000}};
+    tv_route_options_v3_t opts{};
+    opts.base.struct_size = static_cast<uint32_t>(sizeof(tv_route_options_v2_t));
+    opts.base.bike_costing = TV_ROUTE_COSTING_BICYCLE_CITY;
+    opts.base.road_pref = TV_ROUTE_ROAD_BIKE_PATHS_QUIET;
+    opts.base.opt_mode = TV_ROUTE_OPT_FASTEST;
+    opts.base.search_cutoff_m = 500.0;
+    opts.base.steps_factor = 50.0;
+    opts.language = static_cast<uint32_t>(TV_ROUTE_LANG_RU);
+
+    tv_route_trace_result_t dummy{};
+    const std::string q_ru = build_valhalla_route_request_v3_json(wps, opts, 500.0, 50.0);
+    REQUIRE(q_ru.find("\"directions_options\":{\"units\":\"kilometers\",\"language\":\"ru-RU\"}") !=
+            std::string::npos);
+    REQUIRE(q_ru.find("\"alternates\"") == std::string::npos);
+    REQUIRE(parse_valhalla_trace_json(q_ru, &dummy) == TV_ROUTE_ERR_NO_SUITABLE_EDGES);
+
+    opts.language = static_cast<uint32_t>(TV_ROUTE_LANG_EN);
+    const std::string q_en = build_valhalla_route_request_v3_json(wps, opts, 500.0, 50.0);
+    REQUIRE(q_en.find("\"directions_options\":{\"units\":\"kilometers\",\"language\":\"en-US\"}") !=
+            std::string::npos);
+    REQUIRE(parse_valhalla_trace_json(q_en, &dummy) == TV_ROUTE_ERR_NO_SUITABLE_EDGES);
+}
+
+void test_parse_valhalla_route_v3_odin_maneuvers_cyrillic_roundabout_and_multileg() {
+    // Leg 0: 4 points (indices 0..3)
+    const std::vector<tv_route_coord_t> leg0_pts = {
+        {55.748000, 37.614000},
+        {55.749500, 37.616000},
+        {55.751000, 37.618000},
+        {55.752500, 37.620000},
+    };
+    // Leg 1: 3 points starting at EXACT same point as leg0[3] (seam deduplicated -> merged indices 3..5)
+    const std::vector<tv_route_coord_t> leg1_pts = {
+        {55.752500, 37.620000},
+        {55.754000, 37.622500},
+        {55.756000, 37.625000},
+    };
+    // Leg 2: 2 points starting > 1m from leg1[2] (non-deduplicated -> merged indices 6..7)
+    const std::vector<tv_route_coord_t> leg2_pts = {
+        {55.756500, 37.626000},
+        {55.758000, 37.628000},
+    };
+
+    const std::string s0 = encode_polyline6(leg0_pts);
+    const std::string s1 = encode_polyline6(leg1_pts);
+    const std::string s2 = encode_polyline6(leg2_pts);
+
+    const std::string street_ru = "\xD0\x9A\xD1\x80\xD0\xB5\xD0\xBC\xD0\xBB\xD1\x91\xD0\xB2\xD1\x81\xD0\xBA\xD0\xB0\xD1\x8F \xD0\xBD\xD0\xB0\xD0\xB1\xD0\xB5\xD1\x80\xD0\xB5\xD0\xB6\xD0\xBD\xD0\xB0\xD1\x8F";
+    const std::string instr_ru = "\xD0\x9F\xD0\xBE\xD0\xB2\xD0\xB5\xD1\x80\xD0\xBD\xD0\xB8\xD1\x82\xD0\xB5 \xD0\xBD\xD0\xB0\xD0\xBF\xD1\x80\xD0\xB0\xD0\xB2\xD0\xBE \xD0\xBD\xD0\xB0 \xD0\x9A\xD1\x80\xD0\xB5\xD0\xBC\xD0\xBB\xD1\x91\xD0\xB2\xD1\x81\xD0\xBA\xD1\x83\xD1\x8E \xD0\xBD\xD0\xB0\xD0\xB1\xD0\xB5\xD1\x80\xD0\xB5\xD0\xB6\xD0\xBD\xD1\x83\xD1\x8E.";
+    const std::string rb_instr = "\xD0\x9D\xD0\xB0 \xD0\xBA\xD1\x80\xD1\x83\xD0\xB3\xD0\xBE\xD0\xB2\xD0\xBE\xD0\xBC \xD0\xB4\xD0\xB2\xD0\xB8\xD0\xB6\xD0\xB5\xD0\xBD\xD0\xB8\xD0\xB8 2-\xD0\xB9 \xD1\x81\xD1\x8A\xD0\xB5\xD0\xB7\xD0\xB4.";
+
+    const std::string json =
+        "{\"trip\":{\"units\":\"kilometers\",\"summary\":{\"length\":1.85,\"time\":370.0},"
+        "\"legs\":["
+        "{\"shape\":\"" + json_escape(s0) + "\",\"maneuvers\":["
+        "{\"type\":1,\"begin_shape_index\":0,\"end_shape_index\":2,\"length\":0.65,\"time\":130.0,"
+        "\"street_names\":[\"" + street_ru + "\"],\"instruction\":\"" + instr_ru + "\"},"
+        "{\"type\":26,\"begin_shape_index\":2,\"end_shape_index\":3,\"roundabout_exit_count\":2,"
+        "\"length\":0.25,\"time\":50.0,\"verbal_pre_transition_instruction\":\"" + rb_instr + "\"}"
+        "]},"
+        "{\"shape\":\"" + json_escape(s1) + "\",\"maneuvers\":["
+        "{\"type\":10,\"begin_shape_index\":0,\"end_shape_index\":2,\"length\":0.55,\"time\":110.0,"
+        "\"street_names\":[\"Tverskaya Street\"],\"instruction\":\"Turn right onto Tverskaya Street.\"}"
+        "]},"
+        "{\"shape\":\"" + json_escape(s2) + "\",\"maneuvers\":["
+        "{\"type\":4,\"begin_shape_index\":1,\"end_shape_index\":1,\"length\":0.0,\"time\":0.0,"
+        "\"instruction\":\"Arrived.\"}"
+        "]}]}}";
+
+    tv_route_response_v3_t resp{};
+    REQUIRE(parse_valhalla_route_json_v3(
+                json, {leg0_pts.front(), leg1_pts.front(), leg2_pts.back()}, &resp) == TV_ROUTE_OK);
+    REQUIRE(resp.base.point_count == 8u);
+    REQUIRE(std::abs(resp.base.distance_m - 1850.0) < 0.1);
+    REQUIRE(resp.maneuver_count == 4u);
+    REQUIRE(resp.maneuvers != nullptr);
+
+    // Maneuver 0: Cyrillic street name + instruction, leg 0 indices 0..2
+    REQUIRE(resp.maneuvers[0].type == 1u);
+    REQUIRE(resp.maneuvers[0].begin_shape_index == 0u);
+    REQUIRE(resp.maneuvers[0].end_shape_index == 2u);
+    REQUIRE(resp.maneuvers[0].roundabout_exit_count == 0u);
+    REQUIRE(std::abs(resp.maneuvers[0].length_m - 650.0) < 0.01);
+    REQUIRE(std::abs(resp.maneuvers[0].time_s - 130.0) < 0.01);
+    REQUIRE(std::string_view(resp.maneuvers[0].street_name) == street_ru);
+    REQUIRE(std::string_view(resp.maneuvers[0].instruction) == instr_ru);
+
+    // Maneuver 1: Roundabout exit count = 2, empty street_name, verbal fallback
+    REQUIRE(resp.maneuvers[1].type == 26u);
+    REQUIRE(resp.maneuvers[1].begin_shape_index == 2u);
+    REQUIRE(resp.maneuvers[1].end_shape_index == 3u);
+    REQUIRE(resp.maneuvers[1].roundabout_exit_count == 2u);
+    REQUIRE(std::abs(resp.maneuvers[1].length_m - 250.0) < 0.01);
+    REQUIRE(resp.maneuvers[1].street_name[0] == '\0');
+    REQUIRE(std::string_view(resp.maneuvers[1].instruction) == rb_instr);
+
+    // Maneuver 2: Leg 1 deduplicated seam -> offset 3 (0..2 -> 3..5)
+    REQUIRE(resp.maneuvers[2].type == 10u);
+    REQUIRE(resp.maneuvers[2].begin_shape_index == 3u);
+    REQUIRE(resp.maneuvers[2].end_shape_index == 5u);
+    REQUIRE(std::string_view(resp.maneuvers[2].street_name) == "Tverskaya Street");
+
+    // Maneuver 3: Leg 2 non-deduplicated seam -> offset 6 (1..1 -> 7..7)
+    REQUIRE(resp.maneuvers[3].type == 4u);
+    REQUIRE(resp.maneuvers[3].begin_shape_index == 7u);
+    REQUIRE(resp.maneuvers[3].end_shape_index == 7u);
+
+    tv_route_response_v3_free(&resp);
+    REQUIRE(resp.maneuvers == nullptr);
+    REQUIRE(resp.maneuver_count == 0u);
+    REQUIRE(resp.base.polyline6 == nullptr);
+    // Idempotent double-free and NULL free
+    tv_route_response_v3_free(&resp);
+    tv_route_response_v3_free(nullptr);
+}
+
+void test_utf8_boundary_truncation_and_maneuver_cap() {
+    // 70 copies of 2-byte Cyrillic "Ж" (0xD0 0x96) = 140 bytes -> crosses 127-byte boundary cleanly at 126 bytes
+    std::string long_cyrillic;
+    for (int i = 0; i < 70; ++i) {
+        long_cyrillic += "\xD0\x96";
+    }
+    char name_buf[128]{};
+    copy_utf8_truncated(long_cyrillic, name_buf, sizeof(name_buf));
+    const size_t name_len = std::strlen(name_buf);
+    REQUIRE(name_len == 126u);
+    REQUIRE(is_valid_utf8(std::string_view(name_buf, name_len)));
+
+    // 1 ASCII byte + 127 copies of 2-byte Cyrillic = 255 bytes exact fit, +1 more = 257 bytes -> truncates at 255
+    std::string mixed = "A";
+    for (int i = 0; i < 130; ++i) {
+        mixed += "\xD0\xAF";
+    }
+    char instr_buf[256]{};
+    copy_utf8_truncated(mixed, instr_buf, sizeof(instr_buf));
+    const size_t instr_len = std::strlen(instr_buf);
+    REQUIRE(instr_len == 255u);
+    REQUIRE(is_valid_utf8(std::string_view(instr_buf, instr_len)));
+
+    // 4-byte UTF-8 right on the 127-byte boundary (125 ASCII + 4-byte emoji = 129 bytes -> truncates to 125)
+    std::string emoji_edge(125u, 'x');
+    emoji_edge += "\xF0\x9F\x9A\xB2";
+    copy_utf8_truncated(emoji_edge, name_buf, sizeof(name_buf));
+    REQUIRE(std::strlen(name_buf) == 125u);
+    REQUIRE(is_valid_utf8(name_buf));
+
+    // Verify maneuver cap at TV_ROUTE_MAX_MANEUVERS (4096)
+    const std::string poly = encode_polyline6({{55.75, 37.61}, {55.76, 37.62}});
+    std::string many_json =
+        "{\"trip\":{\"units\":\"kilometers\",\"summary\":{\"length\":1.0,\"time\":100.0},"
+        "\"legs\":[{\"shape\":\"" + json_escape(poly) + "\",\"maneuvers\":[";
+    for (size_t i = 0u; i < TV_ROUTE_MAX_MANEUVERS + 25u; ++i) {
+        if (i > 0u) many_json += ",";
+        many_json += "{\"type\":8,\"begin_shape_index\":0,\"end_shape_index\":1,\"length\":0.01,\"time\":1.0}";
+    }
+    many_json += "]}]}}";
+
+    tv_route_response_v3_t resp{};
+    REQUIRE(parse_valhalla_route_json_v3(many_json, {{55.75, 37.61}, {55.76, 37.62}}, &resp) == TV_ROUTE_OK);
+    REQUIRE(resp.maneuver_count == TV_ROUTE_MAX_MANEUVERS);
+    tv_route_response_v3_free(&resp);
+}
+
 } // namespace
 
 int main() {
@@ -426,6 +624,9 @@ int main() {
         test_build_valhalla_request_json_schemas();
         test_build_valhalla_route_request_v2_matrix();
         test_parse_valhalla_route_v2_alternates_and_malformed_guards();
+        test_build_valhalla_route_request_v3_directions_options();
+        test_parse_valhalla_route_v3_odin_maneuvers_cyrillic_roundabout_and_multileg();
+        test_utf8_boundary_truncation_and_maneuver_cap();
         std::printf("offline-routing-core Valhalla JSON parser regression tests: PASS\n");
         return EXIT_SUCCESS;
     } catch (const std::exception& e) {

@@ -43,6 +43,7 @@ TRAVERSE_NATIVE_CORE_1 {
     tv_rec_wal_recovery_free;
     tv_rec_zstd_decompress;
     tv_route_*;
+    tv_gazetteer_*;
     tv_fog_*;
     JNI_OnLoad;
     Java_com_traverse_*;

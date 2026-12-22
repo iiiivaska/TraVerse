@@ -41,4 +41,5 @@ _tv_rec_wal_recover
 _tv_rec_wal_recovery_free
 _tv_rec_zstd_decompress
 _tv_route_*
+_tv_gazetteer_*
 _tv_fog_*

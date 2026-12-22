@@ -838,6 +838,114 @@ void test_actor_route_v2_validation_and_alternates() {
     tv_route_actor_close(actor);
 }
 
+void test_actor_route_v3_odin_maneuvers_and_raw_enum_ub_guards() {
+    TempDir tmp("tv-route-v3");
+    const auto l0 = make_synthetic_tile_payload(9101u, 16384u);
+    const auto l1 = make_synthetic_tile_payload(9102u, 16384u);
+    const auto l2_a = make_synthetic_tile_payload(9103u, 16384u);
+    const auto l2_b = make_synthetic_tile_payload(9104u, 16384u);
+
+    const fs::path pack_a = tmp.path / "pack_a.tar";
+    const fs::path pack_b = tmp.path / "pack_b.tar";
+    const fs::path out_dir = tmp.path / "active";
+    write_synthetic_tar(pack_a, {{"0/003/198.gph", l0},
+                                 {"1/051/313.gph", l1},
+                                 {"2/000/820/133.gph", l2_a}});
+    write_synthetic_tar(pack_b, {{"0/003/198.gph", l0},
+                                 {"1/051/313.gph", l1},
+                                 {"2/000/821/573.gph", l2_b}});
+
+    const std::string a_str = pack_a.string();
+    const std::string b_str = pack_b.string();
+    const std::string out_str = out_dir.string();
+
+    tv_route_pack_input_t inputs[2]{{a_str.c_str(), "epoch-v3"},
+                                    {b_str.c_str(), "epoch-v3"}};
+    tv_route_assembly_result_t asm_res{};
+    REQUIRE(tv_route_assemble_packs(inputs, 2u, out_str.c_str(), 0u, 0u, &asm_res) == TV_ROUTE_OK);
+
+    tv_route_actor_t* actor = nullptr;
+    REQUIRE(tv_route_actor_open(asm_res.combined_tar_path, &actor) == TV_ROUTE_OK);
+
+    const tv_route_coord_t two_pts[2] = {{52.49000, 13.35010}, {52.51450, 13.35010}};
+    tv_route_request_t req{two_pts, 2u, TV_ROUTE_COSTING_BICYCLE_CITY, 500.0, 50.0};
+    tv_route_options_v3_t opts{};
+    opts.base.struct_size = static_cast<uint32_t>(sizeof(tv_route_options_v2_t));
+    opts.base.bike_costing = TV_ROUTE_COSTING_BICYCLE_CITY;
+    opts.base.road_pref = TV_ROUTE_ROAD_BIKE_PATHS_QUIET;
+    opts.base.opt_mode = TV_ROUTE_OPT_FASTEST;
+    opts.base.search_cutoff_m = 500.0;
+    opts.base.steps_factor = 50.0;
+    opts.language = static_cast<uint32_t>(TV_ROUTE_LANG_RU);
+
+    // 1. RU route_v3 returns geometry + localized Russian maneuvers
+    tv_route_response_v3_t resp{};
+    REQUIRE(tv_route_actor_route_v3(actor, &req, &opts, &resp) == TV_ROUTE_OK);
+    REQUIRE(resp.base.distance_m > 2500.0 && resp.base.polyline6 != nullptr && resp.base.point_count >= 2u);
+    REQUIRE(resp.maneuver_count == 2u && resp.maneuvers != nullptr);
+    REQUIRE(resp.maneuvers[0].type == 1u);
+    REQUIRE(resp.maneuvers[0].begin_shape_index == 0u);
+    REQUIRE(resp.maneuvers[0].end_shape_index == resp.base.point_count - 1u);
+    REQUIRE(resp.maneuvers[0].street_name[0] != '\0');
+    REQUIRE(resp.maneuvers[1].type == 4u);
+    REQUIRE(resp.maneuvers[1].begin_shape_index == resp.base.point_count - 1u);
+    tv_route_response_v3_free(&resp);
+    tv_route_response_v3_free(&resp);
+
+    // 2. EN route_v3 returns English maneuvers
+    opts.language = static_cast<uint32_t>(TV_ROUTE_LANG_EN);
+    REQUIRE(tv_route_actor_route_v3(actor, &req, &opts, &resp) == TV_ROUTE_OK);
+    REQUIRE(resp.maneuver_count == 2u);
+    REQUIRE(std::string_view(resp.maneuvers[0].street_name) == "Cycleway");
+    REQUIRE(std::string_view(resp.maneuvers[0].instruction) == "Start cycling.");
+    tv_route_response_v3_free(&resp);
+
+    // 3. NULL opts falls back cleanly to req defaults + RU
+    REQUIRE(tv_route_actor_route_v3(actor, &req, nullptr, &resp) == TV_ROUTE_OK);
+    REQUIRE(resp.maneuver_count == 2u);
+    tv_route_response_v3_free(&resp);
+
+    // 4. Raw memcpy out-of-range enum bytes MUST be rejected without UB (-fsanitize=enum)
+    constexpr uint32_t kBadRawEnum = 0xFFFFFFFFu;
+    {
+        auto bad_req = req;
+        std::memcpy(&bad_req.costing, &kBadRawEnum, sizeof(kBadRawEnum));
+        REQUIRE(tv_route_actor_route_v3(actor, &bad_req, &opts, &resp) == TV_ROUTE_ERR_INVALID_ARG);
+    }
+    {
+        auto bad_opts = opts;
+        std::memcpy(&bad_opts.base.bike_costing, &kBadRawEnum, sizeof(kBadRawEnum));
+        REQUIRE(tv_route_actor_route_v3(actor, &req, &bad_opts, &resp) == TV_ROUTE_ERR_INVALID_ARG);
+    }
+    {
+        auto bad_opts = opts;
+        std::memcpy(&bad_opts.base.road_pref, &kBadRawEnum, sizeof(kBadRawEnum));
+        REQUIRE(tv_route_actor_route_v3(actor, &req, &bad_opts, &resp) == TV_ROUTE_ERR_INVALID_ARG);
+    }
+    {
+        auto bad_opts = opts;
+        std::memcpy(&bad_opts.base.opt_mode, &kBadRawEnum, sizeof(kBadRawEnum));
+        REQUIRE(tv_route_actor_route_v3(actor, &req, &bad_opts, &resp) == TV_ROUTE_ERR_INVALID_ARG);
+    }
+    {
+        auto bad_opts = opts;
+        bad_opts.language = 99u;
+        REQUIRE(tv_route_actor_route_v3(actor, &req, &bad_opts, &resp) == TV_ROUTE_ERR_INVALID_ARG);
+    }
+    {
+        auto bad_opts = opts;
+        bad_opts.reserved[1] = 1u;
+        REQUIRE(tv_route_actor_route_v3(actor, &req, &bad_opts, &resp) == TV_ROUTE_ERR_INVALID_ARG);
+    }
+    {
+        auto bad_opts = opts;
+        bad_opts.base.struct_size = 7u;
+        REQUIRE(tv_route_actor_route_v3(actor, &req, &bad_opts, &resp) == TV_ROUTE_ERR_INVALID_ARG);
+    }
+
+    tv_route_actor_close(actor);
+}
+
 } // namespace
 
 int main() {
@@ -851,8 +959,9 @@ int main() {
         test_hypothesis_4_live_unlink_v1_concurrent_dual_actor_zero_sigbus();
         test_concurrent_assemble_same_output_dir();
         test_actor_route_v2_validation_and_alternates();
+        test_actor_route_v3_odin_maneuvers_and_raw_enum_ub_guards();
 
-        std::printf("offline-routing-core C++20 TDD suite: ALL 9 SUITES PASS\n");
+        std::printf("offline-routing-core C++20 TDD suite: ALL 10 SUITES PASS\n");
         return EXIT_SUCCESS;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "TEST FAILED: uncaught exception: %s\n", e.what());

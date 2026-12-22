@@ -226,8 +226,13 @@ private:
         } else if (cp <= 0x7ffu) {
             out.push_back(static_cast<char>(0xc0u | ((cp >> 6u) & 0x1fu)));
             out.push_back(static_cast<char>(0x80u | (cp & 0x3fu)));
-        } else {
+        } else if (cp <= 0xffffu) {
             out.push_back(static_cast<char>(0xe0u | ((cp >> 12u) & 0x0fu)));
+            out.push_back(static_cast<char>(0x80u | ((cp >> 6u) & 0x3fu)));
+            out.push_back(static_cast<char>(0x80u | (cp & 0x3fu)));
+        } else if (cp <= 0x10ffffu) {
+            out.push_back(static_cast<char>(0xf0u | ((cp >> 18u) & 0x07u)));
+            out.push_back(static_cast<char>(0x80u | ((cp >> 12u) & 0x3fu)));
             out.push_back(static_cast<char>(0x80u | ((cp >> 6u) & 0x3fu)));
             out.push_back(static_cast<char>(0x80u | (cp & 0x3fu)));
         }
@@ -282,6 +287,20 @@ private:
                         return false;
                     }
                     pos_ += 4u;
+                    if (cp >= 0xd800u && cp <= 0xdbffu) {
+                        if (input_.size() - pos_ < 6u || input_[pos_] != '\\' || input_[pos_ + 1u] != 'u') {
+                            return false;
+                        }
+                        uint32_t low = 0u;
+                        if (!parse_hex4(input_.substr(pos_ + 2u, 4u), low) ||
+                            low < 0xdc00u || low > 0xdfffu) {
+                            return false;
+                        }
+                        pos_ += 6u;
+                        cp = 0x10000u + (((cp - 0xd800u) << 10u) | (low - 0xdc00u));
+                    } else if (cp >= 0xdc00u && cp <= 0xdfffu) {
+                        return false;
+                    }
                     append_utf8(out, cp);
                     break;
                 }
@@ -799,6 +818,65 @@ std::string build_valhalla_route_request_v2_json(
     return req_json;
 }
 
+std::string build_valhalla_route_request_v3_json(
+    const std::vector<tv_route_coord_t>& waypoints,
+    const tv_route_options_v3_t& opts,
+    double cutoff_m,
+    double steps_factor
+) {
+    tv_route_options_v2_t v2_no_alts = opts.base;
+    v2_no_alts.max_alternates = 0u;
+    std::string req_json = build_valhalla_route_request_v2_json(waypoints, v2_no_alts, cutoff_m, steps_factor);
+    const char* lang_tag =
+        (opts.language == static_cast<uint32_t>(TV_ROUTE_LANG_EN)) ? "en-US" : "ru-RU";
+    if (!req_json.empty() && req_json.back() == '}') {
+        req_json.pop_back();
+        req_json += ",\"directions_options\":{\"units\":\"kilometers\",\"language\":\"";
+        req_json += lang_tag;
+        req_json += "\"}}";
+    }
+    return req_json;
+}
+
+void copy_utf8_truncated(std::string_view src, char* dst, size_t dst_cap) noexcept {
+    if (dst == nullptr || dst_cap == 0u) {
+        return;
+    }
+    size_t limit = std::min(src.size(), dst_cap - 1u);
+    if (limit < src.size()) {
+        while (limit > 0u && (static_cast<unsigned char>(src[limit]) & 0xc0u) == 0x80u) {
+            --limit;
+        }
+    }
+    if (limit > 0u) {
+        size_t lead_pos = limit - 1u;
+        while (lead_pos > 0u && (static_cast<unsigned char>(src[lead_pos]) & 0xc0u) == 0x80u) {
+            --lead_pos;
+        }
+        const unsigned char lead = static_cast<unsigned char>(src[lead_pos]);
+        size_t expected_len = 1u;
+        if ((lead & 0x80u) == 0u) {
+            expected_len = 1u;
+        } else if ((lead & 0xe0u) == 0xc0u) {
+            expected_len = 2u;
+        } else if ((lead & 0xf0u) == 0xe0u) {
+            expected_len = 3u;
+        } else if ((lead & 0xf8u) == 0xf0u) {
+            expected_len = 4u;
+        } else {
+            limit = lead_pos;
+            expected_len = 0u;
+        }
+        if (expected_len > 0u && lead_pos + expected_len > limit) {
+            limit = lead_pos;
+        }
+    }
+    if (limit > 0u) {
+        std::memcpy(dst, src.data(), limit);
+    }
+    dst[limit] = '\0';
+}
+
 std::string build_valhalla_trace_request_json(
     const std::vector<tv_route_coord_t>& shape,
     double cutoff_m
@@ -857,15 +935,22 @@ bool decode_polyline6(std::string_view encoded, std::vector<tv_route_coord_t>& o
 
 namespace {
 
+constexpr uint32_t kMaxValhallaManeuverType = 38u;
+constexpr uint32_t kMaxRoundaboutExitCount = 1000u;
+
 tv_route_status_t parse_valhalla_trip_object(
     const JsonValue* trip,
     const std::vector<tv_route_coord_t>& req_waypoints,
-    tv_route_response_t* out_resp
+    tv_route_response_t* out_resp,
+    std::vector<tv_route_maneuver_t>* out_maneuvers = nullptr
 ) {
     if (out_resp == nullptr) {
         return TV_ROUTE_ERR_INVALID_ARG;
     }
     std::memset(out_resp, 0, sizeof(*out_resp));
+    if (out_maneuvers != nullptr) {
+        out_maneuvers->clear();
+    }
 
     if (trip == nullptr || !trip->is_object()) {
         return TV_ROUTE_ERR_NO_PATH;
@@ -886,6 +971,7 @@ tv_route_status_t parse_valhalla_trip_object(
         return TV_ROUTE_ERR_INTERNAL;
     }
 
+    const double scale = unit_length_to_meters(*trip);
     std::vector<tv_route_coord_t> merged_geom;
     std::string single_leg_poly;
     double max_snap_m = 0.0;
@@ -914,12 +1000,114 @@ tv_route_status_t parse_valhalla_trip_object(
                 haversine_m(req_waypoints[i + 1u].lat, req_waypoints[i + 1u].lon,
                             leg_pts.back().lat, leg_pts.back().lon));
         }
+
+        const size_t leg_base_offset = merged_geom.size();
+        bool skipped_first = false;
         for (size_t j = 0; j < leg_pts.size(); ++j) {
             if (!merged_geom.empty() && j == 0u &&
                 haversine_m(merged_geom.back().lat, merged_geom.back().lon, leg_pts[0].lat, leg_pts[0].lon) < 0.1) {
+                skipped_first = true;
                 continue;
             }
             merged_geom.push_back(leg_pts[j]);
+        }
+
+        if (out_maneuvers != nullptr && out_maneuvers->size() < TV_ROUTE_MAX_MANEUVERS) {
+            const JsonValue* mans_val = (*legs)[i].find("maneuvers");
+            const auto* mans = (mans_val != nullptr) ? mans_val->as_array() : nullptr;
+            if (mans != nullptr && !mans->empty() && !leg_pts.empty()) {
+                const size_t leg_shape_offset = skipped_first ? (leg_base_offset - 1u) : leg_base_offset;
+                const size_t leg_max_idx = leg_pts.size() - 1u;
+                for (const auto& man_val : *mans) {
+                    if (out_maneuvers->size() >= TV_ROUTE_MAX_MANEUVERS) {
+                        break;
+                    }
+                    if (!man_val.is_object()) {
+                        continue;
+                    }
+                    tv_route_maneuver_t m{};
+
+                    if (const JsonValue* tv = man_val.find("type")) {
+                        if (const double* tn = tv->as_number();
+                            tn != nullptr && std::isfinite(*tn) && *tn >= 0.0) {
+                            const double clamped = std::min(*tn, static_cast<double>(kMaxValhallaManeuverType));
+                            m.type = static_cast<uint32_t>(std::llround(clamped));
+                        }
+                    }
+
+                    size_t begin_local = 0u;
+                    if (const JsonValue* bv = man_val.find("begin_shape_index")) {
+                        if (const double* bn = bv->as_number();
+                            bn != nullptr && std::isfinite(*bn) && *bn >= 0.0) {
+                            const double clamped = std::min(*bn, static_cast<double>(leg_max_idx));
+                            begin_local = static_cast<size_t>(std::llround(clamped));
+                        }
+                    }
+                    size_t end_local = begin_local;
+                    if (const JsonValue* ev = man_val.find("end_shape_index")) {
+                        if (const double* en = ev->as_number();
+                            en != nullptr && std::isfinite(*en) && *en >= 0.0) {
+                            const double clamped = std::min(*en, static_cast<double>(leg_max_idx));
+                            end_local = std::max(begin_local, static_cast<size_t>(std::llround(clamped)));
+                        }
+                    }
+                    const size_t max_merged_idx = merged_geom.empty() ? 0u : (merged_geom.size() - 1u);
+                    const size_t begin_merged = std::min(leg_shape_offset + begin_local, max_merged_idx);
+                    const size_t end_merged =
+                        std::min(std::max(begin_merged, leg_shape_offset + end_local), max_merged_idx);
+                    m.begin_shape_index = static_cast<uint32_t>(begin_merged);
+                    m.end_shape_index = static_cast<uint32_t>(end_merged);
+
+                    if (const JsonValue* rv = man_val.find("roundabout_exit_count")) {
+                        if (const double* rn = rv->as_number();
+                            rn != nullptr && std::isfinite(*rn) && *rn >= 0.0) {
+                            const double clamped = std::min(*rn, static_cast<double>(kMaxRoundaboutExitCount));
+                            m.roundabout_exit_count = static_cast<uint32_t>(std::llround(clamped));
+                        }
+                    }
+
+                    if (const JsonValue* lv = man_val.find("length")) {
+                        if (const double* ln = lv->as_number();
+                            ln != nullptr && std::isfinite(*ln) && *ln >= 0.0) {
+                            m.length_m = (*ln) * scale;
+                        }
+                    }
+                    if (const JsonValue* tmv = man_val.find("time")) {
+                        if (const double* tmn = tmv->as_number();
+                            tmn != nullptr && std::isfinite(*tmn) && *tmn >= 0.0) {
+                            m.time_s = *tmn;
+                        }
+                    }
+
+                    if (const JsonValue* snv = man_val.find("street_names")) {
+                        if (const auto* sn_arr = snv->as_array(); sn_arr != nullptr && !sn_arr->empty()) {
+                            if (const std::string* first_name = (*sn_arr)[0].as_string();
+                                first_name != nullptr && !first_name->empty()) {
+                                copy_utf8_truncated(*first_name, m.street_name, sizeof(m.street_name));
+                            }
+                        }
+                    }
+
+                    const std::string* instr = nullptr;
+                    if (const JsonValue* iv = man_val.find("instruction")) {
+                        if (const std::string* s = iv->as_string(); s != nullptr && !s->empty()) {
+                            instr = s;
+                        }
+                    }
+                    if (instr == nullptr) {
+                        if (const JsonValue* vv = man_val.find("verbal_pre_transition_instruction")) {
+                            if (const std::string* s = vv->as_string(); s != nullptr && !s->empty()) {
+                                instr = s;
+                            }
+                        }
+                    }
+                    if (instr != nullptr) {
+                        copy_utf8_truncated(*instr, m.instruction, sizeof(m.instruction));
+                    }
+
+                    out_maneuvers->push_back(m);
+                }
+            }
         }
     }
     if (merged_geom.empty()) {
@@ -948,7 +1136,6 @@ tv_route_status_t parse_valhalla_trip_object(
     std::memcpy(pts_copy, merged_geom.data(), merged_geom.size() * sizeof(tv_route_coord_t));
     std::memcpy(poly_copy, final_poly.c_str(), final_poly.size() + 1u);
 
-    const double scale = unit_length_to_meters(*trip);
     out_resp->distance_m = (*len_num) * scale;
     out_resp->duration_s = *time_num;
     out_resp->max_snap_distance_m = max_snap_m;
@@ -1040,6 +1227,44 @@ tv_route_status_t parse_valhalla_route_json(
     tv_route_response_t* out_resp
 ) {
     return parse_valhalla_route_json_v2(json, req_waypoints, out_resp, nullptr, 0u, nullptr);
+}
+
+tv_route_status_t parse_valhalla_route_json_v3(
+    std::string_view json,
+    const std::vector<tv_route_coord_t>& req_waypoints,
+    tv_route_response_v3_t* out_resp
+) {
+    if (out_resp == nullptr) {
+        return TV_ROUTE_ERR_INVALID_ARG;
+    }
+    std::memset(out_resp, 0, sizeof(*out_resp));
+
+    JsonValue root;
+    JsonParser parser(json);
+    if (!parser.parse(root)) {
+        return TV_ROUTE_ERR_INTERNAL;
+    }
+
+    std::vector<tv_route_maneuver_t> maneuvers;
+    const tv_route_status_t st =
+        parse_valhalla_trip_object(root.find("trip"), req_waypoints, &out_resp->base, &maneuvers);
+    if (st != TV_ROUTE_OK) {
+        return st;
+    }
+
+    if (!maneuvers.empty()) {
+        auto* man_copy = static_cast<tv_route_maneuver_t*>(
+            std::calloc(maneuvers.size(), sizeof(tv_route_maneuver_t)));
+        if (man_copy == nullptr) {
+            tv_route_response_free(&out_resp->base);
+            std::memset(out_resp, 0, sizeof(*out_resp));
+            return TV_ROUTE_ERR_OUT_OF_MEMORY;
+        }
+        std::memcpy(man_copy, maneuvers.data(), maneuvers.size() * sizeof(tv_route_maneuver_t));
+        out_resp->maneuvers = man_copy;
+        out_resp->maneuver_count = maneuvers.size();
+    }
+    return TV_ROUTE_OK;
 }
 
 tv_route_status_t parse_valhalla_locate_json(

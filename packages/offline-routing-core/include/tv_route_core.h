@@ -15,6 +15,7 @@ extern "C" {
 #define TV_ROUTE_MAX_SEARCH_CUTOFF_M 500.0
 #define TV_ROUTE_DEFAULT_STEPS_FACTOR 50.0
 #define TV_ROUTE_MAX_ALTERNATES 2u
+#define TV_ROUTE_MAX_MANEUVERS 4096u
 #define TV_ROUTE_ACTOR_STACK_SIZE_BYTES 16777216u /* 16 MiB */
 
 #if defined(_WIN32) || defined(__CYGWIN__)
@@ -89,6 +90,11 @@ typedef enum tv_route_opt_mode_t {
     TV_ROUTE_OPT_MORE_FOG = 2
 } tv_route_opt_mode_t;
 
+typedef enum tv_route_language_t {
+    TV_ROUTE_LANG_RU = 0,
+    TV_ROUTE_LANG_EN = 1
+} tv_route_language_t;
+
 typedef struct tv_route_options_v2_t {
     uint32_t struct_size;            /* Must equal sizeof(tv_route_options_v2_t) */
     tv_route_costing_t bike_costing; /* BICYCLE / ROAD / GRAVEL / MTB / CITY */
@@ -99,6 +105,23 @@ typedef struct tv_route_options_v2_t {
     uint32_t max_alternates;         /* 0..2 */
     uint32_t flags;                  /* reserved = 0 */
 } tv_route_options_v2_t;
+
+typedef struct tv_route_options_v3_t {
+    tv_route_options_v2_t base;      /* base.struct_size == sizeof(tv_route_options_v2_t) or 0 */
+    uint32_t language;               /* tv_route_language_t: 0=RU (ru-RU), 1=EN (en-US) */
+    uint32_t reserved[3];            /* reserved = 0 */
+} tv_route_options_v3_t;
+
+typedef struct tv_route_maneuver {
+    uint32_t type;                  /* Valhalla Odin maneuver type (0..38) */
+    uint32_t begin_shape_index;     /* index into leg/trip geometry points */
+    uint32_t end_shape_index;       /* end index into geometry points */
+    uint32_t roundabout_exit_count; /* 0 if not a roundabout, 1..N exit number */
+    double length_m;                /* maneuver length in meters */
+    double time_s;                  /* maneuver duration in seconds */
+    char street_name[128];          /* UTF-8 primary street name (null-terminated, empty if unnamed) */
+    char instruction[256];          /* UTF-8 Odin narrative instruction (null-terminated) */
+} tv_route_maneuver_t;
 
 typedef struct tv_route_request_t {
     const tv_route_coord_t* waypoints;
@@ -117,6 +140,12 @@ typedef struct tv_route_response_t {
     tv_route_coord_t* geometry_points;
     char* polyline6;
 } tv_route_response_t;
+
+typedef struct tv_route_response_v3_t {
+    tv_route_response_t base;
+    tv_route_maneuver_t* maneuvers;
+    size_t maneuver_count;
+} tv_route_response_v3_t;
 
 typedef struct tv_route_locate_result_t {
     tv_route_coord_t snapped;
@@ -230,6 +259,17 @@ TV_ROUTE_API tv_route_status_t tv_route_actor_route_v2(
 
 /* Releases heap-owned fields inside tv_route_response_t and zeroes the struct. */
 TV_ROUTE_API void tv_route_response_free(tv_route_response_t* resp);
+
+/* Computes an offline bicycle route with localized Valhalla Odin maneuvers (C11 ABI v3). */
+TV_ROUTE_API tv_route_status_t tv_route_actor_route_v3(
+    tv_route_actor_t* actor,
+    const tv_route_request_t* req,
+    const tv_route_options_v3_t* opts,
+    tv_route_response_v3_t* out_resp
+);
+
+/* Releases heap-owned fields inside tv_route_response_v3_t (base + maneuvers) and zeroes the struct. */
+TV_ROUTE_API void tv_route_response_v3_free(tv_route_response_v3_t* resp);
 
 /* Locates the nearest Level 2 graph tile/edge within search_cutoff_m (default/cap 500 m). */
 TV_ROUTE_API tv_route_status_t tv_route_actor_locate(

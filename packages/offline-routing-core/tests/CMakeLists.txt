@@ -74,3 +74,15 @@ target_link_libraries(test_route_log_macro PRIVATE Threads::Threads)
 target_compile_features(test_route_log_macro PRIVATE cxx_std_20)
 tv_route_apply_sanitizers(test_route_log_macro)
 add_test(NAME test_route_log_macro COMMAND test_route_log_macro)
+
+add_executable(pmtiles_gazetteer_tests
+    pmtiles_gazetteer_tests.cpp
+)
+target_link_libraries(pmtiles_gazetteer_tests
+    PRIVATE
+        traverse_offline_routing_core
+        Threads::Threads
+)
+target_compile_features(pmtiles_gazetteer_tests PRIVATE cxx_std_20)
+tv_route_apply_sanitizers(pmtiles_gazetteer_tests)
+add_test(NAME pmtiles_gazetteer_tests COMMAND pmtiles_gazetteer_tests)
