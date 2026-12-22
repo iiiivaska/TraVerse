@@ -200,6 +200,7 @@ public data class AtlasMapUiState(
     val isOffline: Boolean = false,
     val isRoutingInProgress: Boolean = false,
     val plannedRoute: Route? = null,
+    val plannedNavigationWaypoints: List<GeoCoordinate> = emptyList(),
     val errorMessage: String? = null,
     val isManualRouteBuilderActive: Boolean = false,
     val selectedRouteHexes: List<SelectedRouteHex> = emptyList(),
@@ -684,6 +685,7 @@ public class AtlasMapViewModel(
             ?: state.regionPacks.firstOrNull()?.packId
             ?: DEFAULT_REGION_PACK_ID
         val waypoints = when {
+            state.plannedNavigationWaypoints.size >= 2 -> state.plannedNavigationWaypoints
             state.exactWaypoints.isNotEmpty() -> state.exactWaypoints.map { it.coordinate }
             state.selectedRouteHexes.isNotEmpty() -> state.selectedRouteHexes.map { it.center }
             else -> {
@@ -804,6 +806,7 @@ public class AtlasMapViewModel(
                         updateState {
                             it.copy(
                                 plannedRoute = route,
+                                plannedNavigationWaypoints = saved.waypoints,
                                 plannedRouteMetrics = metrics,
                                 predictedNewHexIds = predictedNew,
                                 elevationScrubSamples = scrubber.samples,
@@ -883,6 +886,7 @@ public class AtlasMapViewModel(
 
     public fun importGpxForNavigation(gpxXml: String) {
         cancelAllRouteJobs()
+        updateState { it.copy(isRoutingInProgress = false) }
         // INVARIANT: GPX-to-Navigate creates ONLY a planned Route preview; NEVER writes to rides or unlocked_hexes.
         when (val imported = GpxRouteImporter.parse(gpxXml)) {
             is GpxRouteImportResult.Failure -> {
@@ -894,7 +898,7 @@ public class AtlasMapViewModel(
                     GpxImportError.INSUFFICIENT_POINTS -> "В GPX недостаточно точек для маршрута"
                     GpxImportError.INVALID_COORDINATE -> "В GPX обнаружены некорректные координаты"
                 }
-                updateState { it.copy(errorMessage = msg) }
+                updateState { it.copy(isRoutingInProgress = false, errorMessage = msg) }
             }
 
             is GpxRouteImportResult.Success -> {
@@ -955,7 +959,9 @@ public class AtlasMapViewModel(
                 }
                 updateState {
                     it.copy(
+                        isRoutingInProgress = false,
                         plannedRoute = route,
+                        plannedNavigationWaypoints = draft.waypoints,
                         plannedRouteMetrics = metrics,
                         predictedNewHexIds = predictedNew,
                         elevationScrubSamples = scrubber.samples,
@@ -1189,6 +1195,7 @@ public class AtlasMapViewModel(
                         updateState {
                             it.copy(
                                 plannedRoute = route,
+                                plannedNavigationWaypoints = listOf(coords.first(), coords.last()),
                                 plannedRouteMetrics = metrics,
                                 predictedNewHexIds = predictedNew,
                                 elevationScrubSamples = scrubber.samples,
@@ -1473,6 +1480,7 @@ public class AtlasMapViewModel(
                             updateState {
                                 it.copy(
                                     plannedRoute = route,
+                                    plannedNavigationWaypoints = waypoints,
                                     elevationScrubSamples = scrubber.samples,
                                     errorMessage = null,
                                 )
@@ -1483,6 +1491,7 @@ public class AtlasMapViewModel(
                             updateState {
                                 it.copy(
                                     plannedRoute = null,
+                                    plannedNavigationWaypoints = emptyList(),
                                     elevationScrubSamples = emptyList(),
                                     errorMessage = "Offline Route unavailable",
                                 )
@@ -1525,6 +1534,7 @@ public class AtlasMapViewModel(
         updateState {
             it.copy(
                 plannedRoute = null,
+                plannedNavigationWaypoints = emptyList(),
                 plannedRouteMetrics = null,
                 predictedNewHexIds = emptySet(),
                 elevationScrubSamples = emptyList(),
@@ -1752,6 +1762,7 @@ public class AtlasMapViewModel(
                 selectedRouteHexes = emptyList(),
                 manualRouteReturnToOrigin = false,
                 plannedRoute = null,
+                plannedNavigationWaypoints = emptyList(),
                 plannedRouteMetrics = null,
                 predictedNewHexIds = emptySet(),
                 exportedManualRouteGpx = null,
@@ -2208,6 +2219,7 @@ public class AtlasMapViewModel(
                 canUndoWaypoint = false,
                 exactRouteReturnToOrigin = false,
                 plannedRoute = null,
+                plannedNavigationWaypoints = emptyList(),
                 plannedRouteMetrics = null,
                 predictedNewHexIds = emptySet(),
                 smartLoopSectorTitleRu = null,
@@ -2359,6 +2371,7 @@ public class AtlasMapViewModel(
                             updateState {
                                 it.copy(
                                     plannedRoute = evaluation.route,
+                                    plannedNavigationWaypoints = valhallaWaypoints,
                                     plannedRouteMetrics = evaluation.metrics,
                                     predictedNewHexIds = evaluation.predictedNewHexIds,
                                     elevationScrubSamples = scrubber.samples,
@@ -2373,6 +2386,7 @@ public class AtlasMapViewModel(
                             updateState {
                                 it.copy(
                                     plannedRoute = null,
+                                    plannedNavigationWaypoints = emptyList(),
                                     plannedRouteMetrics = null,
                                     predictedNewHexIds = emptySet(),
                                     elevationScrubSamples = emptyList(),
@@ -2606,6 +2620,7 @@ public class AtlasMapViewModel(
                             updateState {
                                 it.copy(
                                     plannedRoute = loopResult.route,
+                                    plannedNavigationWaypoints = loopResult.candidate.waypoints,
                                     plannedRouteMetrics = loopResult.metrics,
                                     predictedNewHexIds = predictedNew,
                                     elevationScrubSamples = scrubber.samples,
@@ -2763,6 +2778,7 @@ public class AtlasMapViewModel(
                             updateState {
                                 it.copy(
                                     plannedRoute = route,
+                                    plannedNavigationWaypoints = waypoints,
                                     plannedRouteMetrics = metrics,
                                     elevationScrubSamples = scrubber.samples,
                                     manualRouteBuilderStatus = null,
@@ -2775,6 +2791,7 @@ public class AtlasMapViewModel(
                             updateState {
                                 it.copy(
                                     plannedRoute = null,
+                                    plannedNavigationWaypoints = emptyList(),
                                     plannedRouteMetrics = null,
                                     elevationScrubSamples = emptyList(),
                                     manualRouteBuilderStatus = ManualRouteBuilderStatus.ROUTE_UNAVAILABLE,

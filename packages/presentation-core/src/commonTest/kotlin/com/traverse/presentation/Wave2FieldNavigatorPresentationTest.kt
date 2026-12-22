@@ -1794,4 +1794,154 @@ class Wave2FieldNavigatorPresentationTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun saveAndLoadExactLoopRoutePreservesFullNavigationWaypointsIncludingOriginAndClosingLoop() = runTest {
+        val clock = FakeClock(1_760_000_000_000L)
+        val storage = FakeStoragePort()
+        val library = InMemorySavedRouteLibraryPort()
+        val packBBox = com.traverse.domain.quest.RegionBBox(
+            minLat = 53.80,
+            maxLat = 54.00,
+            minLon = 27.40,
+            maxLon = 27.70,
+        )
+        // Rider origin A, user pins B and C, returnToOrigin = true -> full Valhalla sequence [A, B, C, A]
+        val originA = GeoCoordinate(53.9000, 27.5500)
+        val pinB = GeoCoordinate(53.9080, 27.5620)
+        val pinC = GeoCoordinate(53.9150, 27.5480)
+        val routing = FakeRoutingEnginePort().apply {
+            handler = { wps ->
+                Route(
+                    id = UuidV7.generate(clock.currentMs),
+                    name = "Loop",
+                    encodedPolyline = QuestRouteMetricsCalculator.encodePolyline(wps, 6),
+                    distanceMeters = 4_200.0,
+                    createdAtMs = clock.currentMs,
+                )
+            }
+        }
+
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = AtlasMapViewModel(
+                riderId = riderId,
+                storagePort = storage,
+                routingEngine = routing,
+                redactor = FakeRedactorPort(),
+                scope = scope,
+                clock = clock,
+                savedRouteLibrary = library,
+            )
+            vm.onIntent(AtlasMapIntent.EnterExactRouteBuilder)
+            vm.onIntent(
+                AtlasMapIntent.TapMapForExactWaypoint(
+                    coordinate = pinB,
+                    riderOrigin = originA,
+                    packBBox = packBBox,
+                    regionName = "Минск",
+                ),
+            )
+            advanceUntilIdle()
+            vm.onIntent(
+                AtlasMapIntent.TapMapForExactWaypoint(
+                    coordinate = pinC,
+                    riderOrigin = originA,
+                    packBBox = packBBox,
+                    regionName = "Минск",
+                ),
+            )
+            advanceUntilIdle()
+            vm.onIntent(AtlasMapIntent.ToggleExactRouteReturnToOrigin)
+            advanceUntilIdle()
+
+            // Verify plannedNavigationWaypoints has the complete loop [A, B, C, A] (NOT just [B, C]!)
+            assertEquals(listOf(originA, pinB, pinC, originA), vm.uiState.value.plannedNavigationWaypoints)
+
+            // Save -> clear -> load -> verify persisted AND reloaded waypoints preserve full [A, B, C, A]
+            vm.saveCurrentPlannedRoute("Петля Минск")
+            advanceUntilIdle()
+            assertEquals(1, vm.uiState.value.savedRoutes.size)
+            val savedSummary = vm.uiState.value.savedRoutes[0]
+            assertEquals(listOf(originA, pinB, pinC, originA), savedSummary.waypoints)
+
+            vm.onIntent(AtlasMapIntent.ClearRoute)
+            assertTrue(vm.uiState.value.plannedNavigationWaypoints.isEmpty())
+
+            vm.loadSavedRouteForNavigation(savedSummary.id)
+            advanceUntilIdle()
+            assertEquals(listOf(originA, pinB, pinC, originA), vm.uiState.value.plannedNavigationWaypoints)
+            assertEquals(
+                listOf(originA, pinB, pinC, originA),
+                vm.uiState.value.exactWaypoints.map { it.coordinate },
+            )
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun importGpxForNavigationResetsIsRoutingInProgressWhenCancellingInFlightRouteCalculation() = runTest {
+        val clock = FakeClock(1_760_000_000_000L)
+        val storage = FakeStoragePort()
+        val gate = kotlinx.coroutines.CompletableDeferred<Route?>()
+        val slowRouting = object : RoutingEnginePort {
+            override suspend fun computeRoute(waypoints: List<GeoCoordinate>): Route? = gate.await()
+        }
+
+        val validGpx = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <gpx version="1.1"><trk><name>Импорт GPX</name><trkseg>
+              <trkpt lat="53.9000" lon="27.5500"><ele>200.0</ele></trkpt>
+              <trkpt lat="53.9060" lon="27.5580"><ele>215.0</ele></trkpt>
+            </trkseg></trk></gpx>
+        """.trimIndent()
+
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val vm = AtlasMapViewModel(
+                riderId = riderId,
+                storagePort = storage,
+                routingEngine = slowRouting,
+                redactor = FakeRedactorPort(),
+                scope = scope,
+                clock = clock,
+            )
+
+            // 1. Start a suspended route calculation -> isRoutingInProgress == true
+            vm.onIntent(
+                AtlasMapIntent.CalculateRoute(
+                    listOf(GeoCoordinate(53.9000, 27.5500), GeoCoordinate(53.9100, 27.5600)),
+                ),
+            )
+            testScheduler.runCurrent()
+            assertTrue(vm.uiState.value.isRoutingInProgress)
+
+            // 2. Import INVALID GPX while calculation is suspended -> MUST clear isRoutingInProgress!
+            vm.importGpxForNavigation("<not-valid-gpx")
+            testScheduler.runCurrent()
+            assertFalse(vm.uiState.value.isRoutingInProgress)
+            assertNotNull(vm.uiState.value.errorMessage)
+
+            // 3. Start another suspended route calculation -> import VALID GPX -> MUST clear isRoutingInProgress!
+            vm.onIntent(
+                AtlasMapIntent.CalculateRoute(
+                    listOf(GeoCoordinate(53.9000, 27.5500), GeoCoordinate(53.9100, 27.5600)),
+                ),
+            )
+            testScheduler.runCurrent()
+            assertTrue(vm.uiState.value.isRoutingInProgress)
+
+            vm.importGpxForNavigation(validGpx)
+            testScheduler.runCurrent()
+            assertFalse(vm.uiState.value.isRoutingInProgress)
+            assertEquals("Импорт GPX", vm.uiState.value.plannedRoute?.name)
+            assertNull(vm.uiState.value.errorMessage)
+
+            gate.complete(null)
+            advanceUntilIdle()
+        } finally {
+            scope.cancel()
+        }
+    }
 }
