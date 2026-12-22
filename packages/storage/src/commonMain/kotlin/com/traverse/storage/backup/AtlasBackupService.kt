@@ -11,6 +11,8 @@ import com.traverse.domain.model.RegionPack
 import com.traverse.domain.model.Ride
 import com.traverse.domain.model.UuidV7
 import com.traverse.domain.ports.StoragePort
+import com.traverse.storage.SavedRouteRecord
+import com.traverse.storage.SavedRouteStorage
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -71,6 +73,7 @@ data class AtlasBackupManifest(
     val privacyZoneCount: Int,
     val regionPackCount: Int,
     val maintenanceScheduleCount: Int = 0,
+    val savedRouteCount: Int = 0,
 ) {
     init {
         require(formatVersion in MIN_SUPPORTED_FORMAT_VERSION..CURRENT_FORMAT_VERSION) {
@@ -84,7 +87,8 @@ data class AtlasBackupManifest(
                 bikeCount >= 0 &&
                 privacyZoneCount >= 0 &&
                 regionPackCount >= 0 &&
-                maintenanceScheduleCount >= 0,
+                maintenanceScheduleCount >= 0 &&
+                savedRouteCount >= 0,
         ) {
             "Atlas Backup counts must be non-negative"
         }
@@ -95,7 +99,7 @@ data class AtlasBackupManifest(
 
     companion object {
         const val MIN_SUPPORTED_FORMAT_VERSION: Int = 1
-        const val CURRENT_FORMAT_VERSION: Int = 2
+        const val CURRENT_FORMAT_VERSION: Int = 3
     }
 }
 
@@ -106,6 +110,7 @@ data class AtlasRestoreSummary(
     val restoredRegionPacks: Int,
     val rebuiltUnlockedHexCount: Int,
     val restoredMaintenanceSchedules: Int = 0,
+    val restoredSavedRoutes: Int = 0,
 )
 
 /**
@@ -140,6 +145,8 @@ class AtlasBackupService(
         private val maxRideChunkBytes: Int = DEFAULT_MAX_RIDE_CHUNK_BYTES,
         private val json: Json = BACKUP_JSON,
     ) {
+        private val savedRouteStorage: SavedRouteStorage? = storage as? SavedRouteStorage
+
         init {
             require(maxRideChunkBytes in 1024..ZipEntryValidator.MAX_SINGLE_ENTRY_BYTES.toInt()) {
                 "maxRideChunkBytes must be between 1024 and ${ZipEntryValidator.MAX_SINGLE_ENTRY_BYTES}"
@@ -150,6 +157,11 @@ class AtlasBackupService(
             val mainRides = storage.getMainRidesOnly()
             if (mainRides.any { it.provenance.sourceProvider.isHealthKit }) {
                 throw AtlasBackupSecurityException("Refusing to export APPLE_HEALTHKIT PHI in Atlas Backup")
+            }
+
+            val savedRoutes = savedRouteStorage?.listSavedRoutes().orEmpty()
+            if (savedRoutes.any { SavedRouteRecord.isForbiddenHealthKitSource(it.sourceKind) }) {
+                throw AtlasBackupSecurityException("Refusing to export APPLE_HEALTHKIT PHI in Saved Routes backup")
             }
 
             val bikes = storage.getAllBikes()
@@ -176,6 +188,7 @@ class AtlasBackupService(
                 privacyZoneCount = privacyZones.size,
                 regionPackCount = regionPacksForExport.size,
                 maintenanceScheduleCount = maintenanceSchedules.size,
+                savedRouteCount = savedRoutes.size,
             )
 
             val entries = LinkedHashMap<String, ByteArray>()
@@ -184,6 +197,7 @@ class AtlasBackupService(
             entries[ENTRY_MAINTENANCE_SCHEDULES] = json.encodeToString(maintenanceSchedules).encodeToByteArray()
             entries[ENTRY_PRIVACY_ZONES] = json.encodeToString(privacyZones).encodeToByteArray()
             entries[ENTRY_REGION_PACKS] = json.encodeToString(regionPacksForExport).encodeToByteArray()
+            entries[ENTRY_SAVED_ROUTES] = json.encodeToString(savedRoutes).encodeToByteArray()
             entries[ENTRY_ENTITLEMENT_STATE] = json.encodeToString(entitlementState).encodeToByteArray()
             entries[ENTRY_QUOTA_STATE] = json.encodeToString(quotaState).encodeToByteArray()
             if (rideChunks.size == 1) {
@@ -250,6 +264,24 @@ class AtlasBackupService(
                     ?.let { json.decodeFromString<List<MaintenanceSchedule>>(it.decodeToString()) }
                     ?: emptyList()
             }
+            val savedRoutes = if (manifest.formatVersion < 3) {
+                if (ENTRY_SAVED_ROUTES in rawEntries || manifest.savedRouteCount != 0) {
+                    throw AtlasBackupSecurityException(
+                        "Atlas Backup v${manifest.formatVersion} archive must not contain saved routes",
+                    )
+                }
+                emptyList()
+            } else {
+                rawEntries[ENTRY_SAVED_ROUTES]?.let { raw ->
+                    try {
+                        json.decodeFromString<List<SavedRouteRecord>>(raw.decodeToString())
+                    } catch (e: IllegalArgumentException) {
+                        throw AtlasBackupSecurityException(
+                            "Invalid or forbidden SavedRouteRecord in $ENTRY_SAVED_ROUTES: ${e.message}",
+                        )
+                    }
+                } ?: emptyList()
+            }
             val privacyZones =
                 rawEntries[ENTRY_PRIVACY_ZONES]?.let { json.decodeFromString<List<PrivacyZone>>(it.decodeToString()) }
                     ?: emptyList()
@@ -268,11 +300,15 @@ class AtlasBackupService(
             if (rides.any { it.provenance.sourceProvider.isHealthKit }) {
                 throw AtlasBackupSecurityException("Backup archive contains forbidden APPLE_HEALTHKIT Ride records")
             }
+            if (savedRoutes.any { SavedRouteRecord.isForbiddenHealthKitSource(it.sourceKind) }) {
+                throw AtlasBackupSecurityException("Backup archive contains forbidden APPLE_HEALTHKIT SavedRoute records")
+            }
             if (rides.size != manifest.rideCount ||
                 bikes.size != manifest.bikeCount ||
                 privacyZones.size != manifest.privacyZoneCount ||
                 regionPacks.size != manifest.regionPackCount ||
-                maintenanceSchedules.size != manifest.maintenanceScheduleCount
+                maintenanceSchedules.size != manifest.maintenanceScheduleCount ||
+                savedRoutes.size != manifest.savedRouteCount
             ) {
                 throw AtlasBackupSecurityException("Atlas Backup manifest counts do not match archive contents")
             }
@@ -280,7 +316,7 @@ class AtlasBackupService(
             val zonesToKeep = if (preserveLocal) storage.getAllPrivacyZones().mapTo(mutableSetOf()) { it.id } else emptySet()
             val packsToKeep = if (preserveLocal) storage.getAllRegionPacks().mapTo(mutableSetOf()) { it.packId } else emptySet()
             return mergeEntities(
-                storage, deduplicator, rides, bikes, maintenanceSchedules,
+                storage, savedRouteStorage, deduplicator, rides, bikes, maintenanceSchedules, savedRoutes,
                 privacyZones.filterNot { it.id in zonesToKeep },
                 regionPacks.filterNot { it.packId in packsToKeep }, entitlementState.takeUnless { hasLocalEntitlement },
                 quotaState.takeUnless { hasLocalQuota }, preserveLocal,
@@ -367,10 +403,12 @@ class AtlasBackupService(
 
         private suspend fun mergeEntities(
             storage: StoragePort,
+            savedRouteStorage: SavedRouteStorage?,
             deduplicator: MultiSourceDeduplicator,
             rides: List<Ride>,
             bikes: List<Bike>,
             maintenanceSchedules: List<MaintenanceSchedule>,
+            savedRoutes: List<SavedRouteRecord>,
             privacyZones: List<PrivacyZone>,
             regionPacks: List<RegionPack>,
             entitlementState: PersistedEntitlementState?,
@@ -461,6 +499,21 @@ class AtlasBackupService(
             }
             eligibleSchedules.forEach { storage.saveMaintenanceSchedule(it) }
 
+            val restoredSavedRouteCount = if (savedRouteStorage != null) {
+                val preserveRouteIds = if (preserveLocal) {
+                    savedRouteStorage.listSavedRoutes().mapTo(HashSet()) { it.id }
+                } else {
+                    emptySet()
+                }
+                val eligibleRoutes = savedRoutes.filterNot { it.id in preserveRouteIds }
+                eligibleRoutes.forEach { route ->
+                    savedRouteStorage.saveSavedRoute(route, originSource = route.sourceKind)
+                }
+                eligibleRoutes.size
+            } else {
+                0
+            }
+
             entitlementState?.let { storage.saveEntitlementState(it) }
             quotaState?.let { archive ->
                 val local = storage.getQuotaState()
@@ -488,6 +541,7 @@ class AtlasBackupService(
                 restoredRegionPacks = regionPacks.size,
                 rebuiltUnlockedHexCount = rebuilt.size,
                 restoredMaintenanceSchedules = eligibleSchedules.size,
+                restoredSavedRoutes = restoredSavedRouteCount,
             )
         }
 
@@ -497,6 +551,7 @@ class AtlasBackupService(
         const val ENTRY_MAINTENANCE_SCHEDULES: String = "maintenance_schedules.json"
         const val ENTRY_PRIVACY_ZONES: String = "privacy_zones.json"
         const val ENTRY_REGION_PACKS: String = "region_packs.json"
+        const val ENTRY_SAVED_ROUTES: String = "saved_routes.json"
         const val ENTRY_RIDES: String = "rides.json"
         const val ENTRY_ENTITLEMENT_STATE: String = "entitlement_state.json"
         const val ENTRY_QUOTA_STATE: String = "quota_state.json"
@@ -509,6 +564,7 @@ class AtlasBackupService(
             ENTRY_MAINTENANCE_SCHEDULES,
             ENTRY_PRIVACY_ZONES,
             ENTRY_REGION_PACKS,
+            ENTRY_SAVED_ROUTES,
             ENTRY_RIDES,
             ENTRY_ENTITLEMENT_STATE,
             ENTRY_QUOTA_STATE,

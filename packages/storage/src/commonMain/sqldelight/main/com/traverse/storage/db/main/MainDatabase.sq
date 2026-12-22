@@ -119,6 +119,28 @@ CREATE TABLE quota_state (
     max_seen_wall_clock_ms INTEGER NOT NULL
 );
 
+CREATE TABLE saved_routes (
+    id TEXT NOT NULL PRIMARY KEY,
+    title TEXT NOT NULL,
+    region_pack_id TEXT NOT NULL,
+    encoded_polyline6 TEXT NOT NULL,
+    waypoints_json TEXT NOT NULL,
+    distance_meters REAL NOT NULL,
+    elevation_gain_meters REAL NOT NULL,
+    estimated_minutes INTEGER NOT NULL,
+    bike_profile TEXT NOT NULL,
+    road_preference TEXT NOT NULL,
+    route_optimization TEXT NOT NULL,
+    is_loop INTEGER NOT NULL DEFAULT 0,
+    is_favorite INTEGER NOT NULL DEFAULT 0,
+    source_kind TEXT NOT NULL CHECK (source_kind != 'APPLE_HEALTHKIT'),
+    created_at_ms INTEGER NOT NULL,
+    last_used_at_ms INTEGER NOT NULL
+);
+
+CREATE INDEX idx_saved_routes_pack_used
+    ON saved_routes(region_pack_id, is_favorite DESC, last_used_at_ms DESC);
+
 -- Ride queries
 upsertRide:
 INSERT OR REPLACE INTO rides(
@@ -161,6 +183,9 @@ SELECT id, bike_id, distance_meters FROM rides WHERE id = ?;
 
 updateRideMetadata:
 UPDATE rides SET title = ?, bike_id = ? WHERE id = ?;
+
+updateRideTitle:
+UPDATE rides SET title = ? WHERE id = ?;
 
 deleteRideById:
 DELETE FROM rides WHERE id = ?;
@@ -292,3 +317,36 @@ INSERT OR REPLACE INTO quota_state(
 
 selectQuotaState:
 SELECT * FROM quota_state WHERE id = 1;
+
+-- SavedRoute queries
+upsertSavedRoute:
+INSERT OR REPLACE INTO saved_routes(
+    id, title, region_pack_id, encoded_polyline6, waypoints_json,
+    distance_meters, elevation_gain_meters, estimated_minutes,
+    bike_profile, road_preference, route_optimization,
+    is_loop, is_favorite, source_kind, created_at_ms, last_used_at_ms
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+selectAllSavedRoutes:
+SELECT * FROM saved_routes
+ORDER BY is_favorite DESC, last_used_at_ms DESC, created_at_ms DESC, id ASC;
+
+selectSavedRoutesByPack:
+SELECT * FROM saved_routes
+WHERE region_pack_id = ?
+ORDER BY is_favorite DESC, last_used_at_ms DESC, created_at_ms DESC, id ASC;
+
+selectSavedRouteById:
+SELECT * FROM saved_routes WHERE id = ?;
+
+setSavedRouteFavorite:
+UPDATE saved_routes SET is_favorite = ? WHERE id = ?;
+
+touchSavedRouteUsed:
+UPDATE saved_routes SET last_used_at_ms = ? WHERE id = ?;
+
+renameSavedRoute:
+UPDATE saved_routes SET title = ? WHERE id = ?;
+
+deleteSavedRouteById:
+DELETE FROM saved_routes WHERE id = ?;

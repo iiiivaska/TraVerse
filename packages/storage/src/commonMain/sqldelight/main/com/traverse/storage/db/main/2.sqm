@@ -1,0 +1,21 @@
+CREATE TABLE IF NOT EXISTS saved_routes (
+    id TEXT NOT NULL PRIMARY KEY,
+    title TEXT NOT NULL,
+    region_pack_id TEXT NOT NULL,
+    encoded_polyline6 TEXT NOT NULL,
+    waypoints_json TEXT NOT NULL,
+    distance_meters REAL NOT NULL,
+    elevation_gain_meters REAL NOT NULL,
+    estimated_minutes INTEGER NOT NULL,
+    bike_profile TEXT NOT NULL,
+    road_preference TEXT NOT NULL,
+    route_optimization TEXT NOT NULL,
+    is_loop INTEGER NOT NULL DEFAULT 0,
+    is_favorite INTEGER NOT NULL DEFAULT 0,
+    source_kind TEXT NOT NULL CHECK (source_kind != 'APPLE_HEALTHKIT'),
+    created_at_ms INTEGER NOT NULL,
+    last_used_at_ms INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_saved_routes_pack_used
+    ON saved_routes(region_pack_id, is_favorite DESC, last_used_at_ms DESC);

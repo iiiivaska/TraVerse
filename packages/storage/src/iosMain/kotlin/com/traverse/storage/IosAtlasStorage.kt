@@ -49,6 +49,53 @@ class IosAtlasStorage @Throws(Exception::class) constructor(mainPath: String, hk
         repository.updateRideMetadataBlocking(rideId, title, bikeId)
 
     @Throws(Exception::class)
+    fun updateRideTitle(rideId: String, title: String): Boolean =
+        repository.updateRideTitleBlocking(rideId, title)
+
+    @Throws(Exception::class)
+    fun saveSavedRoute(json: String, originSource: String) {
+        val record = StorageRepository.BRIDGE_JSON.decodeFromString<SavedRouteRecord>(json)
+        repository.saveSavedRouteBlocking(record, originSource)
+    }
+
+    @Throws(Exception::class)
+    fun saveSavedRouteRecord(record: SavedRouteRecord, originSource: String) {
+        repository.saveSavedRouteBlocking(record, originSource)
+    }
+
+    @Throws(Exception::class)
+    fun listSavedRoutes(regionPackId: String?): List<SavedRouteRecord> =
+        repository.listSavedRoutesBlocking(regionPackId)
+
+    @Throws(Exception::class)
+    fun savedRoutesJson(regionPackId: String?): String =
+        repository.savedRoutesJsonBlocking(regionPackId)
+
+    @Throws(Exception::class)
+    fun getSavedRoute(id: String): SavedRouteRecord? =
+        repository.getSavedRouteBlocking(id)
+
+    @Throws(Exception::class)
+    fun savedRouteByIdJson(id: String): String? =
+        repository.savedRouteByIdJsonBlocking(id)
+
+    @Throws(Exception::class)
+    fun setSavedRouteFavorite(id: String, isFavorite: Boolean): Boolean =
+        repository.setSavedRouteFavoriteBlocking(id, isFavorite)
+
+    @Throws(Exception::class)
+    fun touchSavedRouteUsed(id: String, usedAtMs: Long): Boolean =
+        repository.touchSavedRouteUsedBlocking(id, usedAtMs)
+
+    @Throws(Exception::class)
+    fun renameSavedRoute(id: String, title: String): Boolean =
+        repository.renameSavedRouteBlocking(id, title)
+
+    @Throws(Exception::class)
+    fun deleteSavedRoute(id: String): Boolean =
+        repository.deleteSavedRouteBlocking(id)
+
+    @Throws(Exception::class)
     fun deleteRide(rideId: String): Boolean = repository.deleteRideBlocking(rideId)
 
     @Throws(Exception::class)
